@@ -46,6 +46,22 @@ internal static class ClauseScope
         return map;
     }
 
+    /// <summary>
+    /// The files <c>dotnet build</c> would pass as AdditionalFiles: the clause manifest (or
+    /// <paramref name="manifestPath"/>) and the contract lock, from beside the project or the files.
+    /// </summary>
+    public static List<string> AdditionalFiles(string? project, IReadOnlyList<string> files, string? manifestPath)
+    {
+        var list = new List<string>();
+        var manifest = manifestPath ?? Candidates(project, files).FirstOrDefault(File.Exists);
+        if (manifest is not null && File.Exists(manifest)) list.Add(Path.GetFullPath(manifest));
+        var lockFile = Candidates(project, files)
+            .Select(c => Path.Combine(Path.GetDirectoryName(c)!, ContractLockFile.FileName))
+            .FirstOrDefault(File.Exists);
+        if (lockFile is not null) list.Add(Path.GetFullPath(lockFile));
+        return list;
+    }
+
     private static IEnumerable<string> Candidates(string? project, IReadOnlyList<string> files)
     {
         if (!string.IsNullOrWhiteSpace(project))

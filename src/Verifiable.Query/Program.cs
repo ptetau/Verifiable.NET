@@ -711,7 +711,8 @@ public static class Program
             var before = Verifiable.Analyzers.Smt.Z3SolverRunner.GetStats();
             var checkReport = ElmCheckEngine.CheckCompilation(
                 loadResult.Compilation, loadResult.CompilationErrors, z3Path, includeWarnings,
-                scope, timeoutGiven ? timeoutMs.Value : null, generatorDiagnostics: loadResult.GeneratorDiagnostics);
+                scope, timeoutGiven ? timeoutMs.Value : null, generatorDiagnostics: loadResult.GeneratorDiagnostics,
+                additionalFiles: ClauseScope.AdditionalFiles(project, files, manifestPath));
             if (stats)
             {
                 var after = Verifiable.Analyzers.Smt.Z3SolverRunner.GetStats();

@@ -27,7 +27,8 @@ internal static class ElmCheckEngine
         bool includeWarnings = true,
         IReadOnlyList<string>? scope = null,
         int? timeoutMs = null,
-        IReadOnlyList<Diagnostic>? generatorDiagnostics = null)
+        IReadOnlyList<Diagnostic>? generatorDiagnostics = null,
+        IReadOnlyList<string>? additionalFiles = null)
     {
         var fromGenerators = (generatorDiagnostics ?? Array.Empty<Diagnostic>())
             .Where(d => includeWarnings || d.Severity == DiagnosticSeverity.Error)
@@ -44,7 +45,7 @@ internal static class ElmCheckEngine
                     DiagnosticFacts.From(d.Properties, normalized, null));
             })
             .ToList();
-        var report = CheckCompilationCore(compilation, compilationErrors, z3Path, includeWarnings, scope, timeoutMs);
+        var report = CheckCompilationCore(compilation, compilationErrors, z3Path, includeWarnings, scope, timeoutMs, additionalFiles);
         if (fromGenerators.Count == 0) return report;
         return report with
         {
@@ -60,7 +61,8 @@ internal static class ElmCheckEngine
         string? z3Path,
         bool includeWarnings,
         IReadOnlyList<string>? scope,
-        int? timeoutMs)
+        int? timeoutMs,
+        IReadOnlyList<string>? additionalFiles = null)
     {
         if (compilationErrors.Count > 0)
         {
@@ -88,11 +90,17 @@ internal static class ElmCheckEngine
             new VerifiableSmtAnalyzer(),
             new ProofSuppressionAuditor(),
             new ClauseCoverageAnalyzer(),
+            new HoleAnalyzer(),
+            new ContractLockAnalyzer(),
             new MigrationAnalyzer(),
             new VerifiableNullabilitySuppressor());
 
         var configProvider = new DictAnalyzerConfigOptionsProvider(z3Path, scope, timeoutMs);
-        var additional = ImmutableArray<AdditionalText>.Empty;
+        // The files `dotnet build` passes as AdditionalFiles: the clause manifest and the contract lock.
+        var additional = (additionalFiles ?? Array.Empty<string>())
+            .Where(File.Exists)
+            .Select(f => (AdditionalText)new FileAdditionalText(f))
+            .ToImmutableArray();
         var analyzerOptions = new AnalyzerOptions(additional, configProvider);
         var withAnalyzersOptions = new CompilationWithAnalyzersOptions(
             analyzerOptions,
@@ -484,4 +492,13 @@ internal static class ElmCheckEngine
             }
         }
     }
+}
+
+/// <summary>An AdditionalFiles item read from disk.</summary>
+internal sealed class FileAdditionalText(string path) : AdditionalText
+{
+    public override string Path { get; } = System.IO.Path.GetFullPath(path);
+
+    public override Microsoft.CodeAnalysis.Text.SourceText GetText(CancellationToken cancellationToken = default) =>
+        Microsoft.CodeAnalysis.Text.SourceText.From(File.ReadAllText(Path), System.Text.Encoding.UTF8);
 }
