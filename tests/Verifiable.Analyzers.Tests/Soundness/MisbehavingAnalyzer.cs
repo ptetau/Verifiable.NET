@@ -35,7 +35,9 @@ internal sealed class MisbehavingAnalyzer(string mode) : DiagnosticAnalyzer
                 while (true)
                 {
                     var chunk = new byte[64 * 1024 * 1024];
-                    Array.Fill(chunk, (byte)1); // touch the pages so they count towards the working set
+                    // Random bytes touch every page and cannot be compressed. macOS compresses idle memory, and a chunk
+                    // of one repeated byte shrinks to almost nothing, so its resident size would stay under the limit.
+                    Random.Shared.NextBytes(chunk);
                     held.Add(chunk);
                 }
             }
