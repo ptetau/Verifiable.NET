@@ -1061,14 +1061,15 @@ internal sealed partial class CfgSsaLowerer
             {
                 try
                 {
-                    var afterTerm = LowerSpecGoal(decOp, edgeGamma, env);
+                    // The measure is evaluated (and its arithmetic must not overflow) only on an iteration that enters the body.
+                    var enters = NextIterationEntersBody(header, loopBody, edgeGamma, env);
+                    var afterTerm = LowerSpecGoal(decOp, enters is null ? edgeGamma : CombineAnd(edgeGamma, enters), env);
                     var zero = _translator.FormatIntLiteral(0, _types.GetSort(afterTerm.Type) == "(_ BitVec 64)" ? 64 : 32);
                     var isBv = ContractExpressionTranslator.IsBitVecSort(_types.GetSort(afterTerm.Type));
                     var geOp = isBv ? "bvsge" : ">=";
                     var ltOp = isBv ? "bvslt" : "<";
                     // The measure is evaluated only on an iteration that enters the body, so the check is conditional on that.
                     var stepOk = $"(and ({geOp} {afterTerm.Term} {zero}) ({ltOp} {afterTerm.Term} {beforeTerm.Term}))";
-                    var enters = NextIterationEntersBody(header, loopBody, edgeGamma, env);
                     AddObligation("LoopDecreasesStep", $"{display} decreases", loc, edgeGamma,
                         enters is null ? stepOk : $"(=> {enters} {stepOk})", because);
                 }
