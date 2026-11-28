@@ -13,7 +13,8 @@ namespace Verifiable.Query.Tests;
 [Collection("CurrentDirectory")]
 public sealed class ChangeImpactTests
 {
-    private const string V1 = """
+    // Normalised to LF so the edits below (which use \n) also match on a CRLF checkout (Windows).
+    private static readonly string V1 = """
         using Verifiable.Contracts;
 
         [TypeAlias<int>("Stays are 1 to 30 nights.", Clause = "C1")]
@@ -39,7 +40,7 @@ public sealed class ChangeImpactTests
                 return Price(n);
             }
         }
-        """;
+        """.ReplaceLineEndings("\n");
 
     private static string Dir()
     {
