@@ -108,6 +108,7 @@ public sealed class SchemaConformanceTests
     [InlineData("pack")]
     [InlineData("fix")]
     [InlineData("export")]
+    [InlineData("impact")]
     [InlineData("explain")]
     [InlineData("describe")]
     public void Schemas_AreVersionedAndClosed(string name)

@@ -129,6 +129,20 @@ verifiable-query data --project App.csproj --type Nights --rows nights.json --fo
 - Rows come from CSV (header row; quoted fields), a JSON array (of objects, or of plain values for a constrained type), or a SQLite query. A record is built from the columns matching its constructor's parameters (case-insensitive); constrained-type columns are checked with their own `IsValid`. A row's invariants are checked only once its fields are valid.
 - The result (schema `data@1`) gives `rows`, `failedRows`, and per rule: `kind` (`isValid`, `invariant`, `conversion`), `clause`, `reason`, `failures` and up to five sample rows. Exit `1` when any row fails.
 
+### Change impact between builds (`impact`)
+
+After a spec change, people need to know what broke and why (requirement R7). It reads the contract export (R2).
+
+```bash
+verifiable-query export App.csproj --out before.export.json            # before the change
+verifiable-query impact --old before.export.json --project App.csproj --format json
+verifiable-query impact --old before.export.json --new after.export.json --format json
+```
+
+- Contracts are paired by symbol and kind, and by clause where that is unambiguous. Each change (schema `impact@1`) is `added` or `removed`, or, decided by Z3, one of four kinds. `widened`: the old rule implies the new, so it accepts more, and code that relied on the old limit may break. `narrowed`: the new rule implies the old, so it accepts less, and old data may break. `equivalent`: both. `changed`: neither.
+- `unknown` carries a `note`. Integer division, calls, quantifiers and non-numeric values are not compared yet; they are reported, never guessed. A named constant of another type, such as `Limits.Balance`, stands for any value of its type, so a label that holds for every value holds for the real one.
+- Given the new sources, `brokenProofs` lists every proof that now fails. Each lists the changed contracts it `dependsOn`: its own, its callees', and the rules of the types it uses. File paths are relative to the project. Exit `1` when any proof broke.
+
 ### Explain, fix and describe (`explain`, `fix`, `describe`)
 
 Agents fix faster from an exact edit than from prose (requirement R15).

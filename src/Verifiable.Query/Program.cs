@@ -29,6 +29,7 @@ public static class Program
           verifiable-query data --project <path> --type <TypeName> (--rows <file.csv|.json> | --sql <query> --connection <cs>)
           verifiable-query mcp
           verifiable-query tools status [z3] | tools install [z3] [--to <dir>] [--force]
+          verifiable-query impact --old <export.json> (--new <export.json> | --project <path>)
           verifiable-query export <project-or-dir> [--out <file>] [--limit <n>] [--offset <n> | --cursor <c>]
 
         Commands:
@@ -46,6 +47,7 @@ public static class Program
           mcp               Serve every command as an MCP tool over stdio (same JSON in and out).
           tools             Show or install the pinned native tools (Z3) with checked SHA-256 checksums.
           clauses           Print a JSON report mapping each spec clause ID to the contracts and types that carry it.
+          impact            Compare two contract exports: widened / narrowed / changed, and the proofs each change breaks.
           export            Print every contract, type rule and invariant as JSON expression trees (schema verifiable-query/export@1).
 
         Options:
@@ -98,7 +100,7 @@ public static class Program
           4  tool_missing  Z3 executable could not be found.
         """;
 
-    private static readonly string[] KnownCommands = ["ask", "check-invariant", "check", "build", "list", "tools", "clauses", "pack", "fix", "explain", "describe", "data", "mcp", "export"];
+    private static readonly string[] KnownCommands = ["ask", "check-invariant", "check", "build", "list", "tools", "clauses", "pack", "fix", "explain", "describe", "data", "mcp", "export", "impact"];
 
     /// <summary>
     /// CLI entry point.
@@ -216,6 +218,8 @@ public static class Program
         string? clauseFilter = null;
         int? maxTokens = null;
         string? ruleFilter = null;
+        string? oldExport = null;
+        string? newExport = null;
         string? manifestPath = null;
         string? rowsPath = null;
         string? sqlQuery = null;
@@ -324,6 +328,12 @@ public static class Program
                 case "--rule":
                     ruleFilter = NextVal();
                     break;
+                case "--old":
+                    oldExport = NextVal();
+                    break;
+                case "--new":
+                    newExport = NextVal();
+                    break;
                 case "--rows":
                     rowsPath = NextVal();
                     break;
@@ -411,6 +421,12 @@ public static class Program
         if (command == "clauses")
         {
             return RunClauses(project ?? positionalBuildTarget, files, manifestPath, outPath, stdout, stderr);
+        }
+
+        if (command == "impact")
+        {
+            return RunImpact(oldExport, newExport, project, files, useStdin ? (readStdin?.Invoke() ?? Console.In.ReadToEnd()) : null, z3Path,
+                format, colorMode, agentMode, verbose, isRedirected, stdout, stderr);
         }
 
         if (command == "export")
@@ -834,6 +850,66 @@ public static class Program
 
         stdout.WriteLine(Render("tools install", AgentOutcome.Proved, results, null, null, allAlready));
         return (int)AgentOutcome.Proved;
+    }
+
+    /// <summary>
+    /// <c>impact</c> (requirement R7): compare the export from before a change with the one after, or with
+    /// the new sources, and sort each contract change by kind. With the sources, also list every proof that
+    /// now fails with the changes it depends on. Exit 1 when a proof broke, 3 for bad input.
+    /// </summary>
+    private static int RunImpact(
+        string? oldExport, string? newExport, string? project, IReadOnlyList<string> files, string? stdinSource, string? z3Path,
+        string format, ElmColorMode colorMode, bool agentMode, bool verbose, bool isRedirected, TextWriter stdout, TextWriter stderr)
+    {
+        int Bad(string title, string message, string hint)
+        {
+            var err = new QueryReport("impact", string.Empty, null, null, null, QueryOutcomeStatus.Error,
+                Array.Empty<MethodQueryResult>(), title, message, Location.None, hint);
+            WriteOutput("impact", err, format, colorMode, agentMode, verbose, isRedirected, stdout, stderr);
+            return ResolveExitCode(QueryOutcomeStatus.Error);
+        }
+
+        const string Example = "Example: verifiable-query impact --old before.export.json --project App.csproj --format json";
+        if (oldExport is null) return Bad("BAD IMPACT INPUT", "`impact` needs `--old <export.json>`.", Example);
+        if (newExport is null && project is null && files.Count == 0 && stdinSource is null)
+            return Bad("BAD IMPACT INPUT", "`impact` needs `--new <export.json>` or the new sources (`--project`).", Example);
+        foreach (var path in new[] { oldExport, newExport })
+        {
+            if (path is not null && !File.Exists(path)) return Bad("BAD IMPACT INPUT", $"Export file not found: `{path}`.", Example);
+        }
+
+        List<ExportEntry> before;
+        List<ExportEntry>? after = null;
+        try
+        {
+            before = ChangeImpact.Read(File.ReadAllText(oldExport));
+            if (newExport is not null) after = ChangeImpact.Read(File.ReadAllText(newExport));
+        }
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            return Bad("BAD IMPACT INPUT", $"Not a `verifiable-query export` document: {ex.Message}", Example);
+        }
+
+        if (after is not null)
+        {
+            stdout.WriteLine(ChangeImpact.ToJson(ChangeImpact.Compare(before, after, z3Path), null, indented: true));
+            return 0;
+        }
+
+        var load = WorkspaceLoader.Load(project, files, stdinSource);
+        if (load.Compilation is null || load.ErrorMessage is not null || load.CompilationErrors.Count > 0)
+        {
+            return Bad("FAILED TO LOAD SOURCES", load.ErrorMessage ?? "The new sources do not compile.", "Run `verifiable-query check` on the new sources first.");
+        }
+
+        var baseDir = project is not null
+            ? (File.Exists(project) ? Path.GetDirectoryName(Path.GetFullPath(project))! : Path.GetFullPath(project))
+            : Directory.GetCurrentDirectory();
+        after = ChangeImpact.Read(ContractExport.Document(ContractExport.Collect(load.Compilation, baseDir), int.MaxValue, 0, null, baseDir));
+        var changes = ChangeImpact.Compare(before, after, z3Path);
+        var broken = ChangeImpact.Broken(load.Compilation, changes, z3Path, baseDir);
+        stdout.WriteLine(ChangeImpact.ToJson(changes, broken, indented: true));
+        return broken.Count > 0 ? 1 : 0;
     }
 
     private static int RunExport(
