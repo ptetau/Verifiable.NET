@@ -21,6 +21,8 @@
     <IsPackable>false</IsPackable>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- The kernel must fix one answer per method (VER410, docs/manual.md section 14); every build checks it. -->
+    <VerifiableRequireOneAnswer>true</VerifiableRequireOneAnswer>
   </PropertyGroup>
 
   <ItemGroup>

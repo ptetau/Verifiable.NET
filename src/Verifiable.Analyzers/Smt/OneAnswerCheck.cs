@@ -159,7 +159,7 @@ internal static class OneAnswerCheck
         }
 
         var model = probed.GetSemanticModel(newTree);
-        var compileError = model.GetDiagnostics(probeDecl.Span).FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error);
+        var compileError = model.GetDiagnostics(probeDecl.Span).FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error && !d.IsWarningAsError);
         if (compileError is not null)
         {
             return Result(OneAnswerStatus.Inconclusive,
