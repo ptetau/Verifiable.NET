@@ -39,7 +39,7 @@ public sealed class ExplainAndFixTests
         var rules = root.GetProperty("rules").EnumerateArray().ToList();
         var ids = rules.Select(r => r.GetProperty("id").GetString()!).ToList();
 
-        foreach (var expected in new[] { "VER001", "VER005", "VER102", "VER103", "VER104", "VER107", "VER112", "VER204", "VER208", "VER301", "VER401", "VER404" })
+        foreach (var expected in new[] { "VER001", "VER005", "VER102", "VER103", "VER104", "VER107", "VER112", "VER204", "VER208", "VER301", "VER401", "VER404", "VER405", "VER406", "VER407", "VER408", "VER410", "VER411" })
             Assert.Contains(expected, ids);
         Assert.Equal(ids.OrderBy(i => i, StringComparer.Ordinal), ids);
         Assert.All(rules, r =>
@@ -95,6 +95,38 @@ public sealed class ExplainAndFixTests
 
         Assert.Contains(id, Rules(rule.Bad!));
         Assert.DoesNotContain(id, Rules(rule.Good!));
+    }
+
+    /// <summary>VER410 is found by `one-answer` (or the VerifiableRequireOneAnswer build option): open before, fixed after.</summary>
+    [Fact]
+    public void WorkedExample_VER410_IsOpenBeforeAndFixedAfter()
+    {
+        var rule = RuleCatalog.All().Single(r => r.Id == "VER410");
+        string Status(string code)
+        {
+            var file = Temp("Example.cs", "using Verifiable.Contracts;\n\n[Verifiable]\npublic static class Example\n{\n" + code + "\n}\n");
+            var (_, root) = Json("one-answer", "--file", file);
+            return root.GetProperty("procedures")[0].GetProperty("status").GetString()!;
+        }
+
+        Assert.Equal("open", Status(rule.Bad!));
+        Assert.Equal("fixed", Status(rule.Good!));
+    }
+
+    /// <summary>VER408 is found by `holes`: one hole before, none after.</summary>
+    [Fact]
+    public void WorkedExample_VER408_IsAHoleBeforeAndNotAfter()
+    {
+        var rule = RuleCatalog.All().Single(r => r.Id == "VER408");
+        int Holes(string code)
+        {
+            var file = Temp("Example.cs", "using Verifiable.Contracts;\n\n[Verifiable]\npublic static class Example\n{\n" + code + "\n}\n");
+            var (_, root) = Json("holes", "--file", file);
+            return root.GetProperty("count").GetInt32();
+        }
+
+        Assert.Equal(1, Holes(rule.Bad!));
+        Assert.Equal(0, Holes(rule.Good!));
     }
 
     [Fact]
@@ -173,7 +205,7 @@ public sealed class ExplainAndFixTests
         Assert.Equal(0, code);
         var commands = root.GetProperty("commands").EnumerateArray().ToList();
         var names = commands.Select(c => c.GetProperty("name").GetString()).ToList();
-        foreach (var n in new[] { "ask", "check", "build", "list", "pack", "fix", "explain", "describe", "tools", "data" })
+        foreach (var n in new[] { "ask", "check", "build", "list", "pack", "fix", "explain", "describe", "tools", "data", "holes", "lock", "one-answer" })
             Assert.Contains(n, names);
 
         var repo = new DirectoryInfo(AppContext.BaseDirectory);

@@ -103,6 +103,8 @@ public sealed class McpServerTests
             ("list", $"{{\"file\":[{fileJson}],\"limit\":1}}", new[] { "list", "--file", file, "--limit", "1", "--format", "json" }),
             ("explain", "{\"rules\":[\"VER102\"]}", new[] { "explain", "VER102", "--format", "json" }),
             ("describe", "{}", new[] { "describe", "--format", "json" }),
+            ("holes", $"{{\"file\":[{fileJson}]}}", new[] { "holes", "--file", file, "--format", "json" }),
+            ("one-answer", $"{{\"file\":[{fileJson}],\"symbol\":\"Rates.Weak\"}}", new[] { "one-answer", "--file", file, "--symbol", "Rates.Weak", "--format", "json" }),
             ("tools", "{\"action\":\"status\",\"tool\":\"z3\"}", new[] { "tools", "status", "z3", "--format", "json" }),
         };
 

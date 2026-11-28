@@ -74,7 +74,16 @@ public sealed class SchemaConformanceTests
         yield return ["query", new[] { "check-invariant", "--file", "{file}", "--type", "Percent", "--expr", "p => true", "--format", "json" }];
         yield return ["tools", new[] { "tools", "status", "--format", "json" }];
         yield return ["clauses", new[] { "clauses", "--project", "{dir}" }];
+        yield return ["holes", new[] { "holes", "--project", "{dir}" }];
+        yield return ["query", new[] { "holes", "/no/such/dir", "--format", "json" }];
+        yield return ["query", new[] { "lock", "/no/such/dir", "--check", "--format", "json" }];
+        yield return ["query", new[] { "one-answer", "/no/such/dir", "--format", "json" }];
+        yield return ["one-answer", new[] { "one-answer", "--file", "{file}" }];
+        yield return ["lock", new[] { "lock", "--project", "{dir}", "--out", "{dir}/conformance.lock.json" }];
         yield return ["export", new[] { "export", "--file", "{file}", "--format", "json" }];
+        yield return ["holes", new[] { "holes", "--project", "{dir}" }];
+        yield return ["one-answer", new[] { "one-answer", "--file", "{file}" }];
+        yield return ["lock", new[] { "lock", "--project", "{dir}", "--out", "{dir}/conformance.lock.json" }];
         yield return ["export", new[] { "export", "--file", "{file}", "--limit", "1", "--format", "json" }];
         yield return ["fix", new[] { "fix", "--file", "{file}", "--format", "json" }];
         yield return ["explain", new[] { "explain", "--format", "json" }];
@@ -99,6 +108,28 @@ public sealed class SchemaConformanceTests
         Assert.True(errors.Count == 0, string.Join("\n", errors) + "\n" + json);
     }
 
+    [Fact]
+    public void LockCheck_MatchesItsPublishedSchema_WhenClean_AndWhenAContractChanged()
+    {
+        var file = TempFile();
+        var dir = Path.GetDirectoryName(file)!;
+        var lockFile = Path.Combine(dir, "v.lock.json");
+        Run("lock", "--project", dir, "--out", lockFile);
+        var schema = Schema("lock");
+
+        foreach (var (expected, source) in new[] { ("proved", Source), ("refuted", Source.Replace("pct <= 100;", "pct <= 100 + 1;").Replace("pct >= 0 && pct <= 100,", "pct >= 0 && pct <= 101,")) })
+        {
+            File.WriteAllText(file, source);
+            var json = Run("lock", "--project", dir, "--out", lockFile, "--check");
+            using var doc = JsonDocument.Parse(json);
+            Assert.Equal("check", doc.RootElement.GetProperty("mode").GetString());
+            Assert.Equal(expected, doc.RootElement.GetProperty("status").GetString());
+            var errors = new List<string>();
+            Validate(doc.RootElement, schema, "$", errors);
+            Assert.True(errors.Count == 0, string.Join("\n", errors) + "\n" + json);
+        }
+    }
+
     [Theory]
     [InlineData("check")]
     [InlineData("query")]
@@ -108,6 +139,9 @@ public sealed class SchemaConformanceTests
     [InlineData("pack")]
     [InlineData("fix")]
     [InlineData("export")]
+    [InlineData("holes")]
+    [InlineData("lock")]
+    [InlineData("one-answer")]
     [InlineData("impact")]
     [InlineData("explain")]
     [InlineData("describe")]

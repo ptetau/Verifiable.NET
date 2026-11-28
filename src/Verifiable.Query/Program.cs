@@ -439,22 +439,22 @@ public static class Program
 
         if (command == "clauses")
         {
-            return RunClauses(project ?? positionalBuildTarget, files, manifestPath, outPath, stdout, stderr);
+            return WithJsonErrors(command, format, stdout, stderr, err => RunClauses(project ?? positionalBuildTarget, files, manifestPath, outPath, stdout, err));
         }
 
         if (command == "holes")
         {
-            return RunClauses(project ?? positionalBuildTarget, files, manifestPath, outPath, stdout, stderr, holes: true);
+            return WithJsonErrors(command, format, stdout, stderr, err => RunClauses(project ?? positionalBuildTarget, files, manifestPath, outPath, stdout, err, holes: true));
         }
 
         if (command == "lock")
         {
-            return RunLock(project ?? positionalBuildTarget, files, outPath, lockCheck, lockSymbols, stdout, stderr);
+            return WithJsonErrors(command, format, stdout, stderr, err => RunLock(project ?? positionalBuildTarget, files, outPath, lockCheck, lockSymbols, stdout, err));
         }
 
         if (command == "one-answer")
         {
-            return RunOneAnswer(project ?? positionalBuildTarget, files, outPath, symbolPattern, z3Path, timeoutMs, stdout, stderr);
+            return WithJsonErrors(command, format, stdout, stderr, err => RunOneAnswer(project ?? positionalBuildTarget, files, outPath, symbolPattern, z3Path, timeoutMs, stdout, err));
         }
 
         if (command == "impact")
@@ -465,7 +465,7 @@ public static class Program
 
         if (command == "export")
         {
-            return RunExport(project ?? positionalBuildTarget, files, outPath, limit, offset, stdout, stderr);
+            return WithJsonErrors(command, format, stdout, stderr, err => RunExport(project ?? positionalBuildTarget, files, outPath, limit, offset, stdout, err));
         }
 
         if (command == "build")
@@ -946,6 +946,31 @@ public static class Program
         return broken.Count > 0 ? 1 : 0;
     }
 
+    /// <summary>
+    /// Runs a command that reports input errors as plain text on standard error. With <c>--format json</c> such an
+    /// error is printed as the same <c>query</c> error document the other commands use, so an agent always gets JSON.
+    /// </summary>
+    private static int WithJsonErrors(string command, string format, TextWriter stdout, TextWriter stderr, Func<TextWriter, int> run)
+    {
+        if (!format.Equals("json", StringComparison.OrdinalIgnoreCase)) return run(stderr);
+        using var captured = new StringWriter { NewLine = "\n" };
+        var exit = run(captured);
+        var message = captured.ToString().Trim();
+        if (message.Length == 0) return exit;
+        if (exit == 3)
+        {
+            var report = new QueryReport(command, string.Empty, null, null, null, QueryOutcomeStatus.Error,
+                Array.Empty<MethodQueryResult>(), "INPUT ERROR", message, Location.None,
+                $"Check the arguments (run `verifiable-query {command} --help`).");
+            stdout.WriteLine(QueryFormatter.FormatReport(report, "json", false, false));
+        }
+        else
+        {
+            stderr.Write(message + "\n");
+        }
+        return exit;
+    }
+
     private static int RunLock(
         string? project,
         IReadOnlyList<string> files,
@@ -1005,16 +1030,21 @@ public static class Program
         }
 
         var report = OneAnswerReport.Build(load.Compilation, symbolPattern, z3Path, timeoutMs.Value);
+        var oaOutcome = report.HasOpen ? AgentOutcome.Refuted : AgentOutcome.Proved;
+        var oaJson = AgentOutput.Envelope("one-answer", "one-answer", oaOutcome, true, w =>
+        {
+            AgentOutput.RawOrNull(w, "procedures", report.Json);
+        });
         if (outPath is not null)
         {
-            File.WriteAllText(outPath, report.Json + Environment.NewLine);
+            File.WriteAllText(outPath, oaJson + "\n");
         }
         else
         {
-            stdout.WriteLine(report.Json);
+            stdout.WriteLine(oaJson);
         }
 
-        return report.HasOpen ? 1 : 0;
+        return (int)oaOutcome;
     }
 
     private static int RunExport(
@@ -1081,16 +1111,22 @@ public static class Program
                 return 3;
             }
 
+            var holeOutcome = report.HoleCount > 0 ? AgentOutcome.Refuted : AgentOutcome.Proved;
+            var holeJson = AgentOutput.Envelope("holes", "holes", holeOutcome, true, w =>
+            {
+                w.WriteNumber("count", report.HoleCount);
+                AgentOutput.RawOrNull(w, "holes", report.Json);
+            });
             if (outPath is not null)
             {
-                File.WriteAllText(outPath, report.Json + Environment.NewLine);
+                File.WriteAllText(outPath, holeJson + "\n");
             }
             else
             {
-                stdout.WriteLine(report.Json);
+                stdout.WriteLine(holeJson);
             }
 
-            return report.HoleCount > 0 ? 1 : 0;
+            return (int)holeOutcome;
         }
 
         var result = ClauseReport.Build(load.Compilation, baseDir, manifestPath);

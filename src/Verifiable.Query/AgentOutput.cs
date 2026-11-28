@@ -87,6 +87,22 @@ internal static class AgentOutput
         return text.Replace("\r\n", "\n");
     }
 
+    /// <summary>
+    /// Writes a JSON document that starts with the R12 envelope (<c>schema</c>, <c>command</c>, <c>status</c>,
+    /// <c>exitCode</c>) followed by what <paramref name="body"/> adds.
+    /// </summary>
+    public static string Envelope(string schemaName, string command, AgentOutcome outcome, bool indented, Action<Utf8JsonWriter> body) =>
+        Write(indented, w =>
+        {
+            w.WriteStartObject();
+            w.WriteString("schema", SchemaId(schemaName));
+            w.WriteString("command", command);
+            w.WriteString("status", StatusWord(outcome));
+            w.WriteNumber("exitCode", (int)outcome);
+            body(w);
+            w.WriteEndObject();
+        });
+
     public static void StringOrNull(Utf8JsonWriter w, string name, string? value)
     {
         if (value is null) w.WriteNull(name);

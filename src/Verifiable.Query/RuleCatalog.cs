@@ -168,6 +168,32 @@ internal static class RuleCatalog
             "A clause ID must be a constant string and the manifest must be readable, or the drift gate cannot work.",
             "Use a string literal for the clause ID, and write verifiable.clauses.json as {\"clauses\":[{\"id\":\"C1\",\"text\":\"...\"}]}.",
             null, null),
+        ["VER405"] = new(
+            "A locked contract is one a person signed off. If its hash changes, the code now promises something different from what was approved.",
+            "If the change is intended, review it and refresh the lock with `verifiable-query lock <project>`; otherwise restore the contract. `verifiable-query lock --check` lists every difference.",
+            null, null),
+        ["VER406"] = new(
+            "A lock entry for a member that is gone means a locked contract was deleted or renamed, so its promise silently disappeared.",
+            "Restore or rename the member back, or refresh the lock with `verifiable-query lock <project>` once the removal is approved.",
+            null, null),
+        ["VER407"] = new(
+            "A lock file the tool cannot read cannot protect anything, so a malformed one fails the build instead of being ignored.",
+            "Regenerate it with `verifiable-query lock <project>`; do not edit hashes by hand.",
+            null, null),
+        ["VER408"] = new(
+            "Spec.Hole marks a body nobody has written yet. The method is never proved, so letting it through would ship an unproved method.",
+            "Write the body so it meets the contracts (`verifiable-query holes` lists each hole with its contracts and clause text, and `pack` gives the context), then remove the Spec.Hole call.",
+            "public static int Twice(int x)\n{\n    Spec.Requires(x >= 0 && x <= 1000, \"Small inputs.\");\n    Spec.Ensures<int>(r => r == x * 2, \"Twice the input.\");\n    return Spec.Hole<int>();\n}",
+            "public static int Twice(int x)\n{\n    Spec.Requires(x >= 0 && x <= 1000, \"Small inputs.\");\n    Spec.Ensures<int>(r => r == x * 2, \"Twice the input.\");\n    return x * 2;\n}"),
+        ["VER410"] = new(
+            "When two different results both satisfy the contract, a body that passes the proof may still not be the one the spec meant. The message gives an input and both results.",
+            "Strengthen the Spec.Ensures until one result is possible for every allowed input, or mark the method [AnyValidResult(\"why\")] when several answers are really acceptable. Only checked with VerifiableRequireOneAnswer or `verifiable-query one-answer`.",
+            "public static int Price(int nights)\n{\n    Spec.Requires(nights >= 1 && nights <= 30, \"Stays are short.\");\n    Spec.Ensures<int>(r => r >= nights * 90 && r <= nights * 100, \"Within the band.\");\n    return nights * 100;\n}",
+            "public static int Price(int nights)\n{\n    Spec.Requires(nights >= 1 && nights <= 30, \"Stays are short.\");\n    Spec.Ensures<int>(r => r == nights * 100, \"A night costs 100.\");\n    return nights * 100;\n}"),
+        ["VER411"] = new(
+            "The solver could not decide whether the contract allows two results, the result type cannot be compared, or the result holds a collection. That is never counted as fixed.",
+            "Simplify the contract or split the method, raise --timeout, or state the result more exactly (for a collection, give its length and elements).",
+            null, null),
     };
 
     private static readonly Dictionary<string, (string Title, string Category, string Severity)> Extra = new(StringComparer.Ordinal)

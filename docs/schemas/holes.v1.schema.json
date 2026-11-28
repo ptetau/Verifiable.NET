@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ptetau/Verifiable.NET/docs/schemas/holes.v1.schema.json",
+  "title": "verifiable-query holes result (requirement R4), in the R12 envelope",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "command",
+    "status",
+    "exitCode",
+    "count",
+    "holes"
+  ],
+  "properties": {
+    "schema": {
+      "type": "string"
+    },
+    "command": {
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "proved",
+        "refuted",
+        "undecided",
+        "input_error",
+        "tool_missing"
+      ],
+      "description": "refuted while any Spec.Hole remains; proved when there is none."
+    },
+    "exitCode": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4
+    },
+    "count": {
+      "type": "integer"
+    },
+    "holes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "rule",
+          "symbol",
+          "signature",
+          "file",
+          "line",
+          "clause",
+          "clauseText",
+          "contracts"
+        ],
+        "properties": {
+          "rule": {
+            "type": "string"
+          },
+          "symbol": {
+            "type": "string"
+          },
+          "signature": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer"
+          },
+          "clause": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "clauseText": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "contracts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "text",
+                "because",
+                "clause"
+              ],
+              "properties": {
+                "kind": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "because": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "clause": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
