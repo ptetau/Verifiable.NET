@@ -74,6 +74,8 @@ public sealed class SchemaConformanceTests
         yield return ["query", new[] { "check-invariant", "--file", "{file}", "--type", "Percent", "--expr", "p => true", "--format", "json" }];
         yield return ["tools", new[] { "tools", "status", "--format", "json" }];
         yield return ["clauses", new[] { "clauses", "--project", "{dir}" }];
+        yield return ["export", new[] { "export", "--file", "{file}", "--format", "json" }];
+        yield return ["export", new[] { "export", "--file", "{file}", "--limit", "1", "--format", "json" }];
         yield return ["fix", new[] { "fix", "--file", "{file}", "--format", "json" }];
         yield return ["explain", new[] { "explain", "--format", "json" }];
         yield return ["describe", new[] { "describe", "--format", "json" }];
@@ -105,6 +107,7 @@ public sealed class SchemaConformanceTests
     [InlineData("clauses")]
     [InlineData("pack")]
     [InlineData("fix")]
+    [InlineData("export")]
     [InlineData("explain")]
     [InlineData("describe")]
     public void Schemas_AreVersionedAndClosed(string name)

@@ -29,6 +29,7 @@ public static class Program
           verifiable-query data --project <path> --type <TypeName> (--rows <file.csv|.json> | --sql <query> --connection <cs>)
           verifiable-query mcp
           verifiable-query tools status [z3] | tools install [z3] [--to <dir>] [--force]
+          verifiable-query export <project-or-dir> [--out <file>] [--limit <n>] [--offset <n> | --cursor <c>]
 
         Commands:
           ask               Prove or refute a boolean C# claim on a method or all methods in a type/project.
@@ -44,6 +45,8 @@ public static class Program
           data              Run the current IsValid rules and invariants over existing rows; count failures by rule and clause.
           mcp               Serve every command as an MCP tool over stdio (same JSON in and out).
           tools             Show or install the pinned native tools (Z3) with checked SHA-256 checksums.
+          clauses           Print a JSON report mapping each spec clause ID to the contracts and types that carry it.
+          export            Print every contract, type rule and invariant as JSON expression trees (schema verifiable-query/export@1).
 
         Options:
           --project <path>  Path to a .csproj file or directory containing C# sources.
@@ -73,7 +76,9 @@ public static class Program
           --stats           With `check`, add timing and proof-cache counts (not byte-stable).
           --z3 <path>       Explicit path to z3 / z3.exe executable.
           --manifest <path> Clause manifest for `clauses` (default: verifiable.clauses.json in the project directory, if present).
-          --out <file>      Write the `clauses` JSON report to a file instead of standard output.
+          --out <file>      Write the `clauses` or `export` JSON to a file instead of standard output.
+          --limit <n>       With `export`, page size when printing (default 50, at most 1000); `--out` always writes everything.
+          --offset <n>      With `export`, index of the first entry to print (`--cursor <c>` takes `page.nextCursor`).
           --verbose         Include internal SSA trace steps in proof core output.
           --limit <n>       Most items per JSON page (default: 50, max: 1000).
           --cursor <c>      Continue from `page.nextCursor` of the previous JSON result.
@@ -93,7 +98,7 @@ public static class Program
           4  tool_missing  Z3 executable could not be found.
         """;
 
-    private static readonly string[] KnownCommands = ["ask", "check-invariant", "check", "build", "list", "tools", "clauses", "pack", "fix", "explain", "describe", "data", "mcp"];
+    private static readonly string[] KnownCommands = ["ask", "check-invariant", "check", "build", "list", "tools", "clauses", "pack", "fix", "explain", "describe", "data", "mcp", "export"];
 
     /// <summary>
     /// CLI entry point.
@@ -133,8 +138,8 @@ public static class Program
             var rankedCmd = Verifiable.Analyzers.ElmSuggest.Rank(command, KnownCommands, maxResults: 2);
             var didYouMean = Verifiable.Analyzers.ElmSuggest.FormatDidYouMean(rankedCmd);
             var cmdFix = didYouMean is not null
-                ? $"{didYouMean} Supported subcommands are `ask`, `check-invariant`, `check`, `build`, `list`, and `clauses`."
-                : "Use `ask`, `check-invariant`, `check`, `build`, `list`, or `clauses` (run `verifiable-query --help`).";
+                ? $"{didYouMean} Supported subcommands are `ask`, `check-invariant`, `check`, `build`, `list`, `clauses`, and `export`."
+                : "Use `ask`, `check-invariant`, `check`, `build`, `list`, `clauses`, or `export` (run `verifiable-query --help`).";
             var errReport = new QueryReport(
                 command, string.Empty, null, null, null, QueryOutcomeStatus.Error,
                 Array.Empty<MethodQueryResult>(), "UNKNOWN COMMAND",
@@ -296,6 +301,19 @@ public static class Program
                 case "--out":
                     outPath = NextVal();
                     break;
+                case "--offset":
+                    var offsetText = NextVal();
+                    if (!int.TryParse(offsetText, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out offset))
+                    {
+                        var offErr = new QueryReport(
+                            command, string.Empty, null, null, null, QueryOutcomeStatus.Error,
+                            Array.Empty<MethodQueryResult>(), "INVALID OPTION VALUE",
+                            $"`--offset` must be a whole number from 0, not `{offsetText}`.", Location.None,
+                            "Example: --offset 50");
+                        WriteOutput(command, offErr, format, colorMode, agentMode, verbose, isRedirected, stdout, stderr);
+                        return ResolveExitCode(QueryOutcomeStatus.Error);
+                    }
+                    break;
                 case "--verbose":
                 case "-v":
                     verbose = true;
@@ -361,7 +379,7 @@ public static class Program
                     }
                     break;
                 default:
-                    if (command is "build" or "clauses" && !flag.StartsWith("-", StringComparison.Ordinal) && positionalBuildTarget is null)
+                    if (command is "build" or "clauses" or "export" && !flag.StartsWith("-", StringComparison.Ordinal) && positionalBuildTarget is null)
                     {
                         positionalBuildTarget = flag;
                         break;
@@ -393,6 +411,11 @@ public static class Program
         if (command == "clauses")
         {
             return RunClauses(project ?? positionalBuildTarget, files, manifestPath, outPath, stdout, stderr);
+        }
+
+        if (command == "export")
+        {
+            return RunExport(project ?? positionalBuildTarget, files, outPath, limit, offset, stdout, stderr);
         }
 
         if (command == "build")
@@ -811,6 +834,36 @@ public static class Program
 
         stdout.WriteLine(Render("tools install", AgentOutcome.Proved, results, null, null, allAlready));
         return (int)AgentOutcome.Proved;
+    }
+
+    private static int RunExport(
+        string? project,
+        IReadOnlyList<string> files,
+        string? outPath,
+        int limit,
+        int offset,
+        TextWriter stdout,
+        TextWriter stderr)
+    {
+        var load = WorkspaceLoader.Load(project, files, null);
+        if (load.ErrorMessage is not null || load.Compilation is null)
+        {
+            stderr.WriteLine(load.ErrorMessage ?? "Could not load C# sources. Pass a project or directory: `verifiable-query export <project-or-dir>`.");
+            return 3;
+        }
+
+        // Paths are relative to the project folder (or the current folder for --file), so the output does not depend on the machine.
+        var baseDir = project is not null
+            ? (File.Exists(project) ? Path.GetDirectoryName(Path.GetFullPath(project))! : Path.GetFullPath(project))
+            : Directory.GetCurrentDirectory();
+        var exported = ContractExport.Collect(load.Compilation, baseDir);
+        if (outPath is not null)
+        {
+            File.WriteAllText(outPath, ContractExport.Document(exported, int.MaxValue, 0, null, baseDir) + "\n", new System.Text.UTF8Encoding(false));
+        }
+
+        stdout.Write(ContractExport.Document(exported, limit, offset, outPath, baseDir) + "\n");
+        return 0;
     }
 
     private static int RunClauses(

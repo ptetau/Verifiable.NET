@@ -205,6 +205,13 @@ public sealed class VerifiableContractMetadataAttribute(
     /// Gets an optional plain-English explanation (<c>because</c> or invariant/type-alias description).
     /// </summary>
     public string? Description { get; } = description;
+
+    /// <summary>
+    /// Gets the same contract as <see cref="Expression"/> in the <c>verifiable-contracts/1</c> expression-tree format
+    /// (compact JSON; see docs/manual.md "Contract export"), so tools outside C# can read it. It is built by the
+    /// same code as <c>verifiable-query export</c>. The prover reads <see cref="Expression"/>, not this.
+    /// </summary>
+    public string? ExprTree { get; init; }
 }
 
 /// <summary>
