@@ -12,6 +12,7 @@
     "clauses",
     "unknownClauses",
     "uncoveredClauses",
+    "unfilledClauses",
     "constructsWithoutClause",
     "invalidClauses"
   ],
@@ -101,6 +102,13 @@
     },
     "uncoveredClauses": {
       "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "unfilledClauses": {
+      "type": "array",
+      "description": "Clauses that only a Spec.Hole mentions: the body is not written yet, so the clause is not covered (R4).",
       "items": {
         "type": "string"
       }

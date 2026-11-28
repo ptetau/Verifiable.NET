@@ -95,6 +95,14 @@ internal static class ClauseReport
             }
             w.WriteEndArray();
 
+            // Clauses with a Spec.Hole: someone has to write the body. A hole is a mention, not coverage.
+            w.WriteStartArray("unfilledClauses");
+            foreach (var id in withClause.Where(c => c.Kind == "hole").Select(c => c.Clause!).Distinct(StringComparer.Ordinal).OrderBy(i => i, StringComparer.Ordinal))
+            {
+                w.WriteStringValue(id);
+            }
+            w.WriteEndArray();
+
             w.WriteStartArray("constructsWithoutClause");
             if (coverage is not null)
             {
@@ -113,7 +121,7 @@ internal static class ClauseReport
 
         var json = Encoding.UTF8.GetString(ms.ToArray());
         var hasErrors = coverage is not null && (coverage.Unknown.Count > 0 || coverage.Uncovered.Count > 0) ||
-                        constructs.Any(c => c.Problem is not null);
+                        constructs.Any(c => c.Problem is not null || c.Kind == "hole");
         return new Result(json, hasErrors, null);
     }
 

@@ -18,7 +18,7 @@ A pure, dependency-free domain library (`samples/InventoryPricing`) focused on n
 - **Checked arithmetic, loops & fast-path access in [PricingEngine.cs](PricingEngine.cs):**
   - `[CheckedArithmetic]` arithmetic helpers (`TryDeductStock`, `TryAddStock`, `CombineQuantities`) are verified under Z3 32-bit BitVec overflow/underflow semantics so `int` additions and subtractions cannot wrap around.
   - `[InboundPort]` methods (`ReserveStock`, `RestockBin`, `PriceCart`) generate `*FromRaw` boundary wrappers, marshal inputs cleanly, and return `Result<T, PricingError>`.
-  - `ComputeBasisPointsShare` proves `result >= 0L && result <= amountCents` for any `BasisPoints` in `0..10_000`.
+  - `ComputeBasisPointsShare` proves `result >= 0L && result <= amountCents` for any `BasisPoints` in `0..10_000`, and fixes the exact answer `amountCents * rate / 10_000` (rounded down). `CalculateLineSubtotal` is exactly price times quantity, and `TryAddStock`, `TryDeductStock` and `ReserveStock` state exactly when they succeed and which error they report.
   - `PriceCart` sums cart lines with explicit `Spec.LoopInvariant` and `Spec.Decreases` contracts and computes subtotal, discount, tax, and grand total.
   - `[Unverifiable]` `TryReadBinStockFast` demonstrates bridging proven `WarehouseBin` bounds into a `ReadOnlySpan<int>` lookup using `bin.ReadUnchecked(...)`.
 

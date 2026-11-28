@@ -68,3 +68,7 @@ dotnet run --project src/Verifiable.Query -c Release -- ask `
 ```
 
 Each sample's README walks through its domain rules, verified methods, GalaxyCheck properties, live `verifiable-query` proof output, and a concrete **"A true failure"** counterexample showing what Z3 catches when a contract is broken.
+
+## One-answer check in CI
+
+Every sample method with a result postcondition must fix one answer: no input may have two different results that both meet the contract. CI builds the samples (`Verifiable.Samples.slnf`) with `-p:VerifiableRequireOneAnswer=true`, so an open contract is `VER410` and fails the build. `ComputeTrialBalance` is the one method marked `[AnyValidResult]`, because the contract language cannot yet state a sum over a list. Methods whose result holds a collection are reported as `VER411` warnings by design and do not fail the build. See the manual, section 14.

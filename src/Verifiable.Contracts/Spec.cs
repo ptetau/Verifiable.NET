@@ -10,6 +10,26 @@ namespace Verifiable.Contracts;
 public static class Spec
 {
     /// <summary>
+    /// Marks a method body that has not been written yet. The build always fails on it (<c>VER408</c>, Debug and Release alike),
+    /// the method is never treated as proved, and with <c>VERIFIABLE_AGENT=1</c> the build lists the hole with its signature,
+    /// contracts and clause text so an agent knows what to write. Use it as <c>return Spec.Hole&lt;T&gt;("C3");</c>.
+    /// </summary>
+    /// <typeparam name="T">Return type of the enclosing method.</typeparam>
+    /// <param name="clause">Optional ID of the spec clause the missing body implements (for example <c>"C3"</c>). It must be a constant string.</param>
+    /// <returns>Never returns: at run time it throws <see cref="InvalidOperationException"/>.</returns>
+    /// <exception cref="InvalidOperationException">Always, because the body is unfilled.</exception>
+    public static T Hole<T>(string? clause = null) =>
+        throw new InvalidOperationException(clause is null ? "Unfilled Spec.Hole" : "Unfilled Spec.Hole for clause " + clause);
+
+    /// <summary>
+    /// The statement form of <see cref="Hole{T}(string?)"/>, for methods that return <see langword="void"/>.
+    /// </summary>
+    /// <param name="clause">Optional ID of the spec clause the missing body implements (for example <c>"C3"</c>). It must be a constant string.</param>
+    /// <exception cref="InvalidOperationException">Always, because the body is unfilled.</exception>
+    public static void Hole(string? clause = null) =>
+        throw new InvalidOperationException(clause is null ? "Unfilled Spec.Hole" : "Unfilled Spec.Hole for clause " + clause);
+
+    /// <summary>
     /// Declares a method precondition that callers inside <c>[Verifiable]</c> scopes must satisfy under their dominant path condition,
     /// and that <c>[InboundPort]</c> wrappers enforce at runtime.
     /// </summary>

@@ -168,6 +168,31 @@ internal static class RuleCatalog
             "A clause ID must be a constant string and the manifest must be readable, or the drift gate cannot work.",
             "Use a string literal for the clause ID, and write verifiable.clauses.json as {\"clauses\":[{\"id\":\"C1\",\"text\":\"...\"}]}.",
             null, null),
+        ["VER405"] = new(
+            "The lock records each generated contract's hash, so a body-filling agent (or anyone) cannot weaken the spec by editing the contract it is meant to satisfy.",
+            "If the spec changed, regenerate the contract and run `verifiable-query lock <project>` to refresh verifiable.lock.json. If it did not, put the contract back as it was.",
+            null, null),
+        ["VER406"] = new(
+            "A lock entry with no member means a contract the spec asked for has gone, perhaps renamed, so nothing proves it any more.",
+            "Restore the member, or, if it was renamed or removed on purpose, run `verifiable-query lock <project>` to refresh the lock.",
+            null, null),
+        ["VER407"] = new(
+            "A lock that can't be read checks nothing, so the build stops rather than pass silently.",
+            "Regenerate it with `verifiable-query lock <project>` rather than editing it by hand.",
+            null, null),
+        ["VER408"] = new(
+            "A hole marks a body nobody has written yet. It fails the build, so an unfilled body can never ship, and it names its clause so the work list traces to the spec.",
+            "Write the body so it meets the contract, then remove the `Spec.Hole` call. `verifiable-query holes <project>` lists every hole with its contract and clause text.",
+            "public static int Double(int x)\n{\n    Spec.Requires(x >= 0 && x <= 1000, \"Small.\");\n    Spec.Ensures<int>(r => r == 2 * x, \"Twice the input.\", clause: \"C1\");\n    return Spec.Hole<int>(\"C1\");\n}",
+            "public static int Double(int x)\n{\n    Spec.Requires(x >= 0 && x <= 1000, \"Small.\");\n    Spec.Ensures<int>(r => r == 2 * x, \"Twice the input.\", clause: \"C1\");\n    return 2 * x;\n}"),
+        ["VER410"] = new(
+            "If two different results both meet a contract, a body can return either and still pass the proof, so passing doesn't mean correct. A contract that fixes one answer makes every passing body right.",
+            "Strengthen the `Spec.Ensures` until the reported input has one result. If the spec really allows any of them, mark the method `[AnyValidResult(\"why\")]`.",
+            null, null),
+        ["VER411"] = new(
+            "The one-answer check couldn't decide, so it can't vouch that the contract fixes the result.",
+            "Simplify the contract or the result type (collections can give differences that aren't real), raise `--timeout`, or mark the method `[AnyValidResult(\"why\")]` if any result is fine.",
+            null, null),
     };
 
     private static readonly Dictionary<string, (string Title, string Category, string Severity)> Extra = new(StringComparer.Ordinal)

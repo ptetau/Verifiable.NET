@@ -11,6 +11,7 @@ internal static class VerifiableDescriptors
     private const string SmtCategory = "Verifiable.SMT";
     private const string SpecQualityCategory = "Verifiable.SpecQuality";
     private const string TraceabilityCategory = "Verifiable.Traceability";
+    private const string OneAnswerCategory = "Verifiable.OneAnswer";
 
     public static readonly DiagnosticDescriptor HeapAliasingOrMutableState = new(
         id: "VER001",
@@ -189,6 +190,56 @@ internal static class VerifiableDescriptors
         title: "Migration Drops list names a field that is read or does not exist",
         messageFormat: "{0}",
         category: SmtCategory,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor OpenContract = new(
+        id: "VER410",
+        title: "Contract allows more than one result",
+        messageFormat: "{0}",
+        category: OneAnswerCategory,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor OneAnswerInconclusive = new(
+        id: "VER411",
+        title: "Could not decide whether the contract fixes one result",
+        messageFormat: "{0}",
+        category: OneAnswerCategory,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor LockedContractChanged = new(
+        id: "VER405",
+        title: "A locked contract has changed",
+        messageFormat: "{0}",
+        category: TraceabilityCategory,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        customTags: [WellKnownDiagnosticTags.CompilationEnd]);
+
+    public static readonly DiagnosticDescriptor LockedMemberMissing = new(
+        id: "VER406",
+        title: "A locked member no longer exists",
+        messageFormat: "{0}",
+        category: TraceabilityCategory,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        customTags: [WellKnownDiagnosticTags.CompilationEnd]);
+
+    public static readonly DiagnosticDescriptor InvalidLockFile = new(
+        id: "VER407",
+        title: "The contract lock file is malformed",
+        messageFormat: "{0}",
+        category: TraceabilityCategory,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        customTags: [WellKnownDiagnosticTags.CompilationEnd]);
+    public static readonly DiagnosticDescriptor UnfilledHole = new(
+        id: "VER408",
+        title: "Spec.Hole marks a body that is not written yet",
+        messageFormat: "{0}",
+        category: TraceabilityCategory,
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 

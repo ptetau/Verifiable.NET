@@ -15,7 +15,7 @@ A full-stack todo board (`TodoApp.Shared` + Blazor WebAssembly `TodoApp.Client` 
   - `TodoBoard.IsConsistent`: `Items.Count == ActiveCount.Value + CompletedCount.Value + DeletedCount.Value && NextId.Value == Items.Count + 1` (*"Total stored items must equal the sum of active, completed, and deleted counts and match NextId - 1."*).
 - **Verified operations in [TodoEngine.cs](TodoApp.Shared/TodoEngine.cs):**
   - `[InboundPort]` entrypoints (`Add`, `Complete`, `Delete`, `Rename`, `Reopen`) generate safe boundary wrappers (`AddFromRaw`, etc.) that validate external HTTP/UI primitives and return `TodoTransition`, preserving `TodoBoard.IsConsistent` on every path.
-  - `CountItemsByStatus` iterates with explicit `Spec.LoopInvariant` and `Spec.Decreases` contracts, proving loop safety and termination.
+  - `CountItemsByStatus` has a contract that fixes one answer: the result is exactly `items.Count(item => item.Status == status)` (checked by the one-answer check, which CI runs on every sample).
 - **End-to-end linear obligations (`[MustConsume]`):**
   - Submitting a UI action (`TodoUiEngine.OnSubmitAdd`, `OnSubmitComplete`, `OnSubmitDelete`, `OnSubmitRename`, `OnSubmitReopen`) returns an `UnsentTodoCommand` wrapper consumed across the HTTP boundary.
   - Client dispatch ([TodoCommandDispatcher.cs](TodoApp.Client/TodoCommandDispatcher.cs) `DispatchAsync`) and server persistence ([SqliteTodoRepository.cs](TodoApp.Server/SqliteTodoRepository.cs) `CommitAsync`) carry `[ConsumesObligation]` over `[MustConsume]` tokens (`PendingTodoCommit`), while [TodoUiEngine](TodoApp.Shared/TodoEngine.cs) settles client UI state via `OnCommitConfirmed` and `OnCommitFailed`.

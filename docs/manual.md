@@ -345,7 +345,7 @@ Nearest attribute wins: a method `[Unverifiable]` overrides a class `[Verifiable
 
 ---
 
-## 10. Diagnostic Reference (`VER001`–`VER404`)
+## 10. Diagnostic Reference (`VER001`–`VER411`)
 
 | Code | Banner Title | What Happened & Typical Fix |
 | --- | --- | --- |
@@ -372,6 +372,12 @@ Nearest attribute wins: a method `[Unverifiable]` overrides a class `[Verifiable
 | `VER402` | `UNCOVERED CLAUSE` | A clause in the manifest has no contract, type alias, refinement or invariant in this project that names it. Reported at the clause's entry in the manifest. Default severity: `Error`. |
 | `VER403` | `MISSING CLAUSE ID` | With a manifest present, a contract or constrained type in `[Verifiable]` scope has no clause ID. One warning per construct. |
 | `VER404` | `INVALID CLAUSE` | A `clause` is not a constant string, or is empty or contains whitespace; or the manifest itself is malformed (bad JSON, empty, whitespace or duplicate ID). Reported even without a manifest. Default severity: `Error`. |
+| `VER410` | `CONTRACT ALLOWS MORE THAN ONE RESULT` | Only with `<VerifiableRequireOneAnswer>true</VerifiableRequireOneAnswer>`. For a `[Verifiable]` method with a `Spec.Ensures`, Z3 found an input where two different results both meet the contract, so a body that passes the proof may not be the one intended. The message gives the input and the two results. Mark the method `[AnyValidResult("why")]` if several answers are really acceptable. Default severity: `Error`. See section 14. |
+| `VER411` | `COULD NOT TELL IF THE CONTRACT FIXES ONE RESULT` | Only with `VerifiableRequireOneAnswer`. Z3 could not decide, the result type cannot be compared, or the result holds a collection so the difference found may not be real. Default severity: `Warning`. |
+| `VER405` | `LOCKED CONTRACT CHANGED` | A member listed in `verifiable.lock.json` has a contract (leading `Spec.*` block, parameters, return type, constraint attributes) whose hash differs from the lock. The message names the member and clause and shows both hashes. Reported at the contract block. Default severity: `Error`. |
+| `VER406` | `LOCKED MEMBER MISSING` | A lock entry names a member that no longer exists in the project (renamed, moved or deleted). Reported at the entry in the lock file. Default severity: `Error`. |
+| `VER407` | `INVALID CONTRACT LOCK` | `verifiable.lock.json` is malformed: bad JSON, wrong or missing `version`, duplicate symbol, or a hash that is not `sha256:` plus 64 lowercase hex digits. Default severity: `Error`. |
+| `VER408` | `HOLE` | A `Spec.Hole` marks a body that is not written yet. One error per hole, at the call, naming the method and the clause (with its manifest text if there is one). Always an error, in Debug and Release. The method is never proved. See section 12, Holes. |
 
 ### Integer overflow
 
@@ -459,6 +465,8 @@ All of `Requires`, `RequiresWhen`, `Ensures`, `EnsuresWhen`, `LoopInvariant` and
 
 IDs must not be empty, must not contain whitespace, and must be unique; they are compared exactly (case-sensitive). `text` is optional. With a manifest the build reports `VER401` (unknown clause), `VER402` (clause with no construct) and `VER403` (construct in `[Verifiable]` scope with no clause). Without a manifest only `VER404` (an unusable ID) can appear, so existing projects see no change. A malformed manifest is a `VER404` error at the file.
 
+The NuGet package adds `verifiable.clauses.json` (and `verifiable.lock.json`) from the project folder to `AdditionalFiles` on its own, unless the project already lists a file of that name, so the `<AdditionalFiles>` line above is optional.
+
 **Limits.** `VER402` counts constructs in the current project only. A clause covered in another project must be listed only in that project's manifest. Generated code is not checked.
 
 **The JSON report.** Analyzers cannot write files, so the report comes from the query tool:
@@ -469,6 +477,69 @@ verifiable-query clauses <project-or-dir> [--manifest verifiable.clauses.json] [
 
 It prints `{ "clauses": [ { "id", "text", "constructs": [ { "kind", "symbol", "because", "file", "line" } ] } ], "unknownClauses", "uncoveredClauses", "constructsWithoutClause", "invalidClauses" }`, sorted by ID, then symbol, then line. Without `--manifest` it uses `verifiable.clauses.json` in the project folder if there is one. Exit code `0` when every clause is covered and none is unknown or invalid, `1` otherwise, `3` for a load error or malformed manifest.
 
+### Contract lock
+
+Contracts sit at the top of the method body, so whoever fills in the body edits the same method that holds the spec. The contract lock stops them weakening a contract until the proof passes. The spec pipeline (the generator) records a hash of each generated member's contract in `verifiable.lock.json`; the build fails if any locked contract later changes.
+
+```json
+{
+  "version": 1,
+  "locked": [
+    { "symbol": "M:Bookings.Schedule.Book(Bookings.Schedule,Bookings.Booking)", "hash": "sha256:9f2c...", "clause": "C3" }
+  ]
+}
+```
+
+`symbol` is the member's documentation comment ID. `hash` is `sha256:` and 64 lowercase hex digits. `clause` is optional and only used in messages. Keep the entries sorted by symbol. The file is an `AdditionalFiles` item matched by name (the NuGet package adds it from the project folder automatically). Without a lock file nothing is checked.
+
+**What is hashed.** The syntax is stripped of comments and whitespace and re-spaced, so reformatting or editing comments never breaks the lock, but any token change does:
+
+- A method, constructor or operator: return type, type parameters and constraints, the full parameter list (names, types, defaults), every `Spec.*` call in the leading contract block in order (condition, `because`, `clause`), and `[TypeAlias]`, `[Refined]` and `[Invariant]` attributes. A method marked `[Invariant]` also contributes its body, because there the body is the predicate.
+- A property: its type and the leading contract block of each accessor.
+- A type: its `[TypeAlias]`, `[Refined]` and `[Invariant]` attributes (predicate, reason, `Clause`), the `IsValid` method of an alias or refinement, and members marked `[Invariant]`, across all parts of a partial type.
+
+The method body after the contract block (including `Spec.LoopInvariant` and `Spec.Decreases`) stays free. Changing a parameter type or adding a parameter changes the documentation ID; when exactly one other overload of that name exists the build reports it as a changed contract (`VER405`), otherwise the member counts as missing (`VER406`).
+
+| Diagnostic | Meaning |
+| --- | --- |
+| `VER405` | A locked contract changed. Names the member and clause, shows expected and actual hash, points at the contract block. |
+| `VER406` | A locked member no longer exists. Points at the lock entry. |
+| `VER407` | The lock file is malformed (bad JSON, duplicate symbol, bad hash, bad version). |
+
+**The CLI.** The pipeline writes the lock after it emits code:
+
+```
+verifiable-query lock <project-or-dir> [--out verifiable.lock.json] [--symbols <pattern>]
+verifiable-query lock <project-or-dir> --check [--out verifiable.lock.json] [--symbols <pattern>]
+```
+
+Without `--check` it writes the lock for every member that has a contract (sorted, deterministic, same hashes the analyzer computes). With `--symbols` (a documentation ID or display name, `*` as wildcard, repeatable) it refreshes only the matching entries and keeps the rest. With `--check` it prints `{ "ok", "locked", "changed": [ { "symbol", "display", "clause", "expected", "actual", "file", "line" } ], "missing": [...], "unlocked": [...] }` and exits `1` on any change or missing member (`unlocked` lists contracts not in the lock and is informational). Exit `3` for a load error, a missing lock with `--check`, or a malformed lock.
+
+**Limits.** The lock is only as strong as who can write it: keep `verifiable.lock.json` out of the body author's reach (for example a CODEOWNERS rule). The CLI skips generated-looking files (`.g.cs`, `<auto-generated>`) when listing members to lock. The match of `Spec.*` calls is syntactic (`Spec.Requires(...)`, `Verifiable.Contracts.Spec.Requires(...)`).
+### Holes: bodies not written yet
+
+A hole marks a body the LLM still has to write. `throw new NotImplementedException()` breaks the no-throw rule, and an empty body gives a misleading proof failure; a hole does neither:
+
+```csharp
+public static Result<Schedule, BookingError> Book(Schedule s, Booking b)
+{
+    Spec.Ensures<Result<Schedule, BookingError>>(r => r.IsSuccess == !s.Overlaps(b), "No double booking.", clause: "C3");
+    return Spec.Hole<Result<Schedule, BookingError>>("C3");
+}
+```
+
+A `void` method uses the statement form, `Spec.Hole("C3");`. The `clause` argument is optional, must be a constant, and is checked like any other clause ID (`VER401`, `VER404`).
+
+- **It compiles, and fails the build.** Every hole is a `VER408` error, in Debug and Release alike: `HOLE: method `Schedule.Book(Schedule, Booking)` has an unfilled body for clause C3: <clause text>`. At run time `Spec.Hole` throws `InvalidOperationException("Unfilled Spec.Hole for clause C3")`; the analyzer does not report `VER005` for it.
+- **It is never proved.** A method that contains a hole is skipped by the prover: none of its contracts is checked, nothing is reported as proved, and `verifiable-query ask` on it is an error (exit `3`), not a proof. Callers of the method still use its contract as usual.
+- **A hole is a mention, not coverage.** It does not satisfy `VER402`. In the `clauses` report it appears as a construct of kind `hole`, and its clause is listed in `unfilledClauses`.
+- **The work list.** With `VERIFIABLE_AGENT=1`, each `VER408` message ends with one line, `<verifiable-hole>{...}</verifiable-hole>`. `verifiable-query holes <project-or-dir> [--manifest <path>] [--out <file>]` prints the same records as a JSON array in file and line order (`[]` when there are none). Exit code `1` if there is any hole, `0` if none, `3` for a load error. Each record is:
+
+```json
+{"rule":"VER408","symbol":"M:Bookings.Schedule.Book(Bookings.Schedule,Bookings.Booking)","signature":"public static Result<Schedule, BookingError> Book(Schedule s, Booking b)","file":"Bookings.cs","line":12,"clause":"C3","clauseText":"A booking never overlaps an existing one.","contracts":[{"kind":"Ensures","text":"Spec.Ensures<...>(r => ..., \"No double booking.\", clause: \"C3\")","because":"No double booking.","clause":"C3"}]}
+```
+
+`symbol` is the documentation ID. `clause` and `clauseText` are `null` when the hole has no clause or there is no manifest. `contracts` are the `Spec.*` calls in the method's leading contract block, in order, with their `because` and `clause`.
 
 ## 13. Contract export (`verifiable-query export`)
 
@@ -519,6 +590,7 @@ The format is **`verifiable-query/export@1`**, described by the JSON Schema [`do
 | `cast` | `operand` | `(T)x` (`type` is the target type) |
 | `cond` | `test`, `then`, `else` | `a ? b : c` |
 | `forall`, `exists` | `variable`, `from`, `to`, `body` | `Spec.ForAll(from, to, variable => body)`; `from` inclusive, `to` exclusive |
+| `lambda` | `variable`, `body` | `x => body`, such as the predicate of `items.Count(x => ...)` (a call argument) |
 | `member` | `name`, `target` | `target.Name` |
 | `index` | `target`, `index` | `xs[i]` |
 | `call` | `method` (`Type.Name`), `target` (instance calls, else `null`), `args` | a method call |
@@ -530,3 +602,30 @@ The format is **`verifiable-query/export@1`**, described by the JSON Schema [`do
 Patterns become ordinary predicates: `value is { Length: >= 1 and <= 100 }` is `and(notNull(value), and(ge(Length, 1), le(Length, 100)))`.
 
 **Same trees in the cross-assembly metadata.** The `[assembly: VerifiableContractMetadata(...)]` attribute that `ContractMetadataGenerator` emits has a property `ExprTree` with the same expression tree (compact JSON, same `op` nodes) for each exported contract. Both come from one builder, `src/Verifiable.Analyzers/ContractTree.cs`, compiled into the generators and the query tool, so they cannot drift. The attribute keeps its C# `Expression`, which the prover reads; `ExprTree` is for other tools. In the metadata the `When` forms are one `implies` node (the export keeps `guard` separate), `Body` entries (a helper's definition) appear only there, and `[MapTo]` metadata has no `ExprTree`.
+
+## 14. One-answer check (`[AnyValidResult]`, `VerifiableRequireOneAnswer`)
+
+A weak contract lets a generated body pick any answer and the proof still passes. The one-answer check asks Z3, for each method with a `Spec.Ensures`: is there an input where two different results both meet the contract (and the `Spec.Requires`)? If not, the contract is **fixed**: any body that passes is correct. If so, it is **open**, and the gap goes back to the spec author as a question.
+
+```
+verifiable-query one-answer <project-or-dir> [--out report.json] [--symbol pattern] [--timeout ms]
+```
+
+It prints a JSON array sorted by symbol. Each entry has `symbol` and `status`:
+
+| `status` | Meaning |
+| --- | --- |
+| `fixed` | One answer for every input. |
+| `open` | Not fixed. `input` gives the parameter values and `results` the two different results that both meet the contract. |
+| `openAllowed` | Open, but the method is marked `[AnyValidResult("why")]`; `reason` is the text. `input` and `results` are still shown. |
+| `inconclusive` | Z3 timed out, the result type cannot be compared, or it holds a collection (the solver's collection model has state nobody can observe, so a difference may not be real). `reason` says which; `input` and `results` are shown when a difference was found. |
+| `noContract` | No `Spec.Ensures` on the result, so there is nothing to check. Void methods are skipped. |
+
+`clauses` lists the clause IDs on the method's `Spec.Ensures`. `--symbol` takes a substring of `Type.Method` or a `*` glob. Exit code `0` when no method is open and unmarked, `1` when one is, `3` for a load or compile error. Results are compared structurally for ints, bools, decimals, strings, records and tuples. A `Result<T, TError>` is the same answer when both succeed with equal values or both fail with equal errors. Only the return value is checked, not `out` parameters or state.
+
+```csharp
+[AnyValidResult("Any free slot is fine; the caller does not care which.")]
+public static int PickSlot(int n) { ... }
+```
+
+**Build option.** The check can be slow, so it is off by default. Set `<VerifiableRequireOneAnswer>true</VerifiableRequireOneAnswer>` (or `-p:VerifiableRequireOneAnswer=true`, for example in CI) and the Z3 analyzer runs it for each `[Verifiable]` method with a `Spec.Ensures`: an unmarked open method is `VER410` (error, with the counterexample), an undecided one is `VER411` (warning). A method that is `fixed` or marked produces nothing. CI runs this on the samples (`dotnet build Verifiable.Samples.slnf -p:VerifiableRequireOneAnswer=true --no-incremental`), so every sample method with a result postcondition is `fixed`, or marked, or a `VER411` warning for a collection result. `src/Verifiable.Core` sets the property in its own project file, so every build of the kernel runs the check (and, with warnings as errors, a `VER411` would stop that build); all its methods fix one answer. Do not set the property on the whole solution: other projects have open methods.

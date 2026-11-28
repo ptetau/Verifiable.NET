@@ -948,6 +948,104 @@ public sealed class QueryTests
         }
     }
 
+    private const string HoleSource = """
+        using Verifiable.Contracts;
+
+        namespace Bookings;
+
+        [Verifiable]
+        public static class Schedule
+        {
+            public static int Book(int start, int end)
+            {
+                Spec.Requires(start >= 0 && end <= 1000 && start < end, "In range.", clause: "C3");
+                Spec.Ensures<int>(r => r > 0, "Positive length.", clause: "C3");
+                return Spec.Hole<int>("C3");
+            }
+
+            public static int Zed(int x)
+            {
+                Spec.Requires(x > 0 && x < 9, "Small.");
+                return Spec.Hole<int>();
+            }
+        }
+        """;
+
+    [Fact]
+    public void Holes_ListsRecordsAsJsonArray_WithClauseText()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "verifiable-holes-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "Bookings.cs"), HoleSource);
+            File.WriteAllText(Path.Combine(dir, "verifiable.clauses.json"), """
+                { "clauses": [ { "id": "C3", "text": "Never double booked." } ] }
+                """);
+
+            var (code, stdout, stderr) = RunCli(["holes", dir]);
+            Assert.Equal(1, code);
+            Assert.True(string.IsNullOrWhiteSpace(stderr), stderr);
+
+            using var doc = JsonDocument.Parse(stdout);
+            var holes = doc.RootElement.EnumerateArray().ToList();
+            Assert.Equal(2, holes.Count);
+            Assert.Equal("M:Bookings.Schedule.Book(System.Int32,System.Int32)", holes[0].GetProperty("symbol").GetString());
+            Assert.Equal("public static int Book(int start, int end)", holes[0].GetProperty("signature").GetString());
+            Assert.Equal("Bookings.cs", holes[0].GetProperty("file").GetString());
+            Assert.Equal(12, holes[0].GetProperty("line").GetInt32());
+            Assert.Equal("C3", holes[0].GetProperty("clause").GetString());
+            Assert.Equal("Never double booked.", holes[0].GetProperty("clauseText").GetString());
+            Assert.Equal(2, holes[0].GetProperty("contracts").GetArrayLength());
+            Assert.Equal(JsonValueKind.Null, holes[1].GetProperty("clause").ValueKind);
+            Assert.Equal(JsonValueKind.Null, holes[1].GetProperty("clauseText").ValueKind);
+
+            // The clauses report lists C3 as unfilled; its real contracts still cover it.
+            var (_, clausesJson, _) = RunCli(["clauses", dir]);
+            using var report = JsonDocument.Parse(clausesJson);
+            Assert.Equal(["C3"], report.RootElement.GetProperty("unfilledClauses").EnumerateArray().Select(e => e.GetString()!).ToArray());
+            Assert.Empty(report.RootElement.GetProperty("uncoveredClauses").EnumerateArray());
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Holes_NoHoles_EmptyArrayAndExitZero_ManifestLessWorks()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "verifiable-holes-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "A.cs"), "public class A { }");
+            var (code, stdout, _) = RunCli(["holes", dir]);
+            Assert.Equal(0, code);
+            Assert.Equal("[]", stdout.Trim());
+
+            File.WriteAllText(Path.Combine(dir, "Bookings.cs"), HoleSource);
+            var (code2, stdout2, _) = RunCli(["holes", dir]);
+            Assert.Equal(1, code2);
+            using var doc = JsonDocument.Parse(stdout2);
+            Assert.Equal(JsonValueKind.Null, doc.RootElement[0].GetProperty("clauseText").ValueKind);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Ask_OnMethodWithHole_IsAnErrorNotProved()
+    {
+        var (code, stdout, _) = RunCli([
+            "ask", "--format", "json", "--stdin", "--target", "Schedule.Book", "--assert", "result => result > 0"], HoleSource);
+        Assert.Equal(3, code);
+        Assert.Contains("HOLE", stdout);
+        Assert.DoesNotContain("\"proved\"", stdout);
+    }
+
     [Fact]
     public void Clauses_MalformedManifest_IsAnError()
     {
@@ -960,6 +1058,164 @@ public sealed class QueryTests
             var (code, _, stderr) = RunCli(["clauses", dir]);
             Assert.Equal(3, code);
             Assert.Contains("more than once", stderr);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    private const string LockSource = """
+        using Verifiable.Contracts;
+
+        namespace Bookings;
+
+        [TypeAlias<decimal>("Prices are never negative", Clause = "C1")]
+        public readonly partial record struct Price
+        {
+            public static bool IsValid(decimal value) => value >= 0m;
+        }
+
+        [Verifiable]
+        public static class Schedule
+        {
+            public static int Length(int start, int end)
+            {
+                Spec.Requires(start >= 0 && end <= 1000 && start <= end, "Times are in range.", clause: "C2");
+                Spec.Ensures<int>(r => r >= 0, "Non-negative.", clause: "C2");
+                return end - start;
+            }
+
+            public static int Twice(int x)
+            {
+                Spec.Requires(x >= 0 && x < 1000, "Small.");
+                return x * 2;
+            }
+
+            public static int NoContract(int x) => x;
+        }
+        """;
+
+    [Fact]
+    public void Lock_WriteThenCheck_RoundTrips_AndIsDeterministic()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "verifiable-lock-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "Bookings.cs"), LockSource);
+            var lockFile = Path.Combine(dir, "verifiable.lock.json");
+
+            var (code, stdout, stderr) = RunCli(["lock", dir]);
+            Assert.Equal(0, code);
+            Assert.True(string.IsNullOrWhiteSpace(stderr), stderr);
+            Assert.Contains("Locked 3 member(s)", stdout);
+
+            var first = File.ReadAllText(lockFile);
+            using (var doc = JsonDocument.Parse(first))
+            {
+                Assert.Equal(1, doc.RootElement.GetProperty("version").GetInt32());
+                var entries = doc.RootElement.GetProperty("locked").EnumerateArray().ToList();
+                Assert.Equal(
+                    ["M:Bookings.Schedule.Length(System.Int32,System.Int32)", "M:Bookings.Schedule.Twice(System.Int32)", "T:Bookings.Price"],
+                    entries.Select(e => e.GetProperty("symbol").GetString()!).ToArray());
+                Assert.Equal("C2", entries[0].GetProperty("clause").GetString());
+                Assert.False(entries[1].TryGetProperty("clause", out _));
+                Assert.Equal("C1", entries[2].GetProperty("clause").GetString());
+                Assert.All(entries, e => Assert.Matches("^sha256:[0-9a-f]{64}$", e.GetProperty("hash").GetString()!));
+            }
+
+            // Writing again gives the same bytes.
+            RunCli(["lock", dir]);
+            Assert.Equal(first, File.ReadAllText(lockFile));
+
+            var (checkCode, checkOut, _) = RunCli(["lock", dir, "--check"]);
+            Assert.Equal(0, checkCode);
+            using (var doc = JsonDocument.Parse(checkOut))
+            {
+                Assert.True(doc.RootElement.GetProperty("ok").GetBoolean());
+                Assert.Empty(doc.RootElement.GetProperty("changed").EnumerateArray());
+                Assert.Empty(doc.RootElement.GetProperty("missing").EnumerateArray());
+            }
+
+            // A comment and a body change are free.
+            File.WriteAllText(Path.Combine(dir, "Bookings.cs"), LockSource.Replace("return x * 2;", "// fine\n        return x + x;"));
+            Assert.Equal(0, RunCli(["lock", dir, "--check"]).ExitCode);
+
+            // Weakening a contract is reported, with the clause and both hashes.
+            File.WriteAllText(Path.Combine(dir, "Bookings.cs"), LockSource.Replace("start <= end", "start <= end + 5"));
+            var (badCode, badOut, _) = RunCli(["lock", dir, "--check"]);
+            Assert.Equal(1, badCode);
+            using (var doc = JsonDocument.Parse(badOut))
+            {
+                Assert.False(doc.RootElement.GetProperty("ok").GetBoolean());
+                var changed = Assert.Single(doc.RootElement.GetProperty("changed").EnumerateArray());
+                Assert.Equal("Bookings.Schedule.Length(int, int)", changed.GetProperty("display").GetString());
+                Assert.Equal("C2", changed.GetProperty("clause").GetString());
+                Assert.NotEqual(changed.GetProperty("expected").GetString(), changed.GetProperty("actual").GetString());
+                Assert.Equal("Bookings.cs", changed.GetProperty("file").GetString());
+                Assert.Equal(16, changed.GetProperty("line").GetInt32());
+            }
+
+            // A deleted member is reported as missing; a new contract as unlocked.
+            File.WriteAllText(Path.Combine(dir, "Bookings.cs"), LockSource.Replace("Twice(", "Thrice(").Replace("NoContract(int x) => x;", "Other(int x) { Spec.Requires(x > 0); return x; }"));
+            var (missCode, missOut, _) = RunCli(["lock", dir, "--check"]);
+            Assert.Equal(1, missCode);
+            using (var doc = JsonDocument.Parse(missOut))
+            {
+                Assert.Equal("M:Bookings.Schedule.Twice(System.Int32)", Assert.Single(doc.RootElement.GetProperty("missing").EnumerateArray()).GetProperty("symbol").GetString());
+                Assert.Equal(2, doc.RootElement.GetProperty("unlocked").GetArrayLength());
+            }
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Lock_SymbolsPattern_RefreshesOnlyMatchingEntries()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "verifiable-lock-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "Bookings.cs"), LockSource);
+            var lockFile = Path.Combine(dir, "custom.lock.json");
+            Assert.Equal(0, RunCli(["lock", dir, "--out", lockFile]).ExitCode);
+
+            File.WriteAllText(Path.Combine(dir, "Bookings.cs"), LockSource.Replace("start <= end", "start < end").Replace("x < 1000", "x < 10"));
+            Assert.Equal(0, RunCli(["lock", dir, "--out", lockFile, "--symbols", "*Schedule.Length*"]).ExitCode);
+
+            var (code, stdout, _) = RunCli(["lock", dir, "--out", lockFile, "--check"]);
+            Assert.Equal(1, code);
+            using var doc = JsonDocument.Parse(stdout);
+            var changed = Assert.Single(doc.RootElement.GetProperty("changed").EnumerateArray());
+            Assert.Equal("M:Bookings.Schedule.Twice(System.Int32)", changed.GetProperty("symbol").GetString());
+            Assert.Equal(3, doc.RootElement.GetProperty("locked").GetInt32());
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Lock_CheckWithoutOrWithMalformedLock_IsALoadError()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "verifiable-lock-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "A.cs"), "public class A { }");
+            var (missing, _, missingErr) = RunCli(["lock", dir, "--check"]);
+            Assert.Equal(3, missing);
+            Assert.Contains("not found", missingErr);
+
+            File.WriteAllText(Path.Combine(dir, "verifiable.lock.json"), "{ nope");
+            var (bad, _, badErr) = RunCli(["lock", dir, "--check"]);
+            Assert.Equal(3, bad);
+            Assert.Contains("not valid JSON", badErr);
         }
         finally
         {

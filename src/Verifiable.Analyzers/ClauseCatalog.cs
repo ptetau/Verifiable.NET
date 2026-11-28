@@ -31,7 +31,7 @@ internal sealed class ClauseConstruct
         NeedsClause = needsClause;
     }
 
-    /// <summary><c>requires</c>, <c>ensures</c>, <c>loopInvariant</c>, <c>decreases</c>, <c>typeAlias</c>, <c>refined</c> or <c>invariant</c>.</summary>
+    /// <summary><c>requires</c>, <c>ensures</c>, <c>loopInvariant</c>, <c>decreases</c>, <c>hole</c>, <c>typeAlias</c>, <c>refined</c> or <c>invariant</c>.</summary>
     public string Kind { get; }
 
     /// <summary>The method, type or property that carries the construct.</summary>
@@ -103,6 +103,7 @@ internal static class ClauseCatalog
             "Ensures" or "EnsuresWhen" => "ensures",
             "LoopInvariant" => "loopInvariant",
             "Decreases" => "decreases",
+            "Hole" => "hole",
             _ => null,
         };
         if (kind is null)
@@ -116,11 +117,12 @@ internal static class ClauseCatalog
             return null;
         }
 
+        var isHole = kind == "hole";
         var becauseOrdinal = SpecCallArguments.BecauseOrdinal(method.Name);
-        var because = ConstantString(FindArg(inv, becauseOrdinal));
+        var because = isHole ? null : ConstantString(FindArg(inv, becauseOrdinal));
         string? clause = null;
         string? problem = null;
-        var clauseArg = FindArg(inv, becauseOrdinal + 1);
+        var clauseArg = FindArg(inv, SpecCallArguments.ClauseOrdinal(method.Name));
         if (clauseArg is not null && !clauseArg.IsImplicit)
         {
             var value = clauseArg.Value;
@@ -266,7 +268,8 @@ internal static class ClauseCatalog
     {
         var ids = new HashSet<string>(manifest.Clauses.Select(c => c.Id), StringComparer.Ordinal);
         var all = constructs.ToList();
-        var used = new HashSet<string>(all.Where(c => c.Clause is not null).Select(c => c.Clause!), StringComparer.Ordinal);
+        // A hole is a mention, not coverage: the clause has no real code behind it yet.
+        var used = new HashSet<string>(all.Where(c => c.Clause is not null && c.Kind != "hole").Select(c => c.Clause!), StringComparer.Ordinal);
         var unknown = all.Where(c => c.Clause is not null && !ids.Contains(c.Clause)).OrderBy(SortKey, StringComparer.Ordinal).ToList();
         var uncovered = manifest.Clauses.Where(c => !used.Contains(c.Id)).ToList();
         var without = all.Where(c => c.Clause is null && c.Problem is null && c.NeedsClause).OrderBy(SortKey, StringComparer.Ordinal).ToList();
@@ -342,7 +345,7 @@ internal static class ClauseCatalog
     private static string? ConstantString(IArgumentOperation? arg) =>
         arg is not null && arg.Value.ConstantValue is { HasValue: true, Value: string s } ? s : null;
 
-    private static bool IsGeneratedFile(SyntaxTree tree)
+    internal static bool IsGeneratedFile(SyntaxTree tree)
     {
         var path = tree.FilePath ?? string.Empty;
         if (path.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase) ||

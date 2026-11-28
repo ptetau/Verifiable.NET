@@ -79,6 +79,7 @@ public sealed class ExplainAndFixTests
     [InlineData("VER113", false)]
     [InlineData("VER204", false)]
     [InlineData("VER205", false)]
+    [InlineData("VER408", true)]
     public void WorkedExamples_TriggerTheirRuleBeforeAndNotAfter(string id, bool wrapInClass)
     {
         var rule = RuleCatalog.All().Single(r => r.Id == id);

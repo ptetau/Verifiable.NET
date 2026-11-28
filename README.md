@@ -173,6 +173,14 @@ Tag contracts and constrained types with a clause ID (`Spec.Requires(..., clause
 
 Tag contracts and constrained types with a clause ID (`Spec.Requires(..., clause: "C1")`, `[TypeAlias<decimal>("...", Clause = "C1")]`), list the clauses in `verifiable.clauses.json`, and the build fails on a clause with no code (`VER402`) or an unknown ID (`VER401`), and warns on code with no clause (`VER403`). `verifiable-query clauses <project>` prints the clause-to-code map as JSON. See [the manual](docs/manual.md#12-clause-ids-and-coverage-clause-verifiableclausesjson).
 
+**One-answer check.** A weak contract lets the code pick any answer and the proof still passes. `verifiable-query one-answer <project>` asks Z3 whether two different results can both meet each contract and reports `fixed`, `open` (with the input and the two results) or `inconclusive`. Mark methods where several answers are fine with `[AnyValidResult("why")]`; build with `-p:VerifiableRequireOneAnswer=true` to make an unmarked open method an error (`VER410`). See [the manual](docs/manual.md#13-one-answer-check-anyvalidresult-verifiablerequireoneanswer).
+
+---
+
+### 9. "Mark a body the LLM still has to write"
+
+`return Spec.Hole<T>("C3");` (or the statement `Spec.Hole("C3");` in a `void` method) compiles but always fails the build with `VER408`, so an unwritten body never passes as proved. With `VERIFIABLE_AGENT=1` the build lists each hole with its signature, contracts and clause text, and `verifiable-query holes <project>` prints the same work list as JSON. See [the manual](docs/manual.md#holes-bodies-not-written-yet).
+
 ---
 
 ## Quick Start
