@@ -40,7 +40,7 @@ jobs:
       - name: Test (GalaxyCheck + Roslyn + SQLite Fault Injection)
         run: dotnet test Verifiable.NET.sln -c Release --no-build --verbosity normal
 
-      - name: One-answer check (samples, must be fresh: --no-incremental)
+      - name: "One-answer check (samples; --no-incremental so it always runs)"
         run: dotnet build Verifiable.Samples.slnf -c Release --no-restore --no-incremental -m:1 -p:VerifiableRequireOneAnswer=true
 
   verify-windows:
@@ -73,7 +73,7 @@ jobs:
       - name: Test (GalaxyCheck + Roslyn + SQLite Fault Injection)
         run: dotnet test Verifiable.NET.sln -c Release --no-build --verbosity normal
 
-      - name: One-answer check (samples, must be fresh: --no-incremental)
+      - name: "One-answer check (samples; --no-incremental so it always runs)"
         run: dotnet build Verifiable.Samples.slnf -c Release --no-restore --no-incremental -m:1 -p:VerifiableRequireOneAnswer=true
 
   verify-macos:
@@ -105,7 +105,7 @@ jobs:
       - name: Test (GalaxyCheck + Roslyn + SQLite Fault Injection)
         run: dotnet test Verifiable.NET.sln -c Release --no-build --verbosity normal
 
-      - name: One-answer check (samples, must be fresh: --no-incremental)
+      - name: "One-answer check (samples; --no-incremental so it always runs)"
         run: dotnet build Verifiable.Samples.slnf -c Release --no-restore --no-incremental -m:1 -p:VerifiableRequireOneAnswer=true
 
   pack:
