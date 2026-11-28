@@ -344,7 +344,7 @@ Nearest attribute wins: a method `[Unverifiable]` overrides a class `[Verifiable
 
 ---
 
-## 10. Diagnostic Reference (`VER001`–`VER404`)
+## 10. Diagnostic Reference (`VER001`–`VER408`)
 
 | Code | Banner Title | What Happened & Typical Fix |
 | --- | --- | --- |
@@ -371,6 +371,7 @@ Nearest attribute wins: a method `[Unverifiable]` overrides a class `[Verifiable
 | `VER402` | `UNCOVERED CLAUSE` | A clause in the manifest has no contract, type alias, refinement or invariant in this project that names it. Reported at the clause's entry in the manifest. Default severity: `Error`. |
 | `VER403` | `MISSING CLAUSE ID` | With a manifest present, a contract or constrained type in `[Verifiable]` scope has no clause ID. One warning per construct. |
 | `VER404` | `INVALID CLAUSE` | A `clause` is not a constant string, or is empty or contains whitespace; or the manifest itself is malformed (bad JSON, empty, whitespace or duplicate ID). Reported even without a manifest. Default severity: `Error`. |
+| `VER408` | `HOLE` | A `Spec.Hole` marks a body that is not written yet. One error per hole, at the call, naming the method and the clause (with its manifest text if there is one). Always an error, in Debug and Release. The method is never proved. See section 12, Holes. |
 
 ### Integer overflow
 
@@ -465,3 +466,27 @@ verifiable-query clauses <project-or-dir> [--manifest verifiable.clauses.json] [
 
 It prints `{ "clauses": [ { "id", "text", "constructs": [ { "kind", "symbol", "because", "file", "line" } ] } ], "unknownClauses", "uncoveredClauses", "constructsWithoutClause", "invalidClauses" }`, sorted by ID, then symbol, then line. Without `--manifest` it uses `verifiable.clauses.json` in the project folder if there is one. Exit code `0` when every clause is covered and none is unknown or invalid, `1` otherwise, `3` for a load error or malformed manifest.
 
+### Holes: bodies not written yet
+
+A hole marks a body the LLM still has to write. `throw new NotImplementedException()` breaks the no-throw rule, and an empty body gives a misleading proof failure; a hole does neither:
+
+```csharp
+public static Result<Schedule, BookingError> Book(Schedule s, Booking b)
+{
+    Spec.Ensures<Result<Schedule, BookingError>>(r => r.IsSuccess == !s.Overlaps(b), "No double booking.", clause: "C3");
+    return Spec.Hole<Result<Schedule, BookingError>>("C3");
+}
+```
+
+A `void` method uses the statement form, `Spec.Hole("C3");`. The `clause` argument is optional, must be a constant, and is checked like any other clause ID (`VER401`, `VER404`).
+
+- **It compiles, and fails the build.** Every hole is a `VER408` error, in Debug and Release alike: `HOLE: method `Schedule.Book(Schedule, Booking)` has an unfilled body for clause C3: <clause text>`. At run time `Spec.Hole` throws `InvalidOperationException("Unfilled Spec.Hole for clause C3")`; the analyzer does not report `VER005` for it.
+- **It is never proved.** A method that contains a hole is skipped by the prover: none of its contracts is checked, nothing is reported as proved, and `verifiable-query ask` on it is an error (exit `3`), not a proof. Callers of the method still use its contract as usual.
+- **A hole is a mention, not coverage.** It does not satisfy `VER402`. In the `clauses` report it appears as a construct of kind `hole`, and its clause is listed in `unfilledClauses`.
+- **The work list.** With `VERIFIABLE_AGENT=1`, each `VER408` message ends with one line, `<verifiable-hole>{...}</verifiable-hole>`. `verifiable-query holes <project-or-dir> [--manifest <path>] [--out <file>]` prints the same records as a JSON array in file and line order (`[]` when there are none). Exit code `1` if there is any hole, `0` if none, `3` for a load error. Each record is:
+
+```json
+{"rule":"VER408","symbol":"M:Bookings.Schedule.Book(Bookings.Schedule,Bookings.Booking)","signature":"public static Result<Schedule, BookingError> Book(Schedule s, Booking b)","file":"Bookings.cs","line":12,"clause":"C3","clauseText":"A booking never overlaps an existing one.","contracts":[{"kind":"Ensures","text":"Spec.Ensures<...>(r => ..., \"No double booking.\", clause: \"C3\")","because":"No double booking.","clause":"C3"}]}
+```
+
+`symbol` is the documentation ID. `clause` and `clauseText` are `null` when the hole has no clause or there is no manifest. `contracts` are the `Spec.*` calls in the method's leading contract block, in order, with their `because` and `clause`.

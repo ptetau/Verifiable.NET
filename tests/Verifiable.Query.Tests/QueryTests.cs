@@ -935,6 +935,104 @@ public sealed class QueryTests
         }
     }
 
+    private const string HoleSource = """
+        using Verifiable.Contracts;
+
+        namespace Bookings;
+
+        [Verifiable]
+        public static class Schedule
+        {
+            public static int Book(int start, int end)
+            {
+                Spec.Requires(start >= 0 && end <= 1000 && start < end, "In range.", clause: "C3");
+                Spec.Ensures<int>(r => r > 0, "Positive length.", clause: "C3");
+                return Spec.Hole<int>("C3");
+            }
+
+            public static int Zed(int x)
+            {
+                Spec.Requires(x > 0 && x < 9, "Small.");
+                return Spec.Hole<int>();
+            }
+        }
+        """;
+
+    [Fact]
+    public void Holes_ListsRecordsAsJsonArray_WithClauseText()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "verifiable-holes-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "Bookings.cs"), HoleSource);
+            File.WriteAllText(Path.Combine(dir, "verifiable.clauses.json"), """
+                { "clauses": [ { "id": "C3", "text": "Never double booked." } ] }
+                """);
+
+            var (code, stdout, stderr) = RunCli(["holes", dir]);
+            Assert.Equal(1, code);
+            Assert.True(string.IsNullOrWhiteSpace(stderr), stderr);
+
+            using var doc = JsonDocument.Parse(stdout);
+            var holes = doc.RootElement.EnumerateArray().ToList();
+            Assert.Equal(2, holes.Count);
+            Assert.Equal("M:Bookings.Schedule.Book(System.Int32,System.Int32)", holes[0].GetProperty("symbol").GetString());
+            Assert.Equal("public static int Book(int start, int end)", holes[0].GetProperty("signature").GetString());
+            Assert.Equal("Bookings.cs", holes[0].GetProperty("file").GetString());
+            Assert.Equal(12, holes[0].GetProperty("line").GetInt32());
+            Assert.Equal("C3", holes[0].GetProperty("clause").GetString());
+            Assert.Equal("Never double booked.", holes[0].GetProperty("clauseText").GetString());
+            Assert.Equal(2, holes[0].GetProperty("contracts").GetArrayLength());
+            Assert.Equal(JsonValueKind.Null, holes[1].GetProperty("clause").ValueKind);
+            Assert.Equal(JsonValueKind.Null, holes[1].GetProperty("clauseText").ValueKind);
+
+            // The clauses report lists C3 as unfilled; its real contracts still cover it.
+            var (_, clausesJson, _) = RunCli(["clauses", dir]);
+            using var report = JsonDocument.Parse(clausesJson);
+            Assert.Equal(["C3"], report.RootElement.GetProperty("unfilledClauses").EnumerateArray().Select(e => e.GetString()!).ToArray());
+            Assert.Empty(report.RootElement.GetProperty("uncoveredClauses").EnumerateArray());
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Holes_NoHoles_EmptyArrayAndExitZero_ManifestLessWorks()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "verifiable-holes-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "A.cs"), "public class A { }");
+            var (code, stdout, _) = RunCli(["holes", dir]);
+            Assert.Equal(0, code);
+            Assert.Equal("[]", stdout.Trim());
+
+            File.WriteAllText(Path.Combine(dir, "Bookings.cs"), HoleSource);
+            var (code2, stdout2, _) = RunCli(["holes", dir]);
+            Assert.Equal(1, code2);
+            using var doc = JsonDocument.Parse(stdout2);
+            Assert.Equal(JsonValueKind.Null, doc.RootElement[0].GetProperty("clauseText").ValueKind);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Ask_OnMethodWithHole_IsAnErrorNotProved()
+    {
+        var (code, stdout, _) = RunCli([
+            "ask", "--format", "json", "--stdin", "--target", "Schedule.Book", "--assert", "result => result > 0"], HoleSource);
+        Assert.Equal(3, code);
+        Assert.Contains("HOLE", stdout);
+        Assert.DoesNotContain("\"proved\"", stdout);
+    }
+
     [Fact]
     public void Clauses_MalformedManifest_IsAnError()
     {

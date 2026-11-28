@@ -115,6 +115,7 @@ public sealed class ClauseCoverageAnalyzer : DiagnosticAnalyzer
         "decreases" => "termination measure",
         "typeAlias" => "type alias",
         "refined" => "refined type",
+        "hole" => "unfilled hole",
         _ => "invariant",
     };
 

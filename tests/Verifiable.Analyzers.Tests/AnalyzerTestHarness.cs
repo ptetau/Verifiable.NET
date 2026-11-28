@@ -110,9 +110,16 @@ internal static class AnalyzerTestHarness
     }
 
     /// <summary>Analyzes one source file with <c>AdditionalFiles</c> items such as <c>verifiable.clauses.json</c>.</summary>
+    public static Task<ImmutableArray<Diagnostic>> AnalyzeWithAdditionalFilesAsync(
+        string source,
+        IEnumerable<(string Path, string Text)> additionalFiles,
+        params DiagnosticAnalyzer[] analyzers) =>
+        AnalyzeWithAdditionalFilesAsync(source, additionalFiles, null, analyzers);
+
     public static async Task<ImmutableArray<Diagnostic>> AnalyzeWithAdditionalFilesAsync(
         string source,
         IEnumerable<(string Path, string Text)> additionalFiles,
+        IReadOnlyDictionary<string, string>? buildProperties,
         params DiagnosticAnalyzer[] analyzers)
     {
         var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
@@ -131,7 +138,7 @@ internal static class AnalyzerTestHarness
         var texts = additionalFiles
             .Select(f => (AdditionalText)new InMemoryAdditionalText(f.Path, f.Text))
             .ToImmutableArray();
-        var options = new AnalyzerOptions(texts, new DictionaryConfigOptionsProvider(new Dictionary<string, string>()));
+        var options = new AnalyzerOptions(texts, new DictionaryConfigOptionsProvider(buildProperties ?? new Dictionary<string, string>()));
         var withAnalyzers = updatedCompilation.WithAnalyzers(ImmutableArray.Create(analyzers), options);
         return await withAnalyzers.GetAllDiagnosticsAsync();
     }

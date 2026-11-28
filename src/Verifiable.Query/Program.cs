@@ -22,6 +22,7 @@ public static class Program
           verifiable-query build <project-or-sln> [options] [-- <extra dotnet build args>]
           verifiable-query list --project <path> [options]
           verifiable-query clauses <project-or-dir> [--manifest <path>] [--out <file>]
+          verifiable-query holes <project-or-dir> [--manifest <path>] [--out <file>]
 
         Commands:
           ask               Prove or refute a boolean C# claim on a method or all methods in a type/project.
@@ -30,6 +31,7 @@ public static class Program
           build             Run `dotnet build` with SARIF capture and present CS*/VER* diagnostics in Elm format.
           list              List queryable [Verifiable] methods, [Invariant] members, and [TypeAlias<T>] types.
           clauses           Print a JSON report mapping each spec clause ID to the contracts and types that carry it.
+          holes             Print a JSON array of every Spec.Hole (signature, contracts, clause text): the work list of unwritten bodies. Exit 1 if there are any.
 
         Options:
           --project <path>  Path to a .csproj file or directory containing C# sources.
@@ -48,8 +50,8 @@ public static class Program
           --no-warnings     Hide warnings in `check` / `build` output.
           --timeout <ms>    Per-path Z3 timeout in milliseconds (default: 5000).
           --z3 <path>       Explicit path to z3 / z3.exe executable.
-          --manifest <path> Clause manifest for `clauses` (default: verifiable.clauses.json in the project directory, if present).
-          --out <file>      Write the `clauses` JSON report to a file instead of standard output.
+          --manifest <path> Clause manifest for `clauses` and `holes` (default: verifiable.clauses.json in the project directory, if present).
+          --out <file>      Write the `clauses` or `holes` JSON report to a file instead of standard output.
           --verbose         Include internal SSA trace steps in proof core output.
           -h, --help        Show this help message.
 
@@ -66,7 +68,7 @@ public static class Program
           4  Z3 executable could not be found.
         """;
 
-    private static readonly string[] KnownCommands = ["ask", "check-invariant", "check", "build", "list", "clauses"];
+    private static readonly string[] KnownCommands = ["ask", "check-invariant", "check", "build", "list", "clauses", "holes"];
 
     /// <summary>
     /// CLI entry point.
@@ -103,8 +105,8 @@ public static class Program
             var rankedCmd = Verifiable.Analyzers.ElmSuggest.Rank(command, KnownCommands, maxResults: 2);
             var didYouMean = Verifiable.Analyzers.ElmSuggest.FormatDidYouMean(rankedCmd);
             var cmdFix = didYouMean is not null
-                ? $"{didYouMean} Supported subcommands are `ask`, `check-invariant`, `check`, `build`, `list`, and `clauses`."
-                : "Use `ask`, `check-invariant`, `check`, `build`, `list`, or `clauses` (run `verifiable-query --help`).";
+                ? $"{didYouMean} Supported subcommands are `ask`, `check-invariant`, `check`, `build`, `list`, `clauses`, and `holes`."
+                : "Use `ask`, `check-invariant`, `check`, `build`, `list`, `clauses`, or `holes` (run `verifiable-query --help`).";
             var errReport = new QueryReport(
                 command, string.Empty, null, null, null, QueryOutcomeStatus.Error,
                 Array.Empty<MethodQueryResult>(), "UNKNOWN COMMAND",
@@ -212,7 +214,7 @@ public static class Program
                     verbose = true;
                     break;
                 default:
-                    if (command is "build" or "clauses" && !flag.StartsWith("-", StringComparison.Ordinal) && positionalBuildTarget is null)
+                    if (command is "build" or "clauses" or "holes" && !flag.StartsWith("-", StringComparison.Ordinal) && positionalBuildTarget is null)
                     {
                         positionalBuildTarget = flag;
                         break;
@@ -232,6 +234,11 @@ public static class Program
         if (command == "clauses")
         {
             return RunClauses(project ?? positionalBuildTarget, files, manifestPath, outPath, stdout, stderr);
+        }
+
+        if (command == "holes")
+        {
+            return RunClauses(project ?? positionalBuildTarget, files, manifestPath, outPath, stdout, stderr, holes: true);
         }
 
         if (command == "build")
@@ -389,12 +396,13 @@ public static class Program
         string? manifestPath,
         string? outPath,
         TextWriter stdout,
-        TextWriter stderr)
+        TextWriter stderr,
+        bool holes = false)
     {
         var load = WorkspaceLoader.Load(project, files, null);
         if (load.ErrorMessage is not null || load.Compilation is null)
         {
-            stderr.WriteLine(load.ErrorMessage ?? "Could not load C# sources. Pass a project or directory: `verifiable-query clauses <project-or-dir>`.");
+            stderr.WriteLine(load.ErrorMessage ?? $"Could not load C# sources. Pass a project or directory: `verifiable-query {(holes ? "holes" : "clauses")} <project-or-dir>`.");
             return 3;
         }
 
@@ -405,6 +413,27 @@ public static class Program
         {
             manifestPath = Directory.EnumerateFiles(baseDir)
                 .FirstOrDefault(f => Verifiable.Analyzers.ClauseManifest.IsManifestPath(f));
+        }
+
+        if (holes)
+        {
+            var report = HoleReport.Build(load.Compilation, baseDir, manifestPath);
+            if (report.ErrorMessage is not null)
+            {
+                stderr.WriteLine(report.ErrorMessage);
+                return 3;
+            }
+
+            if (outPath is not null)
+            {
+                File.WriteAllText(outPath, report.Json + Environment.NewLine);
+            }
+            else
+            {
+                stdout.WriteLine(report.Json);
+            }
+
+            return report.HoleCount > 0 ? 1 : 0;
         }
 
         var result = ClauseReport.Build(load.Compilation, baseDir, manifestPath);
