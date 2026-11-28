@@ -3,6 +3,7 @@
     <CompilerVisibleProperty Include="VerifiableZ3Path" />
     <CompilerVisibleProperty Include="VerifiableAllowMissingZ3" />
     <CompilerVisibleProperty Include="VerifiableAllowWeakenedProofs" />
+    <CompilerVisibleProperty Include="VerifiableRequireOneAnswer" />
     <CompilerVisibleProperty Include="VerifiableAgent" />
     <CompilerVisibleProperty Include="VerifiableClosedEnums" />
     <CompilerVisibleProperty Include="VerifiableNonDefaultImmutableArrays" />

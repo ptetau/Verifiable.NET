@@ -12,6 +12,12 @@ public static class LedgerEngine
     public static decimal SignedBalanceDelta(AccountType kind, EntrySide side, decimal amount)
     {
         Spec.Ensures<decimal>(result => result == amount || result == -amount, "The delta is the amount, added or taken away.");
+        Spec.Ensures<decimal>(
+            result => result == (
+                (kind == AccountType.Asset || kind == AccountType.Expense)
+                    ? (side == EntrySide.Debit ? amount : -amount)
+                    : (side == EntrySide.Credit ? amount : -amount)),
+            "Asset and expense balances grow on a debit and shrink on a credit; liability, equity and revenue balances do the opposite.");
         if (kind == AccountType.Asset || kind == AccountType.Expense)
         {
             return side == EntrySide.Debit ? amount : -amount;
@@ -316,6 +322,8 @@ public static class LedgerEngine
         return new LedgerTransition(nextState, true, null, entry.Id);
     }
 
+    [AnyValidResult("The contract language has no way yet to state a sum over a list, so the two totals cannot be pinned down; "
+        + "only the account count is fixed. The body adds the in-capacity balances of asset and expense accounts, and of all other accounts, respectively.")]
     public static TrialBalanceSummary ComputeTrialBalance(ImmutableList<Account> accounts)
     {
         Spec.Requires(accounts.Count <= 1000000000, "A snapshot is far smaller than a billion accounts, so the totals cannot overflow decimal.");
@@ -503,11 +511,15 @@ public static class LedgerEngine
     public static int FindJournalIndex(ImmutableList<PostedJournalEntry> journal, JournalEntryId entryId)
     {
         Spec.Ensures<int>(result => result >= -1 && result < journal.Count, "Returns either -1 (not found) or a valid index into the journal list.");
+        Spec.Ensures<int>(
+            result => (result == -1 || journal[result].Id == entryId)
+                && Spec.ForAll(0, journal.Count, k => journal[k].Id != entryId || (result != -1 && k >= result)),
+            "Returns -1 only when no entry has the id; otherwise the index of the first entry with that id.");
 
         var i = 0;
         while (i < journal.Count)
         {
-            Spec.LoopInvariant(i >= 0 && i <= journal.Count, "Search index stays within [0, journal.Count].");
+            Spec.LoopInvariant(i >= 0 && i <= journal.Count && Spec.ForAll(0, i, k => journal[k].Id != entryId), "Search index stays within [0, journal.Count] and no entry before it has the id.");
             Spec.Decreases(journal.Count - i, "Remaining journal entries to inspect shrink by one per step.");
 
             if (journal[i].Id == entryId)

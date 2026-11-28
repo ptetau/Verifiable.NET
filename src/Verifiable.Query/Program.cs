@@ -30,6 +30,7 @@ public static class Program
           verifiable-query mcp
           verifiable-query tools status [z3] | tools install [z3] [--to <dir>] [--force]
           verifiable-query impact --old <export.json> (--new <export.json> | --project <path>)
+          verifiable-query one-answer <project-or-dir> [--out <file>] [--symbol <pattern>] [--timeout <ms>]
           verifiable-query lock <project-or-dir> [--out <file>] [--symbols <pattern>] [--check]
           verifiable-query export <project-or-dir> [--out <file>] [--limit <n>] [--offset <n> | --cursor <c>]
           verifiable-query holes <project-or-dir> [--manifest <path>] [--out <file>]
@@ -50,6 +51,8 @@ public static class Program
           tools             Show or install the pinned native tools (Z3) with checked SHA-256 checksums.
           clauses           Print a JSON report mapping each spec clause ID to the contracts and types that carry it.
           impact            Compare two contract exports: widened / narrowed / changed, and the proofs each change breaks.
+          one-answer        Report whether each procedure's contract fixes one answer: fixed, open (with an input and two results), openAllowed, inconclusive, or noContract.
+                            Exit 0 when nothing is open and unmarked, 1 when something is, 3 on a load error.
           lock              Write or refresh verifiable.lock.json (a hash of each member's contract); `--check` reports differences as JSON.
           export            Print every contract, type rule and invariant as JSON expression trees (schema verifiable-query/export@1).
           holes             Print a JSON array of every Spec.Hole (signature, contracts, clause text): the work list of unwritten bodies. Exit 1 if there are any.
@@ -103,7 +106,7 @@ public static class Program
           4  tool_missing  Z3 executable could not be found.
         """;
 
-    private static readonly string[] KnownCommands = ["ask", "check-invariant", "check", "build", "list", "tools", "clauses", "pack", "fix", "explain", "describe", "data", "mcp", "export", "impact", "holes", "lock"];
+    private static readonly string[] KnownCommands = ["ask", "check-invariant", "check", "build", "list", "tools", "clauses", "pack", "fix", "explain", "describe", "data", "mcp", "export", "impact", "holes", "lock", "one-answer"];
 
     /// <summary>
     /// CLI entry point.
@@ -143,8 +146,8 @@ public static class Program
             var rankedCmd = Verifiable.Analyzers.ElmSuggest.Rank(command, KnownCommands, maxResults: 2);
             var didYouMean = Verifiable.Analyzers.ElmSuggest.FormatDidYouMean(rankedCmd);
             var cmdFix = didYouMean is not null
-                ? $"{didYouMean} Supported subcommands are `ask`, `check-invariant`, `check`, `build`, `list`, `clauses`, `holes`, `lock`, and `export`."
-                : "Use `ask`, `check-invariant`, `check`, `build`, `list`, `clauses`, `holes`, `lock`, or `export` (run `verifiable-query --help`).";
+                ? $"{didYouMean} Supported subcommands are `ask`, `check-invariant`, `check`, `build`, `list`, `clauses`, `holes`, `lock`, `one-answer`, and `export`."
+                : "Use `ask`, `check-invariant`, `check`, `build`, `list`, `clauses`, `holes`, `lock`, `one-answer`, or `export` (run `verifiable-query --help`).";
             var errReport = new QueryReport(
                 command, string.Empty, null, null, null, QueryOutcomeStatus.Error,
                 Array.Empty<MethodQueryResult>(), "UNKNOWN COMMAND",
@@ -233,6 +236,7 @@ public static class Program
         var stats = false;
         var limit = AgentOutput.DefaultLimit;
         var offset = 0;
+        string? symbolPattern = null;
         var lockCheck = false;
         var lockSymbols = new List<string>();
 
@@ -265,7 +269,7 @@ public static class Program
                     sarifPath = NextVal();
                     break;
                 case "--target":
-                case "--symbol":
+                case "--symbol" when command != "one-answer":
                 case "-t":
                     target = NextVal();
                     break;
@@ -316,6 +320,9 @@ public static class Program
                 case "--symbols" when command == "lock":
                     var sym = NextVal();
                     if (sym is not null) lockSymbols.Add(sym);
+                    break;
+                case "--symbol" when command == "one-answer":
+                    symbolPattern = NextVal();
                     break;
                 case "--offset":
                     var offsetText = NextVal();
@@ -401,7 +408,7 @@ public static class Program
                     }
                     break;
                 default:
-                    if (command is "build" or "clauses" or "holes" or "lock" or "export" && !flag.StartsWith("-", StringComparison.Ordinal) && positionalBuildTarget is null)
+                    if (command is "build" or "clauses" or "holes" or "lock" or "one-answer" or "export" && !flag.StartsWith("-", StringComparison.Ordinal) && positionalBuildTarget is null)
                     {
                         positionalBuildTarget = flag;
                         break;
@@ -443,6 +450,11 @@ public static class Program
         if (command == "lock")
         {
             return RunLock(project ?? positionalBuildTarget, files, outPath, lockCheck, lockSymbols, stdout, stderr);
+        }
+
+        if (command == "one-answer")
+        {
+            return RunOneAnswer(project ?? positionalBuildTarget, files, outPath, symbolPattern, z3Path, timeoutMs, stdout, stderr);
         }
 
         if (command == "impact")
@@ -966,6 +978,43 @@ public static class Program
             stdout.WriteLine(result.Output);
         }
         return result.ExitCode;
+    }
+
+    private static int RunOneAnswer(
+        string? project,
+        IReadOnlyList<string> files,
+        string? outPath,
+        string? symbolPattern,
+        string? z3Path,
+        QueryTimeoutMs timeoutMs,
+        TextWriter stdout,
+        TextWriter stderr)
+    {
+        var load = WorkspaceLoader.Load(project, files, null);
+        if (load.ErrorMessage is not null || load.Compilation is null)
+        {
+            stderr.WriteLine(load.ErrorMessage ?? "Could not load C# sources. Pass a project or directory: `verifiable-query one-answer <project-or-dir>`.");
+            return 3;
+        }
+
+        if (load.CompilationErrors.Count > 0)
+        {
+            foreach (var d in load.CompilationErrors.Take(8)) stderr.WriteLine(d.ToString());
+            stderr.WriteLine("The sources do not compile, so the one-answer check cannot run.");
+            return 3;
+        }
+
+        var report = OneAnswerReport.Build(load.Compilation, symbolPattern, z3Path, timeoutMs.Value);
+        if (outPath is not null)
+        {
+            File.WriteAllText(outPath, report.Json + Environment.NewLine);
+        }
+        else
+        {
+            stdout.WriteLine(report.Json);
+        }
+
+        return report.HasOpen ? 1 : 0;
     }
 
     private static int RunExport(

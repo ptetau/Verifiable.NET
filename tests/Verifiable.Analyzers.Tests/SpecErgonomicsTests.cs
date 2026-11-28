@@ -222,6 +222,48 @@ public sealed class SpecErgonomicsTests
     // -------------------------------------------------------------------------
 
     [Fact]
+    public async Task D22_SpecForAll_OverListOfValidatedElements_DoesNotLeakTheBoundIndex()
+    {
+        const string source = """
+            using System.Collections.Immutable;
+            using Verifiable.Contracts;
+
+            namespace SampleD22Elements;
+
+            [TypeAlias<int>("Ids are positive.")]
+            public readonly partial record struct EntryId { public static bool IsValid(int value) => value > 0; }
+
+            public readonly record struct Entry(EntryId Id, int Amount);
+
+            [Verifiable]
+            public static class Lookup
+            {
+                public static int FirstIndexOf(ImmutableList<Entry> entries, EntryId id)
+                {
+                    Spec.Ensures<int>(
+                        r => (r == -1 || entries[r].Id == id)
+                            && Spec.ForAll(0, entries.Count, k => entries[k].Id != id || (r != -1 && k >= r)),
+                        "Returns -1 only when no entry has the id; otherwise the first matching index.");
+
+                    var i = 0;
+                    while (i < entries.Count)
+                    {
+                        Spec.LoopInvariant(i >= 0 && i <= entries.Count && Spec.ForAll(0, i, k => entries[k].Id != id), "No entry before i has the id.");
+                        Spec.Decreases(entries.Count - i, "Remaining entries shrink.");
+                        if (entries[i].Id == id) { return i; }
+                        i = i + 1;
+                    }
+                    return -1;
+                }
+            }
+            """;
+
+        var diags = await AnalyzerTestHarness.AnalyzeAsync(source, new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer());
+        Assert.DoesNotContain(diags, d => d.Severity == DiagnosticSeverity.Error);
+        Assert.DoesNotContain(diags, d => d.GetMessage().Contains("unknown constant"));
+    }
+
+    [Fact]
     public async Task D22_SpecForAllAndExists_ProveRemoveAtAndInsertPreservation_AndRefuteBuggyClaim()
     {
         const string validSource = """

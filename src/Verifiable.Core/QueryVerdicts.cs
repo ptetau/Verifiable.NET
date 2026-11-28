@@ -48,6 +48,19 @@ internal static class QueryKernel
                  (refuted == 0 && undecided == 0 && provedReachable == 0 && provedUnreachable > 0),
             "A proof that never needed the goal on any path is called out as vacuous instead of looking like a real proof.");
 
+        Spec.Ensures<QueryVerdict>(
+            r => Spec.Implies(refuted > 0, r == QueryVerdict.Refuted),
+            "Exact table, row 1: any refuted path gives Refuted.");
+        Spec.Ensures<QueryVerdict>(
+            r => Spec.Implies(refuted == 0 && undecided > 0, r == QueryVerdict.Inconclusive),
+            "Exact table, row 2: no refuted path and some undecided path gives Inconclusive.");
+        Spec.Ensures<QueryVerdict>(
+            r => Spec.Implies(refuted == 0 && undecided == 0 && provedReachable == 0 && provedUnreachable > 0, r == QueryVerdict.ProvedVacuously),
+            "Exact table, row 3: every path decided and proved, none reachable, some unreachable gives ProvedVacuously.");
+        Spec.Ensures<QueryVerdict>(
+            r => Spec.Implies(refuted == 0 && undecided == 0 && (provedReachable > 0 || provedUnreachable == 0), r == QueryVerdict.Proved),
+            "Exact table, row 4: every path decided and proved, and some reachable (or no paths at all) gives Proved.");
+
         if (refuted > 0) return QueryVerdict.Refuted;
         if (undecided > 0) return QueryVerdict.Inconclusive;
         if (provedReachable == 0 && provedUnreachable > 0) return QueryVerdict.ProvedVacuously;
