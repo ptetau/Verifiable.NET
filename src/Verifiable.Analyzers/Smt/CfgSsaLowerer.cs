@@ -600,15 +600,15 @@ internal sealed partial class CfgSsaLowerer
 
                 switch (inv.TargetMethod.Name)
                 {
-                    case "Requires" when inv.Arguments.Length is 1 or 2:
+                    case "Requires" when inv.Arguments.Length is 2 or 3:
                         specs.Requires.Add(new RequiresSpec(GetOrderedArgOp(inv, 0), loc, text, because));
                         return;
 
-                    case "RequiresWhen" when inv.Arguments.Length is 2 or 3:
+                    case "RequiresWhen" when inv.Arguments.Length is 3 or 4:
                         specs.Requires.Add(new RequiresSpec(GetOrderedArgOp(inv, 1), loc, text, because, GuardCondition: GetOrderedArgOp(inv, 0)));
                         return;
 
-                    case "Ensures" when inv.TargetMethod.TypeArguments.Length == 1 && inv.Arguments.Length is 1 or 2:
+                    case "Ensures" when inv.TargetMethod.TypeArguments.Length == 1 && inv.Arguments.Length is 2 or 3:
                     {
                         var declaredType = inv.TargetMethod.TypeArguments[0];
                         if (!SymbolEqualityComparer.Default.Equals(declaredType, method.ReturnType))
@@ -628,11 +628,11 @@ internal sealed partial class CfgSsaLowerer
                         return;
                     }
 
-                    case "Ensures" when inv.TargetMethod.TypeArguments.Length == 0 && inv.Arguments.Length is 1 or 2:
+                    case "Ensures" when inv.TargetMethod.TypeArguments.Length == 0 && inv.Arguments.Length is 2 or 3:
                         specs.Ensures.Add(new EnsuresSpec(null, GetOrderedArgOp(inv, 0), loc, text, because));
                         return;
 
-                    case "EnsuresWhen" when inv.TargetMethod.TypeArguments.Length == 1 && inv.Arguments.Length is 2 or 3:
+                    case "EnsuresWhen" when inv.TargetMethod.TypeArguments.Length == 1 && inv.Arguments.Length is 3 or 4:
                     {
                         var declaredType = inv.TargetMethod.TypeArguments[0];
                         if (!SymbolEqualityComparer.Default.Equals(declaredType, method.ReturnType))
@@ -652,11 +652,11 @@ internal sealed partial class CfgSsaLowerer
                         return;
                     }
 
-                    case "EnsuresWhen" when inv.TargetMethod.TypeArguments.Length == 0 && inv.Arguments.Length is 2 or 3:
+                    case "EnsuresWhen" when inv.TargetMethod.TypeArguments.Length == 0 && inv.Arguments.Length is 3 or 4:
                         specs.Ensures.Add(new EnsuresSpec(null, GetOrderedArgOp(inv, 1), loc, text, because, GuardCondition: GetOrderedArgOp(inv, 0)));
                         return;
 
-                    case "LoopInvariant" when inv.Arguments.Length is 1 or 2:
+                    case "LoopInvariant" when inv.Arguments.Length is 2 or 3:
                         if (enclosingLoop is null)
                         {
                             specs.Errors.Add((text, loc, "Spec.LoopInvariant(...) must be called inside a loop body."));
@@ -670,7 +670,7 @@ internal sealed partial class CfgSsaLowerer
                         loopGroups[enclosingLoop].LoopInvariants.Add((GetOrderedArgOp(inv, 0), loc, text, because));
                         return;
 
-                    case "Decreases" when inv.Arguments.Length is 1 or 2:
+                    case "Decreases" when inv.Arguments.Length is 2 or 3:
                         if (enclosingLoop is null)
                         {
                             if (IsPreconditionCall(compilation, inv))
@@ -1367,7 +1367,24 @@ internal sealed partial class CfgSsaLowerer
         EmitValueInvariantObligations(retTerm, gamma, retLoc);
     }
 
+    private int _typeWalkDepth;
+
     private void EmitValueInvariantObligations(SmtTypedTerm value, string gamma, Location loc)
+    {
+        // Cycle guard: a type reaching itself through its fields is unfolded to a bounded depth only.
+        if (_typeWalkDepth >= MaxAssumptionDepth) return;
+        _typeWalkDepth++;
+        try
+        {
+            EmitValueInvariantObligationsCore(value, gamma, loc);
+        }
+        finally
+        {
+            _typeWalkDepth--;
+        }
+    }
+
+    private void EmitValueInvariantObligationsCore(SmtTypedTerm value, string gamma, Location loc)
     {
         if (TryEmitCompoundValidity(value, gamma, loc)) return;
 
@@ -3414,7 +3431,32 @@ internal sealed partial class CfgSsaLowerer
         (bool)RegexUseCache.GetValue(_compilation, c =>
             c.SyntaxTrees.Any(t => t.GetText().ToString().IndexOf("Regex", StringComparison.Ordinal) >= 0));
 
+    private readonly HashSet<ITypeSymbol> _assumptionsInProgress = new(SymbolEqualityComparer.Default);
+    private int _assumptionDepth;
+    private const int MaxAssumptionDepth = 16;
+
     private void EmitTypeAssumptions(SmtTypedTerm value, Location loc)
+    {
+        // Cycle guard: a type that reaches itself through its fields (a delegate's Target, a recursive record) is
+        // unfolded once per path and to a bounded depth, so the walk always ends.
+        if (_assumptionDepth >= MaxAssumptionDepth || !_assumptionsInProgress.Add(value.Type))
+        {
+            return;
+        }
+
+        _assumptionDepth++;
+        try
+        {
+            EmitTypeAssumptionsCore(value, loc);
+        }
+        finally
+        {
+            _assumptionDepth--;
+            _assumptionsInProgress.Remove(value.Type);
+        }
+    }
+
+    private void EmitTypeAssumptionsCore(SmtTypedTerm value, Location loc)
     {
         if (AssumeIntegralRange(value, loc)) return;
 
@@ -3598,6 +3640,21 @@ internal sealed partial class CfgSsaLowerer
     }
 
     private void EmitOnDemandElementAssumptions(string guardCond, SmtTypedTerm element, Location loc)
+    {
+        // Cycle guard: bounded depth, so a self-referential element type cannot unfold forever.
+        if (_typeWalkDepth >= MaxAssumptionDepth) return;
+        _typeWalkDepth++;
+        try
+        {
+            EmitOnDemandElementAssumptionsCore(guardCond, element, loc);
+        }
+        finally
+        {
+            _typeWalkDepth--;
+        }
+    }
+
+    private void EmitOnDemandElementAssumptionsCore(string guardCond, SmtTypedTerm element, Location loc)
     {
         var key = guardCond + "|" + element.Term;
         if (!_emittedOnDemandKeys.Add(key)) return;
