@@ -118,6 +118,8 @@ All rules render with Elm formatting (`-- TITLE ---- File.cs`, numbered source l
 - `VER402` (`UNCOVERED CLAUSE`, Error): a manifest clause has no construct in this project.
 - `VER403` (`MISSING CLAUSE ID`, Warning): with a manifest, a `[Verifiable]` contract or constrained type has no clause.
 - `VER404` (`INVALID CLAUSE`, Error): `clause` is not a constant non-empty string without whitespace, or the manifest is malformed.
+- `VER410` (`CONTRACT ALLOWS MORE THAN ONE RESULT`, Error): only with `VerifiableRequireOneAnswer=true`; two different results meet a `[Verifiable]` method's contract for some input (shown). Strengthen the contract, or mark `[AnyValidResult("why")]` if several answers are acceptable.
+- `VER411` (`COULD NOT TELL IF THE CONTRACT FIXES ONE RESULT`, Warning): only with `VerifiableRequireOneAnswer=true`; the check was inconclusive.
 - `VER405` (`LOCKED CONTRACT CHANGED`, Error): a member listed in `verifiable.lock.json` has a contract (leading `Spec.*` block, signature, constraint attributes) whose hash differs from the lock.
 - `VER406` (`LOCKED MEMBER MISSING`, Error): a lock entry names a member that no longer exists.
 - `VER407` (`INVALID CONTRACT LOCK`, Error): the lock file is malformed.
@@ -138,6 +140,7 @@ Ask typed C# questions about `[Verifiable]` code and get Z3 unsat-core explanati
 - `dotnet run --project src/Verifiable.Query -c Release -- ask --project App.csproj --target Type.Method --assert "result.X == 0" [--assume "cond"] [--because "why"]`
 - `dotnet run --project src/Verifiable.Query -c Release -- check-invariant --project App.csproj --type StateType --expr "s => s.TotalDebits == s.TotalCredits"`
 - `dotnet run --project src/Verifiable.Query -c Release -- list --project App.csproj` (also supports `--file <a.cs>` and `--stdin`)
+- `dotnet run --project src/Verifiable.Query -c Release -- one-answer <project-or-dir> [--out f.json] [--symbol pattern] [--timeout ms]`: JSON array of `{symbol, status: fixed|open|openAllowed|inconclusive|noContract, reason?, input?, results?, clauses?}`; exit `0` nothing open and unmarked, `1` otherwise, `3` load error. Build option `-p:VerifiableRequireOneAnswer=true` makes an unmarked open method `VER410`. `[AnyValidResult("why")]` marks methods where several answers are acceptable. See `docs/manual.md` section 14.
 - Flags: `--format elm|json`, `--timeout <ms>`, `--z3 <path>`, `--all`, `--verbose`
 - Exit codes: `0`=proved, `1`=refuted, `2`=inconclusive, `3`=error/unbound claim, `4`=Z3 missing
 - Under `VERIFIABLE_AGENT=1`, emits single-line `<verifiable-query-result>{...}</verifiable-query-result>` with `reasons[]` (unsat-core rules + spirit strings + `file:line`), `vacuous`, and `counterexamples[]`.

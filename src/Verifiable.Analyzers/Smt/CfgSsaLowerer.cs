@@ -3701,6 +3701,9 @@ internal sealed partial class CfgSsaLowerer
 
     private void EmitOnDemandElementAssumptions(string guardCond, SmtTypedTerm element, Location loc)
     {
+        // Inside Spec.ForAll / Spec.Exists the element term mentions the bound index variable; a global assertion
+        // about it would leave that variable unbound (Z3: unknown constant). Skipping it only drops an assumption, so it is sound.
+        if (_inSpecQuantifierDepth > 0) return;
         // Cycle guard: bounded depth, so a self-referential element type cannot unfold forever.
         if (_typeWalkDepth >= MaxAssumptionDepth) return;
         _typeWalkDepth++;

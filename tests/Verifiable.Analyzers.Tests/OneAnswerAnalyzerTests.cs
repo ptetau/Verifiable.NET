@@ -1,0 +1,130 @@
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Linq;
+using System.Threading.Tasks;
+using Microsoft.CodeAnalysis;
+using Verifiable.Analyzers.Smt;
+using Xunit;
+
+namespace Verifiable.Analyzers.Tests;
+
+/// <summary>
+/// VER410 / VER411 (requirement R5): with the build option <c>VerifiableRequireOneAnswer</c>, a [Verifiable] method
+/// whose contract allows two different results is an error, unless it is marked <c>[AnyValidResult]</c>.
+/// The option is off by default.
+/// </summary>
+public sealed class OneAnswerAnalyzerTests
+{
+    private const string Source = """
+        using Verifiable.Contracts;
+        [Verifiable] public static class Rates
+        {
+            public static int Fixed(int n)
+            {
+                Spec.Requires(n >= 1 && n <= 30, "Short.");
+                Spec.Ensures<int>(r => r == n * 100, "A night costs 100.");
+                return n * 100;
+            }
+
+            public static int Weak(int n)
+            {
+                Spec.Requires(n >= 1 && n <= 30, "Short.");
+                Spec.Ensures<int>(r => r >= n * 90 && r <= n * 100, "Within the band.");
+                return n * 100;
+            }
+
+            [AnyValidResult("Any slot in range is fine.")]
+            public static int AnySlot(int n)
+            {
+                Spec.Requires(n >= 1 && n <= 10, "Small.");
+                Spec.Ensures<int>(r => r >= 0 && r < n, "A slot index.");
+                return 0;
+            }
+
+            public static int NoPost(int n)
+            {
+                Spec.Requires(n >= 1 && n <= 10, "Small.");
+                return n;
+            }
+
+            public static T Opaque<T>(T value)
+            {
+                Spec.Ensures<T>(r => r != null, "Not null.");
+                return value;
+            }
+        }
+        """;
+
+    private static async Task<ImmutableArray<Diagnostic>> RunAsync(string source, string? option)
+    {
+        var props = option is null ? null : new Dictionary<string, string> { ["VerifiableRequireOneAnswer"] = option };
+        var diagnostics = await AnalyzerConfigTestHarness.AnalyzeAsync(
+            [("Rates.cs", source)], null, null, props, new VerifiableSmtAnalyzer());
+        Assert.DoesNotContain(diagnostics, d => d.Id.StartsWith("CS") && d.Severity == DiagnosticSeverity.Error);
+        return diagnostics;
+    }
+
+    [Theory]
+    [InlineData("true")]
+    [InlineData("True")]
+    [InlineData("1")]
+    public async Task OptionOn_OpenUnmarkedMethodIsAnErrorWithTheCounterexample(string option)
+    {
+        var diagnostics = await RunAsync(Source, option);
+        var open = Assert.Single(diagnostics, d => d.Id == "VER410");
+        Assert.Equal(DiagnosticSeverity.Error, open.Severity);
+        var message = open.GetMessage();
+        Assert.Contains("Rates.Weak", message);
+        Assert.Contains("n = ", message);
+        Assert.Contains("result 1 = ", message);
+        Assert.Contains("result 2 = ", message);
+        Assert.Contains("[AnyValidResult", message);
+        Assert.Equal("Weak", Source.Substring(open.Location.SourceSpan.Start, open.Location.SourceSpan.Length));
+    }
+
+    [Fact]
+    public async Task OptionOn_FixedMarkedAndNoContractMethodsAreQuiet()
+    {
+        var diagnostics = await RunAsync(Source, "true");
+        var flagged = diagnostics.Where(d => d.Id is "VER410" or "VER411").Select(d => d.GetMessage()).ToList();
+        Assert.DoesNotContain(flagged, m => m.Contains("Rates.Fixed") || m.Contains("Rates.AnySlot") || m.Contains("Rates.NoPost"));
+    }
+
+    [Fact]
+    public async Task OptionOn_AResultThatCannotBeComparedIsAWarning()
+    {
+        var diagnostics = await RunAsync(Source, "true");
+        var d = Assert.Single(diagnostics, x => x.Id == "VER411");
+        Assert.Equal(DiagnosticSeverity.Warning, d.Severity);
+        Assert.Contains("Rates.Opaque", d.GetMessage());
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("false")]
+    [InlineData("0")]
+    [InlineData("")]
+    public async Task OptionOffOrUnset_NothingIsReported(string? option)
+    {
+        var diagnostics = await RunAsync(Source, option);
+        Assert.DoesNotContain(diagnostics, d => d.Id is "VER410" or "VER411");
+    }
+
+    [Fact]
+    public async Task UnverifiedMethodsAreNotChecked()
+    {
+        var source = """
+            using Verifiable.Contracts;
+            public static class Plain
+            {
+                public static int Weak(int n)
+                {
+                    Spec.Ensures<int>(r => r >= 0, "Non-negative.");
+                    return 0;
+                }
+            }
+            """;
+        var diagnostics = await RunAsync(source, "true");
+        Assert.DoesNotContain(diagnostics, d => d.Id is "VER410" or "VER411");
+    }
+}

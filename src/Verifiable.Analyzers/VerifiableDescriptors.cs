@@ -11,6 +11,7 @@ internal static class VerifiableDescriptors
     private const string SmtCategory = "Verifiable.SMT";
     private const string SpecQualityCategory = "Verifiable.SpecQuality";
     private const string TraceabilityCategory = "Verifiable.Traceability";
+    private const string OneAnswerCategory = "Verifiable.OneAnswer";
 
     public static readonly DiagnosticDescriptor HeapAliasingOrMutableState = new(
         id: "VER001",
@@ -167,6 +168,22 @@ internal static class VerifiableDescriptors
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         customTags: [WellKnownDiagnosticTags.CompilationEnd]);
+
+    public static readonly DiagnosticDescriptor OpenContract = new(
+        id: "VER410",
+        title: "Contract allows more than one result",
+        messageFormat: "{0}",
+        category: OneAnswerCategory,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor OneAnswerInconclusive = new(
+        id: "VER411",
+        title: "Could not decide whether the contract fixes one result",
+        messageFormat: "{0}",
+        category: OneAnswerCategory,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
 
     public static readonly DiagnosticDescriptor LockedContractChanged = new(
         id: "VER405",

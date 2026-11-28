@@ -224,23 +224,11 @@ public static class TodoEngine
         Spec.Ensures<int>(
             result => result >= 0 && result <= items.Count,
             "Filtered count can never be negative or exceed total items.");
+        Spec.Ensures<int>(
+            result => result == items.Count(item => item.Status == status),
+            "The count is exactly the number of items whose status equals the requested status.");
 
-        var count = 0;
-        var i = 0;
-        while (i < items.Count)
-        {
-            Spec.LoopInvariant(
-                i >= 0 && i <= items.Count && count >= 0 && count <= i,
-                "Matched count never exceeds the number of items inspected so far.");
-            Spec.Decreases(items.Count - i, "Remaining items shrink by one on each iteration.");
-
-            if (items[i].Status == status)
-            {
-                count = count + 1;
-            }
-            i = i + 1;
-        }
-        return count;
+        return items.Count(item => item.Status == status);
     }
 
     public static PendingTodoCommit CreatePendingCommit(

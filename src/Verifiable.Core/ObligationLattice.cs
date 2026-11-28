@@ -45,6 +45,16 @@ internal static class ObligationLattice
             r => (r == ObligationState.Consumed) == (a == ObligationState.Consumed && b == ObligationState.Consumed),
             "A token counts as consumed after a merge only if it was consumed on both paths.");
 
+        Spec.Ensures<ObligationState>(
+            r => Spec.Implies(a == b, r == a),
+            "Exact table: equal states merge to themselves.");
+        Spec.Ensures<ObligationState>(
+            r => Spec.Implies(a != b && (a == ObligationState.SinkParameter || b == ObligationState.SinkParameter), r == ObligationState.SinkParameter),
+            "Exact table: different states, one a sink parameter, merge to SinkParameter.");
+        Spec.Ensures<ObligationState>(
+            r => Spec.Implies(a != b && a != ObligationState.SinkParameter && b != ObligationState.SinkParameter, r == ObligationState.MaybeLive),
+            "Exact table: different states, neither a sink parameter, merge to MaybeLive.");
+
         return JoinCore(a, b);
     }
 
@@ -65,6 +75,13 @@ internal static class ObligationLattice
         Spec.Ensures<ObligationState>(
             r => Spec.Implies(IsOutstanding(present), r == ObligationState.MaybeLive),
             "A live token merged with a path that never created it is at most maybe-live, and still flagged.");
+
+        Spec.Ensures<ObligationState>(
+            r => Spec.Implies(present == ObligationState.SinkParameter, r == ObligationState.SinkParameter),
+            "Exact table: a sink parameter stays a sink parameter.");
+        Spec.Ensures<ObligationState>(
+            r => Spec.Implies(present != ObligationState.Consumed && present != ObligationState.SinkParameter, r == ObligationState.MaybeLive),
+            "Exact table: any other state (Live, MaybeLive, or an out-of-range value) becomes MaybeLive, the flagged state.");
 
         if (present == ObligationState.Consumed) return ObligationState.Consumed;
         if (present == ObligationState.SinkParameter) return ObligationState.SinkParameter;
