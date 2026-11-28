@@ -43,7 +43,7 @@ public sealed class HoleTests
         var files = manifest is null
             ? new List<(string, string)>()
             : new List<(string, string)> { ("/proj/verifiable.clauses.json", manifest) };
-        var props = agent ? new Dictionary<string, string> { ["build_property.VerifiableAgent"] = "1" } : null;
+        var props = new Dictionary<string, string> { ["build_property.VerifiableAgent"] = agent ? "1" : "false" };
         var diags = await AnalyzerTestHarness.AnalyzeWithAdditionalFilesAsync(source, files, props, All);
         return diags.Where(d => d.Id.StartsWith("VER") || d.Id.StartsWith("CS") && d.Severity == DiagnosticSeverity.Error).ToList();
     }

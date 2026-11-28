@@ -32,9 +32,10 @@ public sealed class HoleAnalyzer : DiagnosticAnalyzer
             var globalOptions = start.Options.AnalyzerConfigOptionsProvider.GlobalOptions;
             globalOptions.TryGetValue("build_property.VerifiableAgent", out var msbuildAgent);
             var envAgent = Environment.GetEnvironmentVariable("VERIFIABLE_AGENT");
-            var agent =
-                envAgent == "1" || string.Equals(envAgent, "true", StringComparison.OrdinalIgnoreCase) ||
-                msbuildAgent == "1" || string.Equals(msbuildAgent, "true", StringComparison.OrdinalIgnoreCase);
+            // An explicit MSBuild property wins over the environment, so a build (or a test) can turn agent mode off
+            // even when VERIFIABLE_AGENT is set, as it is in CI.
+            static bool IsOn(string? v) => v == "1" || string.Equals(v, "true", StringComparison.OrdinalIgnoreCase);
+            var agent = !string.IsNullOrWhiteSpace(msbuildAgent) ? IsOn(msbuildAgent) : IsOn(envAgent);
 
             ClauseManifest? manifest = null;
             var manifestRead = false;
