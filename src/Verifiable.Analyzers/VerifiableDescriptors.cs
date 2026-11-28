@@ -185,6 +185,14 @@ internal static class VerifiableDescriptors
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
 
+    public static readonly DiagnosticDescriptor UnfilledHole = new(
+        id: "VER408",
+        title: "Spec.Hole marks a body that is not written yet",
+        messageFormat: "{0}",
+        category: TraceabilityCategory,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
     public static Diagnostic CreateScoped(
         DiagnosticDescriptor descriptor,
         Location location,

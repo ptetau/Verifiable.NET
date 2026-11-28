@@ -97,6 +97,13 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
                     opCtx.ReportDiagnostic(OverrideOfContractedMethodError(method, contractedBase));
                 }
 
+                // A body with a Spec.Hole is not written yet, so there is nothing to prove: no obligation is checked and
+                // nothing is reported proved. VER408 (HoleAnalyzer) fails the build for it.
+                if (HoleCatalog.ContainsHole(opCtx.OperationBlocks))
+                {
+                    return;
+                }
+
                 var sourceTree = opCtx.OperationBlocks.FirstOrDefault()?.Syntax.SyntaxTree;
                 var nonDefaultImmArr = globalNonDefaultImmArr;
                 if (sourceTree is not null &&

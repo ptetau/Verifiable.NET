@@ -275,6 +275,26 @@ internal static class QueryEngine
         var returnTypeDisplay = targetMethod.ReturnType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
         var methodLoc = targetMethod.Locations.FirstOrDefault() ?? Location.None;
 
+        if (Verifiable.Analyzers.HoleCatalog.MethodHasHole(compilation, targetMethod))
+        {
+            return new MethodQueryResult(
+                methodDisplay,
+                returnTypeDisplay,
+                assertText,
+                assumeText,
+                because,
+                QueryOutcomeStatus.Error,
+                false,
+                0,
+                null,
+                methodLoc,
+                Array.Empty<QueryReason>(),
+                Array.Empty<QueryReason>(),
+                Array.Empty<PathCounterexample>(),
+                $"HOLE: `{methodDisplay}` has an unfilled body (Spec.Hole), so nothing about it can be proved yet.",
+                "Write the body in place of Spec.Hole, then ask again.");
+        }
+
         var bindOutcome = QueryExpressionBinder.Bind(compilation, targetMethod, assertText, assumeText);
         if (bindOutcome.Bound is null)
         {
