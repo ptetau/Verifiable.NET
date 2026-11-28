@@ -53,9 +53,9 @@ public static class Program
           impact            Compare two contract exports: widened / narrowed / changed, and the proofs each change breaks.
           one-answer        Report whether each procedure's contract fixes one answer: fixed, open (with an input and two results), openAllowed, inconclusive, or noContract.
                             Exit 0 when nothing is open and unmarked, 1 when something is, 3 on a load error.
-          lock              Write or refresh verifiable.lock.json (a hash of each member's contract); `--check` reports differences as JSON.
+          lock              Write or refresh verifiable.lock.json (a hash of each member's contract); `--check` reports differences (schema verifiable-query/lock@1).
           export            Print every contract, type rule and invariant as JSON expression trees (schema verifiable-query/export@1).
-          holes             Print a JSON array of every Spec.Hole (signature, contracts, clause text): the work list of unwritten bodies. Exit 1 if there are any.
+          holes             Print every Spec.Hole (schema verifiable-query/holes@1) (signature, contracts, clause text): the work list of unwritten bodies. Exit 1 if there are any.
 
         Options:
           --project <path>  Path to a .csproj file or directory containing C# sources.
