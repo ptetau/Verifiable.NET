@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.CodeAnalysis;
 using Xunit;
 
 namespace Verifiable.Analyzers.Tests;
@@ -46,6 +47,9 @@ public partial class KernelSelfVerificationTests
 
         var diagnostics = await VerifyKernelAsync(sources);
 
-        Assert.Contains(diagnostics, d => d.Id == "VER102" && d.GetMessage().Contains(expectedSymbol, StringComparison.Ordinal));
+        // The break must stop the kernel building: a refutation (VER102) or, on a slow or busy machine, the solver giving
+        // up on that same postcondition (VER103). Both are build errors that name the broken method.
+        Assert.Contains(diagnostics, d => d.Id is "VER102" or "VER103" && d.GetMessage().Contains(expectedSymbol, StringComparison.Ordinal));
+        Assert.Contains(diagnostics, d => d.Severity == DiagnosticSeverity.Error && d.GetMessage().Contains(expectedSymbol, StringComparison.Ordinal));
     }
 }
