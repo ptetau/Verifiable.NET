@@ -159,7 +159,13 @@ dotnet run --project src/Verifiable.Query -c Release -- ask `
 
 - **If it holds:** Z3 returns the minimal proof core (`-- QUERY HOLDS`), listing the exact `[Invariant]`, `[TypeAlias<T>]`, and `Spec.*` rules responsible—along with their `file:line` and plain-English spirit strings.
 - **If it fails:** Z3 returns `-- QUERY REFUTED` with a concrete counterexample (`from = ...`, `amount = ...`, `result = ...`) and the exact `return` line where it happens.
-- **Agent-friendly:** Add `--format json` or set `VERIFIABLE_AGENT=1` for single-line `<verifiable-query-result>{...}</verifiable-query-result>` output and deterministic exit codes (`0` holds, `1` refuted, `2` inconclusive, `3` expression/load error, `4` Z3 missing).
+- **Agent-friendly:** Add `--format json` or set `VERIFIABLE_AGENT=1` for single-line `<verifiable-query-result>{...}</verifiable-query-result>` output and exit codes that mean the same on every command (`0` proved, `1` refuted, `2` undecided, `3` input error, `4` tool missing). JSON follows the published schemas in `docs/schemas`.
+
+---
+
+### 8. "Show which spec sentence each contract came from"
+
+Tag contracts and constrained types with a clause ID (`Spec.Requires(..., clause: "C1")`, `[TypeAlias<decimal>("...", Clause = "C1")]`), list the clauses in `verifiable.clauses.json`, and the build fails on a clause with no code (`VER402`) or an unknown ID (`VER401`), and warns on code with no clause (`VER403`). `verifiable-query clauses <project>` prints the clause-to-code map as JSON. See [the manual](docs/manual.md#12-clause-ids-and-coverage-clause-verifiableclausesjson).
 
 ---
 

@@ -89,7 +89,20 @@ internal static class LockCommand
             Directory.CreateDirectory(dir);
         }
         File.WriteAllText(lockPath, text, new UTF8Encoding(false));
-        return new Result(0, $"Locked {fresh.Count} member(s) in {lockPath}.", null);
+        var written = AgentOutput.Envelope("lock", "lock", AgentOutcome.Proved, true, w =>
+        {
+            w.WriteString("mode", "write");
+            w.WriteNumber("locked", entries.Count());
+            w.WriteNumber("refreshed", fresh.Count);
+            w.WriteString("file", AgentOutput.NormalizePath(lockPath));
+            w.WriteStartArray("changed");
+            w.WriteEndArray();
+            w.WriteStartArray("missing");
+            w.WriteEndArray();
+            w.WriteStartArray("unlocked");
+            w.WriteEndArray();
+        });
+        return new Result(0, written, null);
     }
 
     /// <summary>Compares the source with the lock at <paramref name="lockPath"/> and builds the JSON report.</summary>
@@ -113,11 +126,10 @@ internal static class LockCommand
         var lockedIds = new HashSet<string>(lockFile.Entries.Select(e => e.Symbol), StringComparer.Ordinal);
         var unlocked = Collect(compilation).Where(c => !lockedIds.Contains(c.Id)).Where(c => patterns.Count == 0 || MatchesAny(patterns, c.Id, c.Display)).ToList();
 
-        using var ms = new MemoryStream();
-        using (var w = new Utf8JsonWriter(ms, new JsonWriterOptions { Indented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
+        var outcome = findings.Count == 0 ? AgentOutcome.Proved : AgentOutcome.Refuted;
+        var json = AgentOutput.Envelope("lock", "lock", outcome, true, w =>
         {
-            w.WriteStartObject();
-            w.WriteBoolean("ok", findings.Count == 0);
+            w.WriteString("mode", "check");
             w.WriteNumber("locked", lockFile.Entries.Count);
 
             w.WriteStartArray("changed");
@@ -156,10 +168,9 @@ internal static class LockCommand
                 w.WriteEndObject();
             }
             w.WriteEndArray();
-            w.WriteEndObject();
-        }
+        });
 
-        return new Result(findings.Count == 0 ? 0 : 1, Encoding.UTF8.GetString(ms.ToArray()), null);
+        return new Result((int)outcome, json, null);
     }
 
     /// <summary>True if any pattern (with <c>*</c> as a wildcard, compared exactly otherwise) matches one of the names.</summary>

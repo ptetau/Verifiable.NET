@@ -9,8 +9,21 @@ using Xunit;
 
 namespace Verifiable.Query.Tests;
 
+[Collection("CurrentDirectory")]
 public sealed class QueryTests
 {
+    /// <summary>
+    /// Runs <paramref name="body"/> with <c>VERIFIABLE_AGENT</c> unset, for tests that check human (coloured) output
+    /// even when the whole suite runs in agent mode.
+    /// </summary>
+    private static void WithoutAgentMode(Action body)
+    {
+        var old = Environment.GetEnvironmentVariable("VERIFIABLE_AGENT");
+        Environment.SetEnvironmentVariable("VERIFIABLE_AGENT", null);
+        try { body(); }
+        finally { Environment.SetEnvironmentVariable("VERIFIABLE_AGENT", old); }
+    }
+
     private static string FindRepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
@@ -645,7 +658,7 @@ public sealed class QueryTests
             }
             """;
         var impStaticRes = RunCli(["check", "--stdin", "--color", "never"], missingGenericStaticImport);
-        Assert.Equal(1, impStaticRes.ExitCode);
+        Assert.Equal(3, impStaticRes.ExitCode);
         Assert.Contains("-- MISSING IMPORT", impStaticRes.Stderr);
         Assert.Contains("ImmutableList<int>", impStaticRes.Stderr);
         Assert.Contains("using System.Collections.Immutable;", impStaticRes.Stderr);
@@ -728,7 +741,7 @@ public sealed class QueryTests
     }
 
     [Fact]
-    public void CheckCommand_RunsAnalyzersSuppressorAndAnsiColorOutput()
+    public void CheckCommand_RunsAnalyzersSuppressorAndAnsiColorOutput() => WithoutAgentMode(() =>
     {
         // Clean code whose CS8602 is proved safe and suppressed by Z3
         const string cleanWithNullProof = """
@@ -783,11 +796,11 @@ public sealed class QueryTests
         Assert.DoesNotContain("\x1b[", failJson.Stdout, StringComparison.Ordinal);
         using var doc = JsonDocument.Parse(failJson.Stdout);
         Assert.Equal(1, doc.RootElement.GetProperty("errors").GetInt32());
-        Assert.Equal("VER102", doc.RootElement.GetProperty("diagnostics")[0].GetProperty("id").GetString());
-    }
+        Assert.Equal("VER102", doc.RootElement.GetProperty("diagnostics")[0].GetProperty("rule").GetString());
+    });
 
     [Fact]
-    public void CheckSarif_PresentsMultiLineVerAndEnrichedCsDiagnosticsWithColor()
+    public void CheckSarif_PresentsMultiLineVerAndEnrichedCsDiagnosticsWithColor() => WithoutAgentMode(() =>
     {
         var tempDir = Path.Combine(Path.GetTempPath(), $"verifiable-sarif-test-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
@@ -848,7 +861,7 @@ public sealed class QueryTests
             File.WriteAllText(sarifPath, sarifJson);
 
             var res = RunCli(["check", "--sarif", sarifPath, "--file", csPath, "--color", "always"]);
-            Assert.Equal(1, res.ExitCode);
+            Assert.Equal(3, res.ExitCode); // the log holds a CS compile error: an input error (R12)
             Assert.Contains("-- PROOF FAILED", res.Stderr);
             Assert.Contains("-- TYPE MISMATCH", res.Stderr);
             Assert.Contains("0.15m", res.Stderr);
@@ -859,7 +872,7 @@ public sealed class QueryTests
         {
             Directory.Delete(tempDir, recursive: true);
         }
-    }
+    });
 
     [Fact]
     public void Clauses_ReportsConstructsPerClause_AndGaps()
@@ -975,7 +988,12 @@ public sealed class QueryTests
             Assert.True(string.IsNullOrWhiteSpace(stderr), stderr);
 
             using var doc = JsonDocument.Parse(stdout);
-            var holes = doc.RootElement.EnumerateArray().ToList();
+            Assert.Equal("verifiable-query/holes@1", doc.RootElement.GetProperty("schema").GetString());
+            Assert.Equal("holes", doc.RootElement.GetProperty("command").GetString());
+            Assert.Equal("refuted", doc.RootElement.GetProperty("status").GetString());
+            Assert.Equal(1, doc.RootElement.GetProperty("exitCode").GetInt32());
+            Assert.Equal(2, doc.RootElement.GetProperty("count").GetInt32());
+            var holes = doc.RootElement.GetProperty("holes").EnumerateArray().ToList();
             Assert.Equal(2, holes.Count);
             Assert.Equal("M:Bookings.Schedule.Book(System.Int32,System.Int32)", holes[0].GetProperty("symbol").GetString());
             Assert.Equal("public static int Book(int start, int end)", holes[0].GetProperty("signature").GetString());
@@ -1009,13 +1027,18 @@ public sealed class QueryTests
             File.WriteAllText(Path.Combine(dir, "A.cs"), "public class A { }");
             var (code, stdout, _) = RunCli(["holes", dir]);
             Assert.Equal(0, code);
-            Assert.Equal("[]", stdout.Trim());
+            using (var none = JsonDocument.Parse(stdout))
+            {
+                Assert.Equal("proved", none.RootElement.GetProperty("status").GetString());
+                Assert.Equal(0, none.RootElement.GetProperty("count").GetInt32());
+                Assert.Empty(none.RootElement.GetProperty("holes").EnumerateArray());
+            }
 
             File.WriteAllText(Path.Combine(dir, "Bookings.cs"), HoleSource);
             var (code2, stdout2, _) = RunCli(["holes", dir]);
             Assert.Equal(1, code2);
             using var doc = JsonDocument.Parse(stdout2);
-            Assert.Equal(JsonValueKind.Null, doc.RootElement[0].GetProperty("clauseText").ValueKind);
+            Assert.Equal(JsonValueKind.Null, doc.RootElement.GetProperty("holes")[0].GetProperty("clauseText").ValueKind);
         }
         finally
         {
@@ -1096,7 +1119,13 @@ public sealed class QueryTests
             var (code, stdout, stderr) = RunCli(["lock", dir]);
             Assert.Equal(0, code);
             Assert.True(string.IsNullOrWhiteSpace(stderr), stderr);
-            Assert.Contains("Locked 3 member(s)", stdout);
+            using (var written = JsonDocument.Parse(stdout))
+            {
+                Assert.Equal("verifiable-query/lock@1", written.RootElement.GetProperty("schema").GetString());
+                Assert.Equal("write", written.RootElement.GetProperty("mode").GetString());
+                Assert.Equal("proved", written.RootElement.GetProperty("status").GetString());
+                Assert.Equal(3, written.RootElement.GetProperty("locked").GetInt32());
+            }
 
             var first = File.ReadAllText(lockFile);
             using (var doc = JsonDocument.Parse(first))
@@ -1120,7 +1149,8 @@ public sealed class QueryTests
             Assert.Equal(0, checkCode);
             using (var doc = JsonDocument.Parse(checkOut))
             {
-                Assert.True(doc.RootElement.GetProperty("ok").GetBoolean());
+                Assert.Equal("verifiable-query/lock@1", doc.RootElement.GetProperty("schema").GetString());
+                Assert.Equal("proved", doc.RootElement.GetProperty("status").GetString());
                 Assert.Empty(doc.RootElement.GetProperty("changed").EnumerateArray());
                 Assert.Empty(doc.RootElement.GetProperty("missing").EnumerateArray());
             }
@@ -1135,7 +1165,8 @@ public sealed class QueryTests
             Assert.Equal(1, badCode);
             using (var doc = JsonDocument.Parse(badOut))
             {
-                Assert.False(doc.RootElement.GetProperty("ok").GetBoolean());
+                Assert.Equal("refuted", doc.RootElement.GetProperty("status").GetString());
+                Assert.Equal(1, doc.RootElement.GetProperty("exitCode").GetInt32());
                 var changed = Assert.Single(doc.RootElement.GetProperty("changed").EnumerateArray());
                 Assert.Equal("Bookings.Schedule.Length(int, int)", changed.GetProperty("display").GetString());
                 Assert.Equal("C2", changed.GetProperty("clause").GetString());

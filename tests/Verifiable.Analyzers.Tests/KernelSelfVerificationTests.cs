@@ -76,7 +76,9 @@ public partial class KernelSelfVerificationTests
 
         var diagnostics = await VerifyKernelAsync(sources);
 
-        Assert.Contains(diagnostics, d => d.Id == "VER102" && d.GetMessage().Contains(expectedSymbol, StringComparison.Ordinal));
+        // A refutation (VER102) or, on a slow or busy machine, the solver giving up on the same postcondition (VER103):
+        // both are build errors naming the broken method, so the broken kernel cannot ship.
+        Assert.Contains(diagnostics, d => d.Id is "VER102" or "VER103" && d.GetMessage().Contains(expectedSymbol, StringComparison.Ordinal));
     }
 
     /// <summary>

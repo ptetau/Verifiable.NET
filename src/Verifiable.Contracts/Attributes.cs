@@ -215,6 +215,111 @@ public sealed class VerifiableContractMetadataAttribute(
 }
 
 /// <summary>
+/// Declares the date a version of a rule takes effect (requirement R6). Methods in one static partial
+/// class that share <see cref="Rule"/> are versions of the same rule: each is an ordinary method, proved
+/// on its own, and a generated dispatcher <c>Rule(DateOnly asOf, ...)</c> calls the version in force on
+/// <c>asOf</c>. The build fails if two versions share a date or their signatures differ.
+/// </summary>
+/// <param name="date">The first day the version applies, as <c>yyyy-MM-dd</c>.</param>
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = false, Inherited = false)]
+public sealed class EffectiveFromAttribute(string date) : Attribute
+{
+    /// <summary>
+    /// Gets the first day the version applies, as <c>yyyy-MM-dd</c>.
+    /// </summary>
+    public string Date { get; } = date;
+
+    /// <summary>
+    /// Gets or sets the name of the rule this method is a version of, and of the generated dispatcher.
+    /// </summary>
+    public string Rule { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets or sets the ID of the spec clause this version comes from.
+    /// </summary>
+    public string? Clause { get; set; }
+}
+
+/// <summary>
+/// Marks a mapping from old types to a new one (requirement R8), such as splitting a type or merging two.
+/// The method must be static, verified, and return a value for every input (no nullable or <c>Result</c>
+/// return), so the prover shows that every valid old value maps to a value that keeps every new invariant.
+/// A field of an old type that the mapping does not read must be named in <see cref="Drops"/>.
+/// </summary>
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = false, Inherited = false)]
+public sealed class MigrationAttribute : Attribute
+{
+    /// <summary>
+    /// Gets or sets the old fields the mapping deliberately drops, as <c>"Field"</c> or <c>"parameter.Field"</c>.
+    /// </summary>
+    public string[] Drops { get; set; } = [];
+
+    /// <summary>
+    /// Gets or sets the ID of the spec clause this migration comes from.
+    /// </summary>
+    public string? Clause { get; set; }
+}
+
+/// <summary>
+/// Declares the effects a domain can ask the outer shell to perform (requirement R10), as the methods of
+/// a partial interface: <c>[Effects] public partial interface IBookingEffects { void SendConfirmation(string email); }</c>.
+/// A generator turns it into a closed union of effect values (<c>BookingEffect.SendConfirmation</c>) that
+/// pure code returns, and a <c>Handle</c> dispatcher. The shell implements the interface, so an unhandled
+/// effect is a compile error.
+/// </summary>
+[AttributeUsage(AttributeTargets.Interface, AllowMultiple = false, Inherited = false)]
+public sealed class EffectsAttribute : Attribute;
+
+/// <summary>
+/// One row of a dated value table (requirement R6): the value in force from <paramref name="from"/>
+/// (<c>yyyy-MM-dd</c>, inclusive), until the next row starts or until <see cref="To"/>. Put the rows on a
+/// <c>static partial class</c>; a generator adds <c>For(DateOnly date)</c>, whose contracts give the value
+/// for each range, and the build fails on a gap (VER204) or an overlap (VER205) between ranges.
+/// The value's type is the literal's (<c>int</c>, <c>long</c>, <c>double</c>, <c>bool</c>, <c>string</c>);
+/// use <see cref="ValueTableAttribute{T}"/> for another, such as <c>decimal</c>.
+/// </summary>
+/// <param name="from">The first day the value applies, as <c>yyyy-MM-dd</c>.</param>
+/// <param name="value">The value.</param>
+[AttributeUsage(AttributeTargets.Class, AllowMultiple = true, Inherited = false)]
+public sealed class ValueTableAttribute(string from, object value) : Attribute
+{
+    /// <summary>Gets the first day the value applies.</summary>
+    public string From { get; } = from;
+
+    /// <summary>Gets the value.</summary>
+    public object Value { get; } = value;
+
+    /// <summary>Gets or sets the last day the value applies (inclusive), when it does not run until the next row.</summary>
+    public string? To { get; set; }
+
+    /// <summary>Gets or sets the ID of the spec clause this row comes from.</summary>
+    public string? Clause { get; set; }
+}
+
+/// <summary>
+/// A row of a dated value table whose values are of type <typeparamref name="T"/>, e.g.
+/// <c>[ValueTable&lt;decimal&gt;("2026-01-01", 99.5)]</c>. See <see cref="ValueTableAttribute"/>.
+/// </summary>
+/// <typeparam name="T">The value type: <c>int</c>, <c>long</c>, <c>decimal</c>, <c>double</c>, <c>bool</c> or <c>string</c>.</typeparam>
+/// <param name="from">The first day the value applies, as <c>yyyy-MM-dd</c>.</param>
+/// <param name="value">The value, converted to <typeparamref name="T"/>.</param>
+[AttributeUsage(AttributeTargets.Class, AllowMultiple = true, Inherited = false)]
+public sealed class ValueTableAttribute<T>(string from, object value) : Attribute
+{
+    /// <summary>Gets the first day the value applies.</summary>
+    public string From { get; } = from;
+
+    /// <summary>Gets the value.</summary>
+    public object Value { get; } = value;
+
+    /// <summary>Gets or sets the last day the value applies (inclusive), when it does not run until the next row.</summary>
+    public string? To { get; set; }
+
+    /// <summary>Gets or sets the ID of the spec clause this row comes from.</summary>
+    public string? Clause { get; set; }
+}
+
+/// <summary>
 /// Records that more than one result is acceptable for a method, so the one-answer check
 /// (<c>verifiable-query one-answer</c>, build option <c>VerifiableRequireOneAnswer</c>) does not treat its open contract as a gap.
 /// Use it only where the spec really allows several answers; otherwise strengthen the contract.

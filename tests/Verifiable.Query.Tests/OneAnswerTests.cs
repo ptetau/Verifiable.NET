@@ -147,7 +147,10 @@ public sealed class OneAnswerTests
         using var e = new StringWriter();
         var code = Program.Run(new[] { "one-answer", "--file", src }.Concat(extra).ToArray(), null, o, e);
         Assert.True(o.ToString().Length > 0, e.ToString());
-        return (code, JsonDocument.Parse(o.ToString()).RootElement.Clone());
+        var doc = JsonDocument.Parse(o.ToString()).RootElement;
+        Assert.Equal("verifiable-query/one-answer@1", doc.GetProperty("schema").GetString());
+        Assert.Equal(code, doc.GetProperty("exitCode").GetInt32());
+        return (code, doc.GetProperty("procedures").Clone());
     }
 
     private static JsonElement Of(JsonElement root, string symbol) =>
@@ -340,6 +343,6 @@ public sealed class OneAnswerTests
         using var o = new StringWriter();
         Program.Run(new[] { "one-answer", "--file", src, "--symbol", "Rates.Fixed", "--out", outFile }, null, o, new StringWriter());
         Assert.Equal("", o.ToString());
-        Assert.Equal("fixed", JsonDocument.Parse(File.ReadAllText(outFile)).RootElement[0].GetProperty("status").GetString());
+        Assert.Equal("fixed", JsonDocument.Parse(File.ReadAllText(outFile)).RootElement.GetProperty("procedures")[0].GetProperty("status").GetString());
     }
 }

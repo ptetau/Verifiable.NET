@@ -18,7 +18,7 @@ namespace Verifiable.Query;
 /// </summary>
 internal static class OneAnswerReport
 {
-    internal sealed record Result(string Json, bool HasOpen);
+    internal sealed record Result(string Json, bool HasOpen, bool HasInconclusive);
 
     public static Result Build(CSharpCompilation compilation, string? symbolPattern, string? z3Path, int timeoutMs)
     {
@@ -75,7 +75,7 @@ internal static class OneAnswerReport
             w.WriteEndArray();
         }
 
-        return new Result(Encoding.UTF8.GetString(ms.ToArray()), outcomes.Any(o => o.Status == OneAnswerStatus.Open));
+        return new Result(Encoding.UTF8.GetString(ms.ToArray()), outcomes.Any(o => o.Status == OneAnswerStatus.Open), outcomes.Any(o => o.Status == OneAnswerStatus.Inconclusive));
     }
 
     public static string Word(OneAnswerStatus s) => s switch

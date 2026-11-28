@@ -8,6 +8,8 @@
     <CompilerVisibleProperty Include="VerifiableClosedEnums" />
     <CompilerVisibleProperty Include="VerifiableNonDefaultImmutableArrays" />
     <CompilerVisibleProperty Include="VerifiableMaxSpecClauses" />
+    <CompilerVisibleProperty Include="VerifiableScope" />
+    <CompilerVisibleProperty Include="VerifiableZ3TimeoutMs" />
   </ItemGroup>
 
   <!-- With VerifiableAllowMissingZ3, VER104 is a warning; keep it one under TreatWarningsAsErrors / -warnaserror. -->
