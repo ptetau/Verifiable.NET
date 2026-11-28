@@ -11,6 +11,7 @@ internal sealed partial class CfgSsaLowerer
 {
     private int _quantifierCounter;
     private int _inQuantifierDepth;
+    private int _inSpecQuantifierDepth;
     private List<string>? _quantifierObligations;
     private readonly Dictionary<string, string> _memoizedCountTerms = new(StringComparer.Ordinal);
     private readonly Dictionary<string, IReadOnlyList<SmtTypedTerm>> _knownConcreteSequences = new(StringComparer.Ordinal);
@@ -672,7 +673,17 @@ internal sealed partial class CfgSsaLowerer
         }
 
         var idxTyped = new SmtTypedTerm(idxVar, intType);
-        var (pTerm, obligations) = LowerLambdaInQuantifier(idxParam!, predBody!, idxTyped, CombineAnd(gamma, inRange), env, inlineDepth);
+        _inSpecQuantifierDepth++;
+        SmtTypedTerm pTerm;
+        List<string> obligations;
+        try
+        {
+            (pTerm, obligations) = LowerLambdaInQuantifier(idxParam!, predBody!, idxTyped, CombineAnd(gamma, inRange), env, inlineDepth);
+        }
+        finally
+        {
+            _inSpecQuantifierDepth--;
+        }
         if (ChecksThrowingOperations(emitObligations))
         {
             EmitQuantifiedLambdaObligations(idxVar, inRange, obligations, loc, gamma, idxSort);

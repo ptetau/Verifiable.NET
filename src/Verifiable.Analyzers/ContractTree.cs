@@ -279,6 +279,11 @@ internal static class ContractTreeBuilder
                 return call.Add("args", args);
             }
 
+            case SimpleLambdaExpressionSyntax { ExpressionBody: { } lambdaBody } lam:
+                return Node("lambda")
+                    .Add("variable", lam.Parameter.Identifier.ValueText)
+                    .Add("body", Build(model, lambdaBody, resultParam));
+
             case ElementAccessExpressionSyntax ea when ea.ArgumentList.Arguments.Count == 1:
                 return Node("index")
                     .Add("target", Build(model, ea.Expression, resultParam))

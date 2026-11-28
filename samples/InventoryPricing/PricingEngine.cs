@@ -14,6 +14,12 @@ public static class PricingEngine
         Spec.Ensures<Result<StockCount, PricingError>>(
             result => !result.IsSuccess || result.Value == current - requested,
             "Deducting requested units reduces stock by the exact quantity without underflow.");
+        Spec.Ensures<Result<StockCount, PricingError>>(
+            result => result.IsSuccess == (current >= requested),
+            "The deduction succeeds exactly when stock covers the requested quantity.");
+        Spec.Ensures<Result<StockCount, PricingError>>(
+            result => result.IsSuccess || result.Error == PricingError.InsufficientStock,
+            "The only failure is InsufficientStock.");
 
         if (current < requested)
         {
@@ -31,6 +37,12 @@ public static class PricingEngine
         Spec.Ensures<Result<StockCount, PricingError>>(
             result => !result.IsSuccess || result.Value == current + added,
             "Adding units increases stock up to 1,000,000 without 32-bit overflow.");
+        Spec.Ensures<Result<StockCount, PricingError>>(
+            result => result.IsSuccess == (current + added <= 1_000_000),
+            "The addition succeeds exactly when the new stock stays within the 1,000,000 capacity.");
+        Spec.Ensures<Result<StockCount, PricingError>>(
+            result => result.IsSuccess || result.Error == PricingError.CapacityExceeded,
+            "The only failure is CapacityExceeded.");
 
         if (current > 1_000_000 - added)
         {
@@ -52,6 +64,14 @@ public static class PricingEngine
                 inventory.Stock.ContainsKey(bin) &&
                 result.Value.Stock[bin] == inventory.Stock[bin] - requested),
             "Reserving stock strictly decreases only the requested bin by the exact quantity.");
+        Spec.Ensures<Result<WarehouseInventory, PricingError>>(
+            result => result.IsSuccess == (inventory.Stock.ContainsKey(bin) && inventory.Stock[bin] >= requested),
+            "A reservation succeeds exactly when the bin is tracked and holds at least the requested quantity.");
+        Spec.Ensures<Result<WarehouseInventory, PricingError>>(
+            result => result.IsSuccess
+                || (!inventory.Stock.ContainsKey(bin) && result.Error == PricingError.BinNotTracked)
+                || (inventory.Stock.ContainsKey(bin) && result.Error == PricingError.InsufficientStock),
+            "A failed reservation reports BinNotTracked for an unknown bin and InsufficientStock otherwise.");
 
         if (!inventory.Stock.ContainsKey(bin))
         {
@@ -101,6 +121,9 @@ public static class PricingEngine
         Spec.Ensures<long>(
             result => result >= 0L && result <= 1_000_000_000_000L,
             "Line subtotals are non-negative cents, at most $1,000,000 x 10,000 units.");
+        Spec.Ensures<long>(
+            result => result == unitPrice.Value * quantity.Value,
+            "A line subtotal is exactly the unit price in cents times the quantity.");
 
         return unitPrice.Value * quantity.Value;
     }
@@ -113,6 +136,9 @@ public static class PricingEngine
         Spec.Ensures<long>(
             result => result >= 0L && result <= amountCents,
             "A basis-point share (0% to 100%) is non-negative and never exceeds the base amount.");
+        Spec.Ensures<long>(
+            result => result == (amountCents * rateBps.Value) / 10_000L,
+            "The share is amount x rate / 10,000, rounded down to whole cents.");
 
         return (amountCents * rateBps.Value) / 10_000L;
     }

@@ -519,6 +519,7 @@ The format is **`verifiable-query/export@1`**, described by the JSON Schema [`do
 | `cast` | `operand` | `(T)x` (`type` is the target type) |
 | `cond` | `test`, `then`, `else` | `a ? b : c` |
 | `forall`, `exists` | `variable`, `from`, `to`, `body` | `Spec.ForAll(from, to, variable => body)`; `from` inclusive, `to` exclusive |
+| `lambda` | `variable`, `body` | `x => body`, such as the predicate of `items.Count(x => ...)` (a call argument) |
 | `member` | `name`, `target` | `target.Name` |
 | `index` | `target`, `index` | `xs[i]` |
 | `call` | `method` (`Type.Name`), `target` (instance calls, else `null`), `args` | a method call |
@@ -556,4 +557,4 @@ It prints a JSON array sorted by symbol. Each entry has `symbol` and `status`:
 public static int PickSlot(int n) { ... }
 ```
 
-**Build option.** The check can be slow, so it is off by default. Set `<VerifiableRequireOneAnswer>true</VerifiableRequireOneAnswer>` (or `-p:VerifiableRequireOneAnswer=true`, for example in CI) and the Z3 analyzer runs it for each `[Verifiable]` method with a `Spec.Ensures`: an unmarked open method is `VER410` (error, with the counterexample), an undecided one is `VER411` (warning). A method that is `fixed` or marked produces nothing.
+**Build option.** The check can be slow, so it is off by default. Set `<VerifiableRequireOneAnswer>true</VerifiableRequireOneAnswer>` (or `-p:VerifiableRequireOneAnswer=true`, for example in CI) and the Z3 analyzer runs it for each `[Verifiable]` method with a `Spec.Ensures`: an unmarked open method is `VER410` (error, with the counterexample), an undecided one is `VER411` (warning). A method that is `fixed` or marked produces nothing. CI runs this on the samples (`dotnet build Verifiable.Samples.slnf -p:VerifiableRequireOneAnswer=true --no-incremental`), so every sample method with a result postcondition is `fixed`, or marked, or a `VER411` warning for a collection result. Do not set the property on the whole solution: `src/Verifiable.Core` is built with warnings as errors and has open or undecidable methods.
