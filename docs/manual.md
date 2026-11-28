@@ -270,6 +270,8 @@ To keep every token followable, `VER007` only accepts tokens in local variables 
 
 - Pass a token only to a `[ConsumesObligation]` method (mark your own helper `[ConsumesObligation]` if it takes the token over). A call to any other method that takes the token by value is rejected.
 - Do not store a token in an array, tuple, `Nullable<T>`, collection, field or property (`VER007 -- UNTRACKED OBLIGATION`). Deconstruct a tuple straight into locals, or return it.
+- Do not hold a token in a field or property, either: a field or auto-property initializer (`static readonly T Shared = new(1);`) is rejected, and so is reading a token out of a field or property of another object (`Commit(holder.Tok)`), because each read would hand out the same obligation again. Pass the token itself. Reading a plain field of a token (`token.Id`) is fine.
+- `using` on a token is a call to its `Dispose` on every way out of the scope. If `Dispose` is `[ConsumesObligation]`, the `using` consumes the token, so consuming it again inside the scope is a double consume. If `Dispose` is not a sink, the `using` does not consume it and the token must still be consumed.
 - An async `[ConsumesObligation]` method must have its `Task` awaited or returned. `_ = CommitAsync(token)` is rejected.
 - A token that a method hands back through an `out` parameter is tracked by the caller; a local function that consumes a captured token consumes it at each call.
 
@@ -387,6 +389,18 @@ Wrap-around is allowed only when you say so:
 - A `checked(...)` expression or block must never overflow, even inside an `[UncheckedArithmetic]` scope, because there C# throws.
 - The nearest attribute wins: method, then enclosing types, then the assembly.
 - `MinValue / -1`, `MinValue % -1` and `Math.Abs(MinValue)` throw `OverflowException` in every mode, so they are always checked.
+
+Contracts follow the same rules. A `Spec.Requires`, `Spec.Ensures`, `Spec.LoopInvariant`, `Spec.Decreases` measure, or the bounds and body of `Spec.ForAll` / `Spec.Exists` is evaluated as ordinary C# at run time, so its `+ - * -x` on `int`, `uint`, `long` and `ulong` is checked like code arithmetic, in the mode of the enclosing method or type:
+
+- Default mode: each such operation must be shown not to overflow, under the conditions where it is evaluated (`a && b` only evaluates `b` when `a` holds, so `x <= 1000 && x + x >= 0` is fine). A `Requires` of the method itself is checked under the clauses before it; a callee's `Requires` is checked at each call; an `Ensures` is checked at each return. A failure is a `VER102` `Overflow` on the contract.
+- `[UncheckedArithmetic]`: the contract wraps like the code, and the prover reasons about the wrapped value.
+- `[CheckedArithmetic]`: bit-vectors, as for code.
+- A quantifier variable `Spec.ForAll(lo, hi, i => ...)` is an `int` in `[lo, hi)`, and its body is checked the same way.
+
+```csharp
+Spec.Requires(x >= 0 && x <= 1000, "Small inputs only.");   // without the bound: VER102 on `x + 1`
+Spec.Ensures<int>(r => r == x + 1, "The successor.");
+```
 
 ### Integer widths, casts and bit operations
 
