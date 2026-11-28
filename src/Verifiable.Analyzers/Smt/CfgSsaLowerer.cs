@@ -1725,7 +1725,9 @@ internal sealed partial class CfgSsaLowerer
                 var incChecked = MustNotOverflow(inc.Syntax, inc.IsChecked);
                 if (!TryLowerIntegralUpdate(binKind, inc.Target.Type ?? inc.Type!, prev, null, null, incChecked, gamma, inc.Syntax.GetLocation(), emitObligations, out var next))
                 {
-                    var one = new SmtTypedTerm(_translator.FormatIntLiteral(1, inc.Type!.SpecialType == SpecialType.System_Int64 ? 64 : 32), inc.Type);
+                    var one = inc.Type!.TypeKind == TypeKind.Enum
+                        ? new SmtTypedTerm("1", inc.Type)
+                        : new SmtTypedTerm(_translator.FormatIntLiteral(1, inc.Type!.SpecialType == SpecialType.System_Int64 ? 64 : 32), inc.Type);
                     next = LowerBinaryOperator(binKind, prev, one, inc.Type, gamma, inc.Syntax.GetLocation(), emitObligations,
                         checkOverflow: incChecked);
                 }
@@ -2027,10 +2029,30 @@ internal sealed partial class CfgSsaLowerer
             return new SmtTypedTerm(kind == BinaryOperatorKind.Equals ? eq : $"(not {eq})", _compilation.GetSpecialType(SpecialType.System_Boolean));
         }
 
+        if (kind is BinaryOperatorKind.Add or BinaryOperatorKind.Subtract &&
+            TryLowerEnumArithmetic(kind, left, right, resultType, gamma, loc, emitObligations, checkOverflow, out var enumArith))
+        {
+            return enumArith;
+        }
+
         var (lTerm, rTerm, unified) = _translator.UnifyNumericPair(left, right);
         var sort = _types.GetSort(unified);
         var isBv = ContractExpressionTranslator.IsBitVecSort(sort);
         var boolType = _compilation.GetSpecialType(SpecialType.System_Boolean);
+
+        if (sort == "Real" && unified.SpecialType == SpecialType.System_Decimal && emitObligations &&
+            kind is BinaryOperatorKind.Add or BinaryOperatorKind.Subtract or BinaryOperatorKind.Multiply or BinaryOperatorKind.Divide)
+        {
+            // decimal arithmetic throws OverflowException when the result does not fit, in every arithmetic mode
+            // (`unchecked` does not apply to it). The analyzer's decimal is an exact real, and C# rounds an exact result
+            // to 28-29 significant digits, which never moves a value that is within +-MaxValue outside it. So requiring the
+            // exact result to be within +-MaxValue is sound; it may reject a result just past MaxValue that would round back.
+            var dop = kind switch { BinaryOperatorKind.Add => "+", BinaryOperatorKind.Subtract => "-", BinaryOperatorKind.Multiply => "*", _ => "/" };
+            var exactDec = kind == BinaryOperatorKind.Divide ? $"(/ {lTerm} (ite (= {rTerm} 0.0) 1.0 {rTerm}))" : $"({dop} {lTerm} {rTerm})";
+            var inDec = $"(and (<= {DecimalMinTerm} {exactDec}) (<= {exactDec} {DecimalMaxTerm}))";
+            var operandsDec = $"(and (<= {DecimalMinTerm} {lTerm}) (<= {lTerm} {DecimalMaxTerm}) (<= {DecimalMinTerm} {rTerm}) (<= {rTerm} {DecimalMaxTerm}))";
+            EmitSafetyObligation("Overflow", $"decimal {kind} must stay within decimal.MinValue..MaxValue (OverflowException)", loc, gamma, $"(=> {operandsDec} {inDec})");
+        }
 
         if (IsBitwiseOrShift(kind) && TryLowerBitwiseOperator(kind, lTerm, rTerm, sort, IsShift(kind) ? left.Type : unified, resultType, out var bitwise))
         {
@@ -2243,6 +2265,25 @@ internal sealed partial class CfgSsaLowerer
         if (recPat.DeclaredSymbol is ILocalSymbol locSym)
         {
             env.Vars[locSym] = target;
+        }
+
+        if (!recPat.DeconstructionSubpatterns.IsDefaultOrEmpty)
+        {
+            // A positional pattern is modelled only on tuples: it matches when every element matches its subpattern.
+            // A Deconstruct method (records, user types) is user code and is not modelled: reject, never assume a match.
+            if (recPat.DeconstructSymbol is not null || !target.Type.IsTupleType ||
+                !_types.TryGetComposite(target.Type, out var tupComp) ||
+                tupComp!.Fields.Count != recPat.DeconstructionSubpatterns.Length)
+            {
+                throw new ContractLoweringException($"Unsupported positional pattern '{recPat.Syntax}': only tuple patterns are supported.");
+            }
+
+            for (var i = 0; i < recPat.DeconstructionSubpatterns.Length; i++)
+            {
+                var field = tupComp.Fields[i];
+                var elemTerm = new SmtTypedTerm($"({field.AccessorName} {target.Term})", field.Type);
+                clauses.Add(LowerPatternOp(elemTerm, recPat.DeconstructionSubpatterns[i], gamma, env, emitObligations, inlineDepth).Term);
+            }
         }
 
         foreach (var sub in recPat.PropertySubpatterns)
@@ -2998,6 +3039,25 @@ internal sealed partial class CfgSsaLowerer
         }
 
         // 8. Math / decimal helpers
+        if (method.IsStatic && method.Name == "DivRem" &&
+            (containing?.ToDisplayString() == "System.Math" || containing?.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64) &&
+            TryLowerDivRem(method, argValues, gamma, loc, emitObligations, out var divRemResult))
+        {
+            return divRemResult;
+        }
+
+        if (containing?.SpecialType is SpecialType.System_Decimal && method.IsStatic && argValues.Count == 2 &&
+            method.Name is "Add" or "Subtract" or "Multiply" or "Divide" or "Remainder" &&
+            method.Parameters.All(pm => pm.Type.SpecialType == SpecialType.System_Decimal))
+        {
+            var decKind = method.Name switch
+            {
+                "Add" => BinaryOperatorKind.Add, "Subtract" => BinaryOperatorKind.Subtract, "Multiply" => BinaryOperatorKind.Multiply,
+                "Divide" => BinaryOperatorKind.Divide, _ => BinaryOperatorKind.Remainder
+            };
+            return LowerBinaryOperator(decKind, argValues[0], argValues[1], method.ReturnType, gamma, loc, emitObligations);
+        }
+
         if (containing?.SpecialType is SpecialType.System_Decimal || containing?.ToDisplayString() == "System.Math")
         {
             if (TryLowerMathWidthIntrinsic(method, argValues, gamma, loc, emitObligations, out var widthResult))
@@ -3833,12 +3893,21 @@ internal sealed partial class CfgSsaLowerer
 
     private void AssignDeconstruction(IOperation target, SmtTypedTerm rhs, BlockEnv env)
     {
+        // `var (a, b) = ...` wraps the tuple of targets in a declaration expression.
+        while (target is IDeclarationExpressionOperation { Expression: ITupleOperation inner })
+            target = inner;
         if (target is ITupleOperation tupleTarget && _types.TryGetComposite(rhs.Type, out var rhsComp))
         {
+            // A user-written Deconstruct can return the parts in any order, so the fields cannot be read directly;
+            // each target then gets an unconstrained value of its type.
+            var customDeconstruct = !rhs.Type.IsTupleType && rhs.Type.GetMembers("Deconstruct").OfType<IMethodSymbol>()
+                .Any(m => !m.IsImplicitlyDeclared);
             for (var i = 0; i < tupleTarget.Elements.Length && i < rhsComp!.Fields.Count; i++)
             {
                 var field = rhsComp.Fields[i];
-                var elemVal = new SmtTypedTerm($"({field.AccessorName} {rhs.Term})", field.Type);
+                var elemVal = customDeconstruct
+                    ? BindSsaValue("deconstructed", new SmtTypedTerm(_types.GetDefaultTerm(field.Type), field.Type), isFreshFreeSymbol: true)
+                    : new SmtTypedTerm($"({field.AccessorName} {rhs.Term})", field.Type);
                 var elemTarget = tupleTarget.Elements[i];
                 if (elemTarget is IDeclarationExpressionOperation de)
                 {
@@ -4411,6 +4480,10 @@ internal sealed partial class CfgSsaLowerer
         string? resultSmtTerm = null,
         IReadOnlyList<GoalClauseInfo>? goalClauses = null)
     {
+        // A body inlined from another assembly's stub is not part of this compilation; report at the method being verified.
+        if (location.IsInSource && !_compilation.ContainsSyntaxTree(location.SourceTree!))
+            location = _method.Locations.FirstOrDefault(l => l.IsInSource) ?? Location.None;
+
         var preamble = string.Join("\n", _types.Declarations.Concat(_decls).Concat(_assertions));
         _obligations.Add(new ProofObligation(
             kind,
