@@ -378,8 +378,9 @@ public class SoundnessHarnessTests
     [Fact]
     public async Task Analysis_SurvivesRecursionThatNeedsALargeStack()
     {
-        // 150,000 frames of about 1 KB: roughly 150 MB, far beyond the default 8 MB. Only Unix workers get a larger stack.
-        if (OperatingSystem.IsWindows()) return;
+        // 150,000 frames of about 1 KB: roughly 150 MB, far beyond the default 8 MB. Only Linux workers get a larger
+        // stack: Windows keeps the default, and macOS caps `ulimit -s` at 64 MB. Elsewhere such a program ends as Fatal.
+        if (!OperatingSystem.IsLinux()) return;
         var report = await CorpusRunner.RunAsync(Tiny, "recurse:150000", TimeSpan.FromSeconds(60), long.MaxValue);
 
         Assert.True(report.Fatal.Count == 0, string.Join("\n", report.Fatal));

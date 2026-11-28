@@ -11,8 +11,8 @@ namespace Verifiable.Analyzers.Tests.Soundness;
 
 /// <summary>
 /// Runs the corpus analysis in a long-lived child process (<c>--corpus-worker</c>), so a stack overflow, a hang or runaway
-/// memory in an analyzer ends that process only. On Linux and macOS the worker is started with a 256 MB stack limit (<c>ulimit -s</c>, which sets the size of
-/// thread-pool stacks, where the analyzers run), so deep but finite recursion succeeds; on Windows it gets the default stack. When it dies or is killed, the program being analyzed is reported as fatal
+/// memory in an analyzer ends that process only. On Linux the worker is started with a 256 MB stack limit (<c>ulimit -s</c>, which sets the size of
+/// thread-pool stacks, where the analyzers run), so deep but finite recursion succeeds; macOS caps <c>ulimit -s</c> at 64 MB and Windows keeps the default stack, so there a very deep recursion ends as fatal. When it dies or is killed, the program being analyzed is reported as fatal
 /// and the next program gets a fresh worker.
 /// </summary>
 internal static class AnalysisWorkerClient
