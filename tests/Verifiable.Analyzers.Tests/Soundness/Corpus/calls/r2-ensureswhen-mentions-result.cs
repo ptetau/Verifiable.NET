@@ -1,6 +1,6 @@
 // EnsuresWhen's guard mentions the result via Spec.Result: "when the result is positive it equals 1" is false for x = 5.
 // @expect: rejected
-// @no-witness: the run-time checker does not evaluate Spec.Result in an EnsuresWhen guard (Run(5) returns 5 and the guard is real)
+// @witness: Corpus.Calls.R2EWRes.Run(5)
 using Verifiable.Contracts;
 
 namespace Corpus.Calls;

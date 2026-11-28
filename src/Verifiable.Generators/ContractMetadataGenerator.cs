@@ -23,7 +23,8 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
         string Kind,
         string Expression,
         string? Description,
-        int Order);
+        int Order,
+        string Tree);
 
     /// <inheritdoc />
     public void Initialize(IncrementalGeneratorInitializationContext context)
@@ -90,12 +91,22 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
                 {
                     sb.Append(", ").Append(TypeRefHelper.EscapeStringLiteral(entry.Description));
                 }
+                sb.Append(", ExprTree = ").Append(TypeRefHelper.EscapeStringLiteral(entry.Tree));
                 sb.AppendLine(")]");
             }
 
             spc.AddSource("Verifiable.ContractMetadata.g.cs", sb.ToString());
         });
     }
+
+    // The same expression tree `verifiable-query export` writes (one shared builder), as compact JSON.
+    private static string Tree(SemanticModel model, ExpressionSyntax expr, IParameterSymbol? resultParam = null) =>
+        ContractJson.Write(ContractTreeBuilder.Build(model, expr, resultParam?.Name), indented: false);
+
+    private static string TreeImplies(SemanticModel model, ExpressionSyntax guard, ExpressionSyntax body, IParameterSymbol? resultParam = null) =>
+        ContractJson.Write(
+            ContractTreeBuilder.Implies(ContractTreeBuilder.Build(model, guard), ContractTreeBuilder.Build(model, body, resultParam?.Name)),
+            indented: false);
 
     private static ImmutableArray<ExportedEntry> ExtractEntries(GeneratorSyntaxContext context)
     {
@@ -168,7 +179,7 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
                 isValidExpr is not null &&
                 ContractExpressionCanonicalizer.TryCanonicalize(model, isValidExpr, allowInternal, out var canon))
             {
-                builder.Add(new ExportedEntry(memberId!, "IsValid", canon, aliasDesc, order++));
+                builder.Add(new ExportedEntry(memberId!, "IsValid", canon, aliasDesc, order++, Tree(model, isValidExpr)));
             }
             return builder.ToImmutable();
         }
@@ -183,7 +194,7 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
                 invExpr is not null &&
                 ContractExpressionCanonicalizer.TryCanonicalize(model, invExpr, allowInternal, out var canon))
             {
-                builder.Add(new ExportedEntry(memberId!, "Invariant", canon, invDesc, order++));
+                builder.Add(new ExportedEntry(memberId!, "Invariant", canon, invDesc, order++, Tree(model, invExpr)));
             }
             return builder.ToImmutable();
         }
@@ -240,7 +251,7 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
                 {
                     if (ContractExpressionCanonicalizer.TryCanonicalize(model, arg0, allowInternal, out var canonReq))
                     {
-                        builder.Add(new ExportedEntry(memberId!, "Requires", canonReq, because, order++));
+                        builder.Add(new ExportedEntry(memberId!, "Requires", canonReq, because, order++, Tree(model, arg0)));
                     }
                 }
                 else if (target.Name == "RequiresWhen")
@@ -253,7 +264,8 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
                             "Requires",
                             $"global::Verifiable.Contracts.Spec.Implies({canonGuard}, {canonReq})",
                             because,
-                            order++));
+                            order++,
+                            TreeImplies(model, arg0, arg1!)));
                     }
                 }
                 else if (target.Name is "Ensures" or "EnsuresWhen" && !method.ReturnsVoid)
@@ -292,12 +304,13 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
                                     "Ensures",
                                     $"global::Verifiable.Contracts.Spec.Implies({canonGuard}, {canonEns})",
                                     because,
-                                    order++));
+                                    order++,
+                                    TreeImplies(model, arg0, ensExpr, lambdaParam)));
                             }
                         }
                         else
                         {
-                            builder.Add(new ExportedEntry(memberId!, "Ensures", canonEns, because, order++));
+                            builder.Add(new ExportedEntry(memberId!, "Ensures", canonEns, because, order++, Tree(model, ensExpr, lambdaParam)));
                         }
                     }
                 }
@@ -311,7 +324,7 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
             bodyExpr is not null &&
             ContractExpressionCanonicalizer.TryCanonicalize(model, bodyExpr, allowInternal, out var canonBody))
         {
-            builder.Add(new ExportedEntry(memberId!, "Body", canonBody, null, order++));
+            builder.Add(new ExportedEntry(memberId!, "Body", canonBody, null, order++, Tree(model, bodyExpr)));
         }
 
         return builder.ToImmutable();
@@ -368,7 +381,7 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
         {
             if (ContractExpressionCanonicalizer.TryCanonicalize(model, bodyExpr, allowInternal, out var canon))
             {
-                return ImmutableArray.Create(new ExportedEntry(memberId!, "Invariant", canon, invDesc, 0));
+                return ImmutableArray.Create(new ExportedEntry(memberId!, "Invariant", canon, invDesc, 0, Tree(model, bodyExpr)));
             }
             return ImmutableArray<ExportedEntry>.Empty;
         }
@@ -378,7 +391,7 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
         {
             if (ContractExpressionCanonicalizer.TryCanonicalize(model, bodyExpr, allowInternal, out var canon))
             {
-                return ImmutableArray.Create(new ExportedEntry(memberId!, "Body", canon, null, 0));
+                return ImmutableArray.Create(new ExportedEntry(memberId!, "Body", canon, null, 0, Tree(model, bodyExpr)));
             }
         }
 
