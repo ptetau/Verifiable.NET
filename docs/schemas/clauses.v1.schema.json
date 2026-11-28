@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ptetau/Verifiable.NET/docs/schemas/clauses.v1.schema.json",
+  "title": "verifiable-query clauses result (requirement R1), in the R12 envelope",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "command",
+    "status",
+    "exitCode",
+    "clauses",
+    "unknownClauses",
+    "uncoveredClauses",
+    "constructsWithoutClause",
+    "invalidClauses"
+  ],
+  "properties": {
+    "schema": {
+      "type": "string"
+    },
+    "command": {
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "proved",
+        "refuted",
+        "undecided",
+        "input_error",
+        "tool_missing"
+      ],
+      "description": "refuted when a clause is unknown, uncovered or invalid."
+    },
+    "exitCode": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4
+    },
+    "clauses": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "text",
+          "constructs"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "constructs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "kind",
+                "symbol",
+                "because",
+                "file",
+                "line"
+              ],
+              "properties": {
+                "kind": {
+                  "type": "string"
+                },
+                "symbol": {
+                  "type": "string"
+                },
+                "because": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "file": {
+                  "type": "string"
+                },
+                "line": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "unknownClauses": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "uncoveredClauses": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "constructsWithoutClause": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "kind",
+          "symbol",
+          "because",
+          "file",
+          "line"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "symbol": {
+            "type": "string"
+          },
+          "because": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    "invalidClauses": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    }
+  }
+}

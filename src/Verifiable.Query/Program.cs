@@ -22,6 +22,13 @@ public static class Program
           verifiable-query build <project-or-sln> [options] [-- <extra dotnet build args>]
           verifiable-query list --project <path> [options]
           verifiable-query clauses <project-or-dir> [--manifest <path>] [--out <file>]
+          verifiable-query pack --project <path> (--target <symbols> | --clause <ids> | --holes) [--max-tokens <n>]
+          verifiable-query fix --project <path> [--rule <id>] [--target <symbols>] [--apply]
+          verifiable-query explain [<rule id>...]
+          verifiable-query describe
+          verifiable-query data --project <path> --type <TypeName> (--rows <file.csv|.json> | --sql <query> --connection <cs>)
+          verifiable-query mcp
+          verifiable-query tools status [z3] | tools install [z3] [--to <dir>] [--force]
 
         Commands:
           ask               Prove or refute a boolean C# claim on a method or all methods in a type/project.
@@ -29,7 +36,14 @@ public static class Program
           check             Compile & run all Verifiable analyzers + Z3 (or present a SARIF 2.1 log) with full Elm formatting.
           build             Run `dotnet build` with SARIF capture and present CS*/VER* diagnostics in Elm format.
           list              List queryable [Verifiable] methods, [Invariant] members, and [TypeAlias<T>] types.
-          clauses           Print a JSON report mapping each spec clause ID to the contracts and types that carry it.
+          clauses           Map spec clause IDs to the contracts and rules that carry them, and report gaps.
+          pack              Everything an agent needs to fill one method: contracts, clause text, types, helpers, callers.
+          fix               Run the code fixes from the command line and return JSON text edits (--apply writes them).
+          explain           Explain a rule: why it exists, how to fix it, and an example.
+          describe          List every command, its options and its output schema.
+          data              Run the current IsValid rules and invariants over existing rows; count failures by rule and clause.
+          mcp               Serve every command as an MCP tool over stdio (same JSON in and out).
+          tools             Show or install the pinned native tools (Z3) with checked SHA-256 checksums.
 
         Options:
           --project <path>  Path to a .csproj file or directory containing C# sources.
@@ -37,6 +51,7 @@ public static class Program
           --stdin           Read C# source code directly from standard input.
           --sarif <path>    Path to a SARIF 2.1 log from `dotnet build -p:ErrorLog=build.sarif,version=2.1` (`check`).
           --target <name>   Target method (`LedgerEngine.PostTransfer`) or type (`LedgerEngine`).
+                            With `check`, proves only these (comma-separated) symbols; alias `--symbol`.
           --all             Query every [Verifiable] method in scope (`ask` only).
           --type <name>     Domain type name for `check-invariant` (e.g. `LedgerState`, `TodoBoard`).
           --assert <expr>   Boolean C# expression or lambda (e.g. `result => result.State.TotalDebits == result.State.TotalCredits`).
@@ -46,27 +61,37 @@ public static class Program
           --format <mode>   Output format: `elm` (default) or `json`.
           --color <mode>    ANSI terminal colors: `auto` (default), `always`, or `never` (honors `NO_COLOR`).
           --no-warnings     Hide warnings in `check` / `build` output.
-          --timeout <ms>    Per-path Z3 timeout in milliseconds (default: 5000).
-          --z3 <path>       Explicit path to z3 / z3.exe executable.
+          --timeout <ms>    Per-path Z3 timeout in milliseconds (default: 5000; `check` default: 2500).
+          --rows <file>     With `data`, rows as CSV (with a header) or a JSON array.
+          --sql <query>     With `data`, read rows from SQLite (with --connection).
+          --rule <id>       With `fix`, only fixes for this rule.
+          --apply           With `fix`, write the fixes to disk.
+          --max-tokens <n>  With `pack`, drop the least relevant parts until each pack fits; dropped parts are listed.
           --manifest <path> Clause manifest for `clauses` (default: verifiable.clauses.json in the project directory, if present).
           --out <file>      Write the `clauses` JSON report to a file instead of standard output.
+          --clause <ids>    With `check`, prove only the symbols that carry these clauses (comma-separated).
+          --stats           With `check`, add timing and proof-cache counts (not byte-stable).
+          --z3 <path>       Explicit path to z3 / z3.exe executable.
           --verbose         Include internal SSA trace steps in proof core output.
+          --limit <n>       Most items per JSON page (default: 50, max: 1000).
+          --cursor <c>      Continue from `page.nextCursor` of the previous JSON result.
           -h, --help        Show this help message.
 
         Environment Variables:
           VERIFIABLE_AGENT=1  Append machine-readable `<verifiable-*-result>{...}</verifiable-*-result>` JSON (disables ANSI colors).
           VERIFIABLE_Z3_PATH  Override Z3 executable discovery.
+          VERIFIABLE_TOOLS_MIRROR  Download base for `tools install` (an https mirror or file:// folder).
           NO_COLOR            Disable ANSI colors when `--color auto` is active.
 
-        Exit Codes:
-          0  Claim holds / check passed cleanly.
-          1  Claim refuted / diagnostics reported.
-          2  Solver returned unknown/inconclusive.
-          3  Usage, source compilation, or query expression error.
-          4  Z3 executable could not be found.
+        Exit Codes (the same on every command; JSON `status` gives the same word):
+          0  proved        Claim holds / check passed cleanly.
+          1  refuted       Claim refuted / proof or rule errors reported.
+          2  undecided     Solver returned unknown, and nothing was refuted.
+          3  input_error   Usage, source compilation, or query expression error.
+          4  tool_missing  Z3 executable could not be found.
         """;
 
-    private static readonly string[] KnownCommands = ["ask", "check-invariant", "check", "build", "list", "clauses"];
+    private static readonly string[] KnownCommands = ["ask", "check-invariant", "check", "build", "list", "tools", "clauses", "pack", "fix", "explain", "describe", "data", "mcp"];
 
     /// <summary>
     /// CLI entry point.
@@ -82,6 +107,9 @@ public static class Program
         TextWriter stdout,
         TextWriter stderr)
     {
+        // Same bytes on every platform (R12): lines end in \n, also on Windows.
+        stdout.NewLine = "\n";
+        stderr.NewLine = "\n";
         var agentMode = Environment.GetEnvironmentVariable("VERIFIABLE_AGENT") == "1";
         var isRedirected = !ReferenceEquals(stdout, Console.Out) || Console.IsOutputRedirected;
 
@@ -103,15 +131,59 @@ public static class Program
             var rankedCmd = Verifiable.Analyzers.ElmSuggest.Rank(command, KnownCommands, maxResults: 2);
             var didYouMean = Verifiable.Analyzers.ElmSuggest.FormatDidYouMean(rankedCmd);
             var cmdFix = didYouMean is not null
-                ? $"{didYouMean} Supported subcommands are `ask`, `check-invariant`, `check`, `build`, `list`, and `clauses`."
-                : "Use `ask`, `check-invariant`, `check`, `build`, `list`, or `clauses` (run `verifiable-query --help`).";
+                ? $"{didYouMean} Supported subcommands are `ask`, `check-invariant`, `check`, `build`, and `list`."
+                : "Use `ask`, `check-invariant`, `check`, `build`, or `list` (run `verifiable-query --help`).";
             var errReport = new QueryReport(
                 command, string.Empty, null, null, null, QueryOutcomeStatus.Error,
                 Array.Empty<MethodQueryResult>(), "UNKNOWN COMMAND",
                 $"Unknown subcommand `{args[0]}`.", Location.None,
                 cmdFix);
-            stderr.WriteLine(QueryFormatter.FormatReport(errReport, "elm", agentMode, false));
+            var wantsJson = Array.FindIndex(args, a => a == "--format") is var fi && fi >= 0 && fi + 1 < args.Length &&
+                            args[fi + 1].Equals("json", StringComparison.OrdinalIgnoreCase);
+            if (wantsJson) stdout.WriteLine(QueryFormatter.FormatReport(errReport, "json", agentMode, false));
+            else stderr.WriteLine(QueryFormatter.FormatReport(errReport, "elm", agentMode, false));
             return ResolveExitCode(QueryOutcomeStatus.Error);
+        }
+
+        if (command == "tools")
+        {
+            return RunTools(args, agentMode, stdout, stderr);
+        }
+
+        if (command == "mcp")
+        {
+            // Model Context Protocol over stdio: one JSON-RPC message per line in, one per line out.
+            return McpServer.Run(Console.In, stdout);
+        }
+
+        if (command is "explain" or "describe")
+        {
+            var fmtAt = Array.LastIndexOf(args, "--format");
+            var fmt = fmtAt >= 0 && fmtAt + 1 < args.Length ? args[fmtAt + 1] : "elm";
+            var wantJson = fmt.Equals("json", StringComparison.OrdinalIgnoreCase);
+            if (command == "describe")
+            {
+                stdout.WriteLine(wantJson ? CommandCatalog.DescribeJson(true)
+                    : string.Join("\n", CommandCatalog.Commands.Select(c => $"{c.Name,-16} {c.Summary}  (schema {AgentOutput.SchemaId(c.Schema)})")));
+                return 0;
+            }
+
+            var ids = args.Skip(1).Where(a => !a.StartsWith("-", StringComparison.Ordinal) && !a.Equals(fmt, StringComparison.Ordinal)).ToList();
+            var rules = RuleCatalog.All();
+            var picked = ids.Count == 0 ? rules.ToList() : rules.Where(r => ids.Contains(r.Id, StringComparer.OrdinalIgnoreCase)).ToList();
+            var missing = ids.Where(id => !rules.Any(r => r.Id.Equals(id, StringComparison.OrdinalIgnoreCase))).ToList();
+            if (missing.Count > 0)
+            {
+                var ranked = Verifiable.Analyzers.ElmSuggest.Rank(missing[0].ToUpperInvariant(), rules.Select(r => r.Id).ToArray(), maxResults: 3);
+                var eErr = new QueryReport(command, string.Empty, null, null, missing[0], QueryOutcomeStatus.Error,
+                    Array.Empty<MethodQueryResult>(), "UNKNOWN RULE", $"There is no rule `{missing[0]}`.", Location.None,
+                    Verifiable.Analyzers.ElmSuggest.FormatDidYouMean(ranked) ?? "Run `verifiable-query explain` to list every rule.");
+                WriteOutput(command, eErr, fmt, ElmColorMode.Never, agentMode, false, true, stdout, stderr);
+                return ResolveExitCode(QueryOutcomeStatus.Error);
+            }
+            stdout.WriteLine(wantJson ? CommandCatalog.ExplainJson(picked, true)
+                : string.Join("\n\n", picked.Select(r => $"{r.Id}  {r.Title}\n\nWhy: {r.Why}\n\nFix: {r.Fix}{(r.Bad is null ? string.Empty : $"\n\nBefore:\n{r.Bad}\n\nAfter:\n{r.Good}")}")));
+            return 0;
         }
 
         string? project = null;
@@ -124,7 +196,9 @@ public static class Program
         string? assertExpr = null;
         string? assumeExpr = null;
         string? because = null;
-        var format = "elm";
+        // Read --format first, so an error in an earlier option is still reported in the format asked for.
+        var formatAt = Array.LastIndexOf(args, "--format");
+        var format = formatAt >= 0 && formatAt + 1 < args.Length ? args[formatAt + 1] : "elm";
         var colorMode = ElmColorMode.Auto;
         var includeWarnings = true;
         var timeoutMs = NormalizeTimeoutMs(5000);
@@ -132,8 +206,19 @@ public static class Program
         var verbose = false;
         var extraBuildArgs = new List<string>();
         var positionalBuildTarget = (string?)null;
+        string? clauseFilter = null;
+        int? maxTokens = null;
+        string? ruleFilter = null;
         string? manifestPath = null;
+        string? rowsPath = null;
+        string? sqlQuery = null;
+        string? connection = null;
+        var applyFixes = false;
         string? outPath = null;
+        var timeoutGiven = false;
+        var stats = false;
+        var limit = AgentOutput.DefaultLimit;
+        var offset = 0;
 
         for (var i = 1; i < args.Length; i++)
         {
@@ -164,6 +249,7 @@ public static class Program
                     sarifPath = NextVal();
                     break;
                 case "--target":
+                case "--symbol":
                 case "-t":
                     target = NextVal();
                     break;
@@ -196,20 +282,81 @@ public static class Program
                     if (int.TryParse(NextVal(), out var parsedTimeout))
                     {
                         timeoutMs = NormalizeTimeoutMs(parsedTimeout);
+                        timeoutGiven = true;
                     }
                     break;
                 case "--z3":
                     z3Path = NextVal();
                     break;
+                case "--verbose":
+                case "-v":
+                    verbose = true;
+                    break;
+                case "--clause":
+                    clauseFilter = NextVal();
+                    break;
+                case "--rule":
+                    ruleFilter = NextVal();
+                    break;
                 case "--manifest":
                     manifestPath = NextVal();
+                    break;
+                case "--rows":
+                    rowsPath = NextVal();
+                    break;
+                case "--sql":
+                    sqlQuery = NextVal();
+                    break;
+                case "--connection":
+                    connection = NextVal();
+                    break;
+                case "--apply":
+                    applyFixes = true;
+                    break;
+                case "--max-tokens":
+                    var mtText = NextVal();
+                    if (!int.TryParse(mtText, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var mt) || mt < 1)
+                    {
+                        var mtErr = new QueryReport(command, string.Empty, null, null, null, QueryOutcomeStatus.Error,
+                            Array.Empty<MethodQueryResult>(), "INVALID OPTION VALUE",
+                            $"`--max-tokens` must be a positive whole number, not `{mtText}`.", Location.None, "Example: --max-tokens 4000");
+                        WriteOutput(command, mtErr, format, colorMode, agentMode, verbose, isRedirected, stdout, stderr);
+                        return ResolveExitCode(QueryOutcomeStatus.Error);
+                    }
+                    maxTokens = mt;
                     break;
                 case "--out":
                     outPath = NextVal();
                     break;
-                case "--verbose":
-                case "-v":
-                    verbose = true;
+                case "--stats":
+                    stats = true;
+                    break;
+                case "--limit":
+                    var limitText = NextVal();
+                    if (!int.TryParse(limitText, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out limit) ||
+                        limit < 1 || limit > AgentOutput.MaxLimit)
+                    {
+                        var limErr = new QueryReport(
+                            command, string.Empty, null, null, null, QueryOutcomeStatus.Error,
+                            Array.Empty<MethodQueryResult>(), "INVALID OPTION VALUE",
+                            $"`--limit` must be a whole number from 1 to {AgentOutput.MaxLimit}, not `{limitText}`.", Location.None,
+                            $"Example: --limit {AgentOutput.DefaultLimit}");
+                        WriteOutput(command, limErr, format, colorMode, agentMode, verbose, isRedirected, stdout, stderr);
+                        return ResolveExitCode(QueryOutcomeStatus.Error);
+                    }
+                    break;
+                case "--cursor":
+                    var cursorText = NextVal();
+                    if (!AgentOutput.TryDecodeCursor(cursorText, out offset))
+                    {
+                        var curErr = new QueryReport(
+                            command, string.Empty, null, null, null, QueryOutcomeStatus.Error,
+                            Array.Empty<MethodQueryResult>(), "INVALID OPTION VALUE",
+                            $"`--cursor` value `{cursorText}` was not made by this tool.", Location.None,
+                            "Pass the `page.nextCursor` value from the previous JSON result, unchanged.");
+                        WriteOutput(command, curErr, format, colorMode, agentMode, verbose, isRedirected, stdout, stderr);
+                        return ResolveExitCode(QueryOutcomeStatus.Error);
+                    }
                     break;
                 default:
                     if (command is "build" or "clauses" && !flag.StartsWith("-", StringComparison.Ordinal) && positionalBuildTarget is null)
@@ -225,6 +372,18 @@ public static class Program
                     WriteOutput(command, uErr, format, colorMode, agentMode, verbose, isRedirected, stdout, stderr);
                     return ResolveExitCode(QueryOutcomeStatus.Error);
             }
+        }
+
+        if (!format.Equals("json", StringComparison.OrdinalIgnoreCase) && !format.Equals("elm", StringComparison.OrdinalIgnoreCase))
+        {
+            var fErr = new QueryReport(
+                command, string.Empty, null, null, null, QueryOutcomeStatus.Error,
+                Array.Empty<MethodQueryResult>(), "INVALID OPTION VALUE",
+                $"`--format` must be `json` or `elm`, not `{format}`.", Location.None,
+                "Agents should pass `--format json`.");
+            format = "elm";
+            WriteOutput(command, fErr, format, colorMode, agentMode, verbose, isRedirected, stdout, stderr);
+            return ResolveExitCode(QueryOutcomeStatus.Error);
         }
 
         var useColor = ElmAnsiRenderer.ShouldUseColor(colorMode, format, agentMode, isRedirected);
@@ -257,13 +416,15 @@ public static class Program
                     buildError, Location.None,
                     "Review the build output above and fix the project configuration or compilation error.");
                 WriteOutput(command, bErr, format, colorMode, agentMode, verbose, isRedirected, stdout, stderr);
-                return buildExit;
+                return ResolveExitCode(QueryOutcomeStatus.Error);
             }
 
-            var formattedBuild = ElmCheckEngine.FormatCheckReport(buildReport, format, agentMode);
+            var formattedBuild = ElmCheckEngine.FormatCheckReport(buildReport, format, agentMode, limit, offset);
             if (useColor) formattedBuild = ElmAnsiRenderer.Colorize(formattedBuild);
-            (buildExit == 0 || format.Equals("json", StringComparison.OrdinalIgnoreCase) ? stdout : stderr).WriteLine(formattedBuild);
-            return buildExit;
+            var buildOutcome = (int)ElmCheckEngine.Classify(buildReport);
+            if (buildExit != 0 && buildOutcome == 0) buildOutcome = (int)AgentOutcome.InputError;
+            (buildOutcome == 0 || format.Equals("json", StringComparison.OrdinalIgnoreCase) ? stdout : stderr).WriteLine(formattedBuild);
+            return buildOutcome;
         }
 
         if (command == "check" && !string.IsNullOrWhiteSpace(sarifPath))
@@ -287,12 +448,13 @@ public static class Program
             }
 
             var sarifReport = ElmSarifPresenter.PresentSarif(File.ReadAllText(sarifPath!), optionalComp, includeWarnings);
-            var formattedSarif = ElmCheckEngine.FormatCheckReport(sarifReport, format, agentMode);
+            var formattedSarif = ElmCheckEngine.FormatCheckReport(sarifReport, format, agentMode, limit, offset);
             if (useColor) formattedSarif = ElmAnsiRenderer.Colorize(formattedSarif);
-            var sarifExit = sarifReport.ErrorCount > 0 ? 1 : 0;
+            var sarifExit = (int)ElmCheckEngine.Classify(sarifReport);
             (sarifExit == 0 || format.Equals("json", StringComparison.OrdinalIgnoreCase) ? stdout : stderr).WriteLine(formattedSarif);
             return sarifExit;
         }
+
 
         string? stdinText = null;
         if (useStdin)
@@ -312,12 +474,185 @@ public static class Program
             return ResolveExitCode(QueryOutcomeStatus.Error);
         }
 
+        if (command == "data")
+        {
+            string? dataError = null;
+            List<DataRow>? rows = null;
+            if (string.IsNullOrWhiteSpace(typeName)) dataError = "`data` needs `--type <TypeName>`: the constrained type or record the rows hold.";
+            else if (rowsPath is null && sqlQuery is null) dataError = "`data` needs `--rows <file.csv|file.json>` or `--sql <query> --connection <sqlite connection string>`.";
+            else
+            {
+                try
+                {
+                    rows = rowsPath is not null
+                        ? (!File.Exists(rowsPath) ? throw new FileNotFoundException($"Rows file not found: `{rowsPath}`.")
+                            : rowsPath.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? DataCheck.ReadJson(File.ReadAllText(rowsPath)) : DataCheck.ReadCsv(File.ReadAllText(rowsPath)))
+                        : DataCheck.ReadSql(connection ?? throw new ArgumentException("`--sql` needs `--connection`."), sqlQuery!);
+                }
+                catch (Exception ex) when (ex is IOException or FormatException or System.Text.Json.JsonException or ArgumentException or Microsoft.Data.Sqlite.SqliteException or InvalidOperationException)
+                {
+                    dataError = ex.Message;
+                }
+            }
+
+            System.Reflection.Assembly? assembly = null;
+            if (dataError is null)
+            {
+                (assembly, dataError) = DataCheck.Load(loadResult.Compilation);
+            }
+
+            DataReport? dataReport = null;
+            if (dataError is null)
+            {
+                try { dataReport = DataCheck.Check(assembly!, typeName!, rows!); }
+                catch (ArgumentException ex) { dataError = ex.Message; }
+            }
+
+            if (dataError is not null)
+            {
+                var dErr = new QueryReport(command, string.Empty, null, null, typeName, QueryOutcomeStatus.Error,
+                    Array.Empty<MethodQueryResult>(), "CANNOT CHECK DATA", dataError, Location.None,
+                    "Example: verifiable-query data --project App.csproj --type Booking --rows bookings.csv --format json");
+                WriteOutput(command, dErr, format, colorMode, agentMode, verbose, isRedirected, stdout, stderr);
+                return ResolveExitCode(QueryOutcomeStatus.Error);
+            }
+
+            stdout.WriteLine(format.Equals("json", StringComparison.OrdinalIgnoreCase)
+                ? DataCheck.ToJson(dataReport!, indented: true)
+                : $"{dataReport!.FailedRows} of {dataReport.Rows} {dataReport.Type} rows fail." +
+                  string.Concat(dataReport.Rules.Select(r => $"\n  {r.Count,6}  {r.Rule}{(r.Clause is null ? string.Empty : $" ({r.Clause})")}{(r.Reason is null ? string.Empty : $": {r.Reason}")}")));
+            return dataReport!.FailedRows > 0 ? 1 : 0;
+        }
+
+        if (command == "fix")
+        {
+            IReadOnlyList<string>? fixScope = string.IsNullOrWhiteSpace(target)
+                ? null
+                : target!.Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries).Select(t => t.Trim()).ToList();
+            var fixes = applyFixes
+                ? FixCommand.Apply(loadResult.Compilation, ruleFilter, fixScope)
+                : FixCommand.Propose(loadResult.Compilation, ruleFilter, fixScope);
+            stdout.WriteLine(format.Equals("json", StringComparison.OrdinalIgnoreCase)
+                ? FixCommand.ToJson(fixes, applyFixes, indented: true, limit, offset)
+                : $"{(applyFixes ? "Applied" : "Found")} {fixes.Count} {(fixes.Count == 1 ? "fix" : "fixes")}." +
+                  string.Concat(fixes.Select(f => $"\n  {f.Rule} {f.File}:{f.Line}  {f.Title}")));
+            return 0;
+        }
+
+
+
+        if (command == "pack")
+        {
+            List<IMethodSymbol> targets;
+            if (!string.IsNullOrWhiteSpace(clauseFilter))
+            {
+                var wanted = clauseFilter!.Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries).Select(c => c.Trim()).ToList();
+                targets = ContextPacks.ForClauses(loadResult.Compilation, wanted);
+            }
+            else if (!string.IsNullOrWhiteSpace(target))
+            {
+                targets = ContextPacks.Resolve(loadResult.Compilation,
+                    target!.Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries).Select(t => t.Trim()).ToList());
+            }
+            else targets = new List<IMethodSymbol>();
+
+            if (targets.Count == 0)
+            {
+                var pErr = new QueryReport(command, string.Empty, null, null, target ?? clauseFilter, QueryOutcomeStatus.Error,
+                    Array.Empty<MethodQueryResult>(), "NOTHING TO PACK",
+                    "`pack` needs `--target <Type.Member>` or `--clause <id>`, naming at least one method.",
+                    Location.None, "Run `verifiable-query list` to see what exists.");
+                WriteOutput(command, pErr, format, colorMode, agentMode, verbose, isRedirected, stdout, stderr);
+                return ResolveExitCode(QueryOutcomeStatus.Error);
+            }
+
+            var texts = ClauseScope.ManifestTexts(project, files, manifestPath);
+            var packs = targets
+                .Select(t => ContextPacks.Build(loadResult.Compilation, t, texts))
+                .Select(p => maxTokens is int budget ? ContextPacks.Trim(p, budget, ContextPacks.RenderOne) : p)
+                .OrderBy(p => p.Symbol, StringComparer.Ordinal).ThenBy(p => p.Line)
+                .ToList();
+            var packPage = AgentOutput.Slice(packs.Count, offset, limit);
+            var packJson = AgentOutput.Write(indented: format.Equals("json", StringComparison.OrdinalIgnoreCase), w =>
+            {
+                w.WriteStartObject();
+                w.WriteString("schema", AgentOutput.SchemaId("pack"));
+                w.WriteString("command", "pack");
+                w.WriteString("status", AgentOutput.StatusWord(AgentOutcome.Proved));
+                w.WriteNumber("exitCode", 0);
+                if (maxTokens is int mtv) w.WriteNumber("maxTokens", mtv); else w.WriteNull("maxTokens");
+                w.WriteStartArray("packs");
+                for (var i = packPage.Offset; i < packPage.Offset + packPage.Count; i++) ContextPacks.Write(w, packs[i]);
+                w.WriteEndArray();
+                AgentOutput.WritePage(w, packPage, limit);
+                w.WriteEndObject();
+            });
+            stdout.WriteLine(packJson);
+            return 0;
+        }
+
+
+
+
         if (command == "check")
         {
-            var checkReport = ElmCheckEngine.CheckCompilation(loadResult.Compilation, loadResult.CompilationErrors, z3Path, includeWarnings);
-            var formattedCheck = ElmCheckEngine.FormatCheckReport(checkReport, format, agentMode);
+            IReadOnlyList<string>? scope = null;
+            if (!string.IsNullOrWhiteSpace(clauseFilter))
+            {
+                var wanted = clauseFilter!.Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries).Select(c => c.Trim()).ToList();
+                var symbols = ClauseScope.SymbolsFor(loadResult.Compilation, wanted);
+                if (symbols.Count == 0)
+                {
+                    var clErr = new QueryReport(
+                        command, string.Empty, null, null, clauseFilter, QueryOutcomeStatus.Error,
+                        Array.Empty<MethodQueryResult>(), "UNKNOWN CLAUSE",
+                        $"No contract, type alias or invariant carries clause `{clauseFilter}`.", Location.None,
+                        "Run `verifiable-query clauses <project>` to see which clauses the code carries.");
+                    WriteOutput(command, clErr, format, colorMode, agentMode, verbose, isRedirected, stdout, stderr);
+                    return ResolveExitCode(QueryOutcomeStatus.Error);
+                }
+                target = string.IsNullOrWhiteSpace(target) ? string.Join(",", symbols) : target + "," + string.Join(",", symbols);
+            }
+
+            if (!string.IsNullOrWhiteSpace(target))
+            {
+                scope = target!.Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries).Select(t => t.Trim()).ToList();
+                var known = ElmCheckEngine.KnownSymbolNames(loadResult.Compilation);
+                var unknown = scope.FirstOrDefault(t => !known.Contains(t));
+                if (unknown is not null)
+                {
+                    var ranked = Verifiable.Analyzers.ElmSuggest.Rank(unknown, known.Where(k => k.Count(c => c == '.') <= 1).OrderBy(k => k, StringComparer.Ordinal).ToArray(), maxResults: 3);
+                    var tErr = new QueryReport(
+                        command, string.Empty, null, null, unknown, QueryOutcomeStatus.Error,
+                        Array.Empty<MethodQueryResult>(), "UNKNOWN SYMBOL",
+                        $"`--target {unknown}` names no type or member in these sources.", Location.None,
+                        Verifiable.Analyzers.ElmSuggest.FormatDidYouMean(ranked) ?? "Run `verifiable-query list` to see the names you can check.");
+                    WriteOutput(command, tErr, format, colorMode, agentMode, verbose, isRedirected, stdout, stderr);
+                    return ResolveExitCode(QueryOutcomeStatus.Error);
+                }
+            }
+
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            var before = Verifiable.Analyzers.Smt.Z3SolverRunner.GetStats();
+            var checkReport = ElmCheckEngine.CheckCompilation(
+                loadResult.Compilation, loadResult.CompilationErrors, z3Path, includeWarnings,
+                scope, timeoutGiven ? timeoutMs.Value : null, generatorDiagnostics: loadResult.GeneratorDiagnostics);
+            if (stats)
+            {
+                var after = Verifiable.Analyzers.Smt.Z3SolverRunner.GetStats();
+                checkReport = checkReport with
+                {
+                    Stats = new CheckStats(
+                        stopwatch.ElapsedMilliseconds,
+                        after.Queries - before.Queries,
+                        after.MemoryCacheHits - before.MemoryCacheHits,
+                        after.DiskCacheHits - before.DiskCacheHits,
+                        after.SolverRuns - before.SolverRuns),
+                };
+            }
+            var formattedCheck = ElmCheckEngine.FormatCheckReport(checkReport, format, agentMode, limit, offset);
             if (useColor) formattedCheck = ElmAnsiRenderer.Colorize(formattedCheck);
-            var checkExit = checkReport.ErrorCount > 0 ? 1 : 0;
+            var checkExit = (int)ElmCheckEngine.Classify(checkReport);
             (checkExit == 0 || format.Equals("json", StringComparison.OrdinalIgnoreCase) ? stdout : stderr).WriteLine(formattedCheck);
             return checkExit;
         }
@@ -338,7 +673,7 @@ public static class Program
         if (command == "list")
         {
             var inv = QueryEngine.ListSymbols(compilation);
-            var invOut = QueryFormatter.FormatInventory(inv, format, agentMode);
+            var invOut = QueryFormatter.FormatInventory(inv, format, agentMode, limit, offset);
             if (useColor) invOut = ElmAnsiRenderer.Colorize(invOut);
             stdout.WriteLine(invOut);
             return 0;
@@ -383,6 +718,99 @@ public static class Program
         return ResolveExitCode(askReport.Status);
     }
 
+    /// <summary>
+    /// <c>tools status|install [name]</c>: the one front door to native tools (requirement R16).
+    /// Exit codes follow the shared rules: 0 when every tool asked about is installed at its pinned
+    /// version, 4 when one is missing, 3 for bad arguments or a failed install.
+    /// </summary>
+    private static int RunTools(string[] args, bool agentMode, TextWriter stdout, TextWriter stderr)
+    {
+        var format = "elm";
+        string? sub = null, name = null, to = null, z3 = null;
+        var force = false;
+        string? usageError = null;
+
+        for (var i = 1; i < args.Length; i++)
+        {
+            string? Next() => i + 1 < args.Length ? args[++i] : null;
+            switch (args[i])
+            {
+                case "--format": format = Next() ?? "elm"; break;
+                case "--to": to = Next(); break;
+                case "--z3": z3 = Next(); break;
+                case "--force": force = true; break;
+                default:
+                    if (args[i].StartsWith("-", StringComparison.Ordinal)) usageError ??= $"Unrecognized option `{args[i]}`.";
+                    else if (sub is null) sub = args[i];
+                    else if (name is null) name = args[i];
+                    else usageError ??= $"Unexpected argument `{args[i]}`.";
+                    break;
+            }
+        }
+
+        var json = format.Equals("json", StringComparison.OrdinalIgnoreCase);
+        if (!json && !format.Equals("elm", StringComparison.OrdinalIgnoreCase)) usageError ??= $"`--format` must be `json` or `elm`, not `{format}`.";
+        if (sub is not ("status" or "install")) usageError ??= sub is null ? "`tools` needs `status` or `install`." : $"Unknown `tools` subcommand `{sub}`.";
+
+        var selected = new List<NativeTool>();
+        if (name is null) selected.AddRange(NativeTools.All);
+        else if (NativeTools.Find(name) is { } t) selected.Add(t);
+        else usageError ??= $"Unknown tool `{name}`. Known tools: {string.Join(", ", NativeTools.All.Select(x => x.Name))}.";
+
+        string Render(string cmd, AgentOutcome outcome, IReadOnlyList<ToolStatus> statuses, string? error, string? fix, bool? already)
+        {
+            var payload = NativeTools.ToJson(cmd, outcome, statuses, error, fix, already, indented: json);
+            if (json) return payload;
+            var sb = new System.Text.StringBuilder();
+            if (error is not null) sb.AppendLine($"-- TOOLS {AgentOutput.StatusWord(outcome).ToUpperInvariant()} --").AppendLine().AppendLine(error);
+            foreach (var st in statuses)
+            {
+                sb.AppendLine(st.Installed
+                    ? $"{st.Tool.Name} {st.InstalledVersion ?? "(version unknown)"} ({NativeTools.LocationWord(st.Location)}){(st.VersionMatches ? string.Empty : $" — pinned version is {st.Tool.Version}")}"
+                    : $"{st.Tool.Name} not installed — run `{NativeTools.InstallCommand(st.Tool)}`");
+            }
+            if (fix is not null) sb.AppendLine().Append("Fix: ").AppendLine(fix);
+            if (agentMode) sb.Append("<verifiable-tools-result>").Append(NativeTools.ToJson(cmd, outcome, statuses, error, fix, already, indented: false)).Append("</verifiable-tools-result>");
+            return sb.ToString().TrimEnd();
+        }
+
+        if (usageError is not null)
+        {
+            (json ? stdout : stderr).WriteLine(Render("tools", AgentOutcome.InputError, Array.Empty<ToolStatus>(), usageError,
+                "Usage: verifiable-query tools status [name] | tools install [name] [--to <dir>] [--force]", null));
+            return (int)AgentOutcome.InputError;
+        }
+
+        if (sub == "status")
+        {
+            var statuses = selected.Select(t => NativeTools.Locate(t, z3)).ToList();
+            var missing = statuses.Where(st => !st.Installed).ToList();
+            var outcome = missing.Count > 0 ? AgentOutcome.ToolMissing : AgentOutcome.Proved;
+            var fix = missing.Count > 0 ? $"Run `{string.Join("` and `", missing.Select(m => NativeTools.InstallCommand(m.Tool)))}`." : null;
+            var err = missing.Count > 0 ? $"Not installed: {string.Join(", ", missing.Select(m => m.Tool.Name))}." : null;
+            (outcome == AgentOutcome.Proved || json ? stdout : stderr).WriteLine(Render("tools status", outcome, statuses, err, fix, null));
+            return (int)outcome;
+        }
+
+        var results = new List<ToolStatus>();
+        var allAlready = true;
+        foreach (var tool in selected)
+        {
+            var r = NativeTools.Install(tool, to is null ? null : Path.Combine(to, selected.Count > 1 ? tool.Name : string.Empty), force: force);
+            if (!r.Ok)
+            {
+                var failed = results.Append(r.Status ?? new ToolStatus(tool, ToolLocation.NotFound, null, null)).ToList();
+                (json ? stdout : stderr).WriteLine(Render("tools install", AgentOutcome.InputError, failed, r.Error, r.Fix, false));
+                return (int)AgentOutcome.InputError;
+            }
+            allAlready &= r.AlreadyInstalled;
+            results.Add(r.Status!);
+        }
+
+        stdout.WriteLine(Render("tools install", AgentOutcome.Proved, results, null, null, allAlready));
+        return (int)AgentOutcome.Proved;
+    }
+
     private static int RunClauses(
         string? project,
         IReadOnlyList<string> files,
@@ -414,16 +842,33 @@ public static class Program
             return 3;
         }
 
+        // R12: the same envelope and outcome words as every other command (0 proved, 1 refuted).
+        var outcome = result.HasErrors ? AgentOutcome.Refuted : AgentOutcome.Proved;
+        string json;
+        using (var report = System.Text.Json.JsonDocument.Parse(result.Json))
+        {
+            json = AgentOutput.Write(indented: true, w =>
+            {
+                w.WriteStartObject();
+                w.WriteString("schema", AgentOutput.SchemaId("clauses"));
+                w.WriteString("command", "clauses");
+                w.WriteString("status", AgentOutput.StatusWord(outcome));
+                w.WriteNumber("exitCode", (int)outcome);
+                foreach (var p in report.RootElement.EnumerateObject()) p.WriteTo(w);
+                w.WriteEndObject();
+            });
+        }
+
         if (outPath is not null)
         {
-            File.WriteAllText(outPath, result.Json + Environment.NewLine);
+            File.WriteAllText(outPath, json + "\n");
         }
         else
         {
-            stdout.WriteLine(result.Json);
+            stdout.WriteLine(json);
         }
 
-        return result.HasErrors ? 1 : 0;
+        return (int)outcome;
     }
 
     [Verifiable]

@@ -15,7 +15,8 @@ internal sealed record WorkspaceLoadResult(
     CSharpCompilation? Compilation,
     IReadOnlyList<Diagnostic> CompilationErrors,
     IReadOnlyList<string> SourceFiles,
-    string? ErrorMessage);
+    string? ErrorMessage,
+    IReadOnlyList<Diagnostic>? GeneratorDiagnostics = null);
 
 internal static class WorkspaceLoader
 {
@@ -122,7 +123,13 @@ internal static class WorkspaceLoader
             refs,
             new CSharpCompilationOptions(
                 OutputKind.DynamicallyLinkedLibrary,
-                nullableContextOptions: NullableContextOptions.Enable));
+                nullableContextOptions: NullableContextOptions.Enable,
+                // The .NET SDK's default NoWarn: reference-version unification notes, not problems in the code.
+                specificDiagnosticOptions: new Dictionary<string, ReportDiagnostic>
+                {
+                    ["CS1701"] = ReportDiagnostic.Suppress,
+                    ["CS1702"] = ReportDiagnostic.Suppress,
+                }));
 
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
             generators:
@@ -130,17 +137,20 @@ internal static class WorkspaceLoader
                 new TypeAliasGenerator().AsSourceGenerator(),
                 new InboundPortGenerator().AsSourceGenerator(),
                 new MapToGenerator().AsSourceGenerator(),
-                new ContractMetadataGenerator().AsSourceGenerator()
+                new ContractMetadataGenerator().AsSourceGenerator(),
+                new DatedRulesGenerator().AsSourceGenerator(),
+                new EffectsGenerator().AsSourceGenerator()
             ],
             parseOptions: DefaultParseOptions);
-        driver.RunGeneratorsAndUpdateCompilation(compilation, out var updated, out _);
+        driver.RunGeneratorsAndUpdateCompilation(compilation, out var updated, out var generatorDiagnostics);
 
         var updatedCSharp = (CSharpCompilation)updated;
         var errors = updatedCSharp.GetDiagnostics()
             .Where(d => d.Severity == DiagnosticSeverity.Error)
             .ToList();
 
-        return new WorkspaceLoadResult(updatedCSharp, errors, fileList, null);
+        return new WorkspaceLoadResult(updatedCSharp, errors, fileList, null,
+            generatorDiagnostics.Where(d => d.Severity is DiagnosticSeverity.Error or DiagnosticSeverity.Warning).ToList());
     }
 
     private static string? ResolveProjectOrDirectory(string inputPath, out string? error)
