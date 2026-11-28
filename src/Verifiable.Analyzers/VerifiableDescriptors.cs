@@ -168,6 +168,33 @@ internal static class VerifiableDescriptors
         isEnabledByDefault: true,
         customTags: [WellKnownDiagnosticTags.CompilationEnd]);
 
+    public static readonly DiagnosticDescriptor LockedContractChanged = new(
+        id: "VER405",
+        title: "A locked contract has changed",
+        messageFormat: "{0}",
+        category: TraceabilityCategory,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        customTags: [WellKnownDiagnosticTags.CompilationEnd]);
+
+    public static readonly DiagnosticDescriptor LockedMemberMissing = new(
+        id: "VER406",
+        title: "A locked member no longer exists",
+        messageFormat: "{0}",
+        category: TraceabilityCategory,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        customTags: [WellKnownDiagnosticTags.CompilationEnd]);
+
+    public static readonly DiagnosticDescriptor InvalidLockFile = new(
+        id: "VER407",
+        title: "The contract lock file is malformed",
+        messageFormat: "{0}",
+        category: TraceabilityCategory,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        customTags: [WellKnownDiagnosticTags.CompilationEnd]);
+
     public static Diagnostic CreateScoped(
         DiagnosticDescriptor descriptor,
         Location location,
