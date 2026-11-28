@@ -30,7 +30,9 @@ public static class Program
           verifiable-query mcp
           verifiable-query tools status [z3] | tools install [z3] [--to <dir>] [--force]
           verifiable-query impact --old <export.json> (--new <export.json> | --project <path>)
+          verifiable-query lock <project-or-dir> [--out <file>] [--symbols <pattern>] [--check]
           verifiable-query export <project-or-dir> [--out <file>] [--limit <n>] [--offset <n> | --cursor <c>]
+          verifiable-query holes <project-or-dir> [--manifest <path>] [--out <file>]
 
         Commands:
           ask               Prove or refute a boolean C# claim on a method or all methods in a type/project.
@@ -48,7 +50,9 @@ public static class Program
           tools             Show or install the pinned native tools (Z3) with checked SHA-256 checksums.
           clauses           Print a JSON report mapping each spec clause ID to the contracts and types that carry it.
           impact            Compare two contract exports: widened / narrowed / changed, and the proofs each change breaks.
+          lock              Write or refresh verifiable.lock.json (a hash of each member's contract); `--check` reports differences as JSON.
           export            Print every contract, type rule and invariant as JSON expression trees (schema verifiable-query/export@1).
+          holes             Print a JSON array of every Spec.Hole (signature, contracts, clause text): the work list of unwritten bodies. Exit 1 if there are any.
 
         Options:
           --project <path>  Path to a .csproj file or directory containing C# sources.
@@ -72,15 +76,14 @@ public static class Program
           --rule <id>       With `fix`, only fixes for this rule.
           --apply           With `fix`, write the fixes to disk.
           --max-tokens <n>  With `pack`, drop the least relevant parts until each pack fits; dropped parts are listed.
-          --manifest <path> Clause manifest for `clauses` (default: verifiable.clauses.json in the project directory, if present).
-          --out <file>      Write the `clauses` JSON report to a file instead of standard output.
           --clause <ids>    With `check`, prove only the symbols that carry these clauses (comma-separated).
           --stats           With `check`, add timing and proof-cache counts (not byte-stable).
           --z3 <path>       Explicit path to z3 / z3.exe executable.
-          --manifest <path> Clause manifest for `clauses` (default: verifiable.clauses.json in the project directory, if present).
-          --out <file>      Write the `clauses` or `export` JSON to a file instead of standard output.
-          --limit <n>       With `export`, page size when printing (default 50, at most 1000); `--out` always writes everything.
-          --offset <n>      With `export`, index of the first entry to print (`--cursor <c>` takes `page.nextCursor`).
+          --manifest <path> Clause manifest for `clauses` and `holes` (default: verifiable.clauses.json in the project directory, if present).
+          --out <file>      Write the `clauses`, `holes` or `export` JSON to a file instead of standard output. For `lock`: the lock file
+                            (default: verifiable.lock.json in the project directory), written, or read with `--check`.
+          --symbols <pat>   `lock`: only members whose documentation ID or display name matches (`*` is a wildcard; repeatable).
+          --check           `lock`: compare the source with the lock and print a JSON report; exit 1 on any difference.
           --verbose         Include internal SSA trace steps in proof core output.
           --limit <n>       Most items per JSON page (default: 50, max: 1000).
           --cursor <c>      Continue from `page.nextCursor` of the previous JSON result.
@@ -100,7 +103,7 @@ public static class Program
           4  tool_missing  Z3 executable could not be found.
         """;
 
-    private static readonly string[] KnownCommands = ["ask", "check-invariant", "check", "build", "list", "tools", "clauses", "pack", "fix", "explain", "describe", "data", "mcp", "export", "impact"];
+    private static readonly string[] KnownCommands = ["ask", "check-invariant", "check", "build", "list", "tools", "clauses", "pack", "fix", "explain", "describe", "data", "mcp", "export", "impact", "holes", "lock"];
 
     /// <summary>
     /// CLI entry point.
@@ -140,8 +143,8 @@ public static class Program
             var rankedCmd = Verifiable.Analyzers.ElmSuggest.Rank(command, KnownCommands, maxResults: 2);
             var didYouMean = Verifiable.Analyzers.ElmSuggest.FormatDidYouMean(rankedCmd);
             var cmdFix = didYouMean is not null
-                ? $"{didYouMean} Supported subcommands are `ask`, `check-invariant`, `check`, `build`, `list`, `clauses`, and `export`."
-                : "Use `ask`, `check-invariant`, `check`, `build`, `list`, `clauses`, or `export` (run `verifiable-query --help`).";
+                ? $"{didYouMean} Supported subcommands are `ask`, `check-invariant`, `check`, `build`, `list`, `clauses`, `holes`, `lock`, and `export`."
+                : "Use `ask`, `check-invariant`, `check`, `build`, `list`, `clauses`, `holes`, `lock`, or `export` (run `verifiable-query --help`).";
             var errReport = new QueryReport(
                 command, string.Empty, null, null, null, QueryOutcomeStatus.Error,
                 Array.Empty<MethodQueryResult>(), "UNKNOWN COMMAND",
@@ -230,6 +233,8 @@ public static class Program
         var stats = false;
         var limit = AgentOutput.DefaultLimit;
         var offset = 0;
+        var lockCheck = false;
+        var lockSymbols = new List<string>();
 
         for (var i = 1; i < args.Length; i++)
         {
@@ -304,6 +309,13 @@ public static class Program
                     break;
                 case "--out":
                     outPath = NextVal();
+                    break;
+                case "--check" when command == "lock":
+                    lockCheck = true;
+                    break;
+                case "--symbols" when command == "lock":
+                    var sym = NextVal();
+                    if (sym is not null) lockSymbols.Add(sym);
                     break;
                 case "--offset":
                     var offsetText = NextVal();
@@ -389,7 +401,7 @@ public static class Program
                     }
                     break;
                 default:
-                    if (command is "build" or "clauses" or "export" && !flag.StartsWith("-", StringComparison.Ordinal) && positionalBuildTarget is null)
+                    if (command is "build" or "clauses" or "holes" or "lock" or "export" && !flag.StartsWith("-", StringComparison.Ordinal) && positionalBuildTarget is null)
                     {
                         positionalBuildTarget = flag;
                         break;
@@ -421,6 +433,16 @@ public static class Program
         if (command == "clauses")
         {
             return RunClauses(project ?? positionalBuildTarget, files, manifestPath, outPath, stdout, stderr);
+        }
+
+        if (command == "holes")
+        {
+            return RunClauses(project ?? positionalBuildTarget, files, manifestPath, outPath, stdout, stderr, holes: true);
+        }
+
+        if (command == "lock")
+        {
+            return RunLock(project ?? positionalBuildTarget, files, outPath, lockCheck, lockSymbols, stdout, stderr);
         }
 
         if (command == "impact")
@@ -912,6 +934,40 @@ public static class Program
         return broken.Count > 0 ? 1 : 0;
     }
 
+    private static int RunLock(
+        string? project,
+        IReadOnlyList<string> files,
+        string? outPath,
+        bool check,
+        IReadOnlyList<string> symbols,
+        TextWriter stdout,
+        TextWriter stderr)
+    {
+        var load = WorkspaceLoader.Load(project, files, null);
+        if (load.ErrorMessage is not null || load.Compilation is null)
+        {
+            stderr.WriteLine(load.ErrorMessage ?? "Could not load C# sources. Pass a project or directory: `verifiable-query lock <project-or-dir>`.");
+            return 3;
+        }
+
+        var baseDir = project is not null
+            ? (File.Exists(project) ? Path.GetDirectoryName(Path.GetFullPath(project))! : Path.GetFullPath(project))
+            : Directory.GetCurrentDirectory();
+        var lockPath = outPath ?? LockCommand.DefaultLockPath(baseDir);
+        var result = check
+            ? LockCommand.Check(load.Compilation, lockPath, baseDir, symbols)
+            : LockCommand.Write(load.Compilation, lockPath, symbols);
+        if (result.Error is not null)
+        {
+            stderr.WriteLine(result.Error);
+        }
+        if (result.Output is not null)
+        {
+            stdout.WriteLine(result.Output);
+        }
+        return result.ExitCode;
+    }
+
     private static int RunExport(
         string? project,
         IReadOnlyList<string> files,
@@ -948,12 +1004,13 @@ public static class Program
         string? manifestPath,
         string? outPath,
         TextWriter stdout,
-        TextWriter stderr)
+        TextWriter stderr,
+        bool holes = false)
     {
         var load = WorkspaceLoader.Load(project, files, null);
         if (load.ErrorMessage is not null || load.Compilation is null)
         {
-            stderr.WriteLine(load.ErrorMessage ?? "Could not load C# sources. Pass a project or directory: `verifiable-query clauses <project-or-dir>`.");
+            stderr.WriteLine(load.ErrorMessage ?? $"Could not load C# sources. Pass a project or directory: `verifiable-query {(holes ? "holes" : "clauses")} <project-or-dir>`.");
             return 3;
         }
 
@@ -964,6 +1021,27 @@ public static class Program
         {
             manifestPath = Directory.EnumerateFiles(baseDir)
                 .FirstOrDefault(f => Verifiable.Analyzers.ClauseManifest.IsManifestPath(f));
+        }
+
+        if (holes)
+        {
+            var report = HoleReport.Build(load.Compilation, baseDir, manifestPath);
+            if (report.ErrorMessage is not null)
+            {
+                stderr.WriteLine(report.ErrorMessage);
+                return 3;
+            }
+
+            if (outPath is not null)
+            {
+                File.WriteAllText(outPath, report.Json + Environment.NewLine);
+            }
+            else
+            {
+                stdout.WriteLine(report.Json);
+            }
+
+            return report.HoleCount > 0 ? 1 : 0;
         }
 
         var result = ClauseReport.Build(load.Compilation, baseDir, manifestPath);

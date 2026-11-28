@@ -15,7 +15,7 @@ internal static class SpecCallArguments
     public static int BecauseOrdinal(string methodName) => methodName is "RequiresWhen" or "EnsuresWhen" ? 2 : 1;
 
     /// <summary>Ordinal of the <c>clause</c> parameter of <paramref name="methodName"/>.</summary>
-    public static int ClauseOrdinal(string methodName) => BecauseOrdinal(methodName) + 1;
+    public static int ClauseOrdinal(string methodName) => methodName == "Hole" ? 0 : BecauseOrdinal(methodName) + 1;
 
     /// <summary>
     /// The argument expression for the parameter at <paramref name="ordinal"/> of the <c>Spec</c> method
@@ -51,6 +51,7 @@ internal static class SpecCallArguments
         ("Ensures", 0) => new[] { "predicate", "condition" },
         ("LoopInvariant", 0) => new[] { "condition" },
         ("Decreases", 0) => new[] { "measure" },
+        ("Hole", 0) => new[] { "clause" },
         ("RequiresWhen", 0) or ("EnsuresWhen", 0) => new[] { "condition" },
         ("RequiresWhen", 1) => new[] { "requirement" },
         ("EnsuresWhen", 1) => new[] { "predicate", "postcondition" },

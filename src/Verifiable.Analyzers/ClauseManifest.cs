@@ -140,9 +140,9 @@ internal sealed class ClauseManifest
         return new ClauseManifest(clauses, errors);
     }
 
-    private enum JKind { Object, Array, String, Other }
+    internal enum JKind { Object, Array, String, Other }
 
-    private sealed class JNode
+    internal sealed class JNode
     {
         public JKind Kind;
         public string? Text;
@@ -164,12 +164,18 @@ internal sealed class ClauseManifest
         }
     }
 
-    private sealed class JsonReader
+    internal sealed class JsonReader
     {
         private readonly string _s;
         private int _i;
 
-        public JsonReader(string s) => _s = s;
+        public JsonReader(string s, string what = "The clause manifest")
+        {
+            _s = s;
+            _what = what;
+        }
+
+        private readonly string _what;
 
         public JNode? ReadDocument(out ManifestError? error)
         {
@@ -187,7 +193,7 @@ internal sealed class ClauseManifest
             }
             catch (FormatException ex)
             {
-                error = new ManifestError("The clause manifest is not valid JSON: " + ex.Message, Math.Min(_i, Math.Max(_s.Length - 1, 0)), 1);
+                error = new ManifestError(_what + " is not valid JSON: " + ex.Message, Math.Min(_i, Math.Max(_s.Length - 1, 0)), 1);
                 return null;
             }
         }

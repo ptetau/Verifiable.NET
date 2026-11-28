@@ -175,6 +175,12 @@ Tag contracts and constrained types with a clause ID (`Spec.Requires(..., clause
 
 ---
 
+### 9. "Mark a body the LLM still has to write"
+
+`return Spec.Hole<T>("C3");` (or the statement `Spec.Hole("C3");` in a `void` method) compiles but always fails the build with `VER408`, so an unwritten body never passes as proved. With `VERIFIABLE_AGENT=1` the build lists each hole with its signature, contracts and clause text, and `verifiable-query holes <project>` prints the same work list as JSON. See [the manual](docs/manual.md#holes-bodies-not-written-yet).
+
+---
+
 ## Quick Start
 
 ### Prerequisites
