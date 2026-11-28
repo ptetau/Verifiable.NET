@@ -202,6 +202,25 @@ public class SoundnessHarnessTests
     }
 
     [Fact]
+    public void EnsuresWhen_WithResultInTheGuard_IsCheckedAfterReturn()
+    {
+        const string body = """
+                public static int Run(int x)
+                {
+                    Spec.Requires(x >= 0 && x <= 100);
+                    Spec.EnsuresWhen<int>(Spec.Result<int>() > 0, r => r == 1, "positive results are 1");
+                    return x;
+                }
+            }
+            """;
+        var (_, _, outcomes) = CorpusRunner.RunWithoutAnalyzer(Header + body, "H.P.Run(5)", "H.P.Run(0)", "H.P.Run(1)");
+
+        Assert.Contains("positive results are 1", Assert.IsType<RunOutcome.Broken>(outcomes[0]).Reason);
+        Assert.IsType<RunOutcome.Held>(outcomes[1]); // guard false
+        Assert.IsType<RunOutcome.Held>(outcomes[2]);
+    }
+
+    [Fact]
     public void Decreases_IsCheckedEvenWhenTheInvariantComesFirst()
     {
         var (failures, _, _) = CorpusRunner.RunWithoutAnalyzer(Header + """

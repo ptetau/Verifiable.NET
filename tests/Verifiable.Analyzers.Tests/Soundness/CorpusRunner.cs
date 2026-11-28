@@ -555,6 +555,18 @@ internal static class CorpusRunner
             }
             else if (name is "Ensures" or "EnsuresWhen")
             {
+                // EnsuresWhen(guard mentioning Spec.Result<T>(), r => ...): make the guard a function of the result.
+                var firstArg = visited.ArgumentList.Arguments.FirstOrDefault()?.Expression;
+                if (name == "EnsuresWhen" && firstArg is not null and not LambdaExpressionSyntax &&
+                    visited.ArgumentList.Arguments.ElementAtOrDefault(1)?.Expression is LambdaExpressionSyntax &&
+                    firstArg.DescendantNodesAndSelf().OfType<InvocationExpressionSyntax>().Any(IsSpecResult))
+                {
+                    var guard = new ResultReplacer().Visit(firstArg);
+                    var lambda = SimpleLambdaExpression(Parameter(Identifier("__res")), (ExpressionSyntax)guard!);
+                    visited = visited.WithArgumentList(visited.ArgumentList.WithArguments(
+                        visited.ArgumentList.Arguments.Replace(visited.ArgumentList.Arguments[0], visited.ArgumentList.Arguments[0].WithExpression(lambda))));
+                }
+
                 // A postcondition talks about the parameters' values on entry, so it reads the copies made then.
                 var parameters = EnclosingParameters(node);
                 if (parameters.Count > 0)
@@ -568,6 +580,17 @@ internal static class CorpusRunner
             }
 
             return visited;
+        }
+
+        private static bool IsSpecResult(InvocationExpressionSyntax inv) =>
+            inv.Expression is MemberAccessExpressionSyntax { Name: GenericNameSyntax { Identifier.Text: "Result" } } access &&
+            access.Expression.ToString().Replace(" ", "") is "Spec" or "Verifiable.Contracts.Spec" or "global::Verifiable.Contracts.Spec";
+
+        /// <summary>Replaces <c>Spec.Result&lt;T&gt;()</c> with the guard lambda's parameter.</summary>
+        private sealed class ResultReplacer : CSharpSyntaxRewriter
+        {
+            public override SyntaxNode? VisitInvocationExpression(InvocationExpressionSyntax node) =>
+                IsSpecResult(node) ? IdentifierName("__res").WithTriviaFrom(node) : base.VisitInvocationExpression(node);
         }
 
         public override SyntaxNode? VisitExpressionStatement(ExpressionStatementSyntax node)
