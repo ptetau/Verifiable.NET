@@ -151,7 +151,7 @@ Z3 checks four facts automatically:
 1. `LoopInvariant` holds right before entering the loop.
 2. `LoopInvariant` still holds at the end of every iteration.
 3. `Decreases` starts `>= 0`.
-4. `Decreases` stays `>= 0` and strictly drops on every iteration.
+4. `Decreases` stays `>= 0` and strictly drops on every iteration that goes round again. The measure is read at the top of the body, so a pass after which the loop condition fails (the loop exits) may leave it negative; for `for (; i < j; i++, j--)` with `Spec.Decreases(j - i, ...)` that last pass is fine.
 
 **The rules.**
 - `Spec.LoopInvariant` and `Spec.Decreases` are the first statements of the loop body, before any other statement. They are checked where the loop is entered and at the top of every pass, so one written further down would not mean what it says; it is a `VER101` error.
