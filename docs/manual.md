@@ -203,7 +203,7 @@ Nullable expressions work in both the implementation and the contract. For `deci
 
 ### Supported domain primitives & pure pipelines
 
-- **Strings & Regular Expressions:** `string.IsNullOrEmpty`, `string.IsNullOrWhiteSpace` (Unicode whitespace), `Trim()`, `Contains`, `StartsWith`, `EndsWith` (ordinal only: `StartsWith(string)` and `EndsWith(string)` without a `StringComparison` are culture-sensitive, so they are rejected with VER101, as are non-ordinal `StringComparison` values; write `StringComparison.Ordinal`; `Contains(string)` and the `char` overloads are ordinal already). Reading `s.Length` or calling a string method needs `s` proved non-null, and `x.Value` or `(int)x` on a nullable needs `x.HasValue`. Pattern kinds that are not modelled, such as list patterns, are rejected with VER101, bounded `string.Join` (up to 32 literal/`params` elements) and `char.ToString()` lower directly to Z3 string theory with path-guarded non-null receiver/argument checks. Static `Regex.IsMatch(input, constPattern[, options])`, `[GeneratedRegex]` factories, and `static readonly Regex` fields with constant patterns translate a decidable subset (anchors `^`/`$`/`\A`/`\Z`/`\z`, character classes, quantifiers, grouping, alternation) to Z3 `str.in_re` and always require non-null input. A quantifier on an anchor (`^*`, `^{2}`, `$?`) is rejected with VER101, as are patterns .NET itself refuses (a quantifier with nothing to repeat such as `{2}a`, or stacked quantifiers such as `a{2}{3}` and `a*{2}`); a `{` that does not form a valid `{n}`, `{n,}` or `{n,m}` stays literal text.
+- **Strings & Regular Expressions:** `string.IsNullOrEmpty`, `string.IsNullOrWhiteSpace` (Unicode whitespace), `Trim()`, `Contains`, `StartsWith`, `EndsWith` (ordinal only: `StartsWith(string)` and `EndsWith(string)` without a `StringComparison` are culture-sensitive, so they are rejected with VER101, as are non-ordinal `StringComparison` values; write `StringComparison.Ordinal`; `Contains(string)` and the `char` overloads are ordinal already). Reading `s.Length` or calling a string method needs `s` proved non-null, and `x.Value` or `(int)x` on a nullable needs `x.HasValue`. Positional patterns are modelled on tuples (`(a, b) switch { (> 0, _) => ... }`, `(a, b) is (> 0, _)`), so a missing tuple case in a switch expression is reported; a positional pattern that needs a `Deconstruct` method (records, user types) and other pattern kinds that are not modelled, such as list patterns, are rejected with VER101, bounded `string.Join` (up to 32 literal/`params` elements) and `char.ToString()` lower directly to Z3 string theory with path-guarded non-null receiver/argument checks. Static `Regex.IsMatch(input, constPattern[, options])`, `[GeneratedRegex]` factories, and `static readonly Regex` fields with constant patterns translate a decidable subset (anchors `^`/`$`/`\A`/`\Z`/`\z`, character classes, quantifiers, grouping, alternation) to Z3 `str.in_re` and always require non-null input. A quantifier on an anchor (`^*`, `^{2}`, `$?`) is rejected with VER101, as are patterns .NET itself refuses (a quantifier with nothing to repeat such as `{2}a`, or stacked quantifiers such as `a{2}{3}` and `a*{2}`); a `{` that does not form a valid `{n}`, `{n,}` or `{n,m}` stays literal text.
 - **Enums & Closed-Domain Verification:** Every `enum` input automatically carries its underlying integral bounds (e.g. `0..255` for `byte`-backed enums), and checked/unchecked casts (including nullable targets and exact enum-to-`decimal` conversions) are modeled accurately. By default enums remain open to match C# runtime casting semantics; opt into closed-domain axioms (constraining non-`[Flags]` enums to declared members so newly added enum values surface missing branches as `VER102`) either project-wide via `<VerifiableClosedEnums>true</VerifiableClosedEnums>` or per enum with `[Verifiable] public enum OrderStatus { ... }`.
 - **Object-Initializer Projections, Write-Once Boundary DTOs & `[MapTo]`:** Pure single-expression helpers expand both positional record constructors (`new State(dto.A, dto.B)`) and object initializers (`new State { A = dto.A, B = dto.B }`). Constructing and immediately initializing an external mutable boundary DTO in a single `new TargetDto { ... }` expression is supported for field-level postconditions, while post-init mutation (`VER001`) and reference-identity `==`/`Equals` on non-record classes (`VER101`) remain rejected. To eliminate 1:1 projection boilerplate, apply `[MapTo(typeof(OrderState))]` (with optional `MethodName = "..."`) on a source DTO type to generate a `[Verifiable]` extension method (`dto.ToOrderState()`), or apply `[MapTo]` on a `static partial` mapper method (`public static partial OrderResponse ToResponse(OrderDto dto);`) when mapping external types. Missing fields or non-implicit type mismatches emit `VER203` (use `[InboundPort]` when validating raw primitives into `[TypeAlias<T>]`).
 - **Conditional Contracts & Index Quantifiers (`Spec.Implies`, `Spec.EnsuresWhen`, `Spec.RequiresWhen`, `Spec.ForAll`, `Spec.Exists`):** Express conditional rules directly without `!cond || ...` boilerplate via `Spec.Implies(antecedent, consequent)`, `Spec.RequiresWhen(cond, req, because)`, and `Spec.EnsuresWhen<T>(cond, r => ..., because)` (or `Spec.EnsuresWhen(cond, post, because)`). State index-relational sequence properties directly with bounded quantifiers `Spec.ForAll(startInclusive, endExclusive, i => ...)` and `Spec.Exists(startInclusive, endExclusive, i => ...)`, including order-preservation proofs across `ImmutableArray<T>` / `ImmutableList<T>` `RemoveAt` and `Insert`.
@@ -344,7 +344,7 @@ Nearest attribute wins: a method `[Unverifiable]` overrides a class `[Verifiable
 
 ---
 
-## 10. Diagnostic Reference (`VER001`–`VER202`)
+## 10. Diagnostic Reference (`VER001`–`VER404`)
 
 | Code | Banner Title | What Happened & Typical Fix |
 | --- | --- | --- |
@@ -353,7 +353,7 @@ Nearest attribute wins: a method `[Unverifiable]` overrides a class `[Verifiable
 | `VER003` | `UNCHECKED INITIALIZATION` | `default(T)` or `new T()` skipped `[TypeAlias<T>]` / `[Invariant]`. Construct via `T.From(...)`, `T.TryFrom(...)`, or `[InboundPort]`. |
 | `VER004` | `AMBIENT AUTHORITY` | Called `DateTime.Now`/`UtcNow`, `Guid.NewGuid()`, `Random`, `Stopwatch`, `Environment.*`, or touched mutable static state. Pass values in as parameters. |
 | `VER005` | `DISALLOWED CONTROL FLOW` | Unannotated `while`/`foreach`, `async`/`await`, `throw`, `try/catch`, `lock`, `goto`, or a local function (its body is not analysed: use a `static` method instead). Annotate `while` loops with `Spec.LoopInvariant` + `Spec.Decreases`; use `Result<T, TError>` instead of exceptions. |
-| `VER006` | `UNVERIFIED CALL` | Called an unverified external method, reflection, or `dynamic`. Mark deterministic helpers `[Verifiable]` / `[PureAxiom]`, or move I/O to the outer shell. |
+| `VER006` | `UNVERIFIED CALL` | Called an unverified external method, reflection, `dynamic`, or a delegate. Delegate types (`Func<>`, `Action<>`, any `delegate`) are also refused as a parameter, field, property, return type or local: a delegate holds code the prover cannot see. Pass data, call a `[Verifiable]` method directly, or `switch` over an enum. Mark deterministic helpers `[Verifiable]` / `[PureAxiom]`, or move I/O to the outer shell. |
 | `VER007` | `UNCONSUMED OBLIGATION` / `UNTRACKED OBLIGATION` | Dropped, overwrote, discarded, or double-consumed a `[MustConsume]` token, passed it to a method that is not `[ConsumesObligation]`, or stored it in an array, tuple, `Nullable<T>`, field or collection. Route it to `[ConsumesObligation]`, return it, or call `Obligation.Discard(...)`. |
 | `VER101` | `UNSUPPORTED CONTRACT` / `METHOD NOT CHECKED` | Contract or code could not be lowered to SMT (for example mismatched `Spec.Ensures<T>` return type, `Spec.LoopInvariant` placed outside a loop or below another loop-body statement, a `while`/`do`/`for` loop with no `Spec.Decreases`, or a recursive method with no `Spec.Decreases`). Rewrite with supported pure expressions. In a `[Verifiable]` method with no contracts and no obligation found, it is a warning, so the method does not look proved; mark it `[Unverifiable]` if it needs no proof. A `Spec.Requires` / `Spec.RequiresWhen` that is not in the method's leading contract block (inside a branch, loop, lambda or local function, or after an ordinary statement) is also `VER101`: it is not a precondition, so move it to the top of the method, or use `Spec.RequiresWhen(condition, requirement, because)` or an `if` guard in callers. |
 | `VER102` | `PROOF FAILED` | Z3 proved a contract can be violated and produced a counterexample plus your `because`/`description` spirit text. Strengthen `Spec.Requires` or fix the bug. |
@@ -367,6 +367,10 @@ Nearest attribute wins: a method `[Unverifiable]` overrides a class `[Verifiable
 | `VER203` | `INVALID MAPTO PROJECTION` | `[MapTo]` declaration is malformed, missing a matching source member for a target field/parameter, or requires narrowing/validation (use `[InboundPort]` for `[TypeAlias<T>]` targets). |
 | `VER301` | `COMPLEX CONTRACT` | `Spec.Requires` / `Spec.Ensures` packs more than 3 top-level `&&` clauses (configurable via `verifiable.max_spec_clauses` / `VerifiableMaxSpecClauses`, with an automatic split CodeFix) or uses nested ternaries. Default severity: `Info` (configurable via `.editorconfig`). |
 | `VER302` | `MISSING CONTRACT EXPLANATION` | A `[Verifiable]` `Spec.Requires` / `Spec.Ensures` call omits or leaves blank its plain-English `because` string. Default severity: `Info` (configurable via `.editorconfig`). |
+| `VER401` | `UNKNOWN CLAUSE` | A contract or constrained type names a clause ID that is not in `verifiable.clauses.json`. Only checked when the project has a manifest. Default severity: `Error`. |
+| `VER402` | `UNCOVERED CLAUSE` | A clause in the manifest has no contract, type alias, refinement or invariant in this project that names it. Reported at the clause's entry in the manifest. Default severity: `Error`. |
+| `VER403` | `MISSING CLAUSE ID` | With a manifest present, a contract or constrained type in `[Verifiable]` scope has no clause ID. One warning per construct. |
+| `VER404` | `INVALID CLAUSE` | A `clause` is not a constant string, or is empty or contains whitespace; or the manifest itself is malformed (bad JSON, empty, whitespace or duplicate ID). Reported even without a manifest. Default severity: `Error`. |
 
 ### Integer overflow
 
@@ -388,7 +392,9 @@ Wrap-around is allowed only when you say so:
 - `[CheckedArithmetic]` (on assembly, type or method) restores the default inside an `[UncheckedArithmetic]` scope, and models integers as bit-vectors, which is the most precise model and the slowest to prove.
 - A `checked(...)` expression or block must never overflow, even inside an `[UncheckedArithmetic]` scope, because there C# throws.
 - The nearest attribute wins: method, then enclosing types, then the assembly.
-- `MinValue / -1`, `MinValue % -1` and `Math.Abs(MinValue)` throw `OverflowException` in every mode, so they are always checked.
+- `MinValue / -1`, `MinValue % -1`, `Math.Abs(MinValue)` and `Math.DivRem(MinValue, -1)` throw `OverflowException` in every mode, so they are always checked. `Math.DivRem(a, b)` also needs `b != 0`, and its tuple result is `(a / b, a % b)`. Only the tuple overload on `int` and `long` is modelled exactly; for other `DivRem` overloads the obligations are checked but the result is unconstrained.
+- `decimal` `+`, `-`, `*` and `/` (and `decimal.Add`, `Subtract`, `Multiply`, `Divide`) throw `OverflowException` when the result is outside `decimal.MinValue..MaxValue`, whatever the arithmetic mode (`unchecked` does not apply to `decimal`). The prover requires the exact result to be within that range, so `d + 1m` needs `d < decimal.MaxValue`, and `d / e` with a tiny `e` is rejected unless bounded. This is slightly stricter than C# right at the edge (a result a hair above `MaxValue` can round back and not throw); it never accepts a run that throws.
+- Enum arithmetic (`e + 1`, `e - 1`, `e++`, `e - e2`) is done in the enum's underlying type: a `byte`-based enum goes from 255 to 0 in an unchecked scope, and in a checked scope or default mode that wrap is an `Overflow` refutation, exactly like `byte` arithmetic. Every enum input is assumed to be within its underlying type's range.
 
 Contracts follow the same rules. A `Spec.Requires`, `Spec.Ensures`, `Spec.LoopInvariant`, `Spec.Decreases` measure, or the bounds and body of `Spec.ForAll` / `Spec.Exists` is evaluated as ordinary C# at run time, so its `+ - * -x` on `int`, `uint`, `long` and `ulong` is checked like code arithmetic, in the mode of the enclosing method or type:
 
@@ -408,6 +414,7 @@ The prover gives each integer type the meaning C# gives it:
 
 - `~ & | ^ << >>` (and `>>>`) work on `int`, `uint`, `long`, `ulong` and on enums by their underlying type. A shift count is masked to 5 or 6 bits, `>>` is arithmetic on a signed type and logical on an unsigned one. Under `[CheckedArithmetic]`, `int` and `long` are bit-vectors and use the bit-vector operators directly. Otherwise the operands are converted to a bit-vector of the type's width and back; `x & 0xFF`, `x & 1` and a shift by a constant are plain arithmetic. Facts about the bits of unknown operands (`x ^ y ^ y == x`) can make Z3 answer `unknown` (`VER103`) in that mode; bounding the operands, or `[CheckedArithmetic]`, helps.
 - An unchecked narrowing cast keeps the low bits: `(byte)300` is 44, `(sbyte)200` is -56, `(int)` of a `long` wraps, and `(uint)-1` is `uint.MaxValue`. Inside `checked(...)` the value must fit and the prover checks it. A `decimal` (or `double`) cast to an integer truncates toward zero, and a `decimal` that does not fit throws.
+- Tuple `==` and `!=` compare element by element with each element's own `==`, nested tuples included. `double` and `float` are modeled without NaN, so comparing two non-constant floating-point elements (for example `(d, 1) == (d, 1)`, which is false in C# when `d` is NaN) is rejected with `VER101`; compare against a constant, or compare the values separately.
 - `byte`, `sbyte`, `short`, `ushort` and `char` arithmetic is done in `int`, and `b += 1`, `b++` and `b <<= 1` convert the result back to the narrow type, as C# does. In the default mode the conversion must not lose bits (an `Overflow` refutation, like `int` arithmetic); `unchecked(...)` and `[UncheckedArithmetic]` let it wrap.
 - `Math.Clamp` and `Math.Sign` are modelled (`Math.Clamp` throws when `min > max`, so that is checked).
 - A division inside a contract (a `Spec.Ensures`, a callee's `Spec.Requires` at a call, a loop invariant) has the same divisor check as in code, because evaluating the contract at run time throws too.
@@ -421,3 +428,43 @@ See [**`samples/README.md`**](../samples/README.md) for full walkthroughs, Galax
 - [**TodoApp**](../samples/TodoApp/README.md) — workflow state machine, `[MustConsume]` UI/API/SQLite protocol, and `CountItemsByStatus` loop proof.
 - [**AccountingApp**](../samples/AccountingApp/README.md) — double-entry ledger, 3-leg fee splits, `ComputeTrialBalance`, and entry reversals.
 - [**InventoryPricing**](../samples/InventoryPricing/README.md) — overflow/underflow proofs (the default; `[CheckedArithmetic]` for BitVec), `BasisPoints` share bounds, and `WarehouseBin.ReadUnchecked`.
+
+## 12. Clause IDs and coverage (`clause:`, `verifiable.clauses.json`)
+
+If a person signs off spec sentences ("clauses") and code is generated or written from them, the build can check that nothing was dropped and nothing was invented. Give each sentence an ID (`C1`, `C2`, ...) and tag the code that came from it.
+
+**Tag a contract** with the optional last argument `clause` (a constant string; named or positional):
+
+```csharp
+Spec.Ensures<bool>(r => r, "A booking ends after it starts", clause: "C2");
+```
+
+All of `Requires`, `RequiresWhen`, `Ensures`, `EnsuresWhen`, `LoopInvariant` and `Decreases` take it. **Tag a type or invariant** with the `Clause` property:
+
+```csharp
+[TypeAlias<decimal>("Prices are never negative", Clause = "C1")]
+```
+
+`[Refined<T>]` and `[Invariant]` take `Clause` too. A clause ID never changes a proof; it is only read by the traceability checks below.
+
+**The manifest** is an `AdditionalFiles` item named `verifiable.clauses.json` (any folder; the name is matched ignoring case):
+
+```xml
+<ItemGroup><AdditionalFiles Include="verifiable.clauses.json" /></ItemGroup>
+```
+```json
+{ "clauses": [ { "id": "C1", "text": "Prices are never negative." } ] }
+```
+
+IDs must not be empty, must not contain whitespace, and must be unique; they are compared exactly (case-sensitive). `text` is optional. With a manifest the build reports `VER401` (unknown clause), `VER402` (clause with no construct) and `VER403` (construct in `[Verifiable]` scope with no clause). Without a manifest only `VER404` (an unusable ID) can appear, so existing projects see no change. A malformed manifest is a `VER404` error at the file.
+
+**Limits.** `VER402` counts constructs in the current project only. A clause covered in another project must be listed only in that project's manifest. Generated code is not checked.
+
+**The JSON report.** Analyzers cannot write files, so the report comes from the query tool:
+
+```
+verifiable-query clauses <project-or-dir> [--manifest verifiable.clauses.json] [--out clauses.json]
+```
+
+It prints `{ "clauses": [ { "id", "text", "constructs": [ { "kind", "symbol", "because", "file", "line" } ] } ], "unknownClauses", "uncoveredClauses", "constructsWithoutClause", "invalidClauses" }`, sorted by ID, then symbol, then line. Without `--manifest` it uses `verifiable.clauses.json` in the project folder if there is one. Exit code `0` when every clause is covered and none is unknown or invalid, `1` otherwise, `3` for a load error or malformed manifest.
+
