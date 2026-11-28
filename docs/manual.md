@@ -344,7 +344,7 @@ Nearest attribute wins: a method `[Unverifiable]` overrides a class `[Verifiable
 
 ---
 
-## 10. Diagnostic Reference (`VER001`–`VER404`)
+## 10. Diagnostic Reference (`VER001`–`VER411`)
 
 | Code | Banner Title | What Happened & Typical Fix |
 | --- | --- | --- |
@@ -371,6 +371,8 @@ Nearest attribute wins: a method `[Unverifiable]` overrides a class `[Verifiable
 | `VER402` | `UNCOVERED CLAUSE` | A clause in the manifest has no contract, type alias, refinement or invariant in this project that names it. Reported at the clause's entry in the manifest. Default severity: `Error`. |
 | `VER403` | `MISSING CLAUSE ID` | With a manifest present, a contract or constrained type in `[Verifiable]` scope has no clause ID. One warning per construct. |
 | `VER404` | `INVALID CLAUSE` | A `clause` is not a constant string, or is empty or contains whitespace; or the manifest itself is malformed (bad JSON, empty, whitespace or duplicate ID). Reported even without a manifest. Default severity: `Error`. |
+| `VER410` | `CONTRACT ALLOWS MORE THAN ONE RESULT` | Only with `<VerifiableRequireOneAnswer>true</VerifiableRequireOneAnswer>`. For a `[Verifiable]` method with a `Spec.Ensures`, Z3 found an input where two different results both meet the contract, so a body that passes the proof may not be the one intended. The message gives the input and the two results. Mark the method `[AnyValidResult("why")]` if several answers are really acceptable. Default severity: `Error`. See section 13. |
+| `VER411` | `COULD NOT TELL IF THE CONTRACT FIXES ONE RESULT` | Only with `VerifiableRequireOneAnswer`. Z3 could not decide, the result type cannot be compared, or the result holds a collection so the difference found may not be real. Default severity: `Warning`. |
 
 ### Integer overflow
 
@@ -468,3 +470,29 @@ verifiable-query clauses <project-or-dir> [--manifest verifiable.clauses.json] [
 
 It prints `{ "clauses": [ { "id", "text", "constructs": [ { "kind", "symbol", "because", "file", "line" } ] } ], "unknownClauses", "uncoveredClauses", "constructsWithoutClause", "invalidClauses" }`, sorted by ID, then symbol, then line. Without `--manifest` it uses `verifiable.clauses.json` in the project folder if there is one. Exit code `0` when every clause is covered and none is unknown or invalid, `1` otherwise, `3` for a load error or malformed manifest.
 
+## 13. One-answer check (`[AnyValidResult]`, `VerifiableRequireOneAnswer`)
+
+A weak contract lets a generated body pick any answer and the proof still passes. The one-answer check asks Z3, for each method with a `Spec.Ensures`: is there an input where two different results both meet the contract (and the `Spec.Requires`)? If not, the contract is **fixed**: any body that passes is correct. If so, it is **open**, and the gap goes back to the spec author as a question.
+
+```
+verifiable-query one-answer <project-or-dir> [--out report.json] [--symbol pattern] [--timeout ms]
+```
+
+It prints a JSON array sorted by symbol. Each entry has `symbol` and `status`:
+
+| `status` | Meaning |
+| --- | --- |
+| `fixed` | One answer for every input. |
+| `open` | Not fixed. `input` gives the parameter values and `results` the two different results that both meet the contract. |
+| `openAllowed` | Open, but the method is marked `[AnyValidResult("why")]`; `reason` is the text. `input` and `results` are still shown. |
+| `inconclusive` | Z3 timed out, the result type cannot be compared, or it holds a collection (the solver's collection model has state nobody can observe, so a difference may not be real). `reason` says which; `input` and `results` are shown when a difference was found. |
+| `noContract` | No `Spec.Ensures` on the result, so there is nothing to check. Void methods are skipped. |
+
+`clauses` lists the clause IDs on the method's `Spec.Ensures`. `--symbol` takes a substring of `Type.Method` or a `*` glob. Exit code `0` when no method is open and unmarked, `1` when one is, `3` for a load or compile error. Results are compared structurally for ints, bools, decimals, strings, records and tuples. A `Result<T, TError>` is the same answer when both succeed with equal values or both fail with equal errors. Only the return value is checked, not `out` parameters or state.
+
+```csharp
+[AnyValidResult("Any free slot is fine; the caller does not care which.")]
+public static int PickSlot(int n) { ... }
+```
+
+**Build option.** The check can be slow, so it is off by default. Set `<VerifiableRequireOneAnswer>true</VerifiableRequireOneAnswer>` (or `-p:VerifiableRequireOneAnswer=true`, for example in CI) and the Z3 analyzer runs it for each `[Verifiable]` method with a `Spec.Ensures`: an unmarked open method is `VER410` (error, with the counterexample), an undecided one is `VER411` (warning). A method that is `fixed` or marked produces nothing.

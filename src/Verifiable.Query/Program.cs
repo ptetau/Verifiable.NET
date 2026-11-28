@@ -22,6 +22,7 @@ public static class Program
           verifiable-query build <project-or-sln> [options] [-- <extra dotnet build args>]
           verifiable-query list --project <path> [options]
           verifiable-query clauses <project-or-dir> [--manifest <path>] [--out <file>]
+          verifiable-query one-answer <project-or-dir> [--out <file>] [--symbol <pattern>] [--timeout <ms>]
 
         Commands:
           ask               Prove or refute a boolean C# claim on a method or all methods in a type/project.
@@ -48,6 +49,9 @@ public static class Program
           --no-warnings     Hide warnings in `check` / `build` output.
           --timeout <ms>    Per-path Z3 timeout in milliseconds (default: 5000).
           --z3 <path>       Explicit path to z3 / z3.exe executable.
+          one-answer        Report whether each procedure's contract fixes one answer: fixed, open (with an input and two results), openAllowed, inconclusive, or noContract.
+                            Exit 0 when nothing is open and unmarked, 1 when something is, 3 on a load error.
+          --symbol <pat>    Only the symbols (`Type.Method`) matching a substring or a `*` glob (`one-answer`).
           --manifest <path> Clause manifest for `clauses` (default: verifiable.clauses.json in the project directory, if present).
           --out <file>      Write the `clauses` JSON report to a file instead of standard output.
           --verbose         Include internal SSA trace steps in proof core output.
@@ -66,7 +70,7 @@ public static class Program
           4  Z3 executable could not be found.
         """;
 
-    private static readonly string[] KnownCommands = ["ask", "check-invariant", "check", "build", "list", "clauses"];
+    private static readonly string[] KnownCommands = ["ask", "check-invariant", "check", "build", "list", "clauses", "one-answer"];
 
     /// <summary>
     /// CLI entry point.
@@ -103,8 +107,8 @@ public static class Program
             var rankedCmd = Verifiable.Analyzers.ElmSuggest.Rank(command, KnownCommands, maxResults: 2);
             var didYouMean = Verifiable.Analyzers.ElmSuggest.FormatDidYouMean(rankedCmd);
             var cmdFix = didYouMean is not null
-                ? $"{didYouMean} Supported subcommands are `ask`, `check-invariant`, `check`, `build`, `list`, and `clauses`."
-                : "Use `ask`, `check-invariant`, `check`, `build`, `list`, or `clauses` (run `verifiable-query --help`).";
+                ? $"{didYouMean} Supported subcommands are `ask`, `check-invariant`, `check`, `build`, `list`, `clauses`, and `one-answer`."
+                : "Use `ask`, `check-invariant`, `check`, `build`, `list`, `clauses`, or `one-answer` (run `verifiable-query --help`).";
             var errReport = new QueryReport(
                 command, string.Empty, null, null, null, QueryOutcomeStatus.Error,
                 Array.Empty<MethodQueryResult>(), "UNKNOWN COMMAND",
@@ -134,6 +138,7 @@ public static class Program
         var positionalBuildTarget = (string?)null;
         string? manifestPath = null;
         string? outPath = null;
+        string? symbolPattern = null;
 
         for (var i = 1; i < args.Length; i++)
         {
@@ -204,6 +209,9 @@ public static class Program
                 case "--manifest":
                     manifestPath = NextVal();
                     break;
+                case "--symbol":
+                    symbolPattern = NextVal();
+                    break;
                 case "--out":
                     outPath = NextVal();
                     break;
@@ -212,7 +220,7 @@ public static class Program
                     verbose = true;
                     break;
                 default:
-                    if (command is "build" or "clauses" && !flag.StartsWith("-", StringComparison.Ordinal) && positionalBuildTarget is null)
+                    if (command is "build" or "clauses" or "one-answer" && !flag.StartsWith("-", StringComparison.Ordinal) && positionalBuildTarget is null)
                     {
                         positionalBuildTarget = flag;
                         break;
@@ -232,6 +240,11 @@ public static class Program
         if (command == "clauses")
         {
             return RunClauses(project ?? positionalBuildTarget, files, manifestPath, outPath, stdout, stderr);
+        }
+
+        if (command == "one-answer")
+        {
+            return RunOneAnswer(project ?? positionalBuildTarget, files, outPath, symbolPattern, z3Path, timeoutMs, stdout, stderr);
         }
 
         if (command == "build")
@@ -424,6 +437,43 @@ public static class Program
         }
 
         return result.HasErrors ? 1 : 0;
+    }
+
+    private static int RunOneAnswer(
+        string? project,
+        IReadOnlyList<string> files,
+        string? outPath,
+        string? symbolPattern,
+        string? z3Path,
+        QueryTimeoutMs timeoutMs,
+        TextWriter stdout,
+        TextWriter stderr)
+    {
+        var load = WorkspaceLoader.Load(project, files, null);
+        if (load.ErrorMessage is not null || load.Compilation is null)
+        {
+            stderr.WriteLine(load.ErrorMessage ?? "Could not load C# sources. Pass a project or directory: `verifiable-query one-answer <project-or-dir>`.");
+            return 3;
+        }
+
+        if (load.CompilationErrors.Count > 0)
+        {
+            foreach (var d in load.CompilationErrors.Take(8)) stderr.WriteLine(d.ToString());
+            stderr.WriteLine("The sources do not compile, so the one-answer check cannot run.");
+            return 3;
+        }
+
+        var report = OneAnswerReport.Build(load.Compilation, symbolPattern, z3Path, timeoutMs.Value);
+        if (outPath is not null)
+        {
+            File.WriteAllText(outPath, report.Json + Environment.NewLine);
+        }
+        else
+        {
+            stdout.WriteLine(report.Json);
+        }
+
+        return report.HasOpen ? 1 : 0;
     }
 
     [Verifiable]

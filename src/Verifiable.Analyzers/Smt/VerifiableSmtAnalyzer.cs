@@ -29,7 +29,9 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
             VerifiableDescriptors.SmtSolverUnknown,
             VerifiableDescriptors.Z3SolverUnavailable,
             VerifiableDescriptors.ContradictoryPremises,
-            VerifiableDescriptors.VacuityCheckUndecided
+            VerifiableDescriptors.VacuityCheckUndecided,
+            VerifiableDescriptors.OpenContract,
+            VerifiableDescriptors.OneAnswerInconclusive
         ];
 
     /// <inheritdoc />
@@ -46,6 +48,9 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
             globalOptions.TryGetValue("build_property.VerifiableClosedEnums", out var msbuildClosedEnums);
             globalOptions.TryGetValue("build_property.VerifiableNonDefaultImmutableArrays", out var msbuildNonDefaultImmArr);
             globalOptions.TryGetValue("build_property.VerifiableAllowMissingZ3", out var msbuildAllowMissingZ3);
+            globalOptions.TryGetValue("build_property.VerifiableRequireOneAnswer", out var msbuildRequireOneAnswer);
+            var requireOneAnswer =
+                msbuildRequireOneAnswer == "1" || string.Equals(msbuildRequireOneAnswer, "true", StringComparison.OrdinalIgnoreCase);
 
             var envAgent = Environment.GetEnvironmentVariable("VERIFIABLE_AGENT");
             var isAgentMode =
@@ -80,6 +85,11 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
                 }
 
                 MisplacedPreconditions.Report(opCtx, method);
+
+                if (requireOneAnswer && OneAnswerCheck.IsCandidate(method))
+                {
+                    ReportOneAnswer(opCtx, method, msbuildZ3Path, closedEnums, globalNonDefaultImmArr);
+                }
 
                 if (method.IsOverride &&
                     CfgSsaLowerer.FindContractedOverriddenMethod(opCtx.Compilation, method) is { } contractedBase)
@@ -293,6 +303,57 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
             });
         });
     }
+
+    /// <summary>
+    /// The one-answer check (requirement R5, build option <c>VerifiableRequireOneAnswer</c>): an unmarked method whose
+    /// contract allows two different results is <c>VER410</c>; one Z3 could not decide is <c>VER411</c>.
+    /// </summary>
+    private static void ReportOneAnswer(
+        OperationBlockAnalysisContext opCtx,
+        IMethodSymbol method,
+        string? z3Path,
+        bool closedEnums,
+        bool nonDefaultImmArr)
+    {
+        var outcome = OneAnswerCheck.Check(opCtx.Compilation, method, z3Path, OneAnswerTimeoutMs, closedEnums, nonDefaultImmArr);
+        var location = method.Locations.FirstOrDefault() ?? Location.None;
+        switch (outcome.Status)
+        {
+            case OneAnswerStatus.Open:
+            {
+                var input = outcome.Input.Count == 0
+                    ? "(no input)"
+                    : string.Join(", ", outcome.Input.Select(kv => $"{kv.Key} = {kv.Value}"));
+                var summary =
+                    $"The contract of {outcome.Symbol} allows more than one result: for {input} both {outcome.Result1} and {outcome.Result2} meet it.";
+                var elm = ElmDiagnosticFormatter.Format(
+                    "CONTRACT ALLOWS MORE THAN ONE RESULT",
+                    location,
+                    $"`{outcome.Symbol}` can return different results for the same input and still meet its contract, so a body that passes the proof may not be the one intended.",
+                    counterexample: $"{input}\n    result 1 = {outcome.Result1}\n    result 2 = {outcome.Result2}",
+                    fixHint: "Fix: Strengthen `Spec.Ensures` until one answer remains, or send the gap back to the spec author as a question. If several answers really are acceptable, mark the method `[AnyValidResult(\"why\")]`.",
+                    summary: summary);
+                opCtx.ReportDiagnostic(Diagnostic.Create(VerifiableDescriptors.OpenContract, location, elm));
+                break;
+            }
+            case OneAnswerStatus.Inconclusive when outcome.Reason is not null && !outcome.Reason.StartsWith("Z3 was not found", StringComparison.Ordinal):
+            {
+                var summary = $"Could not decide whether the contract of {outcome.Symbol} fixes one result: {OneLine(outcome.Reason)}";
+                var elm = ElmDiagnosticFormatter.Format(
+                    "COULD NOT TELL IF THE CONTRACT FIXES ONE RESULT",
+                    location,
+                    $"The one-answer check on `{outcome.Symbol}` was inconclusive.",
+                    explanation: outcome.Reason,
+                    fixHint: "Fix: Simplify the contract, or add `[AnyValidResult(\"why\")]` if several answers are acceptable.",
+                    summary: summary);
+                opCtx.ReportDiagnostic(Diagnostic.Create(VerifiableDescriptors.OneAnswerInconclusive, location, elm));
+                break;
+            }
+        }
+    }
+
+    /// <summary>Time Z3 gets for one one-answer query.</summary>
+    private const int OneAnswerTimeoutMs = 10_000;
 
     /// <summary>Premise checks Z3 could not decide, remembered for the life of the process so they are not retried on every build.</summary>
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> UndecidedPremiseChecks = new(StringComparer.Ordinal);

@@ -206,3 +206,16 @@ public sealed class VerifiableContractMetadataAttribute(
     /// </summary>
     public string? Description { get; } = description;
 }
+
+/// <summary>
+/// Records that more than one result is acceptable for a method, so the one-answer check
+/// (<c>verifiable-query one-answer</c>, build option <c>VerifiableRequireOneAnswer</c>) does not treat its open contract as a gap.
+/// Use it only where the spec really allows several answers; otherwise strengthen the contract.
+/// </summary>
+/// <param name="reason">Why any valid result is acceptable.</param>
+[AttributeUsage(AttributeTargets.Method)]
+public sealed class AnyValidResultAttribute(string reason) : Attribute
+{
+    /// <summary>Gets why any valid result is acceptable.</summary>
+    public string Reason { get; } = reason;
+}
