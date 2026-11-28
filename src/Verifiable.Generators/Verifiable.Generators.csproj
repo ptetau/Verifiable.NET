@@ -22,6 +22,7 @@
   <ItemGroup>
     <Compile Include="..\Verifiable.Analyzers\LeadingContractBlock.cs" Link="Shared\LeadingContractBlock.cs" />
     <Compile Include="..\Verifiable.Analyzers\SpecCallArguments.cs" Link="Shared\SpecCallArguments.cs" />
+    <Compile Include="..\Verifiable.Analyzers\ContractTree.cs" Link="Shared\ContractTree.cs" />
   </ItemGroup>
 
   <ItemGroup>
