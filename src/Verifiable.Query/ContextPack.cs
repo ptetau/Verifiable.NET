@@ -158,13 +158,22 @@ internal static class ContextPacks
                         IFieldSymbol field when !field.IsImplicitlyDeclared => field.Type,
                         _ => null,
                     };
-                    var snapshot = new Dictionary<INamedTypeSymbol, int>(depthOf, SymbolEqualityComparer.Default);
-                    AddType(memberType, next);
-                    foreach (var kv in depthOf)
-                    {
-                        if (!snapshot.TryGetValue(kv.Key, out var old) || old != kv.Value) queue.Enqueue(kv.Key);
-                    }
+                    Reach(memberType, next, queue);
                 }
+
+                // Types whose constants this type's code reads (a static class of limits, say): a body
+                // that checks a range needs the bound's name and value.
+                foreach (var holder in ConstantHolders(compilation, t)) Reach(holder, next, queue);
+            }
+        }
+
+        void Reach(ITypeSymbol? t, int depth, Queue<INamedTypeSymbol> queue)
+        {
+            var snapshot = new Dictionary<INamedTypeSymbol, int>(depthOf, SymbolEqualityComparer.Default);
+            AddType(t, depth);
+            foreach (var kv in depthOf)
+            {
+                if (!snapshot.TryGetValue(kv.Key, out var old) || old != kv.Value) queue.Enqueue(kv.Key);
             }
         }
 
@@ -246,6 +255,29 @@ internal static class ContextPacks
             helpers,
             callers,
             new List<PackOmission>());
+    }
+
+    /// <summary>Other source types whose constants or static read-only fields <paramref name="type"/>'s hand-written code reads.</summary>
+    private static IEnumerable<INamedTypeSymbol> ConstantHolders(Compilation compilation, INamedTypeSymbol type)
+    {
+        var found = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+        foreach (var syntaxRef in type.DeclaringSyntaxReferences)
+        {
+            if (syntaxRef.SyntaxTree.FilePath.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase)) continue;
+            var model = compilation.GetSemanticModel(syntaxRef.SyntaxTree);
+            foreach (var name in syntaxRef.GetSyntax().DescendantNodes().OfType<SimpleNameSyntax>())
+            {
+                if (model.GetSymbolInfo(name).Symbol is IFieldSymbol { ContainingType: { } holder } field &&
+                    (field.IsConst || (field.IsStatic && field.IsReadOnly)) &&
+                    !SymbolEqualityComparer.Default.Equals(holder.OriginalDefinition, type) &&
+                    IsSource(holder.OriginalDefinition))
+                {
+                    found.Add(holder.OriginalDefinition);
+                }
+            }
+        }
+
+        return found;
     }
 
     private static bool IsRuleMember(IMethodSymbol m) =>

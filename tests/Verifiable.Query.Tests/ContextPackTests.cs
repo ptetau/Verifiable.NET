@@ -222,6 +222,55 @@ public sealed class ContextPackTests
     }
 
     [Fact]
+    public void Pack_IncludesTypesWhoseConstantsItsCodeReads()
+    {
+        const string limitsSource = """
+            using Verifiable.Contracts;
+
+            public static class Limits
+            {
+                public const int Max = 1000;
+                public static readonly int Min = -1000;
+            }
+
+            public static class Unused
+            {
+                public const int Never = 1;
+            }
+
+            [TypeAlias<int>("Scores are within the limits.")]
+            public readonly partial record struct Score
+            {
+                public static bool IsValid(int value) => value <= Limits.Max;
+            }
+
+            [Verifiable]
+            public static class Ledger
+            {
+                public static bool InRange(int x) => x >= Limits.Min && x <= Limits.Max;
+
+                public static int Add(Score a, int b)
+                {
+                    Spec.Requires(b >= 0 && b <= 10, "Small steps.");
+                    return a.Value + b;
+                }
+            }
+            """;
+        var dir = Path.Combine(Path.GetTempPath(), "vq-pack-limits-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var srcFile = Path.Combine(dir, "Ledger.cs");
+        File.WriteAllText(srcFile, limitsSource);
+        var compilation = WorkspaceLoader.Load(null, new[] { srcFile }, null).Compilation!;
+        var target = ContextPacks.Resolve(compilation, new[] { "Ledger.Add" }).Single();
+        var pack = ContextPacks.Build(compilation, target, new Dictionary<string, string?>());
+
+        var limits = Assert.Single(pack.Types, t => t.Name == "Limits");
+        Assert.Contains("public const int Max = 1000;", limits.Source);
+        Assert.Contains("Min = -1000", limits.Source);
+        Assert.DoesNotContain(pack.Types, t => t.Name == "Unused");
+    }
+
+    [Fact]
     public void MaxTokens_TrimsTheLeastRelevantFirstAndListsWhatItLeftOut()
     {
         var tokenDir = Path.Combine(Path.GetTempPath(), "vq-pack-tokens-" + Guid.NewGuid().ToString("N"));
