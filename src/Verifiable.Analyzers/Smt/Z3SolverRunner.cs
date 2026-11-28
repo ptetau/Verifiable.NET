@@ -160,10 +160,14 @@ internal static class Z3SolverRunner
 #pragma warning restore CS0649
 
     /// <summary>Test seam: runs one query on the solver at <paramref name="z3Path"/>, with no discovery and no caches.</summary>
-    internal static SmtQueryResult RunUncached(string z3Path, string smtScriptBody, int timeoutMs)
+    internal static SmtQueryResult RunUncached(
+        string z3Path,
+        string smtScriptBody,
+        int timeoutMs,
+        IReadOnlyList<(string Key, string SmtExpr)>? satEvalExprs = null)
     {
         var pool = PoolsByPath.GetOrAdd(z3Path, p => new WorkerPool(p));
-        return pool.RunQuery(smtScriptBody, ComputeSha256(smtScriptBody), timeoutMs);
+        return pool.RunQuery(smtScriptBody, ComputeSha256(smtScriptBody), timeoutMs, satEvalExprs);
     }
 
     private static long _queries;
@@ -741,7 +745,7 @@ internal static class Z3SolverRunner
             if (timedOut)
             {
                 shouldRecycle = true;
-                return new SmtDetailedResult(SmtStatus.Unknown, hash, new Dictionary<string, string>(), Array.Empty<string>(), $"{StallMessagePrefix} ({hardWaitMs}ms).");
+                return Stalled(hash, hardWaitMs);
             }
 
             var status = ParseStatus(checkOutput, out var errorLine);
@@ -766,7 +770,7 @@ internal static class Z3SolverRunner
                 if (coreTimedOut)
                 {
                     shouldRecycle = true;
-                    return new SmtDetailedResult(SmtStatus.Unsat, hash, new Dictionary<string, string>(), Array.Empty<string>(), null);
+                    return Stalled(hash, hardWaitMs);
                 }
 
                 var core = ParseUnsatCore(coreOutput);
@@ -786,7 +790,7 @@ internal static class Z3SolverRunner
             if (modelTimedOut)
             {
                 shouldRecycle = true;
-                return new SmtDetailedResult(SmtStatus.Sat, hash, new Dictionary<string, string>(), Array.Empty<string>(), null);
+                return Stalled(hash, hardWaitMs);
             }
 
             var model = ParseModel(modelOutput);
@@ -810,15 +814,22 @@ internal static class Z3SolverRunner
                 if (evalTimedOut)
                 {
                     shouldRecycle = true;
+                    return Stalled(hash, hardWaitMs);
                 }
-                else
-                {
-                    MergeEvaluatedValues(evalOutput, satEvalExprs, model);
-                }
+
+                MergeEvaluatedValues(evalOutput, satEvalExprs, model);
             }
 
             return new SmtDetailedResult(SmtStatus.Sat, hash, model, Array.Empty<string>(), null);
         }
+
+        /// <summary>
+        /// A worker that went silent part-way through an answer. The model, eval values or unsat core it owed are
+        /// missing, so the answer is incomplete: it is reported as a stall (retried on a fresh worker, never
+        /// cached) rather than as a sat or unsat answer that lacks its details.
+        /// </summary>
+        private static SmtDetailedResult Stalled(string hash, int hardWaitMs) =>
+            new(SmtStatus.Unknown, hash, new Dictionary<string, string>(), Array.Empty<string>(), $"{StallMessagePrefix} ({hardWaitMs}ms).");
 
         private static void MergeEvaluatedValues(
             string evalOutput,

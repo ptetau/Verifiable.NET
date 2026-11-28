@@ -184,4 +184,55 @@ public class SolverPlumbingTests
             try { System.IO.Directory.Delete(dir, recursive: true); } catch (System.IO.IOException) { /* a sleeping stand-in may still hold the folder */ }
         }
     }
+
+    [Fact]
+    public void AWorkerThatStallsOnTheEvalValues_IsRetried_NotAnsweredWithoutThem()
+    {
+        if (OperatingSystem.IsWindows()) return; // the stand-in solver is a shell script; the retry logic is the same everywhere
+
+        var dir = System.IO.Directory.CreateTempSubdirectory("verifiable-stall-").FullName;
+        try
+        {
+            var counter = System.IO.Path.Combine(dir, "starts.txt");
+            var real = Z3SolverRunner.DiscoverZ3Path();
+            Assert.NotNull(real);
+
+            // First start: answers sat and a model, then goes silent when asked for the eval values.
+            var fake = System.IO.Path.Combine(dir, "fake-z3.sh");
+            System.IO.File.WriteAllText(fake, $$"""
+                #!/bin/bash
+                echo x >> "{{counter}}"
+                if [ "$(wc -l < "{{counter}}")" -gt 1 ]; then exec "{{real}}" "$@"; fi
+                while IFS= read -r line; do
+                  case "$line" in
+                    *'(get-value'*) exec sleep 600 ;;
+                    '(check-sat)') echo sat ;;
+                    '(get-model)') echo '((define-fun k () Int 42))' ;;
+                    '(echo "'*) s="${line#(echo \"}"; echo "${s%\")}" ;;
+                  esac
+                done
+                """.Replace("\r\n", "\n"));
+
+            const string script = "(declare-const k Int)\n(assert (= k 42))";
+            var evals = new List<(string Key, string SmtExpr)> { ("k_eval", "k") };
+
+            Z3SolverRunner.HardWaitExtraMsOverride = 4000;
+            try
+            {
+                var result = Z3SolverRunner.RunUncached(fake, script, timeoutMs: 200, satEvalExprs: evals);
+
+                Assert.Equal(SmtStatus.Sat, result.Status);
+                Assert.Equal("42", result.Model["k_eval"]);
+                Assert.Equal(2, System.IO.File.ReadAllLines(counter).Length);
+            }
+            finally
+            {
+                Z3SolverRunner.HardWaitExtraMsOverride = null;
+            }
+        }
+        finally
+        {
+            try { System.IO.Directory.Delete(dir, recursive: true); } catch (System.IO.IOException) { /* a sleeping stand-in may still hold the folder */ }
+        }
+    }
 }
