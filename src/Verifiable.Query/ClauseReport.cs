@@ -139,7 +139,7 @@ internal static class ClauseReport
         w.WriteEndObject();
     }
 
-    private static string RelativePath(string path, string baseDir)
+    internal static string RelativePath(string path, string baseDir)
     {
         if (string.IsNullOrEmpty(path))
         {
