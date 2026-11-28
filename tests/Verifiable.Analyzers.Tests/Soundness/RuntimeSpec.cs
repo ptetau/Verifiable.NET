@@ -84,7 +84,13 @@ public static class RuntimeSpec
         if (condition) Ensures(predicate, because);
     }
 
-    // Postconditions written with Spec.Result<T>() cannot be evaluated before the method returns, so they are not checked.
+    /// <summary>An <c>EnsuresWhen</c> whose guard mentions <c>Spec.Result&lt;T&gt;()</c>: the rewriter turns the guard into a function of the result.</summary>
+    public static void EnsuresWhen<TResult>(Func<TResult, bool> guard, Func<TResult, bool> predicate, string? because = null, string? clause = null)
+    {
+        if (Outermost) s_postconditions?.Add((because ?? "(no reason given)", (Func<TResult, bool>)(r => !guard(r) || predicate(r))));
+    }
+
+    // Other postconditions written with Spec.Result<T>() cannot be evaluated before the method returns, so they are not checked.
     public static void Ensures(bool condition, string? because = null, string? clause = null) { }
 
     public static void EnsuresWhen(bool condition, bool postcondition, string? because = null, string? clause = null) { }

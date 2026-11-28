@@ -22,6 +22,7 @@ public static class Program
           verifiable-query build <project-or-sln> [options] [-- <extra dotnet build args>]
           verifiable-query list --project <path> [options]
           verifiable-query clauses <project-or-dir> [--manifest <path>] [--out <file>]
+          verifiable-query export <project-or-dir> [--out <file>] [--limit <n>] [--offset <n> | --cursor <c>]
           verifiable-query holes <project-or-dir> [--manifest <path>] [--out <file>]
 
         Commands:
@@ -31,6 +32,7 @@ public static class Program
           build             Run `dotnet build` with SARIF capture and present CS*/VER* diagnostics in Elm format.
           list              List queryable [Verifiable] methods, [Invariant] members, and [TypeAlias<T>] types.
           clauses           Print a JSON report mapping each spec clause ID to the contracts and types that carry it.
+          export            Print every contract, type rule and invariant as JSON expression trees (schema verifiable-query/export@1).
           holes             Print a JSON array of every Spec.Hole (signature, contracts, clause text): the work list of unwritten bodies. Exit 1 if there are any.
 
         Options:
@@ -51,7 +53,9 @@ public static class Program
           --timeout <ms>    Per-path Z3 timeout in milliseconds (default: 5000).
           --z3 <path>       Explicit path to z3 / z3.exe executable.
           --manifest <path> Clause manifest for `clauses` and `holes` (default: verifiable.clauses.json in the project directory, if present).
-          --out <file>      Write the `clauses` or `holes` JSON report to a file instead of standard output.
+          --out <file>      Write the `clauses`, `holes` or `export` JSON to a file instead of standard output.
+          --limit <n>       With `export`, page size when printing (default 50, at most 1000); `--out` always writes everything.
+          --offset <n>      With `export`, index of the first entry to print (`--cursor <c>` takes `page.nextCursor`).
           --verbose         Include internal SSA trace steps in proof core output.
           -h, --help        Show this help message.
 
@@ -68,7 +72,7 @@ public static class Program
           4  Z3 executable could not be found.
         """;
 
-    private static readonly string[] KnownCommands = ["ask", "check-invariant", "check", "build", "list", "clauses", "holes"];
+    private static readonly string[] KnownCommands = ["ask", "check-invariant", "check", "build", "list", "clauses", "holes", "export"];
 
     /// <summary>
     /// CLI entry point.
@@ -105,8 +109,8 @@ public static class Program
             var rankedCmd = Verifiable.Analyzers.ElmSuggest.Rank(command, KnownCommands, maxResults: 2);
             var didYouMean = Verifiable.Analyzers.ElmSuggest.FormatDidYouMean(rankedCmd);
             var cmdFix = didYouMean is not null
-                ? $"{didYouMean} Supported subcommands are `ask`, `check-invariant`, `check`, `build`, `list`, `clauses`, and `holes`."
-                : "Use `ask`, `check-invariant`, `check`, `build`, `list`, `clauses`, or `holes` (run `verifiable-query --help`).";
+                ? $"{didYouMean} Supported subcommands are `ask`, `check-invariant`, `check`, `build`, `list`, `clauses`, `holes`, and `export`."
+                : "Use `ask`, `check-invariant`, `check`, `build`, `list`, `clauses`, `holes`, or `export` (run `verifiable-query --help`).";
             var errReport = new QueryReport(
                 command, string.Empty, null, null, null, QueryOutcomeStatus.Error,
                 Array.Empty<MethodQueryResult>(), "UNKNOWN COMMAND",
@@ -136,6 +140,8 @@ public static class Program
         var positionalBuildTarget = (string?)null;
         string? manifestPath = null;
         string? outPath = null;
+        var exportLimit = ContractExport.DefaultLimit;
+        var exportOffset = 0;
 
         for (var i = 1; i < args.Length; i++)
         {
@@ -209,12 +215,22 @@ public static class Program
                 case "--out":
                     outPath = NextVal();
                     break;
+                case "--limit":
+                    if (int.TryParse(NextVal(), out var parsedLimit)) exportLimit = Math.Max(parsedLimit, 0);
+                    break;
+                case "--offset":
+                    if (int.TryParse(NextVal(), out var parsedOffset)) exportOffset = Math.Max(parsedOffset, 0);
+                    break;
+                case "--cursor":
+                    var cursor = NextVal();
+                    if (cursor is { Length: > 1 } && cursor[0] == 'o' && int.TryParse(cursor.AsSpan(1), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var cursorOffset)) exportOffset = cursorOffset;
+                    break;
                 case "--verbose":
                 case "-v":
                     verbose = true;
                     break;
                 default:
-                    if (command is "build" or "clauses" or "holes" && !flag.StartsWith("-", StringComparison.Ordinal) && positionalBuildTarget is null)
+                    if (command is "build" or "clauses" or "holes" or "export" && !flag.StartsWith("-", StringComparison.Ordinal) && positionalBuildTarget is null)
                     {
                         positionalBuildTarget = flag;
                         break;
@@ -239,6 +255,11 @@ public static class Program
         if (command == "holes")
         {
             return RunClauses(project ?? positionalBuildTarget, files, manifestPath, outPath, stdout, stderr, holes: true);
+        }
+
+        if (command == "export")
+        {
+            return RunExport(project ?? positionalBuildTarget, files, outPath, Math.Min(exportLimit, ContractExport.MaxLimit), exportOffset, stdout, stderr);
         }
 
         if (command == "build")
@@ -388,6 +409,36 @@ public static class Program
         var askReport = QueryEngine.Ask(compilation, target, all, assertExpr!, assumeExpr, because, z3Path, timeoutMs);
         WriteOutput(command, askReport, format, colorMode, agentMode, verbose, isRedirected, stdout, stderr);
         return ResolveExitCode(askReport.Status);
+    }
+
+    private static int RunExport(
+        string? project,
+        IReadOnlyList<string> files,
+        string? outPath,
+        int limit,
+        int offset,
+        TextWriter stdout,
+        TextWriter stderr)
+    {
+        var load = WorkspaceLoader.Load(project, files, null);
+        if (load.ErrorMessage is not null || load.Compilation is null)
+        {
+            stderr.WriteLine(load.ErrorMessage ?? "Could not load C# sources. Pass a project or directory: `verifiable-query export <project-or-dir>`.");
+            return 3;
+        }
+
+        // Paths are relative to the project folder (or the current folder for --file), so the output does not depend on the machine.
+        var baseDir = project is not null
+            ? (File.Exists(project) ? Path.GetDirectoryName(Path.GetFullPath(project))! : Path.GetFullPath(project))
+            : Directory.GetCurrentDirectory();
+        var exported = ContractExport.Collect(load.Compilation, baseDir);
+        if (outPath is not null)
+        {
+            File.WriteAllText(outPath, ContractExport.Document(exported, int.MaxValue, 0, null, baseDir) + "\n", new System.Text.UTF8Encoding(false));
+        }
+
+        stdout.Write(ContractExport.Document(exported, limit, offset, outPath, baseDir) + "\n");
+        return 0;
     }
 
     private static int RunClauses(

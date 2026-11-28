@@ -493,3 +493,64 @@ A `void` method uses the statement form, `Spec.Hole("C3");`. The `clause` argume
 ```
 
 `symbol` is the documentation ID. `clause` and `clauseText` are `null` when the hole has no clause or there is no manifest. `contracts` are the `Spec.*` calls in the method's leading contract block, in order, with their `because` and `clause`.
+
+## 13. Contract export (`verifiable-query export`)
+
+Tools outside C# (the round trip to ACE, SQL `CHECK` generation, UI messages, change-impact comparison) read the contracts from one stable JSON document. They do not parse C#.
+
+```
+verifiable-query export <project-or-dir> [--out contracts.json] [--limit n] [--offset n | --cursor c]
+verifiable-query export --project App.csproj | --file File.cs [...]
+```
+
+It reads the sources and does not run the prover. It prints the document, at most `--limit` entries (default 50, largest 1000) with `page.nextCursor` for the next page. `--out` writes **every** entry, unpaged, to a file. Exit code `0`, or `3` for a load error. The same source gives the same bytes every time: UTF-8 without a byte order mark, LF line breaks, fixed property order, two-space indent, no timestamps, and file paths relative to the project folder (the current folder for `--file`) with `/`. Generated files (`*.g.cs`) are skipped.
+
+The format is **`verifiable-query/export@1`**, described by the JSON Schema [`docs/schemas/export.v1.schema.json`](schemas/export.v1.schema.json). A change that breaks readers gets a new version (`export@2`); adding an optional property does not.
+
+```json
+{
+  "schema": "verifiable-query/export@1", "command": "export", "status": "proved", "exitCode": 0, "file": null,
+  "contracts": [
+    {
+      "symbol": "Rates.Price(Stay)", "kind": "requires", "clause": "C2", "reason": "Stays are short.",
+      "text": "Spec.Requires(s.Nights >= 1 && s.Nights <= 30, \"Stays are short.\", clause: \"C2\")",
+      "result": null, "guard": null,
+      "expr": { "op": "and", "type": "bool", "left": { "op": "ge", "...": "..." }, "right": { "op": "le", "...": "..." } },
+      "file": "Rates.cs", "line": 21
+    }
+  ],
+  "page": { "offset": 0, "limit": 50, "returned": 1, "total": 1, "nextCursor": null }
+}
+```
+
+**Entries** (`contracts`) are sorted by `symbol`, then `file`, `line` and `kind`. Each has `symbol` (`Type.Member(param types)` for a method contract, `Type` for a type rule, `Type.Member` for an invariant), `kind`, `clause`, `reason` (the `because` or description text), `text` (the contract as written, on one line), `result` (the name an `Ensures` lambda gives the return value), `guard`, `expr`, `file` and `line` (1-based). `clause`, `reason`, `result` and `guard` are `null` when absent.
+
+| `kind` | `expr` is | `guard` is |
+| --- | --- | --- |
+| `requires`, `ensures` | the condition (for `Ensures<T>(r => ...)` the lambda body, with `r` as `result`) | the condition of `RequiresWhen` / `EnsuresWhen`, else `null` |
+| `loopInvariant` | the invariant condition | `null` |
+| `decreases` | the measure (an integer expression) | `null` |
+| `invariant` | the body of the `[Invariant]` method or property | `null` |
+| `typeAlias`, `refined` | the body of the type's `IsValid(T value)` | `null` |
+
+**Expression nodes.** Every node is an object `{"op": ..., "type": ...}`, where `type` is the C# type of its value. The children are:
+
+| `op` | Properties | Meaning |
+| --- | --- | --- |
+| `and`, `or`, `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `add`, `sub`, `mul`, `div`, `mod`, `bitAnd`, `bitOr`, `xor`, `coalesce`, `implies` | `left`, `right` | binary operators; `implies` is `Spec.Implies` |
+| `not`, `neg` | `operand` | `!x`, `-x` |
+| `isNull`, `notNull` | `operand` | `x is null`, `x is not null` |
+| `cast` | `operand` | `(T)x` (`type` is the target type) |
+| `cond` | `test`, `then`, `else` | `a ? b : c` |
+| `forall`, `exists` | `variable`, `from`, `to`, `body` | `Spec.ForAll(from, to, variable => body)`; `from` inclusive, `to` exclusive |
+| `member` | `name`, `target` | `target.Name` |
+| `index` | `target`, `index` | `xs[i]` |
+| `call` | `method` (`Type.Name`), `target` (instance calls, else `null`), `args` | a method call |
+| `const` | `value` | a literal, as text (`"0"`, `"true"`, `"null"`) |
+| `param`, `local`, `result`, `name` | `name` | a parameter, a local, the return value, or any other name |
+| `static` | `name` | `Type.Member`, such as `int.MaxValue` |
+| `csharp` | `text` | a form with no node yet, kept as source text on one line (never dropped) |
+
+Patterns become ordinary predicates: `value is { Length: >= 1 and <= 100 }` is `and(notNull(value), and(ge(Length, 1), le(Length, 100)))`.
+
+**Same trees in the cross-assembly metadata.** The `[assembly: VerifiableContractMetadata(...)]` attribute that `ContractMetadataGenerator` emits has a property `ExprTree` with the same expression tree (compact JSON, same `op` nodes) for each exported contract. Both come from one builder, `src/Verifiable.Analyzers/ContractTree.cs`, compiled into the generators and the query tool, so they cannot drift. The attribute keeps its C# `Expression`, which the prover reads; `ExprTree` is for other tools. In the metadata the `When` forms are one `implies` node (the export keeps `guard` separate), `Body` entries (a helper's definition) appear only there, and `[MapTo]` metadata has no `ExprTree`.
