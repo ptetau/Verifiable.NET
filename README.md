@@ -169,6 +169,12 @@ Tag contracts and constrained types with a clause ID (`Spec.Requires(..., clause
 
 ---
 
+### 8. "Show which spec sentence each contract came from"
+
+Tag contracts and constrained types with a clause ID (`Spec.Requires(..., clause: "C1")`, `[TypeAlias<decimal>("...", Clause = "C1")]`), list the clauses in `verifiable.clauses.json`, and the build fails on a clause with no code (`VER402`) or an unknown ID (`VER401`), and warns on code with no clause (`VER403`). `verifiable-query clauses <project>` prints the clause-to-code map as JSON. See [the manual](docs/manual.md#12-clause-ids-and-coverage-clause-verifiableclausesjson).
+
+---
+
 ## Quick Start
 
 ### Prerequisites

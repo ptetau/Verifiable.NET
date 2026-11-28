@@ -22,7 +22,7 @@ public static class Program
           verifiable-query build <project-or-sln> [options] [-- <extra dotnet build args>]
           verifiable-query list --project <path> [options]
           verifiable-query clauses <project-or-dir> [--manifest <path>] [--out <file>]
-          verifiable-query pack --project <path> (--target <symbols> | --clause <ids> | --holes) [--max-tokens <n>]
+          verifiable-query pack --project <path> (--target <symbols> | --clause <ids>) [--max-tokens <n>]
           verifiable-query fix --project <path> [--rule <id>] [--target <symbols>] [--apply]
           verifiable-query explain [<rule id>...]
           verifiable-query describe
@@ -72,6 +72,8 @@ public static class Program
           --clause <ids>    With `check`, prove only the symbols that carry these clauses (comma-separated).
           --stats           With `check`, add timing and proof-cache counts (not byte-stable).
           --z3 <path>       Explicit path to z3 / z3.exe executable.
+          --manifest <path> Clause manifest for `clauses` (default: verifiable.clauses.json in the project directory, if present).
+          --out <file>      Write the `clauses` JSON report to a file instead of standard output.
           --verbose         Include internal SSA trace steps in proof core output.
           --limit <n>       Most items per JSON page (default: 50, max: 1000).
           --cursor <c>      Continue from `page.nextCursor` of the previous JSON result.
@@ -131,8 +133,8 @@ public static class Program
             var rankedCmd = Verifiable.Analyzers.ElmSuggest.Rank(command, KnownCommands, maxResults: 2);
             var didYouMean = Verifiable.Analyzers.ElmSuggest.FormatDidYouMean(rankedCmd);
             var cmdFix = didYouMean is not null
-                ? $"{didYouMean} Supported subcommands are `ask`, `check-invariant`, `check`, `build`, and `list`."
-                : "Use `ask`, `check-invariant`, `check`, `build`, or `list` (run `verifiable-query --help`).";
+                ? $"{didYouMean} Supported subcommands are `ask`, `check-invariant`, `check`, `build`, `list`, and `clauses`."
+                : "Use `ask`, `check-invariant`, `check`, `build`, `list`, or `clauses` (run `verifiable-query --help`).";
             var errReport = new QueryReport(
                 command, string.Empty, null, null, null, QueryOutcomeStatus.Error,
                 Array.Empty<MethodQueryResult>(), "UNKNOWN COMMAND",
@@ -288,6 +290,12 @@ public static class Program
                 case "--z3":
                     z3Path = NextVal();
                     break;
+                case "--manifest":
+                    manifestPath = NextVal();
+                    break;
+                case "--out":
+                    outPath = NextVal();
+                    break;
                 case "--verbose":
                 case "-v":
                     verbose = true;
@@ -297,9 +305,6 @@ public static class Program
                     break;
                 case "--rule":
                     ruleFilter = NextVal();
-                    break;
-                case "--manifest":
-                    manifestPath = NextVal();
                     break;
                 case "--rows":
                     rowsPath = NextVal();
@@ -324,9 +329,6 @@ public static class Program
                         return ResolveExitCode(QueryOutcomeStatus.Error);
                     }
                     maxTokens = mt;
-                    break;
-                case "--out":
-                    outPath = NextVal();
                     break;
                 case "--stats":
                     stats = true;
