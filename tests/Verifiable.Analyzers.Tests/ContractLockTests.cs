@@ -14,7 +14,8 @@ public sealed class ContractLockTests
     private const string BookId = "M:Sample.Rules.Book(System.Int32,System.Int32)";
     private const string PriceId = "T:Sample.Price";
 
-    private const string Source = """
+    // Normalised to LF so the edits below (which use \n) also match on a CRLF checkout (Windows).
+    private static readonly string Source = """
         using Verifiable.Contracts;
 
         namespace Sample;
@@ -37,7 +38,7 @@ public sealed class ContractLockTests
                 return span;
             }
         }
-        """;
+        """.ReplaceLineEndings("\n");
 
     private static SyntaxTreeAndCompilation Compile(string source)
     {
