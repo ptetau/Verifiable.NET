@@ -200,7 +200,9 @@ internal sealed class SignedAnswerCache
     /// </summary>
     private static void DeleteWithRetry(string path)
     {
-        for (var attempt = 0; attempt < 5; attempt++)
+        // Up to about 1.4 s in all: Windows Defender can hold a fresh file for several hundred milliseconds, and CI
+        // showed the old 0.3 s budget leaving a temp file behind under 500 concurrent writers.
+        for (var attempt = 0; attempt < 8; attempt++)
         {
             try
             {
@@ -211,7 +213,7 @@ internal sealed class SignedAnswerCache
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
 
-            System.Threading.Thread.Sleep(20 * (attempt + 1));
+            System.Threading.Thread.Sleep(40 * (attempt + 1));
         }
     }
 

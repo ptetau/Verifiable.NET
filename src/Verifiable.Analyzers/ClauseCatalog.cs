@@ -345,7 +345,7 @@ internal static class ClauseCatalog
     private static string? ConstantString(IArgumentOperation? arg) =>
         arg is not null && arg.Value.ConstantValue is { HasValue: true, Value: string s } ? s : null;
 
-    private static bool IsGeneratedFile(SyntaxTree tree)
+    internal static bool IsGeneratedFile(SyntaxTree tree)
     {
         var path = tree.FilePath ?? string.Empty;
         if (path.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase) ||

@@ -25,4 +25,23 @@
       <WarningsNotAsErrors>$(WarningsNotAsErrors);VER107</WarningsNotAsErrors>
     </PropertyGroup>
   </Target>
+
+  <!--
+    Pick up the clause manifest and the contract lock from the project directory, unless the project already lists a
+    file of that name (the analyzers match by file name).
+  -->
+  <Target Name="_VerifiableAutoAdditionalFiles" BeforeTargets="CoreCompile;GenerateMSBuildEditorConfigFile">
+    <PropertyGroup>
+      <_VerifiableClausesFile>$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', 'verifiable.clauses.json'))</_VerifiableClausesFile>
+      <_VerifiableLockFile>$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', 'verifiable.lock.json'))</_VerifiableLockFile>
+    </PropertyGroup>
+    <ItemGroup>
+      <_VerifiableListedClauses Include="@(AdditionalFiles)" Condition="'%(Filename)%(Extension)' == 'verifiable.clauses.json'" />
+      <_VerifiableListedLock Include="@(AdditionalFiles)" Condition="'%(Filename)%(Extension)' == 'verifiable.lock.json'" />
+    </ItemGroup>
+    <ItemGroup>
+      <AdditionalFiles Include="$(_VerifiableClausesFile)" Condition="Exists('$(_VerifiableClausesFile)') and '@(_VerifiableListedClauses)' == ''" />
+      <AdditionalFiles Include="$(_VerifiableLockFile)" Condition="Exists('$(_VerifiableLockFile)') and '@(_VerifiableListedLock)' == ''" />
+    </ItemGroup>
+  </Target>
 </Project>

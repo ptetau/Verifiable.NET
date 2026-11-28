@@ -23,6 +23,7 @@ public static class Program
           verifiable-query list --project <path> [options]
           verifiable-query clauses <project-or-dir> [--manifest <path>] [--out <file>]
           verifiable-query one-answer <project-or-dir> [--out <file>] [--symbol <pattern>] [--timeout <ms>]
+          verifiable-query lock <project-or-dir> [--out <file>] [--symbols <pattern>] [--check]
           verifiable-query export <project-or-dir> [--out <file>] [--limit <n>] [--offset <n> | --cursor <c>]
           verifiable-query holes <project-or-dir> [--manifest <path>] [--out <file>]
 
@@ -35,6 +36,7 @@ public static class Program
           clauses           Print a JSON report mapping each spec clause ID to the contracts and types that carry it.
           one-answer        Report whether each procedure's contract fixes one answer: fixed, open (with an input and two results), openAllowed, inconclusive, or noContract.
                             Exit 0 when nothing is open and unmarked, 1 when something is, 3 on a load error.
+          lock              Write or refresh verifiable.lock.json (a hash of each member's contract); `--check` reports differences as JSON.
           export            Print every contract, type rule and invariant as JSON expression trees (schema verifiable-query/export@1).
           holes             Print a JSON array of every Spec.Hole (signature, contracts, clause text): the work list of unwritten bodies. Exit 1 if there are any.
 
@@ -56,7 +58,10 @@ public static class Program
           --timeout <ms>    Per-path Z3 timeout in milliseconds (default: 5000).
           --z3 <path>       Explicit path to z3 / z3.exe executable.
           --manifest <path> Clause manifest for `clauses` and `holes` (default: verifiable.clauses.json in the project directory, if present).
-          --out <file>      Write the `clauses`, `holes` or `export` JSON to a file instead of standard output.
+          --out <file>      Write the `clauses`, `holes` or `export` JSON to a file instead of standard output. For `lock`: the lock file
+                            (default: verifiable.lock.json in the project directory), written, or read with `--check`.
+          --symbols <pat>   `lock`: only members whose documentation ID or display name matches (`*` is a wildcard; repeatable).
+          --check           `lock`: compare the source with the lock and print a JSON report; exit 1 on any difference.
           --limit <n>       With `export`, page size when printing (default 50, at most 1000); `--out` always writes everything.
           --offset <n>      With `export`, index of the first entry to print (`--cursor <c>` takes `page.nextCursor`).
           --symbol <pat>    Only the symbols (`Type.Method`) matching a substring or a `*` glob (`one-answer`).
@@ -76,7 +81,7 @@ public static class Program
           4  Z3 executable could not be found.
         """;
 
-    private static readonly string[] KnownCommands = ["ask", "check-invariant", "check", "build", "list", "clauses", "holes", "one-answer", "export"];
+    private static readonly string[] KnownCommands = ["ask", "check-invariant", "check", "build", "list", "clauses", "holes", "lock", "one-answer", "export"];
 
     /// <summary>
     /// CLI entry point.
@@ -113,8 +118,8 @@ public static class Program
             var rankedCmd = Verifiable.Analyzers.ElmSuggest.Rank(command, KnownCommands, maxResults: 2);
             var didYouMean = Verifiable.Analyzers.ElmSuggest.FormatDidYouMean(rankedCmd);
             var cmdFix = didYouMean is not null
-                ? $"{didYouMean} Supported subcommands are `ask`, `check-invariant`, `check`, `build`, `list`, `clauses`, `holes`, `one-answer`, and `export`."
-                : "Use `ask`, `check-invariant`, `check`, `build`, `list`, `clauses`, `holes`, `one-answer`, or `export` (run `verifiable-query --help`).";
+                ? $"{didYouMean} Supported subcommands are `ask`, `check-invariant`, `check`, `build`, `list`, `clauses`, `holes`, `lock`, `one-answer`, and `export`."
+                : "Use `ask`, `check-invariant`, `check`, `build`, `list`, `clauses`, `holes`, `lock`, `one-answer`, or `export` (run `verifiable-query --help`).";
             var errReport = new QueryReport(
                 command, string.Empty, null, null, null, QueryOutcomeStatus.Error,
                 Array.Empty<MethodQueryResult>(), "UNKNOWN COMMAND",
@@ -147,6 +152,8 @@ public static class Program
         var exportLimit = ContractExport.DefaultLimit;
         var exportOffset = 0;
         string? symbolPattern = null;
+        var lockCheck = false;
+        var lockSymbols = new List<string>();
 
         for (var i = 1; i < args.Length; i++)
         {
@@ -220,6 +227,13 @@ public static class Program
                 case "--out":
                     outPath = NextVal();
                     break;
+                case "--check" when command == "lock":
+                    lockCheck = true;
+                    break;
+                case "--symbols" when command == "lock":
+                    var sym = NextVal();
+                    if (sym is not null) lockSymbols.Add(sym);
+                    break;
                 case "--symbol":
                     symbolPattern = NextVal();
                     break;
@@ -238,7 +252,7 @@ public static class Program
                     verbose = true;
                     break;
                 default:
-                    if (command is "build" or "clauses" or "holes" or "one-answer" or "export" && !flag.StartsWith("-", StringComparison.Ordinal) && positionalBuildTarget is null)
+                    if (command is "build" or "clauses" or "holes" or "lock" or "one-answer" or "export" && !flag.StartsWith("-", StringComparison.Ordinal) && positionalBuildTarget is null)
                     {
                         positionalBuildTarget = flag;
                         break;
@@ -263,6 +277,11 @@ public static class Program
         if (command == "holes")
         {
             return RunClauses(project ?? positionalBuildTarget, files, manifestPath, outPath, stdout, stderr, holes: true);
+        }
+
+        if (command == "lock")
+        {
+            return RunLock(project ?? positionalBuildTarget, files, outPath, lockCheck, lockSymbols, stdout, stderr);
         }
 
         if (command == "one-answer")
@@ -422,6 +441,40 @@ public static class Program
         var askReport = QueryEngine.Ask(compilation, target, all, assertExpr!, assumeExpr, because, z3Path, timeoutMs);
         WriteOutput(command, askReport, format, colorMode, agentMode, verbose, isRedirected, stdout, stderr);
         return ResolveExitCode(askReport.Status);
+    }
+
+    private static int RunLock(
+        string? project,
+        IReadOnlyList<string> files,
+        string? outPath,
+        bool check,
+        IReadOnlyList<string> symbols,
+        TextWriter stdout,
+        TextWriter stderr)
+    {
+        var load = WorkspaceLoader.Load(project, files, null);
+        if (load.ErrorMessage is not null || load.Compilation is null)
+        {
+            stderr.WriteLine(load.ErrorMessage ?? "Could not load C# sources. Pass a project or directory: `verifiable-query lock <project-or-dir>`.");
+            return 3;
+        }
+
+        var baseDir = project is not null
+            ? (File.Exists(project) ? Path.GetDirectoryName(Path.GetFullPath(project))! : Path.GetFullPath(project))
+            : Directory.GetCurrentDirectory();
+        var lockPath = outPath ?? LockCommand.DefaultLockPath(baseDir);
+        var result = check
+            ? LockCommand.Check(load.Compilation, lockPath, baseDir, symbols)
+            : LockCommand.Write(load.Compilation, lockPath, symbols);
+        if (result.Error is not null)
+        {
+            stderr.WriteLine(result.Error);
+        }
+        if (result.Output is not null)
+        {
+            stdout.WriteLine(result.Output);
+        }
+        return result.ExitCode;
     }
 
     private static int RunOneAnswer(
