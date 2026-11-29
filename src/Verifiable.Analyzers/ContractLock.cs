@@ -36,13 +36,15 @@ internal sealed class LockEntry
 
 /// <summary>
 /// The contract lock, <c>verifiable.lock.json</c>:
-/// <c>{ "version": 2, "locked": [ { "symbol": "M:Ns.T.Book(...)", "hash": "sha256:...", "clause": "C3" } ] }</c>.
+/// <c>{ "version": 3, "locked": [ { "symbol": "M:Ns.T.Book(...)", "hash": "sha256:...", "clause": "C3" } ] }</c>.
 /// Written by the spec pipeline (through <c>verifiable-query lock</c>) and checked by <c>ContractLockAnalyzer</c>.
 /// </summary>
 /// <remarks>
-/// Version 1 hashed only the contract's own tokens. Version 2 hashes also cover the helpers, constants and checking
-/// attributes the contract depends on (<see cref="ContractDependencies"/>), so a version 1 hash means something else:
-/// a version 1 file is rejected (VER407) with a message to rewrite it, instead of reporting every entry as changed.
+/// Version 1 hashed only the contract's own tokens. Version 2 hashes also covered the helpers, constants and checking
+/// attributes the contract depends on (<see cref="ContractDependencies"/>). Version 3 hashes also cover the rules of the
+/// types the contract uses, <c>[GeneratedCode]</c>, <c>Spec</c> calls and constraint attributes however they are written,
+/// indexers and both parts of a partial member (#147). An older hash means something else, so an older file is rejected
+/// (VER407) with a message to rewrite it, instead of reporting every entry as changed.
 /// </remarks>
 internal sealed class ContractLockFile
 {
@@ -50,12 +52,14 @@ internal sealed class ContractLockFile
     public const string FileName = "verifiable.lock.json";
 
     /// <summary>The only format version accepted.</summary>
-    public const int Version = 2;
+    public const int Version = 3;
 
-    /// <summary>The message for a lock written in format 1, before hashes covered what the contract depends on.</summary>
-    public const string OldFormatMessage =
-        "This contract lock is format 1, whose hashes cover only each contract's own tokens. Format 2 also covers the helpers the contract expands, " +
-        "the constants it reads and the attributes that change how the member is checked, so the old hashes cannot be compared. " +
+    /// <summary>The message for a lock written in an older format, whose hashes cover less than format 3 hashes do.</summary>
+    public static string OldFormatMessage(int version) =>
+        $"This contract lock is format {version}, whose hashes cover less than format {Version} hashes: " +
+        (version == 1 ? "only each contract's own tokens. " : "not the rules of the types the contract uses, nor [GeneratedCode], indexers or Spec calls written without `Spec.`. ") +
+        $"Format {Version} covers the contract, the helpers it expands, the constants it reads, the attributes that change whether and how the member is checked, " +
+        "and the rules ([TypeAlias], [Refined], [Invariant]) of the types it uses, so the old hashes cannot be compared. " +
         "Review the locked contracts, then rewrite the whole lock with `verifiable-query lock <project>` (without --symbols).";
 
     private ContractLockFile(List<LockEntry> entries, List<ManifestError> errors, bool isOldFormat = false)
@@ -65,7 +69,7 @@ internal sealed class ContractLockFile
         IsOldFormat = isOldFormat;
     }
 
-    /// <summary>True if the file is a format 1 lock (then <see cref="Errors"/> holds <see cref="OldFormatMessage"/>).</summary>
+    /// <summary>True if the file is a lock of an older format (then <see cref="Errors"/> holds <see cref="OldFormatMessage"/>).</summary>
     public bool IsOldFormat { get; }
 
     /// <summary>The valid entries, in file order.</summary>
@@ -121,9 +125,9 @@ internal sealed class ContractLockFile
         var versionText = version is { Kind: ClauseManifest.JKind.Other } ? text.Substring(version.Start, version.End - version.Start) : null;
         var versionStart = version?.Start ?? 0;
         var versionLength = Math.Max((version?.End ?? 1) - (version?.Start ?? 0), 1);
-        if (versionText == "1")
+        if (versionText is "1" or "2")
         {
-            errors.Add(new ManifestError(OldFormatMessage, versionStart, versionLength));
+            errors.Add(new ManifestError(OldFormatMessage(versionText[0] - '0'), versionStart, versionLength));
             return new ContractLockFile(entries, errors, isOldFormat: true);
         }
         if (versionText != Version.ToString(System.Globalization.CultureInfo.InvariantCulture))
