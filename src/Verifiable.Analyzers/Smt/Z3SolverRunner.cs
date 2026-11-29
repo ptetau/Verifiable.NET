@@ -42,7 +42,7 @@ internal static class Z3SolverRunner
 
     private static readonly ConcurrentDictionary<string, SmtQueryResult> MemoryCache = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, SmtDetailedResult> DetailedMemoryCache = new(StringComparer.Ordinal);
-    private static readonly ConcurrentDictionary<string, WorkerPool> PoolsByPath = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, WorkerPool> PoolsByIdentity = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, byte> UnixChmodChecked = new(StringComparer.Ordinal);
 
     /// <summary>
@@ -166,9 +166,20 @@ internal static class Z3SolverRunner
         int timeoutMs,
         IReadOnlyList<(string Key, string SmtExpr)>? satEvalExprs = null)
     {
-        var pool = PoolsByPath.GetOrAdd(z3Path, p => new WorkerPool(p));
+        var pool = PoolFor(z3Path);
         return pool.RunQuery(smtScriptBody, ComputeSha256(smtScriptBody), timeoutMs, satEvalExprs);
     }
+
+    /// <summary>
+    /// The worker pool for the Z3 at <paramref name="z3Path"/>. Pools are keyed by the full <see cref="Z3Identity"/>,
+    /// not by the path, so a replaced binary (or libz3) gets fresh workers, and a worker started from the old binary
+    /// is never asked a question whose answer will be cached under the new identity.
+    /// </summary>
+    private static WorkerPool PoolFor(string z3Path) =>
+        PoolsByIdentity.GetOrAdd(Z3Identity(z3Path), _ => new WorkerPool(z3Path));
+
+    /// <summary>Test seam: the pool object used for <paramref name="z3Path"/> right now (same object only for the same identity).</summary>
+    internal static object PoolObjectFor(string z3Path) => PoolFor(z3Path);
 
     private static long _queries;
     private static long _memoryHits;
@@ -225,7 +236,7 @@ internal static class Z3SolverRunner
         }
 
         Interlocked.Increment(ref _solverRuns);
-        var pool = PoolsByPath.GetOrAdd(z3Path, p => new WorkerPool(p));
+        var pool = PoolFor(z3Path);
         var result = pool.RunQuery(smtScriptBody, hash, timeoutMs, satEvalExprs);
 
         if (ProofKernel.IsCacheable(result.Status))
@@ -262,7 +273,7 @@ internal static class Z3SolverRunner
             return cached;
         }
 
-        var pool = PoolsByPath.GetOrAdd(z3Path, p => new WorkerPool(p));
+        var pool = PoolFor(z3Path);
         var result = pool.RunDetailedQuery(smtScriptBody, hash, timeoutMs, produceUnsatCore: true, satEvalExprs);
 
         if (ProofKernel.IsCacheable(result.Status))
@@ -318,25 +329,87 @@ internal static class Z3SolverRunner
 
     /// <summary>
     /// Identifies the Z3 binary by its resolved path, size and timestamp, so replacing Z3 (directly or behind a
-    /// symlink) invalidates cached answers. Computed on every query: a long-lived compiler server may outlive a Z3 upgrade.
+    /// symlink) invalidates cached answers. A <c>libz3</c> that the executable may load dynamically (one beside it, or
+    /// in a <c>LD_LIBRARY_PATH</c>/<c>DYLD_LIBRARY_PATH</c> folder) is part of the identity too, with its path, size,
+    /// timestamp and SHA-256, because the answers come from that library's code. Computed on every query: a long-lived
+    /// compiler server may outlive a Z3 upgrade (the library hashes are remembered per size and timestamp).
     /// </summary>
     internal static string Z3Identity(string z3Path)
     {
         try
         {
-            var target = z3Path;
-            if (ResolveLinkTargetMethod?.Invoke(null, new object[] { z3Path, true }) is FileSystemInfo resolved)
-            {
-                target = resolved.FullName;
-            }
-
+            var target = ResolveLink(z3Path);
             var info = new FileInfo(target);
-            return $"{z3Path}|{target}|{info.Length}|{info.LastWriteTimeUtc.Ticks}";
+            return $"{z3Path}|{target}|{info.Length}|{info.LastWriteTimeUtc.Ticks}{DynamicLibraryIdentity(z3Path, target)}";
         }
         catch
         {
-            return z3Path;
+            // Cannot tell which binary this is: never share an identity (or a cached answer) with another process or run.
+            return $"{z3Path}|unreadable|{UnreadableIdentityNonce}";
         }
+    }
+
+    private static readonly string UnreadableIdentityNonce = Guid.NewGuid().ToString("N");
+
+    private static string ResolveLink(string path) =>
+        ResolveLinkTargetMethod?.Invoke(null, new object[] { path, true }) is FileSystemInfo resolved ? resolved.FullName : path;
+
+    private static readonly ConcurrentDictionary<string, string> LibraryHashes = new(StringComparer.Ordinal);
+
+    private static string DynamicLibraryIdentity(string z3Path, string target)
+    {
+        var folders = new List<string>();
+        void Add(string? f)
+        {
+            if (!string.IsNullOrWhiteSpace(f) && !folders.Contains(f!)) folders.Add(f!);
+        }
+
+        Add(Path.GetDirectoryName(Path.GetFullPath(z3Path)));
+        Add(Path.GetDirectoryName(target));
+        foreach (var variable in new[] { "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH" })
+        {
+            var value = Environment.GetEnvironmentVariable(variable);
+            if (string.IsNullOrEmpty(value)) continue;
+            foreach (var f in value!.Split(Path.PathSeparator)) Add(f.Trim());
+        }
+
+        var sb = new StringBuilder();
+        foreach (var folder in folders)
+        {
+            string[] files;
+            try { files = Directory.GetFiles(folder, "libz3*"); }
+            catch { continue; }
+
+            Array.Sort(files, StringComparer.Ordinal);
+            foreach (var file in files)
+            {
+                var name = Path.GetFileName(file);
+                if (!(name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
+                    || name.EndsWith(".dylib", StringComparison.Ordinal)
+                    || name.Contains(".so", StringComparison.Ordinal)))
+                {
+                    continue; // libz3.a and the like are not loaded at run time
+                }
+
+                var lib = ResolveLink(file);
+                var li = new FileInfo(lib);
+                var stamp = $"{lib}|{li.Length}|{li.LastWriteTimeUtc.Ticks}";
+                var hash = LibraryHashes.GetOrAdd(stamp, _ => HashFile(lib));
+                sb.Append("|lib:").Append(file).Append('|').Append(stamp).Append('|').Append(hash);
+            }
+        }
+
+        return sb.ToString();
+    }
+
+    private static string HashFile(string path)
+    {
+        using var sha = SHA256.Create();
+        using var stream = File.OpenRead(path);
+        var bytes = sha.ComputeHash(stream);
+        var sb = new StringBuilder(bytes.Length * 2);
+        foreach (var b in bytes) sb.Append(b.ToString("x2"));
+        return sb.ToString();
     }
 
     internal static Dictionary<string, string> ParseModel(string modelOutput)

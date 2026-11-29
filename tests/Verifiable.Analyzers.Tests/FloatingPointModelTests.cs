@@ -132,7 +132,7 @@ public class FloatingPointModelTests
             """, "struct holding a double or float");
         await AssertUnsupportedAsync("""
             public static bool Has(ImmutableDictionary<double, int> d) { return d.ContainsKey(-0.0); }
-            """, "keyed by a double or float");
+            """, "holds a double or float, and .NET finds 0.0 under -0.0");
     }
 
     [Fact]

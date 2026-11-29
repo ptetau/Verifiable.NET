@@ -173,6 +173,8 @@ internal sealed partial class CfgSsaLowerer
         public Dictionary<ISymbol, SmtTypedTerm> Vars { get; } = new(SymbolEqualityComparer.Default);
         public Dictionary<CaptureId, SmtTypedTerm> Captures { get; } = new();
         public Dictionary<CaptureId, ISymbol> CaptureAliases { get; } = new();
+        /// <summary>A capture that refers to one of several variables, by path: a <c>ref</c> conditional (#151).</summary>
+        public Dictionary<CaptureId, List<(string Cond, ISymbol? Target)>> CaptureAliasChoices { get; } = new();
         public SmtTypedTerm? ThisOverride { get; set; }
         public SmtTypedTerm? SpecResult { get; set; }
 
@@ -186,6 +188,7 @@ internal sealed partial class CfgSsaLowerer
             foreach (var kv in Vars) copy.Vars[kv.Key] = kv.Value;
             foreach (var kv in Captures) copy.Captures[kv.Key] = kv.Value;
             foreach (var kv in CaptureAliases) copy.CaptureAliases[kv.Key] = kv.Value;
+            foreach (var kv in CaptureAliasChoices) copy.CaptureAliasChoices[kv.Key] = kv.Value;
             return copy;
         }
     }
@@ -346,6 +349,7 @@ internal sealed partial class CfgSsaLowerer
         var methodLoc = _method.Locations.FirstOrDefault() ?? Location.None;
         var entryEnv = new BlockEnv();
         _entryParamVars.Clear();
+        _cfg = cfg;
         // A void method's or constructor's postconditions are checked where its body ends, not where an initializer
         // or a primary constructor's base call (lowered with the constructor as its method) ends (#116).
         _checkVoidExit = _method.ReturnsVoid &&
@@ -406,6 +410,17 @@ internal sealed partial class CfgSsaLowerer
         foreach (var err in _currentSpecs.Errors)
         {
             _errors.Add(err);
+        }
+
+        // An iterator's postcondition is about the sequence it yields, which the model does not build: each
+        // `yield return` hands out one item and `yield break` ends the sequence, so nothing would check it (#151).
+        if (IsIterator(_method))
+        {
+            foreach (var ens in _currentSpecs.Ensures)
+            {
+                _errors.Add((ens.DisplayText, ens.Location,
+                    "A postcondition on an iterator (a method with 'yield return' or 'yield break') is not checked: it is about the sequence the iterator yields, which the prover does not build. Return an ImmutableArray<T> built in the method instead, or state the facts as preconditions of the code that uses the items."));
+            }
         }
 
         // Method Spec.Requires / Spec.RequiresWhen entry assumptions
@@ -907,12 +922,34 @@ internal sealed partial class CfgSsaLowerer
         // 2. Havoc loop-modified variables
         var modifiedVars = CollectModifiedSymbols(loopBody);
         var loopEnv = preEnv.Clone();
+        var ruleChecked = new List<ISymbol>();
         foreach (var sym in modifiedVars)
         {
             var type = GetSymbolType(sym);
             var smtVar = BindSsaValue("loop_" + SmtTypeSystem.SymbolPart(sym.Name), new SmtTypedTerm(_types.GetDefaultTerm(type), type), isFreshFreeSymbol: true);
             loopEnv.Vars[sym] = smtVar;
-            EmitTypeAssumptions(smtVar, headerLoc);
+            // A value carried round the loop is assumed to keep its type's rules at the head, so it is checked on entry
+            // and after every pass (#145); a local declared in the body is assigned before it is read, so nothing is
+            // assumed of it.
+            var carried = sym is IParameterSymbol || preEnv.Vars.ContainsKey(sym);
+            if (carried && HasValidityRule(type)) ruleChecked.Add(sym);
+            if (!carried) _withoutTypeRules++;
+            try
+            {
+                EmitTypeAssumptions(smtVar, headerLoc);
+            }
+            finally
+            {
+                if (!carried) _withoutTypeRules--;
+            }
+        }
+        _loopCarriedRuleVars[header] = ruleChecked;
+        foreach (var sym in ruleChecked)
+        {
+            if (preEnv.Vars.TryGetValue(sym, out var entryValue))
+            {
+                EmitLoopCarriedValidity(sym, entryValue, preGamma, headerLoc, "on entry");
+            }
         }
 
         // A constructor that stores a field of the object it builds inside the loop: the object is havocked too (#116).
@@ -998,14 +1035,14 @@ internal sealed partial class CfgSsaLowerer
         {
             var edgeGamma = condBranchCond is not null ? CombineAnd(loopGamma, condBranchCond) : loopGamma;
             edgeGamma = AssumeMeasuresIfEntering(edgeGamma, condDest, header, loopBody, bodyEntryAssumptions);
-            DispatchLoopBodyEdge(header, condDest, edgeGamma, headerWorkEnv, header, loopBody, bodyIncoming, exit, loopInvs, decBeforeTerms);
+            DispatchLoopBodyEdge(header, condDest, edgeGamma, ThroughFinally(header.ConditionalSuccessor, edgeGamma, headerWorkEnv), header, loopBody, bodyIncoming, exit, loopInvs, decBeforeTerms);
         }
 
         if (fallDest is not null && header.FallThroughSuccessor?.Semantics == ControlFlowBranchSemantics.Regular)
         {
             var edgeGamma = fallBranchCond is not null ? CombineAnd(loopGamma, fallBranchCond) : loopGamma;
             edgeGamma = AssumeMeasuresIfEntering(edgeGamma, fallDest, header, loopBody, bodyEntryAssumptions);
-            DispatchLoopBodyEdge(header, fallDest, edgeGamma, headerWorkEnv, header, loopBody, bodyIncoming, exit, loopInvs, decBeforeTerms);
+            DispatchLoopBodyEdge(header, fallDest, edgeGamma, ThroughFinally(header.FallThroughSuccessor, edgeGamma, headerWorkEnv), header, loopBody, bodyIncoming, exit, loopInvs, decBeforeTerms);
         }
 
         var bodyOrder = ComputeSubgraphRpo(header, loopBody, backEdges);
@@ -1055,10 +1092,12 @@ internal sealed partial class CfgSsaLowerer
                     }
                 }
 
-                DispatchLoopBodyEdge(b, bCondDest, CombineAnd(bGamma, cTerm), bEnv, header, loopBody, bodyIncoming, exit, loopInvs, decBeforeTerms);
+                var bCondGamma = CombineAnd(bGamma, cTerm);
+                DispatchLoopBodyEdge(b, bCondDest, bCondGamma, ThroughFinally(b.ConditionalSuccessor, bCondGamma, bEnv), header, loopBody, bodyIncoming, exit, loopInvs, decBeforeTerms);
                 if (b.FallThroughSuccessor?.Destination is { } bFallDest)
                 {
-                    DispatchLoopBodyEdge(b, bFallDest, CombineAnd(bGamma, fTerm), bEnv, header, loopBody, bodyIncoming, exit, loopInvs, decBeforeTerms);
+                    var bFallGamma = CombineAnd(bGamma, fTerm);
+                    DispatchLoopBodyEdge(b, bFallDest, bFallGamma, ThroughFinally(b.FallThroughSuccessor, bFallGamma, bEnv), header, loopBody, bodyIncoming, exit, loopInvs, decBeforeTerms);
                 }
             }
             else if (b.FallThroughSuccessor?.Semantics == ControlFlowBranchSemantics.Return)
@@ -1070,7 +1109,7 @@ internal sealed partial class CfgSsaLowerer
             }
             else if (b.FallThroughSuccessor?.Destination is { } bFallOnly && b.FallThroughSuccessor.Semantics == ControlFlowBranchSemantics.Regular)
             {
-                DispatchLoopBodyEdge(b, bFallOnly, bGamma, bEnv, header, loopBody, bodyIncoming, exit, loopInvs, decBeforeTerms);
+                DispatchLoopBodyEdge(b, bFallOnly, bGamma, ThroughFinally(b.FallThroughSuccessor, bGamma, bEnv), header, loopBody, bodyIncoming, exit, loopInvs, decBeforeTerms);
             }
         }
     }
@@ -1136,6 +1175,18 @@ internal sealed partial class CfgSsaLowerer
     {
         if (ReferenceEquals(dst, header))
         {
+            if (_loopCarriedRuleVars.TryGetValue(header, out var carriedVars))
+            {
+                foreach (var sym in carriedVars)
+                {
+                    if (env.Vars.TryGetValue(sym, out var carriedValue))
+                    {
+                        EmitLoopCarriedValidity(sym, carriedValue, edgeGamma,
+                            header.BranchValue?.Syntax.GetLocation() ?? _method.Locations.FirstOrDefault() ?? Location.None, "after a pass");
+                    }
+                }
+            }
+
             foreach (var (condOp, loc, display, because) in loopInvs)
             {
                 try
@@ -1212,23 +1263,26 @@ internal sealed partial class CfgSsaLowerer
                 }
             }
 
+            var condGamma = CombineAnd(gamma, condTerm);
+            var condEnv = ThroughFinally(block.ConditionalSuccessor, condGamma, env);
             if (condDest.Kind != BasicBlockKind.Exit)
             {
-                incoming[condDest].Add(new IncomingEdge(block, CombineAnd(gamma, condTerm), env.Clone()));
+                incoming[condDest].Add(new IncomingEdge(block, condGamma, condEnv.Clone()));
             }
             else
             {
-                VerifyVoidExit(CombineAnd(gamma, condTerm), env);
+                VerifyVoidExit(condGamma, condEnv);
             }
 
+            var fallGamma = CombineAnd(gamma, fallTerm);
             if (block.FallThroughSuccessor?.Destination is { Kind: not BasicBlockKind.Exit } fallDest &&
                 block.FallThroughSuccessor.Semantics == ControlFlowBranchSemantics.Regular)
             {
-                incoming[fallDest].Add(new IncomingEdge(block, CombineAnd(gamma, fallTerm), env.Clone()));
+                incoming[fallDest].Add(new IncomingEdge(block, fallGamma, ThroughFinally(block.FallThroughSuccessor, fallGamma, env).Clone()));
             }
             else if (block.FallThroughSuccessor is { Destination.Kind: BasicBlockKind.Exit, Semantics: ControlFlowBranchSemantics.Regular or ControlFlowBranchSemantics.Return })
             {
-                VerifyVoidExit(CombineAnd(gamma, fallTerm), env);
+                VerifyVoidExit(fallGamma, ThroughFinally(block.FallThroughSuccessor, fallGamma, env));
             }
             return;
         }
@@ -1247,11 +1301,11 @@ internal sealed partial class CfgSsaLowerer
         if (block.FallThroughSuccessor?.Destination is { Kind: not BasicBlockKind.Exit } next &&
             block.FallThroughSuccessor.Semantics == ControlFlowBranchSemantics.Regular)
         {
-            incoming[next].Add(new IncomingEdge(block, gamma, env.Clone()));
+            incoming[next].Add(new IncomingEdge(block, gamma, ThroughFinally(block.FallThroughSuccessor, gamma, env).Clone()));
         }
         else if (block.FallThroughSuccessor is { Destination.Kind: BasicBlockKind.Exit, Semantics: ControlFlowBranchSemantics.Regular })
         {
-            VerifyVoidExit(gamma, env);
+            VerifyVoidExit(gamma, ThroughFinally(block.FallThroughSuccessor, gamma, env));
         }
     }
 
@@ -1259,11 +1313,13 @@ internal sealed partial class CfgSsaLowerer
     {
         if (block.BranchValue is null)
         {
-            VerifyVoidExit(gamma, env);
+            VerifyVoidExit(gamma, ThroughFinally(block.FallThroughSuccessor, gamma, env));
             return;
         }
 
+        // The value is evaluated before the finally blocks the return runs (a using's Dispose), the postconditions after.
         var retTerm = LowerExpression(block.BranchValue, gamma, env);
+        env = ThroughFinally(block.FallThroughSuccessor, gamma, env);
         var retLoc = block.BranchValue.Syntax.GetLocation();
         if (_queryAssertOp is not null)
         {
@@ -1724,11 +1780,6 @@ internal sealed partial class CfgSsaLowerer
         int inlineDepth = 0)
     {
         var result = LowerExpressionCore(op, gamma, env, emitObligations, inlineDepth);
-        if (_types.HasFloatingPointKeys(result.Type))
-        {
-            throw new ContractLoweringException(
-                $"'{result.Type}' is keyed by a double or float, which is not modeled: .NET finds 0.0 under -0.0 and NaN under NaN, the model's keys do not. Key it by another type.");
-        }
 
         // A value read from outside the method's own arithmetic is a real C# value of its type. The Math intrinsics
         // are arithmetic of the method itself (`Math.Abs(int.MinValue)` is out of range, and throws), so their
@@ -1807,6 +1858,11 @@ internal sealed partial class CfgSsaLowerer
                     }
                 }
                 var inner = LowerExpression(conv.Operand, gamma, env, emitObligations, inlineDepth);
+                if (conv.Type is { } castTarget && IsOpenSequenceInterface(inner.Type) && _types.GetSort(castTarget) != _types.GetSort(inner.Type))
+                {
+                    // A cast from IReadOnlyList<T> to a collection may throw, and what it yields is not known (#152).
+                    ThrowIfOpenSequence(inner.Type, $"The cast '{conv.Syntax}'");
+                }
                 if (conv.Conversion.IsUserDefined &&
                     TryLowerUserOperator(conv.OperatorMethod, new[] { inner }, gamma, conv.Syntax.GetLocation(), emitObligations, inlineDepth, out var userConv))
                 {
@@ -1919,10 +1975,18 @@ internal sealed partial class CfgSsaLowerer
                 var capVal = LowerExpression(cap.Value, gamma, env, emitObligations, inlineDepth);
                 var capSsa = BindSsaValue("cap", capVal);
                 env.Captures[cap.Id] = capSsa;
+                env.CaptureAliasChoices.Remove(cap.Id);
                 if (cap.Value is ILocalReferenceOperation capLoc)
                     env.CaptureAliases[cap.Id] = capLoc.Local;
                 else if (cap.Value is IParameterReferenceOperation capParam)
                     env.CaptureAliases[cap.Id] = capParam.Parameter;
+                else if (cap.Value is IFlowCaptureReferenceOperation innerCap && env.CaptureAliases.TryGetValue(innerCap.Id, out var innerAlias))
+                    env.CaptureAliases[cap.Id] = innerAlias;
+                else if (cap.Value is IFlowCaptureReferenceOperation innerChoiceCap && env.CaptureAliasChoices.TryGetValue(innerChoiceCap.Id, out var innerChoices))
+                {
+                    env.CaptureAliases.Remove(cap.Id);
+                    env.CaptureAliasChoices[cap.Id] = innerChoices;
+                }
                 else
                     env.CaptureAliases.Remove(cap.Id);
                 return capSsa;
@@ -1935,7 +1999,8 @@ internal sealed partial class CfgSsaLowerer
                 return LowerLiteralOperation(lit);
 
             case IDefaultValueOperation def:
-                return new SmtTypedTerm(_types.GetDefaultTerm(def.Type!), def.Type!);
+                // A reference is null, and a struct's reference-type fields are too (#152), not empty collections.
+                return ZeroValue(def.Type!, $"'{def.Syntax}'");
 
             case ISimpleAssignmentOperation sa:
                 var saRhs = LowerExpression(sa.Value, gamma, env, emitObligations, inlineDepth);
@@ -2055,13 +2120,13 @@ internal sealed partial class CfgSsaLowerer
                 if (bin.OperatorKind == BinaryOperatorKind.ConditionalAnd)
                 {
                     var lAnd = LowerExpression(bin.LeftOperand, gamma, env, emitObligations, inlineDepth);
-                    var rAnd = LowerExpression(bin.RightOperand, CombineAnd(gamma, lAnd.Term), env, emitObligations, inlineDepth);
+                    var rAnd = LowerConditionalOperand(bin.RightOperand, gamma, lAnd.Term, env, emitObligations, inlineDepth);
                     return new SmtTypedTerm($"(and {lAnd.Term} {rAnd.Term})", _compilation.GetSpecialType(SpecialType.System_Boolean));
                 }
                 if (bin.OperatorKind == BinaryOperatorKind.ConditionalOr)
                 {
                     var lOr = LowerExpression(bin.LeftOperand, gamma, env, emitObligations, inlineDepth);
-                    var rOr = LowerExpression(bin.RightOperand, CombineAnd(gamma, $"(not {lOr.Term})"), env, emitObligations, inlineDepth);
+                    var rOr = LowerConditionalOperand(bin.RightOperand, gamma, $"(not {lOr.Term})", env, emitObligations, inlineDepth);
                     return new SmtTypedTerm($"(or {lOr.Term} {rOr.Term})", _compilation.GetSpecialType(SpecialType.System_Boolean));
                 }
                 var lhs = LowerExpression(bin.LeftOperand, gamma, env, emitObligations, inlineDepth);
@@ -2091,14 +2156,13 @@ internal sealed partial class CfgSsaLowerer
                     !SymbolEqualityComparer.Default.Equals(value.Type, coalesce.Type))
                     present = new SmtTypedTerm($"(opt-val-{id} {value.Term})", payloadType!);
                 present = ConvertNullableValue(present, coalesce.Type!);
-                var fallback = LowerExpression(coalesce.WhenNull, CombineAnd(gamma, nullTest), env, emitObligations, inlineDepth);
+                var fallback = LowerConditionalOperand(coalesce.WhenNull, gamma, nullTest, env, emitObligations, inlineDepth);
                 fallback = ConvertNullableValue(fallback, coalesce.Type!);
                 return new SmtTypedTerm($"(ite {nullTest} {fallback.Term} {present.Term})", coalesce.Type!);
 
             case IConditionalOperation cond:
                 var cTerm = LowerExpression(cond.Condition, gamma, env, emitObligations, inlineDepth);
-                var tTerm = LowerExpression(cond.WhenTrue, CombineAnd(gamma, cTerm.Term), env, emitObligations, inlineDepth);
-                var fTerm = LowerExpression(cond.WhenFalse!, CombineAnd(gamma, $"(not {cTerm.Term})"), env, emitObligations, inlineDepth);
+                var (tTerm, fTerm) = LowerConditionalArms(cond.WhenTrue, cond.WhenFalse!, gamma, cTerm.Term, env, emitObligations, inlineDepth);
                 var (pt, pf, uType) = _translator.UnifyForComparison(tTerm, fTerm);
                 return new SmtTypedTerm($"(ite {cTerm.Term} {pt} {pf})", uType);
 
@@ -2133,6 +2197,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 var created = LowerObjectCreation(objCreate, gamma, env, emitObligations, inlineDepth);
                 HavocThisIfPassedByReference(objCreate.Arguments, env);
+                HavocByReferenceArguments(objCreate.Arguments, env);
                 if (created.Type.IsReferenceType && created.Type.SpecialType != SpecialType.System_String && _inQuantifierDepth == 0)
                 {
                     var ssa = BindSsaValue("obj", created);
@@ -2149,6 +2214,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 var called = LowerInvocation(inv, gamma, env, emitObligations, inlineDepth);
                 HavocThisIfPassedByReference(inv.Arguments, env);
+                HavocByReferenceArguments(inv.Arguments, env);
                 return called;
             }
 
@@ -2678,6 +2744,7 @@ internal sealed partial class CfgSsaLowerer
             var arg = LowerExpression(propRef.Arguments[0].Value, gamma, env, emitObligations, inlineDepth);
             if (_types.TryGetDictionaryInfo(recv.Type, out _, out var dictId, out var kType, out var vType))
             {
+                ThrowIfKeyEqualityUnmodeled(kType!, $"The indexer '{propRef.Syntax}'");
                 var kConv = _translator.ConvertTo(arg, kType!);
                 EmitDictionaryKeyNonNullObligation(kConv, $"Dictionary key must be non-null for indexer '{propRef.Syntax}'", propRef.Syntax.GetLocation(), gamma, emitObligations);
                 if (ChecksThrowingOperations(emitObligations))
@@ -2686,7 +2753,7 @@ internal sealed partial class CfgSsaLowerer
                         $"(select (map_has_{dictId} {recv.Term}) {kConv.Term})");
                 }
                 var valTerm = new SmtTypedTerm($"(select (map_data_{dictId} {recv.Term}) {kConv.Term})", vType!);
-                EmitOnDemandElementAssumptions($"(select (map_has_{dictId} {recv.Term}) {kConv.Term})", valTerm, propRef.Syntax.GetLocation());
+                EmitElementAssumptionsIfTrusted(recv, $"(select (map_has_{dictId} {recv.Term}) {kConv.Term})", valTerm, propRef.Syntax.GetLocation());
                 return valTerm;
             }
             if (_types.TryGetSequenceInfo(recv.Type, out _, out var seqId, out var eType, out var isImmArr))
@@ -2702,7 +2769,7 @@ internal sealed partial class CfgSsaLowerer
                     EmitSafetyObligation("CollectionBounds", $"Sequence index within bounds for '{propRef.Syntax}'", propRef.Syntax.GetLocation(), gamma, boundsCond);
                 }
                 var elemVal = new SmtTypedTerm($"(select (seq_elems_{seqId} {recv.Term}) {idxTerm})", eType!);
-                EmitOnDemandElementAssumptions(boundsCond, elemVal, propRef.Syntax.GetLocation());
+                EmitElementAssumptionsIfTrusted(recv, boundsCond, elemVal, propRef.Syntax.GetLocation());
                 return elemVal;
             }
         }
@@ -2770,6 +2837,7 @@ internal sealed partial class CfgSsaLowerer
         else
         {
             var recv = LowerExpression(propRef.Instance, gamma, env, emitObligations, inlineDepth);
+            ThrowIfOpenSequence(recv.Type, $"'{propRef.Syntax}'");
             if (recv.Type.IsReferenceType && recv.Type.SpecialType != SpecialType.System_String &&
                 IsMaybeNullOperand(propRef.Instance) && !IsNullGuardedInGamma(gamma, recv.Term))
             {
@@ -3137,6 +3205,18 @@ internal sealed partial class CfgSsaLowerer
             return new SmtTypedTerm(_types.GetDefaultTerm(targetType), targetType);
         }
 
+        // The arguments are evaluated once, in the order they are written, and then bound to the parameters by
+        // name (#151): before the constructor body, which LowerSourceConstructor follows with these values.
+        var ctorArgs = new SmtTypedTerm?[objCreate.Constructor?.Parameters.Length ?? 0];
+        foreach (var arg in objCreate.Arguments)
+        {
+            if (arg.Parameter is not null)
+            {
+                var v = LowerExpression(arg.Value, gamma, env, emitObligations, inlineDepth);
+                if (arg.Parameter.Ordinal < ctorArgs.Length) ctorArgs[arg.Parameter.Ordinal] = _translator.ConvertTo(v, arg.Parameter.Type);
+            }
+        }
+
         Dictionary<string, SmtTypedTerm>? ctorFields = null;
         if (!InitializerProjection.IsSupportedProjection(objCreate, _types, _compilation, out var projErr))
         {
@@ -3148,7 +3228,7 @@ internal sealed partial class CfgSsaLowerer
             if (UnmodeledConstructionReason(objCreate) is { } unmodeled)
             {
                 // User code (a constructor body, a property initializer): lower it, or refuse (see CfgSsaLowerer.Equality.cs).
-                ctorFields = LowerSourceConstructor(objCreate, comp!, unmodeled, gamma, env, emitObligations, inlineDepth);
+                ctorFields = LowerSourceConstructor(objCreate, comp!, unmodeled, ctorArgs, gamma, emitObligations, inlineDepth);
             }
         }
 
@@ -3157,22 +3237,16 @@ internal sealed partial class CfgSsaLowerer
             !VerifiableSymbolHelpers.IsConstrainedStruct(targetType) &&
             targetType.ContainingNamespace?.ToDisplayString() != "Verifiable.Contracts";
         var argMap = ctorFields ?? new Dictionary<string, SmtTypedTerm>(StringComparer.OrdinalIgnoreCase);
-        var ctorArgs = new SmtTypedTerm?[objCreate.Constructor?.Parameters.Length ?? 0];
         // With an explicit constructor body, LowerSourceConstructor has already bound the fields (and checked the
-        // constructor's Spec.Requires). The arguments are still lowered here so their validity can be checked.
-        foreach (var arg in objCreate.Arguments)
+        // constructor's Spec.Requires). Otherwise each field takes the argument of its parameter.
+        if (ctorFields is null && !isForeign && objCreate.Constructor is { } pc)
         {
-            if (arg.Parameter is not null)
+            foreach (var p in pc.Parameters)
             {
-                var v = LowerExpression(arg.Value, gamma, env, emitObligations, inlineDepth);
-                var converted = _translator.ConvertTo(v, arg.Parameter.Type);
-                if (ctorFields is null && !isForeign)
+                if (p.Ordinal < ctorArgs.Length && ctorArgs[p.Ordinal] is { } converted)
                 {
-                    argMap[objCreate.Constructor is { } pc && InitializerProjection.IsPrimaryNonRecordConstructor(pc)
-                        ? InitializerProjection.CapturedFieldPrefix + arg.Parameter.Name
-                        : arg.Parameter.Name] = converted;
+                    argMap[InitializerProjection.IsPrimaryNonRecordConstructor(pc) ? InitializerProjection.CapturedFieldPrefix + p.Name : p.Name] = converted;
                 }
-                if (arg.Parameter.Ordinal < ctorArgs.Length) ctorArgs[arg.Parameter.Ordinal] = converted;
             }
         }
 
@@ -3204,12 +3278,17 @@ internal sealed partial class CfgSsaLowerer
             return new SmtTypedTerm(comp.ConstructorName, targetType);
         }
 
+        var initializedLater = InitializerMemberNames(objCreate);
         var args = new List<string>(comp.Fields.Count);
         foreach (var f in comp.Fields)
         {
+            // A field the construction does not set keeps its default: null for a reference (#152). In the control-flow
+            // graph an object initializer's assignments follow the creation, so a member it names is set there.
             var fieldTerm = argMap.TryGetValue(f.Name, out var v)
                 ? _translator.ConvertTo(v, f.Type).Term
-                : _types.GetDefaultTerm(f.Type);
+                : initializedLater.Contains(f.Name)
+                    ? _types.GetDefaultTerm(f.Type)
+                    : ZeroFieldTerm(targetType, f, $"'{objCreate.Syntax}'");
             if (emitObligations &&
                 (f.IsNonDefault || _nonDefaultImmutableArrays) &&
                 _types.TryGetSequenceInfo(f.Type, out _, out var fSeqId, out _, out var fIsImmArr) &&
@@ -3511,16 +3590,29 @@ internal sealed partial class CfgSsaLowerer
                 _knownConcreteSequences[bound.Term] = concrete;
                 return bound;
             }
+
+            // An array that is not written out at the call may be null (Create throws ArgumentNullException) or anything
+            // else the model does not follow (#152); other overloads (a span, a range of an array) are not modelled.
+            throw new ContractLoweringException(
+                $"'{inv.Syntax}' is not modelled: only Create with its items written out (Create(a, b), Create(new[] {{ a, b }}), Create([a, b])) is.");
         }
 
         var recvTerm = inv.Instance is not null ? LowerExpression(inv.Instance, gamma, env, emitObligations, inlineDepth) : null;
+        if (recvTerm is not null) ThrowIfOpenSequence(recvTerm.Type, $"'{inv.Syntax}'");
+        // A comparer of the caller's choosing decides which keys are equal; the model only knows the default (#152).
+        if (containing?.ContainingNamespace?.ToDisplayString() is "System.Collections.Immutable" or "System.Linq" &&
+            method.Parameters.Any(p => p.Type.OriginalDefinition.ToDisplayString() is
+                "System.Collections.Generic.IEqualityComparer<T>" or "System.Collections.Generic.IComparer<T>"))
+        {
+            throw new ContractLoweringException($"'{inv.Syntax}' takes a comparer, which is not modelled: only the key type's default comparer is.");
+        }
 
         // The CFG for `nullable ?? fallback` extracts the present payload with this call.
         if (recvTerm is not null && containing?.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T &&
             method.Name == "GetValueOrDefault" && inv.Arguments.Length == 0 &&
             _types.TryGetNullableInfo(recvTerm.Type, out _, out var optId, out var payloadType))
         {
-            return new SmtTypedTerm($"(ite {NullTest(recvTerm)} {_types.GetDefaultTerm(payloadType!)} (opt-val-{optId} {recvTerm.Term}))", payloadType!);
+            return new SmtTypedTerm($"(ite {NullTest(recvTerm)} {ZeroValue(payloadType!, $"'{inv.Syntax}'").Term} (opt-val-{optId} {recvTerm.Term}))", payloadType!);
         }
 
         var evaluated = new List<(int Ordinal, SmtTypedTerm Value)>(inv.Arguments.Length);
@@ -3603,11 +3695,13 @@ internal sealed partial class CfgSsaLowerer
             var dictType = dictArgOp.Type ?? argValues[0].Type;
             if (_types.TryGetDictionaryInfo(dictType, out _, out var extDictId, out var extKType, out var extVType))
             {
+                ThrowIfPossiblyNullSource(dictArgOp, argValues[0], gamma, $"'{inv.Syntax}'");
+                ThrowIfKeyEqualityUnmodeled(extKType!, $"Looking up a key in '{inv.Syntax}'");
                 var dictRecv = argValues[0];
                 var k = _translator.ConvertTo(argValues[1], extKType!);
                 EmitDictionaryKeyNonNullObligation(k, $"Dictionary key must be non-null for '{inv.Syntax}'", loc, gamma, emitObligations);
-                var def = argValues.Count == 3 ? _translator.ConvertTo(argValues[2], extVType!).Term : _types.GetDefaultTerm(extVType!);
-                EmitOnDemandElementAssumptions($"(select (map_has_{extDictId} {dictRecv.Term}) {k.Term})",
+                var def = argValues.Count == 3 ? _translator.ConvertTo(argValues[2], extVType!).Term : ZeroValue(extVType!, $"'{inv.Syntax}'").Term;
+                EmitElementAssumptionsIfTrusted(dictRecv, $"(select (map_has_{extDictId} {dictRecv.Term}) {k.Term})",
                     new SmtTypedTerm($"(select (map_data_{extDictId} {dictRecv.Term}) {k.Term})", extVType!), loc);
                 return new SmtTypedTerm($"(ite (select (map_has_{extDictId} {dictRecv.Term}) {k.Term}) (select (map_data_{extDictId} {dictRecv.Term}) {k.Term}) {def})", extVType!);
             }
@@ -3616,6 +3710,7 @@ internal sealed partial class CfgSsaLowerer
         // 3. ImmutableDictionary<K, V> methods
         if (recvTerm is not null && _types.TryGetDictionaryInfo(recvTerm.Type, out var mapSort, out var dictId, out var kType, out var vType))
         {
+            if (method.Name != "get_Count") ThrowIfKeyEqualityUnmodeled(kType!, $"'{inv.Syntax}'");
             if (method.Name == "ContainsKey" && argValues.Count == 1)
             {
                 var k = _translator.ConvertTo(argValues[0], kType!);
@@ -3626,8 +3721,8 @@ internal sealed partial class CfgSsaLowerer
             {
                 var k = _translator.ConvertTo(argValues[0], kType!);
                 EmitDictionaryKeyNonNullObligation(k, $"Dictionary key must be non-null for '{inv.Syntax}'", loc, gamma, emitObligations);
-                var def = argValues.Count == 2 ? _translator.ConvertTo(argValues[1], vType!).Term : _types.GetDefaultTerm(vType!);
-                EmitOnDemandElementAssumptions($"(select (map_has_{dictId} {recvTerm.Term}) {k.Term})",
+                var def = argValues.Count == 2 ? _translator.ConvertTo(argValues[1], vType!).Term : ZeroValue(vType!, $"'{inv.Syntax}'").Term;
+                EmitElementAssumptionsIfTrusted(recvTerm, $"(select (map_has_{dictId} {recvTerm.Term}) {k.Term})",
                     new SmtTypedTerm($"(select (map_data_{dictId} {recvTerm.Term}) {k.Term})", vType!), loc);
                 return new SmtTypedTerm($"(ite (select (map_has_{dictId} {recvTerm.Term}) {k.Term}) (select (map_data_{dictId} {recvTerm.Term}) {k.Term}) {def})", vType!);
             }
@@ -3750,6 +3845,7 @@ internal sealed partial class CfgSsaLowerer
         // 5. ImmutableHashSet<T> methods
         if (recvTerm is not null && _types.TryGetSetInfo(recvTerm.Type, out var setSort, out var setId, out var setElemType))
         {
+            if (method.Name != "get_Count") ThrowIfKeyEqualityUnmodeled(setElemType!, $"'{inv.Syntax}'");
             if (method.Name == "Contains" && argValues.Count == 1)
             {
                 var v = _translator.ConvertTo(argValues[0], setElemType!);
@@ -4370,6 +4466,7 @@ internal sealed partial class CfgSsaLowerer
 
         if (_types.TryGetDictionaryInfo(value.Type, out _, out var dictId, out var kType, out var vType))
         {
+            TrustContainer(value);
             var kSort = _types.GetSort(kType!);
             EmitDictionaryValueAssumptions(value, dictId, kType!, vType!, guardCond: null, loc);
             AddAssertion($"(>= (map_count_{dictId} {value.Term}) 0)", "CollectionAxiom", $"{value.Type.Name}.Count >= 0", loc);
@@ -4378,6 +4475,7 @@ internal sealed partial class CfgSsaLowerer
         }
         else if (_types.TryGetSequenceInfo(value.Type, out _, out var seqId, out var seqElemType, out var isImmArr))
         {
+            TrustContainer(value);
             AddAssertion($"(>= (seq_count_{seqId} {value.Term}) 0)", "CollectionAxiom", $"{value.Type.Name}.Count >= 0", loc);
             AddAssertion($"(<= (seq_count_{seqId} {value.Term}) 2147483647)", "CollectionAxiom", $"{value.Type.Name}.Count fits an int", loc);
             EmitSequenceElementAssumptions(value, seqId, seqElemType!, guardCond: null, loc);
@@ -4514,6 +4612,8 @@ internal sealed partial class CfgSsaLowerer
     {
         // Only the shape of a value is assumed while its type's rules are not (see _withoutTypeRules).
         if (_withoutTypeRules > 0) return;
+        // A collection inside a value whose rules are assumed keeps its elements' rules too.
+        TrustContainer(element);
         // Inside Spec.ForAll / Spec.Exists the element term mentions the bound index variable; a global assertion
         // about it would leave that variable unbound (Z3: unknown constant). Skipping it only drops an assumption, so it is sound.
         // A read in the term of a Spec.Sum is kept, so the sum can assume it at the indices it unfolds (#124).
@@ -4662,10 +4762,7 @@ internal sealed partial class CfgSsaLowerer
             ThisOverride = MergeThis(edges),
             SpecResult = edges[0].Env.SpecResult
         };
-        foreach (var e in edges)
-        {
-            foreach (var kv in e.Env.CaptureAliases) mergedEnv.CaptureAliases[kv.Key] = kv.Value;
-        }
+        MergeCaptureAliases(edges, mergedEnv);
         var allSyms = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
         foreach (var e in edges)
         {
@@ -4685,6 +4782,11 @@ internal sealed partial class CfgSsaLowerer
                 mergedEnv.Vars[sym] = values[0].Val;
                 continue;
             }
+            if (MergeOfDifferentSequenceKinds(values.Select(v => v.Val).ToList(), GetSymbolType(sym)) is { } opaqueVar)
+            {
+                mergedEnv.Vars[sym] = opaqueVar;
+                continue;
+            }
 
             var type = values[0].Val.Type;
             var iteExpr = values[values.Count - 1].Val.Term;
@@ -4692,6 +4794,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 iteExpr = $"(ite {values[i].ReachCond} {values[i].Val.Term} {iteExpr})";
             }
+            if (values.All(v => _trustedContainers.Contains(v.Val.Term))) _trustedContainers.Add(iteExpr);
 
             mergedEnv.Vars[sym] = BindSsaValue("phi_" + SmtTypeSystem.SymbolPart(sym.Name), new SmtTypedTerm(iteExpr, type));
         }
@@ -4715,6 +4818,12 @@ internal sealed partial class CfgSsaLowerer
                 mergedEnv.Captures[cap] = values[0].Val;
                 continue;
             }
+            if (values.Select(v => v.Val.Type).FirstOrDefault(IsOpenSequenceInterface) is { } openType &&
+                MergeOfDifferentSequenceKinds(values.Select(v => v.Val).ToList(), openType) is { } opaqueCap)
+            {
+                mergedEnv.Captures[cap] = opaqueCap;
+                continue;
+            }
 
             var type = values[0].Val.Type;
             var iteExpr = values[values.Count - 1].Val.Term;
@@ -4722,6 +4831,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 iteExpr = $"(ite {values[i].ReachCond} {values[i].Val.Term} {iteExpr})";
             }
+            if (values.All(v => _trustedContainers.Contains(v.Val.Term))) _trustedContainers.Add(iteExpr);
 
             mergedEnv.Captures[cap] = BindSsaValue("phi_cap", new SmtTypedTerm(iteExpr, type));
         }
@@ -4829,7 +4939,11 @@ internal sealed partial class CfgSsaLowerer
                 break;
             case IFlowCaptureReferenceOperation cr:
                 env.Captures[cr.Id] = value;
-                if (updateCaptureAlias && env.CaptureAliases.TryGetValue(cr.Id, out var aliasedSym))
+                if (updateCaptureAlias && env.CaptureAliasChoices.TryGetValue(cr.Id, out var aliasChoices))
+                {
+                    WriteThroughAliasChoices(aliasChoices, value, env, cr);
+                }
+                else if (updateCaptureAlias && env.CaptureAliases.TryGetValue(cr.Id, out var aliasedSym))
                 {
                     env.Vars[aliasedSym] = _translator.ConvertTo(value, GetSymbolType(aliasedSym));
                 }
@@ -4930,6 +5044,8 @@ internal sealed partial class CfgSsaLowerer
                 PropagateDecimalShape(value.Term, name);
             else if (SmtFloat.IsFloatSort(sort))
                 PropagateExactFloatOfInteger(value.Term, name);
+            // A name for a collection whose elements keep their rules names the same collection.
+            if (_trustedContainers.Contains(value.Term)) _trustedContainers.Add(name);
         }
         return new SmtTypedTerm(name, value.Type);
     }
@@ -5211,6 +5327,19 @@ internal sealed partial class CfgSsaLowerer
         return true;
     }
 
+    /// <summary>A [GeneratedRegex] with a finite match timeout can throw RegexMatchTimeoutException, which the model does not represent.</summary>
+    private static bool CheckGeneratedRegexTimeout(ISymbol member, out string? error)
+    {
+        error = null;
+        if (VerifiableSymbolHelpers.HasFiniteGeneratedRegexTimeout(member, out var ms))
+        {
+            error = $"[GeneratedRegex] '{member.Name}' has a match timeout of {ms} ms, so IsMatch can throw RegexMatchTimeoutException, which is not modeled; remove the timeout (or pass Timeout.Infinite).";
+            return false;
+        }
+
+        return true;
+    }
+
     private bool TryExtractRegexSpecFromInstance(IOperation instance, out string pattern, out int options, out string? error)
     {
         pattern = string.Empty;
@@ -5223,13 +5352,13 @@ internal sealed partial class CfgSsaLowerer
         if (cur is IInvocationOperation factoryInv &&
             VerifiableSymbolHelpers.TryGetGeneratedRegexAttribute(factoryInv.TargetMethod, out pattern, out options))
         {
-            return true;
+            return CheckGeneratedRegexTimeout(factoryInv.TargetMethod, out error);
         }
 
         if (cur is IPropertyReferenceOperation propRef &&
             VerifiableSymbolHelpers.TryGetGeneratedRegexAttribute(propRef.Property, out pattern, out options))
         {
-            return true;
+            return CheckGeneratedRegexTimeout(propRef.Property, out error);
         }
 
         if (cur is IFieldReferenceOperation { Field: { IsStatic: true, IsReadOnly: true } field })
@@ -5251,14 +5380,14 @@ internal sealed partial class CfgSsaLowerer
                     obj.Type?.OriginalDefinition.ToDisplayString() == "System.Text.RegularExpressions.Regex" &&
                     obj.Arguments.Length is 1 or 2)
                 {
-                    var pat = ExtractConstantStringArg(obj.Arguments[0].Value);
+                    var pat = ExtractConstantStringArg(ArgumentFor(obj.Arguments, 0).Value);
                     if (pat is null)
                     {
                         error = $"Static Regex field '{field.Name}' pattern must be a compile-time constant string.";
                         return false;
                     }
                     pattern = pat;
-                    if (obj.Arguments.Length == 2 && !TryGetConstantInt(obj.Arguments[1].Value, out options))
+                    if (obj.Arguments.Length == 2 && !TryGetConstantInt(ArgumentFor(obj.Arguments, 1).Value, out options))
                     {
                         error = $"Static Regex field '{field.Name}' options must be a compile-time constant.";
                         return false;
@@ -5351,8 +5480,14 @@ internal sealed partial class CfgSsaLowerer
             return TryExtractBoundedJoinElements(inv.Arguments[0].Value, out elements, out _);
         }
 
-        // Fixed-arity overloads: ImmutableArray.Create(a), Create(a, b), Create(a, b, c), Create(a, b, c, d)
-        foreach (var arg in inv.Arguments.OrderBy(a => a.Parameter?.Ordinal ?? 0))
+        // Fixed-arity overloads: ImmutableArray.Create(a), Create(a, b), Create(a, b, c), Create(a, b, c, d). Each
+        // parameter is an item; Create(array, start, length) and the like are other overloads (#152).
+        var itemType = inv.TargetMethod.TypeArguments.Length == 1 ? inv.TargetMethod.TypeArguments[0] : null;
+        if (itemType is null || inv.TargetMethod.Parameters.Any(p => p.IsParams || !SymbolEqualityComparer.Default.Equals(p.Type, itemType)))
+        {
+            return false;
+        }
+        foreach (var arg in ArgumentsByParameter(inv.Arguments))
         {
             elements.Add(arg.Value);
         }
@@ -5913,15 +6048,35 @@ internal sealed partial class CfgSsaLowerer
 
     private static HashSet<ISymbol> CollectModifiedSymbols(HashSet<BasicBlock> loopBlocks)
     {
-        var captureAliases = new Dictionary<CaptureId, ISymbol>();
+        // A capture may refer to several variables (a `ref` conditional assigns it on two paths, #151): a write
+        // through it may change any of them.
+        var captureAliases = new Dictionary<CaptureId, HashSet<ISymbol>>();
+        var captureLinks = new List<(CaptureId Outer, CaptureId Inner)>();
         foreach (var b in loopBlocks)
         {
             foreach (var op in LoopBlockOperations(b))
             {
                 foreach (var cap in op.DescendantsAndSelf().OfType<IFlowCaptureOperation>())
                 {
-                    if (cap.Value is ILocalReferenceOperation lr) captureAliases[cap.Id] = lr.Local;
-                    else if (cap.Value is IParameterReferenceOperation pr) captureAliases[cap.Id] = pr.Parameter;
+                    if (!captureAliases.TryGetValue(cap.Id, out var aliases))
+                    {
+                        aliases = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
+                        captureAliases[cap.Id] = aliases;
+                    }
+                    if (cap.Value is ILocalReferenceOperation lr) aliases.Add(lr.Local);
+                    else if (cap.Value is IParameterReferenceOperation pr) aliases.Add(pr.Parameter);
+                    else if (cap.Value is IFlowCaptureReferenceOperation inner) captureLinks.Add((cap.Id, inner.Id));
+                }
+            }
+        }
+        for (var changed = true; changed;)
+        {
+            changed = false;
+            foreach (var (outer, inner) in captureLinks)
+            {
+                if (captureAliases.TryGetValue(inner, out var innerAliases))
+                {
+                    foreach (var sym in innerAliases) changed |= captureAliases[outer].Add(sym);
                 }
             }
         }
@@ -5981,11 +6136,11 @@ internal sealed partial class CfgSsaLowerer
             (t.Parent is IMemberReferenceOperation || ReferenceEquals(t, target)));
     }
 
-    private static void AddAssignedSym(IOperation target, Dictionary<CaptureId, ISymbol> captureAliases, HashSet<ISymbol> set)
+    private static void AddAssignedSym(IOperation target, Dictionary<CaptureId, HashSet<ISymbol>> captureAliases, HashSet<ISymbol> set)
     {
         if (target is ILocalReferenceOperation lr) set.Add(lr.Local);
         else if (target is IParameterReferenceOperation pr) set.Add(pr.Parameter);
-        else if (target is IFlowCaptureReferenceOperation cr && captureAliases.TryGetValue(cr.Id, out var sym)) set.Add(sym);
+        else if (target is IFlowCaptureReferenceOperation cr && captureAliases.TryGetValue(cr.Id, out var syms)) set.UnionWith(syms);
         else if (target is ITupleOperation tuple)
         {
             foreach (var element in tuple.Elements) AddAssignedSym(element, captureAliases, set);

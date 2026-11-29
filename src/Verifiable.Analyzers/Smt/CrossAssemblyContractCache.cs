@@ -371,6 +371,49 @@ internal sealed class CrossAssemblyContractCache
         }
     }
 
+    /// <summary>
+    /// Every type and member declared in <paramref name="assembly"/>, by documentation ID. More than one symbol under one
+    /// ID is a collision that the metadata cannot resolve.
+    /// </summary>
+    private static Dictionary<string, List<ISymbol>> DeclarationIdIndex(IAssemblySymbol assembly)
+    {
+        var index = new Dictionary<string, List<ISymbol>>(StringComparer.Ordinal);
+        void Add(ISymbol symbol)
+        {
+            if (symbol.GetDocumentationCommentId() is { Length: > 0 } id)
+            {
+                if (!index.TryGetValue(id, out var list))
+                {
+                    list = new List<ISymbol>();
+                    index[id] = list;
+                }
+                if (!list.Contains(symbol, SymbolEqualityComparer.Default)) list.Add(symbol);
+            }
+        }
+
+        void WalkType(INamedTypeSymbol type)
+        {
+            Add(type);
+            foreach (var member in type.GetMembers())
+            {
+                if (member is INamedTypeSymbol nested) WalkType(nested);
+                else Add(member);
+            }
+        }
+
+        void WalkNamespace(INamespaceSymbol ns)
+        {
+            foreach (var member in ns.GetMembers())
+            {
+                if (member is INamespaceSymbol child) WalkNamespace(child);
+                else if (member is INamedTypeSymbol type) WalkType(type);
+            }
+        }
+
+        WalkNamespace(assembly.GlobalNamespace);
+        return index;
+    }
+
     private AssemblyContracts GetOrBuild(IAssemblySymbol assembly) =>
         _byAssembly.GetOrAdd(assembly, BuildAssemblyContracts);
 
@@ -383,6 +426,8 @@ internal sealed class CrossAssemblyContractCache
         var notExportedEntries = new List<(ISymbol Member, string Reason)>();
         var rulesNotExported = new List<(ISymbol Type, string Reason)>();
         var valuesNotExported = new List<(ISymbol Property, string Reason)>();
+        var ambiguous = new List<(string Id, List<ISymbol> Members)>();
+        Dictionary<string, List<ISymbol>>? idIndex = null;
 
         foreach (var attr in assembly.GetAttributes())
         {
@@ -401,12 +446,22 @@ internal sealed class CrossAssemblyContractCache
                 ? attr.ConstructorArguments[3].Value as string
                 : null;
 
-            var resolved = DocumentationCommentId.GetFirstSymbolForDeclarationId(memberId, _compilation);
-            if (resolved is null ||
-                !SymbolEqualityComparer.Default.Equals(resolved.ContainingAssembly, assembly))
+            // The ID is looked up in the assembly that carries the metadata, not in this compilation, where it may
+            // name another symbol first (a type of the same name here) or nothing (a reference under an extern alias),
+            // and the contract would be dropped without a word (#152). An ID that more than one member of the
+            // assembly shares cannot be matched to one of them, so each of them fails closed.
+            idIndex ??= DeclarationIdIndex(assembly);
+            if (!idIndex.TryGetValue(memberId, out var candidates))
             {
                 continue;
             }
+            if (candidates.Count > 1)
+            {
+                ambiguous.Add((memberId, candidates));
+                continue;
+            }
+
+            var resolved = candidates[0];
 
             var notExported = NamedString(attr, "NotExported");
 
@@ -497,6 +552,33 @@ internal sealed class CrossAssemblyContractCache
                 members[member] = mc;
             }
             return mc;
+        }
+
+        foreach (var (id, candidates) in ambiguous)
+        {
+            var reason = $"its contract metadata names it by the documentation ID `{id}`, which {candidates.Count} members of " +
+                         $"'{assembly.Name}' share, so its contracts cannot be told apart from theirs";
+            foreach (var member in candidates)
+            {
+                var mc = For(member.OriginalDefinition);
+                switch (member)
+                {
+                    case IMethodSymbol:
+                        mc.NotExported.Add(reason);
+                        reqSet.Add(member.OriginalDefinition);
+                        break;
+                    case IPropertySymbol prop:
+                        mc.ValueNotExported.Add(reason);
+                        foreach (var accessor in new[] { prop.GetMethod, prop.SetMethod })
+                        {
+                            if (accessor is not null) For(accessor.OriginalDefinition).NotExported.Add(reason);
+                        }
+                        break;
+                    case INamedTypeSymbol:
+                        mc.RulesNotExported.Add(reason);
+                        break;
+                }
+            }
         }
 
         foreach (var (member, reason) in notExportedEntries)

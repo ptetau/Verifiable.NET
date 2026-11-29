@@ -134,10 +134,15 @@ internal sealed class SmtTypeSystem
                 return mapSort;
             }
 
+            // IReadOnlyList<T> and IImmutableList<T> may be any implementation, so they are opaque references (an Int,
+            // like a delegate), not sequences (#152); an ImmutableList<T> converted to one keeps its own type.
+            if (orig is "System.Collections.Immutable.IImmutableList<T>" or "System.Collections.Generic.IReadOnlyList<T>")
+            {
+                return Cache(type, "Int");
+            }
+
             if (orig is "System.Collections.Immutable.ImmutableList<T>"
-                or "System.Collections.Immutable.ImmutableArray<T>"
-                or "System.Collections.Immutable.IImmutableList<T>"
-                or "System.Collections.Generic.IReadOnlyList<T>")
+                or "System.Collections.Immutable.ImmutableArray<T>")
             {
                 var elem = colNamed.TypeArguments[0];
                 var eSort = GetSort(elem);
@@ -242,14 +247,6 @@ internal sealed class SmtTypeSystem
         if (TryGetNullableInfo(type, out _, out _, out var inner)) return ContainsFloatingPoint(inner!, seen);
         return TryGetComposite(type, out var comp) && comp is not null && comp.Fields.Any(f => ContainsFloatingPoint(f.Type, seen));
     }
-
-    /// <summary>
-    /// A dictionary keyed, or a set of elements, holding a <c>double</c> or <c>float</c>: the model looks keys up by SMT
-    /// equality, where <c>0.0</c> and <c>-0.0</c> differ, but .NET finds one under the other.
-    /// </summary>
-    public bool HasFloatingPointKeys(ITypeSymbol type) =>
-        (TryGetDictionaryInfo(type, out _, out _, out var k, out _) && ContainsFloatingPoint(k!)) ||
-        (TryGetSetInfo(type, out _, out _, out var e) && ContainsFloatingPoint(e!));
 
     public bool TryGetDictionaryInfo(ITypeSymbol type, out string sortName, out int id, out ITypeSymbol? keyType, out ITypeSymbol? valType)
     {
