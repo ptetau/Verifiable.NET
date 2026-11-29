@@ -3139,7 +3139,7 @@ M:System.ValueTuple`3.Equals(System.Object)	accepted	refused	same	impure
 M:System.ValueTuple`3.Equals(System.ValueTuple{`0,`1,`2})	accepted	modelled	same	impure
 M:System.ValueTuple`3.GetHashCode	accepted	refused	same	impure
 M:System.ValueTuple`3.ToString	accepted	refused	same	impure
-M:System.ValueType.Equals(System.Object)	refused:VER006	refused	same	impure
+M:System.ValueType.Equals(System.Object)	accepted	refused	same	impure
 M:System.ValueType.GetHashCode	refused:VER006	refused	same	impure
 M:System.ValueType.ToString	refused:VER006	refused	same	impure
 P:System.Collections.Generic.IEnumerator`1.Current	refused:VER006	opaque	same	-
