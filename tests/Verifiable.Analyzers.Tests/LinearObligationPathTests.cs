@@ -104,6 +104,9 @@ public class LinearObligationPathTests
         "static async Task<Token> W() { await Task.Yield(); return Make(1); } static async Task P() { var t = await W(); Sink(t); }",
         "static async Task<Token> W() { await Task.Yield(); return Make(1); } static async Task P() { Sink(await W().ConfigureAwait(false)); }",
         "static async Task<Token> W() { await Task.Yield(); return Make(1); } static Task<Token> P() => W();",
+        // `default(Token)` makes a fresh token like `new Token()`; it must be consumed like any other (#148).
+        "static void P() { Sink(default(Token)); var t = default(Token); Sink(t); }",
+        "static void P(bool c) { Sink(c ? Make(1) : Make(2)); }",
         // A delegate makes or takes tokens; it does not hold one.
         "static Func<Token> P() => () => Make(1);",
         // An `in` parameter borrows the token: the callee reads it, the caller still owns and consumes it (#148).
@@ -164,6 +167,12 @@ public class LinearObligationPathTests
         { "static void Use(in Token t) { var q = t; Sink(q); }", "is borrowed through an `in` parameter" },
         { "static int Peek(in Token t) => t.Id; static int P() => Peek(Make(1));", "which only borrows it" },
         { "static int Peek(in Token t) => t.Id; static int P() { var t = Make(1); Sink(t); return Peek(in t); }", "was used after being consumed" },
+        // Temporaries that are made only to be read (#148).
+        { "static int P(bool c) => (c ? Make(1) : Make(2)).Id;", "was produced as a temporary and dropped" },
+        { "static int P(bool c) { var t = Make(1); var id = (c ? t : Make(2)).Id; Sink(t); return id; }", "was produced as a temporary and dropped" },
+        { "static Token Fresh => Make(1); static int P() => Fresh.Id;", "was read from the member `Fresh`" },
+        { "static async Task<Token> W() { await Task.Yield(); return Make(1); } static async Task<int> P() => (await W()).Id;", "was produced as a temporary and dropped" },
+        { "static int P() => default(Token).Id;", "was produced as a temporary and dropped" },
         // Wrappers of tokens: generic types, arrays, nested tuples, tasks (#148).
         { "static Result<Token, string> W() => Result<Token, string>.Ok(Make(1)); static void P() { _ = W(); }", "was explicitly discarded" },
         { "static Result<Token, string> W() => Result<Token, string>.Ok(Make(1)); static void P() { W(); }", "was produced and immediately dropped" },
@@ -291,6 +300,8 @@ public class LinearObligationPathTests
     [InlineData("public sealed class H { public Tok T; public static int P(H h) => h.T.Id; }")]
     [InlineData("public static class H { public static void P() { using var s = new Scoped(1); _ = s.Id; } }")]
     [InlineData("public static class H { public static void P() { var s = new Scoped(1); using (s) { _ = s.Id; } } }")]
+    [InlineData("public static class H { public static void P() { using (new Scoped(1)) { } } }")]
+    [InlineData("public static class H { public static void P() { new Scoped(1).Dispose(); } }")]
     public async Task MemberShapes_ThatAreFine_AreNotReported(string members)
     {
         var r = await RunMembers(members);
@@ -300,6 +311,7 @@ public class LinearObligationPathTests
     [Theory]
     [InlineData("public static class H { [ConsumesObligation] public static void Done(Scoped s) => s.Dispose(); public static void P() { var s = new Scoped(1); using (s) { Done(s); } } }")]
     [InlineData("public static class H { public static void P() { using var s = new Plain(1); } }")]
+    [InlineData("public static class H { public static void P() { using (new Plain(1)) { } } }")]
     [InlineData("public static class H { public static void P(bool b) { using var s = new Scoped(1); if (b) { return; } s.Dispose(); } }")]
     public async Task UsingOnAToken_IsAnImplicitDisposeCall(string members)
     {

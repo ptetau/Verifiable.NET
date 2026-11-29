@@ -1800,6 +1800,14 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
                 case IArrayCreationOperation array when HoldsTokenIndirectly(array.Type):
                     CheckTemporary(array);
                     break;
+                case IAwaitOperation or IDefaultValueOperation:
+                    // `(await CreateAsync()).Id`, `default(Token).Id`: a fresh token that must go somewhere.
+                    CheckTemporary(op);
+                    break;
+                case IFlowCaptureReferenceOperation fcr when MayHoldFreshValue(fcr):
+                    // `(c ? Create(1) : Create(2)).Id`: the conditional is spilled into a capture of fresh tokens.
+                    CheckTemporary(fcr);
+                    break;
                 case IConversionOperation made when IsToken(made.Type) && ChangesTokenShape(made):
                     // Unboxing (`(Token)obj`) or a user-defined conversion makes a fresh token.
                     CheckTemporary(made);
@@ -1855,6 +1863,11 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
             }
         }
 
+        /// <summary>A flow capture that can hold a token that no variable holds (a call result, say).</summary>
+        private bool MayHoldFreshValue(IFlowCaptureReferenceOperation fcr) =>
+            VerifiableSymbolHelpers.ContainsMustConsumeElement(fcr.Type, out _) &&
+            (!analysis.TryGetCapture(fcr.Id, out var alias) || alias.HasOther);
+
         private static string MemberName(IOperation op) => op switch
         {
             IFieldReferenceOperation f => f.Field.Name,
@@ -1883,6 +1896,12 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
             if (member is null || IsToken(member.ContainingType))
             {
                 return false;
+            }
+
+            // A property may make a new token on every read (`Fresh => Create(1)`), so even `Fresh.Id` drops one.
+            if (op is IPropertyReferenceOperation)
+            {
+                return true;
             }
 
             // `holder.Tok.Id`: only a field of the token is read, the obligation is untouched.
@@ -1989,6 +2008,13 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
                     {
                         ConsumeSymbol(sym, weak: !self.Exact, inv.Syntax.GetLocation(), ConsumeContext.Argument, reportUninitialized: self.Exact);
                     }
+                }
+                else if (instanceSinks && IsToken(instance.Type))
+                {
+                    // `Create(1).Dispose()`, `using (Create(1)) { }`: the sink takes over the fresh token.
+                    instanceConsumed = true;
+                    consumedExpressions.Add(instance);
+                    Walk(instance, skipMovedRoot: true);
                 }
                 else
                 {
