@@ -88,6 +88,100 @@ internal static class RegexModel
         }
     }
 
+    private const int AnchoredLiteralOptionsMask =
+        OptExplicitCapture | OptCompiled | OptSingleline | OptCultureInvariant | OptNonBacktracking;
+
+    /// <summary>
+    /// A pattern made only of top-level alternatives of the form <c>[^|\A] literal [$|\z|\Z]</c> (literal text, with
+    /// metacharacters escaped by a backslash) is a plain string test: contains, prefix, suffix or equality. Giving the solver
+    /// those directly, rather than a <c>str.in_re</c> with <c>re.all</c> around each branch, lets it decide
+    /// comparisons with <c>StartsWith</c> and <c>EndsWith</c>. Returns false (and the caller uses the general
+    /// <c>str.in_re</c> model) for anything else: other options (IgnoreCase, Multiline, RightToLeft, ECMAScript, ...),
+    /// classes, groups, quantifiers, other escapes or anchors in the middle.
+    /// <paramref name="textTerm"/> is an SMT String term (the text, already known to be non-null).
+    /// </summary>
+    public static bool TryTranslateAnchoredLiterals(string pattern, int options, string textTerm, out string term)
+    {
+        term = string.Empty;
+        if ((options & ~AnchoredLiteralOptionsMask) != 0) return false;
+
+        var tests = new List<string>();
+        var pos = 0;
+        while (true)
+        {
+            var startAnchored = false;
+            if (pos < pattern.Length && pattern[pos] == '^')
+            {
+                startAnchored = true;
+                pos++;
+            }
+            else if (pos + 1 < pattern.Length && pattern[pos] == '\\' && pattern[pos + 1] == 'A')
+            {
+                startAnchored = true;
+                pos += 2;
+            }
+
+            var lit = new StringBuilder();
+            while (pos < pattern.Length)
+            {
+                var ch = pattern[pos];
+                if (ch == '\\')
+                {
+                    if (pos + 1 >= pattern.Length || !IsEscapableLiteral(pattern[pos + 1])) break;
+                    lit.Append(pattern[pos + 1]);
+                    pos += 2;
+                }
+                else if (IsPlainLiteral(ch))
+                {
+                    lit.Append(ch);
+                    pos++;
+                }
+                else
+                {
+                    break;
+                }
+            }
+
+            // 0 = no end anchor, 1 = $ or \Z (end, or before a final \n), 2 = \z (exact end)
+            var end = 0;
+            if (pos < pattern.Length && pattern[pos] == '$')
+            {
+                end = 1;
+                pos++;
+            }
+            else if (pos + 1 < pattern.Length && pattern[pos] == '\\' && (pattern[pos + 1] == 'Z' || pattern[pos + 1] == 'z'))
+            {
+                end = pattern[pos + 1] == 'z' ? 2 : 1;
+                pos += 2;
+            }
+
+            var text = lit.ToString();
+            var q = ContractExpressionTranslator.EscapeSmtString(text);
+            var qNl = ContractExpressionTranslator.EscapeSmtString(text + "\n");
+            tests.Add((startAnchored, end) switch
+            {
+                (false, 0) => $"(str.contains {textTerm} {q})",
+                (true, 0) => $"(str.prefixof {q} {textTerm})",
+                (false, 1) => $"(or (str.suffixof {q} {textTerm}) (str.suffixof {qNl} {textTerm}))",
+                (false, _) => $"(str.suffixof {q} {textTerm})",
+                (true, 1) => $"(or (= {textTerm} {q}) (= {textTerm} {qNl}))",
+                (true, _) => $"(= {textTerm} {q})",
+            });
+
+            if (pos == pattern.Length) break;
+            if (pattern[pos] != '|') return false;
+            pos++;
+        }
+
+        term = tests.Count == 1 ? tests[0] : $"(or {string.Join(" ", tests)})";
+        return true;
+    }
+
+    private static bool IsPlainLiteral(char ch) =>
+        ch >= ' ' && ch != 0x7F && "\\*+?|{}[]()^$.#".IndexOf(ch) < 0;
+
+    private static bool IsEscapableLiteral(char ch) => " \\*+?|{}[]()^$.#".IndexOf(ch) >= 0;
+
     private sealed class RegexTranslationException(string message) : Exception(message);
 
     private sealed class Parser

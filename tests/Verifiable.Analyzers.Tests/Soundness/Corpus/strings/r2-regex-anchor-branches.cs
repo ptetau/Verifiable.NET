@@ -1,6 +1,5 @@
 // Correct: in ^a|b$ the anchors bind per alternative; `$` also matches before a final "\n".
 // @expect: proved
-// @known-bug: a regex with two anchored alternatives (^a|b$) compared with StartsWith/EndsWith makes Z3 return unknown (VER103) instead of proving the right claim
 using System;
 using System.Text.RegularExpressions;
 using Verifiable.Contracts;

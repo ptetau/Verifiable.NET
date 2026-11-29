@@ -5577,8 +5577,13 @@ internal sealed partial class CfgSsaLowerer
         // Always emit path-guarded non-null check in all modes (implementation, spec, query, helper).
         EmitStringNonNullObligation(inputTerm, $"Input must be non-null for Regex.IsMatch in '{inv.Syntax}'", loc, gamma);
 
+        // Anchored literal alternatives (^a|b$) are decided directly as prefix/suffix/equality tests, which Z3 handles far better than str.in_re.
+        var textTerm = $"(str-text {inputTerm.Term})";
+        var matchTerm = RegexModel.TryTranslateAnchoredLiterals(pattern, options, textTerm, out var directTerm)
+            ? directTerm
+            : $"(str.in_re {textTerm} {smtRe})";
         result = new SmtTypedTerm(
-            $"(str.in_re (str-text {inputTerm.Term}) {smtRe})",
+            matchTerm,
             _compilation.GetSpecialType(SpecialType.System_Boolean));
         return true;
     }
