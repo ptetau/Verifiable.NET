@@ -2512,6 +2512,8 @@ internal sealed partial class CfgSsaLowerer
             }
             else if (SymbolEqualityComparer.Default.Equals(matched, subject.Type))
             {
+                if (_types.TryGetNullTerm(subject.Type, out var subjectNull))
+                    return $"(not (= {subject.Term} {subjectNull}))";
                 if (subject.Type.IsReferenceType && subject.Type.NullableAnnotation == NullableAnnotation.Annotated)
                 {
                     throw new ContractLoweringException($"Type pattern '{pattern.Syntax}' on possibly-null '{subject.Type.Name}' is not modeled; check for null first.");
@@ -2544,6 +2546,11 @@ internal sealed partial class CfgSsaLowerer
         {
             clauses.Add($"(not (= {subject.Term} opt-none-{optId}))");
             target = new SmtTypedTerm($"(opt-val-{optId} {subject.Term})", innerType!);
+        }
+        else if (_types.TryGetNullTerm(subject.Type, out var subjectNull))
+        {
+            // A property pattern never matches null.
+            clauses.Add($"(not (= {subject.Term} {subjectNull}))");
         }
 
         if (recPat.DeclaredSymbol is ILocalSymbol locSym)
@@ -4789,6 +4796,14 @@ internal sealed partial class CfgSsaLowerer
 
     private string GetOrDeclareNullRefTerm(ITypeSymbol type)
     {
+        // A modelled reference type has a null case of its own, distinct from every object (#150).
+        if (_types.TryGetNullTerm(type, out var nullTerm))
+        {
+            return nullTerm;
+        }
+
+        // Other reference types (arrays, type parameters) have an unbounded Int sort, so a constant cannot be forced
+        // onto a value that something else needs.
         var sort = _types.GetSort(type);
         var name = $"null_ref_{SmtTypeSystem.SymbolPart(sort)}";
         if (_declaredNullRefs.Add(name))
