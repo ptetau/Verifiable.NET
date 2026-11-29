@@ -21,7 +21,8 @@ To build without proofs on purpose (for example on a machine that only packs),
 set `<VerifiableAllowMissingZ3>true</VerifiableAllowMissingZ3>`. `VER104` then
 stays a warning, even under `TreatWarningsAsErrors` or `-warnaserror`.
 
-`[Verifiable]` code is sound by default. Anything that lowers a proof check (a
+`[Verifiable]` code is sound by default. Anything that lowers a proof check or
+another Verifiable error, such as a hole or a changed locked contract (a
 `<NoWarn>`, a `#pragma warning disable`, a `[SuppressMessage]`, an `.editorconfig`
 severity) is reported by `VER107`, and that report is a build **error**. A project
 that has to weaken a check on purpose, for example while migrating, sets
@@ -173,6 +174,62 @@ public static int Sum(int n)
 }
 ```
 
+### Totals (`Spec.Sum`)
+
+`Spec.Sum(start, end, k => term)` is the sum of `term` for every `int` index `k` with `start <= k < end`. There are three overloads, by the type of the term: `int`, `long` and `decimal`. A range with `end <= start` is empty and sums to `0`. Use it anywhere `Spec.ForAll` works: in `Spec.Requires`, `Spec.Ensures`, `Spec.LoopInvariant`, `[Invariant]` members, and in ordinary code. The term is a single-expression lambda that only reads, like the predicate of `Spec.ForAll`: a lambda of `Spec.ForAll`, `Spec.Exists`, `Spec.Sum` or a LINQ query that assigns or increments a variable (`k => last = k`) is a `VER101` error, because the prover reads the lambda as one formula and would lose the write.
+
+```csharp
+public static long Balance(ImmutableArray<long> entries)
+{
+    Spec.Requires(!entries.IsDefault && entries.Length <= 1000 &&
+        entries.All(e => e >= -1_000_000 && e <= 1_000_000), "Bounded ledger.");
+    Spec.Ensures<long>(r => r == Spec.Sum(0, entries.Length, k => entries[k]), "The balance is the sum of the entries.");
+    long total = 0;
+    for (var i = 0; i < entries.Length; i++)
+    {
+        Spec.LoopInvariant(i >= 0 && i <= entries.Length &&
+            total >= -1_000_000L * i && total <= 1_000_000L * i &&
+            total == Spec.Sum(0, i, k => entries[k]), "total is the sum of the entries before i.");
+        Spec.Decreases(entries.Length - i, "i goes up.");
+        total += entries[i];
+    }
+    return total;
+}
+```
+
+`LedgerEngine.SumEntrySides` and `LedgerEngine.ComputeTrialBalance` in the AccountingApp sample state their totals this way.
+
+**How it is proved.** Each distinct term gets its own function in Z3, defined by `sum(s, e) = 0` when `e <= s`, and otherwise `sum(s, e - 1) + term(e - 1)`. The definition is not a quantified axiom. At each place a sum is used, the analyzer states two steps of it (for `e` and for `e - 1`), or every step when both bounds are constants at most 64 apart. Z3 never unfolds a sum on its own, so there are no trigger loops and proofs stay fast. (Z3's recursive functions, `define-fun-rec`, were tried first. With a bounded length they unfolded sums hundreds of levels deep before finding one-step proofs, and the queries ran out of time.) One step is what a loop needs: from `total == Spec.Sum(0, i, ...)` it follows that `total + term(i) == Spec.Sum(0, i + 1, ...)`. An empty range is `0`, a range of one term is that term, and a short constant range is computed completely. A wrong total gives a `VER102` counterexample.
+
+**Updated sequences.** When a method sums a sequence and also its update (`entries.Add(x)` in a ledger's `Post`), a frame lemma links the two sums: over any range they are equal unless the two sequences differ at some index in it. Then the sum over the new entries below the old length is the old sum, and one step adds the new entry:
+
+```csharp
+public static Ledger Post(Ledger ledger, long amount)
+{
+    Spec.Requires(ledger is not null && !ledger.Entries.IsDefault && ledger.Entries.Length < 1000, "A ledger with room.");
+    Spec.Requires((decimal)ledger.Balance == Spec.Sum(0, ledger.Entries.Length, k => (decimal)ledger.Entries[k]), "Balanced.");
+    Spec.Requires(amount >= -1_000_000 && amount <= 1_000_000 && ledger.Balance >= -1_000_000_000 && ledger.Balance <= 1_000_000_000, "Bounded.");
+    Spec.Ensures<Ledger>(r => r is not null && !r.Entries.IsDefault &&
+        (decimal)r.Balance == Spec.Sum(0, r.Entries.Length, k => (decimal)r.Entries[k]), "Still balanced.");
+    return new Ledger(ledger.Entries.Add(amount), ledger.Balance + amount);
+}
+```
+
+The lemma is used for terms that read the sequence only at the index (`xs[k]`, `xs[k].Amount`).
+
+**What does not prove.** Facts that need induction over a range of unknown length are out of reach: `Spec.Sum(0, n, k => 1) == n`, `Spec.Sum(0, n, k => xs[k]) <= 100 * n`, splitting `[a, c)` into `[a, b)` and `[b, c)`, or taking the *first* term off. They fail with `VER102`, and the counterexample may hold only for the steps the analyzer stated, not for the real sum: read it as "not proved". Prove such a fact with a loop whose range grows at its end (`i` counts up from `start`, the invariant is about `Spec.Sum(start, i, ...)`), and keep the bounds you need in the invariant, as in the example. A loop that counts down, with an invariant about `Spec.Sum(i, end, ...)`, does not prove. Terms with multiplication of unknowns (`k => (long)k * k`) are nonlinear and often undecided (`VER103`).
+
+**Overflow.** At run time `Spec.Sum` returns the exact sum and throws `OverflowException` when that sum does not fit the result type. The partial sums never overflow on the way (`int` terms add up in a `long`, `long` terms in an `Int128`), so the order of the terms does not matter. The prover reads the sum as an exact integer (or, for `decimal`, an exact number) and checks, wherever `Spec.Sum` is evaluated, that it is within the range of the result type. That check is made in every arithmetic mode, also under `[UncheckedArithmetic]`, because `Spec.Sum` itself always checks, as `decimal` arithmetic does. If it fails, it is a `VER102` `Overflow`. Its result is never assumed to be in range, since that would make its own check pass by assumption. The term's own arithmetic is checked like the body of `Spec.ForAll`, for every `k` in the range.
+
+- **Widen the terms.** A range has fewer than 2^32 indices, so `int` terms of a `long` sum, and `int` or `long` terms of a `decimal` sum, can never overflow: there is nothing to check. Write `k => (long)xs[k]` or `k => (decimal)entries[k]`. For terms narrower than the result (`byte` terms of an `int` sum), the prover knows that `n` terms add up to at most `n` times the largest value, so a bound on the length is enough.
+- **Same-type sums** (`int` terms of an `int` sum) need the bound from somewhere else: usually a loop invariant that bounds the running total, as in the example.
+- **`decimal`.** The terms are added one by one with `decimal` `+`, in index order, exactly as a loop `total += term(k)` would, so the result and its rounding are the loop's. Only if a partial sum leaves the `decimal` range does `Spec.Sum` use the exact sum, rounded once, instead of throwing; it throws only when that exact sum is outside `decimal.MinValue..MaxValue`. As for `decimal` `+`, the prover's sum is exact and does not model rounding beyond 28-29 significant digits.
+
+**Limits.**
+- The term is a single-expression lambda.
+- `Spec.Sum` may be nested in `Spec.ForAll`, `Spec.Exists` and another `Spec.Sum` (for prefix sums: `Spec.ForAll(0, n, j => prefix[j] == Spec.Sum(0, j, k => xs[k]))`), but not inside the lambda of a LINQ query such as `xs.All(...)` (`VER101`). A sum nested in another sum's term gets no unfolding steps, so facts about it rarely prove.
+- Under `[CheckedArithmetic]` (bit-vectors) the sum's value is a bit-vector and its overflow check uses a separate exact sum, twice as wide. Loops prove with widened terms (`k => (long)(k % 2)` in a `long` sum), which need no check; the check of a same-type sum (`int` terms of an `int` sum) does not prove there, because nothing links the running total to the exact sum. Use the integer model (the default) for those.
+
 ---
 
 ### Writing contracts with helpers
@@ -207,7 +264,7 @@ Nullable expressions work in both the implementation and the contract. For `deci
 - **Enums & Closed-Domain Verification:** Every `enum` input automatically carries its underlying integral bounds (e.g. `0..255` for `byte`-backed enums), and checked/unchecked casts (including nullable targets and exact enum-to-`decimal` conversions) are modeled accurately. By default enums remain open to match C# runtime casting semantics; opt into closed-domain axioms (constraining non-`[Flags]` enums to declared members so newly added enum values surface missing branches as `VER102`) either project-wide via `<VerifiableClosedEnums>true</VerifiableClosedEnums>` or per enum with `[Verifiable] public enum OrderStatus { ... }`.
 - **Object-Initializer Projections, Write-Once Boundary DTOs & `[MapTo]`:** Pure single-expression helpers expand both positional record constructors (`new State(dto.A, dto.B)`) and object initializers (`new State { A = dto.A, B = dto.B }`). Constructing and immediately initializing an external mutable boundary DTO in a single `new TargetDto { ... }` expression is supported for field-level postconditions, while post-init mutation (`VER001`) and reference-identity `==`/`Equals` on non-record classes (`VER101`) remain rejected. To eliminate 1:1 projection boilerplate, apply `[MapTo(typeof(OrderState))]` (with optional `MethodName = "..."`) on a source DTO type to generate a `[Verifiable]` extension method (`dto.ToOrderState()`), or apply `[MapTo]` on a `static partial` mapper method (`public static partial OrderResponse ToResponse(OrderDto dto);`) when mapping external types. Missing fields or non-implicit type mismatches emit `VER203` (use `[InboundPort]` when validating raw primitives into `[TypeAlias<T>]`).
 - **`with` on records:** `x with { P = v }` copies every field of `x` except the ones named, on a `record struct` and on a sealed `record` class. It is refused with VER101 when the result may not be a plain copy: a record class that is not sealed (a derived record's copy constructor may copy more or change fields), one that declares its own copy constructor, or a possibly-null receiver (`T?`). The result of `with` on a record class is a new object, and object identity is not modelled (`ReferenceEquals` is refused with VER006).
-- **Conditional Contracts & Index Quantifiers (`Spec.Implies`, `Spec.EnsuresWhen`, `Spec.RequiresWhen`, `Spec.ForAll`, `Spec.Exists`):** Express conditional rules directly without `!cond || ...` boilerplate via `Spec.Implies(antecedent, consequent)`, `Spec.RequiresWhen(cond, req, because)`, and `Spec.EnsuresWhen<T>(cond, r => ..., because)` (or `Spec.EnsuresWhen(cond, post, because)`). State index-relational sequence properties directly with bounded quantifiers `Spec.ForAll(startInclusive, endExclusive, i => ...)` and `Spec.Exists(startInclusive, endExclusive, i => ...)`, including order-preservation proofs across `ImmutableArray<T>` / `ImmutableList<T>` `RemoveAt` and `Insert`.
+- **Conditional Contracts & Index Quantifiers (`Spec.Implies`, `Spec.EnsuresWhen`, `Spec.RequiresWhen`, `Spec.ForAll`, `Spec.Exists`):** Express conditional rules directly without `!cond || ...` boilerplate via `Spec.Implies(antecedent, consequent)`, `Spec.RequiresWhen(cond, req, because)`, and `Spec.EnsuresWhen<T>(cond, r => ..., because)` (or `Spec.EnsuresWhen(cond, post, because)`). State index-relational sequence properties directly with bounded quantifiers `Spec.ForAll(startInclusive, endExclusive, i => ...)` and `Spec.Exists(startInclusive, endExclusive, i => ...)`, including order-preservation proofs across `ImmutableArray<T>` / `ImmutableList<T>` `RemoveAt` and `Insert`. For totals, `Spec.Sum(startInclusive, endExclusive, k => ...)` (see Totals, above).
 - **Pure LINQ over Immutable Sequences & `[NonDefault]`:** `Any`, `All`, `Count`, `Where`, `Select`, and `GroupBy` uniqueness predicates (e.g. `items.GroupBy(i => i.CategoryId).Any(g => g.Count() > 1)` or `.All(g => g.Count() == 1)`) over `ImmutableList<T>`, `ImmutableArray<T>`, `IImmutableList<T>`, and `IReadOnlyList<T>` lower to quantified Z3 array formulas. `ImmutableArray<T>` models `IsDefault` distinctly from `Empty`, requiring non-default arrays on reads, `Add`/`SetItem`/`RemoveAt`/`Insert`, and LINQ queries. Eliminate repeated `!arr.IsDefault` boilerplate by annotating parameters, fields/properties, or returns with `[NonDefault]` (or enabling project-wide `<VerifiableNonDefaultImmutableArrays>true</VerifiableNonDefaultImmutableArrays>` / `.editorconfig` `verifiable.non_default_immutable_arrays = true`), which assumes incoming arrays are initialized and verifies call sites, constructors, and returns never supply `default(ImmutableArray<T>)`.
 - **Decimal Rounding & Pure Calendar Arithmetic:** `decimal.Round` / `Math.Round` (constant scale `0..28`, all `MidpointRounding` modes), `decimal.Truncate`, `decimal.Floor`, and `decimal.Ceiling` use exact linear integer/real constraints. Pure deterministic `DateOnly`, `DateTime`, `DateTimeOffset`, and `TimeSpan` operations (`AddDays`, `AddHours`, `AddMinutes`, `AddSeconds`, `AddMilliseconds`, `AddTicks`, `DayNumber`, `DayOfWeek`, `TotalSeconds`/`TotalHours`/`TotalDays`, subtraction, comparisons) are verified with automatic calendar-range and overflow checks, while ambient clock reads (`Now`, `UtcNow`, `Today`) continue to fail with `VER004`.
 
@@ -289,6 +346,8 @@ You rarely want to mark every individual helper method one by one. Scopes cascad
 
 Nearest attribute wins: a method `[Unverifiable]` overrides a class `[Verifiable]`, and a class `[Verifiable]` overrides `[assembly: VerifiableCandidate]`.
 
+**Generated code.** A file named `*.g.cs` or headed `// <auto-generated/>` is checked like any other: looking generated does not take code out of verification. Only two things are left out. The Verifiable generators' own output (the files Roslyn puts under `Verifiable.Generators/Verifiable.Generators.<Generator>/`, such as `*.Refined.g.cs` or `*.ValueTable.g.cs`) is not analysed; callers rely on its contracts. A `[GeneratedRegex]` member's generated body is modelled as the regex. Also, `[assembly: Verifiable]` does not cover code a tool marked `[GeneratedCode]` (the Regex and System.Text.Json generators' output, a test SDK's entry point): that code stays unverified, so verified code cannot call it (`VER006`). Put `[Verifiable]` on such a type to verify it.
+
 ---
 
 ## 8. Migrating legacy C# safely (`[VerifiableCandidate]` + CodeFixes)
@@ -363,7 +422,7 @@ Nearest attribute wins: a method `[Unverifiable]` overrides a class `[Verifiable
 | `VER104` | `Z3 SOLVER NOT FOUND` | Z3 binary missing (`scripts/install-z3.ps1` / `scripts/install-z3.sh`), so no proof was checked. Build error by default, because unchecked code must not pass as verified. To build without proofs on purpose, set `<VerifiableAllowMissingZ3>true</VerifiableAllowMissingZ3>` (downgrades it to a warning). |
 | `VER105` | `CONTRADICTORY PREMISES` | A proof rests on assumptions that cannot hold, so Z3 would "prove" any contract there. Reported at the method when no input satisfies all its assumptions (`Spec.Requires`, `[Invariant]`, `[TypeAlias<T>]`, callee guarantees, ...), listing the ones that clash with their clause IDs (`clause:` on a `Spec` call, `Clause =` on an attribute). This includes a method with nothing else to prove (only `Spec.Requires`, a `void` method) and one whose body is a `Spec.Hole`: preconditions that the rules of the parameter types rule out mean the method can never be called. Also reported at a type when no value satisfies all its own rules (`IsValid` of a `[TypeAlias<T>]` / `[Refined<T>]` type, its `[Invariant]` members, and the rules of its fields' types), even if no method uses it; a method that takes such a type is then not reported again when the type is `[Verifiable]` (every `[TypeAlias<T>]` type is). Also reported at a call when the callee's `Spec.Ensures` (or `[PureAxiom]`) cannot hold there, although the call is reachable: every goal after it on that path would be vacuous. Fix the conflicting rule. Dead branches and unreachable calls are not reported. Only the `Spec.Requires` calls in the leading contract block are entry preconditions; one inside a branch is a `VER101` error and is not assumed. |
 | `VER106` | `VACUITY CHECK UNDECIDED` | Warning. Z3 could not decide, within its fixed work budget, whether a method's assumptions, or a callee guarantee at one of its calls, can hold, so its proofs may be vacuous. Reported once per method, or at a type when Z3 cannot decide whether any value satisfies its rules. Simplify the contracts it relies on (non-linear arithmetic, quantifiers) or split it into helpers with their own contracts. |
-| `VER107` | `PROOF CHECK WEAKENED` | A setting lowers a proof check (`VER101`-`VER106`) below an error, so unproved code would build: `<NoWarn>` / `-nowarn`, a ruleset, `dotnet_diagnostic.VER10x.severity` (or a category or all-analyzer severity) in `.editorconfig` / `.globalconfig`, `#pragma warning disable`, or `[SuppressMessage]` / `[assembly: SuppressMessage]`. Reported once per setting, at the pragma or attribute, or without a location for project-wide settings. The message names the setting and how to undo it. Only checked in projects (and, for file-level settings, files) with `[Verifiable]` code. Default severity: `Error`; with `<VerifiableAllowWeakenedProofs>true</VerifiableAllowWeakenedProofs>` it is a `Warning`, so a project that weakens a check on purpose still lists every weakening. `VER104` as a warning under `VerifiableAllowMissingZ3` is the deliberate opt-out and is not reported. Limits: `VER107` itself can be switched off the same ways, and `<WarningsNotAsErrors>` only changes promotion, so it is not reported (see `docs/trusted-core.md`). |
+| `VER107` | `PROOF CHECK WEAKENED` | A setting lowers a proof check (`VER101`-`VER106`) or any other Verifiable error below an error, so unproved code would build. "Any other Verifiable error" means every ID whose descriptor's default severity is `Error` (the gatekeeper's `VER001`-`VER007`, migrations, clause and lock errors, holes `VER408`, `VER410`, the generators' `VER201`-`VER208`); the list is read from the descriptors, so a new error ID is covered. Warnings by design (`VER101`'s warning form, `VER403`, `VER411`) and suggestions stay yours to tune. The settings: `<NoWarn>` / `-nowarn`, a ruleset, `dotnet_diagnostic.<ID>.severity` (or a category or all-analyzer severity) in `.editorconfig` / `.globalconfig`, `#pragma warning disable`, or `[SuppressMessage]` / `[assembly: SuppressMessage]`. Reported once per setting, at the pragma or attribute, or without a location for project-wide settings. The message names the setting and how to undo it. Only checked in projects (and, for file-level settings, files) with `[Verifiable]` code. Default severity: `Error`; with `<VerifiableAllowWeakenedProofs>true</VerifiableAllowWeakenedProofs>` it is a `Warning`, so a project that weakens a check on purpose still lists every weakening. `VER104` as a warning under `VerifiableAllowMissingZ3` is the deliberate opt-out and is not reported. Limits: `VER107` itself can be switched off the same ways, and `<WarningsNotAsErrors>` only changes promotion, so it is not reported (see `docs/trusted-core.md`). |
 | `VER201` | `INVALID CONSTRAINED TYPE` | Type with `[TypeAlias<T>]` / `[Refined<T>]` is missing `readonly partial record struct` modifiers. |
 | `VER202` | `MISSING ISVALID PREDICATE` | Constrained struct is missing `public static bool IsValid(T value) => ...;`. |
 | `VER203` | `INVALID MAPTO PROJECTION` | `[MapTo]` declaration is malformed, missing a matching source member for a target field/parameter, or requires narrowing/validation (use `[InboundPort]` for `[TypeAlias<T>]` targets). |
@@ -409,7 +468,7 @@ Contracts follow the same rules. A `Spec.Requires`, `Spec.Ensures`, `Spec.LoopIn
 - Default mode: each such operation must be shown not to overflow, under the conditions where it is evaluated (`a && b` only evaluates `b` when `a` holds, so `x <= 1000 && x + x >= 0` is fine). A `Requires` of the method itself is checked under the clauses before it; a callee's `Requires` is checked at each call; an `Ensures` is checked at each return. A failure is a `VER102` `Overflow` on the contract.
 - `[UncheckedArithmetic]`: the contract wraps like the code, and the prover reasons about the wrapped value.
 - `[CheckedArithmetic]`: bit-vectors, as for code.
-- A quantifier variable `Spec.ForAll(lo, hi, i => ...)` is an `int` in `[lo, hi)`, and its body is checked the same way.
+- A quantifier variable `Spec.ForAll(lo, hi, i => ...)` is an `int` in `[lo, hi)`, and its body is checked the same way. So is the term of `Spec.Sum`; the sum itself must fit its type in every mode (see Totals, in section 3).
 
 ```csharp
 Spec.Requires(x >= 0 && x <= 1000, "Small inputs only.");   // without the bound: VER102 on `x + 1`
@@ -479,6 +538,8 @@ IDs must not be empty, must not contain whitespace, and must be unique; they are
 
 The NuGet package adds `verifiable.clauses.json` (and `verifiable.lock.json`) from the project folder to `AdditionalFiles` on its own, unless the project already lists a file of that name, so the `<AdditionalFiles>` line above is optional.
 
+**Only proved contracts count.** A contract counts as coverage only if the build proves it: it must be in `[Verifiable]` scope, not on an `[Unverifiable]` or `[VerifiableCandidate]` member and not in unmarked code. A clause named only by an unproved contract is `VER402`. `[TypeAlias]` and `[Refined]` types always count (their generator makes them `[Verifiable]`), and so does `[Clause]` (a link to a spec sentence, with nothing to prove); `[Invariant]` follows the scope of the type it sits on.
+
 **Limits.** `VER402` counts constructs in the current project only. A clause covered in another project must be listed only in that project's manifest. Generated code is not checked.
 
 **The JSON report.** Analyzers cannot write files, so the report comes from the query tool:
@@ -487,7 +548,7 @@ The NuGet package adds `verifiable.clauses.json` (and `verifiable.lock.json`) fr
 verifiable-query clauses <project-or-dir> [--manifest verifiable.clauses.json] [--out clauses.json]
 ```
 
-It prints `{ "clauses": [ { "id", "text", "constructs": [ { "kind", "symbol", "because", "file", "line" } ] } ], "unknownClauses", "uncoveredClauses", "unfilledClauses", "constructsWithoutClause", "technical" (same shape as a construct: the `Spec.Technical` contracts), "invalidClauses" }`, sorted by ID, then symbol, then line. Without `--manifest` it uses `verifiable.clauses.json` in the project folder if there is one. Exit code `0` when every clause is covered and none is unknown or invalid, `1` otherwise, `3` for a load error or malformed manifest.
+It prints `{ "clauses": [ { "id", "text", "constructs": [ { "kind", "symbol", "because", "file", "line" } ] } ], "unknownClauses", "uncoveredClauses", "unfilledClauses", "constructsWithoutClause", "technical" (same shape as a construct: the `Spec.Technical` contracts), "unchecked" (same shape: contracts that name a clause but are never proved, so they do not count as coverage), "invalidClauses" }`, sorted by ID, then symbol, then line. Without `--manifest` it uses `verifiable.clauses.json` in the project folder if there is one. Exit code `0` when every clause is covered and none is unknown or invalid, `1` otherwise, `3` for a load error or malformed manifest.
 
 ### Contract lock
 
@@ -537,7 +598,7 @@ Without `--check` it writes the lock for every member that has a contract (sorte
 
 **Format 1 locks.** Format 2 hashes cover more than format 1 hashes did (helpers, constants, checking attributes), so the two cannot be compared. A format 1 lock gives one `VER407` (and exit `3` from `lock --check` or `lock --symbols`) instead of a `VER405` for every entry. Check that the locked contracts and the helpers they use are still the approved ones, then rewrite the whole file with `verifiable-query lock <project>`.
 
-**Limits.** The lock is only as strong as who can write it: keep `verifiable.lock.json` out of the body author's reach (for example a CODEOWNERS rule). The CLI skips generated-looking files (`.g.cs`, `<auto-generated>`) when listing members to lock. The match of `Spec.*` calls is syntactic (`Spec.Requires(...)`, `Verifiable.Contracts.Spec.Requires(...)`).
+**Limits.** The lock is only as strong as who can write it: keep `verifiable.lock.json` out of the body author's reach (for example a CODEOWNERS rule). The CLI lists members in every source file except the Verifiable generators' own output; a hand-written `*.g.cs` or `<auto-generated>` file is not skipped. The match of `Spec.*` calls is syntactic (`Spec.Requires(...)`, `Verifiable.Contracts.Spec.Requires(...)`).
 ### Holes: bodies not written yet
 
 A hole marks a body the LLM still has to write. `throw new NotImplementedException()` breaks the no-throw rule, and an empty body gives a misleading proof failure; a hole does neither:
@@ -594,6 +655,8 @@ The format is **`verifiable-query/export@1`**, described by the JSON Schema [`do
 
 **Entries** (`contracts`) are sorted by `symbol`, then `file`, `line` and `kind`. Each has `symbol` (`Type.Member(param types)` for a method contract, `Type` for a type rule, `Type.Member` for an invariant), `kind`, `clause`, `reason` (the `because` or description text), `text` (the contract as written, on one line), `result` (the name an `Ensures` lambda gives the return value), `guard`, `expr`, `file` and `line` (1-based). `clause`, `reason`, `result` and `guard` are `null` when absent.
 
+**Dependencies.** A contract whose meaning depends on more than its text has an optional `dependencies` array (omitted when empty): `{kind: "constant", name, type, value}` for a source constant it names, `{kind: "helper", name, params, text, body, dependencies}` for a helper it calls (`body` is the expression tree when the helper is a single expression, else `null`), and `{kind: "valueTable", name, text}` for a `[ValueTable]` lookup (`text` is the rows). `verifiable-query impact` uses them to compare what contracts mean, not only what they say.
+
 | `kind` | `expr` is | `guard` is |
 | --- | --- | --- |
 | `requires`, `ensures` | the condition (for `Ensures<T>(r => ...)` the lambda body, with `r` as `result`) | the condition of `RequiresWhen` / `EnsuresWhen`, else `null` |
@@ -611,7 +674,7 @@ The format is **`verifiable-query/export@1`**, described by the JSON Schema [`do
 | `isNull`, `notNull` | `operand` | `x is null`, `x is not null` |
 | `cast` | `operand` | `(T)x` (`type` is the target type) |
 | `cond` | `test`, `then`, `else` | `a ? b : c` |
-| `forall`, `exists` | `variable`, `from`, `to`, `body` | `Spec.ForAll(from, to, variable => body)`; `from` inclusive, `to` exclusive |
+| `forall`, `exists`, `sum` | `variable`, `from`, `to`, `body` | `Spec.ForAll(from, to, variable => body)` (or `Spec.Exists`, `Spec.Sum`); `from` inclusive, `to` exclusive |
 | `lambda` | `variable`, `body` | `x => body`, such as the predicate of `items.Count(x => ...)` (a call argument) |
 | `member` | `name`, `target` | `target.Name` |
 | `index` | `target`, `index` | `xs[i]` |

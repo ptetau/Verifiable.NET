@@ -245,7 +245,7 @@ internal static class ContractDependencies
                 refs = refs.Concat(impl.DeclaringSyntaxReferences);
             }
             return refs
-                .Where(r => _trees.Contains(r.SyntaxTree) && !ClauseCatalog.IsGeneratedFile(r.SyntaxTree))
+                .Where(r => _trees.Contains(r.SyntaxTree) && !VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(r.SyntaxTree))
                 .Select(r => r.GetSyntax())
                 .ToList();
         }
@@ -458,7 +458,7 @@ internal static class ContractDependencies
     /// marks the alias <c>[Verifiable]</c>), and the CLI, the build and a test harness need not run the same generators.
     /// </summary>
     private static bool IsHandWritten(AttributeData a) =>
-        a.ApplicationSyntaxReference?.SyntaxTree is not { } tree || !ClauseCatalog.IsGeneratedFile(tree);
+        a.ApplicationSyntaxReference?.SyntaxTree is not { } tree || !VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(tree);
 
     private static bool IsScopeAttribute(AttributeData a) =>
         a.AttributeClass?.ToDisplayString() is { } n && ScopeAttributes.Contains(n);

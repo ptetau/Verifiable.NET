@@ -35,6 +35,7 @@
     <Compile Include="..\Verifiable.Analyzers\**\*.cs"
              Exclude="..\Verifiable.Analyzers\obj\**;..\Verifiable.Analyzers\bin\**"
              Link="Analyzer\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="..\Verifiable.Generators\GeneratorDescriptors.cs" Link="Analyzer\Shared\GeneratorDescriptors.cs" />
     <Using Include="Verifiable.Analyzers.KernelShim.Spec" Alias="Spec" />
     <Using Include="Verifiable.Analyzers.KernelShim.VerifiableAttribute" Alias="VerifiableAttribute" />
   </ItemGroup>

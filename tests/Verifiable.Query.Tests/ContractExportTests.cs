@@ -47,6 +47,7 @@ public sealed class ContractExportTests
             {
                 Spec.Requires(!xs.IsDefault && xs.Length <= 100 && Spec.ForAll(0, xs.Length, i => xs[i] >= 0 && xs[i] <= 1000), "Small non-negative values.");
                 Spec.Ensures<int>(r => r >= 0, "Sums of non-negatives are non-negative.");
+                Spec.Ensures<int>(r => r == Spec.Sum(0, xs.Length, k => xs[k]), "The total of the values.");
                 var total = 0;
                 for (var i = 0; i < xs.Length; i++)
                 {
@@ -123,6 +124,14 @@ public sealed class ContractExportTests
         Assert.Equal("forall", forall.GetProperty("op").GetString());
         Assert.Equal("i", forall.GetProperty("variable").GetString());
         Assert.Equal("index", forall.GetProperty("body").GetProperty("left").GetProperty("left").GetProperty("op").GetString());
+
+        var sum = all.Single(c => c.GetProperty("reason").GetString() == "The total of the values.").GetProperty("expr").GetProperty("right");
+        Assert.Equal("sum", sum.GetProperty("op").GetString());
+        Assert.Equal("int", sum.GetProperty("type").GetString());
+        Assert.Equal("k", sum.GetProperty("variable").GetString());
+        Assert.Equal("const", sum.GetProperty("from").GetProperty("op").GetString());
+        Assert.Equal("member", sum.GetProperty("to").GetProperty("op").GetString());
+        Assert.Equal("index", sum.GetProperty("body").GetProperty("op").GetString());
     }
 
     [Fact]
