@@ -85,8 +85,18 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
 
             compilationCtx.RegisterOperationBlockAction(opCtx =>
             {
-                if (opCtx.OwningSymbol is not IMethodSymbol method) return;
-                if (VerifiableSymbolHelpers.IsSynthesizedRecordMember(method) ||
+                // An instance field or property initializer runs as part of construction, so it is checked like a
+                // constructor body: in the primary constructor, whose parameters it may read, or another one (#108).
+                var initializer = opCtx.OwningSymbol is IFieldSymbol or IPropertySymbol;
+                if ((initializer ? InitializingConstructor(opCtx) : opCtx.OwningSymbol) is not IMethodSymbol method) return;
+                if (initializer &&
+                    (VerifiableSymbolHelpers.IsExemptGeneratedCode(opCtx.OwningSymbol) ||
+                     VerifiableSymbolHelpers.GetScope(opCtx.OwningSymbol) != VerificationScope.Verifiable))
+                {
+                    return;
+                }
+
+                if (!initializer && VerifiableSymbolHelpers.IsSynthesizedRecordMember(method) ||
                     VerifiableSymbolHelpers.IsExemptGeneratedCode(method) ||
                     VerifiableSymbolHelpers.HasAttribute(method, VerifiableSymbolHelpers.PureAxiomAttr) ||
                     VerifiableSymbolHelpers.TryGetGeneratedRegexAttribute(method, out _, out _))
@@ -104,14 +114,14 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
                     return;
                 }
 
-                MisplacedPreconditions.Report(opCtx, method);
+                if (!initializer) MisplacedPreconditions.Report(opCtx, method);
 
-                if (requireOneAnswer && OneAnswerCheck.IsCandidate(method))
+                if (!initializer && requireOneAnswer && OneAnswerCheck.IsCandidate(method))
                 {
                     ReportOneAnswer(opCtx, method, msbuildZ3Path, closedEnums, globalNonDefaultImmArr);
                 }
 
-                if (method.IsOverride &&
+                if (!initializer && method.IsOverride &&
                     CfgSsaLowerer.FindContractedOverriddenMethod(opCtx.Compilation, method) is { } contractedBase)
                 {
                     opCtx.ReportDiagnostic(OverrideOfContractedMethodError(method, contractedBase));
@@ -149,7 +159,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
 
                 foreach (var block in opCtx.OperationBlocks)
                 {
-                    if (block is IBlockOperation or IMethodBodyOperation or IConstructorBodyOperation)
+                    if (IsLoweredBlock(block))
                     {
                         var cfg = opCtx.GetControlFlowGraph(block);
                         try
@@ -347,6 +357,35 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>
+    /// The operation blocks of a method that are lowered: its body (whose graph includes a constructor's
+    /// <c>: base(...)</c> or <c>: this(...)</c> call), or, for a primary constructor, which has no body, the call of the
+    /// base constructor in the type's base list (<c>record D() : Base(0)</c>), so its arguments are checked against that
+    /// constructor's preconditions like any other call (#108).
+    /// </summary>
+    internal static bool IsLoweredBlock(IOperation block) =>
+        block is IBlockOperation or IMethodBodyOperation or IConstructorBodyOperation ||
+        block is IFieldInitializerOperation { InitializedFields.Length: > 0 } or IPropertyInitializerOperation ||
+        block is IInvocationOperation { Syntax: Microsoft.CodeAnalysis.CSharp.Syntax.PrimaryConstructorBaseTypeSyntax };
+
+    /// <summary>
+    /// The constructor an instance field or property initializer is checked in: the primary constructor, whose
+    /// parameters it may read, or else the type's first instance constructor (an initializer cannot read the
+    /// parameters of any other). Null for a static member or one with no initializer here.
+    /// </summary>
+    private static IMethodSymbol? InitializingConstructor(OperationBlockAnalysisContext opCtx)
+    {
+        if (opCtx.OwningSymbol is not { IsStatic: false, ContainingType: { } type } ||
+            !opCtx.OperationBlocks.Any(b => b is IFieldInitializerOperation or IPropertyInitializerOperation))
+        {
+            return null;
+        }
+
+        return type.InstanceConstructors.FirstOrDefault(c =>
+                   c.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax) ??
+               type.InstanceConstructors.FirstOrDefault(c => !c.IsImplicitlyDeclared || c.Parameters.Length == 0);
+    }
+
+    /// <summary>
     /// The entry check of <see cref="VacuityCheck.CheckEntry"/> for a method whose body is not lowered (a <c>Spec.Hole</c>).
     /// </summary>
     private static void CheckEntryOnly(
@@ -358,7 +397,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
         string? sourceFilePath,
         TypeRuleChecks typeChecks)
     {
-        var body = opCtx.OperationBlocks.FirstOrDefault(b => b is IBlockOperation or IMethodBodyOperation or IConstructorBodyOperation);
+        var body = opCtx.OperationBlocks.FirstOrDefault(IsLoweredBlock);
         if (body is null) return;
 
         var lowerer = new CfgSsaLowerer(opCtx.Compilation, method, closedEnums: closedEnums, nonDefaultImmutableArrays: nonDefaultImmArr);
@@ -620,7 +659,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
         /// <summary>Lowers the method's entry again with named premises, so an unsat core can say which assumptions clash.</summary>
         private CfgSsaLowerer? TrackedEntry()
         {
-            var body = opCtx.OperationBlocks.FirstOrDefault(b => b is IBlockOperation or IMethodBodyOperation or IConstructorBodyOperation);
+            var body = opCtx.OperationBlocks.FirstOrDefault(IsLoweredBlock);
             if (body is null) return null;
 
             _tracking = new CfgSsaLowerer(
@@ -647,7 +686,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
             _trackedObligations = new List<ProofObligation>();
             foreach (var block in opCtx.OperationBlocks)
             {
-                if (block is IBlockOperation or IMethodBodyOperation or IConstructorBodyOperation)
+                if (IsLoweredBlock(block))
                 {
                     _trackedObligations.AddRange(_tracking.Lower(opCtx.GetControlFlowGraph(block), opCtx.OperationBlocks).Obligations);
                 }

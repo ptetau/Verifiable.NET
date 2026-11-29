@@ -768,23 +768,10 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
             return;
         }
 
+        // A primary constructor's base call (`record D() : Base(0)`) is a call like any other: with the preconditions
+        // exported it is proved against them (#108), and without them it is refused here.
         if (!Smt.CrossAssemblyContractCache.TryGetUnexportedPrecondition(context.Compilation, callee, out var reason))
         {
-            // The arguments a primary constructor passes to its base constructor are not checked against that
-            // constructor's preconditions. Constructors of other assemblies export them now (#104), so such a call
-            // is refused rather than left unchecked.
-            if (op is IInvocationOperation { Syntax: PrimaryConstructorBaseTypeSyntax } &&
-                callee.MethodKind == MethodKind.Constructor &&
-                Smt.CrossAssemblyContractCache.HasRequires(context.Compilation, callee))
-            {
-                context.ReportDiagnostic(VerifiableDescriptors.CreateScoped(
-                    VerifiableDescriptors.UnverifiedCallOrDynamic,
-                    op.Syntax.GetLocation(),
-                    isCandidate,
-                    ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER006_PrimaryBaseCall"),
-                    $"{callee.ContainingType?.Name}(...)"));
-            }
-
             return;
         }
 
