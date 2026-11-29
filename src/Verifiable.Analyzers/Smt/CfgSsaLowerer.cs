@@ -1929,6 +1929,15 @@ internal sealed partial class CfgSsaLowerer
                     ThrowIfOpenSequence(inner.Type, $"The cast '{conv.Syntax}'");
                 }
                 if (conv.Conversion.IsUserDefined &&
+                    conv.OperatorMethod?.OriginalDefinition.GetDocumentationCommentId() == "M:System.DateTimeOffset.op_Implicit(System.DateTime)~System.DateTimeOffset")
+                {
+                    // The offset of a DateTime of kind Local or Unspecified is the local time zone's, and the conversion throws
+                    // ArgumentOutOfRangeException near the ends of the range, in a zone that has an offset. The model of DateTime has
+                    // no kind and no zone, so neither the offset nor the throw can be stated (#131).
+                    throw new ContractLoweringException(
+                        $"'{conv.Syntax}' converts a DateTime to a DateTimeOffset: its offset is the local time zone's and it throws near the ends of the range in some zones, which the prover does not model. Build the value with 'new DateTimeOffset(...)' or 'DateTimeOffset.UnixEpoch.Add(...)'.");
+                }
+                if (conv.Conversion.IsUserDefined &&
                     TryLowerUserOperator(conv.OperatorMethod, new[] { inner }, gamma, conv.Syntax.GetLocation(), emitObligations, inlineDepth, out var userConv))
                 {
                     return userConv;
@@ -3787,8 +3796,12 @@ internal sealed partial class CfgSsaLowerer
         }
 
         var recvTerm = inv.Instance is not null ? LowerExpression(inv.Instance, gamma, env, emitObligations, inlineDepth) : null;
-        if (recvTerm is not null && _types.TryGetNullTerm(recvTerm.Type, out _))
+        if (recvTerm is not null)
         {
+            // Every call on a reference-typed receiver, including the collection branches below that return early: a null
+            // receiver throws NullReferenceException. (A collection has no null case of its own: CheckReceiverNotNull
+            // compares it with a null constant when its annotations say it may be null. An ImmutableArray is a struct;
+            // its "null" is default, checked per operation by EmitImmutableArrayNonDefaultObligation.)
             CheckReceiverNotNull(recvTerm, inv.Instance, inv.Syntax, "Call", gamma, emitObligations);
         }
         if (recvTerm is not null) ThrowIfOpenSequence(recvTerm.Type, $"'{inv.Syntax}'");
@@ -4185,11 +4198,6 @@ internal sealed partial class CfgSsaLowerer
             return new SmtTypedTerm(SymbolEqualityComparer.Default.Equals(recvTerm.Type, argValues[0].Type)
                 ? EqualityTerm(l, r, recvTerm.Type)
                 : $"(= {l} {r})", _compilation.GetSpecialType(SpecialType.System_Boolean));
-        }
-
-        if (inv.Instance is not null && recvTerm is not null && !_types.TryGetNullTerm(recvTerm.Type, out _))
-        {
-            CheckReceiverNotNull(recvTerm, inv.Instance, inv.Syntax, "Call", gamma, emitObligations);
         }
 
         if (inv.Instance is not null && !method.IsStatic && inv.IsVirtual)

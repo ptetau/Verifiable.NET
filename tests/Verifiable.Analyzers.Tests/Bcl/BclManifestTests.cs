@@ -1,0 +1,282 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Text;
+using System.Threading.Tasks;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Verifiable.Analyzers.Bcl;
+using Xunit;
+
+namespace Verifiable.Analyzers.Tests.Bcl;
+
+/// <summary>
+/// Issue #131, step A1: the manifest of the framework members the analyzers model (<c>src/Verifiable.Analyzers/Bcl/BclManifest.cs</c>)
+/// agrees with the reference assemblies, with the A0 snapshot (<c>bcl-trusted-today.txt</c>), and with the runtime: every
+/// <c>Throws</c> witness throws what it says, and the analyzer rejects it unless the entry says the lowerer checks nothing.
+/// Set <c>VERIFIABLE_BCL_WITNESS_DIR</c> to a folder to also write the witnesses as a program (<c>witnesses.dll</c>) that can be run
+/// on another runtime: <c>dotnet exec --runtimeconfig witnesses.runtimeconfig.json --fx-version 11.0.0 witnesses.dll</c>.
+/// </summary>
+public class BclManifestTests
+{
+    /// <summary>
+    /// Members the snapshot marks as accepted by the gatekeeper and modelled (or opaque) by the lowerer that the manifest leaves out.
+    /// Each needs a reason. There are none: the manifest lists every one of them (members that are modelled wrongly or throw
+    /// unchecked are listed with a <see cref="BclObligationKind.None"/> throw, not left out).
+    /// </summary>
+    private static readonly Dictionary<string, string> Exclusions = new(StringComparer.Ordinal);
+
+    private sealed record SnapshotRow(string DocId, bool Accepted, bool Modelled, bool Opaque);
+
+    private static string SnapshotPath([CallerFilePath] string thisFile = "") =>
+        Path.Combine(Path.GetDirectoryName(thisFile)!, "bcl-trusted-today.txt");
+
+    private static List<SnapshotRow> ReadSnapshot()
+    {
+        var rows = new List<SnapshotRow>();
+        foreach (var line in File.ReadAllLines(SnapshotPath()))
+        {
+            if (line.Length == 0 || line[0] == '#') continue;
+            var c = line.Split('\t');
+            var lowerer = c[2];
+            var literal = c[3] == "same" ? lowerer : c[3];
+            rows.Add(new SnapshotRow(c[0], c[1] == "accepted", lowerer == "modelled" || literal == "modelled",
+                lowerer == "opaque" || literal == "opaque"));
+        }
+
+        return rows;
+    }
+
+    private static CSharpCompilation ReferenceCompilation() => CSharpCompilation.Create("BclRefs", references: BclMemberProbe.LoadReferences(),
+        options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+    [Fact]
+    public void EveryDocId_ResolvesToExactlyOneMember()
+    {
+        var compilation = ReferenceCompilation();
+        var problems = new List<string>();
+        foreach (var entry in BclManifest.Entries)
+        {
+            var found = DocumentationCommentId.GetSymbolsForDeclarationId(entry.DocId, compilation);
+            if (found.Length == 1) continue;
+            // A struct with no constructor of its own: `new S()` is the all-zero value; the ID names the struct's implicit constructor.
+            if (found.Length == 0 && entry.DocId.EndsWith(".#ctor", StringComparison.Ordinal) &&
+                DocumentationCommentId.GetSymbolsForDeclarationId("T:" + entry.DocId[2..^6], compilation) is [INamedTypeSymbol { IsValueType: true } type] &&
+                BclManifest.KeyOfDefaultConstruction(type) == entry.DocId)
+            {
+                continue;
+            }
+
+            problems.Add($"{entry.DocId}: {found.Length} members");
+        }
+
+        Assert.True(problems.Count == 0, string.Join("\n", problems));
+    }
+
+    [Fact]
+    public void DocIds_AreUnique_AndKeyOfAgreesWithThem()
+    {
+        Assert.Equal(BclManifest.Entries.Count, BclManifest.Entries.Select(e => e.DocId).Distinct(StringComparer.Ordinal).Count());
+        var compilation = ReferenceCompilation();
+        foreach (var entry in BclManifest.Entries)
+        {
+            foreach (var symbol in DocumentationCommentId.GetSymbolsForDeclarationId(entry.DocId, compilation))
+            {
+                Assert.Equal(entry.DocId, BclManifest.KeyOf(symbol));
+                Assert.Same(entry, BclManifest.Find(symbol));
+                if (symbol is IPropertySymbol { GetMethod: { } getter })
+                {
+                    Assert.Equal(entry.DocId, BclManifest.KeyOf(getter));
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void KeyOf_UsesTheDefinition_OfAnExtensionCalledAsInstanceAndOfAConstructedMember()
+    {
+        var tree = CSharpSyntaxTree.ParseText("""
+            using System.Collections.Immutable; using System.Linq;
+            class C { bool M(ImmutableArray<int> a, ImmutableList<int> l) { var x = a.Any(); var y = l.Count; return x; } }
+            """);
+        var compilation = CSharpCompilation.Create("K", [tree], BclMemberProbe.LoadReferences());
+        var model = compilation.GetSemanticModel(tree);
+        var calls = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Select(i => model.GetSymbolInfo(i).Symbol!).ToList();
+        Assert.Equal("M:System.Linq.ImmutableArrayExtensions.Any``1(System.Collections.Immutable.ImmutableArray{``0})", BclManifest.KeyOf(calls.Single()));
+        var count = tree.GetRoot().DescendantNodes().OfType<MemberAccessExpressionSyntax>().Single(m => m.Name.Identifier.Text == "Count");
+        Assert.Equal("P:System.Collections.Immutable.ImmutableList`1.Count", BclManifest.KeyOf(model.GetSymbolInfo(count).Symbol!));
+        Assert.Null(BclManifest.KeyOf(compilation.GetSpecialType(SpecialType.System_Int32)));
+    }
+
+    [Fact]
+    public void Manifest_IsASubsetOfWhatTheSnapshotAccepts_AndModelsOrKeepsOpaque()
+    {
+        var snapshot = ReadSnapshot().ToDictionary(r => r.DocId, StringComparer.Ordinal);
+        var problems = new List<string>();
+        foreach (var entry in BclManifest.Entries)
+        {
+            if (!snapshot.TryGetValue(entry.DocId, out var row)) { problems.Add($"{entry.DocId}: not in the snapshot"); continue; }
+            if (!row.Accepted) problems.Add($"{entry.DocId}: the gatekeeper does not accept it");
+            if (!row.Modelled && !row.Opaque) problems.Add($"{entry.DocId}: the lowerer neither models it nor keeps it opaque");
+            if ((entry.Model == BclModel.Opaque) != (!row.Modelled && row.Opaque))
+                problems.Add($"{entry.DocId}: {entry.Model}, but the snapshot says modelled={row.Modelled} opaque={row.Opaque}");
+            if (entry.Model == BclModel.Opaque && (entry.Use != BclUse.Code || entry.Throws.Any(t => t.Obligation != BclObligationKind.None)))
+                problems.Add($"{entry.DocId}: an opaque member is for code only, and total (or its throw is listed as unchecked)");
+        }
+
+        Assert.True(problems.Count == 0, string.Join("\n", problems));
+    }
+
+    [Fact]
+    public void EveryAcceptedAndModelledMember_IsInTheManifest_OrExcludedWithAReason()
+    {
+        var missing = ReadSnapshot()
+            .Where(r => r.Accepted && (r.Modelled || r.Opaque) && !BclManifest.TryGet(r.DocId, out _) && !Exclusions.ContainsKey(r.DocId))
+            .Select(r => r.DocId).ToList();
+        Assert.True(missing.Count == 0, "Not in the manifest and not excluded:\n" + string.Join("\n", missing));
+        Assert.All(Exclusions, e => Assert.False(string.IsNullOrWhiteSpace(e.Value)));
+        Assert.All(Exclusions.Keys, k => Assert.False(BclManifest.TryGet(k, out _), $"{k} is excluded and listed"));
+    }
+
+    [Fact]
+    public void EveryEntry_IsWellFormed()
+    {
+        foreach (var e in BclManifest.Entries)
+        {
+            Assert.False(string.IsNullOrWhiteSpace(e.Area), e.DocId);
+            Assert.Contains(e.Use, new[] { BclUse.Code, BclUse.Spec, BclUse.Both });
+            foreach (var t in e.Throws)
+            {
+                Assert.False(string.IsNullOrWhiteSpace(t.Witness), e.DocId);
+                if (t.Obligation == BclObligationKind.Gate) Assert.False(string.IsNullOrWhiteSpace(e.ArgumentGate), $"{e.DocId} has a Gate throw but no ArgumentGate");
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------
+    // Witnesses
+
+    private sealed record Witness(int Id, string DocId, BclThrow Throw);
+
+    private static List<Witness> Witnesses() =>
+        BclManifest.Entries.SelectMany(e => e.Throws.Select(t => (e, t))).Select((p, i) => new Witness(i, p.e.DocId, p.t)).ToList();
+
+    private const string Usings = "using System; using System.Collections.Generic; using System.Collections.Immutable; using System.Linq; using System.Text.RegularExpressions;\n";
+
+    private static string RuntimeSource(List<Witness> witnesses)
+    {
+        var sb = new StringBuilder(Usings);
+        sb.AppendLine("#pragma warning disable");
+        sb.AppendLine("public static class Witnesses {");
+        foreach (var w in witnesses) sb.AppendLine($"  public static void W{w.Id}() {{ {w.Throw.Witness} }}");
+        sb.AppendLine("  public static int Main(string[] args) {");
+        sb.AppendLine("    var failures = 0;");
+        sb.AppendLine("    foreach (var m in typeof(Witnesses).GetMethods().Where(m => m.Name.StartsWith(\"W\") && m.GetParameters().Length == 0)) {");
+        sb.AppendLine("      string result = \"none\";");
+        sb.AppendLine("      try { m.Invoke(null, null); } catch (System.Reflection.TargetInvocationException e) { result = e.InnerException.GetType().FullName; } catch (Exception e) { result = e.GetType().FullName; }");
+        sb.AppendLine("      Console.WriteLine(m.Name + \"\\t\" + result);");
+        sb.AppendLine("    }");
+        sb.AppendLine("    return failures;");
+        sb.AppendLine("  }");
+        sb.AppendLine("}");
+        return sb.ToString();
+    }
+
+    private static byte[] CompileWitnesses(List<Witness> witnesses)
+    {
+        var compilation = CSharpCompilation.Create("witnesses", [CSharpSyntaxTree.ParseText(RuntimeSource(witnesses))],
+            BclMemberProbe.LoadReferences(), new CSharpCompilationOptions(OutputKind.ConsoleApplication, allowUnsafe: false));
+        using var stream = new MemoryStream();
+        var result = compilation.Emit(stream);
+        Assert.True(result.Success, string.Join("\n", result.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Select(d =>
+            $"{d.GetMessage()}  [{witnesses.ElementAtOrDefault(Math.Max(0, d.Location.GetLineSpan().StartLinePosition.Line - 3))?.DocId}]")));
+        return stream.ToArray();
+    }
+
+    [Fact]
+    public void EveryWitness_ThrowsTheNamedException_OnTheTestRuntime()
+    {
+        var witnesses = Witnesses();
+        var bytes = CompileWitnesses(witnesses);
+
+        if (Environment.GetEnvironmentVariable("VERIFIABLE_BCL_WITNESS_DIR") is { Length: > 0 } dir)
+        {
+            Directory.CreateDirectory(dir);
+            File.WriteAllBytes(Path.Combine(dir, "witnesses.dll"), bytes);
+            File.WriteAllText(Path.Combine(dir, "witnesses.runtimeconfig.json"),
+                "{\"runtimeOptions\":{\"tfm\":\"net8.0\",\"framework\":{\"name\":\"Microsoft.NETCore.App\",\"version\":\"8.0.0\"},\"rollForward\":\"Major\"}}");
+        }
+
+        var assembly = Assembly.Load(bytes);
+        var type = assembly.GetType("Witnesses")!;
+        var problems = new List<string>();
+        foreach (var w in witnesses)
+        {
+            string actual = "none";
+            try { type.GetMethod("W" + w.Id)!.Invoke(null, null); }
+            catch (TargetInvocationException e) { actual = e.InnerException!.GetType().FullName!; }
+            var expected = Type.GetType(w.Throw.ClrException + ", System.Private.CoreLib") ?? Type.GetType(w.Throw.ClrException + ", System.Collections")
+                ?? Type.GetType(w.Throw.ClrException)!;
+            var thrown = actual == "none" ? null : Type.GetType(actual + ", System.Private.CoreLib") ?? Type.GetType(actual + ", System.Text.RegularExpressions") ?? Type.GetType(actual);
+            if (thrown is null || !expected.IsAssignableFrom(thrown))
+                problems.Add($"{w.DocId}: expected {w.Throw.ClrException}, got {actual}: {w.Throw.Witness}");
+        }
+
+        Assert.True(problems.Count == 0, $"{problems.Count} of {witnesses.Count} witnesses:\n" + string.Join("\n", problems));
+    }
+
+    /// <summary>
+    /// A witness the analyzer cannot even set up (VER006 for the value it needs, such as <c>Int128.MaxValue</c>, or VER101 for a null it
+    /// cannot model) is rejected, but not for the throw. Such a witness shows nothing about the obligation, so it only has to be rejected.
+    /// </summary>
+    private static bool Inconclusive(IEnumerable<string> ids) => ids.All(i => i is "VER006" or "VER101");
+
+    [Fact]
+    public async Task TheAnalyzerRejectsEveryWitness_ExceptWhereTheEntrySaysItChecksNothing()
+    {
+        var witnesses = Witnesses();
+        var sb = new StringBuilder(Usings).AppendLine("using Verifiable.Contracts;\n[Verifiable]\npublic static class Witnesses {");
+        foreach (var w in witnesses) sb.AppendLine($"  public static void W{w.Id}() {{ {w.Throw.Witness} }}");
+        sb.AppendLine("}");
+        var source = sb.ToString();
+
+        var diags = await AnalyzerTestHarness.AnalyzeAsync(source, new VerifiableGatekeeperAnalyzer(), new Smt.VerifiableSmtAnalyzer());
+        var tree = CSharpSyntaxTree.ParseText(source);
+        var methods = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().ToDictionary(m => m.Identifier.Text);
+        var rejected = new HashSet<int>();
+        var ids = new Dictionary<int, SortedSet<string>>();
+        foreach (var d in diags.Where(d => (d.Severity == DiagnosticSeverity.Error || d.Id == "VER101") && d.Id.StartsWith("VER", StringComparison.Ordinal) && d.Id != "VER104"))
+        {
+            var line = d.Location.GetLineSpan().StartLinePosition.Line;
+            var text = source.Split('\n')[line];
+            var name = text.Trim().Split('(')[0].Split(' ').Last();
+            if (name.StartsWith('W') && int.TryParse(name[1..], out var id)) { rejected.Add(id); (ids.TryGetValue(id, out var set) ? set : ids[id] = new SortedSet<string>()).Add(d.Id); }
+        }
+
+        var report = Environment.GetEnvironmentVariable("VERIFIABLE_BCL_REPORT");
+        if (report is { Length: > 0 })
+        {
+            File.WriteAllLines(report, witnesses.Select(w => $"{(rejected.Contains(w.Id) ? "rejected:" + string.Join(",", ids[w.Id]) : "ACCEPTED")}\t{w.Throw.Obligation}\t{w.DocId}\t{w.Throw.Witness}")
+                .Concat(diags.Select(d => "DIAG\t" + d.Id + "\t" + d.Severity + "\t" + d.Location.GetLineSpan().StartLinePosition.Line + "\t" + d.GetMessage())));
+        }
+
+        var problems = new List<string>();
+        foreach (var w in witnesses)
+        {
+            var isRejected = rejected.Contains(w.Id);
+            var proved = isRejected && ids[w.Id].Overlaps(new[] { "VER102", "VER103" });
+            if (w.Throw.Obligation == BclObligationKind.None && isRejected)
+                problems.Add($"{w.DocId}: marked as unchecked (None) but the analyzer now rejects it ({string.Join(",", ids[w.Id])}); mark it with the obligation: {w.Throw.Witness}");
+            if (w.Throw.Obligation != BclObligationKind.None && !isRejected)
+                problems.Add($"{w.DocId}: says {w.Throw.Obligation} but the analyzer accepts a call that throws {w.Throw.ClrException}: {w.Throw.Witness}");
+            if (w.Throw.Obligation is not (BclObligationKind.None or BclObligationKind.Gate) && isRejected && !proved && !Inconclusive(ids[w.Id]))
+                problems.Add($"{w.DocId}: says {w.Throw.Obligation} but the analyzer rejects it as {string.Join(",", ids[w.Id])}, not as a failed obligation (VER102): {w.Throw.Witness}");
+        }
+
+        Assert.True(problems.Count == 0, $"{problems.Count} of {witnesses.Count}:\n" + string.Join("\n", problems));
+    }
+}

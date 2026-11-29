@@ -177,3 +177,18 @@ model needs a particular argument shape (the probe passes parameters, plus a sec
    `VERIFIABLE_UPDATE_SNAPSHOTS=1 dotnet test tests/Verifiable.Analyzers.Tests -c Release --filter FullyQualifiedName~BclTrustedTodayTests`
 
    so a change to any decision helper shows up in review as a change to the snapshot.
+
+## 4. The manifest (step A1)
+
+`src/Verifiable.Analyzers/Bcl/BclManifest.cs` (types and the key helper `BclManifest.KeyOf`) and `BclManifest.Data.cs` (the table, grouped
+by area) hold one entry per member the gatekeeper accepts and the lowerer models or keeps opaque: 527 entries (500 modelled, 27 opaque).
+Each has the documentation ID, the lowering that handles it (`BclModel`, grouped by the `TryLowerX` method), `Use`, the arguments
+it needs (`ArgumentGate`) and what it can throw. A throw has the CLR exception, the obligation the lowerer emits for it (`None` where it
+emits nothing: a soundness gap) and a witness that throws on .NET 8 to 11. Nothing reads the manifest yet except
+`BclManifestTests`, which checks it against the reference assemblies, the snapshot above, the runtime (every witness throws) and the
+analyzer (every witness is rejected, except those marked `None`). The file is also linked into `Verifiable.Generators`.
+
+Three holes the manifest's witnesses showed were closed in the same PR: `TimeSpan * double`, `double * TimeSpan` and `TimeSpan / double` now
+carry the NaN and overflow obligations; a method call on a collection that may be null (`ImmutableList<int>? l`) now needs a non-null
+receiver, whichever collection branch handles it; and `DateTimeOffset o = dateTime` is refused (VER101), since its offset and its throw
+depend on the local time zone. A collection whose type is not annotated `?` is still trusted to be non-null, as for every other reference type.
