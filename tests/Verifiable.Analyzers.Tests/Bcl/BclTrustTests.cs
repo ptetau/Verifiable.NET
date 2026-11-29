@@ -1,0 +1,270 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Verifiable.Analyzers.Bcl;
+using Verifiable.Analyzers.Smt;
+using Xunit;
+
+namespace Verifiable.Analyzers.Tests.Bcl;
+
+/// <summary>
+/// Issue #131, step A3: the gatekeeper decides framework (BCL) trust from the manifest and nothing else. For every manifest entry
+/// it accepts the member in the contexts the entry's <c>Use</c> allows and refuses it otherwise; every framework member it accepts
+/// is in the manifest (no trust by namespace, type or name); and the argument gates hold where the probe cannot show them.
+/// </summary>
+public class BclTrustTests
+{
+    private static string SnapshotPath([CallerFilePath] string thisFile = "") =>
+        Path.Combine(Path.GetDirectoryName(thisFile)!, "bcl-trusted-today.txt");
+
+    /// <summary>The gatekeeper column of the snapshot: accepted with the probe's arguments, or with literal ones.</summary>
+    private static Dictionary<string, string> SnapshotGatekeeper() =>
+        File.ReadAllLines(SnapshotPath()).Where(l => l.Length > 0 && l[0] != '#').Select(l => l.Split('\t'))
+            .ToDictionary(c => c[0], c => c[1], StringComparer.Ordinal);
+
+    private static bool Accepted(string verdict) =>
+        verdict == "accepted" || verdict.EndsWith("/literals:accepted", StringComparison.Ordinal);
+
+    [Fact]
+    public void EveryArgumentGate_IsOneTheGatekeeperChecks()
+    {
+        var unknown = BclManifest.Entries.Where(e => e.ArgumentGate is { } g && !BclTrust.KnownGates.Contains(g))
+            .Select(e => $"{e.DocId}: '{e.ArgumentGate}'").ToList();
+        Assert.True(unknown.Count == 0, "A gate BclTrust.GateHolds does not check (it fails closed):\n" + string.Join("\n", unknown));
+    }
+
+    [Fact]
+    public void InCode_TheGatekeeperAcceptsEveryEntry_AndNothingElse()
+    {
+        var snapshot = SnapshotGatekeeper();
+        var problems = new List<string>();
+        foreach (var entry in BclManifest.Entries)
+        {
+            if (BclManifestTests.ShapeOnly.ContainsKey(entry.DocId)) continue;
+            if (!snapshot.TryGetValue(entry.DocId, out var verdict)) problems.Add($"{entry.DocId}: not probed");
+            else if (!Accepted(verdict)) problems.Add($"{entry.DocId} ({entry.Use}): refused in code ({verdict})");
+        }
+
+        // Every probed member of the trusted types and namespaces (System.Math, string, the calendar types, ValueTuple,
+        // KeyValuePair, IComparable<T>, System.Collections.Immutable, LINQ, ...) that the manifest does not list is refused.
+        foreach (var (docId, verdict) in snapshot)
+        {
+            if (Accepted(verdict) && !BclManifest.TryGet(docId, out _)) problems.Add($"{docId}: accepted but not in the manifest");
+        }
+
+        Assert.True(problems.Count == 0, string.Join("\n", problems));
+    }
+
+    [Fact]
+    public void InSpecifications_TheGatekeeperFollowsTheUseOfEachEntry()
+    {
+        var results = BclMemberProbe.Run(specification: true).ToDictionary(r => r.DocId, r => r.Gatekeeper, StringComparer.Ordinal);
+        var problems = new List<string>();
+        var probed = new Dictionary<BclUse, int>();
+        foreach (var entry in BclManifest.Entries)
+        {
+            if (!results.TryGetValue(entry.DocId, out var verdict) || verdict.StartsWith("unprobed", StringComparison.Ordinal)) continue;
+            probed[entry.Use] = probed.GetValueOrDefault(entry.Use) + 1;
+            var allowed = BclTrust.UseAllows(entry.Use, BclUse.Spec);
+            if (allowed && !Accepted(verdict) && !BclManifestTests.ShapeOnly.ContainsKey(entry.DocId))
+                problems.Add($"{entry.DocId} ({entry.Use}): refused in a specification ({verdict})");
+            if (!allowed && Accepted(verdict))
+                problems.Add($"{entry.DocId} ({entry.Use}): accepted in a specification, which its Use does not allow");
+        }
+
+        foreach (var (docId, verdict) in results)
+        {
+            if (Accepted(verdict) && !BclManifest.TryGet(docId, out _)) problems.Add($"{docId}: accepted in a specification but not in the manifest");
+        }
+
+        Assert.True(problems.Count == 0, string.Join("\n", problems));
+        // Not vacuous: most entries are probed in a specification, the code-only ones too.
+        Assert.True(probed.GetValueOrDefault(BclUse.Both) >= 400, $"only {probed.GetValueOrDefault(BclUse.Both)} Both entries probed");
+        Assert.True(probed.GetValueOrDefault(BclUse.Code) >= 20, $"only {probed.GetValueOrDefault(BclUse.Code)} Code entries probed");
+    }
+
+    // ------------------------------------------------------------------------------------------------------------
+    // Entries whose argument gate the probe's call shape does not meet (BclManifestTests.ShapeOnly): one program that meets
+    // the gate (accepted, and the contract proved) and one that does not (VER006).
+
+    private const string Usings = """
+        #nullable enable
+        using System;
+        using System.Collections.Generic;
+        using System.Collections.Immutable;
+        using System.Linq;
+        using System.Text.RegularExpressions;
+        using Verifiable.Contracts;
+
+        """;
+
+    private static string Verified(string members, string outside = "") =>
+        Usings + outside + "\n[Verifiable]\npublic static class T\n{\n" + members + "\n}\n";
+
+    public static TheoryData<string, string, string, LanguageVersion> GatedShapes() => new()
+    {
+        {
+            "M:System.Text.RegularExpressions.Regex.IsMatch(System.String,System.String,System.Text.RegularExpressions.RegexOptions)",
+            Verified("""public static bool M(string s) { Spec.Requires(s != null, "in"); Spec.Ensures<bool>(r => r == (s == "a"), "only a"); return Regex.IsMatch(s, "^a\\z", RegexOptions.None); }"""),
+            Verified("""public static bool M(string s, RegexOptions o) { Spec.Requires(s != null, "in"); return Regex.IsMatch(s, "^a\\z", o); }"""),
+            LanguageVersion.Preview
+        },
+        {
+            "M:System.Text.RegularExpressions.Regex.IsMatch(System.String)",
+            Verified("""public static bool M(string s) { Spec.Requires(s != null, "in"); Spec.Ensures<bool>(r => r == (s == "a"), "only a"); return Patterns.OnlyA.IsMatch(s); }""",
+                """public static class Patterns { public static readonly Regex OnlyA = new Regex("^a\\z"); }"""),
+            Verified("""public static bool M(string s) { Spec.Requires(s != null, "in"); return new Regex("^a\\z").IsMatch(s); }"""),
+            LanguageVersion.Preview
+        },
+        {
+            "M:System.String.Join(System.String,System.String[])",
+            Verified("""public static string M(string a, string b) { Spec.Requires(a != null && b != null, "in"); Spec.Ensures<string>(r => r.Length == a.Length + b.Length + 1, "len"); return string.Join(",", a, b); }"""),
+            Verified("""public static string M(string a, string b) { var v = new[] { a, b }; return string.Join(",", v); }"""),
+            LanguageVersion.CSharp12
+        },
+        {
+            "M:System.String.Join(System.String,System.ReadOnlySpan{System.String})",
+            Verified("""public static string M(string a, string b) { Spec.Requires(a != null && b != null, "in"); Spec.Ensures<string>(r => r.Length == a.Length + b.Length + 1, "len"); return string.Join(",", a, b); }"""),
+            Verified("""public static string M(ReadOnlySpan<string> v) => string.Join(",", v);"""),
+            LanguageVersion.Preview
+        },
+        {
+            "M:System.String.Join(System.String,System.Collections.Generic.IEnumerable{System.String})",
+            Verified("""public static string M(string a, string b) { Spec.Requires(a != null && b != null, "in"); Spec.Ensures<string>(r => r.Length == a.Length + b.Length + 1, "len"); return string.Join(",", ImmutableList.Create(a, b)); }"""),
+            Verified("""public static string M(ImmutableList<string> v) => string.Join(",", v);"""),
+            LanguageVersion.Preview
+        },
+        {
+            "M:System.String.Join(System.Char,System.String[])",
+            Verified("""public static string M(string a, string b) { Spec.Requires(a != null && b != null, "in"); Spec.Ensures<string>(r => r.Length == a.Length + b.Length + 1, "len"); return string.Join(',', a, b); }"""),
+            Verified("""public static string M(string a, string b) { var v = new[] { a, b }; return string.Join(',', v); }"""),
+            LanguageVersion.CSharp12
+        },
+        {
+            "M:System.String.Join(System.Char,System.ReadOnlySpan{System.String})",
+            Verified("""public static string M(string a, string b) { Spec.Requires(a != null && b != null, "in"); Spec.Ensures<string>(r => r.Length == a.Length + b.Length + 1, "len"); return string.Join(',', a, b); }"""),
+            Verified("""public static string M(ReadOnlySpan<string> v) => string.Join(',', v);"""),
+            LanguageVersion.Preview
+        },
+        {
+            "M:System.Collections.Immutable.ImmutableArray.Create``1(``0[])",
+            Verified("""public static ImmutableArray<int> M() { Spec.Ensures<ImmutableArray<int>>(r => r.Length == 5, "five"); return ImmutableArray.Create(1, 2, 3, 4, 5); }"""),
+            Verified("""public static ImmutableArray<int> M() { var v = new[] { 1, 2, 3, 4, 5 }; return ImmutableArray.Create(v); }"""),
+            LanguageVersion.CSharp12
+        },
+        {
+            "M:System.Collections.Immutable.ImmutableArray.Create``1(System.ReadOnlySpan{``0})",
+            Verified("""public static ImmutableArray<int> M() { Spec.Ensures<ImmutableArray<int>>(r => r.Length == 5, "five"); return ImmutableArray.Create(1, 2, 3, 4, 5); }"""),
+            Verified("""public static ImmutableArray<int> M(ReadOnlySpan<int> v) => ImmutableArray.Create(v);"""),
+            LanguageVersion.Preview
+        },
+        {
+            "M:System.Collections.Immutable.ImmutableList.Create``1(``0[])",
+            Verified("""public static ImmutableList<int> M() { Spec.Ensures<ImmutableList<int>>(r => r.Count == 2, "two"); return ImmutableList.Create(1, 2); }"""),
+            Verified("""public static ImmutableList<int> M() { var v = new[] { 1, 2 }; return ImmutableList.Create(v); }"""),
+            LanguageVersion.CSharp12
+        },
+        {
+            "M:System.Collections.Immutable.ImmutableList.Create``1(System.ReadOnlySpan{``0})",
+            Verified("""public static ImmutableList<int> M() { Spec.Ensures<ImmutableList<int>>(r => r.Count == 2, "two"); return ImmutableList.Create(1, 2); }"""),
+            Verified("""public static ImmutableList<int> M(ReadOnlySpan<int> v) => ImmutableList.Create(v);"""),
+            LanguageVersion.Preview
+        },
+    };
+
+    [Fact]
+    public void EveryShapeOnlyEntry_HasAShapeTest()
+    {
+        var covered = GatedShapes().Select(row => (string)row[0]).ToHashSet(StringComparer.Ordinal);
+        Assert.Equal(BclManifestTests.ShapeOnly.Keys.OrderBy(k => k, StringComparer.Ordinal), covered.OrderBy(k => k, StringComparer.Ordinal));
+        Assert.All(BclManifestTests.ShapeOnly.Keys, k => Assert.True(BclManifest.TryGet(k, out var e) && e.ArgumentGate is not null, k));
+    }
+
+    [Theory]
+    [MemberData(nameof(GatedShapes))]
+    public async Task AGatedEntry_IsAcceptedAndProvedWhereItsGateHolds_AndRefusedElsewhere(string docId, string meets, string fails, LanguageVersion version)
+    {
+        Assert.Contains(docId, CalledMembers(meets, version));
+        var ok = await AnalyzerTestHarness.AnalyzeWithLanguageVersionAsync(meets, version, null, null, null, new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer());
+        var errors = ok.Where(d => d.Id.StartsWith("VER", StringComparison.Ordinal) && (d.Severity == DiagnosticSeverity.Error || d.Id == "VER101")).ToList();
+        Assert.True(errors.Count == 0, string.Join("\n", errors.Select(d => d.Id + ": " + d.GetMessage())));
+
+        Assert.Contains(docId, CalledMembers(fails, version));
+        var refused = await AnalyzerTestHarness.AnalyzeWithLanguageVersionAsync(fails, version, null, null, null, new VerifiableGatekeeperAnalyzer());
+        Assert.Contains(refused, d => d.Id == "VER006");
+    }
+
+    /// <summary>The documentation IDs (manifest keys) of the members <paramref name="source"/> calls.</summary>
+    private static HashSet<string> CalledMembers(string source, LanguageVersion version)
+    {
+        var tree = CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(version));
+        var compilation = CSharpCompilation.Create("Calls", [tree], AnalyzerTestHarness.CollectDefaultReferences(null));
+        var model = compilation.GetSemanticModel(tree);
+        return tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>()
+            .Select(i => model.GetSymbolInfo(i).Symbol is { } s ? BclManifest.KeyOf(s) : null)
+            .OfType<string>().ToHashSet(StringComparer.Ordinal);
+    }
+
+    // ------------------------------------------------------------------------------------------------------------
+    // What the deleted namespace and type rules used to trust, and the manifest does not list: refused (VER006).
+
+    [Theory]
+    [InlineData("public static KeyValuePair<int, int> M() => KeyValuePair.Create(1, 2);")]
+    [InlineData("public static string M((int, int) t) => t.ToString();")]
+    [InlineData("public static int M((int, int) t, (int, int) u) => t.CompareTo(u);")]
+    [InlineData("public static bool M((int, int) t, object o) => t.Equals(o);")]
+    [InlineData("public static int M<TValue>(TValue a, TValue b) where TValue : IComparable<TValue> => a.CompareTo(b);")]
+    [InlineData("public static int M(DateTime d) => d.Year;")]
+    [InlineData("public static bool M(DateTime d, object o) => d.Equals(o);")]
+    [InlineData("public static int M(IReadOnlyList<int> xs) { Spec.Requires(xs.Count > 0, \"nonempty\"); return xs[0]; }")]
+    [InlineData("public static DateTimeOffset M(DateTime d) => d;")]
+    [InlineData("public static Index M() => 3;")]
+    [InlineData("public static System.Numerics.BigInteger M(System.Numerics.BigInteger a) => a + a;")]
+    [InlineData("public static double M(double x) => Math.Round(x, 2);")]
+    [InlineData("public static bool M(string s) { Spec.Requires(s != null, \"in\"); return s.StartsWith(\"a\"); }")]
+    [InlineData("public static bool M(bool b) => b == BitConverter.IsLittleEndian;")]
+    [InlineData("public static int M(ImmutableArray<int> a) { var e = a.GetEnumerator(); return e.MoveNext() ? 1 : 0; }")]
+    public async Task AMemberTheManifestDoesNotList_IsRefused(string member)
+    {
+        var diags = await AnalyzerTestHarness.AnalyzeAsync(Verified(member), new VerifiableGatekeeperAnalyzer());
+        Assert.True(diags.Any(d => d.Id == "VER006"), string.Join("\n", diags.Select(d => d.Id + ": " + d.GetMessage())));
+    }
+
+    [Theory]
+    // Code-only entries (a fresh value) in a specification.
+    [InlineData("public static bool M(char c) { Spec.Requires(char.IsDigit(c), \"digit\"); return true; }")]
+    [InlineData("public static bool M(string s) { Spec.Ensures<bool>(r => r == (s == string.Empty), \"empty\"); return s == string.Empty; }")]
+    [InlineData("public static int M(KeyValuePair<int, int> p) { Spec.Ensures<int>(r => r == p.Key, \"key\"); return p.Key; }")]
+    public async Task ACodeOnlyEntry_IsRefusedInASpecification(string member)
+    {
+        var diags = await AnalyzerTestHarness.AnalyzeAsync(Verified(member), new VerifiableGatekeeperAnalyzer());
+        var vers = diags.Where(d => d.Id == "VER006").ToList();
+        Assert.True(vers.Count > 0, string.Join("\n", diags.Select(d => d.Id + ": " + d.GetMessage())));
+        // Only the use inside the specification: the same member in code is fine.
+        Assert.All(vers, d => Assert.Contains("Spec.", SpecLine(Verified(member), d)));
+    }
+
+    private static string SpecLine(string source, Diagnostic d) =>
+        source.Split('\n')[d.Location.GetLineSpan().StartLinePosition.Line];
+
+    [Theory]
+    // Structural rules that stay: a tuple's element fields, constants (enum members, int.MaxValue), a tuple's == (no method).
+    [InlineData("public static int M((int A, int B) t) => t.A + t.Item2;")]
+    [InlineData("public static int M((int, int, int, int, int) t) => t.Item5;")]
+    [InlineData("public static bool M(DayOfWeek d) => d == DayOfWeek.Monday;")]
+    [InlineData("public static bool M(int x) => x < int.MaxValue;")]
+    [InlineData("public static bool M((int, int) t, (int, int) u) => t == u;")]
+    [InlineData("public static bool M(char c) => char.IsDigit(c);")]
+    [InlineData("public static int M(KeyValuePair<int, int> p) => p.Key;")]
+    public async Task WhatStaysTrusted_IsAccepted(string member)
+    {
+        var diags = await AnalyzerTestHarness.AnalyzeAsync(Verified(member), new VerifiableGatekeeperAnalyzer());
+        Assert.True(!diags.Any(d => d.Id == "VER006"), string.Join("\n", diags.Select(d => d.Id + ": " + d.GetMessage())));
+    }
+}

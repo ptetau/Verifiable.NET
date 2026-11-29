@@ -30,6 +30,26 @@ public class BclManifestTests
     /// </summary>
     private static readonly Dictionary<string, string> Exclusions = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// Entries whose argument gate the probe's call shape cannot meet (a receiver from a static readonly field, items written
+    /// out, a constant enum argument), so the snapshot shows them refused. Each has its own program in
+    /// <see cref="BclTrustTests.GatedShapes"/> that meets the gate (accepted and proved) and one that does not (VER006).
+    /// </summary>
+    internal static readonly Dictionary<string, string> ShapeOnly = new(StringComparer.Ordinal)
+    {
+        ["M:System.Text.RegularExpressions.Regex.IsMatch(System.String,System.String,System.Text.RegularExpressions.RegexOptions)"] = "the options are an enum constant",
+        ["M:System.Text.RegularExpressions.Regex.IsMatch(System.String)"] = "the receiver is a static readonly field or a [GeneratedRegex]",
+        ["M:System.String.Join(System.String,System.String[])"] = "items written out",
+        ["M:System.String.Join(System.String,System.ReadOnlySpan{System.String})"] = "items written out",
+        ["M:System.String.Join(System.String,System.Collections.Generic.IEnumerable{System.String})"] = "items written out",
+        ["M:System.String.Join(System.Char,System.String[])"] = "items written out",
+        ["M:System.String.Join(System.Char,System.ReadOnlySpan{System.String})"] = "items written out",
+        ["M:System.Collections.Immutable.ImmutableArray.Create``1(``0[])"] = "items written out",
+        ["M:System.Collections.Immutable.ImmutableArray.Create``1(System.ReadOnlySpan{``0})"] = "items written out",
+        ["M:System.Collections.Immutable.ImmutableList.Create``1(``0[])"] = "items written out",
+        ["M:System.Collections.Immutable.ImmutableList.Create``1(System.ReadOnlySpan{``0})"] = "items written out",
+    };
+
     private sealed record SnapshotRow(string DocId, bool Accepted, bool Modelled, bool Opaque);
 
     private static string SnapshotPath([CallerFilePath] string thisFile = "") =>
@@ -120,6 +140,7 @@ public class BclManifestTests
         foreach (var entry in BclManifest.Entries)
         {
             if (!snapshot.TryGetValue(entry.DocId, out var row)) { problems.Add($"{entry.DocId}: not in the snapshot"); continue; }
+            if (ShapeOnly.ContainsKey(entry.DocId)) continue;
             if (!row.Accepted) problems.Add($"{entry.DocId}: the gatekeeper does not accept it");
             if (!row.Modelled && !row.Opaque) problems.Add($"{entry.DocId}: the lowerer neither models it nor keeps it opaque");
             if ((entry.Model == BclModel.Opaque) != (!row.Modelled && row.Opaque))
