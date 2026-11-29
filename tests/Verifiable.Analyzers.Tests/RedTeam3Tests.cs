@@ -147,6 +147,30 @@ public sealed class RedTeam3Tests
         Assert.Empty(diags);
     }
 
+    [Fact]
+    public async Task Lock_APragmaInTheMethodHidesTheChangedContract()
+    {
+        // BUG: the lock is meant to stop whoever writes the body from weakening the contract, but that person can put
+        // `#pragma warning disable VER405` in the same method. VER107 only audits VER101-VER107, so the weakened
+        // contract (`r => true`) and the out-of-band body build with no error.
+        var edited = Original
+            .Replace("    public static int Score(int x)\n    {\n", "    public static int Score(int x)\n    {\n#pragma warning disable VER405\n")
+            .Replace("Spec.Ensures<int>(r => InBand(r),", "Spec.Ensures<int>(r => true,")
+            .Replace("return x * 10;", "return -5;");
+        Assert.Contains("#pragma warning disable VER405", edited);
+        var lockText = ContractLockFile.Serialize(new[] { (LockedId, HashOf(Original, LockedId), (string?)"C1") });
+        var diags = await AnalyzerTestHarness.AnalyzeWithAdditionalFilesAsync(
+            edited,
+            new List<(string, string)> { ("/proj/verifiable.lock.json", lockText) },
+            new ContractLockAnalyzer(), new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer(), new ProofSuppressionAuditor());
+        Assert.DoesNotContain(diags, d => d.Id.StartsWith("CS") && d.Severity == DiagnosticSeverity.Error);
+        Assert.DoesNotContain(diags, d => d.Id.StartsWith("VER") && d.Severity == DiagnosticSeverity.Error && !d.IsSuppressed);
+
+        // Control: the same edit without the pragma is VER405.
+        var unhidden = await RunLocked(Original, edited.Replace("#pragma warning disable VER405\n", string.Empty));
+        Assert.Contains(unhidden, d => d.Id == "VER405");
+    }
+
     // ---- R1: clause coverage -------------------------------------------------------------------------------------
 
     private const string Manifest = """
