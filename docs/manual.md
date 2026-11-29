@@ -543,7 +543,7 @@ Nearest attribute wins: a method `[Unverifiable]` overrides a class `[Verifiable
     --project samples/AccountingApp/AccountingApp.Shared/AccountingApp.Shared.csproj \
     --target LedgerEngine.PostTransfer \
     --assume "result.IsSuccess" \
-    --assert "result.State.TotalDebits > state.TotalDebits"
+    --assert "result.State.TotalDebits >= state.TotalDebits"
   ```
 - **Verify an invariant across every method returning a type (`check-invariant`):**
   ```bash
