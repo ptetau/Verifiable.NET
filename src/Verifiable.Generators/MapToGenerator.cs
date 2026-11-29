@@ -251,7 +251,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
 
         var hintName = TypeRefHelper.SanitizeHintName(
             $"{(string.IsNullOrEmpty(targetNs) ? "Global" : targetNs)}.{mappingsClassName}.{methodName}.MapTo.g.cs");
-        spc.AddSource(hintName, sb.ToString());
+        spc.AddSource(hintName, Verifiable.Shared.GeneratorOutputMarker.Stamp(sb.ToString()));
     }
 
     private static void EmitMethodMapping(SourceProductionContext spc, MethodMapWorkItem item)
@@ -377,7 +377,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
 
         var hintName = TypeRefHelper.SanitizeHintName(
             $"{(string.IsNullOrEmpty(ns) ? "Global" : ns)}.{method.ContainingType.Name}.{method.Name}.MapTo.g.cs");
-        spc.AddSource(hintName, sb.ToString());
+        spc.AddSource(hintName, Verifiable.Shared.GeneratorOutputMarker.Stamp(sb.ToString()));
     }
 
     private static bool TryBuildProjectionExpression(

@@ -117,10 +117,10 @@ public sealed class DatedRulesGenerator : IIncrementalGenerator
     /// <summary>Adds <paramref name="source"/>, and the contract metadata of the members it declares (#99).</summary>
     private static void AddWithContracts(SourceProductionContext spc, Compilation compilation, string hintName, string source)
     {
-        spc.AddSource(hintName + ".g.cs", source);
+        spc.AddSource(hintName + ".g.cs", GeneratorOutputMarker.Stamp(source));
         if (ContractMetadataGenerator.ForGeneratedSource(compilation, source, spc.CancellationToken) is { } metadata)
         {
-            spc.AddSource(hintName + ".ContractMetadata.g.cs", metadata);
+            spc.AddSource(hintName + ".ContractMetadata.g.cs", GeneratorOutputMarker.Stamp(metadata));
         }
     }
 

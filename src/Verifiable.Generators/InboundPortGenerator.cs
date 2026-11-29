@@ -367,7 +367,7 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
 
         var hintName = TypeRefHelper.SanitizeHintName(
             string.IsNullOrEmpty(ns) ? shape.Symbol.Name : $"{ns}.{shape.Symbol.Name}") + ".Gate.g.cs";
-        spc.AddSource(hintName, sb.ToString());
+        spc.AddSource(hintName, Verifiable.Shared.GeneratorOutputMarker.Stamp(sb.ToString()));
     }
 
     private static void EmitPortClassFile(
@@ -428,7 +428,7 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
 
         var hintName = TypeRefHelper.SanitizeHintName(
             string.IsNullOrEmpty(ns) ? portClassName : $"{ns}.{portClassName}") + ".InboundPort.g.cs";
-        spc.AddSource(hintName, sb.ToString());
+        spc.AddSource(hintName, Verifiable.Shared.GeneratorOutputMarker.Stamp(sb.ToString()));
     }
 
     private static void EmitPortMethod(

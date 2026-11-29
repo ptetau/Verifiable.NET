@@ -36,7 +36,8 @@ public class SuppressionKernelTests
     private static bool ReferenceIsWeakening(string id, ConfiguredSeverity severity, bool allowMissingSolver)
     {
         if (!GuardedIds.Contains(id, StringComparer.Ordinal)) return false;
-        var floor = id == "VER107" || (id == "VER104" && allowMissingSolver)
+        // VER107 is an error like the proof checks: lowering it to a warning is weakening it too (#146).
+        var floor = id == "VER104" && allowMissingSolver
             ? ConfiguredSeverity.Warning
             : ConfiguredSeverity.Error;
         return Rank(severity) < Rank(floor);
@@ -96,7 +97,8 @@ public class SuppressionKernelTests
         Assert.True(SuppressionKernel.IsWeakening("VER104", ConfiguredSeverity.Warning, allowMissingSolver: false));
         Assert.False(SuppressionKernel.IsWeakening("VER104", ConfiguredSeverity.Warning, allowMissingSolver: true));
         Assert.True(SuppressionKernel.IsWeakening("VER104", ConfiguredSeverity.Suppressed, allowMissingSolver: true));
-        Assert.False(SuppressionKernel.IsWeakening("VER107", ConfiguredSeverity.Warning, allowMissingSolver: false));
+        Assert.True(SuppressionKernel.IsWeakening("VER107", ConfiguredSeverity.Warning, allowMissingSolver: false));
+        Assert.True(SuppressionKernel.IsWeakening("VER107", ConfiguredSeverity.Warning, allowMissingSolver: true));
         Assert.True(SuppressionKernel.IsWeakening("VER107", ConfiguredSeverity.Hidden, allowMissingSolver: false));
         Assert.False(SuppressionKernel.IsWeakening("CS0168", ConfiguredSeverity.Suppressed, allowMissingSolver: false));
     }

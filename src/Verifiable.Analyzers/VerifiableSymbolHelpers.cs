@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Verifiable.Shared;
@@ -285,13 +286,27 @@ internal static class VerifiableSymbolHelpers
     /// <summary>
     /// Whether <paramref name="tree"/> is a file one of the Verifiable generators added to the compilation. Roslyn
     /// names a generated file <c>&lt;base&gt;/Verifiable.Generators/Verifiable.Generators.&lt;Generator&gt;/&lt;hint name&gt;</c>,
-    /// and the generators' hint names end in a known suffix (<c>.Refined.g.cs</c>, <c>.ValueTable.g.cs</c>, ...). Only such
-    /// files are left out of analysis; any other file is analysed, even one named <c>*.g.cs</c> or headed
-    /// <c>// &lt;auto-generated/&gt;</c>, so hand-written <c>[Verifiable]</c> code cannot opt out of proof by looking generated.
+    /// and the generators' hint names end in a known suffix (<c>.Refined.g.cs</c>, <c>.ValueTable.g.cs</c>, ...). A path
+    /// can be chosen by hand, so the file must also start with the marker the generators write
+    /// (<see cref="GeneratorOutputMarker"/>), whose hash matches the file's own text (#146). Only such files are left out
+    /// of analysis; any other file is analysed, even one named <c>*.g.cs</c>, headed <c>// &lt;auto-generated/&gt;</c>,
+    /// placed at a generator's path, or copied from generated code and edited.
     /// </summary>
     public static bool IsVerifiableGeneratorOutput(SyntaxTree? tree)
     {
-        var path = tree?.FilePath;
+        if (tree is null || !HasVerifiableGeneratorPath(tree.FilePath))
+        {
+            return false;
+        }
+
+        return StampChecks.GetValue(tree, t => new StrongBox<bool>(GeneratorOutputMarker.HasValidStamp(t.GetText().ToString()))).Value;
+    }
+
+    private static readonly ConditionalWeakTable<SyntaxTree, StrongBox<bool>> StampChecks = new();
+
+    /// <summary>Whether <paramref name="path"/> has the shape of a path Roslyn gives a Verifiable generator's file.</summary>
+    internal static bool HasVerifiableGeneratorPath(string? path)
+    {
         if (string.IsNullOrEmpty(path))
         {
             return false;
