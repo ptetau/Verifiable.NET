@@ -200,7 +200,8 @@ internal static class ContractDependencies
         private void FollowStructure(INamedTypeSymbol type, int depth)
         {
             EnqueueType(type.BaseType, depth);
-            foreach (var member in type.GetMembers())
+            // Hand-written members only, like everything else the lock follows: generators differ between the CLI and the build.
+            foreach (var member in type.GetMembers().Where(m => SourceDeclarations(m).Count > 0))
             {
                 switch (member)
                 {
