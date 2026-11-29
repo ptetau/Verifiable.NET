@@ -67,6 +67,32 @@ internal static class RefinedStructEmitter
 
         var memberIndent = indent + "    ";
 
+        var validCheckExpr = underlyingType.IsReferenceType && !acceptsNullableParam
+            ? "value is not null && IsValid(value)"
+            : "IsValid(value)";
+
+        var hasDescription = !string.IsNullOrWhiteSpace(description);
+        var cleanDescription = hasDescription ? description!.Trim() : null;
+        var outOfRangeMsg = cleanDescription is not null
+            ? $"Invalid {typeName}: {cleanDescription} Fix: Pass a value satisfying {typeName}.IsValid."
+            : $"Invalid {typeName}: value violates {typeName}.IsValid. Fix: Pass a value satisfying {typeName}.IsValid.";
+
+        // The positional constructor checks IsValid, and only the type itself may set Value, so `new T(v)` and
+        // `with { Value = v }` written anywhere cannot make an invalid value (#145). Only `default` can.
+        sb.Append(memberIndent).Append("public ").Append(underlyingGlobal).Append(" Value { get; private init; } = __CheckValid(Value);").AppendLine();
+        sb.AppendLine();
+        sb.Append(memberIndent).Append("private static ").Append(underlyingGlobal).Append(" __CheckValid(").Append(underlyingGlobal).AppendLine(" value)");
+        sb.Append(memberIndent).AppendLine("{");
+        sb.Append(memberIndent).Append("    if (!(").Append(validCheckExpr).AppendLine("))");
+        sb.Append(memberIndent).AppendLine("    {");
+        sb.Append(memberIndent).Append("        throw new global::System.ArgumentOutOfRangeException(nameof(value), value, ")
+            .Append(TypeRefHelper.EscapeStringLiteral(outOfRangeMsg))
+            .AppendLine(");");
+        sb.Append(memberIndent).AppendLine("    }");
+        sb.Append(memberIndent).AppendLine("    return value;");
+        sb.Append(memberIndent).AppendLine("}");
+        sb.AppendLine();
+
         // CompareTo
         sb.Append(memberIndent).Append("public int CompareTo(").Append(typeName).AppendLine(" other) =>");
         sb.Append(memberIndent).Append("    global::System.Collections.Generic.Comparer<").Append(underlyingGlobal).AppendLine(">.Default.Compare(Value, other.Value);");
@@ -114,13 +140,6 @@ internal static class RefinedStructEmitter
 
         sb.AppendLine();
 
-        var validCheckExpr = underlyingType.IsReferenceType && !acceptsNullableParam
-            ? "value is not null && IsValid(value)"
-            : "IsValid(value)";
-
-        var hasDescription = !string.IsNullOrWhiteSpace(description);
-        var cleanDescription = hasDescription ? description!.Trim() : null;
-
         // From
         sb.Append(memberIndent).AppendLine("[global::Verifiable.Contracts.PureAxiom]");
         sb.Append(memberIndent).Append("public static ").Append(typeName).Append(" From(").Append(underlyingGlobal).AppendLine(" value)");
@@ -138,9 +157,6 @@ internal static class RefinedStructEmitter
         sb.Append(memberIndent).Append("    global::Verifiable.Contracts.Spec.Ensures<").Append(typeName).AppendLine(">(result => result.Value == value);");
         sb.Append(memberIndent).Append("    if (!(").Append(validCheckExpr).AppendLine("))");
         sb.Append(memberIndent).AppendLine("    {");
-        var outOfRangeMsg = cleanDescription is not null
-            ? $"Invalid {typeName}: {cleanDescription} Fix: Pass a value satisfying {typeName}.IsValid."
-            : $"Invalid {typeName}: value violates {typeName}.IsValid. Fix: Pass a value satisfying {typeName}.IsValid.";
         sb.Append(memberIndent).Append("        throw new global::System.ArgumentOutOfRangeException(nameof(value), value, ")
             .Append(TypeRefHelper.EscapeStringLiteral(outOfRangeMsg))
             .AppendLine(");");
@@ -228,7 +244,7 @@ internal static class RefinedStructEmitter
 
         var hintName = TypeRefHelper.SanitizeHintName(
             string.IsNullOrEmpty(targetNamespace) ? typeName : $"{targetNamespace}.{typeName}") + hintSuffix;
-        spc.AddSource(hintName, sb.ToString());
+        spc.AddSource(hintName, Verifiable.Shared.GeneratorOutputMarker.Stamp(sb.ToString()));
     }
 
     private static bool SupportsRelationalOperators(ITypeSymbol type) =>

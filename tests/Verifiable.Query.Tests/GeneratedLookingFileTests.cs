@@ -81,4 +81,37 @@ public sealed class GeneratedLookingFileTests
         var lockText = File.ReadAllText(Path.Combine(dir, "verifiable.lock.json"));
         Assert.Contains("M:Rates.Price(System.Int32)", lockText);
     }
+
+    /// <summary>A folder shaped like the one Roslyn gives a Verifiable generator's output (#146).</summary>
+    private static string GeneratorShapedFile(string dir)
+    {
+        var folder = Path.Combine(dir, "Verifiable.Generators", "Verifiable.Generators.TypeAliasGenerator");
+        Directory.CreateDirectory(folder);
+        return Path.Combine(folder, "Rates.Refined.g.cs");
+    }
+
+    [Fact]
+    public void Lock_LocksAMemberInAHandWrittenFileAtAGeneratorsPath()
+    {
+        var dir = Dir();
+        File.WriteAllText(GeneratorShapedFile(dir), Source);
+        using (var o = new StringWriter())
+        {
+            Assert.Equal(0, Program.Run(new[] { "lock", dir }, null, o, new StringWriter()));
+        }
+
+        Assert.Contains("M:Rates.Price(System.Int32)", File.ReadAllText(Path.Combine(dir, "verifiable.lock.json")));
+    }
+
+    [Fact]
+    public void OneAnswer_ChecksAHandWrittenFileAtAGeneratorsPath()
+    {
+        var dir = Dir();
+        var file = GeneratorShapedFile(dir);
+        File.WriteAllText(file, Source);
+        using var o = new StringWriter();
+        Program.Run(new[] { "one-answer", "--file", file }, null, o, new StringWriter());
+        var procedures = JsonDocument.Parse(o.ToString()).RootElement.GetProperty("procedures");
+        Assert.Contains(procedures.EnumerateArray(), p => p.GetProperty("symbol").GetString() == "Rates.Price");
+    }
 }

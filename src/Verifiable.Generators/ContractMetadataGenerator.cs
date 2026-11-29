@@ -26,7 +26,8 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
         int Order,
         string Tree,
         string? NotExported = null,
-        string? Field = null);
+        string? Field = null,
+        string? Arithmetic = null);
 
     /// <summary>What a contract that could not be exported is, which decides how it is reported (#101, #104).</summary>
     internal enum ProblemKind
@@ -137,7 +138,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
                 return;
             }
 
-            spc.AddSource("Verifiable.ContractMetadata.g.cs", source);
+            spc.AddSource("Verifiable.ContractMetadata.g.cs", GeneratorOutputMarker.Stamp(source));
         });
     }
 
@@ -200,6 +201,10 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
             {
                 sb.Append(", Field = ").Append(TypeRefHelper.EscapeStringLiteral(entry.Field));
             }
+            if (entry.Arithmetic is not null)
+            {
+                sb.Append(", Arithmetic = ").Append(TypeRefHelper.EscapeStringLiteral(entry.Arithmetic));
+            }
             sb.AppendLine(")]");
         }
 
@@ -244,6 +249,50 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
         ExtractEntries(context.SemanticModel, context.Node);
 
     private static ExtractResult ExtractEntries(SemanticModel model, SyntaxNode node)
+    {
+        var result = ExtractEntriesInDefaultMode(model, node);
+        return result.Entries.IsDefaultOrEmpty
+            ? result
+            : result with { Entries = result.Entries.Select(e => WithArithmeticMode(model.Compilation, e)).ToImmutableArray() };
+    }
+
+    /// <summary>
+    /// Records the arithmetic mode <paramref name="entry"/>'s expression was written in, when it is not the default
+    /// (arithmetic must not overflow), so other assemblies read it the same way (#149): <c>"Unchecked"</c> in
+    /// <c>[UncheckedArithmetic]</c> code, where it wraps, and <c>"Checked"</c> when the assembly is built with overflow
+    /// checks on, where it throws.
+    /// </summary>
+    private static ExportedEntry WithArithmeticMode(Compilation compilation, ExportedEntry entry)
+    {
+        if (entry.Kind is "Equality" or "Copy")
+        {
+            return entry;
+        }
+
+        if (compilation.Options.CheckOverflow)
+        {
+            return entry with { Arithmetic = "Checked" };
+        }
+
+        var member = DocumentationCommentId.GetFirstSymbolForDeclarationId(entry.MemberId, compilation);
+        return member is not null && !RequiresNoOverflow(member) ? entry with { Arithmetic = "Unchecked" } : entry;
+    }
+
+    /// <summary>The nearest <c>[CheckedArithmetic]</c> or <c>[UncheckedArithmetic]</c> (member, enclosing types, assembly) decides; the default is checked.</summary>
+    private static bool RequiresNoOverflow(ISymbol member)
+    {
+        for (var cur = member; cur is not null and not INamespaceSymbol; cur = cur.ContainingSymbol)
+        {
+            if (HasAttribute(cur, TypeRefHelper.CheckedArithmeticAttributeMetadataName)) return true;
+            if (HasAttribute(cur, TypeRefHelper.UncheckedArithmeticAttributeMetadataName)) return false;
+        }
+
+        return member.ContainingAssembly is not { } asm ||
+            HasAttribute(asm, TypeRefHelper.CheckedArithmeticAttributeMetadataName) ||
+            !HasAttribute(asm, TypeRefHelper.UncheckedArithmeticAttributeMetadataName);
+    }
+
+    private static ExtractResult ExtractEntriesInDefaultMode(SemanticModel model, SyntaxNode node)
     {
         var assembly = model.Compilation.Assembly;
         var allowInternal = HasInternalsVisibleTo(assembly);

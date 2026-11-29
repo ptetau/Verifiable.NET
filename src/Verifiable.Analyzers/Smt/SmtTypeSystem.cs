@@ -516,12 +516,21 @@ internal sealed class SmtTypeSystem
             return true;
         }
 
-        if (type is INamedTypeSymbol named && !named.IsGenericType)
+        if (type is INamedTypeSymbol named)
         {
+            // Generic types (`Box<PosInt>`, tuples) and plain fields count too (#145).
             foreach (var prop in named.GetMembers().OfType<IPropertySymbol>())
             {
                 if (!prop.IsStatic && !prop.IsIndexer && prop.Name != "EqualityContract" &&
                     HasAnyInvariants(prop.Type, visited))
+                {
+                    return true;
+                }
+            }
+
+            foreach (var field in named.GetMembers().OfType<IFieldSymbol>())
+            {
+                if (!field.IsStatic && field.AssociatedSymbol is null && HasAnyInvariants(field.Type, visited))
                 {
                     return true;
                 }
