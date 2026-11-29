@@ -36,22 +36,37 @@ internal sealed class LockEntry
 
 /// <summary>
 /// The contract lock, <c>verifiable.lock.json</c>:
-/// <c>{ "version": 1, "locked": [ { "symbol": "M:Ns.T.Book(...)", "hash": "sha256:...", "clause": "C3" } ] }</c>.
+/// <c>{ "version": 2, "locked": [ { "symbol": "M:Ns.T.Book(...)", "hash": "sha256:...", "clause": "C3" } ] }</c>.
 /// Written by the spec pipeline (through <c>verifiable-query lock</c>) and checked by <c>ContractLockAnalyzer</c>.
 /// </summary>
+/// <remarks>
+/// Version 1 hashed only the contract's own tokens. Version 2 hashes also cover the helpers, constants and checking
+/// attributes the contract depends on (<see cref="ContractDependencies"/>), so a version 1 hash means something else:
+/// a version 1 file is rejected (VER407) with a message to rewrite it, instead of reporting every entry as changed.
+/// </remarks>
 internal sealed class ContractLockFile
 {
     /// <summary>The file name that marks an <c>AdditionalFiles</c> item as the lock (matched case-insensitively).</summary>
     public const string FileName = "verifiable.lock.json";
 
-    /// <summary>The only format version.</summary>
-    public const int Version = 1;
+    /// <summary>The only format version accepted.</summary>
+    public const int Version = 2;
 
-    private ContractLockFile(List<LockEntry> entries, List<ManifestError> errors)
+    /// <summary>The message for a lock written in format 1, before hashes covered what the contract depends on.</summary>
+    public const string OldFormatMessage =
+        "This contract lock is format 1, whose hashes cover only each contract's own tokens. Format 2 also covers the helpers the contract expands, " +
+        "the constants it reads and the attributes that change how the member is checked, so the old hashes cannot be compared. " +
+        "Review the locked contracts, then rewrite the whole lock with `verifiable-query lock <project>` (without --symbols).";
+
+    private ContractLockFile(List<LockEntry> entries, List<ManifestError> errors, bool isOldFormat = false)
     {
         Entries = entries;
         Errors = errors;
+        IsOldFormat = isOldFormat;
     }
+
+    /// <summary>True if the file is a format 1 lock (then <see cref="Errors"/> holds <see cref="OldFormatMessage"/>).</summary>
+    public bool IsOldFormat { get; }
 
     /// <summary>The valid entries, in file order.</summary>
     public IReadOnlyList<LockEntry> Entries { get; }
@@ -103,10 +118,17 @@ internal sealed class ContractLockFile
         }
 
         var version = root.Find("version");
-        if (version is null || version.Kind != ClauseManifest.JKind.Other ||
-            text.Substring(version.Start, version.End - version.Start) != "1")
+        var versionText = version is { Kind: ClauseManifest.JKind.Other } ? text.Substring(version.Start, version.End - version.Start) : null;
+        var versionStart = version?.Start ?? 0;
+        var versionLength = Math.Max((version?.End ?? 1) - (version?.Start ?? 0), 1);
+        if (versionText == "1")
         {
-            errors.Add(new ManifestError($"The contract lock needs \"version\": {Version}.", version?.Start ?? 0, Math.Max((version?.End ?? 1) - (version?.Start ?? 0), 1)));
+            errors.Add(new ManifestError(OldFormatMessage, versionStart, versionLength));
+            return new ContractLockFile(entries, errors, isOldFormat: true);
+        }
+        if (versionText != Version.ToString(System.Globalization.CultureInfo.InvariantCulture))
+        {
+            errors.Add(new ManifestError($"The contract lock needs \"version\": {Version}.", versionStart, versionLength));
         }
 
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -244,7 +266,7 @@ internal static class ContractLockChecker
                 continue;
             }
 
-            var actual = ContractFingerprint.Compute(symbol);
+            var actual = ContractFingerprint.Compute(symbol, compilation);
             if (actual is null)
             {
                 result.Add(new LockFinding(entry, null, null, "it is not a method, constructor, operator, property or type declared in source"));

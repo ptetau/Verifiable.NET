@@ -28,6 +28,11 @@ namespace Verifiable.Analyzers;
 /// <item>A type: its <c>[TypeAlias]</c>, <c>[Refined]</c> and <c>[Invariant]</c> attributes, the <c>IsValid</c> methods of an alias or refinement, and
 /// the members marked <c>[Invariant]</c>, taken across all parts of a partial type.</item>
 /// </list>
+/// To this syntax <see cref="ContractDependencies"/> adds what the contract's meaning depends on elsewhere, read through the
+/// compilation: the attributes that change how the member is checked (<c>[PureAxiom]</c>, <c>[Unverifiable]</c>,
+/// <c>[AnyValidResult]</c>, arithmetic and scope attributes, also on containing types and the assembly), and, followed
+/// transitively, the helpers the contract calls (their contracts, and the bodies the prover expands), the constants and
+/// enum members it reads, and <c>static readonly</c> initializers.
 /// Loop invariants, termination measures and everything else in the body stay free for whoever writes the body.
 /// </remarks>
 internal sealed class ContractFingerprint
@@ -81,38 +86,74 @@ internal sealed class ContractFingerprint
         _ => false,
     };
 
-    /// <summary>Reads the contract of <paramref name="symbol"/>, or <see langword="null"/> if it cannot be locked or has no source.</summary>
-    public static ContractFingerprint? Compute(ISymbol symbol)
+    /// <summary>
+    /// Reads the contract of <paramref name="symbol"/>, or <see langword="null"/> if it cannot be locked or has no source.
+    /// <paramref name="compilation"/> resolves the helpers, constants and attributes the contract depends on.
+    /// </summary>
+    public static ContractFingerprint? Compute(ISymbol symbol, Compilation compilation)
     {
         if (!IsLockable(symbol))
         {
             return null;
         }
 
+        Syntactic? own;
         switch (symbol)
         {
             case IMethodSymbol m:
             {
                 var impl = m.PartialImplementationPart ?? m;
                 var decl = impl.DeclaringSyntaxReferences.Select(r => r.GetSyntax()).OfType<BaseMethodDeclarationSyntax>().FirstOrDefault();
-                return decl is null ? null : FromMethod(decl);
+                own = decl is null ? null : FromMethod(decl);
+                break;
             }
             case IPropertySymbol p:
             {
                 var decl = p.DeclaringSyntaxReferences.Select(r => r.GetSyntax()).OfType<PropertyDeclarationSyntax>().FirstOrDefault();
-                return decl is null ? null : FromProperty(decl);
+                own = decl is null ? null : FromProperty(decl);
+                break;
             }
             case INamedTypeSymbol t:
             {
                 var decls = t.DeclaringSyntaxReferences.Select(r => r.GetSyntax()).OfType<BaseTypeDeclarationSyntax>().ToList();
-                return decls.Count == 0 ? null : FromType(decls);
+                own = decls.Count == 0 ? null : FromType(decls);
+                break;
             }
             default:
-                return null;
+                own = null;
+                break;
         }
+
+        if (own is null)
+        {
+            return null;
+        }
+
+        var parts = new List<string>(own.Parts);
+        parts.AddRange(ContractDependencies.Describe(symbol, own.Roots, compilation));
+        return new ContractFingerprint(Join(parts), own.Clauses, own.Location, own.HasContract);
     }
 
-    private static ContractFingerprint FromMethod(BaseMethodDeclarationSyntax decl)
+    /// <summary>The syntax-only part of a member's fingerprint, and the nodes whose references the lock follows.</summary>
+    internal sealed class Syntactic
+    {
+        public Syntactic(List<string> parts, List<string> clauses, Location location, bool hasContract, List<SyntaxNode> roots)
+        {
+            Parts = parts;
+            Clauses = clauses;
+            Location = location;
+            HasContract = hasContract;
+            Roots = roots;
+        }
+
+        public List<string> Parts { get; }
+        public List<string> Clauses { get; }
+        public Location Location { get; }
+        public bool HasContract { get; }
+        public List<SyntaxNode> Roots { get; }
+    }
+
+    internal static Syntactic FromMethod(BaseMethodDeclarationSyntax decl)
     {
         var parts = new List<string> { "member:method" };
         var (returns, typeParams, constraints) = decl switch
@@ -139,17 +180,22 @@ internal sealed class ContractFingerprint
             parts.Add("attr:" + a);
         }
 
+        var roots = new List<SyntaxNode> { decl.ParameterList };
+        roots.AddRange(calls);
+        roots.AddRange(attrs);
         var hasInvariant = attrs.Any(a => AttributeName(a) == "Invariant");
         if (hasInvariant)
         {
-            parts.Add("body:" + Normalize(BodyOnly(decl)));
+            var body = BodyOnly(decl);
+            parts.Add("body:" + Normalize(body));
+            roots.Add(decl);
         }
 
         var clauses = ClausesOf(calls, attrs);
         var location = calls.Count > 0
             ? SpanLocation(calls[0], calls[calls.Count - 1])
             : attrs.Count > 0 ? attrs[0].GetLocation() : NameLocation(decl);
-        return new ContractFingerprint(Join(parts), clauses, location, calls.Count > 0 || attrs.Count > 0);
+        return new Syntactic(parts, clauses, location, calls.Count > 0 || attrs.Count > 0, roots);
     }
 
     private static Location NameLocation(BaseMethodDeclarationSyntax decl) => decl switch
@@ -160,7 +206,7 @@ internal sealed class ContractFingerprint
         _ => decl.ParameterList.GetLocation(),
     };
 
-    private static ContractFingerprint FromProperty(PropertyDeclarationSyntax decl)
+    internal static Syntactic FromProperty(PropertyDeclarationSyntax decl)
     {
         var parts = new List<string> { "member:property", "type:" + Normalize(decl.Type) };
         var allCalls = new List<InvocationExpressionSyntax>();
@@ -184,21 +230,25 @@ internal sealed class ContractFingerprint
             parts.Add("attr:" + a);
         }
 
+        var roots = new List<SyntaxNode>(allCalls);
+        roots.AddRange(attrs);
         if (attrs.Any(a => AttributeName(a) == "Invariant"))
         {
             parts.Add("body:" + Normalize(WithoutAttributes(decl)));
+            roots.Add(decl);
         }
 
         var location = allCalls.Count > 0
             ? SpanLocation(allCalls[0], allCalls[allCalls.Count - 1])
             : attrs.Count > 0 ? attrs[0].GetLocation() : decl.Identifier.GetLocation();
-        return new ContractFingerprint(Join(parts), ClausesOf(allCalls, attrs), location, allCalls.Count > 0 || attrs.Count > 0);
+        return new Syntactic(parts, ClausesOf(allCalls, attrs), location, allCalls.Count > 0 || attrs.Count > 0, roots);
     }
 
-    private static ContractFingerprint FromType(List<BaseTypeDeclarationSyntax> decls)
+    private static Syntactic FromType(List<BaseTypeDeclarationSyntax> decls)
     {
         var attrNodes = new List<AttributeSyntax>();
         var extra = new List<string>();
+        var roots = new List<SyntaxNode>();
         var hasAliasOrRefined = false;
         foreach (var decl in decls)
         {
@@ -223,6 +273,7 @@ internal sealed class ContractFingerprint
                 if (isInvariant || (hasAliasOrRefined && member is MethodDeclarationSyntax { Identifier.ValueText: "IsValid" }))
                 {
                     extra.Add("member:" + Normalize(member));
+                    roots.Add(member);
                 }
             }
         }
@@ -257,12 +308,13 @@ internal sealed class ContractFingerprint
 
         var location = attrNodes.Count > 0 ? attrNodes[0].GetLocation() : decls[0].Identifier.GetLocation();
         var has = attrNodes.Count > 0 || extra.Count > 0;
-        return new ContractFingerprint(Join(parts), ClausesOf(new List<InvocationExpressionSyntax>(), attrNodes), location, has);
+        roots.AddRange(attrNodes);
+        return new Syntactic(parts, ClausesOf(new List<InvocationExpressionSyntax>(), attrNodes), location, has, roots);
     }
 
     // ---- syntax helpers -------------------------------------------------------------------------------------------
 
-    private static bool IsSpecCall(InvocationExpressionSyntax call) =>
+    internal static bool IsSpecCall(InvocationExpressionSyntax call) =>
         call.Expression is MemberAccessExpressionSyntax ma &&
         (ma.Expression is IdentifierNameSyntax { Identifier.ValueText: "Spec" } ||
          ma.Expression is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Spec" });
