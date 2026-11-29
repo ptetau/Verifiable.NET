@@ -163,7 +163,7 @@ public class ContractMetadataExportTests
     }
 
     [Fact]
-    public void ConstructorAndGenericPreconditions_AreMarked()
+    public void GenericPreconditions_AreMarked_ConstructorPreconditionsAreExported()
     {
         var (metadata, diags) = Run("""
             using Verifiable.Contracts;
@@ -195,10 +195,11 @@ public class ContractMetadataExportTests
             }
             """);
 
-        Assert.Contains("VerifiableContractMetadata(\"M:Lib.Box.#ctor(System.Int32)\", \"Requires\", \"false\"", metadata);
+        // Constructor preconditions are exported since #104 (callers in other assemblies check them).
+        Assert.Contains("VerifiableContractMetadata(\"M:Lib.Box.#ctor(System.Int32)\", \"Requires\", \"size > 0\", \"A box has a size.\"", metadata);
         Assert.Contains("VerifiableContractMetadata(\"M:Lib.Box.Pick``1(``0,System.Int32)\", \"Requires\", \"false\"", metadata);
         Assert.DoesNotContain("Hidden", metadata);
-        Assert.Equal(2, diags.Count(x => x.Id == "VER211"));
+        Assert.Equal(1, diags.Count(x => x.Id == "VER211"));
     }
 
     [Fact]
@@ -227,5 +228,172 @@ public class ContractMetadataExportTests
         Assert.Contains("Ok(x)", metadata);
         Assert.Contains("Ok(y)", metadata);
         Assert.Equal(2, diags.Count(x => x.Id == "VER211"));
+    }
+
+    [Fact]
+    public void TypeAliasIsValidWithPrivateHelper_MarksTheType_AndVER211()
+    {
+        var (metadata, diags) = Run("""
+            using Verifiable.Contracts;
+
+            namespace Lib;
+
+            [TypeAlias<int>("Quantities are positive.")]
+            public readonly partial record struct Qty
+            {
+                public static bool IsValid(int value) => Check(value);
+                private static bool Check(int v) => v > 0;
+            }
+
+            [TypeAlias<int>("Positives are positive.")]
+            public readonly partial record struct Pos
+            {
+                public static bool IsValid(int value) => value > 0;
+            }
+            """);
+
+        // The marker is keyed on the type, which older analyzers skip, so they read the metadata as before.
+        Assert.Contains("VerifiableContractMetadata(\"T:Lib.Qty\", \"IsValid\", \"false\"", metadata);
+        Assert.Contains("NotExported = \"the rule `Qty.IsValid(int)` (\\\"Quantities are positive.\\\") cannot be exported: it uses `Qty.Check(int)`, which is private\"", metadata);
+        Assert.DoesNotContain("M:Lib.Qty.IsValid", metadata);
+        Assert.Contains("VerifiableContractMetadata(\"M:Lib.Pos.IsValid(System.Int32)\", \"IsValid\", \"value > 0\"", metadata);
+
+        var d = Assert.Single(diags, x => x.Id == "VER211");
+        Assert.Equal(DiagnosticSeverity.Warning, d.Severity);
+        Assert.Contains("TYPE RULE NOT EXPORTED", d.GetMessage());
+        Assert.Contains("refused (VER006) where it constructs one", d.GetMessage());
+    }
+
+    [Fact]
+    public void InvariantThatCannotBeExported_MarksTheType()
+    {
+        var (metadata, diags) = Run("""
+            using Verifiable.Contracts;
+
+            namespace Lib;
+
+            [Verifiable]
+            public readonly record struct Span(int Lo, int Hi)
+            {
+                [Invariant("Lo never exceeds Hi.")]
+                public bool Ordered() => Le(Lo, Hi);
+                private static bool Le(int a, int b) => a <= b;
+
+                [Invariant("Lo is not negative.")]
+                private bool NotNegative => Lo >= 0;
+
+                [Invariant("Hi is small.")]
+                public bool Small() => Hi < 1000;
+            }
+            """);
+
+        Assert.Contains("VerifiableContractMetadata(\"T:Lib.Span\", \"Invariant\", \"false\"", metadata);
+        Assert.Contains("the rule `Span.Ordered()` (\\\"Lo never exceeds Hi.\\\") cannot be exported: it uses `Span.Le(int, int)`, which is private", metadata);
+        Assert.Contains("the rule `Span.NotNegative` (\\\"Lo is not negative.\\\") cannot be exported: it is private, so other assemblies cannot see it", metadata);
+        // The rule that can be exported still is.
+        Assert.Contains("VerifiableContractMetadata(\"M:Lib.Span.Small\", \"Invariant\", \"__verifiable_this.Hi < 1000\"", metadata);
+        Assert.Equal(2, diags.Count(x => x.Id == "VER211"));
+    }
+
+    [Fact]
+    public void RuleOfATypeOtherAssembliesCannotConstruct_IsReportedAsInfo()
+    {
+        var (metadata, diags) = Run("""
+            using Verifiable.Contracts;
+
+            namespace Lib;
+
+            [Verifiable]
+            public sealed record Ticket
+            {
+                internal Ticket(int number) { Number = number; }
+                public int Number { get; }
+
+                [Invariant("Ticket numbers are positive.")]
+                public bool Valid() => Check(Number);
+                private static bool Check(int n) => n > 0;
+            }
+            """);
+
+        Assert.Contains("VerifiableContractMetadata(\"T:Lib.Ticket\", \"Invariant\", \"false\"", metadata);
+        Assert.DoesNotContain(diags, x => x.Id == "VER211");
+        var d = Assert.Single(diags, x => x.Id == "VER212");
+        Assert.Equal(DiagnosticSeverity.Info, d.Severity);
+        Assert.Contains("Other assemblies cannot construct a `Ticket`", d.GetMessage());
+    }
+
+    [Fact]
+    public void AccessorPreconditionsAndUnexportableValues_AreMarked()
+    {
+        var (metadata, diags) = Run("""
+            using Verifiable.Contracts;
+
+            namespace Lib;
+
+            [Verifiable]
+            public sealed record Meter(int Raw)
+            {
+                public int Half
+                {
+                    get
+                    {
+                        Spec.Requires(Raw > 1, "Half needs two.");
+                        return Raw / 2;
+                    }
+                }
+
+                public int Triple => Times3(Raw);
+                private static int Times3(int v) => v * 3;
+
+                public int Double => Raw * 2;
+            }
+
+            [Verifiable]
+            public sealed record Gauge(int Start)
+            {
+                public int Level
+                {
+                    get => Start;
+                    init => Spec.Requires(value > 0, "A level is positive.");
+                }
+            }
+            """);
+
+        Assert.Contains("VerifiableContractMetadata(\"M:Lib.Meter.get_Half\", \"Requires\", \"false\"", metadata);
+        Assert.Contains("VerifiableContractMetadata(\"M:Lib.Gauge.set_Level(System.Int32)\", \"Requires\", \"false\"", metadata);
+        Assert.Contains("the preconditions of property accessors are not exported", metadata);
+        // A value that cannot be exported gets a Body entry that compiles nowhere, so no caller takes it for a stored field.
+        Assert.Contains("VerifiableContractMetadata(\"P:Lib.Meter.Triple\", \"Body\", \"global::Verifiable.Contracts.NotExported\"", metadata);
+        Assert.Contains("NotExported = \"the value of `Meter.Triple` cannot be exported: it uses `Meter.Times3(int)`, which is private\"", metadata);
+        Assert.Contains("VerifiableContractMetadata(\"P:Lib.Meter.Half\", \"Body\", \"global::Verifiable.Contracts.NotExported\"", metadata);
+        Assert.Contains("VerifiableContractMetadata(\"P:Lib.Meter.Double\", \"Body\", \"__verifiable_this.Raw * 2\"", metadata);
+        Assert.Contains("VerifiableContractMetadata(\"P:Lib.Gauge.Level\", \"Body\", \"__verifiable_this.Start\"", metadata);
+        Assert.Equal(4, diags.Count(x => x.Id == "VER211"));
+        Assert.Contains(diags, x => x.Id == "VER211" && x.GetMessage().Contains("PROPERTY NOT EXPORTED"));
+    }
+
+    [Fact]
+    public void ConstructorPreconditionReadingTheNewObject_IsMarked()
+    {
+        var (metadata, diags) = Run("""
+            using Verifiable.Contracts;
+
+            namespace Lib;
+
+            [Verifiable]
+            public sealed record Box
+            {
+                public Box(int size)
+                {
+                    Spec.Requires(size > Size, "Larger than the default.");
+                    Size = size;
+                }
+
+                public int Size { get; }
+            }
+            """);
+
+        Assert.Contains("VerifiableContractMetadata(\"M:Lib.Box.#ctor(System.Int32)\", \"Requires\", \"false\"", metadata);
+        Assert.Contains("it reads the object being constructed", Assert.Single(diags, x => x.Id == "VER211").GetMessage());
     }
 }
