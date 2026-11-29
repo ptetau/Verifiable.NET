@@ -211,7 +211,8 @@ public sealed class VerifiableContractMetadataAttribute(
 
     /// <summary>
     /// Gets the contract metadata kind: <c>"Body"</c>, <c>"Requires"</c>, <c>"Ensures"</c>, <c>"Invariant"</c>,
-    /// <c>"IsValid"</c>, or (see <see cref="Field"/>) <c>"Construct"</c>, <c>"Equality"</c> or <c>"Copy"</c>.
+    /// <c>"IsValid"</c>, or (see <see cref="Field"/>) <c>"Construct"</c>, <c>"Equality"</c>, <c>"Copy"</c> or
+    /// <c>"Deconstruct"</c>.
     /// </summary>
     public string Kind { get; } = kind;
 
@@ -248,7 +249,8 @@ public sealed class VerifiableContractMetadataAttribute(
     /// parameters. A constructor has one entry for each stored member it is known to set; a member without one is
     /// unknown to other assemblies. For an <c>Equality</c> or <c>Copy</c> entry, keyed on a record type: the stored
     /// members, comma-separated, that its compiler-written <c>Equals</c> compares or its compiler-written copy copies.
-    /// The generator computes these from source; an analyzer that does not know these kinds ignores them.
+    /// For a <c>Deconstruct</c> entry, keyed on a record type: the parameters of its compiler-written <c>Deconstruct</c>,
+    /// comma-separated and in order, each the positional property of the same name. The generator computes these from source; an analyzer that does not know these kinds ignores them.
     /// </summary>
     public string? Field { get; init; }
 

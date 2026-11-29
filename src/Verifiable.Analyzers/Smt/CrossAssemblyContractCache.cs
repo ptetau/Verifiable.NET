@@ -54,6 +54,9 @@ internal sealed class CrossAssemblyContractCache
 
         /// <summary>For a record class: set when the library says `with` copies every field unchanged (#114).</summary>
         public bool FieldwiseCopy { get; set; }
+
+        /// <summary>For a record: the parameters of its compiler-written Deconstruct, in order, when the library says so (#131).</summary>
+        public IReadOnlyList<string>? DeconstructParameters { get; set; }
     }
 
     private sealed class AssemblyContracts
@@ -285,6 +288,25 @@ internal sealed class CrossAssemblyContractCache
         return asmContracts.Members.TryGetValue(type.OriginalDefinition, out var mc) && mc.FieldwiseCopy;
     }
 
+    /// <summary>
+    /// True when <paramref name="method"/>, declared in another assembly, is the compiler-written <c>Deconstruct</c> of a
+    /// positional record whose library exported that (#131): each out parameter is the stored property of the same name.
+    /// </summary>
+    public static bool IsExportedCompilerDeconstruct(Compilation compilation, IMethodSymbol method)
+    {
+        // Metadata does not mark a record struct as a record; the library's marker, written only for records, does.
+        if (!IsForeign(compilation, method) || method.ContainingType is not { } type)
+        {
+            return false;
+        }
+
+        var asmContracts = ForCompilation(compilation).GetOrBuild(type.ContainingAssembly);
+        return asmContracts.Members.TryGetValue(type.OriginalDefinition, out var mc) && mc.DeconstructParameters is { } names &&
+               method is { Name: "Deconstruct", IsStatic: false, ReturnsVoid: true } &&
+               method.Parameters.Length == names.Count &&
+               method.Parameters.Select((p, i) => p.RefKind == RefKind.Out && p.Name == names[i]).All(ok => ok);
+    }
+
     /// <summary>True when <paramref name="member"/> is declared in another assembly than <paramref name="compilation"/>'s.</summary>
     public static bool IsForeign(Compilation compilation, ISymbol member) =>
         member.ContainingAssembly is not null &&
@@ -420,7 +442,7 @@ internal sealed class CrossAssemblyContractCache
     private AssemblyContracts BuildAssemblyContracts(IAssemblySymbol assembly)
     {
         var rawEntries = new List<(ISymbol Member, string Kind, string Expression, string? Description, string? Field, string? Arithmetic)>();
-        var typeMarkers = new List<(ISymbol Type, string Kind, HashSet<string> Fields)>();
+        var typeMarkers = new List<(ISymbol Type, string Kind, List<string> Fields)>();
         var bodySet = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
         var reqSet = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
         var notExportedEntries = new List<(ISymbol Member, string Reason)>();
@@ -470,7 +492,7 @@ internal sealed class CrossAssemblyContractCache
             // built before the mode was exported writes nothing, which for [UncheckedArithmetic] code is ambiguous
             // (it may also have been built with overflow checks on), so such an entry fails closed.
             var arithmetic = NamedString(attr, "Arithmetic");
-            if (notExported is null && arithmetic is null && kind is not ("Equality" or "Copy") &&
+            if (notExported is null && arithmetic is null && kind is not ("Equality" or "Copy" or "Deconstruct") &&
                 !CfgSsaLowerer.RequiresNoOverflow(resolved))
             {
                 notExported = "it is [UncheckedArithmetic] code from a library built by an older Verifiable, which does not record " +
@@ -485,12 +507,12 @@ internal sealed class CrossAssemblyContractCache
                 continue;
             }
 
-            // A record's equality or copy marker (#114), keyed on the type; an older analyzer skips it.
-            if (resolved is INamedTypeSymbol && kind is "Equality" or "Copy" && notExported is null)
+            // A record's equality, copy (#114) or deconstruction (#131) marker, keyed on the type; an older analyzer skips it.
+            if (resolved is INamedTypeSymbol && kind is "Equality" or "Copy" or "Deconstruct" && notExported is null)
             {
                 var names = RawNamedString(attr, "Field") ?? string.Empty;
                 typeMarkers.Add((resolved.OriginalDefinition, kind,
-                    new HashSet<string>(names.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal)));
+                    names.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).ToList()));
                 continue;
             }
 
@@ -600,7 +622,11 @@ internal sealed class CrossAssemblyContractCache
         {
             if (kind == "Equality")
             {
-                For(type).EqualityFields = fields;
+                For(type).EqualityFields = new HashSet<string>(fields, StringComparer.Ordinal);
+            }
+            else if (kind == "Deconstruct")
+            {
+                For(type).DeconstructParameters = fields;
             }
             else
             {

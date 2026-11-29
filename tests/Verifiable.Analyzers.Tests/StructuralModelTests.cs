@@ -19,9 +19,10 @@ namespace Verifiable.Analyzers.Tests;
 /// program does not compile, so the operation does not exist on that shape), or the text a refusal must contain.
 /// </summary>
 /// <remarks>
-/// The table records what the analyzer does today, not what is right. A cell tagged <c>[B3]</c> is a known inconsistency:
-/// the behaviour is kept here and a later step (B3 of #131) is to decide it. Set <c>VER131_DUMP</c> to a file path to
-/// write what the run observes instead of asserting, which is how a cell is first filled in.
+/// Since B3 of #131 the call sites take the verdict and its text from <see cref="StructuralModel.Classify"/>. Where the
+/// analyzer and the verdict still differ, the cell has a note saying why that is by design: a check on the member a
+/// <c>new</c> or <c>with</c> assigns, a constructor body the lowerer follows, a verified <c>Equals</c> a direct call runs.
+/// Set <c>VER131_DUMP</c> to a file path to write what the run observes instead of asserting.
 /// </remarks>
 public class StructuralModelTests
 {
@@ -33,9 +34,9 @@ public class StructuralModelTests
     /// <summary>
     /// One cell of the table. <see cref="E2E"/> is what the analyzer does with a small program (<c>ok</c>, <c>n/a</c>, or
     /// text its VER101 must contain); <see cref="Classify"/> is the verdict of <see cref="StructuralModel.Classify"/> when it
-    /// differs; <see cref="B3"/> says why a difference, or an odd answer, is a known inconsistency for step B3.
+    /// differs; <see cref="Note"/> says why such a difference is by design.
     /// </summary>
-    private sealed record Cell(string E2E, string? Classify = null, string? B3 = null);
+    private sealed record Cell(string E2E, string? Classify = null, string? Note = null);
 
     /// <summary>A shape: the declarations, how to build one, and the expected cell for each operation.</summary>
     private sealed record Shape(
@@ -60,9 +61,9 @@ public class StructuralModelTests
 
     private static Cell No => new(NotApplicable);
 
-    private static Cell Refused(string text, string? classify = null, string? b3 = null) => new(text, classify, b3);
+    private static Cell Refused(string text, string? classify = null) => new(text, classify);
 
-    private static Cell Differs(string e2e, string classify, string b3) => new(e2e, classify, b3);
+    private static Cell Differs(string e2e, string classify, string note) => new(e2e, classify, note);
 
     private static readonly string LibPlain = """
         namespace LibPlain;
@@ -93,12 +94,23 @@ public class StructuralModelTests
     private static Cell[] Row(params Cell[] cells) => cells;
 
     // Order of cells: Construct, Equate, EquateOperator, Copy, Deconstruct, PropertyMatch, TypeTest (PositionalMatch follows from Deconstruct, see Shape.Cell).
-    private const string BoxedStruct = "Reference equality via Equals on non-record class 'Object'";
-    private const string ByReference = "is compared by reference";
+    private const string ByReference = "'R' is compared by reference";
     private const string OtherAssembly = "is declared in another assembly";
     private const string OwnDeconstruct = "which is not modelled: only a tuple and a record's own Deconstruct are";
     private const string CustomCtor = "has custom logic and cannot be lowered as a pure projection";
     private const string NotStored = "it is not a stored field, so its accessor's effect is not known";
+    private const string UnverifiedEquals = "'R' declares its own Equals, which is not [Verifiable], so its body is not proved";
+    private const string RunsOnlyDirectly = "'R' declares its own Equals, which the prover runs only where it is called directly";
+
+    /// <summary>A constructor the verdict refuses as a projection, and the lowerer follows because its body is plain assignments.</summary>
+    private const string FollowedBody =
+        "Classify judges the type by its constructors and refuses one that is not a pure projection, with a conditional verdict; " +
+        "the lowerer then follows the body of the constructor this `new` calls, which is plain assignments";
+
+    /// <summary>A verified hand-written Equals, which a direct call runs.</summary>
+    private const string CalledDirectly =
+        "a hand-written Equals is user code: the verdict refuses it for every route (a field, a tuple element, a collection) " +
+        "with a conditional verdict, and a direct call x.Equals(y) to the verified method runs it";
 
     private static readonly Shape[] Shapes =
     [
@@ -116,52 +128,56 @@ public class StructuralModelTests
             Row(Yes, Yes, Yes, Yes, Yes, Yes, Yes)),
 
         new("Class", "public sealed class R { public int A { get; init; } public int B { get; init; } }", "R", "new R { A = a, B = b }",
-            Row(Yes,
-                Refused("Reference equality via Equals on non-record class 'R'", classify: ByReference),
-                Refused("Reference equality on non-record class 'Object'", classify: ByReference,
-                    b3: "the message names 'Object', not the class: the check sees the operands of object's ==, and two checks (the call site and Classify) give two texts"),
-                No, No, Yes, Yes)),
+            Row(Yes, Refused(ByReference), Refused(ByReference), No, No, Yes, Yes)),
 
+        // ValueType.Equals compares the fields, each with its own Equals (#131).
         new("Struct", "public struct R { public int A; public int B; }", "R", "new R { A = a, B = b }",
-            Row(Yes,
-                Differs(BoxedStruct, Ok,
-                    "a.Equals(b) on a plain struct is refused because the argument is boxed to object and an object is compared by reference, " +
-                    "though the struct's own Equals is what runs; Classify says the struct is fine"),
-                No, Yes, No, Yes, Yes)),
+            Row(Yes, Yes, No, Yes, No, Yes, Yes)),
 
         new("StructWithDouble", "public struct R { public double A; public int B; }", "R", "new R { A = a, B = b }",
-            Row(Yes,
-                Refused(BoxedStruct, classify: "is a struct holding a double or float",
-                    b3: "refused for two different reasons: the call site's boxing rule answers first, Classify gives the floating-point rule"),
-                No, Yes, No, Yes, Yes)),
+            Row(Yes, Refused("is a struct holding a double or float"), No, Yes, No, Yes, Yes)),
+
+        new("StructWithClassField", "public sealed class C { public int V { get; init; } } public struct R { public C A; public int B; }", "R", "new R { A = null!, B = b }",
+            Row(Yes, Refused("field 'A': 'C' is compared by reference"), No, Yes, No, Yes, Yes),
+            Member: "B"),
 
         new("ForeignRecord", "", "R", "new R(a, b)",
             Row(Yes,
                 Refused(OtherAssembly), Refused(OtherAssembly), Refused(OtherAssembly), Refused(OwnDeconstruct), Yes, Yes),
             Library: "LibPlain"),
 
+        // The library exports that equality, `with` and Deconstruct are the compiler's.
         new("ForeignVerifiableRecord", "", "R", "new R(a, b)",
-            Row(Yes, Yes, Yes, Yes,
-                Refused(OwnDeconstruct, b3: "equality and `with` are field by field for a sealed record of a [Verifiable] library, but its compiler-written Deconstruct is refused: metadata does not mark it as the compiler's"),
-                Yes, Yes),
+            Row(Yes, Yes, Yes, Yes, Yes, Yes, Yes),
             Library: "LibVer"),
 
         new("HandWrittenEquals",
             "public sealed record R(int A, int B) { public bool Equals(R? o) => o is not null && A == o.A; public override int GetHashCode() => A; }",
             "R", "new R(a, b)",
+            Row(Yes, Refused(UnverifiedEquals), Refused(UnverifiedEquals), Yes, Yes, Yes, Yes)),
+
+        new("VerifiedHandWrittenEquals",
+            "[Verifiable] public sealed record R(int A, int B) { public bool Equals(R? o) => o is not null && A == o.A; public override int GetHashCode() => A; }",
+            "R", "new R(a, b)",
             Row(Yes,
-                Differs(Ok, "declares its own Equals",
-                    "x.Equals(y) is accepted by the prover (the gatekeeper's VER006 stops it, as the type is not [Verifiable]); " +
-                    "the same Equals is refused when it is reached through a field, a tuple element or ==, which Classify reports"),
-                Refused("declares its own Equals, so '=='", classify: "declares its own Equals, which is not modeled here"),
+                Differs(Ok, RunsOnlyDirectly, CalledDirectly),
+                Refused("and == on a record class compares the references before it calls Equals"),
+                Yes, Yes, Yes, Yes)),
+
+        new("VerifiedHandWrittenEqualsStruct",
+            "[Verifiable] public readonly record struct R(int A, int B) { public bool Equals(R o) => A == o.A; public override int GetHashCode() => A; }",
+            "R", "new R(a, b)",
+            Row(Yes,
+                Differs(Ok, RunsOnlyDirectly, CalledDirectly),
+                Differs(Ok, RunsOnlyDirectly, "a record struct's == is its Equals, so x == y runs the verified method too; a tuple element does not"),
                 Yes, Yes, Yes, Yes)),
 
         new("HandWrittenOperator",
             "public sealed class R { public int A { get; init; } public int B { get; init; } public static bool operator ==(R? l, R? r) => l is not null && r is not null && l.A == r.A; public static bool operator !=(R? l, R? r) => !(l == r); public override bool Equals(object? o) => o is R r && this == r; public override int GetHashCode() => A; }",
             "R", "new R { A = a, B = b }",
             Row(Yes,
-                Differs(Ok, "declares its own Equals", "as for HandWrittenEquals: x.Equals(y) is left to the gatekeeper"),
-                Refused("operator '==' is not [Verifiable]", classify: "declares its own operator =="),
+                Refused(UnverifiedEquals),
+                Refused("'R' declares its own operator ==, which is not [Verifiable]"),
                 No, No, Yes, Yes)),
 
         new("HandWrittenCopyConstructor", "public sealed record R(int A, int B) { private R(R o) { A = o.A; B = 0; } }", "R", "new R(a, b)",
@@ -171,10 +187,11 @@ public class StructuralModelTests
             "public readonly record struct R(int A, int B) { public void Deconstruct(out int b, out int a) { b = B; a = A; } }", "R", "new R(a, b)",
             Row(Yes, Yes, Yes, Yes, Refused(OwnDeconstruct), Yes, Yes)),
 
+        // By design: an `init` body is checked on the member that a `new` or `with` assigns, which the verdict on the type cannot see.
         new("HandWrittenInit",
             "public sealed record R(int A) { private int _b; public int B { get => _b; init => _b = Math.Max(0, value); } }",
             "R", "new R(a) { B = b }",
-            Row(Differs(NotStored, Ok, "the check is on the member being assigned, so a verdict on the type alone cannot see it"),
+            Row(Differs(NotStored, Ok, "the check is on the member being assigned (see StructuralModel's remarks), so the verdict on the type is ok"),
                 Yes, Yes,
                 Differs(NotStored, Ok, "as for Construct: `with` assigns the member, and the verdict is on the type"),
                 No, Yes, Yes),
@@ -182,33 +199,26 @@ public class StructuralModelTests
 
         new("ConstructorBodyClass",
             "public sealed class R { public int A { get; } public int B { get; } public R(int a, int b) { A = a; B = b; } }", "R", "new R(a, b)",
-            Row(Refused(CustomCtor, b3: "a constructor of plain assignments is followed for a struct or a record (see StructConstructorBody), never for a class: a class is refused before the body is read"),
-                Refused("Reference equality via Equals on non-record class 'R'", classify: ByReference),
-                Refused("Reference equality on non-record class 'Object'", classify: ByReference),
-                No, No, Yes, Yes)),
+            Row(Differs(Ok, CustomCtor, FollowedBody), Refused(ByReference), Refused(ByReference), No, No, Yes, Yes)),
 
         new("ConstructorBranchClass",
             "public sealed class R { public int A { get; } public int B { get; } public R(int a, int b) { if (a > b) { A = b; B = a; } else { A = a; B = b; } } }", "R", "new R(a, b)",
-            Row(Refused(CustomCtor),
-                Refused("Reference equality via Equals on non-record class 'R'", classify: ByReference),
-                Refused("Reference equality on non-record class 'Object'", classify: ByReference),
-                No, No, Yes, Yes)),
+            Row(Refused("A constructor is followed only when its body is plain", classify: CustomCtor), Refused(ByReference), Refused(ByReference), No, No, Yes, Yes)),
 
         new("StructConstructorBody",
             "public struct R { public int A { get; } public int B { get; } public R(int a, int b) { A = a; B = b; } }", "R", "new R(a, b)",
-            Row(Differs(Ok, CustomCtor, "Classify refuses a constructor that is not a pure projection; the lowerer then follows its body when it is plain assignments, and accepts"),
-                Differs(BoxedStruct, Ok, "as for Struct"),
-                No, No, No, Yes, Yes)),
+            Row(Differs(Ok, CustomCtor, FollowedBody), Yes, No, No, No, Yes, Yes)),
 
         new("StructConstructorBranch",
             "public struct R { public int A { get; } public int B { get; } public R(int a, int b) { if (a > b) { A = b; B = a; } else { A = a; B = b; } } }", "R", "new R(a, b)",
-            Row(Refused("A constructor is followed only when its body is plain", classify: CustomCtor),
-                Differs(BoxedStruct, Ok, "as for Struct"),
-                No, No, No, Yes, Yes)),
+            Row(Refused("A constructor is followed only when its body is plain", classify: CustomCtor), Yes, No, No, No, Yes, Yes)),
 
+        // The base call passes A through to the base parameter of the same name, so every field is the argument named like it.
         new("DerivedRecord", "public record Base(int A); public sealed record R(int A, int B) : Base(A);", "R", "new R(a, b)",
-            Row(Refused(CustomCtor, b3: "a derived record is refused at construction, though its equality, `with`, deconstruction and property patterns are all modelled"),
-                Yes, Yes, Yes, Yes, Yes, Yes)),
+            Row(Yes, Yes, Yes, Yes, Yes, Yes, Yes)),
+
+        new("DerivedRecordReordered", "public record Base(int A); public sealed record R(int A, int B) : Base(B);", "R", "new R(a, b)",
+            Row(Refused(CustomCtor), Yes, Yes, Yes, Yes, Yes, Yes)),
     ];
 
     private static string Wrap(Shape shape, string method)
@@ -288,7 +298,7 @@ public class StructuralModelTests
         return string.Join(" ", text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim())).Trim();
     }
 
-    private static string ClassifyCell(Shape shape, Op op)
+    private static OperationVerdict Verdict(Shape shape, Op op)
     {
         var compilation = Compile(shape, Program(shape, Op.Construct));
         var type = compilation.GetTypeByMetadataName(shape.Library switch
@@ -312,8 +322,10 @@ public class StructuralModelTests
             Op.PositionalMatch => verdict.PositionalMatch,
             _ => throw new ArgumentOutOfRangeException(nameof(op)),
         };
-        return v.IsModelled ? Ok : v.Reason!;
+        return v;
     }
+
+    private static string ClassifyCell(Shape shape, Op op) => Verdict(shape, op) is { IsModelled: false } v ? v.Reason! : Ok;
 
     public static IEnumerable<object[]> Cells() =>
         from shape in Shapes
@@ -354,10 +366,28 @@ public class StructuralModelTests
                 var verdictAccepts = (cell.Classify ?? cell.E2E) == Ok;
                 if (cell.E2E != NotApplicable && analyzerAccepts != verdictAccepts)
                 {
-                    Assert.True(cell.B3 is { Length: > 0 }, $"{shape.Name} / {op}: the analyzer and Classify disagree, so the cell needs a B3 note.");
+                    Assert.True(cell.Note is { Length: > 0 }, $"{shape.Name} / {op}: the analyzer and Classify disagree, so the cell needs a note saying why.");
                 }
             }
         }
+    }
+
+    [Theory]
+    [InlineData("ConstructorBodyClass", "Construct", true)]
+    [InlineData("StructConstructorBody", "Construct", true)]
+    [InlineData("ConstructorBranchClass", "Construct", true)]
+    [InlineData("VerifiedHandWrittenEquals", "Equate", true)]
+    [InlineData("VerifiedHandWrittenEquals", "EquateOperator", false)]
+    [InlineData("VerifiedHandWrittenEqualsStruct", "Equate", true)]
+    [InlineData("VerifiedHandWrittenEqualsStruct", "EquateOperator", true)]
+    [InlineData("HandWrittenEquals", "Equate", false)]
+    [InlineData("HandWrittenOperator", "EquateOperator", false)]
+    [InlineData("Class", "EquateOperator", false)]
+    public void Classify_MarksARefusalTheCallSiteMayStillLift(string shapeName, string opName, bool conditional)
+    {
+        var verdict = Verdict(Shapes.Single(s => s.Name == shapeName), Enum.Parse<Op>(opName));
+        Assert.False(verdict.IsModelled);
+        Assert.Equal(conditional, verdict.Conditional);
     }
 
     [Fact]
@@ -424,6 +454,51 @@ public class StructuralModelTests
             }
             """, new VerifiableSmtAnalyzer());
         Assert.Contains(diags, d => d.Id == "VER101" && d.GetMessage().Contains("only tuple patterns are supported"));
+    }
+
+    private static readonly string LibDeconstruct = """
+        using Verifiable.Contracts;
+        namespace LibDec;
+        [Verifiable] public sealed record R(int B, int A);
+        [Verifiable] public readonly record struct S(int A, int B);
+        [Verifiable] public sealed record H(int A, int B) { public void Deconstruct(out int b, out int a) { b = B; a = A; } }
+        """;
+
+    private static async Task<ImmutableArray<Diagnostic>> AnalyzeWithLibDeconstruct(string method) =>
+        await AnalyzerTestHarness.AnalyzeWithReferencesAsync($$"""
+            using Verifiable.Contracts;
+            using LibDec;
+            namespace Sample;
+            [Verifiable]
+            public static class X
+            {
+                {{method}}
+            }
+            """, [Library("LibDec", LibDeconstruct)], null, null, new VerifiableSmtAnalyzer(), new VerifiableGatekeeperAnalyzer());
+
+    [Fact]
+    public async Task ForeignRecordDeconstruct_ReadsEachPartByName_WhenTheLibrarySaysItIsTheCompilers()
+    {
+        // R(int B, int A): the first part is B, whatever order the fields are stored in.
+        var proved = await AnalyzeWithLibDeconstruct("""
+            public static int First(R r) { Spec.Requires(r != null); Spec.Ensures<int>(x => x == r.B); var (p, q) = r; return p; }
+            public static int Second(S s) { Spec.Ensures<int>(x => x == s.B); var (p, q) = s; return q; }
+            """);
+        Assert.DoesNotContain(proved, d => d.Id.StartsWith("VER", StringComparison.Ordinal) && d.Severity == DiagnosticSeverity.Error);
+
+        var wrong = await AnalyzeWithLibDeconstruct("""
+            public static int First(R r) { Spec.Requires(r != null); Spec.Ensures<int>(x => x == r.A); var (p, q) = r; return p; }
+            """);
+        Assert.Contains(wrong, d => d.Id == "VER102");
+    }
+
+    [Fact]
+    public async Task ForeignHandWrittenDeconstruct_IsRefused()
+    {
+        var diags = await AnalyzeWithLibDeconstruct("""
+            public static int First(H h) { Spec.Requires(h != null); var (p, q) = h; return p; }
+            """);
+        Assert.Contains(diags, d => d.Id == "VER101" && d.GetMessage().Contains(OwnDeconstruct));
     }
 
     [Fact]
