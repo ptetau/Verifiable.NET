@@ -21,6 +21,24 @@ namespace Verifiable.Analyzers.Smt;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
 {
+    private readonly IReadOnlyList<string>? _queryScope;
+
+    /// <summary>The analyzer a build loads: it proves every <c>[Verifiable]</c> method, or only those the
+    /// <c>VerifiableScope</c> build property names (which <see cref="ProofSuppressionAuditor"/> reports as VER107).</summary>
+    public VerifiableSmtAnalyzer()
+    {
+    }
+
+    /// <summary>
+    /// For <c>verifiable-query check --target</c>/<c>--clause</c>: prove only the methods <paramref name="queryScope"/>
+    /// names. The scope is passed here, not as a build property, because it narrows one query (whose output says so),
+    /// not a build, so it is not reported as a weakened proof check. Null proves every method.
+    /// </summary>
+    internal VerifiableSmtAnalyzer(IReadOnlyList<string>? queryScope)
+    {
+        _queryScope = queryScope is { Count: > 0 } ? queryScope : null;
+    }
+
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
         [
@@ -52,7 +70,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
             globalOptions.TryGetValue("build_property.VerifiableAllowMissingZ3", out var msbuildAllowMissingZ3);
             globalOptions.TryGetValue("build_property.VerifiableScope", out var msbuildScope);
             globalOptions.TryGetValue("build_property.VerifiableZ3TimeoutMs", out var msbuildTimeout);
-            var scope = ParseScope(msbuildScope);
+            var scope = _queryScope ?? ParseScope(msbuildScope);
             var obligationTimeoutMs = int.TryParse(msbuildTimeout, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var parsedTimeout) &&
                                       parsedTimeout >= 1 && parsedTimeout <= 600_000
                 ? parsedTimeout
