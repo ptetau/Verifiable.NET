@@ -26,7 +26,8 @@ internal sealed record ExportedContract(
     ExpressionSyntax? Expression,
     SemanticModel Model,
     string File,
-    int Line);
+    int Line,
+    bool Technical = false);
 
 /// <summary>
 /// The contract export (requirement R2): every contract, constrained type and invariant in a stable,
@@ -84,7 +85,7 @@ internal static class ContractExport
                         null,
                         null,
                         isValid is null ? null : BodyExpression(isValid),
-                        model, file, line));
+                        model, file, line, IsTechnicalAttribute(attr, model)));
                 }
 
                 if (type is not TypeDeclarationSyntax tds) continue;
@@ -101,10 +102,12 @@ internal static class ContractExport
                     };
                     var (file, line) = Where(member, baseDirectory);
                     list.Add(new ExportedContract($"{type.Identifier.ValueText}.{name}", "invariant", ClauseOfAttribute(inv, model), FirstStringArg(inv),
-                        ContractTreeBuilder.OneLine(member.ToString()), null, null, expr, model, file, line));
+                        ContractTreeBuilder.OneLine(member.ToString()), null, null, expr, model, file, line, IsTechnicalAttribute(inv, model)));
                 }
             }
         }
+
+        AddRecordClauses(list, compilation, baseDirectory);
 
         return list
             .OrderBy(c => c.Symbol, StringComparer.Ordinal)
@@ -113,6 +116,52 @@ internal static class ContractExport
             .ThenBy(c => c.Kind, StringComparer.Ordinal)
             .ToList();
     }
+
+    /// <summary>
+    /// The <c>[Clause("L1")]</c> attributes (requirement R1) on types, properties, fields and primary-constructor
+    /// parameters, each as a contract of kind <c>clause</c> with no predicate.
+    /// </summary>
+    private static void AddRecordClauses(List<ExportedContract> list, Compilation compilation, string baseDirectory)
+    {
+        foreach (var tree in compilation.SyntaxTrees.Where(t => !t.FilePath.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase)))
+        {
+            var model = compilation.GetSemanticModel(tree);
+            foreach (var attr in tree.GetRoot().DescendantNodes().OfType<AttributeSyntax>().Where(IsClauseIdAttribute))
+            {
+                var id = ConstantString(model, attr.ArgumentList?.Arguments.FirstOrDefault(a => a.NameEquals is null)?.Expression);
+                if (id is null || id == "-") continue;
+
+                var owner = attr.Parent?.Parent;
+                var names = owner switch
+                {
+                    BaseTypeDeclarationSyntax t => new[] { TypePath(t) },
+                    PropertyDeclarationSyntax p when p.Parent is BaseTypeDeclarationSyntax pt => new[] { TypePath(pt) + "." + p.Identifier.ValueText },
+                    FieldDeclarationSyntax f when f.Parent is BaseTypeDeclarationSyntax ft => f.Declaration.Variables.Select(v => TypePath(ft) + "." + v.Identifier.ValueText).ToArray(),
+                    ParameterSyntax { Parent.Parent: TypeDeclarationSyntax rt } prm => new[] { TypePath(rt) + "." + prm.Identifier.ValueText },
+                    _ => Array.Empty<string>(),
+                };
+                var (file, line) = Where(attr, baseDirectory);
+                foreach (var name in names)
+                {
+                    list.Add(new ExportedContract(name, "definition", id, null, ContractTreeBuilder.OneLine("[" + attr + "]"), null, null, null, model, file, line));
+                }
+            }
+        }
+    }
+
+    private static bool IsClauseIdAttribute(AttributeSyntax attr)
+    {
+        var name = attr.Name switch
+        {
+            IdentifierNameSyntax i => i.Identifier.ValueText,
+            QualifiedNameSyntax q => q.Right.Identifier.ValueText,
+            _ => string.Empty,
+        };
+        return name is "Clause" or "ClauseAttribute";
+    }
+
+    private static string TypePath(BaseTypeDeclarationSyntax type) =>
+        string.Join(".", type.AncestorsAndSelf().OfType<BaseTypeDeclarationSyntax>().Reverse().Select(t => t.Identifier.ValueText));
 
     private static ExportedContract FromSpecCall(string symbol, InvocationExpressionSyntax call, SemanticModel model, string baseDirectory)
     {
@@ -123,6 +172,8 @@ internal static class ContractExport
         var because = SpecCallArguments.Get(call, method, SpecCallArguments.BecauseOrdinal(method));
         var reason = ConstantString(model, because);
         var clause = ConstantString(model, SpecCallArguments.Get(call, method, SpecCallArguments.ClauseOrdinal(method)));
+        var technical = clause == "-";
+        if (technical) clause = null;
 
         string? resultParam = null;
         if (body is SimpleLambdaExpressionSyntax sl) { resultParam = sl.Parameter.Identifier.ValueText; body = sl.ExpressionBody; }
@@ -142,7 +193,7 @@ internal static class ContractExport
             _ => "decreases",
         };
         var (file, line) = Where(call, baseDirectory);
-        return new ExportedContract(symbol, kind, clause, reason, ContractTreeBuilder.OneLine(call.ToString()), resultParam, guard, body, model, file, line);
+        return new ExportedContract(symbol, kind, clause, reason, ContractTreeBuilder.OneLine(call.ToString()), resultParam, guard, body, model, file, line, technical);
     }
 
     private static string? ConstantString(SemanticModel model, ExpressionSyntax? expr)
@@ -152,8 +203,12 @@ internal static class ContractExport
         return value.HasValue ? value.Value as string : null;
     }
 
+    private static bool IsTechnicalAttribute(AttributeSyntax attr, SemanticModel model) =>
+        ConstantString(model, attr.ArgumentList?.Arguments.FirstOrDefault(a => a.NameEquals?.Name.Identifier.ValueText == "Clause")?.Expression) == "-";
+
+    // "-" is the technical marker, not a clause ID.
     private static string? ClauseOfAttribute(AttributeSyntax attr, SemanticModel model) =>
-        ConstantString(model, attr.ArgumentList?.Arguments.FirstOrDefault(a => a.NameEquals?.Name.Identifier.ValueText == "Clause")?.Expression);
+        ConstantString(model, attr.ArgumentList?.Arguments.FirstOrDefault(a => a.NameEquals?.Name.Identifier.ValueText == "Clause")?.Expression) is { } id && id != "-" ? id : null;
 
     /// <summary>The <c>Spec</c> method name of a contract call, or null if the call is not one.</summary>
     private static string? SpecMethodName(InvocationExpressionSyntax inv)
@@ -274,6 +329,7 @@ internal static class ContractExport
                 WriteNode(w, ContractTreeBuilder.Build(c.Model, c.Expression, c.ResultParameter));
                 w.WriteString("file", c.File);
                 w.WriteNumber("line", c.Line);
+                if (c.Technical) w.WriteBoolean("technical", true);
                 w.WriteEndObject();
             }
             w.WriteEndArray();

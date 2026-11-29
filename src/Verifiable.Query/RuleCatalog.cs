@@ -83,13 +83,13 @@ internal static class RuleCatalog
             "Run `verifiable-query tools install z3`, or set VERIFIABLE_Z3_PATH.",
             null, null),
         ["VER105"] = new(
-            "When a method's assumptions contradict each other, every goal is trivially true, so its proofs would mean nothing.",
-            "Fix the contradictory Spec.Requires or the callee guarantee the diagnostic names.",
+            "When a method's assumptions (its Spec.Requires and the rules of its parameter types) contradict each other, it can never be called and every goal is trivially true, so its proofs would mean nothing. The same holds for a type whose own rules (IsValid, [Invariant]) admit no value. Checked even when there is nothing else to prove, and for a Spec.Hole body.",
+            "Fix the contradictory rules the diagnostic names (by clause ID where they have one): a Spec.Requires, a type's IsValid or [Invariant], or a callee guarantee.",
             "public static int F(int x)\n{\n    Spec.Requires(x > 5 && x < 3, \"Impossible.\");\n    Spec.Ensures<int>(r => r == x, \"Returns its input.\");\n    return x;\n}",
             "public static int F(int x)\n{\n    Spec.Requires(x > 3 && x < 5, \"Possible.\");\n    Spec.Ensures<int>(r => r == x, \"Returns its input.\");\n    return x;\n}"),
         ["VER106"] = new(
-            "Z3 could not tell whether the assumptions can all hold, so the proofs might be vacuous.",
-            "Simplify the contracts the method relies on, or split it into helpers.",
+            "Z3 could not tell whether the assumptions of a method (or the rules of a type) can all hold, so the proofs might be vacuous.",
+            "Simplify the contracts the method relies on (or the type's rules), or split it into helpers.",
             null, null),
         ["VER107"] = new(
             "A project or file switched off a proof diagnostic (VER101-VER106), so failing proofs would pass silently.",
@@ -157,16 +157,16 @@ internal static class RuleCatalog
             null, null),
         ["VER402"] = new(
             "A clause the spec signed off with no code behind it is a requirement nobody built.",
-            "Add `clause: \"C...\"` to the contract or type that implements it, or remove the clause from the manifest.",
+            "Add `clause: \"C...\"` to the contract or type that implements it, put `[Clause(\"C...\")]` on the record that carries it, or remove the clause from the manifest.",
             null, null),
         ["VER403"] = new(
             "A contract with no clause traces to no sentence a person signed off, so a spec change cannot find it.",
-            "Add `clause: \"C...\"` (or `Clause = \"C...\"` on an attribute).",
+            "Add `clause: \"C...\"` (or `Clause = \"C...\"` on an attribute). If no spec sentence asks for the contract (a proof helper such as a range guard), mark it technical with `clause: Spec.Technical`: it is still proved, only left out of this check. `Spec.LoopInvariant` and `Spec.Decreases` are never reported.",
             "Spec.Requires(nights >= 1, \"At least one night.\");",
             "Spec.Requires(nights >= 1, \"At least one night.\", clause: \"C4\");"),
         ["VER404"] = new(
             "A clause ID must be a constant string and the manifest must be readable, or the drift gate cannot work.",
-            "Use a string literal for the clause ID, and write verifiable.clauses.json as {\"clauses\":[{\"id\":\"C1\",\"text\":\"...\"}]}.",
+            "Use a constant string for the clause ID (a literal or a const field), and write verifiable.clauses.json as {\"clauses\":[{\"id\":\"C1\",\"text\":\"...\"}]}. Spec.Technical is reserved for technical Requires/Ensures; it is not allowed on Spec.Hole or [Clause].",
             null, null),
         ["VER405"] = new(
             "A locked contract is one a person signed off. If its hash changes, the code now promises something different from what was approved.",

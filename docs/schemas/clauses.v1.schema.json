@@ -14,6 +14,7 @@
     "uncoveredClauses",
     "unfilledClauses",
     "constructsWithoutClause",
+    "technical",
     "invalidClauses"
   ],
   "properties": {
@@ -115,6 +116,41 @@
     },
     "constructsWithoutClause": {
       "type": "array",
+      "description": "Contracts, type aliases, refinements and invariants with no clause ID (VER403). Loop invariants and termination measures are never listed, and neither are technical contracts.",
+      "items": {
+        "type": "object",
+        "required": [
+          "kind",
+          "symbol",
+          "because",
+          "file",
+          "line"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "symbol": {
+            "type": "string"
+          },
+          "because": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    "technical": {
+      "type": "array",
+      "description": "Contracts marked Spec.Technical: technical contracts (proof helpers, overflow guards) that are proved like any other but left out of the coverage gate. Listed here so they stay visible.",
       "items": {
         "type": "object",
         "required": [
