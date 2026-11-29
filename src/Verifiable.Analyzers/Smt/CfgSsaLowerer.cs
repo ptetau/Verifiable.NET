@@ -4928,6 +4928,8 @@ internal sealed partial class CfgSsaLowerer
             PropagateBitVecOrigin(value.Term, name);
             if (sort == "Real")
                 PropagateDecimalShape(value.Term, name);
+            else if (SmtFloat.IsFloatSort(sort))
+                PropagateExactFloatOfInteger(value.Term, name);
         }
         return new SmtTypedTerm(name, value.Type);
     }

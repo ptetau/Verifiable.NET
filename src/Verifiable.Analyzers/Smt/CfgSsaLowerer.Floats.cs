@@ -296,7 +296,21 @@ internal sealed partial class CfgSsaLowerer
         var bv = ToBitVec(inner.Term, width, min, max);
         var toFp = signed ? SmtFloat.ToFp(dstSort) : SmtFloat.ToFp(dstSort).Replace("to_fp", "to_fp_unsigned");
         converted = new SmtTypedTerm($"({toFp} {SmtFloat.Rne} {bv})", target);
+        if (bits <= (dstSort == SmtFloat.Single ? 16 : 32))
+        {
+            // Exact: the significand holds every value of the type, so converting back gives the integer itself.
+            _exactFloatOfInteger[converted.Term] = inner;
+        }
         return true;
+    }
+
+    /// <summary>Floating-point terms that are an integer converted exactly, with that integer.</summary>
+    private readonly Dictionary<string, SmtTypedTerm> _exactFloatOfInteger = new(StringComparer.Ordinal);
+
+    private void PropagateExactFloatOfInteger(string term, string name)
+    {
+        if (_exactFloatOfInteger.TryGetValue(term, out var integer))
+            _exactFloatOfInteger[name] = integer;
     }
 
     /// <summary>
@@ -309,6 +323,13 @@ internal sealed partial class CfgSsaLowerer
     {
         var sort = _types.GetSort(inner.Type);
         var x = inner.Term;
+        if (_exactFloatOfInteger.TryGetValue(x, out var integer))
+        {
+            // (int)(double)n: the integer n itself, converted as an integer (Z3 decides that far more easily).
+            if (TryLowerIntegralOrEnumConversion(integer, target, isChecked, gamma, loc, out var direct))
+                return direct;
+            return _translator.ConvertTo(integer, target);
+        }
         // trunc(x) is within [min, max] exactly when min - 1 < x < max + 1 (false for NaN).
         var lower = SmtFloat.ExactIntegerLiteral(min - 1, sort) is { } belowMin
             ? $"(fp.gt {x} {belowMin})"
