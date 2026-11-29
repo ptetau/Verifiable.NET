@@ -6,8 +6,9 @@ using Microsoft.CodeAnalysis;
 
 namespace Verifiable.Analyzers.Bcl;
 
-// The manifest of the .NET (BCL) members the analyzers model (#131, step A1). It is data only: nothing in the gatekeeper,
-// the lowerer or the generators reads it yet, except the tests (tests/Verifiable.Analyzers.Tests/Bcl/BclManifestTests.cs).
+// The manifest of the .NET (BCL) members the analyzers model (#131, step A1). Every trust decision about a framework member
+// outside the lowerer reads it through BclTrust.cs (A3): the gatekeeper, static initialization, the severity hint and the
+// generator's projections. The tests (tests/Verifiable.Analyzers.Tests/Bcl/) check it against what the analyzers do.
 // A2 to A4 move the decisions that are repeated today (see docs/internal/bcl-trust-inventory.md) onto it.
 //
 // The file is also linked into Verifiable.Generators, as GeneratorOutputMarker.cs is: it uses only Roslyn symbol APIs and

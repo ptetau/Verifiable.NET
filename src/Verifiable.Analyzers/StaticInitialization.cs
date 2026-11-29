@@ -15,7 +15,8 @@ internal static class StaticInitialization
     /// <summary>
     /// Whether first use of <paramref name="type"/> runs code that may do more than compute values: its static
     /// constructor and its static field and property initializers may only use constants, the type's own static fields,
-    /// built-in operators, the framework's constructors and the calls verified code may make. Anything else (an
+    /// built-in operators, and the framework fields, properties, constructors and calls the manifest lists (as verified code
+    /// may use them, #131), plus <c>new Regex(constant)</c> for a static regex field. Anything else (an
     /// unverified call, a clock read, a <c>throw</c>, ...) counts. For a type of another assembly any static constructor
     /// counts, since metadata does not show its code.
     /// </summary>
@@ -74,16 +75,26 @@ internal static class StaticInitialization
         IFieldReferenceOperation { Field: var f } =>
             f.IsConst ||
             (f.IsStatic && (SymbolEqualityComparer.Default.Equals(f.ContainingType, type) ||
-                            (f.IsReadOnly && VerifiableSymbolHelpers.IsFrameworkNamespace(f.ContainingType)))),
+                            (f.IsReadOnly && Bcl.BclTrust.IsFrameworkMember(f) && Bcl.BclTrust.IsListed(f, Bcl.BclUse.Code)))),
         IPropertyReferenceOperation { Property: var p } =>
-            (!p.IsStatic || SymbolEqualityComparer.Default.Equals(p.ContainingType, type) || VerifiableSymbolHelpers.IsFrameworkNamespace(p.ContainingType)) &&
+            (!p.IsStatic || SymbolEqualityComparer.Default.Equals(p.ContainingType, type) || Bcl.BclTrust.IsFrameworkMember(p)) &&
             !VerifiableSymbolHelpers.IsNondeterministicMember(p, out _) && VerifiableSymbolHelpers.IsTrustedPropertyGetter(p),
-        IObjectCreationOperation { Constructor: { } ctor, Type: { } created } =>
-            VerifiableSymbolHelpers.IsFrameworkNamespace(created) && !VerifiableGatekeeperAnalyzer.IsNondeterministicType(created) &&
-            !VerifiableSymbolHelpers.IsSharedStateType(created, out _) && !VerifiableSymbolHelpers.IsMutableCollectionType(created, out _) &&
-            !ctor.Parameters.Any(prm => VerifiableGatekeeperAnalyzer.IsDelegateType(prm.Type)),
+        IObjectCreationOperation { Constructor: { } ctor, Type: { } created } creation =>
+            Bcl.BclTrust.IsFrameworkMember(ctor) && !VerifiableGatekeeperAnalyzer.IsNondeterministicType(created) &&
+            (VerifiableSymbolHelpers.IsModelledFrameworkConstruction(creation) || IsConstantRegex(creation)),
         IInvocationOperation inv =>
             !VerifiableSymbolHelpers.IsNondeterministicMember(inv.TargetMethod, out _) && VerifiableGatekeeperAnalyzer.IsTrustedInvocation(inv),
         _ => false
     };
+
+    /// <summary>
+    /// <c>new Regex(pattern[, options])</c> with constant arguments: the value of a static readonly <c>Regex</c> field, which is
+    /// where the regex model reads the pattern of <c>Field.IsMatch(s)</c> from (the receiver gate of the manifest's
+    /// <c>Regex.IsMatch(string)</c>). It is not a construction verified code may make (VER006 there): only static
+    /// initialization may run it, and only when the regex model can then read its constants.
+    /// </summary>
+    private static bool IsConstantRegex(IObjectCreationOperation creation) =>
+        creation.Type?.OriginalDefinition.ToDisplayString() == "System.Text.RegularExpressions.Regex" &&
+        creation.Arguments.Length is 1 or 2 && creation.Arguments.All(a => a.Value.ConstantValue.HasValue) &&
+        creation.Arguments[0].Value.ConstantValue.Value is string;
 }
