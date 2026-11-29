@@ -746,6 +746,13 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
     /// </summary>
     private static void ReportUnexportedPrecondition(OperationBlockAnalysisContext context, IOperation op, bool isCandidate)
     {
+        ReportUnexportedRule(context, op, isCandidate);
+        if (op is IPropertyReferenceOperation propRef)
+        {
+            ReportUnexportedAccessor(context, propRef, isCandidate);
+            return;
+        }
+
         var callee = op switch
         {
             IInvocationOperation inv => inv.TargetMethod,
@@ -756,9 +763,28 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
             _ => null
         };
         if (callee?.ContainingAssembly is null ||
-            SymbolEqualityComparer.Default.Equals(callee.ContainingAssembly, context.Compilation.Assembly) ||
-            !Smt.CrossAssemblyContractCache.TryGetUnexportedPrecondition(context.Compilation, callee, out var reason))
+            SymbolEqualityComparer.Default.Equals(callee.ContainingAssembly, context.Compilation.Assembly))
         {
+            return;
+        }
+
+        if (!Smt.CrossAssemblyContractCache.TryGetUnexportedPrecondition(context.Compilation, callee, out var reason))
+        {
+            // The arguments a primary constructor passes to its base constructor are not checked against that
+            // constructor's preconditions. Constructors of other assemblies export them now (#104), so such a call
+            // is refused rather than left unchecked.
+            if (op is IInvocationOperation { Syntax: PrimaryConstructorBaseTypeSyntax } &&
+                callee.MethodKind == MethodKind.Constructor &&
+                Smt.CrossAssemblyContractCache.HasRequires(context.Compilation, callee))
+            {
+                context.ReportDiagnostic(VerifiableDescriptors.CreateScoped(
+                    VerifiableDescriptors.UnverifiedCallOrDynamic,
+                    op.Syntax.GetLocation(),
+                    isCandidate,
+                    ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER006_PrimaryBaseCall"),
+                    $"{callee.ContainingType?.Name}(...)"));
+            }
+
             return;
         }
 
@@ -772,6 +798,90 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
             ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER006_ContractNotExported"),
             display,
             reason));
+    }
+
+    /// <summary>
+    /// A construction (<c>new</c>, <c>with</c>, a type alias's <c>From</c>) of a type whose rules its assembly could not
+    /// export (#104). Nothing here could hold the new value to the rule, while that assembly's methods assume every
+    /// value they receive keeps it, so the construction is refused, naming the rule and the reason.
+    /// </summary>
+    private static void ReportUnexportedRule(OperationBlockAnalysisContext context, IOperation op, bool isCandidate)
+    {
+        var (type, subject) = op switch
+        {
+            IObjectCreationOperation { Type: { } t } => (t, $"new {t.Name}(...)"),
+            IWithOperation { Type: { } t } => (t, $"{t.Name} with {{ ... }}"),
+            IInvocationOperation { TargetMethod: { IsStatic: true, Name: "From", ContainingType: { } t } } when
+                Smt.SmtTypeSystem.TryGetConstrainedUnderlying(t, out _) => (t, $"{t.Name}.From(...)"),
+            _ => ((ITypeSymbol?)null, string.Empty)
+        };
+        if (type is null || !Smt.CrossAssemblyContractCache.TryGetUnexportedRule(context.Compilation, type, out var reason))
+        {
+            return;
+        }
+
+        context.ReportDiagnostic(VerifiableDescriptors.CreateScoped(
+            VerifiableDescriptors.UnverifiedCallOrDynamic,
+            op.Syntax.GetLocation(),
+            isCandidate,
+            ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER006_RuleNotExported"),
+            subject,
+            reason));
+    }
+
+    /// <summary>
+    /// A read or write of a property of another assembly that cannot be checked there (#104): an accessor it uses has
+    /// a precondition (accessor preconditions are not exported), or it is a computed property whose value could not be
+    /// exported, which would otherwise be taken for a stored field.
+    /// </summary>
+    private static void ReportUnexportedAccessor(OperationBlockAnalysisContext context, IPropertyReferenceOperation propRef, bool isCandidate)
+    {
+        var prop = propRef.Property;
+        if (!Smt.CrossAssemblyContractCache.IsForeign(context.Compilation, prop))
+        {
+            return;
+        }
+
+        var (reads, writes) = propRef.Parent switch
+        {
+            ISimpleAssignmentOperation sa when ReferenceEquals(sa.Target, propRef) => (false, true),
+            ICompoundAssignmentOperation ca when ReferenceEquals(ca.Target, propRef) => (true, true),
+            ICoalesceAssignmentOperation co when ReferenceEquals(co.Target, propRef) => (true, true),
+            IIncrementOrDecrementOperation => (true, true),
+            IDeconstructionAssignmentOperation => (false, true),
+            _ => (true, false)
+        };
+
+        var reasons = new List<string>();
+        if (reads && prop.GetMethod is { } getter &&
+            Smt.CrossAssemblyContractCache.TryGetUnexportedPrecondition(context.Compilation, getter, out var getReason))
+        {
+            reasons.Add(getReason);
+        }
+
+        if (writes && prop.SetMethod is { } setter &&
+            Smt.CrossAssemblyContractCache.TryGetUnexportedPrecondition(context.Compilation, setter, out var setReason))
+        {
+            reasons.Add(setReason);
+        }
+
+        if (reads && Smt.CrossAssemblyContractCache.TryGetUnexportedValue(context.Compilation, prop, out var valueReason))
+        {
+            reasons.Add(valueReason);
+        }
+
+        if (reasons.Count == 0)
+        {
+            return;
+        }
+
+        context.ReportDiagnostic(VerifiableDescriptors.CreateScoped(
+            VerifiableDescriptors.UnverifiedCallOrDynamic,
+            propRef.Syntax.GetLocation(),
+            isCandidate,
+            ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER006_PropertyNotExported"),
+            $"{prop.ContainingType?.Name}.{prop.Name}",
+            string.Join("; ", reasons)));
     }
 
     private static bool IsTrustedInvocation(IInvocationOperation inv)

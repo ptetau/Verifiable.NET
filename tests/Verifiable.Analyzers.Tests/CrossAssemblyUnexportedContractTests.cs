@@ -176,17 +176,19 @@ public class CrossAssemblyUnexportedContractTests
     }
 
     [Fact]
-    public async Task GenericMethodAndConstructorPreconditions_AreRefused()
+    public async Task GenericMethodPrecondition_IsRefused_ConstructorPreconditionIsChecked()
     {
         var generic = await AnalyzeAsync("""
                 public static int Use() => Lib.Api.Generic(1, 0);
             """);
         AssertRefused(generic, "Api.Generic(...)", "generic");
 
+        // Constructor preconditions were marked and refused here until #104; they are exported and checked now.
         var ctor = await AnalyzeAsync("""
                 public static int Use() => new Lib.Box(0).Size;
             """);
-        AssertRefused(ctor, "new Box(...)", "constructors");
+        Assert.DoesNotContain(ctor, d => d.Id is "AD0001" or "VER104" or "VER006");
+        Assert.Contains(ctor, d => d.Id == "VER102" && d.GetMessage().Contains("A box has a size."));
     }
 
     [Fact]
@@ -228,9 +230,8 @@ public class CrossAssemblyUnexportedContractTests
         Assert.Contains(pre, d => d.GetMessage().Contains("Cap.For(asOf)"));
         Assert.Contains(pre, d => d.GetMessage().Contains("Spec.RequiresWhen(strict, Ok(x)"));
         Assert.Contains(pre, d => d.GetMessage().Contains("Api.Generic<T>(T, int)") && d.GetMessage().Contains("generic"));
-        Assert.Contains(pre, d => d.GetMessage().Contains("Box.Box(int)") && d.GetMessage().Contains("constructors"));
-        Assert.DoesNotContain(pre, d => d.GetMessage().Contains("IsPositive"));
-        Assert.Equal(6, pre.Count);
+        Assert.DoesNotContain(pre, d => d.GetMessage().Contains("IsPositive") || d.GetMessage().Contains("Box.Box(int)"));
+        Assert.Equal(5, pre.Count);
 
         var post = Assert.Single(diags, d => d.Id == "VER212");
         Assert.Equal(DiagnosticSeverity.Info, post.Severity);

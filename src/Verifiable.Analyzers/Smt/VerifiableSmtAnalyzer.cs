@@ -833,7 +833,8 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
                     return true;
                 }
 
-                if (op is IObjectCreationOperation { Constructor: { } ctor } && ConstructorHasSpecRequires(ctor))
+                if (op is IObjectCreationOperation { Constructor: { } ctor } &&
+                    (ConstructorHasSpecRequires(ctor) || CrossAssemblyContractCache.HasRequires(compilation, ctor)))
                 {
                     return true;
                 }

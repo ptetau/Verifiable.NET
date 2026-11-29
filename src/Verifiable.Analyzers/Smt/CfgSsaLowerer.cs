@@ -1474,6 +1474,9 @@ internal sealed partial class CfgSsaLowerer
         {
             if (!SmtTypeSystem.TryExtractSingleReturnOperation(_compilation, invMember, out _, out var invBody))
             {
+                // An [Invariant] of another assembly that is not in its contract metadata (#104): constructing the type
+                // here is refused (VER006), so values here come from that assembly and keep it; it is just not used.
+                if (CrossAssemblyContractCache.IsForeign(_compilation, invMember)) continue;
                 _errors.Add(($"{value.Type.Name}.{invMember.Name}", loc,
                     $"[Invariant] member '{invMember.Name}' must be a single-expression method or property."));
                 continue;
@@ -2658,6 +2661,41 @@ internal sealed partial class CfgSsaLowerer
         return annotation == NullableAnnotation.Annotated;
     }
 
+    /// <summary>
+    /// An object or <c>with</c> initializer runs the property's <c>init</c>/<c>set</c> accessor, whose precondition is
+    /// not checked at the assignment (#104 found this while making accessor preconditions fail closed across assemblies),
+    /// so such an assignment is refused rather than proved without it.
+    /// </summary>
+    private void RefuseAccessorPrecondition(IMemberReferenceOperation target)
+    {
+        if (target.Member is IPropertySymbol { SetMethod: { } setter } prop && AccessorHasSpecRequires(_compilation, setter))
+        {
+            throw new ContractLoweringException(
+                $"The precondition of the '{(setter.IsInitOnly ? "init" : "set")}' accessor of '{prop.ContainingType?.Name}.{prop.Name}' is not checked where the property is assigned. Put the precondition on a constructor or method instead.");
+        }
+    }
+
+    internal static bool AccessorHasSpecRequires(Compilation compilation, IMethodSymbol accessor)
+    {
+        foreach (var synRef in accessor.DeclaringSyntaxReferences)
+        {
+            if (synRef.GetSyntax() is AccessorDeclarationSyntax decl && compilation.ContainsSyntaxTree(decl.SyntaxTree))
+            {
+                var model = compilation.GetSemanticModel(decl.SyntaxTree);
+                foreach (var call in LeadingContractBlock.GetLeadingSpecCalls(decl, c => VerifiableSymbolHelpers.BindsToSpec(model, c)))
+                {
+                    if (model.GetSymbolInfo(call).Symbol is IMethodSymbol target &&
+                        (VerifiableSymbolHelpers.IsSpecCall(target, "Requires") || VerifiableSymbolHelpers.IsSpecCall(target, "RequiresWhen")))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
     private SmtTypedTerm LowerWithOperation(IWithOperation withOp, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
     {
         var baseVal = LowerExpression(withOp.Operand, gamma, env, emitObligations, inlineDepth);
@@ -2673,6 +2711,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 if (init is ISimpleAssignmentOperation sa && sa.Target is IMemberReferenceOperation mr)
                 {
+                    RefuseAccessorPrecondition(mr);
                     var val = LowerExpression(sa.Value, gamma, env, emitObligations, inlineDepth);
                     overrides[mr.Member.Name] = _translator.ConvertTo(val, mr.Member is IPropertySymbol p ? p.Type : ((IFieldSymbol)mr.Member).Type);
                 }
@@ -2773,6 +2812,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 if (init is ISimpleAssignmentOperation sa && sa.Target is IMemberReferenceOperation mr)
                 {
+                    RefuseAccessorPrecondition(mr);
                     var v = LowerExpression(sa.Value, gamma, env, emitObligations, inlineDepth);
                     argMap[mr.Member.Name] = v;
                 }
@@ -3001,16 +3041,32 @@ internal sealed partial class CfgSsaLowerer
                 var arg = _translator.ConvertTo(argValues[0], underlying!);
                 if (!_expandingCalls.Add(method.OriginalDefinition))
                     throw new ContractLoweringException($"Recursive specification expansion of '{method.Name}' is not supported.");
+                var made = new SmtTypedTerm($"({refComp!.ConstructorName} {arg.Term})", containing);
                 try
                 {
                     CheckMethodRequires(method, recvTerm, new[] { arg }, gamma, loc);
+                    // The generated From's `Spec.Requires(IsValid(value))` is not in the metadata (generators do not
+                    // see each other's output), so for a type of another assembly it is checked from the exported IsValid
+                    // (#104). A type whose IsValid was not exported is refused at the call (VER006).
+                    if (emitObligations && CrossAssemblyContractCache.IsForeign(_compilation, method))
+                    {
+                        var prevBoundary = _validityBoundary;
+                        _validityBoundary = $"argument 'value' of '{containing.Name}.From'";
+                        try
+                        {
+                            EmitValueInvariantObligations(made, gamma, loc);
+                        }
+                        finally
+                        {
+                            _validityBoundary = prevBoundary;
+                        }
+                    }
                 }
                 finally
                 {
                     _expandingCalls.Remove(method.OriginalDefinition);
                 }
-                return BindSsaValue("ref_" + SmtTypeSystem.SymbolPart(containing.Name),
-                    new SmtTypedTerm($"({refComp!.ConstructorName} {arg.Term})", containing));
+                return BindSsaValue("ref_" + SmtTypeSystem.SymbolPart(containing.Name), made);
             }
             if (method.Name == "IsValid" && argValues.Count == 1 && inlineDepth < 8 &&
                 SmtTypeSystem.TryExtractSingleReturnOperation(_compilation, method, out var isValidParam, out var isValidBody))
@@ -3742,6 +3798,9 @@ internal sealed partial class CfgSsaLowerer
         {
             if (!SmtTypeSystem.TryExtractSingleReturnOperation(_compilation, invMember, out _, out var invBody))
             {
+                // An [Invariant] of another assembly that is not in its contract metadata (#104): constructing the type
+                // here is refused (VER006), so values here come from that assembly and keep it; it is just not used.
+                if (CrossAssemblyContractCache.IsForeign(_compilation, invMember)) continue;
                 _errors.Add(($"{value.Type.Name}.{invMember.Name}", loc,
                     $"[Invariant] member '{invMember.Name}' must be a single-expression method or property."));
                 continue;
@@ -3903,6 +3962,9 @@ internal sealed partial class CfgSsaLowerer
         {
             if (!SmtTypeSystem.TryExtractSingleReturnOperation(_compilation, invMember, out _, out var invBody))
             {
+                // An [Invariant] of another assembly that is not in its contract metadata (#104): constructing the type
+                // here is refused (VER006), so values here come from that assembly and keep it; it is just not used.
+                if (CrossAssemblyContractCache.IsForeign(_compilation, invMember)) continue;
                 _errors.Add(($"{element.Type.Name}.{invMember.Name}", loc,
                     $"[Invariant] member '{invMember.Name}' must be a single-expression method or property."));
                 continue;
@@ -4041,9 +4103,18 @@ internal sealed partial class CfgSsaLowerer
                 }
                 break;
             case IMemberReferenceOperation mr when mr.Instance is not null:
+                RefuseAccessorPrecondition(mr);
                 var recv = GetReceiverTerm(mr.Instance, env);
                 if (recv is not null && _types.TryGetComposite(recv.Type, out var comp) && comp!.Fields.Count > 0)
                 {
+                    // A property that is not a stored field runs accessor code the model does not follow, so dropping
+                    // the assignment would leave the object as it was (#104 found this for an `init` with a body).
+                    if (!comp.Fields.Any(f => f.Name == mr.Member.Name))
+                    {
+                        throw new ContractLoweringException(
+                            $"Assigning '{recv.Type.Name}.{mr.Member.Name}' is not modelled: it is not a stored field, so its accessor's effect is not known. Assign the field it stores, or use a constructor.");
+                    }
+
                     var fieldTerms = new List<string>(comp.Fields.Count);
                     foreach (var f in comp.Fields)
                     {

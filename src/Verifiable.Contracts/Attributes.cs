@@ -232,9 +232,12 @@ public sealed class VerifiableContractMetadataAttribute(
     public string? ExprTree { get; init; }
 
     /// <summary>
-    /// Set when this entry stands for a precondition that could not be exported (it uses a private helper, for
-    /// example): says which one and why. Such an entry is a <c>Requires</c> of <c>false</c>, so no caller in another
-    /// assembly can be proved against it, and an analyzer that reads this property refuses the call with the reason.
+    /// Set when this entry stands for a contract that could not be exported (it uses a private helper, for example):
+    /// says which one and why. For a precondition (of a method, constructor or accessor) the entry is a
+    /// <c>Requires</c> of <c>false</c>, so no caller in another assembly can be proved against it. For a type rule it
+    /// is an <c>IsValid</c> or <c>Invariant</c> entry keyed on the type (<c>T:...</c>), and for a computed property's
+    /// value a <c>Body</c> entry whose expression compiles nowhere. An analyzer that reads this property refuses the
+    /// call, the construction of the type, or the read with the reason.
     /// </summary>
     public string? NotExported { get; init; }
 }

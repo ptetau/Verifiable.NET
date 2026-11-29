@@ -39,6 +39,12 @@ internal sealed class CrossAssemblyContractCache
 
         /// <summary>Why a precondition of this member cannot be used here; any entry makes calls fail closed (#101).</summary>
         public List<string> NotExported { get; } = new();
+
+        /// <summary>For a type: why one of its rules (IsValid, [Invariant]) was not exported; constructions fail closed (#104).</summary>
+        public List<string> RulesNotExported { get; } = new();
+
+        /// <summary>For a computed property: why its value was not exported; reads fail closed (#104).</summary>
+        public List<string> ValueNotExported { get; } = new();
     }
 
     private sealed class AssemblyContracts
@@ -153,6 +159,86 @@ internal sealed class CrossAssemblyContractCache
         return false;
     }
 
+    /// <summary>
+    /// True when a rule of <paramref name="type"/> (its <c>IsValid</c>, or an <c>[Invariant]</c> of it or of a base type)
+    /// is declared in another assembly and is not available here: the library marked it as not exportable, or its
+    /// exported expression does not compile here, or the metadata has none. Code here cannot be held to such a rule,
+    /// so constructing the type is refused, and the rule is neither assumed nor checked where values only pass (#104).
+    /// </summary>
+    public static bool TryGetUnexportedRule(Compilation compilation, ITypeSymbol type, out string reason)
+    {
+        var reasons = new List<string>();
+        for (var cur = type as INamedTypeSymbol; cur is not null && cur.SpecialType is not (SpecialType.System_Object or SpecialType.System_ValueType); cur = cur.BaseType)
+        {
+            if (cur.ContainingAssembly is null ||
+                SymbolEqualityComparer.Default.Equals(cur.ContainingAssembly, compilation.Assembly))
+            {
+                continue;
+            }
+
+            var asmContracts = ForCompilation(compilation).GetOrBuild(cur.ContainingAssembly);
+            if (asmContracts.Members.TryGetValue(cur.OriginalDefinition, out var typeContracts))
+            {
+                reasons.AddRange(typeContracts.RulesNotExported);
+            }
+
+            // A marker already says why; otherwise a rule this compilation cannot read (metadata from an older
+            // library, or an expression naming something invisible here) fails closed the same way.
+            if (typeContracts is { RulesNotExported.Count: > 0 })
+            {
+                continue;
+            }
+
+            if (SmtTypeSystem.TryGetIsValidMethod(cur, out var isValid) && !HasLoadedBody(asmContracts, isValid!))
+            {
+                reasons.Add($"the rule `{cur.Name}.IsValid` is not in its assembly's contract metadata, or cannot be read in this compilation");
+            }
+
+            foreach (var member in SmtTypeSystem.GetInvariantMembers(cur))
+            {
+                if (SymbolEqualityComparer.Default.Equals(member.ContainingType?.OriginalDefinition, cur.OriginalDefinition) &&
+                    !HasLoadedBody(asmContracts, member))
+                {
+                    reasons.Add($"the [Invariant] `{cur.Name}.{member.Name}` is not in its assembly's contract metadata, or cannot be read in this compilation");
+                }
+            }
+        }
+
+        reason = string.Join("; ", reasons.Distinct(StringComparer.Ordinal));
+        return reasons.Count > 0;
+    }
+
+    /// <summary>
+    /// True when <paramref name="property"/>, declared in another assembly, is a computed property whose value the
+    /// library could not export (#104). Code here would otherwise take it for a stored field, so reads are refused.
+    /// </summary>
+    public static bool TryGetUnexportedValue(Compilation compilation, IPropertySymbol property, out string reason)
+    {
+        reason = string.Empty;
+        if (property.ContainingAssembly is null ||
+            SymbolEqualityComparer.Default.Equals(property.ContainingAssembly, compilation.Assembly))
+        {
+            return false;
+        }
+
+        var asmContracts = ForCompilation(compilation).GetOrBuild(property.ContainingAssembly);
+        if (asmContracts.Members.TryGetValue(property.OriginalDefinition, out var mc) && mc.ValueNotExported.Count > 0)
+        {
+            reason = string.Join("; ", mc.ValueNotExported);
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>True when <paramref name="member"/> is declared in another assembly than <paramref name="compilation"/>'s.</summary>
+    public static bool IsForeign(Compilation compilation, ISymbol member) =>
+        member.ContainingAssembly is not null &&
+        !SymbolEqualityComparer.Default.Equals(member.ContainingAssembly, compilation.Assembly);
+
+    private static bool HasLoadedBody(AssemblyContracts asmContracts, ISymbol member) =>
+        asmContracts.Members.TryGetValue(member.OriginalDefinition, out var mc) && mc.Body is not null;
+
     public static bool TryGetBodyOperation(
         Compilation compilation,
         ISymbol member,
@@ -240,6 +326,8 @@ internal sealed class CrossAssemblyContractCache
         var bodySet = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
         var reqSet = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
         var notExportedEntries = new List<(ISymbol Member, string Reason)>();
+        var rulesNotExported = new List<(ISymbol Type, string Reason)>();
+        var valuesNotExported = new List<(ISymbol Property, string Reason)>();
 
         foreach (var attr in assembly.GetAttributes())
         {
@@ -265,6 +353,16 @@ internal sealed class CrossAssemblyContractCache
                 continue;
             }
 
+            var notExported = NamedString(attr, "NotExported");
+
+            // A type rule the library could not export (#104): the entry is keyed on the type, which an older
+            // analyzer skips. Constructions of the type in this compilation are refused with the reason.
+            if (resolved is INamedTypeSymbol && kind is "IsValid" or "Invariant" && notExported is not null)
+            {
+                rulesNotExported.Add((resolved.OriginalDefinition, notExported));
+                continue;
+            }
+
             if (resolved is not IMethodSymbol and not IPropertySymbol)
             {
                 continue;
@@ -272,10 +370,23 @@ internal sealed class CrossAssemblyContractCache
 
             // A precondition the library could not export (#101). Its expression is `false`, which an older
             // analyzer turns into an unprovable precondition; here it is refused with the library's reason instead.
-            if (kind == "Requires" && NamedString(attr, "NotExported") is { } notExported)
+            if (kind == "Requires" && notExported is not null)
             {
                 notExportedEntries.Add((resolved.OriginalDefinition, notExported));
                 reqSet.Add(resolved.OriginalDefinition);
+                continue;
+            }
+
+            // A computed property whose value the library could not export (#104). Its expression compiles nowhere;
+            // reads are refused with the reason.
+            if (kind == "Body" && notExported is not null)
+            {
+                valuesNotExported.Add((resolved.OriginalDefinition, notExported));
+                continue;
+            }
+
+            if (notExported is not null)
+            {
                 continue;
             }
 
@@ -304,6 +415,16 @@ internal sealed class CrossAssemblyContractCache
         foreach (var (member, reason) in notExportedEntries)
         {
             For(member).NotExported.Add(reason);
+        }
+
+        foreach (var (type, reason) in rulesNotExported)
+        {
+            For(type).RulesNotExported.Add(reason);
+        }
+
+        foreach (var (property, reason) in valuesNotExported)
+        {
+            For(property).ValueNotExported.Add(reason);
         }
 
         // Every precondition read from the metadata must reach the prover. One whose expression does not compile

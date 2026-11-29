@@ -27,17 +27,45 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
         string Tree,
         string? NotExported = null);
 
+    /// <summary>What a contract that could not be exported is, which decides how it is reported (#101, #104).</summary>
+    internal enum ProblemKind
+    {
+        /// <summary>A <c>Spec.Requires</c>: calls from other assemblies are refused (VER211).</summary>
+        Precondition,
+
+        /// <summary>A <c>Spec.Ensures</c>: only dropped (VER212).</summary>
+        Postcondition,
+
+        /// <summary>A type's <c>IsValid</c> or <c>[Invariant]</c> that other assemblies can construct the type around: constructions there are refused (VER211).</summary>
+        Rule,
+
+        /// <summary>A type rule of a type other assemblies cannot construct: for them it is only a premise, so it is only dropped (VER212).</summary>
+        PremiseRule,
+
+        /// <summary>A computed property whose value cannot be exported: reading it from other assemblies is refused (VER211).</summary>
+        PropertyValue,
+    }
+
     /// <summary>
-    /// A contract of an exported member that could not be written into the metadata (#101). A precondition makes
-    /// calls from other assemblies fail closed (see <see cref="NotExportedMarker"/>); a postcondition is only dropped.
+    /// A contract of an exported member that could not be written into the metadata (#101, #104). A precondition, a
+    /// type rule or a property value makes uses from other assemblies fail closed (see <see cref="NotExportedMarker"/>);
+    /// a postcondition, or a rule that is only a premise there, is only dropped.
     /// </summary>
     internal sealed record ExportProblem(
         Location Location,
-        bool IsPrecondition,
+        ProblemKind Kind,
         string Member,
         string Contract,
         string Reason,
-        string Fix);
+        string Fix)
+    {
+        public ExportProblem(Location location, bool isPrecondition, string member, string contract, string reason, string fix)
+            : this(location, isPrecondition ? ProblemKind.Precondition : ProblemKind.Postcondition, member, contract, reason, fix)
+        {
+        }
+
+        public bool IsRefusal => Kind is ProblemKind.Precondition or ProblemKind.Rule or ProblemKind.PropertyValue;
+    }
 
     internal sealed record ExtractResult(ImmutableArray<ExportedEntry> Entries, ImmutableArray<ExportProblem> Problems)
     {
@@ -51,6 +79,26 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
         "Make every helper the contract uses public (or internal, with [InternalsVisibleTo] for the calling assembly), " +
         "or write the condition inline with public members.";
 
+    private const string RuleFix =
+        "Make the rule and every helper it uses public (or internal, with [InternalsVisibleTo] for the calling assembly), " +
+        "write it as one expression over public members, or give other assemblies a public [Verifiable] factory method " +
+        "instead of public constructors.";
+
+    private const string AccessorFix =
+        "Put the precondition on a method instead (for example a `WithX(...)` method, or a `GetX()` method for a getter), " +
+        "or use the property only from this assembly.";
+
+    private const string PropertyFix =
+        "Write the getter as one expression over public members (or internal ones, with [InternalsVisibleTo] for the " +
+        "calling assembly), or read the property only from this assembly.";
+
+    /// <summary>
+    /// The expression written for a computed property whose value cannot be exported (#104). It names nothing, so it
+    /// compiles nowhere: an analyzer that does not know <c>NotExported</c> skips it, but still sees that the property
+    /// has a <c>Body</c> entry, so it does not mistake the property for a stored field, and refuses reads it cannot model.
+    /// </summary>
+    internal const string NotExportedValueExpression = "global::Verifiable.Contracts.NotExported";
+
     private const string ShapeFix =
         "Call it only from this assembly, or call it through a public, non-generic [Verifiable] method with ordinary " +
         "parameters whose preconditions say the same thing.";
@@ -62,7 +110,7 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
             comp.GetTypeByMetadataName(TypeRefHelper.ContractMetadataAttributeMetadataName) is not null);
 
         var memberEntries = context.SyntaxProvider.CreateSyntaxProvider(
-            predicate: static (node, _) => node is BaseMethodDeclarationSyntax or PropertyDeclarationSyntax,
+            predicate: static (node, _) => node is BaseMethodDeclarationSyntax or BasePropertyDeclarationSyntax or TypeDeclarationSyntax,
             transform: static (ctx, _) => ExtractEntries(ctx))
             .Where(static r => !r.Entries.IsDefaultOrEmpty || !r.Problems.IsDefaultOrEmpty)
             .Collect();
@@ -169,7 +217,7 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
         var model = compilation.AddSyntaxTrees(tree).GetSemanticModel(tree);
         var entries = tree.GetRoot(cancellationToken)
             .DescendantNodes()
-            .Where(static n => n is BaseMethodDeclarationSyntax or PropertyDeclarationSyntax)
+            .Where(static n => n is BaseMethodDeclarationSyntax or BasePropertyDeclarationSyntax or TypeDeclarationSyntax)
             .SelectMany(n => ExtractEntries(model, n).Entries);
         // A contract of generated code that cannot be exported still gets its fail-closed marker; the generator
         // that wrote the code owns any report about it, so the problems are not reported here.
@@ -203,14 +251,24 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
             return ExtractMethodEntries(model, md, method, allowInternal);
         }
 
-        if (node is PropertyDeclarationSyntax pd)
+        if (node is BasePropertyDeclarationSyntax pd and (PropertyDeclarationSyntax or IndexerDeclarationSyntax))
         {
             if (model.GetDeclaredSymbol(pd) is not IPropertySymbol prop)
             {
                 return ExtractResult.Empty;
             }
 
-            return new ExtractResult(ExtractPropertyEntries(model, pd, prop, allowInternal), ImmutableArray<ExportProblem>.Empty);
+            return ExtractPropertyEntries(model, pd, prop, allowInternal);
+        }
+
+        if (node is TypeDeclarationSyntax td)
+        {
+            if (model.GetDeclaredSymbol(td) is not INamedTypeSymbol type)
+            {
+                return ExtractResult.Empty;
+            }
+
+            return ExtractTypeRuleEntries(model, td, type, allowInternal);
         }
 
         return ExtractResult.Empty;
@@ -222,7 +280,11 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
     private static string? UnsupportedShape(IMethodSymbol method) =>
         method.MethodKind switch
         {
-            MethodKind.Constructor => "the contracts of constructors are not exported",
+            MethodKind.Constructor when method.ContainingType is { IsGenericType: true } =>
+                "the contracts of constructors of generic types are not exported",
+            MethodKind.Constructor when method.Parameters.Any(p => p.RefKind != RefKind.None) =>
+                "the contracts of constructors with ref, in or out parameters are not exported",
+            MethodKind.Constructor => null,
             MethodKind.UserDefinedOperator or MethodKind.Conversion => "the contracts of operators are not exported",
             MethodKind.Ordinary when method.IsGenericMethod || method.ContainingType is { IsGenericType: true } =>
                 "the contracts of generic methods, and of methods of generic types, are not exported",
@@ -317,7 +379,7 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
         // A member none of whose contracts can be exported. Callers in other assemblies must still be held to its
         // preconditions, so each one gets a fail-closed marker (#101).
         var unsupported = UnsupportedShape(method);
-        if (unsupported is not null || decl is not MethodDeclarationSyntax md)
+        if (unsupported is not null || decl is not (MethodDeclarationSyntax or ConstructorDeclarationSyntax))
         {
             if (!isVerifiable && !isGhost && !isPureAxiom)
             {
@@ -340,45 +402,17 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
             return new ExtractResult(markers.ToImmutable(), problems.ToImmutable());
         }
 
+        // [TypeAlias<T>] / [Refined<T>] IsValid and [Invariant] members are a type's rules: the type's declaration
+        // exports them, or marks the type when it cannot (see ExtractTypeRuleEntries).
+        if (!isPureAxiom && IsRuleMember(method))
+        {
+            return ExtractResult.Empty;
+        }
+
         var builder = ImmutableArray.CreateBuilder<ExportedEntry>();
         var problemsBuilder = ImmutableArray.CreateBuilder<ExportProblem>();
         var order = 0;
-
-        if (!isPureAxiom)
-        {
-            // 1. [TypeAlias<T>] / [Refined<T>] IsValid(T value)
-            if (method.IsStatic &&
-                method.Name == "IsValid" &&
-                method.ReturnType.SpecialType == SpecialType.System_Boolean &&
-                method.Parameters.Length == 1 &&
-                TypeRefHelper.TryGetConstrainedUnderlyingType(method.ContainingType, out var underlying, out var aliasDesc) &&
-                underlying is not null &&
-                SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, underlying))
-            {
-                if (TryGetSingleReturnExpression(md, model, allowLeadingSpecs: false, out var isValidExpr) &&
-                    isValidExpr is not null &&
-                    ContractExpressionCanonicalizer.TryCanonicalize(model, isValidExpr, allowInternal, out var canon))
-                {
-                    builder.Add(new ExportedEntry(memberId!, "IsValid", canon, aliasDesc, order++, Tree(model, isValidExpr)));
-                }
-                return new ExtractResult(builder.ToImmutable(), ImmutableArray<ExportProblem>.Empty);
-            }
-
-            // 2. [Invariant] parameterless bool instance method
-            if (!method.IsStatic &&
-                method.Parameters.Length == 0 &&
-                method.ReturnType.SpecialType == SpecialType.System_Boolean &&
-                TryGetInvariantDescription(method, out var invDesc))
-            {
-                if (TryGetSingleReturnExpression(md, model, allowLeadingSpecs: false, out var invExpr) &&
-                    invExpr is not null &&
-                    ContractExpressionCanonicalizer.TryCanonicalize(model, invExpr, allowInternal, out var canon))
-                {
-                    builder.Add(new ExportedEntry(memberId!, "Invariant", canon, invDesc, order++, Tree(model, invExpr)));
-                }
-                return new ExtractResult(builder.ToImmutable(), ImmutableArray<ExportProblem>.Empty);
-            }
-        }
+        var isConstructor = method.MethodKind == MethodKind.Constructor;
 
         if (!isVerifiable && !isGhost && !isPureAxiom)
         {
@@ -399,9 +433,9 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
         // cannot be exported is written as a fail-closed marker and reported; a postcondition is reported and left
         // out, which only weakens what callers may assume (#101).
         // `void M(int x) => Spec.Requires(...);` is a contract block of one call.
-        var calls = md.Body is { } body
+        var calls = decl.Body is { } body
             ? body.Statements.OfType<ExpressionStatementSyntax>().Select(static e => e.Expression).OfType<InvocationExpressionSyntax>().ToList()
-            : md.ExpressionBody?.Expression is InvocationExpressionSyntax bodyCall
+            : decl.ExpressionBody?.Expression is InvocationExpressionSyntax bodyCall
                 ? new List<InvocationExpressionSyntax> { bodyCall }
                 : new List<InvocationExpressionSyntax>();
         {
@@ -434,13 +468,17 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
 
                 if (target.Name == "Requires")
                 {
-                    if (ContractExpressionCanonicalizer.TryCanonicalize(model, arg0, allowInternal, out var canonReq, out var why))
+                    if (!ContractExpressionCanonicalizer.TryCanonicalize(model, arg0, allowInternal, out var canonReq, out var why))
                     {
-                        builder.Add(new ExportedEntry(memberId!, "Requires", canonReq, because, order++, Tree(model, arg0)));
+                        RequiresNotExported(inv, because, why!);
+                    }
+                    else if (isConstructor && ReadsInstance(canonReq))
+                    {
+                        RequiresNotExported(inv, because, ConstructedObjectReason);
                     }
                     else
                     {
-                        RequiresNotExported(inv, because, why!);
+                        builder.Add(new ExportedEntry(memberId!, "Requires", canonReq, because, order++, Tree(model, arg0)));
                     }
                 }
                 else if (target.Name == "RequiresWhen")
@@ -452,6 +490,10 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
                     else if (!ContractExpressionCanonicalizer.TryCanonicalize(model, arg1!, allowInternal, out var canonReq, out why))
                     {
                         RequiresNotExported(inv, because, why!);
+                    }
+                    else if (isConstructor && (ReadsInstance(canonGuard) || ReadsInstance(canonReq)))
+                    {
+                        RequiresNotExported(inv, because, ConstructedObjectReason);
                     }
                     else
                     {
@@ -524,6 +566,7 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
         // 4. Definitional / single-return body for pure helpers & [Ghost] methods. An axiom's body is not its meaning.
         if (!isPureAxiom &&
             !method.ReturnsVoid &&
+            decl is MethodDeclarationSyntax md &&
             ((!method.IsVirtual && !method.IsOverride) || method.IsSealed || method.ContainingType.IsSealed) &&
             TryGetSingleReturnExpression(md, model, allowLeadingSpecs: true, out var bodyExpr) &&
             bodyExpr is not null &&
@@ -535,93 +578,357 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
         return new ExtractResult(builder.ToImmutable(), problemsBuilder.ToImmutable());
     }
 
+    private const string ConstructedObjectReason = "it reads the object being constructed";
+
+    private static bool ReadsInstance(string canonicalExpression) =>
+        canonicalExpression.Contains(ContractExpressionCanonicalizer.ThisPlaceholder);
+
+    /// <summary>A <c>[TypeAlias&lt;T&gt;]</c>/<c>[Refined&lt;T&gt;]</c> <c>IsValid(T)</c> or an <c>[Invariant]</c> method: a rule of its type.</summary>
+    private static bool IsRuleMember(IMethodSymbol method) =>
+        method.ContainingType is { } type &&
+        method.ReturnType.SpecialType == SpecialType.System_Boolean &&
+        ((method.IsStatic && method.Name == "IsValid" && method.Parameters.Length == 1 &&
+          TypeRefHelper.TryGetConstrainedUnderlyingType(type, out var underlying) && underlying is not null &&
+          SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, underlying)) ||
+         (!method.IsStatic && method.MethodKind == MethodKind.Ordinary && method.Parameters.Length == 0 &&
+          TryGetInvariantDescription(method, out _)));
+
     private static Diagnostic ProblemDiagnostic(ExportProblem problem)
     {
-        var descriptor = problem.IsPrecondition
+        var descriptor = problem.IsRefusal
             ? GeneratorDescriptors.PreconditionNotExported
             : GeneratorDescriptors.PostconditionNotExported;
-        var message = problem.IsPrecondition
-            ? ElmGeneratorFormatter.Format(
+        var message = problem.Kind switch
+        {
+            ProblemKind.Precondition => ElmGeneratorFormatter.Format(
                 "PRECONDITION NOT EXPORTED",
                 problem.Location,
                 $"The precondition `{problem.Contract}` of `{problem.Member}` cannot be exported to other assemblies: {problem.Reason}.",
                 "A caller in another assembly must be held to every precondition, so verified callers there are refused (VER006) rather than proved against a weaker contract. Callers in this assembly are not affected.",
-                problem.Fix)
-            : ElmGeneratorFormatter.Format(
+                problem.Fix),
+            ProblemKind.Rule => ElmGeneratorFormatter.Format(
+                "TYPE RULE NOT EXPORTED",
+                problem.Location,
+                $"The rule `{problem.Contract}` of `{problem.Member}` cannot be exported to other assemblies: {problem.Reason}.",
+                $"Code in another assembly could build a `{problem.Member}` that breaks the rule, and this assembly's methods assume every `{problem.Member}` they receive keeps it. So verified code there is refused (VER006) where it constructs one (`new`, `with`, `From`). Code in this assembly is not affected.",
+                problem.Fix),
+            ProblemKind.PremiseRule => ElmGeneratorFormatter.Format(
+                "TYPE RULE NOT EXPORTED",
+                problem.Location,
+                $"The rule `{problem.Contract}` of `{problem.Member}` cannot be exported to other assemblies: {problem.Reason}.",
+                $"Other assemblies cannot construct a `{problem.Member}`, so for them the rule is only a fact about the values they receive: they can still use the type, but cannot rely on the rule.",
+                problem.Fix),
+            ProblemKind.PropertyValue => ElmGeneratorFormatter.Format(
+                "PROPERTY NOT EXPORTED",
+                problem.Location,
+                $"The value of `{problem.Member}` cannot be exported to other assemblies: {problem.Reason}.",
+                "A caller in another assembly would not know what the property returns, so verified code there is refused (VER006) where it reads it, rather than treating it as a stored field.",
+                problem.Fix),
+            _ => ElmGeneratorFormatter.Format(
                 "POSTCONDITION NOT EXPORTED",
                 problem.Location,
                 $"The postcondition `{problem.Contract}` of `{problem.Member}` cannot be exported to other assemblies: {problem.Reason}.",
                 "Callers in other assemblies can still call it, but cannot rely on this postcondition.",
-                problem.Fix);
+                problem.Fix),
+        };
         return Diagnostic.Create(descriptor, problem.Location, message);
     }
 
-    private static ImmutableArray<ExportedEntry> ExtractPropertyEntries(
+    private static string PropertyDisplay(IPropertySymbol prop) =>
+        prop.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat);
+
+    private static ExtractResult ExtractPropertyEntries(
         SemanticModel model,
-        PropertyDeclarationSyntax pd,
+        BasePropertyDeclarationSyntax pd,
         IPropertySymbol prop,
         bool allowInternal)
     {
         if (prop.IsStatic ||
-            prop.IsIndexer ||
             prop.ContainingType is null ||
+            !IsAccessibilityExportable(prop.DeclaredAccessibility, allowInternal) ||
+            !ContainersExportable(prop, allowInternal))
+        {
+            return ExtractResult.Empty;
+        }
+
+        var inScope = IsInVerifiableScope(prop) || HasAttribute(prop, TypeRefHelper.GhostAttributeMetadataName);
+        var builder = ImmutableArray.CreateBuilder<ExportedEntry>();
+        var problems = ImmutableArray.CreateBuilder<ExportProblem>();
+
+        // A precondition on an accessor binds every caller that reads or writes the property. Callers in other
+        // assemblies do not check accessor preconditions, so each one is a fail-closed marker on its accessor (#104).
+        if (inScope && pd.AccessorList is not null)
+        {
+            foreach (var accessorDecl in pd.AccessorList.Accessors)
+            {
+                if (model.GetDeclaredSymbol(accessorDecl) is not IMethodSymbol accessor ||
+                    !IsAccessibilityExportable(accessor.DeclaredAccessibility, allowInternal) ||
+                    accessor.GetDocumentationCommentId() is not { Length: > 0 } accessorId)
+                {
+                    continue;
+                }
+
+                foreach (var inv in LeadingContractBlock.GetLeadingSpecCalls(accessorDecl, c => IsSpecCall(model, c, out _)))
+                {
+                    if (IsSpecCall(model, inv, out var target) && target.Name is "Requires" or "RequiresWhen")
+                    {
+                        const string reason = "the preconditions of property accessors are not exported";
+                        var because = ConstantBecause(model, inv, target);
+                        builder.Add(NotExportedMarker(accessorId, NotExportedText(ContractText(inv), because, reason), builder.Count));
+                        problems.Add(new ExportProblem(inv.GetLocation(), ProblemKind.Precondition, MemberDisplay(accessor), ContractText(inv), reason, AccessorFix));
+                    }
+                }
+            }
+        }
+
+        if (pd is not PropertyDeclarationSyntax property ||
+            prop.IsIndexer ||
             prop.ContainingType.IsGenericType ||
-            !IsExternallyExportable(prop, allowInternal))
+            prop.GetMethod is not { } getMethod ||
+            !IsAccessibilityExportable(getMethod.DeclaredAccessibility, allowInternal) ||
+            prop.GetDocumentationCommentId() is not { Length: > 0 } memberId)
         {
-            return ImmutableArray<ExportedEntry>.Empty;
+            return new ExtractResult(builder.ToImmutable(), problems.ToImmutable());
         }
 
-        var memberId = prop.GetDocumentationCommentId();
-        if (string.IsNullOrEmpty(memberId))
+        // An [Invariant] property is a rule of its type: the type's declaration exports it (ExtractTypeRuleEntries).
+        if (prop.Type.SpecialType == SpecialType.System_Boolean && TryGetInvariantDescription(prop, out _))
         {
-            return ImmutableArray<ExportedEntry>.Empty;
+            return new ExtractResult(builder.ToImmutable(), problems.ToImmutable());
         }
 
-        ExpressionSyntax? bodyExpr = null;
-        if (pd.ExpressionBody is not null)
+        var getter = property.AccessorList?.Accessors.FirstOrDefault(a => a.Keyword.IsKind(SyntaxKind.GetKeyword));
+        var isComputed = property.ExpressionBody is not null || getter?.Body is not null || getter?.ExpressionBody is not null;
+        if (!inScope || !isComputed)
         {
-            bodyExpr = pd.ExpressionBody.Expression;
-        }
-        else if (pd.AccessorList is not null)
-        {
-            var getter = pd.AccessorList.Accessors.FirstOrDefault(a => a.Keyword.IsKind(SyntaxKind.GetKeyword));
-            if (getter?.ExpressionBody is not null)
-            {
-                bodyExpr = getter.ExpressionBody.Expression;
-            }
-            else if (getter?.Body is { Statements.Count: 1 } gBody &&
-                     gBody.Statements[0] is ReturnStatementSyntax gRet)
-            {
-                bodyExpr = gRet.Expression;
-            }
+            return new ExtractResult(builder.ToImmutable(), problems.ToImmutable());
         }
 
+        // A computed property on a [Verifiable] type or marked [Ghost]. Its value is exported as a Body; when it cannot
+        // be, a caller in another assembly would otherwise take the property for a stored field (#104), so the Body
+        // entry is a marker that refuses reads there.
+        var bodyExpr = PropertyBodyExpression(property);
+        string? why;
         if (bodyExpr is null)
         {
-            return ImmutableArray<ExportedEntry>.Empty;
+            why = "its getter is not a single expression";
         }
-
-        // [Invariant] bool property
-        if (prop.Type.SpecialType == SpecialType.System_Boolean &&
-            TryGetInvariantDescription(prop, out var invDesc))
+        else if (ContractExpressionCanonicalizer.TryCanonicalize(model, bodyExpr, allowInternal, out var canon, out why))
         {
-            if (ContractExpressionCanonicalizer.TryCanonicalize(model, bodyExpr, allowInternal, out var canon))
-            {
-                return ImmutableArray.Create(new ExportedEntry(memberId!, "Invariant", canon, invDesc, 0, Tree(model, bodyExpr)));
-            }
-            return ImmutableArray<ExportedEntry>.Empty;
+            builder.Add(new ExportedEntry(memberId, "Body", canon, null, 0, Tree(model, bodyExpr)));
+            return new ExtractResult(builder.ToImmutable(), problems.ToImmutable());
         }
 
-        // Computed property on [Verifiable] type or marked [Ghost]
-        if (IsInVerifiableScope(prop) || HasAttribute(prop, TypeRefHelper.GhostAttributeMetadataName))
+        var display = PropertyDisplay(prop);
+        builder.Add(new ExportedEntry(
+            memberId,
+            "Body",
+            NotExportedValueExpression,
+            $"This property's value could not be exported, so reads from other assemblies are refused: {why}.",
+            0,
+            FalseTree(),
+            $"the value of `{display}` cannot be exported: {why}"));
+        problems.Add(new ExportProblem(
+            bodyExpr?.GetLocation() ?? property.Identifier.GetLocation(),
+            ProblemKind.PropertyValue,
+            display,
+            display,
+            why!,
+            PropertyFix));
+        return new ExtractResult(builder.ToImmutable(), problems.ToImmutable());
+    }
+
+    private static ExpressionSyntax? PropertyBodyExpression(PropertyDeclarationSyntax pd)
+    {
+        if (pd.ExpressionBody is not null)
         {
-            if (ContractExpressionCanonicalizer.TryCanonicalize(model, bodyExpr, allowInternal, out var canon))
+            return pd.ExpressionBody.Expression;
+        }
+
+        var getter = pd.AccessorList?.Accessors.FirstOrDefault(a => a.Keyword.IsKind(SyntaxKind.GetKeyword));
+        if (getter?.ExpressionBody is not null)
+        {
+            return getter.ExpressionBody.Expression;
+        }
+
+        return getter?.Body is { Statements.Count: 1 } gBody && gBody.Statements[0] is ReturnStatementSyntax gRet
+            ? gRet.Expression
+            : null;
+    }
+
+    private static string FalseTree() =>
+        ContractJson.Write(
+            new ContractJsonObject().Add("op", "const").Add("type", "bool").Add("value", "false"),
+            indented: false);
+
+    /// <summary>
+    /// The rules declared in one declaration of <paramref name="type"/>: its <c>[TypeAlias&lt;T&gt;]</c> /
+    /// <c>[Refined&lt;T&gt;]</c> <c>IsValid</c> and its <c>[Invariant]</c> members. Each is exported as an
+    /// <c>IsValid</c> / <c>Invariant</c> entry. One that cannot be (it uses a private helper, or the member itself is
+    /// not visible to other assemblies) is not left out (#104): the type gets a marker entry, keyed on the type, with
+    /// the reason. Callers in other assemblies are then refused where they construct the type, since they could not
+    /// be held to the rule; where they receive one, they simply do not assume it.
+    /// </summary>
+    private static ExtractResult ExtractTypeRuleEntries(
+        SemanticModel model,
+        TypeDeclarationSyntax td,
+        INamedTypeSymbol type,
+        bool allowInternal)
+    {
+        if (type.IsGenericType ||
+            !IsExternallyExportable(type, allowInternal) ||
+            type.GetDocumentationCommentId() is not { Length: > 0 } typeId)
+        {
+            return ExtractResult.Empty;
+        }
+
+        var builder = ImmutableArray.CreateBuilder<ExportedEntry>();
+        var problems = ImmutableArray.CreateBuilder<ExportProblem>();
+        var isAlias = TypeRefHelper.TryGetConstrainedUnderlyingType(type, out _, out var aliasDesc);
+        var constructible = isAlias || IsConstructibleElsewhere(type, allowInternal);
+        var typeName = type.Name;
+
+        void NotExported(string kind, string rule, string? description, string reason, Location location)
+        {
+            var text = description is null
+                ? $"the rule `{rule}` cannot be exported: {reason}"
+                : $"the rule `{rule}` (\"{description}\") cannot be exported: {reason}";
+            builder.Add(new ExportedEntry(
+                typeId,
+                kind,
+                NotExportedExpression,
+                $"This rule of {typeName} could not be exported, so other assemblies cannot construct {typeName}: {reason}.",
+                builder.Count,
+                FalseTree(),
+                text));
+            problems.Add(new ExportProblem(
+                location,
+                constructible ? ProblemKind.Rule : ProblemKind.PremiseRule,
+                typeName,
+                rule,
+                reason,
+                RuleFix));
+        }
+
+        foreach (var member in td.Members)
+        {
+            switch (member)
             {
-                return ImmutableArray.Create(new ExportedEntry(memberId!, "Body", canon, null, 0, Tree(model, bodyExpr)));
+                case MethodDeclarationSyntax md when model.GetDeclaredSymbol(md) is IMethodSymbol method && IsRuleMember(method):
+                {
+                    var isValid = method.IsStatic;
+                    var kind = isValid ? "IsValid" : "Invariant";
+                    var description = isValid ? aliasDesc : InvariantDescription(method);
+                    var rule = $"{typeName}.{method.Name}({string.Join(", ", method.Parameters.Select(p => p.Type.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)))})";
+                    ExportRule(kind, rule, description, method, TryGetSingleReturnExpression(md, model, allowLeadingSpecs: false, out var e) ? e : null, md.Identifier.GetLocation());
+                    break;
+                }
+
+                case PropertyDeclarationSyntax pd when model.GetDeclaredSymbol(pd) is IPropertySymbol prop &&
+                                                       !prop.IsStatic && !prop.IsIndexer &&
+                                                       prop.Type.SpecialType == SpecialType.System_Boolean &&
+                                                       TryGetInvariantDescription(prop, out var invDesc):
+                    ExportRule("Invariant", $"{typeName}.{prop.Name}", invDesc, prop, PropertyBodyExpression(pd), pd.Identifier.GetLocation());
+                    break;
             }
         }
 
-        return ImmutableArray<ExportedEntry>.Empty;
+        return new ExtractResult(builder.ToImmutable(), problems.ToImmutable());
+
+        void ExportRule(string kind, string rule, string? description, ISymbol member, ExpressionSyntax? body, Location location)
+        {
+            string? why;
+            if (!IsAccessibilityExportable(member.DeclaredAccessibility, allowInternal))
+            {
+                why = $"it is {AccessibilityWord(member.DeclaredAccessibility, allowInternal)}, so other assemblies cannot see it";
+            }
+            else if (member is IPropertySymbol { GetMethod: { } getter } && !IsAccessibilityExportable(getter.DeclaredAccessibility, allowInternal))
+            {
+                why = $"its getter is {AccessibilityWord(getter.DeclaredAccessibility, allowInternal)}, so other assemblies cannot see it";
+            }
+            else if (body is null)
+            {
+                why = "it is not a single expression";
+            }
+            else if (ContractExpressionCanonicalizer.TryCanonicalize(model, body, allowInternal, out var canon, out why))
+            {
+                if (member.GetDocumentationCommentId() is { Length: > 0 } memberId)
+                {
+                    builder.Add(new ExportedEntry(memberId, kind, canon, description, builder.Count, Tree(model, body)));
+                    return;
+                }
+
+                why = "it has no documentation ID";
+            }
+
+            NotExported(kind, rule, description, why!, body?.GetLocation() ?? location);
+        }
+    }
+
+    private static string AccessibilityWord(Accessibility accessibility, bool allowInternal) => accessibility switch
+    {
+        Accessibility.Private => "private",
+        Accessibility.Internal or Accessibility.ProtectedAndInternal => allowInternal ? "internal" : "internal and this assembly has no [InternalsVisibleTo]",
+        _ => "not visible to other assemblies",
+    };
+
+    private static string? InvariantDescription(ISymbol symbol) =>
+        TryGetInvariantDescription(symbol, out var description) ? description : null;
+
+    /// <summary>
+    /// True when code in another assembly can make a new value of <paramref name="type"/>: through a constructor it can
+    /// call (other than a parameterless one, which the gatekeeper already refuses for a type with rules, VER003), or
+    /// with <c>with</c> on a record that has members it can set.
+    /// </summary>
+    private static bool IsConstructibleElsewhere(INamedTypeSymbol type, bool allowInternal)
+    {
+        foreach (var ctor in type.InstanceConstructors)
+        {
+            if (ctor.Parameters.Length == 0 ||
+                (type.IsRecord && ctor.Parameters.Length == 1 && SymbolEqualityComparer.Default.Equals(ctor.Parameters[0].Type, type)))
+            {
+                continue;
+            }
+
+            if (IsAccessibilityExportable(ctor.DeclaredAccessibility, allowInternal))
+            {
+                return true;
+            }
+        }
+
+        if (type.IsRecord)
+        {
+            foreach (var member in type.GetMembers())
+            {
+                if (member is IPropertySymbol { IsStatic: false, SetMethod: { } setter } p &&
+                    IsAccessibilityExportable(p.DeclaredAccessibility, allowInternal) &&
+                    IsAccessibilityExportable(setter.DeclaredAccessibility, allowInternal))
+                {
+                    return true;
+                }
+
+                if (member is IFieldSymbol { IsStatic: false, IsConst: false, IsImplicitlyDeclared: false } f &&
+                    IsAccessibilityExportable(f.DeclaredAccessibility, allowInternal))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool ContainersExportable(ISymbol symbol, bool allowInternal)
+    {
+        for (var cur = symbol.ContainingType; cur is not null; cur = cur.ContainingType)
+        {
+            if (!IsAccessibilityExportable(cur.DeclaredAccessibility, allowInternal))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static bool TryGetSingleReturnExpression(
