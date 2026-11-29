@@ -264,6 +264,15 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private string? ForeignEqualityReason(INamedTypeSymbol named)
     {
+        // A record's Equals calls its base record's, so a base from another assembly compares state unseen here too.
+        for (var b = named.BaseType; b is { IsRecord: true }; b = b.BaseType)
+        {
+            if (CrossAssemblyContractCache.IsForeign(_compilation, b))
+            {
+                return $"its base record '{b.Name}' is declared in another assembly, and its Equals is not known to compare only the fields visible here; compare the fields instead";
+            }
+        }
+
         if (!CrossAssemblyContractCache.IsForeign(_compilation, named) ||
             !(named.IsRecord || named.IsValueType) ||
             named.ContainingNamespace?.ToDisplayString() == "Verifiable.Contracts")

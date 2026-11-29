@@ -213,4 +213,66 @@ public class CrossAssemblyConstructionTests
         AssertRefused(await ProveAsync(false, "(p with { A = 5 }).B == p.B", "Pair p"), "with");
         AssertRefused(await ProveAsync(true, "(c with { }).X == c.X", "CopyCtor c"), "with");
     }
+
+    [Fact]
+    public async Task SourceRecordWithABaseRecordOfAnotherAssembly_EqualityIsRefused()
+    {
+        // Mine's Equals calls Open's, which is IL that may compare fields not visible here.
+        var diags = await AnalyzerTestHarness.AnalyzeWithReferencesAsync(
+            """
+            using Verifiable.Contracts;
+            using Lib;
+
+            namespace App;
+
+            public sealed record Mine(int Y) : Open(1);
+
+            [Verifiable]
+            public static class Caller
+            {
+                public static bool Use(Mine a, Mine b)
+                {
+                    Spec.Ensures<bool>(r => r, "Holds.");
+                    return a != b || a.Y == b.Y;
+                }
+            }
+            """,
+            [Library(true)],
+            null,
+            null,
+            new VerifiableGatekeeperAnalyzer(),
+            new VerifiableSmtAnalyzer());
+        AssertRefused(diags, "Open");
+    }
+
+    [Fact]
+    public async Task SourceTypeWithABaseClassOfAnotherAssembly_ConstructionIsRefused()
+    {
+        // The base constructor of another assembly runs code not visible here: it is not assumed to leave X at 0.
+        var diags = await AnalyzerTestHarness.AnalyzeWithReferencesAsync(
+            """
+            using Verifiable.Contracts;
+            using Lib;
+
+            namespace App;
+
+            public class Mine : I { }
+
+            [Verifiable]
+            public static class Caller
+            {
+                public static bool Use()
+                {
+                    Spec.Ensures<bool>(r => r, "Holds.");
+                    return new Mine().X == 0;
+                }
+            }
+            """,
+            [Library(false)],
+            null,
+            null,
+            new VerifiableGatekeeperAnalyzer(),
+            new VerifiableSmtAnalyzer());
+        AssertNotProved(diags);
+    }
 }

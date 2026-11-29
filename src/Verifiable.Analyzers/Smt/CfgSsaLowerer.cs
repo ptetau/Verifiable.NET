@@ -2812,8 +2812,10 @@ internal sealed partial class CfgSsaLowerer
             }
         }
 
+        // Verifiable.Contracts' own types (positional record structs such as ContractViolation) keep their model.
         var isForeign = objCreate.Constructor is { } fc && CrossAssemblyContractCache.IsForeign(_compilation, fc) &&
-            !VerifiableSymbolHelpers.IsConstrainedStruct(targetType);
+            !VerifiableSymbolHelpers.IsConstrainedStruct(targetType) &&
+            targetType.ContainingNamespace?.ToDisplayString() != "Verifiable.Contracts";
         var argMap = ctorFields ?? new Dictionary<string, SmtTypedTerm>(StringComparer.OrdinalIgnoreCase);
         var ctorArgs = new SmtTypedTerm?[objCreate.Constructor?.Parameters.Length ?? 0];
         // With an explicit constructor body, LowerSourceConstructor has already bound the fields (and checked the
