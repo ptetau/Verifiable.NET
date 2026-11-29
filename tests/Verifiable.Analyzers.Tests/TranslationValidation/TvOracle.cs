@@ -8,6 +8,7 @@ using System.Runtime.Loader;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Verifiable.Analyzers.Smt;
@@ -30,6 +31,11 @@ public sealed record TvRefutation(string Method, string Kind, string? Reason);
 /// </summary>
 internal static class TvOracle
 {
+    private static int _setAside;
+
+    /// <summary>How many programs were set aside because the analyzer refused a lifted <c>int?</c> operator.</summary>
+    public static int SetAside => Volatile.Read(ref _setAside);
+
     public const string PinnedResult = "pinned result";
     public const string WrongResult = "wrong result";
 
@@ -113,6 +119,12 @@ internal static class TvOracle
         catch (TargetInvocationException ex) when (ex.InnerException is OverflowException)
         {
             return new TvOutcome(null, "OverflowException");
+        }
+        catch (TargetInvocationException ex) when (ex.InnerException is InvalidOperationException)
+        {
+            // "Nullable object must have a value": Value or (int)n on a null int?. The analyzer reports it as a
+            // Precondition obligation ("Nullable must have a value ...").
+            return new TvOutcome(null, "InvalidOperationException");
         }
     }
 
@@ -265,11 +277,21 @@ internal static class TvOracle
         var source = BuildVerificationSource(program, cases);
         var (refutations, problems) = Analyze(source);
 
+        // Lifted arithmetic on int? (n + m) is refused with VER101 ("Unsupported lifted operator"), a gap in what the
+        // analyzer accepts and not a wrong verdict. A program the generator marked as using it is set aside, which is
+        // what the property says about a construct the analyzer does not support. Any other VER101 stays a problem.
+        if (program.Nullables && TvTree.Contains<TvNBin>(program) &&
+            problems.Any(p => p.StartsWith("VER101", StringComparison.Ordinal) && p.Contains("Unsupported lifted operator", StringComparison.Ordinal)))
+        {
+            Interlocked.Increment(ref _setAside);
+            return null;
+        }
+
         // Z3 answers "unknown" to some facts about the bits of unknown values (it is weak at int2bv and bv2int). That is
         // never a wrong verdict, so for the bit programs a case whose method it could not decide is set aside: every
         // other case must still agree with the CLR.
         var undecided = new HashSet<int>();
-        if (program.Bits)
+        if (program.Bits || program.Nullables)
         {
             foreach (var problem in problems.ToList())
             {
@@ -305,7 +327,7 @@ internal static class TvOracle
                 if (!mine.Any(r => r.Kind == "Postcondition" && r.Reason == WrongResult))
                     errors.Add($"{where}: the analyzer did not refute r != {c.Unchecked.Value}, but the CLR returned it.");
             }
-            else if (!diverge && c.Unchecked.Exception is not (null or "DivideByZeroException" or "OverflowException"))
+            else if (!diverge && c.Unchecked.Exception is not (null or "DivideByZeroException" or "OverflowException" or "InvalidOperationException"))
             {
                 errors.Add($"{where}: unexpected exception.");
             }
@@ -324,12 +346,54 @@ internal static class TvOracle
             if ((overflowFails ? c.Checked : c.Unchecked).Returned && overflow)
                 errors.Add($"{where}: the analyzer refuted an Overflow obligation, but {(overflowFails ? "checked" : "unchecked")} execution did not overflow.");
 
-            foreach (var other in mine.Where(r => r.Kind is not ("Postcondition" or "DivisionByZero" or "Overflow")))
+            // A null int? is dereferenced exactly when the CLR threw InvalidOperationException. Where the run the mode
+            // goes by overflowed first, the exact integers of the default mode may have gone another way, so only the
+            // refutation itself is skipped there.
+            var relevant = overflowFails ? c.Checked : c.Unchecked;
+            var pre = mine.Any(r => r.Kind == "Precondition");
+            if (program.Nullables)
+            {
+                if (relevant.Exception == "InvalidOperationException" && !pre)
+                    errors.Add($"{where}: the CLR dereferenced a null int?, but the analyzer did not refute a Precondition (HasValue) obligation.");
+                if (relevant.Returned && pre)
+                    errors.Add($"{where}: the analyzer refuted a Precondition (HasValue) obligation, but no null int? was dereferenced.");
+            }
+
+            foreach (var other in mine.Where(r => r.Kind is not ("Postcondition" or "DivisionByZero" or "Overflow") && !(program.Nullables && r.Kind == "Precondition")))
                 errors.Add($"{where}: unexpected refuted {other.Kind} obligation.");
         }
 
         return errors.Count == 0
             ? null
             : string.Join(Environment.NewLine, errors) + Environment.NewLine + "Verification source:" + Environment.NewLine + source;
+    }
+}
+
+/// <summary>Looks inside a generated program for a kind of node.</summary>
+internal static class TvTree
+{
+    public static bool Contains<T>(object? node)
+    {
+        switch (node)
+        {
+            case null:
+                return false;
+            case T:
+                return true;
+            case string:
+                return false;
+            case System.Collections.IEnumerable items:
+                return items.Cast<object?>().Any(Contains<T>);
+        }
+
+        if (node.GetType().Namespace != typeof(TvTree).Namespace)
+        {
+            return false;
+        }
+
+        return node.GetType()
+            .GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(p => p.GetIndexParameters().Length == 0 && p.Name != "EqualityContract")
+            .Any(p => Contains<T>(p.GetValue(node)));
     }
 }

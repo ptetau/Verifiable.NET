@@ -93,6 +93,70 @@ public sealed record TvMath(string Name, TvExpr A, TvExpr? B) : TvExpr
         B is null ? $"Math.{Name}({A.Render(t)})" : $"Math.{Name}({A.Render(t)}, {B.Render(t)})";
 }
 
+/// <summary>An <c>int?</c>-valued expression: the parameters <c>n</c> and <c>m</c>, <c>null</c>, an int, or a lifted operation.</summary>
+public abstract record TvNExpr
+{
+    public abstract string Render(TvType t);
+    public override string ToString() => Render(TvType.Int);
+}
+
+public sealed record TvNVar(string Name) : TvNExpr
+{
+    public override string Render(TvType t) => Name;
+}
+
+public sealed record TvNNull : TvNExpr
+{
+    public override string Render(TvType t) => "(int?)null";
+}
+
+/// <summary>An int used where an <c>int?</c> is wanted: <c>(int?)e</c>.</summary>
+public sealed record TvNFrom(TvExpr Operand) : TvNExpr
+{
+    public override string Render(TvType t) => $"(int?)({Operand.Render(t)})";
+}
+
+/// <summary>A lifted arithmetic operator: <c>l + r</c>, <c>l - r</c> or <c>l * r</c>, null when either side is.</summary>
+public sealed record TvNBin(string Op, TvNExpr Left, TvNExpr Right) : TvNExpr
+{
+    public override string Render(TvType t) => $"({Left.Render(t)} {Op} {Right.Render(t)})";
+}
+
+/// <summary><c>l ?? r</c> where both are <c>int?</c>.</summary>
+public sealed record TvNCoalesce(TvNExpr Left, TvNExpr Right) : TvNExpr
+{
+    public override string Render(TvType t) => $"({Left.Render(t)} ?? {Right.Render(t)})";
+}
+
+/// <summary><c>l ?? e</c>: an int.</summary>
+public sealed record TvCoalesce(TvNExpr Left, TvExpr Right) : TvExpr
+{
+    public override string Render(TvType t) => $"({Left.Render(t)} ?? {Right.Render(t)})";
+}
+
+/// <summary><c>n.Value</c>, <c>(int)n</c> or <c>n.GetValueOrDefault()</c>: an int that throws on null (except the last).</summary>
+public sealed record TvNUnwrap(string How, TvNExpr Operand) : TvExpr
+{
+    public override string Render(TvType t) =>
+        How switch
+        {
+            "Value" => $"({Operand.Render(t)}).Value",
+            "Cast" => $"((int)({Operand.Render(t)}))",
+            _ => $"({Operand.Render(t)}).GetValueOrDefault()"
+        };
+}
+
+/// <summary><c>n.HasValue</c>, a lifted comparison (false when either side is null, except <c>==</c> and <c>!=</c>), or <c>n == null</c>.</summary>
+public sealed record TvNPred(string Op, TvNExpr Left, TvNExpr? Right) : TvBool
+{
+    public override string Render(TvType t) =>
+        Op switch
+        {
+            "HasValue" => $"({Left.Render(t)}).HasValue",
+            _ => $"({Left.Render(t)} {Op} {(Right is null ? "null" : Right.Render(t))})"
+        };
+}
+
 /// <summary>A string-valued expression: <c>s</c>, <c>t</c>, a literal, or a concatenation.</summary>
 public abstract record TvStr
 {
@@ -211,7 +275,7 @@ public sealed record TvNarrowStep(string Name, string Narrow, TvExpr Init, strin
 /// <paramref name="Strings"/> is set: some statements, then a return.
 /// </summary>
 public sealed record TvProgram(
-    TvType Type, TvArith Arithmetic, ImmutableArray<TvStmt> Body, TvExpr Result, bool Strings = false, bool Bits = false)
+    TvType Type, TvArith Arithmetic, ImmutableArray<TvStmt> Body, TvExpr Result, bool Strings = false, bool Bits = false, bool Nullables = false)
 {
     public string RenderBody(string indent)
     {
@@ -227,11 +291,11 @@ public sealed record TvProgram(
 
     public string Signature(string name) =>
         $"public static {TvSyntax.TypeName(Type)} {name}({TvSyntax.TypeName(Type)} x, {TvSyntax.TypeName(Type)} y, bool b" +
-        (Strings ? ", string s, string t)" : ")");
+        (Nullables ? ", int? n, int? m)" : Strings ? ", string s, string t)" : ")");
 
     public bool Equals(TvProgram? other) =>
         other is not null && Type == other.Type && Arithmetic == other.Arithmetic &&
-        Strings == other.Strings && Bits == other.Bits && Body.SequenceEqual(other.Body) && Result == other.Result;
+        Strings == other.Strings && Bits == other.Bits && Nullables == other.Nullables && Body.SequenceEqual(other.Body) && Result == other.Result;
 
     public override int GetHashCode() => HashCode.Combine(Type, Arithmetic, Body.Length, Result);
 
@@ -240,21 +304,29 @@ public sealed record TvProgram(
 }
 
 /// <summary>One set of argument values for a generated method. <c>S</c> and <c>T</c> are used only by string programs.</summary>
-public sealed record TvInput(long X, long Y, bool B, string S = "", string T = "")
+public sealed record TvInput(long X, long Y, bool B, string S = "", string T = "", long? N = null, long? M = null)
 {
-    public object[] Box(TvProgram p)
+    public object?[] Box(TvProgram p)
     {
         // Box each value as its own type: a ternary here would widen the int to long.
         var x = p.Type == TvType.Int ? (object)checked((int)X) : X;
         var y = p.Type == TvType.Int ? (object)checked((int)Y) : Y;
+        if (p.Nullables)
+        {
+            return [x, y, B, N is null ? null : checked((int)N.Value), M is null ? null : checked((int)M.Value)];
+        }
+
         return p.Strings ? [x, y, B, S, T] : [x, y, B];
     }
 
     public string RenderPin(TvProgram p) =>
         $"x == {TvSyntax.Literal(X, p.Type)} && y == {TvSyntax.Literal(Y, p.Type)} && {(B ? "b" : "!b")}" +
-        (p.Strings ? $" && s == \"{S}\" && t == \"{T}\"" : "");
+        (p.Strings ? $" && s == \"{S}\" && t == \"{T}\"" : "") +
+        (p.Nullables ? $" && n == {NLit(N)} && m == {NLit(M)}" : "");
 
-    public override string ToString() => $"x={X}, y={Y}, b={(B ? "true" : "false")}, s=\"{S}\", t=\"{T}\"";
+    private static string NLit(long? v) => v is null ? "null" : TvSyntax.Literal(v.Value, TvType.Int);
+
+    public override string ToString() => $"x={X}, y={Y}, b={(B ? "true" : "false")}, s=\"{S}\", t=\"{T}\", n={N?.ToString() ?? "null"}, m={M?.ToString() ?? "null"}";
 }
 
 internal static class TvSyntax

@@ -277,6 +277,7 @@ internal sealed partial class CfgSsaLowerer
         var outermost = _assertionBinders.Count == 0;
         var assertionMark = _assertions.Count;
         var declMark = _decls.Count;
+        var defineMark = _defines.Count;
         var premiseMark = _premises.Count;
         var errorMark = _errors.Count;
         var prevObligations = _quantifierObligations;
@@ -307,6 +308,7 @@ internal sealed partial class CfgSsaLowerer
             _errors.RemoveRange(errorMark, _errors.Count - errorMark);
             _assertions.RemoveRange(assertionMark, _assertions.Count - assertionMark);
             _decls.RemoveRange(declMark, _decls.Count - declMark);
+            _defines.RemoveRange(defineMark, _defines.Count - defineMark);
             _premises.RemoveRange(premiseMark, _premises.Count - premiseMark);
         }
         else if (outermost)
