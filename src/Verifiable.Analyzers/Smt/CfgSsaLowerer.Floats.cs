@@ -456,7 +456,9 @@ internal sealed partial class CfgSsaLowerer
                 break;
             }
             case "Abs": term = Unary("fp.abs"); break;
-            case "Sqrt": term = args.Count == 1 ? $"(fp.sqrt {rne} {x})" : null; break;
+            case "Sqrt" when args.Count == 1:
+                term = LowerFloatSqrt(inv, x, sort, returnType);
+                break;
             case "Floor": term = args.Count == 1 ? $"(fp.roundToIntegral RTN {x})" : null; break;
             case "Ceiling": term = args.Count == 1 ? $"(fp.roundToIntegral RTP {x})" : null; break;
             case "Truncate": term = args.Count == 1 ? $"(fp.roundToIntegral RTZ {x})" : null; break;
@@ -514,6 +516,39 @@ internal sealed partial class CfgSsaLowerer
             return false;
         result = new SmtTypedTerm(term, returnType);
         return true;
+    }
+
+    /// <summary>
+    /// <c>Math.Sqrt</c> / <c>MathF.Sqrt</c>. Z3 turns <c>fp.sqrt</c> into a large bit-level circuit, which made a simple
+    /// claim such as <c>Math.Sqrt(x) >= 0</c> time out (VER103). A constant argument gets the exact result (.NET's square
+    /// root is correctly rounded, so <c>Math.Sqrt</c> here gives the same bits as at run time). Otherwise the result is a
+    /// fresh value with only facts that IEEE 754 guarantees for a correctly rounded square root:
+    /// NaN or a negative argument gives NaN; ±0 gives the same zero; +∞ gives +∞; a positive finite argument gives a
+    /// positive finite result, at most the argument when it is at least 1 and at least the argument when it is at most 1.
+    /// This is sound but weaker than <c>fp.sqrt</c>: claims about exact digits of a computed square root are not proved.
+    /// Inside a quantifier body, where no fresh symbol can be bound, the exact <c>fp.sqrt</c> term is used.
+    /// </summary>
+    private string LowerFloatSqrt(IInvocationOperation inv, string x, string sort, ITypeSymbol returnType)
+    {
+        var argument = inv.Arguments[0].Value;
+        if (argument.ConstantValue is { HasValue: true, Value: double d } && sort != SmtFloat.Single)
+            return SmtFloat.Literal(Math.Sqrt(d));
+        if (argument.ConstantValue is { HasValue: true, Value: float f } && sort == SmtFloat.Single)
+            return SmtFloat.Literal((float)Math.Sqrt(f)); // double rounding is exact for a float square root
+        if (_inQuantifierDepth > 0)
+            return $"(fp.sqrt {SmtFloat.Rne} {x})";
+
+        var r = BindSsaValue("sqrt", new SmtTypedTerm(SmtFloat.PositiveZero(sort), returnType), isFreshFreeSymbol: true).Term;
+        var zero = SmtFloat.PositiveZero(sort);
+        var one = SmtFloat.Literal(1.0, sort);
+        AddAssertion($"(=> (or (fp.isNaN {x}) (fp.lt {x} {zero})) (fp.isNaN {r}))", "SqrtFact", r, Location.None);
+        AddAssertion($"(=> (fp.isZero {x}) (= {r} {x}))", "SqrtFact", r, Location.None);
+        AddAssertion($"(=> (and (fp.isInfinite {x}) (fp.isPositive {x})) (= {r} {x}))", "SqrtFact", r, Location.None);
+        AddAssertion($"(=> (and (fp.gt {x} {zero}) (not (fp.isInfinite {x}))) " +
+                     $"(and (fp.gt {r} {zero}) (not (fp.isInfinite {r})) (not (fp.isNaN {r}))))", "SqrtFact", r, Location.None);
+        AddAssertion($"(=> (and (fp.geq {x} {one}) (not (fp.isInfinite {x}))) (fp.leq {r} {x}))", "SqrtFact", r, Location.None);
+        AddAssertion($"(=> (and (fp.gt {x} {zero}) (fp.leq {x} {one})) (fp.geq {r} {x}))", "SqrtFact", r, Location.None);
+        return r;
     }
 
     /// <summary>
