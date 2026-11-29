@@ -1130,7 +1130,7 @@ public sealed class QueryTests
             var first = File.ReadAllText(lockFile);
             using (var doc = JsonDocument.Parse(first))
             {
-                Assert.Equal(1, doc.RootElement.GetProperty("version").GetInt32());
+                Assert.Equal(2, doc.RootElement.GetProperty("version").GetInt32());
                 var entries = doc.RootElement.GetProperty("locked").EnumerateArray().ToList();
                 Assert.Equal(
                     ["M:Bookings.Schedule.Length(System.Int32,System.Int32)", "M:Bookings.Schedule.Twice(System.Int32)", "T:Bookings.Price"],
@@ -1234,6 +1234,38 @@ public sealed class QueryTests
             var (bad, _, badErr) = RunCli(["lock", dir, "--check"]);
             Assert.Equal(3, bad);
             Assert.Contains("not valid JSON", badErr);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Lock_FormatOneFile_IsALoadErrorUntilRewritten()
+    {
+        // A format 1 hash covers only the contract's tokens (#86), so it cannot be compared or partly refreshed.
+        var dir = Path.Combine(Path.GetTempPath(), "verifiable-lock-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "Bookings.cs"), LockSource);
+            var lockFile = Path.Combine(dir, "verifiable.lock.json");
+            Assert.Equal(0, RunCli(["lock", dir]).ExitCode);
+            File.WriteAllText(lockFile, File.ReadAllText(lockFile).Replace("\"version\": 2", "\"version\": 1"));
+
+            var (check, _, checkErr) = RunCli(["lock", dir, "--check"]);
+            Assert.Equal(3, check);
+            Assert.Contains("format 1", checkErr);
+
+            var (partial, _, partialErr) = RunCli(["lock", dir, "--symbols", "*Schedule.Length*"]);
+            Assert.Equal(3, partial);
+            Assert.Contains("without --symbols", partialErr);
+            Assert.Contains("\"version\": 1", File.ReadAllText(lockFile));
+
+            Assert.Equal(0, RunCli(["lock", dir]).ExitCode);
+            Assert.Contains("\"version\": 2", File.ReadAllText(lockFile));
+            Assert.Equal(0, RunCli(["lock", dir, "--check"]).ExitCode);
         }
         finally
         {

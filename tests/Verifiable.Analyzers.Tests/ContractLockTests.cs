@@ -58,7 +58,7 @@ public sealed class ContractLockTests
         var compilation = Compile(source).Compilation;
         var symbol = ContractLockChecker.Resolve(compilation, id);
         Assert.NotNull(symbol);
-        return ContractFingerprint.Compute(symbol!)!.Hash;
+        return ContractFingerprint.Compute(symbol!, compilation)!.Hash;
     }
 
     private static string LockFor(string source, params (string Id, string? Clause)[] entries) =>
@@ -172,11 +172,12 @@ public sealed class ContractLockTests
     [Theory]
     [InlineData("{ not json")]
     [InlineData("""{ "version": 1 }""")]
-    [InlineData("""{ "version": 2, "locked": [] }""")]
-    [InlineData("""{ "version": 1, "locked": [ { "symbol": "T:Sample.Price", "hash": "sha256:abc" } ] }""")]
-    [InlineData("""{ "version": 1, "locked": [ { "symbol": "T:Sample.Price", "hash": "md5:00000000000000000000000000000000000000000000000000000000000000aa" } ] }""")]
-    [InlineData("""{ "version": 1, "locked": [ { "symbol": "T:Sample.Price", "hash": "sha256:00000000000000000000000000000000000000000000000000000000000000AA" } ] }""")]
-    [InlineData("""{ "version": 1, "locked": [ { "hash": "sha256:0000000000000000000000000000000000000000000000000000000000000000" } ] }""")]
+    [InlineData("""{ "version": 3, "locked": [] }""")]
+    [InlineData("""{ "version": "2", "locked": [] }""")]
+    [InlineData("""{ "version": 2, "locked": [ { "symbol": "T:Sample.Price", "hash": "sha256:abc" } ] }""")]
+    [InlineData("""{ "version": 2, "locked": [ { "symbol": "T:Sample.Price", "hash": "md5:00000000000000000000000000000000000000000000000000000000000000aa" } ] }""")]
+    [InlineData("""{ "version": 2, "locked": [ { "symbol": "T:Sample.Price", "hash": "sha256:00000000000000000000000000000000000000000000000000000000000000AA" } ] }""")]
+    [InlineData("""{ "version": 2, "locked": [ { "hash": "sha256:0000000000000000000000000000000000000000000000000000000000000000" } ] }""")]
     public async Task MalformedLock_IsVER407(string lockText)
     {
         var diags = await Run(Source, lockText);
@@ -188,7 +189,7 @@ public sealed class ContractLockTests
     public async Task DuplicateSymbol_IsVER407()
     {
         var h = HashOf(Source, BookId);
-        var lockText = $$"""{ "version": 1, "locked": [ { "symbol": "{{BookId}}", "hash": "{{h}}" }, { "symbol": "{{BookId}}", "hash": "{{h}}" } ] }""";
+        var lockText = $$"""{ "version": 2, "locked": [ { "symbol": "{{BookId}}", "hash": "{{h}}" }, { "symbol": "{{BookId}}", "hash": "{{h}}" } ] }""";
         var d = Assert.Single(await Run(Source, lockText));
         Assert.Equal("VER407", d.Id);
         Assert.Contains("more than once", d.GetMessage());
@@ -216,5 +217,187 @@ public sealed class ContractLockTests
         Assert.Empty(parsed.Errors);
         Assert.Equal(["M:A", "T:B"], parsed.Entries.Select(e => e.Symbol).ToArray());
         Assert.Equal("C\"1", parsed.Entries[0].Clause);
+    }
+
+    [Fact]
+    public async Task FormatOneLock_IsVER407_AskingForARewrite()
+    {
+        // Format 1 hashes covered only the contract's tokens; comparing them with format 2 hashes would report every
+        // entry as changed, so the whole file is rejected once, with what to do.
+        var old = LockedLock.Replace("\"version\": 2", "\"version\": 1");
+        Assert.Contains("\"version\": 1", old);
+        var d = Assert.Single(await Run(Source, old));
+        Assert.Equal("VER407", d.Id);
+        Assert.Contains("format 1", d.GetMessage());
+        Assert.Contains("verifiable-query lock", d.GetMessage());
+        Assert.True(ContractLockFile.Parse(old).IsOldFormat);
+        Assert.False(ContractLockFile.Parse(LockedLock).IsOldFormat);
+    }
+
+    // ---- what the contract depends on (#86) ------------------------------------------------------------------------
+
+    private const string ScoreId = "M:Sample.Rules.Score(System.Int32,Sample.Tier)";
+    private const string CheckId = "M:Sample.Rules.Check(System.String)";
+
+    private static readonly string DepSource = """
+        using System.Text.RegularExpressions;
+        using Verifiable.Contracts;
+
+        namespace Sample;
+
+        public enum Tier { Basic = 1, Gold = 2 }
+
+        public static class Limits
+        {
+            public const int Max = 100;
+            public static readonly Regex Code = new Regex("^[a-z]+$");
+        }
+
+        [Verifiable]
+        public static class Rules
+        {
+            public static bool InBand(int r) => Between(r, 0, Limits.Max);
+
+            public static bool Between(int v, int lo, int hi)
+            {
+                Spec.Requires(lo <= hi, "An ordered range.");
+                return v >= lo && v <= hi;
+            }
+
+            public static bool Even(int n) => n == 0 || Odd(n - 1);
+
+            public static bool Odd(int n) => n != 0 && Even(n - 1);
+
+            public static int Slow(int x)
+            {
+                Spec.Ensures<int>(r => r >= 0, "Never negative.");
+                var y = x * x;
+                return y;
+            }
+
+            public static int Score(int x, Tier t)
+            {
+                Spec.Requires(x >= 0 && x <= 10, "A small input.");
+                Spec.Ensures<int>(r => InBand(r) && (t != Tier.Gold || Even(r)) && r >= Slow(x) - Slow(x), "In the band.");
+                return x * 10;
+            }
+
+            public static bool Check(string s)
+            {
+                Spec.Requires(s != null && Limits.Code.IsMatch(s), "Lower-case letters.");
+                return true;
+            }
+
+            public static int Unrelated(int x) => x + 1;
+        }
+        """.ReplaceLineEndings("\n");
+
+    [Theory]
+    [InlineData("=> Between(r, 0, Limits.Max);", "=> Between(r, -1, Limits.Max);")]                      // direct helper body
+    [InlineData("return v >= lo && v <= hi;", "return v >= lo || v <= hi;")]                              // helper of a helper, after its contract block
+    [InlineData("Spec.Requires(lo <= hi, \"An ordered range.\");", "Spec.Requires(true, \"An ordered range.\");")] // a helper's own contract
+    [InlineData("public const int Max = 100;", "public const int Max = 1000;")]                           // a constant read by a helper
+    [InlineData("n != 0 && Even(n - 1)", "n != 0 || Even(n - 1)")]                                        // inside a cycle
+    [InlineData("Basic = 1, Gold = 2 }", "Basic = 1, Gold = 3 }")]                                        // an enum value
+    [InlineData("Basic = 1, Gold = 2 }", "Basic = 1, Gold = 2, Platinum = 3 }")]                          // an enum member (widens the parameter)
+    [InlineData("Spec.Ensures<int>(r => r >= 0, \"Never negative.\");", "Spec.Ensures<int>(r => true, \"Never negative.\");")] // a called method's postcondition
+    [InlineData("    public static bool InBand(int r)", "    [PureAxiom]\n    public static bool InBand(int r)")]  // a helper turned into an axiom
+    [InlineData("    public static int Score(int x, Tier t)", "    [CheckedArithmetic]\n    public static int Score(int x, Tier t)")]
+    [InlineData("    public static int Score(int x, Tier t)", "    [UncheckedArithmetic]\n    public static int Score(int x, Tier t)")]
+    [InlineData("[Verifiable]\npublic static class Rules", "[Verifiable]\n[UncheckedArithmetic]\npublic static class Rules")]
+    [InlineData("[Verifiable]\npublic static class Rules", "[Unverifiable]\npublic static class Rules")]
+    [InlineData("namespace Sample;", "[assembly: UncheckedArithmetic]\n\nnamespace Sample;")]
+    public void WhatTheContractDependsOn_ChangesTheHash(string from, string to)
+    {
+        Assert.Contains(from, DepSource);
+        Assert.NotEqual(HashOf(DepSource, ScoreId), HashOf(DepSource.Replace(from, to), ScoreId));
+    }
+
+    [Fact]
+    public void AStaticReadonlyInitializer_IsPartOfTheContract() =>
+        Assert.NotEqual(HashOf(DepSource, CheckId), HashOf(DepSource.Replace("\"^[a-z]+$\"", "\".*\""), CheckId));
+
+    [Theory]
+    [InlineData("var y = x * x;", "var y = x * x + 1;")]                                                  // the body of a helper the prover does not expand
+    [InlineData("public static int Unrelated(int x) => x + 1;", "public static int Unrelated(int x) => x + 2;")]
+    [InlineData("=> Between(r, 0, Limits.Max);", "=>   Between( r, 0,   Limits.Max ) ; // reformatted")]
+    [InlineData("public static bool Odd(int n)", "/// <summary>Odd.</summary>\n    public static bool Odd(int n)")]
+    [InlineData("    public static int Unrelated", "    [PureAxiom]\n    public static int Unrelated")]
+    public void WhatTheContractDoesNotDependOn_KeepsTheHash(string from, string to)
+    {
+        Assert.Contains(from, DepSource);
+        Assert.Equal(HashOf(DepSource, ScoreId), HashOf(DepSource.Replace(from, to), ScoreId));
+    }
+
+    [Fact]
+    public void DependencyHash_DoesNotDependOnFileOrder()
+    {
+        var split = DepSource.IndexOf("[Verifiable]", System.StringComparison.Ordinal);
+        var head = DepSource.Substring(0, split);
+        var tail = "using Verifiable.Contracts;\n\nnamespace Sample;\n\n" + DepSource.Substring(split);
+        string HashFrom(params string[] files)
+        {
+            var trees = files.Select((f, i) => CSharpSyntaxTree.ParseText(f, new CSharpParseOptions(LanguageVersion.Preview), path: $"File{i}.cs"));
+            var compilation = CSharpCompilation.Create(
+                "LockTest",
+                trees,
+                AnalyzerTestHarness.CollectDefaultReferences(null),
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+            Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+            return ContractFingerprint.Compute(ContractLockChecker.Resolve(compilation, ScoreId)!, compilation)!.Hash;
+        }
+        Assert.Equal(HashFrom(head, tail), HashFrom(tail, head));
+    }
+
+    [Fact]
+    public async Task ChangedHelper_IsVER405_AtTheLockedContract()
+    {
+        var lockText = LockFor(DepSource, (ScoreId, "C9"));
+        Assert.Empty(await Run(DepSource, lockText));
+        var d = Assert.Single(await Run(DepSource.Replace("public const int Max = 100;", "public const int Max = int.MaxValue;"), lockText));
+        Assert.Equal("VER405", d.Id);
+        Assert.Contains("Sample.Rules.Score(", d.GetMessage());
+        Assert.Contains("helpers", d.GetMessage());
+    }
+
+    [Fact]
+    public void AValueTableRow_ReadThroughItsGeneratedLookup_IsPartOfTheContract()
+    {
+        const string source = """
+            using System;
+            using Verifiable.Contracts;
+
+            namespace Sample;
+
+            [ValueTable("2024-01-01", 1)]
+            [ValueTable("2024-03-01", 3, To = "2024-12-31")]
+            public static partial class Rate { }
+
+            [Verifiable]
+            public static class Uses
+            {
+                public static int Price(DateOnly d)
+                {
+                    Spec.Requires(d >= new DateOnly(2024, 1, 1) && d <= new DateOnly(2024, 12, 31), "A day the table covers.");
+                    Spec.Ensures<int>(r => r == Rate.For(d), "The rate in force.");
+                    return Rate.For(d);
+                }
+            }
+            """;
+        string HashWithGenerators(string text)
+        {
+            var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
+            var compilation = CSharpCompilation.Create(
+                "LockTest",
+                [CSharpSyntaxTree.ParseText(text, parseOptions, path: "TestInput.cs")],
+                AnalyzerTestHarness.CollectDefaultReferences(null),
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+            GeneratorDriver driver = CSharpGeneratorDriver.Create(generators: AnalyzerTestHarness.CreateDefaultGenerators(null), parseOptions: parseOptions);
+            driver.RunGeneratorsAndUpdateCompilation(compilation, out var updated, out _);
+            Assert.DoesNotContain(updated.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+            return ContractFingerprint.Compute(ContractLockChecker.Resolve(updated, "M:Sample.Uses.Price(System.DateOnly)")!, updated)!.Hash;
+        }
+        Assert.NotEqual(HashWithGenerators(source), HashWithGenerators(source.Replace("\"2024-03-01\", 3,", "\"2024-03-01\", 30,")));
+        Assert.Equal(HashWithGenerators(source), HashWithGenerators(source));
     }
 }
