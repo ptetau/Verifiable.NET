@@ -56,7 +56,7 @@ public sealed class RedTeam3Tests
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
         var symbol = ContractLockChecker.Resolve(compilation, id);
         Assert.NotNull(symbol);
-        return ContractFingerprint.Compute(symbol!)!.Hash;
+        return ContractFingerprint.Compute(symbol!, compilation)!.Hash;
     }
 
     private static async Task<List<Diagnostic>> RunLocked(string lockedSource, string editedSource, IReadOnlyDictionary<string, string>? props = null)
@@ -83,54 +83,52 @@ public sealed class RedTeam3Tests
     }
 
     [Fact]
-    public async Task Lock_WeakeningTheContractThroughItsHelper_KeepsTheHash()
+    public async Task Lock_WeakeningTheContractThroughItsHelper_IsVER405()
     {
-        // BUG: the lock hashes the contract's tokens only. `InBand` is expanded into the postcondition, so editing its
-        // body (here to `true`) weakens the locked contract to nothing, the body returns -5, and neither VER405 nor
-        // VER102 is reported.
+        // Fixed (#86): `InBand` is expanded into the postcondition, so its body is part of the locked contract. Editing
+        // it (here to `true`) changes the hash.
         var edited = Original.Replace("public static bool InBand(int r) => r >= 0 && r <= Limits.Max;", "public static bool InBand(int r) => true;")
             .Replace("return x * 10;", "return -5;");
-        Assert.Equal(HashOf(Original, LockedId), HashOf(edited, LockedId));
+        Assert.NotEqual(HashOf(Original, LockedId), HashOf(edited, LockedId));
         var diags = await RunLocked(Original, edited);
-        Assert.Empty(diags);
+        Assert.Contains(diags, d => d.Id == "VER405");
     }
 
     [Fact]
-    public async Task Lock_WeakeningTheContractThroughAConstant_KeepsTheHash()
+    public async Task Lock_WeakeningTheContractThroughAConstant_IsVER405()
     {
-        // BUG: changing `Limits.Max` from 100 to int.MaxValue widens the locked postcondition; no VER405.
+        // Fixed (#86): `Limits.Max`, read by the expanded helper, is part of the locked contract.
         var edited = LockSource("int.MaxValue", string.Empty, "return x * 100000;");
-        Assert.Equal(HashOf(Original, LockedId), HashOf(edited, LockedId));
+        Assert.NotEqual(HashOf(Original, LockedId), HashOf(edited, LockedId));
         var diags = await RunLocked(Original, edited);
-        Assert.Empty(diags);
+        Assert.Contains(diags, d => d.Id == "VER405");
     }
 
     [Theory]
     [InlineData("[PureAxiom]")]
     [InlineData("[Unverifiable]")]
-    public async Task Lock_AnAttributeThatSwitchesTheProofOff_KeepsTheHash(string attribute)
+    public async Task Lock_AnAttributeThatSwitchesTheProofOff_IsVER405(string attribute)
     {
-        // BUG: `[PureAxiom]` or `[Unverifiable]` on the locked method is not part of its hash. The body is then never
-        // proved (here it returns -5, outside the band), and the build reports nothing.
+        // Fixed (#86): `[PureAxiom]` or `[Unverifiable]` on the locked method removes its proof, so it is part of the hash.
         var edited = LockSource("100", attribute, "return -5;");
-        Assert.Equal(HashOf(Original, LockedId), HashOf(edited, LockedId));
+        Assert.NotEqual(HashOf(Original, LockedId), HashOf(edited, LockedId));
         var diags = await RunLocked(Original, edited);
-        Assert.Empty(diags);
+        Assert.Contains(diags, d => d.Id == "VER405");
     }
 
     [Fact]
-    public async Task Lock_AnyValidResultSilencesTheOneAnswerCheckWithoutTouchingTheHash()
+    public async Task Lock_AnyValidResultOnTheLockedMethod_IsVER405()
     {
-        // BUG: with VerifiableRequireOneAnswer the locked contract (`r` anywhere in 0..100) is open: VER410. The body
-        // author adds `[AnyValidResult]`, which ends the error, and the lock does not see the change.
+        // Fixed (#86): with VerifiableRequireOneAnswer the locked contract (`r` anywhere in 0..100) is open: VER410.
+        // `[AnyValidResult]` would end that error, so adding it changes the hash.
         var props = new Dictionary<string, string> { ["build_property.VerifiableRequireOneAnswer"] = "true" };
         var before = await RunLocked(Original, Original, props);
         Assert.Contains(before, d => d.Id == "VER410");
 
         var edited = LockSource("100", "[AnyValidResult(\"ok\")]", "return x * 10;");
-        Assert.Equal(HashOf(Original, LockedId), HashOf(edited, LockedId));
+        Assert.NotEqual(HashOf(Original, LockedId), HashOf(edited, LockedId));
         var after = await RunLocked(Original, edited, props);
-        Assert.Empty(after);
+        Assert.Contains(after, d => d.Id == "VER405");
     }
 
     [Fact]
