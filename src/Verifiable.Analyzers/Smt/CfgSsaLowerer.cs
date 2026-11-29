@@ -2564,11 +2564,17 @@ internal sealed partial class CfgSsaLowerer
             throw new ContractLoweringException(
                 $"'with' on '{shown}' is not modelled: the record is not sealed, so the value may be a derived record whose copy constructor copies more fields or changes them. Seal the record.");
         }
-        if (type.Constructors.Any(c => !c.IsImplicitlyDeclared && !c.IsStatic && c.Parameters.Length == 1 &&
-                                       SymbolEqualityComparer.Default.Equals(c.Parameters[0].Type, type)))
+        // The synthesized copy constructor calls the base record's, so a hand-written one anywhere up the chain runs too.
+        for (var t = type; t is { IsRecord: true }; t = t.BaseType)
         {
-            throw new ContractLoweringException(
-                $"'with' on '{shown}' is not modelled: the record declares its own copy constructor, which may change the copied fields.");
+            var own = t;
+            if (own.Constructors.Any(c => !c.IsImplicitlyDeclared && !c.IsStatic && c.Parameters.Length == 1 &&
+                                          SymbolEqualityComparer.Default.Equals(c.Parameters[0].Type, own)))
+            {
+                throw new ContractLoweringException(ReferenceEquals(own, type)
+                    ? $"'with' on '{shown}' is not modelled: the record declares its own copy constructor, which may change the copied fields."
+                    : $"'with' on '{shown}' is not modelled: its base record '{own.Name}' declares its own copy constructor, which may change the copied fields.");
+            }
         }
         if (IsMaybeNullOperand(inv.Instance!))
         {
