@@ -37,6 +37,7 @@ dotnet test tests/Verifiable.Query.Tests/Verifiable.Query.Tests.csproj -c Releas
 | `[CheckedArithmetic]` BitVec overflow/underflow proofs | — | — | `TryDeductStock`, `TryAddStock`, `CombineQuantities` |
 | Fixed-buffer `.ReadUnchecked` via proven `[TypeAlias<int>]` bounds | — | — | `WarehouseBin` (`0..63`) in `PricingEngine.TryReadBinStockFast` |
 | `Spec.LoopInvariant` + `Spec.Decreases` | `TodoEngine.CountItemsByStatus` | `SumEntrySides`, `ApplyLinesToAccounts`, `FindJournalIndex`, `FlipEntryLines`, `ComputeTrialBalance` | `PricingEngine.PriceCart` |
+| `Spec.Sum` totals (loop invariant `total == Spec.Sum(0, i, ...)`) | — | `SumEntrySides`, `ComputeTrialBalance` | — |
 | `[InboundPort]` HTTP / untrusted input marshaling | `Add`, `Complete`, `Delete`, `Rename`, `Reopen` | `OpenAccount`, `PostTransfer`, `PostFeeSplitTransfer`, `PostBalancedEntry`, `ReverseEntry` | `ReserveStock`, `RestockBin`, `PriceCart` |
 | `[MustConsume]` linear obligation tokens | `PendingTodoCommit` (`TodoUiEngine` → `TodoCommandDispatcher` → `SqliteTodoRepository`) | `PendingLedgerCommit` (`LedgerUiEngine` → `LedgerCommandDispatcher` → `SqliteLedgerRepository`) | — |
 | Explicit error / transition returns | `TodoTransition` | `LedgerTransition` | `Result<T, PricingError>` |

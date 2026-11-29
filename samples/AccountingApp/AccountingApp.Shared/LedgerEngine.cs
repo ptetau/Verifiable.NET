@@ -322,14 +322,18 @@ public static class LedgerEngine
         return new LedgerTransition(nextState, true, null, entry.Id);
     }
 
-    [AnyValidResult("The contract language has no way yet to state a sum over a list, so the two totals cannot be pinned down; "
-        + "only the account count is fixed. The body adds the in-capacity balances of asset and expense accounts, and of all other accounts, respectively.")]
     public static TrialBalanceSummary ComputeTrialBalance(ImmutableList<Account> accounts)
     {
         Spec.Requires(accounts.Count <= 1000000000, "A snapshot is far smaller than a billion accounts, so the totals cannot overflow decimal.");
         Spec.Ensures<TrialBalanceSummary>(
             result => result.AccountCount == accounts.Count,
             "Trial balance visits every account in the snapshot once.");
+        Spec.Ensures<TrialBalanceSummary>(
+            result => result.AssetExpenseTotal == Spec.Sum(0, accounts.Count, k => IsDebitNormal(accounts[k].Kind) ? CountedBalance(accounts[k].Balance) : 0m),
+            "The asset and expense total is the sum of those accounts' in-capacity balances.");
+        Spec.Ensures<TrialBalanceSummary>(
+            result => result.LiabilityEquityRevenueTotal == Spec.Sum(0, accounts.Count, k => IsDebitNormal(accounts[k].Kind) ? 0m : CountedBalance(accounts[k].Balance)),
+            "The liability, equity and revenue total is the sum of the other accounts' in-capacity balances.");
 
         decimal assetExpense = 0m;
         decimal creditNormal = 0m;
@@ -338,12 +342,17 @@ public static class LedgerEngine
         while (i < accounts.Count)
         {
             Spec.LoopInvariant(i >= 0 && i <= accounts.Count && assetExpense >= -Limits.Balance * i && assetExpense <= Limits.Balance * i && creditNormal >= -Limits.Balance * i && creditNormal <= Limits.Balance * i, "Loop index stays within accounts list and the running totals are bounded by the accounts seen so far.");
+            Spec.LoopInvariant(
+                assetExpense == Spec.Sum(0, i, k => IsDebitNormal(accounts[k].Kind) ? CountedBalance(accounts[k].Balance) : 0m),
+                "assetExpense is the sum over the debit-normal accounts before i.");
+            Spec.LoopInvariant(
+                creditNormal == Spec.Sum(0, i, k => IsDebitNormal(accounts[k].Kind) ? 0m : CountedBalance(accounts[k].Balance)),
+                "creditNormal is the sum over the credit-normal accounts before i.");
             Spec.Decreases(accounts.Count - i, "Remaining accounts shrink by one on each iteration.");
 
             var acc = accounts[i];
-            // A balance outside the ledger's capacity cannot occur in a valid ledger; it is left out of the totals.
-            var balance = BalanceWithinCapacity(acc) ? acc.Balance : 0m;
-            if (acc.Kind == AccountType.Asset || acc.Kind == AccountType.Expense)
+            var balance = CountedBalance(acc.Balance);
+            if (IsDebitNormal(acc.Kind))
             {
                 assetExpense = assetExpense + balance;
             }
@@ -358,15 +367,33 @@ public static class LedgerEngine
         return new TrialBalanceSummary(assetExpense, creditNormal, accounts.Count);
     }
 
+    /// <summary>Asset and expense accounts are debit-normal; the others are credit-normal.</summary>
+    public static bool IsDebitNormal(AccountType kind) =>
+        kind == AccountType.Asset || kind == AccountType.Expense;
+
+    /// <summary>A balance outside the ledger's capacity cannot occur in a valid ledger; it is left out of the totals.</summary>
+    public static decimal CountedBalance(decimal balance) =>
+        balance >= -Limits.Balance && balance <= Limits.Balance ? balance : 0m;
+
     public static EntryTotals SumEntrySides(ImmutableList<JournalLine> lines)
     {
         Spec.Requires(lines.Count <= 1000000000, "An entry has far fewer than a billion lines, so the sums stay within the ledger's total capacity.");
+        Spec.Ensures<EntryTotals>(
+            result => result.DebitTotal == Spec.Sum(0, lines.Count, k => lines[k].Amount > 0m && lines[k].Side == EntrySide.Debit ? lines[k].Amount : 0m),
+            "The debit total is the sum of the debit lines.");
+        Spec.Ensures<EntryTotals>(
+            result => result.CreditTotal == Spec.Sum(0, lines.Count, k => lines[k].Amount > 0m && lines[k].Side != EntrySide.Debit ? lines[k].Amount : 0m),
+            "The credit total is the sum of the credit lines.");
         var debits = 0m;
         var credits = 0m;
         var i = 0;
         while (i < lines.Count)
         {
             Spec.LoopInvariant(i >= 0 && i <= lines.Count && debits >= 0m && credits >= 0m && debits <= 1000000000m * i && credits <= 1000000000m * i, "Index stays in range, running sums never go negative and are bounded by the lines seen so far.");
+            Spec.LoopInvariant(
+                debits == Spec.Sum(0, i, k => lines[k].Amount > 0m && lines[k].Side == EntrySide.Debit ? lines[k].Amount : 0m) &&
+                credits == Spec.Sum(0, i, k => lines[k].Amount > 0m && lines[k].Side != EntrySide.Debit ? lines[k].Amount : 0m),
+                "debits and credits are the sums of the debit and credit lines before i.");
             Spec.Decreases(lines.Count - i, "Remaining journal lines shrink by one on each iteration.");
 
             var line = lines[i];

@@ -136,6 +136,7 @@
                   "implies",
                   "forall",
                   "exists",
+                  "sum",
                   "const",
                   "param",
                   "local",
@@ -169,7 +170,7 @@
               "op",
               "type"
             ],
-            "description": "An expression tree node. Children: left/right (binary, implies), operand (not, neg, cast, isNull, notNull), test/then/else (cond), target/name (member), target/method/args (call), target/index (index), variable/from/to/body (forall, exists); leaves: const (value), param/local/result/name (name), static (name), csharp (text: a form with no node yet).",
+            "description": "An expression tree node. Children: left/right (binary, implies), operand (not, neg, cast, isNull, notNull), test/then/else (cond), target/name (member), target/method/args (call), target/index (index), variable/from/to/body (forall, exists, sum); leaves: const (value), param/local/result/name (name), static (name), csharp (text: a form with no node yet).",
             "properties": {
               "op": {
                 "enum": [
@@ -196,6 +197,7 @@
                   "implies",
                   "forall",
                   "exists",
+                  "sum",
                   "const",
                   "param",
                   "local",

@@ -20,7 +20,7 @@ A full-stack double-entry accounting application (`AccountingApp.Shared` + Blazo
   - `PostCheckedAssetTransfer`: asset-to-asset transfer with explicit balance sufficiency precondition.
   - `PostBalancedEntry` (`[InboundPort]`): multi-line entry validated via `SumEntrySides` and applied via `ApplyLinesToAccounts`, both proved with `Spec.LoopInvariant` + `Spec.Decreases`.
   - `ReverseEntry` (`[InboundPort]`): locates an entry via `FindJournalIndex`, flips debits/credits via `FlipEntryLines`, and marks the original reversed.
-  - `ComputeTrialBalance`: sums account asset/liability/equity/revenue/expense balances with `Spec.LoopInvariant` + `Spec.Decreases` into a `TrialBalanceSummary`.
+  - `ComputeTrialBalance`: sums account asset/liability/equity/revenue/expense balances with `Spec.LoopInvariant` + `Spec.Decreases` into a `TrialBalanceSummary`. Both totals are stated with `Spec.Sum` and proved, as are `SumEntrySides`' debit and credit totals.
 - **Linear obligations & I/O boundaries:**
   - `LedgerUiEngine` creates `UnsentLedgerCommand` values; [LedgerCommandDispatcher.cs](AccountingApp.Client/LedgerCommandDispatcher.cs) (`DispatchAsync`) and [SqliteLedgerRepository.cs](AccountingApp.Server/SqliteLedgerRepository.cs) (`CommitAsync`) carry `[ConsumesObligation]` over `PendingLedgerCommit` tokens.
   - [Home.razor](AccountingApp.Client/Pages/Home.razor) exposes 2-leg transfer, 3-leg fee split, and reversal actions plus a "Verify Journal Replay" client audit button.

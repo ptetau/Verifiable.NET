@@ -121,12 +121,14 @@ internal sealed partial class CfgSsaLowerer
         _quantifierObligations = collected;
         _inQuantifierDepth++;
         _validityNesting++;
+        _binderSorts[idx] = "Int";
         try
         {
             EmitValueInvariantObligations(elem, "true", loc);
         }
         finally
         {
+            _binderSorts.Remove(idx);
             _validityNesting--;
             _inQuantifierDepth--;
             _quantifierObligations = prevObligations;
@@ -197,12 +199,14 @@ internal sealed partial class CfgSsaLowerer
         _assertionPatterns.Add(elem.Term);
         _inQuantifierDepth++;
         _validityNesting++;
+        _binderSorts[idx] = "Int";
         try
         {
             EmitOnDemandElementAssumptions(guard, elem, loc);
         }
         finally
         {
+            _binderSorts.Remove(idx);
             _validityNesting--;
             _inQuantifierDepth--;
             _assertionBinders.RemoveAt(_assertionBinders.Count - 1);

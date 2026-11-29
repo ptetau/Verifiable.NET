@@ -1625,8 +1625,10 @@ internal sealed partial class CfgSsaLowerer
         // A value read from outside the method's own arithmetic is a real C# value of its type. The Math intrinsics
         // are arithmetic of the method itself (`Math.Abs(int.MinValue)` is out of range, and throws), so their
         // result must not be assumed to be in range: that would make their overflow check pass by assumption.
+        // Spec.Sum is the same: its value is the exact sum, which fits only where its overflow check holds.
         if (op is IPropertyReferenceOperation or IFieldReferenceOperation or IInvocationOperation or IArrayElementReferenceOperation &&
             op is not IInvocationOperation { TargetMethod.ContainingType: { Name: "Math", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } } &&
+            !(op is IInvocationOperation sumCall && VerifiableSymbolHelpers.IsSpecCall(sumCall.TargetMethod, "Sum")) &&
             _inQuantifierDepth == 0 && !IsNumeralTerm(result.Term) && !result.Term.Contains("str.len", StringComparison.Ordinal))
         {
             AssumeIntegralRange(result, op.Syntax.GetLocation());
@@ -2903,6 +2905,11 @@ internal sealed partial class CfgSsaLowerer
                 return LowerSpecQuantifier(inv, isForAll: method.Name == "ForAll", gamma, env, emitObligations, inlineDepth);
             }
 
+            if (method.Name == "Sum" && inv.Arguments.Length == 3)
+            {
+                return LowerSpecSum(inv, gamma, env, emitObligations, inlineDepth);
+            }
+
             // Requires / RequiresWhen / Ensures / EnsuresWhen / LoopInvariant / Decreases are compile-time annotations processed outside statement simulation
             return new SmtTypedTerm("0", _compilation.GetSpecialType(SpecialType.System_Int32));
         }
@@ -3509,7 +3516,7 @@ internal sealed partial class CfgSsaLowerer
                 {
                     return true;
                 }
-                return orig == VerifiableSymbolHelpers.SpecTypeName && inv.TargetMethod.Name is "ForAll" or "Exists";
+                return orig == VerifiableSymbolHelpers.SpecTypeName && inv.TargetMethod.Name is "ForAll" or "Exists" or "Sum";
             }
             if (cur is not (IDelegateCreationOperation or IConversionOperation))
             {
@@ -4675,6 +4682,7 @@ internal sealed partial class CfgSsaLowerer
             location = _method.Locations.FirstOrDefault(l => l.IsInSource) ?? Location.None;
 
         var preamble = string.Join("\n", _types.Declarations.Concat(_decls).Concat(_assertions));
+        goalTerm = WithSumFrameLemmas(goalTerm, gamma, preamble);
         _obligations.Add(new ProofObligation(
             kind,
             description,
