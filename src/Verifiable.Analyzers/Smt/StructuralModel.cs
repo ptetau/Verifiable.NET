@@ -368,6 +368,10 @@ internal sealed class StructuralModel
             ? null
             : $"Assigning '{owner.Name}.{member.Name}' is not modelled: its accessor is hand-written, so it may not store the value as written. Make it an auto-property, or use a constructor.";
 
+    /// <summary>The refusal for a constructor body that assigns <paramref name="member"/>, whose accessor is hand-written.</summary>
+    public static string HandWrittenAccessorInConstructorReason(ISymbol member, ITypeSymbol owner) =>
+        $"The constructor of '{owner.Name}' assigns '{member.Name}', whose accessor is hand-written, so it may not store the value as written. Make it an auto-property, or assign the field it stores.";
+
     /// <summary>Why <c>with</c> cannot assign <paramref name="member"/> of <paramref name="owner"/> because it is not a stored field.</summary>
     public static string? NotStoredFieldReason(ISymbol member, SmtCompositeInfo comp, ITypeSymbol owner) =>
         comp.Fields.Any(f => f.Name == member.Name)

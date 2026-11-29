@@ -428,6 +428,12 @@ internal sealed partial class CfgSsaLowerer
             throw new ContractLoweringException(refusal);
         }
 
+        // `: base()` is implicit here, so the base type's parameterless constructor runs first, and may set fields too.
+        if (ImplicitBaseConstructorReason(ctor.ContainingType) is { } baseReason)
+        {
+            throw new ContractLoweringException($"{why} {baseReason}");
+        }
+
         var statements = decl.Body is not null
             ? decl.Body.Statements.OfType<Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax>().Select(s => s.Expression).ToList()
             : new List<Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax> { decl.ExpressionBody!.Expression };
@@ -475,6 +481,12 @@ internal sealed partial class CfgSsaLowerer
             {
                 throw new ContractLoweringException(refusal);
             }
+            // Assigning a property runs its `set`/`init` accessor: a hand-written one (`set => field = Math.Max(0, value)`)
+            // may store something else, so only a field or an auto-property is a plain store.
+            if (!InitializerProjection.IsPureStoredAssignableMember(target.Member, comp))
+            {
+                throw new ContractLoweringException(StructuralModel.HandWrittenAccessorInConstructorReason(target.Member, objCreate.Type!));
+            }
             var field = comp.Fields.First(f => f.Name == target.Member.Name);
             assigned[field.Name] = _translator.ConvertTo(LowerExpression(assign.Value, bodyGamma, calleeEnv, emitObligations, inlineDepth + 1), field.Type);
         }
@@ -489,5 +501,22 @@ internal sealed partial class CfgSsaLowerer
         }
 
         return assigned;
+    }
+
+    /// <summary>
+    /// Why the parameterless base constructor that a constructor without <c>: base(...)</c> calls is not known to leave
+    /// the fields as their defaults (and member initializers), or null when it is: no base type but <c>object</c> or
+    /// <c>ValueType</c>, or a chain of compiler-written or empty parameterless constructors.
+    /// </summary>
+    private string? ImplicitBaseConstructorReason(INamedTypeSymbol type)
+    {
+        if (type.BaseType is not { } bt || bt.SpecialType is SpecialType.System_Object or SpecialType.System_ValueType)
+        {
+            return null;
+        }
+        var baseDefault = bt.InstanceConstructors.FirstOrDefault(c => c.Parameters.Length == 0);
+        return baseDefault is not null && InitializerProjection.IsPureDefaultParameterlessConstructor(baseDefault, _compilation)
+            ? null
+            : $"It calls the parameterless constructor of its base type '{bt.Name}', which runs code of its own.";
     }
 }
