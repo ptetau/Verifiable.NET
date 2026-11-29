@@ -185,7 +185,7 @@ internal sealed partial class CfgSsaLowerer
         {
             return $"'{t.Name}' is compared by reference";
         }
-        if (UnmodeledEqualityReason(t, viaOperator: false) is { } reason)
+        if (_structure.EqualityReason(t, viaOperator: false) is { } reason)
         {
             return reason;
         }

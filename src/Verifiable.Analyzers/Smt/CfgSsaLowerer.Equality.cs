@@ -148,15 +148,8 @@ internal sealed partial class CfgSsaLowerer
         }
     }
 
-    /// <summary>An operator written by the user (not synthesized for a record, not part of the framework).</summary>
-    private static bool IsUserDeclaredOperator(IMethodSymbol op)
-    {
-        if (op.MethodKind != MethodKind.UserDefinedOperator || op.Parameters.Length != 2)
-        {
-            return false;
-        }
-        return IsUserDeclared(op) && !IsFrameworkType(op.ContainingType);
-    }
+    // The symbol predicates below are shared with StructuralModel, which owns them.
+    private static bool IsUserDeclaredOperator(IMethodSymbol op) => StructuralModel.IsUserDeclaredOperator(op);
 
     private static bool IsGeneratedConstrainedOperator(IMethodSymbol op)
     {
@@ -228,195 +221,19 @@ internal sealed partial class CfgSsaLowerer
         }
     }
 
-    /// <summary>True when a person wrote this member: it is not compiler-synthesized, in this compilation or in metadata.</summary>
-    private static bool IsUserDeclared(IMethodSymbol method)
-    {
-        if (method.IsImplicitlyDeclared)
-        {
-            return false;
-        }
-        return method.DeclaringSyntaxReferences.Length > 0 ||
-               !method.GetAttributes().Any(a => a.AttributeClass?.Name == "CompilerGeneratedAttribute");
-    }
+    private static bool IsUserDeclared(IMethodSymbol method) => StructuralModel.IsUserDeclared(method);
 
-    private static bool IsFrameworkType(ITypeSymbol type)
-    {
-        var ns = type.ContainingNamespace?.ToDisplayString() ?? string.Empty;
-        return ns == "System" || ns.StartsWith("System.", StringComparison.Ordinal) ||
-               ns == "Microsoft" || ns.StartsWith("Microsoft.", StringComparison.Ordinal);
-    }
+    private static bool IsFrameworkType(ITypeSymbol type) => StructuralModel.IsFrameworkType(type);
 
-    private static ITypeSymbol UnwrapNullable(ITypeSymbol type) =>
-        type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } n ? n.TypeArguments[0] : type;
+    private static ITypeSymbol UnwrapNullable(ITypeSymbol type) => StructuralModel.UnwrapNullable(type);
 
-    /// <summary>The <c>Equals</c> a user wrote on <paramref name="type"/> (taking the type or <c>object</c>), if any.</summary>
-    private static IMethodSymbol? FindUserEquals(INamedTypeSymbol type) =>
-        type.GetMembers("Equals").OfType<IMethodSymbol>().FirstOrDefault(m =>
-            !m.IsStatic && m.Parameters.Length == 1 && IsUserDeclared(m) &&
-            (SymbolEqualityComparer.Default.Equals(UnwrapNullable(m.Parameters[0].Type), type) ||
-             m.Parameters[0].Type.SpecialType == SpecialType.System_Object));
+    private static IMethodSymbol? FindUserEquals(INamedTypeSymbol type) => StructuralModel.FindUserEquals(type);
 
-    /// <summary>
-    /// Why C# equality on <paramref name="type"/> is not what structural SMT equality says, or null when it is.
-    /// <paramref name="viaOperator"/> is true when the comparison is written with <c>==</c> (a tuple element), false
-    /// when it goes through <c>Equals</c> (a field of a record).
-    /// </summary>
-    private string? UnmodeledEqualityReason(ITypeSymbol type, bool viaOperator, HashSet<ITypeSymbol>? seen = null)
-    {
-        type = UnwrapNullable(type);
-        if (type.SpecialType != SpecialType.None || type.TypeKind is TypeKind.Enum or TypeKind.TypeParameter or TypeKind.Array or
-            TypeKind.Dynamic or TypeKind.Pointer or TypeKind.FunctionPointer or TypeKind.Error ||
-            CalendarArithmetic.Classify(type) != CalendarTypeKind.None ||
-            type is not INamedTypeSymbol named)
-        {
-            return null;
-        }
-
-        var original = named.OriginalDefinition.ToDisplayString();
-        if (original == "System.Collections.Immutable.ImmutableArray<T>")
-        {
-            return "ImmutableArray equality compares the underlying array references, not the elements; compare with SequenceEqual or lengths";
-        }
-        if (original is "System.Collections.Immutable.ImmutableList<T>" or
-            "System.Collections.Immutable.ImmutableDictionary<TKey, TValue>" or "System.Collections.Immutable.ImmutableHashSet<T>")
-        {
-            // These compare by reference. Their model carries the object's identity (#131): every collection an operation
-            // builds gets a fresh one, so equality holds for the same object (a "board unchanged" postcondition that
-            // returns the board it was given) and is not known for two collections built apart with the same items.
-            return null;
-        }
-        if (original.StartsWith("System.Collections.Immutable.", StringComparison.Ordinal))
-        {
-            return $"'{named.Name}' is compared by reference, and the model does not hold its identity";
-        }
-
-        seen ??= new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
-        if (!seen.Add(named))
-        {
-            return null;
-        }
-
-        if (named.IsTupleType)
-        {
-            foreach (var element in named.TupleElements)
-            {
-                if (UnmodeledEqualityReason(element.Type, viaOperator, seen) is { } elementReason)
-                {
-                    return elementReason;
-                }
-            }
-            return null;
-        }
-
-        if (IsFrameworkType(named) || VerifiableSymbolHelpers.IsConstrainedStruct(named))
-        {
-            return null;
-        }
-
-        if (ForeignEqualityReason(named) is { } foreignReason)
-        {
-            return foreignReason;
-        }
-
-        if (viaOperator && named.GetMembers().OfType<IMethodSymbol>().Any(IsUserDeclaredOperator))
-        {
-            return $"'{named.Name}' declares its own operator ==, which is not modeled here";
-        }
-
-        if (FindUserEquals(named) is not null)
-        {
-            return $"'{named.Name}' declares its own Equals, which is not modeled here; compare the fields instead";
-        }
-
-        if (!named.IsRecord && !named.IsValueType)
-        {
-            return $"'{named.Name}' is compared by reference; compare individual fields instead";
-        }
-
-        if (!named.IsRecord && named.IsValueType && _types.ContainsFloatingPoint(named))
-        {
-            // ValueType.Equals may compare the bits of a struct, and has done so for floating-point fields on some
-            // runtimes, where -0.0 and 0.0 differ and two NaNs may too.
-            return $"'{named.Name}' is a struct holding a double or float, and the struct's default Equals is not known to compare them as double.Equals does; " +
-                   "make it a record struct, or compare the fields";
-        }
-
-        if (named.IsRecord && named.TypeKind == TypeKind.Class &&
-            named.GetMembers("EqualityContract").OfType<IPropertySymbol>().Any(p => !p.IsImplicitlyDeclared && p.DeclaringSyntaxReferences.Length > 0))
-        {
-            return $"'{named.Name}' declares its own EqualityContract, which is not modeled here";
-        }
-
-        if (UnsealedRecordEqualityReason(named) is { } unsealedReason)
-        {
-            return unsealedReason;
-        }
-
-        if (_types.TryGetComposite(named, out var comp) && comp is not null)
-        {
-            foreach (var field in comp.Fields)
-            {
-                if (UnmodeledEqualityReason(field.Type, viaOperator: false, seen) is { } fieldReason)
-                {
-                    return $"field '{field.Name}': {fieldReason}";
-                }
-            }
-        }
-
-        return null;
-    }
-
-    /// <summary>
-    /// Why the equality of a record or struct of another assembly is not structural equality over the fields seen
-    /// here, or null when it is (#114). Its <c>Equals</c> is IL this compilation cannot read: the compiler's one also
-    /// compares private fields, and a hand-written one may do anything. Only a <c>[Verifiable]</c> library that
-    /// exported an equality marker naming exactly these fields is compared field by field.
-    /// </summary>
-    private string? ForeignEqualityReason(INamedTypeSymbol named)
-    {
-        // A record's Equals calls its base record's, so a base from another assembly compares state unseen here too.
-        for (var b = named.BaseType; b is { IsRecord: true }; b = b.BaseType)
-        {
-            if (CrossAssemblyContractCache.IsForeign(_compilation, b))
-            {
-                return $"its base record '{b.Name}' is declared in another assembly, and its Equals is not known to compare only the fields visible here; compare the fields instead";
-            }
-        }
-
-        if (!CrossAssemblyContractCache.IsForeign(_compilation, named) ||
-            !(named.IsRecord || named.IsValueType) ||
-            named.ContainingNamespace?.ToDisplayString() == "Verifiable.Contracts")
-        {
-            return null;
-        }
-
-        var marked = CrossAssemblyContractCache.GetEqualityFields(_compilation, named);
-        if (marked is not null && _types.TryGetComposite(named, out var comp) && comp is not null &&
-            comp.Fields.Count == marked.Count && comp.Fields.All(f => marked.Contains(f.Name)))
-        {
-            return null;
-        }
-
-        return $"'{named.Name}' is declared in another assembly, and its Equals is not known to compare exactly the fields visible here " +
-               "(the compiler's also compares private fields, and one written by hand may do anything); compare the fields instead, " +
-               "or make the type a sealed record in a [Verifiable] library";
-    }
-
-    /// <summary>
-    /// Why equality on a record class that is not sealed is not structural equality over its modeled fields (#119), or
-    /// null for a sealed record. The compiler's <c>Equals</c> also compares <c>EqualityContract</c> (the runtime type)
-    /// and, through the virtual call, the fields a derived record adds; a value of the static type may be any derived
-    /// record, here or in another assembly, and the model holds neither.
-    /// </summary>
-    private static string? UnsealedRecordEqualityReason(INamedTypeSymbol named) =>
-        named is { IsRecord: true, TypeKind: TypeKind.Class, IsSealed: false }
-            ? $"'{named.Name}' is a record class that is not sealed, so the value may be a derived record, and the compiler's Equals " +
-              "also compares the runtime type and the derived record's fields, which the model does not hold; seal the record, or compare the fields"
-            : null;
+    private static string? UnsealedRecordEqualityReason(INamedTypeSymbol named) => StructuralModel.UnsealedRecordEqualityReason(named);
 
     private void ThrowIfEqualityUnmodeled(ITypeSymbol type, bool viaOperator)
     {
-        if (UnmodeledEqualityReason(type, viaOperator) is { } reason)
+        if (_structure.EqualityReason(type, viaOperator) is { } reason)
         {
             throw new ContractLoweringException($"Equality on '{type.Name}' cannot be modeled: {reason}.");
         }
@@ -540,7 +357,7 @@ internal sealed partial class CfgSsaLowerer
 
             var le = l[i].Value!;
             var re = r[i].Value!;
-            var reason = UnmodeledEqualityReason(le.Type, viaOperator: true) ?? UnmodeledEqualityReason(re.Type, viaOperator: true);
+            var reason = _structure.EqualityReason(le.Type, viaOperator: true) ?? _structure.EqualityReason(re.Type, viaOperator: true);
             if (reason is not null)
             {
                 throw new ContractLoweringException($"Tuple element {i + 1} of '{syntax}' cannot be compared: {reason}.");
@@ -586,22 +403,6 @@ internal sealed partial class CfgSsaLowerer
         }
 
         return new TupleNode { Value = LowerExpression(operand, gamma, env, emitObligations, inlineDepth) };
-    }
-
-    /// <summary>
-    /// Why an object creation cannot be modeled as a field projection, or null when it can: a constructor body or a
-    /// property initializer is user code that the projection would silently skip.
-    /// </summary>
-    private string? UnmodeledConstructionReason(IObjectCreationOperation objCreate)
-    {
-        var targetType = objCreate.Type!;
-        if (targetType.DeclaringSyntaxReferences.Length == 0 || VerifiableSymbolHelpers.IsConstrainedStruct(targetType))
-        {
-            return null;
-        }
-        return InitializerProjection.IsSupportedProjection(objCreate, _types, _compilation, out var reason)
-            ? null
-            : reason;
     }
 
     /// <summary>
