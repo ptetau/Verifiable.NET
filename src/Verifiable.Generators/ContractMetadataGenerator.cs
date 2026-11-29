@@ -655,8 +655,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
         IPropertySymbol prop,
         bool allowInternal)
     {
-        if (prop.IsStatic ||
-            prop.ContainingType is null ||
+        if (prop.ContainingType is null ||
             !IsAccessibilityExportable(prop.DeclaredAccessibility, allowInternal) ||
             !ContainersExportable(prop, allowInternal))
         {
@@ -693,7 +692,10 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
             }
         }
 
-        if (pd is not PropertyDeclarationSyntax property ||
+        // A static property's accessor preconditions get the markers above (#152: before, a static property was left
+        // out altogether, so callers in other assemblies read it without its precondition); nothing else is exported.
+        if (prop.IsStatic ||
+            pd is not PropertyDeclarationSyntax property ||
             prop.IsIndexer ||
             prop.ContainingType.IsGenericType ||
             prop.GetMethod is not { } getMethod ||
