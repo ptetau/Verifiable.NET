@@ -52,6 +52,32 @@ internal sealed partial class CfgSsaLowerer
     }
 
     /// <summary>
+    /// Collections whose elements are known to keep their type's rules (#145): one that came in from outside (a
+    /// parameter, <c>this</c>, a call's result, a field or element of one of those, a value a loop carries round, which
+    /// is checked on every pass), and the names given to it. A collection built in the method is not one of them: its
+    /// elements are whatever was put in, and the solver sees those, so an element read from it is not assumed valid.
+    /// </summary>
+    private readonly HashSet<string> _trustedContainers = new(StringComparer.Ordinal);
+
+    private void TrustContainer(SmtTypedTerm value)
+    {
+        if (_withoutTypeRules == 0 &&
+            (_types.TryGetSequenceInfo(value.Type, out _, out _, out _, out _) || _types.TryGetDictionaryInfo(value.Type, out _, out _, out _, out _)))
+        {
+            _trustedContainers.Add(value.Term);
+        }
+    }
+
+    /// <summary>An element read from <paramref name="container"/> keeps its type's rules only when the container is trusted.</summary>
+    private void EmitElementAssumptionsIfTrusted(SmtTypedTerm container, string guardCond, SmtTypedTerm element, Location loc)
+    {
+        if (_trustedContainers.Contains(container.Term))
+        {
+            EmitOnDemandElementAssumptions(guardCond, element, loc);
+        }
+    }
+
+    /// <summary>
     /// A LINQ source (or a <c>foreach</c> collection, or the dictionary of an extension call) that may be null: the call
     /// throws <c>ArgumentNullException</c> (#152), so it is refused unless the path has checked it, like a member access.
     /// </summary>

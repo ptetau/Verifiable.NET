@@ -376,4 +376,103 @@ public class TypeRuleSymmetryTests
         var d = await RunAsync(StringAlias("string value) => value is { Length: <= 5 };"));
         Assert.False(Rejected(d), Show(d));
     }
+
+    // ---- 6. Elements of a collection built in the method, values a loop carries -----------------------------------
+
+    private static string Elements(string body) => Wrap($$"""
+        [Verifiable]
+        public static class C
+        {
+            {{body}}
+        }
+        """);
+
+    [Theory]
+    [InlineData("ImmutableList<Account>.Empty.Add(new Account(x))[0].Balance")]
+    [InlineData("ImmutableList.Create(new Account(x))[0].Balance")]
+    [InlineData("ImmutableDictionary<int, Account>.Empty.SetItem(1, new Account(x))[1].Balance")]
+    public async Task ElementOfACollectionBuiltHere_IsNotAssumedValid(string read)
+    {
+        var d = await RunAsync(Elements($$"""
+            public static int Read(int x)
+            {
+                Spec.Ensures<int>(r => r >= 0, "Non-negative.");
+                return {{read}};
+            }
+            """));
+        Assert.True(RejectedWith(d, "Non-negative."), Show(d));
+    }
+
+    [Theory]
+    [InlineData("ImmutableList<Account> xs", "xs[0].Balance", "xs.Count > 0")]
+    [InlineData("ImmutableList<ImmutableList<Account>> xss", "xss[0][0].Balance", "xss.Count > 0 && xss[0].Count > 0")]
+    [InlineData("ImmutableDictionary<int, Account> d", "d[1].Balance", "d.ContainsKey(1)")]
+    [InlineData("Account a", "ImmutableList<Account>.Empty.Add(a)[0].Balance", "true")]
+    public async Task ElementOfACollectionFromOutside_OrOfCheckedItems_IsValid(string parameter, string read, string requires)
+    {
+        var d = await RunAsync(Elements($$"""
+            public static int Read({{parameter}})
+            {
+                Spec.Requires({{requires}}, "There is an item.");
+                Spec.Ensures<int>(r => r >= 0, "Non-negative.");
+                return {{read}};
+            }
+            """));
+        Assert.False(Rejected(d), Show(d));
+    }
+
+    [Fact]
+    public async Task ResultOfAGenericMethod_HasNoElementRules()
+    {
+        var d = await RunAsync(Elements("""
+            public static ImmutableList<T> One<T>() => ImmutableList.Create(default(T)!);
+
+            public static int Read()
+            {
+                Spec.Ensures<int>(r => r > 0, "Positive.");
+                var xs = One<PosInt>();
+                return xs.Count > 0 ? xs[0].Value : 1;
+            }
+            """));
+        Assert.True(RejectedWith(d, "Positive."), Show(d));
+    }
+
+    [Fact]
+    public async Task ValueCarriedRoundALoop_IsCheckedAfterEveryPass()
+    {
+        var d = await RunAsync(Elements("""
+            public static int Read(int x)
+            {
+                Spec.Ensures<int>(r => r >= 0, "Non-negative.");
+                var a = new Account(0);
+                for (var i = 0; i < 1; i++)
+                {
+                    Spec.LoopInvariant(i >= 0 && i <= 1, "Counts to one.");
+                    Spec.Decreases(1 - i, "Counts up.");
+                    a = new Account(x);
+                }
+                return a.Balance;
+            }
+            """));
+        Assert.True(RejectedWith(d, "'a' is carried round the loop"), Show(d));
+    }
+
+    [Fact]
+    public async Task ValidValueCarriedRoundALoop_KeepsItsRules()
+    {
+        var d = await RunAsync(Elements("""
+            public static int Read(Account start, ImmutableList<Account> xs)
+            {
+                Spec.Ensures<int>(r => r >= 0, "Non-negative.");
+                var a = start;
+                foreach (var b in xs)
+                {
+                    Spec.LoopInvariant(true, "Nothing more.");
+                    a = b;
+                }
+                return a.Balance;
+            }
+            """));
+        Assert.False(Rejected(d), Show(d));
+    }
 }

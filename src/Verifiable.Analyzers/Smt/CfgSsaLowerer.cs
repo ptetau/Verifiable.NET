@@ -907,12 +907,34 @@ internal sealed partial class CfgSsaLowerer
         // 2. Havoc loop-modified variables
         var modifiedVars = CollectModifiedSymbols(loopBody);
         var loopEnv = preEnv.Clone();
+        var ruleChecked = new List<ISymbol>();
         foreach (var sym in modifiedVars)
         {
             var type = GetSymbolType(sym);
             var smtVar = BindSsaValue("loop_" + SmtTypeSystem.SymbolPart(sym.Name), new SmtTypedTerm(_types.GetDefaultTerm(type), type), isFreshFreeSymbol: true);
             loopEnv.Vars[sym] = smtVar;
-            EmitTypeAssumptions(smtVar, headerLoc);
+            // A value carried round the loop is assumed to keep its type's rules at the head, so it is checked on entry
+            // and after every pass (#145); a local declared in the body is assigned before it is read, so nothing is
+            // assumed of it.
+            var carried = sym is IParameterSymbol || preEnv.Vars.ContainsKey(sym);
+            if (carried && HasValidityRule(type)) ruleChecked.Add(sym);
+            if (!carried) _withoutTypeRules++;
+            try
+            {
+                EmitTypeAssumptions(smtVar, headerLoc);
+            }
+            finally
+            {
+                if (!carried) _withoutTypeRules--;
+            }
+        }
+        _loopCarriedRuleVars[header] = ruleChecked;
+        foreach (var sym in ruleChecked)
+        {
+            if (preEnv.Vars.TryGetValue(sym, out var entryValue))
+            {
+                EmitLoopCarriedValidity(sym, entryValue, preGamma, headerLoc, "on entry");
+            }
         }
 
         // A constructor that stores a field of the object it builds inside the loop: the object is havocked too (#116).
@@ -1136,6 +1158,18 @@ internal sealed partial class CfgSsaLowerer
     {
         if (ReferenceEquals(dst, header))
         {
+            if (_loopCarriedRuleVars.TryGetValue(header, out var carriedVars))
+            {
+                foreach (var sym in carriedVars)
+                {
+                    if (env.Vars.TryGetValue(sym, out var carriedValue))
+                    {
+                        EmitLoopCarriedValidity(sym, carriedValue, edgeGamma,
+                            header.BranchValue?.Syntax.GetLocation() ?? _method.Locations.FirstOrDefault() ?? Location.None, "after a pass");
+                    }
+                }
+            }
+
             foreach (var (condOp, loc, display, because) in loopInvs)
             {
                 try
@@ -2632,7 +2666,7 @@ internal sealed partial class CfgSsaLowerer
                         $"(select (map_has_{dictId} {recv.Term}) {kConv.Term})");
                 }
                 var valTerm = new SmtTypedTerm($"(select (map_data_{dictId} {recv.Term}) {kConv.Term})", vType!);
-                EmitOnDemandElementAssumptions($"(select (map_has_{dictId} {recv.Term}) {kConv.Term})", valTerm, propRef.Syntax.GetLocation());
+                EmitElementAssumptionsIfTrusted(recv, $"(select (map_has_{dictId} {recv.Term}) {kConv.Term})", valTerm, propRef.Syntax.GetLocation());
                 return valTerm;
             }
             if (_types.TryGetSequenceInfo(recv.Type, out _, out var seqId, out var eType, out var isImmArr))
@@ -2648,7 +2682,7 @@ internal sealed partial class CfgSsaLowerer
                     EmitSafetyObligation("CollectionBounds", $"Sequence index within bounds for '{propRef.Syntax}'", propRef.Syntax.GetLocation(), gamma, boundsCond);
                 }
                 var elemVal = new SmtTypedTerm($"(select (seq_elems_{seqId} {recv.Term}) {idxTerm})", eType!);
-                EmitOnDemandElementAssumptions(boundsCond, elemVal, propRef.Syntax.GetLocation());
+                EmitElementAssumptionsIfTrusted(recv, boundsCond, elemVal, propRef.Syntax.GetLocation());
                 return elemVal;
             }
         }
@@ -3572,7 +3606,7 @@ internal sealed partial class CfgSsaLowerer
                 var k = _translator.ConvertTo(argValues[1], extKType!);
                 EmitDictionaryKeyNonNullObligation(k, $"Dictionary key must be non-null for '{inv.Syntax}'", loc, gamma, emitObligations);
                 var def = argValues.Count == 3 ? _translator.ConvertTo(argValues[2], extVType!).Term : ZeroValue(extVType!, $"'{inv.Syntax}'").Term;
-                EmitOnDemandElementAssumptions($"(select (map_has_{extDictId} {dictRecv.Term}) {k.Term})",
+                EmitElementAssumptionsIfTrusted(dictRecv, $"(select (map_has_{extDictId} {dictRecv.Term}) {k.Term})",
                     new SmtTypedTerm($"(select (map_data_{extDictId} {dictRecv.Term}) {k.Term})", extVType!), loc);
                 return new SmtTypedTerm($"(ite (select (map_has_{extDictId} {dictRecv.Term}) {k.Term}) (select (map_data_{extDictId} {dictRecv.Term}) {k.Term}) {def})", extVType!);
             }
@@ -3593,7 +3627,7 @@ internal sealed partial class CfgSsaLowerer
                 var k = _translator.ConvertTo(argValues[0], kType!);
                 EmitDictionaryKeyNonNullObligation(k, $"Dictionary key must be non-null for '{inv.Syntax}'", loc, gamma, emitObligations);
                 var def = argValues.Count == 2 ? _translator.ConvertTo(argValues[1], vType!).Term : ZeroValue(vType!, $"'{inv.Syntax}'").Term;
-                EmitOnDemandElementAssumptions($"(select (map_has_{dictId} {recvTerm.Term}) {k.Term})",
+                EmitElementAssumptionsIfTrusted(recvTerm, $"(select (map_has_{dictId} {recvTerm.Term}) {k.Term})",
                     new SmtTypedTerm($"(select (map_data_{dictId} {recvTerm.Term}) {k.Term})", vType!), loc);
                 return new SmtTypedTerm($"(ite (select (map_has_{dictId} {recvTerm.Term}) {k.Term}) (select (map_data_{dictId} {recvTerm.Term}) {k.Term}) {def})", vType!);
             }
@@ -4332,6 +4366,7 @@ internal sealed partial class CfgSsaLowerer
 
         if (_types.TryGetDictionaryInfo(value.Type, out _, out var dictId, out var kType, out var vType))
         {
+            TrustContainer(value);
             var kSort = _types.GetSort(kType!);
             EmitDictionaryValueAssumptions(value, dictId, kType!, vType!, guardCond: null, loc);
             AddAssertion($"(>= (map_count_{dictId} {value.Term}) 0)", "CollectionAxiom", $"{value.Type.Name}.Count >= 0", loc);
@@ -4340,6 +4375,7 @@ internal sealed partial class CfgSsaLowerer
         }
         else if (_types.TryGetSequenceInfo(value.Type, out _, out var seqId, out var seqElemType, out var isImmArr))
         {
+            TrustContainer(value);
             AddAssertion($"(>= (seq_count_{seqId} {value.Term}) 0)", "CollectionAxiom", $"{value.Type.Name}.Count >= 0", loc);
             AddAssertion($"(<= (seq_count_{seqId} {value.Term}) 2147483647)", "CollectionAxiom", $"{value.Type.Name}.Count fits an int", loc);
             EmitSequenceElementAssumptions(value, seqId, seqElemType!, guardCond: null, loc);
@@ -4476,6 +4512,8 @@ internal sealed partial class CfgSsaLowerer
     {
         // Only the shape of a value is assumed while its type's rules are not (see _withoutTypeRules).
         if (_withoutTypeRules > 0) return;
+        // A collection inside a value whose rules are assumed keeps its elements' rules too.
+        TrustContainer(element);
         // Inside Spec.ForAll / Spec.Exists the element term mentions the bound index variable; a global assertion
         // about it would leave that variable unbound (Z3: unknown constant). Skipping it only drops an assumption, so it is sound.
         // A read in the term of a Spec.Sum is kept, so the sum can assume it at the indices it unfolds (#124).
@@ -4659,6 +4697,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 iteExpr = $"(ite {values[i].ReachCond} {values[i].Val.Term} {iteExpr})";
             }
+            if (values.All(v => _trustedContainers.Contains(v.Val.Term))) _trustedContainers.Add(iteExpr);
 
             mergedEnv.Vars[sym] = BindSsaValue("phi_" + SmtTypeSystem.SymbolPart(sym.Name), new SmtTypedTerm(iteExpr, type));
         }
@@ -4695,6 +4734,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 iteExpr = $"(ite {values[i].ReachCond} {values[i].Val.Term} {iteExpr})";
             }
+            if (values.All(v => _trustedContainers.Contains(v.Val.Term))) _trustedContainers.Add(iteExpr);
 
             mergedEnv.Captures[cap] = BindSsaValue("phi_cap", new SmtTypedTerm(iteExpr, type));
         }
@@ -4899,6 +4939,8 @@ internal sealed partial class CfgSsaLowerer
         {
             AddAssertion($"(= {name} {value.Term})", "SsaBinding", name, Location.None);
             PropagateBitVecOrigin(value.Term, name);
+            // A name for a collection whose elements keep their rules names the same collection.
+            if (_trustedContainers.Contains(value.Term)) _trustedContainers.Add(name);
         }
         return new SmtTypedTerm(name, value.Type);
     }
