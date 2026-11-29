@@ -146,6 +146,15 @@ internal static class RuleCatalog
             "The effects union is closed, so the shell's Handle covers every case. A type that derives from it would compile but fail when handled.",
             "Add the effect to the [Effects] interface instead; the generator makes its case.",
             null, null),
+        ["VER211"] = new(
+            "Callers in other assemblies are proved against the contract metadata. A precondition that cannot be written there (it uses a private helper, for example) cannot bind them, so their calls are refused (VER006) rather than proved against a weaker contract.",
+            "Make every helper the precondition uses public (or internal, with [InternalsVisibleTo] for the calling assembly), or write the condition inline with public members. For a constructor or generic method, call it through a plain public [Verifiable] method with the same preconditions.",
+            "[Verifiable]\npublic static class Api\n{\n    public static int F(int x)\n    {\n        Spec.Requires(Ok(x), \"x is positive.\");\n        return 100 / x;\n    }\n\n    private static bool Ok(int x) => x > 0;\n}",
+            "[Verifiable]\npublic static class Api\n{\n    public static int F(int x)\n    {\n        Spec.Requires(Ok(x), \"x is positive.\");\n        return 100 / x;\n    }\n\n    public static bool Ok(int x) => x > 0;\n}"),
+        ["VER212"] = new(
+            "A postcondition that cannot be written into the contract metadata is left out, so callers in other assemblies cannot rely on it. That is safe, but they may fail to prove what they expect.",
+            "Make every helper the postcondition uses public (or internal, with [InternalsVisibleTo]), or write the condition inline with public members.",
+            null, null),
         ["VER301"] = new(
             "One long contract is hard to read and gives one vague failure. Separate clauses fail separately and say which part broke.",
             "Split the conjunction into several Spec calls (the code fix does this).",

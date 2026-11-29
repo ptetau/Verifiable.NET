@@ -24,7 +24,36 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
         string Expression,
         string? Description,
         int Order,
-        string Tree);
+        string Tree,
+        string? NotExported = null);
+
+    /// <summary>
+    /// A contract of an exported member that could not be written into the metadata (#101). A precondition makes
+    /// calls from other assemblies fail closed (see <see cref="NotExportedMarker"/>); a postcondition is only dropped.
+    /// </summary>
+    internal sealed record ExportProblem(
+        Location Location,
+        bool IsPrecondition,
+        string Member,
+        string Contract,
+        string Reason,
+        string Fix);
+
+    internal sealed record ExtractResult(ImmutableArray<ExportedEntry> Entries, ImmutableArray<ExportProblem> Problems)
+    {
+        public static readonly ExtractResult Empty = new(ImmutableArray<ExportedEntry>.Empty, ImmutableArray<ExportProblem>.Empty);
+    }
+
+    /// <summary>The expression a not-exported precondition is written as: no caller can prove it.</summary>
+    internal const string NotExportedExpression = "false";
+
+    private const string HelperFix =
+        "Make every helper the contract uses public (or internal, with [InternalsVisibleTo] for the calling assembly), " +
+        "or write the condition inline with public members.";
+
+    private const string ShapeFix =
+        "Call it only from this assembly, or call it through a public, non-generic [Verifiable] method with ordinary " +
+        "parameters whose preconditions say the same thing.";
 
     /// <inheritdoc />
     public void Initialize(IncrementalGeneratorInitializationContext context)
@@ -33,9 +62,9 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
             comp.GetTypeByMetadataName(TypeRefHelper.ContractMetadataAttributeMetadataName) is not null);
 
         var memberEntries = context.SyntaxProvider.CreateSyntaxProvider(
-            predicate: static (node, _) => node is MethodDeclarationSyntax or PropertyDeclarationSyntax,
+            predicate: static (node, _) => node is BaseMethodDeclarationSyntax or PropertyDeclarationSyntax,
             transform: static (ctx, _) => ExtractEntries(ctx))
-            .Where(static list => !list.IsDefaultOrEmpty)
+            .Where(static r => !r.Entries.IsDefaultOrEmpty || !r.Problems.IsDefaultOrEmpty)
             .Collect();
 
         var combined = hasMetadataAttr.Combine(memberEntries);
@@ -48,7 +77,12 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
                 return;
             }
 
-            var source = Format(groups.SelectMany(static g => g));
+            foreach (var problem in groups.SelectMany(static g => g.Problems))
+            {
+                spc.ReportDiagnostic(ProblemDiagnostic(problem));
+            }
+
+            var source = Format(groups.SelectMany(static g => g.Entries));
             if (source is null)
             {
                 return;
@@ -65,10 +99,10 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
     internal static string? Format(IEnumerable<ExportedEntry> entries)
     {
         var all = new List<ExportedEntry>();
-        var seen = new HashSet<(string MemberId, string Kind, string Expression)>();
+        var seen = new HashSet<(string MemberId, string Kind, string Expression, string? NotExported)>();
         foreach (var entry in entries)
         {
-            if (seen.Add((entry.MemberId, entry.Kind, entry.Expression)))
+            if (seen.Add((entry.MemberId, entry.Kind, entry.Expression, entry.NotExported)))
             {
                 all.Add(entry);
             }
@@ -86,7 +120,9 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
             c = StringComparer.Ordinal.Compare(a.Kind, b.Kind);
             if (c != 0) return c;
             c = a.Order.CompareTo(b.Order);
-            return c != 0 ? c : StringComparer.Ordinal.Compare(a.Expression, b.Expression);
+            if (c != 0) return c;
+            c = StringComparer.Ordinal.Compare(a.Expression, b.Expression);
+            return c != 0 ? c : StringComparer.Ordinal.Compare(a.NotExported, b.NotExported);
         });
 
         var sb = new StringBuilder();
@@ -105,6 +141,10 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
                 sb.Append(", ").Append(TypeRefHelper.EscapeStringLiteral(entry.Description));
             }
             sb.Append(", ExprTree = ").Append(TypeRefHelper.EscapeStringLiteral(entry.Tree));
+            if (entry.NotExported is not null)
+            {
+                sb.Append(", NotExported = ").Append(TypeRefHelper.EscapeStringLiteral(entry.NotExported));
+            }
             sb.AppendLine(")]");
         }
 
@@ -129,8 +169,10 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
         var model = compilation.AddSyntaxTrees(tree).GetSemanticModel(tree);
         var entries = tree.GetRoot(cancellationToken)
             .DescendantNodes()
-            .Where(static n => n is MethodDeclarationSyntax or PropertyDeclarationSyntax)
-            .SelectMany(n => ExtractEntries(model, n));
+            .Where(static n => n is BaseMethodDeclarationSyntax or PropertyDeclarationSyntax)
+            .SelectMany(n => ExtractEntries(model, n).Entries);
+        // A contract of generated code that cannot be exported still gets its fail-closed marker; the generator
+        // that wrote the code owns any report about it, so the problems are not reported here.
         return Format(entries);
     }
 
@@ -143,19 +185,19 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
             ContractTreeBuilder.Implies(ContractTreeBuilder.Build(model, guard), ContractTreeBuilder.Build(model, body, resultParam?.Name)),
             indented: false);
 
-    private static ImmutableArray<ExportedEntry> ExtractEntries(GeneratorSyntaxContext context) =>
+    private static ExtractResult ExtractEntries(GeneratorSyntaxContext context) =>
         ExtractEntries(context.SemanticModel, context.Node);
 
-    private static ImmutableArray<ExportedEntry> ExtractEntries(SemanticModel model, SyntaxNode node)
+    private static ExtractResult ExtractEntries(SemanticModel model, SyntaxNode node)
     {
         var assembly = model.Compilation.Assembly;
         var allowInternal = HasInternalsVisibleTo(assembly);
 
-        if (node is MethodDeclarationSyntax md)
+        if (node is BaseMethodDeclarationSyntax md)
         {
             if (model.GetDeclaredSymbol(md) is not IMethodSymbol method)
             {
-                return ImmutableArray<ExportedEntry>.Empty;
+                return ExtractResult.Empty;
             }
 
             return ExtractMethodEntries(model, md, method, allowInternal);
@@ -165,98 +207,207 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
         {
             if (model.GetDeclaredSymbol(pd) is not IPropertySymbol prop)
             {
-                return ImmutableArray<ExportedEntry>.Empty;
+                return ExtractResult.Empty;
             }
 
-            return ExtractPropertyEntries(model, pd, prop, allowInternal);
+            return new ExtractResult(ExtractPropertyEntries(model, pd, prop, allowInternal), ImmutableArray<ExportProblem>.Empty);
         }
 
-        return ImmutableArray<ExportedEntry>.Empty;
+        return ExtractResult.Empty;
     }
 
-    private static ImmutableArray<ExportedEntry> ExtractMethodEntries(
+    /// <summary>
+    /// Why no contract of <paramref name="method"/> can be exported at all, or null when its contracts can be.
+    /// </summary>
+    private static string? UnsupportedShape(IMethodSymbol method) =>
+        method.MethodKind switch
+        {
+            MethodKind.Constructor => "the contracts of constructors are not exported",
+            MethodKind.UserDefinedOperator or MethodKind.Conversion => "the contracts of operators are not exported",
+            MethodKind.Ordinary when method.IsGenericMethod || method.ContainingType is { IsGenericType: true } =>
+                "the contracts of generic methods, and of methods of generic types, are not exported",
+            MethodKind.Ordinary when method.ReturnsByRef || method.ReturnsByRefReadonly || method.Parameters.Any(p => p.RefKind != RefKind.None) =>
+                "the contracts of methods with ref, in or out parameters or a ref return are not exported",
+            MethodKind.Ordinary => null,
+            _ => "the contracts of this kind of member are not exported"
+        };
+
+    private static bool IsSpecCall(SemanticModel model, InvocationExpressionSyntax inv, out IMethodSymbol target)
+    {
+        if (model.GetSymbolInfo(inv).Symbol is IMethodSymbol m &&
+            m.ContainingType?.ToDisplayString() == "Verifiable.Contracts.Spec")
+        {
+            target = m;
+            return true;
+        }
+
+        target = null!;
+        return false;
+    }
+
+    /// <summary>
+    /// The entry written in place of a precondition that cannot be exported (#101). It is a <c>Requires</c> of
+    /// <c>false</c>, so an analyzer that does not know <c>NotExported</c> refuses every call too (it cannot prove
+    /// <c>false</c>), and one that does reports the reason instead.
+    /// </summary>
+    private static ExportedEntry NotExportedMarker(string memberId, string notExported, int order) =>
+        new(
+            memberId,
+            "Requires",
+            NotExportedExpression,
+            $"This precondition could not be exported, so calls from other assemblies are refused: {notExported}.",
+            order,
+            ContractJson.Write(
+                new ContractJsonObject().Add("op", "const").Add("type", "bool").Add("value", "false"),
+                indented: false),
+            notExported);
+
+    private static string NotExportedText(string contract, string? because, string reason) =>
+        because is null
+            ? $"the precondition `{contract}` cannot be exported: {reason}"
+            : $"the precondition `{contract}` (\"{because}\") cannot be exported: {reason}";
+
+    private static string ContractText(InvocationExpressionSyntax inv) =>
+        ContractTreeBuilder.OneLine(inv.ToString());
+
+    private static string MemberDisplay(IMethodSymbol method) =>
+        method.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat);
+
+    private static string? ConstantBecause(SemanticModel model, InvocationExpressionSyntax inv, IMethodSymbol target)
+    {
+        if (SpecCallArguments.Get(inv, target.Name, SpecCallArguments.BecauseOrdinal(target.Name)) is { } becauseExpr)
+        {
+            var constBecause = model.GetConstantValue(becauseExpr);
+            if (constBecause.HasValue && constBecause.Value is string bStr)
+            {
+                return bStr;
+            }
+        }
+
+        return null;
+    }
+
+    private static ExtractResult ExtractMethodEntries(
         SemanticModel model,
-        MethodDeclarationSyntax md,
+        BaseMethodDeclarationSyntax decl,
         IMethodSymbol method,
         bool allowInternal)
     {
-        if (method.IsGenericMethod ||
-            method.ContainingType is null ||
-            method.ContainingType.IsGenericType ||
-            method.MethodKind != MethodKind.Ordinary ||
-            method.ReturnsByRef ||
-            method.ReturnsByRefReadonly ||
-            method.Parameters.Any(p => p.RefKind != RefKind.None) ||
+        if (method.ContainingType is null ||
             !IsExternallyExportable(method, allowInternal) ||
-            HasAttribute(method, TypeRefHelper.PureAxiomAttributeMetadataName) ||
             HasAttribute(method, TypeRefHelper.GeneratedRegexAttributeMetadataName))
         {
-            return ImmutableArray<ExportedEntry>.Empty;
+            return ExtractResult.Empty;
         }
 
         var memberId = method.GetDocumentationCommentId();
         if (string.IsNullOrEmpty(memberId))
         {
-            return ImmutableArray<ExportedEntry>.Empty;
+            return ExtractResult.Empty;
+        }
+
+        var isPureAxiom = HasAttribute(method, TypeRefHelper.PureAxiomAttributeMetadataName);
+        var isVerifiable = IsInVerifiableScope(method);
+        var isGhost = HasAttribute(method, TypeRefHelper.GhostAttributeMetadataName);
+
+        var leading = new HashSet<InvocationExpressionSyntax>(LeadingContractBlock.GetLeadingSpecCalls(
+            decl,
+            c => IsSpecCall(model, c, out _)));
+
+        // A member none of whose contracts can be exported. Callers in other assemblies must still be held to its
+        // preconditions, so each one gets a fail-closed marker (#101).
+        var unsupported = UnsupportedShape(method);
+        if (unsupported is not null || decl is not MethodDeclarationSyntax md)
+        {
+            if (!isVerifiable && !isGhost && !isPureAxiom)
+            {
+                return ExtractResult.Empty;
+            }
+
+            var markers = ImmutableArray.CreateBuilder<ExportedEntry>();
+            var problems = ImmutableArray.CreateBuilder<ExportProblem>();
+            foreach (var inv in leading)
+            {
+                if (IsSpecCall(model, inv, out var target) && target.Name is "Requires" or "RequiresWhen")
+                {
+                    var reason = unsupported ?? "the contracts of this kind of member are not exported";
+                    var because = ConstantBecause(model, inv, target);
+                    markers.Add(NotExportedMarker(memberId!, NotExportedText(ContractText(inv), because, reason), markers.Count));
+                    problems.Add(new ExportProblem(inv.GetLocation(), true, MemberDisplay(method), ContractText(inv), reason, ShapeFix));
+                }
+            }
+
+            return new ExtractResult(markers.ToImmutable(), problems.ToImmutable());
         }
 
         var builder = ImmutableArray.CreateBuilder<ExportedEntry>();
+        var problemsBuilder = ImmutableArray.CreateBuilder<ExportProblem>();
         var order = 0;
 
-        // 1. [TypeAlias<T>] / [Refined<T>] IsValid(T value)
-        if (method.IsStatic &&
-            method.Name == "IsValid" &&
-            method.ReturnType.SpecialType == SpecialType.System_Boolean &&
-            method.Parameters.Length == 1 &&
-            TypeRefHelper.TryGetConstrainedUnderlyingType(method.ContainingType, out var underlying, out var aliasDesc) &&
-            underlying is not null &&
-            SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, underlying))
+        if (!isPureAxiom)
         {
-            if (TryGetSingleReturnExpression(md, model, allowLeadingSpecs: false, out var isValidExpr) &&
-                isValidExpr is not null &&
-                ContractExpressionCanonicalizer.TryCanonicalize(model, isValidExpr, allowInternal, out var canon))
+            // 1. [TypeAlias<T>] / [Refined<T>] IsValid(T value)
+            if (method.IsStatic &&
+                method.Name == "IsValid" &&
+                method.ReturnType.SpecialType == SpecialType.System_Boolean &&
+                method.Parameters.Length == 1 &&
+                TypeRefHelper.TryGetConstrainedUnderlyingType(method.ContainingType, out var underlying, out var aliasDesc) &&
+                underlying is not null &&
+                SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, underlying))
             {
-                builder.Add(new ExportedEntry(memberId!, "IsValid", canon, aliasDesc, order++, Tree(model, isValidExpr)));
+                if (TryGetSingleReturnExpression(md, model, allowLeadingSpecs: false, out var isValidExpr) &&
+                    isValidExpr is not null &&
+                    ContractExpressionCanonicalizer.TryCanonicalize(model, isValidExpr, allowInternal, out var canon))
+                {
+                    builder.Add(new ExportedEntry(memberId!, "IsValid", canon, aliasDesc, order++, Tree(model, isValidExpr)));
+                }
+                return new ExtractResult(builder.ToImmutable(), ImmutableArray<ExportProblem>.Empty);
             }
-            return builder.ToImmutable();
+
+            // 2. [Invariant] parameterless bool instance method
+            if (!method.IsStatic &&
+                method.Parameters.Length == 0 &&
+                method.ReturnType.SpecialType == SpecialType.System_Boolean &&
+                TryGetInvariantDescription(method, out var invDesc))
+            {
+                if (TryGetSingleReturnExpression(md, model, allowLeadingSpecs: false, out var invExpr) &&
+                    invExpr is not null &&
+                    ContractExpressionCanonicalizer.TryCanonicalize(model, invExpr, allowInternal, out var canon))
+                {
+                    builder.Add(new ExportedEntry(memberId!, "Invariant", canon, invDesc, order++, Tree(model, invExpr)));
+                }
+                return new ExtractResult(builder.ToImmutable(), ImmutableArray<ExportProblem>.Empty);
+            }
         }
 
-        // 2. [Invariant] parameterless bool instance method
-        if (!method.IsStatic &&
-            method.Parameters.Length == 0 &&
-            method.ReturnType.SpecialType == SpecialType.System_Boolean &&
-            TryGetInvariantDescription(method, out var invDesc))
+        if (!isVerifiable && !isGhost && !isPureAxiom)
         {
-            if (TryGetSingleReturnExpression(md, model, allowLeadingSpecs: false, out var invExpr) &&
-                invExpr is not null &&
-                ContractExpressionCanonicalizer.TryCanonicalize(model, invExpr, allowInternal, out var canon))
-            {
-                builder.Add(new ExportedEntry(memberId!, "Invariant", canon, invDesc, order++, Tree(model, invExpr)));
-            }
-            return builder.ToImmutable();
+            return ExtractResult.Empty;
         }
 
-        var isVerifiable = IsInVerifiableScope(method);
-        var isGhost = HasAttribute(method, TypeRefHelper.GhostAttributeMetadataName);
-        if (!isVerifiable && !isGhost)
+        void RequiresNotExported(InvocationExpressionSyntax inv, string? because, string reason)
         {
-            return ImmutableArray<ExportedEntry>.Empty;
+            builder.Add(NotExportedMarker(memberId!, NotExportedText(ContractText(inv), because, reason), order++));
+            problemsBuilder.Add(new ExportProblem(inv.GetLocation(), true, MemberDisplay(method), ContractText(inv), reason, HelperFix));
         }
+
+        void EnsuresNotExported(InvocationExpressionSyntax inv, string reason) =>
+            problemsBuilder.Add(new ExportProblem(inv.GetLocation(), false, MemberDisplay(method), ContractText(inv), reason, HelperFix));
 
         // 3. Spec.Requires / Spec.Ensures contracts. Only a Requires in the leading contract block is a
-        // precondition (the analyzer reports any other as VER101), so only those are exported.
-        if (md.Body is { } body)
+        // precondition (the analyzer reports any other as VER101), so only those are exported. A precondition that
+        // cannot be exported is written as a fail-closed marker and reported; a postcondition is reported and left
+        // out, which only weakens what callers may assume (#101).
+        // `void M(int x) => Spec.Requires(...);` is a contract block of one call.
+        var calls = md.Body is { } body
+            ? body.Statements.OfType<ExpressionStatementSyntax>().Select(static e => e.Expression).OfType<InvocationExpressionSyntax>().ToList()
+            : md.ExpressionBody?.Expression is InvocationExpressionSyntax bodyCall
+                ? new List<InvocationExpressionSyntax> { bodyCall }
+                : new List<InvocationExpressionSyntax>();
         {
-            var leading = new HashSet<InvocationExpressionSyntax>(LeadingContractBlock.GetLeadingSpecCalls(
-                md,
-                c => model.GetSymbolInfo(c).Symbol is IMethodSymbol m &&
-                     m.ContainingType?.ToDisplayString() == "Verifiable.Contracts.Spec"));
-            foreach (var stmt in body.Statements)
+            foreach (var inv in calls)
             {
-                if (stmt is not ExpressionStatementSyntax exprStmt ||
-                    exprStmt.Expression is not InvocationExpressionSyntax inv ||
-                    model.GetSymbolInfo(inv).Symbol is not IMethodSymbol target ||
-                    target.ContainingType?.ToDisplayString() != "Verifiable.Contracts.Spec")
+                if (!IsSpecCall(model, inv, out var target))
                 {
                     continue;
                 }
@@ -264,37 +415,45 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
                 var isWhen = target.Name is "RequiresWhen" or "EnsuresWhen";
                 var arg0 = SpecCallArguments.Get(inv, target.Name, 0);
                 var arg1 = isWhen ? SpecCallArguments.Get(inv, target.Name, 1) : null;
-                if (arg0 is null || (isWhen && arg1 is null))
+                var because = ConstantBecause(model, inv, target);
+                var isRequires = target.Name is "Requires" or "RequiresWhen";
+
+                if (isRequires && !leading.Contains(inv))
                 {
                     continue;
                 }
 
-                string? because = null;
-                if (SpecCallArguments.Get(inv, target.Name, SpecCallArguments.BecauseOrdinal(target.Name)) is { } becauseExpr)
+                if (arg0 is null || (isWhen && arg1 is null))
                 {
-                    var constBecause = model.GetConstantValue(becauseExpr);
-                    if (constBecause.HasValue && constBecause.Value is string bStr)
+                    if (isRequires)
                     {
-                        because = bStr;
+                        RequiresNotExported(inv, because, "its condition could not be found");
                     }
-                }
-
-                if (target.Name is "Requires" or "RequiresWhen" && !leading.Contains(inv))
-                {
                     continue;
                 }
 
                 if (target.Name == "Requires")
                 {
-                    if (ContractExpressionCanonicalizer.TryCanonicalize(model, arg0, allowInternal, out var canonReq))
+                    if (ContractExpressionCanonicalizer.TryCanonicalize(model, arg0, allowInternal, out var canonReq, out var why))
                     {
                         builder.Add(new ExportedEntry(memberId!, "Requires", canonReq, because, order++, Tree(model, arg0)));
+                    }
+                    else
+                    {
+                        RequiresNotExported(inv, because, why!);
                     }
                 }
                 else if (target.Name == "RequiresWhen")
                 {
-                    if (ContractExpressionCanonicalizer.TryCanonicalize(model, arg0, allowInternal, out var canonGuard) &&
-                        ContractExpressionCanonicalizer.TryCanonicalize(model, arg1!, allowInternal, out var canonReq))
+                    if (!ContractExpressionCanonicalizer.TryCanonicalize(model, arg0, allowInternal, out var canonGuard, out var why))
+                    {
+                        RequiresNotExported(inv, because, why!);
+                    }
+                    else if (!ContractExpressionCanonicalizer.TryCanonicalize(model, arg1!, allowInternal, out var canonReq, out why))
+                    {
+                        RequiresNotExported(inv, because, why!);
+                    }
+                    else
                     {
                         builder.Add(new ExportedEntry(
                             memberId!,
@@ -329,33 +488,42 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
                         ensExpr = predArg;
                     }
 
-                    if (ensExpr is not null &&
-                        ContractExpressionCanonicalizer.TryCanonicalize(model, ensExpr, allowInternal, out var canonEns, lambdaParam))
+                    if (ensExpr is null)
                     {
-                        if (isWhen)
+                        EnsuresNotExported(inv, "its lambda is not a single expression of one parameter");
+                    }
+                    else if (!ContractExpressionCanonicalizer.TryCanonicalize(model, ensExpr, allowInternal, out var canonEns, out var why, lambdaParam))
+                    {
+                        EnsuresNotExported(inv, why!);
+                    }
+                    else if (isWhen)
+                    {
+                        if (ContractExpressionCanonicalizer.TryCanonicalize(model, arg0, allowInternal, out var canonGuard, out why))
                         {
-                            if (ContractExpressionCanonicalizer.TryCanonicalize(model, arg0, allowInternal, out var canonGuard))
-                            {
-                                builder.Add(new ExportedEntry(
-                                    memberId!,
-                                    "Ensures",
-                                    $"global::Verifiable.Contracts.Spec.Implies({canonGuard}, {canonEns})",
-                                    because,
-                                    order++,
-                                    TreeImplies(model, arg0, ensExpr, lambdaParam)));
-                            }
+                            builder.Add(new ExportedEntry(
+                                memberId!,
+                                "Ensures",
+                                $"global::Verifiable.Contracts.Spec.Implies({canonGuard}, {canonEns})",
+                                because,
+                                order++,
+                                TreeImplies(model, arg0, ensExpr, lambdaParam)));
                         }
                         else
                         {
-                            builder.Add(new ExportedEntry(memberId!, "Ensures", canonEns, because, order++, Tree(model, ensExpr, lambdaParam)));
+                            EnsuresNotExported(inv, why!);
                         }
+                    }
+                    else
+                    {
+                        builder.Add(new ExportedEntry(memberId!, "Ensures", canonEns, because, order++, Tree(model, ensExpr, lambdaParam)));
                     }
                 }
             }
         }
 
-        // 4. Definitional / single-return body for pure helpers & [Ghost] methods
-        if (!method.ReturnsVoid &&
+        // 4. Definitional / single-return body for pure helpers & [Ghost] methods. An axiom's body is not its meaning.
+        if (!isPureAxiom &&
+            !method.ReturnsVoid &&
             ((!method.IsVirtual && !method.IsOverride) || method.IsSealed || method.ContainingType.IsSealed) &&
             TryGetSingleReturnExpression(md, model, allowLeadingSpecs: true, out var bodyExpr) &&
             bodyExpr is not null &&
@@ -364,7 +532,28 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
             builder.Add(new ExportedEntry(memberId!, "Body", canonBody, null, order++, Tree(model, bodyExpr)));
         }
 
-        return builder.ToImmutable();
+        return new ExtractResult(builder.ToImmutable(), problemsBuilder.ToImmutable());
+    }
+
+    private static Diagnostic ProblemDiagnostic(ExportProblem problem)
+    {
+        var descriptor = problem.IsPrecondition
+            ? GeneratorDescriptors.PreconditionNotExported
+            : GeneratorDescriptors.PostconditionNotExported;
+        var message = problem.IsPrecondition
+            ? ElmGeneratorFormatter.Format(
+                "PRECONDITION NOT EXPORTED",
+                problem.Location,
+                $"The precondition `{problem.Contract}` of `{problem.Member}` cannot be exported to other assemblies: {problem.Reason}.",
+                "A caller in another assembly must be held to every precondition, so verified callers there are refused (VER006) rather than proved against a weaker contract. Callers in this assembly are not affected.",
+                problem.Fix)
+            : ElmGeneratorFormatter.Format(
+                "POSTCONDITION NOT EXPORTED",
+                problem.Location,
+                $"The postcondition `{problem.Contract}` of `{problem.Member}` cannot be exported to other assemblies: {problem.Reason}.",
+                "Callers in other assemblies can still call it, but cannot rely on this postcondition.",
+                problem.Fix);
+        return Diagnostic.Create(descriptor, problem.Location, message);
     }
 
     private static ImmutableArray<ExportedEntry> ExtractPropertyEntries(
