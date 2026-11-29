@@ -68,7 +68,12 @@ public class VacuousProofTests
             }
             """);
 
-        Assert.Contains(diags, d => d.Id == "VER105" && d.GetMessage().Contains("Discounts.Apply"));
+        // A [TypeAlias] type is [Verifiable] (the generator marks it), so the clash is reported once, at the type whose
+        // rules admit no value (#79), rather than again at every method that takes one.
+        var vacuous = Assert.Single(diags, d => d.Id == "VER105");
+        Assert.Contains("No value of `Percent`", vacuous.GetMessage());
+        Assert.Contains("Percent.IsValid", vacuous.GetMessage());
+        Assert.DoesNotContain(diags, d => d.Id == "VER102");
     }
 
     [Fact]

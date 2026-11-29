@@ -361,8 +361,8 @@ Nearest attribute wins: a method `[Unverifiable]` overrides a class `[Verifiable
 | `VER102` | `PROOF FAILED` | Z3 proved a contract can be violated and produced a counterexample plus your `because`/`description` spirit text. Strengthen `Spec.Requires` or fix the bug. |
 | `VER103` | `SOLVER COULD NOT DECIDE` | Z3 returned `unknown` or timed out. Simplify non-linear arithmetic, add loop invariants, or split helper lemmas. |
 | `VER104` | `Z3 SOLVER NOT FOUND` | Z3 binary missing (`scripts/install-z3.ps1` / `scripts/install-z3.sh`), so no proof was checked. Build error by default, because unchecked code must not pass as verified. To build without proofs on purpose, set `<VerifiableAllowMissingZ3>true</VerifiableAllowMissingZ3>` (downgrades it to a warning). |
-| `VER105` | `CONTRADICTORY PREMISES` | A proof rests on assumptions that cannot hold, so Z3 would "prove" any contract there. Reported at the method when no input satisfies all its assumptions (`Spec.Requires`, `[Invariant]`, `[TypeAlias<T>]`, callee guarantees, ...), listing the ones that clash. Also reported at a call when the callee's `Spec.Ensures` (or `[PureAxiom]`) cannot hold there, although the call is reachable: every goal after it on that path would be vacuous. Fix the conflicting rule. Dead branches and unreachable calls are not reported. Only the `Spec.Requires` calls in the leading contract block are entry preconditions; one inside a branch is a `VER101` error and is not assumed. |
-| `VER106` | `VACUITY CHECK UNDECIDED` | Warning. Z3 could not decide, within its fixed work budget, whether a method's assumptions, or a callee guarantee at one of its calls, can hold, so its proofs may be vacuous. Reported once per method. Simplify the contracts it relies on (non-linear arithmetic, quantifiers) or split it into helpers with their own contracts. |
+| `VER105` | `CONTRADICTORY PREMISES` | A proof rests on assumptions that cannot hold, so Z3 would "prove" any contract there. Reported at the method when no input satisfies all its assumptions (`Spec.Requires`, `[Invariant]`, `[TypeAlias<T>]`, callee guarantees, ...), listing the ones that clash with their clause IDs (`clause:` on a `Spec` call, `Clause =` on an attribute). This includes a method with nothing else to prove (only `Spec.Requires`, a `void` method) and one whose body is a `Spec.Hole`: preconditions that the rules of the parameter types rule out mean the method can never be called. Also reported at a type when no value satisfies all its own rules (`IsValid` of a `[TypeAlias<T>]` / `[Refined<T>]` type, its `[Invariant]` members, and the rules of its fields' types), even if no method uses it; a method that takes such a type is then not reported again when the type is `[Verifiable]` (every `[TypeAlias<T>]` type is). Also reported at a call when the callee's `Spec.Ensures` (or `[PureAxiom]`) cannot hold there, although the call is reachable: every goal after it on that path would be vacuous. Fix the conflicting rule. Dead branches and unreachable calls are not reported. Only the `Spec.Requires` calls in the leading contract block are entry preconditions; one inside a branch is a `VER101` error and is not assumed. |
+| `VER106` | `VACUITY CHECK UNDECIDED` | Warning. Z3 could not decide, within its fixed work budget, whether a method's assumptions, or a callee guarantee at one of its calls, can hold, so its proofs may be vacuous. Reported once per method, or at a type when Z3 cannot decide whether any value satisfies its rules. Simplify the contracts it relies on (non-linear arithmetic, quantifiers) or split it into helpers with their own contracts. |
 | `VER107` | `PROOF CHECK WEAKENED` | A setting lowers a proof check (`VER101`-`VER106`) below an error, so unproved code would build: `<NoWarn>` / `-nowarn`, a ruleset, `dotnet_diagnostic.VER10x.severity` (or a category or all-analyzer severity) in `.editorconfig` / `.globalconfig`, `#pragma warning disable`, or `[SuppressMessage]` / `[assembly: SuppressMessage]`. Reported once per setting, at the pragma or attribute, or without a location for project-wide settings. The message names the setting and how to undo it. Only checked in projects (and, for file-level settings, files) with `[Verifiable]` code. Default severity: `Error`; with `<VerifiableAllowWeakenedProofs>true</VerifiableAllowWeakenedProofs>` it is a `Warning`, so a project that weakens a check on purpose still lists every weakening. `VER104` as a warning under `VerifiableAllowMissingZ3` is the deliberate opt-out and is not reported. Limits: `VER107` itself can be switched off the same ways, and `<WarningsNotAsErrors>` only changes promotion, so it is not reported (see `docs/trusted-core.md`). |
 | `VER201` | `INVALID CONSTRAINED TYPE` | Type with `[TypeAlias<T>]` / `[Refined<T>]` is missing `readonly partial record struct` modifiers. |
 | `VER202` | `MISSING ISVALID PREDICATE` | Constrained struct is missing `public static bool IsValid(T value) => ...;`. |
@@ -370,9 +370,9 @@ Nearest attribute wins: a method `[Unverifiable]` overrides a class `[Verifiable
 | `VER301` | `COMPLEX CONTRACT` | `Spec.Requires` / `Spec.Ensures` packs more than 3 top-level `&&` clauses (configurable via `verifiable.max_spec_clauses` / `VerifiableMaxSpecClauses`, with an automatic split CodeFix) or uses nested ternaries. Default severity: `Info` (configurable via `.editorconfig`). |
 | `VER302` | `MISSING CONTRACT EXPLANATION` | A `[Verifiable]` `Spec.Requires` / `Spec.Ensures` call omits or leaves blank its plain-English `because` string. Default severity: `Info` (configurable via `.editorconfig`). |
 | `VER401` | `UNKNOWN CLAUSE` | A contract or constrained type names a clause ID that is not in `verifiable.clauses.json`. Only checked when the project has a manifest. Default severity: `Error`. |
-| `VER402` | `UNCOVERED CLAUSE` | A clause in the manifest has no contract, type alias, refinement or invariant in this project that names it. Reported at the clause's entry in the manifest. Default severity: `Error`. |
-| `VER403` | `MISSING CLAUSE ID` | With a manifest present, a contract or constrained type in `[Verifiable]` scope has no clause ID. One warning per construct. |
-| `VER404` | `INVALID CLAUSE` | A `clause` is not a constant string, or is empty or contains whitespace; or the manifest itself is malformed (bad JSON, empty, whitespace or duplicate ID). Reported even without a manifest. Default severity: `Error`. |
+| `VER402` | `UNCOVERED CLAUSE` | A clause in the manifest has no contract, type alias, refinement, invariant or `[Clause]` in this project that names it. Reported at the clause's entry in the manifest. Default severity: `Error`. |
+| `VER403` | `MISSING CLAUSE ID` | With a manifest present, a `Requires`/`Ensures` or constrained type in `[Verifiable]` scope has no clause ID. One warning per construct. `Spec.LoopInvariant`, `Spec.Decreases` and contracts marked `clause: Spec.Technical` are not reported. |
+| `VER404` | `INVALID CLAUSE` | A `clause` is not a constant string, or is empty or contains whitespace; `Spec.Hole(Spec.Technical)` or `[Clause(Spec.Technical)]` (`Spec.Technical` is reserved for technical contracts); or the manifest itself is malformed (bad JSON, empty, whitespace or duplicate ID). Reported even without a manifest. Default severity: `Error`. |
 | `VER410` | `CONTRACT ALLOWS MORE THAN ONE RESULT` | Only with `<VerifiableRequireOneAnswer>true</VerifiableRequireOneAnswer>`. For a `[Verifiable]` method with a `Spec.Ensures`, Z3 found an input where two different results both meet the contract, so a body that passes the proof may not be the one intended. The message gives the input and the two results. Mark the method `[AnyValidResult("why")]` if several answers are really acceptable. Default severity: `Error`. See section 14. |
 | `VER411` | `COULD NOT TELL IF THE CONTRACT FIXES ONE RESULT` | Only with `VerifiableRequireOneAnswer`. Z3 could not decide, the result type cannot be compared, or the result holds a collection so the difference found may not be real. Default severity: `Warning`. |
 | `VER405` | `LOCKED CONTRACT CHANGED` | A member listed in `verifiable.lock.json` has a contract whose hash differs from the lock: its leading `Spec.*` block, parameters, return type or constraint attributes, an attribute that changes how it is checked (`[PureAxiom]`, `[Unverifiable]`, `[AnyValidResult]`, arithmetic and scope attributes), or a helper body, constant or enum the contract reaches. The message names the member and clause and shows both hashes. Reported at the contract block. Default severity: `Error`. |
@@ -441,7 +441,7 @@ See [**`samples/README.md`**](../samples/README.md) for full walkthroughs, Galax
 
 If a person signs off spec sentences ("clauses") and code is generated or written from them, the build can check that nothing was dropped and nothing was invented. Give each sentence an ID (`C1`, `C2`, ...) and tag the code that came from it.
 
-**Tag a contract** with the optional last argument `clause` (a constant string; named or positional):
+**Tag a contract** with the optional last argument `clause` (a constant string, so a literal or a `const` field; named or positional):
 
 ```csharp
 Spec.Ensures<bool>(r => r, "A booking ends after it starts", clause: "C2");
@@ -455,6 +455,17 @@ All of `Requires`, `RequiresWhen`, `Ensures`, `EnsuresWhen`, `LoopInvariant` and
 
 `[Refined<T>]` and `[Invariant]` take `Clause` too. A clause ID never changes a proof; it is only read by the traceability checks below.
 
+**Technical contracts (`clause: Spec.Technical`).** Some contracts exist for the proof, not for a spec sentence (a range guard that keeps arithmetic from overflowing, a helper precondition). Mark one with the constant `Spec.Technical` (`Spec.Requires(x < 1000, "Keeps the sum in range.", clause: Spec.Technical)`, or `Clause = Spec.Technical` on an attribute) so it stays out of the `VER403` gate. It is proved and checked exactly like any other contract. `Spec.Technical` is never a clause ID: it is not matched against the manifest (no `VER401`) and never covers a clause. `Spec.LoopInvariant` and `Spec.Decreases` never need a clause at all: they are proof structure and `VER403` skips them (a clause on them is still allowed and still counts). `Spec.Hole(Spec.Technical)` is a `VER404` error, because a hole is spec work still to do and so has to point at a real clause (or none).
+
+**Tag a record's fields (`[Clause]`).** A definition clause such as "Every loan has a book and a member" maps to a record's fields, not to a contract, and would otherwise stay uncovered (`VER402`). Put `[Clause("L1")]` on the type, a property, a field or a record's primary-constructor parameter (it may be repeated):
+
+```csharp
+[Clause("L1")]
+public sealed record Loan(BookId Book, MemberId Member);
+```
+
+It counts as coverage for the clause, an ID that is not in the manifest is a `VER401`, it appears in the `clauses` report with kind `definition`, in the export as kind `definition`, and it is part of the contract lock (changing or removing it is a `VER405`). It never changes a proof. `[Clause(Spec.Technical)]` is a `VER404` error: there is nothing technical about a field link, so the attribute would mean nothing.
+
 **The manifest** is an `AdditionalFiles` item named `verifiable.clauses.json` (any folder; the name is matched ignoring case):
 
 ```xml
@@ -464,7 +475,7 @@ All of `Requires`, `RequiresWhen`, `Ensures`, `EnsuresWhen`, `LoopInvariant` and
 { "clauses": [ { "id": "C1", "text": "Prices are never negative." } ] }
 ```
 
-IDs must not be empty, must not contain whitespace, and must be unique; they are compared exactly (case-sensitive). `text` is optional. With a manifest the build reports `VER401` (unknown clause), `VER402` (clause with no construct) and `VER403` (construct in `[Verifiable]` scope with no clause). Without a manifest only `VER404` (an unusable ID) can appear, so existing projects see no change. A malformed manifest is a `VER404` error at the file.
+IDs must not be empty, must not contain whitespace, and must be unique; they are compared exactly (case-sensitive). `text` is optional. With a manifest the build reports `VER401` (unknown clause), `VER402` (clause with no construct) and `VER403` (contract, type alias, refinement or invariant in `[Verifiable]` scope with no clause; loop invariants, termination measures and `clause: Spec.Technical` contracts are not counted). Without a manifest only `VER404` (an unusable ID) can appear, so existing projects see no change. A malformed manifest is a `VER404` error at the file.
 
 The NuGet package adds `verifiable.clauses.json` (and `verifiable.lock.json`) from the project folder to `AdditionalFiles` on its own, unless the project already lists a file of that name, so the `<AdditionalFiles>` line above is optional.
 
@@ -476,7 +487,7 @@ The NuGet package adds `verifiable.clauses.json` (and `verifiable.lock.json`) fr
 verifiable-query clauses <project-or-dir> [--manifest verifiable.clauses.json] [--out clauses.json]
 ```
 
-It prints `{ "clauses": [ { "id", "text", "constructs": [ { "kind", "symbol", "because", "file", "line" } ] } ], "unknownClauses", "uncoveredClauses", "constructsWithoutClause", "invalidClauses" }`, sorted by ID, then symbol, then line. Without `--manifest` it uses `verifiable.clauses.json` in the project folder if there is one. Exit code `0` when every clause is covered and none is unknown or invalid, `1` otherwise, `3` for a load error or malformed manifest.
+It prints `{ "clauses": [ { "id", "text", "constructs": [ { "kind", "symbol", "because", "file", "line" } ] } ], "unknownClauses", "uncoveredClauses", "unfilledClauses", "constructsWithoutClause", "technical" (same shape as a construct: the `Spec.Technical` contracts), "invalidClauses" }`, sorted by ID, then symbol, then line. Without `--manifest` it uses `verifiable.clauses.json` in the project folder if there is one. Exit code `0` when every clause is covered and none is unknown or invalid, `1` otherwise, `3` for a load error or malformed manifest.
 
 ### Contract lock
 
@@ -495,9 +506,9 @@ Contracts sit at the top of the method body, so whoever fills in the body edits 
 
 **What is hashed.** The syntax is stripped of comments and whitespace and re-spaced, so reformatting or editing comments never breaks the lock, but any token change does:
 
-- A method, constructor or operator: return type, type parameters and constraints, the full parameter list (names, types, defaults), every `Spec.*` call in the leading contract block in order (condition, `because`, `clause`), and `[TypeAlias]`, `[Refined]` and `[Invariant]` attributes. A method marked `[Invariant]` also contributes its body, because there the body is the predicate.
+- A method, constructor or operator: return type, type parameters and constraints, the full parameter list (names, types, defaults), every `Spec.*` call in the leading contract block in order (condition, `because`, `clause`), and `[TypeAlias]`, `[Refined]` and `[Invariant]` attributes (`Clause = Spec.Technical` included). A method marked `[Invariant]` also contributes its body, because there the body is the predicate.
 - A property: its type and the leading contract block of each accessor.
-- A type: its `[TypeAlias]`, `[Refined]` and `[Invariant]` attributes (predicate, reason, `Clause`), the `IsValid` method of an alias or refinement, and members marked `[Invariant]`, across all parts of a partial type.
+- A type: its `[TypeAlias]`, `[Refined]` and `[Invariant]` attributes (predicate, reason, `Clause`), the `IsValid` method of an alias or refinement, and members marked `[Invariant]`, across all parts of a partial type. `[Clause]` attributes on the type, on its record parameters and on its fields are hashed too; on a property they are part of the property's hash.
 
 A contract also means what the code it names means, so the hash covers that too, read through the compiler:
 

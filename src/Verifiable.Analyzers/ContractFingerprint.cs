@@ -37,7 +37,7 @@ namespace Verifiable.Analyzers;
 /// </remarks>
 internal sealed class ContractFingerprint
 {
-    private static readonly string[] ConstraintAttributeNames = ["TypeAlias", "Refined", "Invariant"];
+    private static readonly string[] ConstraintAttributeNames = ["TypeAlias", "Refined", "Invariant", "Clause"];
 
     private ContractFingerprint(string canonical, IReadOnlyList<string> clauses, Location location, bool hasContract)
     {
@@ -278,6 +278,30 @@ internal sealed class ContractFingerprint
             }
         }
 
+        // [Clause] on a record's primary-constructor parameters and on fields is part of the type's contract.
+        foreach (var decl in decls.OfType<TypeDeclarationSyntax>())
+        {
+            foreach (var parameter in decl.ParameterList?.Parameters ?? default)
+            {
+                var clauseAttrs = ClauseAttributes(parameter.AttributeLists).ToList();
+                if (clauseAttrs.Count > 0)
+                {
+                    extra.Add("param:" + Normalize(parameter));
+                    attrNodes.AddRange(clauseAttrs);
+                }
+            }
+
+            foreach (var field in decl.Members.OfType<FieldDeclarationSyntax>())
+            {
+                var clauseAttrs = ClauseAttributes(field.AttributeLists).ToList();
+                if (clauseAttrs.Count > 0)
+                {
+                    extra.Add("field:" + Normalize(field));
+                    attrNodes.AddRange(clauseAttrs);
+                }
+            }
+        }
+
         var parts = new List<string> { "member:type" };
         parts.AddRange(attrNodes.Select(Normalize).OrderBy(x => x, StringComparer.Ordinal).Select(a => "attr:" + a));
         parts.AddRange(extra.OrderBy(x => x, StringComparer.Ordinal));
@@ -309,6 +333,9 @@ internal sealed class ContractFingerprint
         }
     }
 
+    private static IEnumerable<AttributeSyntax> ClauseAttributes(SyntaxList<AttributeListSyntax> lists) =>
+        lists.SelectMany(l => l.Attributes).Where(a => AttributeName(a) == "Clause");
+
     private static string AttributeName(AttributeSyntax attr)
     {
         var name = attr.Name;
@@ -339,7 +366,7 @@ internal sealed class ContractFingerprint
         {
             var name = call.Expression is MemberAccessExpressionSyntax ma ? ma.Name.Identifier.ValueText : string.Empty;
             if (SpecCallArguments.Get(call, name, SpecCallArguments.ClauseOrdinal(name)) is LiteralExpressionSyntax lit &&
-                lit.IsKind(SyntaxKind.StringLiteralExpression) && lit.Token.Value is string s && s.Length > 0)
+                lit.IsKind(SyntaxKind.StringLiteralExpression) && lit.Token.Value is string s && s.Length > 0 && s != ClauseManifest.Technical)
             {
                 set.Add(s);
             }
@@ -349,8 +376,11 @@ internal sealed class ContractFingerprint
         {
             foreach (var arg in attr.ArgumentList?.Arguments ?? default)
             {
-                if (arg.NameEquals?.Name.Identifier.ValueText == "Clause" &&
-                    arg.Expression is LiteralExpressionSyntax lit && lit.Token.Value is string s && s.Length > 0)
+                // Clause = "..." on the constraint attributes, or the argument of [Clause("...")] itself.
+                var isClauseArg = arg.NameEquals?.Name.Identifier.ValueText == "Clause" ||
+                                  (arg.NameEquals is null && arg.NameColon is null && AttributeName(attr) == "Clause");
+                if (isClauseArg &&
+                    arg.Expression is LiteralExpressionSyntax lit && lit.Token.Value is string s && s.Length > 0 && s != ClauseManifest.Technical)
                 {
                     set.Add(s);
                 }

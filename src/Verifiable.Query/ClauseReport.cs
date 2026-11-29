@@ -110,6 +110,11 @@ internal static class ClauseReport
             }
             w.WriteEndArray();
 
+            // Technical contracts ("-") are proved like any other; they are listed here so they stay visible.
+            w.WriteStartArray("technical");
+            foreach (var c in Sorted(constructs.Where(c => c.IsTechnical))) WriteConstruct(w, c, baseDir);
+            w.WriteEndArray();
+
             w.WriteStartArray("invalidClauses");
             foreach (var c in Sorted(constructs.Where(c => c.Problem is not null)))
             {

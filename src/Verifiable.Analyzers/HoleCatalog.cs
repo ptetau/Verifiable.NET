@@ -168,7 +168,7 @@ internal static class HoleCatalog
                 m.Name,
                 OneLine(call.ToString()),
                 ConstantString(model, SpecCallArguments.Get(call, m.Name, SpecCallArguments.BecauseOrdinal(m.Name))),
-                ConstantString(model, SpecCallArguments.Get(call, m.Name, SpecCallArguments.ClauseOrdinal(m.Name))));
+                ConstantString(model, SpecCallArguments.Get(call, m.Name, SpecCallArguments.ClauseOrdinal(m.Name))) is { } id && id != ClauseManifest.Technical ? id : null);
         }
     }
 
