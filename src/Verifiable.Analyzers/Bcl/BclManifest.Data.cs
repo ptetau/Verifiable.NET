@@ -549,10 +549,16 @@ internal static partial class BclManifest
         E("M:System.TimeSpan.Negate", BclModel.CalendarArithmetic, throws: [T(Ovf, Over, "_ = TimeSpan.MinValue.Negate();")]),
         E("M:System.TimeSpan.Subtract(System.TimeSpan)", BclModel.CalendarArithmetic, throws: [T(Ovf, Over, "_ = TimeSpan.MinValue.Subtract(TimeSpan.FromTicks(1));")]),
         E("M:System.TimeSpan.op_Addition(System.TimeSpan,System.TimeSpan)", BclModel.CalendarArithmetic, throws: [T(Ovf, Over, "var a = TimeSpan.MaxValue; var b = TimeSpan.FromTicks(1); _ = a + b;")]),
-        E("M:System.TimeSpan.op_Division(System.TimeSpan,System.Double)", BclModel.CalendarArithmetic, throws: [T(Ovf, NoCheck, "var a = TimeSpan.MaxValue; var b = 0.5; _ = a / b;")]),
+        E("M:System.TimeSpan.op_Division(System.TimeSpan,System.Double)", BclModel.CalendarArithmetic, throws: [
+            T(Ovf, Over, "var a = TimeSpan.MaxValue; var b = 0.5; _ = a / b;"),
+            T(Ae, Pre, "var a = TimeSpan.FromTicks(1); var b = double.NaN; _ = a / b;")]),
         E("M:System.TimeSpan.op_Division(System.TimeSpan,System.TimeSpan)", BclModel.CalendarArithmetic),
-        E("M:System.TimeSpan.op_Multiply(System.Double,System.TimeSpan)", BclModel.CalendarArithmetic, throws: [T(Ovf, NoCheck, "var a = TimeSpan.MaxValue; var b = 2.0; _ = b * a;")]),
-        E("M:System.TimeSpan.op_Multiply(System.TimeSpan,System.Double)", BclModel.CalendarArithmetic, throws: [T(Ovf, NoCheck, "var a = TimeSpan.MaxValue; var b = 2.0; _ = a * b;")]),
+        E("M:System.TimeSpan.op_Multiply(System.Double,System.TimeSpan)", BclModel.CalendarArithmetic, throws: [
+            T(Ovf, Over, "var a = TimeSpan.MaxValue; var b = 2.0; _ = b * a;"),
+            T(Ae, Pre, "var a = TimeSpan.FromTicks(1); var b = double.NaN; _ = b * a;")]),
+        E("M:System.TimeSpan.op_Multiply(System.TimeSpan,System.Double)", BclModel.CalendarArithmetic, throws: [
+            T(Ovf, Over, "var a = TimeSpan.MaxValue; var b = 2.0; _ = a * b;"),
+            T(Ae, Pre, "var a = TimeSpan.FromTicks(1); var b = double.NaN; _ = a * b;")]),
         E("M:System.TimeSpan.op_Subtraction(System.TimeSpan,System.TimeSpan)", BclModel.CalendarArithmetic, throws: [T(Ovf, Over, "var a = TimeSpan.MinValue; var b = TimeSpan.FromTicks(1); _ = a - b;")]),
         E("M:System.TimeSpan.op_UnaryNegation(System.TimeSpan)", BclModel.CalendarArithmetic, throws: [T(Ovf, Over, "var a = TimeSpan.MinValue; _ = -a;")]),
         E("M:System.TimeSpan.op_UnaryPlus(System.TimeSpan)", BclModel.CalendarArithmetic),
