@@ -768,7 +768,10 @@ internal sealed class SmtTypeSystem
 
             foreach (var f in cur.GetMembers().OfType<IFieldSymbol>())
             {
+                // A field of a struct read from metadata with a compiler-written name (`<X>k__BackingField`) is the
+                // storage of a property that is already a field here, not a second field.
                 if (!f.IsStatic && !f.IsImplicitlyDeclared && f.AssociatedSymbol is null &&
+                    (f.CanBeReferencedByName || f.DeclaringSyntaxReferences.Length > 0) &&
                     !VerifiableSymbolHelpers.HasAttribute(f, VerifiableSymbolHelpers.GhostAttr) &&
                     seen.Add(f.Name))
                 {

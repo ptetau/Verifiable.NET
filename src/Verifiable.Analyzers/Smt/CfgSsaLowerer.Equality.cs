@@ -216,6 +216,11 @@ internal sealed partial class CfgSsaLowerer
             return null;
         }
 
+        if (ForeignEqualityReason(named) is { } foreignReason)
+        {
+            return foreignReason;
+        }
+
         if (viaOperator && named.GetMembers().OfType<IMethodSymbol>().Any(IsUserDeclaredOperator))
         {
             return $"'{named.Name}' declares its own operator ==, which is not modeled here";
@@ -249,6 +254,42 @@ internal sealed partial class CfgSsaLowerer
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Why the equality of a record or struct of another assembly is not structural equality over the fields seen
+    /// here, or null when it is (#114). Its <c>Equals</c> is IL this compilation cannot read: the compiler's one also
+    /// compares private fields, and a hand-written one may do anything. Only a <c>[Verifiable]</c> library that
+    /// exported an equality marker naming exactly these fields is compared field by field.
+    /// </summary>
+    private string? ForeignEqualityReason(INamedTypeSymbol named)
+    {
+        // A record's Equals calls its base record's, so a base from another assembly compares state unseen here too.
+        for (var b = named.BaseType; b is { IsRecord: true }; b = b.BaseType)
+        {
+            if (CrossAssemblyContractCache.IsForeign(_compilation, b))
+            {
+                return $"its base record '{b.Name}' is declared in another assembly, and its Equals is not known to compare only the fields visible here; compare the fields instead";
+            }
+        }
+
+        if (!CrossAssemblyContractCache.IsForeign(_compilation, named) ||
+            !(named.IsRecord || named.IsValueType) ||
+            named.ContainingNamespace?.ToDisplayString() == "Verifiable.Contracts")
+        {
+            return null;
+        }
+
+        var marked = CrossAssemblyContractCache.GetEqualityFields(_compilation, named);
+        if (marked is not null && _types.TryGetComposite(named, out var comp) && comp is not null &&
+            comp.Fields.Count == marked.Count && comp.Fields.All(f => marked.Contains(f.Name)))
+        {
+            return null;
+        }
+
+        return $"'{named.Name}' is declared in another assembly, and its Equals is not known to compare exactly the fields visible here " +
+               "(the compiler's also compares private fields, and one written by hand may do anything); compare the fields instead, " +
+               "or make the type a sealed record in a [Verifiable] library";
     }
 
     private void ThrowIfEqualityUnmodeled(ITypeSymbol type, bool viaOperator)
@@ -447,7 +488,7 @@ internal sealed partial class CfgSsaLowerer
         {
             return null;
         }
-        return InitializerProjection.IsSupportedProjection(objCreate, _types, out var reason)
+        return InitializerProjection.IsSupportedProjection(objCreate, _types, _compilation, out var reason)
             ? null
             : reason;
     }

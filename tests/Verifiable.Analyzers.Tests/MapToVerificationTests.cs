@@ -143,6 +143,8 @@ public class MapToVerificationTests
                 public decimal Total { get; set; }
             }
 
+            // [Verifiable] so the library exports what the constructor sets the fields to (#114).
+            [Verifiable]
             public readonly record struct OrderState(int Id, decimal Total);
             """, "SharedMapToLib");
 

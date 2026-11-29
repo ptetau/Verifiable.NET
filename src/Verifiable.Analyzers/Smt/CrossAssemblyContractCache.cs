@@ -45,6 +45,15 @@ internal sealed class CrossAssemblyContractCache
 
         /// <summary>For a computed property: why its value was not exported; reads fail closed (#104).</summary>
         public List<string> ValueNotExported { get; } = new();
+
+        /// <summary>For a constructor: the value it gives each stored member, over its parameters (#114).</summary>
+        public Dictionary<string, StubEntry> Construct { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>For a record: the stored members its compiler-written Equals compares, when the library says so (#114).</summary>
+        public HashSet<string>? EqualityFields { get; set; }
+
+        /// <summary>For a record class: set when the library says `with` copies every field unchanged (#114).</summary>
+        public bool FieldwiseCopy { get; set; }
     }
 
     private sealed class AssemblyContracts
@@ -231,6 +240,51 @@ internal sealed class CrossAssemblyContractCache
         return false;
     }
 
+    /// <summary>
+    /// The construction projection of <paramref name="ctor"/>, declared in another assembly (#114): for each stored
+    /// member the library knows the constructor sets, an expression over the constructor's parameters (the stub
+    /// method's parameters, in the same order). Members without an entry are unknown after the construction.
+    /// </summary>
+    public static IReadOnlyDictionary<string, StubEntry> GetConstructionProjection(Compilation compilation, IMethodSymbol ctor)
+    {
+        if (!IsForeign(compilation, ctor))
+        {
+            return EmptyProjection;
+        }
+
+        var asmContracts = ForCompilation(compilation).GetOrBuild(ctor.ContainingAssembly);
+        return asmContracts.Members.TryGetValue(ctor.OriginalDefinition, out var mc) ? mc.Construct : EmptyProjection;
+    }
+
+    private static readonly IReadOnlyDictionary<string, StubEntry> EmptyProjection = new Dictionary<string, StubEntry>();
+
+    /// <summary>
+    /// The stored members whose values the compiler-written <c>Equals</c> of <paramref name="type"/>, declared in
+    /// another assembly, compares, when its assembly exported that (#114); null otherwise.
+    /// </summary>
+    public static IReadOnlyCollection<string>? GetEqualityFields(Compilation compilation, INamedTypeSymbol type)
+    {
+        if (!IsForeign(compilation, type))
+        {
+            return null;
+        }
+
+        var asmContracts = ForCompilation(compilation).GetOrBuild(type.ContainingAssembly);
+        return asmContracts.Members.TryGetValue(type.OriginalDefinition, out var mc) ? mc.EqualityFields : null;
+    }
+
+    /// <summary>True when the assembly of <paramref name="type"/> exported that its <c>with</c> copies every field unchanged (#114).</summary>
+    public static bool HasFieldwiseCopy(Compilation compilation, INamedTypeSymbol type)
+    {
+        if (!IsForeign(compilation, type))
+        {
+            return false;
+        }
+
+        var asmContracts = ForCompilation(compilation).GetOrBuild(type.ContainingAssembly);
+        return asmContracts.Members.TryGetValue(type.OriginalDefinition, out var mc) && mc.FieldwiseCopy;
+    }
+
     /// <summary>True when <paramref name="member"/> is declared in another assembly than <paramref name="compilation"/>'s.</summary>
     public static bool IsForeign(Compilation compilation, ISymbol member) =>
         member.ContainingAssembly is not null &&
@@ -322,7 +376,8 @@ internal sealed class CrossAssemblyContractCache
 
     private AssemblyContracts BuildAssemblyContracts(IAssemblySymbol assembly)
     {
-        var rawEntries = new List<(ISymbol Member, string Kind, string Expression, string? Description)>();
+        var rawEntries = new List<(ISymbol Member, string Kind, string Expression, string? Description, string? Field)>();
+        var typeMarkers = new List<(ISymbol Type, string Kind, HashSet<string> Fields)>();
         var bodySet = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
         var reqSet = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
         var notExportedEntries = new List<(ISymbol Member, string Reason)>();
@@ -363,8 +418,28 @@ internal sealed class CrossAssemblyContractCache
                 continue;
             }
 
+            // A record's equality or copy marker (#114), keyed on the type; an older analyzer skips it.
+            if (resolved is INamedTypeSymbol && kind is "Equality" or "Copy" && notExported is null)
+            {
+                var names = RawNamedString(attr, "Field") ?? string.Empty;
+                typeMarkers.Add((resolved.OriginalDefinition, kind,
+                    new HashSet<string>(names.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal)));
+                continue;
+            }
+
             if (resolved is not IMethodSymbol and not IPropertySymbol)
             {
+                continue;
+            }
+
+            // A constructor's value for one stored member (#114).
+            if (kind == "Construct")
+            {
+                if (resolved is IMethodSymbol { MethodKind: MethodKind.Constructor } && notExported is null &&
+                    NamedString(attr, "Field") is { } field)
+                {
+                    rawEntries.Add((resolved.OriginalDefinition, kind, expr, desc, field));
+                }
                 continue;
             }
 
@@ -390,7 +465,7 @@ internal sealed class CrossAssemblyContractCache
                 continue;
             }
 
-            rawEntries.Add((resolved.OriginalDefinition, kind, expr, desc));
+            rawEntries.Add((resolved.OriginalDefinition, kind, expr, desc, null));
             if (kind is "Body" or "IsValid" or "Invariant")
             {
                 bodySet.Add(resolved.OriginalDefinition);
@@ -427,6 +502,18 @@ internal sealed class CrossAssemblyContractCache
             For(property).ValueNotExported.Add(reason);
         }
 
+        foreach (var (type, kind, fields) in typeMarkers)
+        {
+            if (kind == "Equality")
+            {
+                For(type).EqualityFields = fields;
+            }
+            else
+            {
+                For(type).FieldwiseCopy = true;
+            }
+        }
+
         // Every precondition read from the metadata must reach the prover. One whose expression does not compile
         // here (it names something this compilation cannot see) would otherwise be dropped without a word, and
         // callers proved against a weaker contract; it fails closed instead (#101).
@@ -435,7 +522,7 @@ internal sealed class CrossAssemblyContractCache
         {
             for (var i = 0; i < rawEntries.Count; i++)
             {
-                var (member, kind, expr, _) = rawEntries[i];
+                var (member, kind, expr, _, _) = rawEntries[i];
                 if (kind == "Requires" && !loadedRequires.Contains(i))
                 {
                     For(member).NotExported.Add($"its exported precondition `{expr}` cannot be read in this compilation");
@@ -452,7 +539,7 @@ internal sealed class CrossAssemblyContractCache
             return Result();
         }
 
-        var stubPlan = new List<(int Index, string StubName, ISymbol Member, string Kind, string Expression, string? Description)>();
+        var stubPlan = new List<(int Index, string StubName, ISymbol Member, string Kind, string Expression, string? Description, string? Field)>();
         var sb = new StringBuilder();
         sb.AppendLine("#nullable enable");
         sb.AppendLine("#pragma warning disable");
@@ -463,14 +550,16 @@ internal sealed class CrossAssemblyContractCache
 
         for (var idx = 0; idx < rawEntries.Count; idx++)
         {
-            var (member, kind, expr, desc) = rawEntries[idx];
+            var (member, kind, expr, desc, field) = rawEntries[idx];
             var stubName = $"__stub_{idx}";
-            if (!TryAppendStubMethod(sb, stubName, member, kind, expr))
+            if (!(kind == "Construct"
+                    ? TryAppendConstructStub(sb, stubName, (IMethodSymbol)member, field!, expr)
+                    : TryAppendStubMethod(sb, stubName, member, kind, expr)))
             {
                 continue;
             }
 
-            stubPlan.Add((idx, stubName, member, kind, expr, desc));
+            stubPlan.Add((idx, stubName, member, kind, expr, desc, field));
         }
 
         sb.AppendLine("}");
@@ -501,7 +590,7 @@ internal sealed class CrossAssemblyContractCache
             .OfType<MethodDeclarationSyntax>()
             .ToDictionary(m => m.Identifier.ValueText, m => m, StringComparer.Ordinal);
 
-        foreach (var (index, stubName, member, kind, expr, desc) in stubPlan)
+        foreach (var (index, stubName, member, kind, expr, desc, field) in stubPlan)
         {
             if (!methodDecls.TryGetValue(stubName, out var md) || md.ExpressionBody is null)
             {
@@ -545,6 +634,9 @@ internal sealed class CrossAssemblyContractCache
                 case "Ensures":
                     mc.Ensures.Add(entry);
                     break;
+                case "Construct" when !mc.Construct.ContainsKey(field!):
+                    mc.Construct[field!] = entry;
+                    break;
             }
         }
 
@@ -563,6 +655,60 @@ internal sealed class CrossAssemblyContractCache
         }
 
         return null;
+    }
+
+    private static string? RawNamedString(AttributeData attr, string name)
+    {
+        foreach (var arg in attr.NamedArguments)
+        {
+            if (arg.Key == name && arg.Value.Value is string value)
+            {
+                return value;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// A stub for one member of a construction projection: a static method of the constructor's parameters (no
+    /// receiver: the object does not exist yet) returning the member's type.
+    /// </summary>
+    private static bool TryAppendConstructStub(StringBuilder sb, string stubName, IMethodSymbol ctor, string field, string expression)
+    {
+        if (SyntaxFactory.ParseExpression(expression).ContainsDiagnostics ||
+            ctor.ContainingType is not { IsGenericType: false } type ||
+            ctor.Parameters.Any(p => p.RefKind != RefKind.None))
+        {
+            return false;
+        }
+
+        ITypeSymbol? fieldType = null;
+        for (var cur = type; cur is not null && fieldType is null; cur = cur.BaseType)
+        {
+            fieldType = cur.GetMembers(field).Select(m => m switch
+            {
+                IPropertySymbol { IsStatic: false, IsIndexer: false } p => p.Type,
+                IFieldSymbol { IsStatic: false, IsConst: false } f => f.Type,
+                _ => null,
+            }).FirstOrDefault(t => t is not null);
+        }
+
+        if (fieldType is null)
+        {
+            return false;
+        }
+
+        sb.Append("    internal static ")
+            .Append(fieldType.ToDisplayString(StubTypeFormat))
+            .Append(' ')
+            .Append(stubName)
+            .Append('(')
+            .Append(string.Join(", ", ctor.Parameters.Select(p => $"{p.Type.ToDisplayString(StubTypeFormat)} {EscapeIdentifier(p.Name)}")))
+            .Append(") => (")
+            .Append(expression)
+            .AppendLine(");");
+        return true;
     }
 
     private static bool TryAppendStubMethod(
