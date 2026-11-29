@@ -584,6 +584,18 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
                             createdCol));
                     }
                 }
+                else if (!VerifiableSymbolHelpers.IsModelledFrameworkConstruction(objCreate.Type, objCreate.Constructor) &&
+                         !IsThrownException(objCreate))
+                {
+                    // A framework constructor the prover does not model may throw or build a value it cannot see (#131).
+                    // An exception made for a `throw` is left to the throw's own diagnostic (VER005).
+                    context.ReportDiagnostic(VerifiableDescriptors.CreateScoped(
+                        VerifiableDescriptors.UnverifiedCallOrDynamic,
+                        op.Syntax.GetLocation(),
+                        isCandidate,
+                        ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER006_UnverifiedCall"),
+                        $"new {objCreate.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}(...)"));
+                }
                 else if (objCreate.Constructor is { Parameters.Length: 0 } &&
                          VerifiableSymbolHelpers.HasInvariantOrRefinedContract(objCreate.Type))
                 {
@@ -800,6 +812,18 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
                 }
                 break;
         }
+    }
+
+    /// <summary>The exception object of a <c>throw</c> (through any implicit conversion to <c>Exception</c>).</summary>
+    private static bool IsThrownException(IOperation creation)
+    {
+        var cur = creation.Parent;
+        while (cur is IConversionOperation { IsImplicit: true })
+        {
+            cur = cur.Parent;
+        }
+
+        return cur is IThrowOperation;
     }
 
     private static bool IsRedundantMutableCollectionInitializer(IOperation creationOp)

@@ -3330,6 +3330,25 @@ internal sealed partial class CfgSsaLowerer
         }
 
         var targetType = objCreate.Type!;
+        if (!VerifiableSymbolHelpers.IsModelledFrameworkConstruction(targetType, objCreate.Constructor))
+        {
+            // Before #131 such a construction was its type's default value (null for `new string('a', 3)`, 0 for
+            // `new decimal(n)`), with no check that it does not throw (`new Guid(s)`).
+            throw new ContractLoweringException(
+                $"'{objCreate.Syntax}' calls a framework constructor the prover does not model: it may throw, or build a value the prover cannot see. " +
+                "Modelled are a struct's `new S()`, `new T?(v)`, `new ValueTuple<...>(...)`, `new KeyValuePair<K, V>(k, v)` and the calendar constructors.");
+        }
+
+        if (objCreate.Constructor is { Parameters.Length: 1 } &&
+            targetType.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T &&
+            _types.TryGetNullableInfo(targetType, out _, out var newOptId, out var newPayload) &&
+            objCreate.Arguments.Length == 1)
+        {
+            // `new T?(v)` holds v (#131): it used to be the default, null.
+            var payload = _translator.ConvertTo(LowerExpression(objCreate.Arguments[0].Value, gamma, env, emitObligations, inlineDepth), newPayload!);
+            return new SmtTypedTerm($"(opt-some-{newOptId} {payload.Term})", targetType);
+        }
+
         if (!_types.TryGetComposite(targetType, out var comp))
         {
             return new SmtTypedTerm(_types.GetDefaultTerm(targetType), targetType);
@@ -3363,8 +3382,10 @@ internal sealed partial class CfgSsaLowerer
         }
 
         // Verifiable.Contracts' own types (positional record structs such as ContractViolation) keep their model.
+        // A ValueTuple constructor stores each argument in its field, so it binds them by name like a record (#131).
         var isForeign = objCreate.Constructor is { } fc && CrossAssemblyContractCache.IsForeign(_compilation, fc) &&
             !VerifiableSymbolHelpers.IsConstrainedStruct(targetType) &&
+            !VerifiableSymbolHelpers.IsModelledTupleConstructor(targetType, fc) &&
             targetType.ContainingNamespace?.ToDisplayString() != "Verifiable.Contracts";
         var argMap = ctorFields ?? new Dictionary<string, SmtTypedTerm>(StringComparer.OrdinalIgnoreCase);
         // With an explicit constructor body, LowerSourceConstructor has already bound the fields (and checked the
