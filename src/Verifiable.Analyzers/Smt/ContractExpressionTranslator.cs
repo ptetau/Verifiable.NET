@@ -215,6 +215,14 @@ internal sealed class ContractExpressionTranslator
             return value;
         }
 
+        // An ImmutableList<T> or ImmutableArray<T> seen through IReadOnlyList<T> or IImmutableList<T> is still that
+        // collection, so it keeps its type and its model; only a value that is known through the interface alone is
+        // opaque (#152).
+        if (CfgSsaLowerer.IsOpenSequenceInterface(targetType) && _types.TryGetSequenceInfo(value.Type, out _, out _, out _))
+        {
+            return value;
+        }
+
         if (_types.TryGetNullableInfo(targetType, out _, out var optId, out var innerType))
         {
             if (value.Term == "str-null" || value.Term.StartsWith("opt-none-", StringComparison.Ordinal))

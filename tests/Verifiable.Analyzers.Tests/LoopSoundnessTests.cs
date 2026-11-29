@@ -978,11 +978,34 @@ public class LoopSoundnessTests
             """));
     }
 
+    // An IReadOnlyList<T> may be any implementation, whose items can differ between the Requires and the loop (#152),
+    // so it is refused; the same loop over an ImmutableList<T> is proved.
     [Fact]
-    public async Task Foreach_ItemsOfAnIReadOnlyList()
+    public async Task Foreach_ItemsOfAnIReadOnlyList_IsRefused()
+    {
+        var diags = await AnalyzeAsync("""
+            public static int Last(System.Collections.Generic.IReadOnlyList<int> xs)
+            {
+                Spec.Requires(xs.Count <= 20 && xs.All(v => v >= 0 && v <= 100), "Small non-negative items.");
+                Spec.Ensures<int>(r => r >= 0 && r <= 100, "A valid item, or zero.");
+                var last = 0;
+                foreach (var v in xs)
+                {
+                    Spec.LoopInvariant(last >= 0 && last <= 100, "In range.");
+                    last = v;
+                }
+                return last;
+            }
+            """);
+        AssertRefuted(diags, "VER101");
+        Assert.Contains(diags, d => Msg(d).Contains("may be any implementation", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Foreach_ItemsOfAnImmutableListParameter()
     {
         AssertAccepted(await AnalyzeAsync("""
-            public static int Last(System.Collections.Generic.IReadOnlyList<int> xs)
+            public static int Last(ImmutableList<int> xs)
             {
                 Spec.Requires(xs.Count <= 20 && xs.All(v => v >= 0 && v <= 100), "Small non-negative items.");
                 Spec.Ensures<int>(r => r >= 0 && r <= 100, "A valid item, or zero.");
