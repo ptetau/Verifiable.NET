@@ -180,4 +180,104 @@ public class CalendarArithmeticTests
         Assert.DoesNotContain(diags, d => d.Id == "AD0001" || d.Id == "VER104");
         Assert.Contains(diags, d => d.Id == expectedId);
     }
+
+    private static readonly long[] UnitScales = { 864_000_000_000L, 36_000_000_000L, 600_000_000L, 10_000_000L, 10_000L };
+
+    private static long DateTimeAdd(int unit, double value)
+    {
+        var start = new System.DateTime(1_500_000_000_000_000_000L);
+        var end = unit switch
+        {
+            0 => start.AddDays(value),
+            1 => start.AddHours(value),
+            2 => start.AddMinutes(value),
+            3 => start.AddSeconds(value),
+            _ => start.AddMilliseconds(value)
+        };
+        return end.Ticks - start.Ticks;
+    }
+
+    private static long TimeSpanFrom(int unit, double value) => unit switch
+    {
+        0 => System.TimeSpan.FromDays(value).Ticks,
+        1 => System.TimeSpan.FromHours(value).Ticks,
+        2 => System.TimeSpan.FromMinutes(value).Ticks,
+        3 => System.TimeSpan.FromSeconds(value).Ticks,
+        _ => System.TimeSpan.FromMilliseconds(value).Ticks
+    };
+
+    private static bool TryRun(System.Func<long> f, out long value)
+    {
+        try { value = f(); return true; }
+        catch (System.Exception e) when (e is System.ArgumentOutOfRangeException or System.OverflowException) { value = 0; return false; }
+    }
+
+    [Fact]
+    public void ConstantTicks_MatchTheRuntime_ForDateTimeAddAndTimeSpanFrom()
+    {
+        var rnd = new System.Random(152);
+        var values = new System.Collections.Generic.List<double> { 0.0001, 0.00015, 0.00005, 1.5, 0.1, 0.3, 1e-7, 5e-8, -0.0001, -1.5, 2.25 };
+        for (var k = 0; k < 4000; k++)
+        {
+            values.Add(rnd.Next(-1_000_000, 1_000_000) / System.Math.Pow(10, rnd.Next(0, 9)));
+            values.Add((rnd.NextDouble() - 0.5) * System.Math.Pow(10, rnd.Next(-8, 8)));
+            values.Add(rnd.Next(1, 1000) * 0.00005);
+        }
+
+        foreach (var value in values)
+        {
+            for (var unit = 0; unit < UnitScales.Length; unit++)
+            {
+                var scale = UnitScales[unit];
+                // A value the runtime refuses (out of range) is the range obligation's business, not this function's.
+                if (CalendarArithmetic.TryConstantTicks(value, scale, dateTimeAdd: true, out var viaAdd) && TryRun(() => DateTimeAdd(unit, value), out var added))
+                {
+                    Assert.Equal(added, viaAdd);
+                }
+
+                if (CalendarArithmetic.TryConstantTicks(value, scale, dateTimeAdd: false, out var viaFrom) && TryRun(() => TimeSpanFrom(unit, value), out var from))
+                {
+                    Assert.Equal(from, viaFrom);
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void ConstantTicks_RejectsNonFiniteAndHugeValues()
+    {
+        Assert.False(CalendarArithmetic.TryConstantTicks(double.NaN, 10_000_000L, true, out _));
+        Assert.False(CalendarArithmetic.TryConstantTicks(double.PositiveInfinity, 10_000_000L, false, out _));
+        Assert.False(CalendarArithmetic.TryConstantTicks(1e12, 10_000_000L, false, out _));
+        // DateTime.AddMilliseconds throws past 315537897599999 whole milliseconds, even though the tick count still fits.
+        Assert.False(CalendarArithmetic.TryConstantTicks(-315537897599999.5, 10_000L, true, out _));
+    }
+
+    [Theory]
+    [InlineData("r.Equals((object)DateTimeOffset.MinValue)", "VER102")] // false: a DateTimeOffset is never equal to a DateTime
+    [InlineData("r.CompareTo((object)5) == 0", "VER101")]               // throws ArgumentException at run time
+    [InlineData("TimeSpan.FromSeconds(long.MaxValue, 0).Ticks == 0", "VER101")]
+    public async Task CalendarObjectAndMultiArgumentOverloads_AreModeledOrRejected(string expression, string expectedId)
+    {
+        var source = $$"""
+            using System;
+            using Verifiable.Contracts;
+
+            namespace Sample;
+
+            [Verifiable]
+            public static class Clock
+            {
+                public static bool Check(DateTime r)
+                {
+                    Spec.Ensures<bool>(x => x == true);
+                    return {{expression}};
+                }
+            }
+            """;
+
+        var diags = await AnalyzerTestHarness.AnalyzeAsync(source, new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer());
+        Assert.DoesNotContain(diags, d => d.Id == "AD0001" || d.Id == "VER104");
+        Assert.Contains(diags, d => d.Id == expectedId);
+    }
 }
