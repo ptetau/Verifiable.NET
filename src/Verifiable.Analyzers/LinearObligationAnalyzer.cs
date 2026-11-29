@@ -536,6 +536,11 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
                 }
             }
 
+            if (methodSymbol is IMethodSymbol withParams)
+            {
+                ReportHolderParameters(withParams);
+            }
+
             BuildCaptureAliases();
 
             if (isLocalFunction)
@@ -653,6 +658,31 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
             }
 
             return new LocalSummary(exit);
+        }
+
+        /// <summary>
+        /// A parameter whose type holds a token without being one (<c>Token[]</c>, <c>List&lt;Token&gt;</c>,
+        /// <c>Result&lt;Token, E&gt;</c>, a tuple): the analyzer cannot tell how often the token inside is taken out.
+        /// </summary>
+        private void ReportHolderParameters(IMethodSymbol method)
+        {
+            foreach (var p in method.Parameters)
+            {
+                if (!HoldsTokenIndirectly(p.Type) || !VerifiableSymbolHelpers.ContainsMustConsumeElement(p.Type, out var inner))
+                {
+                    continue;
+                }
+
+                Emit(new LinearDiag(
+                    p.Locations.FirstOrDefault() ?? Location.None,
+                    null,
+                    null,
+                    "UNTRACKED OBLIGATION",
+                    p.Name,
+                    inner!.Name,
+                    $"is held in a parameter of type `{p.Type.ToDisplayString()}`, where the analyzer cannot follow it",
+                    "Pass tokens as parameters of the token type itself (or `in` to lend one). Do not pass arrays, tuples, `Nullable<T>`, collections or other wrappers of tokens."));
+            }
         }
 
         private void Propagate(Node target, TokenMap state, Queue<Node> worklist, HashSet<ISymbol> trackedTokens)
@@ -1767,6 +1797,9 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
                     Escape(hiding.Operand, hiding.Syntax.GetLocation(), $"was converted to `{hiding.Type?.ToDisplayString() ?? "another type"}`");
                     WalkEscapedValue(hiding.Operand);
                     return;
+                case IArrayCreationOperation array when HoldsTokenIndirectly(array.Type):
+                    CheckTemporary(array);
+                    break;
                 case IConversionOperation made when IsToken(made.Type) && ChangesTokenShape(made):
                     // Unboxing (`(Token)obj`) or a user-defined conversion makes a fresh token.
                     CheckTemporary(made);
@@ -1891,7 +1924,7 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
         }
 
         private static bool IsTupleHoldingTokens(ITupleOperation tuple) =>
-            tuple.Elements.Any(e => IsToken(UnwrapConversion(e).Type) || UnwrapConversion(e) is ITupleOperation inner && IsTupleHoldingTokens(inner));
+            tuple.Elements.Any(e => VerifiableSymbolHelpers.ContainsMustConsumeElement(UnwrapConversion(e).Type, out _) || UnwrapConversion(e) is ITupleOperation inner && IsTupleHoldingTokens(inner));
 
         /// <summary>A tuple literal that the assignment, deconstruction or return around it accounts for.</summary>
         private bool TupleIsAccountedFor(ITupleOperation tuple)
@@ -2032,6 +2065,21 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
 
                 if (!IsToken(argVal.Type))
                 {
+                    if (HoldsTokenIndirectly(argVal.Type) && !consumesArgs && !HandsOnReturnedValue(owner) && argVal is not ITupleOperation)
+                    {
+                        // `Task.WhenAll(CreateAsync(), ...)`, `Use(MakeResult())`: a token travels inside a wrapper into
+                        // a method that nothing says takes it over. (A tuple literal reports itself.)
+                        Report(
+                            arg.Syntax.GetLocation(),
+                            null,
+                            null,
+                            "UNTRACKED OBLIGATION",
+                            TryResolve(argVal, out var holderRef) ? holderRef.Symbols[0].Name : "<temporary>",
+                            VerifiableSymbolHelpers.ContainsMustConsumeElement(argVal.Type, out var innerType) ? innerType!.Name : "token",
+                            $"was passed inside a `{argVal.Type!.ToDisplayString()}` to `{target?.Name ?? "the method"}`, which is not a `[ConsumesObligation]` method, so the analyzer cannot follow it",
+                            UntrackedFixHint);
+                    }
+
                     Walk(arg.Value);
                     continue;
                 }
@@ -2070,9 +2118,9 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
                         $"was passed by `in` to `{target?.Name ?? "the method"}`, which only borrows it, and then dropped without being stored or consumed",
                         "Bind the obligation to a local variable (`var token = ...;`), lend it with `in`, and then consume it.");
                 }
-                else if (IsBorrowing(refKind) || returnOwned.Contains(owner) || !IsToken(arg.Parameter?.Type))
+                else if (IsBorrowing(refKind) || HandsOnReturnedValue(owner))
                 {
-                    // Borrowed (`in`), handed on as part of a returned value, or copied into a parameter that is not a token.
+                    // Borrowed (`in`), or handed on as part of a returned value.
                     Walk(arg.Value);
                 }
                 else
@@ -2097,11 +2145,36 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
             return consumedAny;
         }
 
+        /// <summary>
+        /// A returned <c>new Wrapper(token)</c> or <c>[PureAxiom]</c> call (<c>Result&lt;T, E&gt;.Ok(token)</c>) whose result
+        /// holds a token: the token goes to the caller inside it. Any other call in a return statement is a call like
+        /// any other, so a token handed to it is not passed on.
+        /// </summary>
+        private bool HandsOnReturnedValue(IOperation owner) =>
+            returnOwned.Contains(owner) &&
+            VerifiableSymbolHelpers.ContainsMustConsumeElement(owner.Type, out _) &&
+            (owner is IObjectCreationOperation ||
+             owner is IInvocationOperation inv && VerifiableSymbolHelpers.HasAttribute(inv.TargetMethod, VerifiableSymbolHelpers.PureAxiomAttr));
+
         /// <summary>The tokens that come back through <c>out</c> arguments: each one is a fresh live token.</summary>
         private void AssignOutArguments(ImmutableArray<IArgumentOperation> arguments)
         {
             foreach (var arg in arguments)
             {
+                if (arg.Parameter?.RefKind == RefKind.Out && HoldsTokenIndirectly(arg.Parameter.Type))
+                {
+                    Report(
+                        arg.Syntax.GetLocation(),
+                        null,
+                        null,
+                        "UNTRACKED OBLIGATION",
+                        "<temporary>",
+                        VerifiableSymbolHelpers.ContainsMustConsumeElement(arg.Parameter.Type, out var inner) ? inner!.Name : "token",
+                        $"came back through an `out` argument of type `{arg.Parameter.Type.ToDisplayString()}`, where the analyzer cannot follow it",
+                        UntrackedFixHint);
+                    continue;
+                }
+
                 if (arg.Parameter?.RefKind != RefKind.Out || !IsToken(arg.Parameter.Type))
                 {
                     continue;
@@ -2169,11 +2242,26 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
         /// </summary>
         private void CheckTemporary(IOperation producer)
         {
-            if (!IsToken(producer.Type) ||
+            if (!VerifiableSymbolHelpers.ContainsMustConsumeElement(producer.Type, out var linearType) ||
                 returnOwned.Contains(producer) ||
                 consumedExpressions.Contains(producer) ||
-                IsAbsorbedByParent(producer))
+                IsAbsorbedByParent(producer, holder: !IsToken(producer.Type)))
             {
+                return;
+            }
+
+            if (!IsToken(producer.Type))
+            {
+                // `Wrap().Unwrap()`, `MakeResult().Value`, `new[] { MakeResult() }`: the token inside is out of sight.
+                Report(
+                    producer.Syntax.GetLocation(),
+                    null,
+                    null,
+                    "UNTRACKED OBLIGATION",
+                    "<temporary>",
+                    linearType!.Name,
+                    $"is held in a `{producer.Type!.ToDisplayString()}` that is used where the analyzer cannot follow the token inside it",
+                    UntrackedFixHint);
                 return;
             }
 
@@ -2188,13 +2276,39 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
                 "Bind the returned obligation to a local variable (`var token = ...;`) and pass it to a `[ConsumesObligation]` method, return it, or call `Obligation.Discard(...)`.");
         }
 
-        /// <summary>Whether the construct around a freshly made token takes responsibility for it (or reports it itself).</summary>
-        private static bool IsAbsorbedByParent(IOperation producer)
+        /// <summary>
+        /// Whether the construct around a freshly made token (or a value holding one, <paramref name="holder"/>) takes
+        /// responsibility for it (or reports it itself).
+        /// </summary>
+        private static bool IsAbsorbedByParent(IOperation producer, bool holder)
         {
+            IOperation current = producer;
             var parent = producer.Parent;
             while (parent is IConversionOperation or IParenthesizedOperation)
             {
+                current = parent;
                 parent = parent.Parent;
+            }
+
+            if (holder)
+            {
+                return parent switch
+                {
+                    null => true,
+                    IExpressionStatementOperation => true, // reported as a dropped statement value
+                    IArgumentOperation => true,            // a sink takes it over; anything else is reported at the call
+                    ISimpleAssignmentOperation => true,    // a variable, field or discard of a holder type is reported
+                    IVariableInitializerOperation => true,
+                    IVariableDeclaratorOperation => true,
+                    IReturnOperation => true,
+                    IFlowCaptureOperation => true,
+                    IDeconstructionAssignmentOperation => true,
+                    ITupleOperation => true,
+                    IAwaitOperation => true,               // `await CreateAsync()` hands out the token itself
+                    // `CreateAsync().ConfigureAwait(false)` is the same task; the call it makes is checked in turn.
+                    IInvocationOperation { TargetMethod.Name: "ConfigureAwait" } wrapper => wrapper.Instance == current,
+                    _ => false
+                };
             }
 
             return parent switch

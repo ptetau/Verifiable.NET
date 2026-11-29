@@ -99,6 +99,13 @@ public class LinearObligationPathTests
         "static int P() { var t = Make(1); var id = t.Id; Sink(t); return id; }",
         // Unboxing makes a fresh token, which is then consumed once (#148).
         "static void P(object o) { Sink((Token)o); }",
+        // A wrapper of a token can be returned, which hands the token inside to the caller, and awaited (#148).
+        "static Result<Token, string> P() => Result<Token, string>.Ok(Make(1));",
+        "static async Task<Token> W() { await Task.Yield(); return Make(1); } static async Task P() { var t = await W(); Sink(t); }",
+        "static async Task<Token> W() { await Task.Yield(); return Make(1); } static async Task P() { Sink(await W().ConfigureAwait(false)); }",
+        "static async Task<Token> W() { await Task.Yield(); return Make(1); } static Task<Token> P() => W();",
+        // A delegate makes or takes tokens; it does not hold one.
+        "static Func<Token> P() => () => Make(1);",
         // An `in` parameter borrows the token: the callee reads it, the caller still owns and consumes it (#148).
         "static int Peek(in Token t) => t.Id; static int P() { var t = Make(1); var id = Peek(in t); Sink(t); return id; }",
         "static int Peek(in Token t) => Peek2(in t); static int Peek2(in Token t) => t.Id;",
@@ -157,10 +164,29 @@ public class LinearObligationPathTests
         { "static void Use(in Token t) { var q = t; Sink(q); }", "is borrowed through an `in` parameter" },
         { "static int Peek(in Token t) => t.Id; static int P() => Peek(Make(1));", "which only borrows it" },
         { "static int Peek(in Token t) => t.Id; static int P() { var t = Make(1); Sink(t); return Peek(in t); }", "was used after being consumed" },
+        // Wrappers of tokens: generic types, arrays, nested tuples, tasks (#148).
+        { "static Result<Token, string> W() => Result<Token, string>.Ok(Make(1)); static void P() { _ = W(); }", "was explicitly discarded" },
+        { "static Result<Token, string> W() => Result<Token, string>.Ok(Make(1)); static void P() { W(); }", "was produced and immediately dropped" },
+        { "static Result<Token, string> W() => Result<Token, string>.Ok(Make(1)); static void P() { var r = W(); Sink(r.Value); }", "was stored in a variable of type" },
+        { "static Result<Token, string> W() => Result<Token, string>.Ok(Make(1)); static void P() { Sink(W().Value); }", "was read from the member `Value`" },
+        { "static Result<Token, string> W() => Result<Token, string>.Ok(Make(1)); static bool P() => W().IsSuccess;", "that is used where the analyzer cannot follow the token inside it" },
+        { "static ((Token, int), int) W() => ((Make(1), 1), 2); static void P() { _ = W(); }", "was explicitly discarded" },
+        { "static async Task<Token> W() { await Task.Yield(); return Make(1); } static void P() { _ = W(); }", "was explicitly discarded" },
+        { "static async Task<Token> W() { await Task.Yield(); return Make(1); } static void P() { var t = W(); }", "was stored in a variable of type" },
+        { "static async Task<Token> W() { await Task.Yield(); return Make(1); } static async Task P() { await Task.WhenAll(W(), W()); }", "to `WhenAll`, which is not a `[ConsumesObligation]` method" },
+        { "static void P() { var batch = new Token[1]; Sink(batch[0]); }", "was stored in a variable of type" },
+        { "static void P() { var batch = new List<Token>(); Sink(System.Linq.Enumerable.First(batch)); }", "was stored in a variable of type" },
+        { "static void P(Token[] batch) { Sink(batch[0]); }", "is held in a parameter of type `PathDomain.Token[]`" },
+        { "static void P(IEnumerable<Token> batch) { }", "is held in a parameter of type" },
+        { "static void P(Token? held) { }", "is held in a parameter of type" },
+        { "static void P(out (Token, int) pair) { pair = (Make(1), 1); }", "is held in a parameter of type" },
+        { "static int Ignore<T>(T v) => 0; static int P() => Ignore(Make(1));", "which is not a `[ConsumesObligation]` method" },
+        { "static void P() { var all = new[] { MakeResult() }; } static Result<Token, string> MakeResult() => Result<Token, string>.Ok(Make(1));", "that is used where the analyzer cannot follow the token inside it" },
         // Boxing hides a copy of the token (#148).
         { "static bool P() { object o = Make(1); return o is null; }", "was converted to `object`" },
         { "static void P() { var t = Make(1); object o = t; Sink((Token)o); Sink(t); }", "was converted to `object`" },
-        { "static void Keep(IEquatable<Token> x) { } static void P() { var t = Make(1); Keep(t); Sink(t); }", "was converted to `System.IEquatable<PathDomain.Token>`" },
+        { "static void Keep(ValueType x) { } static void P() { var t = Make(1); Keep(t); Sink(t); }", "was converted to `System.ValueType`" },
+        { "static void Keep(IEquatable<Token> x) { } static void P() { var t = Make(1); Keep(t); Sink(t); }", "which is not a `[ConsumesObligation]` method" },
         { "static void Keep<T>(T x) { } static void P() { var t = Make(1); Keep<object>(t); Sink(t); }", "was converted to `object`" },
         { "static object P() => Make(1);", "was converted to `object`" },
         { "static object[] P() { var t = Make(1); return new object[] { t }; }", "was converted to `object`" },
@@ -189,7 +215,7 @@ public class LinearObligationPathTests
     public async Task WrongProgram_IsReportedForTheRightReason(string member, string fragment)
     {
         var reported = await Run(member);
-        Assert.Contains(reported, line => line.Contains(fragment, StringComparison.Ordinal));
+        Assert.True(reported.Any(line => line.Contains(fragment, StringComparison.Ordinal)), "Reported: " + string.Join(" | ", reported));
     }
 
     [Fact]
