@@ -209,6 +209,22 @@ public class FloatingPointModelTests
     }
 
     [Fact]
+    public async Task OtherForms_NullablePatternsAndGenericStatics()
+    {
+        await AssertProvedAsync("""
+            public static bool Lifted(double? d) { Spec.Ensures<bool>(r => !r || d.HasValue, "null is not above"); return d > 1.0; }
+            public static bool LiftedNaN(double? d) { Spec.Requires(d.HasValue && double.IsNaN(d.Value), "p"); Spec.Ensures<bool>(r => !r, "NaN != NaN"); return d == d; }
+            public static bool InRange(double x) { Spec.Ensures<bool>(r => !r || !double.IsNaN(x), "a NaN matches no relation"); return x is > 0.0 and < 1.0; }
+            public static bool ZeroPattern(double x) { Spec.Requires(x == 0.0, "p"); Spec.Ensures<bool>(r => r, "-0.0 is 0.0"); return x is 0.0; }
+            public static float Compound(float f) { Spec.Requires(f >= 0f && f <= 1000f, "p"); Spec.Ensures<float>(r => r >= f, "grows"); f += 1; f++; return f; }
+            public static double Away() { Spec.Ensures<double>(r => r == 3.0, "away from zero"); return Math.Round(2.5, MidpointRounding.AwayFromZero); }
+            public static double GenericMax(double a, double b) { Spec.Requires(!double.IsNaN(a) && !double.IsNaN(b), "p"); Spec.Ensures<double>(r => r >= a, "max"); return double.Max(a, b); }
+            public static float RootF(float x) { Spec.Requires(x >= 0f, "p"); Spec.Ensures<float>(r => r >= 0f, "root"); return MathF.Sqrt(x); }
+            public static double Negate(double x) { Spec.Requires(x > 0.0, "p"); Spec.Ensures<double>(r => r < 0.0, "negative"); return -x; }
+            """);
+    }
+
+    [Fact]
     public void Literals_AreTheExactBits_AndModelValuesPrintAsCSharp()
     {
         Assert.Equal("(fp #b0 #b01111111011 #b1001100110011001100110011001100110011001100110011010)", SmtFloat.Literal(0.1));
