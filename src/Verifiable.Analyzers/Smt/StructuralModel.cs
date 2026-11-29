@@ -95,7 +95,7 @@ internal sealed class StructuralVerdict
     /// <summary>A property subpattern: read from a stored field of a modelled composite.</summary>
     public OperationVerdict PropertyMatch => _propertyMatch ??= _model.ComputePropertyMatch(Type);
 
-    /// <summary>A positional pattern <c>x is (a, b)</c>: modelled only on tuples today (step B2 moves it onto <see cref="Deconstruct"/>).</summary>
+    /// <summary>A positional pattern <c>x is (a, b)</c>: modelled only on tuples; a record's <c>Deconstruct</c> is not run by a pattern (B3 may change that).</summary>
     public OperationVerdict PositionalMatch => _positionalMatch ??= _model.ComputePositionalMatch(Type);
 
     /// <summary><c>x is T</c> where the subject has the static type <see cref="Type"/> itself.</summary>
@@ -121,9 +121,17 @@ internal sealed class StructuralVerdict
 /// (references, the runtime type of an unsealed record, private state of another assembly), the prover refuses.
 /// </summary>
 /// <remarks>
-/// One instance belongs to one lowerer, as does the type system it reads. Equality, construction and <c>with</c> are
-/// answered here; patterns and deconstruction still decide in the lowerer, and their verdicts here report what it
-/// decides today so that step B2 can move them over.
+/// One instance belongs to one lowerer, as does the type system it reads. Every operation in <see cref="StructuralOperation"/>
+/// is answered here, and the lowerer asks before it acts.
+/// <para>
+/// The split between this class and the call site: a verdict here is about the type alone (is it a record, is it sealed,
+/// does it declare its own <c>Equals</c> or constructor, is it a modelled composite). Anything that depends on the particular
+/// expression stays at the call site, because a verdict cannot see it: the hand-written <c>init</c> body of the member a
+/// <c>with</c> or initializer assigns, which constructor a <c>new</c> calls, which <c>Deconstruct</c> overload the compiler
+/// chose for <c>var (a, b) = x</c> and how its out parameters map to members (by name, never by position), whether a type
+/// pattern's operand is the subject's own type, whether a subject that may be null has a null value in the model, and
+/// whether a property subpattern's member can be read. The call site asks the verdict first, then makes its own checks.
+/// </para>
 /// </remarks>
 internal sealed class StructuralModel
 {
@@ -466,8 +474,17 @@ internal sealed class StructuralModel
     internal string? CopyCompositeReason(INamedTypeSymbol type) =>
         _types.TryGetComposite(type, out _) ? null : $"'with' on '{type.Name}' is not modelled.";
 
-    // ----- Patterns and deconstruction: what the lowerer decides today (step B2 moves them here) ---------------------
+    // ----- Patterns and deconstruction -------------------------------------------------------------------------------
 
+    /// <summary>The refusal text for a positional pattern on anything but a tuple (the lowerer prefixes the pattern).</summary>
+    internal const string PositionalTupleOnlyReason = "only tuple patterns are supported.";
+
+    /// <summary>
+    /// Deconstruction of <paramref name="type"/>: a tuple's items, or a record's own compiler-written <c>Deconstruct</c>
+    /// (found on the record or on a base record), whose out parameters are read from the member of the same name. A
+    /// hand-written, extension or framework <c>Deconstruct</c> is code the model does not follow. Which overload the
+    /// compiler picks for a given <c>var (a, b) = x</c> is the call site's to check.
+    /// </summary>
     internal OperationVerdict ComputeDeconstruct(INamedTypeSymbol type)
     {
         if (type.IsTupleType)
@@ -475,25 +492,28 @@ internal sealed class StructuralModel
             return OperationVerdict.Modelled;
         }
 
-        var deconstructs = type.GetMembers("Deconstruct").OfType<IMethodSymbol>()
-            .Where(m => !m.IsStatic && m.Parameters.Length > 0 && m.Parameters.All(p => p.RefKind == RefKind.Out)).ToList();
+        var deconstructs = new List<IMethodSymbol>();
+        for (INamedTypeSymbol? t = type; t is not null; t = t.BaseType)
+        {
+            deconstructs.AddRange(t.GetMembers("Deconstruct").OfType<IMethodSymbol>()
+                .Where(m => !m.IsStatic && m.Parameters.Length > 0 && m.Parameters.All(p => p.RefKind == RefKind.Out)));
+        }
         if (deconstructs.Count == 0)
         {
             return OperationVerdict.Refused($"'{type.Name}' has no instance Deconstruct method here.");
         }
 
-        foreach (var d in deconstructs)
+        var compilerWritten = deconstructs.Where(d => d.IsImplicitlyDeclared && d.ContainingType.IsRecord).ToList();
+        if (compilerWritten.Count == 0)
         {
-            // Only the compiler-written Deconstruct of a record, which reads the member named like each parameter.
-            if (!(d.IsImplicitlyDeclared && type.IsRecord))
-            {
-                return OperationVerdict.Refused(
-                    $"calls '{type.Name}.Deconstruct', which is not modelled: only a tuple and a record's own Deconstruct are. Read the members instead.");
-            }
-            if (!_types.TryGetComposite(type, out var comp) || comp is null)
-            {
-                return OperationVerdict.Refused($"'{type.Name}' is not modeled as an SMT composite.");
-            }
+            return OperationVerdict.Refused(NotModelledDeconstruct(deconstructs[0].ContainingType));
+        }
+        if (!_types.TryGetComposite(type, out var comp) || comp is null)
+        {
+            return OperationVerdict.Refused(NotModelledDeconstruct(compilerWritten[0].ContainingType));
+        }
+        foreach (var d in compilerWritten)
+        {
             foreach (var p in d.Parameters)
             {
                 if (comp.Fields.All(f => f.Name != p.Name))
@@ -505,31 +525,35 @@ internal sealed class StructuralModel
         return OperationVerdict.Modelled;
     }
 
-    internal OperationVerdict ComputePropertyMatch(INamedTypeSymbol type)
-    {
-        if (type.SpecialType == SpecialType.System_String || type.IsTupleType || _types.TryGetNullableInfo(type, out _, out _, out _))
-        {
-            return OperationVerdict.Modelled;
-        }
-        return _types.TryGetComposite(type, out var comp) && comp is not null
-            ? OperationVerdict.Modelled
-            : OperationVerdict.Refused($"Member of '{type.Name}' cannot be read in a property pattern: it is not modeled as an SMT composite.");
-    }
+    /// <summary>The refusal for a <c>Deconstruct</c> that is not the compiler's, in the form the lowerer's message continues from "Deconstruction 'x' ".</summary>
+    internal static string NotModelledDeconstruct(INamedTypeSymbol declaring) =>
+        $"calls '{declaring.Name}.Deconstruct', which is not modelled: only a tuple and a record's own Deconstruct are. Read the members instead.";
+
+    /// <summary>
+    /// A property subpattern on <paramref name="type"/>. Whether a particular member can be read (a stored field, a count, a
+    /// calendar component, a computed property) is answered by the member read at the call site, which refuses with its own
+    /// text; the type alone refuses nothing the member read would not.
+    /// </summary>
+    internal OperationVerdict ComputePropertyMatch(INamedTypeSymbol type) =>
+        type.TypeKind == TypeKind.Error
+            ? OperationVerdict.Refused($"Member of '{type.Name}' cannot be read in a property pattern: its type is unknown.")
+            : OperationVerdict.Modelled;
 
     internal OperationVerdict ComputePositionalMatch(INamedTypeSymbol type) =>
         type.IsTupleType && _types.TryGetComposite(type, out _)
             ? OperationVerdict.Modelled
-            : OperationVerdict.Refused("only tuple patterns are supported.");
+            : OperationVerdict.Refused(PositionalTupleOnlyReason);
 
-    internal OperationVerdict ComputeTypeTest(INamedTypeSymbol type)
-    {
-        if (type.SpecialType == SpecialType.System_String || _types.TryGetNullableInfo(type, out _, out _, out _) ||
-            type.IsValueType || _types.TryGetNullTerm(type, out _) || _types.TryGetComposite(type, out _))
-        {
-            return OperationVerdict.Modelled;
-        }
-        return OperationVerdict.Refused($"Unsupported type pattern on '{type.Name}' in specification or body.");
-    }
+    /// <summary>
+    /// <c>x is T</c> where the subject has the static type <paramref name="type"/>. A value of the subject's own type is
+    /// matched by what the model holds for it (null for a string, a nullable or a modelled reference type; always for a
+    /// value type or a non-nullable reference). Whether the operand is that type, and whether a possibly-null subject has
+    /// a null in the model, are the call site's to check.
+    /// </summary>
+    internal OperationVerdict ComputeTypeTest(INamedTypeSymbol type) =>
+        type.TypeKind == TypeKind.Error
+            ? OperationVerdict.Refused($"Unsupported type pattern on '{type.Name}' in specification or body.")
+            : OperationVerdict.Modelled;
 
     // ----- Shared symbol helpers ------------------------------------------------------------------------------------
 

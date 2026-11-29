@@ -2695,7 +2695,7 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private string LowerTypeTest(SmtTypedTerm subject, ITypeSymbol? matched, IOperation pattern)
     {
-        if (matched is not null)
+        if (matched is not null && (subject.Type is not INamedTypeSymbol named || _structure.Classify(named).TypeTest.IsModelled))
         {
             if (subject.Type.SpecialType == SpecialType.System_String &&
                 matched.SpecialType == SpecialType.System_String)
@@ -2760,19 +2760,31 @@ internal sealed partial class CfgSsaLowerer
         {
             // A positional pattern is modelled only on tuples: it matches when every element matches its subpattern.
             // A Deconstruct method (records, user types) is user code and is not modelled: reject, never assume a match.
-            if (recPat.DeconstructSymbol is not null || !target.Type.IsTupleType ||
-                !_types.TryGetComposite(target.Type, out var tupComp) ||
-                tupComp!.Fields.Count != recPat.DeconstructionSubpatterns.Length)
+            var positionalReason = recPat.DeconstructSymbol is not null || target.Type is not INamedTypeSymbol targetNamed
+                ? StructuralModel.PositionalTupleOnlyReason
+                : _structure.Classify(targetNamed).PositionalMatch.Reason;
+            SmtCompositeInfo? tupComp = null;
+            if (positionalReason is null && (!_types.TryGetComposite(target.Type, out tupComp) || tupComp!.Fields.Count != recPat.DeconstructionSubpatterns.Length))
             {
-                throw new ContractLoweringException($"Unsupported positional pattern '{recPat.Syntax}': only tuple patterns are supported.");
+                positionalReason = StructuralModel.PositionalTupleOnlyReason;
+            }
+            if (positionalReason is not null)
+            {
+                throw new ContractLoweringException($"Unsupported positional pattern '{recPat.Syntax}': {positionalReason}");
             }
 
             for (var i = 0; i < recPat.DeconstructionSubpatterns.Length; i++)
             {
-                var field = tupComp.Fields[i];
+                var field = tupComp!.Fields[i];
                 var elemTerm = new SmtTypedTerm($"({field.AccessorName} {target.Term})", field.Type);
                 clauses.Add(LowerPatternOp(elemTerm, recPat.DeconstructionSubpatterns[i], gamma, env, emitObligations, inlineDepth).Term);
             }
+        }
+
+        if (!recPat.PropertySubpatterns.IsDefaultOrEmpty && target.Type is INamedTypeSymbol propertySubject &&
+            _structure.Classify(propertySubject).PropertyMatch.Reason is { } propertyReason)
+        {
+            throw new ContractLoweringException(propertyReason);
         }
 
         foreach (var sub in recPat.PropertySubpatterns)
@@ -5345,10 +5357,12 @@ internal sealed partial class CfgSsaLowerer
         }
 
         var parts = new SmtTypedTerm[tupleTarget.Elements.Length];
+        var deconstructible = rhs.Type as INamedTypeSymbol;
         if (info.Method is not { } deconstruct)
         {
             // A tuple: its items, in order.
-            if (!rhs.Type.IsTupleType || !_types.TryGetComposite(rhs.Type, out var tupleComp) || tupleComp!.Fields.Count != parts.Length)
+            if (deconstructible is null || !_structure.Classify(deconstructible).Deconstruct.IsModelled ||
+                !rhs.Type.IsTupleType || !_types.TryGetComposite(rhs.Type, out var tupleComp) || tupleComp!.Fields.Count != parts.Length)
             {
                 throw new ContractLoweringException($"Deconstruction '{syntax}' of '{rhs.Type.ToDisplayString()}' is not supported.");
             }
@@ -5357,25 +5371,34 @@ internal sealed partial class CfgSsaLowerer
                 parts[i] = new SmtTypedTerm($"({tupleComp.Fields[i].AccessorName} {rhs.Term})", tupleComp.Fields[i].Type);
             }
         }
-        else if (deconstruct is { Name: "Deconstruct", IsImplicitlyDeclared: true, IsStatic: false, ReducedFrom: null, ContainingType.IsRecord: true } &&
-                 deconstruct.Parameters.Length == parts.Length && deconstruct.Parameters.All(p => p.RefKind == RefKind.Out) &&
-                 _types.TryGetComposite(rhs.Type, out var recordComp))
+        else
         {
+            // The call site's part: the Deconstruct the compiler chose must be the compiler-written one of a record, with
+            // one out parameter per target. The type's part is the verdict.
+            if (deconstructible is null ||
+                deconstruct is not { Name: "Deconstruct", IsImplicitlyDeclared: true, IsStatic: false, ReducedFrom: null, ContainingType.IsRecord: true } ||
+                deconstruct.Parameters.Length != parts.Length || !deconstruct.Parameters.All(p => p.RefKind == RefKind.Out))
+            {
+                throw new ContractLoweringException($"Deconstruction '{syntax}' {StructuralModel.NotModelledDeconstruct(deconstruct.ContainingType)}");
+            }
+            if (_structure.Classify(deconstructible).Deconstruct.Reason is { } verdictReason)
+            {
+                throw new ContractLoweringException($"Deconstruction '{syntax}' {verdictReason}");
+            }
+
             // The compiler's Deconstruct reads `this`: a null record throws NullReferenceException.
+            var recordComp = _types.TryGetComposite(rhs.Type, out var rc) ? rc! : throw new ContractLoweringException(
+                $"Deconstruction '{syntax}' {StructuralModel.NotModelledDeconstruct(deconstruct.ContainingType)}");
             CheckReceiverNotNull(rhs, valueOp, syntax, "Deconstruction", gamma, emitObligations);
             for (var i = 0; i < parts.Length; i++)
             {
+                // Each out parameter is the member of the same name, never the field at the same position.
                 var name = deconstruct.Parameters[i].Name;
-                var field = recordComp!.Fields.FirstOrDefault(f => f.Name == name) ??
+                var field = recordComp.Fields.FirstOrDefault(f => f.Name == name) ??
                     throw new ContractLoweringException(
                         $"Deconstruction '{syntax}' reads '{rhs.Type.Name}.{name}', which is not a stored field, so its value is not known here.");
                 parts[i] = new SmtTypedTerm($"({field.AccessorName} {rhs.Term})", field.Type);
             }
-        }
-        else
-        {
-            throw new ContractLoweringException(
-                $"Deconstruction '{syntax}' calls '{deconstruct.ContainingType?.Name}.Deconstruct', which is not modelled: only a tuple and a record's own Deconstruct are. Read the members instead.");
         }
 
         for (var i = 0; i < parts.Length; i++)

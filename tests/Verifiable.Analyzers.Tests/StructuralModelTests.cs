@@ -15,7 +15,7 @@ namespace Verifiable.Analyzers.Tests;
 /// One table of what the prover does with each shape of C# type, for each thing it does with a value (#131, step B1):
 /// construct it, compare it, copy it with <c>with</c>, deconstruct it, match its properties, test its type. Two things are
 /// checked against that table: the analyzer run end to end on a small program (does it refuse with VER101, and why), and
-/// <see cref="StructuralModel.Classify"/> (the verdict every call site asks). A cell reads <c>ok</c>, <c>n/a</c> (the
+/// <see cref="StructuralModel.Classify"/> (the verdict every call site asks, patterns and deconstruction included since B2). A cell reads <c>ok</c>, <c>n/a</c> (the
 /// program does not compile, so the operation does not exist on that shape), or the text a refusal must contain.
 /// </summary>
 /// <remarks>
@@ -28,7 +28,7 @@ public class StructuralModelTests
     private const string Ok = "ok";
     private const string NotApplicable = "n/a";
 
-    private enum Op { Construct, Equate, EquateOperator, Copy, Deconstruct, PropertyMatch, TypeTest }
+    private enum Op { Construct, Equate, EquateOperator, Copy, Deconstruct, PropertyMatch, TypeTest, PositionalMatch }
 
     /// <summary>
     /// One cell of the table. <see cref="E2E"/> is what the analyzer does with a small program (<c>ok</c>, <c>n/a</c>, or
@@ -47,7 +47,13 @@ public class StructuralModelTests
         string? Library = null,
         string Member = "A")
     {
-        public Cell Cell(Op op) => Expected[(int)op];
+        /// <summary>
+        /// The cell for <paramref name="op"/>. A positional pattern is modelled on tuples only, so on every shape that can be
+        /// written as one (it has a <c>Deconstruct</c>) it is refused, and on every other shape it does not compile.
+        /// </summary>
+        public Cell Cell(Op op) => op == Op.PositionalMatch
+            ? (Expected[(int)Op.Deconstruct].E2E == NotApplicable ? No : Refused("only tuple patterns are supported"))
+            : Expected[(int)op];
     }
 
     private static Cell Yes => new(Ok);
@@ -86,7 +92,7 @@ public class StructuralModelTests
 
     private static Cell[] Row(params Cell[] cells) => cells;
 
-    // Order of cells: Construct, Equate, EquateOperator, Copy, Deconstruct, PropertyMatch, TypeTest.
+    // Order of cells: Construct, Equate, EquateOperator, Copy, Deconstruct, PropertyMatch, TypeTest (PositionalMatch follows from Deconstruct, see Shape.Cell).
     private const string BoxedStruct = "Reference equality via Equals on non-record class 'Object'";
     private const string ByReference = "is compared by reference";
     private const string OtherAssembly = "is declared in another assembly";
@@ -233,6 +239,7 @@ public class StructuralModelTests
             Op.Deconstruct => Wrap(shape, $"public static int M({t} x) {{ var (p, q) = x; return 0; }}"),
             Op.PropertyMatch => Wrap(shape, $"public static bool M({t} x) {{ return x is {{ {shape.Member}: 1 }}; }}"),
             Op.TypeTest => Wrap(shape, $"public static bool M({t} x) {{ return x is {t}; }}"),
+            Op.PositionalMatch => Wrap(shape, $"public static bool M({t} x) {{ return x is (1, _); }}"),
             _ => throw new ArgumentOutOfRangeException(nameof(op)),
         };
     }
@@ -302,6 +309,7 @@ public class StructuralModelTests
             Op.Deconstruct => verdict.Deconstruct,
             Op.PropertyMatch => verdict.PropertyMatch,
             Op.TypeTest => verdict.TypeTest,
+            Op.PositionalMatch => verdict.PositionalMatch,
             _ => throw new ArgumentOutOfRangeException(nameof(op)),
         };
         return v.IsModelled ? Ok : v.Reason!;
@@ -355,7 +363,7 @@ public class StructuralModelTests
     [Fact]
     public void Table_CoversEveryOperationForEveryShape()
     {
-        Assert.All(Shapes, s => Assert.Equal(Enum.GetValues<Op>().Length, s.Expected.Length));
+        Assert.All(Shapes, s => Assert.Equal(Enum.GetValues<Op>().Length - 1, s.Expected.Length));
         Assert.Equal(Shapes.Length, Shapes.Select(s => s.Name).Distinct().Count());
     }
 
