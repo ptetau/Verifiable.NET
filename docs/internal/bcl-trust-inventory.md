@@ -187,3 +187,8 @@ it needs (`ArgumentGate`) and what it can throw. A throw has the CLR exception, 
 emits nothing: a soundness gap) and a witness that throws on .NET 8 to 11. Nothing reads the manifest yet except
 `BclManifestTests`, which checks it against the reference assemblies, the snapshot above, the runtime (every witness throws) and the
 analyzer (every witness is rejected, except those marked `None`). The file is also linked into `Verifiable.Generators`.
+
+Three holes the manifest's witnesses showed were closed in the same PR: `TimeSpan * double`, `double * TimeSpan` and `TimeSpan / double` now
+carry the NaN and overflow obligations; a method call on a collection that may be null (`ImmutableList<int>? l`) now needs a non-null
+receiver, whichever collection branch handles it; and `DateTimeOffset o = dateTime` is refused (VER101), since its offset and its throw
+depend on the local time zone. A collection whose type is not annotated `?` is still trusted to be non-null, as for every other reference type.
