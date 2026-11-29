@@ -343,7 +343,7 @@ public sealed class ClauseTechnicalAndRecordTests
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
         var symbol = ContractLockChecker.Resolve(compilation, id);
         Assert.NotNull(symbol);
-        return ContractFingerprint.Compute(symbol!)!.Hash;
+        return ContractFingerprint.Compute(symbol!, compilation)!.Hash;
     }
 
     [Theory]
@@ -365,7 +365,7 @@ public sealed class ClauseTechnicalAndRecordTests
     {
         var tree = CSharpSyntaxTree.ParseText(Loan, new CSharpParseOptions(LanguageVersion.Preview));
         var compilation = CSharpCompilation.Create("L", [tree], AnalyzerTestHarness.CollectDefaultReferences(null));
-        Assert.True(ContractFingerprint.Compute(ContractLockChecker.Resolve(compilation, "T:Sample.Loan")!)!.HasContract);
+        Assert.True(ContractFingerprint.Compute(ContractLockChecker.Resolve(compilation, "T:Sample.Loan")!, compilation)!.HasContract);
     }
 
     [Fact]

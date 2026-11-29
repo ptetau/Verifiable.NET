@@ -50,7 +50,7 @@ internal static class LockCommand
                     continue;
                 }
 
-                if (ContractFingerprint.Compute(symbol) is { HasContract: true } fp)
+                if (ContractFingerprint.Compute(symbol, compilation) is { HasContract: true } fp)
                 {
                     found[id] = new Candidate(id, ClauseCatalog.DisplaySymbol(symbol), fp);
                 }
