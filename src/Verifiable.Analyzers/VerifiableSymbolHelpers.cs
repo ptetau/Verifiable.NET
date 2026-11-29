@@ -366,7 +366,27 @@ internal static class VerifiableSymbolHelpers
                 "System.Collections.Generic.LinkedList<T>" or
                 "System.Collections.Generic.SortedDictionary<TKey, TValue>" or
                 "System.Collections.Generic.SortedList<TKey, TValue>" or
-                "System.Collections.Generic.SortedSet<T>")
+                "System.Collections.Generic.SortedSet<T>" or
+                // Interfaces with mutators, buffers and views that write through (#146).
+                "System.Collections.Generic.IList<T>" or
+                "System.Collections.Generic.ICollection<T>" or
+                "System.Collections.Generic.IDictionary<TKey, TValue>" or
+                "System.Collections.Generic.ISet<T>" or
+                "System.Collections.Generic.PriorityQueue<TElement, TPriority>" or
+                "System.Collections.ObjectModel.Collection<T>" or
+                "System.Collections.ObjectModel.ObservableCollection<T>" or
+                "System.Collections.ArrayList" or
+                "System.Collections.Hashtable" or
+                "System.Collections.BitArray" or
+                "System.Collections.Queue" or
+                "System.Collections.Stack" or
+                "System.Collections.SortedList" or
+                "System.Collections.IList" or
+                "System.Collections.IDictionary" or
+                "System.Span<T>" or
+                "System.Memory<T>" or
+                "System.Text.StringBuilder" ||
+                named.ContainingNamespace?.ToDisplayString() == "System.Collections.Concurrent")
             {
                 displayName = named.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
                 return true;
@@ -376,6 +396,39 @@ internal static class VerifiableSymbolHelpers
         displayName = string.Empty;
         return false;
     }
+
+    /// <summary>
+    /// Whether <paramref name="type"/> holds state shared with other threads or set up on first use: <c>Lazy&lt;T&gt;</c>
+    /// (runs its factory once, whenever first read), <c>ThreadLocal&lt;T&gt;</c>, <c>AsyncLocal&lt;T&gt;</c> and the other
+    /// <c>System.Threading</c> and <c>System.Threading.Channels</c> types (locks, timers, signals, channels) (#146).
+    /// </summary>
+    public static bool IsSharedStateType(ITypeSymbol? type, out string displayName)
+    {
+        if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
+        {
+            type = nullable.TypeArguments[0];
+        }
+
+        if (type is INamedTypeSymbol named)
+        {
+            var ns = named.ContainingNamespace?.ToDisplayString() ?? string.Empty;
+            var full = named.OriginalDefinition.ToDisplayString();
+            if (full is "System.Lazy<T>" or "System.Lazy<T, TMetadata>" ||
+                ns is "System.Threading" or "System.Threading.Channels")
+            {
+                displayName = named.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
+                return true;
+            }
+        }
+
+        displayName = string.Empty;
+        return false;
+    }
+
+    /// <summary>A pointer or function pointer (<c>int*</c>, <c>delegate*&lt;int, int&gt;</c>): memory the prover cannot follow.</summary>
+    public static bool IsUnsafeType(ITypeSymbol? type) =>
+        type is IPointerTypeSymbol or IFunctionPointerTypeSymbol ||
+        type is IArrayTypeSymbol { ElementType: var element } && IsUnsafeType(element);
 
     public const string GeneratedRegexAttr = "System.Text.RegularExpressions.GeneratedRegexAttribute";
 

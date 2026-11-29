@@ -40,6 +40,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
         context.RegisterSymbolAction(AnalyzeProperty, SymbolKind.Property);
         context.RegisterSymbolAction(AnalyzeField, SymbolKind.Field);
         context.RegisterSymbolAction(AnalyzeMethod, SymbolKind.Method);
+        context.RegisterSymbolAction(AnalyzeEvent, SymbolKind.Event);
         context.RegisterOperationBlockAction(AnalyzeOperationBlock);
     }
 
@@ -72,7 +73,75 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
                 ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER001_MutableStruct"),
                 $"non-readonly struct '{type.Name}'"));
         }
+
+        if (IsDeclaredUnsafe(type))
+        {
+            context.ReportDiagnostic(VerifiableDescriptors.CreateScoped(
+                VerifiableDescriptors.HeapAliasingOrMutableState,
+                loc,
+                isCandidate,
+                ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER001_Unsafe"),
+                $"unsafe type '{type.Name}'"));
+        }
     }
+
+    /// <summary>
+    /// A field-like event is a hidden mutable delegate field: subscribing changes the object, and a record's
+    /// <c>Equals</c> compares it (#146).
+    /// </summary>
+    private static void AnalyzeEvent(SymbolAnalysisContext context)
+    {
+        if (context.Symbol is not IEventSymbol evt || evt.IsImplicitlyDeclared || VerifiableSymbolHelpers.IsExemptGeneratedCode(evt))
+        {
+            return;
+        }
+
+        var scope = VerifiableSymbolHelpers.GetScope(evt);
+        if (scope == VerificationScope.None)
+        {
+            return;
+        }
+
+        var fieldLike = evt.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is VariableDeclaratorSyntax);
+        if (fieldLike)
+        {
+            context.ReportDiagnostic(VerifiableDescriptors.CreateScoped(
+                VerifiableDescriptors.HeapAliasingOrMutableState,
+                evt.Locations.FirstOrDefault() ?? Location.None,
+                scope == VerificationScope.Candidate,
+                ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER001_Event"),
+                $"event '{evt.ContainingType?.Name}.{evt.Name}'"));
+        }
+    }
+
+    /// <summary>The rules on the type of a declaration (a field, property, parameter, return or local) that #146 added.</summary>
+    private static void ReportDeclaredType(Action<Diagnostic> report, ITypeSymbol type, Location loc, bool isCandidate, string what)
+    {
+        if (VerifiableSymbolHelpers.IsUnsafeType(type))
+        {
+            report(VerifiableDescriptors.CreateScoped(
+                VerifiableDescriptors.HeapAliasingOrMutableState,
+                loc,
+                isCandidate,
+                ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER001_Unsafe"),
+                $"pointer {what} of type '{type.ToDisplayString()}'"));
+        }
+
+        if (VerifiableSymbolHelpers.IsSharedStateType(type, out var shared))
+        {
+            report(VerifiableDescriptors.CreateScoped(
+                VerifiableDescriptors.NondeterminismOrAmbientAuthority,
+                loc,
+                isCandidate,
+                ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER004_SharedState"),
+                shared));
+        }
+    }
+
+    /// <summary>Whether a declaration of <paramref name="symbol"/> carries the <c>unsafe</c> modifier.</summary>
+    private static bool IsDeclaredUnsafe(ISymbol symbol) =>
+        symbol.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is MemberDeclarationSyntax member &&
+                                                  member.Modifiers.Any(SyntaxKind.UnsafeKeyword));
 
     private static void AnalyzeProperty(SymbolAnalysisContext context)
     {
@@ -120,6 +189,18 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
                 ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER002_MutableCollection"),
                 colDisplay));
         }
+
+        if (prop.RefKind != RefKind.None)
+        {
+            context.ReportDiagnostic(VerifiableDescriptors.CreateScoped(
+                VerifiableDescriptors.HeapAliasingOrMutableState,
+                loc,
+                isCandidate,
+                ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER001_RefReturn"),
+                $"ref-returning property '{prop.ContainingType?.Name}.{prop.Name}'"));
+        }
+
+        ReportDeclaredType(context.ReportDiagnostic, prop.Type, loc, isCandidate, "property");
     }
 
     private static void AnalyzeField(SymbolAnalysisContext context)
@@ -177,6 +258,8 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
                 ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER002_MutableCollection"),
                 colDisplay));
         }
+
+        ReportDeclaredType(context.ReportDiagnostic, field.Type, loc, isCandidate, "field");
     }
 
     private static void AnalyzeMethod(SymbolAnalysisContext context)
@@ -235,6 +318,32 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
                 method.ReturnType.ToDisplayString()));
         }
 
+        // An accessor is reported with its property.
+        if (method.AssociatedSymbol is not IPropertySymbol)
+        {
+            if (method.RefKind != RefKind.None)
+            {
+                context.ReportDiagnostic(VerifiableDescriptors.CreateScoped(
+                    VerifiableDescriptors.HeapAliasingOrMutableState,
+                    loc,
+                    isCandidate,
+                    ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER001_RefReturn"),
+                    $"ref return of '{method.ContainingType?.Name}.{method.Name}'"));
+            }
+
+            ReportDeclaredType(context.ReportDiagnostic, method.ReturnType, loc, isCandidate, "return");
+        }
+
+        if (IsDeclaredUnsafe(method))
+        {
+            context.ReportDiagnostic(VerifiableDescriptors.CreateScoped(
+                VerifiableDescriptors.HeapAliasingOrMutableState,
+                loc,
+                isCandidate,
+                ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER001_Unsafe"),
+                $"unsafe method '{method.ContainingType?.Name}.{method.Name}'"));
+        }
+
         foreach (var param in method.Parameters)
         {
             var paramLoc = param.Locations.FirstOrDefault() ?? loc;
@@ -266,6 +375,11 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
                     isCandidate,
                     ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER002_MutableCollection"),
                     paramCol));
+            }
+
+            if (method.AssociatedSymbol is null)
+            {
+                ReportDeclaredType(context.ReportDiagnostic, param.Type, paramLoc, isCandidate, "parameter");
             }
         }
     }
@@ -310,6 +424,8 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
         ReportUnexportedPrecondition(context, op, isCandidate);
         ReportUntrustedOperator(context, op, isCandidate);
         ReportImplicitToString(context, op, isCandidate);
+        ReportUnsafeOperation(context, op, isCandidate);
+        ReportStaticInitialization(context, op, isCandidate);
 
         switch (op)
         {
@@ -342,6 +458,11 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
                         isCandidate,
                         ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER002_MutableCollection"),
                         localCol));
+                }
+
+                if (!op.IsImplicit)
+                {
+                    ReportDeclaredType(context.ReportDiagnostic, varDecl.Symbol.Type, op.Syntax.GetLocation(), isCandidate, "local");
                 }
                 break;
 
@@ -389,7 +510,16 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
                 break;
 
             case IObjectCreationOperation objCreate when objCreate.Type is not null:
-                if (IsNondeterministicType(objCreate.Type))
+                if (VerifiableSymbolHelpers.IsSharedStateType(objCreate.Type, out var sharedCreated))
+                {
+                    context.ReportDiagnostic(VerifiableDescriptors.CreateScoped(
+                        VerifiableDescriptors.NondeterminismOrAmbientAuthority,
+                        op.Syntax.GetLocation(),
+                        isCandidate,
+                        ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER004_SharedState"),
+                        $"new {sharedCreated}(...)"));
+                }
+                else if (IsNondeterministicType(objCreate.Type))
                 {
                     context.ReportDiagnostic(VerifiableDescriptors.CreateScoped(
                         VerifiableDescriptors.NondeterminismOrAmbientAuthority,
@@ -723,7 +853,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>A delegate type (<c>Func&lt;&gt;</c>, <c>Action&lt;&gt;</c>, ...), possibly nullable: opaque code the prover cannot see into.</summary>
-    private static bool IsDelegateType(ITypeSymbol? type)
+    internal static bool IsDelegateType(ITypeSymbol? type)
     {
         if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable &&
             nullable.TypeArguments.Length == 1)
@@ -744,7 +874,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
             "System.Threading.Tasks.ValueTask<TResult>";
     }
 
-    private static bool IsNondeterministicType(ITypeSymbol type)
+    internal static bool IsNondeterministicType(ITypeSymbol type)
     {
         var full = type.OriginalDefinition.ToDisplayString();
         return full is
@@ -984,6 +1114,65 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
         }
     }
 
+    /// <summary>An <c>unsafe</c> block, an address-of (<c>&amp;x</c>) or a call through a function pointer (#146).</summary>
+    private static void ReportUnsafeOperation(OperationBlockAnalysisContext context, IOperation op, bool isCandidate)
+    {
+        var subject = op switch
+        {
+            IBlockOperation { Syntax.Parent: UnsafeStatementSyntax } => "unsafe block",
+            IAddressOfOperation => "address-of operator `&`",
+            IFunctionPointerInvocationOperation => "call through a function pointer",
+            _ => null
+        };
+        if (subject is null)
+        {
+            return;
+        }
+
+        context.ReportDiagnostic(VerifiableDescriptors.CreateScoped(
+            VerifiableDescriptors.HeapAliasingOrMutableState,
+            op.Syntax.GetLocation(),
+            isCandidate,
+            ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER001_Unsafe"),
+            subject));
+    }
+
+    /// <summary>
+    /// Reading a static field or property of a type outside verified scope first runs that type's static constructor,
+    /// and its static field and property initializers: code nothing has checked (#146). Such a read is refused unless
+    /// that code only computes values from constants (<see cref="StaticInitialization.RunsUncheckedCode"/>). The framework's
+    /// types, verified types and constants are not affected.
+    /// </summary>
+    private static void ReportStaticInitialization(OperationBlockAnalysisContext context, IOperation op, bool isCandidate)
+    {
+        var member = op switch
+        {
+            IFieldReferenceOperation { Field: { IsStatic: true, IsConst: false } f } => (ISymbol)f,
+            IPropertyReferenceOperation { Property.IsStatic: true } p => p.Property,
+            _ => null
+        };
+        if (member?.ContainingType is not { } type ||
+            type.TypeKind == TypeKind.Enum ||
+            VerifiableSymbolHelpers.IsFrameworkNamespace(type) ||
+            VerifiableSymbolHelpers.IsConstrainedStruct(type) ||
+            VerifiableSymbolHelpers.GetScope(type) == VerificationScope.Verifiable ||
+            VerifiableSymbolHelpers.IsExemptGeneratedCode(type) ||
+            !StaticInitialization.RunsUncheckedCode(context.Compilation, type))
+        {
+            return;
+        }
+
+        var cctor = type.StaticConstructors.FirstOrDefault(c => !c.IsImplicitlyDeclared)?.Locations.FirstOrDefault(l => l.IsInSource);
+        context.ReportDiagnostic(VerifiableDescriptors.CreateScopedWithContext(
+            VerifiableDescriptors.UnverifiedCallOrDynamic,
+            op.Syntax.GetLocation(),
+            isCandidate,
+            ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER006_StaticConstructor"),
+            cctor,
+            cctor is not null ? $"The static constructor of `{type.Name}` is declared here (not `[Verifiable]`):" : null,
+            $"{type.Name}.{member.Name}"));
+    }
+
     /// <summary>The parameterless <c>ToString</c> a value of <paramref name="type"/> runs, or null when it is not known.</summary>
     private static IMethodSymbol? FindToString(ITypeSymbol type)
     {
@@ -1008,7 +1197,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
         return null;
     }
 
-    private static bool IsTrustedInvocation(IInvocationOperation inv)
+    internal static bool IsTrustedInvocation(IInvocationOperation inv)
     {
         var method = inv.TargetMethod;
         if (method.ContainingType?.SpecialType == SpecialType.System_String)

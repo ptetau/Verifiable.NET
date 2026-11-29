@@ -354,6 +354,18 @@ internal static class VerifiableDescriptors
                 $"Inside a `[Verifiable]` scope, `{subject}` mutates state in place.",
                 "In-place property or field mutation invalidates value snapshots held elsewhere in the method.",
                 "Return a new value using a non-destructive `with` expression (for example, `state = state with { Prop = newValue };`)."),
+            "VER001_RefReturn" => (
+                $"Inside a `[Verifiable]` scope, `{subject}` hands out an alias to existing storage.",
+                "A `ref` return lets the caller read and write the storage it points at, so a write through it changes a value behind the prover's back.",
+                "Return the value itself (no `ref`), and build updated copies with `with`."),
+            "VER001_Unsafe" => (
+                $"Inside a `[Verifiable]` scope, `{subject}` is unsafe code.",
+                "Pointers, function pointers and `unsafe` blocks read and write memory directly, which the prover does not follow.",
+                "Move the unsafe code to an `[Unverifiable]` shell and pass plain values into verified code."),
+            "VER001_Event" => (
+                $"Inside a `[Verifiable]` scope, `{subject}` is a field-like event: a hidden mutable delegate field.",
+                "Subscribing to the event changes the object after construction, and a record's `Equals` compares the subscribers.",
+                "Raise notifications from the outer shell: return the new state (or a list of what happened) from verified code instead."),
             "VER001_RefLocal" => (
                 $"Inside a `[Verifiable]` scope, `{subject}` creates a mutable alias to existing storage.",
                 "`ref` locals let writes through one variable silently alter another variable in the same scope.",
@@ -498,6 +510,10 @@ internal static class VerifiableDescriptors
                 "`dynamic` dispatch crosses out of the verified closed world.",
                 "Runtime dynamic binding defers method resolution and type checks until execution, making static proof impossible.",
                 "Use concrete static types or interfaces/records instead of `dynamic`."),
+            "VER006_StaticConstructor" => (
+                $"Reading `{subject}` first runs the static constructor (or the static initializers) of a type that is not `[Verifiable]`.",
+                "That code runs once, on first use, and nothing has checked it: it may throw, read the clock or the environment, or change other state.",
+                "Mark the type `[Verifiable]` so its static initialization is checked, make the member a `const`, or read it in an `[Unverifiable]` shell and pass the value in."),
             "VER006_Extern" => (
                 $"The `extern` method `{subject}` (a `[DllImport]` P/Invoke or a runtime call) cannot live inside a `[Verifiable]` cage.",
                 "An `extern` method runs native code the prover cannot see: it may read or change outside state, return a different value on each call, or fail to load.",
@@ -568,6 +584,13 @@ internal static class VerifiableDescriptors
             return (
                 $"Mutable global state `{subject}` cannot live inside a `[Verifiable]` scope.",
                 "Make the field `static readonly` / `const` if it is a constant, or pass the state explicitly as an immutable parameter.");
+        }
+
+        if (fixKind == "VER004_SharedState")
+        {
+            return (
+                $"`{subject}` holds state shared between threads or set up on first use, so it cannot live inside a `[Verifiable]` scope.",
+                "Keep locks, timers, `Lazy<T>`, `ThreadLocal<T>` and the like in the outer shell, and pass the values they hold into verified code.");
         }
 
         if (subject.IndexOf("DateTime", StringComparison.Ordinal) >= 0 ||
