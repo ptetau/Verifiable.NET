@@ -19,6 +19,9 @@ internal static class AnalysisWorkerClient
 {
     private const int StackKilobytes = 256 * 1024;
 
+    /// <summary>The largest heap limit passed to the worker; a larger memory limit means "no limit".</summary>
+    private const long MaxHeapLimit = 64L * 1024 * 1024 * 1024;
+
     private static readonly object Gate = new();
     private static Process? _worker;
     private static long _workerHeapLimit;
@@ -122,7 +125,12 @@ internal static class AnalysisWorkerClient
             UseShellExecute = false,
             CreateNoWindow = true,
         };
-        info.Environment["DOTNET_GCHeapHardLimit"] = "0x" + heapLimit.ToString("X", System.Globalization.CultureInfo.InvariantCulture);
+        // Only a real size: a test that passes long.MaxValue means "no limit", and the runtime on macOS will not start
+        // with a heap limit far beyond the machine's memory.
+        if (heapLimit <= MaxHeapLimit)
+        {
+            info.Environment["DOTNET_GCHeapHardLimit"] = "0x" + heapLimit.ToString("X", System.Globalization.CultureInfo.InvariantCulture);
+        }
         if (unix)
         {
             // The soft limit may be raised up to the hard limit; if that fails the worker simply keeps the default.
