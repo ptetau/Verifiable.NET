@@ -59,6 +59,34 @@ internal static class TvProperty
             });
     }
 
+    /// <summary>The same check over programs on immutable collections (see <see cref="TvCollGenerators"/>).</summary>
+    public static Property AgreesOnCollections(TvArith arithmetic, int inputsPerProgram = 3)
+    {
+        var one =
+            from program in TvCollGenerators.Program(arithmetic)
+            from inputs in TvCollGenerators.Inputs(program.Params, inputsPerProgram)
+            select (program, inputs);
+
+        void CheckOne((TvCollProgram program, System.Collections.Generic.IReadOnlyList<TvCollInput> inputs) c)
+        {
+            var disagreement = TvCollOracle.Check(c.program, c.inputs);
+            if (disagreement is not null)
+            {
+                throw new TranslationDisagreement(disagreement);
+            }
+        }
+
+        return Scale == 1
+            ? one.ForAll(CheckOne)
+            : one.ListOf().WithCount(Scale).ForAll(cases =>
+            {
+                foreach (var c in cases)
+                {
+                    CheckOne(c);
+                }
+            });
+    }
+
     private static void Check((TvProgram program, System.Collections.Generic.IReadOnlyList<TvInput> inputs) c)
     {
         var disagreement = TvOracle.Check(c.program, c.inputs);
