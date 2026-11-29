@@ -431,9 +431,9 @@ Nearest attribute wins: a method `[Unverifiable]` overrides a class `[Verifiable
 | `VER404` | `INVALID CLAUSE` | A `clause` is not a constant string, or is empty or contains whitespace; `Spec.Hole(Spec.Technical)` or `[Clause(Spec.Technical)]` (`Spec.Technical` is reserved for technical contracts); or the manifest itself is malformed (bad JSON, empty, whitespace or duplicate ID). Reported even without a manifest. Default severity: `Error`. |
 | `VER410` | `CONTRACT ALLOWS MORE THAN ONE RESULT` | Only with `<VerifiableRequireOneAnswer>true</VerifiableRequireOneAnswer>`. For a `[Verifiable]` method with a `Spec.Ensures`, Z3 found an input where two different results both meet the contract, so a body that passes the proof may not be the one intended. The message gives the input and the two results. Mark the method `[AnyValidResult("why")]` if several answers are really acceptable. Default severity: `Error`. See section 14. |
 | `VER411` | `COULD NOT TELL IF THE CONTRACT FIXES ONE RESULT` | Only with `VerifiableRequireOneAnswer`. Z3 could not decide, the result type cannot be compared, or the result holds a collection so the difference found may not be real. Default severity: `Warning`. |
-| `VER405` | `LOCKED CONTRACT CHANGED` | A member listed in `verifiable.lock.json` has a contract (leading `Spec.*` block, parameters, return type, constraint attributes) whose hash differs from the lock. The message names the member and clause and shows both hashes. Reported at the contract block. Default severity: `Error`. |
+| `VER405` | `LOCKED CONTRACT CHANGED` | A member listed in `verifiable.lock.json` has a contract whose hash differs from the lock: its leading `Spec.*` block, parameters, return type or constraint attributes, an attribute that changes how it is checked (`[PureAxiom]`, `[Unverifiable]`, `[AnyValidResult]`, arithmetic and scope attributes), or a helper body, constant or enum the contract reaches. The message names the member and clause and shows both hashes. Reported at the contract block. Default severity: `Error`. |
 | `VER406` | `LOCKED MEMBER MISSING` | A lock entry names a member that no longer exists in the project (renamed, moved or deleted). Reported at the entry in the lock file. Default severity: `Error`. |
-| `VER407` | `INVALID CONTRACT LOCK` | `verifiable.lock.json` is malformed: bad JSON, wrong or missing `version`, duplicate symbol, or a hash that is not `sha256:` plus 64 lowercase hex digits. Default severity: `Error`. |
+| `VER407` | `INVALID CONTRACT LOCK` | `verifiable.lock.json` is malformed: bad JSON, wrong or missing `version`, duplicate symbol, or a hash that is not `sha256:` plus 64 lowercase hex digits. A format 1 lock (written before hashes covered helpers, constants and checking attributes) is reported once with a request to rewrite it with `verifiable-query lock`. Default severity: `Error`. |
 | `VER408` | `HOLE` | A `Spec.Hole` marks a body that is not written yet. One error per hole, at the call, naming the method and the clause (with its manifest text if there is one). Always an error, in Debug and Release. The method is never proved. See section 12, Holes. |
 
 ### Integer overflow
@@ -551,14 +551,14 @@ Contracts sit at the top of the method body, so whoever fills in the body edits 
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "locked": [
     { "symbol": "M:Bookings.Schedule.Book(Bookings.Schedule,Bookings.Booking)", "hash": "sha256:9f2c...", "clause": "C3" }
   ]
 }
 ```
 
-`symbol` is the member's documentation comment ID. `hash` is `sha256:` and 64 lowercase hex digits. `clause` is optional and only used in messages. Keep the entries sorted by symbol. The file is an `AdditionalFiles` item matched by name (the NuGet package adds it from the project folder automatically). Without a lock file nothing is checked.
+`version` is `2`. `symbol` is the member's documentation comment ID. `hash` is `sha256:` and 64 lowercase hex digits. `clause` is optional and only used in messages. Keep the entries sorted by symbol. The file is an `AdditionalFiles` item matched by name (the NuGet package adds it from the project folder automatically). Without a lock file nothing is checked.
 
 **What is hashed.** The syntax is stripped of comments and whitespace and re-spaced, so reformatting or editing comments never breaks the lock, but any token change does:
 
@@ -566,13 +566,21 @@ Contracts sit at the top of the method body, so whoever fills in the body edits 
 - A property: its type and the leading contract block of each accessor.
 - A type: its `[TypeAlias]`, `[Refined]` and `[Invariant]` attributes (predicate, reason, `Clause`), the `IsValid` method of an alias or refinement, and members marked `[Invariant]`, across all parts of a partial type. `[Clause]` attributes on the type, on its record parameters and on its fields are hashed too; on a property they are part of the property's hash.
 
+A contract also means what the code it names means, so the hash covers that too, read through the compiler:
+
+- Attributes that change how the member is checked: every `Verifiable.Contracts` attribute on it (`[PureAxiom]`, `[Unverifiable]`, `[AnyValidResult]`, `[CheckedArithmetic]`, `[UncheckedArithmetic]`, `[Verifiable]`, ...), and `[Verifiable]`, `[Unverifiable]`, `[VerifiableCandidate]`, `[CheckedArithmetic]` and `[UncheckedArithmetic]` on its containing types and on the assembly.
+- Every method, operator, property or constructor of the project that the contract refers to, followed transitively (with a cycle and depth guard): its signature, its own contract block and attributes, and the body the prover expands into the contract: an expression body, a body that is the contract block and one `return`, or a getter that is one expression. A helper with a longer body is used through its contract only, so that body stays free.
+- The value of each `const` field and enum member reached, the members and values of each enum used (as a value or a parameter type), the initializer of each `static readonly` field (a `Regex` pattern), and the `[ValueTable]` rows behind a generated `For` lookup.
+
+So making a helper `=> true`, raising a limit constant, or adding `[PureAxiom]` to the locked method is `VER405`. Members that exist only in generated files, and attributes applied there, are not followed (the CLI and the build may run different generators). A type with a contract of its own (an alias, a refinement, an invariant) is locked as its own entry, not again inside each member that uses it; members of other assemblies are not followed.
+
 The method body after the contract block (including `Spec.LoopInvariant` and `Spec.Decreases`) stays free. Changing a parameter type or adding a parameter changes the documentation ID; when exactly one other overload of that name exists the build reports it as a changed contract (`VER405`), otherwise the member counts as missing (`VER406`).
 
 | Diagnostic | Meaning |
 | --- | --- |
 | `VER405` | A locked contract changed. Names the member and clause, shows expected and actual hash, points at the contract block. |
 | `VER406` | A locked member no longer exists. Points at the lock entry. |
-| `VER407` | The lock file is malformed (bad JSON, duplicate symbol, bad hash, bad version). |
+| `VER407` | The lock file is malformed (bad JSON, duplicate symbol, bad hash, bad version), or is a format 1 lock. |
 
 **The CLI.** The pipeline writes the lock after it emits code:
 
@@ -582,6 +590,8 @@ verifiable-query lock <project-or-dir> --check [--out verifiable.lock.json] [--s
 ```
 
 Without `--check` it writes the lock for every member that has a contract (sorted, deterministic, same hashes the analyzer computes). With `--symbols` (a documentation ID or display name, `*` as wildcard, repeatable) it refreshes only the matching entries and keeps the rest. Both modes print the R12 envelope (`schema` `verifiable-query/lock@1`, `command`, `status`, `exitCode`, schema in `docs/schemas/lock.v1.schema.json`) and `mode` (`write` or `check`). Writing prints `locked` (entries now in the file) and `refreshed`, with `file`, and status `proved`. With `--check` it prints `{ ..., "mode", "locked", "changed": [ { "symbol", "display", "clause", "expected", "actual", "file", "line" } ], "missing": [...], "unlocked": [...] }` and its `status` is `refuted` with exit `1` on any change or missing member (`unlocked` lists contracts not in the lock and is informational). Exit `3` (`input_error`) for a load error, a missing lock with `--check`, or a malformed lock; with `--format json` that error is the `query` error document.
+
+**Format 1 locks.** Format 2 hashes cover more than format 1 hashes did (helpers, constants, checking attributes), so the two cannot be compared. A format 1 lock gives one `VER407` (and exit `3` from `lock --check` or `lock --symbols`) instead of a `VER405` for every entry. Check that the locked contracts and the helpers they use are still the approved ones, then rewrite the whole file with `verifiable-query lock <project>`.
 
 **Limits.** The lock is only as strong as who can write it: keep `verifiable.lock.json` out of the body author's reach (for example a CODEOWNERS rule). The CLI skips generated-looking files (`.g.cs`, `<auto-generated>`) when listing members to lock. The match of `Spec.*` calls is syntactic (`Spec.Requires(...)`, `Verifiable.Contracts.Spec.Requires(...)`).
 ### Holes: bodies not written yet
