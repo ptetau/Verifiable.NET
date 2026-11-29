@@ -116,25 +116,16 @@ public sealed class VerifiableNullabilitySuppressor : DiagnosticSuppressor
                 nonDefaultImmutableArrays: nonDefaultImmArr);
             var outcome = lowerer.LowerNonNullChecks(cfg, [bodyOp], loc.SourceSpan);
 
-            // Fail closed: require at least one lowered check and zero lowering errors.
-            if (outcome.Errors.Count > 0 || outcome.Obligations.Count == 0)
+            // Fail closed: require at least one lowered check of the flagged expression and zero lowering errors.
+            if (outcome.Errors.Count > 0 || !outcome.Obligations.Any(ob => ob.Kind == "NonNullCheck"))
             {
                 continue;
             }
 
-            var allProvedNonNull = true;
-            foreach (var ob in outcome.Obligations)
-            {
-                var script = VerifiableSmtAnalyzer.BuildQueryScript(ob);
-                var z3Res = Z3SolverRunner.Execute(script, msbuildZ3Path, loc.SourceTree.FilePath);
-                if (ProofKernel.Decide(z3Res.Status) != ObligationVerdict.Proved)
-                {
-                    allProvedNonNull = false;
-                    break;
-                }
-            }
-
-            if (allProvedNonNull)
+            // The non-null goal is proved under the method's premises: a loop invariant, a callee's guarantee, the
+            // preconditions. They justify it only if the analyzer's own proof of the method holds: every obligation
+            // (the invariant on entry, the callee's precondition) proved, and premises that are not contradictory (#150).
+            if (VerifiableSmtAnalyzer.ProvesWithoutVacuity(lowerer, outcome.Obligations, msbuildZ3Path, loc.SourceTree.FilePath))
             {
                 context.ReportSuppression(Suppression.Create(descriptor, diagnostic));
             }

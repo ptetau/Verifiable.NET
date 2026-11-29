@@ -406,7 +406,7 @@ internal sealed partial class CfgSsaLowerer
             return false;
         }
         // GetEnumerator on a null collection throws (#152).
-        ThrowIfPossiblyNullSource(instance, sequence, gamma, $"'foreach' over '{instance.Syntax}'");
+        CheckSourceNotNull(instance, sequence, gamma, $"'foreach' over '{instance.Syntax}'", emitObligations);
 
         if (isImmArr)
         {

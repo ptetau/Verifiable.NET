@@ -446,12 +446,16 @@ internal sealed partial class CfgSsaLowerer
         {
             var parts = comp.Fields.Select(f => EqualityTerm($"({f.AccessorName} {l})", $"({f.AccessorName} {r})", f.Type, seen)).ToList();
             seen.Remove(type);
-            return parts.Count switch
+            var fieldsEqual = parts.Count switch
             {
                 0 => "true",
                 1 => parts[0],
                 _ => $"(and {string.Join(" ", parts)})"
             };
+            // Two references are equal when both are null, or neither is and their fields are.
+            return comp.NullConstructorName is { } nullCtor
+                ? $"(or (and (= {l} {nullCtor}) (= {r} {nullCtor})) (and (not (= {l} {nullCtor})) (not (= {r} {nullCtor})) {fieldsEqual}))"
+                : fieldsEqual;
         }
         return $"(= {l} {r})";
     }

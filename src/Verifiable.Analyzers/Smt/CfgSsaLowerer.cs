@@ -248,6 +248,11 @@ internal sealed partial class CfgSsaLowerer
 
     private Microsoft.CodeAnalysis.Text.TextSpan? _nonNullTargetSpan;
 
+    /// <summary>
+    /// Lowers the method with an extra <c>NonNullCheck</c> goal for the expression at <paramref name="targetSpan"/>.
+    /// Returns every obligation, not only that goal: the goal is proved under the method's premises, which mean
+    /// something only when the method's other obligations (loop invariants, callees' preconditions) hold too (#150).
+    /// </summary>
     public LoweringOutcome LowerNonNullChecks(
         ControlFlowGraph cfg,
         ImmutableArray<IOperation> rawOperationBlocks,
@@ -257,8 +262,7 @@ internal sealed partial class CfgSsaLowerer
         try
         {
             Lower(cfg, rawOperationBlocks);
-            var checks = _obligations.Where(ob => ob.Kind == "NonNullCheck").ToList();
-            return new LoweringOutcome(checks, _errors.ToList());
+            return new LoweringOutcome(_obligations.ToList(), _errors.ToList());
         }
         finally
         {
@@ -364,6 +368,7 @@ internal sealed partial class CfgSsaLowerer
             _decls.Add($"(declare-const {thisSmt} {sort})");
             _trackedParams.Add(("this", thisSmt));
             var thisTerm = new SmtTypedTerm(thisSmt, recvType);
+            AssumeNotNull(thisTerm, methodLoc);
             _entryThis = thisTerm;
             entryEnv.ThisOverride = thisTerm;
             if (_method.MethodKind == MethodKind.Constructor)
@@ -922,6 +927,8 @@ internal sealed partial class CfgSsaLowerer
         // 2. Havoc loop-modified variables
         var modifiedVars = CollectModifiedSymbols(loopBody);
         var loopEnv = preEnv.Clone();
+        var nonNullLoopVars = new List<ISymbol>();
+        _nonNullLoopVars[header] = nonNullLoopVars;
         var ruleChecked = new List<ISymbol>();
         foreach (var sym in modifiedVars)
         {
@@ -934,13 +941,26 @@ internal sealed partial class CfgSsaLowerer
             var carried = sym is IParameterSymbol || preEnv.Vars.ContainsKey(sym);
             if (carried && HasValidityRule(type)) ruleChecked.Add(sym);
             if (!carried) _withoutTypeRules++;
+            // A local the loop assigns may hold null whatever its declared type says (`x = y!`), so non-null is not assumed
+            // here. A non-nullable class or record local is non-null at the header when it is on entry and after each
+            // iteration: an implicit loop invariant, checked like one (#150).
+            _withoutNonNullAnnotations++;
             try
             {
                 EmitTypeAssumptions(smtVar, headerLoc);
             }
             finally
             {
+                _withoutNonNullAnnotations--;
                 if (!carried) _withoutTypeRules--;
+            }
+            if (preEnv.Vars.TryGetValue(sym, out var preValue) &&
+                (IsAnnotatedNonNullReference(type) ||
+                 (_knownNonNullTerms.Contains(preValue.Term) && IsVarDeclaredLocal(sym))))
+            {
+                nonNullLoopVars.Add(sym);
+                CheckStaysNonNull(sym, preValue, preGamma, headerLoc, "LoopInvariantEntry", "on entry");
+                AssumeNotNull(smtVar, headerLoc);
             }
         }
         _loopCarriedRuleVars[header] = ruleChecked;
@@ -1161,6 +1181,21 @@ internal sealed partial class CfgSsaLowerer
         return field is null ? null : new SmtTypedTerm($"({field.AccessorName} {self.Term})", field.Type);
     }
 
+    /// <summary>Per loop header, the non-nullable class or record locals the loop assigns (see the havoc step).</summary>
+    private readonly Dictionary<BasicBlock, List<ISymbol>> _nonNullLoopVars = new();
+
+    /// <summary>A local declared with <c>var</c>: C# gives it a nullable type whatever it holds.</summary>
+    private static bool IsVarDeclaredLocal(ISymbol sym) =>
+        sym is ILocalSymbol local && local.DeclaringSyntaxReferences.Any(r =>
+            r.GetSyntax() is VariableDeclaratorSyntax { Parent: VariableDeclarationSyntax { Type.IsVar: true } });
+
+    private void CheckStaysNonNull(ISymbol sym, SmtTypedTerm value, string gamma, Location loc, string kind, string when)
+    {
+        if (_knownNonNullTerms.Contains(value.Term) || !_types.TryGetNullTerm(value.Type, out var nullTerm)) return;
+        AddObligation(kind, $"'{sym.Name}' is not null {when}", loc, gamma, $"(not (= {value.Term} {nullTerm}))",
+            $"'{sym.Name}' has a non-nullable type, so the loop assumes it is not null on every iteration.");
+    }
+
     private void DispatchLoopBodyEdge(
         BasicBlock src,
         BasicBlock dst,
@@ -1175,6 +1210,15 @@ internal sealed partial class CfgSsaLowerer
     {
         if (ReferenceEquals(dst, header))
         {
+            if (_nonNullLoopVars.TryGetValue(header, out var nonNullVars))
+            {
+                foreach (var sym in nonNullVars)
+                {
+                    if (env.Vars.TryGetValue(sym, out var next))
+                        CheckStaysNonNull(sym, next, edgeGamma, header.BranchValue?.Syntax.GetLocation() ?? Location.None, "LoopInvariantStep", "preservation");
+                }
+            }
+
             if (_loopCarriedRuleVars.TryGetValue(header, out var carriedVars))
             {
                 foreach (var sym in carriedVars)
@@ -1822,6 +1866,15 @@ internal sealed partial class CfgSsaLowerer
                     gamma,
                     $"(not (= {result.Term} opt-none-{optId}))");
             }
+            else if (_types.TryGetNullTerm(result.Type, out var nullTerm))
+            {
+                AddObligation(
+                    "NonNullCheck",
+                    $"{op.Syntax} != null",
+                    op.Syntax.GetLocation(),
+                    gamma,
+                    $"(not (= {result.Term} {nullTerm}))");
+            }
         }
 
         return result;
@@ -1850,6 +1903,8 @@ internal sealed partial class CfgSsaLowerer
                             return new SmtTypedTerm($"opt-none-{optId}", conv.Type);
                         if (conv.Type.SpecialType == SpecialType.System_String)
                             return new SmtTypedTerm("str-null", conv.Type);
+                        if (_types.TryGetNullTerm(conv.Type, out var modelledNull))
+                            return new SmtTypedTerm(modelledNull, conv.Type);
                         if (inCoalesce)
                             throw new ContractLoweringException($"No SMT null representation for '{conv.Type}'.");
                         if (conv.Type.IsReferenceType)
@@ -2188,6 +2243,7 @@ internal sealed partial class CfgSsaLowerer
                 {
                     var ssa = BindSsaValue("obj", withed);
                     AddAssertion($"(not (= {ssa.Term} {GetOrDeclareNullRefTerm(withed.Type)}))", "NonNullCtor", ssa.Term, withOp.Syntax.GetLocation());
+                    _knownNonNullTerms.Add(ssa.Term);
                     return ssa;
                 }
                 return withed;
@@ -2202,6 +2258,7 @@ internal sealed partial class CfgSsaLowerer
                 {
                     var ssa = BindSsaValue("obj", created);
                     AddAssertion($"(not (= {ssa.Term} {GetOrDeclareNullRefTerm(created.Type)}))", "NonNullCtor", ssa.Term, objCreate.Syntax.GetLocation());
+                    _knownNonNullTerms.Add(ssa.Term);
                     return ssa;
                 }
                 return created;
@@ -2236,6 +2293,8 @@ internal sealed partial class CfgSsaLowerer
             return $"(= {value.Term} opt-none-{id})";
         if (value.Type.SpecialType == SpecialType.System_String)
             return $"(= {value.Term} str-null)";
+        if (_types.TryGetNullTerm(value.Type, out var nullTerm))
+            return $"(= {value.Term} {nullTerm})";
         throw new ContractLoweringException($"No SMT null representation for '{value.Type}'.");
     }
 
@@ -2638,6 +2697,8 @@ internal sealed partial class CfgSsaLowerer
             }
             else if (SymbolEqualityComparer.Default.Equals(matched, subject.Type))
             {
+                if (_types.TryGetNullTerm(subject.Type, out var subjectNull))
+                    return $"(not (= {subject.Term} {subjectNull}))";
                 if (subject.Type.IsReferenceType && subject.Type.NullableAnnotation == NullableAnnotation.Annotated)
                 {
                     throw new ContractLoweringException($"Type pattern '{pattern.Syntax}' on possibly-null '{subject.Type.Name}' is not modeled; check for null first.");
@@ -2670,6 +2731,11 @@ internal sealed partial class CfgSsaLowerer
         {
             clauses.Add($"(not (= {subject.Term} opt-none-{optId}))");
             target = new SmtTypedTerm($"(opt-val-{optId} {subject.Term})", innerType!);
+        }
+        else if (_types.TryGetNullTerm(subject.Type, out var subjectNull))
+        {
+            // A property pattern never matches null.
+            clauses.Add($"(not (= {subject.Term} {subjectNull}))");
         }
 
         if (recPat.DeclaredSymbol is ILocalSymbol locSym)
@@ -2808,6 +2874,7 @@ internal sealed partial class CfgSsaLowerer
                     if (!_staticReadonlyFields.TryGetValue(backing, out var cachedProp))
                     {
                         cachedProp = BindSsaValue("sprop", new SmtTypedTerm(_types.GetDefaultTerm(prop.Type), prop.Type), isFreshFreeSymbol: true);
+                        AssumeAnnotatedNotNull(cachedProp, propRef.Syntax.GetLocation());
                         if (backing.IsReadOnly) _staticReadonlyFields[backing] = cachedProp;
                     }
                     return cachedProp;
@@ -2838,11 +2905,7 @@ internal sealed partial class CfgSsaLowerer
         {
             var recv = LowerExpression(propRef.Instance, gamma, env, emitObligations, inlineDepth);
             ThrowIfOpenSequence(recv.Type, $"'{propRef.Syntax}'");
-            if (recv.Type.IsReferenceType && recv.Type.SpecialType != SpecialType.System_String &&
-                IsMaybeNullOperand(propRef.Instance) && !IsNullGuardedInGamma(gamma, recv.Term))
-            {
-                throw new ContractLoweringException($"Member access '{propRef.Syntax}' on possibly-null '{recv.Type.Name}' is not modeled; check for null first.");
-            }
+            CheckReceiverNotNull(recv, propRef.Instance, propRef.Syntax, "Member access", gamma, emitObligations);
             if (_types.TryGetSequenceInfo(recv.Type, out _, out _, out _, out var isImmArr) &&
                 isImmArr && prop.Name is "Length" or "Count" or "IsEmpty" && ChecksThrowingOperations(emitObligations))
             {
@@ -2898,8 +2961,57 @@ internal sealed partial class CfgSsaLowerer
             .FirstOrDefault(f => f.IsStatic && SymbolEqualityComparer.Default.Equals(f.AssociatedSymbol, prop));
     }
 
-    private static bool IsNullGuardedInGamma(string gamma, string term) =>
-        gamma != "true" && gamma.IndexOf(term, StringComparison.Ordinal) >= 0;
+    /// <summary>Terms known to be non-null objects: built here, or trusted on entry. No obligation is needed for them.</summary>
+    private readonly HashSet<string> _knownNonNullTerms = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Reading a member of, calling a method on, or copying (<c>with</c>) a null reference throws, so the receiver must be
+    /// proved non-null under the path condition, like any other check (#150). A class or record is modelled with a null
+    /// case of its own, so the check is made whatever the receiver's static annotation says (<c>x!</c> only silences the
+    /// compiler). Other reference types (collections, arrays) have no null case: for them a receiver that the nullable
+    /// annotations say may be null is checked against the null constant, and others are trusted.
+    /// </summary>
+    private void CheckReceiverNotNull(SmtTypedTerm recv, IOperation? instance, SyntaxNode at, string what, string gamma, bool emitObligations)
+    {
+        if (!recv.Type.IsReferenceType || recv.Type.SpecialType == SpecialType.System_String || _knownNonNullTerms.Contains(recv.Term))
+            return;
+        if (instance is IInstanceReferenceOperation)
+            return; // `this` is never null; an inlined body's receiver was checked where it was read.
+        if (IsNonNullElementRead(instance))
+            return; // An element of a non-nullable element type is assumed non-null where it is read (see EmitOnDemandElementAssumptions).
+
+        // A reference or boxing conversion keeps the operand's term (see ConvertTo), so its null case is the operand's.
+        var valueType = recv.Type;
+        for (var op = instance;
+             op is IConversionOperation { Conversion.IsUserDefined: false, Type.IsReferenceType: true } conv && conv.Operand.Type is { } operandType;
+             op = conv.Operand)
+        {
+            if (_types.GetSort(operandType) == _types.GetSort(valueType)) break;
+            valueType = operandType;
+        }
+        if (valueType.IsValueType && valueType.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T)
+            return; // A boxed struct is never null.
+
+        string nullTerm;
+        if (_types.TryGetNullTerm(valueType, out var modelledNull))
+        {
+            nullTerm = modelledNull;
+        }
+        else if (instance is not null && IsMaybeNullOperand(instance))
+        {
+            nullTerm = GetOrDeclareNullRefTerm(recv.Type);
+        }
+        else
+        {
+            return;
+        }
+
+        if (ChecksThrowingOperations(emitObligations))
+        {
+            EmitSafetyObligation("Precondition", $"Receiver must be non-null for '{at}'", at.GetLocation(), gamma,
+                $"(not (= {recv.Term} {nullTerm}))", $"{what} '{at}' throws when the receiver is null.");
+        }
+    }
 
     private SmtTypedTerm LowerFieldReference(
         IFieldReferenceOperation fieldRef,
@@ -2946,6 +3058,7 @@ internal sealed partial class CfgSsaLowerer
                 if (!_staticReadonlyFields.TryGetValue(field, out var cached))
                 {
                     cached = BindSsaValue("fld", new SmtTypedTerm(_types.GetDefaultTerm(field.Type), field.Type), isFreshFreeSymbol: true);
+                    AssumeAnnotatedNotNull(cached, fieldRef.Syntax.GetLocation());
                     _staticReadonlyFields[field] = cached;
                 }
                 return cached;
@@ -2954,11 +3067,31 @@ internal sealed partial class CfgSsaLowerer
         }
 
         var recv = LowerExpression(fieldRef.Instance, gamma, env, emitObligations, inlineDepth);
+        CheckReceiverNotNull(recv, fieldRef.Instance, fieldRef.Syntax, "Field access", gamma, emitObligations);
         return ResolveMemberAccess(recv, field.Name, emitObligations, inlineDepth, gamma);
     }
 
     private SmtTypedTerm ResolveMemberAccess(SmtTypedTerm receiver, string memberName, bool emitObligations, int inlineDepth, string gamma = "true")
     {
+        // A virtual or abstract property (a stored auto-property too) may be overridden: what is read is known only when
+        // the receiver's type is a sealed class or a struct (#150). Otherwise each read is a fresh value of its type that
+        // nothing is known about, as for a computed property of another assembly; its body and contract are not used.
+        if (!IsExactType(receiver.Type))
+        {
+            for (var t = receiver.Type; t is not null; t = t.BaseType)
+            {
+                if (t.GetMembers(memberName).OfType<IPropertySymbol>().FirstOrDefault() is { } declared)
+                {
+                    if (IsOverridable(declared))
+                    {
+                        return BindSsaValue("virt_" + SmtTypeSystem.SymbolPart(declared.Name),
+                            new SmtTypedTerm(_types.GetDefaultTerm(declared.Type), declared.Type), isFreshFreeSymbol: true);
+                    }
+                    break;
+                }
+            }
+        }
+
         if (_translator.TryTranslateMemberOnReceiver(receiver, memberName) is { } direct)
         {
             if (memberName == "Length" && receiver.Type.SpecialType == SpecialType.System_String &&
@@ -3034,12 +3167,8 @@ internal sealed partial class CfgSsaLowerer
                     : $"'with' on '{shown}' is not modelled: its base record '{own.Name}' declares its own copy constructor, which may change the copied fields.");
             }
         }
-        if (IsMaybeNullOperand(inv.Instance!))
-        {
-            throw new ContractLoweringException(
-                $"'with' on a possibly-null '{shown}' is not modelled: a null receiver throws. Check it for null first.");
-        }
         var recv = LowerExpression(inv.Instance!, gamma, env, emitObligations, inlineDepth);
+        CheckReceiverNotNull(recv, inv.Instance, inv.Syntax, "'with'", gamma, emitObligations);
         if (!_types.TryGetComposite(type, out _))
         {
             throw new ContractLoweringException($"'with' on '{shown}' is not modelled.");
@@ -3138,6 +3267,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         var baseVal = LowerExpression(withOp.Operand, gamma, env, emitObligations, inlineDepth);
+        CheckReceiverNotNull(baseVal, withOp.Operand, withOp.Syntax, "'with'", gamma, emitObligations);
         if (!_types.TryGetComposite(withOp.Type!, out var comp))
         {
             return baseVal;
@@ -3598,6 +3728,10 @@ internal sealed partial class CfgSsaLowerer
         }
 
         var recvTerm = inv.Instance is not null ? LowerExpression(inv.Instance, gamma, env, emitObligations, inlineDepth) : null;
+        if (recvTerm is not null && _types.TryGetNullTerm(recvTerm.Type, out _))
+        {
+            CheckReceiverNotNull(recvTerm, inv.Instance, inv.Syntax, "Call", gamma, emitObligations);
+        }
         if (recvTerm is not null) ThrowIfOpenSequence(recvTerm.Type, $"'{inv.Syntax}'");
         // A comparer of the caller's choosing decides which keys are equal; the model only knows the default (#152).
         if (containing?.ContainingNamespace?.ToDisplayString() is "System.Collections.Immutable" or "System.Linq" &&
@@ -3695,7 +3829,7 @@ internal sealed partial class CfgSsaLowerer
             var dictType = dictArgOp.Type ?? argValues[0].Type;
             if (_types.TryGetDictionaryInfo(dictType, out _, out var extDictId, out var extKType, out var extVType))
             {
-                ThrowIfPossiblyNullSource(dictArgOp, argValues[0], gamma, $"'{inv.Syntax}'");
+                CheckSourceNotNull(dictArgOp, argValues[0], gamma, $"'{inv.Syntax}'", emitObligations);
                 ThrowIfKeyEqualityUnmodeled(extKType!, $"Looking up a key in '{inv.Syntax}'");
                 var dictRecv = argValues[0];
                 var k = _translator.ConvertTo(argValues[1], extKType!);
@@ -3985,18 +4119,28 @@ internal sealed partial class CfgSsaLowerer
                 : $"(= {l} {r})", _compilation.GetSpecialType(SpecialType.System_Boolean));
         }
 
-        if (inv.Instance is not null && recvTerm is not null &&
-            recvTerm.Type.IsReferenceType && recvTerm.Type.SpecialType != SpecialType.System_String &&
-            IsMaybeNullOperand(inv.Instance) && !IsNullGuardedInGamma(gamma, recvTerm.Term))
+        if (inv.Instance is not null && recvTerm is not null && !_types.TryGetNullTerm(recvTerm.Type, out _))
         {
-            throw new ContractLoweringException($"Call '{inv.Syntax}' on possibly-null '{recvTerm.Type.Name}' is not modeled; check for null first.");
+            CheckReceiverNotNull(recvTerm, inv.Instance, inv.Syntax, "Call", gamma, emitObligations);
         }
 
-        if (inv.IsVirtual && !method.IsSealed &&
-            (inv.Instance?.Type is null || (!inv.Instance.Type.IsSealed && !inv.Instance.Type.IsValueType)))
+        if (inv.Instance is not null && !method.IsStatic && inv.IsVirtual)
         {
-            throw new ContractLoweringException(
-                $"Virtual call to '{method.ContainingType?.Name}.{method.Name}' on unsealed type '{inv.Instance?.Type?.Name ?? method.ContainingType?.Name}' cannot be verified: a non-[Verifiable] subclass may override it. Seal the type or method.");
+            // A virtual call runs the receiver's implementation. It is known only when the receiver's type is: a sealed
+            // class or a struct, seen through any reference or boxing conversion. A type parameter is never known,
+            // even with `where T : struct` (#150): any struct may implement the interface its own way.
+            var exactType = ExactReceiverType(inv.Instance, out var exactSeen);
+            if (exactType is null)
+            {
+                var shown = inv.Instance.Type is ITypeParameterSymbol tp ? $"type parameter '{tp.Name}'" : $"unsealed type '{inv.Instance.Type?.Name ?? method.ContainingType?.Name}'";
+                throw new ContractLoweringException(
+                    $"Virtual call to '{method.ContainingType?.Name}.{method.Name}' on {shown} cannot be verified: a non-[Verifiable] subclass or implementation may override it. Seal the type or method.");
+            }
+            if (ExactImplementation(exactType, method) is { } impl && !SymbolEqualityComparer.Default.Equals(impl, method))
+            {
+                method = impl;
+                if (recvTerm is not null && exactSeen) recvTerm = new SmtTypedTerm(recvTerm.Term, exactType);
+            }
         }
 
         if (!_expandingCalls.Add(method.OriginalDefinition))
@@ -4418,9 +4562,105 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private int _withoutTypeRules;
 
+    /// <summary>While positive, <see cref="EmitTypeAssumptions"/> does not assume non-nullable references are non-null.</summary>
+    private int _withoutNonNullAnnotations;
+
+    /// <summary>Can a derived type or an implementation replace this member? (Interface members are virtual or abstract.)</summary>
+    private static bool IsOverridable(ISymbol member) =>
+        !member.IsStatic && !member.IsSealed &&
+        (member.IsVirtual || member.IsAbstract || member.IsOverride || member.ContainingType?.TypeKind == TypeKind.Interface);
+
+    private static bool IsExactType(ITypeSymbol? type) =>
+        type is not null and not ITypeParameterSymbol && type.TypeKind != TypeKind.Interface && (type.IsSealed || type.IsValueType);
+
+    /// <summary>
+    /// The receiver's type when no other implementation can run: a sealed class or a struct, looked for through reference
+    /// and boxing conversions (which keep the operand's term). <paramref name="throughConversion"/> is true when it was
+    /// found under a conversion. Null when the type that runs is not known.
+    /// </summary>
+    private ITypeSymbol? ExactReceiverType(IOperation instance, out bool throughConversion)
+    {
+        throughConversion = false;
+        var op = instance;
+        while (true)
+        {
+            if (IsExactType(op.Type)) return op.Type;
+            if (op is IConversionOperation { Conversion.IsUserDefined: false, Type.IsReferenceType: true } conv &&
+                conv.Operand.Type is { } operandType && _types.GetSort(operandType) != _types.GetSort(conv.Type!))
+            {
+                throughConversion = true;
+                op = conv.Operand;
+                continue;
+            }
+            if (op is IParenthesizedOperation paren)
+            {
+                op = paren.Operand;
+                continue;
+            }
+            return null;
+        }
+    }
+
+    /// <summary>The member of <paramref name="exactType"/> that runs for <paramref name="member"/>: its implementation or most-derived override.</summary>
+    private static T? ExactImplementation<T>(ITypeSymbol exactType, T member) where T : class, ISymbol
+    {
+        if (member.ContainingType?.TypeKind == TypeKind.Interface)
+            return exactType.FindImplementationForInterfaceMember(member) as T;
+        for (var t = exactType; t is not null; t = t.BaseType)
+        {
+            foreach (var candidate in t.GetMembers(member.Name).OfType<T>())
+            {
+                for (ISymbol? m = candidate; m is not null; m = m switch { IMethodSymbol ms => ms.OverriddenMethod, IPropertySymbol ps => ps.OverriddenProperty, _ => null })
+                {
+                    if (SymbolEqualityComparer.Default.Equals(m.OriginalDefinition, member.OriginalDefinition)) return candidate;
+                }
+            }
+        }
+        return null;
+    }
+
+    private bool IsNonNullElementRead(IOperation? op)
+    {
+        while (op is IConversionOperation { IsImplicit: true } or IParenthesizedOperation)
+            op = op is IConversionOperation conv ? conv.Operand : ((IParenthesizedOperation)op).Operand;
+        return op is IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { Type: { } seqType } } elem &&
+               _types.TryGetSequenceInfo(seqType, out _, out _, out _, out _) && elem.Type is { } elemType &&
+               IsAnnotatedNonNullReference(elemType);
+    }
+
+    /// <summary>A class or record type (modelled with a null case) that the nullable annotations say is not null.</summary>
+    private bool IsAnnotatedNonNullReference(ITypeSymbol type) =>
+        type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.NotAnnotated && _types.TryGetNullTerm(type, out _);
+
+    /// <summary>
+    /// A static field or auto-property is known only to have its type (#145), but a non-nullable class type says it is
+    /// not null, as for parameters and fields (#150); its other rules are not assumed.
+    /// </summary>
+    private void AssumeAnnotatedNotNull(SmtTypedTerm value, Location loc)
+    {
+        if (IsAnnotatedNonNullReference(value.Type)) AssumeNotNull(value, loc);
+    }
+
+    private void AssumeNotNull(SmtTypedTerm value, Location loc)
+    {
+        if (_types.TryGetNullTerm(value.Type, out var nullTerm))
+        {
+            AddAssertion($"(not (= {value.Term} {nullTerm}))", "NonNullReference", $"{value.Type.Name} is not null", loc);
+            _knownNonNullTerms.Add(value.Term);
+        }
+    }
+
     private void EmitTypeAssumptionsCore(SmtTypedTerm value, Location loc)
     {
         if (AssumeIntegralRange(value, loc)) return;
+
+        // A value that comes in from outside (a parameter, a field of one, a call's result) with a non-nullable reference
+        // type is taken to be non-null, as the nullable annotations say (#150). A constructor's own object is excluded:
+        // its fields are still null until it stores them.
+        if (IsAnnotatedNonNullReference(value.Type) && _withoutTypeRules == 0 && _withoutNonNullAnnotations == 0)
+        {
+            AssumeNotNull(value, loc);
+        }
 
         if (value.Type.SpecialType == SpecialType.System_String)
         {
@@ -4664,6 +4904,12 @@ internal sealed partial class CfgSsaLowerer
 
         if (TryEmitNullableOnDemandAssumptions(guardCond, element, loc)) return;
 
+        // An element or field of a non-nullable class or record type is not null, as its annotation says (#150).
+        if (IsAnnotatedNonNullReference(element.Type) && _types.TryGetNullTerm(element.Type, out var elementNull))
+        {
+            AddAssertion($"(=> {guardCond} (not (= {element.Term} {elementNull})))", "NonNullReference", $"{element.Type.Name} is not null", loc);
+        }
+
         if (_types.TryGetSequenceInfo(element.Type, out _, out var elSeqId, out var elElemType, out var elIsImmArr))
         {
             EmitSequenceElementAssumptions(element, elSeqId, elElemType!, guardCond, loc);
@@ -4889,6 +5135,7 @@ internal sealed partial class CfgSsaLowerer
     {
         var type = _method.ContainingType;
         var fresh = BindSsaValue("this_unknown", new SmtTypedTerm(_types.GetDefaultTerm(type), type), isFreshFreeSymbol: true);
+        AssumeNotNull(fresh, _method.Locations.FirstOrDefault() ?? Location.None);
         _withoutTypeRules++;
         try
         {
@@ -5044,6 +5291,7 @@ internal sealed partial class CfgSsaLowerer
                 PropagateDecimalShape(value.Term, name);
             else if (SmtFloat.IsFloatSort(sort))
                 PropagateExactFloatOfInteger(value.Term, name);
+            if (_knownNonNullTerms.Contains(value.Term)) _knownNonNullTerms.Add(name);
             // A name for a collection whose elements keep their rules names the same collection.
             if (_trustedContainers.Contains(value.Term)) _trustedContainers.Add(name);
         }
@@ -5052,6 +5300,14 @@ internal sealed partial class CfgSsaLowerer
 
     private string GetOrDeclareNullRefTerm(ITypeSymbol type)
     {
+        // A modelled reference type has a null case of its own, distinct from every object (#150).
+        if (_types.TryGetNullTerm(type, out var nullTerm))
+        {
+            return nullTerm;
+        }
+
+        // Other reference types (arrays, type parameters) have an unbounded Int sort, so a constant cannot be forced
+        // onto a value that something else needs.
         var sort = _types.GetSort(type);
         var name = $"null_ref_{SmtTypeSystem.SymbolPart(sort)}";
         if (_declaredNullRefs.Add(name))

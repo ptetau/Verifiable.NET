@@ -79,16 +79,19 @@ internal sealed partial class CfgSsaLowerer
 
     /// <summary>
     /// A LINQ source (or a <c>foreach</c> collection, or the dictionary of an extension call) that may be null: the call
-    /// throws <c>ArgumentNullException</c> (#152), so it is refused unless the path has checked it, like a member access.
+    /// throws <c>ArgumentNullException</c> (#152), so the source must be proved non-null under the path condition, like
+    /// a member access (#150: no longer by looking for its name in the path condition).
     /// </summary>
-    private static void ThrowIfPossiblyNullSource(IOperation source, SmtTypedTerm value, string gamma, string what)
+    private void CheckSourceNotNull(IOperation source, SmtTypedTerm value, string gamma, string what, bool emitObligations)
     {
         var op = source;
         while (op is IArgumentOperation arg) op = arg.Value;
         if (value.Type.IsReferenceType && value.Type.SpecialType != SpecialType.System_String &&
-            IsMaybeNullOperand(op) && !IsNullGuardedInGamma(gamma, value.Term))
+            IsMaybeNullOperand(op) && ChecksThrowingOperations(emitObligations))
         {
-            throw new ContractLoweringException($"{what} on a possibly-null '{value.Type.Name}' is not modeled: a null source throws. Check it for null first.");
+            var nullTerm = _types.TryGetNullTerm(value.Type, out var modelled) ? modelled : GetOrDeclareNullRefTerm(value.Type);
+            EmitSafetyObligation("Precondition", $"Source must be non-null for {what}", op.Syntax.GetLocation(), gamma,
+                $"(not (= {value.Term} {nullTerm}))", $"{what} on a possibly-null '{value.Type.Name}' throws when it is null.");
         }
     }
 

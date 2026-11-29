@@ -22,6 +22,12 @@ internal sealed record SmtCompositeInfo(
 {
     /// <summary>The sort each field was declared with. A field whose type was still being declared (a cycle) is <c>Int</c>.</summary>
     public IReadOnlyList<string> FieldSorts { get; init; } = Array.Empty<string>();
+
+    /// <summary>
+    /// For a reference type, the datatype's second, field-less constructor that stands for <c>null</c>. It is a case of
+    /// its own, so <c>null</c> is never equal to a value that a constructor builds, however few values the type has.
+    /// </summary>
+    public string? NullConstructorName { get; init; }
 }
 
 internal sealed class SmtTypeSystem
@@ -204,16 +210,20 @@ internal sealed class SmtTypeSystem
                     fieldDecls.Append($" ({f.AccessorName} {fSort})");
                 }
 
+                // A reference type's values are its objects plus null, which gets its own constructor (#150): as a
+                // constant of the object sort, null had to equal one of the objects when the type has few of them.
+                var nullCtor = composite.IsReferenceType ? $"null-{dtSort}" : null;
+                var nullDecl = nullCtor is null ? "" : $" ({nullCtor})";
                 if (fields.Count == 0)
                 {
-                    _declarations.Add($"(declare-datatype {dtSort} (({ctorName})))");
+                    _declarations.Add($"(declare-datatype {dtSort} (({ctorName}){nullDecl}))");
                 }
                 else
                 {
-                    _declarations.Add($"(declare-datatype {dtSort} (({ctorName}{fieldDecls})))");
+                    _declarations.Add($"(declare-datatype {dtSort} (({ctorName}{fieldDecls}){nullDecl}))");
                 }
 
-                var info = new SmtCompositeInfo(dtSort, ctorName, fields, composite) { FieldSorts = fieldSorts };
+                var info = new SmtCompositeInfo(dtSort, ctorName, fields, composite) { FieldSorts = fieldSorts, NullConstructorName = nullCtor };
                 _compositesBySort[dtSort] = info;
                 return Cache(type, dtSort);
             }
@@ -246,6 +256,19 @@ internal sealed class SmtTypeSystem
         GetSort(type);
         if (TryGetNullableInfo(type, out _, out _, out var inner)) return ContainsFloatingPoint(inner!, seen);
         return TryGetComposite(type, out var comp) && comp is not null && comp.Fields.Any(f => ContainsFloatingPoint(f.Type, seen));
+    }
+
+    /// <summary>The term for <c>null</c> of a modelled reference type (a composite): its null constructor.</summary>
+    public bool TryGetNullTerm(ITypeSymbol type, out string nullTerm)
+    {
+        if (type.IsReferenceType && TryGetComposite(type, out var info) && info!.NullConstructorName is { } name)
+        {
+            nullTerm = name;
+            return true;
+        }
+
+        nullTerm = "";
+        return false;
     }
 
     public bool TryGetDictionaryInfo(ITypeSymbol type, out string sortName, out int id, out ITypeSymbol? keyType, out ITypeSymbol? valType)
@@ -388,6 +411,12 @@ internal sealed class SmtTypeSystem
 
         if (_compositesBySort.TryGetValue(sort, out var comp))
         {
+            // The default of a reference type is null.
+            if (comp.NullConstructorName is { } nullCtor)
+            {
+                return nullCtor;
+            }
+
             if (comp.Fields.Count == 0)
             {
                 return comp.ConstructorName;

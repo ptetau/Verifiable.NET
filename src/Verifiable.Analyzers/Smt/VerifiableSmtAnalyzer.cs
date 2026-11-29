@@ -140,7 +140,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
                     ReportOneAnswer(opCtx, method, msbuildZ3Path, closedEnums, globalNonDefaultImmArr);
                 }
 
-                if (!initializer && method.IsOverride &&
+                if (!initializer && (method.IsOverride || method.ContainingType?.AllInterfaces.Length > 0) &&
                     CfgSsaLowerer.FindContractedOverriddenMethod(opCtx.Compilation, method) is { } contractedBase)
                 {
                     opCtx.ReportDiagnostic(OverrideOfContractedMethodError(method, contractedBase));
@@ -571,24 +571,8 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
         /// </summary>
         public void CheckCalleeGuarantees(CfgSsaLowerer lowerer)
         {
-            var guarantees = lowerer.CalleeGuarantees;
-            for (var i = 0; i < guarantees.Count; i++)
+            foreach (var (i, g, verdict) in ClassifyCalleeGuarantees(lowerer, Run))
             {
-                var g = guarantees[i];
-
-                // Only goals emitted after the guarantee can rely on it.
-                if (g.ObligationsBefore >= lowerer.ObligationCount) continue;
-
-                // An unconditional guarantee is part of the premise set that was just shown to hold.
-                if (g.Context == "true") continue;
-
-                var prefix = lowerer.PremisePrefix(g.AssertionsBefore);
-                var withGuarantee = Run(VacuityKernel.GuaranteeQuery(prefix, g.Context, g.Guarantee));
-                var withoutGuarantee = VacuityKernel.NeedsReachabilityCheck(withGuarantee)
-                    ? Run(VacuityKernel.ReachabilityQuery(prefix, g.Context))
-                    : withGuarantee;
-
-                var verdict = VacuityKernel.ClassifyGuarantee(withGuarantee, withoutGuarantee);
                 if (verdict == GuaranteeVerdict.Impossible)
                 {
                     ReportImpossibleGuarantee(i, g);
@@ -729,6 +713,63 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
             VerifiableSmtAnalyzer.ExplainConflict(namedScript, _tracking!.Premises, msbuildZ3Path, sourceFilePath);
     }
 
+    /// <summary>
+    /// The verdict on each callee guarantee that a later goal can rely on, checked against the assumptions made before
+    /// it. Only meaningful once the method's premises as a whole are known to hold.
+    /// </summary>
+    private static IEnumerable<(int Index, CalleeGuarantee Guarantee, GuaranteeVerdict Verdict)> ClassifyCalleeGuarantees(
+        CfgSsaLowerer lowerer, Func<string, SmtStatus> run)
+    {
+        var guarantees = lowerer.CalleeGuarantees;
+        for (var i = 0; i < guarantees.Count; i++)
+        {
+            var g = guarantees[i];
+
+            // Only goals emitted after the guarantee can rely on it.
+            if (g.ObligationsBefore >= lowerer.ObligationCount) continue;
+
+            // An unconditional guarantee is part of the premise set that was just shown to hold.
+            if (g.Context == "true") continue;
+
+            var prefix = lowerer.PremisePrefix(g.AssertionsBefore);
+            var withGuarantee = run(VacuityKernel.GuaranteeQuery(prefix, g.Context, g.Guarantee));
+            var withoutGuarantee = VacuityKernel.NeedsReachabilityCheck(withGuarantee)
+                ? run(VacuityKernel.ReachabilityQuery(prefix, g.Context))
+                : withGuarantee;
+
+            yield return (i, g, VacuityKernel.ClassifyGuarantee(withGuarantee, withoutGuarantee));
+        }
+    }
+
+    /// <summary>
+    /// The analyzer's verdict on a lowered method, without reporting anything: true only when every obligation is
+    /// proved, the premises can all hold at once, and every callee guarantee a goal relies on can hold where it is
+    /// assumed. This is the check that makes the analyzer report nothing for a method; the nullability suppressor
+    /// uses it so that a warning is hidden only by a proof the analyzer accepts (#150).
+    /// </summary>
+    internal static bool ProvesWithoutVacuity(
+        CfgSsaLowerer lowerer,
+        IReadOnlyList<ProofObligation> obligations,
+        string? msbuildZ3Path,
+        string? sourceFilePath)
+    {
+        if (obligations.Count == 0) return false;
+
+        foreach (var ob in obligations)
+        {
+            var result = Z3SolverRunner.Execute(BuildQueryScript(ob), msbuildZ3Path, sourceFilePath);
+            if (ProofKernel.Decide(result.Status) != ObligationVerdict.Proved) return false;
+        }
+
+        // Assertions only accumulate, so the longest preamble holds every premise of the method.
+        var allPremises = obligations.OrderByDescending(o => o.ScriptPreamble.Length).First().ScriptPreamble;
+        var premises = RunPremiseCheck(allPremises, msbuildZ3Path, sourceFilePath);
+        if (premises != SmtStatus.Sat) return false;
+
+        return ClassifyCalleeGuarantees(lowerer, script => RunPremiseCheck(script, msbuildZ3Path, sourceFilePath))
+            .All(c => c.Verdict is GuaranteeVerdict.CanHold or GuaranteeVerdict.Unreachable);
+    }
+
     /// <summary>Runs one premise check with the short timeout. Undecided scripts are remembered and not retried.</summary>
     internal static SmtStatus RunPremiseCheck(string script, string? msbuildZ3Path, string? sourceFilePath)
     {
@@ -789,13 +830,16 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
         var display = $"{method.ContainingType?.Name}.{method.Name}";
         var baseDisplay = $"{baseMethod.ContainingType?.Name}.{baseMethod.Name}";
         var loc = method.Locations.FirstOrDefault(l => l.IsInSource) ?? Location.None;
+        var verb = baseMethod.ContainingType?.TypeKind == TypeKind.Interface ? "implements" : "overrides";
         var elm = ElmDiagnosticFormatter.Format(
             "OVERRIDE OF A CONTRACTED METHOD",
             loc,
-            $"`{display}` overrides `{baseDisplay}`, which has `Spec.Requires`/`Spec.Ensures`, and an override is not checked against the base contracts.",
+            $"`{display}` {verb} `{baseDisplay}`, which has `Spec.Requires`/`Spec.Ensures`, and an override or implementation is not checked against those contracts.",
             explanation: "A caller that holds the base type is proved against the base method's contracts, but the call runs the override. If the override breaks the promise, the proof is wrong.",
-            fixHint: $"Do not override `{baseDisplay}` in `[Verifiable]` code. Make the contracted method non-virtual (or `sealed`), or move the varying behaviour into a separate method that has no contracts of its own.",
-            summary: $"{display} overrides contracted {baseDisplay}; overrides are not checked against base contracts. Do not override it.");
+            fixHint: verb == "implements"
+                ? $"Do not implement `{baseDisplay}` in `[Verifiable]` code: keep the interface's default method, or move its contract to a method of the type."
+                : $"Do not override `{baseDisplay}` in `[Verifiable]` code. Make the contracted method non-virtual (or `sealed`), or move the varying behaviour into a separate method that has no contracts of its own.",
+            summary: $"{display} {verb} contracted {baseDisplay}; it is not checked against those contracts. Do not {(verb == "implements" ? "implement" : "override")} it.");
         return Diagnostic.Create(VerifiableDescriptors.InvalidContractExpression, loc, elm);
     }
 

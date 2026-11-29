@@ -251,7 +251,7 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private void EmitSequenceElementAssumptions(SmtTypedTerm seq, int seqId, ITypeSymbol elemType, string? guardCond, Location loc)
     {
-        if (!HasValidityRule(elemType)) return;
+        if (!(HasValidityRule(elemType) || IsAnnotatedNonNullReference(elemType))) return;
         var idx = $"__ver_va_{++_quantifierCounter}";
         var inRange = $"(and (>= {idx} 0) (< {idx} (seq_count_{seqId} {seq.Term})))";
         EmitQuantifiedAssumptions(seq, idx, "Int",
