@@ -1,0 +1,338 @@
+using System;
+using System.Linq;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Operations;
+
+namespace Verifiable.Analyzers.Bcl;
+
+// The one trust decision for framework (BCL) members (#131, step A3). The gatekeeper (VerifiableSymbolHelpers.IsTrustedPureMethod,
+// IsTrustedPropertyGetter, IsModelledFrameworkConstruction), StringIntrinsics, CalendarArithmetic, StaticInitialization, the
+// severity hint of VerifiableSmtAnalyzer and the generator's IsPureCallee all ask here, so they cannot disagree. A framework
+// member is trusted exactly when the manifest (BclManifest.Data.cs) lists it, its Use allows the context, and its argument gate
+// holds at the call. There is no trust by namespace, type or name any more: a member the manifest does not list is refused.
+//
+// Like BclManifest.cs, this file is linked into Verifiable.Generators: it uses only Roslyn symbol and operation APIs.
+
+/// <summary>The trust decision for framework members, made from <see cref="BclManifest"/>.</summary>
+internal static class BclTrust
+{
+    // The argument gates of the manifest, word for word. GateHolds checks each at the call; a gate it does not know fails.
+    internal const string OrdinalGate = "the StringComparison argument must be the constant StringComparison.Ordinal";
+    internal const string RegexConstantsGate = "the pattern (and options) must be constants the regex model supports";
+    internal const string RegexReceiverGate = "the receiver must be a [GeneratedRegex] method or property, or a static readonly field, with a pattern the regex model supports";
+    internal const string WrittenOutGate = "the items must be written out at the call (f(a, b), f(new[] { a, b }) or f([a, b]))";
+    internal const string DigitsGate = "the digits argument must be a constant in 0..28";
+    internal const string DateConstantsGate = "the year, month and day must be constants that form a valid date";
+    internal const string DateTimeConstantsGate = "all six arguments must be constants that form a valid date and time";
+    internal const string OffsetGate = "the offset must be an integral value or an exact finite constant";
+    internal const string CountGate = "the count must be an integral value or an exact finite constant";
+    internal const string DigitsAndModeGate = "the digits (0..28) and the MidpointRounding mode must be constants";
+    internal const string ModeGate = "the MidpointRounding mode must be a constant";
+    internal const string OutLocalGate = "the out argument must be a local declared before the call";
+    internal const string DefaultOperandGate = "one operand must be default (the default check)";
+    internal const string BoxedArgumentGate = "the argument must be a value of the same type or of another known type, or null, not one typed object";
+    internal const string StructReceiverGate = "the receiver must be a value of a struct type (the lowerer follows its structural equality, or refuses it)";
+    internal const string GroupsConsumedGate = "the groups must be consumed at once by Any or All";
+
+    /// <summary>Every gate <see cref="GateHolds"/> checks (the tests check that the manifest uses no other).</summary>
+    internal static readonly string[] KnownGates =
+    [
+        OrdinalGate, RegexConstantsGate, RegexReceiverGate, WrittenOutGate, DigitsGate, DateConstantsGate, DateTimeConstantsGate,
+        OffsetGate, CountGate, GroupsConsumedGate, DigitsAndModeGate, ModeGate, OutLocalGate, DefaultOperandGate, BoxedArgumentGate, StructReceiverGate,
+    ];
+
+    private const string GeneratedRegexAttribute = "System.Text.RegularExpressions.GeneratedRegexAttribute";
+
+    /// <summary>Whether <paramref name="type"/> is declared in a <c>System</c> or <c>Microsoft</c> namespace.</summary>
+    internal static bool IsFrameworkNamespace(ITypeSymbol type)
+    {
+        var ns = type.ContainingNamespace?.ToDisplayString() ?? string.Empty;
+        return ns == "System" || ns.StartsWith("System.", StringComparison.Ordinal) ||
+               ns == "Microsoft" || ns.StartsWith("Microsoft.", StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="member"/> belongs to the framework: declared in metadata (not in this compilation's source)
+    /// by a type in a <c>System</c> or <c>Microsoft</c> namespace. Only such members are decided by the manifest; a type of
+    /// that name written in source is user code.
+    /// </summary>
+    internal static bool IsFrameworkMember(ISymbol member)
+    {
+        var definition = member is IMethodSymbol { ReducedFrom: { } reduced } ? reduced : member.OriginalDefinition;
+        return definition.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
+               definition.ContainingType is { } type && IsFrameworkNamespace(type);
+    }
+
+    /// <summary>
+    /// Whether an entry used as <paramref name="context"/> is allowed: <see cref="BclUse.Code"/> or <see cref="BclUse.Spec"/>
+    /// for one context, <see cref="BclUse.Both"/> for a use that must be valid in both (the generator's projections).
+    /// </summary>
+    internal static bool UseAllows(BclUse use, BclUse context) => use == BclUse.Both || use == context;
+
+    /// <summary>
+    /// Whether the manifest lists <paramref name="member"/> for <paramref name="context"/>, without looking at the arguments.
+    /// For callers that check the argument gate themselves (the lowerer checks the constant arguments it needs).
+    /// </summary>
+    internal static bool IsListed(ISymbol member, BclUse context) =>
+        BclManifest.Find(member) is { } entry && UseAllows(entry.Use, context);
+
+    /// <summary>
+    /// The trust decision: the manifest lists <paramref name="member"/>, its <see cref="BclEntry.Use"/> allows
+    /// <paramref name="context"/>, and its argument gate holds at <paramref name="site"/> (the invocation or object creation).
+    /// A gated member with no site to check is not trusted.
+    /// </summary>
+    internal static bool IsTrusted(ISymbol member, BclUse context, IOperation? site) =>
+        BclManifest.Find(member) is { } entry && UseAllows(entry.Use, context) && GateHolds(entry, site);
+
+    /// <summary>
+    /// Whether the argument gate of <paramref name="entry"/> holds at <paramref name="site"/>. The gatekeeper checks the shape
+    /// of the arguments (a constant, a written-out list, a known receiver); the lowerer checks the values it then needs
+    /// (that the regex model supports the pattern, that a constant offset is in range) and refuses the rest (VER101).
+    /// </summary>
+    internal static bool GateHolds(BclEntry entry, IOperation? site)
+    {
+        if (entry.ArgumentGate is null)
+        {
+            return true;
+        }
+
+        switch (entry.ArgumentGate)
+        {
+            case OrdinalGate:
+                return site is IInvocationOperation ordinal &&
+                       ordinal.Arguments.All(a => a.Parameter?.Type.ToDisplayString() != "System.StringComparison" || IsConstantInt(a.Value, 4));
+
+            case RegexConstantsGate:
+                // IsMatch(input, pattern[, options]): the pattern and the options are constants.
+                return site is IInvocationOperation regex &&
+                       regex.Arguments.All(a => a.Parameter is null || a.Parameter.Ordinal == 0 || IsConstant(a.Value));
+
+            case RegexReceiverGate:
+                return site is IInvocationOperation { Instance: { } receiver } && IsModelledRegexReceiver(receiver);
+
+            case WrittenOutGate:
+                return site is IInvocationOperation written &&
+                       written.Arguments.Any(a => a.Parameter?.Ordinal == written.TargetMethod.Parameters.Length - 1) &&
+                       written.Arguments.Where(a => a.Parameter?.Ordinal == written.TargetMethod.Parameters.Length - 1)
+                           .All(a => IsWrittenOut(a.Value));
+
+            case DigitsGate:
+                return site is IInvocationOperation digits &&
+                       digits.Arguments.Where(a => a.Parameter?.Type.SpecialType == SpecialType.System_Int32)
+                           .All(a => TryGetConstantInt(a.Value, out var d) && d is >= 0 and <= 28);
+
+            case DigitsAndModeGate:
+            case ModeGate:
+                return site is IInvocationOperation rounding &&
+                       rounding.Arguments.Where(a => a.Parameter is { Ordinal: > 0 }).All(a =>
+                           TryGetConstantInt(a.Value, out var v) &&
+                           (a.Parameter!.Type.SpecialType == SpecialType.System_Int32 ? v is >= 0 and <= 28 : v is >= 0 and <= 4));
+
+            case DateConstantsGate:
+            case DateTimeConstantsGate:
+                return site is IObjectCreationOperation date && IsConstantDate(date);
+
+            case OffsetGate:
+            case CountGate:
+                return site is IInvocationOperation offset &&
+                       offset.Arguments.Where(a => a.Parameter?.Type.SpecialType == SpecialType.System_Double).All(a => IsIntegralOrFiniteConstant(a.Value));
+
+            case OutLocalGate:
+                return site is IInvocationOperation withOut &&
+                       withOut.Arguments.Where(a => a.Parameter?.RefKind == RefKind.Out)
+                           .All(a => a.Value is ILocalReferenceOperation { IsDeclaration: false });
+
+            case DefaultOperandGate:
+                return site is IBinaryOperation comparison &&
+                       IsDefaultValue(comparison.LeftOperand) != IsDefaultValue(comparison.RightOperand);
+
+            case BoxedArgumentGate:
+                // Equals(object) / CompareTo(object): the model reads the static type the value had before it was boxed
+                // (the lowerer refuses CompareTo of another type, which throws).
+                return site is IInvocationOperation boxed &&
+                       boxed.Arguments.All(a => SkipConversions(a.Value) is var inner &&
+                           (inner.Type?.SpecialType != SpecialType.System_Object || inner.ConstantValue is { HasValue: true, Value: null }));
+
+            case StructReceiverGate:
+                // A struct's default Equals (ValueType.Equals(object)) compares the fields; the lowerer models it where the
+                // struct's structural verdict allows and refuses it (VER101) where it does not (#131, B3).
+                return site is IInvocationOperation { Instance: { } instance } && SkipConversions(instance).Type is { TypeKind: TypeKind.Struct };
+
+            case GroupsConsumedGate:
+                return site is IInvocationOperation groupBy && IsSourceOfAnyOrAll(groupBy);
+
+            default:
+                return false;
+        }
+    }
+
+    private static bool IsDefaultValue(IOperation operand)
+    {
+        while (operand is IConversionOperation { IsImplicit: true } conv)
+        {
+            operand = conv.Operand;
+        }
+
+        return operand is IDefaultValueOperation;
+    }
+
+    /// <summary><c>xs.GroupBy(k).Any(...)</c> or <c>.All(...)</c>: the groups are the source of an <c>Enumerable.Any</c> or <c>All</c> call.</summary>
+    private static bool IsSourceOfAnyOrAll(IOperation op)
+    {
+        var cur = op.Parent;
+        while (cur is IConversionOperation)
+        {
+            cur = cur.Parent;
+        }
+
+        return cur is IArgumentOperation { Parameter.Ordinal: 0, Parent: IInvocationOperation consumer } &&
+               consumer.TargetMethod.ContainingType?.OriginalDefinition.ToDisplayString() == "System.Linq.Enumerable" &&
+               consumer.TargetMethod.Name is "Any" or "All";
+    }
+
+    private static IOperation SkipConversions(IOperation op)
+    {
+        while (op is IConversionOperation conv)
+        {
+            op = conv.Operand;
+        }
+
+        return op;
+    }
+
+    private static bool IsConstant(IOperation op) =>
+        op.ConstantValue.HasValue || SkipConversions(op).ConstantValue.HasValue;
+
+    private static bool TryGetConstantInt(IOperation op, out int value)
+    {
+        value = 0;
+        var constant = op.ConstantValue.HasValue ? op.ConstantValue : SkipConversions(op).ConstantValue;
+        if (!constant.HasValue || constant.Value is null)
+        {
+            return false;
+        }
+
+        switch (constant.Value)
+        {
+            case int i: value = i; return true;
+            case short s: value = s; return true;
+            case byte b: value = b; return true;
+            case sbyte sb: value = sb; return true;
+            case ushort us: value = us; return true;
+            case long l when l is >= int.MinValue and <= int.MaxValue: value = (int)l; return true;
+            case uint u when u <= int.MaxValue: value = (int)u; return true;
+            default: return false;
+        }
+    }
+
+    private static bool IsConstantInt(IOperation op, int expected) => TryGetConstantInt(op, out var v) && v == expected;
+
+    /// <summary>The receiver of <c>r.IsMatch(s)</c> whose pattern the regex model can read.</summary>
+    private static bool IsModelledRegexReceiver(IOperation receiver) => receiver switch
+    {
+        IInvocationOperation factory => HasGeneratedRegex(factory.TargetMethod),
+        IPropertyReferenceOperation property => HasGeneratedRegex(property.Property),
+        IFieldReferenceOperation { Field: { IsStatic: true, IsReadOnly: true } } => true,
+        _ => false,
+    };
+
+    private static bool HasGeneratedRegex(ISymbol symbol) =>
+        symbol.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == GeneratedRegexAttribute);
+
+    /// <summary>
+    /// A sequence written out at the call, the shapes the lowerer reads item by item: an array with an initializer (also the
+    /// one the compiler makes for <c>params</c>) or of constant length 0, a collection expression without spreads,
+    /// <c>Array.Empty&lt;T&gt;()</c>, an immutable <c>Empty</c>, or <c>ImmutableList/ImmutableArray.Create</c> of such items.
+    /// </summary>
+    private static bool IsWrittenOut(IOperation value)
+    {
+        var cur = SkipConversions(value);
+        switch (cur)
+        {
+            case IArrayCreationOperation array:
+                return array.Initializer is not null ||
+                       (array.DimensionSizes.Length == 1 && array.DimensionSizes[0].ConstantValue is { HasValue: true, Value: 0 });
+
+            case ICollectionExpressionOperation collection:
+                return !collection.Elements.Any(e => e is ISpreadOperation);
+
+            case IInvocationOperation inv:
+                {
+                    var type = inv.TargetMethod.ContainingType?.OriginalDefinition.ToDisplayString();
+                    if (type == "System.Array" && inv.TargetMethod.Name == "Empty" && inv.Arguments.Length == 0)
+                    {
+                        return true;
+                    }
+
+                    if (type is "System.Collections.Immutable.ImmutableList" or "System.Collections.Immutable.ImmutableArray" &&
+                        inv.TargetMethod.Name == "Create" && BclManifest.Find(inv.TargetMethod) is { } create)
+                    {
+                        return GateHolds(create, inv);
+                    }
+
+                    return false;
+                }
+
+            case IMemberReferenceOperation { Instance: null } member when member.Member.Name == "Empty":
+                return (member.Member.ContainingType?.OriginalDefinition.ToDisplayString() ?? string.Empty)
+                    .StartsWith("System.Collections.Immutable.", StringComparison.Ordinal);
+
+            default:
+                return false;
+        }
+    }
+
+    /// <summary><c>new DateOnly(y, m, d)</c>, <c>new DateTime(y, m, d[, h, min, s])</c> with constant arguments that form a valid date and time.</summary>
+    private static bool IsConstantDate(IObjectCreationOperation creation)
+    {
+        var values = new int[creation.Arguments.Length];
+        foreach (var arg in creation.Arguments)
+        {
+            if (arg.Parameter is null || !TryGetConstantInt(arg.Value, out values[arg.Parameter.Ordinal]))
+            {
+                return false;
+            }
+        }
+
+        if (values.Length is not (3 or 6))
+        {
+            return false;
+        }
+
+        var (year, month, day) = (values[0], values[1], values[2]);
+        if (year is < 1 or > 9999 || month is < 1 or > 12 || day < 1)
+        {
+            return false;
+        }
+
+        var leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+        int[] lengths = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+        if (day > lengths[month - 1])
+        {
+            return false;
+        }
+
+        return values.Length == 3 || (values[3] is >= 0 and <= 23 && values[4] is >= 0 and <= 59 && values[5] is >= 0 and <= 59);
+    }
+
+    /// <summary>A <c>double</c> argument that is an integral value converted to <c>double</c>, or a finite constant.</summary>
+    private static bool IsIntegralOrFiniteConstant(IOperation value)
+    {
+        var inner = value;
+        while (inner is IConversionOperation conv && conv.Type?.SpecialType == SpecialType.System_Double && IsIntegral(conv.Operand.Type))
+        {
+            inner = conv.Operand;
+        }
+
+        if (IsIntegral(inner.Type))
+        {
+            return true;
+        }
+
+        return value.ConstantValue is { HasValue: true, Value: double d } && !double.IsNaN(d) && !double.IsInfinity(d);
+    }
+
+    private static bool IsIntegral(ITypeSymbol? type) => type?.SpecialType is
+        SpecialType.System_SByte or SpecialType.System_Byte or SpecialType.System_Int16 or SpecialType.System_UInt16 or
+        SpecialType.System_Int32 or SpecialType.System_UInt32 or SpecialType.System_Int64 or SpecialType.System_UInt64;
+}

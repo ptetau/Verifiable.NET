@@ -71,14 +71,24 @@ internal static class AnalyzerTestHarness
         return MetadataReference.CreateFromImage(ms.ToArray());
     }
 
-    public static async Task<ImmutableArray<Diagnostic>> AnalyzeWithReferencesAsync(
+    public static Task<ImmutableArray<Diagnostic>> AnalyzeWithReferencesAsync(
         string source,
+        IEnumerable<MetadataReference>? extraReferences,
+        IReadOnlyDictionary<string, string>? buildProperties,
+        IEnumerable<ISourceGenerator>? extraGenerators,
+        params DiagnosticAnalyzer[] analyzers) =>
+        AnalyzeWithLanguageVersionAsync(source, LanguageVersion.Preview, extraReferences, buildProperties, extraGenerators, analyzers);
+
+    /// <summary>As <see cref="AnalyzeWithReferencesAsync"/>, for code written in an older C# (C# 12 binds <c>f(a, b)</c> to a <c>params T[]</c> overload).</summary>
+    public static async Task<ImmutableArray<Diagnostic>> AnalyzeWithLanguageVersionAsync(
+        string source,
+        LanguageVersion languageVersion,
         IEnumerable<MetadataReference>? extraReferences,
         IReadOnlyDictionary<string, string>? buildProperties,
         IEnumerable<ISourceGenerator>? extraGenerators,
         params DiagnosticAnalyzer[] analyzers)
     {
-        var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
+        var parseOptions = new CSharpParseOptions(languageVersion);
         var syntaxTree = CSharpSyntaxTree.ParseText(source, parseOptions, path: "TestInput.cs");
         var refs = CollectDefaultReferences(extraReferences);
 
@@ -93,11 +103,9 @@ internal static class AnalyzerTestHarness
             parseOptions: parseOptions);
         driver.RunGeneratorsAndUpdateCompilation(compilation, out var updatedCompilation, out var genDiagnostics);
 
-        AnalyzerOptions? analyzerOptions = buildProperties is null
-            ? null
-            : new AnalyzerOptions(
-                ImmutableArray<AdditionalText>.Empty,
-                new DictionaryConfigOptionsProvider(buildProperties));
+        AnalyzerOptions? analyzerOptions = new AnalyzerOptions(
+            ImmutableArray<AdditionalText>.Empty,
+            new DictionaryConfigOptionsProvider(buildProperties ?? new Dictionary<string, string>()));
 
         var withAnalyzers = updatedCompilation.WithAnalyzers(
             ImmutableArray.Create(analyzers),
@@ -176,7 +184,7 @@ internal static class AnalyzerTestHarness
         driver.RunGeneratorsAndUpdateCompilation(compilation, out var updatedCompilation, out var genDiagnostics);
 
         var options = new CompilationWithAnalyzersOptions(
-            options: new AnalyzerOptions(ImmutableArray<AdditionalText>.Empty),
+            options: new AnalyzerOptions(ImmutableArray<AdditionalText>.Empty, new DictionaryConfigOptionsProvider(new Dictionary<string, string>())),
             onAnalyzerException: null,
             concurrentAnalysis: false,
             logAnalyzerExecutionTime: false,
@@ -223,7 +231,7 @@ internal static class AnalyzerTestHarness
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
 
         var options = new CompilationWithAnalyzersOptions(
-            options: new AnalyzerOptions(ImmutableArray<AdditionalText>.Empty),
+            options: new AnalyzerOptions(ImmutableArray<AdditionalText>.Empty, new DictionaryConfigOptionsProvider(new Dictionary<string, string>())),
             onAnalyzerException: null,
             concurrentAnalysis: true,
             logAnalyzerExecutionTime: false,
@@ -294,10 +302,29 @@ internal static class AnalyzerTestHarness
         public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => DictionaryConfigOptions.Empty;
     }
 
+    /// <summary>
+    /// The solver timeout tests use on CI when a test sets none. The analyzer's own default is 2.5 s per query; a GitHub
+    /// macOS runner has three cores shared by thousands of tests and their Z3 processes, and small proofs passed that limit
+    /// there (VER103) that take well under a second on an idle machine. CI only, so a local run stays fast; a test that
+    /// sets <c>build_property.VerifiableZ3TimeoutMs</c> keeps its own value. Real builds are unaffected.
+    /// </summary>
+    internal static readonly string? CiSolverTimeoutMs =
+        Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" ? "7500" : null;
+
     private sealed class DictionaryConfigOptions(IReadOnlyDictionary<string, string> props) : AnalyzerConfigOptions
     {
         public static readonly DictionaryConfigOptions Empty = new(new Dictionary<string, string>());
-        public override bool TryGetValue(string key, [NotNullWhen(true)] out string? value) =>
-            props.TryGetValue(key, out value);
+        public override bool TryGetValue(string key, [NotNullWhen(true)] out string? value)
+        {
+            if (props.TryGetValue(key, out value)) return true;
+            if (key == "build_property.VerifiableZ3TimeoutMs" && CiSolverTimeoutMs is { } ci)
+            {
+                value = ci;
+                return true;
+            }
+
+            value = null;
+            return false;
+        }
     }
 }

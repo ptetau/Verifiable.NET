@@ -32,8 +32,13 @@ internal static class Z3SolverRunner
 {
     private const string DoneSentinel = "__VERIFIABLE_DONE__";
 
-    /// <summary>The second try for a query that plain <c>(check-sat)</c> left undecided (issue #160), at most 500 ms.</summary>
-    private const string RetryCheckSat = "(check-sat-using (try-for (then simplify solve-eqs smt) 500))";
+    /// <summary>
+    /// The second try for a query that plain <c>(check-sat)</c> left undecided (issue #160). It gets half the query's
+    /// timeout and at least 500 ms. A fixed 500 ms was too little on a busy machine: the tactic needs about 0.1 s on an idle
+    /// one, and a loaded CI runner starved it past 500 ms.
+    /// </summary>
+    private static string RetryCheckSat(int timeoutMs) =>
+        $"(check-sat-using (try-for (then simplify solve-eqs smt) {Math.Max(500, timeoutMs / 2).ToString(System.Globalization.CultureInfo.InvariantCulture)}))";
     private const string ModelSentinel = "__VERIFIABLE_MODEL_DONE__";
     private const string CoreSentinel = "__VERIFIABLE_CORE_DONE__";
     private const int DefaultTimeoutMs = 2500;
@@ -846,7 +851,7 @@ internal static class Z3SolverRunner
             if (status == SmtStatus.Unknown && !produceUnsatCore)
             {
                 WriteScript();
-                _stdin.WriteLine(RetryCheckSat);
+                _stdin.WriteLine(RetryCheckSat(timeoutMs));
                 _stdin.WriteLine($"(echo \"{doneSentinel}\")");
                 _stdin.Flush();
 
