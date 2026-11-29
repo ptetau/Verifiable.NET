@@ -300,7 +300,9 @@ internal static class ChangeImpact
         {
             if (csType is null) return null;
             if (IntRanges.ContainsKey(csType)) return "Int";
-            return csType switch { "bool" => "Bool", "decimal" or "double" or "float" => "Real", _ => null };
+            // double and float are IEEE values (NaN, signed zero, rounding), not reals: comparing two predicates over them
+            // as reals could call a change "equivalent" that differs on NaN, so they are left to a person (#127).
+            return csType switch { "bool" => "Bool", "decimal" => "Real", _ => null };
         }
 
         private string Var(string path, string? csType)

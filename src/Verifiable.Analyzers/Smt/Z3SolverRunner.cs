@@ -572,6 +572,11 @@ internal static class Z3SolverRunner
             return raw.StartsWith("null-Dt_", StringComparison.Ordinal) ? "null" : raw;
         }
 
+        if (SmtFloat.TryFormatModelValue(raw) is { } floatValue)
+        {
+            return floatValue;
+        }
+
         var parts = TokenizeTopLevelChildren(raw);
         if (parts.Count == 2 && parts[0] == "-")
         {

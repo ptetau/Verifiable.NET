@@ -1,0 +1,587 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Numerics;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Operations;
+
+namespace Verifiable.Analyzers.Smt;
+
+/// <summary>
+/// <c>double</c>, <c>float</c> and the rounding of <c>decimal</c> (#127, #143).
+/// </summary>
+/// <remarks>
+/// <para>
+/// <c>double</c> and <c>float</c> are IEEE 754 binary64 and binary32 values in Z3's floating-point theory: NaN, the
+/// infinities and signed zero exist, every operation is rounded to nearest (ties to even) in its own type, as .NET
+/// does on every platform it runs on (SSE: a <c>float</c> operation is rounded to <c>float</c>), and comparisons are
+/// IEEE comparisons (false when either side is NaN; <c>-0.0 == 0.0</c>).
+/// </para>
+/// <para>
+/// <c>decimal</c> stays an exact rational, but the result of <c>*</c> and <c>/</c> is not the exact result: .NET rounds
+/// it to what 96 bits and a scale of at most 28 hold (so <c>1e-20m * 1e-20m</c> is <c>0m</c>, and <c>1m / 3m * 3m</c> is
+/// not <c>1m</c>). A product of decimals of known size and scale (literals, converted integers) that certainly fits is
+/// exact. Otherwise the result is a function of the exact result, one per operation, about which only facts that hold
+/// for every real value are stated: rounding is monotone (for two results of one operation, and against every decimal,
+/// since a decimal is a point of every coarser grid), so the result never crosses zero, an operand or an integer (it
+/// lies between the floor and the ceiling of the exact result). The same exact result always rounds the same way, so a
+/// contract that repeats the code's expression still matches it. Bounds on the size of the error are not stated: they
+/// made Z3 far slower and were rarely needed. <c>+</c> and <c>-</c> stay exact, which is wrong only when the result
+/// needs more than 28-29 significant digits (see docs/trusted-core.md).
+/// </para>
+/// </remarks>
+internal sealed partial class CfgSsaLowerer
+{
+    private const string DecimalHalfUlp28 = "(/ 1.0 20000000000000000000000000000.0)";
+
+    private readonly HashSet<string> _statedFacts = new(StringComparer.Ordinal);
+
+    private bool IsFloatOperand(SmtTypedTerm term) =>
+        SmtFloat.IsFloatSort(_types.GetSort(_translator.UnwrapRefinedIfApplicable(term).Type));
+
+    private void DeclareOnce(string declaration)
+    {
+        if (!_decls.Contains(declaration))
+        {
+            _decls.Add(declaration);
+        }
+    }
+
+    /// <summary>A binary operator on two operands already converted to the floating-point sort <paramref name="sort"/>.</summary>
+    private SmtTypedTerm LowerFloatOperator(BinaryOperatorKind kind, string l, string r, string sort, ITypeSymbol resultType, bool emitObligations)
+    {
+        var boolType = _compilation.GetSpecialType(SpecialType.System_Boolean);
+        var rne = SmtFloat.Rne;
+        return kind switch
+        {
+            BinaryOperatorKind.Equals => new SmtTypedTerm($"(fp.eq {l} {r})", boolType),
+            BinaryOperatorKind.NotEquals => new SmtTypedTerm($"(not (fp.eq {l} {r}))", boolType),
+            BinaryOperatorKind.LessThan => new SmtTypedTerm($"(fp.lt {l} {r})", boolType),
+            BinaryOperatorKind.LessThanOrEqual => new SmtTypedTerm($"(fp.leq {l} {r})", boolType),
+            BinaryOperatorKind.GreaterThan => new SmtTypedTerm($"(fp.gt {l} {r})", boolType),
+            BinaryOperatorKind.GreaterThanOrEqual => new SmtTypedTerm($"(fp.geq {l} {r})", boolType),
+            BinaryOperatorKind.Add => new SmtTypedTerm($"(fp.add {rne} {l} {r})", resultType),
+            BinaryOperatorKind.Subtract => new SmtTypedTerm($"(fp.sub {rne} {l} {r})", resultType),
+            BinaryOperatorKind.Multiply => new SmtTypedTerm($"(fp.mul {rne} {l} {r})", resultType),
+            // Floating-point division by zero does not throw: it gives an infinity or NaN.
+            BinaryOperatorKind.Divide => new SmtTypedTerm($"(fp.div {rne} {l} {r})", resultType),
+            BinaryOperatorKind.Remainder => new SmtTypedTerm(FloatRemainder(l, r, sort), resultType),
+            _ => throw new ContractLoweringException($"Operator '{kind}' on '{resultType}' is not modeled.")
+        };
+    }
+
+    /// <summary>
+    /// C# <c>%</c> on floating point (the C <c>fmod</c>: exact, with the sign of the dividend). Z3 often answers
+    /// unknown for <c>fp.rem</c>, so the result is a function of the operands with the facts fmod has: NaN when the
+    /// dividend is NaN or infinite or the divisor is NaN or zero; the dividend when the divisor is infinite; otherwise
+    /// below the divisor and at most the dividend in size, with the dividend's sign (a zero result too).
+    /// </summary>
+    private string FloatRemainder(string l, string r, string sort)
+    {
+        var function = sort == SmtFloat.Single ? "ver-fmod-32" : "ver-fmod-64";
+        DeclareOnce($"(declare-fun {function} ({sort} {sort}) {sort})");
+        var rem = $"({function} {l} {r})";
+        if (_inQuantifierDepth == 0 && _statedFacts.Add(rem))
+        {
+            var nan = $"(or (fp.isNaN {l}) (fp.isInfinite {l}) (fp.isNaN {r}) (fp.isZero {r}))";
+            var finite = $"(and (fp.lt (fp.abs {rem}) (fp.abs {r})) (fp.leq (fp.abs {rem}) (fp.abs {l})) (= (fp.isNegative {rem}) (fp.isNegative {l})) (not (fp.isNaN {rem})))";
+            AddAssertion(
+                $"(ite {nan} (fp.isNaN {rem}) (ite (fp.isInfinite {r}) (= {rem} {l}) {finite}))",
+                "FloatRemainder", $"fmod of {l} and {r}", Location.None);
+        }
+        return rem;
+    }
+
+    // ---- decimal rounding ----------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// The result of a decimal <c>*</c> or <c>/</c>: the exact result when it certainly fits (see
+    /// <see cref="TryGetDecimalShape"/>), else the exact result rounded as .NET rounds it (see the remarks).
+    /// </summary>
+    private string DecimalResult(BinaryOperatorKind kind, string l, string r, Location loc)
+    {
+        var exact = kind == BinaryOperatorKind.Multiply ? $"(* {l} {r})" : $"(/ {l} {r})";
+        if (kind == BinaryOperatorKind.Multiply &&
+            TryGetDecimalShape(l, out var ls, out var lb) && TryGetDecimalShape(r, out var rs, out var rb) &&
+            ls + rs <= 28 && lb * rb * BigInteger.Pow(10, ls + rs) < (BigInteger.One << 96))
+        {
+            // The product has at most ls + rs decimal places, and at that scale its digits fit 96 bits: it is exact.
+            RecordDecimalShape(exact, ls + rs, lb * rb);
+            return exact;
+        }
+        return DecimalRounded(kind == BinaryOperatorKind.Multiply ? "ver-dec-mul" : "ver-dec-div", exact, new[] { l, r }, loc);
+    }
+
+    /// <summary>
+    /// What is known of a decimal term without the solver: at most <c>Scale</c> decimal places, and at most <c>Bound</c>
+    /// in size. Known for literals, converted integers, and the exact + - * of those.
+    /// </summary>
+    private readonly Dictionary<string, (int Scale, BigInteger Bound)> _decimalShapes = new(StringComparer.Ordinal);
+
+    private bool TryGetDecimalShape(string term, out int scale, out BigInteger bound)
+    {
+        if (_decimalShapes.TryGetValue(term, out var shape))
+        {
+            (scale, bound) = shape;
+            return true;
+        }
+        scale = 0;
+        bound = BigInteger.Zero;
+        return false;
+    }
+
+    private void RecordDecimalShape(string term, int scale, BigInteger bound)
+    {
+        if (scale <= 28)
+            _decimalShapes[term] = (scale, bound);
+    }
+
+    /// <summary>A decimal constant: its scale, and its size rounded up.</summary>
+    private void RecordDecimalLiteralShape(string term, decimal value)
+    {
+        var scale = (decimal.GetBits(value)[3] >> 16) & 0xFF;
+        RecordDecimalShape(term, scale, new BigInteger(decimal.Ceiling(Math.Abs(value))));
+    }
+
+    /// <summary>An integer of <paramref name="source"/>'s type converted to decimal: scale 0, within the type's range.</summary>
+    private void RecordConvertedIntegerShape(string term, ITypeSymbol source)
+    {
+        if (TryGetIntegralBounds(source, out var min, out var max, out _, out _))
+            RecordDecimalShape(term, 0, BigInteger.Max(BigInteger.Abs(min), BigInteger.Abs(max)));
+    }
+
+    /// <summary>The exact sum or difference of two decimals of known shape has a known shape too.</summary>
+    private void RecordDecimalSumShape(string l, string r, string exact)
+    {
+        if (TryGetDecimalShape(l, out var ls, out var lb) && TryGetDecimalShape(r, out var rs, out var rb))
+            RecordDecimalShape(exact, Math.Max(ls, rs), lb + rb);
+    }
+
+    /// <summary>Records that <paramref name="derived"/> holds the same decimal as <paramref name="source"/> (an SSA name bound to it, a negation).</summary>
+    private void PropagateDecimalShape(string source, string derived)
+    {
+        if (TryGetDecimalShape(source, out var scale, out var bound))
+            _decimalShapes[derived] = (scale, bound);
+    }
+
+    /// <summary>The rounded results made so far, by rounding function: their exact value and their term.</summary>
+    private readonly Dictionary<string, List<(string Exact, string Rounded)>> _roundedTerms = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// <c>(function exact)</c>, with the facts every real rounding satisfies (stated once per exact term, outside
+    /// quantifiers; inside one the value is just the unknown rounding).
+    /// </summary>
+    private string DecimalRounded(string function, string exact, IReadOnlyList<string> gridPoints, Location loc)
+    {
+        DeclareOnce($"(declare-fun {function} (Real) Real)");
+        var rounded = $"({function} {exact})";
+        if (_inQuantifierDepth > 0 || !_statedFacts.Add(rounded))
+        {
+            return rounded;
+        }
+
+        var facts = new List<string>();
+        // Rounding is monotone and a decimal value is a point of every coarser grid, so the result never crosses a decimal.
+        foreach (var point in new[] { "0.0" }.Concat(gridPoints).Distinct(StringComparer.Ordinal))
+        {
+            facts.Add($"(=> (<= {exact} {point}) (<= {rounded} {point}))");
+            facts.Add($"(=> (>= {exact} {point}) (>= {rounded} {point}))");
+        }
+        // Integers are decimals (at scale 0, below 2^96), so the result never crosses one either: it lies between the
+        // floor and the ceiling of the exact result (which makes an integer result exact). Beyond 2^96 the operation
+        // throws, so what is said of the result there does not matter.
+        facts.Add($"(<= (to_real (to_int {exact})) {rounded})");
+        facts.Add($"(<= {rounded} (- (to_real (to_int (- {exact})))))");
+        // Monotone: a larger exact result never rounds to a smaller one (for the other results of the same operation).
+        if (!_roundedTerms.TryGetValue(function, out var earlier))
+        {
+            earlier = new List<(string, string)>();
+            _roundedTerms[function] = earlier;
+        }
+        foreach (var (otherExact, otherRounded) in earlier.Take(16))
+        {
+            facts.Add($"(=> (<= {exact} {otherExact}) (<= {rounded} {otherRounded}))");
+            facts.Add($"(=> (<= {otherExact} {exact}) (<= {otherRounded} {rounded}))");
+        }
+        earlier.Add((exact, rounded));
+        AddAssertion($"(and {string.Join(" ", facts)})", "DecimalRounding", $"decimal rounding of {exact}", loc);
+        return rounded;
+    }
+
+    // ---- conversions -----------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// <c>(decimal)d</c> and <c>(double)m</c> (and the float forms). To decimal throws <c>OverflowException</c> for NaN,
+    /// an infinity, or a value beyond decimal.MaxValue in size. Its value differs between runtimes: .NET 8-10 round to
+    /// 15 significant digits (7 for float), .NET 11 converts almost exactly. So only facts true of both are stated: the
+    /// sign, zero for zero, and a distance from the exact value that covers the 15-digit rounding (see
+    /// docs/trusted-core.md). To double is not always correctly rounded either, so the same holds there.
+    /// </summary>
+    private bool TryLowerFloatDecimalConversion(SmtTypedTerm inner, ITypeSymbol target, string syntax, string gamma, Location loc,
+        bool emitObligations, out SmtTypedTerm converted)
+    {
+        converted = default!;
+        inner = _translator.UnwrapRefinedIfApplicable(inner);
+        var srcSort = _types.GetSort(inner.Type);
+        var dstSort = _types.GetSort(target);
+        if (SmtFloat.IsFloatSort(srcSort) && target.SpecialType == SpecialType.System_Decimal)
+        {
+            var x = inner.Term;
+            var limit = SmtFloat.ExactIntegerLiteral(BigInteger.One << 96, srcSort)!;
+            if (ChecksThrowingOperations(emitObligations))
+            {
+                // The largest double below 2^96 is below decimal.MaxValue; 2^96 itself is above it. NaN fails both.
+                EmitSafetyObligation("Overflow",
+                    $"Conversion of '{inner.Type.Name}' to 'Decimal' must stay within decimal.MinValue..MaxValue (OverflowException; NaN and the infinities throw too) in '{syntax}'",
+                    loc, gamma, $"(and (fp.lt {x} {limit}) (fp.gt {x} (fp.neg {limit})))");
+            }
+
+            var digits = srcSort == SmtFloat.Single ? "(/ 1.0 1000000.0)" : "(/ 1.0 100000000000000.0)";
+            var function = srcSort == SmtFloat.Single ? "ver-f32-to-dec" : "ver-f64-to-dec";
+            DeclareOnce($"(declare-fun {function} ({srcSort}) Real)");
+            var result = $"({function} {x})";
+            if (_inQuantifierDepth == 0 && _statedFacts.Add(result))
+            {
+                var exact = SmtFloat.ToReal(x);
+                var size = $"(ite (>= {exact} 0.0) {exact} (- {exact}))";
+                var error = $"(+ {DecimalHalfUlp28} (* {digits} {size}))";
+                var finite = $"(and (fp.lt {x} {limit}) (fp.gt {x} (fp.neg {limit})))";
+                AddAssertion(
+                    $"(=> {finite} (and (<= (- {exact} {error}) {result}) (<= {result} (+ {exact} {error})) " +
+                    $"(=> (fp.isPositive {x}) (>= {result} 0.0)) (=> (fp.isNegative {x}) (<= {result} 0.0)) (=> (fp.isZero {x}) (= {result} 0.0))))",
+                    "DecimalRounding", $"(decimal) of {x}", loc);
+            }
+            converted = new SmtTypedTerm(result, target);
+            return true;
+        }
+
+        if (inner.Type.SpecialType == SpecialType.System_Decimal && SmtFloat.IsFloatSort(dstSort))
+        {
+            var m = inner.Term;
+            var function = dstSort == SmtFloat.Single ? "ver-dec-to-f32" : "ver-dec-to-f64";
+            DeclareOnce($"(declare-fun {function} (Real) {dstSort})");
+            var result = $"({function} {m})";
+            if (_inQuantifierDepth == 0 && _statedFacts.Add(result))
+            {
+                // A few units in the last place of double (float adds its own rounding); never NaN or infinite.
+                var relative = dstSort == SmtFloat.Single ? "(/ 1.0 4194304.0)" : "(/ 1.0 1125899906842624.0)";
+                var size = $"(ite (>= {m} 0.0) {m} (- {m}))";
+                var real = SmtFloat.ToReal(result);
+                AddAssertion(
+                    $"(and (not (fp.isNaN {result})) (not (fp.isInfinite {result})) " +
+                    $"(<= (- {m} (* {relative} {size})) {real}) (<= {real} (+ {m} (* {relative} {size}))) " +
+                    $"(=> (> {m} 0.0) (fp.isPositive {result})) (=> (< {m} 0.0) (fp.isNegative {result})) (=> (= {m} 0.0) (fp.isZero {result})))",
+                    "DecimalRounding", $"({dstSort}) of {m}", loc);
+            }
+            converted = new SmtTypedTerm(result, target);
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// An integer converted to double or float, rounded to nearest. An Int-sorted value goes through the bit-vector of its
+    /// type (see <c>ToBitVec</c>): Z3 decides the conversion from bits far more easily than from an Int.
+    /// </summary>
+    private bool TryLowerIntegralToFloat(SmtTypedTerm inner, ITypeSymbol target, out SmtTypedTerm converted)
+    {
+        converted = default!;
+        var dstSort = _types.GetSort(target);
+        if (!SmtFloat.IsFloatSort(dstSort) || _types.GetSort(inner.Type) != "Int" ||
+            !TryGetIntegralBounds(inner.Type, out var min, out var max, out var bits, out var signed))
+            return false;
+
+        var width = Math.Max(bits, 32);
+        var bv = ToBitVec(inner.Term, width, min, max);
+        var toFp = signed ? SmtFloat.ToFp(dstSort) : SmtFloat.ToFp(dstSort).Replace("to_fp", "to_fp_unsigned");
+        converted = new SmtTypedTerm($"({toFp} {SmtFloat.Rne} {bv})", target);
+        if (bits <= (dstSort == SmtFloat.Single ? 16 : 32))
+        {
+            // Exact: the significand holds every value of the type, so converting back gives the integer itself.
+            _exactFloatOfInteger[converted.Term] = inner;
+        }
+        return true;
+    }
+
+    /// <summary>Floating-point terms that are an integer converted exactly, with that integer.</summary>
+    private readonly Dictionary<string, SmtTypedTerm> _exactFloatOfInteger = new(StringComparer.Ordinal);
+
+    private void PropagateExactFloatOfInteger(string term, string name)
+    {
+        if (_exactFloatOfInteger.TryGetValue(term, out var integer))
+            _exactFloatOfInteger[name] = integer;
+    }
+
+    /// <summary>
+    /// A double or float converted to an integer type: truncated toward zero. NaN, the infinities and values whose
+    /// truncation is outside the target's range throw <c>OverflowException</c> in a checked context; unchecked, the
+    /// result is unspecified (it differs between .NET versions and platforms), so it is any value of the type.
+    /// </summary>
+    private SmtTypedTerm LowerFloatToIntegral(SmtTypedTerm inner, ITypeSymbol target, BigInteger min, BigInteger max, int bits, bool signed,
+        bool isChecked, string gamma, Location loc)
+    {
+        var sort = _types.GetSort(inner.Type);
+        var x = inner.Term;
+        if (_exactFloatOfInteger.TryGetValue(x, out var integer))
+        {
+            // (int)(double)n: the integer n itself, converted as an integer (Z3 decides that far more easily).
+            if (TryLowerIntegralOrEnumConversion(integer, target, isChecked, gamma, loc, out var direct))
+                return direct;
+            return _translator.ConvertTo(integer, target);
+        }
+        // trunc(x) is within [min, max] exactly when min - 1 < x < max + 1 (false for NaN).
+        var lower = SmtFloat.ExactIntegerLiteral(min - 1, sort) is { } belowMin
+            ? $"(fp.gt {x} {belowMin})"
+            : SmtFloat.ExactIntegerLiteral(min, sort) is { } minLit
+                ? $"(fp.geq {x} {minLit})"
+                : $"(and (not (fp.isNaN {x})) (not (fp.isInfinite {x})) (< {CalendarArithmetic.FormatBigInt(min - 1)} {SmtFloat.ToReal(x)}))";
+        var upper = SmtFloat.ExactIntegerLiteral(max + 1, sort) is { } aboveMax
+            ? $"(fp.lt {x} {aboveMax})"
+            : $"(and (not (fp.isNaN {x})) (not (fp.isInfinite {x})) (< {SmtFloat.ToReal(x)} {CalendarArithmetic.FormatBigInt(max + 1)}))";
+        var inRange = $"(and {lower} {upper})";
+
+        var dstSort = _types.GetSort(target);
+        string truncated;
+        if (ContractExpressionTranslator.IsBitVecSort(dstSort))
+        {
+            var width = dstSort == "(_ BitVec 32)" ? 32 : 64;
+            truncated = $"((_ fp.to_sbv {width}) RTZ {x})";
+        }
+        else
+        {
+            truncated = FromBitVec($"((_ fp.to_{(signed ? "sbv" : "ubv")} {bits}) RTZ {x})", bits, signed);
+        }
+
+        if (isChecked)
+        {
+            EmitSafetyObligation("Overflow",
+                $"Conversion of '{inner.Type.Name}' to '{target.Name}' must stay within target range (NaN and the infinities throw too)",
+                loc, gamma, inRange);
+            return new SmtTypedTerm(truncated, target);
+        }
+
+        if (_inQuantifierDepth > 0)
+        {
+            throw new ContractLoweringException(
+                $"Unchecked conversion of '{inner.Type.Name}' to '{target.Name}' inside a quantifier is not supported; use checked(...) or bound the value.");
+        }
+
+        var undef = BindSsaValue("realCastUndef", new SmtTypedTerm(_types.GetDefaultTerm(target), target), isFreshFreeSymbol: true);
+        AssumeIntegralRange(undef, loc);
+        return new SmtTypedTerm($"(ite {inRange} {truncated} {undef.Term})", target);
+    }
+
+    // ---- Math, MathF, double and float members ----------------------------------------------------------------------
+
+    private bool TryLowerFloatIntrinsic(
+        IInvocationOperation inv,
+        SmtTypedTerm? recvTerm,
+        IReadOnlyList<SmtTypedTerm> argValues,
+        string gamma,
+        Location loc,
+        bool emitObligations,
+        out SmtTypedTerm result)
+    {
+        result = default!;
+        var method = inv.TargetMethod;
+        var containing = method.ContainingType;
+        if (containing is null)
+            return false;
+
+        var boolType = _compilation.GetSpecialType(SpecialType.System_Boolean);
+        var intType = _compilation.GetSpecialType(SpecialType.System_Int32);
+
+        if (!method.IsStatic && recvTerm is not null && SmtFloat.IsFloatingPointType(containing))
+        {
+            var recv = _translator.UnwrapRefinedIfApplicable(recvTerm);
+            if (method.Name is "Equals" or "CompareTo" && argValues.Count == 1 &&
+                !SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, containing))
+            {
+                throw new ContractLoweringException(
+                    $"'{inv.Syntax}' compares a {containing.Name} with an object, which is not modeled; compare two {containing.Name} values.");
+            }
+            if (method.Name == "Equals" && argValues.Count == 1)
+            {
+                // Unlike ==, Equals says NaN equals NaN (and still -0.0 equals 0.0).
+                var (l, r, _) = _translator.UnifyNumericPair(recv, argValues[0]);
+                result = new SmtTypedTerm(SmtFloat.EqualsTerm(l, r), boolType);
+                return true;
+            }
+            if (method.Name == "CompareTo" && argValues.Count == 1)
+            {
+                // NaN is below every other value and equal to itself; -0.0 and 0.0 compare equal.
+                var (l, r, _) = _translator.UnifyNumericPair(recv, argValues[0]);
+                var minusOne = IntegerLiteralOfType(intType, BigInteger.MinusOne);
+                var one = IntegerLiteralOfType(intType, BigInteger.One);
+                var zero = IntegerLiteralOfType(intType, BigInteger.Zero);
+                result = new SmtTypedTerm(
+                    $"(ite (fp.lt {l} {r}) {minusOne} (ite (fp.gt {l} {r}) {one} (ite (fp.eq {l} {r}) {zero} " +
+                    $"(ite (fp.isNaN {l}) (ite (fp.isNaN {r}) {zero} {minusOne}) {one}))))", intType);
+                return true;
+            }
+            return false;
+        }
+
+        var typeName = containing.ToDisplayString();
+        if (!method.IsStatic || !(typeName is "System.Math" or "System.MathF" || SmtFloat.IsFloatingPointType(containing)))
+            return false;
+        if (argValues.Count == 0 || method.Parameters.Length != argValues.Count || !SmtFloat.IsFloatingPointType(method.Parameters[0].Type))
+            return false;
+
+        var args = argValues.Select(a => _translator.UnwrapRefinedIfApplicable(a)).ToList();
+        var sort = _types.GetSort(method.Parameters[0].Type);
+        var allFloat = method.Parameters.All(p => SymbolEqualityComparer.Default.Equals(p.Type, method.Parameters[0].Type));
+        var x = _translator.ConvertTo(args[0], method.Parameters[0].Type).Term;
+        var rne = SmtFloat.Rne;
+        var returnType = method.ReturnType;
+
+        string? Unary(string op) => args.Count == 1 ? $"({op} {x})" : null;
+        string? term = null;
+        switch (method.Name)
+        {
+            case "IsNaN": term = Unary("fp.isNaN"); break;
+            case "IsInfinity": term = Unary("fp.isInfinite"); break;
+            case "IsPositiveInfinity": term = args.Count == 1 ? $"(and (fp.isInfinite {x}) (fp.isPositive {x}))" : null; break;
+            case "IsNegativeInfinity": term = args.Count == 1 ? $"(and (fp.isInfinite {x}) (fp.isNegative {x}))" : null; break;
+            case "IsFinite": term = args.Count == 1 ? $"(not (or (fp.isNaN {x}) (fp.isInfinite {x})))" : null; break;
+            case "IsNormal": term = Unary("fp.isNormal"); break;
+            case "IsSubnormal": term = Unary("fp.isSubnormal"); break;
+            case "IsNegative" when args.Count == 1:
+            {
+                // The sign bit. NaN has one too (double.NaN's is set), which the model does not hold: any bool there.
+                var nanSign = BindSsaValue("nanSign", new SmtTypedTerm("false", boolType), isFreshFreeSymbol: true);
+                term = $"(ite (fp.isNaN {x}) {nanSign.Term} (fp.isNegative {x}))";
+                break;
+            }
+            case "Abs": term = Unary("fp.abs"); break;
+            case "Sqrt" when args.Count == 1:
+                term = LowerFloatSqrt(inv, x, sort, returnType);
+                break;
+            case "Floor": term = args.Count == 1 ? $"(fp.roundToIntegral RTN {x})" : null; break;
+            case "Ceiling": term = args.Count == 1 ? $"(fp.roundToIntegral RTP {x})" : null; break;
+            case "Truncate": term = args.Count == 1 ? $"(fp.roundToIntegral RTZ {x})" : null; break;
+            case "Round" when args.Count == 1:
+                term = $"(fp.roundToIntegral RNE {x})";
+                break;
+            case "Round" when args.Count == 2 && method.Parameters[1].Type.Name == "MidpointRounding" &&
+                             inv.Arguments.FirstOrDefault(a => SymbolEqualityComparer.Default.Equals(a.Parameter, method.Parameters[1]))?.Value.ConstantValue is { HasValue: true, Value: int mode }:
+                var rounding = mode switch { 0 => "RNE", 1 => "RNA", 2 => "RTZ", 3 => "RTN", 4 => "RTP", _ => null };
+                term = rounding is null ? null : $"(fp.roundToIntegral {rounding} {x})";
+                break;
+            case "Max" when args.Count == 2 && allFloat:
+            case "Min" when args.Count == 2 && allFloat:
+            {
+                var y = _translator.ConvertTo(args[1], method.Parameters[1].Type).Term;
+                term = method.Name == "Max" ? SmtFloat.Max(x, y) : SmtFloat.Min(x, y);
+                break;
+            }
+            case "Clamp" when args.Count == 3 && allFloat:
+            {
+                var lo = _translator.ConvertTo(args[1], method.Parameters[1].Type).Term;
+                var hi = _translator.ConvertTo(args[2], method.Parameters[2].Type).Term;
+                if (ChecksThrowingOperations(emitObligations))
+                {
+                    // Math.Clamp throws ArgumentException when min > max (a NaN bound does not throw).
+                    EmitSafetyObligation("Precondition", "Math.Clamp requires min <= max", loc, gamma, $"(not (fp.gt {lo} {hi}))");
+                }
+                term = $"(ite (fp.lt {x} {lo}) {lo} (ite (fp.gt {x} {hi}) {hi} {x}))";
+                break;
+            }
+            case "Sign" when args.Count == 1:
+            {
+                if (ChecksThrowingOperations(emitObligations))
+                {
+                    EmitSafetyObligation("Precondition",
+                        $"Math.Sign throws ArithmeticException when its argument is NaN, and '{inv.Arguments[0].Value.Syntax}' may be NaN",
+                        loc, gamma, $"(not (fp.isNaN {x}))");
+                }
+                var minusOne = IntegerLiteralOfType(intType, BigInteger.MinusOne);
+                var one = IntegerLiteralOfType(intType, BigInteger.One);
+                var zero = IntegerLiteralOfType(intType, BigInteger.Zero);
+                term = $"(ite (fp.lt {x} {SmtFloat.PositiveZero(sort)}) {minusOne} (ite (fp.gt {x} {SmtFloat.PositiveZero(sort)}) {one} {zero}))";
+                break;
+            }
+            case "FusedMultiplyAdd" when args.Count == 3 && allFloat:
+            {
+                var y = _translator.ConvertTo(args[1], method.Parameters[1].Type).Term;
+                var z = _translator.ConvertTo(args[2], method.Parameters[2].Type).Term;
+                term = $"(fp.fma {rne} {x} {y} {z})";
+                break;
+            }
+        }
+
+        if (term is null)
+            return false;
+        result = new SmtTypedTerm(term, returnType);
+        return true;
+    }
+
+    /// <summary>
+    /// <c>Math.Sqrt</c> / <c>MathF.Sqrt</c>. Z3 turns <c>fp.sqrt</c> into a large bit-level circuit, which made a simple
+    /// claim such as <c>Math.Sqrt(x) >= 0</c> time out (VER103). A constant argument gets the exact result (.NET's square
+    /// root is correctly rounded, so <c>Math.Sqrt</c> here gives the same bits as at run time). Otherwise the result is a
+    /// fresh value with only facts that IEEE 754 guarantees for a correctly rounded square root:
+    /// NaN or a negative argument gives NaN; ±0 gives the same zero; +∞ gives +∞; a positive finite argument gives a
+    /// positive finite result, at most the argument when it is at least 1 and at least the argument when it is at most 1.
+    /// This is sound but weaker than <c>fp.sqrt</c>: claims about exact digits of a computed square root are not proved.
+    /// Inside a quantifier body, where no fresh symbol can be bound, the exact <c>fp.sqrt</c> term is used.
+    /// </summary>
+    private string LowerFloatSqrt(IInvocationOperation inv, string x, string sort, ITypeSymbol returnType)
+    {
+        var argument = inv.Arguments[0].Value;
+        if (argument.ConstantValue is { HasValue: true, Value: double d } && sort != SmtFloat.Single)
+            return SmtFloat.Literal(Math.Sqrt(d));
+        if (argument.ConstantValue is { HasValue: true, Value: float f } && sort == SmtFloat.Single)
+            return SmtFloat.Literal((float)Math.Sqrt(f)); // double rounding is exact for a float square root
+        if (_inQuantifierDepth > 0)
+            return $"(fp.sqrt {SmtFloat.Rne} {x})";
+
+        var r = BindSsaValue("sqrt", new SmtTypedTerm(SmtFloat.PositiveZero(sort), returnType), isFreshFreeSymbol: true).Term;
+        var zero = SmtFloat.PositiveZero(sort);
+        var one = SmtFloat.Literal(1.0, sort);
+        AddAssertion($"(=> (or (fp.isNaN {x}) (fp.lt {x} {zero})) (fp.isNaN {r}))", "SqrtFact", r, Location.None);
+        AddAssertion($"(=> (fp.isZero {x}) (= {r} {x}))", "SqrtFact", r, Location.None);
+        AddAssertion($"(=> (and (fp.isInfinite {x}) (fp.isPositive {x})) (= {r} {x}))", "SqrtFact", r, Location.None);
+        AddAssertion($"(=> (and (fp.gt {x} {zero}) (not (fp.isInfinite {x}))) " +
+                     $"(and (fp.gt {r} {zero}) (not (fp.isInfinite {r})) (not (fp.isNaN {r}))))", "SqrtFact", r, Location.None);
+        AddAssertion($"(=> (and (fp.geq {x} {one}) (not (fp.isInfinite {x}))) (fp.leq {r} {x}))", "SqrtFact", r, Location.None);
+        AddAssertion($"(=> (and (fp.gt {x} {zero}) (fp.leq {x} {one})) (fp.geq {r} {x}))", "SqrtFact", r, Location.None);
+        return r;
+    }
+
+    /// <summary>
+    /// A constant pattern on a double or float: C# matches NaN by <c>double.IsNaN</c> and any other constant by
+    /// <c>==</c> (so <c>-0.0 is 0.0</c>). Null when the subject is not floating point.
+    /// </summary>
+    private string? FloatConstantPattern(SmtTypedTerm subject, SmtTypedTerm constant, IOperation constantOp)
+    {
+        var subjectTerm = subject.Term;
+        string? none = null;
+        ITypeSymbol subjectType = subject.Type;
+        if (_types.TryGetNullableInfo(subject.Type, out _, out var optId, out var payload))
+        {
+            if (constantOp.ConstantValue is { HasValue: true, Value: null })
+                return null;
+            subjectTerm = $"(opt-val-{optId} {subject.Term})";
+            subjectType = payload!;
+            none = $"opt-none-{optId}";
+        }
+
+        var sort = _types.GetSort(subjectType);
+        if (!SmtFloat.IsFloatSort(sort))
+            return null;
+
+        var c = _translator.UnwrapRefinedIfApplicable(constant);
+        if (_types.TryGetNullableInfo(c.Type, out _, out var cOpt, out var cInner))
+        {
+            c = new SmtTypedTerm($"(opt-val-{cOpt} {c.Term})", cInner!);
+        }
+        var value = _translator.ConvertTo(c, subjectType).Term;
+        var isNaN = constantOp.ConstantValue is { HasValue: true, Value: double d } && double.IsNaN(d) ||
+                    constantOp.ConstantValue is { HasValue: true, Value: float f } && float.IsNaN(f);
+        var test = isNaN ? $"(fp.isNaN {subjectTerm})" : $"(fp.eq {subjectTerm} {value})";
+        return none is null ? test : $"(and (not (= {subject.Term} {none})) {test})";
+    }
+}

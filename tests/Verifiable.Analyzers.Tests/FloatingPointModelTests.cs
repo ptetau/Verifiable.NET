@@ -1,0 +1,244 @@
+using System.Collections.Immutable;
+using System.Linq;
+using System.Threading.Tasks;
+using Microsoft.CodeAnalysis;
+using Verifiable.Analyzers.Smt;
+using Xunit;
+
+namespace Verifiable.Analyzers.Tests;
+
+/// <summary>
+/// Issues #127 and #143: <c>double</c>, <c>float</c> and <c>decimal</c> were exact SMT reals, so the prover proved
+/// <c>x == x</c> for a double (false for NaN), <c>0.1 + 0.2 == 0.3</c>, <c>16777216f + 1f &gt; 16777216f</c> and
+/// <c>1e-20m * 1e-20m &gt; 0m</c>. double and float are now IEEE binary64/binary32 (Z3 floating point, rounding to
+/// nearest-even), and decimal <c>*</c> and <c>/</c> round.
+/// </summary>
+public class FloatingPointModelTests
+{
+    private static async Task<ImmutableArray<Diagnostic>> AnalyzeAsync(string methods) =>
+        await AnalyzerTestHarness.AnalyzeAsync(
+            "using System;\nusing System.Collections.Immutable;\nusing Verifiable.Contracts;\n" + $$"""
+            public sealed record Reading(double Value);
+            public struct Sample { public double Value; }
+            public sealed record Holder(Sample S);
+
+            [Verifiable]
+            public static class F
+            {
+                {{methods}}
+            }
+            """,
+            new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer());
+
+    private static async Task AssertProvedAsync(string methods)
+    {
+        var diags = await AnalyzeAsync(methods);
+        Assert.True(diags.All(d => d.Severity != DiagnosticSeverity.Error && d.Id != "AD0001"),
+            string.Join("\n", diags.Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => $"{d.Id}: {d.GetMessage()}")));
+    }
+
+    private static async Task AssertRefutedAsync(string methods, string message)
+    {
+        var diags = await AnalyzeAsync(methods);
+        Assert.DoesNotContain(diags, d => d.Id is "VER101" or "VER103" or "AD0001");
+        Assert.True(diags.Any(d => d.Id == "VER102" && d.GetMessage().Contains(message, System.StringComparison.Ordinal)),
+            string.Join("\n", diags.Select(d => $"{d.Id}: {d.GetMessage()}")));
+    }
+
+    private static async Task AssertUnsupportedAsync(string methods, string message)
+    {
+        var diags = await AnalyzeAsync(methods);
+        Assert.True(diags.Any(d => d.Id == "VER101" && d.GetMessage().Contains(message, System.StringComparison.Ordinal)),
+            string.Join("\n", diags.Select(d => $"{d.Id}: {d.GetMessage()}")));
+    }
+
+    [Fact]
+    public async Task NaN_IsNotEqualToItself_AndBreaksTrichotomy()
+    {
+        await AssertRefutedAsync("""
+            public static bool Self(double x) { Spec.Ensures<bool>(r => r, "reflexive"); return x == x; }
+            """, "reflexive");
+        await AssertRefutedAsync("""
+            public static bool Split(double x) { Spec.Ensures<bool>(r => r, "trichotomy"); return x < 0 || x >= 0; }
+            """, "trichotomy");
+        await AssertProvedAsync("""
+            public static bool Self(double x) { Spec.Ensures<bool>(r => r == !double.IsNaN(x), "only NaN"); return x == x; }
+            public static bool Split(double x) { Spec.Requires(!double.IsNaN(x), "a number"); Spec.Ensures<bool>(r => r, "ok"); return x < 0 || x >= 0; }
+            public static bool Ordered(double x, double y) { Spec.Requires(x < y, "ordered"); Spec.Ensures<bool>(r => r, "neither is NaN"); return !double.IsNaN(x) && !double.IsNaN(y); }
+            """);
+    }
+
+    [Fact]
+    public async Task DoubleArithmetic_RoundsEachOperation()
+    {
+        await AssertRefutedAsync("""
+            public static bool Sum(double a, double b) { Spec.Requires(a == 0.1 && b == 0.2, "p"); Spec.Ensures<bool>(r => r, "exact"); return a + b == 0.3; }
+            """, "exact");
+        await AssertRefutedAsync("""
+            public static bool Constant() { Spec.Ensures<bool>(r => r, "exact"); return 0.1 + 0.2 == 0.3; }
+            """, "exact");
+        await AssertProvedAsync("""
+            public static bool Sum(double a, double b) { Spec.Requires(a == 0.1 && b == 0.2, "p"); Spec.Ensures<bool>(r => r, "as C# computes it"); return a + b == 0.30000000000000004; }
+            public static double Half(double x) { Spec.Requires(x >= 1.0 && x <= 1000.0, "p"); Spec.Ensures<double>(r => r * 2.0 == x, "halving is exact"); return x / 2.0; }
+            """);
+    }
+
+    [Fact]
+    public async Task FloatArithmetic_RoundsToFloatEachStep()
+    {
+        await AssertRefutedAsync("""
+            public static float Next(float f) { Spec.Requires(f >= 0f && f <= 100000000f, "p"); Spec.Ensures<float>(r => r > f, "grows"); return f + 1f; }
+            """, "grows");
+        await AssertRefutedAsync("""
+            public static bool Constant() { Spec.Ensures<bool>(r => r, "grows"); return (16777216f + 1f) > 16777216f; }
+            """, "grows");
+        await AssertProvedAsync("""
+            public static float Next(float f) { Spec.Requires(f >= 0f && f <= 1000000f, "below 2^24"); Spec.Ensures<float>(r => r > f, "grows"); return f + 1f; }
+            """);
+    }
+
+    [Fact]
+    public async Task DivisionByZero_DoesNotThrow_AndSignedZeroMatters()
+    {
+        await AssertProvedAsync("""
+            public static double Inverse(double x) { Spec.Ensures<double>(r => x != 0.0 || double.IsInfinity(r) || double.IsNaN(r), "no throw"); return 1.0 / x; }
+            public static bool Zeros(double x) { Spec.Requires(x == 0.0, "p"); Spec.Ensures<bool>(r => r, "-0.0 == 0.0"); return x == -0.0; }
+            """);
+        await AssertRefutedAsync("""
+            public static double Inverse(double x) { Spec.Requires(x == 0.0, "p"); Spec.Ensures<double>(r => r > 0.0, "positive"); return 1.0 / x; }
+            """, "positive");
+    }
+
+    [Fact]
+    public async Task EqualsAndCompareTo_TreatNaNAsEqual()
+    {
+        await AssertProvedAsync("""
+            public static bool Same(double x) { Spec.Ensures<bool>(r => r, "Equals is reflexive"); return x.Equals(x); }
+            public static bool Zero(double x) { Spec.Requires(x == 0.0, "p"); Spec.Ensures<bool>(r => r, "zeros are Equal"); return x.Equals(0.0); }
+            public static int Compare(double x) { Spec.Ensures<int>(r => r == 0, "itself"); return x.CompareTo(x); }
+            public static int NaNFirst(double x) { Spec.Requires(!double.IsNaN(x), "p"); Spec.Ensures<int>(r => r == -1, "NaN is below"); return double.NaN.CompareTo(x); }
+            public static bool RecordEquals(double x) { Spec.Ensures<bool>(r => r, "record Equals uses double.Equals"); return new Reading(x) == new Reading(x); }
+            """);
+        await AssertUnsupportedAsync("""
+            public static bool Boxed(double x, object o) { return x.Equals(o); }
+            """, "compares a Double with an object");
+    }
+
+    [Fact]
+    public async Task StructWithDouble_Equality_AndDoubleKeys_AreRefused()
+    {
+        await AssertUnsupportedAsync("""
+            public static bool Same(Sample a, Sample b) { return new Holder(a) == new Holder(b); }
+            """, "struct holding a double or float");
+        await AssertUnsupportedAsync("""
+            public static bool Has(ImmutableDictionary<double, int> d) { return d.ContainsKey(-0.0); }
+            """, "holds a double or float, and .NET finds 0.0 under -0.0");
+    }
+
+    [Fact]
+    public async Task MathFunctions_FollowIeee()
+    {
+        await AssertRefutedAsync("""
+            public static double Size(double x) { Spec.Ensures<double>(r => r >= 0.0, "not negative"); return Math.Abs(x); }
+            """, "not negative");
+        await AssertRefutedAsync("""
+            public static double Biggest(double a, double b) { Spec.Ensures<double>(r => r >= a, "at least a"); return Math.Max(a, b); }
+            """, "at least a");
+        // The inputs are pinned so the refutation is cheap: over a whole range (x in [0, 100]) Z3 must search square
+        // roots bit by bit, which can time out (VER103) under load. sqrt(2.0) * sqrt(2.0) is 2.0000000000000004.
+        await AssertRefutedAsync("""
+            public static double Root(double x) { Spec.Requires(x == 2.0 || x == 3.0, "p"); Spec.Ensures<double>(r => r * r == x, "square"); return Math.Sqrt(x); }
+            """, "square");
+        await AssertProvedAsync("""
+            public static double Root(double x) { Spec.Requires(x >= 0.0, "p"); Spec.Ensures<double>(r => r >= 0.0, "not negative"); return Math.Sqrt(x); }
+            public static double Biggest(double a, double b) { Spec.Requires(!double.IsNaN(a) && !double.IsNaN(b), "p"); Spec.Ensures<double>(r => r >= a && r >= b, "max"); return Math.Max(a, b); }
+            public static double MinZero() { Spec.Ensures<double>(r => double.IsNegative(r), "-0.0 is below 0.0"); return Math.Min(0.0, -0.0); }
+            public static double Floor(double x) { Spec.Requires(x >= 0.0 && x < 1.0, "p"); Spec.Ensures<double>(r => r == 0.0, "floor"); return Math.Floor(x); }
+            public static double Round() { Spec.Ensures<double>(r => r == 2.0, "to even"); return Math.Round(2.5); }
+            public static int Sign(double x) { Spec.Requires(!double.IsNaN(x), "p"); Spec.Ensures<int>(r => r >= -1 && r <= 1, "sign"); return Math.Sign(x); }
+            public static double Clamp(double x) { Spec.Requires(!double.IsNaN(x), "p"); Spec.Ensures<double>(r => r >= 0.0 && r <= 1.0, "clamped"); return Math.Clamp(x, 0.0, 1.0); }
+            public static double Rem(double x) { Spec.Requires(x >= 0.0 && x <= 1000.0, "p"); Spec.Ensures<double>(r => r >= 0.0 && r < 3.0, "fmod"); return x % 3.0; }
+            """);
+    }
+
+    [Fact]
+    public async Task Conversions_RoundTruncateAndCheck()
+    {
+        await AssertRefutedAsync("""
+            public static int ToInt(double d) { Spec.Requires(!(d >= 100.0) && !(d <= -100.0), "p"); return checked((int)d); }
+            """, "NaN and the infinities throw too");
+        // 64-bit conversions to and from double are large circuits for Z3: under load this may be a timeout (VER103), which
+        // rejects the method too.
+        var roundTrip = await AnalyzeAsync("""
+            public static long RoundTrip(long n) { Spec.Requires(n > 0 && n < 1000000000000000000, "p"); Spec.Ensures<long>(r => r == n, "same"); return checked((long)(double)n); }
+            """);
+        Assert.Contains(roundTrip, d => d.Id is "VER102" or "VER103");
+        await AssertRefutedAsync("""
+            public static int Back(int n) { Spec.Requires(n >= 0 && n <= 100000000, "p"); Spec.Ensures<int>(r => r == n, "same"); return checked((int)(float)n); }
+            """, "same");
+        await AssertRefutedAsync("""
+            public static float Narrow(double d) { Spec.Requires(d == 0.1, "p"); Spec.Ensures<float>(r => r == d, "same"); return (float)d; }
+            """, "same");
+        await AssertProvedAsync("""
+            public static int Back(int n) { Spec.Ensures<int>(r => r == n, "an int fits a double"); return checked((int)(double)n); }
+            public static int Whole(double d) { Spec.Requires(d > -1.0 && d < 1.0, "p"); Spec.Ensures<int>(r => r == 0, "truncated"); return (int)d; }
+            public static uint Small(double d) { Spec.Requires(d > -1.0 && d < 1.0, "p"); Spec.Ensures<uint>(r => r == 0, "truncated"); return checked((uint)d); }
+            public static double Widen(float f) { Spec.Ensures<double>(r => r == f || float.IsNaN(f), "exact"); return f; }
+            public static decimal ToMoney(double d) { Spec.Requires(d >= 0.0 && d <= 1000000.0, "p"); Spec.Ensures<decimal>(r => r >= 0m, "sign kept"); return (decimal)d; }
+            """);
+    }
+
+    [Fact]
+    public async Task DecimalMultiplyAndDivide_Round()
+    {
+        await AssertRefutedAsync("""
+            public static decimal Product(decimal a, decimal b) { Spec.Requires(a > 0m && a < 1m && b > 0m && b < 1m, "p"); Spec.Ensures<decimal>(r => r > 0m, "positive"); return a * b; }
+            """, "positive");
+        await AssertRefutedAsync("""
+            public static decimal Third(decimal x) { Spec.Requires(x == 1m, "p"); Spec.Ensures<decimal>(r => r * 3m == 1m, "exact"); return x / 3m; }
+            """, "exact");
+        await AssertRefutedAsync("""
+            public static bool Constant() { Spec.Ensures<bool>(r => r, "positive"); return 0.00000000000000000001m * 0.00000000000000000001m > 0m; }
+            """, "positive");
+        await AssertProvedAsync("""
+            public static decimal Line(decimal price, int quantity) { Spec.Requires(price >= 0m && price <= 1000000m && quantity >= 1 && quantity <= 1000, "p"); Spec.Ensures<decimal>(r => r >= price && r >= 0m, "at least one unit"); return price * quantity; }
+            public static decimal Same(decimal price, int quantity) { Spec.Requires(price >= 0m && price <= 1000000m && quantity >= 0 && quantity <= 1000, "p"); Spec.Ensures<decimal>(r => r == price * quantity, "the same rounding"); return price * quantity; }
+            public static decimal Bigger(decimal price, int quantity) { Spec.Requires(price >= 0m && price <= 1000000m && quantity >= 0 && quantity <= 1000, "p"); Spec.Ensures<decimal>(r => r <= price * 1000, "monotone"); return price * quantity; }
+            public static decimal Integers(int a) { Spec.Requires(a >= 0 && a <= 1000, "p"); Spec.Ensures<decimal>(r => r == a * 3, "an integer product is exact"); return (decimal)a * 3m; }
+            public static decimal Halves(int a) { Spec.Requires(a >= 0 && a <= 1000, "p"); Spec.Ensures<decimal>(r => r * 2m == a, "a product that fits is exact"); return a * 0.5m; }
+            public static decimal Quotient(decimal x) { Spec.Requires(x >= 0m && x <= 1000m, "p"); Spec.Ensures<decimal>(r => r >= 0m && r <= x, "between 0 and x"); return x / 3m; }
+            """);
+    }
+
+    [Fact]
+    public async Task OtherForms_NullablePatternsAndGenericStatics()
+    {
+        await AssertProvedAsync("""
+            public static bool Lifted(double? d) { Spec.Ensures<bool>(r => !r || d.HasValue, "null is not above"); return d > 1.0; }
+            public static bool LiftedNaN(double? d) { Spec.Requires(d.HasValue && double.IsNaN(d.Value), "p"); Spec.Ensures<bool>(r => !r, "NaN != NaN"); return d == d; }
+            public static bool InRange(double x) { Spec.Ensures<bool>(r => !r || !double.IsNaN(x), "a NaN matches no relation"); return x is > 0.0 and < 1.0; }
+            public static bool ZeroPattern(double x) { Spec.Requires(x == 0.0, "p"); Spec.Ensures<bool>(r => r, "-0.0 is 0.0"); return x is 0.0; }
+            public static float Compound(float f) { Spec.Requires(f >= 0f && f <= 1000f, "p"); Spec.Ensures<float>(r => r >= f, "grows"); f += 1; f++; return f; }
+            public static double Away() { Spec.Ensures<double>(r => r == 3.0, "away from zero"); return Math.Round(2.5, MidpointRounding.AwayFromZero); }
+            public static double GenericMax(double a, double b) { Spec.Requires(!double.IsNaN(a) && !double.IsNaN(b), "p"); Spec.Ensures<double>(r => r >= a, "max"); return double.Max(a, b); }
+            public static float RootF(float x) { Spec.Requires(x >= 0f, "p"); Spec.Ensures<float>(r => r >= 0f, "root"); return MathF.Sqrt(x); }
+            public static double Negate(double x) { Spec.Requires(x > 0.0, "p"); Spec.Ensures<double>(r => r < 0.0, "negative"); return -x; }
+            """);
+    }
+
+    [Fact]
+    public void Literals_AreTheExactBits_AndModelValuesPrintAsCSharp()
+    {
+        Assert.Equal("(fp #b0 #b01111111011 #b1001100110011001100110011001100110011001100110011010)", SmtFloat.Literal(0.1));
+        Assert.Equal("(_ NaN 11 53)", SmtFloat.Literal(double.NaN));
+        Assert.Equal("(fp #b1 #b00000000000 #b0000000000000000000000000000000000000000000000000000)", SmtFloat.Literal(-0.0));
+        Assert.Equal("(fp #b0 #b10010111 #b00000000000000000000000)", SmtFloat.Literal(16777216f));
+
+        Assert.Equal("0.1", SmtFloat.TryFormatModelValue("(fp #b0 #b01111111011 #x999999999999a)"));
+        Assert.Equal("NaN", SmtFloat.TryFormatModelValue("(_ NaN 11 53)"));
+        Assert.Equal("-0", SmtFloat.TryFormatModelValue("(_ -zero 11 53)"));
+        Assert.Equal("-Infinity", SmtFloat.TryFormatModelValue("(_ -oo 8 24)"));
+        Assert.Equal("16777216f", SmtFloat.TryFormatModelValue("(fp #b0 #b10010111 #b00000000000000000000000)"));
+        Assert.Null(SmtFloat.TryFormatModelValue("(/ 1 3)"));
+    }
+}

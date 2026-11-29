@@ -301,9 +301,10 @@ public class EqualityModelTests
     }
 
     [Fact]
-    public async Task TupleEquality_OfTwoFloatingPointValues_IsRejectedBecauseNaNIsNotModeled()
+    public async Task TupleEquality_OfTwoFloatingPointValues_IsIeeeElementWise()
     {
-        // (d, 1) == (d, 1) is false in C# for NaN, and != is true; the model has no NaN, so it refuses instead of proving them.
+        // (d, 1) == (d, 1) is false in C# for NaN, and != is true (#127). These were refused (VER101) while NaN was not
+        // modelled; double is IEEE now, so the false "always equal" claims are refuted with a counterexample.
         foreach (var expr in new[] { "(d, 1) == (d, 1)", "(d, 1) != (d, 1)", "((d, 1), 2) == ((d, 1), 2)", "(d, 1) == (e, 1)" })
         {
             await AssertRejected($$"""
@@ -319,23 +320,43 @@ public class EqualityModelTests
                         return {{expr}};
                     }
                 }
-                """, "VER101", "NaN is not modeled");
+                """, "VER102", "Postcondition");
         }
 
-        await AssertRejected("""
+        await AssertClean("""
             using Verifiable.Contracts;
             namespace Sample;
 
             [Verifiable]
             public static class Tuples
             {
-                public static bool Same(float f)
+                public static bool Same(double d)
                 {
+                    Spec.Ensures<bool>(r => r == !double.IsNaN(d));
+                    return (d, 1) == (d, 1);
+                }
+
+                public static bool Differ(double d)
+                {
+                    Spec.Ensures<bool>(r => r == double.IsNaN(d));
+                    return ((d, 1), 2) != ((d, 1), 2);
+                }
+
+                public static bool Zeros(double d)
+                {
+                    Spec.Requires(d == 0.0);
+                    Spec.Ensures<bool>(r => r == true, "-0.0 == 0.0");
+                    return (d, 1) == (-0.0, 1);
+                }
+
+                public static bool SameFloat(float f)
+                {
+                    Spec.Ensures<bool>(r => r == !float.IsNaN(f));
                     var t = (f, 1);
                     return t == t;
                 }
             }
-            """, "VER101", "NaN is not modeled");
+            """);
     }
 
     [Fact]

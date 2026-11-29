@@ -195,6 +195,12 @@ internal sealed partial class CfgSsaLowerer
         {
             return $"'{t.Name}' keys are equal when their instants are, whatever their offsets, which the model of a map does not hold; key by UtcTicks instead";
         }
+        // Likewise a key holding a double or float (#127): .NET finds 0.0 under -0.0 (and NaN under NaN), a map's SMT keys
+        // tell the zeros apart. A GroupBy compares keys with double.Equals, which EqualityTerm models.
+        if (!groupBy && _types.ContainsFloatingPoint(t))
+        {
+            return $"'{t.Name}' holds a double or float, and .NET finds 0.0 under -0.0, which the model of a map does not hold; key by another type";
+        }
         return null;
     }
 

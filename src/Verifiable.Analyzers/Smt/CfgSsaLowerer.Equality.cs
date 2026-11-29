@@ -327,6 +327,14 @@ internal sealed partial class CfgSsaLowerer
             return $"'{named.Name}' is compared by reference; compare individual fields instead";
         }
 
+        if (!named.IsRecord && named.IsValueType && _types.ContainsFloatingPoint(named))
+        {
+            // ValueType.Equals may compare the bits of a struct, and has done so for floating-point fields on some
+            // runtimes, where -0.0 and 0.0 differ and two NaNs may too.
+            return $"'{named.Name}' is a struct holding a double or float, and the struct's default Equals is not known to compare them as double.Equals does; " +
+                   "make it a record struct, or compare the fields";
+        }
+
         if (named.IsRecord && named.TypeKind == TypeKind.Class &&
             named.GetMembers("EqualityContract").OfType<IPropertySymbol>().Any(p => !p.IsImplicitlyDeclared && p.DeclaringSyntaxReferences.Length > 0))
         {
@@ -414,9 +422,15 @@ internal sealed partial class CfgSsaLowerer
 
     private string EqualityTerm(string l, string r, ITypeSymbol type, HashSet<ITypeSymbol> seen)
     {
-        if (!ContainsDateTimeOffset(type, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default)))
+        if (!ContainsDateTimeOffset(type, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default)) && !_types.ContainsFloatingPoint(type))
         {
             return $"(= {l} {r})";
+        }
+        if (SmtFloat.IsFloatingPointType(type))
+        {
+            // Equals (and so record and tuple Equals, and EqualityComparer<double>.Default): NaN equals NaN, -0.0 equals 0.0.
+            // SMT's `=` is right about NaN (there is one) but tells the zeros apart.
+            return SmtFloat.EqualsTerm(l, r);
         }
         if (CalendarArithmetic.Classify(type) == CalendarTypeKind.DateTimeOffset)
         {
@@ -487,14 +501,12 @@ internal sealed partial class CfgSsaLowerer
     {
         public SmtTypedTerm? Value { get; init; }
 
-        /// <summary>True when the value may be NaN: a floating-point operand that is not a constant and not widened from an integer.</summary>
-        public bool MayBeNaN { get; init; }
         public List<TupleNode>? Elements { get; init; }
     }
 
     /// <summary>
     /// Compares two tuple sides element by element with each element's own <c>==</c> (so a double NaN is never equal to
-    /// itself), recursing into nested tuples, and appends one SMT conjunct per leaf pair.
+    /// itself, and <c>-0.0</c> equals <c>0.0</c>), recursing into nested tuples, and appends one SMT conjunct per leaf pair.
     /// </summary>
     private void CompareTupleNodes(TupleNode left, TupleNode right, string syntax, ITypeSymbol boolType, string gamma, Location loc,
         bool emitObligations, List<string> parts)
@@ -527,11 +539,6 @@ internal sealed partial class CfgSsaLowerer
             {
                 throw new ContractLoweringException($"Tuple element {i + 1} of '{syntax}' cannot be compared: {reason}.");
             }
-            if (l[i].MayBeNaN && r[i].MayBeNaN)
-            {
-                throw new ContractLoweringException(
-                    $"Tuple element {i + 1} of '{syntax}' compares two floating-point values; NaN is not modeled (NaN == NaN is false in C#), so compare against a constant or compare the elements separately.");
-            }
             parts.Add(LowerBinaryOperator(BinaryOperatorKind.Equals, le, re, boolType, gamma, loc, emitObligations).Term);
         }
     }
@@ -551,7 +558,6 @@ internal sealed partial class CfgSsaLowerer
         return comp.Fields.Select(f => new TupleNode
         {
             Value = new SmtTypedTerm($"({f.AccessorName} {whole.Term})", f.Type),
-            MayBeNaN = IsFloatingPoint(f.Type),
         }).ToList();
     }
 
@@ -569,25 +575,11 @@ internal sealed partial class CfgSsaLowerer
                 Elements = literal.Elements.Select(e =>
                     e.Type is { IsTupleType: true } || e is ITupleOperation || e is IConversionOperation { IsImplicit: true, Operand: ITupleOperation }
                         ? TupleOperands(e, gamma, env, emitObligations, inlineDepth)
-                        : new TupleNode { Value = LowerExpression(e, gamma, env, emitObligations, inlineDepth), MayBeNaN = MayBeNaN(e) }).ToList()
+                        : new TupleNode { Value = LowerExpression(e, gamma, env, emitObligations, inlineDepth) }).ToList()
             };
         }
 
-        return new TupleNode { Value = LowerExpression(operand, gamma, env, emitObligations, inlineDepth), MayBeNaN = MayBeNaN(operand) };
-    }
-
-    private static bool IsFloatingPoint(ITypeSymbol type) =>
-        UnwrapNullable(type).SpecialType is SpecialType.System_Double or SpecialType.System_Single;
-
-    /// <summary>A floating-point operand that is neither a constant nor converted from a non-floating value.</summary>
-    private static bool MayBeNaN(IOperation operand)
-    {
-        // A conversion from an integer or decimal, implicit or a cast, never gives NaN.
-        while (operand is IConversionOperation conv && conv.Operand.Type is not null)
-        {
-            operand = conv.Operand;
-        }
-        return operand.ConstantValue.HasValue is false && operand.Type is not null && IsFloatingPoint(operand.Type);
+        return new TupleNode { Value = LowerExpression(operand, gamma, env, emitObligations, inlineDepth) };
     }
 
     /// <summary>
