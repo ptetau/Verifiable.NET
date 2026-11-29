@@ -444,6 +444,16 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
                         ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER006_Reflection"),
                         $"System.Reflection member '{memRef.Member.Name}'"));
                 }
+                else if (memRef is IPropertyReferenceOperation propRef &&
+                         !VerifiableSymbolHelpers.IsTrustedPropertyGetter(propRef.Property))
+                {
+                    context.ReportDiagnostic(VerifiableDescriptors.CreateScoped(
+                        VerifiableDescriptors.UnverifiedCallOrDynamic,
+                        op.Syntax.GetLocation(),
+                        isCandidate,
+                        ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER006_UnverifiedCall"),
+                        $"property '{propRef.Property.ContainingType?.Name}.{propRef.Property.Name}'"));
+                }
                 break;
 
             case IInvocationOperation inv:

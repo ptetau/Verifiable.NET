@@ -103,6 +103,7 @@ internal sealed partial class CfgSsaLowerer
     private readonly ContractExpressionTranslator _translator;
 
     private readonly List<string> _decls = new();
+    private readonly HashSet<string> _declaredNullRefs = new(StringComparer.Ordinal);
     private readonly Dictionary<IFieldSymbol, SmtTypedTerm> _staticReadonlyFields = new(SymbolEqualityComparer.Default);
     private readonly List<string> _assertions = new();
     private readonly List<ProofObligation> _obligations = new();
@@ -1790,10 +1791,17 @@ internal sealed partial class CfgSsaLowerer
                             return new SmtTypedTerm("str-null", conv.Type);
                         if (inCoalesce)
                             throw new ContractLoweringException($"No SMT null representation for '{conv.Type}'.");
+                        if (conv.Type.IsReferenceType)
+                            return new SmtTypedTerm(GetOrDeclareNullRefTerm(conv.Type), conv.Type);
                         return new SmtTypedTerm(_types.GetDefaultTerm(conv.Type), conv.Type);
                     }
                 }
                 var inner = LowerExpression(conv.Operand, gamma, env, emitObligations, inlineDepth);
+                if (conv.Conversion.IsUserDefined &&
+                    TryLowerUserOperator(conv.OperatorMethod, new[] { inner }, gamma, conv.Syntax.GetLocation(), emitObligations, inlineDepth, out var userConv))
+                {
+                    return userConv;
+                }
                 if (conv.Type is { } target)
                 {
                     if (TryFoldIntegralConstant(conv, out var foldedConv))
@@ -1843,7 +1851,8 @@ internal sealed partial class CfgSsaLowerer
                         !conv.Conversion.IsUserDefined)
                     {
                         // `(int)x` on an int?: throws InvalidOperationException when x is empty, else the payload converted.
-                        if (!inCoalesce && (emitObligations || _inQuantifierDepth > 0))
+                        // An explicit cast inside `??` (e.g. `b ?? (int)a`) still throws on null and must be checked.
+                        if ((!inCoalesce || !conv.IsImplicit) && ChecksThrowingOperations(emitObligations))
                         {
                             EmitSafetyObligation("Precondition", $"Nullable must have a value for the cast in '{conv.Syntax}'",
                                 conv.Syntax.GetLocation(), gamma, $"(not (= {inner.Term} opt-none-{unwrapSrcId}))");
@@ -1923,11 +1932,19 @@ internal sealed partial class CfgSsaLowerer
             case ICompoundAssignmentOperation ca:
                 var curTarget = LowerExpression(ca.Target, gamma, env, emitObligations, inlineDepth);
                 var rhsVal = LowerExpression(ca.Value, gamma, env, emitObligations, inlineDepth);
-                var caChecked = MustNotOverflow(ca.Syntax, ca.IsChecked);
-                if (!TryLowerIntegralUpdate(ca.OperatorKind, ca.Target.Type ?? ca.Type!, curTarget, rhsVal, ca.Value, caChecked, gamma, ca.Syntax.GetLocation(), emitObligations, out var combined))
+                SmtTypedTerm combined;
+                if (TryLowerUserOperator(ca.OperatorMethod, new[] { curTarget, rhsVal }, gamma, ca.Syntax.GetLocation(), emitObligations, inlineDepth, out var userCa))
                 {
-                    combined = LowerBinaryOperator(ca.OperatorKind, curTarget, rhsVal, ca.Type!, gamma, ca.Syntax.GetLocation(), emitObligations,
-                        checkOverflow: caChecked);
+                    combined = userCa;
+                }
+                else
+                {
+                    var caChecked = MustNotOverflow(ca.Syntax, ca.IsChecked);
+                    if (!TryLowerIntegralUpdate(ca.OperatorKind, ca.Target.Type ?? ca.Type!, curTarget, rhsVal, ca.Value, caChecked, gamma, ca.Syntax.GetLocation(), emitObligations, out combined))
+                    {
+                        combined = LowerBinaryOperator(ca.OperatorKind, curTarget, rhsVal, ca.Type!, gamma, ca.Syntax.GetLocation(), emitObligations,
+                            checkOverflow: caChecked);
+                    }
                 }
                 var combinedSsa = BindSsaValue("assign", combined);
                 AssignTarget(ca.Target, combinedSsa, env);
@@ -1935,15 +1952,23 @@ internal sealed partial class CfgSsaLowerer
 
             case IIncrementOrDecrementOperation inc:
                 var prev = LowerExpression(inc.Target, gamma, env, emitObligations, inlineDepth);
-                var binKind = inc.Kind == OperationKind.Increment ? BinaryOperatorKind.Add : BinaryOperatorKind.Subtract;
-                var incChecked = MustNotOverflow(inc.Syntax, inc.IsChecked);
-                if (!TryLowerIntegralUpdate(binKind, inc.Target.Type ?? inc.Type!, prev, null, null, incChecked, gamma, inc.Syntax.GetLocation(), emitObligations, out var next))
+                SmtTypedTerm next;
+                if (TryLowerUserOperator(inc.OperatorMethod, new[] { prev }, gamma, inc.Syntax.GetLocation(), emitObligations, inlineDepth, out var userInc))
                 {
-                    var one = inc.Type!.TypeKind == TypeKind.Enum
-                        ? new SmtTypedTerm("1", inc.Type)
-                        : new SmtTypedTerm(_translator.FormatIntLiteral(1, inc.Type!.SpecialType == SpecialType.System_Int64 ? 64 : 32), inc.Type);
-                    next = LowerBinaryOperator(binKind, prev, one, inc.Type, gamma, inc.Syntax.GetLocation(), emitObligations,
-                        checkOverflow: incChecked);
+                    next = userInc;
+                }
+                else
+                {
+                    var binKind = inc.Kind == OperationKind.Increment ? BinaryOperatorKind.Add : BinaryOperatorKind.Subtract;
+                    var incChecked = MustNotOverflow(inc.Syntax, inc.IsChecked);
+                    if (!TryLowerIntegralUpdate(binKind, inc.Target.Type ?? inc.Type!, prev, null, null, incChecked, gamma, inc.Syntax.GetLocation(), emitObligations, out next))
+                    {
+                        var one = inc.Type!.TypeKind == TypeKind.Enum
+                            ? new SmtTypedTerm("1", inc.Type)
+                            : new SmtTypedTerm(_translator.FormatIntLiteral(1, inc.Type!.SpecialType == SpecialType.System_Int64 ? 64 : 32), inc.Type);
+                        next = LowerBinaryOperator(binKind, prev, one, inc.Type, gamma, inc.Syntax.GetLocation(), emitObligations,
+                            checkOverflow: incChecked);
+                    }
                 }
                 var nextSsa = BindSsaValue("inc", next);
                 AssignTarget(inc.Target, nextSsa, env);
@@ -1953,6 +1978,8 @@ internal sealed partial class CfgSsaLowerer
                 var uOp = LowerExpression(un.Operand, gamma, env, emitObligations, inlineDepth);
                 if (TryFoldIntegralConstant(un, out var foldedUnary))
                     return foldedUnary;
+                if (TryLowerUserOperator(un.OperatorMethod, new[] { uOp }, gamma, un.Syntax.GetLocation(), emitObligations, inlineDepth, out var userUnary))
+                    return userUnary;
                 if (un.OperatorKind == UnaryOperatorKind.BitwiseNegation)
                     return LowerBitwiseComplement(uOp, un.Type ?? uOp.Type);
                 if (un.OperatorKind == UnaryOperatorKind.Not)
@@ -2015,6 +2042,8 @@ internal sealed partial class CfgSsaLowerer
                 if (bin.OperatorKind is BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals &&
                     TryLowerUserEquality(bin, lhs, rhs, gamma, emitObligations, inlineDepth, out var userEq))
                     return userEq;
+                if (TryLowerUserOperator(bin.OperatorMethod, new[] { lhs, rhs }, gamma, bin.Syntax.GetLocation(), emitObligations, inlineDepth, out var userBin))
+                    return userBin;
                 return LowerBinaryOperator(bin.OperatorKind, lhs, rhs, bin.Type!, gamma, bin.Syntax.GetLocation(), emitObligations,
                     checkOverflow: MustNotOverflow(bin.Syntax, bin.IsChecked));
 
@@ -2062,12 +2091,27 @@ internal sealed partial class CfgSsaLowerer
                 return LowerFieldReference(fieldRef, gamma, env, emitObligations, inlineDepth);
 
             case IWithOperation withOp:
-                return LowerWithOperation(withOp, gamma, env, emitObligations, inlineDepth);
+            {
+                var withed = LowerWithOperation(withOp, gamma, env, emitObligations, inlineDepth);
+                if (withed.Type.IsReferenceType && withed.Type.SpecialType != SpecialType.System_String && _inQuantifierDepth == 0)
+                {
+                    var ssa = BindSsaValue("obj", withed);
+                    AddAssertion($"(not (= {ssa.Term} {GetOrDeclareNullRefTerm(withed.Type)}))", "NonNullCtor", ssa.Term, withOp.Syntax.GetLocation());
+                    return ssa;
+                }
+                return withed;
+            }
 
             case IObjectCreationOperation objCreate:
             {
                 var created = LowerObjectCreation(objCreate, gamma, env, emitObligations, inlineDepth);
                 HavocThisIfPassedByReference(objCreate.Arguments, env);
+                if (created.Type.IsReferenceType && created.Type.SpecialType != SpecialType.System_String && _inQuantifierDepth == 0)
+                {
+                    var ssa = BindSsaValue("obj", created);
+                    AddAssertion($"(not (= {ssa.Term} {GetOrDeclareNullRefTerm(created.Type)}))", "NonNullCtor", ssa.Term, objCreate.Syntax.GetLocation());
+                    return ssa;
+                }
                 return created;
             }
 
@@ -2100,6 +2144,20 @@ internal sealed partial class CfgSsaLowerer
         if (value.Type.SpecialType == SpecialType.System_String)
             return $"(= {value.Term} str-null)";
         throw new ContractLoweringException($"No SMT null representation for '{value.Type}'.");
+    }
+
+    private void EmitDictionaryKeyNonNullObligation(SmtTypedTerm key, string context, Location loc, string gamma, bool emitObligations)
+    {
+        if (!ChecksThrowingOperations(emitObligations))
+            return;
+        if (key.Type.SpecialType == SpecialType.System_String)
+        {
+            EmitSafetyObligation("Precondition", context, loc, gamma, $"(not (= {key.Term} str-null))");
+        }
+        else if (_types.TryGetNullableInfo(key.Type, out _, out var optId, out _))
+        {
+            EmitSafetyObligation("Precondition", context, loc, gamma, $"(not (= {key.Term} opt-none-{optId}))");
+        }
     }
 
     private SmtTypedTerm ConvertNullableValue(SmtTypedTerm value, ITypeSymbol target)
@@ -2262,7 +2320,7 @@ internal sealed partial class CfgSsaLowerer
         var isBv = ContractExpressionTranslator.IsBitVecSort(sort);
         var boolType = _compilation.GetSpecialType(SpecialType.System_Boolean);
 
-        if (sort == "Real" && unified.SpecialType == SpecialType.System_Decimal && emitObligations &&
+        if (sort == "Real" && unified.SpecialType == SpecialType.System_Decimal && ChecksThrowingOperations(emitObligations) &&
             kind is BinaryOperatorKind.Add or BinaryOperatorKind.Subtract or BinaryOperatorKind.Multiply or BinaryOperatorKind.Divide)
         {
             // decimal arithmetic throws OverflowException when the result does not fit, in every arithmetic mode
@@ -2454,7 +2512,11 @@ internal sealed partial class CfgSsaLowerer
             }
             else if (SymbolEqualityComparer.Default.Equals(matched, subject.Type))
             {
-                // A value type, or a modelled reference type (never null in the SMT model).
+                if (subject.Type.IsReferenceType && subject.Type.NullableAnnotation == NullableAnnotation.Annotated)
+                {
+                    throw new ContractLoweringException($"Type pattern '{pattern.Syntax}' on possibly-null '{subject.Type.Name}' is not modeled; check for null first.");
+                }
+                // A value type, or a non-nullable modelled reference type.
                 return "true";
             }
         }
@@ -2557,7 +2619,8 @@ internal sealed partial class CfgSsaLowerer
             if (_types.TryGetDictionaryInfo(recv.Type, out _, out var dictId, out var kType, out var vType))
             {
                 var kConv = _translator.ConvertTo(arg, kType!);
-                if (emitObligations || _inQuantifierDepth > 0)
+                EmitDictionaryKeyNonNullObligation(kConv, $"Dictionary key must be non-null for indexer '{propRef.Syntax}'", propRef.Syntax.GetLocation(), gamma, emitObligations);
+                if (ChecksThrowingOperations(emitObligations))
                 {
                     EmitSafetyObligation("CollectionBounds", $"Dictionary key exists for indexer '{propRef.Syntax}'", propRef.Syntax.GetLocation(), gamma,
                         $"(select (map_has_{dictId} {recv.Term}) {kConv.Term})");
@@ -2568,13 +2631,13 @@ internal sealed partial class CfgSsaLowerer
             }
             if (_types.TryGetSequenceInfo(recv.Type, out _, out var seqId, out var eType, out var isImmArr))
             {
-                if (isImmArr)
+                if (isImmArr && ChecksThrowingOperations(emitObligations))
                 {
                     EmitImmutableArrayNonDefaultObligation(recv, $"ImmutableArray must not be default for indexer '{propRef.Syntax}'", propRef.Syntax.GetLocation(), gamma);
                 }
                 var idxTerm = _translator.IntTermForIndex(arg);
                 var boundsCond = $"(and (>= {idxTerm} 0) (< {idxTerm} (seq_count_{seqId} {recv.Term})))";
-                if (emitObligations || _inQuantifierDepth > 0)
+                if (ChecksThrowingOperations(emitObligations))
                 {
                     EmitSafetyObligation("CollectionBounds", $"Sequence index within bounds for '{propRef.Syntax}'", propRef.Syntax.GetLocation(), gamma, boundsCond);
                 }
@@ -2609,16 +2672,40 @@ internal sealed partial class CfgSsaLowerer
             {
                 return new SmtTypedTerm(_types.GetDefaultTerm(prop.Type), prop.Type);
             }
+            if (prop.GetMethod is { } staticGetter && VerifiableSymbolHelpers.GetScope(staticGetter) == VerificationScope.Verifiable)
+            {
+                if (!_expandingCalls.Add(staticGetter.OriginalDefinition))
+                {
+                    throw new ContractLoweringException($"Recursive specification expansion of '{prop.Name}' is not supported.");
+                }
+                try
+                {
+                    return LowerHelperCall(staticGetter, null, Array.Empty<SmtTypedTerm>(), gamma, propRef.Syntax.GetLocation(), emitObligations, inlineDepth);
+                }
+                finally
+                {
+                    _expandingCalls.Remove(staticGetter.OriginalDefinition);
+                }
+            }
+            if (!VerifiableSymbolHelpers.IsTrustedPropertyGetter(prop))
+            {
+                throw new ContractLoweringException($"Static property '{prop.ContainingType?.Name}.{prop.Name}' is not [Verifiable] and cannot be modeled.");
+            }
         }
         else
         {
             var recv = LowerExpression(propRef.Instance, gamma, env, emitObligations, inlineDepth);
+            if (recv.Type.IsReferenceType && recv.Type.SpecialType != SpecialType.System_String &&
+                IsMaybeNullOperand(propRef.Instance) && !IsNullGuardedInGamma(gamma, recv.Term))
+            {
+                throw new ContractLoweringException($"Member access '{propRef.Syntax}' on possibly-null '{recv.Type.Name}' is not modeled; check for null first.");
+            }
             if (_types.TryGetSequenceInfo(recv.Type, out _, out _, out _, out var isImmArr) &&
-                isImmArr && prop.Name is "Length" or "Count" or "IsEmpty")
+                isImmArr && prop.Name is "Length" or "Count" or "IsEmpty" && ChecksThrowingOperations(emitObligations))
             {
                 EmitImmutableArrayNonDefaultObligation(recv, $"ImmutableArray must not be default for '.{prop.Name}'", propRef.Syntax.GetLocation(), gamma);
             }
-            if (emitObligations || _inQuantifierDepth > 0)
+            if (ChecksThrowingOperations(emitObligations))
             {
                 if (recv.Type.SpecialType == SpecialType.System_String)
                 {
@@ -2637,6 +2724,9 @@ internal sealed partial class CfgSsaLowerer
             throw new ContractLoweringException($"Unsupported property reference '{prop.Name}' in specification.");
         return BindSsaValue("prop", new SmtTypedTerm(_types.GetDefaultTerm(prop.Type), prop.Type), isFreshFreeSymbol: true);
     }
+
+    private static bool IsNullGuardedInGamma(string gamma, string term) =>
+        gamma != "true" && gamma.IndexOf(term, StringComparison.Ordinal) >= 0;
 
     private SmtTypedTerm LowerFieldReference(
         IFieldReferenceOperation fieldRef,
@@ -2718,6 +2808,22 @@ internal sealed partial class CfgSsaLowerer
             return LowerExpression(bodyOp!, gamma, propEnv, emitObligations, inlineDepth + 1);
         }
 
+        if (prop?.GetMethod is { } instGetter && VerifiableSymbolHelpers.GetScope(instGetter) == VerificationScope.Verifiable)
+        {
+            if (!_expandingCalls.Add(instGetter.OriginalDefinition))
+            {
+                throw new ContractLoweringException($"Recursive specification expansion of '{prop.Name}' is not supported.");
+            }
+            try
+            {
+                return LowerHelperCall(instGetter, receiver, Array.Empty<SmtTypedTerm>(), gamma, Location.None, emitObligations, inlineDepth);
+            }
+            finally
+            {
+                _expandingCalls.Remove(instGetter.OriginalDefinition);
+            }
+        }
+
         if (prop is { IsStatic: false, IsIndexer: false, GetMethod: not null } &&
             CrossAssemblyContractCache.IsForeign(_compilation, prop) &&
             _types.TryGetComposite(receiver.Type, out _))
@@ -2783,16 +2889,35 @@ internal sealed partial class CfgSsaLowerer
 
     private static bool IsMaybeNullOperand(IOperation op)
     {
-        while (op is IConversionOperation conv) op = conv.Operand;
-        var annotation = op switch
+        while (op is IConversionOperation or IParenthesizedOperation)
         {
-            IParameterReferenceOperation pr => pr.Parameter.NullableAnnotation,
-            ILocalReferenceOperation lr => lr.Local.NullableAnnotation,
-            IFieldReferenceOperation fr => fr.Field.NullableAnnotation,
-            IPropertyReferenceOperation pp => pp.Property.NullableAnnotation,
-            _ => NullableAnnotation.NotAnnotated
+            if (op is IConversionOperation conv)
+            {
+                if (conv.Type?.NullableAnnotation == NullableAnnotation.Annotated)
+                    return true;
+                op = conv.Operand;
+            }
+            else if (op is IParenthesizedOperation paren)
+            {
+                op = paren.Operand;
+            }
+        }
+
+        return op switch
+        {
+            ILiteralOperation { ConstantValue: { HasValue: true, Value: null } } => true,
+            IDefaultValueOperation { Type.IsReferenceType: true } => true,
+            IConditionalOperation cond => IsMaybeNullOperand(cond.WhenTrue) || (cond.WhenFalse is not null && IsMaybeNullOperand(cond.WhenFalse)),
+            ICoalesceOperation coal => IsMaybeNullOperand(coal.WhenNull),
+            IInvocationOperation call => call.TargetMethod.ReturnNullableAnnotation == NullableAnnotation.Annotated ||
+                                         call.Type?.NullableAnnotation == NullableAnnotation.Annotated,
+            IParameterReferenceOperation pr => pr.Parameter.NullableAnnotation == NullableAnnotation.Annotated,
+            ILocalReferenceOperation lr => lr.Type?.NullableAnnotation == NullableAnnotation.Annotated ||
+                                           lr.Syntax.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression),
+            IFieldReferenceOperation fr => fr.Field.NullableAnnotation == NullableAnnotation.Annotated,
+            IPropertyReferenceOperation pp => pp.Property.NullableAnnotation == NullableAnnotation.Annotated,
+            _ => op.Type?.NullableAnnotation == NullableAnnotation.Annotated
         };
-        return annotation == NullableAnnotation.Annotated;
     }
 
     /// <summary>
@@ -3348,17 +3473,37 @@ internal sealed partial class CfgSsaLowerer
             }
         }
 
+        // 3a. Extension method ImmutableDictionary/CollectionExtensions.GetValueOrDefault(dict, key[, defaultValue])
+        if (recvTerm is null && method.Name == "GetValueOrDefault" && argValues.Count >= 2)
+        {
+            var dictArgOp = GetOrderedArgOp(inv, 0);
+            while (dictArgOp is IConversionOperation dictConv) dictArgOp = dictConv.Operand;
+            var dictType = dictArgOp.Type ?? argValues[0].Type;
+            if (_types.TryGetDictionaryInfo(dictType, out _, out var extDictId, out var extKType, out var extVType))
+            {
+                var dictRecv = argValues[0];
+                var k = _translator.ConvertTo(argValues[1], extKType!);
+                EmitDictionaryKeyNonNullObligation(k, $"Dictionary key must be non-null for '{inv.Syntax}'", loc, gamma, emitObligations);
+                var def = argValues.Count == 3 ? _translator.ConvertTo(argValues[2], extVType!).Term : _types.GetDefaultTerm(extVType!);
+                EmitOnDemandElementAssumptions($"(select (map_has_{extDictId} {dictRecv.Term}) {k.Term})",
+                    new SmtTypedTerm($"(select (map_data_{extDictId} {dictRecv.Term}) {k.Term})", extVType!), loc);
+                return new SmtTypedTerm($"(ite (select (map_has_{extDictId} {dictRecv.Term}) {k.Term}) (select (map_data_{extDictId} {dictRecv.Term}) {k.Term}) {def})", extVType!);
+            }
+        }
+
         // 3. ImmutableDictionary<K, V> methods
         if (recvTerm is not null && _types.TryGetDictionaryInfo(recvTerm.Type, out var mapSort, out var dictId, out var kType, out var vType))
         {
             if (method.Name == "ContainsKey" && argValues.Count == 1)
             {
                 var k = _translator.ConvertTo(argValues[0], kType!);
+                EmitDictionaryKeyNonNullObligation(k, $"Dictionary key must be non-null for '{inv.Syntax}'", loc, gamma, emitObligations);
                 return new SmtTypedTerm($"(select (map_has_{dictId} {recvTerm.Term}) {k.Term})", _compilation.GetSpecialType(SpecialType.System_Boolean));
             }
             if (method.Name == "GetValueOrDefault" && argValues.Count >= 1)
             {
                 var k = _translator.ConvertTo(argValues[0], kType!);
+                EmitDictionaryKeyNonNullObligation(k, $"Dictionary key must be non-null for '{inv.Syntax}'", loc, gamma, emitObligations);
                 var def = argValues.Count == 2 ? _translator.ConvertTo(argValues[1], vType!).Term : _types.GetDefaultTerm(vType!);
                 EmitOnDemandElementAssumptions($"(select (map_has_{dictId} {recvTerm.Term}) {k.Term})",
                     new SmtTypedTerm($"(select (map_data_{dictId} {recvTerm.Term}) {k.Term})", vType!), loc);
@@ -3368,7 +3513,8 @@ internal sealed partial class CfgSsaLowerer
             {
                 var k = _translator.ConvertTo(argValues[0], kType!);
                 var v = _translator.ConvertTo(argValues[1], vType!);
-                if (emitObligations || _inQuantifierDepth > 0)
+                EmitDictionaryKeyNonNullObligation(k, $"Dictionary key must be non-null for '{inv.Syntax}'", loc, gamma, emitObligations);
+                if (ChecksThrowingOperations(emitObligations))
                 {
                     EmitSafetyObligation("CollectionBounds", "Key not already present before ImmutableDictionary.Add", loc, gamma,
                         $"(not (select (map_has_{dictId} {recvTerm.Term}) {k.Term}))");
@@ -3382,6 +3528,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 var k = _translator.ConvertTo(argValues[0], kType!);
                 var v = _translator.ConvertTo(argValues[1], vType!);
+                EmitDictionaryKeyNonNullObligation(k, $"Dictionary key must be non-null for '{inv.Syntax}'", loc, gamma, emitObligations);
                 var updated = new SmtTypedTerm(
                     $"(mk-{mapSort} (store (map_data_{dictId} {recvTerm.Term}) {k.Term} {v.Term}) (store (map_has_{dictId} {recvTerm.Term}) {k.Term} true) (ite (select (map_has_{dictId} {recvTerm.Term}) {k.Term}) (map_count_{dictId} {recvTerm.Term}) (+ (map_count_{dictId} {recvTerm.Term}) 1)))",
                     recvTerm.Type);
@@ -3390,6 +3537,7 @@ internal sealed partial class CfgSsaLowerer
             if (method.Name == "Remove" && argValues.Count == 1)
             {
                 var k = _translator.ConvertTo(argValues[0], kType!);
+                EmitDictionaryKeyNonNullObligation(k, $"Dictionary key must be non-null for '{inv.Syntax}'", loc, gamma, emitObligations);
                 var updated = new SmtTypedTerm(
                     $"(mk-{mapSort} (map_data_{dictId} {recvTerm.Term}) (store (map_has_{dictId} {recvTerm.Term}) {k.Term} false) (ite (select (map_has_{dictId} {recvTerm.Term}) {k.Term}) (- (map_count_{dictId} {recvTerm.Term}) 1) (map_count_{dictId} {recvTerm.Term})))",
                     recvTerm.Type);
@@ -3402,7 +3550,7 @@ internal sealed partial class CfgSsaLowerer
         {
             if (method.Name == "Add" && argValues.Count == 1)
             {
-                if (seqIsImmArr)
+                if (seqIsImmArr && ChecksThrowingOperations(emitObligations))
                 {
                     EmitImmutableArrayNonDefaultObligation(recvTerm, $"ImmutableArray must not be default before Add in '{inv.Syntax}'", loc, gamma);
                 }
@@ -3422,13 +3570,13 @@ internal sealed partial class CfgSsaLowerer
             }
             if (method.Name == "SetItem" && argValues.Count == 2)
             {
-                if (seqIsImmArr)
+                if (seqIsImmArr && ChecksThrowingOperations(emitObligations))
                 {
                     EmitImmutableArrayNonDefaultObligation(recvTerm, $"ImmutableArray must not be default before SetItem in '{inv.Syntax}'", loc, gamma);
                 }
                 var idxTerm = _translator.IntTermForIndex(argValues[0]);
                 var v = _translator.ConvertTo(argValues[1], seqElemType!);
-                if (emitObligations || _inQuantifierDepth > 0)
+                if (ChecksThrowingOperations(emitObligations))
                 {
                     EmitSafetyObligation("CollectionBounds", "Sequence index within bounds for SetItem", loc, gamma,
                         $"(and (>= {idxTerm} 0) (< {idxTerm} (seq_count_{seqId} {recvTerm.Term})))");
@@ -3440,13 +3588,13 @@ internal sealed partial class CfgSsaLowerer
             }
             if (method.Name == "RemoveAt" && argValues.Count == 1)
             {
-                if (seqIsImmArr && (emitObligations || _inQuantifierDepth > 0))
+                if (seqIsImmArr && ChecksThrowingOperations(emitObligations))
                 {
                     EmitImmutableArrayNonDefaultObligation(recvTerm, $"ImmutableArray must not be default before RemoveAt in '{inv.Syntax}'", loc, gamma);
                 }
                 var idxTerm = _translator.IntTermForIndex(argValues[0]);
                 var inBounds = $"(and (>= {idxTerm} 0) (< {idxTerm} (seq_count_{seqId} {recvTerm.Term})))";
-                if (emitObligations || _inQuantifierDepth > 0)
+                if (ChecksThrowingOperations(emitObligations))
                 {
                     EmitSafetyObligation("CollectionBounds", "Sequence index within bounds for RemoveAt", loc, gamma, inBounds);
                 }
@@ -3458,14 +3606,14 @@ internal sealed partial class CfgSsaLowerer
             }
             if (method.Name == "Insert" && argValues.Count == 2)
             {
-                if (seqIsImmArr && (emitObligations || _inQuantifierDepth > 0))
+                if (seqIsImmArr && ChecksThrowingOperations(emitObligations))
                 {
                     EmitImmutableArrayNonDefaultObligation(recvTerm, $"ImmutableArray must not be default before Insert in '{inv.Syntax}'", loc, gamma);
                 }
                 var idxTerm = _translator.IntTermForIndex(argValues[0]);
                 var v = _translator.ConvertTo(argValues[1], seqElemType!);
                 var inBounds = $"(and (>= {idxTerm} 0) (<= {idxTerm} (seq_count_{seqId} {recvTerm.Term})))";
-                if (emitObligations || _inQuantifierDepth > 0)
+                if (ChecksThrowingOperations(emitObligations))
                 {
                     EmitSafetyObligation("CollectionBounds", "Sequence index within bounds for Insert", loc, gamma, inBounds);
                 }
@@ -3543,7 +3691,9 @@ internal sealed partial class CfgSsaLowerer
             return LowerBinaryOperator(decKind, argValues[0], argValues[1], method.ReturnType, gamma, loc, emitObligations);
         }
 
-        if (containing?.SpecialType is SpecialType.System_Decimal || containing?.ToDisplayString() == "System.Math")
+        if (containing?.SpecialType is SpecialType.System_Decimal or SpecialType.System_Int32 or SpecialType.System_Int64 or
+                SpecialType.System_UInt32 or SpecialType.System_UInt64 ||
+            containing?.ToDisplayString() == "System.Math")
         {
             if (TryLowerMathWidthIntrinsic(method, argValues, gamma, loc, emitObligations, out var widthResult))
             {
@@ -3556,19 +3706,20 @@ internal sealed partial class CfgSsaLowerer
                 var zero = sort == "Real" ? "0.0" : sort == "Int" ? "0" : _translator.FormatIntLiteral(0, sort == "(_ BitVec 64)" ? 64 : 32);
                 var lt = ContractExpressionTranslator.IsBitVecSort(sort) ? "bvslt" : "<";
                 var neg = ContractExpressionTranslator.IsBitVecSort(sort) ? "bvneg" : "-";
-                if (emitObligations && sort is "(_ BitVec 32)" or "(_ BitVec 64)")
+                var checkAbs = ChecksThrowingOperations(emitObligations);
+                if (checkAbs && sort is "(_ BitVec 32)" or "(_ BitVec 64)")
                 {
                     // Math.Abs(MinValue) has no positive counterpart and throws OverflowException.
                     var minVal = sort == "(_ BitVec 32)" ? "(_ bv2147483648 32)" : "(_ bv9223372036854775808 64)";
                     EmitSafetyObligation("Overflow", "Math.Abs(MinValue) throws OverflowException", loc, gamma, $"(not (= {a.Term} {minVal}))");
                 }
-                else if (emitObligations && sort == "Int" && a.Type.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 && TryGetIntegralRange(a.Type, out var absRange))
+                else if (checkAbs && sort == "Int" && a.Type.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 && TryGetIntegralRange(a.Type, out var absRange))
                 {
                     // Math.Abs(MinValue) has no positive counterpart and throws OverflowException.
                     EmitSafetyObligation("Overflow", "Math.Abs(MinValue) throws OverflowException", loc, gamma,
                         $"(=> {InRange(a.Term, absRange)} (not (= {a.Term} {absRange.Min})))");
                 }
-                else if (emitObligations && sort == "Int" && a.Type.SpecialType is SpecialType.System_Int16 or SpecialType.System_SByte &&
+                else if (checkAbs && sort == "Int" && a.Type.SpecialType is SpecialType.System_Int16 or SpecialType.System_SByte &&
                          TryGetIntegralBounds(a.Type, out var smallMin, out _, out _, out _))
                 {
                     EmitSafetyObligation("Overflow", "Math.Abs(MinValue) throws OverflowException", loc, gamma,
@@ -3601,7 +3752,7 @@ internal sealed partial class CfgSsaLowerer
             }
             ThrowIfEqualityUnmodeled(recvTerm.Type, viaOperator: false);
             ThrowIfEqualityUnmodeled(argValues[0].Type, viaOperator: false);
-            if ((emitObligations || _inQuantifierDepth > 0) && IsStringTyped(inv.Instance, recvTerm))
+            if (ChecksThrowingOperations(emitObligations) && IsStringTyped(inv.Instance, recvTerm))
             {
                 EmitStringNonNullObligation(recvTerm, $"Receiver must be non-null for '{inv.Syntax}'", loc, gamma);
             }
@@ -3609,6 +3760,20 @@ internal sealed partial class CfgSsaLowerer
             return new SmtTypedTerm(SymbolEqualityComparer.Default.Equals(recvTerm.Type, argValues[0].Type)
                 ? EqualityTerm(l, r, recvTerm.Type)
                 : $"(= {l} {r})", _compilation.GetSpecialType(SpecialType.System_Boolean));
+        }
+
+        if (inv.Instance is not null && recvTerm is not null &&
+            recvTerm.Type.IsReferenceType && recvTerm.Type.SpecialType != SpecialType.System_String &&
+            IsMaybeNullOperand(inv.Instance) && !IsNullGuardedInGamma(gamma, recvTerm.Term))
+        {
+            throw new ContractLoweringException($"Call '{inv.Syntax}' on possibly-null '{recvTerm.Type.Name}' is not modeled; check for null first.");
+        }
+
+        if (inv.IsVirtual && !method.IsSealed &&
+            (inv.Instance?.Type is null || (!inv.Instance.Type.IsSealed && !inv.Instance.Type.IsValueType)))
+        {
+            throw new ContractLoweringException(
+                $"Virtual call to '{method.ContainingType?.Name}.{method.Name}' on unsealed type '{inv.Instance?.Type?.Name ?? method.ContainingType?.Name}' cannot be verified: a non-[Verifiable] subclass may override it. Seal the type or method.");
         }
 
         if (!_expandingCalls.Add(method.OriginalDefinition))
@@ -4620,6 +4785,17 @@ internal sealed partial class CfgSsaLowerer
             PropagateBitVecOrigin(value.Term, name);
         }
         return new SmtTypedTerm(name, value.Type);
+    }
+
+    private string GetOrDeclareNullRefTerm(ITypeSymbol type)
+    {
+        var sort = _types.GetSort(type);
+        var name = $"null_ref_{SmtTypeSystem.SymbolPart(sort)}";
+        if (_declaredNullRefs.Add(name))
+        {
+            _decls.Add($"(declare-const {name} {sort})");
+        }
+        return name;
     }
 
     private void EmitSafetyObligation(string kind, string description, Location location, string gamma, string goalTerm, string? reason = null)

@@ -517,29 +517,50 @@ internal static class VerifiableSymbolHelpers
 
         if (ns == "System.Collections.Immutable")
         {
-            return true;
+            return typeFull switch
+            {
+                "System.Collections.Immutable.ImmutableArray" or
+                "System.Collections.Immutable.ImmutableList" => method.Name is "Create",
+                "System.Collections.Immutable.ImmutableArray<T>" or
+                "System.Collections.Immutable.ImmutableList<T>" or
+                "System.Collections.Immutable.IImmutableList<T>" => method.Name is
+                    "Add" or "SetItem" or "RemoveAt" or "Insert" or
+                    "get_Length" or "get_Count" or "get_IsEmpty" or "get_IsDefault" or "get_IsDefaultOrEmpty" or "get_Item" or
+                    "GetEnumerator",
+                "System.Collections.Immutable.ImmutableArray<T>.Enumerator" or
+                "System.Collections.Immutable.ImmutableList<T>.Enumerator" => method.Name is "MoveNext" or "get_Current",
+                "System.Collections.Immutable.ImmutableDictionary<TKey, TValue>" or
+                "System.Collections.Immutable.IImmutableDictionary<TKey, TValue>" => method.Name is
+                    "ContainsKey" or "GetValueOrDefault" or "Add" or "SetItem" or "Remove" or "get_Count" or "get_Item",
+                "System.Collections.Immutable.ImmutableHashSet<T>" or
+                "System.Collections.Immutable.IImmutableSet<T>" => method.Name is
+                    "Contains" or "Add" or "Remove" or "get_Count",
+                _ => false
+            };
+        }
+
+        if (typeFull == "System.Math")
+        {
+            return method.Name is "Abs" or "Min" or "Max" or "Clamp" or "Sign" or "DivRem" or "Round" or "Truncate" or "Floor" or "Ceiling";
+        }
+
+        if (typeFull is "System.Linq.Enumerable" or "System.Linq.ImmutableArrayExtensions")
+        {
+            return method.Name is "Any" or "All" or "Count" or "Where" or "Select" or "GroupBy";
+        }
+
+        if (typeFull == "System.Guid")
+        {
+            return method.Name is "Equals";
         }
 
         if (typeFull is
-            "System.Math" or
-            "System.MathF" or
-            "System.Guid" or
-            "System.Enum" or
             "System.ValueTuple" or
-            "System.Linq.Enumerable" or
-            "System.Linq.ImmutableArrayExtensions" or
-            "System.Collections.Generic.Comparer<T>" or
-            "System.Collections.Generic.EqualityComparer<T>" or
             "System.Collections.Generic.KeyValuePair<TKey, TValue>" or
             "System.Collections.Generic.KeyValuePair" or
             "System.IComparable<T>" or
             "System.IEquatable<T>")
         {
-            if (typeFull == "System.Guid" && method.Name == "NewGuid")
-            {
-                return false;
-            }
-
             return true;
         }
 
@@ -563,13 +584,20 @@ internal static class VerifiableSymbolHelpers
             return true;
         }
 
-        if (containing == "System.Guid" && name == "NewGuid")
+        if (containing == "System.Guid" && name is "NewGuid" or "CreateVersion7")
         {
-            display = "Guid.NewGuid()";
+            display = $"Guid.{name}()";
             return true;
         }
 
-        if (containing is "System.Random" or "System.Security.Cryptography.RandomNumberGenerator" or "System.Diagnostics.Stopwatch" or "System.Environment" or "System.Console")
+        if (containing is "System.Random" or "System.Security.Cryptography.RandomNumberGenerator" or "System.Diagnostics.Stopwatch" or "System.Environment" or "System.Console" or "System.AppContext")
+        {
+            display = $"{symbol.ContainingType!.Name}.{name}";
+            return true;
+        }
+
+        if ((containing == "System.Globalization.CultureInfo" && name is "CurrentCulture" or "CurrentUICulture" or "InstalledUICulture") ||
+            (containing == "System.TimeZoneInfo" && name == "Local"))
         {
             display = $"{symbol.ContainingType!.Name}.{name}";
             return true;
@@ -591,5 +619,66 @@ internal static class VerifiableSymbolHelpers
 
         display = string.Empty;
         return false;
+    }
+
+    public static bool IsTrustedPropertyGetter(IPropertySymbol prop)
+    {
+        var getter = prop.GetMethod;
+        if (getter is null)
+        {
+            return true;
+        }
+
+        if (IsTrustedPureMethod(getter) || HasAttribute(prop, PureAxiomAttr) || GetScope(prop) == VerificationScope.Verifiable)
+        {
+            return true;
+        }
+
+        var containingType = prop.ContainingType;
+        if (containingType is null)
+        {
+            return false;
+        }
+
+        if (containingType.SpecialType == SpecialType.System_String && prop.Name is "Length" or "Empty" or "Chars")
+        {
+            return true;
+        }
+
+        var orig = containingType.OriginalDefinition.ToDisplayString();
+        if (containingType.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T ||
+            orig is "Verifiable.Contracts.Unit" or "Verifiable.Contracts.Result<T, TError>" or
+                "System.Collections.Generic.IReadOnlyList<T>" or "System.Collections.Generic.IReadOnlyCollection<T>" or
+                "System.Linq.IGrouping<TKey, TElement>" or
+                "System.DateOnly" or "System.DateTime" or "System.DateTimeOffset" or "System.TimeSpan")
+        {
+            return true;
+        }
+
+        if (orig.StartsWith("System.Collections.Immutable.", StringComparison.Ordinal) &&
+            prop.Name is "Empty" or "Length" or "Count" or "IsEmpty" or "IsDefault" or "IsDefaultOrEmpty" or "Item")
+        {
+            return true;
+        }
+
+        // Source-visible auto-properties and positional record parameters have no user-written getter body.
+        if (!getter.DeclaringSyntaxReferences.IsDefaultOrEmpty)
+        {
+            foreach (var synRef in getter.DeclaringSyntaxReferences)
+            {
+                var syn = synRef.GetSyntax();
+                if ((syn is Microsoft.CodeAnalysis.CSharp.Syntax.AccessorDeclarationSyntax acc &&
+                     acc.Body is null && acc.ExpressionBody is null) ||
+                    syn is Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        // Metadata properties with [CompilerGenerated] getter (auto-properties / positional records).
+        return getter.GetAttributes().Any(a => a.AttributeClass?.Name == "CompilerGeneratedAttribute");
     }
 }

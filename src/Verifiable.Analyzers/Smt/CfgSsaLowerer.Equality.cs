@@ -158,6 +158,76 @@ internal sealed partial class CfgSsaLowerer
         return IsUserDeclared(op) && !IsFrameworkType(op.ContainingType);
     }
 
+    private static bool IsGeneratedConstrainedOperator(IMethodSymbol op)
+    {
+        if (!VerifiableSymbolHelpers.IsConstrainedStruct(op.ContainingType))
+        {
+            return false;
+        }
+
+        if (!op.DeclaringSyntaxReferences.IsDefaultOrEmpty)
+        {
+            return op.DeclaringSyntaxReferences.Any(r => VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(r.SyntaxTree));
+        }
+
+        // Cross-assembly metadata has no syntax references; recognize the generator's own widening and comparison operators.
+        if (op.MethodKind == MethodKind.Conversion && op.Name == "op_Implicit" && op.Parameters.Length == 1 &&
+            SmtTypeSystem.TryGetConstrainedUnderlying(op.ContainingType, out var underlying) &&
+            SymbolEqualityComparer.Default.Equals(op.ReturnType, underlying))
+        {
+            return true;
+        }
+
+        return op.Name is "op_LessThan" or "op_LessThanOrEqual" or "op_GreaterThan" or "op_GreaterThanOrEqual" or "op_Equality" or "op_Inequality" &&
+               op.Parameters.Length == 2 &&
+               SymbolEqualityComparer.Default.Equals(op.Parameters[0].Type, op.ContainingType) &&
+               SymbolEqualityComparer.Default.Equals(op.Parameters[1].Type, op.ContainingType);
+    }
+
+    private bool TryLowerUserOperator(
+        IMethodSymbol? op,
+        IReadOnlyList<SmtTypedTerm> args,
+        string gamma,
+        Location loc,
+        bool emitObligations,
+        int inlineDepth,
+        out SmtTypedTerm result)
+    {
+        result = default!;
+        if (op is null || op.MethodKind is not (MethodKind.UserDefinedOperator or MethodKind.Conversion) ||
+            !IsUserDeclared(op) || IsFrameworkType(op.ContainingType) || IsGeneratedConstrainedOperator(op) ||
+            op.Parameters.Length != args.Count)
+        {
+            return false;
+        }
+
+        if (!VerifiableSymbolHelpers.IsTrustedPureMethod(op))
+        {
+            throw new ContractLoweringException(
+                $"The user-defined '{op.ContainingType.Name}' operator '{op.Name}' is not [Verifiable], so its body is not proved and cannot be modeled.");
+        }
+
+        var convertedArgs = new SmtTypedTerm[args.Count];
+        for (var i = 0; i < args.Count; i++)
+        {
+            convertedArgs[i] = _translator.ConvertTo(args[i], op.Parameters[i].Type);
+        }
+
+        if (!_expandingCalls.Add(op.OriginalDefinition))
+        {
+            throw new ContractLoweringException($"Recursive specification expansion of '{op.Name}' is not supported.");
+        }
+        try
+        {
+            result = LowerHelperCall(op, null, convertedArgs, gamma, loc, emitObligations, inlineDepth);
+            return true;
+        }
+        finally
+        {
+            _expandingCalls.Remove(op.OriginalDefinition);
+        }
+    }
+
     /// <summary>True when a person wrote this member: it is not compiler-synthesized, in this compilation or in metadata.</summary>
     private static bool IsUserDeclared(IMethodSymbol method)
     {

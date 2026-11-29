@@ -130,7 +130,7 @@ internal sealed partial class CfgSsaLowerer
         var exact = $"({op} {_translator.IntTermForIndex(left)} {_translator.IntTermForIndex(right)})";
         var minStr = CalendarArithmetic.FormatBigInt(min);
         var maxStr = CalendarArithmetic.FormatBigInt(max);
-        if (checkOverflow && emitObligations)
+        if (checkOverflow && ChecksThrowingOperations(emitObligations))
         {
             EmitSafetyObligation("Overflow", $"Arithmetic overflow check ({kind}) on enum '{enumType.Name}' (underlying {underlying.Name})", loc, gamma,
                 $"(and (<= {minStr} {exact}) (<= {exact} {maxStr}))");
