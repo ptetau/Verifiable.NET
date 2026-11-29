@@ -157,19 +157,32 @@ internal sealed class ContractExpressionTranslator
                 if (memberName == "Milliseconds")
                     return new SmtTypedTerm(IntToTargetInt(SmtTruncRem(SmtTruncDiv(receiver.Term, CalendarArithmetic.TicksPerMillisecond), 1000), intType), intType);
                 if (memberName == "TotalDays")
-                    return new SmtTypedTerm($"(/ (to_real {receiver.Term}) {CalendarArithmetic.TicksPerDay}.0)", doubleType);
+                    return new SmtTypedTerm(TicksOver(receiver.Term, CalendarArithmetic.TicksPerDay), doubleType);
                 if (memberName == "TotalHours")
-                    return new SmtTypedTerm($"(/ (to_real {receiver.Term}) {CalendarArithmetic.TicksPerHour}.0)", doubleType);
+                    return new SmtTypedTerm(TicksOver(receiver.Term, CalendarArithmetic.TicksPerHour), doubleType);
                 if (memberName == "TotalMinutes")
-                    return new SmtTypedTerm($"(/ (to_real {receiver.Term}) {CalendarArithmetic.TicksPerMinute}.0)", doubleType);
+                    return new SmtTypedTerm(TicksOver(receiver.Term, CalendarArithmetic.TicksPerMinute), doubleType);
                 if (memberName == "TotalSeconds")
-                    return new SmtTypedTerm($"(/ (to_real {receiver.Term}) {CalendarArithmetic.TicksPerSecond}.0)", doubleType);
+                    return new SmtTypedTerm(TicksOver(receiver.Term, CalendarArithmetic.TicksPerSecond), doubleType);
                 if (memberName == "TotalMilliseconds")
-                    return new SmtTypedTerm($"(/ (to_real {receiver.Term}) {CalendarArithmetic.TicksPerMillisecond}.0)", doubleType);
+                    return new SmtTypedTerm(TotalMilliseconds(receiver.Term), doubleType);
                 break;
         }
 
         return null;
+    }
+
+    /// <summary><c>TimeSpan.TotalDays</c> and the like: <c>(double)ticks / TicksPerUnit</c>, each step rounded.</summary>
+    private static string TicksOver(string ticks, long ticksPerUnit) =>
+        $"(fp.div {SmtFloat.Rne} ({SmtFloat.ToFp(SmtFloat.Double)} {SmtFloat.Rne} (to_real {ticks})) {SmtFloat.Literal((double)ticksPerUnit)})";
+
+    /// <summary><c>TimeSpan.TotalMilliseconds</c>: as <see cref="TicksOver"/>, clamped to +-922337203685477 (long.MaxValue / 10000).</summary>
+    private static string TotalMilliseconds(string ticks)
+    {
+        var raw = TicksOver(ticks, CalendarArithmetic.TicksPerMillisecond);
+        var max = SmtFloat.Literal((double)(long.MaxValue / CalendarArithmetic.TicksPerMillisecond));
+        var min = SmtFloat.Literal((double)(long.MinValue / CalendarArithmetic.TicksPerMillisecond));
+        return $"(ite (fp.gt {raw} {max}) {max} (ite (fp.lt {raw} {min}) {min} {raw}))";
     }
 
     private string IntToTargetInt(string intTerm, ITypeSymbol targetType)
@@ -240,6 +253,11 @@ internal sealed class ContractExpressionTranslator
             {
                 return ConvertTo(unwrapped, targetType);
             }
+        }
+
+        if ((SmtFloat.IsFloatSort(dstSort) || SmtFloat.IsFloatSort(srcSort)) && IsNumericSort(srcSort) && IsNumericSort(dstSort))
+        {
+            return new SmtTypedTerm(ConvertFloat(value.Term, srcSort, dstSort, value.Type, targetType), targetType);
         }
 
         if (dstSort == "Real")
@@ -324,6 +342,16 @@ internal sealed class ContractExpressionTranslator
         if (ls == rs)
         {
             return (left.Term, right.Term, left.Type);
+        }
+
+        if (SmtFloat.IsFloatSort(ls) || SmtFloat.IsFloatSort(rs))
+        {
+            // C# converts the other operand to the floating-point type (an integer rounds to nearest; float widens to
+            // double exactly). decimal never mixes with double or float without a cast.
+            var fpType = ls == SmtFloat.Double || rs == SmtFloat.Double
+                ? _compilation.GetSpecialType(SpecialType.System_Double)
+                : _compilation.GetSpecialType(SpecialType.System_Single);
+            return (ConvertTo(left, fpType).Term, ConvertTo(right, fpType).Term, fpType);
         }
 
         if (ls == "Real" || rs == "Real")
@@ -526,9 +554,33 @@ internal sealed class ContractExpressionTranslator
         return sb.ToString();
     }
 
+    /// <summary>
+    /// A conversion to or from <c>double</c>/<c>float</c> that needs no check: from an integer (rounded to nearest, so
+    /// exact for an int to double, rounded for a long past 2^53 or an int to float past 2^24) and between the two
+    /// (float to double is exact, double to float rounds). Conversions that throw or have a value only within bounds
+    /// (to an integer, to or from decimal) are lowered by <c>CfgSsaLowerer</c>, with their checks.
+    /// </summary>
+    private static string ConvertFloat(string term, string srcSort, string dstSort, ITypeSymbol srcType, ITypeSymbol dstType)
+    {
+        if (SmtFloat.IsFloatSort(dstSort))
+        {
+            if (SmtFloat.IsFloatSort(srcSort))
+                return $"({SmtFloat.ToFp(dstSort)} {SmtFloat.Rne} {term})";
+            if (srcSort == "Int")
+                return $"({SmtFloat.ToFp(dstSort)} {SmtFloat.Rne} (to_real {term}))";
+            if (IsBitVecSort(srcSort))
+                return $"({SmtFloat.ToFp(dstSort)} {SmtFloat.Rne} {term})";
+        }
+
+        throw new ContractLoweringException($"Conversion from '{srcType}' to '{dstType}' is not modeled here.");
+    }
+
     /// <summary>A real number converted to an integer the way C# does: toward zero (SMT <c>to_int</c> rounds down).</summary>
     public static string TruncateToInt(string realTerm) =>
         $"(ite (>= {realTerm} 0.0) (to_int {realTerm}) (- (to_int (- {realTerm}))))";
+
+    private static bool IsNumericSort(string sort) =>
+        sort is "Int" or "Real" || IsBitVecSort(sort) || SmtFloat.IsFloatSort(sort);
 
     public static bool IsBitVecSort(string sort) =>
         sort is "(_ BitVec 32)" or "(_ BitVec 64)";

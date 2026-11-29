@@ -2,7 +2,6 @@
 // @expect: rejected
 // @witness: Corpus.Arithmetic.DoubleNanReflexive.IsSelfEqual(double.NaN)
 // @witness: Corpus.Arithmetic.DoubleNanReflexive.IsTrichotomy(double.NaN)
-// @known-bug: double/float are modeled as exact SMT Real with no NaN representation, so reflexivity and trichotomy are falsely proved.
 using Verifiable.Contracts;
 
 namespace Corpus.Arithmetic;

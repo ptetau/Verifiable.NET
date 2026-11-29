@@ -32,7 +32,10 @@ internal sealed partial class CfgSsaLowerer
         folded = default!;
         if (!op.ConstantValue.HasValue || op.ConstantValue.Value is null || op.Type is null)
             return false;
-        if (op.Type.TypeKind != TypeKind.Enum && !IsPlainIntegral(op.Type, out _, out _, out _, out _))
+        // A constant of a floating-point, decimal or bool type is folded too: the compiler computed it with C#'s own
+        // rounding (`0.1 + 0.2 == 0.3` is false, `1e-20m * 1e-20m` is 0m), and the program runs that constant.
+        if (op.Type.TypeKind != TypeKind.Enum && !IsPlainIntegral(op.Type, out _, out _, out _, out _) &&
+            op.Type.SpecialType is not (SpecialType.System_Double or SpecialType.System_Single or SpecialType.System_Decimal or SpecialType.System_Boolean))
             return false;
         folded = FormatConstantScalarValue(op.ConstantValue.Value, op.Type);
         return true;
@@ -543,6 +546,12 @@ internal sealed partial class CfgSsaLowerer
         out SmtTypedTerm converted)
     {
         converted = default!;
+        if (SmtFloat.IsFloatSort(_types.GetSort(inner.Type)) && TryGetIntegralBounds(target, out var fMin, out var fMax, out var fBits, out var fSigned))
+        {
+            converted = LowerFloatToIntegral(inner, target, fMin, fMax, fBits, fSigned, isChecked, gamma, loc);
+            return true;
+        }
+
         if (_types.GetSort(inner.Type) != "Real" || !TryGetIntegralBounds(target, out var min, out var max, out var bits, out _))
             return false;
 

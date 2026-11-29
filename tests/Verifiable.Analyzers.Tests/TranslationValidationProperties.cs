@@ -359,11 +359,12 @@ public class TranslationValidationRegressions
         AssertRefutes(source, ("AddOne", "Postcondition"), ("MinOverMinusOne", "Overflow"));
     }
 
-    // KNOWN GAP, not fixed. decimal is a real number in SMT, so division is exact, while C# rounds 1m / 3m to 28
-    // digits. The analyzer therefore refutes the true result and proves a false one. For this reason the
-    // differential suite does not generate decimal programs.
+    // Was a known gap (#143): decimal division was exact in SMT, while C# rounds 1m / 3m to 28 digits, so the analyzer
+    // proved a false result. The quotient is now a rounding of the exact one, of which only sound facts are known, so
+    // the false result is refuted. The true one is refuted too: the exact digits of the rounding are not modelled. For
+    // this reason the differential suite still does not generate decimal programs.
     [Fact]
-    public void KnownGap_DecimalDivisionDoesNotRound()
+    public void DecimalDivision_Rounds()
     {
         Assert.Equal(0.3333333333333333333333333333m, 1m / 3m);
         Assert.NotEqual(1m, 1m / 3m * 3m);
@@ -386,7 +387,6 @@ public class TranslationValidationRegressions
 
         var (refutations, problems) = TvOracle.Analyze(source);
         Assert.Empty(problems);
-        var refuted = Assert.Single(refutations);
-        Assert.Equal("true in C#", refuted.Reason);
+        Assert.Contains(refutations, r => r.Reason == "false in C#: the quotient is rounded");
     }
 }

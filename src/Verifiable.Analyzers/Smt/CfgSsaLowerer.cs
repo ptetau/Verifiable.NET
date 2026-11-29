@@ -1989,21 +1989,19 @@ internal sealed partial class CfgSsaLowerer
                             : _translator.ConvertTo(unwrapped, target);
                     }
 
-                    if (target.SpecialType == SpecialType.System_Decimal &&
-                        inner.Type.SpecialType is SpecialType.System_Double or SpecialType.System_Single &&
-                        ChecksThrowingOperations(emitObligations))
-                    {
-                        // (decimal)d throws OverflowException when d is beyond decimal.MaxValue in size (#149); it is
-                        // not the identity. (NaN and infinity throw too; the model has no such values yet.)
-                        var real = _translator.UnwrapRefinedIfApplicable(inner).Term;
-                        EmitSafetyObligation("Overflow", $"Conversion of '{inner.Type.Name}' to 'Decimal' must stay within decimal.MinValue..MaxValue (OverflowException)",
-                            conv.Syntax.GetLocation(), gamma, $"(and (<= {DecimalMinTerm} {real}) (<= {real} {DecimalMaxTerm}))");
-                    }
+                    if (TryLowerIntegralToFloat(inner, target, out var intToFloat))
+                        return intToFloat;
+                    // (decimal)d throws for NaN, an infinity and a value beyond decimal.MaxValue (#149), and rounds; (double)m rounds.
+                    if (TryLowerFloatDecimalConversion(inner, target, conv.Syntax.ToString(), gamma, conv.Syntax.GetLocation(), emitObligations, out var floatDecimal))
+                        return floatDecimal;
                     if (inCoalesce && conv.IsImplicit)
                         return ConvertNullableValue(inner, target);
                     if (TryWidenIntToBitVec(inner, target, out var widened))
                         return widened;
-                    return _translator.ConvertTo(inner, target);
+                    var plainConverted = _translator.ConvertTo(inner, target);
+                    if (target.SpecialType == SpecialType.System_Decimal && inner.Type.TypeKind != TypeKind.Enum)
+                        RecordConvertedIntegerShape(plainConverted.Term, inner.Type);
+                    return plainConverted;
                 }
                 return inner;
 
@@ -2103,9 +2101,14 @@ internal sealed partial class CfgSsaLowerer
                     var incChecked = MustNotOverflow(inc.Syntax, inc.IsChecked);
                     if (!TryLowerIntegralUpdate(binKind, inc.Target.Type ?? inc.Type!, prev, null, null, incChecked, gamma, inc.Syntax.GetLocation(), emitObligations, out next))
                     {
+                        var incSort = _types.GetSort(inc.Type!);
                         var one = inc.Type!.TypeKind == TypeKind.Enum
                             ? new SmtTypedTerm("1", inc.Type)
-                            : new SmtTypedTerm(_translator.FormatIntLiteral(1, inc.Type!.SpecialType == SpecialType.System_Int64 ? 64 : 32), inc.Type);
+                            : SmtFloat.IsFloatSort(incSort)
+                                ? new SmtTypedTerm(SmtFloat.Literal(1.0, incSort), inc.Type)
+                                : incSort == "Real"
+                                    ? new SmtTypedTerm("1.0", inc.Type)
+                                    : new SmtTypedTerm(_translator.FormatIntLiteral(1, inc.Type!.SpecialType == SpecialType.System_Int64 ? 64 : 32), inc.Type);
                         next = LowerBinaryOperator(binKind, prev, one, inc.Type, gamma, inc.Syntax.GetLocation(), emitObligations,
                             checkOverflow: incChecked);
                     }
@@ -2135,6 +2138,8 @@ internal sealed partial class CfgSsaLowerer
                     }
                     uOp = _translator.UnwrapRefinedIfApplicable(uOp);
                     var sort = _types.GetSort(uOp.Type);
+                    if (SmtFloat.IsFloatSort(sort))
+                        return new SmtTypedTerm($"(fp.neg {uOp.Term})", uOp.Type);
                     if (_types.UseBitVec && sort is "(_ BitVec 32)" or "(_ BitVec 64)")
                     {
                         if (ChecksThrowingOperations(emitObligations) && MustNotOverflow(un.Syntax, un.IsChecked))
@@ -2152,6 +2157,8 @@ internal sealed partial class CfgSsaLowerer
                         if (ChecksThrowingOperations(emitObligations))
                             EmitIntOverflowObligation("Negate", negated, negRange, gamma, un.Syntax.GetLocation(), uOp.Term);
                     }
+                    if (sort == "Real")
+                        PropagateDecimalShape(uOp.Term, $"(- {uOp.Term})");
                     return new SmtTypedTerm($"(- {uOp.Term})", uOp.Type);
                 }
                 if (un.OperatorKind == UnaryOperatorKind.Plus)
@@ -2315,8 +2322,9 @@ internal sealed partial class CfgSsaLowerer
             return new SmtTypedTerm($"(opt-some-{id} {payload.Term})", target);
         }
         if ((value.Type.SpecialType, target.SpecialType) is
-            (SpecialType.System_Int32, SpecialType.System_Int64 or SpecialType.System_Decimal or SpecialType.System_Double) or
-            (SpecialType.System_Int64, SpecialType.System_Decimal or SpecialType.System_Double))
+            (SpecialType.System_Int32, SpecialType.System_Int64 or SpecialType.System_Decimal or SpecialType.System_Double or SpecialType.System_Single) or
+            (SpecialType.System_Int64, SpecialType.System_Decimal or SpecialType.System_Double or SpecialType.System_Single) or
+            (SpecialType.System_Single, SpecialType.System_Double))
             return _translator.ConvertTo(value, target);
         throw new ContractLoweringException($"Unsupported nullable conversion from '{value.Type}' to '{target}'.");
     }
@@ -2336,14 +2344,14 @@ internal sealed partial class CfgSsaLowerer
         var right = LowerExpression(bin.RightOperand, gamma, env, emitObligations, inlineDepth);
         if (!_types.TryGetNullableInfo(left.Type, out _, out var leftId, out var inner) ||
             !_types.TryGetNullableInfo(right.Type, out _, out var rightId, out _) || leftId != rightId ||
-            (inner!.SpecialType is not (SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_Decimal or SpecialType.System_Double)
+            (inner!.SpecialType is not (SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_Decimal or SpecialType.System_Double or SpecialType.System_Single)
                 && CalendarArithmetic.Classify(inner) == CalendarTypeKind.None
                 && !(equality && (inner.SpecialType == SpecialType.System_Boolean || inner.TypeKind == TypeKind.Enum))))
             throw new ContractLoweringException($"Unsupported lifted operand types in '{bin.Syntax}'.");
 
         // Datatype equality already compares the presence tag as well as the payload
         // (except DateTimeOffset which compares UtcTicks).
-        if (equality && CalendarArithmetic.Classify(inner) != CalendarTypeKind.DateTimeOffset)
+        if (equality && CalendarArithmetic.Classify(inner) != CalendarTypeKind.DateTimeOffset && !SmtFloat.IsFloatingPointType(inner))
             return LowerBinaryOperator(bin.OperatorKind, left, right, bin.Type, gamma, bin.Syntax.GetLocation(), emitObligations);
 
         var cmp = LowerBinaryOperator(bin.OperatorKind,
@@ -2393,7 +2401,17 @@ internal sealed partial class CfgSsaLowerer
         if (val is ulong ulv)
             return new SmtTypedTerm(ulv.ToString(CultureInfo.InvariantCulture), type);
         if (val is decimal dv)
-            return new SmtTypedTerm(ContractExpressionTranslator.FormatDecimalLiteral(dv), type);
+        {
+            var decTerm = ContractExpressionTranslator.FormatDecimalLiteral(dv);
+            RecordDecimalLiteralShape(decTerm, dv);
+            return new SmtTypedTerm(decTerm, type);
+        }
+        if (val is not (bool or string or char) && type.TypeKind != TypeKind.Enum && SmtFloat.IsFloatSort(_types.GetSort(type)))
+        {
+            // A constant of type double or float: its exact bits (a float constant stays a float).
+            var fpSort = _types.GetSort(type);
+            return new SmtTypedTerm(val is float f32 ? SmtFloat.Literal((double)f32, fpSort) : SmtFloat.Literal(Convert.ToDouble(val, CultureInfo.InvariantCulture), fpSort), type);
+        }
         if (val is double dbl)
             return new SmtTypedTerm(ContractExpressionTranslator.FormatDoubleLiteral(dbl), type);
         if (val is float flt)
@@ -2447,6 +2465,12 @@ internal sealed partial class CfgSsaLowerer
                 throw new ContractLoweringException(
                     $"Reference equality on non-record class '{refName}' cannot be modeled as structural SMT equality; compare individual fields instead.");
             }
+            if (IsFloatOperand(left) || IsFloatOperand(right))
+            {
+                // `==` on double and float is IEEE equality: NaN equals nothing, -0.0 equals 0.0 (#127).
+                var (lFp, rFp, uFp) = _translator.UnifyNumericPair(left, right);
+                return LowerFloatOperator(kind, lFp, rFp, _types.GetSort(uFp), resultType, emitObligations);
+            }
             ThrowIfEqualityUnmodeled(left.Type, viaOperator: false);
             ThrowIfEqualityUnmodeled(right.Type, viaOperator: false);
             var (lEq, rEq, _) = _translator.UnifyForComparison(left, right);
@@ -2464,6 +2488,11 @@ internal sealed partial class CfgSsaLowerer
         var sort = _types.GetSort(unified);
         var isBv = ContractExpressionTranslator.IsBitVecSort(sort);
         var boolType = _compilation.GetSpecialType(SpecialType.System_Boolean);
+
+        if (SmtFloat.IsFloatSort(sort))
+        {
+            return LowerFloatOperator(kind, lTerm, rTerm, sort, resultType, emitObligations);
+        }
 
         if (sort == "Real" && unified.SpecialType == SpecialType.System_Decimal && ChecksThrowingOperations(emitObligations) &&
             kind is BinaryOperatorKind.Add or BinaryOperatorKind.Subtract or BinaryOperatorKind.Multiply or BinaryOperatorKind.Divide)
@@ -2521,6 +2550,15 @@ internal sealed partial class CfgSsaLowerer
         {
             if (ChecksThrowingOperations(emitObligations))
                 EmitSafetyObligation("DivisionByZero", "Divisor must be non-zero", loc, gamma, $"(not (= {rTerm} 0.0))");
+        }
+
+        if (sort == "Real" && unified.SpecialType == SpecialType.System_Decimal)
+        {
+            // decimal * and / round (#143); + and - are exact here (see DecimalResult and docs/trusted-core.md).
+            if (kind is BinaryOperatorKind.Multiply or BinaryOperatorKind.Divide)
+                return new SmtTypedTerm(DecimalResult(kind, lTerm, rTerm, loc), resultType);
+            if (kind is BinaryOperatorKind.Add or BinaryOperatorKind.Subtract)
+                RecordDecimalSumShape(lTerm, rTerm, $"({(kind == BinaryOperatorKind.Add ? "+" : "-")} {lTerm} {rTerm})");
         }
 
         return kind switch
@@ -2583,6 +2621,8 @@ internal sealed partial class CfgSsaLowerer
         {
             case IConstantPatternOperation cp:
                 var val = LowerExpression(cp.Value, gamma, env, emitObligations, inlineDepth);
+                if (FloatConstantPattern(subject, val, cp.Value) is { } floatMatch)
+                    return new SmtTypedTerm(floatMatch, boolType);
                 var (l, r, _) = _translator.UnifyForComparison(subject, val);
                 return new SmtTypedTerm($"(= {l} {r})", boolType);
 
@@ -3972,7 +4012,12 @@ internal sealed partial class CfgSsaLowerer
             return new SmtTypedTerm(_types.GetDefaultTerm(method.ReturnType), method.ReturnType);
         }
 
-        // 7. Decimal rounding & Calendar arithmetic
+        // 7. double and float (Math, MathF and their own members), decimal rounding & Calendar arithmetic
+        if (TryLowerFloatIntrinsic(inv, recvTerm, argValues, gamma, loc, emitObligations, out var floatResult))
+        {
+            return floatResult;
+        }
+
         if (TryLowerDecimalRounding(inv, argValues, loc, out var roundResult))
         {
             return roundResult;
@@ -4007,15 +4052,6 @@ internal sealed partial class CfgSsaLowerer
                 SpecialType.System_UInt32 or SpecialType.System_UInt64 ||
             containing?.ToDisplayString() == "System.Math")
         {
-            if (method.Name == "Sign" && inv.Arguments.Length == 1 && IsFloatingPoint(method.Parameters[0].Type) &&
-                ChecksThrowingOperations(emitObligations) && MayBeNaN(inv.Arguments[0].Value))
-            {
-                // Math.Sign(double.NaN) throws ArithmeticException (#149). The model has no NaN yet, so only an
-                // argument that cannot be NaN (a constant, or a value converted from an integer) is accepted.
-                EmitSafetyObligation("Precondition",
-                    $"Math.Sign throws ArithmeticException when its argument is NaN, and '{inv.Arguments[0].Value.Syntax}' may be NaN (NaN is not modelled, so pass a constant or a value converted from an integer)",
-                    loc, gamma, "false");
-            }
             if (TryLowerMathWidthIntrinsic(method, argValues, gamma, loc, emitObligations, out var widthResult))
             {
                 return widthResult;
@@ -5251,6 +5287,10 @@ internal sealed partial class CfgSsaLowerer
         {
             AddAssertion($"(= {name} {value.Term})", "SsaBinding", name, Location.None);
             PropagateBitVecOrigin(value.Term, name);
+            if (sort == "Real")
+                PropagateDecimalShape(value.Term, name);
+            else if (SmtFloat.IsFloatSort(sort))
+                PropagateExactFloatOfInteger(value.Term, name);
             if (_knownNonNullTerms.Contains(value.Term)) _knownNonNullTerms.Add(name);
             // A name for a collection whose elements keep their rules names the same collection.
             if (_trustedContainers.Contains(value.Term)) _trustedContainers.Add(name);

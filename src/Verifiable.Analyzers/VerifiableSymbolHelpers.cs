@@ -555,6 +555,13 @@ internal static class VerifiableSymbolHelpers
         return false;
     }
 
+    /// <summary>The static members of <c>double</c> and <c>float</c> the prover models exactly (IEEE 754).</summary>
+    private static bool IsModeledFloatingPointStatic(IMethodSymbol method) =>
+        method.Name is "IsNaN" or "IsInfinity" or "IsPositiveInfinity" or "IsNegativeInfinity" or "IsFinite" or "IsNegative" or
+            "IsNormal" or "IsSubnormal" or "Abs" or "Min" or "Max" or "Clamp" or "Sign" or "Sqrt" or "Truncate" or "Floor" or
+            "Ceiling" or "FusedMultiplyAdd" ||
+        (method.Name == "Round" && method.Parameters.Length == 1);
+
     public static bool IsTrustedPureMethod(IMethodSymbol method)
     {
         if (HasAttribute(method, PureAxiomAttr))
@@ -625,8 +632,17 @@ internal static class VerifiableSymbolHelpers
             SpecialType.System_Int32 or SpecialType.System_Int64 or
                 SpecialType.System_UInt32 or SpecialType.System_UInt64 => method.Name is "Abs" or "Min" or "Max" or "Clamp" or "Sign",
             SpecialType.System_Char => method.Name is "IsDigit" or "IsLetter" or "IsWhiteSpace",
+            SpecialType.System_Double or SpecialType.System_Single => IsModeledFloatingPointStatic(method),
             _ => false
         }))
+        {
+            return true;
+        }
+
+        // double.Equals(double) and double.CompareTo(double) are modelled with their NaN rules (NaN equals NaN there).
+        if (!method.IsStatic && containingType.SpecialType is SpecialType.System_Double or SpecialType.System_Single &&
+            method.Name is "Equals" or "CompareTo" && method.Parameters.Length == 1 &&
+            SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, containingType))
         {
             return true;
         }
@@ -657,7 +673,13 @@ internal static class VerifiableSymbolHelpers
 
         if (typeFull == "System.Math")
         {
-            return method.Name is "Abs" or "Min" or "Max" or "Clamp" or "Sign" or "DivRem" or "Round" or "Truncate" or "Floor" or "Ceiling";
+            return method.Name is "Abs" or "Min" or "Max" or "Clamp" or "Sign" or "DivRem" or "Round" or "Truncate" or "Floor" or "Ceiling" ||
+                   method.Name is "Sqrt" or "FusedMultiplyAdd";
+        }
+
+        if (typeFull == "System.MathF")
+        {
+            return method.Name is "Abs" or "Min" or "Max" or "Clamp" or "Sign" or "Round" or "Truncate" or "Floor" or "Ceiling" or "Sqrt" or "FusedMultiplyAdd";
         }
 
         if (typeFull is "System.Linq.Enumerable" or "System.Linq.ImmutableArrayExtensions")

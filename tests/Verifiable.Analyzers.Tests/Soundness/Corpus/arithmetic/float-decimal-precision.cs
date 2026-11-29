@@ -4,7 +4,6 @@
 // @witness: Corpus.Arithmetic.FloatDecimalPrecision.DoublePointOnePlusPointTwo()
 // @witness: Corpus.Arithmetic.FloatDecimalPrecision.FloatPrecisionLoss()
 // @witness: Corpus.Arithmetic.FloatDecimalPrecision.DecimalUnderflow()
-// @known-bug: double, float, and decimal are modeled as exact SMT Real, so IEEE-754 rounding and decimal underflow are falsely proved (#143).
 using Verifiable.Contracts;
 
 namespace Corpus.Arithmetic;
