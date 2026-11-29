@@ -1643,8 +1643,7 @@ internal sealed partial class CfgSsaLowerer
                         $"Field '{f.Name}' on '{value.Type.Name}' must be an initialized ImmutableArray (not default).");
                 }
 
-                if (SmtTypeSystem.HasAnyInvariants(f.Type) ||
-                    HasAnyClosedEnum(f.Type) || HasValidityRule(f.Type) ||
+                if (HasValidityRule(f.Type) ||
                     SmtTypeSystem.HasAnyNonDefaultImmutableArray(f.Type, _nonDefaultImmutableArrays))
                 {
                     EmitValueInvariantObligations(new SmtTypedTerm($"({f.AccessorName} {value.Term})", f.Type), gamma, loc);
@@ -4273,9 +4272,10 @@ internal sealed partial class CfgSsaLowerer
             return;
         }
 
-        if (_types.TryGetDictionaryInfo(value.Type, out _, out var dictId, out var kType, out _))
+        if (_types.TryGetDictionaryInfo(value.Type, out _, out var dictId, out var kType, out var vType))
         {
             var kSort = _types.GetSort(kType!);
+            EmitDictionaryValueAssumptions(value, dictId, kType!, vType!, guardCond: null, loc);
             AddAssertion($"(>= (map_count_{dictId} {value.Term}) 0)", "CollectionAxiom", $"{value.Type.Name}.Count >= 0", loc);
             AddAssertion($"(<= (map_count_{dictId} {value.Term}) 2147483647)", "CollectionAxiom", $"{value.Type.Name}.Count fits an int", loc);
             AddAssertion($"(= (= (map_count_{dictId} {value.Term}) 0) (= (map_has_{dictId} {value.Term}) ((as const (Array {kSort} Bool)) false)))", "CollectionAxiom", $"{value.Type.Name} empty consistency", loc);
@@ -4982,24 +4982,6 @@ internal sealed partial class CfgSsaLowerer
         return true;
     }
 
-    private bool HasAnyClosedEnum(ITypeSymbol type, HashSet<ITypeSymbol>? visited = null)
-    {
-        visited ??= new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
-        if (!visited.Add(type)) return false;
-        if (IsClosedEnum(type, out _, out _)) return true;
-        if (_types.TryGetNullableInfo(type, out _, out _, out var inner) && IsClosedEnum(inner!, out _, out _))
-            return true;
-        if (type is INamedTypeSymbol nt && !nt.IsGenericType)
-        {
-            foreach (var p in nt.GetMembers().OfType<IPropertySymbol>())
-            {
-                if (!p.IsStatic && !p.IsIndexer && p.Name != "EqualityContract" && HasAnyClosedEnum(p.Type, visited))
-                    return true;
-            }
-        }
-        return false;
-    }
-
     private static string BuildClosedEnumFormula(string term, IReadOnlyList<BigInteger> values)
     {
         if (values.Count == 1)
@@ -5291,7 +5273,7 @@ internal sealed partial class CfgSsaLowerer
 
         if (_assertionBinders.Count > 0)
         {
-            smtFormula = $"(forall ({string.Join(" ", _assertionBinders.Select(b => $"({b} Int)"))}) (! {smtFormula} :pattern ({_assertionPatterns[_assertionPatterns.Count - 1]})))";
+            smtFormula = $"(forall ({string.Join(" ", _assertionBinders.Select(b => $"({b} {(_binderSorts.TryGetValue(b, out var bs) ? bs : "Int")})"))}) (! {smtFormula} :pattern ({_assertionPatterns[_assertionPatterns.Count - 1]})))";
         }
 
         if (!_trackProofPremises)

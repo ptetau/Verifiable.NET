@@ -218,4 +218,74 @@ public class TypeRuleSymmetryTests
             """));
         Assert.False(Rejected(d), Show(d));
     }
+
+    // ---- 3. Containers: generic records, tuples, plain fields, dictionaries --------------------------------------
+
+    public sealed record Container(string Declarations, string ParameterType, string Read, string Build);
+
+    public static TheoryData<string> Containers() => new()
+    {
+        "box", "tuple", "field", "dictionary",
+    };
+
+    private static Container ContainerFor(string kind) => kind switch
+    {
+        "box" => new("public sealed record Box<T>(T Item);", "Box<Account>", "c.Item", "new Box<Account>(new Account(x))"),
+        "tuple" => new("", "(Account Acc, int N)", "c.Acc", "(new Account(x), 0)"),
+        "field" => new("public struct Plain { public Account Acc; }", "Plain", "c.Acc", "new Plain { Acc = new Account(x) }"),
+        _ => new("", "ImmutableDictionary<int, Account>", "c[1]", "ImmutableDictionary<int, Account>.Empty.Add(1, new Account(x))"),
+    };
+
+    private static string ContainerProgram(string kind, string requires)
+    {
+        var c = ContainerFor(kind);
+        var needsKey = kind == "dictionary" ? "Spec.Requires(c.ContainsKey(1), \"Key 1 exists.\");" : "";
+        return Wrap($$"""
+            {{c.Declarations}}
+
+            [Verifiable]
+            public static class C
+            {
+                public static int Use({{c.ParameterType}} c)
+                {
+                    {{needsKey}}
+                    Spec.Ensures<int>(r => r >= 0, "A valid account has a non-negative balance.");
+                    var a = {{c.Read}};
+                    var bal = a.Balance;
+                    return bal;
+                }
+
+                public static int PassOn({{c.ParameterType}} c)
+                {
+                    {{needsKey}}
+                    Spec.Ensures<int>(r => r >= 0, "Still non-negative.");
+                    return Use(c);
+                }
+
+                public static int Caller(int x)
+                {
+                    {{requires}}
+                    Spec.Ensures<int>(r => r >= 0, "Still non-negative.");
+                    return Use({{c.Build}});
+                }
+            }
+            """);
+    }
+
+    [Theory]
+    [MemberData(nameof(Containers))]
+    public async Task InvalidValueInsideContainer_PassedToCallee_IsRejected(string kind)
+    {
+        var d = await RunAsync(ContainerProgram(kind, ""));
+        Assert.True(d.Any(x => x.Severity == DiagnosticSeverity.Error && x.GetMessage().Contains("Precondition of C.Caller fails")), Show(d));
+        Assert.DoesNotContain(d, x => x.Severity == DiagnosticSeverity.Error && x.GetMessage().Contains("C.PassOn"));
+    }
+
+    [Theory]
+    [MemberData(nameof(Containers))]
+    public async Task ValidValueInsideContainer_PassedToCallee_IsProved(string kind)
+    {
+        var d = await RunAsync(ContainerProgram(kind, "Spec.Requires(x >= 0, \"Not negative.\");"));
+        Assert.False(Rejected(d), Show(d));
+    }
 }
