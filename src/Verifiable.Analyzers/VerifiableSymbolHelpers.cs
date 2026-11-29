@@ -745,6 +745,14 @@ internal static class VerifiableSymbolHelpers
             return true;
         }
 
+        // A struct's default Equals (ValueType.Equals(object)) compares the fields, each with its own Equals. The lowerer
+        // models it where the struct's structural verdict allows, and refuses it (VER101) where it does not (#131).
+        if (!method.IsStatic && containingType.SpecialType == SpecialType.System_ValueType &&
+            method.Name == "Equals" && method.Parameters.Length == 1)
+        {
+            return true;
+        }
+
         if (ns == "System.Collections.Immutable")
         {
             return typeFull switch

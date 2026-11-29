@@ -40,6 +40,25 @@ internal static class TvProperty
             });
     }
 
+    /// <summary>The same check over programs with positional records (see <see cref="TvGenerators.RecordProgram"/>).</summary>
+    public static Property AgreesOnRecords(TvArith arithmetic, int inputsPerProgram = 3)
+    {
+        var one =
+            from program in TvGenerators.RecordProgram(arithmetic)
+            from inputs in TvGenerators.Inputs(TvType.Int, inputsPerProgram, false, true)
+            select (program, inputs);
+
+        return Scale == 1
+            ? one.ForAll(Check)
+            : one.ListOf().WithCount(Scale).ForAll(cases =>
+            {
+                foreach (var c in cases)
+                {
+                    Check(c);
+                }
+            });
+    }
+
     private static void Check((TvProgram program, System.Collections.Generic.IReadOnlyList<TvInput> inputs) c)
     {
         var disagreement = TvOracle.Check(c.program, c.inputs);

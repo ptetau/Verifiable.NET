@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -30,7 +31,7 @@ internal static class TvGenerators
     private static readonly string[] Words = ["", "a", "b", "ab", "ba", "aab"];
 
     /// <summary>What an expression may use.</summary>
-    private sealed record Scope(TvType T, string[] Vars, bool Strings, bool Bits = false, bool Nullables = false);
+    private sealed record Scope(TvType T, string[] Vars, bool Strings, bool Bits = false, bool Nullables = false, TvRecord[]? Types = null, TvRecVar[]? Recs = null);
 
     /// <summary>Mostly small values, sometimes a value at or next to the edge of the type.</summary>
     public static IGen<long> Value(TvType t)
@@ -67,8 +68,53 @@ internal static class TvGenerators
         from result in Expr(new Scope(t, AllVars(body), strings, bits, nullables))
         select new TvProgram(t, arithmetic, body, result, strings, bits, nullables);
 
+    /// <summary>
+    /// A program over one or two small positional records: it builds them, reads fields, copies with <c>with</c>, compares them and
+    /// deconstructs them. The signature is the nullable one, so <c>n</c> and <c>m</c> feed <c>int?</c> fields. A small share of the
+    /// records have a shape the analyzer must refuse.
+    /// </summary>
+    public static IGen<TvProgram> RecordProgram(TvArith arithmetic) =>
+        from types in RecordTypes()
+        let baseScope = new Scope(TvType.Int, ["x", "y"], false, false, true, types, [])
+        from initArgs in ArgsListGen(types, baseScope)
+        let initial = types.Select((t, i) => (TvStmt)new TvRecDecl($"q{i}", new TvRecNew(t, initArgs[i]))).ToImmutableArray()
+        let recs = types.Select((t, i) => new TvRecVar(t, $"q{i}")).ToArray()
+        from count in Gen.Int32().Between(2, 4)
+        from body in Body(baseScope with { Recs = recs }, count, 0)
+        let scope = baseScope with { Vars = AllVars(body), Recs = recs.Concat(body.OfType<TvRecDecl>().Select(d => new TvRecVar(d.Init.Type, d.Name))).ToArray() }
+        from plainResult in Expr(scope)
+        from recCond in RecordBoolLeaf(scope, Expr(scope))!
+        from a in Expr(scope)
+        from e in Expr(scope)
+        from useCond in Gen.Boolean()
+        let result = useCond ? new TvCond(recCond, a, e) : plainResult
+        select new TvProgram(TvType.Int, arithmetic, initial.AddRange(body), result, false, false, true, types.ToImmutableArray());
+
+    private static IGen<ImmutableArray<object>[]> ArgsListGen(TvRecord[] types, Scope scope)
+    {
+        var plain = Gen.Choose(
+            (Gen.Element(scope.Vars).Select(v => (TvExpr)new TvVar(v)), 3),
+            (Value(TvType.Int).Select(v => (TvExpr)new TvLit(v)), 2));
+        var acc = Gen.Constant(Array.Empty<ImmutableArray<object>>());
+        foreach (var t in types)
+        {
+            var prev = acc;
+            acc = from a in prev from args in ArgsGen(t, plain, scope with { Recs = null }) select a.Append(args).ToArray();
+        }
+
+        return acc;
+    }
+
+    private static IGen<TvExpr> SmallExpr(Scope scope) =>
+        Gen.Choose(
+            (Leaf(scope), 4),
+            (from op in Gen.Element(new[] { "+", "-", "*" })
+             from l in Leaf(scope)
+             from r in Leaf(scope)
+             select (TvExpr)new TvBin(op, l, r), 1));
+
     private static string[] AllVars(ImmutableArray<TvStmt> body) =>
-        new[] { "x", "y" }.Concat(body.OfType<TvDecl>().Select(d => d.Name)).Concat(body.OfType<TvNarrowStep>().Select(d => d.Name)).ToArray();
+        new[] { "x", "y" }.Concat(body.OfType<TvDecl>().Select(d => d.Name)).Concat(body.OfType<TvNarrowStep>().Select(d => d.Name)).Concat(body.OfType<TvDeconstruct>().SelectMany(d => d.Names.Where(n => n is not null).Select(n => n!))).ToArray();
 
     private static IGen<ImmutableArray<TvStmt>> Body(Scope scope, int remaining, int nextLocal)
     {
@@ -100,22 +146,142 @@ internal static class TvGenerators
             from rest in Body(scope with { Vars = scope.Vars.Append(name).ToArray() }, remaining - 1, nextLocal + 1)
             select rest.Insert(0, new TvNarrowStep(name, narrow, init, op, operand, count));
 
-        if (locals.Length == 0)
+        var choices = new List<(IGen<ImmutableArray<TvStmt>>, int)> { (decl, locals.Length == 0 ? 3 : 2), (ifReturn, 1) };
+        if (locals.Length > 0)
         {
-            return scope.Bits ? Gen.Choose((decl, 3), (ifReturn, 1), (narrowStep, 3)) : Gen.Choose((decl, 3), (ifReturn, 1));
+            var ifAssign =
+                from target in Gen.Element(locals)
+                from c in Bool(scope, Expr(scope), depth: 1)
+                from a in Expr(scope)
+                from e in Expr(scope)
+                from rest in Body(scope, remaining - 1, nextLocal)
+                select rest.Insert(0, new TvIfAssign(c, target, a, e));
+            choices.Add((ifAssign, 2));
         }
 
-        var ifAssign =
-            from target in Gen.Element(locals)
-            from c in Bool(scope, Expr(scope), depth: 1)
-            from a in Expr(scope)
-            from e in Expr(scope)
-            from rest in Body(scope, remaining - 1, nextLocal)
-            select rest.Insert(0, new TvIfAssign(c, target, a, e));
+        if (scope.Bits)
+        {
+            choices.Add((narrowStep, 3));
+        }
 
-        return scope.Bits
-            ? Gen.Choose((decl, 2), (ifAssign, 2), (ifReturn, 1), (narrowStep, 3))
-            : Gen.Choose((decl, 2), (ifAssign, 2), (ifReturn, 1));
+        if (scope.Types is { Length: > 0 })
+        {
+            var rname = $"r{nextLocal}";
+            var recDecl =
+                from type in Gen.Element(scope.Types)
+                from init in RecOf(scope, type, Expr(scope), 1, preferWith: true)
+                from rest in Body(scope with { Recs = scope.Recs!.Append(new TvRecVar(type, rname)).ToArray() }, remaining - 1, nextLocal + 1)
+                select rest.Insert(0, new TvRecDecl(rname, init));
+            choices.Add((recDecl, 4));
+
+            var decons = scope.Recs!.Where(r => r.Of.Fields.Length >= 2 && r.Of.Fields.Any(f => f.Type == "int")).ToArray();
+            if (decons.Length > 0)
+            {
+                var deconstruct =
+                    from src in Gen.Element(decons)
+                    let names = src.Of.Fields.Select((f, i) => f.Type == "int" ? $"d{nextLocal}_{i}" : null).ToImmutableArray()
+                    from rest in Body(scope with { Vars = scope.Vars.Concat(names.Where(n => n is not null).Select(n => n!)).ToArray() }, remaining - 1, nextLocal + 1)
+                    select rest.Insert(0, new TvDeconstruct(src, names));
+                choices.Add((deconstruct, 3));
+            }
+        }
+
+        return Gen.Choose(choices.ToArray());
+    }
+
+    // ----- Records --------------------------------------------------------------------------------------------------
+
+    private static readonly string[] FieldNames = ["A", "B", "C"];
+    private static readonly string[] EqOps = ["==", "!=", "Equals"];
+
+    private static IGen<TvRecord> RecordType(int index) =>
+        from isStruct in Gen.Choose((Gen.Constant(false), 7), (Gen.Constant(true), 3))
+        from shape in isStruct
+            ? Gen.Constant(TvRecordShape.Plain)
+            : Gen.Choose((Gen.Constant(TvRecordShape.Plain), 17), (Gen.Constant(TvRecordShape.Unsealed), 2), (Gen.Constant(TvRecordShape.CustomEquals), 2))
+        from count in Gen.Int32().Between(1, 3)
+        from types in Gen.Choose((Gen.Constant("int"), 5), (Gen.Constant("bool"), 2), (Gen.Constant("int?"), 3)).ListOf().WithCount(count)
+        select new TvRecord($"R{index}", isStruct, shape, types.Select((t, i) => (FieldNames[i], t)).ToImmutableArray());
+
+    /// <summary>One or two record types.</summary>
+    private static IGen<TvRecord[]> RecordTypes() =>
+        from n in Gen.Choose((Gen.Constant(1), 3), (Gen.Constant(2), 2))
+        from first in RecordType(0)
+        from second in RecordType(1)
+        select n == 1 ? new[] { first } : new[] { first, second };
+
+    private static IGen<object> ArgGen(string type, IGen<TvExpr> operand, Scope scope) =>
+        type switch
+        {
+            "int" => operand.Select(e => (object)e),
+            "bool" => Gen.Choose(
+                (Gen.Constant((TvBool)new TvBoolVar("b")), 1),
+                (from op in Gen.Element(CmpOps) from l in operand from r in operand select (TvBool)new TvCmp(op, l, r), 2)).Select(e => (object)e),
+            _ => NExpr(operand, scope).Select(e => (object)e)
+        };
+
+    private static IGen<ImmutableArray<object>> ArgsGen(TvRecord rec, IGen<TvExpr> operand, Scope scope)
+    {
+        var acc = Gen.Constant(ImmutableArray<object>.Empty);
+        foreach (var f in rec.Fields)
+        {
+            var prev = acc;
+            acc = from a in prev from x in ArgGen(f.Type, operand, scope) select a.Add(x);
+        }
+
+        return acc;
+    }
+
+    /// <summary>A record of type <paramref name="rec"/>: a variable, <c>new</c>, or <c>with</c> on one of those.</summary>
+    private static IGen<TvRec> RecOf(Scope scope, TvRecord rec, IGen<TvExpr> operandIgnored, int depth, bool preferWith = false)
+    {
+        // Arguments stay small: a record built from a deep expression makes a formula that costs memory and proves nothing more.
+        var operand = SmallExpr(scope);
+        var fresh = ArgsGen(rec, operand, scope).Select(args => (TvRec)new TvRecNew(rec, args));
+        var vars = (scope.Recs ?? []).Where(r => r.Of == rec).Select(r => (TvRec)r).ToArray();
+        var options = new List<(IGen<TvRec>, int)> { (fresh, 1) };
+        if (vars.Length > 0)
+        {
+            options.Add((Gen.Element(vars), preferWith ? 1 : 4));
+        }
+
+        if (depth > 0)
+        {
+            var with =
+                from src in RecOf(scope, rec, operand, depth - 1, false)
+                from mask in Gen.Int32().Between(1, (1 << rec.Fields.Length) - 1)
+                from args in ArgsGen(rec, operand, scope)
+                select (TvRec)new TvRecWith(
+                    rec,
+                    src,
+                    rec.Fields.Select((f, i) => (f.Name, args[i])).Where((_, i) => (mask & (1 << i)) != 0).ToImmutableArray());
+            options.Add((with, preferWith ? 8 : 3));
+        }
+
+        return Gen.Choose(options.ToArray());
+    }
+
+    private static IEnumerable<(TvRecVar Var, (string Name, string Type) Field)> FieldsOf(Scope scope, string type) =>
+        (scope.Recs ?? []).SelectMany(r => r.Of.Fields.Where(f => f.Type == type).Select(f => (r, f)));
+
+    /// <summary>The record-valued leaves of a boolean: a bool field, and equality of two records of one type.</summary>
+    private static IGen<TvBool>? RecordBoolLeaf(Scope scope, IGen<TvExpr> operand)
+    {
+        if (scope.Recs is not { Length: > 0 })
+        {
+            return null;
+        }
+
+        var equality =
+            from left in Gen.Element(scope.Recs)
+            from op in Gen.Element(EqOps)
+            from l in RecOf(scope, left.Of, operand, 1)
+            from r in RecOf(scope, left.Of, operand, 0)
+            select (TvBool)new TvRecEq(op, l, r);
+        var fields = FieldsOf(scope, "bool").ToArray();
+        return fields.Length == 0
+            ? equality
+            : Gen.Choose((equality, 5), (Gen.Element(fields).Select(f => (TvBool)new TvFieldBool(f.Var, f.Field.Name)), 2));
     }
 
     private static IGen<TvExpr> Expr(Scope scope) =>
@@ -141,11 +307,11 @@ internal static class TvGenerators
                 if (scope.Nullables)
                 {
                     var nullable = Gen.Choose(
-                        (from n in NExpr(smaller)
+                        (from n in NExpr(smaller, scope)
                          from e in smaller
                          select (TvExpr)new TvCoalesce(n, e), 4),
                         (from how in Gen.Element(Unwraps)
-                         from n in NExpr(smaller)
+                         from n in NExpr(smaller, scope)
                          select (TvExpr)new TvNUnwrap(how, n), 4),
                         (from v in Gen.Element(NVars)
                          from how in Gen.Element(Unwraps)
@@ -182,26 +348,50 @@ internal static class TvGenerators
     private static readonly string[] NCmp = ["<", "<=", ">", "==", "!="];
 
     /// <summary>An <c>int?</c> expression of depth at most 2 over <c>n</c>, <c>m</c>, <c>null</c> and the given ints.</summary>
-    private static IGen<TvNExpr> NExpr(IGen<TvExpr> ints) =>
-        Gen.Recursive(
-            Gen.Choose(
-                (Gen.Element(NVars).Select(v => (TvNExpr)new TvNVar(v)), 5),
-                (Gen.Constant((TvNExpr)new TvNNull()), 1),
-                (ints.Select(e => (TvNExpr)new TvNFrom(e)), 1)),
-            smaller => Gen.Choose(
-                (from op in Gen.Element(NArith)
-                 from l in smaller
-                 from r in smaller
-                 select (TvNExpr)new TvNBin(op, l, r), 1),
-                (from l in smaller
-                 from r in smaller
-                 select (TvNExpr)new TvNCoalesce(l, r), 3)),
+    private static IGen<TvNExpr> NExpr(IGen<TvExpr> ints, Scope scope)
+    {
+        var leaves = new List<(IGen<TvNExpr>, int)>
+        {
+            (Gen.Element(NVars).Select(v => (TvNExpr)new TvNVar(v)), 5),
+            (Gen.Constant((TvNExpr)new TvNNull()), 1),
+            (ints.Select(e => (TvNExpr)new TvNFrom(e)), 1)
+        };
+        var fields = FieldsOf(scope, "int?").ToArray();
+        if (fields.Length > 0)
+        {
+            leaves.Add((Gen.Element(fields).Select(f => (TvNExpr)new TvFieldN(f.Var, f.Field.Name)), 5));
+        }
+
+        // Lifted arithmetic is refused by the analyzer today (VER101); record programs leave it out so that a refusal there
+        // is not mistaken for a refusal of a record.
+        var arithmetic = scope.Types is null;
+        return Gen.Recursive(
+            Gen.Choose(leaves.ToArray()),
+            smaller => arithmetic
+                ? Gen.Choose(
+                    (from op in Gen.Element(NArith)
+                     from l in smaller
+                     from r in smaller
+                     select (TvNExpr)new TvNBin(op, l, r), 1),
+                    (from l in smaller
+                     from r in smaller
+                     select (TvNExpr)new TvNCoalesce(l, r), 3))
+                : from l in smaller
+                  from r in smaller
+                  select (TvNExpr)new TvNCoalesce(l, r),
             maxDepth: 2);
+    }
 
     private static IGen<TvExpr> Leaf(Scope scope)
     {
         var variable = Gen.Element(scope.Vars).Select(v => (TvExpr)new TvVar(v));
         var literal = Value(scope.T).Select(v => (TvExpr)new TvLit(v));
+        var intFields = FieldsOf(scope, "int").ToArray();
+        if (intFields.Length > 0)
+        {
+            return Gen.Choose((variable, 3), (literal, 1), (Gen.Element(intFields).Select(f => (TvExpr)new TvFieldInt(f.Var, f.Field.Name)), 4));
+        }
+
         return scope.Strings
             ? Gen.Choose((variable, 3), (literal, 1), (Str().Select(s => (TvExpr)new TvLength(s)), 2))
             : Gen.Choose((variable, 3), (literal, 1));
@@ -227,17 +417,20 @@ internal static class TvGenerators
             select (TvBool)new TvCmp(op, l, r);
         var boolVar = Gen.Constant((TvBool)new TvBoolVar("b"));
         var nullableLeaf = Gen.Choose(
-            (from n in NExpr(operand)
+            (from n in NExpr(operand, scope)
              select (TvBool)new TvNPred("HasValue", n, null), 2),
             (from op in Gen.Element(NCmp)
-             from l in NExpr(operand)
-             from r in NExpr(operand)
+             from l in NExpr(operand, scope)
+             from r in NExpr(operand, scope)
              select (TvBool)new TvNPred(op, l, r), 4),
             (from op in Gen.Element(new[] { "==", "!=" })
-             from l in NExpr(operand)
+             from l in NExpr(operand, scope)
              select (TvBool)new TvNPred(op, l, null), 2));
+        var recLeaf = RecordBoolLeaf(scope, operand);
         var leaf = scope.Nullables
-            ? Gen.Choose((cmp, 2), (boolVar, 1), (nullableLeaf, 5))
+            ? recLeaf is null
+                ? Gen.Choose((cmp, 2), (boolVar, 1), (nullableLeaf, 5))
+                : Gen.Choose((cmp, 2), (boolVar, 1), (nullableLeaf, 3), (recLeaf, 6))
             : scope.Strings
             ? Gen.Choose(
                 (cmp, 3),

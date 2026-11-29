@@ -36,6 +36,29 @@ internal static class TvOracle
     /// <summary>How many programs were set aside because the analyzer refused a lifted <c>int?</c> operator.</summary>
     public static int SetAside => Volatile.Read(ref _setAside);
 
+    private static int _recordPrograms, _refused;
+
+    /// <summary>How many programs with records were checked.</summary>
+    public static int RecordPrograms => Volatile.Read(ref _recordPrograms);
+
+    /// <summary>How many of them the analyzer refused with VER101 (all of them were expected to be).</summary>
+    public static int Refused => Volatile.Read(ref _refused);
+
+    private static readonly object ReportLock = new();
+
+    /// <summary>With VERIFIABLE_TV_REPORT set to a file path, appends one line per record program (for counting a big run).</summary>
+    private static void Report(string what)
+    {
+        var path = Environment.GetEnvironmentVariable("VERIFIABLE_TV_REPORT");
+        if (!string.IsNullOrEmpty(path))
+        {
+            lock (ReportLock)
+            {
+                File.AppendAllText(path, what + Environment.NewLine);
+            }
+        }
+    }
+
     public const string PinnedResult = "pinned result";
     public const string WrongResult = "wrong result";
 
@@ -58,6 +81,7 @@ internal static class TvOracle
         var source = $$"""
             using System;
             namespace TvExec;
+            {{program.RenderDeclarations("")}}
             public static class U
             {
                 {{program.Signature("M")}}
@@ -155,6 +179,7 @@ internal static class TvOracle
         sb.AppendLine("using System;");
         sb.AppendLine("using Verifiable.Contracts;");
         sb.AppendLine("namespace TvCheck;");
+        sb.Append(program.RenderDeclarations(""));
         sb.AppendLine("[Verifiable]");
         if (program.Arithmetic == TvArith.Checked)
         {
@@ -275,6 +300,7 @@ internal static class TvOracle
         }
 
         var source = BuildVerificationSource(program, cases);
+        if (program.RecordTypes.Length > 0) Report("start " + program);
         var (refutations, problems) = Analyze(source);
 
         // Lifted arithmetic on int? (n + m) is refused with VER101 ("Unsupported lifted operator"), a gap in what the
@@ -287,11 +313,25 @@ internal static class TvOracle
             return null;
         }
 
-        // Z3 answers "unknown" to some facts about the bits of unknown values (it is weak at int2bv and bv2int). That is
-        // never a wrong verdict, so for the bit programs a case whose method it could not decide is set aside: every
-        // other case must still agree with the CLR.
+        // A record shape the structural gate refuses (unsealed record, hand-written Equals) must come back as VER101, never as
+        // a proof. Where the analyzer does refuse, there is no verdict to compare. A VER101 on a plain program stays a problem.
+        if (program.RecordTypes.Length > 0)
+        {
+            Interlocked.Increment(ref _recordPrograms);
+            var refused = program.ExpectsRefusal && problems.Any(p => p.StartsWith("VER101", StringComparison.Ordinal));
+            Report((refused ? "refused" : "checked") + " " + program);
+            if (refused)
+            {
+                Interlocked.Increment(ref _refused);
+                return null;
+            }
+        }
+
+        // An "unknown" from Z3 (VER103) is never a wrong verdict. Z3 is weak at some facts about bits (int2bv and bv2int),
+        // and on a busy CI runner even a small query can pass the wall-clock limit (a Windows run timed out on whether
+        // "ba" is null). So a case whose method it could not decide is set aside, whatever the program: every other case
+        // must still agree with the CLR.
         var undecided = new HashSet<int>();
-        if (program.Bits || program.Nullables)
         {
             foreach (var problem in problems.ToList())
             {
@@ -304,6 +344,10 @@ internal static class TvOracle
             }
         }
 
+        // A record shape the gate does not model (a hand-written Equals) may be answered not with VER101 but by treating the
+        // call as unknown. That is sound as long as nothing false is proved, so only the "never prove a wrong claim" direction
+        // is checked there: a refutation the CLR run does not bear out is imprecision, not a wrong verdict.
+        var lenient = program.ExpectsRefusal;
         var errors = new List<string>(problems);
         for (var i = 0; i < cases.Count; i++)
         {
@@ -322,7 +366,7 @@ internal static class TvOracle
 
             if (CompareValue(program, c))
             {
-                if (mine.Any(r => r.Kind == "Postcondition" && r.Reason == PinnedResult))
+                if (!lenient && mine.Any(r => r.Kind == "Postcondition" && r.Reason == PinnedResult))
                     errors.Add($"{where}: the analyzer refuted r == {c.Unchecked.Value}, which the CLR returned.");
                 if (!mine.Any(r => r.Kind == "Postcondition" && r.Reason == WrongResult))
                     errors.Add($"{where}: the analyzer did not refute r != {c.Unchecked.Value}, but the CLR returned it.");
@@ -341,9 +385,9 @@ internal static class TvOracle
 
             // After a throw the rest of the method never runs, but the analyzer still checks it: it does not assume
             // that a refuted obligation held. So extra refutations are only wrong when the method returned.
-            if (c.Unchecked.Returned && dbz && !diverge)
+            if (!lenient && c.Unchecked.Returned && dbz && !diverge)
                 errors.Add($"{where}: the analyzer refuted a DivisionByZero obligation, but no divisor was zero.");
-            if ((overflowFails ? c.Checked : c.Unchecked).Returned && overflow)
+            if (!lenient && (overflowFails ? c.Checked : c.Unchecked).Returned && overflow)
                 errors.Add($"{where}: the analyzer refuted an Overflow obligation, but {(overflowFails ? "checked" : "unchecked")} execution did not overflow.");
 
             // A null int? is dereferenced exactly when the CLR threw InvalidOperationException. Where the run the mode
@@ -355,7 +399,7 @@ internal static class TvOracle
             {
                 if (relevant.Exception == "InvalidOperationException" && !pre)
                     errors.Add($"{where}: the CLR dereferenced a null int?, but the analyzer did not refute a Precondition (HasValue) obligation.");
-                if (relevant.Returned && pre)
+                if (!lenient && relevant.Returned && pre)
                     errors.Add($"{where}: the analyzer refuted a Precondition (HasValue) obligation, but no null int? was dereferenced.");
             }
 
@@ -393,7 +437,7 @@ internal static class TvTree
 
         return node.GetType()
             .GetProperties(BindingFlags.Public | BindingFlags.Instance)
-            .Where(p => p.GetIndexParameters().Length == 0 && p.Name != "EqualityContract")
+            .Where(p => p.GetIndexParameters().Length == 0 && p.Name is not ("EqualityContract" or "Records"))
             .Any(p => Contains<T>(p.GetValue(node)));
     }
 }

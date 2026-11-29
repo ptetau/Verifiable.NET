@@ -264,7 +264,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
     /// </summary>
     private static ExportedEntry WithArithmeticMode(Compilation compilation, ExportedEntry entry)
     {
-        if (entry.Kind is "Equality" or "Copy")
+        if (entry.Kind is "Equality" or "Copy" or "Deconstruct")
         {
             return entry;
         }
