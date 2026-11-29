@@ -344,6 +344,10 @@ internal static class TvOracle
             }
         }
 
+        // A record shape the gate does not model (a hand-written Equals) may be answered not with VER101 but by treating the
+        // call as unknown. That is sound as long as nothing false is proved, so only the "never prove a wrong claim" direction
+        // is checked there: a refutation the CLR run does not bear out is imprecision, not a wrong verdict.
+        var lenient = program.ExpectsRefusal;
         var errors = new List<string>(problems);
         for (var i = 0; i < cases.Count; i++)
         {
@@ -362,7 +366,7 @@ internal static class TvOracle
 
             if (CompareValue(program, c))
             {
-                if (mine.Any(r => r.Kind == "Postcondition" && r.Reason == PinnedResult))
+                if (!lenient && mine.Any(r => r.Kind == "Postcondition" && r.Reason == PinnedResult))
                     errors.Add($"{where}: the analyzer refuted r == {c.Unchecked.Value}, which the CLR returned.");
                 if (!mine.Any(r => r.Kind == "Postcondition" && r.Reason == WrongResult))
                     errors.Add($"{where}: the analyzer did not refute r != {c.Unchecked.Value}, but the CLR returned it.");
@@ -381,9 +385,9 @@ internal static class TvOracle
 
             // After a throw the rest of the method never runs, but the analyzer still checks it: it does not assume
             // that a refuted obligation held. So extra refutations are only wrong when the method returned.
-            if (c.Unchecked.Returned && dbz && !diverge)
+            if (!lenient && c.Unchecked.Returned && dbz && !diverge)
                 errors.Add($"{where}: the analyzer refuted a DivisionByZero obligation, but no divisor was zero.");
-            if ((overflowFails ? c.Checked : c.Unchecked).Returned && overflow)
+            if (!lenient && (overflowFails ? c.Checked : c.Unchecked).Returned && overflow)
                 errors.Add($"{where}: the analyzer refuted an Overflow obligation, but {(overflowFails ? "checked" : "unchecked")} execution did not overflow.");
 
             // A null int? is dereferenced exactly when the CLR threw InvalidOperationException. Where the run the mode
@@ -395,7 +399,7 @@ internal static class TvOracle
             {
                 if (relevant.Exception == "InvalidOperationException" && !pre)
                     errors.Add($"{where}: the CLR dereferenced a null int?, but the analyzer did not refute a Precondition (HasValue) obligation.");
-                if (relevant.Returned && pre)
+                if (!lenient && relevant.Returned && pre)
                     errors.Add($"{where}: the analyzer refuted a Precondition (HasValue) obligation, but no null int? was dereferenced.");
             }
 
