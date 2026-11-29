@@ -199,6 +199,8 @@ The contract statements (`Spec.Requires`, `Spec.RequiresWhen`, `Spec.Ensures`, `
 
 **Iterators take preconditions only.** An iterator (a method with `yield return` or `yield break`) may have `Spec.Requires`, and its body is checked (division, overflow, callee preconditions). A `Spec.Ensures` or `Spec.EnsuresWhen` on it is `VER101`: it is about the sequence the iterator yields, which the prover does not build. Return an `ImmutableArray<T>` built in the method instead. Before #151, such a postcondition, even `Spec.Ensures(false)`, was accepted with nothing checked.
 
+**Writes through a reference.** `ref` and `ref readonly` locals are `VER001`: a write to what one refers to would change what it reads. A write through a `ref` conditional (`(flag ? ref x : ref y) = 42`, also `++`, `+=` and nested conditionals) changes exactly the variable the condition picks; one that may refer to something other than a local or parameter is `VER101`. A variable passed as an `out` or `ref` argument (to `Math.DivRem(a, b, out rem)`, or to a `[PureAxiom]` method) holds an unknown value of its type after the call, since no contract says what the callee stored there. Before #151, the variable kept its old value.
+
 ### Proving loops (`Spec.LoopInvariant` & `Spec.Decreases`)
 
 **Problem:** Loops can loop forever or drift out of bounds unless you state what stays true each step and why the loop must stop.
@@ -573,7 +575,7 @@ Every Verifiable diagnostic is listed here with its default severity (an error u
 
 | Code | Title | What Happened & Typical Fix |
 | --- | --- | --- |
-| `VER001` | `MUTABLE STATE` | Mutable class, non-readonly struct, settable property, or `ref`/`out` aliasing inside a verified cage. Use `readonly record struct` or immutable `record` with `with`. |
+| `VER001` | `MUTABLE STATE` | Mutable class, non-readonly struct, settable property, or `ref`/`out` aliasing inside a verified cage (a `ref` or `ref readonly` local, a `ref`/`out` parameter). Use `readonly record struct` or immutable `record` with `with`. |
 | `VER002` | `MUTABLE COLLECTION` | Mutable collection (`List<T>`, `Dictionary<K,V>`, `T[]`, `HashSet<T>`). Switch to `ImmutableList<T>`, `ImmutableDictionary<K,V>`, `ImmutableHashSet<T>`, or `ImmutableArray<T>`. |
 | `VER003` | `UNCHECKED INITIALIZATION` | `default(T)` or `new T()` skipped `[TypeAlias<T>]` / `[Invariant]`. Construct via `T.From(...)`, `T.TryFrom(...)`, or `[InboundPort]`. |
 | `VER004` | `AMBIENT AUTHORITY` | Called `DateTime.Now`/`UtcNow`, `Guid.NewGuid()`, `Random`, `Stopwatch`, `Environment.*`, or touched mutable static state. Pass values in as parameters. |

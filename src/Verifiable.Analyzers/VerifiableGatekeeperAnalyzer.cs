@@ -302,14 +302,15 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
         switch (op)
         {
             case IVariableDeclaratorOperation varDecl:
-                if (varDecl.Symbol.RefKind == RefKind.Ref)
+                // A `ref readonly` local is an alias too: a write to what it refers to changes what it reads (#151).
+                if (varDecl.Symbol.RefKind != RefKind.None)
                 {
                     context.ReportDiagnostic(VerifiableDescriptors.CreateScoped(
                         VerifiableDescriptors.HeapAliasingOrMutableState,
                         op.Syntax.GetLocation(),
                         isCandidate,
                         ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER001_RefLocal"),
-                        $"ref local '{varDecl.Symbol.Name}'"));
+                        varDecl.Symbol.RefKind == RefKind.Ref ? $"ref local '{varDecl.Symbol.Name}'" : $"ref readonly local '{varDecl.Symbol.Name}'"));
                 }
 
                 if (!op.IsImplicit && IsDelegateType(varDecl.Symbol.Type))

@@ -173,6 +173,8 @@ internal sealed partial class CfgSsaLowerer
         public Dictionary<ISymbol, SmtTypedTerm> Vars { get; } = new(SymbolEqualityComparer.Default);
         public Dictionary<CaptureId, SmtTypedTerm> Captures { get; } = new();
         public Dictionary<CaptureId, ISymbol> CaptureAliases { get; } = new();
+        /// <summary>A capture that refers to one of several variables, by path: a <c>ref</c> conditional (#151).</summary>
+        public Dictionary<CaptureId, List<(string Cond, ISymbol? Target)>> CaptureAliasChoices { get; } = new();
         public SmtTypedTerm? ThisOverride { get; set; }
         public SmtTypedTerm? SpecResult { get; set; }
 
@@ -186,6 +188,7 @@ internal sealed partial class CfgSsaLowerer
             foreach (var kv in Vars) copy.Vars[kv.Key] = kv.Value;
             foreach (var kv in Captures) copy.Captures[kv.Key] = kv.Value;
             foreach (var kv in CaptureAliases) copy.CaptureAliases[kv.Key] = kv.Value;
+            foreach (var kv in CaptureAliasChoices) copy.CaptureAliasChoices[kv.Key] = kv.Value;
             return copy;
         }
     }
@@ -1920,10 +1923,18 @@ internal sealed partial class CfgSsaLowerer
                 var capVal = LowerExpression(cap.Value, gamma, env, emitObligations, inlineDepth);
                 var capSsa = BindSsaValue("cap", capVal);
                 env.Captures[cap.Id] = capSsa;
+                env.CaptureAliasChoices.Remove(cap.Id);
                 if (cap.Value is ILocalReferenceOperation capLoc)
                     env.CaptureAliases[cap.Id] = capLoc.Local;
                 else if (cap.Value is IParameterReferenceOperation capParam)
                     env.CaptureAliases[cap.Id] = capParam.Parameter;
+                else if (cap.Value is IFlowCaptureReferenceOperation innerCap && env.CaptureAliases.TryGetValue(innerCap.Id, out var innerAlias))
+                    env.CaptureAliases[cap.Id] = innerAlias;
+                else if (cap.Value is IFlowCaptureReferenceOperation innerChoiceCap && env.CaptureAliasChoices.TryGetValue(innerChoiceCap.Id, out var innerChoices))
+                {
+                    env.CaptureAliases.Remove(cap.Id);
+                    env.CaptureAliasChoices[cap.Id] = innerChoices;
+                }
                 else
                     env.CaptureAliases.Remove(cap.Id);
                 return capSsa;
@@ -2125,6 +2136,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 var created = LowerObjectCreation(objCreate, gamma, env, emitObligations, inlineDepth);
                 HavocThisIfPassedByReference(objCreate.Arguments, env);
+                HavocByReferenceArguments(objCreate.Arguments, env);
                 if (created.Type.IsReferenceType && created.Type.SpecialType != SpecialType.System_String && _inQuantifierDepth == 0)
                 {
                     var ssa = BindSsaValue("obj", created);
@@ -2141,6 +2153,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 var called = LowerInvocation(inv, gamma, env, emitObligations, inlineDepth);
                 HavocThisIfPassedByReference(inv.Arguments, env);
+                HavocByReferenceArguments(inv.Arguments, env);
                 return called;
             }
 
@@ -4538,10 +4551,7 @@ internal sealed partial class CfgSsaLowerer
             ThisOverride = MergeThis(edges),
             SpecResult = edges[0].Env.SpecResult
         };
-        foreach (var e in edges)
-        {
-            foreach (var kv in e.Env.CaptureAliases) mergedEnv.CaptureAliases[kv.Key] = kv.Value;
-        }
+        MergeCaptureAliases(edges, mergedEnv);
         var allSyms = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
         foreach (var e in edges)
         {
@@ -4705,7 +4715,11 @@ internal sealed partial class CfgSsaLowerer
                 break;
             case IFlowCaptureReferenceOperation cr:
                 env.Captures[cr.Id] = value;
-                if (updateCaptureAlias && env.CaptureAliases.TryGetValue(cr.Id, out var aliasedSym))
+                if (updateCaptureAlias && env.CaptureAliasChoices.TryGetValue(cr.Id, out var aliasChoices))
+                {
+                    WriteThroughAliasChoices(aliasChoices, value, env, cr);
+                }
+                else if (updateCaptureAlias && env.CaptureAliases.TryGetValue(cr.Id, out var aliasedSym))
                 {
                     env.Vars[aliasedSym] = _translator.ConvertTo(value, GetSymbolType(aliasedSym));
                 }
@@ -5762,15 +5776,35 @@ internal sealed partial class CfgSsaLowerer
 
     private static HashSet<ISymbol> CollectModifiedSymbols(HashSet<BasicBlock> loopBlocks)
     {
-        var captureAliases = new Dictionary<CaptureId, ISymbol>();
+        // A capture may refer to several variables (a `ref` conditional assigns it on two paths, #151): a write
+        // through it may change any of them.
+        var captureAliases = new Dictionary<CaptureId, HashSet<ISymbol>>();
+        var captureLinks = new List<(CaptureId Outer, CaptureId Inner)>();
         foreach (var b in loopBlocks)
         {
             foreach (var op in LoopBlockOperations(b))
             {
                 foreach (var cap in op.DescendantsAndSelf().OfType<IFlowCaptureOperation>())
                 {
-                    if (cap.Value is ILocalReferenceOperation lr) captureAliases[cap.Id] = lr.Local;
-                    else if (cap.Value is IParameterReferenceOperation pr) captureAliases[cap.Id] = pr.Parameter;
+                    if (!captureAliases.TryGetValue(cap.Id, out var aliases))
+                    {
+                        aliases = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
+                        captureAliases[cap.Id] = aliases;
+                    }
+                    if (cap.Value is ILocalReferenceOperation lr) aliases.Add(lr.Local);
+                    else if (cap.Value is IParameterReferenceOperation pr) aliases.Add(pr.Parameter);
+                    else if (cap.Value is IFlowCaptureReferenceOperation inner) captureLinks.Add((cap.Id, inner.Id));
+                }
+            }
+        }
+        for (var changed = true; changed;)
+        {
+            changed = false;
+            foreach (var (outer, inner) in captureLinks)
+            {
+                if (captureAliases.TryGetValue(inner, out var innerAliases))
+                {
+                    foreach (var sym in innerAliases) changed |= captureAliases[outer].Add(sym);
                 }
             }
         }
@@ -5830,11 +5864,11 @@ internal sealed partial class CfgSsaLowerer
             (t.Parent is IMemberReferenceOperation || ReferenceEquals(t, target)));
     }
 
-    private static void AddAssignedSym(IOperation target, Dictionary<CaptureId, ISymbol> captureAliases, HashSet<ISymbol> set)
+    private static void AddAssignedSym(IOperation target, Dictionary<CaptureId, HashSet<ISymbol>> captureAliases, HashSet<ISymbol> set)
     {
         if (target is ILocalReferenceOperation lr) set.Add(lr.Local);
         else if (target is IParameterReferenceOperation pr) set.Add(pr.Parameter);
-        else if (target is IFlowCaptureReferenceOperation cr && captureAliases.TryGetValue(cr.Id, out var sym)) set.Add(sym);
+        else if (target is IFlowCaptureReferenceOperation cr && captureAliases.TryGetValue(cr.Id, out var syms)) set.UnionWith(syms);
         else if (target is ITupleOperation tuple)
         {
             foreach (var element in tuple.Elements) AddAssignedSym(element, captureAliases, set);
