@@ -575,10 +575,11 @@ internal sealed partial class CfgSsaLowerer
     private static bool IsFloatingPoint(ITypeSymbol type) =>
         UnwrapNullable(type).SpecialType is SpecialType.System_Double or SpecialType.System_Single;
 
-    /// <summary>A floating-point operand that is neither a constant nor widened from a non-floating value.</summary>
+    /// <summary>A floating-point operand that is neither a constant nor converted from a non-floating value.</summary>
     private static bool MayBeNaN(IOperation operand)
     {
-        while (operand is IConversionOperation { IsImplicit: true } conv && conv.Operand.Type is not null)
+        // A conversion from an integer or decimal, implicit or a cast, never gives NaN.
+        while (operand is IConversionOperation conv && conv.Operand.Type is not null)
         {
             operand = conv.Operand;
         }
@@ -611,8 +612,8 @@ internal sealed partial class CfgSsaLowerer
         IObjectCreationOperation objCreate,
         SmtCompositeInfo comp,
         string why,
+        IReadOnlyList<SmtTypedTerm?> ctorArgs,
         string gamma,
-        BlockEnv env,
         bool emitObligations,
         int inlineDepth)
     {
@@ -632,16 +633,16 @@ internal sealed partial class CfgSsaLowerer
             throw new ContractLoweringException(refusal);
         }
 
+        // The arguments were evaluated by the caller, as written, and are bound here by parameter (#151).
         var calleeEnv = new BlockEnv();
-        var args = new List<SmtTypedTerm>(objCreate.Arguments.Length);
-        foreach (var arg in objCreate.Arguments.OrderBy(a => a.Parameter?.Ordinal ?? 0))
+        var args = new List<SmtTypedTerm>(ctor.Parameters.Length);
+        foreach (var parameter in ctor.Parameters)
         {
-            if (arg.Parameter is null)
+            if (parameter.Ordinal >= ctorArgs.Count || ctorArgs[parameter.Ordinal] is not { } value)
             {
                 throw new ContractLoweringException(refusal);
             }
-            var value = _translator.ConvertTo(LowerExpression(arg.Value, gamma, env, emitObligations, inlineDepth), arg.Parameter.Type);
-            calleeEnv.Vars[arg.Parameter] = value;
+            calleeEnv.Vars[parameter] = value;
             args.Add(value);
         }
 

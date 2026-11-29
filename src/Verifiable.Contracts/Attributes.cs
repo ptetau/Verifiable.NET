@@ -251,6 +251,14 @@ public sealed class VerifiableContractMetadataAttribute(
     /// The generator computes these from source; an analyzer that does not know these kinds ignores them.
     /// </summary>
     public string? Field { get; init; }
+
+    /// <summary>
+    /// The arithmetic mode <see cref="Expression"/> was written in, when it is not the default (integer arithmetic must
+    /// not overflow): <c>"Unchecked"</c> in <see cref="UncheckedArithmeticAttribute"/> code, where it wraps around, and
+    /// <c>"Checked"</c> when the assembly is built with overflow checks on, where it throws. An analyzer reads the
+    /// expression in this mode, whatever the mode of the code that uses it.
+    /// </summary>
+    public string? Arithmetic { get; init; }
 }
 
 /// <summary>

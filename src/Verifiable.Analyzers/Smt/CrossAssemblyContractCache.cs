@@ -419,7 +419,7 @@ internal sealed class CrossAssemblyContractCache
 
     private AssemblyContracts BuildAssemblyContracts(IAssemblySymbol assembly)
     {
-        var rawEntries = new List<(ISymbol Member, string Kind, string Expression, string? Description, string? Field)>();
+        var rawEntries = new List<(ISymbol Member, string Kind, string Expression, string? Description, string? Field, string? Arithmetic)>();
         var typeMarkers = new List<(ISymbol Type, string Kind, HashSet<string> Fields)>();
         var bodySet = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
         var reqSet = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
@@ -465,6 +465,18 @@ internal sealed class CrossAssemblyContractCache
 
             var notExported = NamedString(attr, "NotExported");
 
+            // The arithmetic mode the contract was written in (#149): "Unchecked" when it may wrap, "Checked" when the
+            // library was built with overflow checks on; absent means the default (it must not overflow). A library
+            // built before the mode was exported writes nothing, which for [UncheckedArithmetic] code is ambiguous
+            // (it may also have been built with overflow checks on), so such an entry fails closed.
+            var arithmetic = NamedString(attr, "Arithmetic");
+            if (notExported is null && arithmetic is null && kind is not ("Equality" or "Copy") &&
+                !CfgSsaLowerer.RequiresNoOverflow(resolved))
+            {
+                notExported = "it is [UncheckedArithmetic] code from a library built by an older Verifiable, which does not record " +
+                    "whether its arithmetic wraps; rebuild the library with this version";
+            }
+
             // A type rule the library could not export (#104): the entry is keyed on the type, which an older
             // analyzer skips. Constructions of the type in this compilation are refused with the reason.
             if (resolved is INamedTypeSymbol && kind is "IsValid" or "Invariant" && notExported is not null)
@@ -493,7 +505,7 @@ internal sealed class CrossAssemblyContractCache
                 if (resolved is IMethodSymbol { MethodKind: MethodKind.Constructor } && notExported is null &&
                     NamedString(attr, "Field") is { } field)
                 {
-                    rawEntries.Add((resolved.OriginalDefinition, kind, expr, desc, field));
+                    rawEntries.Add((resolved.OriginalDefinition, kind, expr, desc, field, arithmetic));
                 }
                 continue;
             }
@@ -520,7 +532,7 @@ internal sealed class CrossAssemblyContractCache
                 continue;
             }
 
-            rawEntries.Add((resolved.OriginalDefinition, kind, expr, desc, null));
+            rawEntries.Add((resolved.OriginalDefinition, kind, expr, desc, null, arithmetic));
             if (kind is "Body" or "IsValid" or "Invariant")
             {
                 bodySet.Add(resolved.OriginalDefinition);
@@ -604,7 +616,7 @@ internal sealed class CrossAssemblyContractCache
         {
             for (var i = 0; i < rawEntries.Count; i++)
             {
-                var (member, kind, expr, _, _) = rawEntries[i];
+                var (member, kind, expr, _, _, _) = rawEntries[i];
                 if (kind == "Requires" && !loadedRequires.Contains(i))
                 {
                     For(member).NotExported.Add($"its exported precondition `{expr}` cannot be read in this compilation");
@@ -630,15 +642,31 @@ internal sealed class CrossAssemblyContractCache
             .AppendLine();
         sb.AppendLine("{");
 
+        var wrappingStubs = new HashSet<string>(StringComparer.Ordinal);
         for (var idx = 0; idx < rawEntries.Count; idx++)
         {
-            var (member, kind, expr, desc, field) = rawEntries[idx];
+            var (member, kind, expr, desc, field, arithmetic) = rawEntries[idx];
             var stubName = $"__stub_{idx}";
+
+            // The stub is read in the library's arithmetic mode, not this compilation's (#149): wrapped in
+            // unchecked(...) or checked(...) so this compilation's overflow-check option does not leak in, and a
+            // lambda inside an unchecked stub is found by its stub name.
+            var stubExpr = arithmetic switch
+            {
+                "Unchecked" => $"unchecked({expr})",
+                "Checked" => $"checked({expr})",
+                _ => expr,
+            };
             if (!(kind == "Construct"
-                    ? TryAppendConstructStub(sb, stubName, (IMethodSymbol)member, field!, expr)
-                    : TryAppendStubMethod(sb, stubName, member, kind, expr)))
+                    ? TryAppendConstructStub(sb, stubName, (IMethodSymbol)member, field!, stubExpr)
+                    : TryAppendStubMethod(sb, stubName, member, kind, stubExpr)))
             {
                 continue;
+            }
+
+            if (arithmetic == "Unchecked")
+            {
+                wrappingStubs.Add(stubName);
             }
 
             stubPlan.Add((idx, stubName, member, kind, expr, desc, field));
@@ -665,6 +693,7 @@ internal sealed class CrossAssemblyContractCache
             return Result();
         }
 
+        StubModes.Add(stubTree, wrappingStubs);
         var stubCompilation = _compilation.AddSyntaxTrees(stubTree);
         var stubModel = stubCompilation.GetSemanticModel(stubTree);
         var methodDecls = stubTree.GetRoot()
@@ -724,6 +753,26 @@ internal sealed class CrossAssemblyContractCache
 
         FailUnloadedRequires();
         return Result();
+    }
+
+    /// <summary>For each tree of contract stubs: the stubs whose arithmetic may wrap (the library's [UncheckedArithmetic] code).</summary>
+    private static readonly ConditionalWeakTable<SyntaxTree, HashSet<string>> StubModes = new();
+
+    /// <summary>
+    /// When <paramref name="node"/> is a contract stub read from another assembly, or a lambda in one: whether its
+    /// arithmetic must not overflow, as in the library it came from (#149).
+    /// </summary>
+    internal static bool TryGetStubMode(SyntaxNode node, out bool requiresNoOverflow)
+    {
+        requiresNoOverflow = true;
+        if (!StubModes.TryGetValue(node.SyntaxTree, out var wrapping))
+        {
+            return false;
+        }
+
+        var stub = node.AncestorsAndSelf().OfType<MethodDeclarationSyntax>().FirstOrDefault();
+        requiresNoOverflow = stub is null || !wrapping.Contains(stub.Identifier.ValueText);
+        return true;
     }
 
     private static string? NamedString(AttributeData attr, string name)

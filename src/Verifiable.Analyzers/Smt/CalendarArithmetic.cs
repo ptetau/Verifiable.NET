@@ -58,6 +58,36 @@ internal static class CalendarArithmetic
         };
     }
 
+    /// <summary>
+    /// The ticks .NET computes for a constant count of units. <c>DateTime.AddX(double)</c> (and so
+    /// <c>DateTimeOffset.AddX</c>) adds the whole part exactly and truncates the product of the fraction;
+    /// <c>TimeSpan.FromX(double)</c> truncates the product of the whole value. The two can differ by a tick, for
+    /// example 0.00015 seconds. Checked against .NET 8, 9 and 10. Returns false for a value that would throw or that
+    /// is too large to model.
+    /// </summary>
+    public static bool TryConstantTicks(double value, long ticksPerUnit, bool dateTimeAdd, out long ticks)
+    {
+        ticks = 0;
+        if (double.IsNaN(value) || double.IsInfinity(value)) return false;
+
+        const double Limit = 9.0e18;
+        if (Math.Abs(value) * ticksPerUnit >= Limit) return false;
+
+        if (!dateTimeAdd)
+        {
+            ticks = (long)(value * ticksPerUnit);
+            return true;
+        }
+
+        // DateTime.AddUnits throws when |value| exceeds the largest whole count of units.
+        if (Math.Abs(value) > DateTimeMaxTicks / ticksPerUnit) return false;
+
+        var whole = Math.Truncate(value);
+        var fraction = value - whole;
+        ticks = (long)whole * ticksPerUnit + (long)(fraction * ticksPerUnit);
+        return true;
+    }
+
     public static bool IsTrustedCalendarMethod(IMethodSymbol method)
     {
         var kind = Classify(method.ContainingType);

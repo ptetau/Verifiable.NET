@@ -497,6 +497,41 @@ internal static class VerifiableSymbolHelpers
         return false;
     }
 
+    /// <summary>
+    /// The <c>matchTimeoutMilliseconds</c> a <c>[GeneratedRegex]</c> member was given, when it is not infinite (-1). A
+    /// finite timeout lets <c>IsMatch</c> throw <c>RegexMatchTimeoutException</c>, which the regex model does not
+    /// represent, so the caller must reject it.
+    /// </summary>
+    public static bool HasFiniteGeneratedRegexTimeout(ISymbol symbol, out int timeoutMs)
+    {
+        timeoutMs = -1;
+        var candidates = new List<ISymbol> { symbol };
+        if (symbol is IMethodSymbol m)
+        {
+            if (m.PartialDefinitionPart is not null) candidates.Add(m.PartialDefinitionPart);
+            if (m.PartialImplementationPart is not null) candidates.Add(m.PartialImplementationPart);
+        }
+
+        foreach (var candidate in candidates)
+        {
+            foreach (var attr in candidate.GetAttributes())
+            {
+                if (attr.AttributeClass?.ToDisplayString() != GeneratedRegexAttr || attr.AttributeConstructor is null) continue;
+                var parameters = attr.AttributeConstructor.Parameters;
+                for (var i = 0; i < parameters.Length && i < attr.ConstructorArguments.Length; i++)
+                {
+                    if (parameters[i].Name == "matchTimeoutMilliseconds" && attr.ConstructorArguments[i].Value is int ms && ms != -1)
+                    {
+                        timeoutMs = ms;
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
     private static bool TryGetGeneratedRegexAttributeDirect(ISymbol symbol, out string pattern, out int options)
     {
         pattern = string.Empty;

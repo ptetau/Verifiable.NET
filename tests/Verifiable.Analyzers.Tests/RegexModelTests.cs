@@ -161,4 +161,43 @@ public class RegexModelTests
         Assert.DoesNotContain(diags, d => d.Id == "AD0001" || d.Id == "VER104");
         Assert.Contains(diags, d => d.Id == "VER101");
     }
+
+    private static string TimeoutProgram(string attributeArguments) => """
+        using System.Text.RegularExpressions;
+        using Verifiable.Contracts;
+
+        namespace Sample;
+
+        [Verifiable]
+        public static partial class Timed
+        {
+            [GeneratedRegex(ATTRIBUTE)]
+            private static partial Regex DigitsRegex();
+
+            public static bool IsDigits(string? value)
+            {
+                Spec.Ensures<bool>(r => r == (value != null && DigitsRegex().IsMatch(value)));
+                return value != null && DigitsRegex().IsMatch(value);
+            }
+        }
+        """.Replace("ATTRIBUTE", attributeArguments);
+
+    [Fact]
+    public async Task GeneratedRegex_WithAFiniteMatchTimeout_IsRejected_BecauseIsMatchCanThrow()
+    {
+        var generators = LoadSdkRegexGenerators().ToList();
+        var diags = await AnalyzerTestHarness.AnalyzeWithOptionsAndGeneratorsAsync(
+            TimeoutProgram("@\"^\\d+$\", RegexOptions.None, 1000"), null, generators, new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer());
+        Assert.DoesNotContain(diags, d => d.Id == "AD0001" || d.Id == "VER104");
+        Assert.Contains(diags, d => d.Id == "VER101" && d.GetMessage().Contains("timeout"));
+    }
+
+    [Fact]
+    public async Task GeneratedRegex_WithAnInfiniteMatchTimeout_IsStillModeled()
+    {
+        var generators = LoadSdkRegexGenerators().ToList();
+        var diags = await AnalyzerTestHarness.AnalyzeWithOptionsAndGeneratorsAsync(
+            TimeoutProgram("@\"^\\d+$\", RegexOptions.None, -1"), null, generators, new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer());
+        Assert.Empty(diags.Where(d => d.Id == "AD0001" || d.Id == "VER104" || d.Severity == DiagnosticSeverity.Error));
+    }
 }
