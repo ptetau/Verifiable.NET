@@ -126,7 +126,7 @@ verifiable-query data --project App.csproj --type Nights --rows nights.json --fo
 ```
 
 - The project is compiled in memory and its real `IsValid` and `[Invariant]` code runs, so the check is exactly what the code enforces.
-- Rows come from CSV (header row; quoted fields), a JSON array (of objects, or of plain values for a constrained type), or a SQLite query. A record is built from the columns matching its constructor's parameters (case-insensitive); constrained-type columns are checked with their own `IsValid`. A row's invariants are checked only once its fields are valid.
+- Rows come from CSV (header row; quoted fields), a JSON array (of objects, or of plain values for a constrained type), or a SQLite query. A record is built from the columns matching its constructor's parameters (case-insensitive); other columns are assigned to matching settable or `init` properties after construction, and a column that matches neither is an input error (exit `3`) naming it. An enum value that is not a declared member (or, for `[Flags]`, a combination of declared flags) fails the row as a `conversion`; constrained-type columns are checked with their own `IsValid`. A row's invariants are checked only once its fields are valid.
 - The result (schema `data@1`) gives `rows`, `failedRows`, and per rule: `kind` (`isValid`, `invariant`, `conversion`), `clause`, `reason`, `failures` and up to five sample rows. Exit `1` when any row fails.
 
 ### Change impact between builds (`impact`)

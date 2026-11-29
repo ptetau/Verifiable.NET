@@ -148,23 +148,34 @@ public sealed class RedTeam3Tests
     }
 
     [Fact]
-    public void Data_AnInitPropertyColumnIsIgnored_SoItsInvariantIsCheckedOnTheDefault()
+    public void Data_AnInitPropertyColumnIsBound_SoItsInvariantSeesTheValue()
     {
-        // BUG: `Guests` is an init-only property, not a constructor parameter. Its column is ignored and the invariant
-        // runs on Guests = 0, so a row with 99 guests (breaking "At most 4 guests") is reported valid.
+        // `Guests` is an init-only property, not a constructor parameter. Its column is bound after construction, so the
+        // invariant sees 99 guests and the row fails.
         var (code, root) = Data("nights,status,guests\n3,Open,99\n");
-        Assert.Equal(0, code);
-        Assert.Equal(0, root.GetProperty("failedRows").GetInt32());
+        Assert.Equal(1, code);
+        Assert.Equal(1, root.GetProperty("failedRows").GetInt32());
+        Assert.Contains(root.GetProperty("rules").EnumerateArray(), r => r.GetProperty("rule").GetString() == "Booking.FewGuests");
+        var (okCode, ok) = Data("nights,status,guests\n3,Open,4\n");
+        Assert.Equal(0, okCode);
+        Assert.Equal(0, ok.GetProperty("failedRows").GetInt32());
     }
 
     [Fact]
-    public void Data_AnUndeclaredValueOfAClosedEnum_IsAccepted()
+    public void Data_AColumnThatBindsToNothing_IsAnInputError()
     {
-        // BUG: `Status` is a closed enum ([Verifiable] enum), so proofs assume it is Open or Closed. The data check parses
-        // "7" with Enum.Parse, which accepts any number, and reports the row valid.
+        var (code, _) = Data("nights,status,guests,nope\n3,Open,1,x\n");
+        Assert.Equal(3, code);
+    }
+
+    [Fact]
+    public void Data_AnUndeclaredValueOfAClosedEnum_FailsTheRow()
+    {
+        // `Status` is a closed enum ([Verifiable] enum), so proofs assume it is Open or Closed: "7" fails the row.
         var (code, root) = Data("nights,status,guests\n3,7,1\n");
-        Assert.Equal(0, code);
-        Assert.Equal(0, root.GetProperty("failedRows").GetInt32());
+        Assert.Equal(1, code);
+        Assert.Equal(1, root.GetProperty("failedRows").GetInt32());
+        Assert.Contains("not a declared value", root.GetProperty("rules")[0].GetProperty("reason").GetString());
     }
 
     // ---- R7: change impact -----------------------------------------------------------------------------------------
