@@ -73,6 +73,19 @@ public sealed class HoleTests
     }
 
     [Fact]
+    public async Task AHole_IsVer408Only_NotAlsoAnUnverifiedCall()
+    {
+        // #93: the gatekeeper used to report every Spec.Hole as VER006 (a call out of the verified world) as well.
+        var diags = await Run(Book);
+        Assert.Single(diags, d => d.Id == "VER408");
+        Assert.DoesNotContain(diags, d => d.Id == "VER006");
+
+        var statement = await Run(Book.Replace("return Spec.Hole<int>(\"C3\");", "Spec.Hole(\"C3\");\n        return 1;"));
+        Assert.Single(statement, d => d.Id == "VER408");
+        Assert.DoesNotContain(statement, d => d.Id == "VER006");
+    }
+
+    [Fact]
     public async Task VoidHole_AsStatement()
     {
         const string source = """

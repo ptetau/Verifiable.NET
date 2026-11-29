@@ -476,6 +476,10 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
                 {
                     // The declaration itself is rejected below (VER005_LocalFunction); nothing more to say per call.
                 }
+                else if (HoleCatalog.IsHole(inv.TargetMethod))
+                {
+                    // An unfilled body: HoleAnalyzer reports it as VER408, so it is not also an unverified call (#93).
+                }
                 else if (IsReflectionSymbol(inv.TargetMethod))
                 {
                     context.ReportDiagnostic(VerifiableDescriptors.CreateScoped(
