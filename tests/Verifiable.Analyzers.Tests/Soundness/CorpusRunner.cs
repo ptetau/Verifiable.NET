@@ -62,6 +62,7 @@ internal static class CorpusRunner
         new ProofSuppressionAuditor(),
         new HoleAnalyzer(),
         new MigrationAnalyzer(),
+        new EffectsUnionAnalyzer(),
     ];
 
     /// <summary>Diagnostics that count as the analyzer refusing a program: any VER error, or VER106 (proof may be vacuous).</summary>

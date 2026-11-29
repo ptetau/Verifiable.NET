@@ -78,22 +78,29 @@ public sealed class MigrationAnalyzer : DiagnosticAnalyzer
             }
         }
 
-        // What the body reads: `old.Field`, or the whole parameter (which counts as reading all of it).
-        var read = new HashSet<string>(StringComparer.Ordinal);
+        // A precondition would narrow "every valid old value": the prover would assume it, and old values that break
+        // it would have no proved mapping. The old types' own rules are the only assumptions a migration may make.
         foreach (var block in ctx.OperationBlocks)
         {
-            foreach (var op in block.DescendantsAndSelf())
+            foreach (var inv in block.DescendantsAndSelf().OfType<IInvocationOperation>())
             {
-                switch (op)
-                {
-                    case IPropertyReferenceOperation { Instance: IParameterReferenceOperation pr } pref:
-                        read.Add($"{pr.Parameter.Name}.{pref.Property.Name}");
-                        break;
-                    case IParameterReferenceOperation whole when op.Parent is not IPropertyReferenceOperation:
-                        foreach (var key in fields.Keys.Where(k => k.StartsWith(whole.Parameter.Name + ".", StringComparison.Ordinal))) read.Add(key);
-                        break;
-                }
+                if (VerifiableSymbolHelpers.IsSpecCall(inv.TargetMethod, "Requires") || VerifiableSymbolHelpers.IsSpecCall(inv.TargetMethod, "RequiresWhen"))
+                    Invalid($"must not have a precondition (`Spec.{inv.TargetMethod.Name}`): it must map every valid old value, so the old types' rules are its only assumptions. Handle the other old values in the mapping instead.");
             }
+        }
+        foreach (var p in method.Parameters.Where(p => VerifiableSymbolHelpers.HasAttribute(p, VerifiableSymbolHelpers.NonDefaultAttr)))
+            Invalid($"must not mark `{p.Name}` [NonDefault]: that assumes more than the old types' rules, so some old values would have no proved mapping.");
+
+        // What the body reads: `old.Field`, or a field the helper it passes `old` to reads (followed through helpers
+        // in this compilation). Reads inside contracts do not count: they move no data to the new value. Any other
+        // use of the whole value (a local copy, `with`, an unknown or virtual method) counts as reading none of it.
+        var read = new HashSet<string>(StringComparer.Ordinal);
+        var opaque = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var p in method.Parameters)
+        {
+            var reads = new FieldReads(ctx.Compilation);
+            foreach (var f in reads.Of(ctx.OperationBlocks, p, 0)) read.Add($"{p.Name}.{f}");
+            if (reads.Opaque) opaque.Add(p.Name);
         }
 
         string Key(string drop) => drop.Contains('.') ? drop : single ? $"{method.Parameters[0].Name}.{drop}" : drop;
@@ -118,9 +125,82 @@ public sealed class MigrationAnalyzer : DiagnosticAnalyzer
         {
             if (read.Contains(key) || named.Contains(key)) continue;
             var shown = single ? key.Substring(key.IndexOf('.') + 1) : key;
+            var param = key.Substring(0, key.IndexOf('.'));
+            var why = opaque.Contains(param)
+                ? $" (Using `{param}` whole, other than passing it to a helper in this project, does not count as reading its fields.)"
+                : string.Empty;
             ctx.ReportDiagnostic(Diagnostic.Create(VerifiableDescriptors.MigrationDropsUnnamedField, loc,
                 ImmutableDictionary<string, string?>.Empty.Add("Symbol", name).Add("Fix", $"Map `{shown}` to the new type, or add it to Drops: [Migration(Drops = new[] {{ \"{shown}\" }})]."),
-                $"Migration `{name}` drops `{shown}` without saying so. A lossy mapping must name every field it drops."));
+                $"Migration `{name}` drops `{shown}` without saying so. A lossy mapping must name every field it drops.{why}"));
+        }
+    }
+
+    /// <summary>
+    /// The properties of a parameter that a body reads, outside contracts. Passing the whole parameter to a helper
+    /// counts as what the helper reads, when the helper is a non-virtual method with a body in this compilation
+    /// whose parameter has the same type; anything else (and recursion deeper than <see cref="MaxDepth"/>) counts as
+    /// reading none, which only asks for more <c>Drops</c> entries.
+    /// </summary>
+    private sealed class FieldReads(Compilation compilation)
+    {
+        private const int MaxDepth = 8;
+        private readonly List<(IMethodSymbol Method, int Ordinal)> _active = new();
+
+        /// <summary>True if the parameter was used whole in a way that is not followed.</summary>
+        public bool Opaque { get; private set; }
+
+        public HashSet<string> Of(IEnumerable<IOperation> blocks, IParameterSymbol param, int depth)
+        {
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var op in blocks.SelectMany(b => b.DescendantsAndSelf()))
+            {
+                if (op is not IParameterReferenceOperation pr || !SymbolEqualityComparer.Default.Equals(pr.Parameter, param) || InContract(pr)) continue;
+                if (pr.Parent is IPropertyReferenceOperation pref && ReferenceEquals(pref.Instance, pr))
+                    names.Add(pref.Property.Name);
+                else if (pr.Parent is IArgumentOperation { Parameter: { } target, Parent: IInvocationOperation call } &&
+                         SymbolEqualityComparer.Default.Equals(target.Type, param.Type) &&
+                         Callee(call.TargetMethod, target.Ordinal, depth + 1) is { } inner)
+                    names.UnionWith(inner);
+                else
+                    Opaque = true;
+            }
+            return names;
+        }
+
+        private HashSet<string>? Callee(IMethodSymbol method, int ordinal, int depth)
+        {
+            method = method.OriginalDefinition;
+            method = method.PartialImplementationPart ?? method;
+            if (method.MethodKind != MethodKind.Ordinary || method.IsAbstract || method.IsVirtual || method.IsOverride || method.IsExtern ||
+                method.IsGenericMethod || ordinal >= method.Parameters.Length || depth > MaxDepth) return null;
+            // Already being followed: its reads are counted where the cycle started.
+            if (_active.Any(a => a.Ordinal == ordinal && SymbolEqualityComparer.Default.Equals(a.Method, method))) return new HashSet<string>(StringComparer.Ordinal);
+            _active.Add((method, ordinal));
+            try
+            {
+                if (method.DeclaringSyntaxReferences.Length != 1 ||
+                    method.DeclaringSyntaxReferences[0].GetSyntax() is not MethodDeclarationSyntax { } decl ||
+                    (decl.Body is null && decl.ExpressionBody is null) ||
+                    !compilation.ContainsSyntaxTree(decl.SyntaxTree) ||
+                    compilation.GetSemanticModel(decl.SyntaxTree).GetOperation(decl) is not { } body) return null;
+                return Of(new[] { body }, method.Parameters[ordinal], depth);
+            }
+            finally
+            {
+                _active.RemoveAt(_active.Count - 1);
+            }
+        }
+
+        private static bool InContract(IOperation op)
+        {
+            for (var p = op.Parent; p is not null; p = p.Parent)
+            {
+                if (p is INameOfOperation) return true;
+                if (p is IInvocationOperation { TargetMethod: { } m } &&
+                    m.ContainingType?.ToDisplayString() == VerifiableSymbolHelpers.SpecTypeName &&
+                    m.Name is "Requires" or "RequiresWhen" or "Ensures" or "EnsuresWhen" or "LoopInvariant" or "Decreases") return true;
+            }
+            return false;
         }
     }
 

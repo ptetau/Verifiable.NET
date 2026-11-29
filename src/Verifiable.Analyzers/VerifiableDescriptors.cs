@@ -193,6 +193,14 @@ internal static class VerifiableDescriptors
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 
+    public static readonly DiagnosticDescriptor EffectsUnionNotClosed = new(
+        id: "VER209",
+        title: "Type derives from a closed effects union",
+        messageFormat: "{0}",
+        category: "Verifiable.Generators",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
     public static readonly DiagnosticDescriptor OpenContract = new(
         id: "VER410",
         title: "Contract allows more than one result",

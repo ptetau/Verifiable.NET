@@ -93,6 +93,7 @@ internal static class ElmCheckEngine
             new HoleAnalyzer(),
             new ContractLockAnalyzer(),
             new MigrationAnalyzer(),
+            new EffectsUnionAnalyzer(),
             new VerifiableNullabilitySuppressor());
 
         var configProvider = new DictAnalyzerConfigOptionsProvider(z3Path, scope, timeoutMs);
