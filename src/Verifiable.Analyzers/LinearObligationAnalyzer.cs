@@ -207,6 +207,17 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
         var holdsToken = VerifiableSymbolHelpers.ContainsMustConsumeElement(UnwrapConversion(value).Type, out var linearType);
         if (!holdsToken)
         {
+            // `static object Shared = new Token(1);`, `static int Id = Create(1).Id;`: a token made anywhere in an
+            // initializer has nowhere tracked to go.
+            var made = DescendantsOutsideLambdas(value).FirstOrDefault(op => VerifiableSymbolHelpers.ContainsMustConsumeElement(op.Type, out _));
+            if (made is not null)
+            {
+                holdsToken = VerifiableSymbolHelpers.ContainsMustConsumeElement(made.Type, out linearType);
+            }
+        }
+
+        if (!holdsToken)
+        {
             foreach (var member in GetInitializedMembers(initializer))
             {
                 if (VerifiableSymbolHelpers.ContainsMustConsumeElement(GetSymbolTypeOrNull(member), out linearType))
@@ -233,6 +244,26 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
             relatedLocation: null,
             relatedHeading: null);
         context.ReportDiagnostic(Diagnostic.Create(VerifiableDescriptors.LinearObligationViolation, value.Syntax.GetLocation(), elm));
+    }
+
+    private static IEnumerable<IOperation> DescendantsOutsideLambdas(IOperation root)
+    {
+        var stack = new Stack<IOperation>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            var op = stack.Pop();
+            yield return op;
+            if (op is IAnonymousFunctionOperation or ILocalFunctionOperation)
+            {
+                continue;
+            }
+
+            foreach (var child in op.ChildOperations)
+            {
+                stack.Push(child);
+            }
+        }
     }
 
     private static IEnumerable<ISymbol> GetInitializedMembers(ISymbolInitializerOperation initializer) => initializer switch
@@ -342,14 +373,28 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
     // Shared helpers
     // -----------------------------------------------------------------------------------------------
 
+    /// <summary>
+    /// Looks through conversions that keep a token a token (an identity conversion, a token to <c>Nullable&lt;T&gt;</c>).
+    /// A conversion that hides a token (boxing it to <c>object</c> or an interface, a user-defined conversion) or makes
+    /// one out of something else (unboxing) is kept: the analyzer cannot follow a token through it.
+    /// </summary>
     private static IOperation UnwrapConversion(IOperation op)
     {
-        while (op is IConversionOperation conv)
+        while (op is IConversionOperation conv && !ChangesTokenShape(conv))
         {
             op = conv.Operand;
         }
         return op;
     }
+
+    /// <summary>A conversion between a type that holds a token and one that does not (either way).</summary>
+    private static bool ChangesTokenShape(IConversionOperation conv) =>
+        VerifiableSymbolHelpers.ContainsMustConsumeElement(conv.Type, out _) !=
+        VerifiableSymbolHelpers.ContainsMustConsumeElement(conv.Operand.Type, out _);
+
+    /// <summary>A conversion that hides a token in a type that does not hold one: <c>object o = token;</c>.</summary>
+    private static bool HidesToken(IConversionOperation conv) =>
+        ChangesTokenShape(conv) && VerifiableSymbolHelpers.ContainsMustConsumeElement(conv.Operand.Type, out _);
 
     private static ITypeSymbol? GetSymbolTypeOrNull(ISymbol symbol) => symbol switch
     {
@@ -1542,6 +1587,7 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
             if (leaves.Count == 0 &&
                 VerifiableSymbolHelpers.ContainsMustConsumeElement(UnwrapConversion(value).Type, out var found))
             {
+                consumedExpressions.Add(UnwrapConversion(value));
                 Report(
                     loc,
                     null,
@@ -1551,6 +1597,26 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
                     found!.Name,
                     $"{what}, where the analyzer cannot follow it",
                     UntrackedFixHint);
+            }
+        }
+
+        /// <summary>
+        /// Walks what is left of a value after <see cref="Escape"/> has accounted for the tokens in it: the inside of a
+        /// call that made a token, and the parts of a tuple that are not tokens.
+        /// </summary>
+        private void WalkEscapedValue(IOperation value)
+        {
+            var unwrapped = UnwrapConversion(value);
+            if (unwrapped is ITupleOperation tuple)
+            {
+                foreach (var element in tuple.Elements)
+                {
+                    WalkEscapedValue(element);
+                }
+            }
+            else if (!TryResolve(unwrapped, out _))
+            {
+                Walk(unwrapped, skipMovedRoot: true);
             }
         }
 
@@ -1666,6 +1732,15 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
                         }
                     }
                     return;
+                case IConversionOperation hiding when HidesToken(hiding):
+                    // `object o = token;`, an interface or `object` parameter, `(object)token`: the copy is out of sight.
+                    Escape(hiding.Operand, hiding.Syntax.GetLocation(), $"was converted to `{hiding.Type?.ToDisplayString() ?? "another type"}`");
+                    WalkEscapedValue(hiding.Operand);
+                    return;
+                case IConversionOperation made when IsToken(made.Type) && ChangesTokenShape(made):
+                    // Unboxing (`(Token)obj`) or a user-defined conversion makes a fresh token.
+                    CheckTemporary(made);
+                    break;
                 case IConversionOperation conv when IsConversionToNullableToken(conv) && !IsAssignedToVariable(conv):
                     Escape(conv, conv.Syntax.GetLocation(), "was stored in a `Nullable<T>`");
                     return;

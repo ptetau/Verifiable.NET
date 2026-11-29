@@ -97,6 +97,8 @@ public class LinearObligationPathTests
         "[ConsumesObligation] static void P(Token t, bool c) { if (c) { Sink(t); } else { Obligation.Discard(t, \"d\"); } }",
         // Reading a token is not consuming it.
         "static int P() { var t = Make(1); var id = t.Id; Sink(t); return id; }",
+        // Unboxing makes a fresh token, which is then consumed once (#148).
+        "static void P(object o) { Sink((Token)o); }",
     };
 
     [Theory]
@@ -143,6 +145,14 @@ public class LinearObligationPathTests
         { "static void P() { var t = Make(1); Token? held = t; Sink(t); }", "was stored in a variable of type" },
         { "static int P() { var id = Make(1).Id; return id; }", "was produced as a temporary and dropped" },
         { "static int P() { return Make(1).Id; }", "was produced as a temporary and dropped" },
+        // Boxing hides a copy of the token (#148).
+        { "static bool P() { object o = Make(1); return o is null; }", "was converted to `object`" },
+        { "static void P() { var t = Make(1); object o = t; Sink((Token)o); Sink(t); }", "was converted to `object`" },
+        { "static void Keep(IEquatable<Token> x) { } static void P() { var t = Make(1); Keep(t); Sink(t); }", "was converted to `System.IEquatable<PathDomain.Token>`" },
+        { "static void Keep<T>(T x) { } static void P() { var t = Make(1); Keep<object>(t); Sink(t); }", "was converted to `object`" },
+        { "static object P() => Make(1);", "was converted to `object`" },
+        { "static object[] P() { var t = Make(1); return new object[] { t }; }", "was converted to `object`" },
+        { "static int P(object o) => ((Token)o).Id;", "was produced as a temporary and dropped" },
         // Async sinks whose task is dropped.
         { "static void P() { var t = Make(1); _ = SinkAsync(t); }", "the returned task is not awaited or returned" },
         { "static void P() { var t = Make(1); SinkAsync(t); }", "the returned task is not awaited or returned" },
@@ -231,6 +241,8 @@ public class LinearObligationPathTests
     [InlineData("public static class H { public static readonly Tok T = new(1); }", "initializer")]
     [InlineData("public sealed class H { public Tok T { get; } = new(1); }", "initializer")]
     [InlineData("public sealed class H { public Tok T = new(1); }", "initializer")]
+    [InlineData("public static class H { public static readonly object S = new Tok(1); }", "initializer")]
+    [InlineData("public static class H { public static readonly int Id = new Tok(1).Id; }", "initializer")]
     public async Task TokenInMember_IsRejected(string members, string fragment)
     {
         var reported = await RunMembers(members);
