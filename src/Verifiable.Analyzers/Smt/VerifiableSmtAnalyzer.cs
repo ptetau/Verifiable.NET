@@ -105,6 +105,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
             {
                 // An instance field or property initializer runs as part of construction, so it is checked like a
                 // constructor body: in the primary constructor, whose parameters it may read, or another one (#108).
+                // A static one runs as part of the type's static constructor, so it is checked there (#116).
                 var initializer = opCtx.OwningSymbol is IFieldSymbol or IPropertySymbol;
                 if ((initializer ? InitializingConstructor(opCtx) : opCtx.OwningSymbol) is not IMethodSymbol method) return;
                 if (initializer &&
@@ -386,16 +387,23 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
         block is IInvocationOperation { Syntax: Microsoft.CodeAnalysis.CSharp.Syntax.PrimaryConstructorBaseTypeSyntax };
 
     /// <summary>
-    /// The constructor an instance field or property initializer is checked in: the primary constructor, whose
-    /// parameters it may read, or else the type's first instance constructor (an initializer cannot read the
-    /// parameters of any other). Null for a static member or one with no initializer here.
+    /// The constructor a field or property initializer is checked in: for an instance member, the primary
+    /// constructor, whose parameters it may read, or else the type's first instance constructor (an initializer
+    /// cannot read the parameters of any other); for a static member, the static constructor. Null for a member with
+    /// no initializer here.
     /// </summary>
     private static IMethodSymbol? InitializingConstructor(OperationBlockAnalysisContext opCtx)
     {
-        if (opCtx.OwningSymbol is not { IsStatic: false, ContainingType: { } type } ||
+        if (opCtx.OwningSymbol is not { ContainingType: { } type } owner ||
             !opCtx.OperationBlocks.Any(b => b is IFieldInitializerOperation or IPropertyInitializerOperation))
         {
             return null;
+        }
+
+        if (owner.IsStatic)
+        {
+            // The static constructor, written or the one the compiler makes to run the static initializers (#116).
+            return type.StaticConstructors.FirstOrDefault();
         }
 
         return type.InstanceConstructors.FirstOrDefault(c =>
