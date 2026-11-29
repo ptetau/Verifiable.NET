@@ -3604,6 +3604,12 @@ internal sealed partial class CfgSsaLowerer
         if (_types.TryGetSequenceInfo(t, out var seqSort, out var seqId, out var elemType, out var isImmArr))
         {
             var cur = new SmtTypedTerm(_types.GetEmptySequenceTerm(t), t);
+            // A collection expression builds a new list (#131: its identity is fresh, even when it has no items).
+            var identity = isImmArr ? null : NewCollectionIdentity();
+            if (identity is not null)
+            {
+                cur = new SmtTypedTerm(_types.BuildSequenceTerm(seqSort, $"(seq_elems_{seqId} {cur.Term})", "0", isImmArr, identity: identity), t);
+            }
             var concrete = new List<SmtTypedTerm>(colExpr.Elements.Length);
             var i = 0;
             foreach (var elemOp in colExpr.Elements)
@@ -3615,7 +3621,7 @@ internal sealed partial class CfgSsaLowerer
                 var ev = _translator.ConvertTo(LowerExpression(elemOp, gamma, env, emitObligations, inlineDepth), elemType!);
                 concrete.Add(ev);
                 cur = new SmtTypedTerm(
-                    _types.BuildSequenceTerm(seqSort, $"(store (seq_elems_{seqId} {cur.Term}) {i} {ev.Term})", (i + 1).ToString(CultureInfo.InvariantCulture), isImmArr, isDefault: false),
+                    _types.BuildSequenceTerm(seqSort, $"(store (seq_elems_{seqId} {cur.Term}) {i} {ev.Term})", (i + 1).ToString(CultureInfo.InvariantCulture), isImmArr, isDefault: false, identity: identity),
                     t);
                 i++;
             }
@@ -3728,13 +3734,15 @@ internal sealed partial class CfgSsaLowerer
             if (TryExtractImmutableCreateElements(inv, out var createOps))
             {
                 var cur = new SmtTypedTerm(_types.GetEmptySequenceTerm(method.ReturnType), method.ReturnType);
+                // Create with items builds a new list; with none it returns Empty, so an empty Create keeps Empty's identity.
+                var identity = createIsImmArr || createOps.Count == 0 ? null : NewCollectionIdentity();
                 var concrete = new List<SmtTypedTerm>(createOps.Count);
                 for (var i = 0; i < createOps.Count; i++)
                 {
                     var ev = _translator.ConvertTo(LowerExpression(createOps[i], gamma, env, emitObligations, inlineDepth), createElemType!);
                     concrete.Add(ev);
                     cur = new SmtTypedTerm(
-                        _types.BuildSequenceTerm(createSeqSort, $"(store (seq_elems_{createSeqId} {cur.Term}) {i} {ev.Term})", (i + 1).ToString(CultureInfo.InvariantCulture), createIsImmArr, isDefault: false),
+                        _types.BuildSequenceTerm(createSeqSort, $"(store (seq_elems_{createSeqId} {cur.Term}) {i} {ev.Term})", (i + 1).ToString(CultureInfo.InvariantCulture), createIsImmArr, isDefault: false, identity: identity),
                         method.ReturnType);
                 }
                 var bound = BindSsaValue("seqCreate", cur);
@@ -3892,7 +3900,7 @@ internal sealed partial class CfgSsaLowerer
                         $"(not (select (map_has_{dictId} {recvTerm.Term}) {k.Term}))");
                 }
                 var updated = new SmtTypedTerm(
-                    $"(mk-{mapSort} (store (map_data_{dictId} {recvTerm.Term}) {k.Term} {v.Term}) (store (map_has_{dictId} {recvTerm.Term}) {k.Term} true) (ite (select (map_has_{dictId} {recvTerm.Term}) {k.Term}) (map_count_{dictId} {recvTerm.Term}) (+ (map_count_{dictId} {recvTerm.Term}) 1)))",
+                    $"(mk-{mapSort} (store (map_data_{dictId} {recvTerm.Term}) {k.Term} {v.Term}) (store (map_has_{dictId} {recvTerm.Term}) {k.Term} true) (ite (select (map_has_{dictId} {recvTerm.Term}) {k.Term}) (map_count_{dictId} {recvTerm.Term}) (+ (map_count_{dictId} {recvTerm.Term}) 1)) {NewCollectionIdentity()})",
                     recvTerm.Type);
                 return BindSsaValue("dictAdd", updated);
             }
@@ -3902,7 +3910,7 @@ internal sealed partial class CfgSsaLowerer
                 var v = _translator.ConvertTo(argValues[1], vType!);
                 EmitDictionaryKeyNonNullObligation(k, $"Dictionary key must be non-null for '{inv.Syntax}'", loc, gamma, emitObligations);
                 var updated = new SmtTypedTerm(
-                    $"(mk-{mapSort} (store (map_data_{dictId} {recvTerm.Term}) {k.Term} {v.Term}) (store (map_has_{dictId} {recvTerm.Term}) {k.Term} true) (ite (select (map_has_{dictId} {recvTerm.Term}) {k.Term}) (map_count_{dictId} {recvTerm.Term}) (+ (map_count_{dictId} {recvTerm.Term}) 1)))",
+                    $"(mk-{mapSort} (store (map_data_{dictId} {recvTerm.Term}) {k.Term} {v.Term}) (store (map_has_{dictId} {recvTerm.Term}) {k.Term} true) (ite (select (map_has_{dictId} {recvTerm.Term}) {k.Term}) (map_count_{dictId} {recvTerm.Term}) (+ (map_count_{dictId} {recvTerm.Term}) 1)) {NewCollectionIdentity()})",
                     recvTerm.Type);
                 return BindSsaValue("dictSet", updated);
             }
@@ -3911,7 +3919,7 @@ internal sealed partial class CfgSsaLowerer
                 var k = _translator.ConvertTo(argValues[0], kType!);
                 EmitDictionaryKeyNonNullObligation(k, $"Dictionary key must be non-null for '{inv.Syntax}'", loc, gamma, emitObligations);
                 var updated = new SmtTypedTerm(
-                    $"(mk-{mapSort} (map_data_{dictId} {recvTerm.Term}) (store (map_has_{dictId} {recvTerm.Term}) {k.Term} false) (ite (select (map_has_{dictId} {recvTerm.Term}) {k.Term}) (- (map_count_{dictId} {recvTerm.Term}) 1) (map_count_{dictId} {recvTerm.Term})))",
+                    $"(mk-{mapSort} (map_data_{dictId} {recvTerm.Term}) (store (map_has_{dictId} {recvTerm.Term}) {k.Term} false) (ite (select (map_has_{dictId} {recvTerm.Term}) {k.Term}) (- (map_count_{dictId} {recvTerm.Term}) 1) (map_count_{dictId} {recvTerm.Term})) {NewCollectionIdentity()})",
                     recvTerm.Type);
                 return BindSsaValue("dictRem", updated);
             }
@@ -3928,7 +3936,7 @@ internal sealed partial class CfgSsaLowerer
                 }
                 var v = _translator.ConvertTo(argValues[0], seqElemType!);
                 var updated = new SmtTypedTerm(
-                    _types.BuildSequenceTerm(seqSort, $"(store (seq_elems_{seqId} {recvTerm.Term}) (seq_count_{seqId} {recvTerm.Term}) {v.Term})", $"(+ (seq_count_{seqId} {recvTerm.Term}) 1)", seqIsImmArr, isDefault: false),
+                    _types.BuildSequenceTerm(seqSort, $"(store (seq_elems_{seqId} {recvTerm.Term}) (seq_count_{seqId} {recvTerm.Term}) {v.Term})", $"(+ (seq_count_{seqId} {recvTerm.Term}) 1)", seqIsImmArr, isDefault: false, identity: seqIsImmArr ? null : NewCollectionIdentity()),
                     recvTerm.Type);
                 var bound = BindSsaValue("seqAdd", updated);
                 if (_knownConcreteSequences.TryGetValue(recvTerm.Term, out var prevElems))
@@ -3954,7 +3962,7 @@ internal sealed partial class CfgSsaLowerer
                         $"(and (>= {idxTerm} 0) (< {idxTerm} (seq_count_{seqId} {recvTerm.Term})))");
                 }
                 var updated = new SmtTypedTerm(
-                    _types.BuildSequenceTerm(seqSort, $"(store (seq_elems_{seqId} {recvTerm.Term}) {idxTerm} {v.Term})", $"(seq_count_{seqId} {recvTerm.Term})", seqIsImmArr, isDefault: false),
+                    _types.BuildSequenceTerm(seqSort, $"(store (seq_elems_{seqId} {recvTerm.Term}) {idxTerm} {v.Term})", $"(seq_count_{seqId} {recvTerm.Term})", seqIsImmArr, isDefault: false, identity: seqIsImmArr ? null : NewCollectionIdentity()),
                     recvTerm.Type);
                 return BindSsaValue("seqSet", updated);
             }
@@ -3972,7 +3980,7 @@ internal sealed partial class CfgSsaLowerer
                 }
                 var remElems = $"(lambda ((__ver_rm Int)) (ite (< __ver_rm {idxTerm}) (select (seq_elems_{seqId} {recvTerm.Term}) __ver_rm) (select (seq_elems_{seqId} {recvTerm.Term}) (+ __ver_rm 1))))";
                 var updated = new SmtTypedTerm(
-                    _types.BuildSequenceTerm(seqSort, remElems, $"(- (seq_count_{seqId} {recvTerm.Term}) 1)", seqIsImmArr, isDefault: false),
+                    _types.BuildSequenceTerm(seqSort, remElems, $"(- (seq_count_{seqId} {recvTerm.Term}) 1)", seqIsImmArr, isDefault: false, identity: seqIsImmArr ? null : NewCollectionIdentity()),
                     recvTerm.Type);
                 return BindSsaValue("seqRem", updated);
             }
@@ -3991,7 +3999,7 @@ internal sealed partial class CfgSsaLowerer
                 }
                 var insElems = $"(lambda ((__ver_ins Int)) (ite (< __ver_ins {idxTerm}) (select (seq_elems_{seqId} {recvTerm.Term}) __ver_ins) (ite (= __ver_ins {idxTerm}) {v.Term} (select (seq_elems_{seqId} {recvTerm.Term}) (- __ver_ins 1)))))";
                 var updated = new SmtTypedTerm(
-                    _types.BuildSequenceTerm(seqSort, insElems, $"(+ (seq_count_{seqId} {recvTerm.Term}) 1)", seqIsImmArr, isDefault: false),
+                    _types.BuildSequenceTerm(seqSort, insElems, $"(+ (seq_count_{seqId} {recvTerm.Term}) 1)", seqIsImmArr, isDefault: false, identity: seqIsImmArr ? null : NewCollectionIdentity()),
                     recvTerm.Type);
                 return BindSsaValue("seqIns", updated);
             }
@@ -4010,7 +4018,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 var v = _translator.ConvertTo(argValues[0], setElemType!);
                 var updated = new SmtTypedTerm(
-                    $"(mk-{setSort} (store (set_has_{setId} {recvTerm.Term}) {v.Term} true) (ite (select (set_has_{setId} {recvTerm.Term}) {v.Term}) (set_count_{setId} {recvTerm.Term}) (+ (set_count_{setId} {recvTerm.Term}) 1)))",
+                    $"(mk-{setSort} (store (set_has_{setId} {recvTerm.Term}) {v.Term} true) (ite (select (set_has_{setId} {recvTerm.Term}) {v.Term}) (set_count_{setId} {recvTerm.Term}) (+ (set_count_{setId} {recvTerm.Term}) 1)) {NewCollectionIdentity()})",
                     recvTerm.Type);
                 return BindSsaValue("setAdd", updated);
             }
@@ -4018,7 +4026,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 var v = _translator.ConvertTo(argValues[0], setElemType!);
                 var updated = new SmtTypedTerm(
-                    $"(mk-{setSort} (store (set_has_{setId} {recvTerm.Term}) {v.Term} false) (ite (select (set_has_{setId} {recvTerm.Term}) {v.Term}) (- (set_count_{setId} {recvTerm.Term}) 1) (set_count_{setId} {recvTerm.Term})))",
+                    $"(mk-{setSort} (store (set_has_{setId} {recvTerm.Term}) {v.Term} false) (ite (select (set_has_{setId} {recvTerm.Term}) {v.Term}) (- (set_count_{setId} {recvTerm.Term}) 1) (set_count_{setId} {recvTerm.Term})) {NewCollectionIdentity()})",
                     recvTerm.Type);
                 return BindSsaValue("setRem", updated);
             }
@@ -5333,6 +5341,24 @@ internal sealed partial class CfgSsaLowerer
             if (_trustedContainers.Contains(value.Term)) _trustedContainers.Add(name);
         }
         return new SmtTypedTerm(name, value.Type);
+    }
+
+    /// <summary>
+    /// A fresh identity for an <c>ImmutableList</c>, <c>ImmutableDictionary</c> or <c>ImmutableHashSet</c> an operation
+    /// builds (#131). <c>==</c> and a record's <c>Equals</c> compare these collections by reference, and the identity is
+    /// part of the value, so two collections built apart are not known to be equal even with the same items. It is
+    /// unconstrained, not new: .NET returns the receiver itself from some operations that change nothing.
+    /// </summary>
+    private string NewCollectionIdentity()
+    {
+        if (_inQuantifierDepth > 0)
+        {
+            throw new ContractLoweringException("Building an immutable list, dictionary or set inside a quantified LINQ predicate is not supported.");
+        }
+
+        var name = $"ssa_{++_ssaCounter}_cid";
+        _decls.Add($"(declare-const {name} Int)");
+        return name;
     }
 
     private string GetOrDeclareNullRefTerm(ITypeSymbol type)

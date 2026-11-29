@@ -136,7 +136,9 @@ internal sealed class SmtTypeSystem
                 var mapSort = $"Map_{id}";
                 Cache(type, mapSort);
                 _dictTypes[type] = (mapSort, k, v);
-                _declarations.Add($"(declare-datatype {mapSort} ((mk-{mapSort} (map_data_{id} (Array {kSort} {vSort})) (map_has_{id} (Array {kSort} Bool)) (map_count_{id} Int))))");
+                // map_id is the object's identity (#131): == and a record's Equals compare an immutable collection by
+                // reference, so two dictionaries with the same entries built apart are different values.
+                _declarations.Add($"(declare-datatype {mapSort} ((mk-{mapSort} (map_data_{id} (Array {kSort} {vSort})) (map_has_{id} (Array {kSort} Bool)) (map_count_{id} Int) (map_id_{id} Int))))");
                 return mapSort;
             }
 
@@ -163,7 +165,9 @@ internal sealed class SmtTypeSystem
                 }
                 else
                 {
-                    _declarations.Add($"(declare-datatype {seqSort} ((mk-{seqSort} (seq_elems_{id} (Array Int {eSort})) (seq_count_{id} Int))))");
+                    // seq_id is the list's identity (#131), as map_id is a dictionary's; an ImmutableArray is a struct
+                    // whose equality is refused, so it has none.
+                    _declarations.Add($"(declare-datatype {seqSort} ((mk-{seqSort} (seq_elems_{id} (Array Int {eSort})) (seq_count_{id} Int) (seq_id_{id} Int))))");
                 }
                 return seqSort;
             }
@@ -176,7 +180,7 @@ internal sealed class SmtTypeSystem
                 var setSort = $"Set_{id}";
                 Cache(type, setSort);
                 _setTypes[type] = (setSort, elem);
-                _declarations.Add($"(declare-datatype {setSort} ((mk-{setSort} (set_has_{id} (Array {eSort} Bool)) (set_count_{id} Int))))");
+                _declarations.Add($"(declare-datatype {setSort} ((mk-{setSort} (set_has_{id} (Array {eSort} Bool)) (set_count_{id} Int) (set_id_{id} Int))))");
                 return setSort;
             }
         }
@@ -354,16 +358,28 @@ internal sealed class SmtTypeSystem
             var defE = GetDefaultTerm(elemType!);
             return isImmArr
                 ? $"(mk-{seqSort} ((as const (Array Int {eSort})) {defE}) 0 false)"
-                : $"(mk-{seqSort} ((as const (Array Int {eSort})) {defE}) 0)";
+                : $"(mk-{seqSort} ((as const (Array Int {eSort})) {defE}) 0 {EmptyIdentity})";
         }
 
         return GetDefaultTerm(type);
     }
 
-    public string BuildSequenceTerm(string seqSort, string elemsArrayTerm, string countTerm, bool isImmutableArray, bool isDefault = false) =>
+    /// <summary>
+    /// The identity of the <c>Empty</c> instance of an <c>ImmutableList</c>, <c>ImmutableDictionary</c> or
+    /// <c>ImmutableHashSet</c> (one object per type), and of the default value of their sorts. Every collection an
+    /// operation builds gets a fresh identity instead (see <c>CfgSsaLowerer.NewCollectionIdentity</c>), which may or may
+    /// not be the receiver's: .NET returns the receiver itself from some operations that change nothing.
+    /// </summary>
+    public const string EmptyIdentity = "0";
+
+    /// <summary>
+    /// A sequence value. An <c>ImmutableList</c> also takes its identity (<paramref name="identity"/>, required for it);
+    /// an <c>ImmutableArray</c> its default flag.
+    /// </summary>
+    public string BuildSequenceTerm(string seqSort, string elemsArrayTerm, string countTerm, bool isImmutableArray, bool isDefault = false, string? identity = null) =>
         isImmutableArray
             ? $"(mk-{seqSort} {elemsArrayTerm} {countTerm} {(isDefault ? "true" : "false")})"
-            : $"(mk-{seqSort} {elemsArrayTerm} {countTerm})";
+            : $"(mk-{seqSort} {elemsArrayTerm} {countTerm} {identity ?? throw new InvalidOperationException("An ImmutableList value needs its identity.")})";
 
     public string GetDefaultTerm(ITypeSymbol type)
     {
@@ -391,7 +407,7 @@ internal sealed class SmtTypeSystem
             var kSort = GetSort(kType!);
             var vSort = GetSort(vType!);
             var defV = GetDefaultTerm(vType!);
-            return $"(mk-{mapSort} ((as const (Array {kSort} {vSort})) {defV}) ((as const (Array {kSort} Bool)) false) 0)";
+            return $"(mk-{mapSort} ((as const (Array {kSort} {vSort})) {defV}) ((as const (Array {kSort} Bool)) false) 0 {EmptyIdentity})";
         }
 
         if (TryGetSequenceInfo(type, out var seqSort, out _, out var elemType, out var isImmArr))
@@ -400,13 +416,13 @@ internal sealed class SmtTypeSystem
             var defE = GetDefaultTerm(elemType!);
             return isImmArr
                 ? $"(mk-{seqSort} ((as const (Array Int {eSort})) {defE}) 0 true)"
-                : $"(mk-{seqSort} ((as const (Array Int {eSort})) {defE}) 0)";
+                : $"(mk-{seqSort} ((as const (Array Int {eSort})) {defE}) 0 {EmptyIdentity})";
         }
 
         if (TryGetSetInfo(type, out var setSort, out _, out var setElem))
         {
             var eSort = GetSort(setElem!);
-            return $"(mk-{setSort} ((as const (Array {eSort} Bool)) false) 0)";
+            return $"(mk-{setSort} ((as const (Array {eSort} Bool)) false) 0 {EmptyIdentity})";
         }
 
         if (_compositesBySort.TryGetValue(sort, out var comp))
