@@ -58,8 +58,16 @@ internal sealed class SmtTypeSystem
         if (type.SpecialType == SpecialType.System_Boolean)
             return Cache(type, "Bool");
 
-        if (type.SpecialType is SpecialType.System_Decimal or SpecialType.System_Double or SpecialType.System_Single)
+        // decimal is an exact rational (its operations' rounding is modelled where they happen); double and float are
+        // IEEE binary64 and binary32 (#127, #143).
+        if (type.SpecialType == SpecialType.System_Decimal)
             return Cache(type, "Real");
+
+        if (type.SpecialType == SpecialType.System_Double)
+            return Cache(type, SmtFloat.Double);
+
+        if (type.SpecialType == SpecialType.System_Single)
+            return Cache(type, SmtFloat.Single);
 
         if (type.SpecialType == SpecialType.System_String)
             return Cache(type, "VerStr");
@@ -222,6 +230,27 @@ internal sealed class SmtTypeSystem
     public bool TryGetCompositeBySort(string sortName, out SmtCompositeInfo? info) =>
         _compositesBySort.TryGetValue(sortName, out info);
 
+    /// <summary>True when a value of <paramref name="type"/> holds a <c>double</c> or <c>float</c> (itself, a nullable, or a field).</summary>
+    public bool ContainsFloatingPoint(ITypeSymbol type) =>
+        ContainsFloatingPoint(type, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
+
+    private bool ContainsFloatingPoint(ITypeSymbol type, HashSet<ITypeSymbol> seen)
+    {
+        if (SmtFloat.IsFloatingPointType(type)) return true;
+        if (type.SpecialType != SpecialType.None || type.TypeKind == TypeKind.Enum || !seen.Add(type)) return false;
+        GetSort(type);
+        if (TryGetNullableInfo(type, out _, out _, out var inner)) return ContainsFloatingPoint(inner!, seen);
+        return TryGetComposite(type, out var comp) && comp is not null && comp.Fields.Any(f => ContainsFloatingPoint(f.Type, seen));
+    }
+
+    /// <summary>
+    /// A dictionary keyed, or a set of elements, holding a <c>double</c> or <c>float</c>: the model looks keys up by SMT
+    /// equality, where <c>0.0</c> and <c>-0.0</c> differ, but .NET finds one under the other.
+    /// </summary>
+    public bool HasFloatingPointKeys(ITypeSymbol type) =>
+        (TryGetDictionaryInfo(type, out _, out _, out var k, out _) && ContainsFloatingPoint(k!)) ||
+        (TryGetSetInfo(type, out _, out _, out var e) && ContainsFloatingPoint(e!));
+
     public bool TryGetDictionaryInfo(ITypeSymbol type, out string sortName, out int id, out ITypeSymbol? keyType, out ITypeSymbol? valType)
     {
         var sort = GetSort(type);
@@ -324,6 +353,8 @@ internal sealed class SmtTypeSystem
             case "Bool": return "false";
             case "Int": return "0";
             case "Real": return "0.0";
+            case SmtFloat.Double: return SmtFloat.PositiveZero(SmtFloat.Double);
+            case SmtFloat.Single: return SmtFloat.PositiveZero(SmtFloat.Single);
             case "(_ BitVec 32)": return "(_ bv0 32)";
             case "(_ BitVec 64)": return "(_ bv0 64)";
             case "VerStr": return "str-null";
