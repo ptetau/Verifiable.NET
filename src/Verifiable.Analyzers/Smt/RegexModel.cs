@@ -504,15 +504,33 @@ internal static class RegexModel
                     var union = CombineUnion(items);
                     return negated ? $"(re.diff re.allchar {union})" : union;
                 }
-                first = false;
 
                 if (_p[_pos] == '-' && _pos + 1 < _p.Length && _p[_pos + 1] == '[')
                 {
-                    throw new RegexTranslationException($"Character class subtraction at position {_pos} is not supported.");
+                    if (first || _ecmaScript)
+                    {
+                        throw new RegexTranslationException($"Character class subtraction at position {_pos} is not supported.");
+                    }
+
+                    return ParseSubtraction(items, negated);
                 }
+
+                first = false;
 
                 if (TryParseClassElement(out var singleChar, out var classRe))
                 {
+                    if (singleChar.HasValue && _pos + 2 < _p.Length && _p[_pos] == '-' && _p[_pos + 1] == '[')
+                    {
+                        // 'A-[' is not a range to '[': .NET starts a subtraction here, as in [A-[B]].
+                        items.Add(SingleCharRe(singleChar.Value));
+                        if (_ecmaScript)
+                        {
+                            throw new RegexTranslationException($"Character class subtraction at position {_pos} is not supported.");
+                        }
+
+                        return ParseSubtraction(items, negated);
+                    }
+
                     if (singleChar.HasValue && _pos + 1 < _p.Length && _p[_pos] == '-' && _p[_pos + 1] != ']')
                     {
                         _pos++; // consume '-'
@@ -534,6 +552,25 @@ internal static class RegexModel
             }
 
             throw new RegexTranslationException($"Unclosed '[' in regex '{_p}'.");
+        }
+
+        /// <summary>
+        /// At the <c>-</c> of <c>-[...]</c> in a class: .NET subtracts the inner class from this one (after any
+        /// negation), and the subtraction must be the last thing in the class, as in <c>[a-z-[aeiou]]</c>.
+        /// </summary>
+        private string ParseSubtraction(List<string> items, bool negated)
+        {
+            _pos++; // consume '-'; now at the inner '['
+            var inner = ParseCharClass();
+            if (_pos >= _p.Length || _p[_pos] != ']')
+            {
+                throw new RegexTranslationException($"A subtraction must be the last element in a character class in regex '{_p}'.");
+            }
+
+            _pos++; // consume the outer ']'
+            var union = CombineUnion(items);
+            var outer = negated ? $"(re.diff re.allchar {union})" : union;
+            return $"(re.diff {outer} {inner})";
         }
 
         private bool TryParseClassElement(out char? singleChar, out string? classRe)
