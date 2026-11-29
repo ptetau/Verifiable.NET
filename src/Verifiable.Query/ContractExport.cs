@@ -48,7 +48,7 @@ internal static class ContractExport
     public static List<ExportedContract> Collect(Compilation compilation, string baseDirectory)
     {
         var list = new List<ExportedContract>();
-        foreach (var tree in compilation.SyntaxTrees.Where(t => !t.FilePath.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase)))
+        foreach (var tree in compilation.SyntaxTrees.Where(SourceTrees.IsAuthorTree))
         {
             var model = compilation.GetSemanticModel(tree);
             var root = tree.GetRoot();
@@ -123,7 +123,7 @@ internal static class ContractExport
     /// </summary>
     private static void AddRecordClauses(List<ExportedContract> list, Compilation compilation, string baseDirectory)
     {
-        foreach (var tree in compilation.SyntaxTrees.Where(t => !t.FilePath.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase)))
+        foreach (var tree in compilation.SyntaxTrees.Where(SourceTrees.IsAuthorTree))
         {
             var model = compilation.GetSemanticModel(tree);
             foreach (var attr in tree.GetRoot().DescendantNodes().OfType<AttributeSyntax>().Where(IsClauseIdAttribute))
