@@ -145,6 +145,6 @@ public sealed class EffectsGenerator : IIncrementalGenerator
         sb.AppendLine("        foreach (var effect in effects) shell.Handle(effect);");
         sb.AppendLine("    }");
         sb.AppendLine("}");
-        spc.AddSource($"{iface.Name}.Effects.g.cs", sb.ToString());
+        spc.AddSource($"{iface.Name}.Effects.g.cs", Verifiable.Shared.GeneratorOutputMarker.Stamp(sb.ToString()));
     }
 }

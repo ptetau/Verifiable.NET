@@ -72,40 +72,37 @@ internal static class SuppressionKernel
     }
 
     /// <summary>
-    /// Whether configuring <paramref name="configured"/> for <paramref name="id"/> weakens it. A proof
-    /// check is weakened by anything below an error. The one exception is <c>VER104</c> as a warning when
-    /// the project set <c>VerifiableAllowMissingZ3</c>: that is the deliberate, visible opt-out.
-    /// <c>VER107</c> is a warning by default, so it is weakened by anything below a warning.
+    /// Whether configuring <paramref name="configured"/> for <paramref name="id"/> weakens it. A proof check, and
+    /// <c>VER107</c> itself, is weakened by anything below an error: the audit is an error so that a build with weakened
+    /// proofs stops, and as a warning it would not (#146; <c>VerifiableAllowWeakenedProofs</c> is the visible way to make
+    /// it a warning). The one exception is <c>VER104</c> as a warning when the project set
+    /// <c>VerifiableAllowMissingZ3</c>: that is the deliberate, visible opt-out.
     /// </summary>
     internal static bool IsWeakening(string id, ConfiguredSeverity configured, bool allowMissingSolver)
     {
         Spec.Ensures<bool>(
             r => r ==
-                 (((id == "VER101" || id == "VER102" || id == "VER103" ||
-                    id == "VER104" || id == "VER105" || id == "VER106") &&
-                   (configured == ConfiguredSeverity.Info ||
-                    configured == ConfiguredSeverity.Hidden ||
-                    configured == ConfiguredSeverity.Suppressed ||
-                    (configured == ConfiguredSeverity.Warning && !(id == "VER104" && allowMissingSolver)))) ||
-                  (id == "VER107" &&
-                   (configured == ConfiguredSeverity.Info ||
-                    configured == ConfiguredSeverity.Hidden ||
-                    configured == ConfiguredSeverity.Suppressed))),
-            "A proof check lowered below an error lets unproved code build, so it is reported; only the explicit missing-Z3 opt-out may make VER104 a warning.");
+                 ((id == "VER101" || id == "VER102" || id == "VER103" ||
+                   id == "VER104" || id == "VER105" || id == "VER106" || id == "VER107") &&
+                  (configured == ConfiguredSeverity.Info ||
+                   configured == ConfiguredSeverity.Hidden ||
+                   configured == ConfiguredSeverity.Suppressed ||
+                   (configured == ConfiguredSeverity.Warning && !(id == "VER104" && allowMissingSolver)))),
+            "A proof check or the audit lowered below an error lets unproved code build, so it is reported; only the explicit missing-Z3 opt-out may make VER104 a warning.");
         Spec.Requires(id is not null, "Diagnostic IDs are never null.");
 
         var belowWarning =
             configured == ConfiguredSeverity.Info ||
             configured == ConfiguredSeverity.Hidden ||
             configured == ConfiguredSeverity.Suppressed;
-        if (IsProofCheckId(id))
+        if (IsGuardedId(id))
         {
             if (belowWarning) return true;
             if (configured != ConfiguredSeverity.Warning) return false;
             return !(id == "VER104" && allowMissingSolver);
         }
 
-        return id == AuditId && belowWarning;
+        return false;
     }
 
     /// <summary>

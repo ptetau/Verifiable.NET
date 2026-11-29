@@ -202,8 +202,11 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
                 var selection = CheckSelectionKernel.Select(
                     allObligations.Count,
                     loweringFailed: allErrors.Count > 0,
+                    // A loop or recursive call with no termination measure (a lowering rule) is itself an obligation:
+                    // callers are proved as if the call returns, so it is an error even with no contracts (#146).
                     knownObligationSource: allErrors.Count > 0 &&
-                        HasKnownObligationSource(opCtx.Compilation, method, opCtx.OperationBlocks, closedEnums, nonDefaultImmArr));
+                        (allErrors.Any(e => e.Error.StartsWith(CfgSsaLowerer.RuleMarker, StringComparison.Ordinal)) ||
+                         HasKnownObligationSource(opCtx.Compilation, method, opCtx.OperationBlocks, closedEnums, nonDefaultImmArr)));
                 if (selection == MethodCheck.NothingToProve)
                 {
                     // Nothing is proved, but preconditions no input can meet still mean the method can never be called (#79).

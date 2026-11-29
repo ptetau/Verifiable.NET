@@ -83,6 +83,10 @@ public class RegexModelDotNetParityTests
     [InlineData(@"^(a|{2}b)\z", 0)]
     [InlineData(@"^a|{2}b", 0)]
     [InlineData(@"{1}", 0)]
+    // a subtraction must be the last element of its class
+    [InlineData(@"^[A-[B]\z", 0)]
+    [InlineData(@"^[a-[a]x]\z", 0)]
+    [InlineData(@"^[a-z-[aeiou]x]\z", 0)]
     public void PatternsDotNetRejects_AreRejectedByTheModel(string pattern, int options)
     {
         Assert.ThrowsAny<ArgumentException>(() => new Regex(pattern, (RegexOptions)options));
@@ -146,6 +150,42 @@ public class RegexModelDotNetParityTests
         Assert.DoesNotContain("\\u{e9}", asciiWord);
         Assert.True(RegexModel.TryTranslate(@"^\w\z", 0, out var uniWord, out _));
         Assert.Contains("\\u{c0}", uniWord);
+    }
+
+    // Character class subtraction: the model must give exactly the verdict .NET gives (expected values come from the runtime).
+    [Theory]
+    [InlineData(@"^[A-[A]]\z", "A]")]   // issue #152: a subtraction (an empty class), not the range A-[ then A
+    [InlineData(@"^[A-[A]]\z", "A")]
+    [InlineData(@"^[A-[B]]\z", "A")]
+    [InlineData(@"^[A-[B]]\z", "B")]
+    [InlineData(@"^[a-z-[aeiou]]\z", "b")]
+    [InlineData(@"^[a-z-[aeiou]]\z", "e")]
+    [InlineData(@"^[^a-z-[aeiou]]\z", "1")]
+    [InlineData(@"^[^a-z-[aeiou]]\z", "e")]
+    [InlineData(@"^[^a-z-[aeiou]]\z", "b")]
+    [InlineData(@"^[ab-[a]]\z", "a")]
+    [InlineData(@"^[ab-[a]]\z", "b")]
+    [InlineData(@"^[\d-[2]]\z", "2")]
+    [InlineData(@"^[\d-[2]]\z", "3")]
+    [InlineData(@"^[a-z-[^aeiou]]\z", "e")]
+    [InlineData(@"^[a-z-[^aeiou]]\z", "b")]
+    [InlineData(@"^[a-z-[b-d-[c]]]\z", "c")]
+    [InlineData(@"^[a-z-[b-d-[c]]]\z", "b")]
+    public async Task ClassSubtraction_AgreesWithDotNet(string pattern, string input)
+    {
+        var expected = Regex.IsMatch(input, pattern);
+        Assert.True(RegexModel.TryTranslate(pattern, 0, out _, out var error), error);
+
+        var source = Program($$"""
+            public static bool M(string s)
+            {
+                Spec.Requires(s == "{{input}}");
+                Spec.Ensures<bool>(r => r == {{(expected ? "true" : "false")}});
+                return Regex.IsMatch(s, @"{{pattern}}");
+            }
+            """);
+        var verdict = await Analyze(source);
+        Assert.False(verdict.Rejected, verdict.Messages);
     }
 
     private static async Task<Verdict> Analyze(string source)

@@ -396,4 +396,39 @@ public class ContractMetadataExportTests
         Assert.Contains("VerifiableContractMetadata(\"M:Lib.Box.#ctor(System.Int32)\", \"Requires\", \"false\"", metadata);
         Assert.Contains("it reads the object being constructed", Assert.Single(diags, x => x.Id == "VER211").GetMessage());
     }
+
+    [Fact]
+    public void UncheckedArithmeticContracts_RecordTheirMode()
+    {
+        // #149: a contract of [UncheckedArithmetic] code wraps around, so other assemblies must read it that way.
+        var (metadata, _) = Run("""
+            using Verifiable.Contracts;
+
+            namespace Lib;
+
+            [Verifiable]
+            public static class Api
+            {
+                [UncheckedArithmetic]
+                public static int WrapAdd(int a, int b)
+                {
+                    Spec.Ensures<int>(r => r == a + b, "The wrapped sum.");
+                    return a + b;
+                }
+
+                public static int Add(int a, int b)
+                {
+                    Spec.Requires(a >= 0 && a <= 1000 && b >= 0 && b <= 1000, "Small.");
+                    return a + b;
+                }
+            }
+            """);
+
+        var wrap = metadata.Split('\n').Where(l => l.Contains("M:Lib.Api.WrapAdd")).ToList();
+        Assert.NotEmpty(wrap);
+        Assert.All(wrap, l => Assert.Contains("Arithmetic = \"Unchecked\"", l));
+        var add = metadata.Split('\n').Where(l => l.Contains("M:Lib.Api.Add")).ToList();
+        Assert.NotEmpty(add);
+        Assert.All(add, l => Assert.DoesNotContain("Arithmetic", l));
+    }
 }
