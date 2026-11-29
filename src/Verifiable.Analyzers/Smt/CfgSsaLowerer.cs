@@ -5507,9 +5507,10 @@ internal sealed partial class CfgSsaLowerer
     /// nearest <c>[CheckedArithmetic]</c> or <c>[UncheckedArithmetic]</c> (method, enclosing types, assembly) decides;
     /// with neither, overflow must not happen, so that code that wraps around is never "proved" by accident.
     /// </summary>
-    internal static bool RequiresNoOverflow(IMethodSymbol method)
+    internal static bool RequiresNoOverflow(ISymbol method)
     {
-        for (ISymbol? cur = method; cur is not null; cur = cur.ContainingType)
+        // A local function or lambda is in the scope of the member that contains it, so the walk goes through it.
+        for (ISymbol? cur = method; cur is not null and not INamespaceSymbol; cur = cur.ContainingSymbol)
         {
             if (VerifiableSymbolHelpers.HasAttribute(cur, VerifiableSymbolHelpers.CheckedArithmeticAttr)) return true;
             if (VerifiableSymbolHelpers.HasAttribute(cur, VerifiableSymbolHelpers.UncheckedArithmeticAttr)) return false;
@@ -5526,8 +5527,9 @@ internal sealed partial class CfgSsaLowerer
 
     /// <summary>
     /// Whether one arithmetic operation must be proved not to overflow. In a C# <c>checked</c> context it always must,
-    /// because it throws. Inside an explicit <c>unchecked</c> expression or block it may wrap. Otherwise the scope's
-    /// rule (<see cref="RequiresNoOverflow"/>) applies.
+    /// because it throws. Inside an explicit <c>unchecked</c> expression or block it may wrap. Otherwise the rule
+    /// (<see cref="RequiresNoOverflow"/>) of the code the operation is written in applies: a callee's contract or
+    /// inlined body is read in the callee's mode, not the caller's (#149).
     /// </summary>
     private bool MustNotOverflow(SyntaxNode syntax, bool isCheckedContext)
     {
@@ -5541,11 +5543,41 @@ internal sealed partial class CfgSsaLowerer
                 case CheckedStatementSyntax st:
                     return st.IsKind(SyntaxKind.CheckedStatement);
                 case MemberDeclarationSyntax or LocalFunctionStatementSyntax or AnonymousFunctionExpressionSyntax:
-                    return _requireNoOverflow;
+                    return OwnerRequiresNoOverflow(ancestor);
             }
         }
 
         return _requireNoOverflow;
+    }
+
+    private readonly Dictionary<SyntaxNode, bool> _ownerModes = new();
+
+    /// <summary>
+    /// The arithmetic rule of the member, local function or lambda <paramref name="node"/> declares. A contract stub
+    /// read from another assembly's metadata says its own mode (<see cref="CrossAssemblyContractCache.TryGetStubMode"/>).
+    /// </summary>
+    private bool OwnerRequiresNoOverflow(SyntaxNode node)
+    {
+        if (_ownerModes.TryGetValue(node, out var known)) return known;
+        bool mode;
+        if (CrossAssemblyContractCache.TryGetStubMode(node, out var stubNoOverflow))
+        {
+            mode = stubNoOverflow;
+        }
+        else if (_compilation.ContainsSyntaxTree(node.SyntaxTree))
+        {
+            var model = _compilation.GetSemanticModel(node.SyntaxTree);
+            var symbol = node is AnonymousFunctionExpressionSyntax ? model.GetSymbolInfo(node).Symbol : model.GetDeclaredSymbol(node);
+            symbol ??= model.GetEnclosingSymbol(node.SpanStart);
+            mode = symbol is null ? _requireNoOverflow : RequiresNoOverflow(symbol);
+        }
+        else
+        {
+            mode = _requireNoOverflow;
+        }
+
+        _ownerModes[node] = mode;
+        return mode;
     }
 
     private readonly HashSet<string> _rangeAssumed = new(StringComparer.Ordinal);
