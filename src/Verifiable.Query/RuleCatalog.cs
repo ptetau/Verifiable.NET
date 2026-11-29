@@ -83,13 +83,13 @@ internal static class RuleCatalog
             "Run `verifiable-query tools install z3`, or set VERIFIABLE_Z3_PATH.",
             null, null),
         ["VER105"] = new(
-            "When a method's assumptions contradict each other, every goal is trivially true, so its proofs would mean nothing.",
-            "Fix the contradictory Spec.Requires or the callee guarantee the diagnostic names.",
+            "When a method's assumptions (its Spec.Requires and the rules of its parameter types) contradict each other, it can never be called and every goal is trivially true, so its proofs would mean nothing. The same holds for a type whose own rules (IsValid, [Invariant]) admit no value. Checked even when there is nothing else to prove, and for a Spec.Hole body.",
+            "Fix the contradictory rules the diagnostic names (by clause ID where they have one): a Spec.Requires, a type's IsValid or [Invariant], or a callee guarantee.",
             "public static int F(int x)\n{\n    Spec.Requires(x > 5 && x < 3, \"Impossible.\");\n    Spec.Ensures<int>(r => r == x, \"Returns its input.\");\n    return x;\n}",
             "public static int F(int x)\n{\n    Spec.Requires(x > 3 && x < 5, \"Possible.\");\n    Spec.Ensures<int>(r => r == x, \"Returns its input.\");\n    return x;\n}"),
         ["VER106"] = new(
-            "Z3 could not tell whether the assumptions can all hold, so the proofs might be vacuous.",
-            "Simplify the contracts the method relies on, or split it into helpers.",
+            "Z3 could not tell whether the assumptions of a method (or the rules of a type) can all hold, so the proofs might be vacuous.",
+            "Simplify the contracts the method relies on (or the type's rules), or split it into helpers.",
             null, null),
         ["VER107"] = new(
             "A project or file switched off a proof diagnostic (VER101-VER106), so failing proofs would pass silently.",
