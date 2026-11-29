@@ -5767,6 +5767,7 @@ internal sealed partial class CfgSsaLowerer
 
     private void AddAssertion(string smtFormula, string kind, string label, Location loc, string? reason = null, string? clause = null)
     {
+        FlushRoundingLinks();
         if (kind is "Requires" or "TypeAlias" or "TypeInvariant") _userRuleCount++;
 
         if (_assertionBinders.Count > 0)

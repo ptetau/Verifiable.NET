@@ -318,6 +318,7 @@ internal sealed partial class CfgSsaLowerer
                 // exact step, the same function as a loop's total += term, with the facts every rounding satisfies.
                 var exactStep = $"(+ {prefix} {termAtLast})";
                 var rounded = DecimalRoundingTerm("ver-dec-add", exactStep);
+                LinkRounding("ver-dec-add");
                 unfolding =
                     $"(and (= ({name} {SumStartParam} {SumEndParam}{paramNames}) (ite {empty} {zero} {rounded})) " +
                     $"{DecimalRoundingFacts(exactStep, rounded, new[] { prefix, termAtLast }, integerBounds: false)})";

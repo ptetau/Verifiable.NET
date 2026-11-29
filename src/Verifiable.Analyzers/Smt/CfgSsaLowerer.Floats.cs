@@ -280,48 +280,107 @@ internal sealed partial class CfgSsaLowerer
             _decimalShapes[derived] = (scale, bound);
     }
 
-    /// <summary>The rounded results made so far, by rounding function: their exact value and their term.</summary>
+    /// <summary>The ground rounded results made so far, by rounding function: their exact value and their constant.</summary>
     private readonly Dictionary<string, List<(string Exact, string Rounded)>> _roundedTerms = new(StringComparer.Ordinal);
 
+    /// <summary>The constant that holds each ground rounded result, by function and exact value.</summary>
+    private readonly Dictionary<string, string> _roundedConstants = new(StringComparer.Ordinal);
+
+    /// <summary>Rounding functions also used where a bound variable is in scope (see <see cref="DecimalRounded"/>).</summary>
+    private readonly HashSet<string> _linkedRoundings = new(StringComparer.Ordinal);
+
+    /// <summary>Links not yet stated, because they were found where no ground fact can be added.</summary>
+    private readonly List<string> _pendingRoundingLinks = new();
+
+    private int _roundedCounter;
+
     /// <summary>
-    /// <c>(function exact)</c>, with the facts every real rounding satisfies (stated once per exact term, outside
-    /// quantifiers; inside one the value is just the unknown rounding).
+    /// The rounding of <paramref name="exact"/> by <paramref name="function"/>. Outside quantifiers it is a fresh
+    /// constant, one per function and exact value, with the facts every real rounding satisfies: Z3 decides far more
+    /// easily about a constant than about an uninterpreted function application (it gave up on the vacuity check of
+    /// samples, and on simple money sums). Two results of one function are monotone in their exact values (so equal
+    /// exact values give equal results). Inside a quantifier, or in a Spec.Sum definition, the value is the function
+    /// applied to the exact value, and from then on every constant of that function is stated equal to its
+    /// application, so a contract that repeats the code's expression still matches it.
     /// </summary>
     private string DecimalRounded(string function, string exact, IReadOnlyList<string> gridPoints, Location loc)
     {
-        var rounded = DecimalRoundingTerm(function, exact);
-        if (_inQuantifierDepth > 0 || !_statedFacts.Add(rounded))
+        if (_inQuantifierDepth > 0 || _assertionBinders.Count > 0 || BoundNameToken.IsMatch(exact))
         {
-            return rounded;
+            LinkRounding(function);
+            return DecimalRoundingTerm(function, exact);
         }
+
+        var key = function + "|" + exact;
+        if (_roundedConstants.TryGetValue(key, out var known) && _decls.Contains($"(declare-const {known} Real)"))
+        {
+            return known;
+        }
+
+        var rounded = $"dec-rnd-{++_roundedCounter}";
+        _decls.Add($"(declare-const {rounded} Real)");
+        _roundedConstants[key] = rounded;
 
         // The floor and the ceiling (to_int) make Z3 slow in loops and in the vacuity check, so a sum or difference
         // is related to the compared decimals instead (see RecordDecimalPoint).
         var isSum = function == "ver-dec-add";
         var facts = new List<string> { DecimalRoundingFacts(exact, rounded, gridPoints, integerBounds: !isSum) };
-        if (_assertionBinders.Count == 0 && !BoundNameToken.IsMatch(exact))
+        var rounding = new PointRounding(exact, rounded, isSum ? gridPoints.ToArray() : Array.Empty<string>());
+        foreach (var point in _decimalPoints)
         {
-            var rounding = new PointRounding(exact, rounded, isSum ? gridPoints.ToArray() : Array.Empty<string>());
-            foreach (var point in _decimalPoints)
-            {
-                facts.AddRange(DecimalPointFacts(rounding, point));
-            }
-            _pointRoundings.Add(rounding);
+            facts.AddRange(DecimalPointFacts(rounding, point));
         }
-        // Monotone: a larger exact result never rounds to a smaller one (for the other results of the same operation).
+        _pointRoundings.Add(rounding);
+
+        // Monotone: a larger exact result never rounds to a smaller one (for the other results of the same operation);
+        // beyond the first 16, only equal exact results give equal results.
         if (!_roundedTerms.TryGetValue(function, out var earlier))
         {
             earlier = new List<(string, string)>();
             _roundedTerms[function] = earlier;
         }
-        foreach (var (otherExact, otherRounded) in earlier.Take(16))
+        for (var i = 0; i < earlier.Count; i++)
         {
-            facts.Add($"(=> (<= {exact} {otherExact}) (<= {rounded} {otherRounded}))");
-            facts.Add($"(=> (<= {otherExact} {exact}) (<= {otherRounded} {rounded}))");
+            var (otherExact, otherRounded) = earlier[i];
+            if (i < 16)
+            {
+                facts.Add($"(=> (<= {exact} {otherExact}) (<= {rounded} {otherRounded}))");
+                facts.Add($"(=> (<= {otherExact} {exact}) (<= {otherRounded} {rounded}))");
+            }
+            else
+            {
+                facts.Add($"(=> (= {exact} {otherExact}) (= {rounded} {otherRounded}))");
+            }
         }
         earlier.Add((exact, rounded));
+        if (_linkedRoundings.Contains(function))
+        {
+            facts.Add($"(= {rounded} {DecimalRoundingTerm(function, exact)})");
+        }
         AddAssertion($"(and {string.Join(" ", facts)})", "DecimalRounding", $"decimal rounding of {exact}", loc);
         return rounded;
+    }
+
+    /// <summary>From now on each constant of <paramref name="function"/> is its application; the earlier ones too, as soon as a ground fact can be stated.</summary>
+    private void LinkRounding(string function)
+    {
+        if (!_linkedRoundings.Add(function) || !_roundedTerms.TryGetValue(function, out var earlier)) return;
+        foreach (var (exact, rounded) in earlier)
+        {
+            _pendingRoundingLinks.Add($"(= {rounded} {DecimalRoundingTerm(function, exact)})");
+        }
+    }
+
+    /// <summary>States the pending links (called by <c>AddAssertion</c> at the top level).</summary>
+    private void FlushRoundingLinks()
+    {
+        if (_pendingRoundingLinks.Count == 0 || _inQuantifierDepth > 0 || _assertionBinders.Count > 0) return;
+        var links = _pendingRoundingLinks.ToArray();
+        _pendingRoundingLinks.Clear();
+        foreach (var link in links)
+        {
+            AddAssertion(link, "DecimalRounding", "a rounded result is its rounding function's value", Location.None);
+        }
     }
 
     /// <summary><c>(function exact)</c>, the rounding function declared.</summary>
