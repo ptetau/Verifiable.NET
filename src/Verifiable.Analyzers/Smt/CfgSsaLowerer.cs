@@ -1728,14 +1728,20 @@ internal sealed partial class CfgSsaLowerer
 
         // A value read from outside the method's own arithmetic is a real C# value of its type. The Math intrinsics
         // are arithmetic of the method itself (`Math.Abs(int.MinValue)` is out of range, and throws), so their
-        // result must not be assumed to be in range: that would make their overflow check pass by assumption.
-        // Spec.Sum is the same: its value is the exact sum, which fits only where its overflow check holds.
+        // result must not be assumed to be in range: that would make their overflow check pass by assumption. The
+        // same holds for the generic-math statics of the numeric types (`int.Abs`, `long.Clamp`, ...), which are
+        // lowered by the same code. Spec.Sum is the same: its value is the exact sum, which fits only where its
+        // overflow check holds. The value is real only where it is read, so the range is assumed under the path
+        // condition (#149): `int.Abs(x)` read where x != int.MinValue says nothing about other paths.
         if (op is IPropertyReferenceOperation or IFieldReferenceOperation or IInvocationOperation or IArrayElementReferenceOperation &&
             op is not IInvocationOperation { TargetMethod.ContainingType: { Name: "Math", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } } &&
+            !(op is IInvocationOperation { TargetMethod: { IsStatic: true, ContainingType.SpecialType: SpecialType.System_Int32 or SpecialType.System_Int64 or
+                SpecialType.System_UInt32 or SpecialType.System_UInt64 or SpecialType.System_Int16 or SpecialType.System_UInt16 or
+                SpecialType.System_SByte or SpecialType.System_Byte or SpecialType.System_Decimal } }) &&
             !(op is IInvocationOperation sumCall && VerifiableSymbolHelpers.IsSpecCall(sumCall.TargetMethod, "Sum")) &&
             _inQuantifierDepth == 0 && !IsNumeralTerm(result.Term) && !result.Term.Contains("str.len", StringComparison.Ordinal))
         {
-            AssumeIntegralRange(result, op.Syntax.GetLocation());
+            AssumeIntegralRange(result, op.Syntax.GetLocation(), gamma);
         }
 
         if (emitObligations &&
@@ -2793,8 +2799,10 @@ internal sealed partial class CfgSsaLowerer
             {
                 // Under [CheckedArithmetic] the length is a 32-bit vector; a .NET string holds at most 0x3FFFFFDF code
                 // units, so the conversion from Z3's unbounded length never wraps for a real string.
-                AddAssertion($"(or (= {receiver.Term} str-null) (<= (str.len (str-text {receiver.Term})) 1073741791))",
-                    "StringAxiom", "string length bound", Location.None);
+                // The receiver is a real string only where it is read (a concatenation built on another path can be
+                // longer than any string), so the bound holds under the path condition (#149).
+                var bound = $"(or (= {receiver.Term} str-null) (<= (str.len (str-text {receiver.Term})) 1073741791))";
+                AddAssertion(gamma == "true" ? bound : $"(=> {gamma} {bound})", "StringAxiom", "string length bound", Location.None);
             }
             return direct;
         }
@@ -5591,7 +5599,12 @@ internal sealed partial class CfgSsaLowerer
     /// can have, and every overflow check would fail. (A string's <c>Length</c> is a property read, so it is covered too.)
     /// Returns true when nothing else needs assuming about <paramref name="value"/>.
     /// </summary>
-    private bool AssumeIntegralRange(SmtTypedTerm value, Location loc)
+    /// <param name="gamma">
+    /// The path condition where the value is read. A read value is real only there: a term computed from other values
+    /// (an inlined body, a field of an object built on that path) can be outside the range on other paths, so the
+    /// range is assumed only under it (#149). Inputs (parameters, fresh call results) are assumed with "true".
+    /// </param>
+    private bool AssumeIntegralRange(SmtTypedTerm value, Location loc, string gamma = "true")
     {
         // Inside a quantifier the term can mention the bound variable, which a top-level assertion cannot.
         if (_inQuantifierDepth > 0) return false;
@@ -5602,11 +5615,12 @@ internal sealed partial class CfgSsaLowerer
             return false;
         }
 
-        if (_rangeAssumed.Add(value.Term))
+        if (!_rangeAssumed.Contains(value.Term) && _rangeAssumed.Add(gamma == "true" ? value.Term : $"{gamma}\u0001{value.Term}"))
         {
+            // The interval is a shortcut for checks that already assume their operands are real values of their type.
             _termBounds[value.Term] = (min, max);
-            AddAssertion($"(and (>= {value.Term} {CalendarArithmetic.FormatBigInt(min)}) (<= {value.Term} {CalendarArithmetic.FormatBigInt(max)}))",
-                "TypeRange", $"{value.Type.Name} range", loc);
+            var range = $"(and (>= {value.Term} {CalendarArithmetic.FormatBigInt(min)}) (<= {value.Term} {CalendarArithmetic.FormatBigInt(max)}))";
+            AddAssertion(gamma == "true" ? range : $"(=> {gamma} {range})", "TypeRange", $"{value.Type.Name} range", loc);
         }
         return true;
     }
