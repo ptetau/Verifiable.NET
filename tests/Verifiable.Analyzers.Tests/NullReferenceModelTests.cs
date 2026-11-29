@@ -123,6 +123,24 @@ public class NullReferenceModelTests
             """, "VER102", single: false);
     }
 
+    [Theory]
+    [InlineData("if (xs is null) { foreach (var x in xs) n++; }")]
+    [InlineData("if (xs2 > 0) { foreach (var x in xs) n++; }")]
+    public async Task AForeachOverACollectionThatMayBeNullIsRefuted(string loop)
+    {
+        // A collection has no null case of its own: a possibly-null source is checked against the null constant, under
+        // the path condition, not by looking for its name there.
+        await Check($$"""
+            public static int Count(System.Collections.Immutable.ImmutableList<int>? xs, int xs2)
+            {
+                Spec.Ensures<int>(r => true);
+                var n = 0;
+                {{loop}}
+                return n;
+            }
+            """, "VER102", single: false);
+    }
+
     [Fact]
     public async Task AFieldReadThatMayMeetNullIsRefuted()
     {
