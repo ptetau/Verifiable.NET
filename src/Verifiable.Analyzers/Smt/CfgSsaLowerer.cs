@@ -346,6 +346,7 @@ internal sealed partial class CfgSsaLowerer
         var methodLoc = _method.Locations.FirstOrDefault() ?? Location.None;
         var entryEnv = new BlockEnv();
         _entryParamVars.Clear();
+        _cfg = cfg;
         // A void method's or constructor's postconditions are checked where its body ends, not where an initializer
         // or a primary constructor's base call (lowered with the constructor as its method) ends (#116).
         _checkVoidExit = _method.ReturnsVoid &&
@@ -998,14 +999,14 @@ internal sealed partial class CfgSsaLowerer
         {
             var edgeGamma = condBranchCond is not null ? CombineAnd(loopGamma, condBranchCond) : loopGamma;
             edgeGamma = AssumeMeasuresIfEntering(edgeGamma, condDest, header, loopBody, bodyEntryAssumptions);
-            DispatchLoopBodyEdge(header, condDest, edgeGamma, headerWorkEnv, header, loopBody, bodyIncoming, exit, loopInvs, decBeforeTerms);
+            DispatchLoopBodyEdge(header, condDest, edgeGamma, ThroughFinally(header.ConditionalSuccessor, edgeGamma, headerWorkEnv), header, loopBody, bodyIncoming, exit, loopInvs, decBeforeTerms);
         }
 
         if (fallDest is not null && header.FallThroughSuccessor?.Semantics == ControlFlowBranchSemantics.Regular)
         {
             var edgeGamma = fallBranchCond is not null ? CombineAnd(loopGamma, fallBranchCond) : loopGamma;
             edgeGamma = AssumeMeasuresIfEntering(edgeGamma, fallDest, header, loopBody, bodyEntryAssumptions);
-            DispatchLoopBodyEdge(header, fallDest, edgeGamma, headerWorkEnv, header, loopBody, bodyIncoming, exit, loopInvs, decBeforeTerms);
+            DispatchLoopBodyEdge(header, fallDest, edgeGamma, ThroughFinally(header.FallThroughSuccessor, edgeGamma, headerWorkEnv), header, loopBody, bodyIncoming, exit, loopInvs, decBeforeTerms);
         }
 
         var bodyOrder = ComputeSubgraphRpo(header, loopBody, backEdges);
@@ -1055,10 +1056,12 @@ internal sealed partial class CfgSsaLowerer
                     }
                 }
 
-                DispatchLoopBodyEdge(b, bCondDest, CombineAnd(bGamma, cTerm), bEnv, header, loopBody, bodyIncoming, exit, loopInvs, decBeforeTerms);
+                var bCondGamma = CombineAnd(bGamma, cTerm);
+                DispatchLoopBodyEdge(b, bCondDest, bCondGamma, ThroughFinally(b.ConditionalSuccessor, bCondGamma, bEnv), header, loopBody, bodyIncoming, exit, loopInvs, decBeforeTerms);
                 if (b.FallThroughSuccessor?.Destination is { } bFallDest)
                 {
-                    DispatchLoopBodyEdge(b, bFallDest, CombineAnd(bGamma, fTerm), bEnv, header, loopBody, bodyIncoming, exit, loopInvs, decBeforeTerms);
+                    var bFallGamma = CombineAnd(bGamma, fTerm);
+                    DispatchLoopBodyEdge(b, bFallDest, bFallGamma, ThroughFinally(b.FallThroughSuccessor, bFallGamma, bEnv), header, loopBody, bodyIncoming, exit, loopInvs, decBeforeTerms);
                 }
             }
             else if (b.FallThroughSuccessor?.Semantics == ControlFlowBranchSemantics.Return)
@@ -1070,7 +1073,7 @@ internal sealed partial class CfgSsaLowerer
             }
             else if (b.FallThroughSuccessor?.Destination is { } bFallOnly && b.FallThroughSuccessor.Semantics == ControlFlowBranchSemantics.Regular)
             {
-                DispatchLoopBodyEdge(b, bFallOnly, bGamma, bEnv, header, loopBody, bodyIncoming, exit, loopInvs, decBeforeTerms);
+                DispatchLoopBodyEdge(b, bFallOnly, bGamma, ThroughFinally(b.FallThroughSuccessor, bGamma, bEnv), header, loopBody, bodyIncoming, exit, loopInvs, decBeforeTerms);
             }
         }
     }
@@ -1212,23 +1215,26 @@ internal sealed partial class CfgSsaLowerer
                 }
             }
 
+            var condGamma = CombineAnd(gamma, condTerm);
+            var condEnv = ThroughFinally(block.ConditionalSuccessor, condGamma, env);
             if (condDest.Kind != BasicBlockKind.Exit)
             {
-                incoming[condDest].Add(new IncomingEdge(block, CombineAnd(gamma, condTerm), env.Clone()));
+                incoming[condDest].Add(new IncomingEdge(block, condGamma, condEnv.Clone()));
             }
             else
             {
-                VerifyVoidExit(CombineAnd(gamma, condTerm), env);
+                VerifyVoidExit(condGamma, condEnv);
             }
 
+            var fallGamma = CombineAnd(gamma, fallTerm);
             if (block.FallThroughSuccessor?.Destination is { Kind: not BasicBlockKind.Exit } fallDest &&
                 block.FallThroughSuccessor.Semantics == ControlFlowBranchSemantics.Regular)
             {
-                incoming[fallDest].Add(new IncomingEdge(block, CombineAnd(gamma, fallTerm), env.Clone()));
+                incoming[fallDest].Add(new IncomingEdge(block, fallGamma, ThroughFinally(block.FallThroughSuccessor, fallGamma, env).Clone()));
             }
             else if (block.FallThroughSuccessor is { Destination.Kind: BasicBlockKind.Exit, Semantics: ControlFlowBranchSemantics.Regular or ControlFlowBranchSemantics.Return })
             {
-                VerifyVoidExit(CombineAnd(gamma, fallTerm), env);
+                VerifyVoidExit(fallGamma, ThroughFinally(block.FallThroughSuccessor, fallGamma, env));
             }
             return;
         }
@@ -1247,11 +1253,11 @@ internal sealed partial class CfgSsaLowerer
         if (block.FallThroughSuccessor?.Destination is { Kind: not BasicBlockKind.Exit } next &&
             block.FallThroughSuccessor.Semantics == ControlFlowBranchSemantics.Regular)
         {
-            incoming[next].Add(new IncomingEdge(block, gamma, env.Clone()));
+            incoming[next].Add(new IncomingEdge(block, gamma, ThroughFinally(block.FallThroughSuccessor, gamma, env).Clone()));
         }
         else if (block.FallThroughSuccessor is { Destination.Kind: BasicBlockKind.Exit, Semantics: ControlFlowBranchSemantics.Regular })
         {
-            VerifyVoidExit(gamma, env);
+            VerifyVoidExit(gamma, ThroughFinally(block.FallThroughSuccessor, gamma, env));
         }
     }
 
@@ -1259,11 +1265,13 @@ internal sealed partial class CfgSsaLowerer
     {
         if (block.BranchValue is null)
         {
-            VerifyVoidExit(gamma, env);
+            VerifyVoidExit(gamma, ThroughFinally(block.FallThroughSuccessor, gamma, env));
             return;
         }
 
+        // The value is evaluated before the finally blocks the return runs (a using's Dispose), the postconditions after.
         var retTerm = LowerExpression(block.BranchValue, gamma, env);
+        env = ThroughFinally(block.FallThroughSuccessor, gamma, env);
         var retLoc = block.BranchValue.Syntax.GetLocation();
         if (_queryAssertOp is not null)
         {
