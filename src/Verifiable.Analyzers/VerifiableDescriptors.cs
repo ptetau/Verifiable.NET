@@ -522,6 +522,10 @@ internal static class VerifiableDescriptors
                 $"A delegate type (`{subject}`) cannot be used as a parameter, field, property, return type or local in a `[Verifiable]` cage.",
                 "A delegate holds code the prover cannot see, so nothing can be proved about what calling it does.",
                 "Pass the data instead, call a concrete `[Verifiable]` method directly, or dispatch over a closed union / enum with `switch`."),
+            "VER006_UnmodelledNumeric" => (
+                $"The numeric type `{subject}` cannot be used in a `[Verifiable]` cage: the prover has no model of it.",
+                "`nint` and `nuint` are 32 or 64 bits depending on the platform, and `Int128`, `UInt128`, `Half` and `BigInteger` are library structs whose operators would otherwise be read as plain integer arithmetic, so a proof about them could be wrong.",
+                "Use `int`, `long`, `uint`, `ulong` or `decimal` in verified code, and convert at an `[Unverifiable]` boundary."),
             "VER006_Delegate" => (
                 "Invoking an opaque delegate crosses out of the verified closed world.",
                 "Z3 cannot know what arbitrary side effects or return values an unanalyzed delegate might produce.",

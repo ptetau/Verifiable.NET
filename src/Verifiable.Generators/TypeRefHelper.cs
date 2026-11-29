@@ -21,6 +21,8 @@ internal static class TypeRefHelper
     public const string VerifiableAttributeMetadataName = "Verifiable.Contracts.VerifiableAttribute";
     public const string UnverifiableAttributeMetadataName = "Verifiable.Contracts.UnverifiableAttribute";
     public const string PureAxiomAttributeMetadataName = "Verifiable.Contracts.PureAxiomAttribute";
+    public const string CheckedArithmeticAttributeMetadataName = "Verifiable.Contracts.CheckedArithmeticAttribute";
+    public const string UncheckedArithmeticAttributeMetadataName = "Verifiable.Contracts.UncheckedArithmeticAttribute";
     public const string MapToAttributeMetadataName = "Verifiable.Contracts.MapToAttribute";
     public const string ContractMetadataAttributeMetadataName = "Verifiable.Contracts.VerifiableContractMetadataAttribute";
     public const string GeneratedRegexAttributeMetadataName = "System.Text.RegularExpressions.GeneratedRegexAttribute";
