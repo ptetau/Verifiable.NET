@@ -409,6 +409,17 @@ internal sealed partial class CfgSsaLowerer
             _errors.Add(err);
         }
 
+        // An iterator's postcondition is about the sequence it yields, which the model does not build: each
+        // `yield return` hands out one item and `yield break` ends the sequence, so nothing would check it (#151).
+        if (IsIterator(_method))
+        {
+            foreach (var ens in _currentSpecs.Ensures)
+            {
+                _errors.Add((ens.DisplayText, ens.Location,
+                    "A postcondition on an iterator (a method with 'yield return' or 'yield break') is not checked: it is about the sequence the iterator yields, which the prover does not build. Return an ImmutableArray<T> built in the method instead, or state the facts as preconditions of the code that uses the items."));
+            }
+        }
+
         // Method Spec.Requires / Spec.RequiresWhen entry assumptions
         foreach (var req in _currentSpecs.Requires)
         {
