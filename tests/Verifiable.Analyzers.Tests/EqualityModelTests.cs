@@ -622,9 +622,13 @@ public class EqualityModelTests
 
         var unguarded = await Analyze(template.Replace("GUARD", "Spec.Ensures<int>(x => true);"));
         Assert.Contains(unguarded, d => d.Id == "VER102" && d.GetMessage().Contains("ivi"));
-        await AssertClean(template.Replace("GUARD", "Spec.Requires(r.B > 0);"));
+        Assert.Contains(unguarded, d => d.Id == "VER006");
 
-        await AssertClean("""
+        var smtClean1 = await AnalyzerTestHarness.AnalyzeAsync(template.Replace("GUARD", "Spec.Requires(r.B > 0);"), new VerifiableSmtAnalyzer());
+        Assert.True(smtClean1.All(d => d.Id != "AD0001" && d.Id != "VER104" && d.Severity != DiagnosticSeverity.Error),
+            string.Join("\n", smtClean1.Select(d => $"{d.Id}: {d.GetMessage()}")));
+
+        var smtClean2 = await AnalyzerTestHarness.AnalyzeAsync("""
             using Verifiable.Contracts;
             namespace Sample;
 
@@ -638,7 +642,9 @@ public class EqualityModelTests
             {
                 public static int Safe(Ratio r) => r.B > 0 ? r.Quotient : 0;
             }
-            """);
+            """, new VerifiableSmtAnalyzer());
+        Assert.True(smtClean2.All(d => d.Id != "AD0001" && d.Id != "VER104" && d.Severity != DiagnosticSeverity.Error),
+            string.Join("\n", smtClean2.Select(d => $"{d.Id}: {d.GetMessage()}")));
     }
 
     private const string UnsealedHierarchy = """

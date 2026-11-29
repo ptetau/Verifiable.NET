@@ -324,13 +324,28 @@ internal sealed partial class CfgSsaLowerer
 
             foreach (var op in body.DescendantsAndSelf())
             {
-                if (op is IInvocationOperation inv &&
-                    inv.TargetMethod.ContainingType?.ToDisplayString() != VerifiableSymbolHelpers.SpecTypeName &&
-                    !IsInsideSpecCall(inv) &&
-                    inv.TargetMethod.OriginalDefinition is { } target &&
-                    !target.DeclaringSyntaxReferences.IsDefaultOrEmpty)
+                if (IsInsideSpecCall(op))
                 {
-                    called.Add(target);
+                    continue;
+                }
+
+                IMethodSymbol? target = op switch
+                {
+                    IInvocationOperation inv when inv.TargetMethod.ContainingType?.ToDisplayString() != VerifiableSymbolHelpers.SpecTypeName => inv.TargetMethod,
+                    IPropertyReferenceOperation prop => prop.Property.GetMethod,
+                    IBinaryOperation bin => bin.OperatorMethod,
+                    IUnaryOperation un => un.OperatorMethod,
+                    IConversionOperation conv => conv.OperatorMethod,
+                    ICompoundAssignmentOperation ca => ca.OperatorMethod,
+                    IIncrementOrDecrementOperation inc => inc.OperatorMethod,
+                    IObjectCreationOperation obj => obj.Constructor,
+                    _ => null
+                };
+
+                if (target?.OriginalDefinition is { } orig &&
+                    !orig.DeclaringSyntaxReferences.IsDefaultOrEmpty)
+                {
+                    called.Add(orig);
                 }
             }
         }

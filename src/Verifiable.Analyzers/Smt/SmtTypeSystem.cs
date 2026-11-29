@@ -794,11 +794,6 @@ internal sealed class SmtTypeSystem
             return IsCompilerStoredMetadataProperty(prop);
         }
 
-        if (ctorParamNames.Contains(prop.Name))
-        {
-            return true;
-        }
-
         foreach (var synRef in prop.DeclaringSyntaxReferences)
         {
             var syn = synRef.GetSyntax();
