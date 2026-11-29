@@ -305,17 +305,7 @@ internal sealed partial class CfgSsaLowerer
         return $"(str.from_code {idx})";
     }
 
-    private static IOperation GetOrderedArgOp(IInvocationOperation inv, int ordinal)
-    {
-        foreach (var arg in inv.Arguments)
-        {
-            if (arg.Parameter?.Ordinal == ordinal)
-            {
-                return arg.Value;
-            }
-        }
-        return inv.Arguments[ordinal].Value;
-    }
+    private static IOperation GetOrderedArgOp(IInvocationOperation inv, int ordinal) => ArgumentFor(inv.Arguments, ordinal).Value;
 
     private static bool TryExtractBoundedJoinElements(
         IOperation valuesOp,
@@ -382,7 +372,7 @@ internal sealed partial class CfgSsaLowerer
                 {
                     return TryExtractBoundedJoinElements(inv.Arguments[0].Value, out elements, out error);
                 }
-                foreach (var arg in inv.Arguments)
+                foreach (var arg in ArgumentsByParameter(inv.Arguments))
                 {
                     elements.Add(arg.Value);
                 }

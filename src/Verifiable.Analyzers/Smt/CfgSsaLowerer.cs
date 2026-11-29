@@ -3061,6 +3061,18 @@ internal sealed partial class CfgSsaLowerer
             return new SmtTypedTerm(_types.GetDefaultTerm(targetType), targetType);
         }
 
+        // The arguments are evaluated once, in the order they are written, and then bound to the parameters by
+        // name (#151): before the constructor body, which LowerSourceConstructor follows with these values.
+        var ctorArgs = new SmtTypedTerm?[objCreate.Constructor?.Parameters.Length ?? 0];
+        foreach (var arg in objCreate.Arguments)
+        {
+            if (arg.Parameter is not null)
+            {
+                var v = LowerExpression(arg.Value, gamma, env, emitObligations, inlineDepth);
+                if (arg.Parameter.Ordinal < ctorArgs.Length) ctorArgs[arg.Parameter.Ordinal] = _translator.ConvertTo(v, arg.Parameter.Type);
+            }
+        }
+
         Dictionary<string, SmtTypedTerm>? ctorFields = null;
         if (!InitializerProjection.IsSupportedProjection(objCreate, _types, _compilation, out var projErr))
         {
@@ -3072,7 +3084,7 @@ internal sealed partial class CfgSsaLowerer
             if (UnmodeledConstructionReason(objCreate) is { } unmodeled)
             {
                 // User code (a constructor body, a property initializer): lower it, or refuse (see CfgSsaLowerer.Equality.cs).
-                ctorFields = LowerSourceConstructor(objCreate, comp!, unmodeled, gamma, env, emitObligations, inlineDepth);
+                ctorFields = LowerSourceConstructor(objCreate, comp!, unmodeled, ctorArgs, gamma, emitObligations, inlineDepth);
             }
         }
 
@@ -3081,22 +3093,16 @@ internal sealed partial class CfgSsaLowerer
             !VerifiableSymbolHelpers.IsConstrainedStruct(targetType) &&
             targetType.ContainingNamespace?.ToDisplayString() != "Verifiable.Contracts";
         var argMap = ctorFields ?? new Dictionary<string, SmtTypedTerm>(StringComparer.OrdinalIgnoreCase);
-        var ctorArgs = new SmtTypedTerm?[objCreate.Constructor?.Parameters.Length ?? 0];
         // With an explicit constructor body, LowerSourceConstructor has already bound the fields (and checked the
-        // constructor's Spec.Requires). The arguments are still lowered here so their validity can be checked.
-        foreach (var arg in objCreate.Arguments)
+        // constructor's Spec.Requires). Otherwise each field takes the argument of its parameter.
+        if (ctorFields is null && !isForeign && objCreate.Constructor is { } pc)
         {
-            if (arg.Parameter is not null)
+            foreach (var p in pc.Parameters)
             {
-                var v = LowerExpression(arg.Value, gamma, env, emitObligations, inlineDepth);
-                var converted = _translator.ConvertTo(v, arg.Parameter.Type);
-                if (ctorFields is null && !isForeign)
+                if (p.Ordinal < ctorArgs.Length && ctorArgs[p.Ordinal] is { } converted)
                 {
-                    argMap[objCreate.Constructor is { } pc && InitializerProjection.IsPrimaryNonRecordConstructor(pc)
-                        ? InitializerProjection.CapturedFieldPrefix + arg.Parameter.Name
-                        : arg.Parameter.Name] = converted;
+                    argMap[InitializerProjection.IsPrimaryNonRecordConstructor(pc) ? InitializerProjection.CapturedFieldPrefix + p.Name : p.Name] = converted;
                 }
-                if (arg.Parameter.Ordinal < ctorArgs.Length) ctorArgs[arg.Parameter.Ordinal] = converted;
             }
         }
 
@@ -5153,14 +5159,14 @@ internal sealed partial class CfgSsaLowerer
                     obj.Type?.OriginalDefinition.ToDisplayString() == "System.Text.RegularExpressions.Regex" &&
                     obj.Arguments.Length is 1 or 2)
                 {
-                    var pat = ExtractConstantStringArg(obj.Arguments[0].Value);
+                    var pat = ExtractConstantStringArg(ArgumentFor(obj.Arguments, 0).Value);
                     if (pat is null)
                     {
                         error = $"Static Regex field '{field.Name}' pattern must be a compile-time constant string.";
                         return false;
                     }
                     pattern = pat;
-                    if (obj.Arguments.Length == 2 && !TryGetConstantInt(obj.Arguments[1].Value, out options))
+                    if (obj.Arguments.Length == 2 && !TryGetConstantInt(ArgumentFor(obj.Arguments, 1).Value, out options))
                     {
                         error = $"Static Regex field '{field.Name}' options must be a compile-time constant.";
                         return false;
@@ -5254,7 +5260,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         // Fixed-arity overloads: ImmutableArray.Create(a), Create(a, b), Create(a, b, c), Create(a, b, c, d)
-        foreach (var arg in inv.Arguments.OrderBy(a => a.Parameter?.Ordinal ?? 0))
+        foreach (var arg in ArgumentsByParameter(inv.Arguments))
         {
             elements.Add(arg.Value);
         }

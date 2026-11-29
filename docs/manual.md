@@ -203,6 +203,8 @@ The contract statements (`Spec.Requires`, `Spec.RequiresWhen`, `Spec.Ensures`, `
 
 **A write inside `?:`, `&&`, `||` or `??` happens only on its path.** Where the prover follows a constructor's body at `new` (`A = flag ? (x = 10) : 0; B = x;`), an assignment or `++` inside one arm of `?:`, or on the right of `&&`, `||` or `??`, changes the variable only when that operand runs. Before #151 it was applied on every path, so `B == 10` was proved when `flag` was false.
 
+**Named arguments bind by name.** Arguments are evaluated in the order they are written and then bound to their parameters by name, for every call: methods, constructors (including a constructor body the prover follows) and the framework calls it models, such as `new DateOnly(year: 2024, day: 1, month: 2)` (1 February) or `ImmutableArray.Create(item2: "B", item1: "A")` (`["A", "B"]`). Where a modelled framework call reads its arguments by parameter, named arguments written out of order of which one assigns a variable (`new TimeSpan(seconds: s++, hours: 0, minutes: s)`) are `VER101`: assign the value to a local first. Before #151, some of these calls read the arguments by position, and a followed constructor evaluated them twice.
+
 ### Proving loops (`Spec.LoopInvariant` & `Spec.Decreases`)
 
 **Problem:** Loops can loop forever or drift out of bounds unless you state what stays true each step and why the loop must stop.
