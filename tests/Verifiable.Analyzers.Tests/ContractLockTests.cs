@@ -551,4 +551,32 @@ public sealed class ContractLockTests
     [InlineData("T:Sample.Range", "    [Inv(\"Small.\")]", "    [Inv(\"Big.\")]\n    public bool Big => Hi > 1000;\n\n    [Inv(\"Small.\")]")]
     public void AnAliasedConstraintAttribute_IsPartOfTheTypesContract(string id, string from, string to) =>
         AssertChanges(AliasedAttributeSource, id, from, to);
+
+    // Item 2: [GeneratedCode] takes a member out of [assembly: Verifiable], so it changes whether the contract is proved.
+    private static readonly string GeneratedCodeSource = """
+        using System.CodeDom.Compiler;
+        using Verifiable.Contracts;
+
+        [assembly: Verifiable]
+
+        namespace Sample;
+
+        public static class Rules
+        {
+            public static int Book(int start, int end)
+            {
+                Spec.Requires(start >= 0 && start < end, "A booking ends after it starts.");
+                Spec.Ensures<int>(r => r > 0, "The span is positive.");
+                return end - start;
+            }
+        }
+        """.ReplaceLineEndings("\n");
+
+    [Theory]
+    [InlineData("    public static int Book", "    [GeneratedCode(\"x\", \"1\")]\n    public static int Book")]
+    [InlineData("public static class Rules", "[GeneratedCode(\"x\", \"1\")]\npublic static class Rules")]
+    [InlineData("public static class Rules", "[Unverifiable]\npublic static class Rules")]
+    [InlineData("[assembly: Verifiable]", "[assembly: VerifiableCandidate]")]
+    public void AnAttributeThatChangesWhetherTheMemberIsVerified_ChangesTheHash(string from, string to) =>
+        AssertChanges(GeneratedCodeSource, UsingBookId, from, to);
 }

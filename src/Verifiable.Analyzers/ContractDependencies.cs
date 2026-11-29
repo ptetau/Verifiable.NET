@@ -18,8 +18,9 @@ namespace Verifiable.Analyzers;
 /// <remarks>
 /// <list type="bullet">
 /// <item>Attributes: every <c>Verifiable.Contracts</c> attribute (and <c>[GeneratedRegex]</c>) on the member and its
-/// return value; <c>[Verifiable]</c>, <c>[Unverifiable]</c>, <c>[VerifiableCandidate]</c>, <c>[CheckedArithmetic]</c> and
-/// <c>[UncheckedArithmetic]</c> on each containing type and on the assembly. They are read from symbols, so an attribute
+/// return value; <c>[Verifiable]</c>, <c>[Unverifiable]</c>, <c>[VerifiableCandidate]</c>, <c>[CheckedArithmetic]</c>,
+/// <c>[UncheckedArithmetic]</c> and <c>[GeneratedCode]</c> (which decide whether and how the member is proved) on the member,
+/// each containing type and the assembly. They are read from symbols, so an attribute
 /// on another part of a partial declaration counts.</item>
 /// <item>A method, operator or constructor declared in this project's source that the contract (or a helper) refers to:
 /// its signature, leading <c>Spec.*</c> block and attributes as above, and, when it has the single-return shape the prover
@@ -45,6 +46,8 @@ internal static class ContractDependencies
         VerifiableSymbolHelpers.VerifiableCandidateAttr,
         VerifiableSymbolHelpers.CheckedArithmeticAttr,
         VerifiableSymbolHelpers.UncheckedArithmeticAttr,
+        // `[GeneratedCode]` takes code out of `[assembly: Verifiable]` (VerifiableSymbolHelpers.GetScope).
+        VerifiableSymbolHelpers.GeneratedCodeAttr,
     };
 
     private const string ValueTableAttr = "Verifiable.Contracts.ValueTableAttribute";
@@ -408,7 +411,8 @@ internal static class ContractDependencies
         foreach (var a in own.Where(IsHandWritten))
         {
             var name = a.AttributeClass?.OriginalDefinition.ToDisplayString() ?? string.Empty;
-            if (name.StartsWith("Verifiable.Contracts.", StringComparison.Ordinal) || name == VerifiableSymbolHelpers.GeneratedRegexAttr)
+            if (name.StartsWith("Verifiable.Contracts.", StringComparison.Ordinal) || name == VerifiableSymbolHelpers.GeneratedRegexAttr ||
+                ScopeAttributes.Contains(name))
             {
                 yield return "member:" + FormatAttribute(a);
             }
