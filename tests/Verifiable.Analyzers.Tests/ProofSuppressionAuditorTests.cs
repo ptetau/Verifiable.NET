@@ -258,7 +258,7 @@ public sealed class ProofSuppressionAuditorTests
     {
         var diagnostics = await RunAsync(
             FailingProof,
-            configs: [(".editorconfig", "root = true\n[*.cs]\ndotnet_analyzer_diagnostic.severity = none\ndotnet_diagnostic.VER102.severity = error\ndotnet_diagnostic.VER107.severity = warning\n")],
+            configs: [(".editorconfig", "root = true\n[*.cs]\ndotnet_analyzer_diagnostic.severity = none\ndotnet_diagnostic.VER102.severity = error\ndotnet_diagnostic.VER107.severity = error\n")],
             prove: true);
 
         Assert.Contains(diagnostics, d => d.Id == "VER102" && d.Severity == DiagnosticSeverity.Error);
@@ -406,7 +406,7 @@ public sealed class ProofSuppressionAuditorTests
 
         (string, string)[] configs =
         [
-            (".editorconfig", "root = true\n[*.cs]\ndotnet_diagnostic.VER104.severity = none\ndotnet_analyzer_diagnostic.severity = none\ndotnet_diagnostic.VER107.severity = warning\n"),
+            (".editorconfig", "root = true\n[*.cs]\ndotnet_diagnostic.VER104.severity = none\ndotnet_analyzer_diagnostic.severity = none\ndotnet_diagnostic.VER107.severity = error\n"),
             (".globalconfig", "is_global = true\ndotnet_diagnostic.VER105.severity = none\n")
         ];
         var noWarn = new Dictionary<string, ReportDiagnostic> { ["VER102"] = ReportDiagnostic.Suppress };
@@ -672,5 +672,66 @@ public sealed class ProofSuppressionAuditorTests
         Assert.NotEmpty(descriptors);
         Assert.All(descriptors, d => Assert.Equal(ProofSuppressionAuditor.ProofCategory, d.Category));
         Assert.NotEqual(ProofSuppressionAuditor.ProofCategory, ProofSuppressionAuditor.ProofCheckWeakened.Category);
+    }
+
+    // ---- #146: ways around the audit ----
+
+    [Theory]
+    [InlineData("warning")]
+    [InlineData("suggestion")]
+    public async Task LoweringTheAuditItself_IsReported(string severity)
+    {
+        // VER107 is an error; as a warning it no longer stops a build with weakened proofs (VerifiableAllowWeakenedProofs
+        // is the visible way to do that).
+        var diagnostics = await RunAsync(
+            "#pragma warning disable VER102\n" + FailingProof,
+            configs: [(".editorconfig", $"root = true\n[*.cs]\ndotnet_diagnostic.VER107.severity = {severity}\n")]);
+
+        Assert.Contains(Audits(diagnostics), d => FirstLine(d).Contains($"dotnet_diagnostic.VER107.severity = {severity}", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("Aaa.cs", "Zzz.cs")]
+    [InlineData("Zzz.cs", "Aaa.cs")]
+    public async Task ACategorySetting_IsJudgedPerFile_NotByOneSample(string guarded, string open)
+    {
+        // Both files get the same category setting; only `guarded` sets VER102 back to error. The setting still lowers
+        // VER102 in `open`, whichever file comes first.
+        var diagnostics = await RunFilesAsync(
+            [(guarded, FailingProof), (open, FailingProof.Replace("Ledger", "Other"))],
+            configs: [(".editorconfig",
+                "root = true\n[*.cs]\ndotnet_analyzer_diagnostic.category-Verifiable.SMT.severity = none\n" +
+                $"[{guarded}]\ndotnet_diagnostic.VER102.severity = error\n")],
+            prove: true);
+
+        Assert.Contains(diagnostics, d => d.Id == "VER102" && d.IsSuppressed is false && d.Location.SourceTree?.FilePath.EndsWith(guarded) == true);
+        Assert.Contains(Audits(diagnostics), d => FirstLine(d).Contains("VER102", StringComparison.Ordinal) && FirstLine(d).Contains(open, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AnInvalidCategoryValue_DoesNotShieldFromTheAllAnalyzersSetting()
+    {
+        // Roslyn ignores a category value it cannot read, so the all-analyzers setting applies.
+        var diagnostics = await RunAsync(
+            FailingProof,
+            configs: [(".editorconfig",
+                "root = true\n[*.cs]\ndotnet_analyzer_diagnostic.category-Verifiable.SMT.severity = bogus\ndotnet_analyzer_diagnostic.severity = none\ndotnet_diagnostic.VER107.severity = error\n")],
+            prove: true);
+
+        Assert.DoesNotContain(diagnostics, d => d.Id == "VER102" && d.Severity == DiagnosticSeverity.Error);
+        Assert.Contains(Audits(diagnostics), d => FirstLine(d).Contains("VER102", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AnIdSettingOfDefault_DoesNotShieldFromACategorySetting()
+    {
+        var diagnostics = await RunAsync(
+            FailingProof,
+            configs: [(".editorconfig",
+                "root = true\n[*.cs]\ndotnet_analyzer_diagnostic.category-Verifiable.SMT.severity = none\ndotnet_diagnostic.VER102.severity = default\n")],
+            prove: true);
+
+        var hidden = !diagnostics.Any(d => d.Id == "VER102" && d.Severity == DiagnosticSeverity.Error && !d.IsSuppressed);
+        Assert.Equal(hidden, Audits(diagnostics).Any(d => FirstLine(d).Contains("VER102", StringComparison.Ordinal)));
     }
 }

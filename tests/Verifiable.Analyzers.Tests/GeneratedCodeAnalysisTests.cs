@@ -130,8 +130,39 @@ public class GeneratedCodeAnalysisTests
     [InlineData("", false)]
     public void OnlyTheVerifiableGeneratorsOutputIsRecognised(string path, bool expected)
     {
-        var tree = CSharpSyntaxTree.ParseText("class C { }", path: path);
-        Assert.Equal(expected, VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(tree));
+        // The path decides with a valid marker; without one no path is enough (#146).
+        var stamped = CSharpSyntaxTree.ParseText(Verifiable.Shared.GeneratorOutputMarker.Stamp("class C { }"), path: path);
+        Assert.Equal(expected, VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(stamped));
+        Assert.False(VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(CSharpSyntaxTree.ParseText("class C { }", path: path)));
+    }
+
+    private const string SpoofedPath = "/repo/obj/generated/Verifiable.Generators/Verifiable.Generators.TypeAliasGenerator/Fees.Refined.g.cs";
+
+    [Fact]
+    public async Task AHandWrittenFileAtAGeneratorsPath_IsProved()
+    {
+        // Issue #146 (6): before, the path alone left the file out of every analyzer, the audit and the lock.
+        var diags = await Analyze(SpoofedPath, FalseFee);
+        Assert.Contains(diags, d => d.Id == "VER102");
+    }
+
+    [Fact]
+    public async Task GeneratedCodeCopiedAndEdited_IsProved()
+    {
+        // A marker copied from real output does not match text that was changed after it.
+        var stamped = Verifiable.Shared.GeneratorOutputMarker.Stamp(FalseFee.Replace("r >= 0", "r >= 1"));
+        var edited = stamped.Replace("r >= 1", "r >= 0");
+        var diags = await Analyze(SpoofedPath, edited);
+        Assert.Contains(diags, d => d.Id == "VER102");
+    }
+
+    [Fact]
+    public async Task APragmaInAHandWrittenFileAtAGeneratorsPath_IsAudited()
+    {
+        var diags = await AnalyzerTestHarness.AnalyzeSourcesAsync(
+            [(SpoofedPath, "#pragma warning disable VER102\n" + FalseFee)],
+            new VerifiableSmtAnalyzer(), new ProofSuppressionAuditor());
+        Assert.Contains(diags, d => d.Id == "VER107");
     }
 
     [Fact]

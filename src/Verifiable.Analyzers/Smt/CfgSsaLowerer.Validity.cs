@@ -35,13 +35,23 @@ internal sealed partial class CfgSsaLowerer
     private int _validityNesting;
     private const int MaxValidityNesting = 3;
 
-    /// <summary>True when a value of this type is assumed to satisfy a validity rule somewhere inside it.</summary>
+    /// <summary>
+    /// True when a value of this type is assumed to satisfy a validity rule somewhere inside it. This walks the same parts
+    /// as <c>EmitTypeAssumptionsCore</c> (nullable payloads, sequence elements, dictionary values, Result payloads, the
+    /// fields of a record, struct or tuple, generic or not), so that every rule assumed of a value is also checked where
+    /// the value is handed on (#145).
+    /// </summary>
     private bool HasValidityRule(ITypeSymbol type, HashSet<ITypeSymbol>? visited = null)
     {
         visited ??= new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
         if (!visited.Add(type)) return false;
 
-        if (SmtTypeSystem.HasAnyInvariants(type) || HasAnyClosedEnum(type)) return true;
+        if (SmtTypeSystem.TryGetConstrainedUnderlying(type, out _) ||
+            SmtTypeSystem.GetInvariantMembers(type).Count > 0 ||
+            IsClosedEnum(type, out _, out _))
+        {
+            return true;
+        }
 
         if (_types.TryGetNullableInfo(type, out _, out _, out var inner))
         {
@@ -53,13 +63,18 @@ internal sealed partial class CfgSsaLowerer
             return HasValidityRule(elem!, visited);
         }
 
+        if (_types.TryGetDictionaryInfo(type, out _, out _, out _, out var valType))
+        {
+            return HasValidityRule(valType!, visited);
+        }
+
         if (type is INamedTypeSymbol named &&
             named.OriginalDefinition.ToDisplayString() == "Verifiable.Contracts.Result<T, TError>")
         {
             return HasValidityRule(named.TypeArguments[0], visited);
         }
 
-        return false;
+        return _types.TryGetComposite(type, out var comp) && comp!.Fields.Any(f => HasValidityRule(f.Type, visited));
     }
 
     /// <summary>
@@ -90,6 +105,15 @@ internal sealed partial class CfgSsaLowerer
             return true;
         }
 
+        if (_types.TryGetDictionaryInfo(value.Type, out _, out var dictId, out var keyType, out var valType))
+        {
+            if (HasValidityRule(valType!))
+            {
+                EmitDictionaryValueValidity(value, dictId, keyType!, valType!, gamma, loc);
+            }
+            return true;
+        }
+
         if (value.Type is INamedTypeSymbol named &&
             named.OriginalDefinition.ToDisplayString() == "Verifiable.Contracts.Result<T, TError>" &&
             _types.TryGetComposite(named, out var resComp))
@@ -111,24 +135,45 @@ internal sealed partial class CfgSsaLowerer
 
     private void EmitSequenceElementValidity(SmtTypedTerm seq, int seqId, ITypeSymbol elemType, string gamma, Location loc)
     {
-        if (_validityNesting >= MaxValidityNesting) return;
         var idx = $"__ver_vi_{++_quantifierCounter}";
-        var elem = new SmtTypedTerm($"(select (seq_elems_{seqId} {seq.Term}) {idx})", elemType);
-        var inRange = $"(and (>= {idx} 0) (< {idx} (seq_count_{seqId} {seq.Term})))";
+        EmitQuantifiedValidity(seq, idx, "Int",
+            new SmtTypedTerm($"(select (seq_elems_{seqId} {seq.Term}) {idx})", elemType),
+            $"(and (>= {idx} 0) (< {idx} (seq_count_{seqId} {seq.Term})))",
+            gamma, loc,
+            $"every element of the {seq.Type.Name} is valid",
+            $"Every element of a {seq.Type.Name} must satisfy the validity rules of its element type, because callers assume them.");
+    }
+
+    private void EmitDictionaryValueValidity(SmtTypedTerm dict, int dictId, ITypeSymbol keyType, ITypeSymbol valType, string gamma, Location loc)
+    {
+        var key = $"__ver_vk_{++_quantifierCounter}";
+        EmitQuantifiedValidity(dict, key, _types.GetSort(keyType),
+            new SmtTypedTerm($"(select (map_data_{dictId} {dict.Term}) {key})", valType),
+            $"(select (map_has_{dictId} {dict.Term}) {key})",
+            gamma, loc,
+            $"every value of the {dict.Type.Name} is valid",
+            $"Every value of a {dict.Type.Name} must satisfy the validity rules of its value type, because callers assume them.");
+    }
+
+    /// <summary>The validity rules of <paramref name="elem"/> hold for every <paramref name="binder"/> in <paramref name="inRange"/>.</summary>
+    private void EmitQuantifiedValidity(SmtTypedTerm container, string binder, string binderSort, SmtTypedTerm elem, string inRange,
+        string gamma, Location loc, string description, string reason)
+    {
+        if (_validityNesting >= MaxValidityNesting) return;
 
         var collected = new List<string>();
         var prevObligations = _quantifierObligations;
         _quantifierObligations = collected;
         _inQuantifierDepth++;
         _validityNesting++;
-        _binderSorts[idx] = "Int";
+        _binderSorts[binder] = binderSort;
         try
         {
             EmitValueInvariantObligations(elem, "true", loc);
         }
         finally
         {
-            _binderSorts.Remove(idx);
+            _binderSorts.Remove(binder);
             _validityNesting--;
             _inQuantifierDepth--;
             _quantifierObligations = prevObligations;
@@ -140,11 +185,11 @@ internal sealed partial class CfgSsaLowerer
         var obligationCount = _obligations.Count;
         AddValidityObligation(
             "TypeInvariant",
-            $"every element of the {seq.Type.Name} is valid",
+            description,
             loc,
             gamma,
-            $"(forall (({idx} Int)) (=> {inRange} {body}))",
-            $"Every element of a {seq.Type.Name} must satisfy the validity rules of its element type, because callers assume them.");
+            $"(forall (({binder} {binderSort})) (=> {inRange} {body}))",
+            reason);
 
         if (_obligations.Count != obligationCount)
         {
@@ -181,12 +226,28 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private void EmitSequenceElementAssumptions(SmtTypedTerm seq, int seqId, ITypeSymbol elemType, string? guardCond, Location loc)
     {
-        if (!HasValidityRule(elemType) || _validityNesting >= MaxValidityNesting) return;
-
+        if (!HasValidityRule(elemType)) return;
         var idx = $"__ver_va_{++_quantifierCounter}";
-        var elem = new SmtTypedTerm($"(select (seq_elems_{seqId} {seq.Term}) {idx})", elemType);
         var inRange = $"(and (>= {idx} 0) (< {idx} (seq_count_{seqId} {seq.Term})))";
-        var guard = guardCond is null ? inRange : CombineAnd(guardCond, inRange);
+        EmitQuantifiedAssumptions(seq, idx, "Int",
+            new SmtTypedTerm($"(select (seq_elems_{seqId} {seq.Term}) {idx})", elemType),
+            guardCond is null ? inRange : CombineAnd(guardCond, inRange), loc);
+    }
+
+    /// <summary>Mirror of <see cref="EmitDictionaryValueValidity"/>: every value of a dictionary that enters from outside is valid.</summary>
+    private void EmitDictionaryValueAssumptions(SmtTypedTerm dict, int dictId, ITypeSymbol keyType, ITypeSymbol valType, string? guardCond, Location loc)
+    {
+        if (!HasValidityRule(valType)) return;
+        var key = $"__ver_vka_{++_quantifierCounter}";
+        var present = $"(select (map_has_{dictId} {dict.Term}) {key})";
+        EmitQuantifiedAssumptions(dict, key, _types.GetSort(keyType),
+            new SmtTypedTerm($"(select (map_data_{dictId} {dict.Term}) {key})", valType),
+            guardCond is null ? present : CombineAnd(guardCond, present), loc);
+    }
+
+    private void EmitQuantifiedAssumptions(SmtTypedTerm container, string binder, string binderSort, SmtTypedTerm elem, string guard, Location loc)
+    {
+        if (_validityNesting >= MaxValidityNesting) return;
 
         var outermost = _assertionBinders.Count == 0;
         var assertionMark = _assertions.Count;
@@ -195,18 +256,18 @@ internal sealed partial class CfgSsaLowerer
         var errorMark = _errors.Count;
         var prevObligations = _quantifierObligations;
         _quantifierObligations = new List<string>();
-        _assertionBinders.Add(idx);
+        _assertionBinders.Add(binder);
         _assertionPatterns.Add(elem.Term);
         _inQuantifierDepth++;
         _validityNesting++;
-        _binderSorts[idx] = "Int";
+        _binderSorts[binder] = binderSort;
         try
         {
             EmitOnDemandElementAssumptions(guard, elem, loc);
         }
         finally
         {
-            _binderSorts.Remove(idx);
+            _binderSorts.Remove(binder);
             _validityNesting--;
             _inQuantifierDepth--;
             _assertionBinders.RemoveAt(_assertionBinders.Count - 1);
@@ -227,7 +288,7 @@ internal sealed partial class CfgSsaLowerer
         {
             for (var i = assertionMark; i < _assertions.Count; i++)
             {
-                _deferredSequenceAssumptions.Add((seq.Term, _assertions[i]));
+                _deferredSequenceAssumptions.Add((container.Term, _assertions[i]));
             }
             _assertions.RemoveRange(assertionMark, _assertions.Count - assertionMark);
             _premises.RemoveRange(premiseMark, _premises.Count - premiseMark);
@@ -295,6 +356,31 @@ internal sealed partial class CfgSsaLowerer
             {
                 _validityBoundary = prev;
             }
+        }
+    }
+
+    /// <summary>
+    /// An instance method assumes <c>this</c> keeps its type's validity rules (see <c>LowerCore</c>), so the receiver of a
+    /// call must, like an argument (#145). A constructor's receiver is the object being built, which is not assumed
+    /// valid, and a compiler-written member (a record's <c>Equals</c>, <c>ToString</c>) assumes nothing.
+    /// </summary>
+    private void EmitReceiverValidityObligations(IMethodSymbol method, SmtTypedTerm? receiver, string gamma, Location loc)
+    {
+        if (receiver is null || method.IsStatic || method.MethodKind == MethodKind.Constructor ||
+            method.IsImplicitlyDeclared || IsFrameworkMethod(method) || !HasValidityRule(receiver.Type))
+        {
+            return;
+        }
+
+        var prev = _validityBoundary;
+        _validityBoundary = $"receiver of '{method.ContainingType?.Name}.{method.Name}'";
+        try
+        {
+            EmitValueInvariantObligations(receiver, gamma, loc);
+        }
+        finally
+        {
+            _validityBoundary = prev;
         }
     }
 

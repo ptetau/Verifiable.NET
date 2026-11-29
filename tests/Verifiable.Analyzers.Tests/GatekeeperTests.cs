@@ -249,4 +249,105 @@ public class GatekeeperTests
         Assert.Contains("^", msg);
         Assert.Contains("Fix:", msg);
     }
+
+    [Theory]
+    [InlineData("[System.Runtime.InteropServices.DllImport(\"native\")] private static extern int Next();", "Next()")]
+    [InlineData("[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.InternalCall)] private static extern int Next();", "Next()")]
+    [InlineData("private static extern int Next { [System.Runtime.InteropServices.DllImport(\"native\")] get; }", "Next")]
+    public async Task ExternMembersInAVerifiableType_AreRefused(string declaration, string use)
+    {
+        // Issue #146 (2): an extern member runs native code; it is refused where it is declared and where it is used.
+        var source = $$"""
+            using Verifiable.Contracts;
+            [Verifiable]
+            public static class Native
+            {
+                {{declaration}}
+                public static int Read() => {{use}};
+            }
+            """;
+        var diagnostics = await AnalyzerTestHarness.AnalyzeAsync(source, new VerifiableGatekeeperAnalyzer());
+        Assert.Contains(diagnostics, d => d.Id == "VER006" && d.GetMessage().Contains("`extern`"));
+        Assert.Contains(diagnostics, d => d.Id == "VER006" && d.GetMessage().Contains("crosses out of the verified closed world"));
+    }
+
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("[Verifiable]", false)]
+    public async Task OperatorsAndConversionsOfAnotherAssembly_AreTrustedOnlyWhenVerified(string attribute, bool refused)
+    {
+        // Issue #146 (3): an operator or conversion from metadata was trusted whatever its assembly.
+        var library = AnalyzerTestHarness.CompileLibraryReference($$"""
+            using Verifiable.Contracts;
+            namespace Lib;
+            {{attribute}}
+            public readonly record struct Money(int V)
+            {
+                public static Money operator +(Money a, Money b) => new Money(a.V + b.V);
+                public static explicit operator int(Money m) => m.V;
+                public static implicit operator Money(int v) => new Money(v);
+            }
+            """);
+        const string source = """
+            using Verifiable.Contracts;
+            using Lib;
+            [Verifiable]
+            public static class Use
+            {
+                public static int Sum(Money a, Money b) => (int)(a + b);
+                public static Money Lift(int v) => v;
+                public static decimal Framework(decimal a, decimal b) => a + b;
+            }
+            """;
+        var diagnostics = await AnalyzerTestHarness.AnalyzeWithReferencesAsync(source, [library], null, null, new VerifiableGatekeeperAnalyzer());
+        var ver006 = diagnostics.Where(d => d.Id == "VER006").Select(d => d.GetMessage()).ToList();
+        if (refused)
+        {
+            Assert.Contains(ver006, m => m.Contains("Money.op_Addition"));
+            Assert.Contains(ver006, m => m.Contains("Money.op_Explicit"));
+            Assert.Contains(ver006, m => m.Contains("Money.op_Implicit"));
+        }
+        else
+        {
+            Assert.Empty(ver006);
+        }
+
+        Assert.DoesNotContain(ver006, m => m.Contains("Decimal"));
+    }
+
+    [Theory]
+    [InlineData("string", "s", false)]
+    [InlineData("char", "s", false)]
+    [InlineData("Tag", "s", false)]
+    [InlineData("Tag?", "s", false)]
+    [InlineData("int", "s", true)]
+    [InlineData("double", "s", true)]
+    [InlineData("object", "s", true)]
+    [InlineData("Plain", "s", true)]
+    [InlineData("int", "compound", true)]
+    public async Task StringConcatenation_ChecksTheImplicitToString(string type, string form, bool refused)
+    {
+        // Issue #146 (4): `"text" + x` calls x.ToString(), which is checked like a call written out.
+        var body = form == "compound" ? "var s = \"n: \"; s += x; return s;" : "return \"n: \" + x;";
+        var source = $$"""
+            using Verifiable.Contracts;
+            [Verifiable] public sealed record Tag(int V);
+            public sealed class Plain { public override string ToString() => "plain"; }
+            [Verifiable]
+            public static class Show
+            {
+                public static string Label({{type}} x) { {{body}} }
+            }
+            """;
+        var diagnostics = await AnalyzerTestHarness.AnalyzeAsync(source, new VerifiableGatekeeperAnalyzer());
+        var toString = diagnostics.Where(d => d.Id == "VER006" && d.GetMessage().Contains(".ToString(...)")).ToList();
+        if (refused)
+        {
+            Assert.Single(toString);
+        }
+        else
+        {
+            Assert.Empty(toString);
+        }
+    }
 }
