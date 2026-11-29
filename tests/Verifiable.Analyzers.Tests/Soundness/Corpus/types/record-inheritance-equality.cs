@@ -1,5 +1,5 @@
 // A Derived record is never == a Base record (EqualityContract differs), even when the Base parts match.
-// Today it is rejected only because Z3 reports a sort clash between the two record datatypes (VER103).
+// It is rejected because equality on a record that is not sealed also compares the runtime type, which is not modelled (#119).
 // @expect: rejected
 // @witness: Corpus.Types.RecordInheritance.Same(1)
 using Verifiable.Contracts;

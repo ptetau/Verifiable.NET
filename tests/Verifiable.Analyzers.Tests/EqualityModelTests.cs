@@ -640,4 +640,105 @@ public class EqualityModelTests
             }
             """);
     }
+
+    private const string UnsealedHierarchy = """
+        using Verifiable.Contracts;
+        namespace Sample;
+
+        public record Base(int X);
+        public record Derived(int X, int Y) : Base(X);
+        public sealed record Holder(Base Item);
+        public abstract record Shape(int Size);
+        public sealed record Square(int Size) : Shape(Size);
+
+        [Verifiable]
+        public static class Eq
+        {
+            public static bool Same(Base a, Base b, Holder h, Holder k, Shape s, Shape t)
+            {
+                Spec.Requires(a is not null && b is not null && h is not null && k is not null && s is not null && t is not null);
+                return COMPARE;
+            }
+        }
+        """;
+
+    [Theory]
+    [InlineData("a == b")]
+    [InlineData("a != b")]
+    [InlineData("a.Equals(b)")]
+    [InlineData("h == k")]
+    [InlineData("(a, 1) == (b, 1)")]
+    [InlineData("s == t")]
+    public async Task UnsealedRecordEquality_IsRejected(string compare)
+    {
+        // The compiler's Equals also compares the runtime type and a derived record's fields (#119).
+        await AssertRejected(UnsealedHierarchy.Replace("COMPARE", compare), "VER101", "not sealed");
+    }
+
+    [Fact]
+    public async Task SealedRecordEquality_IsStructural()
+    {
+        await AssertClean("""
+            using Verifiable.Contracts;
+            namespace Sample;
+
+            public sealed record Point(int X);
+            public record Base(int X);
+            public sealed record Derived(int X, int Y) : Base(X);
+
+            [Verifiable]
+            public static class Eq
+            {
+                public static bool Same(Point a, Point b)
+                {
+                    Spec.Requires(a is not null && b is not null);
+                    Spec.Requires(a!.X == b!.X);
+                    Spec.Ensures<bool>(r => r);
+                    return a == b;
+                }
+
+                public static bool SameDerived(Derived a, Derived b)
+                {
+                    Spec.Requires(a is not null && b is not null);
+                    Spec.Requires(a!.X == b!.X && a.Y == b.Y);
+                    Spec.Ensures<bool>(r => r);
+                    return a == b;
+                }
+
+                public static bool Present(Base? a)
+                {
+                    Spec.Ensures<bool>(r => r == !(a is null));
+                    return a != null;
+                }
+
+                public static bool Absent(Base? a)
+                {
+                    Spec.Ensures<bool>(r => r == (a is null));
+                    return null == a;
+                }
+            }
+            """);
+    }
+
+    [Fact]
+    public async Task UnsealedRecordComparedWithNull_IsANullTest()
+    {
+        // Comparing with null never reaches Equals, so the runtime type plays no part (#119); the test is still exact.
+        await AssertRejected("""
+            using Verifiable.Contracts;
+            namespace Sample;
+
+            public record Base(int X);
+
+            [Verifiable]
+            public static class Eq
+            {
+                public static bool Present(Base? a)
+                {
+                    Spec.Ensures<bool>(r => r == (a is null));
+                    return a != null;
+                }
+            }
+            """, "VER102", "");
+    }
 }

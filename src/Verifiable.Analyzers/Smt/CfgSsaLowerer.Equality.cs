@@ -75,6 +75,17 @@ internal sealed partial class CfgSsaLowerer
             return true;
         }
 
+        if (type is INamedTypeSymbol unsealedRecord && UnsealedRecordEqualityReason(unsealedRecord) is not null &&
+            (IsNullLiteralOperand(bin.LeftOperand) || IsNullLiteralOperand(bin.RightOperand)))
+        {
+            // The synthesized operator tests references first, so comparing with null never reaches Equals, and the
+            // runtime type that makes equality on an unsealed record unmodeled (#119) plays no part.
+            var (lNull, rNull, _) = _translator.UnifyForComparison(lhs, rhs);
+            var test = SymbolEqualityComparer.Default.Equals(lhs.Type, rhs.Type) ? EqualityTerm(lNull, rNull, lhs.Type) : $"(= {lNull} {rNull})";
+            result = new SmtTypedTerm(negate ? $"(not {test})" : test, boolType);
+            return true;
+        }
+
         if (IsDefaultOperand(bin.LeftOperand) != IsDefaultOperand(bin.RightOperand) &&
             UnwrapNullable(lhs.Type) is INamedTypeSymbol { OriginalDefinition: { } arrDef } arrType &&
             arrDef.ToDisplayString() == "System.Collections.Immutable.ImmutableArray<T>" &&
@@ -98,6 +109,16 @@ internal sealed partial class CfgSsaLowerer
             operand = conv.Operand;
         }
         return operand is IDefaultValueOperation;
+    }
+
+    private static bool IsNullLiteralOperand(IOperation operand)
+    {
+        while (operand is IConversionOperation { IsImplicit: true } conv)
+        {
+            operand = conv.Operand;
+        }
+        return operand is ILiteralOperation { ConstantValue: { HasValue: true, Value: null } } ||
+               operand is IDefaultValueOperation { Type.IsReferenceType: true };
     }
 
     private SmtTypedTerm CallEqualityMethod(
@@ -242,6 +263,11 @@ internal sealed partial class CfgSsaLowerer
             return $"'{named.Name}' declares its own EqualityContract, which is not modeled here";
         }
 
+        if (UnsealedRecordEqualityReason(named) is { } unsealedReason)
+        {
+            return unsealedReason;
+        }
+
         if (_types.TryGetComposite(named, out var comp) && comp is not null)
         {
             foreach (var field in comp.Fields)
@@ -291,6 +317,18 @@ internal sealed partial class CfgSsaLowerer
                "(the compiler's also compares private fields, and one written by hand may do anything); compare the fields instead, " +
                "or make the type a sealed record in a [Verifiable] library";
     }
+
+    /// <summary>
+    /// Why equality on a record class that is not sealed is not structural equality over its modeled fields (#119), or
+    /// null for a sealed record. The compiler's <c>Equals</c> also compares <c>EqualityContract</c> (the runtime type)
+    /// and, through the virtual call, the fields a derived record adds; a value of the static type may be any derived
+    /// record, here or in another assembly, and the model holds neither.
+    /// </summary>
+    private static string? UnsealedRecordEqualityReason(INamedTypeSymbol named) =>
+        named is { IsRecord: true, TypeKind: TypeKind.Class, IsSealed: false }
+            ? $"'{named.Name}' is a record class that is not sealed, so the value may be a derived record, and the compiler's Equals " +
+              "also compares the runtime type and the derived record's fields, which the model does not hold; seal the record, or compare the fields"
+            : null;
 
     private void ThrowIfEqualityUnmodeled(ITypeSymbol type, bool viaOperator)
     {
