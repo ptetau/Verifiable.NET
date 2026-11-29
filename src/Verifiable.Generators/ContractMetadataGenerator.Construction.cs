@@ -552,7 +552,7 @@ public sealed partial class ContractMetadataGenerator
                 case AwaitExpressionSyntax:
                 case ArgumentSyntax arg when !arg.RefKindKeyword.IsKind(SyntaxKind.None):
                     return true;
-                case InvocationExpressionSyntax inv when model.GetSymbolInfo(inv).Symbol is IMethodSymbol callee && !IsPureCallee(callee):
+                case InvocationExpressionSyntax inv when model.GetSymbolInfo(inv).Symbol is IMethodSymbol callee && !IsPureCallee(callee, model.GetOperation(inv)):
                     return true;
             }
         }
@@ -560,7 +560,14 @@ public sealed partial class ContractMetadataGenerator
         return false;
     }
 
-    private static bool IsPureCallee(IMethodSymbol callee)
+    /// <summary>
+    /// Whether a constructor may call <paramref name="callee"/> and still be a projection: <c>[Verifiable]</c> or
+    /// <c>[PureAxiom]</c> code, a built-in operator, <c>Spec</c>, or a framework member the analyzer trusts in code and in
+    /// specifications alike, with its argument gate holding at <paramref name="site"/> (the manifest, shared with the
+    /// analyzer: <c>Bcl/BclTrust.cs</c>, #131). So a constructor that calls something the analyzer refuses
+    /// (<c>string.Format</c>, <c>int.Parse</c>, <c>ImmutableArray.Sort</c>) is never projected.
+    /// </summary>
+    private static bool IsPureCallee(IMethodSymbol callee, IOperation? site)
     {
         if (callee.MethodKind == MethodKind.BuiltinOperator || IsInVerifiableScope(callee) ||
             HasAttribute(callee, TypeRefHelper.PureAxiomAttributeMetadataName))
@@ -568,21 +575,13 @@ public sealed partial class ContractMetadataGenerator
             return true;
         }
 
-        // The pure framework helpers a [Verifiable] constructor may call (nameof(...) binds no method): those of
-        // immutable values and collections, and Math.
-        var type = callee.ContainingType;
-        if (type is null)
+        if (callee.ContainingType?.OriginalDefinition.ToDisplayString() == "Verifiable.Contracts.Spec")
         {
-            return false;
+            return true;
         }
 
-        var typeName = type.OriginalDefinition.ToDisplayString();
-        return type.SpecialType is SpecialType.System_String or SpecialType.System_Decimal or SpecialType.System_Int32 or
-                   SpecialType.System_Int64 or SpecialType.System_UInt32 or SpecialType.System_UInt64 ||
-               typeName is "System.Math" or "System.Linq.Enumerable" or "System.Linq.ImmutableArrayExtensions" or
-                   "System.DateOnly" or "System.DateTime" or "System.DateTimeOffset" or "System.TimeSpan" or
-                   "Verifiable.Contracts.Spec" ||
-               type.ContainingNamespace?.ToDisplayString() == "System.Collections.Immutable";
+        return Verifiable.Analyzers.Bcl.BclTrust.IsFrameworkMember(callee) &&
+               Verifiable.Analyzers.Bcl.BclTrust.IsTrusted(callee, Verifiable.Analyzers.Bcl.BclUse.Both, site);
     }
 
     private static bool IsStoredMemberSymbol(ISymbol symbol, Compilation compilation) =>

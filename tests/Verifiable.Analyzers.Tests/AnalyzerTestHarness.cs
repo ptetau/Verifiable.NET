@@ -71,14 +71,24 @@ internal static class AnalyzerTestHarness
         return MetadataReference.CreateFromImage(ms.ToArray());
     }
 
-    public static async Task<ImmutableArray<Diagnostic>> AnalyzeWithReferencesAsync(
+    public static Task<ImmutableArray<Diagnostic>> AnalyzeWithReferencesAsync(
         string source,
+        IEnumerable<MetadataReference>? extraReferences,
+        IReadOnlyDictionary<string, string>? buildProperties,
+        IEnumerable<ISourceGenerator>? extraGenerators,
+        params DiagnosticAnalyzer[] analyzers) =>
+        AnalyzeWithLanguageVersionAsync(source, LanguageVersion.Preview, extraReferences, buildProperties, extraGenerators, analyzers);
+
+    /// <summary>As <see cref="AnalyzeWithReferencesAsync"/>, for code written in an older C# (C# 12 binds <c>f(a, b)</c> to a <c>params T[]</c> overload).</summary>
+    public static async Task<ImmutableArray<Diagnostic>> AnalyzeWithLanguageVersionAsync(
+        string source,
+        LanguageVersion languageVersion,
         IEnumerable<MetadataReference>? extraReferences,
         IReadOnlyDictionary<string, string>? buildProperties,
         IEnumerable<ISourceGenerator>? extraGenerators,
         params DiagnosticAnalyzer[] analyzers)
     {
-        var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
+        var parseOptions = new CSharpParseOptions(languageVersion);
         var syntaxTree = CSharpSyntaxTree.ParseText(source, parseOptions, path: "TestInput.cs");
         var refs = CollectDefaultReferences(extraReferences);
 
