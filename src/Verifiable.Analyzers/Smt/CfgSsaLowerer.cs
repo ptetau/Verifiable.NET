@@ -2610,6 +2610,17 @@ internal sealed partial class CfgSsaLowerer
             return LowerExpression(bodyOp!, gamma, propEnv, emitObligations, inlineDepth + 1);
         }
 
+        if (prop is { IsStatic: false, IsIndexer: false, GetMethod: not null } &&
+            CrossAssemblyContractCache.IsForeign(_compilation, prop) &&
+            _types.TryGetComposite(receiver.Type, out _))
+        {
+            // A computed property of another assembly whose body is not exported (#107): the getter may read state the
+            // model does not hold, or differ between reads, so each read is a fresh value of its type. Types with a
+            // model of their own (strings, collections, calendar types) are not composites and keep it.
+            return BindSsaValue("prop_" + SmtTypeSystem.SymbolPart(prop.Name),
+                new SmtTypedTerm(_types.GetDefaultTerm(prop.Type), prop.Type), isFreshFreeSymbol: true);
+        }
+
         throw new ContractLoweringException($"Member '{memberName}' not found or unsupported on '{receiver.Type.Name}'.");
     }
 
