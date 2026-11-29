@@ -149,8 +149,8 @@ All rules render with Elm formatting (`-- TITLE ---- File.cs`, numbered source l
 - `Verifiable.Analyzers` (Gatekeeper, Linear Types, Z3 SMT prover)
 - `Verifiable.CodeFixes` (Incremental refactorings for `[VerifiableCandidate]`)
 - `Verifiable.Testing` (GalaxyCheck stateful & crash/replay harnesses)
-- `Verifiable.Query` (.NET tool `verifiable-query`, `net8.0`-`net11.0`; from the GitHub release: `dotnet tool install -g Verifiable.Query --add-source <folder>`)
-- The component packages (all but `Verifiable.NET` and `Verifiable.Z3`) are attached to each GitHub release, not published to NuGet.org.
+- `Verifiable.Query` (.NET tool `verifiable-query`, `net8.0`-`net11.0`; on NuGet.org: `dotnet tool install -g Verifiable.Query`)
+- The component packages (all but `Verifiable.NET`, `Verifiable.Z3` and `Verifiable.Query`) are attached to each GitHub release, not published to NuGet.org.
 
 ## 6. Query CLI (`Verifiable.Query` / `verifiable-query`)
 

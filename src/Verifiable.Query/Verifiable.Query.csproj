@@ -9,6 +9,7 @@
     <PackageId>Verifiable.Query</PackageId>
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>verifiable-query</ToolCommandName>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
     <Description>Pure .NET Core CLI query engine for asking formal yes/no verification questions with Z3 unsat-core explanations ("why") and counterexamples ("why not").</Description>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <IsPackable>true</IsPackable>
@@ -34,6 +35,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" Visible="false" />
     <None Include="..\..\llms.txt" Pack="true" PackagePath="\" Visible="false" />
     <None Include="..\..\docs\schemas\*.schema.json" Pack="true" PackagePath="schemas" Visible="false" />
   </ItemGroup>

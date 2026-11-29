@@ -16,7 +16,7 @@ dotnet add package Verifiable.NET
 
 `Verifiable.NET` brings the contracts library, the source generators, the analyzers, the code fixes, and `Verifiable.Z3`, which ships Z3 for `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64` and `osx-arm64`. Projects can target .NET 8, 9, 10 or 11. Then mark code `[Verifiable]` (or put `[assembly: Verifiable]` in one file) and build: every proof runs inside `dotnet build`.
 
-The command-line tool `verifiable-query` ([section 9](#9-asking-formal-questions-verifiablequery--verifiable-query)) is not on NuGet.org. Download `Verifiable.Query.<version>.nupkg` from the GitHub release into a folder and run `dotnet tool install -g Verifiable.Query --add-source <folder>`, or run it from a checkout with `dotnet run --project src/Verifiable.Query -c Release -- <command> ...`.
+Install the command-line tool `verifiable-query` ([section 9](#9-asking-formal-questions-verifiablequery--verifiable-query)) with `dotnet tool install -g Verifiable.Query`, or run it from a checkout with `dotnet run --project src/Verifiable.Query -c Release -- <command> ...`. To try a build that is not on NuGet.org yet, download its `Verifiable.Query.<version>.nupkg` from the GitHub release into a folder and add `--add-source <folder> --version <version>`.
 
 ### What the build checks by default
 

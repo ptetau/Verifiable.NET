@@ -243,10 +243,10 @@ Some agent hosts call tools more reliably than shell commands (requirement R17).
 
 Agents only ever call `dotnet` commands; native tools sit behind `verifiable-query` (requirement R16). Today that is Z3; APE (SWI-Prolog) for the pipeline's ACE step will join it once its packaging is decided.
 
-On a machine with only the .NET SDK, two commands set everything up. `Verifiable.Query` is not on NuGet.org: download `Verifiable.Query.<version>.nupkg` from the GitHub release into a folder first.
+On a machine with only the .NET SDK, two commands set everything up:
 
 ```bash
-dotnet tool install -g Verifiable.Query --add-source <folder>
+dotnet tool install -g Verifiable.Query
 verifiable-query tools install          # downloads Z3 5.3.3, checks its SHA-256, unpacks to ~/.verifiable/z3
 ```
 
