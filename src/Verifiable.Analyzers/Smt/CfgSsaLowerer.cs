@@ -2058,13 +2058,13 @@ internal sealed partial class CfgSsaLowerer
                 if (bin.OperatorKind == BinaryOperatorKind.ConditionalAnd)
                 {
                     var lAnd = LowerExpression(bin.LeftOperand, gamma, env, emitObligations, inlineDepth);
-                    var rAnd = LowerExpression(bin.RightOperand, CombineAnd(gamma, lAnd.Term), env, emitObligations, inlineDepth);
+                    var rAnd = LowerConditionalOperand(bin.RightOperand, gamma, lAnd.Term, env, emitObligations, inlineDepth);
                     return new SmtTypedTerm($"(and {lAnd.Term} {rAnd.Term})", _compilation.GetSpecialType(SpecialType.System_Boolean));
                 }
                 if (bin.OperatorKind == BinaryOperatorKind.ConditionalOr)
                 {
                     var lOr = LowerExpression(bin.LeftOperand, gamma, env, emitObligations, inlineDepth);
-                    var rOr = LowerExpression(bin.RightOperand, CombineAnd(gamma, $"(not {lOr.Term})"), env, emitObligations, inlineDepth);
+                    var rOr = LowerConditionalOperand(bin.RightOperand, gamma, $"(not {lOr.Term})", env, emitObligations, inlineDepth);
                     return new SmtTypedTerm($"(or {lOr.Term} {rOr.Term})", _compilation.GetSpecialType(SpecialType.System_Boolean));
                 }
                 var lhs = LowerExpression(bin.LeftOperand, gamma, env, emitObligations, inlineDepth);
@@ -2094,14 +2094,13 @@ internal sealed partial class CfgSsaLowerer
                     !SymbolEqualityComparer.Default.Equals(value.Type, coalesce.Type))
                     present = new SmtTypedTerm($"(opt-val-{id} {value.Term})", payloadType!);
                 present = ConvertNullableValue(present, coalesce.Type!);
-                var fallback = LowerExpression(coalesce.WhenNull, CombineAnd(gamma, nullTest), env, emitObligations, inlineDepth);
+                var fallback = LowerConditionalOperand(coalesce.WhenNull, gamma, nullTest, env, emitObligations, inlineDepth);
                 fallback = ConvertNullableValue(fallback, coalesce.Type!);
                 return new SmtTypedTerm($"(ite {nullTest} {fallback.Term} {present.Term})", coalesce.Type!);
 
             case IConditionalOperation cond:
                 var cTerm = LowerExpression(cond.Condition, gamma, env, emitObligations, inlineDepth);
-                var tTerm = LowerExpression(cond.WhenTrue, CombineAnd(gamma, cTerm.Term), env, emitObligations, inlineDepth);
-                var fTerm = LowerExpression(cond.WhenFalse!, CombineAnd(gamma, $"(not {cTerm.Term})"), env, emitObligations, inlineDepth);
+                var (tTerm, fTerm) = LowerConditionalArms(cond.WhenTrue, cond.WhenFalse!, gamma, cTerm.Term, env, emitObligations, inlineDepth);
                 var (pt, pf, uType) = _translator.UnifyForComparison(tTerm, fTerm);
                 return new SmtTypedTerm($"(ite {cTerm.Term} {pt} {pf})", uType);
 

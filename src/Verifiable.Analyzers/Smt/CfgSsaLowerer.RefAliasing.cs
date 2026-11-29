@@ -31,8 +31,11 @@ internal sealed partial class CfgSsaLowerer
         foreach (var id in ids)
         {
             var choices = new List<(string Cond, ISymbol? Target)>();
+            var terms = new HashSet<string>();
             foreach (var e in edges)
             {
+                if (e.Env.Captures.TryGetValue(id, out var captured)) terms.Add(captured.Term);
+
                 if (e.Env.CaptureAliasChoices.TryGetValue(id, out var inner))
                 {
                     choices.AddRange(inner.Select(c => (CombineAnd(e.ReachCond, c.Cond), c.Target)));
@@ -51,12 +54,15 @@ internal sealed partial class CfgSsaLowerer
             {
                 continue;
             }
-            if (choices.All(c => c.Target is not null && SymbolEqualityComparer.Default.Equals(c.Target, choices[0].Target)))
+            var oneTarget = choices.All(c => SymbolEqualityComparer.Default.Equals(c.Target, choices[0].Target));
+            if (oneTarget && choices[0].Target is { } target)
             {
-                mergedEnv.CaptureAliases[id] = choices[0].Target!;
+                mergedEnv.CaptureAliases[id] = target;
             }
-            else if (choices.Count > 1)
+            else if (!oneTarget || terms.Count > 1)
             {
+                // The paths disagree on what the capture refers to (or, with no variable to name, on its value: two
+                // different places, such as `flag ? ref s.A : ref s.B`).
                 mergedEnv.CaptureAliasChoices[id] = choices;
             }
         }

@@ -201,6 +201,8 @@ The contract statements (`Spec.Requires`, `Spec.RequiresWhen`, `Spec.Ensures`, `
 
 **Writes through a reference.** `ref` and `ref readonly` locals are `VER001`: a write to what one refers to would change what it reads. A write through a `ref` conditional (`(flag ? ref x : ref y) = 42`, also `++`, `+=` and nested conditionals) changes exactly the variable the condition picks; one that may refer to something other than a local or parameter is `VER101`. A variable passed as an `out` or `ref` argument (to `Math.DivRem(a, b, out rem)`, or to a `[PureAxiom]` method) holds an unknown value of its type after the call, since no contract says what the callee stored there. Before #151, the variable kept its old value.
 
+**A write inside `?:`, `&&`, `||` or `??` happens only on its path.** Where the prover follows a constructor's body at `new` (`A = flag ? (x = 10) : 0; B = x;`), an assignment or `++` inside one arm of `?:`, or on the right of `&&`, `||` or `??`, changes the variable only when that operand runs. Before #151 it was applied on every path, so `B == 10` was proved when `flag` was false.
+
 ### Proving loops (`Spec.LoopInvariant` & `Spec.Decreases`)
 
 **Problem:** Loops can loop forever or drift out of bounds unless you state what stays true each step and why the loop must stop.
