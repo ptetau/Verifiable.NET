@@ -143,12 +143,8 @@ public class CheckSelectionTests
         }
     }
 
-    // The fixture's public Box constructor has a precondition, which the contract export reports as VER211 (#101:
-    // constructor contracts are not exported, so callers in other assemblies are refused). That is about the
-    // fixture, not the method under test, so it is left out here.
-    private static async Task<System.Collections.Immutable.ImmutableArray<Diagnostic>> AnalyzeAsync(string members) =>
-        (await AnalyzerTestHarness.AnalyzeAsync(
+    private static Task<System.Collections.Immutable.ImmutableArray<Diagnostic>> AnalyzeAsync(string members) =>
+        AnalyzerTestHarness.AnalyzeAsync(
             Types + "[Verifiable]\npublic static class P\n{\n" + members + "\n}\n",
-            new VerifiableSmtAnalyzer()))
-        .RemoveAll(d => d.Id == "VER211" && d.GetMessage().Contains("Box.Box(int)", StringComparison.Ordinal));
+            new VerifiableSmtAnalyzer());
 }

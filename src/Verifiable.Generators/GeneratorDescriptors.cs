@@ -71,22 +71,26 @@ internal static class GeneratorDescriptors
         isEnabledByDefault: true);
 
     /// <summary>
-    /// A precondition of a member other assemblies can call could not be written into the contract metadata (#101).
-    /// A warning, not an error: calls from other assemblies to the member are refused (VER006) whatever this is set
-    /// to, so lowering it hides nothing a proof relies on.
+    /// A precondition of a member other assemblies can call (a method, constructor or property accessor), a rule of a
+    /// type they can construct, or the value of a computed property could not be written into the contract metadata
+    /// (#101, #104). A warning, not an error: the uses from other assemblies that would need it are refused (VER006)
+    /// whatever this is set to, so lowering it hides nothing a proof relies on.
     /// </summary>
     public static readonly DiagnosticDescriptor PreconditionNotExported = new(
         id: "VER211",
-        title: "Precondition cannot be exported to other assemblies",
+        title: "Precondition or type rule cannot be exported to other assemblies",
         messageFormat: "{0}",
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
 
-    /// <summary>A postcondition could not be exported; callers in other assemblies simply cannot rely on it (#101).</summary>
+    /// <summary>
+    /// A postcondition, or a rule of a type other assemblies cannot construct, could not be exported; callers in other
+    /// assemblies simply cannot rely on it (#101, #104).
+    /// </summary>
     public static readonly DiagnosticDescriptor PostconditionNotExported = new(
         id: "VER212",
-        title: "Postcondition cannot be exported to other assemblies",
+        title: "Postcondition or type rule cannot be exported to other assemblies",
         messageFormat: "{0}",
         category: Category,
         defaultSeverity: DiagnosticSeverity.Info,

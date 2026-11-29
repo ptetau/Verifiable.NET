@@ -305,7 +305,9 @@ internal sealed partial class CfgSsaLowerer
     private void CheckConstructorCall(IObjectCreationOperation objCreate, IReadOnlyList<SmtTypedTerm?> argsByOrdinal, string gamma, bool requiresAlreadyChecked = false)
     {
         var ctor = objCreate.Constructor;
-        if (ctor is null || !HasExplicitConstructorBody(ctor)) return;
+        // A constructor of another assembly is checked against the preconditions its metadata exports (#104).
+        if (ctor is null ||
+            (!HasExplicitConstructorBody(ctor) && !CrossAssemblyContractCache.HasRequires(_compilation, ctor))) return;
         if (argsByOrdinal.Any(a => a is null)) return;
 
         var args = argsByOrdinal.Select(a => a!).ToList();

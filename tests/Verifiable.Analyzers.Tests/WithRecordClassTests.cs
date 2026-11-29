@@ -134,7 +134,29 @@ public class WithRecordClassTests
                 return t with { C = 2 };
             }
         }
-        """, "VER102");
+        """, "VER101");
+
+    [Fact]
+    public Task InitAccessorWithBody_AssignmentIsNotDropped() => AssertRejected("""
+        using Verifiable.Contracts;
+        namespace Sample;
+
+        public sealed record T(int A)
+        {
+            private int _c;
+            public int C { get => _c; init => _c = value * 2; }
+        }
+
+        [Verifiable]
+        public static class X
+        {
+            public static T Run(T t)
+            {
+                Spec.Ensures<T>(r => r.C == t.C, "wrong: C is set to 4");
+                return t with { C = 2 };
+            }
+        }
+        """, "VER101");
 
     [Fact]
     public Task RecordStruct_StillWorks() => AssertClean(Program("public readonly record struct T(string Title, int State);",
