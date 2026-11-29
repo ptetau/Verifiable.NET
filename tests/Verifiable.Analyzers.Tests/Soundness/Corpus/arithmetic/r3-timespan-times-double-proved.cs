@@ -1,4 +1,5 @@
-// A TimeSpan scaled by a small finite factor stays in range, and its ticks are the rounded product.
+// A TimeSpan scaled by a finite factor that keeps it in range: no overflow, and its ticks are the product rounded to even
+// (3.5 rounds to 4, 2.5 to 2). The run on the real runtime checks the numbers.
 // @expect: proved
 using System;
 using Verifiable.Contracts;
@@ -8,17 +9,21 @@ namespace Corpus.Arithmetic;
 [Verifiable]
 public static class R3TimeSpanScaleOk
 {
-    public static long Scaled(long ticks)
+    public static long Doubled()
     {
-        Spec.Requires(ticks >= -1000L && ticks <= 1000L, "Small tick counts.");
-        Spec.Ensures<long>(r => r >= -2000L && r <= 2000L, "Doubling stays in range.");
-        return (new TimeSpan(ticks) * 2.0).Ticks;
+        Spec.Ensures<long>(r => r == 6L, "3 ticks doubled.");
+        return (new TimeSpan(3L) * 2.0).Ticks;
     }
 
-    public static long Half(long ticks)
+    public static long HalfOfSeven()
     {
-        Spec.Requires(ticks >= -1000L && ticks <= 1000L, "Small tick counts.");
-        Spec.Ensures<long>(r => r >= -500L && r <= 500L, "Halving stays in range.");
-        return (new TimeSpan(ticks) / 2.0).Ticks;
+        Spec.Ensures<long>(r => r == 4L, "3.5 rounds to even, 4.");
+        return (new TimeSpan(7L) / 2.0).Ticks;
+    }
+
+    public static long HalfOfFive()
+    {
+        Spec.Ensures<long>(r => r == 2L, "2.5 rounds to even, 2.");
+        return (0.5 * new TimeSpan(5L)).Ticks;
     }
 }
