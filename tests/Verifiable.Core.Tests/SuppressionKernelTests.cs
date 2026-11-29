@@ -61,6 +61,15 @@ public class SuppressionKernelTests
     }
 
     [Fact]
+    public void IsGateErrorWeakening_IsAnythingBelowAnError()
+    {
+        foreach (var severity in AllSeverities)
+        {
+            Assert.Equal(Rank(severity) < Rank(ConfiguredSeverity.Error), SuppressionKernel.IsGateErrorWeakening(severity));
+        }
+    }
+
+    [Fact]
     public void IsWeakening_MatchesTheRanking_ForEveryIdSeverityAndOptOut()
     {
         foreach (var id in IdSamples)

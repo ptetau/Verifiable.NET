@@ -8,6 +8,7 @@ using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Verifiable.Analyzers;
 using Verifiable.Analyzers.Smt;
 
 namespace Verifiable.Query;
@@ -26,7 +27,7 @@ internal static class OneAnswerReport
         var methods = new List<IMethodSymbol>();
         foreach (var tree in compilation.SyntaxTrees)
         {
-            if (tree.FilePath.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase)) continue;
+            if (VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(tree)) continue;
             var model = compilation.GetSemanticModel(tree);
             foreach (var d in tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>())
             {
