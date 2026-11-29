@@ -631,7 +631,7 @@ public static class LedgerEngine
             flippedLines,
             orig.EntryCreditTotal,
             orig.EntryDebitTotal,
-            "Reversal of #" + orig.Id.Value,
+            ReversalDescription(orig.Id),
             now,
             false,
             orig.Id);
@@ -667,6 +667,14 @@ public static class LedgerEngine
         JournalEntryId? reversedEntryId,
         UnixTimestamp timestamp) =>
         new(commandId, operationKind, nextState, openedAccount, appendedEntry, reversedEntryId, timestamp);
+
+    /// <summary>
+    /// The description of a reversal entry. Formatting an <c>int</c> uses the current culture for its minus sign only, and
+    /// a journal entry id is at least 1, so the text is the same on every machine: trusted as <c>[PureAxiom]</c>, since
+    /// the prover does not model number formatting.
+    /// </summary>
+    [PureAxiom]
+    private static string ReversalDescription(JournalEntryId id) => "Reversal of #" + id.Value;
 }
 
 [Verifiable]

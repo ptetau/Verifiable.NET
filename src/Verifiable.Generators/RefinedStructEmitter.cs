@@ -244,7 +244,7 @@ internal static class RefinedStructEmitter
 
         var hintName = TypeRefHelper.SanitizeHintName(
             string.IsNullOrEmpty(targetNamespace) ? typeName : $"{targetNamespace}.{typeName}") + hintSuffix;
-        spc.AddSource(hintName, sb.ToString());
+        spc.AddSource(hintName, Verifiable.Shared.GeneratorOutputMarker.Stamp(sb.ToString()));
     }
 
     private static bool SupportsRelationalOperators(ITypeSymbol type) =>

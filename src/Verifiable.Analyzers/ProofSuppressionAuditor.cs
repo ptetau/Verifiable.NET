@@ -501,7 +501,9 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
 
         /// <summary>
         /// <c>dotnet_analyzer_diagnostic.category-Verifiable.SMT.severity</c> and <c>dotnet_analyzer_diagnostic.severity</c>.
-        /// An ID-specific setting takes precedence, so IDs that have one are left to the checks above.
+        /// An ID-specific setting takes precedence, so IDs that have one are left to the checks above. Each file is judged
+        /// on its own settings (#146: before, a group of files was judged by its first file only), and files that lower
+        /// the same IDs the same way are reported together.
         /// </summary>
         private void AuditCategoryAndBulkSettings()
         {
@@ -518,48 +520,58 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
                 global.TryGetValue(key, out var globalValue);
                 if (globalValue is not null)
                 {
-                    ReportCategorySetting(key, globalValue, tree: null, files: null);
+                    ReportCategorySetting(key, globalValue, Affected(key, globalValue, tree: null), files: null);
                 }
 
-                var perFile = new SortedDictionary<string, List<SyntaxTree>>(StringComparer.Ordinal);
+                var perFile = new SortedDictionary<string, (string Value, List<string> Ids, List<SyntaxTree> Trees)>(StringComparer.Ordinal);
                 foreach (var tree in _verifiableTrees)
                 {
-                    if (provider.GetOptions(tree).TryGetValue(key, out var treeValue) &&
-                        !string.Equals(treeValue, globalValue, StringComparison.Ordinal))
+                    if (!provider.GetOptions(tree).TryGetValue(key, out var treeValue) ||
+                        string.Equals(treeValue, globalValue, StringComparison.Ordinal))
                     {
-                        if (!perFile.TryGetValue(treeValue, out var list))
-                        {
-                            list = new List<SyntaxTree>();
-                            perFile[treeValue] = list;
-                        }
-
-                        list.Add(tree);
+                        continue;
                     }
+
+                    var ids = Affected(key, treeValue, tree);
+                    var groupKey = treeValue + "|" + string.Join(",", ids);
+                    if (!perFile.TryGetValue(groupKey, out var group))
+                    {
+                        group = (treeValue, ids, new List<SyntaxTree>());
+                        perFile[groupKey] = group;
+                    }
+
+                    group.Trees.Add(tree);
                 }
 
-                foreach (var entry in perFile)
+                foreach (var group in perFile.Values)
                 {
-                    ReportCategorySetting(key, entry.Key, entry.Value[0], entry.Value);
+                    ReportCategorySetting(key, group.Value, group.Ids, group.Trees);
                 }
             }
         }
 
-        private void ReportCategorySetting(string key, string rawValue, SyntaxTree? tree, List<SyntaxTree>? files)
+        /// <summary>The guarded IDs that <paramref name="key"/> set to <paramref name="rawValue"/> lowers in <paramref name="tree"/> (or project-wide).</summary>
+        private List<string> Affected(string key, string rawValue, SyntaxTree? tree)
         {
             var severity = SuppressionKernel.ParseSeverity(rawValue.Trim().ToLowerInvariant());
-            var affected = GuardedIds
+            return GuardedIds
                 .Where(id => CoveredBy(key, id) && !HasIdSpecificSetting(id, tree) && !HasCategorySettingBelowBulk(key, id, tree))
                 .Where(id => Weakens(id, severity))
                 .ToList();
+        }
+
+        private void ReportCategorySetting(string key, string rawValue, List<string> affected, List<SyntaxTree>? files)
+        {
             if (affected.Count == 0)
             {
                 return;
             }
 
+            var severity = SuppressionKernel.ParseSeverity(rawValue.Trim().ToLowerInvariant());
             var setting = $"{DisplayKey(key)} = {SeverityWord(severity)}";
             var scope = files is null ? "the whole project" : FormatFiles(files.Select(FileName).ToList());
             var source = files is null ? "a global analyzer config" : "an `.editorconfig` section";
-            var explicitFix = string.Join(", ", affected.Select(id => $"`dotnet_diagnostic.{id}.severity = {(id == SuppressionKernel.AuditId ? "warning" : "error")}`"));
+            var explicitFix = string.Join(", ", affected.Select(id => $"`dotnet_diagnostic.{id}.severity = error`"));
             AddProjectWide(
                 "d|" + key + "|" + scope,
                 $"Proof check weakened: `{setting}` lowers {string.Join(", ", affected)} in {scope}. Remove it, or add dotnet_diagnostic.<ID>.severity = error for each of these IDs.",
@@ -570,7 +582,11 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
         private static bool CoveredBy(string key, string id) =>
             key == BulkKey || key == CategoryKey(CategoryOf(id));
 
-        /// <summary>A category setting beats the all-analyzers setting, so the latter does not apply where one exists.</summary>
+        /// <summary>
+        /// A category setting beats the all-analyzers setting, so the latter does not apply where one exists. Roslyn
+        /// ignores a category value it cannot read, and then the all-analyzers setting applies after all (#146). For the
+        /// whole project (<paramref name="tree"/> null), every file with <c>[Verifiable]</c> code must have one.
+        /// </summary>
         private bool HasCategorySettingBelowBulk(string key, string id, SyntaxTree? tree)
         {
             if (key != BulkKey)
@@ -579,11 +595,17 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
             }
 
             var categoryKey = CategoryKey(CategoryOf(id));
-            var options = tree is null
-                ? _ctx.Options.AnalyzerConfigOptionsProvider.GlobalOptions
-                : _ctx.Options.AnalyzerConfigOptionsProvider.GetOptions(tree);
-            return options.TryGetValue(categoryKey, out _);
+            var provider = _ctx.Options.AnalyzerConfigOptionsProvider;
+            bool Shields(AnalyzerConfigOptions options) =>
+                options.TryGetValue(categoryKey, out var value) && IsReadableSeverity(value);
+            return tree is null
+                ? Shields(provider.GlobalOptions) && _verifiableTrees.All(t => Shields(provider.GetOptions(t)))
+                : Shields(provider.GetOptions(tree));
         }
+
+        /// <summary>Whether Roslyn reads <paramref name="value"/> as a severity (it compares without case).</summary>
+        private static bool IsReadableSeverity(string value) =>
+            value.Trim().ToLowerInvariant() is "default" or "error" or "warning" or "suggestion" or "silent" or "refactoring" or "none";
 
         private bool HasIdSpecificSetting(string id, SyntaxTree? tree)
         {

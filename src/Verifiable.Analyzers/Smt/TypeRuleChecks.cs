@@ -85,7 +85,10 @@ internal sealed class TypeRuleChecks
         if (ProofKernel.PremisesContradict(outcome.Status))
         {
             // A field whose type admits no value is reported at that type; the types built from it are not reported again.
+            // Only a [Verifiable] field type counts, as in CoversMethod: a report at any other type is in a file the
+            // suppression audit (VER107) does not watch, so it could be switched off unseen (#146).
             if (FieldTypes(type).Any(f => f is INamedTypeSymbol nf && !SymbolEqualityComparer.Default.Equals(nf, type) &&
+                                          VerifiableSymbolHelpers.GetScope(nf) == VerificationScope.Verifiable &&
                                           Outcome(nf) is { Status: SmtStatus.Unsat }))
             {
                 return;
