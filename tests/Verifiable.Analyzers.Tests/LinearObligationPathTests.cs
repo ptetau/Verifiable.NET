@@ -107,6 +107,13 @@ public class LinearObligationPathTests
         // `default(Token)` makes a fresh token like `new Token()`; it must be consumed like any other (#148).
         "static void P() { Sink(default(Token)); var t = default(Token); Sink(t); }",
         "static void P(bool c) { Sink(c ? Make(1) : Make(2)); }",
+        // A local function that consumes the token it captures and leaves a new one in its place (#148).
+        "static void P() { var t = Make(1); Swap(); Sink(t); void Swap() { Sink(t); t = Make(2); } }",
+        // A recursive local function that does not touch a token.
+        "static int P(int n) { var t = Make(1); Sink(t); return Count(n); int Count(int k) => k <= 0 ? 0 : 1 + Count(k - 1); }",
+        // Task.WaitAll blocks until the commits are done; a returned Task.WhenAll is the caller's to await (#148).
+        "static void P() { var t = Make(1); Task.WaitAll(SinkAsync(t)); }",
+        "static Task P() { var t = Make(1); return Task.WhenAll(SinkAsync(t)); }",
         // A delegate makes or takes tokens; it does not hold one.
         "static Func<Token> P() => () => Make(1);",
         // An `in` parameter borrows the token: the callee reads it, the caller still owns and consumes it (#148).
@@ -167,6 +174,18 @@ public class LinearObligationPathTests
         { "static void Use(in Token t) { var q = t; Sink(q); }", "is borrowed through an `in` parameter" },
         { "static int Peek(in Token t) => t.Id; static int P() => Peek(Make(1));", "which only borrows it" },
         { "static int Peek(in Token t) => t.Id; static int P() { var t = Make(1); Sink(t); return Peek(in t); }", "was used after being consumed" },
+        // Lambdas, recursive and refilling local functions, try/catch, Task.WhenAll/WhenAny (#148).
+        { "static void P() { var t = Make(1); Func<Token> f = () => t; Sink(f()); Sink(t); }", "is captured by a lambda" },
+        { "static void P() { var t = Make(1); Action a = () => Sink(t); a(); a(); }", "is captured by a lambda" },
+        { "static int P() { var t = Make(1); Func<int> f = () => t.Id; Sink(t); return f(); }", "is captured by a lambda" },
+        { "static void P() { var t = Make(1); Finish(1); void Finish(int n) { Sink(t); if (n > 0) Finish(n - 1); } }", "a recursive local function" },
+        { "static void P() { var t = Make(1); A(1); void A(int n) { Sink(t); B(n); } void B(int n) { if (n > 0) A(n - 1); } }", "a recursive local function" },
+        { "static void P() { var t = Make(1); A(1); void A(int n) { B(n); } void B(int n) { Sink(t); if (n > 0) A(n - 1); } }", "a recursive local function" },
+        { "static void P() { var t = Make(1); Sink(t); Swap(); void Swap() { Sink(t); t = Make(2); } }", "was consumed more than once" },
+        { "static void P() { var t = Make(1); Swap(); void Swap() { Sink(t); t = Make(2); } }", "was never consumed before returning" },
+        { "static void P() { try { var t = Make(1); Work(); Sink(t); } catch (Exception) { Work(); } }", "may not be consumed on all execution paths" },
+        { "static void P() { var t = Make(1); _ = Task.WhenAll(SinkAsync(t)); }", "the returned task is not awaited or returned" },
+        { "static async Task P() { var a = Make(1); var b = Make(2); await Task.WhenAny(SinkAsync(a), SinkAsync(b)); }", "the returned task is not awaited or returned" },
         // Temporaries that are made only to be read (#148).
         { "static int P(bool c) => (c ? Make(1) : Make(2)).Id;", "was produced as a temporary and dropped" },
         { "static int P(bool c) { var t = Make(1); var id = (c ? t : Make(2)).Id; Sink(t); return id; }", "was produced as a temporary and dropped" },
@@ -236,11 +255,20 @@ public class LinearObligationPathTests
     }
 
     [Fact]
-    public async Task CatchBlock_StartsFromTheStateInsideTheTry_NotFromTheLocalsOfTheTry()
+    public async Task CatchThatCarriesOn_ReportsATokenOfTheTryThatIsStillLive()
     {
-        // The token is made inside the try, so the catch block cannot see it and must not report it as maybe-live.
+        // The token is made inside the try and is still live when Work throws. The catch cannot name it, but the
+        // token is not gone: the catch carries on normally, so it is a leak (#148; this used to be accepted).
         var reported = await Run("static void P() { try { var t = Make(1); Work(); Sink(t); } catch (Exception) { Work(); } }");
-        Assert.Empty(reported);
+        var line = Assert.Single(reported);
+        Assert.Contains("may not be consumed on all execution paths", line, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task CatchThatRethrows_DoesNotReportATokenOfTheTry()
+    {
+        // An exception that leaves the method is not a path the analyzer checks for leaks, with or without a catch.
+        Assert.Empty(await Run("static void P() { try { var t = Make(1); Work(); Sink(t); } catch (Exception) { throw; } }"));
     }
 
     private const string MemberPreamble = """
