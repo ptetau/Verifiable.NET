@@ -1727,14 +1727,20 @@ internal sealed partial class CfgSsaLowerer
 
         // A value read from outside the method's own arithmetic is a real C# value of its type. The Math intrinsics
         // are arithmetic of the method itself (`Math.Abs(int.MinValue)` is out of range, and throws), so their
-        // result must not be assumed to be in range: that would make their overflow check pass by assumption.
-        // Spec.Sum is the same: its value is the exact sum, which fits only where its overflow check holds.
+        // result must not be assumed to be in range: that would make their overflow check pass by assumption. The
+        // same holds for the generic-math statics of the numeric types (`int.Abs`, `long.Clamp`, ...), which are
+        // lowered by the same code. Spec.Sum is the same: its value is the exact sum, which fits only where its
+        // overflow check holds. The value is real only where it is read, so the range is assumed under the path
+        // condition (#149): `int.Abs(x)` read where x != int.MinValue says nothing about other paths.
         if (op is IPropertyReferenceOperation or IFieldReferenceOperation or IInvocationOperation or IArrayElementReferenceOperation &&
             op is not IInvocationOperation { TargetMethod.ContainingType: { Name: "Math", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } } &&
+            !(op is IInvocationOperation { TargetMethod: { IsStatic: true, ContainingType.SpecialType: SpecialType.System_Int32 or SpecialType.System_Int64 or
+                SpecialType.System_UInt32 or SpecialType.System_UInt64 or SpecialType.System_Int16 or SpecialType.System_UInt16 or
+                SpecialType.System_SByte or SpecialType.System_Byte or SpecialType.System_Decimal } }) &&
             !(op is IInvocationOperation sumCall && VerifiableSymbolHelpers.IsSpecCall(sumCall.TargetMethod, "Sum")) &&
             _inQuantifierDepth == 0 && !IsNumeralTerm(result.Term) && !result.Term.Contains("str.len", StringComparison.Ordinal))
         {
-            AssumeIntegralRange(result, op.Syntax.GetLocation());
+            AssumeIntegralRange(result, op.Syntax.GetLocation(), gamma);
         }
 
         if (emitObligations &&
@@ -1867,6 +1873,16 @@ internal sealed partial class CfgSsaLowerer
                             : _translator.ConvertTo(unwrapped, target);
                     }
 
+                    if (target.SpecialType == SpecialType.System_Decimal &&
+                        inner.Type.SpecialType is SpecialType.System_Double or SpecialType.System_Single &&
+                        ChecksThrowingOperations(emitObligations))
+                    {
+                        // (decimal)d throws OverflowException when d is beyond decimal.MaxValue in size (#149); it is
+                        // not the identity. (NaN and infinity throw too; the model has no such values yet.)
+                        var real = _translator.UnwrapRefinedIfApplicable(inner).Term;
+                        EmitSafetyObligation("Overflow", $"Conversion of '{inner.Type.Name}' to 'Decimal' must stay within decimal.MinValue..MaxValue (OverflowException)",
+                            conv.Syntax.GetLocation(), gamma, $"(and (<= {DecimalMinTerm} {real}) (<= {real} {DecimalMaxTerm}))");
+                    }
                     if (inCoalesce && conv.IsImplicit)
                         return ConvertNullableValue(inner, target);
                     if (TryWidenIntToBitVec(inner, target, out var widened))
@@ -2837,8 +2853,10 @@ internal sealed partial class CfgSsaLowerer
             {
                 // Under [CheckedArithmetic] the length is a 32-bit vector; a .NET string holds at most 0x3FFFFFDF code
                 // units, so the conversion from Z3's unbounded length never wraps for a real string.
-                AddAssertion($"(or (= {receiver.Term} str-null) (<= (str.len (str-text {receiver.Term})) 1073741791))",
-                    "StringAxiom", "string length bound", Location.None);
+                // The receiver is a real string only where it is read (a concatenation built on another path can be
+                // longer than any string), so the bound holds under the path condition (#149).
+                var bound = $"(or (= {receiver.Term} str-null) (<= (str.len (str-text {receiver.Term})) 1073741791))";
+                AddAssertion(gamma == "true" ? bound : $"(=> {gamma} {bound})", "StringAxiom", "string length bound", Location.None);
             }
             return direct;
         }
@@ -3754,6 +3772,15 @@ internal sealed partial class CfgSsaLowerer
                 SpecialType.System_UInt32 or SpecialType.System_UInt64 ||
             containing?.ToDisplayString() == "System.Math")
         {
+            if (method.Name == "Sign" && inv.Arguments.Length == 1 && IsFloatingPoint(method.Parameters[0].Type) &&
+                ChecksThrowingOperations(emitObligations) && MayBeNaN(inv.Arguments[0].Value))
+            {
+                // Math.Sign(double.NaN) throws ArithmeticException (#149). The model has no NaN yet, so only an
+                // argument that cannot be NaN (a constant, or a value converted from an integer) is accepted.
+                EmitSafetyObligation("Precondition",
+                    $"Math.Sign throws ArithmeticException when its argument is NaN, and '{inv.Arguments[0].Value.Syntax}' may be NaN (NaN is not modelled, so pass a constant or a value converted from an integer)",
+                    loc, gamma, "false");
+            }
             if (TryLowerMathWidthIntrinsic(method, argValues, gamma, loc, emitObligations, out var widthResult))
             {
                 return widthResult;
@@ -4914,7 +4941,8 @@ internal sealed partial class CfgSsaLowerer
         out SmtTypedTerm converted)
     {
         converted = default!;
-        if (target.TypeKind != TypeKind.Enum && TryLowerRealToIntegral(inner, target, isChecked, gamma, loc, out converted))
+        // A real to an enum converts to the enum's underlying type, with the same checks (#149).
+        if (TryLowerRealToIntegral(inner, target, isChecked, gamma, loc, out converted))
         {
             return true;
         }
@@ -5577,9 +5605,10 @@ internal sealed partial class CfgSsaLowerer
     /// nearest <c>[CheckedArithmetic]</c> or <c>[UncheckedArithmetic]</c> (method, enclosing types, assembly) decides;
     /// with neither, overflow must not happen, so that code that wraps around is never "proved" by accident.
     /// </summary>
-    internal static bool RequiresNoOverflow(IMethodSymbol method)
+    internal static bool RequiresNoOverflow(ISymbol method)
     {
-        for (ISymbol? cur = method; cur is not null; cur = cur.ContainingType)
+        // A local function or lambda is in the scope of the member that contains it, so the walk goes through it.
+        for (ISymbol? cur = method; cur is not null and not INamespaceSymbol; cur = cur.ContainingSymbol)
         {
             if (VerifiableSymbolHelpers.HasAttribute(cur, VerifiableSymbolHelpers.CheckedArithmeticAttr)) return true;
             if (VerifiableSymbolHelpers.HasAttribute(cur, VerifiableSymbolHelpers.UncheckedArithmeticAttr)) return false;
@@ -5596,8 +5625,9 @@ internal sealed partial class CfgSsaLowerer
 
     /// <summary>
     /// Whether one arithmetic operation must be proved not to overflow. In a C# <c>checked</c> context it always must,
-    /// because it throws. Inside an explicit <c>unchecked</c> expression or block it may wrap. Otherwise the scope's
-    /// rule (<see cref="RequiresNoOverflow"/>) applies.
+    /// because it throws. Inside an explicit <c>unchecked</c> expression or block it may wrap. Otherwise the rule
+    /// (<see cref="RequiresNoOverflow"/>) of the code the operation is written in applies: a callee's contract or
+    /// inlined body is read in the callee's mode, not the caller's (#149).
     /// </summary>
     private bool MustNotOverflow(SyntaxNode syntax, bool isCheckedContext)
     {
@@ -5611,11 +5641,41 @@ internal sealed partial class CfgSsaLowerer
                 case CheckedStatementSyntax st:
                     return st.IsKind(SyntaxKind.CheckedStatement);
                 case MemberDeclarationSyntax or LocalFunctionStatementSyntax or AnonymousFunctionExpressionSyntax:
-                    return _requireNoOverflow;
+                    return OwnerRequiresNoOverflow(ancestor);
             }
         }
 
         return _requireNoOverflow;
+    }
+
+    private readonly Dictionary<SyntaxNode, bool> _ownerModes = new();
+
+    /// <summary>
+    /// The arithmetic rule of the member, local function or lambda <paramref name="node"/> declares. A contract stub
+    /// read from another assembly's metadata says its own mode (<see cref="CrossAssemblyContractCache.TryGetStubMode"/>).
+    /// </summary>
+    private bool OwnerRequiresNoOverflow(SyntaxNode node)
+    {
+        if (_ownerModes.TryGetValue(node, out var known)) return known;
+        bool mode;
+        if (CrossAssemblyContractCache.TryGetStubMode(node, out var stubNoOverflow))
+        {
+            mode = stubNoOverflow;
+        }
+        else if (_compilation.ContainsSyntaxTree(node.SyntaxTree))
+        {
+            var model = _compilation.GetSemanticModel(node.SyntaxTree);
+            var symbol = node is AnonymousFunctionExpressionSyntax ? model.GetSymbolInfo(node).Symbol : model.GetDeclaredSymbol(node);
+            symbol ??= model.GetEnclosingSymbol(node.SpanStart);
+            mode = symbol is null ? _requireNoOverflow : RequiresNoOverflow(symbol);
+        }
+        else
+        {
+            mode = _requireNoOverflow;
+        }
+
+        _ownerModes[node] = mode;
+        return mode;
     }
 
     private readonly HashSet<string> _rangeAssumed = new(StringComparer.Ordinal);
@@ -5629,7 +5689,14 @@ internal sealed partial class CfgSsaLowerer
     /// can have, and every overflow check would fail. (A string's <c>Length</c> is a property read, so it is covered too.)
     /// Returns true when nothing else needs assuming about <paramref name="value"/>.
     /// </summary>
-    private bool AssumeIntegralRange(SmtTypedTerm value, Location loc)
+    /// <param name="value">The integer term whose range is assumed.</param>
+    /// <param name="loc">Where the value is read, for diagnostics.</param>
+    /// <param name="gamma">
+    /// The path condition where the value is read. A read value is real only there: a term computed from other values
+    /// (an inlined body, a field of an object built on that path) can be outside the range on other paths, so the
+    /// range is assumed only under it (#149). Inputs (parameters, fresh call results) are assumed with "true".
+    /// </param>
+    private bool AssumeIntegralRange(SmtTypedTerm value, Location loc, string gamma = "true")
     {
         // Inside a quantifier the term can mention the bound variable, which a top-level assertion cannot.
         if (_inQuantifierDepth > 0) return false;
@@ -5640,11 +5707,12 @@ internal sealed partial class CfgSsaLowerer
             return false;
         }
 
-        if (_rangeAssumed.Add(value.Term))
+        if (!_rangeAssumed.Contains(value.Term) && _rangeAssumed.Add(gamma == "true" ? value.Term : $"{gamma}\u0001{value.Term}"))
         {
+            // The interval is a shortcut for checks that already assume their operands are real values of their type.
             _termBounds[value.Term] = (min, max);
-            AddAssertion($"(and (>= {value.Term} {CalendarArithmetic.FormatBigInt(min)}) (<= {value.Term} {CalendarArithmetic.FormatBigInt(max)}))",
-                "TypeRange", $"{value.Type.Name} range", loc);
+            var range = $"(and (>= {value.Term} {CalendarArithmetic.FormatBigInt(min)}) (<= {value.Term} {CalendarArithmetic.FormatBigInt(max)}))";
+            AddAssertion(gamma == "true" ? range : $"(=> {gamma} {range})", "TypeRange", $"{value.Type.Name} range", loc);
         }
         return true;
     }
