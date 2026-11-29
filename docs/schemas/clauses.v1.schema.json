@@ -15,6 +15,7 @@
     "unfilledClauses",
     "constructsWithoutClause",
     "technical",
+    "unchecked",
     "invalidClauses"
   ],
   "properties": {
@@ -179,6 +180,21 @@
           "line": {
             "type": "integer"
           }
+        }
+      }
+    },
+    "unchecked": {
+      "type": "array",
+      "description": "Contracts that name a clause but are never proved (outside [Verifiable] scope, or on an [Unverifiable] / [VerifiableCandidate] member). They do not count as coverage, so a clause only they name is uncovered (VER402).",
+      "items": {
+        "type": "object",
+        "required": ["kind", "symbol", "because", "file", "line"],
+        "properties": {
+          "kind": { "type": "string" },
+          "symbol": { "type": "string" },
+          "because": { "type": ["string", "null"] },
+          "file": { "type": "string" },
+          "line": { "type": "integer" }
         }
       }
     },

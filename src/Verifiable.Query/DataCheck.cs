@@ -130,6 +130,11 @@ internal static class DataCheck
         var type = assembly.GetTypes().FirstOrDefault(t => t.Name == typeName || t.FullName == typeName)
                    ?? throw new ArgumentException($"There is no type `{typeName}` in these sources.");
 
+        if (IsValidOf(type) is null && UnboundColumns(type, rows) is { Count: > 0 } unbound)
+        {
+            throw new ArgumentException($"The column{(unbound.Count > 1 ? "s" : string.Empty)} {string.Join(", ", unbound.Select(c => $"`{c}`"))} cannot be bound: `{type.Name}` has no constructor parameter or settable property of that name.");
+        }
+
         var failures = new Dictionary<string, (string Kind, string? Clause, string? Reason, List<DataRow> Rows)>(StringComparer.Ordinal);
         void Fail(string rule, string kind, string? clause, string? reason, DataRow row)
         {
@@ -162,6 +167,21 @@ internal static class DataCheck
         return (reason, clause);
     }
 
+    private static IEnumerable<PropertyInfo> SettableProperties(Type type, ConstructorInfo ctor) =>
+        type.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(p => p.SetMethod is { IsPublic: true } && p.GetIndexParameters().Length == 0 &&
+                        !ctor.GetParameters().Any(c => string.Equals(c.Name, p.Name, StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>Columns (over all rows) that match neither a constructor parameter nor a settable property of a record or class.</summary>
+    private static List<string> UnboundColumns(Type type, IReadOnlyList<DataRow> rows)
+    {
+        var ctor = type.GetConstructors().OrderByDescending(c => c.GetParameters().Length).FirstOrDefault();
+        if (ctor is null) return new List<string>();
+        var names = new HashSet<string>(ctor.GetParameters().Select(p => p.Name!), StringComparer.OrdinalIgnoreCase);
+        foreach (var p in SettableProperties(type, ctor)) names.Add(p.Name);
+        return rows.SelectMany(r => r.Values.Keys).Where(k => !names.Contains(k)).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(k => k, StringComparer.Ordinal).ToList();
+    }
+
     private static MethodInfo? IsValidOf(Type t) =>
         t.GetMethods(BindingFlags.Public | BindingFlags.Static).FirstOrDefault(m => m.Name == "IsValid" && m.ReturnType == typeof(bool) && m.GetParameters().Length == 1);
 
@@ -176,30 +196,43 @@ internal static class DataCheck
             return;
         }
 
-        // A record or class: build it from the columns that match its constructor, then check its invariants.
+        // A record or class: build it from the columns that match its constructor, then set the columns that match
+        // its settable (including init-only) properties, then check its invariants.
         var ctor = type.GetConstructors().OrderByDescending(c => c.GetParameters().Length).FirstOrDefault();
         if (ctor is null) { fail($"{type.Name} (constructor)", "conversion", null, "The type has no public constructor.", row); return; }
         var args = new object?[ctor.GetParameters().Length];
         var ok = true;
+
+        bool Bind(Type target, string ruleName, string? raw, out object? bound)
+        {
+            bound = null;
+            var valid = IsValidOf(target);
+            if (valid is not null) return CheckValue(target, valid, raw, ruleName, row, fail, out bound);
+            if (TryConvert(raw, target, out bound)) return true;
+            fail($"{ruleName} (conversion)", "conversion", null, ConversionReason(raw, target), row);
+            return false;
+        }
+
         foreach (var (p, i) in ctor.GetParameters().Select((p, i) => (p, i)))
         {
             row.Values.TryGetValue(p.Name!, out var raw);
-            var pValid = IsValidOf(p.ParameterType);
-            if (pValid is not null)
-            {
-                if (!CheckValue(p.ParameterType, pValid, raw, $"{type.Name}.{p.Name}", row, fail, out var built)) { ok = false; continue; }
-                args[i] = built;
-            }
-            else if (!TryConvert(raw, p.ParameterType, out args[i]))
-            {
-                fail($"{type.Name}.{p.Name} (conversion)", "conversion", null, $"`{raw ?? "null"}` is not a {p.ParameterType.Name}.", row);
-                ok = false;
-            }
+            if (!Bind(p.ParameterType, $"{type.Name}.{p.Name}", raw, out args[i])) ok = false;
+        }
+        var setters = SettableProperties(type, ctor).ToList();
+        var assignments = new List<(PropertyInfo Property, object? Value)>();
+        foreach (var prop in setters)
+        {
+            if (!row.Values.TryGetValue(prop.Name, out var raw)) continue;
+            if (Bind(prop.PropertyType, $"{type.Name}.{prop.Name}", raw, out var bound)) assignments.Add((prop, bound)); else ok = false;
         }
         if (!ok) return;
 
         object instance;
-        try { instance = ctor.Invoke(args); }
+        try
+        {
+            instance = ctor.Invoke(args);
+            foreach (var (prop, value) in assignments) prop.SetValue(instance, value);
+        }
         catch (TargetInvocationException ex) { fail($"{type.Name} (constructor)", "conversion", null, ex.InnerException?.Message, row); return; }
 
         foreach (var member in type.GetMembers(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
@@ -232,7 +265,7 @@ internal static class DataCheck
         var (reason, clause) = RuleInfo(type, "TypeAlias") is { Reason: not null } a ? a : RuleInfo(type, "Refined");
         if (!TryConvert(raw, underlying, out var value))
         {
-            fail($"{ruleName} (conversion)", "conversion", clause, $"`{raw ?? "null"}` is not a {underlying.Name}.", row);
+            fail($"{ruleName} (conversion)", "conversion", clause, ConversionReason(raw, underlying), row);
             return false;
         }
         if (!(bool)isValid.Invoke(null, new[] { value })!)
@@ -245,6 +278,27 @@ internal static class DataCheck
         return true;
     }
 
+    /// <summary>A declared member, or (for a [Flags] enum) a combination of declared flags.</summary>
+    private static bool IsDeclaredEnumValue(Type enumType, object value)
+    {
+        if (Enum.IsDefined(enumType, value)) return true;
+        if (!enumType.IsDefined(typeof(FlagsAttribute), false)) return false;
+        var bits = Convert.ToUInt64(value, CultureInfo.InvariantCulture);
+        var all = 0UL;
+        foreach (var declared in Enum.GetValues(enumType)) all |= Convert.ToUInt64(declared, CultureInfo.InvariantCulture);
+        return (bits & ~all) == 0;
+    }
+
+    private static string ConversionReason(string? raw, Type target)
+    {
+        var t = Nullable.GetUnderlyingType(target) ?? target;
+        if (raw is not null && t.IsEnum && Enum.TryParse(t, raw, true, out _))
+        {
+            return $"`{raw}` is not a declared value of {t.Name}.";
+        }
+        return $"`{raw ?? "null"}` is not a {t.Name}.";
+    }
+
     private static bool TryConvert(string? raw, Type target, out object? value)
     {
         value = null;
@@ -254,7 +308,11 @@ internal static class DataCheck
         {
             if (t == typeof(string)) value = raw;
             else if (t == typeof(bool)) value = raw is "1" ? true : raw is "0" ? false : bool.Parse(raw);
-            else if (t.IsEnum) value = Enum.Parse(t, raw, ignoreCase: true);
+            else if (t.IsEnum)
+            {
+                value = Enum.Parse(t, raw, ignoreCase: true);
+                if (!IsDeclaredEnumValue(t, value)) { value = null; return false; }
+            }
             else if (t == typeof(DateOnly)) value = DateOnly.Parse(raw, CultureInfo.InvariantCulture);
             else if (t == typeof(DateTime)) value = DateTime.Parse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
             else if (t == typeof(Guid)) value = Guid.Parse(raw);

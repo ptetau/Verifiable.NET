@@ -64,7 +64,7 @@ internal static class ClauseReport
                 w.WriteString("id", id);
                 if (text is not null) w.WriteString("text", text); else w.WriteNull("text");
                 w.WriteStartArray("constructs");
-                foreach (var c in Sorted(withClause.Where(c => string.Equals(c.Clause, id, StringComparison.Ordinal))))
+                foreach (var c in Sorted(withClause.Where(c => c.IsChecked && string.Equals(c.Clause, id, StringComparison.Ordinal))))
                 {
                     WriteConstruct(w, c, baseDir);
                 }
@@ -113,6 +113,11 @@ internal static class ClauseReport
             // Technical contracts ("-") are proved like any other; they are listed here so they stay visible.
             w.WriteStartArray("technical");
             foreach (var c in Sorted(constructs.Where(c => c.IsTechnical))) WriteConstruct(w, c, baseDir);
+            w.WriteEndArray();
+
+            // Constructs that name a clause but are never proved (outside [Verifiable] scope): they do not count as coverage.
+            w.WriteStartArray("unchecked");
+            foreach (var c in Sorted(withClause.Where(c => !c.IsChecked && c.Kind != "hole"))) WriteConstruct(w, c, baseDir);
             w.WriteEndArray();
 
             w.WriteStartArray("invalidClauses");

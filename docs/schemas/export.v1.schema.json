@@ -136,6 +136,7 @@
                   "implies",
                   "forall",
                   "exists",
+                  "sum",
                   "const",
                   "param",
                   "local",
@@ -169,7 +170,7 @@
               "op",
               "type"
             ],
-            "description": "An expression tree node. Children: left/right (binary, implies), operand (not, neg, cast, isNull, notNull), test/then/else (cond), target/name (member), target/method/args (call), target/index (index), variable/from/to/body (forall, exists); leaves: const (value), param/local/result/name (name), static (name), csharp (text: a form with no node yet).",
+            "description": "An expression tree node. Children: left/right (binary, implies), operand (not, neg, cast, isNull, notNull), test/then/else (cond), target/name (member), target/method/args (call), target/index (index), variable/from/to/body (forall, exists, sum); leaves: const (value), param/local/result/name (name), static (name), csharp (text: a form with no node yet).",
             "properties": {
               "op": {
                 "enum": [
@@ -196,6 +197,7 @@
                   "implies",
                   "forall",
                   "exists",
+                  "sum",
                   "const",
                   "param",
                   "local",
@@ -224,6 +226,24 @@
           },
           "line": {
             "type": "integer"
+          },
+          "dependencies": {
+            "type": "array",
+            "description": "Present only when the contract depends on more than its text: source constants it names (kind constant: name, type, value), helpers it calls (kind helper: name, params, text, body tree or null, nested dependencies) and value tables it looks up (kind valueTable: name, text = the rows). impact compares these so a narrowing through a constant, helper or table is never missed.",
+            "items": {
+              "type": "object",
+              "required": ["kind", "name"],
+              "properties": {
+                "kind": { "enum": ["constant", "helper", "valueTable"] },
+                "name": { "type": "string" },
+                "type": { "type": "string" },
+                "value": { "type": ["string", "null"] },
+                "params": { "type": "array", "items": { "type": "string" } },
+                "text": { "type": "string" },
+                "body": { "type": ["object", "null"] },
+                "dependencies": { "type": "array", "items": { "type": "object" } }
+              }
+            }
           },
           "technical": {
             "const": true,

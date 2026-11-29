@@ -14,7 +14,7 @@ using Verifiable.Core;
 namespace Verifiable.Query;
 
 /// <summary>A contract as read back from an export document.</summary>
-internal sealed record ExportEntry(string Symbol, string Kind, string? Clause, string Text, JsonElement Guard, JsonElement Expr);
+internal sealed record ExportEntry(string Symbol, string Kind, string? Clause, string Text, JsonElement Guard, JsonElement Expr, JsonElement Dependencies = default);
 
 internal sealed record ContractChange(string Symbol, string Kind, string? Clause, string Change, string? OldText, string? NewText, string? Note);
 
@@ -39,7 +39,8 @@ internal static class ChangeImpact
                 c.GetProperty("clause").ValueKind == JsonValueKind.String ? c.GetProperty("clause").GetString() : null,
                 c.GetProperty("text").GetString()!,
                 c.GetProperty("guard").Clone(),
-                c.GetProperty("expr").Clone()))
+                c.GetProperty("expr").Clone(),
+                c.TryGetProperty("dependencies", out var deps) ? deps.Clone() : default))
             .ToList();
     }
 
@@ -76,12 +77,72 @@ internal static class ChangeImpact
             {
                 if (o is null) { changes.Add(new ContractChange(symbol, kind, n!.Clause, "added", null, n.Text, null)); continue; }
                 if (n is null) { changes.Add(new ContractChange(symbol, kind, o.Clause, "removed", o.Text, null, null)); continue; }
-                if (Normalize(o.Text) == Normalize(n.Text)) continue;
+                var sameText = Normalize(o.Text) == Normalize(n.Text);
+                var oldDeps = Canon(o.Dependencies);
+                var newDeps = Canon(n.Dependencies);
+                if (sameText && oldDeps == newDeps) continue;
                 var (change, note) = Relate(o, n, z3Path);
+                if (sameText)
+                {
+                    // The text is the same, so only something it depends on changed. Nothing observable changed if Z3 says equivalent.
+                    if (change == "equivalent") continue;
+                    var names = ChangedDependencies(o.Dependencies, n.Dependencies);
+                    note = (note is null ? string.Empty : note + " ") + $"The contract text is unchanged; it depends on {string.Join(", ", names)}, which changed.";
+                }
                 changes.Add(new ContractChange(symbol, kind, n.Clause ?? o.Clause, change, o.Text, n.Text, note));
             }
         }
         return changes;
+    }
+
+    /// <summary>A canonical string for a dependencies array (empty when absent), so two exports can be compared.</summary>
+    private static string Canon(JsonElement e)
+    {
+        var sb = new StringBuilder();
+        void Write(JsonElement v)
+        {
+            switch (v.ValueKind)
+            {
+                case JsonValueKind.Object:
+                    sb.Append('{');
+                    foreach (var p in v.EnumerateObject().OrderBy(p => p.Name, StringComparer.Ordinal)) { sb.Append(p.Name).Append(':'); Write(p.Value); sb.Append(','); }
+                    sb.Append('}');
+                    break;
+                case JsonValueKind.Array:
+                    sb.Append('[');
+                    foreach (var i in v.EnumerateArray()) { Write(i); sb.Append(','); }
+                    sb.Append(']');
+                    break;
+                case JsonValueKind.String: sb.Append('"').Append(Normalize(v.GetString()!)).Append('"'); break;
+                case JsonValueKind.Undefined: break;
+                default: sb.Append(v.GetRawText()); break;
+            }
+        }
+        Write(e);
+        return sb.ToString();
+    }
+
+    private static List<string> ChangedDependencies(JsonElement before, JsonElement after)
+    {
+        var names = new SortedSet<string>(StringComparer.Ordinal);
+        void Flatten(JsonElement e, Dictionary<string, string> into)
+        {
+            if (e.ValueKind != JsonValueKind.Array) return;
+            foreach (var d in e.EnumerateArray())
+            {
+                var key = $"{d.GetProperty("kind").GetString()} `{d.GetProperty("name").GetString()}`";
+                into[key] = Canon(d);
+            }
+        }
+        var o = new Dictionary<string, string>(StringComparer.Ordinal);
+        var n = new Dictionary<string, string>(StringComparer.Ordinal);
+        Flatten(before, o);
+        Flatten(after, n);
+        foreach (var key in o.Keys.Union(n.Keys))
+        {
+            if (!o.TryGetValue(key, out var a) || !n.TryGetValue(key, out var b) || a != b) names.Add(key);
+        }
+        return names.ToList();
     }
 
     private static string Normalize(string text) => string.Join(" ", text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
@@ -92,8 +153,8 @@ internal static class ChangeImpact
         var smt = new SmtBuilder();
         try
         {
-            oldTerm = smt.Predicate(oldE.Guard, oldE.Expr);
-            newTerm = smt.Predicate(newE.Guard, newE.Expr);
+            oldTerm = smt.Predicate(oldE.Guard, oldE.Expr, oldE.Dependencies);
+            newTerm = smt.Predicate(newE.Guard, newE.Expr, newE.Dependencies);
         }
         catch (NotSupportedException ex)
         {
@@ -155,10 +216,77 @@ internal static class ChangeImpact
             return sb.ToString();
         }
 
-        public string Predicate(JsonElement guard, JsonElement expr)
+        /// <summary>What a name means at the current point: the constants and helpers in scope, and the arguments bound to a helper's parameters.</summary>
+        private sealed record Scope(Dictionary<string, (string Value, string? Type)> Consts, List<JsonElement> Helpers, Dictionary<string, (string Term, string Sort)>? Params);
+
+        private readonly Stack<Scope> _scopes = new();
+
+        private static Scope ScopeOf(JsonElement deps, Dictionary<string, (string Term, string Sort)>? parameters)
         {
+            var consts = new Dictionary<string, (string, string?)>(StringComparer.Ordinal);
+            var helpers = new List<JsonElement>();
+            if (deps.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var d in deps.EnumerateArray())
+                {
+                    switch (d.GetProperty("kind").GetString())
+                    {
+                        case "constant":
+                            consts[d.GetProperty("name").GetString()!] = (d.GetProperty("value").GetString()!, d.GetProperty("type").GetString());
+                            break;
+                        case "helper":
+                            helpers.Add(d);
+                            break;
+                    }
+                }
+            }
+            return new Scope(consts, helpers, parameters);
+        }
+
+        public string Predicate(JsonElement guard, JsonElement expr, JsonElement dependencies = default)
+        {
+            _scopes.Clear();
+            _scopes.Push(ScopeOf(dependencies, null));
             var body = Bool(expr);
             return guard.ValueKind == JsonValueKind.Null ? body : $"(=> {Bool(guard)} {body})";
+        }
+
+        private (string Term, string Sort)? ConstantTerm(string name, string? nodeType)
+        {
+            if (_scopes.Count == 0 || !_scopes.Peek().Consts.TryGetValue(name, out var c)) return null;
+            var type = c.Type ?? nodeType;
+            var sort = SortOf(type) ?? throw new NotSupportedException($"the constant `{name}` of type `{type}`");
+            return sort switch
+            {
+                "Bool" => (c.Value is "True" or "true" ? "true" : "false", "Bool"),
+                "Real" => (RealLiteral(c.Value), "Real"),
+                _ => (Num(c.Value), "Int"),
+            };
+        }
+
+        private (string Term, string Sort) CallHelper(JsonElement call, string? type)
+        {
+            var method = call.GetProperty("method").GetString();
+            var args = call.GetProperty("args").EnumerateArray().Select(Term).ToList();
+            JsonElement? helper = null;
+            if (_scopes.Count > 0)
+            {
+                foreach (var h in _scopes.Peek().Helpers)
+                {
+                    if (h.GetProperty("name").GetString() == method && h.GetProperty("params").GetArrayLength() == args.Count && h.GetProperty("body").ValueKind == JsonValueKind.Object)
+                    {
+                        helper = h;
+                        break;
+                    }
+                }
+            }
+            if (helper is null || _scopes.Count > 16) throw new NotSupportedException($"the call to `{method}` (its body is not a single expression)");
+            var names = helper.Value.GetProperty("params").EnumerateArray().Select(p => p.GetString()!).ToList();
+            var bound = new Dictionary<string, (string, string)>(StringComparer.Ordinal);
+            for (var i = 0; i < names.Count; i++) bound[names[i]] = args[i];
+            _scopes.Push(ScopeOf(helper.Value.TryGetProperty("dependencies", out var nested) ? nested : default, bound));
+            try { return Term(helper.Value.GetProperty("body")); }
+            finally { _scopes.Pop(); }
         }
 
         private string Bool(JsonElement e)
@@ -192,7 +320,9 @@ internal static class ChangeImpact
         /// <summary>The dotted path of a variable or member chain, or null if the node is not one.</summary>
         private static string? Path(JsonElement e) => e.GetProperty("op").GetString() switch
         {
-            "param" or "local" or "result" or "name" => e.GetProperty("name").GetString(),
+            // The result is one variable whatever the lambda parameter is called: `r => r >= 0` and `price => price >= 0` agree.
+            "result" => "@result",
+            "param" or "local" or "name" => e.GetProperty("name").GetString(),
             // A field of the type itself, as in an invariant `End > Start`, has no target.
             "member" when !e.TryGetProperty("target", out var target) || target.ValueKind == JsonValueKind.Null => "this." + e.GetProperty("name").GetString(),
             "member" when e.GetProperty("target").ValueKind == JsonValueKind.Object && Path(e.GetProperty("target")) is { } t => t + "." + e.GetProperty("name").GetString(),
@@ -213,8 +343,19 @@ internal static class ChangeImpact
                 return ($"({smtOp} {l} {r})", sort);
             }
 
+            // A source constant: its value is in the dependencies, so compare the value, not the name.
+            if (op is "static" or "name" || op == "member" && (!e.TryGetProperty("target", out var tgt) || tgt.ValueKind == JsonValueKind.Null))
+            {
+                if (ConstantTerm(e.GetProperty("name").GetString()!, type) is { } known) return known;
+            }
+            if (op == "param" && _scopes.Count > 0 && _scopes.Peek().Params is { } bindings && bindings.TryGetValue(e.GetProperty("name").GetString()!, out var arg))
+            {
+                return arg;
+            }
+
             switch (op)
             {
+                case "call": return CallHelper(e, type);
                 case "and": return Bin("and", "Bool");
                 case "or": return Bin("or", "Bool");
                 case "implies": return Bin("=>", "Bool");

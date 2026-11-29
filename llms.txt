@@ -62,6 +62,7 @@ Proved on return values by Z3 and enforced at runtime inside `[InboundPort]` gat
 - `Spec.EnsuresWhen<TResult>(bool condition, Func<TResult, bool> predicate, string? because = null, string? clause = null)` / `Spec.EnsuresWhen(bool condition, bool postcondition, string? because = null, string? clause = null)`
 - `Spec.Implies(bool antecedent, bool consequent)` (`(=> antecedent consequent)` in Z3)
 - `Spec.ForAll(int startInclusive, int endExclusive, Func<int, bool> predicate)` / `Spec.Exists(int startInclusive, int endExclusive, Func<int, bool> predicate)` (bounded Z3 `forall` / `exists` over integer indices)
+- `Spec.Sum(int startInclusive, int endExclusive, Func<int, int|long|decimal> term)` (exact sum over `[start, end)`, 0 when empty; throws on overflow of the result type in every mode, checked as `Overflow`; prove totals with a loop invariant `total == Spec.Sum(0, i, k => ...)`; widen terms (`k => (long)xs[k]`) so the sum cannot overflow; see manual, Totals)
 - `Spec.LoopInvariant(bool condition, string? because = null, string? clause = null)` (inside `while` loop)
 - `Spec.Decreases(int|long measure, string? because = null, string? clause = null)` (inside `while` loop; proves termination)
 
