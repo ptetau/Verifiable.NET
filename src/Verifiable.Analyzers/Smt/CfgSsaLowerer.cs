@@ -4208,7 +4208,12 @@ internal sealed partial class CfgSsaLowerer
     {
         // Inside Spec.ForAll / Spec.Exists the element term mentions the bound index variable; a global assertion
         // about it would leave that variable unbound (Z3: unknown constant). Skipping it only drops an assumption, so it is sound.
-        if (_inSpecQuantifierDepth > 0) return;
+        // A read in the term of a Spec.Sum is kept, so the sum can assume it at the indices it unfolds (#124).
+        if (_inSpecQuantifierDepth > 0)
+        {
+            if (_sumElementReads.Count > 0) _sumElementReads.Peek().Add((guardCond, element));
+            return;
+        }
         // Cycle guard: bounded depth, so a self-referential element type cannot unfold forever.
         if (_typeWalkDepth >= MaxAssumptionDepth) return;
         _typeWalkDepth++;
