@@ -2834,35 +2834,9 @@ internal sealed partial class CfgSsaLowerer
         {
             var recv = LowerExpression(propRef.Instance, gamma, env, emitObligations, inlineDepth);
             var arg = LowerExpression(propRef.Arguments[0].Value, gamma, env, emitObligations, inlineDepth);
-            if (_types.TryGetDictionaryInfo(recv.Type, out _, out var dictId, out var kType, out var vType))
+            if (TryLowerBclIndexer(propRef, recv, arg, gamma, emitObligations, out var indexed))
             {
-                ThrowIfKeyEqualityUnmodeled(kType!, $"The indexer '{propRef.Syntax}'");
-                var kConv = _translator.ConvertTo(arg, kType!);
-                EmitDictionaryKeyNonNullObligation(kConv, $"Dictionary key must be non-null for indexer '{propRef.Syntax}'", propRef.Syntax.GetLocation(), gamma, emitObligations);
-                if (ChecksThrowingOperations(emitObligations))
-                {
-                    EmitSafetyObligation("CollectionBounds", $"Dictionary key exists for indexer '{propRef.Syntax}'", propRef.Syntax.GetLocation(), gamma,
-                        $"(select (map_has_{dictId} {recv.Term}) {kConv.Term})");
-                }
-                var valTerm = new SmtTypedTerm($"(select (map_data_{dictId} {recv.Term}) {kConv.Term})", vType!);
-                EmitElementAssumptionsIfTrusted(recv, $"(select (map_has_{dictId} {recv.Term}) {kConv.Term})", valTerm, propRef.Syntax.GetLocation());
-                return valTerm;
-            }
-            if (_types.TryGetSequenceInfo(recv.Type, out _, out var seqId, out var eType, out var isImmArr))
-            {
-                if (isImmArr && ChecksThrowingOperations(emitObligations))
-                {
-                    EmitImmutableArrayNonDefaultObligation(recv, $"ImmutableArray must not be default for indexer '{propRef.Syntax}'", propRef.Syntax.GetLocation(), gamma);
-                }
-                var idxTerm = _translator.IntTermForIndex(arg);
-                var boundsCond = $"(and (>= {idxTerm} 0) (< {idxTerm} (seq_count_{seqId} {recv.Term})))";
-                if (ChecksThrowingOperations(emitObligations))
-                {
-                    EmitSafetyObligation("CollectionBounds", $"Sequence index within bounds for '{propRef.Syntax}'", propRef.Syntax.GetLocation(), gamma, boundsCond);
-                }
-                var elemVal = new SmtTypedTerm($"(select (seq_elems_{seqId} {recv.Term}) {idxTerm})", eType!);
-                EmitElementAssumptionsIfTrusted(recv, boundsCond, elemVal, propRef.Syntax.GetLocation());
-                return elemVal;
+                return indexed;
             }
         }
 
@@ -2874,15 +2848,6 @@ internal sealed partial class CfgSsaLowerer
                 return calStatic;
             }
             var containing = prop.ContainingType?.OriginalDefinition.ToDisplayString() ?? string.Empty;
-            if (containing.StartsWith("System.Collections.Immutable.", StringComparison.Ordinal) && prop.Name == "Empty")
-            {
-                var empty = new SmtTypedTerm(_types.GetEmptySequenceTerm(prop.Type), prop.Type);
-                if (_types.TryGetSequenceInfo(prop.Type, out _, out _, out _, out _))
-                {
-                    _knownConcreteSequences[empty.Term] = Array.Empty<SmtTypedTerm>();
-                }
-                return empty;
-            }
             if (containing == "System.String" && prop.Name == "Empty")
             {
                 return new SmtTypedTerm("(str-val \"\")", prop.Type);
@@ -2934,11 +2899,6 @@ internal sealed partial class CfgSsaLowerer
                 recv = ShareTerm("nullable", recv);
             ThrowIfOpenSequence(recv.Type, $"'{propRef.Syntax}'");
             CheckReceiverNotNull(recv, propRef.Instance, propRef.Syntax, "Member access", gamma, emitObligations);
-            if (_types.TryGetSequenceInfo(recv.Type, out _, out _, out _, out var isImmArr) &&
-                isImmArr && prop.Name is "Length" or "Count" or "IsEmpty" && ChecksThrowingOperations(emitObligations))
-            {
-                EmitImmutableArrayNonDefaultObligation(recv, $"ImmutableArray must not be default for '.{prop.Name}'", propRef.Syntax.GetLocation(), gamma);
-            }
             if (ChecksThrowingOperations(emitObligations))
             {
                 if (recv.Type.SpecialType == SpecialType.System_String)
@@ -2959,7 +2919,7 @@ internal sealed partial class CfgSsaLowerer
                         propRef.Syntax.GetLocation(), gamma, $"(not (= {recv.Term} opt-none-{valOptId}))");
                 }
             }
-            return TryLowerBclPropertyRead(prop, recv, gamma, out var modelledRead)
+            return TryLowerBclPropertyRead(prop, recv, gamma, propRef.Syntax.GetLocation(), emitObligations, out var modelledRead)
                 ? modelledRead
                 : ResolveMemberAccess(recv, prop.Name, emitObligations, inlineDepth, gamma);
         }
@@ -3059,15 +3019,6 @@ internal sealed partial class CfgSsaLowerer
                 return calStatic;
             }
             var containing = field.ContainingType?.OriginalDefinition.ToDisplayString() ?? string.Empty;
-            if (containing.StartsWith("System.Collections.Immutable.", StringComparison.Ordinal) && field.Name == "Empty")
-            {
-                var empty = new SmtTypedTerm(_types.GetEmptySequenceTerm(field.Type), field.Type);
-                if (_types.TryGetSequenceInfo(field.Type, out _, out _, out _, out _))
-                {
-                    _knownConcreteSequences[empty.Term] = Array.Empty<SmtTypedTerm>();
-                }
-                return empty;
-            }
             if (field.ContainingType?.ToDisplayString() == "System.Guid" && field.Name == "Empty")
             {
                 return new SmtTypedTerm("0", field.Type);
@@ -3726,7 +3677,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         // 0b. Pure LINQ over immutable sequences (must intercept BEFORE eagerly lowering lambda arguments)
-        if (TryLowerLinqInvocation(inv, gamma, env, emitObligations, inlineDepth, out var linqResult))
+        if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.LinqQuery, out var linqResult))
         {
             return linqResult;
         }
@@ -3737,41 +3688,10 @@ internal sealed partial class CfgSsaLowerer
             return strResult;
         }
 
-        // 0d. ImmutableList.Create / ImmutableArray.Create with params elements
-        if (containing?.OriginalDefinition.ToDisplayString() is
-            "System.Collections.Immutable.ImmutableList" or "System.Collections.Immutable.ImmutableArray" &&
-            method.Name == "Create" &&
-            _types.TryGetSequenceInfo(method.ReturnType, out var createSeqSort, out var createSeqId, out var createElemType, out var createIsImmArr))
+        // 0d. ImmutableList.Create / ImmutableArray.Create with the items written out
+        if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.ImmutableCreate, out var createResult))
         {
-            if (inv.Arguments.Length == 0)
-            {
-                var empty = new SmtTypedTerm(_types.GetEmptySequenceTerm(method.ReturnType), method.ReturnType);
-                _knownConcreteSequences[empty.Term] = Array.Empty<SmtTypedTerm>();
-                return empty;
-            }
-            if (TryExtractImmutableCreateElements(inv, out var createOps))
-            {
-                var cur = new SmtTypedTerm(_types.GetEmptySequenceTerm(method.ReturnType), method.ReturnType);
-                // Create with items builds a new list; with none it returns Empty, so an empty Create keeps Empty's identity.
-                var identity = createIsImmArr || createOps.Count == 0 ? null : NewCollectionIdentity();
-                var concrete = new List<SmtTypedTerm>(createOps.Count);
-                for (var i = 0; i < createOps.Count; i++)
-                {
-                    var ev = _translator.ConvertTo(LowerExpression(createOps[i], gamma, env, emitObligations, inlineDepth), createElemType!);
-                    concrete.Add(ev);
-                    cur = new SmtTypedTerm(
-                        _types.BuildSequenceTerm(createSeqSort, $"(store (seq_elems_{createSeqId} {cur.Term}) {i} {ev.Term})", (i + 1).ToString(CultureInfo.InvariantCulture), createIsImmArr, isDefault: false, identity: identity),
-                        method.ReturnType);
-                }
-                var bound = BindSsaValue("seqCreate", cur);
-                _knownConcreteSequences[bound.Term] = concrete;
-                return bound;
-            }
-
-            // An array that is not written out at the call may be null (Create throws ArgumentNullException) or anything
-            // else the model does not follow (#152); other overloads (a span, a range of an array) are not modelled.
-            throw new ContractLoweringException(
-                $"'{inv.Syntax}' is not modelled: only Create with its items written out (Create(a, b), Create(new[] {{ a, b }}), Create([a, b])) is.");
+            return createResult;
         }
 
         var recvTerm = inv.Instance is not null ? LowerExpression(inv.Instance, gamma, env, emitObligations, inlineDepth) : null;
@@ -3901,166 +3821,10 @@ internal sealed partial class CfgSsaLowerer
             }
         }
 
-        // 3. ImmutableDictionary<K, V> methods
-        if (recvTerm is not null && _types.TryGetDictionaryInfo(recvTerm.Type, out var mapSort, out var dictId, out var kType, out var vType))
+        // 3. Members of an immutable dictionary, list, array or hash set (Smt/CfgSsaLowerer.Bcl.Collections.cs); the null receiver was checked above
+        if (recvTerm is not null && TryLowerBclCollectionInvocation(inv, recvTerm, argValues, gamma, loc, emitObligations, out var collectionResult))
         {
-            if (method.Name != "get_Count") ThrowIfKeyEqualityUnmodeled(kType!, $"'{inv.Syntax}'");
-            if (method.Name == "ContainsKey" && argValues.Count == 1)
-            {
-                var k = _translator.ConvertTo(argValues[0], kType!);
-                EmitDictionaryKeyNonNullObligation(k, $"Dictionary key must be non-null for '{inv.Syntax}'", loc, gamma, emitObligations);
-                return new SmtTypedTerm($"(select (map_has_{dictId} {recvTerm.Term}) {k.Term})", _compilation.GetSpecialType(SpecialType.System_Boolean));
-            }
-            if (method.Name == "GetValueOrDefault" && argValues.Count >= 1)
-            {
-                var k = _translator.ConvertTo(argValues[0], kType!);
-                EmitDictionaryKeyNonNullObligation(k, $"Dictionary key must be non-null for '{inv.Syntax}'", loc, gamma, emitObligations);
-                var def = argValues.Count == 2 ? _translator.ConvertTo(argValues[1], vType!).Term : ZeroValue(vType!, $"'{inv.Syntax}'").Term;
-                EmitElementAssumptionsIfTrusted(recvTerm, $"(select (map_has_{dictId} {recvTerm.Term}) {k.Term})",
-                    new SmtTypedTerm($"(select (map_data_{dictId} {recvTerm.Term}) {k.Term})", vType!), loc);
-                return new SmtTypedTerm($"(ite (select (map_has_{dictId} {recvTerm.Term}) {k.Term}) (select (map_data_{dictId} {recvTerm.Term}) {k.Term}) {def})", vType!);
-            }
-            if (method.Name == "Add" && argValues.Count == 2)
-            {
-                var k = _translator.ConvertTo(argValues[0], kType!);
-                var v = _translator.ConvertTo(argValues[1], vType!);
-                EmitDictionaryKeyNonNullObligation(k, $"Dictionary key must be non-null for '{inv.Syntax}'", loc, gamma, emitObligations);
-                if (ChecksThrowingOperations(emitObligations))
-                {
-                    EmitSafetyObligation("CollectionBounds", "Key not already present before ImmutableDictionary.Add", loc, gamma,
-                        $"(not (select (map_has_{dictId} {recvTerm.Term}) {k.Term}))");
-                }
-                var updated = new SmtTypedTerm(
-                    $"(mk-{mapSort} (store (map_data_{dictId} {recvTerm.Term}) {k.Term} {v.Term}) (store (map_has_{dictId} {recvTerm.Term}) {k.Term} true) (ite (select (map_has_{dictId} {recvTerm.Term}) {k.Term}) (map_count_{dictId} {recvTerm.Term}) (+ (map_count_{dictId} {recvTerm.Term}) 1)) {NewCollectionIdentity()})",
-                    recvTerm.Type);
-                return BindSsaValue("dictAdd", updated);
-            }
-            if (method.Name == "SetItem" && argValues.Count == 2)
-            {
-                var k = _translator.ConvertTo(argValues[0], kType!);
-                var v = _translator.ConvertTo(argValues[1], vType!);
-                EmitDictionaryKeyNonNullObligation(k, $"Dictionary key must be non-null for '{inv.Syntax}'", loc, gamma, emitObligations);
-                var updated = new SmtTypedTerm(
-                    $"(mk-{mapSort} (store (map_data_{dictId} {recvTerm.Term}) {k.Term} {v.Term}) (store (map_has_{dictId} {recvTerm.Term}) {k.Term} true) (ite (select (map_has_{dictId} {recvTerm.Term}) {k.Term}) (map_count_{dictId} {recvTerm.Term}) (+ (map_count_{dictId} {recvTerm.Term}) 1)) {NewCollectionIdentity()})",
-                    recvTerm.Type);
-                return BindSsaValue("dictSet", updated);
-            }
-            if (method.Name == "Remove" && argValues.Count == 1)
-            {
-                var k = _translator.ConvertTo(argValues[0], kType!);
-                EmitDictionaryKeyNonNullObligation(k, $"Dictionary key must be non-null for '{inv.Syntax}'", loc, gamma, emitObligations);
-                var updated = new SmtTypedTerm(
-                    $"(mk-{mapSort} (map_data_{dictId} {recvTerm.Term}) (store (map_has_{dictId} {recvTerm.Term}) {k.Term} false) (ite (select (map_has_{dictId} {recvTerm.Term}) {k.Term}) (- (map_count_{dictId} {recvTerm.Term}) 1) (map_count_{dictId} {recvTerm.Term})) {NewCollectionIdentity()})",
-                    recvTerm.Type);
-                return BindSsaValue("dictRem", updated);
-            }
-        }
-
-        // 4. ImmutableList<T> / ImmutableArray<T> methods
-        if (recvTerm is not null && _types.TryGetSequenceInfo(recvTerm.Type, out var seqSort, out var seqId, out var seqElemType, out var seqIsImmArr))
-        {
-            if (method.Name == "Add" && argValues.Count == 1)
-            {
-                if (seqIsImmArr && ChecksThrowingOperations(emitObligations))
-                {
-                    EmitImmutableArrayNonDefaultObligation(recvTerm, $"ImmutableArray must not be default before Add in '{inv.Syntax}'", loc, gamma);
-                }
-                var v = _translator.ConvertTo(argValues[0], seqElemType!);
-                var updated = new SmtTypedTerm(
-                    _types.BuildSequenceTerm(seqSort, $"(store (seq_elems_{seqId} {recvTerm.Term}) (seq_count_{seqId} {recvTerm.Term}) {v.Term})", $"(+ (seq_count_{seqId} {recvTerm.Term}) 1)", seqIsImmArr, isDefault: false, identity: seqIsImmArr ? null : NewCollectionIdentity()),
-                    recvTerm.Type);
-                var bound = BindSsaValue("seqAdd", updated);
-                if (_knownConcreteSequences.TryGetValue(recvTerm.Term, out var prevElems))
-                {
-                    var nextElems = new List<SmtTypedTerm>(prevElems.Count + 1);
-                    nextElems.AddRange(prevElems);
-                    nextElems.Add(v);
-                    _knownConcreteSequences[bound.Term] = nextElems;
-                }
-                return bound;
-            }
-            if (method.Name == "SetItem" && argValues.Count == 2)
-            {
-                if (seqIsImmArr && ChecksThrowingOperations(emitObligations))
-                {
-                    EmitImmutableArrayNonDefaultObligation(recvTerm, $"ImmutableArray must not be default before SetItem in '{inv.Syntax}'", loc, gamma);
-                }
-                var idxTerm = _translator.IntTermForIndex(argValues[0]);
-                var v = _translator.ConvertTo(argValues[1], seqElemType!);
-                if (ChecksThrowingOperations(emitObligations))
-                {
-                    EmitSafetyObligation("CollectionBounds", "Sequence index within bounds for SetItem", loc, gamma,
-                        $"(and (>= {idxTerm} 0) (< {idxTerm} (seq_count_{seqId} {recvTerm.Term})))");
-                }
-                var updated = new SmtTypedTerm(
-                    _types.BuildSequenceTerm(seqSort, $"(store (seq_elems_{seqId} {recvTerm.Term}) {idxTerm} {v.Term})", $"(seq_count_{seqId} {recvTerm.Term})", seqIsImmArr, isDefault: false, identity: seqIsImmArr ? null : NewCollectionIdentity()),
-                    recvTerm.Type);
-                return BindSsaValue("seqSet", updated);
-            }
-            if (method.Name == "RemoveAt" && argValues.Count == 1)
-            {
-                if (seqIsImmArr && ChecksThrowingOperations(emitObligations))
-                {
-                    EmitImmutableArrayNonDefaultObligation(recvTerm, $"ImmutableArray must not be default before RemoveAt in '{inv.Syntax}'", loc, gamma);
-                }
-                var idxTerm = _translator.IntTermForIndex(argValues[0]);
-                var inBounds = $"(and (>= {idxTerm} 0) (< {idxTerm} (seq_count_{seqId} {recvTerm.Term})))";
-                if (ChecksThrowingOperations(emitObligations))
-                {
-                    EmitSafetyObligation("CollectionBounds", "Sequence index within bounds for RemoveAt", loc, gamma, inBounds);
-                }
-                var remElems = $"(lambda ((__ver_rm Int)) (ite (< __ver_rm {idxTerm}) (select (seq_elems_{seqId} {recvTerm.Term}) __ver_rm) (select (seq_elems_{seqId} {recvTerm.Term}) (+ __ver_rm 1))))";
-                var updated = new SmtTypedTerm(
-                    _types.BuildSequenceTerm(seqSort, remElems, $"(- (seq_count_{seqId} {recvTerm.Term}) 1)", seqIsImmArr, isDefault: false, identity: seqIsImmArr ? null : NewCollectionIdentity()),
-                    recvTerm.Type);
-                return BindSsaValue("seqRem", updated);
-            }
-            if (method.Name == "Insert" && argValues.Count == 2)
-            {
-                if (seqIsImmArr && ChecksThrowingOperations(emitObligations))
-                {
-                    EmitImmutableArrayNonDefaultObligation(recvTerm, $"ImmutableArray must not be default before Insert in '{inv.Syntax}'", loc, gamma);
-                }
-                var idxTerm = _translator.IntTermForIndex(argValues[0]);
-                var v = _translator.ConvertTo(argValues[1], seqElemType!);
-                var inBounds = $"(and (>= {idxTerm} 0) (<= {idxTerm} (seq_count_{seqId} {recvTerm.Term})))";
-                if (ChecksThrowingOperations(emitObligations))
-                {
-                    EmitSafetyObligation("CollectionBounds", "Sequence index within bounds for Insert", loc, gamma, inBounds);
-                }
-                var insElems = $"(lambda ((__ver_ins Int)) (ite (< __ver_ins {idxTerm}) (select (seq_elems_{seqId} {recvTerm.Term}) __ver_ins) (ite (= __ver_ins {idxTerm}) {v.Term} (select (seq_elems_{seqId} {recvTerm.Term}) (- __ver_ins 1)))))";
-                var updated = new SmtTypedTerm(
-                    _types.BuildSequenceTerm(seqSort, insElems, $"(+ (seq_count_{seqId} {recvTerm.Term}) 1)", seqIsImmArr, isDefault: false, identity: seqIsImmArr ? null : NewCollectionIdentity()),
-                    recvTerm.Type);
-                return BindSsaValue("seqIns", updated);
-            }
-        }
-
-        // 5. ImmutableHashSet<T> methods
-        if (recvTerm is not null && _types.TryGetSetInfo(recvTerm.Type, out var setSort, out var setId, out var setElemType))
-        {
-            if (method.Name != "get_Count") ThrowIfKeyEqualityUnmodeled(setElemType!, $"'{inv.Syntax}'");
-            if (method.Name == "Contains" && argValues.Count == 1)
-            {
-                var v = _translator.ConvertTo(argValues[0], setElemType!);
-                return new SmtTypedTerm($"(select (set_has_{setId} {recvTerm.Term}) {v.Term})", _compilation.GetSpecialType(SpecialType.System_Boolean));
-            }
-            if (method.Name == "Add" && argValues.Count == 1)
-            {
-                var v = _translator.ConvertTo(argValues[0], setElemType!);
-                var updated = new SmtTypedTerm(
-                    $"(mk-{setSort} (store (set_has_{setId} {recvTerm.Term}) {v.Term} true) (ite (select (set_has_{setId} {recvTerm.Term}) {v.Term}) (set_count_{setId} {recvTerm.Term}) (+ (set_count_{setId} {recvTerm.Term}) 1)) {NewCollectionIdentity()})",
-                    recvTerm.Type);
-                return BindSsaValue("setAdd", updated);
-            }
-            if (method.Name == "Remove" && argValues.Count == 1)
-            {
-                var v = _translator.ConvertTo(argValues[0], setElemType!);
-                var updated = new SmtTypedTerm(
-                    $"(mk-{setSort} (store (set_has_{setId} {recvTerm.Term}) {v.Term} false) (ite (select (set_has_{setId} {recvTerm.Term}) {v.Term}) (- (set_count_{setId} {recvTerm.Term}) 1) (set_count_{setId} {recvTerm.Term})) {NewCollectionIdentity()})",
-                    recvTerm.Type);
-                return BindSsaValue("setRem", updated);
-            }
+            return collectionResult;
         }
 
         // 6. Immutable collection static Create()

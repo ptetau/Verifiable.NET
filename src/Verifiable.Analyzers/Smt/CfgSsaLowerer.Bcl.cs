@@ -12,7 +12,7 @@ namespace Verifiable.Analyzers.Smt;
 //
 // A call, operator or conversion of a framework member is looked up in the manifest (Bcl/BclManifest.cs) by the
 // documentation ID of the member; the entry's BclModel names the handler in the registry below. This step moves the
-// math, numeric and decimal groups, and (step A2b) the string, regex and calendar groups (the models in BclRegistry.Models);
+// math, numeric and decimal groups, and (step A2b) the string, regex and calendar groups, and (step A2c) the immutable collections and LINQ (the models in BclRegistry.Models);
 // the other models keep their old paths until later steps. A member with no manifest entry is not served here and goes down the path it always did.
 
 /// <summary>Where a framework member is used, and what the handler needs to lower it.</summary>
@@ -82,6 +82,14 @@ internal static class BclRegistry
         [BclModel.CalendarComparison] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerCalendarMember(s, BclModel.CalendarComparison, out r),
         [BclModel.CalendarArithmetic] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerCalendarMember(s, BclModel.CalendarArithmetic, out r),
         [BclModel.CalendarConversion] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerCalendarConversionMember(s, out r),
+        [BclModel.ImmutableEmpty] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerImmutableEmptyMember(s, out r),
+        [BclModel.ImmutableCreate] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerImmutableCreateMember(s, out r),
+        [BclModel.ImmutableSequenceUpdate] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerImmutableSequenceUpdateMember(s, out r),
+        [BclModel.ImmutableSequenceProperty] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerImmutableSequencePropertyMember(s, out r),
+        [BclModel.ImmutableIndexer] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerImmutableIndexerMember(s, out r),
+        [BclModel.ImmutableDictionaryOperation] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerImmutableDictionaryMember(s, out r),
+        [BclModel.ImmutableSetOperation] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerImmutableSetMember(s, out r),
+        [BclModel.LinqQuery] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerLinqQueryMember(s, out r),
     };
 
     /// <summary>The models this registry serves.</summary>
@@ -246,12 +254,18 @@ internal sealed partial class CfgSsaLowerer
                 Entry = entry, Invocation = inv, Gamma = gamma, Location = inv.Syntax.GetLocation(), EmitObligations = emitObligations,
                 Env = env, InlineDepth = inlineDepth,
             };
-            return RunBclHandler(handler, site, out result);
+            // A Create the handler does not cover (its return type is no sequence) and a query it does not lower go on as they always did.
+            return model is BclModel.ImmutableCreate or BclModel.LinqQuery ? handler(this, site, out result) : RunBclHandler(handler, site, out result);
         }
 
-        if (model == BclModel.RegexIsMatch)
+        switch (model)
         {
-            return TryLowerRegexIsMatch(inv, gamma, env, emitObligations, inlineDepth, out result);
+            case BclModel.RegexIsMatch:
+                return TryLowerRegexIsMatch(inv, gamma, env, emitObligations, inlineDepth, out result);
+            case BclModel.LinqQuery:
+                return TryLowerUnlistedLinqOperator(inv);
+            case BclModel.ImmutableCreate:
+                return TryLowerUnlistedImmutableCreate(inv, gamma, env, emitObligations, inlineDepth, out result);
         }
 
         if (inv.TargetMethod.ContainingType?.SpecialType == SpecialType.System_String || StringIntrinsics.IsCharToString(inv.TargetMethod))
@@ -792,6 +806,11 @@ internal sealed partial class CfgSsaLowerer
 
         if (BclRegistry.TryResolve(member, out var entry, out var handler))
         {
+            if (entry.Model == BclModel.ImmutableEmpty)
+            {
+                return handler(this, new BclSite { Entry = entry, Member = member, ResultType = memberType, Syntax = member.Name }, out result);
+            }
+
             if (entry.Model != BclModel.CalendarStaticMember)
             {
                 return false;
@@ -803,16 +822,17 @@ internal sealed partial class CfgSsaLowerer
         return TryLowerCalendarStaticMember(member.ContainingType, member.Name, memberType, out result);
     }
 
-    /// <summary>The read of <c>string.Length</c> or of an instance property of a calendar type. False for any other property, and where the translator states no value.</summary>
-    private bool TryLowerBclPropertyRead(IPropertySymbol prop, SmtTypedTerm receiver, string gamma, out SmtTypedTerm result)
+    /// <summary>The read of <c>string.Length</c>, of an instance property of a calendar type, or of the length, count or emptiness of an immutable collection. False for any other property, and where the translator states no value.</summary>
+    private bool TryLowerBclPropertyRead(IPropertySymbol prop, SmtTypedTerm receiver, string gamma, Location loc, bool emitObligations, out SmtTypedTerm result)
     {
         result = default!;
-        if (!BclRegistry.TryResolve(prop, out var entry, out var handler) || entry.Model is not (BclModel.StringLength or BclModel.CalendarProperty))
+        if (!BclRegistry.TryResolve(prop, out var entry, out var handler) ||
+            entry.Model is not (BclModel.StringLength or BclModel.CalendarProperty or BclModel.ImmutableSequenceProperty or BclModel.ImmutableDictionaryOperation or BclModel.ImmutableSetOperation))
         {
             return false;
         }
 
-        return handler(this, new BclSite { Entry = entry, Member = prop, Receiver = receiver, Gamma = gamma }, out result);
+        return handler(this, new BclSite { Entry = entry, Member = prop, Receiver = receiver, Gamma = gamma, Location = loc, EmitObligations = emitObligations }, out result);
     }
 
     /// <summary>The operators of the calendar types, found by the operator's documentation ID. False when it is not a manifest member, or when the shape is not one the calendar model covers (the caller's generic path follows).</summary>

@@ -11,7 +11,7 @@ using Xunit;
 namespace Verifiable.Analyzers.Tests.Bcl;
 
 /// <summary>
-/// Issue #131, steps A2a and A2b: the lowerer reaches the math, numeric, decimal, string, regex and calendar members through
+/// Issue #131, steps A2a, A2b and A2c: the lowerer reaches the math, numeric, decimal, string, regex, calendar, immutable collection and LINQ members through
 /// the registry (<c>Smt/CfgSsaLowerer.Bcl.cs</c>), by their manifest entry.
 /// </summary>
 public class BclRegistryTests
@@ -24,6 +24,14 @@ public class BclRegistryTests
         BclModel.StringIntrinsic, BclModel.StringLength, BclModel.StringEquality, BclModel.StringConversion, BclModel.RegexIsMatch,
         BclModel.CalendarConstruction, BclModel.CalendarStaticMember, BclModel.CalendarProperty, BclModel.CalendarComparison,
         BclModel.CalendarArithmetic, BclModel.CalendarConversion,
+        BclModel.ImmutableEmpty, BclModel.ImmutableCreate, BclModel.ImmutableSequenceUpdate, BclModel.ImmutableSequenceProperty,
+        BclModel.ImmutableIndexer, BclModel.ImmutableDictionaryOperation, BclModel.ImmutableSetOperation, BclModel.LinqQuery,
+    ];
+
+    private static readonly BclModel[] Collections =
+    [
+        BclModel.ImmutableEmpty, BclModel.ImmutableCreate, BclModel.ImmutableSequenceUpdate, BclModel.ImmutableSequenceProperty,
+        BclModel.ImmutableIndexer, BclModel.ImmutableDictionaryOperation, BclModel.ImmutableSetOperation, BclModel.LinqQuery,
     ];
 
     [Fact]
@@ -173,6 +181,65 @@ public class BclRegistryTests
             Assert.True(BclManifest.TryGet(id, out var entry), id);
             Assert.NotNull(entry.ArgumentGate);
             Assert.True(BclRegistry.HandlerFor(entry.Model) is not null, id);
+        }
+    }
+
+    [Fact]
+    public void EveryCollectionAndLinqModel_HasEntries_AndAHandler()
+    {
+        foreach (var model in Collections)
+        {
+            Assert.Contains(BclManifest.Entries, e => e.Model == model);
+            Assert.NotNull(BclRegistry.HandlerFor(model));
+        }
+    }
+
+    [Fact]
+    public void ACollectionHandlerRefusesASiteOfAnotherModel_OrWithNoEntry()
+    {
+        foreach (var model in Collections)
+        {
+            var other = BclManifest.Entries.First(e => e.Model == Collections.First(m => m != model));
+            Assert.Contains("without a manifest entry", Assert.Throws<ContractLoweringException>(() => BclRegistry.Require(new BclSite(), model)).Message);
+            Assert.Contains(other.Model.ToString(), Assert.Throws<ContractLoweringException>(() => BclRegistry.Require(new BclSite { Entry = other }, model)).Message);
+        }
+    }
+
+    [Fact]
+    public void TheImmutableAndLinqMembers_ResolveToTheirOwnModel()
+    {
+        var compilation = CSharpCompilation.Create("BclRefs", references: BclMemberProbe.LoadReferences(),
+            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        foreach (var (id, model) in new[]
+        {
+            ("F:System.Collections.Immutable.ImmutableList`1.Empty", BclModel.ImmutableEmpty),
+            ("M:System.Collections.Immutable.ImmutableArray.Create``1(``0)", BclModel.ImmutableCreate),
+            ("M:System.Collections.Immutable.ImmutableList`1.Add(`0)", BclModel.ImmutableSequenceUpdate),
+            ("P:System.Collections.Immutable.ImmutableArray`1.Length", BclModel.ImmutableSequenceProperty),
+            ("P:System.Collections.Immutable.ImmutableDictionary`2.Item(`0)", BclModel.ImmutableIndexer),
+            ("M:System.Collections.Immutable.ImmutableDictionary`2.ContainsKey(`0)", BclModel.ImmutableDictionaryOperation),
+            ("M:System.Collections.Immutable.ImmutableHashSet`1.Contains(`0)", BclModel.ImmutableSetOperation),
+            ("M:System.Linq.Enumerable.Any``1(System.Collections.Generic.IEnumerable{``0})", BclModel.LinqQuery),
+        })
+        {
+            var symbol = Assert.Single(DocumentationCommentId.GetSymbolsForDeclarationId(id, compilation));
+            Assert.True(BclRegistry.TryResolve(symbol, out var entry, out _), id);
+            Assert.Equal(model, entry.Model);
+        }
+    }
+
+    [Fact]
+    public void TheOverloadsTheManifestLeavesOut_AreNotServed()
+    {
+        // The params array overload of Create and GroupBy have no entry; they keep their old path (reported in step A2c).
+        var compilation = CSharpCompilation.Create("BclRefs", references: BclMemberProbe.LoadReferences(),
+            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        foreach (var id in new[] { "M:System.Collections.Immutable.ImmutableArray.Create``1(``0[])", "M:System.Collections.Immutable.ImmutableList.Create``1(``0[])" })
+        {
+            foreach (var symbol in DocumentationCommentId.GetSymbolsForDeclarationId(id, compilation))
+            {
+                Assert.False(BclRegistry.TryResolve(symbol, out _, out _), id);
+            }
         }
     }
 }
