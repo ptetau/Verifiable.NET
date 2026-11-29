@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Numerics;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Operations;
@@ -353,6 +354,17 @@ internal sealed partial class CfgSsaLowerer
         return false;
     }
 
+    /// <summary>True for a non-nullable value type or <c>string</c> that is not <paramref name="calendarType"/>: a boxed one is never equal to it.</summary>
+    private static bool IsKnownOtherNonNullType(ITypeSymbol? type, ITypeSymbol calendarType) =>
+        type is not null &&
+        !SymbolEqualityComparer.Default.Equals(type, calendarType) &&
+        type.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T &&
+        (type.IsValueType || type.SpecialType == SpecialType.System_String);
+
+    /// <summary>True when every argument after the first was left out by the caller (an optional parameter, always 0 for the calendar overloads).</summary>
+    private static bool OnlyFirstArgumentGiven(IInvocationOperation inv) =>
+        inv.Arguments.Length >= 1 && inv.Arguments.Skip(1).All(a => a.ArgumentKind == ArgumentKind.DefaultValue);
+
     private bool TryLowerCalendarInvocation(
         IInvocationOperation inv,
         SmtTypedTerm? recvTerm,
@@ -373,23 +385,56 @@ internal sealed partial class CfgSsaLowerer
         var longType = _compilation.GetSpecialType(SpecialType.System_Int64);
         var boolType = _compilation.GetSpecialType(SpecialType.System_Boolean);
 
-        if (method.Name == "Equals" && recvTerm is not null && argValues.Count == 1)
+        if (method.Name is "Equals" or "CompareTo" && recvTerm is not null && argValues.Count == 1)
         {
-            if (kind == CalendarTypeKind.DateTimeOffset)
+            var other = argValues[0];
+            if (method.Parameters[0].Type.SpecialType == SpecialType.System_Object)
             {
-                result = new SmtTypedTerm($"(= (dto_utc_ticks {recvTerm.Term}) (dto_utc_ticks {argValues[0].Term}))", boolType);
-            }
-            else
-            {
-                result = new SmtTypedTerm($"(= {recvTerm.Term} {argValues[0].Term})", boolType);
-            }
-            return true;
-        }
+                // Equals(object) / CompareTo(object): the argument is a boxed value, so only its static type tells what it is.
+                var inner = GetOrderedArgOp(inv, 0);
+                while (inner is IConversionOperation boxing && boxing.Type?.SpecialType == SpecialType.System_Object)
+                {
+                    inner = boxing.Operand;
+                }
 
-        if (method.Name == "CompareTo" && recvTerm is not null && argValues.Count == 1)
-        {
+                if (SymbolEqualityComparer.Default.Equals(inner.Type, method.ContainingType))
+                {
+                    other = argValues[0]; // the same type: exactly the strongly typed overload
+                }
+                else if (inner.ConstantValue.HasValue && inner.ConstantValue.Value is null)
+                {
+                    // null: never equal, and sorts before everything (CompareTo returns 1).
+                    result = method.Name == "Equals"
+                        ? new SmtTypedTerm("false", boolType)
+                        : _translator.ConvertTo(new SmtTypedTerm("1", intType), intType);
+                    return true;
+                }
+                else if (method.Name == "Equals" && IsKnownOtherNonNullType(inner.Type, method.ContainingType))
+                {
+                    result = new SmtTypedTerm("false", boolType); // a boxed value of another type is never equal
+                    return true;
+                }
+                else
+                {
+                    throw new ContractLoweringException(
+                        $"'{method.ContainingType.Name}.{method.Name}(object)' is only modeled for an argument of type {method.ContainingType.Name} or null (CompareTo throws for another type); pass a {method.ContainingType.Name} to use the typed overload.");
+                }
+            }
+            else if (!SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, method.ContainingType))
+            {
+                throw new ContractLoweringException($"Unsupported overload '{method.ToDisplayString()}'.");
+            }
+
+            if (method.Name == "Equals")
+            {
+                result = kind == CalendarTypeKind.DateTimeOffset
+                    ? new SmtTypedTerm($"(= (dto_utc_ticks {recvTerm.Term}) (dto_utc_ticks {other.Term}))", boolType)
+                    : new SmtTypedTerm($"(= {recvTerm.Term} {other.Term})", boolType);
+                return true;
+            }
+
             var l = kind == CalendarTypeKind.DateTimeOffset ? $"(dto_utc_ticks {recvTerm.Term})" : recvTerm.Term;
-            var r = kind == CalendarTypeKind.DateTimeOffset ? $"(dto_utc_ticks {argValues[0].Term})" : argValues[0].Term;
+            var r = kind == CalendarTypeKind.DateTimeOffset ? $"(dto_utc_ticks {other.Term})" : other.Term;
             var cmp = $"(ite (< {l} {r}) (- 1) (ite (> {l} {r}) 1 0))";
             result = _translator.ConvertTo(new SmtTypedTerm(cmp, intType), intType);
             return true;
@@ -420,11 +465,11 @@ internal sealed partial class CfgSsaLowerer
                 {
                     string? deltaTicks = method.Name switch
                     {
-                        "AddDays" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerDay, gamma, env, emitObligations, inlineDepth),
-                        "AddHours" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerHour, gamma, env, emitObligations, inlineDepth),
-                        "AddMinutes" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerMinute, gamma, env, emitObligations, inlineDepth),
-                        "AddSeconds" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerSecond, gamma, env, emitObligations, inlineDepth),
-                        "AddMilliseconds" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerMillisecond, gamma, env, emitObligations, inlineDepth),
+                        "AddDays" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerDay, DateTimeAdd, gamma, env, emitObligations, inlineDepth),
+                        "AddHours" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerHour, DateTimeAdd, gamma, env, emitObligations, inlineDepth),
+                        "AddMinutes" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerMinute, DateTimeAdd, gamma, env, emitObligations, inlineDepth),
+                        "AddSeconds" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerSecond, DateTimeAdd, gamma, env, emitObligations, inlineDepth),
+                        "AddMilliseconds" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerMillisecond, DateTimeAdd, gamma, env, emitObligations, inlineDepth),
                         "AddTicks" => _translator.IntTermForIndex(argValues[0]),
                         "Add" when CalendarArithmetic.Classify(argValues[0].Type) == CalendarTypeKind.TimeSpan => argValues[0].Term,
                         "Subtract" when CalendarArithmetic.Classify(argValues[0].Type) == CalendarTypeKind.TimeSpan => $"(- {argValues[0].Term})",
@@ -466,11 +511,11 @@ internal sealed partial class CfgSsaLowerer
                     {
                         string? deltaTicks = method.Name switch
                         {
-                            "AddDays" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerDay, gamma, env, emitObligations, inlineDepth),
-                            "AddHours" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerHour, gamma, env, emitObligations, inlineDepth),
-                            "AddMinutes" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerMinute, gamma, env, emitObligations, inlineDepth),
-                            "AddSeconds" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerSecond, gamma, env, emitObligations, inlineDepth),
-                            "AddMilliseconds" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerMillisecond, gamma, env, emitObligations, inlineDepth),
+                            "AddDays" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerDay, DateTimeAdd, gamma, env, emitObligations, inlineDepth),
+                            "AddHours" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerHour, DateTimeAdd, gamma, env, emitObligations, inlineDepth),
+                            "AddMinutes" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerMinute, DateTimeAdd, gamma, env, emitObligations, inlineDepth),
+                            "AddSeconds" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerSecond, DateTimeAdd, gamma, env, emitObligations, inlineDepth),
+                            "AddMilliseconds" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerMillisecond, DateTimeAdd, gamma, env, emitObligations, inlineDepth),
                             "AddTicks" => _translator.IntTermForIndex(argValues[0]),
                             "Add" when CalendarArithmetic.Classify(argValues[0].Type) == CalendarTypeKind.TimeSpan => argValues[0].Term,
                             "Subtract" when CalendarArithmetic.Classify(argValues[0].Type) == CalendarTypeKind.TimeSpan => $"(- {argValues[0].Term})",
@@ -497,16 +542,16 @@ internal sealed partial class CfgSsaLowerer
                 break;
 
             case CalendarTypeKind.TimeSpan:
-                if (method.IsStatic && argValues.Count == 1)
+                if (method.IsStatic && OnlyFirstArgumentGiven(inv))
                 {
                     string? ticksTerm = method.Name switch
                     {
                         "FromTicks" => _translator.IntTermForIndex(argValues[0]),
-                        "FromDays" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerDay, gamma, env, emitObligations, inlineDepth),
-                        "FromHours" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerHour, gamma, env, emitObligations, inlineDepth),
-                        "FromMinutes" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerMinute, gamma, env, emitObligations, inlineDepth),
-                        "FromSeconds" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerSecond, gamma, env, emitObligations, inlineDepth),
-                        "FromMilliseconds" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerMillisecond, gamma, env, emitObligations, inlineDepth),
+                        "FromDays" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerDay, TimeSpanFrom, gamma, env, emitObligations, inlineDepth),
+                        "FromHours" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerHour, TimeSpanFrom, gamma, env, emitObligations, inlineDepth),
+                        "FromMinutes" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerMinute, TimeSpanFrom, gamma, env, emitObligations, inlineDepth),
+                        "FromSeconds" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerSecond, TimeSpanFrom, gamma, env, emitObligations, inlineDepth),
+                        "FromMilliseconds" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerMillisecond, TimeSpanFrom, gamma, env, emitObligations, inlineDepth),
                         _ => null
                     };
 
@@ -550,6 +595,12 @@ internal sealed partial class CfgSsaLowerer
                     }
                 }
                 break;
+        }
+
+        if (CalendarArithmetic.IsTrustedCalendarMethod(method))
+        {
+            // A method the analyzer trusts by name, but not in this shape (another overload, extra arguments): never leave its result unconstrained.
+            throw new ContractLoweringException($"Unsupported overload '{method.ToDisplayString()}'; the calendar model covers the single-argument forms.");
         }
 
         return false;
@@ -645,9 +696,16 @@ internal sealed partial class CfgSsaLowerer
         return false;
     }
 
+    /// <summary>How .NET turns a double count of units into ticks: <c>DateTime.AddX</c> and <c>TimeSpan.FromX</c> use different arithmetic.</summary>
+    private enum FractionRule { DateTimeAdd, TimeSpanFrom }
+
+    private const FractionRule DateTimeAdd = FractionRule.DateTimeAdd;
+    private const FractionRule TimeSpanFrom = FractionRule.TimeSpanFrom;
+
     private string LowerExactTickDelta(
         IOperation argOp,
         long ticksPerUnit,
+        FractionRule rule,
         string gamma,
         BlockEnv env,
         bool emitObligations,
@@ -668,20 +726,21 @@ internal sealed partial class CfgSsaLowerer
             return $"(* {intVal} {ticksPerUnit})";
         }
 
-        // Allow exact finite double constants whose scaled ticks are exact integers (e.g. AddHours(1.5))
+        // A constant double: .NET turns it into ticks with its own double arithmetic, which is reproduced here exactly
+        // (and checked against the real runtimes in the tests). Anything the model is unsure about is rejected.
         if (argOp.ConstantValue.HasValue && argOp.ConstantValue.Value is double d)
         {
             if (double.IsNaN(d) || double.IsInfinity(d))
             {
                 throw new ContractLoweringException("Non-finite floating-point calendar offset is not supported.");
             }
-            var exactTicks = Math.Round(d * ticksPerUnit);
-            if (Math.Abs(d * ticksPerUnit - exactTicks) > 1e-6 ||
-                exactTicks < long.MinValue || exactTicks > long.MaxValue)
+
+            if (!CalendarArithmetic.TryConstantTicks(d, ticksPerUnit, rule == FractionRule.DateTimeAdd, out var ticks))
             {
-                throw new ContractLoweringException($"Floating-point calendar offset '{d}' cannot be represented as an exact tick count.");
+                throw new ContractLoweringException($"Floating-point calendar offset '{d}' is outside the range the calendar model covers.");
             }
-            return CalendarArithmetic.FormatLongInt((long)exactTicks);
+
+            return CalendarArithmetic.FormatLongInt(ticks);
         }
 
         throw new ContractLoweringException(

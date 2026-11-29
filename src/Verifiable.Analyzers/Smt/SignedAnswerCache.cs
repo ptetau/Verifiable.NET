@@ -52,8 +52,8 @@ internal sealed class SignedAnswerCache
     /// A folder or key that someone else could have written to is never trusted: an attacker who planted a key
     /// could sign any answer. A fresh folder is built under a temporary name, locked to the owner, given a new
     /// key and only then renamed into place. An existing folder is used only if it is a real directory (not a
-    /// link) and, on Unix, neither it nor its key is accessible to group or others. Because the folder is 700
-    /// and we can read it, we are its owner (or root). On Windows, the folder and key must be owned by the
+    /// link) and, on Unix, neither it nor its key is accessible to group or others and both are owned by the current
+    /// user (<c>geteuid</c>). On Windows, the folder and key must be owned by the
     /// user (or SYSTEM or Administrators) and no ACL entry may let anyone else in (see <see cref="WindowsAcl"/>).
     /// Anything else is moved aside and replaced once.
     /// </remarks>
@@ -343,7 +343,9 @@ internal sealed class SignedAnswerCache
         if (GetUnixFileModeMethod is null) return false;
 
         var mode = Convert.ToInt32(GetUnixFileModeMethod.Invoke(null, new object[] { path }));
-        return (mode & GroupAndOtherBits) == 0;
+        // Mode 700 is not enough: a folder or key owned by another user (root, say) can be readable to us only
+        // because it is mode 755 or because we are root. Require that we own it.
+        return (mode & GroupAndOtherBits) == 0 && UnixOwnership.IsOwnedByCurrentUser(path, mode);
     }
 
     private static void RestrictToOwner(string path, int mode)

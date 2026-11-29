@@ -250,4 +250,66 @@ public sealed class SignedAnswerCacheTests : IDisposable
         Assert.Contains(target, before);
         Assert.NotEqual(before, after);
     }
+
+    [Fact]
+    public void Z3Identity_IncludesALibz3BesideTheBinary_ByContent()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        Directory.CreateDirectory(_dir);
+        var z3 = Path.Combine(_dir, "z3");
+        var lib = Path.Combine(_dir, "libz3.so");
+        File.WriteAllText(z3, "binary");
+        File.WriteAllText(lib, "AAAA");
+        var stamp = File.GetLastWriteTimeUtc(lib);
+
+        var before = Z3SolverRunner.Z3Identity(z3);
+        File.WriteAllText(lib, "BBBBB"); // another build of the library, with the timestamp put back
+        File.SetLastWriteTimeUtc(lib, stamp);
+        var after = Z3SolverRunner.Z3Identity(z3);
+
+        Assert.Contains("libz3.so", before);
+        Assert.NotEqual(before, after);
+    }
+
+    [Fact]
+    public void WorkerPools_AreKeyedByIdentity_NotByPath()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        Directory.CreateDirectory(_dir);
+        var z3 = Path.Combine(_dir, "z3");
+        File.WriteAllText(z3, "version 1");
+        var first = Z3SolverRunner.PoolObjectFor(z3);
+        Assert.Same(first, Z3SolverRunner.PoolObjectFor(z3));
+
+        File.WriteAllText(z3, "version 2, a longer binary");
+        Assert.NotSame(first, Z3SolverRunner.PoolObjectFor(z3));
+    }
+
+    [Fact]
+    public void UnixOwnership_ReportsTheEffectiveUser_AndRejectsAnotherOwner()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        Directory.CreateDirectory(_dir);
+        var file = Path.Combine(_dir, "owned");
+        File.WriteAllText(file, "x");
+        var mode = Convert.ToInt32(typeof(File).GetMethod("GetUnixFileMode", new[] { typeof(string) })!.Invoke(null, new object[] { file }));
+
+        var uid = Convert.ToUInt32(RunProcess("id", "-u").Trim());
+        Assert.Equal(uid, UnixOwnership.CurrentUserId());
+        Assert.True(UnixOwnership.IsOwnedByCurrentUser(file, mode));
+
+        if (uid != 0) return; // only root can hand a file to someone else
+        RunProcess("chown", "65534 \"" + file + "\"");
+        Assert.Equal(65534u, UnixOwnership.OwnerOf(file, mode));
+        Assert.False(UnixOwnership.IsOwnedByCurrentUser(file, mode));
+    }
+
+    private static string RunProcess(string fileName, string arguments)
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo(fileName, arguments) { RedirectStandardOutput = true, UseShellExecute = false };
+        using var p = System.Diagnostics.Process.Start(psi)!;
+        var text = p.StandardOutput.ReadToEnd();
+        p.WaitForExit();
+        return text;
+    }
 }
