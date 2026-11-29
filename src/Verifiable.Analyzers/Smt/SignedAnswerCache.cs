@@ -200,21 +200,36 @@ internal sealed class SignedAnswerCache
     /// </summary>
     private static void DeleteWithRetry(string path)
     {
-        // Up to about 1.4 s in all: Windows Defender can hold a fresh file for several hundred milliseconds, and CI
-        // showed the old 0.3 s budget leaving a temp file behind under 500 concurrent writers.
+        // Up to about 1.4 s on the analyzer's own thread: Windows Defender can hold a fresh file for several hundred
+        // milliseconds, and CI showed the old 0.3 s budget leaving a temp file behind under 500 concurrent writers.
         for (var attempt = 0; attempt < 8; attempt++)
         {
-            try
-            {
-                if (!File.Exists(path)) return;
-                File.Delete(path);
-                return;
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
-
+            if (TryDelete(path)) return;
             System.Threading.Thread.Sleep(40 * (attempt + 1));
         }
+
+        // Still held. On a loaded CI runner Defender held files for longer than that, and the file then stayed until a
+        // later open swept it as stale. Keep trying off this thread for up to 30 s more, so the build is not held up.
+        System.Threading.Tasks.Task.Run(() =>
+        {
+            for (var attempt = 0; attempt < 60; attempt++)
+            {
+                System.Threading.Thread.Sleep(500);
+                if (TryDelete(path)) return;
+            }
+        });
+    }
+
+    /// <summary>Deletes <paramref name="path"/> if it exists. False when the file is still there.</summary>
+    private static bool TryDelete(string path)
+    {
+        try
+        {
+            if (File.Exists(path)) File.Delete(path);
+            return true;
+        }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
     }
 
     /// <summary>Removes temp files left behind by a crash or a delete that kept failing. Best effort.</summary>
