@@ -97,6 +97,26 @@ public class TranslationValidationNullableProperties
 }
 
 /// <summary>
+/// The same differential check for small positional records (record class and record struct with one to three <c>int</c>,
+/// <c>bool</c> or <c>int?</c> fields): construction, property reads, <c>with</c>, <c>==</c>, <c>!=</c>, <c>Equals</c> and
+/// deconstruction. A small share of the records are shapes the structural gate refuses (not sealed, hand-written
+/// <c>Equals</c>); for those the analyzer must answer VER101 and never prove anything the CLR does not.
+/// </summary>
+public class TranslationValidationRecordProperties
+{
+    private const int Iterations = 12;
+
+    [Property(Iterations = Iterations, Seed = 7201, ShrinkLimit = 60)]
+    public Property Records_AnalyzerAgreesWithClr() => TvProperty.AgreesOnRecords(TvArith.Default);
+
+    [Property(Iterations = Iterations, Seed = 7202, ShrinkLimit = 60)]
+    public Property CheckedArithmeticRecords_AnalyzerAgreesWithClr() => TvProperty.AgreesOnRecords(TvArith.Checked);
+
+    [Property(Iterations = Iterations, Seed = 7203, ShrinkLimit = 60)]
+    public Property UncheckedArithmeticRecords_AnalyzerAgreesWithClr() => TvProperty.AgreesOnRecords(TvArith.Unchecked);
+}
+
+/// <summary>
 /// Regression tests for the translation bugs the differential suite found, and tests that pin down the known gaps
 /// it skips on purpose.
 /// </summary>
