@@ -1643,8 +1643,7 @@ internal sealed partial class CfgSsaLowerer
                         $"Field '{f.Name}' on '{value.Type.Name}' must be an initialized ImmutableArray (not default).");
                 }
 
-                if (SmtTypeSystem.HasAnyInvariants(f.Type) ||
-                    HasAnyClosedEnum(f.Type) || HasValidityRule(f.Type) ||
+                if (HasValidityRule(f.Type) ||
                     SmtTypeSystem.HasAnyNonDefaultImmutableArray(f.Type, _nonDefaultImmutableArrays))
                 {
                     EmitValueInvariantObligations(new SmtTypedTerm($"({f.AccessorName} {value.Term})", f.Type), gamma, loc);
@@ -2672,6 +2671,21 @@ internal sealed partial class CfgSsaLowerer
             {
                 return new SmtTypedTerm(_types.GetDefaultTerm(prop.Type), prop.Type);
             }
+            if (emitObligations && StaticAutoPropertyBackingField(prop) is { } backing)
+            {
+                // A static auto-property holds what its initializer stored, or default: nothing checked that against its
+                // type's rules, so it is read like a static readonly field, which is only known to have its type (#145).
+                if (_inQuantifierDepth == 0)
+                {
+                    if (!_staticReadonlyFields.TryGetValue(backing, out var cachedProp))
+                    {
+                        cachedProp = BindSsaValue("sprop", new SmtTypedTerm(_types.GetDefaultTerm(prop.Type), prop.Type), isFreshFreeSymbol: true);
+                        if (backing.IsReadOnly) _staticReadonlyFields[backing] = cachedProp;
+                    }
+                    return cachedProp;
+                }
+                return BindSsaValue("sprop", new SmtTypedTerm(_types.GetDefaultTerm(prop.Type), prop.Type), isFreshFreeSymbol: true);
+            }
             if (prop.GetMethod is { } staticGetter && VerifiableSymbolHelpers.GetScope(staticGetter) == VerificationScope.Verifiable)
             {
                 if (!_expandingCalls.Add(staticGetter.OriginalDefinition))
@@ -2711,6 +2725,14 @@ internal sealed partial class CfgSsaLowerer
                 {
                     EmitStringNonNullObligation(recv, $"Receiver must be non-null for '{propRef.Syntax}'", propRef.Syntax.GetLocation(), gamma);
                 }
+                else if (prop.Name == "Length" &&
+                         SmtTypeSystem.TryGetConstrainedUnderlying(recv.Type, out var aliasUnderlying) &&
+                         aliasUnderlying!.SpecialType == SpecialType.System_String)
+                {
+                    // A string alias's generated Length reads Value.Length, which throws when Value is null (#145).
+                    EmitStringNonNullObligation(_translator.UnwrapRefinedIfApplicable(recv),
+                        $"Value must be non-null for '{propRef.Syntax}'", propRef.Syntax.GetLocation(), gamma);
+                }
                 else if (prop.Name == "Value" && _types.TryGetNullableInfo(recv.Type, out _, out var valOptId, out _))
                 {
                     EmitSafetyObligation("Precondition", $"Nullable must have a value for '{propRef.Syntax}'",
@@ -2723,6 +2745,28 @@ internal sealed partial class CfgSsaLowerer
         if (!emitObligations)
             throw new ContractLoweringException($"Unsupported property reference '{prop.Name}' in specification.");
         return BindSsaValue("prop", new SmtTypedTerm(_types.GetDefaultTerm(prop.Type), prop.Type), isFreshFreeSymbol: true);
+    }
+
+    private static bool MentionsTypeParameter(ITypeSymbol type) => type switch
+    {
+        ITypeParameterSymbol => true,
+        IArrayTypeSymbol array => MentionsTypeParameter(array.ElementType),
+        INamedTypeSymbol named => named.TypeArguments.Any(MentionsTypeParameter) ||
+                                  (named.ContainingType is { } outer && MentionsTypeParameter(outer)),
+        _ => false,
+    };
+
+    /// <summary>The compiler's backing field of a static property whose getter is <c>get;</c>, or null.</summary>
+    private static IFieldSymbol? StaticAutoPropertyBackingField(IPropertySymbol prop)
+    {
+        if (!prop.IsStatic || prop.GetMethod is null || prop.ContainingType is null) return null;
+        if (prop.GetMethod.DeclaringSyntaxReferences.Length == 0 ||
+            prop.GetMethod.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is not AccessorDeclarationSyntax { Body: null, ExpressionBody: null }))
+        {
+            return null;
+        }
+        return prop.ContainingType.GetMembers().OfType<IFieldSymbol>()
+            .FirstOrDefault(f => f.IsStatic && SymbolEqualityComparer.Default.Equals(f.AssociatedSymbol, prop));
     }
 
     private static bool IsNullGuardedInGamma(string gamma, string term) =>
@@ -3121,6 +3165,21 @@ internal sealed partial class CfgSsaLowerer
 
         var constructed = BindSsaValue("new_" + SmtTypeSystem.SymbolPart(targetType.Name),
             new SmtTypedTerm($"({comp.ConstructorName} {string.Join(" ", args)})", targetType));
+        if (ChecksThrowingOperations(emitObligations) && VerifiableSymbolHelpers.IsConstrainedStruct(targetType) &&
+            objCreate.Constructor is { Parameters.Length: 1 })
+        {
+            // The generated positional constructor throws ArgumentOutOfRangeException unless IsValid holds (#145).
+            var prevBoundary = _validityBoundary;
+            _validityBoundary = $"'new {targetType.Name}(...)' throws unless {targetType.Name}.IsValid holds";
+            try
+            {
+                EmitValueInvariantObligations(constructed, gamma, objCreate.Syntax.GetLocation());
+            }
+            finally
+            {
+                _validityBoundary = prevBoundary;
+            }
+        }
         if (emitObligations && objCreate.Initializer is null && objCreate.Constructor is { } calledCtor && ctorArgs.All(a => a is not null))
         {
             AssumeConstructorEnsuresAtNew(calledCtor, ctorArgs.Select(a => a!).ToList(), constructed, gamma, objCreate.Syntax.GetLocation());
@@ -3858,6 +3917,8 @@ internal sealed partial class CfgSsaLowerer
         }
 
         EmitArgumentValidityObligations(method, args, gamma, loc);
+        // A call inside a contract or an expanded helper body runs in that code, which is checked where it is verified.
+        if (implementationCall) EmitReceiverValidityObligations(method, receiver, gamma, loc);
 
         var calleeRequires = CheckMethodRequires(method, specs, calleeEnv, gamma, loc);
 
@@ -3908,7 +3969,18 @@ internal sealed partial class CfgSsaLowerer
 
         if (definition is not null)
             AddAssertion($"(=> {gamma} (= {retTerm.Term} {definition.Term}))", "HelperBody", method.Name, loc);
-        EmitTypeAssumptions(retTerm, loc);
+        // A generic method's return was checked against its type parameter, which has no rules, so the rules of the type
+        // argument are not assumed of it: `default(T)` or `new T()` may have made it (#145).
+        var resultFromTypeParameter = MentionsTypeParameter((method.ReducedFrom ?? method).OriginalDefinition.ReturnType);
+        if (resultFromTypeParameter) _withoutTypeRules++;
+        try
+        {
+            EmitTypeAssumptions(retTerm, loc);
+        }
+        finally
+        {
+            if (resultFromTypeParameter) _withoutTypeRules--;
+        }
 
         if (!_nonDefaultImmutableArrays &&
             VerifiableSymbolHelpers.IsNonDefaultReturn(method, globalNonDefault: false) &&
@@ -4204,7 +4276,7 @@ internal sealed partial class CfgSsaLowerer
                 $"(and (>= {value.Term} {CalendarArithmetic.FormatBigInt(eMin)}) (<= {value.Term} {CalendarArithmetic.FormatBigInt(eMax)}))",
                 "EnumRange", $"{value.Type.Name} underlying range", loc);
 
-            if (IsClosedEnum(value.Type, out _, out var closedVals))
+            if (_withoutTypeRules == 0 && IsClosedEnum(value.Type, out _, out var closedVals))
             {
                 AddAssertion(BuildClosedEnumFormula(value.Term, closedVals),
                     "ClosedEnum", $"{value.Type.Name} declared members", loc);
@@ -4228,9 +4300,10 @@ internal sealed partial class CfgSsaLowerer
             return;
         }
 
-        if (_types.TryGetDictionaryInfo(value.Type, out _, out var dictId, out var kType, out _))
+        if (_types.TryGetDictionaryInfo(value.Type, out _, out var dictId, out var kType, out var vType))
         {
             var kSort = _types.GetSort(kType!);
+            EmitDictionaryValueAssumptions(value, dictId, kType!, vType!, guardCond: null, loc);
             AddAssertion($"(>= (map_count_{dictId} {value.Term}) 0)", "CollectionAxiom", $"{value.Type.Name}.Count >= 0", loc);
             AddAssertion($"(<= (map_count_{dictId} {value.Term}) 2147483647)", "CollectionAxiom", $"{value.Type.Name}.Count fits an int", loc);
             AddAssertion($"(= (= (map_count_{dictId} {value.Term}) 0) (= (map_has_{dictId} {value.Term}) ((as const (Array {kSort} Bool)) false)))", "CollectionAxiom", $"{value.Type.Name} empty consistency", loc);
@@ -4371,6 +4444,8 @@ internal sealed partial class CfgSsaLowerer
 
     private void EmitOnDemandElementAssumptions(string guardCond, SmtTypedTerm element, Location loc)
     {
+        // Only the shape of a value is assumed while its type's rules are not (see _withoutTypeRules).
+        if (_withoutTypeRules > 0) return;
         // Inside Spec.ForAll / Spec.Exists the element term mentions the bound index variable; a global assertion
         // about it would leave that variable unbound (Z3: unknown constant). Skipping it only drops an assumption, so it is sound.
         // A read in the term of a Spec.Sum is kept, so the sum can assume it at the indices it unfolds (#124).
@@ -4937,24 +5012,6 @@ internal sealed partial class CfgSsaLowerer
         return true;
     }
 
-    private bool HasAnyClosedEnum(ITypeSymbol type, HashSet<ITypeSymbol>? visited = null)
-    {
-        visited ??= new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
-        if (!visited.Add(type)) return false;
-        if (IsClosedEnum(type, out _, out _)) return true;
-        if (_types.TryGetNullableInfo(type, out _, out _, out var inner) && IsClosedEnum(inner!, out _, out _))
-            return true;
-        if (type is INamedTypeSymbol nt && !nt.IsGenericType)
-        {
-            foreach (var p in nt.GetMembers().OfType<IPropertySymbol>())
-            {
-                if (!p.IsStatic && !p.IsIndexer && p.Name != "EqualityContract" && HasAnyClosedEnum(p.Type, visited))
-                    return true;
-            }
-        }
-        return false;
-    }
-
     private static string BuildClosedEnumFormula(string term, IReadOnlyList<BigInteger> values)
     {
         if (values.Count == 1)
@@ -5246,7 +5303,7 @@ internal sealed partial class CfgSsaLowerer
 
         if (_assertionBinders.Count > 0)
         {
-            smtFormula = $"(forall ({string.Join(" ", _assertionBinders.Select(b => $"({b} Int)"))}) (! {smtFormula} :pattern ({_assertionPatterns[_assertionPatterns.Count - 1]})))";
+            smtFormula = $"(forall ({string.Join(" ", _assertionBinders.Select(b => $"({b} {(_binderSorts.TryGetValue(b, out var bs) ? bs : "Int")})"))}) (! {smtFormula} :pattern ({_assertionPatterns[_assertionPatterns.Count - 1]})))";
         }
 
         if (!_trackProofPremises)

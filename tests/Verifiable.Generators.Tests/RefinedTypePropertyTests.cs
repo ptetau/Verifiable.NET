@@ -147,4 +147,35 @@ public class RefinedTypePropertyTests
         Assert.True(SampleCommandId.TryFrom(Guid.NewGuid(), out var valid));
         Assert.NotEqual(Guid.Empty, valid.Value);
     }
+
+    [Property]
+    public bool PositionalConstructor_ChecksIsValid(int raw)
+    {
+        // #145: `new T(v)` cannot make an invalid value, so ReadUnchecked can rely on it.
+        if (raw >= 0 && raw < 16) return new SampleSlot(raw).Value == raw;
+        try
+        {
+            _ = new SampleSlot(raw);
+            return false;
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return true;
+        }
+    }
+
+    [Fact]
+    public void PositionalConstructor_RejectsNullForAReferenceUnderlying()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new SampleCode(null!));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new SampleCode(""));
+        Assert.Equal("ok", new SampleCode("ok").Value);
+    }
+
+    [Fact]
+    public void ValueInit_IsPrivate_SoWithCannotBypassTheCheck()
+    {
+        var init = typeof(SampleSlot).GetProperty(nameof(SampleSlot.Value))!.SetMethod!;
+        Assert.True(init.IsPrivate);
+    }
 }
