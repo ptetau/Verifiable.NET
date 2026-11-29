@@ -13,7 +13,7 @@ namespace Verifiable.Analyzers.Tests;
 /// value that breaks it and hand it to the library, which assumes the rule. Such constructions are now refused (VER006);
 /// values that only pass through, and the rule as a premise, are unaffected (the rule is simply not assumed). Accessor
 /// preconditions and computed properties whose value cannot be exported are refused the same way, and exported
-/// constructor preconditions are now checked at the call instead of refused.
+/// constructor preconditions are now checked at the call instead of refused, a primary constructor's base call included (#108).
 /// </summary>
 public class CrossAssemblyUnexportedRuleTests
 {
@@ -460,9 +460,53 @@ public class CrossAssemblyUnexportedRuleTests
         Assert.DoesNotContain(explicitCtor, d => d.Id is "AD0001" or "VER104" or "VER006");
         Assert.Contains(explicitCtor, d => d.Id == "VER102" && d.GetMessage().Contains("A base has a size."));
 
-        // A primary constructor's base call is not checked, so it stays refused (it was refused before #104 too).
+        // A primary constructor's base call is proved against it the same way (#108; it used to be refused).
         var primary = await Derive("public sealed record Zero() : Lib.Base(0);");
-        AssertRefused(primary, "Base(...)", "primary constructor");
+        Assert.DoesNotContain(primary, d => d.Id is "AD0001" or "VER104" or "VER006");
+        Assert.Contains(primary, d => d.Id == "VER102" && d.GetMessage().Contains("A base has a size."));
+
+        var primaryMet = await Derive("public sealed record One(int N) : Lib.Base(N > 0 ? N : 1);");
+        Assert.DoesNotContain(primaryMet, d => d.Severity == DiagnosticSeverity.Error || d.Id is "AD0001" or "VER104");
+    }
+
+    [Fact]
+    public async Task PrimaryBaseCallIntoConstructorWhosePreconditionCannotBeExported_IsRefused()
+    {
+        const string library = """
+            using Verifiable.Contracts;
+
+            namespace Lib;
+
+            [Verifiable]
+            public record Bin
+            {
+                public Bin(int size)
+                {
+                    Spec.Requires(Fits(size), "A bin fits.");
+                    Size = size;
+                }
+
+                private static bool Fits(int size) => size > 0 && size < 100;
+
+                public int Size { get; }
+            }
+            """;
+
+        var diags = await AnalyzerTestHarness.AnalyzeWithReferencesAsync(
+            """
+            using Verifiable.Contracts;
+
+            namespace App;
+
+            [Verifiable]
+            public sealed record Small() : Lib.Bin(5);
+            """,
+            [AnalyzerTestHarness.CompileLibraryReference(library, "Lib")],
+            null,
+            null,
+            new VerifiableGatekeeperAnalyzer(),
+            new VerifiableSmtAnalyzer());
+        AssertRefused(diags, "Bin(...)", "Fits(size)", "private");
     }
 
     [Fact]

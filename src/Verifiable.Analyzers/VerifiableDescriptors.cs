@@ -486,10 +486,6 @@ internal static class VerifiableDescriptors
                 $"`{subject}` cannot be checked: its assembly could not export what using it requires ({detail ?? "no reason given"}).",
                 "Reading or setting a property runs its accessor. When the accessor's precondition, or the property's value, is missing from the contract metadata, the access would be proved against less than the property really does, so it is refused instead.",
                 "In the property's assembly, move an accessor precondition onto a method, and write a computed property as one expression over public members; that build reports VER211 there. Or move this code to an [Unverifiable] shell."),
-            "VER006_PrimaryBaseCall" => (
-                $"The base constructor call `{subject}` in a primary constructor cannot be checked: the base constructor, in another assembly, has preconditions, and the arguments of a primary constructor's base call are not checked against them.",
-                "A call is proved against the callee's preconditions. Here they would not be checked at all, so the call is refused instead.",
-                "Write an explicit constructor (`public Derived(...) : base(...) { }`), whose base call is checked, or move this type to an [Unverifiable] shell."),
             "VER006_CultureSensitiveParse" => (
                 $"Call `{subject}` is culture-sensitive or may throw on invalid input, so it cannot be called inside a `[Verifiable]` cage.",
                 "Locale-dependent parsing behaves differently across machines and throws exceptions on malformed strings.",
