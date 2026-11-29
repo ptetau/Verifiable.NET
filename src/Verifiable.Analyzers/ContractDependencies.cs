@@ -18,8 +18,9 @@ namespace Verifiable.Analyzers;
 /// <remarks>
 /// <list type="bullet">
 /// <item>Attributes: every <c>Verifiable.Contracts</c> attribute (and <c>[GeneratedRegex]</c>) on the member and its
-/// return value; <c>[Verifiable]</c>, <c>[Unverifiable]</c>, <c>[VerifiableCandidate]</c>, <c>[CheckedArithmetic]</c> and
-/// <c>[UncheckedArithmetic]</c> on each containing type and on the assembly. They are read from symbols, so an attribute
+/// return value; <c>[Verifiable]</c>, <c>[Unverifiable]</c>, <c>[VerifiableCandidate]</c>, <c>[CheckedArithmetic]</c>,
+/// <c>[UncheckedArithmetic]</c> and <c>[GeneratedCode]</c> (which decide whether and how the member is proved) on the member,
+/// each containing type and the assembly. They are read from symbols, so an attribute
 /// on another part of a partial declaration counts.</item>
 /// <item>A method, operator or constructor declared in this project's source that the contract (or a helper) refers to:
 /// its signature, leading <c>Spec.*</c> block and attributes as above, and, when it has the single-return shape the prover
@@ -45,14 +46,17 @@ internal static class ContractDependencies
         VerifiableSymbolHelpers.VerifiableCandidateAttr,
         VerifiableSymbolHelpers.CheckedArithmeticAttr,
         VerifiableSymbolHelpers.UncheckedArithmeticAttr,
+        // `[GeneratedCode]` takes code out of `[assembly: Verifiable]` (VerifiableSymbolHelpers.GetScope).
+        VerifiableSymbolHelpers.GeneratedCodeAttr,
     };
 
     private const string ValueTableAttr = "Verifiable.Contracts.ValueTableAttribute";
 
     /// <summary>The parts to add to <paramref name="root"/>'s fingerprint. <paramref name="roots"/> are the hashed syntax nodes.</summary>
-    public static List<string> Describe(ISymbol root, IEnumerable<SyntaxNode> roots, Compilation compilation)
+    public static List<string> Describe(ISymbol root, IEnumerable<SyntaxNode> roots, ContractBinder binder)
     {
-        var walker = new Walker(compilation, root);
+        var compilation = binder.Compilation;
+        var walker = new Walker(binder, root);
         var parts = new List<string>();
 
         foreach (var a in CheckingAttributes(root, includeContainers: true).OrderBy(x => x, StringComparer.Ordinal))
@@ -84,18 +88,15 @@ internal static class ContractDependencies
 
     private sealed class Walker
     {
-        private readonly Compilation _compilation;
+        private readonly ContractBinder _binder;
         private readonly ISymbol _root;
-        private readonly HashSet<SyntaxTree> _trees;
-        private readonly Dictionary<SyntaxTree, SemanticModel> _models = new();
         private readonly HashSet<ISymbol> _seen = new(SymbolEqualityComparer.Default);
         private readonly Queue<(ISymbol Symbol, int Depth)> _queue = new();
 
-        public Walker(Compilation compilation, ISymbol root)
+        public Walker(ContractBinder binder, ISymbol root)
         {
-            _compilation = compilation;
+            _binder = binder;
             _root = root.OriginalDefinition;
-            _trees = new HashSet<SyntaxTree>(compilation.SyntaxTrees);
             _seen.Add(_root);
             if (root is IMethodSymbol { PartialImplementationPart: { } impl })
             {
@@ -123,11 +124,10 @@ internal static class ContractDependencies
         /// <summary>Queues every symbol <paramref name="node"/> refers to.</summary>
         public void Follow(SyntaxNode node, int depth)
         {
-            if (!_trees.Contains(node.SyntaxTree))
+            if (_binder.Model(node.SyntaxTree) is not { } model)
             {
                 return;
             }
-            var model = Model(node.SyntaxTree);
             foreach (var n in node.DescendantNodesAndSelf())
             {
                 if (n is not ExpressionSyntax expr)
@@ -155,7 +155,12 @@ internal static class ContractDependencies
             }
         }
 
-        /// <summary>Queues the enum types in <paramref name="symbol"/>'s signature.</summary>
+        /// <summary>
+        /// Queues the source types in <paramref name="symbol"/>'s signature, whose rules the prover assumes of the
+        /// parameters and the receiver and checks of the result: parameter, return and receiver types (and for a type,
+        /// its base type and the types of its fields and properties), with the element types of arrays, tuples and
+        /// generic types.
+        /// </summary>
         public void FollowSignature(ISymbol symbol, int depth)
         {
             switch (symbol)
@@ -166,10 +171,47 @@ internal static class ContractDependencies
                     {
                         EnqueueType(p.Type, depth);
                     }
+                    if (!m.IsStatic || m.MethodKind == MethodKind.Constructor)
+                    {
+                        EnqueueType(m.ContainingType, depth);
+                    }
                     break;
                 case IPropertySymbol p:
                     EnqueueType(p.Type, depth);
+                    foreach (var parameter in p.Parameters)
+                    {
+                        EnqueueType(parameter.Type, depth);
+                    }
+                    if (!p.IsStatic)
+                    {
+                        EnqueueType(p.ContainingType, depth);
+                    }
                     break;
+                case INamedTypeSymbol t:
+                    FollowStructure(t, depth);
+                    break;
+            }
+        }
+
+        /// <summary>
+        /// Queues the types whose rules are part of <paramref name="type"/>'s: its base type (its <c>[Invariant]</c> members
+        /// hold here too) and the types of its instance fields and properties (the prover assumes their rules of every value).
+        /// </summary>
+        private void FollowStructure(INamedTypeSymbol type, int depth)
+        {
+            EnqueueType(type.BaseType, depth);
+            // Hand-written members only, like everything else the lock follows: generators differ between the CLI and the build.
+            foreach (var member in type.GetMembers().Where(m => SourceDeclarations(m).Count > 0))
+            {
+                switch (member)
+                {
+                    case IFieldSymbol { IsStatic: false } f:
+                        EnqueueType(f.Type, depth);
+                        break;
+                    case IPropertySymbol { IsStatic: false, IsIndexer: false } p:
+                        EnqueueType(p.Type, depth);
+                        break;
+                }
             }
         }
 
@@ -180,11 +222,9 @@ internal static class ContractDependencies
                 case IArrayTypeSymbol arr:
                     EnqueueType(arr.ElementType, depth);
                     break;
-                case INamedTypeSymbol { TypeKind: TypeKind.Enum } e:
-                    Enqueue(e, depth);
-                    break;
-                case INamedTypeSymbol { IsGenericType: true } g:
-                    foreach (var t in g.TypeArguments)
+                case INamedTypeSymbol named:
+                    Enqueue(named, depth);
+                    foreach (var t in named.TypeArguments)
                     {
                         EnqueueType(t, depth);
                     }
@@ -206,7 +246,7 @@ internal static class ContractDependencies
                     or MethodKind.Constructor or MethodKind.PropertyGet,
                 IPropertySymbol => true,
                 IFieldSymbol f => f.HasConstantValue || (f.IsStatic && f.IsReadOnly),
-                INamedTypeSymbol { TypeKind: TypeKind.Enum } => true,
+                INamedTypeSymbol { TypeKind: TypeKind.Enum or TypeKind.Class or TypeKind.Struct } => true,
                 _ => false,
             };
             if (!relevant || !InSource(symbol) || !_seen.Add(symbol))
@@ -223,18 +263,8 @@ internal static class ContractDependencies
         }
 
         private bool InSource(ISymbol symbol) =>
-            symbol.DeclaringSyntaxReferences.Any(r => _trees.Contains(r.SyntaxTree)) ||
-            symbol is IMethodSymbol { PartialImplementationPart: { } impl } && impl.DeclaringSyntaxReferences.Any(r => _trees.Contains(r.SyntaxTree));
-
-        private SemanticModel Model(SyntaxTree tree)
-        {
-            if (!_models.TryGetValue(tree, out var model))
-            {
-                model = _compilation.GetSemanticModel(tree);
-                _models[tree] = model;
-            }
-            return model;
-        }
+            symbol.DeclaringSyntaxReferences.Any(r => _binder.Contains(r.SyntaxTree)) ||
+            symbol is IMethodSymbol { PartialImplementationPart: { } impl } && impl.DeclaringSyntaxReferences.Any(r => _binder.Contains(r.SyntaxTree));
 
         /// <summary>Hand-written declarations of <paramref name="symbol"/> (generated files left out), in a stable order.</summary>
         private List<SyntaxNode> SourceDeclarations(ISymbol symbol)
@@ -245,15 +275,59 @@ internal static class ContractDependencies
                 refs = refs.Concat(impl.DeclaringSyntaxReferences);
             }
             return refs
-                .Where(r => _trees.Contains(r.SyntaxTree) && !VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(r.SyntaxTree))
+                .Where(r => _binder.Contains(r.SyntaxTree) && !VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(r.SyntaxTree))
                 .Select(r => r.GetSyntax())
                 .ToList();
+        }
+
+        /// <summary>
+        /// A class or struct a contract uses: its rules (<c>[TypeAlias]</c>/<c>[Refined]</c> and <c>IsValid</c>, <c>[Invariant]</c>
+        /// members, <c>[Clause]</c> links) and its <c>Verifiable.Contracts</c> attributes, as its own lock entry hashes them; and,
+        /// followed, the helpers those rules call and the types whose rules are part of its own. A type with none of these adds
+        /// nothing, so a plain record can change freely, but gaining a rule changes the hash.
+        /// </summary>
+        private string? DescribeType(INamedTypeSymbol type, string id, List<SyntaxNode> decls, int depth)
+        {
+            FollowStructure(type, depth + 1);
+            var typeDecls = decls.OfType<BaseTypeDeclarationSyntax>().ToList();
+            var own = typeDecls.Count == 0 ? null : ContractFingerprint.FromType(typeDecls, _binder);
+            var attrs = CheckingAttributes(type, includeContainers: false).OrderBy(x => x, StringComparer.Ordinal).ToList();
+            if (own is not { HasContract: true } && attrs.Count == 0)
+            {
+                return null;
+            }
+
+            var sb = new StringBuilder("type:").Append(id);
+            if (own is not null)
+            {
+                foreach (var r in own.Roots)
+                {
+                    Follow(r, depth + 1);
+                }
+                foreach (var part in own.Parts)
+                {
+                    sb.Append('\n').Append(part);
+                }
+            }
+            foreach (var a in attrs)
+            {
+                sb.Append("\ncheck-attr:").Append(a);
+            }
+            return sb.ToString();
         }
 
         private IEnumerable<string> DescribeSymbol(ISymbol symbol, int depth)
         {
             var id = symbol.GetDocumentationCommentId() ?? symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
             var decls = SourceDeclarations(symbol);
+            if (symbol is INamedTypeSymbol { TypeKind: not TypeKind.Enum } type)
+            {
+                if (DescribeType(type, id, decls, depth) is { } text)
+                {
+                    yield return text;
+                }
+                yield break;
+            }
             if (decls.Count == 0)
             {
                 // Generated only: not followed, but a generated value-table lookup reads the rows on its type.
@@ -304,13 +378,13 @@ internal static class ContractDependencies
                     var texts = new List<string>();
                     foreach (var decl in decls.OfType<BaseMethodDeclarationSyntax>())
                     {
-                        var own = ContractFingerprint.FromMethod(decl);
+                        var own = ContractFingerprint.FromMethod(decl, _binder);
                         var text = new StringBuilder(string.Join("\n", own.Parts));
                         foreach (var r in own.Roots)
                         {
                             Follow(r, depth + 1);
                         }
-                        if (ExpandedBody(decl) is { } body)
+                        if (ExpandedBody(decl, _binder) is { } body)
                         {
                             text.Append("\nexpanded:").Append(ContractFingerprint.Normalize(body));
                             Follow(body, depth + 1);
@@ -333,15 +407,15 @@ internal static class ContractDependencies
                 {
                     sb.Append("property:").Append(id);
                     var texts = new List<string>();
-                    foreach (var decl in decls.OfType<PropertyDeclarationSyntax>())
+                    foreach (var decl in decls.OfType<BasePropertyDeclarationSyntax>().Where(ContractFingerprint.IsPropertyOrIndexer))
                     {
-                        var own = ContractFingerprint.FromProperty(decl);
+                        var own = ContractFingerprint.FromProperty(decl, _binder);
                         var text = new StringBuilder(string.Join("\n", own.Parts));
                         foreach (var r in own.Roots)
                         {
                             Follow(r, depth + 1);
                         }
-                        if (ExpandedGetter(decl) is { } body)
+                        if (ExpandedGetter(ContractFingerprint.WithBodies(decl, _binder)) is { } body)
                         {
                             text.Append("\nexpanded:").Append(ContractFingerprint.Normalize(body));
                             Follow(body, depth + 1);
@@ -369,7 +443,7 @@ internal static class ContractDependencies
     /// The body the prover would expand at a call (mirrors <c>SmtTypeSystem.TryExtractSingleReturnOperation</c> with
     /// leading contracts allowed): an expression body, or a block that is the leading <c>Spec.*</c> block and one <c>return</c>.
     /// </summary>
-    private static SyntaxNode? ExpandedBody(BaseMethodDeclarationSyntax decl)
+    private static SyntaxNode? ExpandedBody(BaseMethodDeclarationSyntax decl, ContractBinder binder)
     {
         if (decl.ExpressionBody is { } arrow)
         {
@@ -377,7 +451,7 @@ internal static class ContractDependencies
         }
         if (decl.Body is { Statements.Count: > 0 } body && body.Statements.Last() is ReturnStatementSyntax ret)
         {
-            var leading = LeadingContractBlock.GetLeadingSpecCalls(decl, ContractFingerprint.IsSpecCall).Count;
+            var leading = LeadingContractBlock.GetLeadingSpecCalls(decl, binder.IsSpecCall).Count;
             if (body.Statements.Count == leading + 1)
             {
                 return ret;
@@ -387,9 +461,15 @@ internal static class ContractDependencies
     }
 
     /// <summary>A getter the prover expands: an expression-bodied property or getter, or a getter that is one <c>return</c>.</summary>
-    private static SyntaxNode? ExpandedGetter(PropertyDeclarationSyntax decl)
+    private static SyntaxNode? ExpandedGetter(BasePropertyDeclarationSyntax decl)
     {
-        if (decl.ExpressionBody is { } arrow)
+        var arrowBody = decl switch
+        {
+            PropertyDeclarationSyntax p => p.ExpressionBody,
+            IndexerDeclarationSyntax i => i.ExpressionBody,
+            _ => null,
+        };
+        if (arrowBody is { } arrow)
         {
             return arrow.Expression;
         }
@@ -421,7 +501,8 @@ internal static class ContractDependencies
         foreach (var a in own.Where(IsHandWritten))
         {
             var name = a.AttributeClass?.OriginalDefinition.ToDisplayString() ?? string.Empty;
-            if (name.StartsWith("Verifiable.Contracts.", StringComparison.Ordinal) || name == VerifiableSymbolHelpers.GeneratedRegexAttr)
+            if (name.StartsWith("Verifiable.Contracts.", StringComparison.Ordinal) || name == VerifiableSymbolHelpers.GeneratedRegexAttr ||
+                ScopeAttributes.Contains(name))
             {
                 yield return "member:" + FormatAttribute(a);
             }

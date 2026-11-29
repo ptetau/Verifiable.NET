@@ -1132,7 +1132,7 @@ public sealed class QueryTests
             var first = File.ReadAllText(lockFile);
             using (var doc = JsonDocument.Parse(first))
             {
-                Assert.Equal(2, doc.RootElement.GetProperty("version").GetInt32());
+                Assert.Equal(3, doc.RootElement.GetProperty("version").GetInt32());
                 var entries = doc.RootElement.GetProperty("locked").EnumerateArray().ToList();
                 Assert.Equal(
                     ["M:Bookings.Schedule.Length(System.Int32,System.Int32)", "M:Bookings.Schedule.Twice(System.Int32)", "T:Bookings.Price"],
@@ -1254,7 +1254,7 @@ public sealed class QueryTests
             File.WriteAllText(Path.Combine(dir, "Bookings.cs"), LockSource);
             var lockFile = Path.Combine(dir, "verifiable.lock.json");
             Assert.Equal(0, RunCli(["lock", dir]).ExitCode);
-            File.WriteAllText(lockFile, File.ReadAllText(lockFile).Replace("\"version\": 2", "\"version\": 1"));
+            File.WriteAllText(lockFile, File.ReadAllText(lockFile).Replace("\"version\": 3", "\"version\": 1"));
 
             var (check, _, checkErr) = RunCli(["lock", dir, "--check"]);
             Assert.Equal(3, check);
@@ -1266,7 +1266,7 @@ public sealed class QueryTests
             Assert.Contains("\"version\": 1", File.ReadAllText(lockFile));
 
             Assert.Equal(0, RunCli(["lock", dir]).ExitCode);
-            Assert.Contains("\"version\": 2", File.ReadAllText(lockFile));
+            Assert.Contains("\"version\": 3", File.ReadAllText(lockFile));
             Assert.Equal(0, RunCli(["lock", dir, "--check"]).ExitCode);
         }
         finally

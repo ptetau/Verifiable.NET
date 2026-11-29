@@ -182,7 +182,7 @@ internal static class RuleCatalog
             "Use a constant string for the clause ID (a literal or a const field), and write verifiable.clauses.json as {\"clauses\":[{\"id\":\"C1\",\"text\":\"...\"}]}. Spec.Technical is reserved for technical Requires/Ensures; it is not allowed on Spec.Hole or [Clause].",
             null, null),
         ["VER405"] = new(
-            "A locked contract is one a person signed off. If its hash changes, the code now promises something different from what was approved. The hash covers the contract block and signature, the attributes that change how the member is checked ([PureAxiom], [Unverifiable], [AnyValidResult], arithmetic and scope attributes), and the helper bodies, constants and enums the contract reaches, because editing any of them changes what the contract means.",
+            "A locked contract is one a person signed off. If its hash changes, the code now promises something different from what was approved. The hash covers the contract block and signature, the attributes that change whether and how the member is checked ([PureAxiom], [Unverifiable], [AnyValidResult], [GeneratedCode], arithmetic and scope attributes), the helper bodies, constants and enums the contract reaches, and the rules of the types it uses, because editing any of them changes what the contract means.",
             "If the change is intended, review it and refresh the lock with `verifiable-query lock <project>`; otherwise restore the contract, the attribute, or the helper or constant it uses. `verifiable-query lock --check` lists every changed member.",
             null, null),
         ["VER406"] = new(
@@ -190,8 +190,8 @@ internal static class RuleCatalog
             "Restore or rename the member back, or refresh the lock with `verifiable-query lock <project>` once the removal is approved.",
             null, null),
         ["VER407"] = new(
-            "A lock file the tool cannot read cannot protect anything, so a malformed one fails the build instead of being ignored. A format 1 lock is rejected too: its hashes covered only the contract's own tokens, so they cannot be compared with format 2 hashes.",
-            "Regenerate it with `verifiable-query lock <project>` (for a format 1 lock, review the locked contracts first, and rewrite the whole file, without --symbols); do not edit hashes by hand.",
+            "A lock file the tool cannot read cannot protect anything, so a malformed one fails the build instead of being ignored. A lock of an older format (1 or 2) is rejected too: its hashes covered less, so they cannot be compared with format 3 hashes.",
+            "Regenerate it with `verifiable-query lock <project>` (for an older format, review the locked contracts first, and rewrite the whole file, without --symbols); do not edit hashes by hand.",
             null, null),
         ["VER408"] = new(
             "Spec.Hole marks a body nobody has written yet. The method is never proved, so letting it through would ship an unproved method.",
