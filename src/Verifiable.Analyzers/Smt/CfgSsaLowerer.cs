@@ -245,6 +245,11 @@ internal sealed partial class CfgSsaLowerer
 
     private Microsoft.CodeAnalysis.Text.TextSpan? _nonNullTargetSpan;
 
+    /// <summary>
+    /// Lowers the method with an extra <c>NonNullCheck</c> goal for the expression at <paramref name="targetSpan"/>.
+    /// Returns every obligation, not only that goal: the goal is proved under the method's premises, which mean
+    /// something only when the method's other obligations (loop invariants, callees' preconditions) hold too (#150).
+    /// </summary>
     public LoweringOutcome LowerNonNullChecks(
         ControlFlowGraph cfg,
         ImmutableArray<IOperation> rawOperationBlocks,
@@ -254,8 +259,7 @@ internal sealed partial class CfgSsaLowerer
         try
         {
             Lower(cfg, rawOperationBlocks);
-            var checks = _obligations.Where(ob => ob.Kind == "NonNullCheck").ToList();
-            return new LoweringOutcome(checks, _errors.ToList());
+            return new LoweringOutcome(_obligations.ToList(), _errors.ToList());
         }
         finally
         {
@@ -1806,6 +1810,15 @@ internal sealed partial class CfgSsaLowerer
                     op.Syntax.GetLocation(),
                     gamma,
                     $"(not (= {result.Term} opt-none-{optId}))");
+            }
+            else if (_types.TryGetNullTerm(result.Type, out var nullTerm))
+            {
+                AddObligation(
+                    "NonNullCheck",
+                    $"{op.Syntax} != null",
+                    op.Syntax.GetLocation(),
+                    gamma,
+                    $"(not (= {result.Term} {nullTerm}))");
             }
         }
 
