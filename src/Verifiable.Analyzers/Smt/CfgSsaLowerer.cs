@@ -2672,6 +2672,21 @@ internal sealed partial class CfgSsaLowerer
             {
                 return new SmtTypedTerm(_types.GetDefaultTerm(prop.Type), prop.Type);
             }
+            if (emitObligations && StaticAutoPropertyBackingField(prop) is { } backing)
+            {
+                // A static auto-property holds what its initializer stored, or default: nothing checked that against its
+                // type's rules, so it is read like a static readonly field, which is only known to have its type (#145).
+                if (_inQuantifierDepth == 0)
+                {
+                    if (!_staticReadonlyFields.TryGetValue(backing, out var cachedProp))
+                    {
+                        cachedProp = BindSsaValue("sprop", new SmtTypedTerm(_types.GetDefaultTerm(prop.Type), prop.Type), isFreshFreeSymbol: true);
+                        if (backing.IsReadOnly) _staticReadonlyFields[backing] = cachedProp;
+                    }
+                    return cachedProp;
+                }
+                return BindSsaValue("sprop", new SmtTypedTerm(_types.GetDefaultTerm(prop.Type), prop.Type), isFreshFreeSymbol: true);
+            }
             if (prop.GetMethod is { } staticGetter && VerifiableSymbolHelpers.GetScope(staticGetter) == VerificationScope.Verifiable)
             {
                 if (!_expandingCalls.Add(staticGetter.OriginalDefinition))
@@ -2723,6 +2738,19 @@ internal sealed partial class CfgSsaLowerer
         if (!emitObligations)
             throw new ContractLoweringException($"Unsupported property reference '{prop.Name}' in specification.");
         return BindSsaValue("prop", new SmtTypedTerm(_types.GetDefaultTerm(prop.Type), prop.Type), isFreshFreeSymbol: true);
+    }
+
+    /// <summary>The compiler's backing field of a static property whose getter is <c>get;</c>, or null.</summary>
+    private static IFieldSymbol? StaticAutoPropertyBackingField(IPropertySymbol prop)
+    {
+        if (!prop.IsStatic || prop.GetMethod is null || prop.ContainingType is null) return null;
+        if (prop.GetMethod.DeclaringSyntaxReferences.Length == 0 ||
+            prop.GetMethod.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is not AccessorDeclarationSyntax { Body: null, ExpressionBody: null }))
+        {
+            return null;
+        }
+        return prop.ContainingType.GetMembers().OfType<IFieldSymbol>()
+            .FirstOrDefault(f => f.IsStatic && SymbolEqualityComparer.Default.Equals(f.AssociatedSymbol, prop));
     }
 
     private static bool IsNullGuardedInGamma(string gamma, string term) =>

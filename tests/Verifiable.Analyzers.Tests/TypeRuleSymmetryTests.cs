@@ -157,4 +157,65 @@ public class TypeRuleSymmetryTests
             """);
         Assert.True(RejectedWith(d, "Slot.IsValid (receiver of 'Slot.ReadUnchecked')"), Show(d));
     }
+
+    // ---- 2. Static auto-properties ------------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData("public static PosInt P { get; }")]
+    [InlineData("public static PosInt P { get; } = default;")]
+    public async Task StaticAutoProperty_IsNotAssumedValid(string declaration)
+    {
+        var d = await RunAsync(Wrap($$"""
+            [Verifiable]
+            public static class C
+            {
+                {{declaration}}
+
+                public static int Read()
+                {
+                    Spec.Ensures<int>(r => r > 0, "A valid value is positive.");
+                    return P.Value;
+                }
+            }
+            """));
+        Assert.True(RejectedWith(d, "A valid value is positive."), Show(d));
+    }
+
+    [Fact]
+    public async Task StaticAutoPropertyWithInvalidInitializer_IsNotAssumedValid()
+    {
+        var d = await RunAsync(Wrap("""
+            [Verifiable]
+            public static class C
+            {
+                public static Account Bad { get; } = new Account(-100);
+
+                public static int Read()
+                {
+                    Spec.Ensures<int>(r => r >= 0, "Non-negative.");
+                    return Bad.Balance;
+                }
+            }
+            """));
+        Assert.True(RejectedWith(d, "Non-negative."), Show(d));
+    }
+
+    [Fact]
+    public async Task StaticAutoProperty_ReadsTheSameValueEachTime()
+    {
+        var d = await RunAsync(Wrap("""
+            [Verifiable]
+            public static class C
+            {
+                public static Account Acc { get; } = new Account(1);
+
+                public static bool Same()
+                {
+                    Spec.Ensures<bool>(r => r, "One value.");
+                    return Acc.Balance == Acc.Balance;
+                }
+            }
+            """));
+        Assert.False(Rejected(d), Show(d));
+    }
 }
