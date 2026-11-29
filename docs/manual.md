@@ -482,6 +482,8 @@ IDs must not be empty, must not contain whitespace, and must be unique; they are
 
 The NuGet package adds `verifiable.clauses.json` (and `verifiable.lock.json`) from the project folder to `AdditionalFiles` on its own, unless the project already lists a file of that name, so the `<AdditionalFiles>` line above is optional.
 
+**Only proved contracts count.** A contract counts as coverage only if the build proves it: it must be in `[Verifiable]` scope, not on an `[Unverifiable]` or `[VerifiableCandidate]` member and not in unmarked code. A clause named only by an unproved contract is `VER402`. `[TypeAlias]` and `[Refined]` types always count (their generator makes them `[Verifiable]`), and so does `[Clause]` (a link to a spec sentence, with nothing to prove); `[Invariant]` follows the scope of the type it sits on.
+
 **Limits.** `VER402` counts constructs in the current project only. A clause covered in another project must be listed only in that project's manifest. Generated code is not checked.
 
 **The JSON report.** Analyzers cannot write files, so the report comes from the query tool:
@@ -490,7 +492,7 @@ The NuGet package adds `verifiable.clauses.json` (and `verifiable.lock.json`) fr
 verifiable-query clauses <project-or-dir> [--manifest verifiable.clauses.json] [--out clauses.json]
 ```
 
-It prints `{ "clauses": [ { "id", "text", "constructs": [ { "kind", "symbol", "because", "file", "line" } ] } ], "unknownClauses", "uncoveredClauses", "unfilledClauses", "constructsWithoutClause", "technical" (same shape as a construct: the `Spec.Technical` contracts), "invalidClauses" }`, sorted by ID, then symbol, then line. Without `--manifest` it uses `verifiable.clauses.json` in the project folder if there is one. Exit code `0` when every clause is covered and none is unknown or invalid, `1` otherwise, `3` for a load error or malformed manifest.
+It prints `{ "clauses": [ { "id", "text", "constructs": [ { "kind", "symbol", "because", "file", "line" } ] } ], "unknownClauses", "uncoveredClauses", "unfilledClauses", "constructsWithoutClause", "technical" (same shape as a construct: the `Spec.Technical` contracts), "unchecked" (same shape: contracts that name a clause but are never proved, so they do not count as coverage), "invalidClauses" }`, sorted by ID, then symbol, then line. Without `--manifest` it uses `verifiable.clauses.json` in the project folder if there is one. Exit code `0` when every clause is covered and none is unknown or invalid, `1` otherwise, `3` for a load error or malformed manifest.
 
 ### Contract lock
 
@@ -596,6 +598,8 @@ The format is **`verifiable-query/export@1`**, described by the JSON Schema [`do
 ```
 
 **Entries** (`contracts`) are sorted by `symbol`, then `file`, `line` and `kind`. Each has `symbol` (`Type.Member(param types)` for a method contract, `Type` for a type rule, `Type.Member` for an invariant), `kind`, `clause`, `reason` (the `because` or description text), `text` (the contract as written, on one line), `result` (the name an `Ensures` lambda gives the return value), `guard`, `expr`, `file` and `line` (1-based). `clause`, `reason`, `result` and `guard` are `null` when absent.
+
+**Dependencies.** A contract whose meaning depends on more than its text has an optional `dependencies` array (omitted when empty): `{kind: "constant", name, type, value}` for a source constant it names, `{kind: "helper", name, params, text, body, dependencies}` for a helper it calls (`body` is the expression tree when the helper is a single expression, else `null`), and `{kind: "valueTable", name, text}` for a `[ValueTable]` lookup (`text` is the rows). `verifiable-query impact` uses them to compare what contracts mean, not only what they say.
 
 | `kind` | `expr` is | `guard` is |
 | --- | --- | --- |

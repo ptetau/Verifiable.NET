@@ -148,23 +148,34 @@ public sealed class RedTeam3Tests
     }
 
     [Fact]
-    public void Data_AnInitPropertyColumnIsIgnored_SoItsInvariantIsCheckedOnTheDefault()
+    public void Data_AnInitPropertyColumnIsBound_SoItsInvariantSeesTheValue()
     {
-        // BUG: `Guests` is an init-only property, not a constructor parameter. Its column is ignored and the invariant
-        // runs on Guests = 0, so a row with 99 guests (breaking "At most 4 guests") is reported valid.
+        // `Guests` is an init-only property, not a constructor parameter. Its column is bound after construction, so the
+        // invariant sees 99 guests and the row fails.
         var (code, root) = Data("nights,status,guests\n3,Open,99\n");
-        Assert.Equal(0, code);
-        Assert.Equal(0, root.GetProperty("failedRows").GetInt32());
+        Assert.Equal(1, code);
+        Assert.Equal(1, root.GetProperty("failedRows").GetInt32());
+        Assert.Contains(root.GetProperty("rules").EnumerateArray(), r => r.GetProperty("rule").GetString() == "Booking.FewGuests");
+        var (okCode, ok) = Data("nights,status,guests\n3,Open,4\n");
+        Assert.Equal(0, okCode);
+        Assert.Equal(0, ok.GetProperty("failedRows").GetInt32());
     }
 
     [Fact]
-    public void Data_AnUndeclaredValueOfAClosedEnum_IsAccepted()
+    public void Data_AColumnThatBindsToNothing_IsAnInputError()
     {
-        // BUG: `Status` is a closed enum ([Verifiable] enum), so proofs assume it is Open or Closed. The data check parses
-        // "7" with Enum.Parse, which accepts any number, and reports the row valid.
+        var (code, _) = Data("nights,status,guests,nope\n3,Open,1,x\n");
+        Assert.Equal(3, code);
+    }
+
+    [Fact]
+    public void Data_AnUndeclaredValueOfAClosedEnum_FailsTheRow()
+    {
+        // `Status` is a closed enum ([Verifiable] enum), so proofs assume it is Open or Closed: "7" fails the row.
         var (code, root) = Data("nights,status,guests\n3,7,1\n");
-        Assert.Equal(0, code);
-        Assert.Equal(0, root.GetProperty("failedRows").GetInt32());
+        Assert.Equal(1, code);
+        Assert.Equal(1, root.GetProperty("failedRows").GetInt32());
+        Assert.Contains("not a declared value", root.GetProperty("rules")[0].GetProperty("reason").GetString());
     }
 
     // ---- R7: change impact -----------------------------------------------------------------------------------------
@@ -225,35 +236,43 @@ public sealed class RedTeam3Tests
     [InlineData("public const int MaxNights = 30;", "public const int MaxNights = 14;")]
     [InlineData("nights >= 1 && nights <= 30;", "nights >= 1 && nights <= 7;")]
     [InlineData("[ValueTable(\"2026-01-01\", 30)]", "[ValueTable(\"2026-01-01\", 14)]")]
-    public void Impact_ANarrowingThroughAConstantHelperOrValueTable_IsNotReported(string from, string to)
+    public void Impact_ANarrowingThroughAConstantHelperOrValueTable_IsReported(string from, string to)
     {
-        // BUG: each edit narrows a precondition or postcondition (30 nights -> 14 or 7), but the contract's text is
-        // unchanged, so impact pairs equal texts, skips them, and reports no change at all (exit 0). Value tables are
-        // generated code, which the export skips.
+        // Each edit narrows a precondition or postcondition (30 nights -> 14 or 7) while the contract's text is
+        // unchanged. Impact compares what the contract depends on (constant values, helper bodies, value-table rows),
+        // so the change is reported, and for a constant or helper Z3 says `narrowed`.
         var v2 = ImpactV1.Replace(from, to);
         Assert.NotEqual(ImpactV1, v2);
-        var (code, root) = Impact(v2);
-        Assert.Equal(0, code);
-        Assert.Empty(root.GetProperty("changes").EnumerateArray());
+        var (_, root) = Impact(v2);
+        var changes = root.GetProperty("changes").EnumerateArray().ToList();
+        Assert.NotEmpty(changes);
+        if (!from.Contains("ValueTable"))
+        {
+            Assert.Contains(changes, c => c.GetProperty("change").GetString() == "narrowed");
+        }
+        else
+        {
+            Assert.Contains(changes, c => c.GetProperty("note").GetString()!.Contains("TableMax.For"));
+        }
     }
 
     [Fact]
-    public void Impact_RenamingTheResultParameter_IsReportedAsChanged()
+    public void Impact_RenamingTheResultParameter_IsEquivalent()
     {
-        // BUG (false alarm): `r => r >= 0` and `price => price >= 0` are the same postcondition, but the result is a
-        // variable named after the lambda parameter, so Z3 compares two unrelated variables: "changed", not "equivalent".
+        // `r => r >= 0` and `price => price >= 0` are the same postcondition: the result is one variable whatever the
+        // lambda parameter is called, so the change is `equivalent`, not `changed`.
         var (_, root) = Impact(ImpactV1.Replace("Spec.Ensures<int>(r => r >= 0, \"Prices", "Spec.Ensures<int>(price => price >= 0, \"Prices"));
         var change = Assert.Single(root.GetProperty("changes").EnumerateArray());
-        Assert.Equal("changed", change.GetProperty("change").GetString());
+        Assert.Equal("equivalent", change.GetProperty("change").GetString());
     }
 
     // ---- R1: clause report -----------------------------------------------------------------------------------------
 
     [Fact]
-    public void Clauses_TheReportCountsContractsThatAreNeverProved()
+    public void Clauses_TheReportDoesNotCountContractsThatAreNeverProved()
     {
-        // BUG: both clauses are covered only by contracts that are never proved (outside [Verifiable], and
-        // [Unverifiable]), and both bodies break them. The report says every clause is covered (exit 0).
+        // Both clauses are named only by contracts that are never proved (outside [Verifiable], and [Unverifiable]),
+        // so neither is covered; the contracts are listed under `unchecked`.
         var dir = Dir("clauses");
         File.WriteAllText(Path.Combine(dir, "verifiable.clauses.json"),
             """{ "clauses": [ { "id": "C1", "text": "Fees are never negative." }, { "id": "C2", "text": "Discounts never exceed the price." } ] }""");
@@ -283,7 +302,8 @@ public sealed class RedTeam3Tests
         using var o = new StringWriter();
         var code = Program.Run(["clauses", dir], null, o, new StringWriter());
         var root = JsonDocument.Parse(o.ToString()).RootElement;
-        Assert.Equal(0, code);
-        Assert.Empty(root.GetProperty("uncoveredClauses").EnumerateArray());
+        Assert.Equal(1, code);
+        Assert.Equal(["C1", "C2"], root.GetProperty("uncoveredClauses").EnumerateArray().Select(e => e.GetString()!).ToArray());
+        Assert.Equal(2, root.GetProperty("unchecked").GetArrayLength());
     }
 }
