@@ -92,9 +92,14 @@ public class WithRecordClassTests
         "public record T(string Title, int State);",
         "Spec.Ensures<T>(r => r.Title == t.Title, \"keeps\");", "t with { State = 1 }"), "VER101");
 
+    // A null receiver throws: the receiver must be proved non-null, and here it cannot be (#150; before, VER101).
     [Fact]
-    public Task PossiblyNullReceiver_IsRefused() => AssertRejected(Program(Sealed,
-        "Spec.Ensures<T>(r => r.State == 1, \"set\");", "t! with { State = 1 }", "T? t"), "VER101");
+    public Task PossiblyNullReceiver_IsRefuted() => AssertRejected(Program(Sealed,
+        "Spec.Ensures<T>(r => r.State == 1, \"set\");", "t! with { State = 1 }", "T? t"), "VER102");
+
+    [Fact]
+    public Task PossiblyNullReceiver_CheckedForNull_IsProved() => AssertClean(Program(Sealed,
+        "Spec.Requires(t != null, \"given\"); Spec.Ensures<T>(r => r.State == 1, \"set\");", "t! with { State = 1 }", "T? t"));
 
     [Fact]
     public Task InitOnlyPropertyOutsideConstructor_IsReplaced() => AssertClean("""

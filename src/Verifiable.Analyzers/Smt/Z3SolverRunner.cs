@@ -568,7 +568,8 @@ internal static class Z3SolverRunner
             {
                 return raw.Length == 10 ? ((int)(uint)hexVal).ToString(System.Globalization.CultureInfo.InvariantCulture) : hexVal.ToString(System.Globalization.CultureInfo.InvariantCulture);
             }
-            return raw;
+            // The null case of a reference type's datatype.
+            return raw.StartsWith("null-Dt_", StringComparison.Ordinal) ? "null" : raw;
         }
 
         var parts = TokenizeTopLevelChildren(raw);

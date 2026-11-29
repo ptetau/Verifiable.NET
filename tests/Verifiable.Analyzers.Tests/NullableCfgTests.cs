@@ -101,13 +101,26 @@ public class NullableCfgTests
     [Fact]
     public async Task CoalesceWithUnsupportedReferenceSortFailsClosed()
     {
+        // An array has no null case in the model. (`object` had none before #150 either; see below.)
+        await Check("""
+            public static int[] First(int[]? a, int[] b)
+            {
+                Spec.Ensures<int[]>(r => true);
+                return a ?? b;
+            }
+            """, "VER101");
+    }
+
+    [Fact]
+    public async Task CoalesceOnAClassTypeUsesItsNullCase()
+    {
         await Check("""
             public static object First(object? a, object b)
             {
                 Spec.Ensures<object>(r => true);
                 return a ?? b;
             }
-            """, "VER101");
+            """);
     }
 
     [Fact]

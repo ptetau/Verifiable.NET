@@ -361,7 +361,7 @@ internal sealed partial class CfgSsaLowerer
             // Seen only through IReadOnlyList<T> or IImmutableList<T>, the source may be any implementation (#152).
             ThrowIfOpenSequence(baseSeq.Type, $"The query over '{cur.Syntax}'");
             // Enumerable's methods throw ArgumentNullException for a null source (#152).
-            ThrowIfPossiblyNullSource(cur, baseSeq, gamma, $"The query over '{cur.Syntax}'");
+            CheckSourceNotNull(cur, baseSeq, gamma, $"The query over '{cur.Syntax}'", emitObligations);
             if (!_types.TryGetSequenceInfo(baseSeq.Type, out _, out var seqId, out var elemType, out _))
             {
                 return false;
