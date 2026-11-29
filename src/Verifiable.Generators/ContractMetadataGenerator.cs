@@ -137,7 +137,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
                 return;
             }
 
-            spc.AddSource("Verifiable.ContractMetadata.g.cs", source);
+            spc.AddSource("Verifiable.ContractMetadata.g.cs", GeneratorOutputMarker.Stamp(source));
         });
     }
 
