@@ -5619,6 +5619,8 @@ internal sealed partial class CfgSsaLowerer
     /// can have, and every overflow check would fail. (A string's <c>Length</c> is a property read, so it is covered too.)
     /// Returns true when nothing else needs assuming about <paramref name="value"/>.
     /// </summary>
+    /// <param name="value">The integer term whose range is assumed.</param>
+    /// <param name="loc">Where the value is read, for diagnostics.</param>
     /// <param name="gamma">
     /// The path condition where the value is read. A read value is real only there: a term computed from other values
     /// (an inlined body, a field of an object built on that path) can be outside the range on other paths, so the
