@@ -87,7 +87,9 @@ internal static class ElmCheckEngine
             new VerifiableGatekeeperAnalyzer(),
             new LinearObligationAnalyzer(),
             new SpecQualityAnalyzer(),
-            new VerifiableSmtAnalyzer(),
+            // The scope goes to the prover directly, not as the VerifiableScope build property, which
+            // ProofSuppressionAuditor reports as a weakened build (VER107): a scoped query is not one (#110).
+            new VerifiableSmtAnalyzer(scope),
             new ProofSuppressionAuditor(),
             new ClauseCoverageAnalyzer(),
             new HoleAnalyzer(),
@@ -96,7 +98,7 @@ internal static class ElmCheckEngine
             new EffectsUnionAnalyzer(),
             new VerifiableNullabilitySuppressor());
 
-        var configProvider = new DictAnalyzerConfigOptionsProvider(z3Path, scope, timeoutMs);
+        var configProvider = new DictAnalyzerConfigOptionsProvider(z3Path, timeoutMs);
         // The files `dotnet build` passes as AdditionalFiles: the clause manifest and the contract lock.
         var additional = (additionalFiles ?? Array.Empty<string>())
             .Where(File.Exists)
@@ -462,25 +464,20 @@ internal static class ElmCheckEngine
         return names;
     }
 
-    private sealed class DictAnalyzerConfigOptionsProvider(string? z3Path, IReadOnlyList<string>? scope = null, int? timeoutMs = null) : AnalyzerConfigOptionsProvider
+    private sealed class DictAnalyzerConfigOptionsProvider(string? z3Path, int? timeoutMs = null) : AnalyzerConfigOptionsProvider
     {
-        private readonly AnalyzerConfigOptions _global = new DictOptions(z3Path, scope, timeoutMs);
+        private readonly AnalyzerConfigOptions _global = new DictOptions(z3Path, timeoutMs);
         public override AnalyzerConfigOptions GlobalOptions => _global;
         public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) => _global;
         public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => _global;
 
-        private sealed class DictOptions(string? z3Path, IReadOnlyList<string>? scope, int? timeoutMs) : AnalyzerConfigOptions
+        private sealed class DictOptions(string? z3Path, int? timeoutMs) : AnalyzerConfigOptions
         {
             public override bool TryGetValue(string key, out string value)
             {
                 if (key == "build_property.VerifiableZ3Path" && !string.IsNullOrWhiteSpace(z3Path))
                 {
                     value = z3Path!;
-                    return true;
-                }
-                if (key == "build_property.VerifiableScope" && scope is not null)
-                {
-                    value = string.Join(";", scope);
                     return true;
                 }
                 if (key == "build_property.VerifiableZ3TimeoutMs" && timeoutMs is int t)

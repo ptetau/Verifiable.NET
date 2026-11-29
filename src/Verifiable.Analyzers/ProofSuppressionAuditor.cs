@@ -16,7 +16,8 @@ namespace Verifiable.Analyzers;
 /// other Verifiable error (every diagnostic whose descriptor's default severity is an error, such as an unfilled
 /// hole <c>VER408</c> or a changed locked contract <c>VER405</c>): <c>&lt;NoWarn&gt;</c>, a ruleset, an
 /// <c>.editorconfig</c> or <c>.globalconfig</c> severity, a <c>#pragma warning disable</c> or a
-/// <c>[SuppressMessage]</c>. Without this, unproved code builds as if it were proved and nobody is told.
+/// <c>[SuppressMessage]</c>; or when the <c>VerifiableScope</c> build property limits proof to some methods. Without
+/// this, unproved code builds as if it were proved and nobody is told.
 /// </summary>
 /// <remarks>
 /// Only projects that contain <c>[Verifiable]</c> code are audited, and file-level weakenings only in
@@ -38,6 +39,9 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
 
     /// <summary>The MSBuild property that turns VER107 into a warning, for a project that weakens a check on purpose.</summary>
     internal const string AllowWeakenedProofsProperty = "VerifiableAllowWeakenedProofs";
+
+    /// <summary>The MSBuild property that limits proof to the methods it names; a build that sets it is reported.</summary>
+    internal const string ScopeProperty = "VerifiableScope";
 
     /// <summary>The diagnostic category of the proof checks VER101-VER106.</summary>
     internal const string ProofCategory = "Verifiable.SMT";
@@ -338,6 +342,7 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
 
         public void Run()
         {
+            AuditScope();
             AuditCompilerOptions();
             AuditGlobalConfig();
             AuditTreeConfig();
@@ -363,6 +368,28 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
 
         private void AddProjectWide(string sortKey, string summary, string intro, string fix) =>
             Add(Location.None, Location.None, "0|" + sortKey, summary, intro, fix);
+
+        /// <summary>
+        /// <c>&lt;VerifiableScope&gt;</c> (#110): the prover checks only the methods it names, so every other
+        /// <c>[Verifiable]</c> method builds without being proved. Only the build property is reported; the scope
+        /// of a <c>verifiable-query check --target</c> query is passed to the prover directly, not through it.
+        /// </summary>
+        private void AuditScope()
+        {
+            _ctx.Options.AnalyzerConfigOptionsProvider.GlobalOptions.TryGetValue(
+                "build_property." + ScopeProperty, out var raw);
+            if (Smt.VerifiableSmtAnalyzer.ParseScope(raw) is null)
+            {
+                return;
+            }
+
+            var value = raw!.Trim();
+            AddProjectWide(
+                "0|" + ScopeProperty,
+                $"Proof check weakened: <{ScopeProperty}> is set to `{value}`, so [Verifiable] code outside it is not proved. Remove <{ScopeProperty}>.",
+                $"The `{ScopeProperty}` build property is set to `{value}`. The prover checks only the types and methods it names; every other `[Verifiable]` method in this project builds without being proved, and nothing else reports it.",
+                $"Remove `<{ScopeProperty}>` from the project file, `Directory.Build.props` or the command line (`-p:{ScopeProperty}=...`). To prove only some methods while you work, run `verifiable-query check --target <symbols>` instead; it narrows that one query, not the build.");
+        }
 
         /// <summary><c>&lt;NoWarn&gt;</c>, <c>-nowarn</c> and rulesets end up in the compilation options.</summary>
         private void AuditCompilerOptions()

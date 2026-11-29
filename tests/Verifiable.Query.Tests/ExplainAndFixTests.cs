@@ -205,13 +205,20 @@ public sealed class ExplainAndFixTests
         Assert.Equal(0, code);
         var commands = root.GetProperty("commands").EnumerateArray().ToList();
         var names = commands.Select(c => c.GetProperty("name").GetString()).ToList();
-        foreach (var n in new[] { "ask", "check", "build", "list", "pack", "fix", "explain", "describe", "tools", "data", "holes", "lock", "one-answer" })
+        foreach (var n in new[] { "ask", "check", "build", "list", "pack", "fix", "explain", "describe", "tools", "data", "holes", "lock", "one-answer", "mcp" })
             Assert.Contains(n, names);
 
         var repo = new DirectoryInfo(AppContext.BaseDirectory);
         while (repo is not null && !File.Exists(Path.Combine(repo.FullName, "Verifiable.NET.sln"))) repo = repo.Parent;
         foreach (var c in commands)
         {
+            // `mcp` speaks JSON-RPC: it has no options and no result schema of its own.
+            if (c.GetProperty("name").GetString() == "mcp")
+            {
+                Assert.Equal(JsonValueKind.Null, c.GetProperty("schemaFile").ValueKind);
+                Assert.Equal(JsonValueKind.Null, c.GetProperty("outputSchema").ValueKind);
+                continue;
+            }
             Assert.True(File.Exists(Path.Combine(repo!.FullName, "docs", c.GetProperty("schemaFile").GetString()!)), c.GetProperty("schemaFile").GetString());
             Assert.NotEmpty(c.GetProperty("options").EnumerateArray());
         }

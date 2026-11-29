@@ -33,7 +33,7 @@ powershell -ExecutionPolicy Bypass -File scripts/install-z3.ps1
 bash scripts/install-z3.sh
 ```
 
-Or, with only the .NET SDK, use the one front door: `verifiable-query tools install` (pinned Z3, SHA-256 checked; `verifiable-query tools status` shows what is installed). In this repository run it as `dotnet run --project src/Verifiable.Query -c Release -- tools install`.
+Or, with only the .NET SDK, use the one front door: `dotnet tool install -g Verifiable.Query`, then `verifiable-query tools install` (pinned Z3, SHA-256 checked; `verifiable-query tools status` shows what is installed). In this repository run it as `dotnet run --project src/Verifiable.Query -c Release -- tools install`.
 
 ## 3. Reading Machine-Readable Failure Blocks
 

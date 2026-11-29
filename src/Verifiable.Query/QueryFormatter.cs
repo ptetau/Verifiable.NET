@@ -207,7 +207,7 @@ internal static class QueryFormatter
         {
             var firstCe = res.Counterexamples.FirstOrDefault();
             var ceLoc = firstCe?.ReturnLocation ?? res.MethodLocation;
-            var intro = $"Z3 found inputs where your claim is false in `{res.Method}`.";
+            var intro = res.ErrorMessage ?? $"Z3 found inputs where your claim is false in `{res.Method}`.";
 
             foreach (var ce in res.Counterexamples)
             {
@@ -242,7 +242,7 @@ internal static class QueryFormatter
         if (res.Status == QueryOutcomeStatus.Inconclusive)
         {
             return FormatElmBlock("QUERY INCONCLUSIVE", res.MethodLocation,
-                $"Z3 could not decide `{res.Claim}` in `{res.Method}`: {res.ErrorMessage ?? "unknown"}.", extra, res.Hint);
+                $"Z3 could not decide `{res.Claim}` in `{res.Method}`: {(res.ErrorMessage ?? "unknown").Trim().TrimEnd('.')}.", extra, res.Hint);
         }
 
         return FormatElmBlock("QUERY ERROR", res.MethodLocation,

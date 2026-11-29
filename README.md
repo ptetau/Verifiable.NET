@@ -245,7 +245,13 @@ The package works in projects that target .NET 8, 9, 10 or 11. It includes `Veri
 
 Put `[assembly: Verifiable]` in one file (or `[Verifiable]` on the types you want proved) and run `dotnet build`.
 
-The `verifiable-query` tool is not on NuGet.org. Download `Verifiable.Query.<version>.nupkg` from the GitHub release into a folder and install it with `dotnet tool install -g Verifiable.Query --add-source <folder>`, or run it from a checkout of this repository with `dotnet run --project src/Verifiable.Query -c Release -- <command>`.
+Install the `verifiable-query` command-line tool from NuGet.org:
+
+```bash
+dotnet tool install -g Verifiable.Query
+```
+
+In a checkout of this repository you can also run it with `dotnet run --project src/Verifiable.Query -c Release -- <command>`.
 
 ### Build this repository
 
@@ -282,7 +288,7 @@ Verifiable.NET uses **GalaxyCheck** (`external/GalaxyCheck`, via `GalaxyCheck.Xu
 
 ## Package Architecture
 
-`Verifiable.NET` and `Verifiable.Z3` are on NuGet.org. Every package, including the components below, is attached to each GitHub release.
+`Verifiable.NET`, `Verifiable.Z3` and the `Verifiable.Query` tool are on NuGet.org. Every package, including the components below, is attached to each GitHub release.
 
 | Package | What it ships |
 | --- | --- |

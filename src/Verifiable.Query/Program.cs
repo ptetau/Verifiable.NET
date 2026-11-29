@@ -49,7 +49,6 @@ public static class Program
           data              Run the current IsValid rules and invariants over existing rows; count failures by rule and clause.
           mcp               Serve every command as an MCP tool over stdio (same JSON in and out).
           tools             Show or install the pinned native tools (Z3) with checked SHA-256 checksums.
-          clauses           Print a JSON report mapping each spec clause ID to the contracts and types that carry it.
           impact            Compare two contract exports: widened / narrowed / changed, and the proofs each change breaks.
           one-answer        Report whether each procedure's contract fixes one answer: fixed, open (with an input and two results), openAllowed, inconclusive, or noContract.
                             Exit 0 when nothing is open and unmarked, 1 when something is, 3 on a load error.
@@ -106,7 +105,26 @@ public static class Program
           4  tool_missing  Z3 executable could not be found.
         """;
 
-    private static readonly string[] KnownCommands = ["ask", "check-invariant", "check", "build", "list", "tools", "clauses", "pack", "fix", "explain", "describe", "data", "mcp", "export", "impact", "holes", "lock", "one-answer"];
+    /// <summary>Every subcommand, in the order <c>describe</c> lists them.</summary>
+    internal static readonly string[] KnownCommands = CommandCatalog.Commands.Select(c => c.Name).ToArray();
+
+    /// <summary>The version this tool was built as (the package version), without the source revision.</summary>
+    internal static string ToolVersion()
+    {
+        var assembly = typeof(Program).Assembly;
+        var informational = System.Reflection.CustomAttributeExtensions
+            .GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(assembly)?.InformationalVersion;
+        var version = string.IsNullOrWhiteSpace(informational)
+            ? assembly.GetName().Version?.ToString(3) ?? "0.0.0"
+            : informational!;
+        var plus = version.IndexOf('+');
+        return plus >= 0 ? version.Substring(0, plus) : version;
+    }
+
+    /// <summary><c>`ask`, `check`, ..., and `mcp`</c>: every subcommand, for messages.</summary>
+    internal static string CommandList(string conjunction) =>
+        string.Join(", ", KnownCommands.Take(KnownCommands.Length - 1).Select(c => $"`{c}`")) +
+        $", {conjunction} `{KnownCommands[KnownCommands.Length - 1]}`";
 
     /// <summary>
     /// CLI entry point.
@@ -136,7 +154,7 @@ public static class Program
 
         if (args.Contains("--version"))
         {
-            stdout.WriteLine("0.1.0");
+            stdout.WriteLine(ToolVersion());
             return 0;
         }
 
@@ -146,8 +164,8 @@ public static class Program
             var rankedCmd = Verifiable.Analyzers.ElmSuggest.Rank(command, KnownCommands, maxResults: 2);
             var didYouMean = Verifiable.Analyzers.ElmSuggest.FormatDidYouMean(rankedCmd);
             var cmdFix = didYouMean is not null
-                ? $"{didYouMean} Supported subcommands are `ask`, `check-invariant`, `check`, `build`, `list`, `clauses`, `holes`, `lock`, `one-answer`, and `export`."
-                : "Use `ask`, `check-invariant`, `check`, `build`, `list`, `clauses`, `holes`, `lock`, `one-answer`, or `export` (run `verifiable-query --help`).";
+                ? $"{didYouMean} Supported subcommands are {CommandList("and")}."
+                : $"Use {CommandList("or")} (run `verifiable-query --help`).";
             var errReport = new QueryReport(
                 command, string.Empty, null, null, null, QueryOutcomeStatus.Error,
                 Array.Empty<MethodQueryResult>(), "UNKNOWN COMMAND",
@@ -179,7 +197,7 @@ public static class Program
             if (command == "describe")
             {
                 stdout.WriteLine(wantJson ? CommandCatalog.DescribeJson(true)
-                    : string.Join("\n", CommandCatalog.Commands.Select(c => $"{c.Name,-16} {c.Summary}  (schema {AgentOutput.SchemaId(c.Schema)})")));
+                    : string.Join("\n", CommandCatalog.Commands.Select(c => $"{c.Name,-16} {c.Summary}  ({(c.Schema is null ? "MCP over stdio, no JSON result" : "schema " + AgentOutput.SchemaId(c.Schema))})")));
                 return 0;
             }
 

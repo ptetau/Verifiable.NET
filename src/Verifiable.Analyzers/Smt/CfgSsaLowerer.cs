@@ -357,7 +357,24 @@ internal sealed partial class CfgSsaLowerer
             var thisTerm = new SmtTypedTerm(thisSmt, recvType);
             _entryThis = thisTerm;
             entryEnv.ThisOverride = thisTerm;
-            EmitTypeAssumptions(thisTerm, methodLoc);
+            if (_method.MethodKind == MethodKind.Constructor)
+            {
+                // The object a constructor builds does not keep its type's rules yet: its fields hold defaults, then what
+                // the base constructor and this body store. Only the shape of its fields' types is assumed (#108).
+                _withoutTypeRules++;
+                try
+                {
+                    EmitTypeAssumptions(thisTerm, methodLoc);
+                }
+                finally
+                {
+                    _withoutTypeRules--;
+                }
+            }
+            else
+            {
+                EmitTypeAssumptions(thisTerm, methodLoc);
+            }
         }
 
         foreach (var p in _method.Parameters)
@@ -508,7 +525,8 @@ internal sealed partial class CfgSsaLowerer
     {
         foreach (var synRef in method.DeclaringSyntaxReferences)
         {
-            if (synRef.GetSyntax() is MethodDeclarationSyntax md &&
+            // A constructor too: its preconditions are checked where `: base(...)` or `: this(...)` calls it.
+            if (synRef.GetSyntax() is BaseMethodDeclarationSyntax md &&
                 compilation.ContainsSyntaxTree(md.SyntaxTree))
             {
                 var model = compilation.GetSemanticModel(md.SyntaxTree);
@@ -3776,6 +3794,12 @@ internal sealed partial class CfgSsaLowerer
         }
     }
 
+    /// <summary>
+    /// While positive, <see cref="EmitTypeAssumptions"/> asserts only the shape of a value (integer ranges, collection
+    /// counts), not the rules someone wrote (<c>IsValid</c>, <c>[Invariant]</c>): for the object a constructor is building.
+    /// </summary>
+    private int _withoutTypeRules;
+
     private void EmitTypeAssumptionsCore(SmtTypedTerm value, Location loc)
     {
         if (AssumeIntegralRange(value, loc)) return;
@@ -3866,6 +3890,7 @@ internal sealed partial class CfgSsaLowerer
         if (SmtTypeSystem.TryGetIsValidMethod(value.Type, out var isValidMethod) &&
             SmtTypeSystem.TryExtractSingleReturnOperation(_compilation, isValidMethod!, out var paramSym, out var isValidBody))
         {
+            if (_withoutTypeRules > 0) return;
             try
             {
                 SmtTypeSystem.TryGetConstrainedUnderlying(value.Type, out _, out var typeDesc);
@@ -3883,7 +3908,7 @@ internal sealed partial class CfgSsaLowerer
             return;
         }
 
-        foreach (var invMember in SmtTypeSystem.GetInvariantMembers(value.Type))
+        foreach (var invMember in _withoutTypeRules > 0 ? Enumerable.Empty<ISymbol>() : SmtTypeSystem.GetInvariantMembers(value.Type))
         {
             if (!SmtTypeSystem.TryExtractSingleReturnOperation(_compilation, invMember, out _, out var invBody))
             {

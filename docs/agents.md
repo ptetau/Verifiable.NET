@@ -70,7 +70,7 @@ Every command follows one output contract (requirement R12):
   | --- | --- | --- |
   | 0 | `proved` | Everything asked was proved; `check` found no errors. |
   | 1 | `refuted` | A claim was disproved, or `check` / `build` found proof or rule errors. |
-  | 2 | `undecided` | The solver could not decide (`VER103`, `VER106`), or a safety obligation of an `ask` query could not be proved, and nothing was refuted. |
+  | 2 | `undecided` | The solver could not decide (`VER103`, `VER106`), or the solver could not decide a safety obligation of an `ask` query, and nothing was refuted. A safety obligation Z3 refutes (an overflow it found, say) makes `ask` refuted (`1`). |
   | 3 | `input_error` | Bad arguments, missing files, code that does not compile (`CS*`), or a malformed clause manifest (`VER404`). |
   | 4 | `tool_missing` | Z3 was not found (`VER104`). |
 
@@ -156,7 +156,7 @@ Agents fix faster from an exact edit than from prose (requirement R15).
 
 - `verifiable-query explain [VER102 ...] --format json` gives each rule's `title`, `category`, `severity`, `why`, `fix`, a worked `example` (`before` / `after`) and the `codeFixes` that handle it (schema `explain@1`). A test runs each worked example: `before` triggers the rule and `after` does not.
 - `verifiable-query fix --project App.csproj [--rule VER004] [--target T] --format json` runs the IDE code fixes (VER001, VER002, VER004, VER005, VER006, VER301) and returns each as text edits: `file`, 1-based `start` / `end` (end exclusive, positions in the text before the fix) and `newText` (schema `fix@1`). `--apply` applies them one at a time, re-checking after each, and writes the files.
-- `verifiable-query describe --format json` lists every command with its options, its output schema and the schema file, plus the exit codes (schema `describe@1`).
+- `verifiable-query describe --format json` lists every command with its options, its output schema and the schema file, plus the exit codes (schema `describe@1`). `mcp` is listed with `null` for both, because it speaks JSON-RPC rather than writing one JSON result.
 
 ### Context packs (`pack`)
 
@@ -229,7 +229,7 @@ new DomainModel<TodoSqliteSystem, TodoBoard>()
 
 ### MCP server (`mcp`)
 
-Some agent hosts call tools more reliably than shell commands (requirement R17). `verifiable-query mcp` serves every command that `describe` lists, except `build`, as a Model Context Protocol tool over stdio (newline-delimited JSON-RPC 2.0, protocol `2025-06-18`):
+Some agent hosts call tools more reliably than shell commands (requirement R17). `verifiable-query mcp` serves every command that `describe` lists, except `build` and `mcp` itself, as a Model Context Protocol tool over stdio (newline-delimited JSON-RPC 2.0, protocol `2025-06-18`):
 
 ```json
 { "mcpServers": { "verifiable": { "command": "verifiable-query", "args": ["mcp"] } } }
@@ -243,10 +243,10 @@ Some agent hosts call tools more reliably than shell commands (requirement R17).
 
 Agents only ever call `dotnet` commands; native tools sit behind `verifiable-query` (requirement R16). Today that is Z3; APE (SWI-Prolog) for the pipeline's ACE step will join it once its packaging is decided.
 
-On a machine with only the .NET SDK, two commands set everything up. `Verifiable.Query` is not on NuGet.org: download `Verifiable.Query.<version>.nupkg` from the GitHub release into a folder first.
+On a machine with only the .NET SDK, two commands set everything up:
 
 ```bash
-dotnet tool install -g Verifiable.Query --add-source <folder>
+dotnet tool install -g Verifiable.Query
 verifiable-query tools install          # downloads Z3 5.3.3, checks its SHA-256, unpacks to ~/.verifiable/z3
 ```
 

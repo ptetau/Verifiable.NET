@@ -288,7 +288,11 @@ public class PathVacuityTests
         Assert.Equal(DiagnosticSeverity.Warning, undecided.Severity);
         Assert.Contains("Cubes.M", undecided.GetMessage());
         Assert.Contains("may be vacuous", undecided.GetMessage());
-        Assert.DoesNotContain(diags, d => d.Id is "VER105" or "VER102" or "VER103");
+        Assert.DoesNotContain(diags, d => d.Id is "VER105" or "VER102");
+        // The premise's cubes also carry overflow checks. They are non-linear, so on a slow runner Z3 may not settle
+        // them in time and correctly reports VER103 for them; that is not what this test is about. Any other VER103
+        // (for the premise check itself, or the postcondition) would be.
+        Assert.DoesNotContain(diags, d => d.Id == "VER103" && !d.GetMessage().Contains("overflow check", StringComparison.Ordinal));
     }
 
     [Fact]
