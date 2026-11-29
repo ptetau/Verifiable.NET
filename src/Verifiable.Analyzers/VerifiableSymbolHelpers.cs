@@ -517,29 +517,50 @@ internal static class VerifiableSymbolHelpers
 
         if (ns == "System.Collections.Immutable")
         {
-            return true;
+            return typeFull switch
+            {
+                "System.Collections.Immutable.ImmutableArray" or
+                "System.Collections.Immutable.ImmutableList" => method.Name is "Create",
+                "System.Collections.Immutable.ImmutableArray<T>" or
+                "System.Collections.Immutable.ImmutableList<T>" or
+                "System.Collections.Immutable.IImmutableList<T>" => method.Name is
+                    "Add" or "SetItem" or "RemoveAt" or "Insert" or
+                    "get_Length" or "get_Count" or "get_IsEmpty" or "get_IsDefault" or "get_IsDefaultOrEmpty" or "get_Item" or
+                    "GetEnumerator",
+                "System.Collections.Immutable.ImmutableArray<T>.Enumerator" or
+                "System.Collections.Immutable.ImmutableList<T>.Enumerator" => method.Name is "MoveNext" or "get_Current",
+                "System.Collections.Immutable.ImmutableDictionary<TKey, TValue>" or
+                "System.Collections.Immutable.IImmutableDictionary<TKey, TValue>" => method.Name is
+                    "ContainsKey" or "GetValueOrDefault" or "Add" or "SetItem" or "Remove" or "get_Count" or "get_Item",
+                "System.Collections.Immutable.ImmutableHashSet<T>" or
+                "System.Collections.Immutable.IImmutableSet<T>" => method.Name is
+                    "Contains" or "Add" or "Remove" or "get_Count",
+                _ => false
+            };
+        }
+
+        if (typeFull == "System.Math")
+        {
+            return method.Name is "Abs" or "Min" or "Max" or "Clamp" or "Sign" or "DivRem" or "Round" or "Truncate" or "Floor" or "Ceiling";
+        }
+
+        if (typeFull is "System.Linq.Enumerable" or "System.Linq.ImmutableArrayExtensions")
+        {
+            return method.Name is "Any" or "All" or "Count" or "Where" or "Select" or "GroupBy";
+        }
+
+        if (typeFull == "System.Guid")
+        {
+            return method.Name is "Equals";
         }
 
         if (typeFull is
-            "System.Math" or
-            "System.MathF" or
-            "System.Guid" or
-            "System.Enum" or
             "System.ValueTuple" or
-            "System.Linq.Enumerable" or
-            "System.Linq.ImmutableArrayExtensions" or
-            "System.Collections.Generic.Comparer<T>" or
-            "System.Collections.Generic.EqualityComparer<T>" or
             "System.Collections.Generic.KeyValuePair<TKey, TValue>" or
             "System.Collections.Generic.KeyValuePair" or
             "System.IComparable<T>" or
             "System.IEquatable<T>")
         {
-            if (typeFull == "System.Guid" && method.Name is "NewGuid" or "CreateVersion7")
-            {
-                return false;
-            }
-
             return true;
         }
 

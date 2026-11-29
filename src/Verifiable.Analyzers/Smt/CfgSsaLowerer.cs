@@ -1794,6 +1794,11 @@ internal sealed partial class CfgSsaLowerer
                     }
                 }
                 var inner = LowerExpression(conv.Operand, gamma, env, emitObligations, inlineDepth);
+                if (conv.Conversion.IsUserDefined &&
+                    TryLowerUserOperator(conv.OperatorMethod, new[] { inner }, gamma, conv.Syntax.GetLocation(), emitObligations, inlineDepth, out var userConv))
+                {
+                    return userConv;
+                }
                 if (conv.Type is { } target)
                 {
                     if (TryFoldIntegralConstant(conv, out var foldedConv))
@@ -1954,6 +1959,8 @@ internal sealed partial class CfgSsaLowerer
                 var uOp = LowerExpression(un.Operand, gamma, env, emitObligations, inlineDepth);
                 if (TryFoldIntegralConstant(un, out var foldedUnary))
                     return foldedUnary;
+                if (TryLowerUserOperator(un.OperatorMethod, new[] { uOp }, gamma, un.Syntax.GetLocation(), emitObligations, inlineDepth, out var userUnary))
+                    return userUnary;
                 if (un.OperatorKind == UnaryOperatorKind.BitwiseNegation)
                     return LowerBitwiseComplement(uOp, un.Type ?? uOp.Type);
                 if (un.OperatorKind == UnaryOperatorKind.Not)
@@ -2016,6 +2023,8 @@ internal sealed partial class CfgSsaLowerer
                 if (bin.OperatorKind is BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals &&
                     TryLowerUserEquality(bin, lhs, rhs, gamma, emitObligations, inlineDepth, out var userEq))
                     return userEq;
+                if (TryLowerUserOperator(bin.OperatorMethod, new[] { lhs, rhs }, gamma, bin.Syntax.GetLocation(), emitObligations, inlineDepth, out var userBin))
+                    return userBin;
                 return LowerBinaryOperator(bin.OperatorKind, lhs, rhs, bin.Type!, gamma, bin.Syntax.GetLocation(), emitObligations,
                     checkOverflow: MustNotOverflow(bin.Syntax, bin.IsChecked));
 
@@ -2277,7 +2286,7 @@ internal sealed partial class CfgSsaLowerer
         var isBv = ContractExpressionTranslator.IsBitVecSort(sort);
         var boolType = _compilation.GetSpecialType(SpecialType.System_Boolean);
 
-        if (sort == "Real" && unified.SpecialType == SpecialType.System_Decimal && emitObligations &&
+        if (sort == "Real" && unified.SpecialType == SpecialType.System_Decimal && ChecksThrowingOperations(emitObligations) &&
             kind is BinaryOperatorKind.Add or BinaryOperatorKind.Subtract or BinaryOperatorKind.Multiply or BinaryOperatorKind.Divide)
         {
             // decimal arithmetic throws OverflowException when the result does not fit, in every arithmetic mode
@@ -2573,7 +2582,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 var kConv = _translator.ConvertTo(arg, kType!);
                 EmitDictionaryKeyNonNullObligation(kConv, $"Dictionary key must be non-null for indexer '{propRef.Syntax}'", propRef.Syntax.GetLocation(), gamma, emitObligations);
-                if (emitObligations || _inQuantifierDepth > 0)
+                if (ChecksThrowingOperations(emitObligations))
                 {
                     EmitSafetyObligation("CollectionBounds", $"Dictionary key exists for indexer '{propRef.Syntax}'", propRef.Syntax.GetLocation(), gamma,
                         $"(select (map_has_{dictId} {recv.Term}) {kConv.Term})");
@@ -2584,13 +2593,13 @@ internal sealed partial class CfgSsaLowerer
             }
             if (_types.TryGetSequenceInfo(recv.Type, out _, out var seqId, out var eType, out var isImmArr))
             {
-                if (isImmArr)
+                if (isImmArr && ChecksThrowingOperations(emitObligations))
                 {
                     EmitImmutableArrayNonDefaultObligation(recv, $"ImmutableArray must not be default for indexer '{propRef.Syntax}'", propRef.Syntax.GetLocation(), gamma);
                 }
                 var idxTerm = _translator.IntTermForIndex(arg);
                 var boundsCond = $"(and (>= {idxTerm} 0) (< {idxTerm} (seq_count_{seqId} {recv.Term})))";
-                if (emitObligations || _inQuantifierDepth > 0)
+                if (ChecksThrowingOperations(emitObligations))
                 {
                     EmitSafetyObligation("CollectionBounds", $"Sequence index within bounds for '{propRef.Syntax}'", propRef.Syntax.GetLocation(), gamma, boundsCond);
                 }
@@ -2630,11 +2639,11 @@ internal sealed partial class CfgSsaLowerer
         {
             var recv = LowerExpression(propRef.Instance, gamma, env, emitObligations, inlineDepth);
             if (_types.TryGetSequenceInfo(recv.Type, out _, out _, out _, out var isImmArr) &&
-                isImmArr && prop.Name is "Length" or "Count" or "IsEmpty")
+                isImmArr && prop.Name is "Length" or "Count" or "IsEmpty" && ChecksThrowingOperations(emitObligations))
             {
                 EmitImmutableArrayNonDefaultObligation(recv, $"ImmutableArray must not be default for '.{prop.Name}'", propRef.Syntax.GetLocation(), gamma);
             }
-            if (emitObligations || _inQuantifierDepth > 0)
+            if (ChecksThrowingOperations(emitObligations))
             {
                 if (recv.Type.SpecialType == SpecialType.System_String)
                 {
@@ -3423,7 +3432,7 @@ internal sealed partial class CfgSsaLowerer
                 var k = _translator.ConvertTo(argValues[0], kType!);
                 var v = _translator.ConvertTo(argValues[1], vType!);
                 EmitDictionaryKeyNonNullObligation(k, $"Dictionary key must be non-null for '{inv.Syntax}'", loc, gamma, emitObligations);
-                if (emitObligations || _inQuantifierDepth > 0)
+                if (ChecksThrowingOperations(emitObligations))
                 {
                     EmitSafetyObligation("CollectionBounds", "Key not already present before ImmutableDictionary.Add", loc, gamma,
                         $"(not (select (map_has_{dictId} {recvTerm.Term}) {k.Term}))");
@@ -3459,7 +3468,7 @@ internal sealed partial class CfgSsaLowerer
         {
             if (method.Name == "Add" && argValues.Count == 1)
             {
-                if (seqIsImmArr)
+                if (seqIsImmArr && ChecksThrowingOperations(emitObligations))
                 {
                     EmitImmutableArrayNonDefaultObligation(recvTerm, $"ImmutableArray must not be default before Add in '{inv.Syntax}'", loc, gamma);
                 }
@@ -3479,13 +3488,13 @@ internal sealed partial class CfgSsaLowerer
             }
             if (method.Name == "SetItem" && argValues.Count == 2)
             {
-                if (seqIsImmArr)
+                if (seqIsImmArr && ChecksThrowingOperations(emitObligations))
                 {
                     EmitImmutableArrayNonDefaultObligation(recvTerm, $"ImmutableArray must not be default before SetItem in '{inv.Syntax}'", loc, gamma);
                 }
                 var idxTerm = _translator.IntTermForIndex(argValues[0]);
                 var v = _translator.ConvertTo(argValues[1], seqElemType!);
-                if (emitObligations || _inQuantifierDepth > 0)
+                if (ChecksThrowingOperations(emitObligations))
                 {
                     EmitSafetyObligation("CollectionBounds", "Sequence index within bounds for SetItem", loc, gamma,
                         $"(and (>= {idxTerm} 0) (< {idxTerm} (seq_count_{seqId} {recvTerm.Term})))");
@@ -3497,13 +3506,13 @@ internal sealed partial class CfgSsaLowerer
             }
             if (method.Name == "RemoveAt" && argValues.Count == 1)
             {
-                if (seqIsImmArr && (emitObligations || _inQuantifierDepth > 0))
+                if (seqIsImmArr && ChecksThrowingOperations(emitObligations))
                 {
                     EmitImmutableArrayNonDefaultObligation(recvTerm, $"ImmutableArray must not be default before RemoveAt in '{inv.Syntax}'", loc, gamma);
                 }
                 var idxTerm = _translator.IntTermForIndex(argValues[0]);
                 var inBounds = $"(and (>= {idxTerm} 0) (< {idxTerm} (seq_count_{seqId} {recvTerm.Term})))";
-                if (emitObligations || _inQuantifierDepth > 0)
+                if (ChecksThrowingOperations(emitObligations))
                 {
                     EmitSafetyObligation("CollectionBounds", "Sequence index within bounds for RemoveAt", loc, gamma, inBounds);
                 }
@@ -3515,14 +3524,14 @@ internal sealed partial class CfgSsaLowerer
             }
             if (method.Name == "Insert" && argValues.Count == 2)
             {
-                if (seqIsImmArr && (emitObligations || _inQuantifierDepth > 0))
+                if (seqIsImmArr && ChecksThrowingOperations(emitObligations))
                 {
                     EmitImmutableArrayNonDefaultObligation(recvTerm, $"ImmutableArray must not be default before Insert in '{inv.Syntax}'", loc, gamma);
                 }
                 var idxTerm = _translator.IntTermForIndex(argValues[0]);
                 var v = _translator.ConvertTo(argValues[1], seqElemType!);
                 var inBounds = $"(and (>= {idxTerm} 0) (<= {idxTerm} (seq_count_{seqId} {recvTerm.Term})))";
-                if (emitObligations || _inQuantifierDepth > 0)
+                if (ChecksThrowingOperations(emitObligations))
                 {
                     EmitSafetyObligation("CollectionBounds", "Sequence index within bounds for Insert", loc, gamma, inBounds);
                 }
@@ -3600,7 +3609,9 @@ internal sealed partial class CfgSsaLowerer
             return LowerBinaryOperator(decKind, argValues[0], argValues[1], method.ReturnType, gamma, loc, emitObligations);
         }
 
-        if (containing?.SpecialType is SpecialType.System_Decimal || containing?.ToDisplayString() == "System.Math")
+        if (containing?.SpecialType is SpecialType.System_Decimal or SpecialType.System_Int32 or SpecialType.System_Int64 or
+                SpecialType.System_UInt32 or SpecialType.System_UInt64 ||
+            containing?.ToDisplayString() == "System.Math")
         {
             if (TryLowerMathWidthIntrinsic(method, argValues, gamma, loc, emitObligations, out var widthResult))
             {
@@ -3613,19 +3624,20 @@ internal sealed partial class CfgSsaLowerer
                 var zero = sort == "Real" ? "0.0" : sort == "Int" ? "0" : _translator.FormatIntLiteral(0, sort == "(_ BitVec 64)" ? 64 : 32);
                 var lt = ContractExpressionTranslator.IsBitVecSort(sort) ? "bvslt" : "<";
                 var neg = ContractExpressionTranslator.IsBitVecSort(sort) ? "bvneg" : "-";
-                if (emitObligations && sort is "(_ BitVec 32)" or "(_ BitVec 64)")
+                var checkAbs = ChecksThrowingOperations(emitObligations);
+                if (checkAbs && sort is "(_ BitVec 32)" or "(_ BitVec 64)")
                 {
                     // Math.Abs(MinValue) has no positive counterpart and throws OverflowException.
                     var minVal = sort == "(_ BitVec 32)" ? "(_ bv2147483648 32)" : "(_ bv9223372036854775808 64)";
                     EmitSafetyObligation("Overflow", "Math.Abs(MinValue) throws OverflowException", loc, gamma, $"(not (= {a.Term} {minVal}))");
                 }
-                else if (emitObligations && sort == "Int" && a.Type.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 && TryGetIntegralRange(a.Type, out var absRange))
+                else if (checkAbs && sort == "Int" && a.Type.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 && TryGetIntegralRange(a.Type, out var absRange))
                 {
                     // Math.Abs(MinValue) has no positive counterpart and throws OverflowException.
                     EmitSafetyObligation("Overflow", "Math.Abs(MinValue) throws OverflowException", loc, gamma,
                         $"(=> {InRange(a.Term, absRange)} (not (= {a.Term} {absRange.Min})))");
                 }
-                else if (emitObligations && sort == "Int" && a.Type.SpecialType is SpecialType.System_Int16 or SpecialType.System_SByte &&
+                else if (checkAbs && sort == "Int" && a.Type.SpecialType is SpecialType.System_Int16 or SpecialType.System_SByte &&
                          TryGetIntegralBounds(a.Type, out var smallMin, out _, out _, out _))
                 {
                     EmitSafetyObligation("Overflow", "Math.Abs(MinValue) throws OverflowException", loc, gamma,
@@ -3658,7 +3670,7 @@ internal sealed partial class CfgSsaLowerer
             }
             ThrowIfEqualityUnmodeled(recvTerm.Type, viaOperator: false);
             ThrowIfEqualityUnmodeled(argValues[0].Type, viaOperator: false);
-            if ((emitObligations || _inQuantifierDepth > 0) && IsStringTyped(inv.Instance, recvTerm))
+            if (ChecksThrowingOperations(emitObligations) && IsStringTyped(inv.Instance, recvTerm))
             {
                 EmitStringNonNullObligation(recvTerm, $"Receiver must be non-null for '{inv.Syntax}'", loc, gamma);
             }

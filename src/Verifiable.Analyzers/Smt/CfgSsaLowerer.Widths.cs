@@ -768,7 +768,10 @@ internal sealed partial class CfgSsaLowerer
         out SmtTypedTerm result)
     {
         result = default!;
-        if (method.ContainingType?.ToDisplayString() != "System.Math")
+        var ct = method.ContainingType;
+        if (ct is null ||
+            (ct.ToDisplayString() != "System.Math" &&
+             ct.SpecialType is not (SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_UInt32 or SpecialType.System_UInt64 or SpecialType.System_Decimal)))
             return false;
 
         if (method.Name == "Clamp" && args.Count == 3)
@@ -782,7 +785,7 @@ internal sealed partial class CfgSsaLowerer
             var isBv = ContractExpressionTranslator.IsBitVecSort(sort);
             var lt = isBv ? "bvslt" : "<";
             var gt = isBv ? "bvsgt" : ">";
-            if (emitObligations || _inQuantifierDepth > 0)
+            if (ChecksThrowingOperations(emitObligations))
             {
                 // Math.Clamp throws ArgumentException when min > max.
                 EmitSafetyObligation("Precondition", "Math.Clamp requires min <= max", loc, gamma, $"(not ({gt} {lo.Term} {hi.Term}))");
