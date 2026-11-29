@@ -3800,6 +3800,15 @@ internal sealed partial class CfgSsaLowerer
             return new SmtTypedTerm($"(ite {NullTest(recvTerm)} {ZeroValue(payloadType!, $"'{inv.Syntax}'").Term} (opt-val-{optId} {recvTerm.Term}))", payloadType!);
         }
 
+        // The CFG for `x ??= v` on a nullable value type tests `x.HasValue` with a call of its getter (#131: it used to
+        // be an unknown bool; an unmodelled framework member is refused now).
+        if (recvTerm is not null && containing?.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T &&
+            method.Name == "get_HasValue" && inv.Arguments.Length == 0 &&
+            _types.TryGetNullableInfo(recvTerm.Type, out _, out _, out _))
+        {
+            return new SmtTypedTerm($"(not {NullTest(recvTerm)})", _compilation.GetSpecialType(SpecialType.System_Boolean));
+        }
+
         var evaluated = new List<(int Ordinal, SmtTypedTerm Value)>(inv.Arguments.Length);
         foreach (var arg in inv.Arguments)
         {

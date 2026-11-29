@@ -179,4 +179,21 @@ public class FrameworkMemberModelTests
         Assert.DoesNotContain(diags, d => d.Id == "VER006");
         Assert.Contains(diags, d => d.Id == "VER102" && d.GetMessage().Contains("DivisionByZero"));
     }
+
+    [Fact]
+    public async Task CompilerGeneratedHasValue_IsModelled()
+    {
+        // The control-flow graph of `d ??= c` calls `d.HasValue`'s getter: a framework member the lowerer must model, not
+        // refuse (and before #131 it was an unknown bool).
+        var diags = await Analyze(Body("", """
+            public static int M(int? b, int c)
+            {
+                Spec.Ensures<int>(r => r == (b.HasValue ? b.Value : c));
+                int? d = b;
+                d ??= c;
+                return (int)d;
+            }
+            """));
+        AssertClean(diags);
+    }
 }
