@@ -3905,7 +3905,7 @@ internal sealed partial class CfgSsaLowerer
             CheckReceiverNotNull(recvTerm, inv.Instance, inv.Syntax, "Call", gamma, emitObligations);
         }
 
-        if (inv.Instance is not null && !method.IsStatic && (inv.IsVirtual || IsOverridable(method)))
+        if (inv.Instance is not null && !method.IsStatic && inv.IsVirtual)
         {
             // A virtual call runs the receiver's implementation. It is known only when the receiver's type is: a sealed
             // class or a struct, seen through any reference or boxing conversion. A type parameter is never known,

@@ -228,6 +228,21 @@ public class CallSoundnessTests
     }
 
     [Fact]
+    public async Task ABaseCallRunsExactlyTheBaseMethod()
+    {
+        // `base.Get()` is not a virtual call: it runs VMid.Get whatever the object is, so it is not refused.
+        var diags = await Run("""
+            using Verifiable.Contracts;
+            [Verifiable] public record VMid(int X) { public virtual int Get() => 10; }
+            [Verifiable] public record VTop(int X) : VMid(X)
+            {
+                public int Once() { Spec.Ensures<int>(r => true, "Any."); return base.Get(); }
+            }
+            """);
+        AssertNoErrors(diags);
+    }
+
+    [Fact]
     public async Task AnInterfaceCallOnAStructConstrainedTypeParameterIsRefused()
     {
         var diags = await Run(VirtualTypes + """
