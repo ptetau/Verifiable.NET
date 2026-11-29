@@ -13,7 +13,10 @@ namespace Verifiable.Generators;
 /// effects as <c>void</c> methods. The generator emits a closed union of effect values — an abstract
 /// record with one sealed record per method — that pure code returns instead of performing I/O, and a
 /// <c>Handle</c> / <c>HandleAll</c> dispatcher. The shell implements the interface, so every effect must
-/// have a handler or the build fails (CS0535); the union's constructor is private, so no other case exists.
+/// have a handler or the build fails (CS0535), which is why an effect may not have a default body. The union is
+/// closed: its own constructor is private, a <c>private protected abstract</c> member stops other assemblies from
+/// deriving, its copy constructor (which C# requires to be protected) refuses any type but the generated cases, and
+/// <c>EffectsUnionAnalyzer</c> reports a type in the same project that derives from it (VER209).
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class EffectsGenerator : IIncrementalGenerator
@@ -27,6 +30,11 @@ public sealed class EffectsGenerator : IIncrementalGenerator
             static (ctx, _) => (Symbol: (INamedTypeSymbol)ctx.TargetSymbol, Syntax: (InterfaceDeclarationSyntax)ctx.TargetNode));
         context.RegisterSourceOutput(declarations, static (spc, d) => Emit(spc, d.Symbol, d.Syntax));
     }
+
+    /// <summary>The <c>GeneratedCode</c> tool name on a union, which <c>EffectsUnionAnalyzer</c> looks for.</summary>
+    internal const string ToolName = "Verifiable.Generators.EffectsGenerator";
+
+    private const string SealMember = "OnlyTheGeneratedCasesMayDeriveFromThisUnion";
 
     /// <summary><c>IBookingEffects</c> → <c>BookingEffect</c>.</summary>
     internal static string UnionName(string interfaceName)
@@ -54,6 +62,8 @@ public sealed class EffectsGenerator : IIncrementalGenerator
             if (!m.ReturnsVoid) { Fail($"Effect `{iface.Name}.{m.Name}` must return void: the shell performs it, the domain does not wait for an answer."); ok = false; }
             if (m.IsGenericMethod) { Fail($"Effect `{iface.Name}.{m.Name}` must not be generic."); ok = false; }
             if (m.Parameters.Any(p => p.RefKind != RefKind.None)) { Fail($"Effect `{iface.Name}.{m.Name}` must not have ref or out parameters."); ok = false; }
+            if (m.IsStatic) { Fail($"Effect `{iface.Name}.{m.Name}` must not be static: the shell performs it, so it must be an instance method every shell implements."); ok = false; }
+            else if (!m.IsAbstract) { Fail($"Effect `{iface.Name}.{m.Name}` must not have a body: a default body lets a shell that does not handle the effect compile, and the effect would silently do nothing. Declare it without a body, so every shell must handle it (CS0535)."); ok = false; }
         }
         var dup = methods.GroupBy(m => m.Name).FirstOrDefault(g => g.Count() > 1);
         if (dup is not null) { Fail($"Effect `{iface.Name}.{dup.Key}` is declared more than once; give each effect its own name."); ok = false; }
@@ -70,16 +80,30 @@ public sealed class EffectsGenerator : IIncrementalGenerator
         if (ns is not null) sb.AppendLine($"namespace {ns};");
         sb.AppendLine();
         sb.AppendLine($"/// <summary>The effects of <see cref=\"{iface.Name}\"/> as values: pure code returns them, the shell performs them.</summary>");
+        sb.AppendLine($"[global::System.CodeDom.Compiler.GeneratedCode(\"{ToolName}\", \"1.0\")]");
         sb.AppendLine($"{access} abstract record {union}");
         sb.AppendLine("{");
         sb.AppendLine($"    // Closed: only the cases below can derive from {union}.");
         sb.AppendLine($"    private {union}() {{ }}");
+        sb.AppendLine();
+        sb.AppendLine("    // C# makes a record's copy constructor protected; this one refuses any type but the cases below.");
+        sb.AppendLine($"    protected {union}({union} original)");
+        sb.AppendLine("    {");
+        sb.AppendLine($"        if (GetType().DeclaringType != typeof({union}))");
+        sb.AppendLine($"            throw new global::System.InvalidOperationException(\"Only the generated cases of {union} may derive from it.\");");
+        sb.AppendLine("    }");
+        sb.AppendLine();
+        sb.AppendLine("    // Other assemblies cannot override this, so they cannot derive from the union at all.");
+        sb.AppendLine($"    private protected abstract void {SealMember}();");
         foreach (var m in methods)
         {
             var fields = string.Join(", ", m.Parameters.Select(p => $"{T(p.Type)} {Pascal(p.Name)}"));
             sb.AppendLine();
             sb.AppendLine($"    /// <summary>Asks the shell to perform <see cref=\"{iface.Name}.{m.Name}\"/>.</summary>");
-            sb.AppendLine($"    public sealed record {m.Name}({fields}) : {union};");
+            sb.AppendLine($"    public sealed record {m.Name}({fields}) : {union}");
+            sb.AppendLine("    {");
+            sb.AppendLine($"        private protected override void {SealMember}() {{ }}");
+            sb.AppendLine("    }");
         }
         sb.AppendLine("}");
         sb.AppendLine();

@@ -98,7 +98,9 @@ public static class Migrations
 
 - The prover assumes every invariant of the old values and checks every invariant of the new one, so a mapping that breaks a new invariant fails as `VER102` (`obligation: TypeInvariant`) with an old value as the counterexample.
 - A migration must be static, in `[Verifiable]` code, and return the new type for every input — not nullable, not `Result` — or it is `VER112`.
+- A migration may assume only the old types' rules, so a `Spec.Requires` / `Spec.RequiresWhen` (or `[NonDefault]` on a parameter) is also `VER112`: old values outside the precondition would have no proved mapping. Handle them in the body instead (for example `old.Nights > 14 ? 14 : old.Nights`). `Spec.Ensures` is fine.
 - Every stored field of an old type (record parameters and auto-properties) must be read or named in `Drops` (`"Field"`, or `"parameter.Field"` in a merge); one that is neither is `VER113`. A `Drops` entry that does not exist, or that the mapping reads, is `VER114`.
+- What counts as reading a field: `old.Field` in the body, outside contracts (a field mentioned only in a `Spec.*` contract or `nameof` is not read). Passing the whole old value to a helper counts the fields that helper reads, followed through helpers that are non-virtual methods with a body in the same project and take the same type. Any other use of the whole value (a local copy, `with`, a parameter of another type, a method in another assembly) counts as reading none of it, so those fields must be listed in `Drops`.
 
 ### Dated rules and value tables (`[ValueTable]`, `[EffectiveFrom]`)
 
@@ -203,7 +205,8 @@ public partial interface IBookingEffects
 
 - The generator emits a closed union `BookingEffect` (one sealed record per effect, e.g. `BookingEffect.ChargeCard(BookingId, Amount)`), factories `BookingEffects.ChargeCard(...)` for verified code to call (the prover does not lower constructors of derived records, so use the factories rather than `new`), and `BookingEffectDispatch.Handle` / `HandleAll` for the shell.
 - Pure code returns effects as values, e.g. `ImmutableList<BookingEffect>`. The shell implements `IBookingEffects`, so a missing handler — including for a newly added effect — is a compile error (`CS0535`).
-- Effects must be `void`, non-generic, without `ref`/`out`, with distinct names, on a non-nested partial interface; otherwise `VER208`.
+- Effects must be `void`, non-generic, without `ref`/`out`, with distinct names, on a non-nested partial interface; otherwise `VER208`. An effect may not have a default body or be `static` (`VER208`): a default body would let old shells compile and the effect would silently do nothing.
+- The union is closed. Only its generated cases override its abstract member `OnlyTheGeneratedCasesMayDeriveFromThisUnion`, so another record deriving from it is a compile error (`CS0534`); another assembly cannot override that member at all. A type in the same project that overrides it anyway is `VER209`, and the union's copy constructor (which C# requires to be protected) throws for any type but the generated cases. `with` on a case works as usual.
 
 ### Model-versus-database tests (`DomainModel`)
 
