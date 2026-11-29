@@ -132,7 +132,7 @@ internal static class InitializerProjection
     internal static ConstructorKind ClassifyConstructor(IMethodSymbol ctor, INamedTypeSymbol targetType, SmtCompositeInfo composite, Compilation compilation)
     {
         var isForeign = CrossAssemblyContractCache.IsForeign(compilation, ctor);
-        var isPositionalRecordCtor = !isForeign && IsPurePositionalRecordConstructor(ctor, composite);
+        var isPositionalRecordCtor = !isForeign && IsPurePositionalRecordConstructor(ctor, composite, compilation);
         var isPureDefaultCtor = !isForeign && IsPureDefaultParameterlessConstructor(ctor, compilation);
         var isPrimaryCtor = false;
         HashSet<string>? capturedNames = null;
@@ -261,31 +261,70 @@ internal static class InitializerProjection
     }
 
     /// <summary>
-    /// Checks whether a constructor is a synthesized primary positional record constructor whose
-    /// parameters map 1:1 to record positional properties.
+    /// Checks whether a constructor is a synthesized primary positional record constructor whose parameters map 1:1 to
+    /// record positional properties. A derived record qualifies when its base call passes parameters straight through, each
+    /// to the base parameter of the same name (<c>record R(int A, int B) : Base(A)</c>), and the base's constructor
+    /// qualifies in turn: then every stored field is the argument named like it, as for a record with no base (#131).
     /// </summary>
-    public static bool IsPurePositionalRecordConstructor(IMethodSymbol ctor, SmtCompositeInfo composite)
-    {
-        if (ctor.ContainingType.BaseType?.IsRecord == true)
-        {
-            return false;
-        }
+    public static bool IsPurePositionalRecordConstructor(IMethodSymbol ctor, SmtCompositeInfo composite, Compilation compilation) =>
+        IsPurePositionalRecordConstructor(ctor, compilation, 0);
 
+    private static bool IsPurePositionalRecordConstructor(IMethodSymbol ctor, Compilation compilation, int depth)
+    {
         // A record of another assembly: its constructor is not visible here, so it is not assumed to copy its
         // parameters (#114); see CrossAssemblyContractCache.GetConstructionProjection.
-        if (ctor.DeclaringSyntaxReferences.Length == 0)
+        if (ctor.DeclaringSyntaxReferences.Length == 0 ||
+            ctor.DeclaringSyntaxReferences[0].GetSyntax() is not RecordDeclarationSyntax decl ||
+            CrossAssemblyContractCache.IsForeign(compilation, ctor))
         {
             return false;
         }
 
-        if (ctor.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is not RecordDeclarationSyntax)
+        var passedToBase = new HashSet<string>(StringComparer.Ordinal);
+        if (ctor.ContainingType.BaseType?.IsRecord == true &&
+            (depth >= 8 || !IsPassThroughBaseCall(decl, ctor, compilation, depth, passedToBase)))
         {
             return false;
         }
 
         return ctor.Parameters.All(p =>
-            ctor.ContainingType.GetMembers(p.Name).OfType<IPropertySymbol>().Any(prop =>
-                prop.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is ParameterSyntax));
+            passedToBase.Contains(p.Name)
+                ? ctor.ContainingType.GetMembers(p.Name).IsEmpty
+                : ctor.ContainingType.GetMembers(p.Name).OfType<IPropertySymbol>().Any(prop =>
+                    prop.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is ParameterSyntax));
+    }
+
+    /// <summary>
+    /// True when a positional record's base call is <c>: Base(a, b)</c> with each argument a parameter of the record
+    /// named like the base parameter it is passed to, and the base constructor is itself a pure positional one; the
+    /// parameters passed are added to <paramref name="passed"/>. A base without an argument list is not followed.
+    /// </summary>
+    private static bool IsPassThroughBaseCall(RecordDeclarationSyntax decl, IMethodSymbol ctor, Compilation compilation, int depth, HashSet<string> passed)
+    {
+        if (decl.BaseList?.Types.FirstOrDefault() is not PrimaryConstructorBaseTypeSyntax baseCall ||
+            !compilation.ContainsSyntaxTree(baseCall.SyntaxTree))
+        {
+            return false;
+        }
+        var model = compilation.GetSemanticModel(baseCall.SyntaxTree);
+        if (model.GetSymbolInfo(baseCall).Symbol is not IMethodSymbol { MethodKind: MethodKind.Constructor } baseCtor ||
+            baseCtor.Parameters.Length != baseCall.ArgumentList.Arguments.Count)
+        {
+            return false;
+        }
+        for (var i = 0; i < baseCtor.Parameters.Length; i++)
+        {
+            var arg = baseCall.ArgumentList.Arguments[i];
+            if (arg.NameColon is not null || !arg.RefKindKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.None) ||
+                arg.Expression is not IdentifierNameSyntax ||
+                model.GetSymbolInfo(arg.Expression).Symbol is not IParameterSymbol p ||
+                !SymbolEqualityComparer.Default.Equals(p.ContainingSymbol, ctor) ||
+                p.Name != baseCtor.Parameters[i].Name || !passed.Add(p.Name))
+            {
+                return false;
+            }
+        }
+        return IsPurePositionalRecordConstructor(baseCtor, compilation, depth + 1);
     }
 
     /// <summary>

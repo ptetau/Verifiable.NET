@@ -17,13 +17,16 @@ namespace Verifiable.Generators;
 /// member, keyed on the constructor). A constructor whose body is not a plain projection (anything but assignments of
 /// exportable expressions, after its <c>Spec</c> contracts) gets none, and callers there treat the fields as unknown.
 /// A record also gets an <c>Equality</c> entry when its <c>Equals</c> is the compiler's and compares exactly the stored
-/// members other assemblies see, and a <c>Copy</c> entry when <c>with</c> copies them field by field.
+/// members other assemblies see, a <c>Copy</c> entry when <c>with</c> copies them field by field, and a
+/// <c>Deconstruct</c> entry (its parameters in order) when its <c>Deconstruct</c> is the compiler's and reads positional
+/// properties others see.
 /// </summary>
 public sealed partial class ContractMetadataGenerator
 {
     internal const string ConstructKind = "Construct";
     internal const string EqualityKind = "Equality";
     internal const string CopyKind = "Copy";
+    internal const string DeconstructKind = "Deconstruct";
 
     /// <summary>The expression of an <c>Equality</c> or <c>Copy</c> entry; the members are in <c>Field</c>.</summary>
     internal const string MarkerExpression = "true";
@@ -103,6 +106,17 @@ public sealed partial class ContractMetadataGenerator
                 !type.GetMembers().Any(m => !m.IsImplicitlyDeclared && m.Name is "Equals" or "EqualityContract" or "op_Equality" or "op_Inequality"))
             {
                 builder.Add(new ExportedEntry(typeId, EqualityKind, MarkerExpression, null, 0, TrueTree(), null, fields));
+            }
+
+            // Deconstruct is the compiler's, and each of its out parameters is the positional property of the same name, a
+            // stored member others see (#131). The parameters are listed in order.
+            if (!type.GetMembers("Deconstruct").Any(m => !m.IsImplicitlyDeclared) &&
+                type.InstanceConstructors.FirstOrDefault(c => c.Parameters.Length > 0 && !IsRecordCopyConstructor(type, c) &&
+                    c.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is RecordDeclarationSyntax) is { } primary &&
+                primary.Parameters.All(p => visible.Any(m => m.Positional && m.Name == p.Name && SymbolEqualityComparer.Default.Equals(m.Type, p.Type))))
+            {
+                builder.Add(new ExportedEntry(typeId, DeconstructKind, MarkerExpression, null, 0, TrueTree(), null,
+                    string.Join(",", primary.Parameters.Select(p => p.Name))));
             }
 
             // `with` copies every field unchanged: the copy constructor is the compiler's.

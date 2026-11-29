@@ -44,28 +44,25 @@ internal sealed partial class CfgSsaLowerer
             {
                 return false;
             }
-            if (!VerifiableSymbolHelpers.IsTrustedPureMethod(op))
+            // The verdict says whether the type's == is verified code; the call site runs the operator it binds to.
+            var opVerdict = _structure.Classify(op.ContainingType).EquateViaOperator;
+            if (!opVerdict.Conditional || !VerifiableSymbolHelpers.IsTrustedPureMethod(op))
             {
                 throw new ContractLoweringException(
-                    $"The user-defined '{op.ContainingType.Name}' operator '{(negate ? "!=" : "==")}' is not [Verifiable], so its body is not proved and cannot stand in for the comparison; compare the fields instead, or mark the type [Verifiable].");
+                    $"Equality on '{op.ContainingType.Name}' cannot be modeled: {opVerdict.Reason ?? $"its operator '{(negate ? "!=" : "==")}' is not [Verifiable], so its body is not proved"}.");
             }
             result = CallEqualityMethod(op, null, lhs, rhs, gamma, bin.Syntax.GetLocation(), emitObligations, inlineDepth);
             return true;
         }
 
         var type = UnwrapNullable(lhs.Type);
-        if (type is INamedTypeSymbol { IsRecord: true } record && !VerifiableSymbolHelpers.IsConstrainedStruct(record) &&
-            FindUserEquals(record) is { } userEquals)
+        if (type is INamedTypeSymbol { IsRecord: true } record && FindUserEquals(record) is { } userEquals)
         {
-            if (!record.IsValueType || bin.IsLifted || !SymbolEqualityComparer.Default.Equals(UnwrapNullable(rhs.Type), type))
+            // A record struct's == is its Equals; a record class's also compares references first (see StructuralModel).
+            var eqVerdict = _structure.Classify(record).EquateViaOperator;
+            if (!eqVerdict.Conditional || bin.IsLifted || !SymbolEqualityComparer.Default.Equals(UnwrapNullable(rhs.Type), type))
             {
-                throw new ContractLoweringException(
-                    $"Record '{record.Name}' declares its own Equals, so '{(negate ? "!=" : "==")}' runs user code that is not modeled; call Equals explicitly, or compare the fields.");
-            }
-            if (!VerifiableSymbolHelpers.IsTrustedPureMethod(userEquals))
-            {
-                throw new ContractLoweringException(
-                    $"Record '{record.Name}' declares its own Equals, which is not [Verifiable], so its body is not proved; mark the record [Verifiable] or compare the fields.");
+                throw new ContractLoweringException($"Equality on '{record.Name}' cannot be modeled: {eqVerdict.Reason ?? "its Equals is user code"}.");
             }
             result = CallEqualityMethod(userEquals, lhs, lhs, rhs, gamma, bin.Syntax.GetLocation(), emitObligations, inlineDepth);
             if (negate)
@@ -73,6 +70,21 @@ internal sealed partial class CfgSsaLowerer
                 result = new SmtTypedTerm($"(not {result.Term})", boolType);
             }
             return true;
+        }
+
+        if (op is null && ReferenceComparedOperand(bin) is { } byReference)
+        {
+            var other = SymbolEqualityComparer.Default.Equals(byReference, UnwrapOperandType(bin.LeftOperand)) ? bin.RightOperand : bin.LeftOperand;
+            var value = ReferenceEquals(other, bin.RightOperand) ? lhs : rhs;
+            if (IsNullLiteralOperand(other) && _types.TryGetNullTerm(byReference, out var nullTerm))
+            {
+                // `x == null` on a class asks whether the reference is null: exactly the modelled null.
+                var test = $"(= {value.Term} {nullTerm})";
+                result = new SmtTypedTerm(negate ? $"(not {test})" : test, boolType);
+                return true;
+            }
+            throw new ContractLoweringException(
+                $"Equality on '{byReference.Name}' cannot be modeled: {_structure.Classify(byReference).EquateViaOperator.Reason ?? StructuralModel.ByReferenceReason(byReference)}.");
         }
 
         if (type is INamedTypeSymbol unsealedRecord && UnsealedRecordEqualityReason(unsealedRecord) is not null &&
@@ -100,6 +112,33 @@ internal sealed partial class CfgSsaLowerer
         }
 
         return false;
+    }
+
+    /// <summary>The static type of <paramref name="operand"/> before the implicit conversions C# adds (to <c>object</c> for a class's <c>==</c>).</summary>
+    private static ITypeSymbol? UnwrapOperandType(IOperation operand)
+    {
+        while (operand is IConversionOperation { IsImplicit: true } conv)
+        {
+            operand = conv.Operand;
+        }
+        return operand.Type;
+    }
+
+    /// <summary>
+    /// For <c>==</c>/<c>!=</c> bound to the built-in reference comparison: the class of this program on either side, seen
+    /// before its conversion to <c>object</c>, so that a refusal names it; null when neither side is one.
+    /// </summary>
+    private static INamedTypeSymbol? ReferenceComparedOperand(IBinaryOperation bin)
+    {
+        foreach (var side in new[] { bin.LeftOperand, bin.RightOperand })
+        {
+            if (UnwrapOperandType(side) is INamedTypeSymbol named && !IsFrameworkType(named) &&
+                InitializerProjection.UsesReferenceEquality(named))
+            {
+                return named;
+            }
+        }
+        return null;
     }
 
     private static bool IsDefaultOperand(IOperation operand)
@@ -230,6 +269,60 @@ internal sealed partial class CfgSsaLowerer
     private static IMethodSymbol? FindUserEquals(INamedTypeSymbol type) => StructuralModel.FindUserEquals(type);
 
     private static string? UnsealedRecordEqualityReason(INamedTypeSymbol named) => StructuralModel.UnsealedRecordEqualityReason(named);
+
+    /// <summary>
+    /// <c>x.Equals(y)</c> bound to the compiler's or the framework's <c>Equals</c>: a record's, a struct's
+    /// (<c>ValueType.Equals</c>), a primitive's. <c>Equals(object)</c> with an argument of the receiver's own type is the
+    /// typed comparison, and with <c>null</c> it is false (the receiver is not null); either way the verdict on the
+    /// compared type decides, and its text is the refusal.
+    /// </summary>
+    private SmtTypedTerm LowerStructuralEquals(IInvocationOperation inv, IMethodSymbol method, SmtTypedTerm recvTerm, SmtTypedTerm arg,
+        string gamma, Location loc, bool emitObligations)
+    {
+        var boolType = _compilation.GetSpecialType(SpecialType.System_Boolean);
+        var compared = recvTerm.Type;
+        if (method.Parameters[0].Type.SpecialType == SpecialType.System_Object &&
+            compared.SpecialType != SpecialType.System_Object && compared.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T &&
+            GetOrderedArgOp(inv, 0) is { } argOp)
+        {
+            // Equals(object): the argument was boxed or converted to object; its static type tells what it is.
+            var inner = argOp;
+            while (inner is IConversionOperation { Type.SpecialType: SpecialType.System_Object } toObject)
+            {
+                inner = toObject.Operand;
+            }
+            if (SymbolEqualityComparer.Default.Equals(inner.Type, compared))
+            {
+                arg = new SmtTypedTerm(arg.Term, compared);
+            }
+            else if (inner.ConstantValue is { HasValue: true, Value: null } && _structure.EqualityReason(compared, viaOperator: false) is null &&
+                     !InitializerProjection.UsesReferenceEquality(compared))
+            {
+                CheckReceiverNotNull(recvTerm, inv.Instance, inv.Syntax, "Call", gamma, emitObligations);
+                return new SmtTypedTerm("false", boolType); // nothing equals null
+            }
+        }
+
+        foreach (var side in new[] { compared, arg.Type })
+        {
+            if (InitializerProjection.UsesReferenceEquality(side))
+            {
+                // A class (or object) compares references, which the model does not hold.
+                throw new ContractLoweringException(
+                    $"Equality on '{side.Name}' cannot be modeled: {_structure.EqualityReason(side, viaOperator: false) ?? StructuralModel.ByReferenceReason(side)}.");
+            }
+        }
+        ThrowIfEqualityUnmodeled(compared, viaOperator: false);
+        ThrowIfEqualityUnmodeled(arg.Type, viaOperator: false);
+        if (ChecksThrowingOperations(emitObligations) && IsStringTyped(inv.Instance, recvTerm))
+        {
+            EmitStringNonNullObligation(recvTerm, $"Receiver must be non-null for '{inv.Syntax}'", loc, gamma);
+        }
+        var (l, r, _) = _translator.UnifyForComparison(recvTerm, arg);
+        return new SmtTypedTerm(SymbolEqualityComparer.Default.Equals(compared, arg.Type)
+            ? EqualityTerm(l, r, compared)
+            : $"(= {l} {r})", boolType);
+    }
 
     private void ThrowIfEqualityUnmodeled(ITypeSymbol type, bool viaOperator)
     {

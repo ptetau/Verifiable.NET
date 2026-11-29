@@ -63,11 +63,19 @@ internal sealed class StructuralVerdict
 
     public INamedTypeSymbol Type { get; }
 
-    /// <summary>Equality through <c>Equals</c> (a field of a record, <c>a.Equals(b)</c>, <c>a == b</c> on a record).</summary>
-    public OperationVerdict Equate => _equate ??= OperationVerdict.Of(_model.ComputeEqualityReason(Type, viaOperator: false, null));
+    /// <summary>
+    /// Equality through <c>Equals</c>: <c>a.Equals(b)</c>, a field of a record or a struct, an element of a collection.
+    /// <see cref="OperationVerdict.Conditional"/> marks a type whose own <c>Equals</c> is verified code: a call written
+    /// as <c>a.Equals(b)</c> runs it (the call site checks the method it binds to), and every other route refuses.
+    /// </summary>
+    public OperationVerdict Equate => _equate ??= _model.ComputeEquate(Type, viaOperator: false);
 
-    /// <summary>Equality written with <c>==</c> as a tuple element, where a user-declared operator is also run.</summary>
-    public OperationVerdict EquateViaOperator => _equateViaOperator ??= OperationVerdict.Of(_model.ComputeEqualityReason(Type, viaOperator: true, null));
+    /// <summary>
+    /// Equality written with <c>==</c> (<c>a == b</c>, or a tuple element). <see cref="OperationVerdict.Conditional"/>
+    /// marks a verified user operator, or the verified <c>Equals</c> of a record struct (whose <c>==</c> calls it): written
+    /// directly as <c>a == b</c> it is run; as a tuple element it is refused.
+    /// </summary>
+    public OperationVerdict EquateViaOperator => _equateViaOperator ??= _model.ComputeEquate(Type, viaOperator: true);
 
     /// <summary>Construction, judged by the type's constructors (a particular <c>new</c> is judged by <see cref="StructuralModel.ProjectionReason"/>).</summary>
     public OperationVerdict Construct => _construct ??= _model.ComputeConstruct(Type);
@@ -163,7 +171,8 @@ internal sealed class StructuralModel
     /// <summary>
     /// Why C# equality on <paramref name="type"/> is not what structural SMT equality says, or null when it is.
     /// <paramref name="viaOperator"/> is true when the comparison is written with <c>==</c> (a tuple element), false
-    /// when it goes through <c>Equals</c> (a field of a record).
+    /// when it goes through <c>Equals</c> (a field of a record). A type whose own verified <c>Equals</c> a direct call may
+    /// run is refused here too: this is the answer for every route but that call.
     /// </summary>
     public string? EqualityReason(ITypeSymbol type, bool viaOperator)
     {
@@ -182,8 +191,22 @@ internal sealed class StructuralModel
             TypeKind.FunctionPointer or TypeKind.Error ||
         CalendarArithmetic.Classify(type) != CalendarTypeKind.None;
 
-    internal string? ComputeEqualityReason(ITypeSymbol type, bool viaOperator, HashSet<ITypeSymbol>? seen)
+    internal OperationVerdict ComputeEquate(INamedTypeSymbol type, bool viaOperator)
     {
+        var reason = ComputeEqualityReason(type, viaOperator, null, out var runsVerifiedUserCode);
+        return reason is null ? OperationVerdict.Modelled : OperationVerdict.Refused(reason, conditional: runsVerifiedUserCode);
+    }
+
+    /// <summary>The refusal for a type whose values C# compares by reference, which the model does not hold.</summary>
+    internal static string ByReferenceReason(ITypeSymbol type) =>
+        $"'{type.Name}' is compared by reference; compare individual fields instead";
+
+    private string? ComputeEqualityReason(ITypeSymbol type, bool viaOperator, HashSet<ITypeSymbol>? seen) =>
+        ComputeEqualityReason(type, viaOperator, seen, out _);
+
+    private string? ComputeEqualityReason(ITypeSymbol type, bool viaOperator, HashSet<ITypeSymbol>? seen, out bool runsVerifiedUserCode)
+    {
+        runsVerifiedUserCode = false;
         type = UnwrapNullable(type);
         if (EqualityNeedsNoRules(type) || type is not INamedTypeSymbol named)
         {
@@ -231,24 +254,46 @@ internal sealed class StructuralModel
             return null;
         }
 
+        // User code first: a verified Equals or operator may still be run where it is called directly, whatever else
+        // keeps the compiler's equality from being modelled.
+        if (viaOperator && UserEqualityOperators(named) is { Count: > 0 } operators)
+        {
+            runsVerifiedUserCode = operators.All(VerifiableSymbolHelpers.IsTrustedPureMethod);
+            return runsVerifiedUserCode
+                ? $"'{named.Name}' declares its own operator ==, which the prover runs only where it is written directly (x == y); compare the fields instead"
+                : $"'{named.Name}' declares its own operator ==, which is not [Verifiable], so its body is not proved; mark the type [Verifiable], or compare the fields instead";
+        }
+
+        if (viaOperator && !named.IsRecord && !named.IsValueType)
+        {
+            // A class's == compares references, whatever its Equals does.
+            return ByReferenceReason(named);
+        }
+
+        if (UserEqualsMethods(named) is { Count: > 0 } userEquals)
+        {
+            var verified = userEquals.All(VerifiableSymbolHelpers.IsTrustedPureMethod);
+            if (!verified)
+            {
+                return $"'{named.Name}' declares its own Equals, which is not [Verifiable], so its body is not proved; mark the type [Verifiable], or compare the fields instead";
+            }
+            if (viaOperator && named.IsRecord && !named.IsValueType)
+            {
+                // The record class's == is `(object)l == r || (l?.Equals(r) ?? false)`: it compares references first.
+                return $"'{named.Name}' declares its own Equals, and == on a record class compares the references before it calls Equals, which the model does not hold; call Equals, or compare the fields instead";
+            }
+            runsVerifiedUserCode = true;
+            return $"'{named.Name}' declares its own Equals, which the prover runs only where it is called directly (x.Equals(y){(named.IsRecord && named.IsValueType ? ", or x == y" : "")}); compare the fields instead";
+        }
+
         if (ForeignEqualityReason(named) is { } foreignReason)
         {
             return foreignReason;
         }
 
-        if (viaOperator && named.GetMembers().OfType<IMethodSymbol>().Any(IsUserDeclaredOperator))
-        {
-            return $"'{named.Name}' declares its own operator ==, which is not modeled here";
-        }
-
-        if (FindUserEquals(named) is not null)
-        {
-            return $"'{named.Name}' declares its own Equals, which is not modeled here; compare the fields instead";
-        }
-
         if (!named.IsRecord && !named.IsValueType)
         {
-            return $"'{named.Name}' is compared by reference; compare individual fields instead";
+            return ByReferenceReason(named);
         }
 
         if (!named.IsRecord && named.IsValueType && _types.ContainsFloatingPoint(named))
@@ -485,7 +530,8 @@ internal sealed class StructuralModel
 
     /// <summary>
     /// Deconstruction of <paramref name="type"/>: a tuple's items, or a record's own compiler-written <c>Deconstruct</c>
-    /// (found on the record or on a base record), whose out parameters are read from the member of the same name. A
+    /// (found on the record or on a base record, here or in a <c>[Verifiable]</c> library that says so, see
+    /// <see cref="IsCompilerDeconstruct"/>), whose out parameters are read from the member of the same name. A
     /// hand-written, extension or framework <c>Deconstruct</c> is code the model does not follow. Which overload the
     /// compiler picks for a given <c>var (a, b) = x</c> is the call site's to check.
     /// </summary>
@@ -507,7 +553,7 @@ internal sealed class StructuralModel
             return OperationVerdict.Refused($"'{type.Name}' has no instance Deconstruct method here.");
         }
 
-        var compilerWritten = deconstructs.Where(d => d.IsImplicitlyDeclared && d.ContainingType.IsRecord).ToList();
+        var compilerWritten = deconstructs.Where(IsCompilerDeconstruct).ToList();
         if (compilerWritten.Count == 0)
         {
             return OperationVerdict.Refused(NotModelledDeconstruct(deconstructs[0].ContainingType));
@@ -528,6 +574,14 @@ internal sealed class StructuralModel
         }
         return OperationVerdict.Modelled;
     }
+
+    /// <summary>
+    /// True for a record's compiler-written <c>Deconstruct</c>: declared in this compilation by the compiler, or in a
+    /// <c>[Verifiable]</c> library that exported that it is the compiler's (metadata does not say so by itself).
+    /// </summary>
+    internal bool IsCompilerDeconstruct(IMethodSymbol d) =>
+        d is { Name: "Deconstruct", IsStatic: false, ReducedFrom: null } &&
+        (d is { IsImplicitlyDeclared: true, ContainingType.IsRecord: true } || CrossAssemblyContractCache.IsExportedCompilerDeconstruct(_compilation, d));
 
     /// <summary>The refusal for a <c>Deconstruct</c> that is not the compiler's, in the form the lowerer's message continues from "Deconstruction 'x' ".</summary>
     internal static string NotModelledDeconstruct(INamedTypeSymbol declaring) =>
@@ -593,9 +647,25 @@ internal sealed class StructuralModel
         type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } n ? n.TypeArguments[0] : type;
 
     /// <summary>The <c>Equals</c> a user wrote on <paramref name="type"/> (taking the type or <c>object</c>), if any.</summary>
-    internal static IMethodSymbol? FindUserEquals(INamedTypeSymbol type) =>
-        type.GetMembers("Equals").OfType<IMethodSymbol>().FirstOrDefault(m =>
-            !m.IsStatic && m.Parameters.Length == 1 && IsUserDeclared(m) &&
-            (SymbolEqualityComparer.Default.Equals(UnwrapNullable(m.Parameters[0].Type), type) ||
-             m.Parameters[0].Type.SpecialType == SpecialType.System_Object));
+    internal static IMethodSymbol? FindUserEquals(INamedTypeSymbol type) => UserEqualsMethods(type).FirstOrDefault();
+
+    /// <summary>Every <c>Equals</c> a user wrote on <paramref name="type"/> taking the type or <c>object</c>.</summary>
+    internal static List<IMethodSymbol> UserEqualsMethods(INamedTypeSymbol type) =>
+        type.GetMembers("Equals").OfType<IMethodSymbol>().Where(IsUserEquals).ToList();
+
+    /// <summary>
+    /// True for an instance <c>Equals</c> a user wrote (not the compiler's, not the framework's) that takes its own type
+    /// or <c>object</c>: the method <c>x.Equals(y)</c> and the equality of every containing record and struct run.
+    /// </summary>
+    internal static bool IsUserEquals(IMethodSymbol m) =>
+        m is { Name: "Equals", IsStatic: false, Parameters.Length: 1, ContainingType: { } type } && IsUserDeclared(m) &&
+        !IsFrameworkType(type) && !VerifiableSymbolHelpers.IsConstrainedStruct(type) &&
+        (SymbolEqualityComparer.Default.Equals(UnwrapNullable(m.Parameters[0].Type), type) ||
+         m.Parameters[0].Type.SpecialType == SpecialType.System_Object);
+
+    /// <summary>The <c>==</c> and <c>!=</c> a user declared on <paramref name="type"/>.</summary>
+    internal static List<IMethodSymbol> UserEqualityOperators(INamedTypeSymbol type) =>
+        type.GetMembers().OfType<IMethodSymbol>()
+            .Where(m => m.Name is "op_Equality" or "op_Inequality" && IsUserDeclaredOperator(m))
+            .ToList();
 }

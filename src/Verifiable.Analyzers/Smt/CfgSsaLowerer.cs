@@ -2471,9 +2471,10 @@ internal sealed partial class CfgSsaLowerer
         {
             if (InitializerProjection.UsesReferenceEquality(left.Type) || InitializerProjection.UsesReferenceEquality(right.Type))
             {
-                var refName = InitializerProjection.UsesReferenceEquality(left.Type) ? left.Type.Name : right.Type.Name;
+                // A class of this program is named by TryLowerUserEquality; what reaches here is seen as object.
+                var refType = InitializerProjection.UsesReferenceEquality(left.Type) ? left.Type : right.Type;
                 throw new ContractLoweringException(
-                    $"Reference equality on non-record class '{refName}' cannot be modeled as structural SMT equality; compare individual fields instead.");
+                    $"Equality on '{refType.Name}' cannot be modeled: {StructuralModel.ByReferenceReason(refType)}.");
             }
             if (IsFloatOperand(left) || IsFloatOperand(right))
             {
@@ -3394,8 +3395,10 @@ internal sealed partial class CfgSsaLowerer
         Dictionary<string, SmtTypedTerm>? ctorFields = null;
         if (_structure.ProjectionReason(objCreate) is { } projErr)
         {
-            // Keep compatibility with existing constrained-struct/internal constructors when not a custom DTO projection
-            if (objCreate.Initializer is not null || InitializerProjection.UsesReferenceEquality(targetType))
+            // An object initializer after a constructor that is not a projection is not followed. A constructor body is
+            // followed alike for a class, a struct and a record (#131): the fields it stores are what the model holds,
+            // and a class's identity is refused where it matters, at equality.
+            if (objCreate.Initializer is not null)
             {
                 throw new ContractLoweringException(projErr);
             }
@@ -4161,25 +4164,21 @@ internal sealed partial class CfgSsaLowerer
             }
         }
 
-        if (method.Name == "Equals" && recvTerm is not null && argValues.Count == 1 &&
+        if (method.Name == "Equals" && !method.IsStatic && recvTerm is not null && argValues.Count == 1 && StructuralModel.IsUserEquals(method))
+        {
+            // A hand-written Equals is user code (#131): it is run when it is verified, and refused otherwise, with the
+            // verdict's text, as on every other route to it (==, a field, a tuple element).
+            var userVerdict = _structure.Classify(method.ContainingType).Equate;
+            if (!userVerdict.Conditional || !VerifiableSymbolHelpers.IsTrustedPureMethod(method))
+            {
+                throw new ContractLoweringException(
+                    $"Equality on '{method.ContainingType.Name}' cannot be modeled: {userVerdict.Reason ?? $"'{method.ContainingType.Name}.Equals' is not [Verifiable], so its body is not proved"}.");
+            }
+        }
+        else if (method.Name == "Equals" && !method.IsStatic && recvTerm is not null && argValues.Count == 1 &&
             (method.IsImplicitlyDeclared || method.DeclaringSyntaxReferences.Length == 0))
         {
-            if (InitializerProjection.UsesReferenceEquality(recvTerm.Type) || InitializerProjection.UsesReferenceEquality(argValues[0].Type))
-            {
-                var refName = InitializerProjection.UsesReferenceEquality(recvTerm.Type) ? recvTerm.Type.Name : argValues[0].Type.Name;
-                throw new ContractLoweringException(
-                    $"Reference equality via Equals on non-record class '{refName}' cannot be modeled as structural SMT equality; compare individual fields instead.");
-            }
-            ThrowIfEqualityUnmodeled(recvTerm.Type, viaOperator: false);
-            ThrowIfEqualityUnmodeled(argValues[0].Type, viaOperator: false);
-            if (ChecksThrowingOperations(emitObligations) && IsStringTyped(inv.Instance, recvTerm))
-            {
-                EmitStringNonNullObligation(recvTerm, $"Receiver must be non-null for '{inv.Syntax}'", loc, gamma);
-            }
-            var (l, r, _) = _translator.UnifyForComparison(recvTerm, argValues[0]);
-            return new SmtTypedTerm(SymbolEqualityComparer.Default.Equals(recvTerm.Type, argValues[0].Type)
-                ? EqualityTerm(l, r, recvTerm.Type)
-                : $"(= {l} {r})", _compilation.GetSpecialType(SpecialType.System_Boolean));
+            return LowerStructuralEquals(inv, method, recvTerm, argValues[0], gamma, loc, emitObligations);
         }
 
         if (inv.Instance is not null && recvTerm is not null && !_types.TryGetNullTerm(recvTerm.Type, out _))
@@ -5371,7 +5370,7 @@ internal sealed partial class CfgSsaLowerer
             // The call site's part: the Deconstruct the compiler chose must be the compiler-written one of a record, with
             // one out parameter per target. The type's part is the verdict.
             if (deconstructible is null ||
-                deconstruct is not { Name: "Deconstruct", IsImplicitlyDeclared: true, IsStatic: false, ReducedFrom: null, ContainingType.IsRecord: true } ||
+                !_structure.IsCompilerDeconstruct(deconstruct) ||
                 deconstruct.Parameters.Length != parts.Length || !deconstruct.Parameters.All(p => p.RefKind == RefKind.Out))
             {
                 throw new ContractLoweringException($"Deconstruction '{syntax}' {StructuralModel.NotModelledDeconstruct(deconstruct.ContainingType)}");
