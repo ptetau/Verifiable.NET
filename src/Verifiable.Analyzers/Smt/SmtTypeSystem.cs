@@ -786,14 +786,14 @@ internal sealed class SmtTypeSystem
 
     private static bool IsStoredProperty(IPropertySymbol prop, ISet<string> ctorParamNames)
     {
+        if (prop.DeclaringSyntaxReferences.Length == 0)
+        {
+            return IsCompilerStoredMetadataProperty(prop);
+        }
+
         if (ctorParamNames.Contains(prop.Name))
         {
             return true;
-        }
-
-        if (prop.DeclaringSyntaxReferences.Length == 0)
-        {
-            return !CrossAssemblyContractCache.HasExportedBodyMetadata(prop);
         }
 
         foreach (var synRef in prop.DeclaringSyntaxReferences)
@@ -825,6 +825,30 @@ internal sealed class SmtTypeSystem
 
         return false;
     }
+
+    /// <summary>
+    /// A property read from metadata is a stored field only when the compiler wrote its accessors: an auto-property or
+    /// a positional record property, whose getter and setter (or init) carry <c>[CompilerGenerated]</c> (#107). A
+    /// hand-written getter (an expression body, a block, a field-backed or <c>field</c>-keyword property) is computed
+    /// code the model cannot see, unless its assembly exported the body. A virtual or abstract one may be overridden by
+    /// a computed property in a type derived elsewhere, so it is not a field either.
+    /// </summary>
+    private static bool IsCompilerStoredMetadataProperty(IPropertySymbol prop)
+    {
+        if (prop.GetMethod is not { } getter ||
+            prop.IsAbstract ||
+            ((prop.IsVirtual || prop.IsOverride) && !prop.IsSealed && !prop.ContainingType.IsSealed && !prop.ContainingType.IsValueType) ||
+            CrossAssemblyContractCache.HasExportedBodyMetadata(prop))
+        {
+            return false;
+        }
+
+        return IsCompilerGenerated(getter) && (prop.SetMethod is null || IsCompilerGenerated(prop.SetMethod));
+    }
+
+    private static bool IsCompilerGenerated(IMethodSymbol method) =>
+        method.GetAttributes().Any(a =>
+            a.AttributeClass?.ToDisplayString() == "System.Runtime.CompilerServices.CompilerGeneratedAttribute");
 
     private string Cache(ITypeSymbol type, string sort)
     {
