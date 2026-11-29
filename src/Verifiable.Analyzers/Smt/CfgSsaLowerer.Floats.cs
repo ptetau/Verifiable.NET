@@ -349,6 +349,13 @@ internal sealed partial class CfgSsaLowerer
             facts.Add($"(<= (to_real (to_int {exact})) {rounded})");
             facts.Add($"(<= {rounded} (- (to_real (to_int (- {exact})))))");
         }
+        else
+        {
+            // Without them, the error is still at most half a unit of the last kept digit, which is at most 1 (a
+            // rounding that leaves values beyond decimal's range alone satisfies this too).
+            facts.Add($"(<= (- {exact} 0.5) {rounded})");
+            facts.Add($"(<= {rounded} (+ {exact} 0.5))");
+        }
         return $"(and {string.Join(" ", facts)})";
     }
 
