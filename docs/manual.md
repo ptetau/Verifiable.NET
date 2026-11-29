@@ -173,6 +173,62 @@ public static int Sum(int n)
 }
 ```
 
+### Totals (`Spec.Sum`)
+
+`Spec.Sum(start, end, k => term)` is the sum of `term` for every `int` index `k` with `start <= k < end`. There are three overloads, by the type of the term: `int`, `long` and `decimal`. A range with `end <= start` is empty and sums to `0`. Use it anywhere `Spec.ForAll` works: in `Spec.Requires`, `Spec.Ensures`, `Spec.LoopInvariant`, `[Invariant]` members, and in ordinary code. The term is a single-expression lambda that only reads, like the predicate of `Spec.ForAll`: a lambda of `Spec.ForAll`, `Spec.Exists`, `Spec.Sum` or a LINQ query that assigns or increments a variable (`k => last = k`) is a `VER101` error, because the prover reads the lambda as one formula and would lose the write.
+
+```csharp
+public static long Balance(ImmutableArray<long> entries)
+{
+    Spec.Requires(!entries.IsDefault && entries.Length <= 1000 &&
+        entries.All(e => e >= -1_000_000 && e <= 1_000_000), "Bounded ledger.");
+    Spec.Ensures<long>(r => r == Spec.Sum(0, entries.Length, k => entries[k]), "The balance is the sum of the entries.");
+    long total = 0;
+    for (var i = 0; i < entries.Length; i++)
+    {
+        Spec.LoopInvariant(i >= 0 && i <= entries.Length &&
+            total >= -1_000_000L * i && total <= 1_000_000L * i &&
+            total == Spec.Sum(0, i, k => entries[k]), "total is the sum of the entries before i.");
+        Spec.Decreases(entries.Length - i, "i goes up.");
+        total += entries[i];
+    }
+    return total;
+}
+```
+
+`LedgerEngine.SumEntrySides` and `LedgerEngine.ComputeTrialBalance` in the AccountingApp sample state their totals this way.
+
+**How it is proved.** Each distinct term gets its own function in Z3, defined by `sum(s, e) = 0` when `e <= s`, and otherwise `sum(s, e - 1) + term(e - 1)`. The definition is not a quantified axiom. At each place a sum is used, the analyzer states two steps of it (for `e` and for `e - 1`), or every step when both bounds are constants at most 64 apart. Z3 never unfolds a sum on its own, so there are no trigger loops and proofs stay fast. (Z3's recursive functions, `define-fun-rec`, were tried first. With a bounded length they unfolded sums hundreds of levels deep before finding one-step proofs, and the queries ran out of time.) One step is what a loop needs: from `total == Spec.Sum(0, i, ...)` it follows that `total + term(i) == Spec.Sum(0, i + 1, ...)`. An empty range is `0`, a range of one term is that term, and a short constant range is computed completely. A wrong total gives a `VER102` counterexample.
+
+**Updated sequences.** When a method sums a sequence and also its update (`entries.Add(x)` in a ledger's `Post`), a frame lemma links the two sums: over any range they are equal unless the two sequences differ at some index in it. Then the sum over the new entries below the old length is the old sum, and one step adds the new entry:
+
+```csharp
+public static Ledger Post(Ledger ledger, long amount)
+{
+    Spec.Requires(ledger is not null && !ledger.Entries.IsDefault && ledger.Entries.Length < 1000, "A ledger with room.");
+    Spec.Requires((decimal)ledger.Balance == Spec.Sum(0, ledger.Entries.Length, k => (decimal)ledger.Entries[k]), "Balanced.");
+    Spec.Requires(amount >= -1_000_000 && amount <= 1_000_000 && ledger.Balance >= -1_000_000_000 && ledger.Balance <= 1_000_000_000, "Bounded.");
+    Spec.Ensures<Ledger>(r => r is not null && !r.Entries.IsDefault &&
+        (decimal)r.Balance == Spec.Sum(0, r.Entries.Length, k => (decimal)r.Entries[k]), "Still balanced.");
+    return new Ledger(ledger.Entries.Add(amount), ledger.Balance + amount);
+}
+```
+
+The lemma is used for terms that read the sequence only at the index (`xs[k]`, `xs[k].Amount`).
+
+**What does not prove.** Facts that need induction over a range of unknown length are out of reach: `Spec.Sum(0, n, k => 1) == n`, `Spec.Sum(0, n, k => xs[k]) <= 100 * n`, splitting `[a, c)` into `[a, b)` and `[b, c)`, or taking the *first* term off. They fail with `VER102`, and the counterexample may hold only for the steps the analyzer stated, not for the real sum: read it as "not proved". Prove such a fact with a loop whose range grows at its end (`i` counts up from `start`, the invariant is about `Spec.Sum(start, i, ...)`), and keep the bounds you need in the invariant, as in the example. A loop that counts down, with an invariant about `Spec.Sum(i, end, ...)`, does not prove. Terms with multiplication of unknowns (`k => (long)k * k`) are nonlinear and often undecided (`VER103`).
+
+**Overflow.** At run time `Spec.Sum` returns the exact sum and throws `OverflowException` when that sum does not fit the result type. The partial sums never overflow on the way (`int` terms add up in a `long`, `long` terms in an `Int128`), so the order of the terms does not matter. The prover reads the sum as an exact integer (or, for `decimal`, an exact number) and checks, wherever `Spec.Sum` is evaluated, that it is within the range of the result type. That check is made in every arithmetic mode, also under `[UncheckedArithmetic]`, because `Spec.Sum` itself always checks, as `decimal` arithmetic does. If it fails, it is a `VER102` `Overflow`. Its result is never assumed to be in range, since that would make its own check pass by assumption. The term's own arithmetic is checked like the body of `Spec.ForAll`, for every `k` in the range.
+
+- **Widen the terms.** A range has fewer than 2^32 indices, so `int` terms of a `long` sum, and `int` or `long` terms of a `decimal` sum, can never overflow: there is nothing to check. Write `k => (long)xs[k]` or `k => (decimal)entries[k]`. For terms narrower than the result (`byte` terms of an `int` sum), the prover knows that `n` terms add up to at most `n` times the largest value, so a bound on the length is enough.
+- **Same-type sums** (`int` terms of an `int` sum) need the bound from somewhere else: usually a loop invariant that bounds the running total, as in the example.
+- **`decimal`.** The terms are added one by one with `decimal` `+`, in index order, exactly as a loop `total += term(k)` would, so the result and its rounding are the loop's. Only if a partial sum leaves the `decimal` range does `Spec.Sum` use the exact sum, rounded once, instead of throwing; it throws only when that exact sum is outside `decimal.MinValue..MaxValue`. As for `decimal` `+`, the prover's sum is exact and does not model rounding beyond 28-29 significant digits.
+
+**Limits.**
+- The term is a single-expression lambda.
+- `Spec.Sum` may be nested in `Spec.ForAll`, `Spec.Exists` and another `Spec.Sum` (for prefix sums: `Spec.ForAll(0, n, j => prefix[j] == Spec.Sum(0, j, k => xs[k]))`), but not inside the lambda of a LINQ query such as `xs.All(...)` (`VER101`). A sum nested in another sum's term gets no unfolding steps, so facts about it rarely prove.
+- Under `[CheckedArithmetic]` (bit-vectors) the sum's value is a bit-vector and its overflow check uses a separate exact sum, twice as wide. Loops prove with widened terms (`k => (long)(k % 2)` in a `long` sum), which need no check; the check of a same-type sum (`int` terms of an `int` sum) does not prove there, because nothing links the running total to the exact sum. Use the integer model (the default) for those.
+
 ---
 
 ### Writing contracts with helpers
@@ -207,7 +263,7 @@ Nullable expressions work in both the implementation and the contract. For `deci
 - **Enums & Closed-Domain Verification:** Every `enum` input automatically carries its underlying integral bounds (e.g. `0..255` for `byte`-backed enums), and checked/unchecked casts (including nullable targets and exact enum-to-`decimal` conversions) are modeled accurately. By default enums remain open to match C# runtime casting semantics; opt into closed-domain axioms (constraining non-`[Flags]` enums to declared members so newly added enum values surface missing branches as `VER102`) either project-wide via `<VerifiableClosedEnums>true</VerifiableClosedEnums>` or per enum with `[Verifiable] public enum OrderStatus { ... }`.
 - **Object-Initializer Projections, Write-Once Boundary DTOs & `[MapTo]`:** Pure single-expression helpers expand both positional record constructors (`new State(dto.A, dto.B)`) and object initializers (`new State { A = dto.A, B = dto.B }`). Constructing and immediately initializing an external mutable boundary DTO in a single `new TargetDto { ... }` expression is supported for field-level postconditions, while post-init mutation (`VER001`) and reference-identity `==`/`Equals` on non-record classes (`VER101`) remain rejected. To eliminate 1:1 projection boilerplate, apply `[MapTo(typeof(OrderState))]` (with optional `MethodName = "..."`) on a source DTO type to generate a `[Verifiable]` extension method (`dto.ToOrderState()`), or apply `[MapTo]` on a `static partial` mapper method (`public static partial OrderResponse ToResponse(OrderDto dto);`) when mapping external types. Missing fields or non-implicit type mismatches emit `VER203` (use `[InboundPort]` when validating raw primitives into `[TypeAlias<T>]`).
 - **`with` on records:** `x with { P = v }` copies every field of `x` except the ones named, on a `record struct` and on a sealed `record` class. It is refused with VER101 when the result may not be a plain copy: a record class that is not sealed (a derived record's copy constructor may copy more or change fields), one that declares its own copy constructor, or a possibly-null receiver (`T?`). The result of `with` on a record class is a new object, and object identity is not modelled (`ReferenceEquals` is refused with VER006).
-- **Conditional Contracts & Index Quantifiers (`Spec.Implies`, `Spec.EnsuresWhen`, `Spec.RequiresWhen`, `Spec.ForAll`, `Spec.Exists`):** Express conditional rules directly without `!cond || ...` boilerplate via `Spec.Implies(antecedent, consequent)`, `Spec.RequiresWhen(cond, req, because)`, and `Spec.EnsuresWhen<T>(cond, r => ..., because)` (or `Spec.EnsuresWhen(cond, post, because)`). State index-relational sequence properties directly with bounded quantifiers `Spec.ForAll(startInclusive, endExclusive, i => ...)` and `Spec.Exists(startInclusive, endExclusive, i => ...)`, including order-preservation proofs across `ImmutableArray<T>` / `ImmutableList<T>` `RemoveAt` and `Insert`.
+- **Conditional Contracts & Index Quantifiers (`Spec.Implies`, `Spec.EnsuresWhen`, `Spec.RequiresWhen`, `Spec.ForAll`, `Spec.Exists`):** Express conditional rules directly without `!cond || ...` boilerplate via `Spec.Implies(antecedent, consequent)`, `Spec.RequiresWhen(cond, req, because)`, and `Spec.EnsuresWhen<T>(cond, r => ..., because)` (or `Spec.EnsuresWhen(cond, post, because)`). State index-relational sequence properties directly with bounded quantifiers `Spec.ForAll(startInclusive, endExclusive, i => ...)` and `Spec.Exists(startInclusive, endExclusive, i => ...)`, including order-preservation proofs across `ImmutableArray<T>` / `ImmutableList<T>` `RemoveAt` and `Insert`. For totals, `Spec.Sum(startInclusive, endExclusive, k => ...)` (see Totals, above).
 - **Pure LINQ over Immutable Sequences & `[NonDefault]`:** `Any`, `All`, `Count`, `Where`, `Select`, and `GroupBy` uniqueness predicates (e.g. `items.GroupBy(i => i.CategoryId).Any(g => g.Count() > 1)` or `.All(g => g.Count() == 1)`) over `ImmutableList<T>`, `ImmutableArray<T>`, `IImmutableList<T>`, and `IReadOnlyList<T>` lower to quantified Z3 array formulas. `ImmutableArray<T>` models `IsDefault` distinctly from `Empty`, requiring non-default arrays on reads, `Add`/`SetItem`/`RemoveAt`/`Insert`, and LINQ queries. Eliminate repeated `!arr.IsDefault` boilerplate by annotating parameters, fields/properties, or returns with `[NonDefault]` (or enabling project-wide `<VerifiableNonDefaultImmutableArrays>true</VerifiableNonDefaultImmutableArrays>` / `.editorconfig` `verifiable.non_default_immutable_arrays = true`), which assumes incoming arrays are initialized and verifies call sites, constructors, and returns never supply `default(ImmutableArray<T>)`.
 - **Decimal Rounding & Pure Calendar Arithmetic:** `decimal.Round` / `Math.Round` (constant scale `0..28`, all `MidpointRounding` modes), `decimal.Truncate`, `decimal.Floor`, and `decimal.Ceiling` use exact linear integer/real constraints. Pure deterministic `DateOnly`, `DateTime`, `DateTimeOffset`, and `TimeSpan` operations (`AddDays`, `AddHours`, `AddMinutes`, `AddSeconds`, `AddMilliseconds`, `AddTicks`, `DayNumber`, `DayOfWeek`, `TotalSeconds`/`TotalHours`/`TotalDays`, subtraction, comparisons) are verified with automatic calendar-range and overflow checks, while ambient clock reads (`Now`, `UtcNow`, `Today`) continue to fail with `VER004`.
 
@@ -409,7 +465,7 @@ Contracts follow the same rules. A `Spec.Requires`, `Spec.Ensures`, `Spec.LoopIn
 - Default mode: each such operation must be shown not to overflow, under the conditions where it is evaluated (`a && b` only evaluates `b` when `a` holds, so `x <= 1000 && x + x >= 0` is fine). A `Requires` of the method itself is checked under the clauses before it; a callee's `Requires` is checked at each call; an `Ensures` is checked at each return. A failure is a `VER102` `Overflow` on the contract.
 - `[UncheckedArithmetic]`: the contract wraps like the code, and the prover reasons about the wrapped value.
 - `[CheckedArithmetic]`: bit-vectors, as for code.
-- A quantifier variable `Spec.ForAll(lo, hi, i => ...)` is an `int` in `[lo, hi)`, and its body is checked the same way.
+- A quantifier variable `Spec.ForAll(lo, hi, i => ...)` is an `int` in `[lo, hi)`, and its body is checked the same way. So is the term of `Spec.Sum`; the sum itself must fit its type in every mode (see Totals, in section 3).
 
 ```csharp
 Spec.Requires(x >= 0 && x <= 1000, "Small inputs only.");   // without the bound: VER102 on `x + 1`
@@ -601,7 +657,7 @@ The format is **`verifiable-query/export@1`**, described by the JSON Schema [`do
 | `isNull`, `notNull` | `operand` | `x is null`, `x is not null` |
 | `cast` | `operand` | `(T)x` (`type` is the target type) |
 | `cond` | `test`, `then`, `else` | `a ? b : c` |
-| `forall`, `exists` | `variable`, `from`, `to`, `body` | `Spec.ForAll(from, to, variable => body)`; `from` inclusive, `to` exclusive |
+| `forall`, `exists`, `sum` | `variable`, `from`, `to`, `body` | `Spec.ForAll(from, to, variable => body)` (or `Spec.Exists`, `Spec.Sum`); `from` inclusive, `to` exclusive |
 | `lambda` | `variable`, `body` | `x => body`, such as the predicate of `items.Count(x => ...)` (a call argument) |
 | `member` | `name`, `target` | `target.Name` |
 | `index` | `target`, `index` | `xs[i]` |

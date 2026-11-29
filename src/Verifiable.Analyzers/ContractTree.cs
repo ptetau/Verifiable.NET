@@ -250,10 +250,10 @@ internal static class ContractTreeBuilder
             {
                 var m = model.GetSymbolInfo(inv).Symbol as IMethodSymbol;
                 var isSpec = m?.ContainingType?.ToDisplayString() == SpecTypeName;
-                if (isSpec && (m!.Name == "ForAll" || m.Name == "Exists") && inv.ArgumentList.Arguments.Count == 3 &&
-                    inv.ArgumentList.Arguments[2].Expression is SimpleLambdaExpressionSyntax q)
+                if (isSpec && (m!.Name == "ForAll" || m.Name == "Exists" || m.Name == "Sum") && inv.ArgumentList.Arguments.Count == 3 &&
+                    inv.ArgumentList.Arguments[2].Expression is SimpleLambdaExpressionSyntax { ExpressionBody: not null } q)
                 {
-                    return Node(m.Name == "ForAll" ? "forall" : "exists")
+                    return Node(m.Name == "ForAll" ? "forall" : m.Name == "Exists" ? "exists" : "sum")
                         .Add("variable", q.Parameter.Identifier.ValueText)
                         .Add("from", Build(model, inv.ArgumentList.Arguments[0].Expression, resultParam))
                         .Add("to", Build(model, inv.ArgumentList.Arguments[1].Expression, resultParam))

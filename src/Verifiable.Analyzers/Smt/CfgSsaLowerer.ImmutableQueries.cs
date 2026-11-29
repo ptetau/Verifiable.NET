@@ -613,6 +613,11 @@ internal sealed partial class CfgSsaLowerer
         }
     }
 
+    private static bool IsWriteInLambda(IOperation op) =>
+        op is ISimpleAssignmentOperation or ICompoundAssignmentOperation or ICoalesceAssignmentOperation or
+            IIncrementOrDecrementOperation or IDeconstructionAssignmentOperation ||
+        op is IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out };
+
     private void EmitQuantifiedLambdaObligations(
         string idxVar,
         string guard,
@@ -674,24 +679,41 @@ internal sealed partial class CfgSsaLowerer
 
         var idxTyped = new SmtTypedTerm(idxVar, intType);
         _inSpecQuantifierDepth++;
+        _binderSorts[idxVar] = idxSort;
+        _sumInstanceScopes.Push(OpenSumInstanceScope(keep: true));
         SmtTypedTerm pTerm;
         List<string> obligations;
+        List<string> sumInstances;
         try
         {
             (pTerm, obligations) = LowerLambdaInQuantifier(idxParam!, predBody!, idxTyped, CombineAnd(gamma, inRange), env, inlineDepth);
         }
         finally
         {
+            sumInstances = _sumInstanceScopes.Pop().Instances;
+            _binderSorts.Remove(idxVar);
             _inSpecQuantifierDepth--;
         }
+
+        // Spec.Sum unfolding instances that mention the index (see EmitSumUnfolding). They are true of the real sums, so
+        // under a forall they may be assumed (instances => body), and under an exists they may be required alongside the
+        // body (instances and body); either way nothing false can follow from them.
+        var body = pTerm.Term;
+        if (sumInstances.Count > 0)
+        {
+            var all = sumInstances.Count == 1 ? sumInstances[0] : $"(and {string.Join(" ", sumInstances.Distinct(StringComparer.Ordinal))})";
+            body = isForAll ? $"(=> {all} {body})" : $"(and {all} {body})";
+            obligations = obligations.Select(ob => $"(=> {all} {ob})").ToList();
+        }
+
         if (ChecksThrowingOperations(emitObligations))
         {
             EmitQuantifiedLambdaObligations(idxVar, inRange, obligations, loc, gamma, idxSort);
         }
 
         var quantified = isForAll
-            ? $"(forall (({idxVar} {idxSort})) (=> {inRange} {pTerm.Term}))"
-            : $"(exists (({idxVar} {idxSort})) (and {inRange} {pTerm.Term}))";
+            ? $"(forall (({idxVar} {idxSort})) (=> {inRange} {body}))"
+            : $"(exists (({idxVar} {idxSort})) (and {inRange} {body}))";
         return new SmtTypedTerm(quantified, boolType);
     }
 
@@ -723,6 +745,15 @@ internal sealed partial class CfgSsaLowerer
             anon.Body is { Operations.Length: 1 } block &&
             block.Operations[0] is IReturnOperation { ReturnedValue: { } retExpr })
         {
+            // The lambda runs once per element (or index) at run time, but it is lowered as one formula over a bound
+            // variable, in a copy of the environment that is then dropped. A write would be lost, and a proof about the
+            // written variable would be about a value it does not have, so a lambda that writes is rejected.
+            if (retExpr.DescendantsAndSelf().FirstOrDefault(IsWriteInLambda) is { } write)
+            {
+                throw new ContractLoweringException(
+                    $"A lambda of Spec.ForAll, Spec.Exists, Spec.Sum or a LINQ query must only read, but '{write.Syntax}' writes. Compute the value before or after it.");
+            }
+
             param = anon.Symbol.Parameters[0];
             bodyExpr = retExpr;
             return true;
