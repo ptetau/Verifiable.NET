@@ -593,7 +593,7 @@ internal static partial class BclManifest
         E("M:System.Collections.Immutable.ImmutableArray`1.SetItem(System.Int32,`0)", BclModel.ImmutableSequenceUpdate, throws: [
             T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.SetItem(0, 1);"),
             T(Aoore, Bounds, "var a = ImmutableArray.Create(1); _ = a.SetItem(1, 1);")]),
-        E("M:System.Collections.Immutable.ImmutableList`1.Add(`0)", BclModel.ImmutableSequenceUpdate, throws: [T(Nre, NoCheck, "ImmutableList<int> l = null!; _ = l.Add(1);")]),
+        E("M:System.Collections.Immutable.ImmutableList`1.Add(`0)", BclModel.ImmutableSequenceUpdate, throws: [T(Nre, Pre, "ImmutableList<int>? l = null; _ = l.Add(1);")]),
         E("M:System.Collections.Immutable.ImmutableList`1.Insert(System.Int32,`0)", BclModel.ImmutableSequenceUpdate, throws: [T(Aoore, Bounds, "var a = ImmutableList.Create(1); _ = a.Insert(2, 1);")]),
         E("M:System.Collections.Immutable.ImmutableList`1.RemoveAt(System.Int32)", BclModel.ImmutableSequenceUpdate, throws: [T(Aoore, Bounds, "var a = ImmutableList.Create(1); _ = a.RemoveAt(1);")]),
         E("M:System.Collections.Immutable.ImmutableList`1.SetItem(System.Int32,`0)", BclModel.ImmutableSequenceUpdate, throws: [T(Aoore, Bounds, "var a = ImmutableList.Create(1); _ = a.SetItem(1, 1);")]),
@@ -615,17 +615,17 @@ internal static partial class BclManifest
             T(Ae, Bounds, "var d = ImmutableDictionary<int, int>.Empty.Add(1, 1); _ = d.Add(1, 2);")]),
         E("M:System.Collections.Immutable.ImmutableDictionary`2.ContainsKey(`0)", BclModel.ImmutableDictionaryOperation, throws: [
             T(Ane, Pre, "var d = ImmutableDictionary<string, int>.Empty; _ = d.ContainsKey(null!);"),
-            T(Nre, NoCheck, "ImmutableDictionary<int, int> d = null!; _ = d.ContainsKey(1);")]),
+            T(Nre, Pre, "ImmutableDictionary<int, int>? d = null; _ = d.ContainsKey(1);")]),
         E("M:System.Collections.Immutable.ImmutableDictionary`2.Remove(`0)", BclModel.ImmutableDictionaryOperation, throws: [
             T(Ane, Pre, "var d = ImmutableDictionary<string, int>.Empty; _ = d.Remove(null!);"),
-            T(Nre, NoCheck, "ImmutableDictionary<int, int> d = null!; _ = d.Remove(1);")]),
+            T(Nre, Pre, "ImmutableDictionary<int, int>? d = null; _ = d.Remove(1);")]),
         E("M:System.Collections.Immutable.ImmutableDictionary`2.SetItem(`0,`1)", BclModel.ImmutableDictionaryOperation, throws: [
             T(Ane, Pre, "var d = ImmutableDictionary<string, int>.Empty; _ = d.SetItem(null!, 1);"),
-            T(Nre, NoCheck, "ImmutableDictionary<int, int> d = null!; _ = d.SetItem(1, 1);")]),
+            T(Nre, Pre, "ImmutableDictionary<int, int>? d = null; _ = d.SetItem(1, 1);")]),
         E("P:System.Collections.Immutable.ImmutableDictionary`2.Count", BclModel.ImmutableDictionaryOperation),
-        E("M:System.Collections.Immutable.ImmutableHashSet`1.Add(`0)", BclModel.ImmutableSetOperation, throws: [T(Nre, NoCheck, "ImmutableHashSet<int> h = null!; _ = h.Add(1);")]),
-        E("M:System.Collections.Immutable.ImmutableHashSet`1.Contains(`0)", BclModel.ImmutableSetOperation, throws: [T(Nre, NoCheck, "ImmutableHashSet<int> h = null!; _ = h.Contains(1);")]),
-        E("M:System.Collections.Immutable.ImmutableHashSet`1.Remove(`0)", BclModel.ImmutableSetOperation, throws: [T(Nre, NoCheck, "ImmutableHashSet<int> h = null!; _ = h.Remove(1);")]),
+        E("M:System.Collections.Immutable.ImmutableHashSet`1.Add(`0)", BclModel.ImmutableSetOperation, throws: [T(Nre, Pre, "ImmutableHashSet<int>? h = null; _ = h.Add(1);")]),
+        E("M:System.Collections.Immutable.ImmutableHashSet`1.Contains(`0)", BclModel.ImmutableSetOperation, throws: [T(Nre, Pre, "ImmutableHashSet<int>? h = null; _ = h.Contains(1);")]),
+        E("M:System.Collections.Immutable.ImmutableHashSet`1.Remove(`0)", BclModel.ImmutableSetOperation, throws: [T(Nre, Pre, "ImmutableHashSet<int>? h = null; _ = h.Remove(1);")]),
         E("P:System.Collections.Immutable.ImmutableHashSet`1.Count", BclModel.ImmutableSetOperation),
     ]);
 

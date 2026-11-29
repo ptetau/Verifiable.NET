@@ -3790,8 +3790,12 @@ internal sealed partial class CfgSsaLowerer
         }
 
         var recvTerm = inv.Instance is not null ? LowerExpression(inv.Instance, gamma, env, emitObligations, inlineDepth) : null;
-        if (recvTerm is not null && _types.TryGetNullTerm(recvTerm.Type, out _))
+        if (recvTerm is not null)
         {
+            // Every call on a reference-typed receiver, including the collection branches below that return early: a null
+            // receiver throws NullReferenceException. (A collection has no null case of its own: CheckReceiverNotNull
+            // compares it with a null constant when its annotations say it may be null. An ImmutableArray is a struct;
+            // its "null" is default, checked per operation by EmitImmutableArrayNonDefaultObligation.)
             CheckReceiverNotNull(recvTerm, inv.Instance, inv.Syntax, "Call", gamma, emitObligations);
         }
         if (recvTerm is not null) ThrowIfOpenSequence(recvTerm.Type, $"'{inv.Syntax}'");
@@ -4188,11 +4192,6 @@ internal sealed partial class CfgSsaLowerer
             return new SmtTypedTerm(SymbolEqualityComparer.Default.Equals(recvTerm.Type, argValues[0].Type)
                 ? EqualityTerm(l, r, recvTerm.Type)
                 : $"(= {l} {r})", _compilation.GetSpecialType(SpecialType.System_Boolean));
-        }
-
-        if (inv.Instance is not null && recvTerm is not null && !_types.TryGetNullTerm(recvTerm.Type, out _))
-        {
-            CheckReceiverNotNull(recvTerm, inv.Instance, inv.Syntax, "Call", gamma, emitObligations);
         }
 
         if (inv.Instance is not null && !method.IsStatic && inv.IsVirtual)
