@@ -564,7 +564,7 @@ internal static class VerifiableSymbolHelpers
     /// <see cref="IsModelledFrameworkConstruction(Microsoft.CodeAnalysis.Operations.IObjectCreationOperation)"/>, the lowerer checks its constants itself.
     /// </summary>
     public static bool IsModelledFrameworkConstruction(ITypeSymbol type, IMethodSymbol? ctor) =>
-        FrameworkConstructionEntry(type, ctor, out var entry) is not { } framework ? true : framework && entry is not null;
+        !IsFrameworkConstruction(type, ctor, out var entry) || entry is not null;
 
     /// <summary>
     /// <see cref="IsModelledFrameworkConstruction(ITypeSymbol, IMethodSymbol?)"/> with the entry's argument gate checked at
@@ -577,17 +577,17 @@ internal static class VerifiableSymbolHelpers
             return true;
         }
 
-        return FrameworkConstructionEntry(type, creation.Constructor, out var entry) is not { } framework ||
-               (framework && entry is not null && Bcl.BclTrust.GateHolds(entry, creation));
+        return !IsFrameworkConstruction(type, creation.Constructor, out var entry) ||
+               (entry is not null && Bcl.BclTrust.GateHolds(entry, creation));
     }
 
-    /// <summary>Null for a type outside the framework; otherwise true, with the manifest entry of the construction or null.</summary>
-    private static bool? FrameworkConstructionEntry(ITypeSymbol type, IMethodSymbol? ctor, out Bcl.BclEntry? entry)
+    /// <summary>Whether <paramref name="type"/> is a framework type (from metadata), with the manifest entry of the construction, or null.</summary>
+    private static bool IsFrameworkConstruction(ITypeSymbol type, IMethodSymbol? ctor, out Bcl.BclEntry? entry)
     {
         entry = null;
         if (!IsFrameworkNamespace(type) || !type.OriginalDefinition.DeclaringSyntaxReferences.IsDefaultOrEmpty)
         {
-            return null;
+            return false;
         }
 
         var key = ctor is null || (type.IsValueType && ctor.IsImplicitlyDeclared && ctor.Parameters.Length == 0)

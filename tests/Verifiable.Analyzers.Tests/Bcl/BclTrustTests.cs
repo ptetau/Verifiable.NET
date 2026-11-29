@@ -107,8 +107,10 @@ public class BclTrustTests
     private static string Verified(string members, string outside = "") =>
         Usings + outside + "\n[Verifiable]\npublic static class T\n{\n" + members + "\n}\n";
 
-    public static TheoryData<string, string, string, LanguageVersion> GatedShapes() => new()
+    public static TheoryData<string, string, string, LanguageVersion> GatedShapes()
     {
+        var data = new TheoryData<string, string, string, LanguageVersion>
+        {
         {
             "M:System.Text.RegularExpressions.Regex.IsMatch(System.String)",
             Verified("""public static bool M(string s) { Spec.Requires(s != null, "in"); Spec.Ensures<bool>(r => r == (s == "a"), "only a"); return Patterns.OnlyA.IsMatch(s); }""",
@@ -200,7 +202,24 @@ public class BclTrustTests
             Verified("""public static int M(ImmutableArray<int> xs) => xs.GroupBy(x => x).Count();"""),
             LanguageVersion.Preview
         },
-    };
+        };
+
+        // Equals(object) and CompareTo(object) of the calendar types: modelled for a boxed value of the same type or null.
+        foreach (var type in new[] { "DateOnly", "DateTime", "DateTimeOffset", "TimeSpan" })
+        {
+            data.Add($"M:System.{type}.Equals(System.Object)",
+                Verified($$"""public static bool M({{type}} a, {{type}} b) { Spec.Ensures<bool>(r => r == a.Equals(b), "typed"); return a.Equals((object)b); }"""),
+                Verified($$"""public static bool M({{type}} a, object o) => a.Equals(o);"""),
+                LanguageVersion.Preview);
+            if (type == "DateTimeOffset") continue; // its CompareTo(object) is an explicit interface implementation
+            data.Add($"M:System.{type}.CompareTo(System.Object)",
+                Verified($$"""public static int M({{type}} a) { Spec.Ensures<int>(r => r == 1, "after null"); return a.CompareTo(null); }"""),
+                Verified($$"""public static int M({{type}} a, object o) => a.CompareTo(o);"""),
+                LanguageVersion.Preview);
+        }
+
+        return data;
+    }
 
     [Fact]
     public void EveryShapeOnlyEntry_HasAShapeTest()

@@ -32,7 +32,8 @@ public class BclManifestTests
 
     /// <summary>
     /// Entries whose argument gate the probe's call shape cannot meet (a receiver from a static readonly field, items written
-    /// out, groups consumed by Any or All, a comparison with default, an out local), so the snapshot shows them refused. Each has its own program in
+    /// out, groups consumed by Any or All, a comparison with default, an out local, a boxed
+    /// argument of a known type), so the snapshot shows them refused. Each has its own program in
     /// <see cref="BclTrustTests.GatedShapes"/> that meets the gate (accepted and proved) and one that does not (VER006).
     /// </summary>
     internal static readonly Dictionary<string, string> ShapeOnly = new(StringComparer.Ordinal)
@@ -51,6 +52,13 @@ public class BclManifestTests
         ["M:System.Math.DivRem(System.Int64,System.Int64,System.Int64@)"] = "an out argument declared before the call",
         ["M:System.Collections.Immutable.ImmutableArray`1.op_Equality(System.Collections.Immutable.ImmutableArray{`0},System.Collections.Immutable.ImmutableArray{`0})"] = "compared with default",
         ["M:System.Collections.Immutable.ImmutableArray`1.op_Inequality(System.Collections.Immutable.ImmutableArray{`0},System.Collections.Immutable.ImmutableArray{`0})"] = "compared with default",
+        ["M:System.DateOnly.Equals(System.Object)"] = "a boxed value of a known type, or null",
+        ["M:System.DateOnly.CompareTo(System.Object)"] = "a boxed value of a known type, or null",
+        ["M:System.DateTime.Equals(System.Object)"] = "a boxed value of a known type, or null",
+        ["M:System.DateTime.CompareTo(System.Object)"] = "a boxed value of a known type, or null",
+        ["M:System.DateTimeOffset.Equals(System.Object)"] = "a boxed value of a known type, or null",
+        ["M:System.TimeSpan.Equals(System.Object)"] = "a boxed value of a known type, or null",
+        ["M:System.TimeSpan.CompareTo(System.Object)"] = "a boxed value of a known type, or null",
         ["M:System.Linq.Enumerable.GroupBy``2(System.Collections.Generic.IEnumerable{``0},System.Func{``0,``1})"] = "the groups consumed by Any or All",
     };
 

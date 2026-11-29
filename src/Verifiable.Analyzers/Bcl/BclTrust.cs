@@ -30,13 +30,14 @@ internal static class BclTrust
     internal const string ModeGate = "the MidpointRounding mode must be a constant";
     internal const string OutLocalGate = "the out argument must be a local declared before the call";
     internal const string DefaultOperandGate = "one operand must be default (the default check)";
+    internal const string BoxedArgumentGate = "the argument must be a value of the same type or of another known type, or null, not one typed object";
     internal const string GroupsConsumedGate = "the groups must be consumed at once by Any or All";
 
     /// <summary>Every gate <see cref="GateHolds"/> checks (the tests check that the manifest uses no other).</summary>
     internal static readonly string[] KnownGates =
     [
         OrdinalGate, RegexConstantsGate, RegexReceiverGate, WrittenOutGate, DigitsGate, DateConstantsGate, DateTimeConstantsGate,
-        OffsetGate, CountGate, GroupsConsumedGate, DigitsAndModeGate, ModeGate, OutLocalGate, DefaultOperandGate,
+        OffsetGate, CountGate, GroupsConsumedGate, DigitsAndModeGate, ModeGate, OutLocalGate, DefaultOperandGate, BoxedArgumentGate,
     ];
 
     private const string GeneratedRegexAttribute = "System.Text.RegularExpressions.GeneratedRegexAttribute";
@@ -143,6 +144,13 @@ internal static class BclTrust
             case DefaultOperandGate:
                 return site is IBinaryOperation comparison &&
                        IsDefaultValue(comparison.LeftOperand) != IsDefaultValue(comparison.RightOperand);
+
+            case BoxedArgumentGate:
+                // Equals(object) / CompareTo(object): the model reads the static type the value had before it was boxed
+                // (the lowerer refuses CompareTo of another type, which throws).
+                return site is IInvocationOperation boxed &&
+                       boxed.Arguments.All(a => SkipConversions(a.Value) is var inner &&
+                           (inner.Type?.SpecialType != SpecialType.System_Object || inner.ConstantValue is { HasValue: true, Value: null }));
 
             case GroupsConsumedGate:
                 return site is IInvocationOperation groupBy && IsSourceOfAnyOrAll(groupBy);
