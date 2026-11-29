@@ -21,8 +21,10 @@ internal sealed class ClauseConstruct
         string? because,
         Location location,
         bool needsClause,
-        bool isTechnical = false)
+        bool isTechnical = false,
+        bool isChecked = true)
     {
+        IsChecked = isChecked;
         Kind = kind;
         Symbol = symbol;
         Clause = clause;
@@ -59,6 +61,14 @@ internal sealed class ClauseConstruct
     /// like any other but is left out of the coverage gate. <see cref="Clause"/> is <see langword="null"/> then.
     /// </summary>
     public bool IsTechnical { get; }
+
+    /// <summary>
+    /// True when the build actually proves this construct: it sits in <c>[Verifiable]</c> scope (not
+    /// <c>[Unverifiable]</c>, <c>[VerifiableCandidate]</c> or unmarked code). Only checked constructs count as clause
+    /// coverage. <c>[TypeAlias]</c> and <c>[Refined]</c> types are always checked, because their generator makes the
+    /// type <c>[Verifiable]</c>, and a <c>[Clause]</c> definition is a link to a spec sentence with nothing to prove.
+    /// </summary>
+    public bool IsChecked { get; }
 
     /// <summary>Symbol display such as <c>Bookings.Schedule.Book(Schedule, Booking)</c>.</summary>
     public string SymbolDisplay => ClauseCatalog.DisplaySymbol(Symbol);
@@ -178,7 +188,7 @@ internal static class ClauseCatalog
             }
         }
 
-        return new ClauseConstruct(kind, owner, clause, problem, because, inv.Syntax.GetLocation(), NeedsClause(owner, inv.Syntax.GetLocation()), technical);
+        return new ClauseConstruct(kind, owner, clause, problem, because, inv.Syntax.GetLocation(), NeedsClause(owner, inv.Syntax.GetLocation()), technical, IsCheckedScope(kind, owner));
     }
 
     /// <summary>Reads the construct a <c>[TypeAlias]</c>, <c>[Refined]</c> or <c>[Invariant]</c> attribute is, or <see langword="null"/>.</summary>
@@ -234,7 +244,7 @@ internal static class ClauseCatalog
 
         var because = attr.ConstructorArguments.Length >= 1 ? attr.ConstructorArguments[0].Value as string : null;
         var location = attr.ApplicationSyntaxReference?.GetSyntax().GetLocation() ?? target.Locations.FirstOrDefault() ?? Location.None;
-        return new ClauseConstruct(kind, target, clause, problem, because, location, NeedsClause(target, location), technical);
+        return new ClauseConstruct(kind, target, clause, problem, because, location, NeedsClause(target, location), technical, IsCheckedScope(kind, target));
     }
 
     /// <summary>
@@ -266,7 +276,7 @@ internal static class ClauseCatalog
             problem = "The `[Clause]` argument must be a constant string, such as \"L1\".";
         }
 
-        return new ClauseConstruct("definition", target, clause, problem, null, location, false);
+        return new ClauseConstruct("definition", target, clause, problem, null, location, false, false, IsCheckedScope("definition", target));
     }
 
     /// <summary>The constructs on a declared symbol's own attributes.</summary>
@@ -377,14 +387,19 @@ internal static class ClauseCatalog
     {
         var ids = new HashSet<string>(manifest.Clauses.Select(c => c.Id), StringComparer.Ordinal);
         var all = constructs.ToList();
-        // A hole is a mention, not coverage: the clause has no real code behind it yet.
-        var used = new HashSet<string>(all.Where(c => c.Clause is not null && c.Kind != "hole").Select(c => c.Clause!), StringComparer.Ordinal);
+        // A hole is a mention, not coverage: the clause has no real code behind it yet. A contract that is never proved
+        // (outside [Verifiable] scope) is not coverage either.
+        var used = new HashSet<string>(all.Where(c => c.Clause is not null && c.Kind != "hole" && c.IsChecked).Select(c => c.Clause!), StringComparer.Ordinal);
         var unknown = all.Where(c => c.Clause is not null && !ids.Contains(c.Clause)).OrderBy(SortKey, StringComparer.Ordinal).ToList();
         var uncovered = manifest.Clauses.Where(c => !used.Contains(c.Id)).ToList();
         // Loop invariants and termination measures are proof structure, and a technical contract ("-") is excluded on purpose.
         var without = all.Where(c => c.Clause is null && c.Problem is null && c.NeedsClause && !c.IsTechnical && c.Kind is not ("loopInvariant" or "decreases")).OrderBy(SortKey, StringComparer.Ordinal).ToList();
         return new ClauseCoverage(unknown, uncovered, without);
     }
+
+    private static bool IsCheckedScope(string kind, ISymbol symbol) =>
+        kind is "typeAlias" or "refined" or "definition" ||
+        VerifiableSymbolHelpers.GetScope(symbol) == VerificationScope.Verifiable;
 
     private static string SortKey(ClauseConstruct c)
     {

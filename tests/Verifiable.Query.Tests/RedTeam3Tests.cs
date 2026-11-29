@@ -250,10 +250,10 @@ public sealed class RedTeam3Tests
     // ---- R1: clause report -----------------------------------------------------------------------------------------
 
     [Fact]
-    public void Clauses_TheReportCountsContractsThatAreNeverProved()
+    public void Clauses_TheReportDoesNotCountContractsThatAreNeverProved()
     {
-        // BUG: both clauses are covered only by contracts that are never proved (outside [Verifiable], and
-        // [Unverifiable]), and both bodies break them. The report says every clause is covered (exit 0).
+        // Both clauses are named only by contracts that are never proved (outside [Verifiable], and [Unverifiable]),
+        // so neither is covered; the contracts are listed under `unchecked`.
         var dir = Dir("clauses");
         File.WriteAllText(Path.Combine(dir, "verifiable.clauses.json"),
             """{ "clauses": [ { "id": "C1", "text": "Fees are never negative." }, { "id": "C2", "text": "Discounts never exceed the price." } ] }""");
@@ -283,7 +283,8 @@ public sealed class RedTeam3Tests
         using var o = new StringWriter();
         var code = Program.Run(["clauses", dir], null, o, new StringWriter());
         var root = JsonDocument.Parse(o.ToString()).RootElement;
-        Assert.Equal(0, code);
-        Assert.Empty(root.GetProperty("uncoveredClauses").EnumerateArray());
+        Assert.Equal(1, code);
+        Assert.Equal(["C1", "C2"], root.GetProperty("uncoveredClauses").EnumerateArray().Select(e => e.GetString()).ToArray());
+        Assert.Equal(2, root.GetProperty("unchecked").GetArrayLength());
     }
 }

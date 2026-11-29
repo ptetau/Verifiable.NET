@@ -207,18 +207,16 @@ public sealed class RedTeam3Tests
         """;
 
     [Fact]
-    public async Task Clauses_ContractsThatAreNeverProvedCountAsCoverage()
+    public async Task Clauses_ContractsThatAreNeverProvedDoNotCountAsCoverage()
     {
-        // BUG: C1 is named only by a contract outside [Verifiable] scope, C2 only by an [Unverifiable] method. Neither
-        // contract is proved (both bodies break them), yet both clauses count as covered: no VER402, and the build is
-        // clean.
+        // C1 is named only by a contract outside [Verifiable] scope, C2 only by an [Unverifiable] method. Neither
+        // contract is proved, so neither clause is covered: both get VER402.
         var diags = await AnalyzerTestHarness.AnalyzeWithAdditionalFilesAsync(
             UnverifiedCoverage,
             new List<(string, string)> { ("/proj/verifiable.clauses.json", Manifest) },
             new ClauseCoverageAnalyzer(), new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer());
         Assert.DoesNotContain(diags, d => d.Id.StartsWith("CS") && d.Severity == DiagnosticSeverity.Error);
-        Assert.DoesNotContain(diags, d => d.Id == "VER402");
-        Assert.DoesNotContain(diags, d => d.Id.StartsWith("VER") && d.Severity == DiagnosticSeverity.Error);
+        Assert.Equal(2, diags.Count(d => d.Id == "VER402"));
     }
 
     // ---- R5: one-answer check ------------------------------------------------------------------------------------
