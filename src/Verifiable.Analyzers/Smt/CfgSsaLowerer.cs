@@ -2650,6 +2650,7 @@ internal sealed partial class CfgSsaLowerer
             throw new ContractLoweringException(
                 $"'with' on '{shown}' is not modelled: the record is not sealed, so the value may be a derived record whose copy constructor copies more fields or changes them. Seal the record.");
         }
+        ThrowIfForeignCopyUnknown(type);
         // The synthesized copy constructor calls the base record's, so a hand-written one anywhere up the chain runs too.
         for (var t = type; t is { IsRecord: true }; t = t.BaseType)
         {
@@ -2674,6 +2675,20 @@ internal sealed partial class CfgSsaLowerer
         }
         // A fresh object with the same field values (the model has no object identity: reference equality on records is refused elsewhere).
         return new SmtTypedTerm(recv.Term, type);
+    }
+
+    /// <summary>
+    /// <c>with</c> on a record class of another assembly runs its copy constructor, which metadata does not show (it
+    /// is private or protected): it is modelled as a field-by-field copy only when the library exported that it is
+    /// the compiler's (#114).
+    /// </summary>
+    private void ThrowIfForeignCopyUnknown(INamedTypeSymbol type)
+    {
+        if (CrossAssemblyContractCache.IsForeign(_compilation, type) && !CrossAssemblyContractCache.HasFieldwiseCopy(_compilation, type))
+        {
+            throw new ContractLoweringException(
+                $"'with' on '{type.Name}' is not modelled: the record is declared in another assembly, which does not say that its copy constructor is the compiler's field-by-field copy. Make it a sealed record in a [Verifiable] library, or construct the new value.");
+        }
     }
 
     private static bool IsMaybeNullOperand(IOperation op)
@@ -2727,6 +2742,11 @@ internal sealed partial class CfgSsaLowerer
 
     private SmtTypedTerm LowerWithOperation(IWithOperation withOp, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
     {
+        if (withOp.CloneMethod is not null && withOp.Type is INamedTypeSymbol { IsReferenceType: true } withType)
+        {
+            ThrowIfForeignCopyUnknown(withType);
+        }
+
         var baseVal = LowerExpression(withOp.Operand, gamma, env, emitObligations, inlineDepth);
         if (!_types.TryGetComposite(withOp.Type!, out var comp))
         {
@@ -2796,7 +2816,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         Dictionary<string, SmtTypedTerm>? ctorFields = null;
-        if (!InitializerProjection.IsSupportedProjection(objCreate, _types, out var projErr))
+        if (!InitializerProjection.IsSupportedProjection(objCreate, _types, _compilation, out var projErr))
         {
             // Keep compatibility with existing constrained-struct/internal constructors when not a custom DTO projection
             if (objCreate.Initializer is not null || InitializerProjection.UsesReferenceEquality(targetType))
@@ -2810,6 +2830,10 @@ internal sealed partial class CfgSsaLowerer
             }
         }
 
+        // Verifiable.Contracts' own types (positional record structs such as ContractViolation) keep their model.
+        var isForeign = objCreate.Constructor is { } fc && CrossAssemblyContractCache.IsForeign(_compilation, fc) &&
+            !VerifiableSymbolHelpers.IsConstrainedStruct(targetType) &&
+            targetType.ContainingNamespace?.ToDisplayString() != "Verifiable.Contracts";
         var argMap = ctorFields ?? new Dictionary<string, SmtTypedTerm>(StringComparer.OrdinalIgnoreCase);
         var ctorArgs = new SmtTypedTerm?[objCreate.Constructor?.Parameters.Length ?? 0];
         // With an explicit constructor body, LowerSourceConstructor has already bound the fields (and checked the
@@ -2820,7 +2844,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 var v = LowerExpression(arg.Value, gamma, env, emitObligations, inlineDepth);
                 var converted = _translator.ConvertTo(v, arg.Parameter.Type);
-                if (ctorFields is null)
+                if (ctorFields is null && !isForeign)
                 {
                     argMap[objCreate.Constructor is { } pc && InitializerProjection.IsPrimaryNonRecordConstructor(pc)
                         ? InitializerProjection.CapturedFieldPrefix + arg.Parameter.Name
@@ -2833,6 +2857,11 @@ internal sealed partial class CfgSsaLowerer
         if (emitObligations)
         {
             CheckConstructorCall(objCreate, ctorArgs, gamma, requiresAlreadyChecked: ctorFields is not null);
+        }
+
+        if (isForeign)
+        {
+            LowerForeignConstruction(objCreate, comp!, ctorArgs, argMap, gamma, emitObligations, inlineDepth);
         }
 
         if (objCreate.Initializer is not null)
@@ -2877,6 +2906,55 @@ internal sealed partial class CfgSsaLowerer
 
         var constructed = new SmtTypedTerm($"({comp.ConstructorName} {string.Join(" ", args)})", targetType);
         return BindSsaValue("new_" + SmtTypeSystem.SymbolPart(targetType.Name), constructed);
+    }
+
+    /// <summary>
+    /// The fields of a type of another assembly right after its constructor runs (#114). The constructor's IL is not
+    /// visible, so a field takes the value the library's exported construction projection gives it; a field without
+    /// one is a fresh unknown value (each construction its own). The only exception is <c>new S()</c> on a struct
+    /// with no parameterless constructor, which runs no code and zeroes every field.
+    /// </summary>
+    private void LowerForeignConstruction(
+        IObjectCreationOperation objCreate,
+        SmtCompositeInfo comp,
+        SmtTypedTerm?[] ctorArgs,
+        Dictionary<string, SmtTypedTerm> fields,
+        string gamma,
+        bool emitObligations,
+        int inlineDepth)
+    {
+        var ctor = objCreate.Constructor!;
+        if (ctor.IsImplicitlyDeclared && ctor.Parameters.Length == 0 && objCreate.Type!.IsValueType)
+        {
+            return;
+        }
+
+        var projection = CrossAssemblyContractCache.GetConstructionProjection(_compilation, ctor);
+        foreach (var f in comp.Fields)
+        {
+            if (projection.TryGetValue(f.Name, out var entry) && ctorArgs.All(a => a is not null) &&
+                entry.StubMethod.Parameters.Length == ctorArgs.Length && inlineDepth < 8)
+            {
+                var stubEnv = new BlockEnv();
+                for (var i = 0; i < ctorArgs.Length; i++)
+                {
+                    stubEnv.Vars[entry.StubMethod.Parameters[i]] = _translator.ConvertTo(ctorArgs[i]!, entry.StubMethod.Parameters[i].Type);
+                }
+
+                try
+                {
+                    fields[f.Name] = _translator.ConvertTo(LowerExpression(entry.Expression, gamma, stubEnv, emitObligations, inlineDepth + 1), f.Type);
+                    continue;
+                }
+                catch (ContractLoweringException)
+                {
+                    // An exported value this compilation cannot model is unknown, like a missing one.
+                }
+            }
+
+            fields[f.Name] = BindSsaValue("new_" + SmtTypeSystem.SymbolPart(objCreate.Type!.Name) + "_" + SmtTypeSystem.SymbolPart(f.Name),
+                new SmtTypedTerm(_types.GetDefaultTerm(f.Type), f.Type), isFreshFreeSymbol: true);
+        }
     }
 
     private SmtTypedTerm LowerTuple(ITupleOperation tuple, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
@@ -3585,7 +3663,7 @@ internal sealed partial class CfgSsaLowerer
             op is IUnaryOperation { OperatorMethod: { } unary } && !IsBuiltInValueOperator(unary) ||
             op is IObjectCreationOperation obj &&
                 CalendarArithmetic.Classify(obj.Type) == CalendarTypeKind.None &&
-                !InitializerProjection.IsSupportedProjection(obj, _types, out _));
+                !InitializerProjection.IsSupportedProjection(obj, _types, _compilation, out _));
 
     private static bool IsObjectOrWithInitializerAssignment(IAssignmentOperation assign) =>
         assign is ISimpleAssignmentOperation && assign.Parent is IObjectOrCollectionInitializerOperation;

@@ -121,9 +121,15 @@ internal static class InitializerProjection
     /// (positional record construction, or implicit/default parameterless construction with
     /// direct auto-property / field object initializers) without arbitrary user constructor or setter logic.
     /// </summary>
+    /// <remarks>
+    /// For a type of another assembly the constructor's IL is not visible, so nothing about it is assumed here: the
+    /// field values come from the construction projection its assembly exported, or are unknown (#114). Only the
+    /// object initializer is checked.
+    /// </remarks>
     public static bool IsSupportedProjection(
         IObjectCreationOperation obj,
         SmtTypeSystem types,
+        Compilation compilation,
         out string? reason)
     {
         reason = null;
@@ -147,11 +153,12 @@ internal static class InitializerProjection
             return false;
         }
 
-        var isPositionalRecordCtor = IsPurePositionalRecordConstructor(ctor, composite);
-        var isPureDefaultCtor = IsPureDefaultParameterlessConstructor(ctor);
+        var isForeign = CrossAssemblyContractCache.IsForeign(compilation, ctor);
+        var isPositionalRecordCtor = !isForeign && IsPurePositionalRecordConstructor(ctor, composite);
+        var isPureDefaultCtor = !isForeign && IsPureDefaultParameterlessConstructor(ctor, compilation);
         var isPrimaryCtor = false;
         HashSet<string>? capturedNames = null;
-        if (!isPositionalRecordCtor && !isPureDefaultCtor && IsPrimaryNonRecordConstructor(ctor))
+        if (!isForeign && !isPositionalRecordCtor && !isPureDefaultCtor && IsPrimaryNonRecordConstructor(ctor))
         {
             var (captured, anyMutated) = AnalyzePrimaryConstructor(targetType);
             if (!anyMutated &&
@@ -162,7 +169,7 @@ internal static class InitializerProjection
             }
         }
 
-        if (!isPositionalRecordCtor && !isPureDefaultCtor && !isPrimaryCtor)
+        if (!isForeign && !isPositionalRecordCtor && !isPureDefaultCtor && !isPrimaryCtor)
         {
             reason = $"Constructor of '{targetType.Name}' has custom logic and cannot be lowered as a pure projection.";
             return false;
@@ -207,6 +214,11 @@ internal static class InitializerProjection
             }
         }
 
+        if (isForeign)
+        {
+            return true;
+        }
+
         // Ensure no omitted stored field has an unmodeled non-trivial member initializer.
         foreach (var field in composite.Fields)
         {
@@ -231,24 +243,11 @@ internal static class InitializerProjection
             return false;
         }
 
+        // A record of another assembly: its constructor is not visible here, so it is not assumed to copy its
+        // parameters (#114); see CrossAssemblyContractCache.GetConstructionProjection.
         if (ctor.DeclaringSyntaxReferences.Length == 0)
         {
-            var isMetadataRecord = ctor.ContainingType.IsRecord ||
-                ctor.ContainingType.GetMembers("PrintMembers").OfType<IMethodSymbol>().Any() ||
-                (ctor.ContainingType.IsValueType &&
-                 ctor.ContainingType.GetMembers("Deconstruct").OfType<IMethodSymbol>().Any(m => m.Parameters.Length == ctor.Parameters.Length));
-
-            if (!isMetadataRecord ||
-                ctor.Parameters.Length == 0 ||
-                (ctor.Parameters.Length == 1 && SymbolEqualityComparer.Default.Equals(ctor.Parameters[0].Type, ctor.ContainingType)))
-            {
-                return false;
-            }
-
-            return ctor.Parameters.All(p =>
-                composite.Fields.Any(f =>
-                    f.Name.Equals(p.Name, StringComparison.OrdinalIgnoreCase) &&
-                    SymbolEqualityComparer.Default.Equals(f.Type, p.Type)));
+            return false;
         }
 
         if (ctor.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is not RecordDeclarationSyntax)
@@ -265,9 +264,15 @@ internal static class InitializerProjection
     /// Checks whether a parameterless constructor is compiler-synthesized or an empty user constructor
     /// (with no custom base constructor logic).
     /// </summary>
-    public static bool IsPureDefaultParameterlessConstructor(IMethodSymbol ctor)
+    public static bool IsPureDefaultParameterlessConstructor(IMethodSymbol ctor, Compilation compilation)
     {
         if (ctor.Parameters.Length != 0)
+        {
+            return false;
+        }
+
+        // A constructor of another assembly runs code (initializers, a body) whose IL is not visible here (#114).
+        if (CrossAssemblyContractCache.IsForeign(compilation, ctor))
         {
             return false;
         }
@@ -278,21 +283,13 @@ internal static class InitializerProjection
              bt = bt.BaseType)
         {
             var baseDefault = bt.InstanceConstructors.FirstOrDefault(c => c.Parameters.Length == 0);
-            if (baseDefault is null || !IsPureDefaultParameterlessConstructor(baseDefault))
+            if (baseDefault is null || !IsPureDefaultParameterlessConstructor(baseDefault, compilation))
             {
                 return false;
             }
         }
 
-        if (ctor.IsImplicitlyDeclared)
-        {
-            return true;
-        }
-
-        // Allow metadata parameterless constructors only on pure DTOs with no custom syntax in current compilation
-        // if all stored properties are simple public properties (Wait: for external DTO classes like OrderResponse,
-        // the compiler-generated parameterless ctor in metadata has DeclaringSyntaxReferences.Length == 0).
-        if (ctor.DeclaringSyntaxReferences.Length == 0)
+        if (ctor.IsImplicitlyDeclared || ctor.DeclaringSyntaxReferences.Length == 0)
         {
             return true;
         }
