@@ -91,4 +91,93 @@ public class DeconstructionTests
             """));
         Assert.True(diags.All(d => d.Severity != DiagnosticSeverity.Error), Show(diags));
     }
+
+    [Fact]
+    public async Task RecordInheritingItsBaseDeconstruct_ReadsMembersByName()
+    {
+        // Sub declares no parameter list, so the compiler binds Base's Deconstruct; it reads Base's A and B by name.
+        var diags = await AnalyzeSmtOnly(Program(
+            "public record Base(int A, int B); public sealed record Sub : Base { public Sub(int a, int b) : base(a, b) { } public int Z { get; init; } }",
+            """
+            public static int Second(Sub s)
+            {
+                Spec.Requires(s != null);
+                Spec.Ensures<int>(r => r == s.B);
+                var (a, b) = s;
+                return b;
+            }
+            """));
+        Assert.True(diags.All(d => d.Severity != DiagnosticSeverity.Error), Show(diags));
+    }
+
+    [Fact]
+    public async Task RecordWithAnotherDeconstructOverload_StillDeconstructsWithTheCompilersOne()
+    {
+        var types = "public sealed record R(int A, int B) { public void Deconstruct(out int a) { a = A + 1; } }";
+        var ok = await AnalyzeSmtOnly(Program(types, """
+            public static int M(R r)
+            {
+                Spec.Requires(r != null);
+                Spec.Ensures<int>(x => x == r.B);
+                var (a, b) = r;
+                return b;
+            }
+            """));
+        Assert.True(ok.All(d => d.Severity != DiagnosticSeverity.Error), Show(ok));
+
+        var sum = await AnalyzeSmtOnly(Program(types, """
+            public static int M(R r)
+            {
+                Spec.Requires(r != null);
+                var (a, b) = r;
+                return a;
+            }
+            """));
+        Assert.True(sum.All(d => d.Severity != DiagnosticSeverity.Error), Show(sum));
+    }
+
+    [Fact]
+    public async Task NestedRecordDeconstruction_ReadsEachLevelByName()
+    {
+        var diags = await AnalyzeSmtOnly(Program(
+            "public sealed record Inner(int A, int B); public sealed record Outer(int Z, Inner I);",
+            """
+            public static int M(Outer o)
+            {
+                Spec.Requires(o != null && o.I != null);
+                Spec.Ensures<int>(r => r == o.I.B);
+                var (z, (a, b)) = o;
+                return b;
+            }
+            """));
+        Assert.True(diags.All(d => d.Severity != DiagnosticSeverity.Error), Show(diags));
+    }
+
+    [Fact]
+    public void Classify_DeconstructFollowsTheCompilersMethodUpTheRecordChain()
+    {
+        var compilation = Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create("DeconstructProbe",
+            [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText("""
+                namespace Sample;
+                public record Base(int A, int B);
+                public sealed record Sub : Base { public Sub(int a, int b) : base(a, b) { } }
+                public sealed record Mixed(int A, int B) { public void Deconstruct(out int a) { a = A; } }
+                public sealed record Own(int A, int B) { public void Deconstruct(out int b, out int a) { b = B; a = A; } }
+                public sealed class Plain { public int A { get; init; } }
+                """)],
+            AnalyzerTestHarness.CollectDefaultReferences(null),
+            new Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var model = new StructuralModel(compilation, new SmtTypeSystem(useBitVec: false));
+        INamedTypeSymbol Get(string name)
+        {
+            var t = compilation.GetTypeByMetadataName("Sample." + name)!;
+            model.Types.GetSort(t);
+            return t;
+        }
+
+        Assert.True(model.Classify(Get("Sub")).Deconstruct.IsModelled);
+        Assert.True(model.Classify(Get("Mixed")).Deconstruct.IsModelled);
+        Assert.Contains("which is not modelled", model.Classify(Get("Own")).Deconstruct.Reason);
+        Assert.Contains("no instance Deconstruct", model.Classify(Get("Plain")).Deconstruct.Reason);
+    }
 }

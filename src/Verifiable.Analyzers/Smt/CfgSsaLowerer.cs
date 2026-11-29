@@ -104,6 +104,12 @@ internal sealed partial class CfgSsaLowerer
     private readonly ContractExpressionTranslator _translator;
 
     private readonly List<string> _decls = new();
+
+    /// <summary>
+    /// <c>define-fun</c> names for shared terms (<see cref="ShareTerm"/>). They follow every declaration, because a body may
+    /// mention a symbol declared after the name was made, and precede the assertions.
+    /// </summary>
+    private readonly List<string> _defines = new();
     private readonly HashSet<string> _declaredNullRefs = new(StringComparer.Ordinal);
     private readonly Dictionary<IFieldSymbol, SmtTypedTerm> _staticReadonlyFields = new(SymbolEqualityComparer.Default);
     private readonly List<string> _assertions = new();
@@ -326,7 +332,7 @@ internal sealed partial class CfgSsaLowerer
 
     /// <summary>All declarations, then the first <paramref name="assertionCount"/> assertions.</summary>
     internal string PremisePrefix(int assertionCount) =>
-        string.Join("\n", _types.Declarations.Concat(_decls).Concat(_assertions.Take(assertionCount)));
+        string.Join("\n", _types.Declarations.Concat(_decls).Concat(_defines).Concat(_assertions.Take(assertionCount)));
 
     /// <summary>Test seam: when set on the current async flow, lowering throws an unexpected exception.</summary>
     internal static readonly System.Threading.AsyncLocal<bool> SimulateInternalFailure = new();
@@ -1466,7 +1472,7 @@ internal sealed partial class CfgSsaLowerer
             var tracked = _trackedParams.ToList();
             tracked.Add(("result", boundRet.Term));
             var conjuncts = FlattenConjuncts(gamma);
-            var preamble = string.Join("\n", _types.Declarations.Concat(_decls).Concat(_assertions));
+            var preamble = string.Join("\n", _types.Declarations.Concat(_decls).Concat(_defines).Concat(_assertions));
             var methodDisplay = $"{_method.ContainingType?.Name}.{_method.Name}";
 
             _queryObligations.Add(new QueryObligation(
@@ -2697,7 +2703,7 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private string LowerTypeTest(SmtTypedTerm subject, ITypeSymbol? matched, IOperation pattern)
     {
-        if (matched is not null)
+        if (matched is not null && (subject.Type is not INamedTypeSymbol named || _structure.Classify(named).TypeTest.IsModelled))
         {
             if (subject.Type.SpecialType == SpecialType.System_String &&
                 matched.SpecialType == SpecialType.System_String)
@@ -2762,19 +2768,31 @@ internal sealed partial class CfgSsaLowerer
         {
             // A positional pattern is modelled only on tuples: it matches when every element matches its subpattern.
             // A Deconstruct method (records, user types) is user code and is not modelled: reject, never assume a match.
-            if (recPat.DeconstructSymbol is not null || !target.Type.IsTupleType ||
-                !_types.TryGetComposite(target.Type, out var tupComp) ||
-                tupComp!.Fields.Count != recPat.DeconstructionSubpatterns.Length)
+            var positionalReason = recPat.DeconstructSymbol is not null || target.Type is not INamedTypeSymbol targetNamed
+                ? StructuralModel.PositionalTupleOnlyReason
+                : _structure.Classify(targetNamed).PositionalMatch.Reason;
+            SmtCompositeInfo? tupComp = null;
+            if (positionalReason is null && (!_types.TryGetComposite(target.Type, out tupComp) || tupComp!.Fields.Count != recPat.DeconstructionSubpatterns.Length))
             {
-                throw new ContractLoweringException($"Unsupported positional pattern '{recPat.Syntax}': only tuple patterns are supported.");
+                positionalReason = StructuralModel.PositionalTupleOnlyReason;
+            }
+            if (positionalReason is not null)
+            {
+                throw new ContractLoweringException($"Unsupported positional pattern '{recPat.Syntax}': {positionalReason}");
             }
 
             for (var i = 0; i < recPat.DeconstructionSubpatterns.Length; i++)
             {
-                var field = tupComp.Fields[i];
+                var field = tupComp!.Fields[i];
                 var elemTerm = new SmtTypedTerm($"({field.AccessorName} {target.Term})", field.Type);
                 clauses.Add(LowerPatternOp(elemTerm, recPat.DeconstructionSubpatterns[i], gamma, env, emitObligations, inlineDepth).Term);
             }
+        }
+
+        if (!recPat.PropertySubpatterns.IsDefaultOrEmpty && target.Type is INamedTypeSymbol propertySubject &&
+            _structure.Classify(propertySubject).PropertyMatch.Reason is { } propertyReason)
+        {
+            throw new ContractLoweringException(propertyReason);
         }
 
         foreach (var sub in recPat.PropertySubpatterns)
@@ -5081,7 +5099,7 @@ internal sealed partial class CfgSsaLowerer
 
         // Each edge's condition holds its block's condition, so after a chain of diamonds (`a ?? b ?? c`, or any run of
         // if/else) the textual condition would double at every join. A name for it keeps the formula linear.
-        if (gamma != "true" && gamma.Length > ReachShareThreshold)
+        if (gamma != "true")
         {
             gamma = ShareTerm("reach", new SmtTypedTerm(gamma, _compilation.GetSpecialType(SpecialType.System_Boolean))).Term;
         }
@@ -5356,10 +5374,12 @@ internal sealed partial class CfgSsaLowerer
         }
 
         var parts = new SmtTypedTerm[tupleTarget.Elements.Length];
+        var deconstructible = rhs.Type as INamedTypeSymbol;
         if (info.Method is not { } deconstruct)
         {
             // A tuple: its items, in order.
-            if (!rhs.Type.IsTupleType || !_types.TryGetComposite(rhs.Type, out var tupleComp) || tupleComp!.Fields.Count != parts.Length)
+            if (deconstructible is null || !_structure.Classify(deconstructible).Deconstruct.IsModelled ||
+                !rhs.Type.IsTupleType || !_types.TryGetComposite(rhs.Type, out var tupleComp) || tupleComp!.Fields.Count != parts.Length)
             {
                 throw new ContractLoweringException($"Deconstruction '{syntax}' of '{rhs.Type.ToDisplayString()}' is not supported.");
             }
@@ -5368,25 +5388,34 @@ internal sealed partial class CfgSsaLowerer
                 parts[i] = new SmtTypedTerm($"({tupleComp.Fields[i].AccessorName} {rhs.Term})", tupleComp.Fields[i].Type);
             }
         }
-        else if (deconstruct is { Name: "Deconstruct", IsImplicitlyDeclared: true, IsStatic: false, ReducedFrom: null, ContainingType.IsRecord: true } &&
-                 deconstruct.Parameters.Length == parts.Length && deconstruct.Parameters.All(p => p.RefKind == RefKind.Out) &&
-                 _types.TryGetComposite(rhs.Type, out var recordComp))
+        else
         {
+            // The call site's part: the Deconstruct the compiler chose must be the compiler-written one of a record, with
+            // one out parameter per target. The type's part is the verdict.
+            if (deconstructible is null ||
+                deconstruct is not { Name: "Deconstruct", IsImplicitlyDeclared: true, IsStatic: false, ReducedFrom: null, ContainingType.IsRecord: true } ||
+                deconstruct.Parameters.Length != parts.Length || !deconstruct.Parameters.All(p => p.RefKind == RefKind.Out))
+            {
+                throw new ContractLoweringException($"Deconstruction '{syntax}' {StructuralModel.NotModelledDeconstruct(deconstruct.ContainingType)}");
+            }
+            if (_structure.Classify(deconstructible).Deconstruct.Reason is { } verdictReason)
+            {
+                throw new ContractLoweringException($"Deconstruction '{syntax}' {verdictReason}");
+            }
+
             // The compiler's Deconstruct reads `this`: a null record throws NullReferenceException.
+            var recordComp = _types.TryGetComposite(rhs.Type, out var rc) ? rc! : throw new ContractLoweringException(
+                $"Deconstruction '{syntax}' {StructuralModel.NotModelledDeconstruct(deconstruct.ContainingType)}");
             CheckReceiverNotNull(rhs, valueOp, syntax, "Deconstruction", gamma, emitObligations);
             for (var i = 0; i < parts.Length; i++)
             {
+                // Each out parameter is the member of the same name, never the field at the same position.
                 var name = deconstruct.Parameters[i].Name;
-                var field = recordComp!.Fields.FirstOrDefault(f => f.Name == name) ??
+                var field = recordComp.Fields.FirstOrDefault(f => f.Name == name) ??
                     throw new ContractLoweringException(
                         $"Deconstruction '{syntax}' reads '{rhs.Type.Name}.{name}', which is not a stored field, so its value is not known here.");
                 parts[i] = new SmtTypedTerm($"({field.AccessorName} {rhs.Term})", field.Type);
             }
-        }
-        else
-        {
-            throw new ContractLoweringException(
-                $"Deconstruction '{syntax}' calls '{deconstruct.ContainingType?.Name}.Deconstruct', which is not modelled: only a tuple and a record's own Deconstruct are. Read the members instead.");
         }
 
         for (var i = 0; i < parts.Length; i++)
@@ -5410,17 +5439,28 @@ internal sealed partial class CfgSsaLowerer
     }
 
     /// <summary>
-    /// A join condition is named only past this length. Naming every join adds an equality per branch, which slows Z3 on
-    /// ordinary methods (the kernel's string proofs time out); a chain of diamonds passes this length within a few levels.
+    /// Names a term that the caller is about to use more than once, unless it is already small. The name is a
+    /// <c>define-fun</c>, a macro Z3 expands when it reads the script, so the solver sees exactly the term it would have
+    /// seen without the name: there is no new constant or equality to reason about (an equality per join made the kernel's
+    /// string proofs time out). Inside a quantifier body no name can be made, and the term itself is returned.
     /// </summary>
-    private const int ReachShareThreshold = 1024;
+    private SmtTypedTerm ShareTerm(string prefix, SmtTypedTerm value)
+    {
+        if (value.Term.Length <= 48 || _inQuantifierDepth > 0)
+            return value;
 
-    /// <summary>
-    /// Names a term that the caller is about to use more than once, unless it is already small. Inside a quantifier body
-    /// <see cref="BindSsaValue"/> cannot declare a symbol and returns the term itself, which is still correct.
-    /// </summary>
-    private SmtTypedTerm ShareTerm(string prefix, SmtTypedTerm value) =>
-        value.Term.Length <= 48 ? value : BindSsaValue(prefix, value);
+        var sort = _types.GetSort(value.Type);
+        var name = $"ssa_{++_ssaCounter}_{SmtTypeSystem.SymbolPart(prefix)}";
+        _defines.Add($"(define-fun {name} () {sort} {value.Term})");
+        PropagateBitVecOrigin(value.Term, name);
+        if (sort == "Real")
+            PropagateDecimalShape(value.Term, name);
+        else if (SmtFloat.IsFloatSort(sort))
+            PropagateExactFloatOfInteger(value.Term, name);
+        if (_knownNonNullTerms.Contains(value.Term)) _knownNonNullTerms.Add(name);
+        if (_trustedContainers.Contains(value.Term)) _trustedContainers.Add(name);
+        return new SmtTypedTerm(name, value.Type);
+    }
 
     private SmtTypedTerm BindSsaValue(string prefix, SmtTypedTerm value, bool isFreshFreeSymbol = false)
     {
@@ -6050,7 +6090,7 @@ internal sealed partial class CfgSsaLowerer
         if (location.IsInSource && !_compilation.ContainsSyntaxTree(location.SourceTree!))
             location = _method.Locations.FirstOrDefault(l => l.IsInSource) ?? Location.None;
 
-        var preamble = string.Join("\n", _types.Declarations.Concat(_decls).Concat(_assertions));
+        var preamble = string.Join("\n", _types.Declarations.Concat(_decls).Concat(_defines).Concat(_assertions));
         goalTerm = WithSumFrameLemmas(goalTerm, gamma, preamble);
         _obligations.Add(new ProofObligation(
             kind,
