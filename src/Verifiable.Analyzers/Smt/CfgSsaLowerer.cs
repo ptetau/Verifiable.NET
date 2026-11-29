@@ -99,6 +99,7 @@ internal sealed partial class CfgSsaLowerer
     private readonly bool _closedEnums;
     private readonly bool _nonDefaultImmutableArrays;
     private readonly SmtTypeSystem _types;
+    private readonly StructuralModel _structure;
     private readonly bool _requireNoOverflow;
     private readonly ContractExpressionTranslator _translator;
 
@@ -213,6 +214,7 @@ internal sealed partial class CfgSsaLowerer
         _nonDefaultImmutableArrays = nonDefaultImmutableArrays;
         _requireNoOverflow = RequiresNoOverflow(method);
         _types = new SmtTypeSystem(UsesBitVectors(method));
+        _structure = new StructuralModel(compilation, _types);
         _translator = new ContractExpressionTranslator(compilation, _types);
     }
 
@@ -2695,7 +2697,7 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private string LowerTypeTest(SmtTypedTerm subject, ITypeSymbol? matched, IOperation pattern)
     {
-        if (matched is not null)
+        if (matched is not null && (subject.Type is not INamedTypeSymbol named || _structure.Classify(named).TypeTest.IsModelled))
         {
             if (subject.Type.SpecialType == SpecialType.System_String &&
                 matched.SpecialType == SpecialType.System_String)
@@ -2760,19 +2762,31 @@ internal sealed partial class CfgSsaLowerer
         {
             // A positional pattern is modelled only on tuples: it matches when every element matches its subpattern.
             // A Deconstruct method (records, user types) is user code and is not modelled: reject, never assume a match.
-            if (recPat.DeconstructSymbol is not null || !target.Type.IsTupleType ||
-                !_types.TryGetComposite(target.Type, out var tupComp) ||
-                tupComp!.Fields.Count != recPat.DeconstructionSubpatterns.Length)
+            var positionalReason = recPat.DeconstructSymbol is not null || target.Type is not INamedTypeSymbol targetNamed
+                ? StructuralModel.PositionalTupleOnlyReason
+                : _structure.Classify(targetNamed).PositionalMatch.Reason;
+            SmtCompositeInfo? tupComp = null;
+            if (positionalReason is null && (!_types.TryGetComposite(target.Type, out tupComp) || tupComp!.Fields.Count != recPat.DeconstructionSubpatterns.Length))
             {
-                throw new ContractLoweringException($"Unsupported positional pattern '{recPat.Syntax}': only tuple patterns are supported.");
+                positionalReason = StructuralModel.PositionalTupleOnlyReason;
+            }
+            if (positionalReason is not null)
+            {
+                throw new ContractLoweringException($"Unsupported positional pattern '{recPat.Syntax}': {positionalReason}");
             }
 
             for (var i = 0; i < recPat.DeconstructionSubpatterns.Length; i++)
             {
-                var field = tupComp.Fields[i];
+                var field = tupComp!.Fields[i];
                 var elemTerm = new SmtTypedTerm($"({field.AccessorName} {target.Term})", field.Type);
                 clauses.Add(LowerPatternOp(elemTerm, recPat.DeconstructionSubpatterns[i], gamma, env, emitObligations, inlineDepth).Term);
             }
+        }
+
+        if (!recPat.PropertySubpatterns.IsDefaultOrEmpty && target.Type is INamedTypeSymbol propertySubject &&
+            _structure.Classify(propertySubject).PropertyMatch.Reason is { } propertyReason)
+        {
+            throw new ContractLoweringException(propertyReason);
         }
 
         foreach (var sub in recPat.PropertySubpatterns)
@@ -3164,23 +3178,9 @@ internal sealed partial class CfgSsaLowerer
     private SmtTypedTerm LowerRecordClone(IInvocationOperation inv, INamedTypeSymbol type, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
     {
         var shown = type.Name;
-        if (!type.IsSealed)
+        if (_structure.CopyReason(type) is { } copyReason)
         {
-            throw new ContractLoweringException(
-                $"'with' on '{shown}' is not modelled: the record is not sealed, so the value may be a derived record whose copy constructor copies more fields or changes them. Seal the record.");
-        }
-        ThrowIfForeignCopyUnknown(type);
-        // The synthesized copy constructor calls the base record's, so a hand-written one anywhere up the chain runs too.
-        for (var t = type; t is { IsRecord: true }; t = t.BaseType)
-        {
-            var own = t;
-            if (own.Constructors.Any(c => !c.IsImplicitlyDeclared && !c.IsStatic && c.Parameters.Length == 1 &&
-                                          SymbolEqualityComparer.Default.Equals(c.Parameters[0].Type, own)))
-            {
-                throw new ContractLoweringException(ReferenceEquals(own, type)
-                    ? $"'with' on '{shown}' is not modelled: the record declares its own copy constructor, which may change the copied fields."
-                    : $"'with' on '{shown}' is not modelled: its base record '{own.Name}' declares its own copy constructor, which may change the copied fields.");
-            }
+            throw new ContractLoweringException(copyReason);
         }
         var recv = LowerExpression(inv.Instance!, gamma, env, emitObligations, inlineDepth);
         CheckReceiverNotNull(recv, inv.Instance, inv.Syntax, "'with'", gamma, emitObligations);
@@ -3199,10 +3199,9 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private void ThrowIfForeignCopyUnknown(INamedTypeSymbol type)
     {
-        if (CrossAssemblyContractCache.IsForeign(_compilation, type) && !CrossAssemblyContractCache.HasFieldwiseCopy(_compilation, type))
+        if (_structure.ForeignCopyReason(type) is { } reason)
         {
-            throw new ContractLoweringException(
-                $"'with' on '{type.Name}' is not modelled: the record is declared in another assembly, which does not say that its copy constructor is the compiler's field-by-field copy. Make it a sealed record in a [Verifiable] library, or construct the new value.");
+            throw new ContractLoweringException(reason);
         }
     }
 
@@ -3277,10 +3276,9 @@ internal sealed partial class CfgSsaLowerer
     /// <summary>Refuses an assignment that runs a hand-written <c>set</c>/<c>init</c> body (or <c>get</c> body) of a stored property.</summary>
     private static void ThrowIfHandWrittenAccessor(ISymbol member, SmtCompositeInfo comp, ITypeSymbol owner)
     {
-        if (!InitializerProjection.IsPureStoredAssignableMember(member, comp))
+        if (StructuralModel.HandWrittenAccessorReason(member, comp, owner) is { } reason)
         {
-            throw new ContractLoweringException(
-                $"Assigning '{owner.Name}.{member.Name}' is not modelled: its accessor is hand-written, so it may not store the value as written. Make it an auto-property, or use a constructor.");
+            throw new ContractLoweringException(reason);
         }
     }
 
@@ -3308,12 +3306,11 @@ internal sealed partial class CfgSsaLowerer
                     RefuseAccessorPrecondition(mr);
                     // Keyed by member name below: a member that is not a stored field, or whose accessor is hand-written,
                     // would have its write dropped or taken for a plain store (#131), as object initializers already refuse.
-                    if (!comp!.Fields.Any(f => f.Name == mr.Member.Name))
+                    if (StructuralModel.NotStoredFieldReason(mr.Member, comp!, withOp.Type!) is { } notStored)
                     {
-                        throw new ContractLoweringException(
-                            $"'with' assigning '{withOp.Type!.Name}.{mr.Member.Name}' is not modelled: it is not a stored field, so its accessor's effect is not known. Construct the new value instead.");
+                        throw new ContractLoweringException(notStored);
                     }
-                    ThrowIfHandWrittenAccessor(mr.Member, comp, withOp.Type!);
+                    ThrowIfHandWrittenAccessor(mr.Member, comp!, withOp.Type!);
                     var val = LowerExpression(sa.Value, gamma, env, emitObligations, inlineDepth);
                     overrides[mr.Member.Name] = _translator.ConvertTo(val, mr.Member is IPropertySymbol p ? p.Type : ((IFieldSymbol)mr.Member).Type);
                 }
@@ -3404,14 +3401,14 @@ internal sealed partial class CfgSsaLowerer
         }
 
         Dictionary<string, SmtTypedTerm>? ctorFields = null;
-        if (!InitializerProjection.IsSupportedProjection(objCreate, _types, _compilation, out var projErr))
+        if (_structure.ProjectionReason(objCreate) is { } projErr)
         {
             // Keep compatibility with existing constrained-struct/internal constructors when not a custom DTO projection
             if (objCreate.Initializer is not null || InitializerProjection.UsesReferenceEquality(targetType))
             {
-                throw new ContractLoweringException(projErr!);
+                throw new ContractLoweringException(projErr);
             }
-            if (UnmodeledConstructionReason(objCreate) is { } unmodeled)
+            if (_structure.ConstructionReason(objCreate) is { } unmodeled)
             {
                 // User code (a constructor body, a property initializer): lower it, or refuse (see CfgSsaLowerer.Equality.cs).
                 ctorFields = LowerSourceConstructor(objCreate, comp!, unmodeled, ctorArgs, gamma, emitObligations, inlineDepth);
@@ -4516,7 +4513,7 @@ internal sealed partial class CfgSsaLowerer
             op is IUnaryOperation { OperatorMethod: { } unary } && !IsBuiltInValueOperator(unary) ||
             op is IObjectCreationOperation obj &&
                 CalendarArithmetic.Classify(obj.Type) == CalendarTypeKind.None &&
-                !InitializerProjection.IsSupportedProjection(obj, _types, _compilation, out _));
+                !_structure.IsProjection(obj));
 
     private static bool IsObjectOrWithInitializerAssignment(IAssignmentOperation assign) =>
         assign is ISimpleAssignmentOperation && assign.Parent is IObjectOrCollectionInitializerOperation;
@@ -5300,10 +5297,9 @@ internal sealed partial class CfgSsaLowerer
                 {
                     // A property that is not a stored field runs accessor code the model does not follow, so dropping
                     // the assignment would leave the object as it was (#104 found this for an `init` with a body).
-                    if (!comp.Fields.Any(f => f.Name == mr.Member.Name))
+                    if (StructuralModel.NotStoredFieldAssignmentReason(mr.Member, comp, recv.Type) is { } notStored)
                     {
-                        throw new ContractLoweringException(
-                            $"Assigning '{recv.Type.Name}.{mr.Member.Name}' is not modelled: it is not a stored field, so its accessor's effect is not known. Assign the field it stores, or use a constructor.");
+                        throw new ContractLoweringException(notStored);
                     }
                     // A stored property with a hand-written `set` or `init` body (`init => field = ...`) does not store the
                     // value as written (#131), so the assignment is not a plain store either.
@@ -5372,10 +5368,12 @@ internal sealed partial class CfgSsaLowerer
         }
 
         var parts = new SmtTypedTerm[tupleTarget.Elements.Length];
+        var deconstructible = rhs.Type as INamedTypeSymbol;
         if (info.Method is not { } deconstruct)
         {
             // A tuple: its items, in order.
-            if (!rhs.Type.IsTupleType || !_types.TryGetComposite(rhs.Type, out var tupleComp) || tupleComp!.Fields.Count != parts.Length)
+            if (deconstructible is null || !_structure.Classify(deconstructible).Deconstruct.IsModelled ||
+                !rhs.Type.IsTupleType || !_types.TryGetComposite(rhs.Type, out var tupleComp) || tupleComp!.Fields.Count != parts.Length)
             {
                 throw new ContractLoweringException($"Deconstruction '{syntax}' of '{rhs.Type.ToDisplayString()}' is not supported.");
             }
@@ -5384,25 +5382,34 @@ internal sealed partial class CfgSsaLowerer
                 parts[i] = new SmtTypedTerm($"({tupleComp.Fields[i].AccessorName} {rhs.Term})", tupleComp.Fields[i].Type);
             }
         }
-        else if (deconstruct is { Name: "Deconstruct", IsImplicitlyDeclared: true, IsStatic: false, ReducedFrom: null, ContainingType.IsRecord: true } &&
-                 deconstruct.Parameters.Length == parts.Length && deconstruct.Parameters.All(p => p.RefKind == RefKind.Out) &&
-                 _types.TryGetComposite(rhs.Type, out var recordComp))
+        else
         {
+            // The call site's part: the Deconstruct the compiler chose must be the compiler-written one of a record, with
+            // one out parameter per target. The type's part is the verdict.
+            if (deconstructible is null ||
+                deconstruct is not { Name: "Deconstruct", IsImplicitlyDeclared: true, IsStatic: false, ReducedFrom: null, ContainingType.IsRecord: true } ||
+                deconstruct.Parameters.Length != parts.Length || !deconstruct.Parameters.All(p => p.RefKind == RefKind.Out))
+            {
+                throw new ContractLoweringException($"Deconstruction '{syntax}' {StructuralModel.NotModelledDeconstruct(deconstruct.ContainingType)}");
+            }
+            if (_structure.Classify(deconstructible).Deconstruct.Reason is { } verdictReason)
+            {
+                throw new ContractLoweringException($"Deconstruction '{syntax}' {verdictReason}");
+            }
+
             // The compiler's Deconstruct reads `this`: a null record throws NullReferenceException.
+            var recordComp = _types.TryGetComposite(rhs.Type, out var rc) ? rc! : throw new ContractLoweringException(
+                $"Deconstruction '{syntax}' {StructuralModel.NotModelledDeconstruct(deconstruct.ContainingType)}");
             CheckReceiverNotNull(rhs, valueOp, syntax, "Deconstruction", gamma, emitObligations);
             for (var i = 0; i < parts.Length; i++)
             {
+                // Each out parameter is the member of the same name, never the field at the same position.
                 var name = deconstruct.Parameters[i].Name;
-                var field = recordComp!.Fields.FirstOrDefault(f => f.Name == name) ??
+                var field = recordComp.Fields.FirstOrDefault(f => f.Name == name) ??
                     throw new ContractLoweringException(
                         $"Deconstruction '{syntax}' reads '{rhs.Type.Name}.{name}', which is not a stored field, so its value is not known here.");
                 parts[i] = new SmtTypedTerm($"({field.AccessorName} {rhs.Term})", field.Type);
             }
-        }
-        else
-        {
-            throw new ContractLoweringException(
-                $"Deconstruction '{syntax}' calls '{deconstruct.ContainingType?.Name}.Deconstruct', which is not modelled: only a tuple and a record's own Deconstruct are. Read the members instead.");
         }
 
         for (var i = 0; i < parts.Length; i++)
