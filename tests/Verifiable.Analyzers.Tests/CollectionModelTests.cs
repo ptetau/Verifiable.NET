@@ -252,4 +252,45 @@ public class CollectionModelTests
             }
             """));
     }
+
+    [Theory]
+    [InlineData("ImmutableList<int>", "ImmutableList<int>.Empty.Add(x)", "ImmutableList<int>.Empty.Add(x)")]
+    [InlineData("ImmutableList<int>", "[x]", "[x]")]
+    [InlineData("ImmutableList<int>", "ImmutableList.Create(x)", "ImmutableList.Create(x)")]
+    [InlineData("ImmutableDictionary<int, int>", "ImmutableDictionary<int, int>.Empty.Add(x, 1)", "ImmutableDictionary<int, int>.Empty.Add(x, 1)")]
+    [InlineData("ImmutableHashSet<int>", "ImmutableHashSet<int>.Empty.Add(x)", "ImmutableHashSet<int>.Empty.Add(x)")]
+    [InlineData("ImmutableHashSet<int>", "ImmutableHashSet<int>.Empty.Add(x)", "a.Add(x)")]
+    public async Task ImmutableCollections_InARecord_CompareByReference(string type, string first, string second)
+    {
+        // A record's == compares an immutable collection field by reference (#131): two collections built apart (or one
+        // that may be a new object, like a.Add(x) of an item already there) are not known to be equal.
+        var d = await RunAsync($$"""
+            public readonly record struct Box({{type}} Items);
+            public static bool Same(int x)
+            {
+                Spec.Ensures<bool>(r => r);
+                {{type}} a = {{first}};
+                {{type}} b = {{second}};
+                return new Box(a) == new Box(b);
+            }
+            """);
+        Assert.Contains(d, x => x.Id == "VER102" && x.GetMessage().Contains("Postcondition"));
+    }
+
+    [Fact]
+    public async Task ImmutableCollections_SameObject_IsEqual()
+    {
+        var d = await RunAsync("""
+            public readonly record struct Shelf(ImmutableList<int> Items, ImmutableDictionary<int, int> Prices, ImmutableHashSet<int> Tags, int Count);
+            public static bool Same(Shelf shelf, int n)
+            {
+                Spec.Ensures<bool>(r => r);
+                var moved = shelf with { Count = n };
+                return (moved with { Count = shelf.Count }) == shelf &&
+                       new Shelf(ImmutableList<int>.Empty, ImmutableDictionary<int, int>.Empty, ImmutableHashSet<int>.Empty, 0) ==
+                       new Shelf(ImmutableList<int>.Empty, ImmutableDictionary<int, int>.Empty, ImmutableHashSet<int>.Empty, 0);
+            }
+            """);
+        AssertProved(d);
+    }
 }

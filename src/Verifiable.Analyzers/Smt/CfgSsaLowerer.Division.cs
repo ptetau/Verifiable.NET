@@ -169,8 +169,13 @@ internal sealed partial class CfgSsaLowerer
         if (args.Count != 2 || !isWide || method.ReturnType is not INamedTypeSymbol { IsTupleType: true } tupleType ||
             !_types.TryGetComposite(tupleType, out var comp) || comp!.Fields.Count != 2)
         {
-            // The obligations are emitted; the result is an unconstrained value of the right type.
-            return false;
+            // The obligations are emitted. `DivRem(a, b, out r)` returns the quotient (its `out` argument is unknown after
+            // the call, like any other); any other form's result is an unconstrained value of its type (#131: it used
+            // to fall through to a helper call, which now refuses an unmodelled framework member).
+            result = SymbolEqualityComparer.Default.Equals(method.ReturnType, a.Type)
+                ? BindSsaValue("divrem_q", new SmtTypedTerm(q.Term, method.ReturnType))
+                : BindSsaValue("divrem", new SmtTypedTerm(_types.GetDefaultTerm(method.ReturnType), method.ReturnType), isFreshFreeSymbol: true);
+            return true;
         }
 
         var r = LowerIntegerDivision(BinaryOperatorKind.Remainder, lTerm, rTerm, sort, a.Type, gamma, loc, emitObligations);

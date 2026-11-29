@@ -331,7 +331,12 @@ internal static class InitializerProjection
         return false;
     }
 
-    private static bool IsPureStoredAssignableMember(ISymbol member, SmtCompositeInfo composite)
+    /// <summary>
+    /// A member an initializer (an object initializer, or <c>with</c>) may set by storing the value: a field, or a stored
+    /// property whose accessors are the compiler's (no hand-written <c>get</c>, <c>set</c> or <c>init</c> body, which may
+    /// store elsewhere or change the value, as <c>init =&gt; field = Math.Max(0, value)</c> does).
+    /// </summary>
+    internal static bool IsPureStoredAssignableMember(ISymbol member, SmtCompositeInfo composite)
     {
         if (!composite.Fields.Any(f => f.Name == member.Name))
         {

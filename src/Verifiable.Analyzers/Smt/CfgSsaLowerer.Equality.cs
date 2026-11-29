@@ -277,11 +277,17 @@ internal sealed partial class CfgSsaLowerer
         {
             return "ImmutableArray equality compares the underlying array references, not the elements; compare with SequenceEqual or lengths";
         }
+        if (original is "System.Collections.Immutable.ImmutableList<T>" or
+            "System.Collections.Immutable.ImmutableDictionary<TKey, TValue>" or "System.Collections.Immutable.ImmutableHashSet<T>")
+        {
+            // These compare by reference. Their model carries the object's identity (#131): every collection an operation
+            // builds gets a fresh one, so equality holds for the same object (a "board unchanged" postcondition that
+            // returns the board it was given) and is not known for two collections built apart with the same items.
+            return null;
+        }
         if (original.StartsWith("System.Collections.Immutable.", StringComparison.Ordinal))
         {
-            // Other immutable collections compare by reference too, but the existing models and samples treat them as
-            // values (a "board unchanged" postcondition); that is a known approximation, left as it was.
-            return null;
+            return $"'{named.Name}' is compared by reference, and the model does not hold its identity";
         }
 
         seen ??= new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);

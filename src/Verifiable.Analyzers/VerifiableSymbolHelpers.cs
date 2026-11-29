@@ -562,6 +562,100 @@ internal static class VerifiableSymbolHelpers
             "Ceiling" or "FusedMultiplyAdd" ||
         (method.Name == "Round" && method.Parameters.Length == 1);
 
+    /// <summary>
+    /// Whether <c>new T(...)</c> of a framework type is a construction the prover models (#131). Only these are: a
+    /// struct's <c>new S()</c> with no constructor of its own (every field zero), <c>new T?(v)</c>, <c>new ValueTuple&lt;...&gt;(...)</c>,
+    /// <c>new KeyValuePair&lt;K, V&gt;(k, v)</c> (neither can throw), and the calendar constructors listed in
+    /// <see cref="IsModelledCalendarConstructor"/>. Any other framework constructor may throw or compute a value the
+    /// prover does not know (<c>new string('a', 3)</c>, <c>new Guid(s)</c>, <c>new decimal(n)</c>), so it is refused.
+    /// A type outside the framework is not judged here.
+    /// </summary>
+    public static bool IsModelledFrameworkConstruction(ITypeSymbol type, IMethodSymbol? ctor)
+    {
+        if (!IsFrameworkNamespace(type))
+        {
+            return true;
+        }
+
+        if (type.IsValueType && (ctor is null || (ctor.IsImplicitlyDeclared && ctor.Parameters.Length == 0)))
+        {
+            return true;
+        }
+
+        if (ctor is null)
+        {
+            return false;
+        }
+
+        if (type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
+        {
+            return ctor.Parameters.Length == 1;
+        }
+
+        if (IsModelledTupleConstructor(type, ctor))
+        {
+            return true;
+        }
+
+        if (type.OriginalDefinition.ToDisplayString() == "System.Collections.Generic.KeyValuePair<TKey, TValue>")
+        {
+            return ctor.Parameters.Length == 2;
+        }
+
+        return IsModelledCalendarConstructor(type, ctor);
+    }
+
+    /// <summary><c>new ValueTuple&lt;T1, ..., Tn&gt;(item1, ..., itemn)</c> with up to seven items: it stores each argument in its field.</summary>
+    public static bool IsModelledTupleConstructor(ITypeSymbol type, IMethodSymbol ctor) =>
+        type is INamedTypeSymbol { IsTupleType: true } tuple &&
+        tuple.ContainingNamespace?.ToDisplayString() == "System" && tuple.Name == "ValueTuple" &&
+        tuple.TupleElements.Length == ctor.Parameters.Length && ctor.Parameters.Length <= 7 &&
+        ctor.Parameters.Select((p, i) => p.Name == "item" + (i + 1) && tuple.TupleElements[i].CorrespondingTupleField?.Name == "Item" + (i + 1)).All(ok => ok);
+
+    /// <summary>
+    /// The calendar constructors the lowerer models (see <c>CfgSsaLowerer.Calendar.cs</c>): <c>DateOnly(int, int, int)</c>,
+    /// <c>DateTime(long)</c>, <c>DateTime(int, int, int)</c>, <c>DateTime(int, int, int, int, int, int)</c>, <c>TimeSpan(long)</c>,
+    /// <c>TimeSpan(int, int, int)</c> and <c>TimeSpan(int, int, int, int)</c>. The date forms need constant arguments,
+    /// which the lowerer checks (VER101 otherwise).
+    /// </summary>
+    public static bool IsModelledCalendarConstructor(ITypeSymbol type, IMethodSymbol ctor)
+    {
+        var ps = ctor.Parameters;
+        bool AllInt() => ps.All(p => p.Type.SpecialType == SpecialType.System_Int32);
+        var oneLong = ps.Length == 1 && ps[0].Type.SpecialType == SpecialType.System_Int64;
+        return type.OriginalDefinition.ToDisplayString() switch
+        {
+            "System.DateOnly" => ps.Length == 3 && AllInt(),
+            "System.DateTime" => oneLong || (ps.Length is 3 or 6 && AllInt()),
+            "System.TimeSpan" => oneLong || (ps.Length is 3 or 4 && AllInt()),
+            _ => false
+        };
+    }
+
+    /// <summary>
+    /// Framework members that have no model of their own but cannot throw and return a value of their type for every
+    /// argument, listed by documentation ID (#131). A call to one is a fresh value of its return type (sound, but nothing
+    /// is known about it). Every other framework member without a model is refused by the prover (VER101).
+    /// </summary>
+    private static readonly HashSet<string> TotalUnmodelledFrameworkMembers = new(StringComparer.Ordinal)
+    {
+        "M:System.Object.#ctor",
+        "M:System.Char.IsDigit(System.Char)",
+        "M:System.Char.IsLetter(System.Char)",
+        "M:System.Char.IsWhiteSpace(System.Char)",
+    };
+
+    /// <summary>
+    /// Whether <paramref name="method"/> is a framework member (declared in metadata in a <c>System</c> or
+    /// <c>Microsoft</c> namespace) that the prover has no model for, so that a call would otherwise be an unchecked fresh
+    /// value (#131): not <c>[PureAxiom]</c> and not on the list of total members.
+    /// </summary>
+    public static bool IsUnmodelledFrameworkMember(IMethodSymbol method) =>
+        method.DeclaringSyntaxReferences.Length == 0 &&
+        method.ContainingType is { } containing && IsFrameworkNamespace(containing) &&
+        !HasAttribute(method, PureAxiomAttr) &&
+        !TotalUnmodelledFrameworkMembers.Contains(method.OriginalDefinition.GetDocumentationCommentId() ?? string.Empty);
+
     public static bool IsTrustedPureMethod(IMethodSymbol method)
     {
         if (HasAttribute(method, PureAxiomAttr))
@@ -628,10 +722,14 @@ internal static class VerifiableSymbolHelpers
         // trusting whole primitive types would also admit culture-sensitive and mutating APIs.
         if (method.IsStatic && (containingType.SpecialType switch
         {
-            SpecialType.System_Decimal => method.Name is "Abs" or "Min" or "Max" or "Clamp" or "Sign" or "Round" or "Truncate" or "Floor" or "Ceiling",
+            // decimal.Add, Subtract, Multiply, Divide and Remainder are the operators + - * / % (the lowerer models them so).
+            SpecialType.System_Decimal => method.Name is "Abs" or "Min" or "Max" or "Clamp" or "Sign" or "Round" or "Truncate" or "Floor" or "Ceiling" ||
+                (method.Name is "Add" or "Subtract" or "Multiply" or "Divide" or "Remainder" && method.Parameters.Length == 2 &&
+                 method.Parameters.All(p => p.Type.SpecialType == SpecialType.System_Decimal)),
             SpecialType.System_Int32 or SpecialType.System_Int64 or
                 SpecialType.System_UInt32 or SpecialType.System_UInt64 => method.Name is "Abs" or "Min" or "Max" or "Clamp" or "Sign",
-            SpecialType.System_Char => method.Name is "IsDigit" or "IsLetter" or "IsWhiteSpace",
+            // Only the char overloads: IsDigit(string, int) and friends throw for an index outside the string (#131).
+            SpecialType.System_Char => method.Name is "IsDigit" or "IsLetter" or "IsWhiteSpace" && method.Parameters.Length == 1,
             SpecialType.System_Double or SpecialType.System_Single => IsModeledFloatingPointStatic(method),
             _ => false
         }))

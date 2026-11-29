@@ -2072,7 +2072,7 @@ internal sealed partial class CfgSsaLowerer
 
             case IDeconstructionAssignmentOperation da:
                 var daRhs = LowerExpression(da.Value, gamma, env, emitObligations, inlineDepth);
-                AssignDeconstruction(da.Target, daRhs, env);
+                AssignDeconstruction(da.Target, daRhs, env, DeconstructionInfoOf(da), da.Value, da.Syntax, gamma, emitObligations);
                 return daRhs;
 
             case ICompoundAssignmentOperation ca:
@@ -3270,6 +3270,16 @@ internal sealed partial class CfgSsaLowerer
         return false;
     }
 
+    /// <summary>Refuses an assignment that runs a hand-written <c>set</c>/<c>init</c> body (or <c>get</c> body) of a stored property.</summary>
+    private static void ThrowIfHandWrittenAccessor(ISymbol member, SmtCompositeInfo comp, ITypeSymbol owner)
+    {
+        if (!InitializerProjection.IsPureStoredAssignableMember(member, comp))
+        {
+            throw new ContractLoweringException(
+                $"Assigning '{owner.Name}.{member.Name}' is not modelled: its accessor is hand-written, so it may not store the value as written. Make it an auto-property, or use a constructor.");
+        }
+    }
+
     private SmtTypedTerm LowerWithOperation(IWithOperation withOp, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
     {
         if (withOp.CloneMethod is not null && withOp.Type is INamedTypeSymbol { IsReferenceType: true } withType)
@@ -3292,8 +3302,20 @@ internal sealed partial class CfgSsaLowerer
                 if (init is ISimpleAssignmentOperation sa && sa.Target is IMemberReferenceOperation mr)
                 {
                     RefuseAccessorPrecondition(mr);
+                    // Keyed by member name below: a member that is not a stored field, or whose accessor is hand-written,
+                    // would have its write dropped or taken for a plain store (#131), as object initializers already refuse.
+                    if (!comp!.Fields.Any(f => f.Name == mr.Member.Name))
+                    {
+                        throw new ContractLoweringException(
+                            $"'with' assigning '{withOp.Type!.Name}.{mr.Member.Name}' is not modelled: it is not a stored field, so its accessor's effect is not known. Construct the new value instead.");
+                    }
+                    ThrowIfHandWrittenAccessor(mr.Member, comp, withOp.Type!);
                     var val = LowerExpression(sa.Value, gamma, env, emitObligations, inlineDepth);
                     overrides[mr.Member.Name] = _translator.ConvertTo(val, mr.Member is IPropertySymbol p ? p.Type : ((IFieldSymbol)mr.Member).Type);
+                }
+                else
+                {
+                    throw new ContractLoweringException($"Unsupported 'with' initializer '{init.Syntax}'.");
                 }
             }
         }
@@ -3341,6 +3363,25 @@ internal sealed partial class CfgSsaLowerer
         }
 
         var targetType = objCreate.Type!;
+        if (!VerifiableSymbolHelpers.IsModelledFrameworkConstruction(targetType, objCreate.Constructor))
+        {
+            // Before #131 such a construction was its type's default value (null for `new string('a', 3)`, 0 for
+            // `new decimal(n)`), with no check that it does not throw (`new Guid(s)`).
+            throw new ContractLoweringException(
+                $"'{objCreate.Syntax}' calls a framework constructor the prover does not model: it may throw, or build a value the prover cannot see. " +
+                "Modelled are a struct's `new S()`, `new T?(v)`, `new ValueTuple<...>(...)`, `new KeyValuePair<K, V>(k, v)` and the calendar constructors.");
+        }
+
+        if (objCreate.Constructor is { Parameters.Length: 1 } &&
+            targetType.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T &&
+            _types.TryGetNullableInfo(targetType, out _, out var newOptId, out var newPayload) &&
+            objCreate.Arguments.Length == 1)
+        {
+            // `new T?(v)` holds v (#131): it used to be the default, null.
+            var payload = _translator.ConvertTo(LowerExpression(objCreate.Arguments[0].Value, gamma, env, emitObligations, inlineDepth), newPayload!);
+            return new SmtTypedTerm($"(opt-some-{newOptId} {payload.Term})", targetType);
+        }
+
         if (!_types.TryGetComposite(targetType, out var comp))
         {
             return new SmtTypedTerm(_types.GetDefaultTerm(targetType), targetType);
@@ -3374,8 +3415,10 @@ internal sealed partial class CfgSsaLowerer
         }
 
         // Verifiable.Contracts' own types (positional record structs such as ContractViolation) keep their model.
+        // A ValueTuple constructor stores each argument in its field, so it binds them by name like a record (#131).
         var isForeign = objCreate.Constructor is { } fc && CrossAssemblyContractCache.IsForeign(_compilation, fc) &&
             !VerifiableSymbolHelpers.IsConstrainedStruct(targetType) &&
+            !VerifiableSymbolHelpers.IsModelledTupleConstructor(targetType, fc) &&
             targetType.ContainingNamespace?.ToDisplayString() != "Verifiable.Contracts";
         var argMap = ctorFields ?? new Dictionary<string, SmtTypedTerm>(StringComparer.OrdinalIgnoreCase);
         // With an explicit constructor body, LowerSourceConstructor has already bound the fields (and checked the
@@ -3594,6 +3637,12 @@ internal sealed partial class CfgSsaLowerer
         if (_types.TryGetSequenceInfo(t, out var seqSort, out var seqId, out var elemType, out var isImmArr))
         {
             var cur = new SmtTypedTerm(_types.GetEmptySequenceTerm(t), t);
+            // A collection expression builds a new list (#131: its identity is fresh, even when it has no items).
+            var identity = isImmArr ? null : NewCollectionIdentity();
+            if (identity is not null)
+            {
+                cur = new SmtTypedTerm(_types.BuildSequenceTerm(seqSort, $"(seq_elems_{seqId} {cur.Term})", "0", isImmArr, identity: identity), t);
+            }
             var concrete = new List<SmtTypedTerm>(colExpr.Elements.Length);
             var i = 0;
             foreach (var elemOp in colExpr.Elements)
@@ -3605,7 +3654,7 @@ internal sealed partial class CfgSsaLowerer
                 var ev = _translator.ConvertTo(LowerExpression(elemOp, gamma, env, emitObligations, inlineDepth), elemType!);
                 concrete.Add(ev);
                 cur = new SmtTypedTerm(
-                    _types.BuildSequenceTerm(seqSort, $"(store (seq_elems_{seqId} {cur.Term}) {i} {ev.Term})", (i + 1).ToString(CultureInfo.InvariantCulture), isImmArr, isDefault: false),
+                    _types.BuildSequenceTerm(seqSort, $"(store (seq_elems_{seqId} {cur.Term}) {i} {ev.Term})", (i + 1).ToString(CultureInfo.InvariantCulture), isImmArr, isDefault: false, identity: identity),
                     t);
                 i++;
             }
@@ -3718,13 +3767,15 @@ internal sealed partial class CfgSsaLowerer
             if (TryExtractImmutableCreateElements(inv, out var createOps))
             {
                 var cur = new SmtTypedTerm(_types.GetEmptySequenceTerm(method.ReturnType), method.ReturnType);
+                // Create with items builds a new list; with none it returns Empty, so an empty Create keeps Empty's identity.
+                var identity = createIsImmArr || createOps.Count == 0 ? null : NewCollectionIdentity();
                 var concrete = new List<SmtTypedTerm>(createOps.Count);
                 for (var i = 0; i < createOps.Count; i++)
                 {
                     var ev = _translator.ConvertTo(LowerExpression(createOps[i], gamma, env, emitObligations, inlineDepth), createElemType!);
                     concrete.Add(ev);
                     cur = new SmtTypedTerm(
-                        _types.BuildSequenceTerm(createSeqSort, $"(store (seq_elems_{createSeqId} {cur.Term}) {i} {ev.Term})", (i + 1).ToString(CultureInfo.InvariantCulture), createIsImmArr, isDefault: false),
+                        _types.BuildSequenceTerm(createSeqSort, $"(store (seq_elems_{createSeqId} {cur.Term}) {i} {ev.Term})", (i + 1).ToString(CultureInfo.InvariantCulture), createIsImmArr, isDefault: false, identity: identity),
                         method.ReturnType);
                 }
                 var bound = BindSsaValue("seqCreate", cur);
@@ -3758,6 +3809,15 @@ internal sealed partial class CfgSsaLowerer
             _types.TryGetNullableInfo(recvTerm.Type, out _, out var optId, out var payloadType))
         {
             return new SmtTypedTerm($"(ite {NullTest(recvTerm)} {ZeroValue(payloadType!, $"'{inv.Syntax}'").Term} (opt-val-{optId} {recvTerm.Term}))", payloadType!);
+        }
+
+        // The CFG for `x ??= v` on a nullable value type tests `x.HasValue` with a call of its getter (#131: it used to
+        // be an unknown bool; an unmodelled framework member is refused now).
+        if (recvTerm is not null && containing?.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T &&
+            method.Name == "get_HasValue" && inv.Arguments.Length == 0 &&
+            _types.TryGetNullableInfo(recvTerm.Type, out _, out _, out _))
+        {
+            return new SmtTypedTerm($"(not {NullTest(recvTerm)})", _compilation.GetSpecialType(SpecialType.System_Boolean));
         }
 
         var evaluated = new List<(int Ordinal, SmtTypedTerm Value)>(inv.Arguments.Length);
@@ -3882,7 +3942,7 @@ internal sealed partial class CfgSsaLowerer
                         $"(not (select (map_has_{dictId} {recvTerm.Term}) {k.Term}))");
                 }
                 var updated = new SmtTypedTerm(
-                    $"(mk-{mapSort} (store (map_data_{dictId} {recvTerm.Term}) {k.Term} {v.Term}) (store (map_has_{dictId} {recvTerm.Term}) {k.Term} true) (ite (select (map_has_{dictId} {recvTerm.Term}) {k.Term}) (map_count_{dictId} {recvTerm.Term}) (+ (map_count_{dictId} {recvTerm.Term}) 1)))",
+                    $"(mk-{mapSort} (store (map_data_{dictId} {recvTerm.Term}) {k.Term} {v.Term}) (store (map_has_{dictId} {recvTerm.Term}) {k.Term} true) (ite (select (map_has_{dictId} {recvTerm.Term}) {k.Term}) (map_count_{dictId} {recvTerm.Term}) (+ (map_count_{dictId} {recvTerm.Term}) 1)) {NewCollectionIdentity()})",
                     recvTerm.Type);
                 return BindSsaValue("dictAdd", updated);
             }
@@ -3892,7 +3952,7 @@ internal sealed partial class CfgSsaLowerer
                 var v = _translator.ConvertTo(argValues[1], vType!);
                 EmitDictionaryKeyNonNullObligation(k, $"Dictionary key must be non-null for '{inv.Syntax}'", loc, gamma, emitObligations);
                 var updated = new SmtTypedTerm(
-                    $"(mk-{mapSort} (store (map_data_{dictId} {recvTerm.Term}) {k.Term} {v.Term}) (store (map_has_{dictId} {recvTerm.Term}) {k.Term} true) (ite (select (map_has_{dictId} {recvTerm.Term}) {k.Term}) (map_count_{dictId} {recvTerm.Term}) (+ (map_count_{dictId} {recvTerm.Term}) 1)))",
+                    $"(mk-{mapSort} (store (map_data_{dictId} {recvTerm.Term}) {k.Term} {v.Term}) (store (map_has_{dictId} {recvTerm.Term}) {k.Term} true) (ite (select (map_has_{dictId} {recvTerm.Term}) {k.Term}) (map_count_{dictId} {recvTerm.Term}) (+ (map_count_{dictId} {recvTerm.Term}) 1)) {NewCollectionIdentity()})",
                     recvTerm.Type);
                 return BindSsaValue("dictSet", updated);
             }
@@ -3901,7 +3961,7 @@ internal sealed partial class CfgSsaLowerer
                 var k = _translator.ConvertTo(argValues[0], kType!);
                 EmitDictionaryKeyNonNullObligation(k, $"Dictionary key must be non-null for '{inv.Syntax}'", loc, gamma, emitObligations);
                 var updated = new SmtTypedTerm(
-                    $"(mk-{mapSort} (map_data_{dictId} {recvTerm.Term}) (store (map_has_{dictId} {recvTerm.Term}) {k.Term} false) (ite (select (map_has_{dictId} {recvTerm.Term}) {k.Term}) (- (map_count_{dictId} {recvTerm.Term}) 1) (map_count_{dictId} {recvTerm.Term})))",
+                    $"(mk-{mapSort} (map_data_{dictId} {recvTerm.Term}) (store (map_has_{dictId} {recvTerm.Term}) {k.Term} false) (ite (select (map_has_{dictId} {recvTerm.Term}) {k.Term}) (- (map_count_{dictId} {recvTerm.Term}) 1) (map_count_{dictId} {recvTerm.Term})) {NewCollectionIdentity()})",
                     recvTerm.Type);
                 return BindSsaValue("dictRem", updated);
             }
@@ -3918,7 +3978,7 @@ internal sealed partial class CfgSsaLowerer
                 }
                 var v = _translator.ConvertTo(argValues[0], seqElemType!);
                 var updated = new SmtTypedTerm(
-                    _types.BuildSequenceTerm(seqSort, $"(store (seq_elems_{seqId} {recvTerm.Term}) (seq_count_{seqId} {recvTerm.Term}) {v.Term})", $"(+ (seq_count_{seqId} {recvTerm.Term}) 1)", seqIsImmArr, isDefault: false),
+                    _types.BuildSequenceTerm(seqSort, $"(store (seq_elems_{seqId} {recvTerm.Term}) (seq_count_{seqId} {recvTerm.Term}) {v.Term})", $"(+ (seq_count_{seqId} {recvTerm.Term}) 1)", seqIsImmArr, isDefault: false, identity: seqIsImmArr ? null : NewCollectionIdentity()),
                     recvTerm.Type);
                 var bound = BindSsaValue("seqAdd", updated);
                 if (_knownConcreteSequences.TryGetValue(recvTerm.Term, out var prevElems))
@@ -3944,7 +4004,7 @@ internal sealed partial class CfgSsaLowerer
                         $"(and (>= {idxTerm} 0) (< {idxTerm} (seq_count_{seqId} {recvTerm.Term})))");
                 }
                 var updated = new SmtTypedTerm(
-                    _types.BuildSequenceTerm(seqSort, $"(store (seq_elems_{seqId} {recvTerm.Term}) {idxTerm} {v.Term})", $"(seq_count_{seqId} {recvTerm.Term})", seqIsImmArr, isDefault: false),
+                    _types.BuildSequenceTerm(seqSort, $"(store (seq_elems_{seqId} {recvTerm.Term}) {idxTerm} {v.Term})", $"(seq_count_{seqId} {recvTerm.Term})", seqIsImmArr, isDefault: false, identity: seqIsImmArr ? null : NewCollectionIdentity()),
                     recvTerm.Type);
                 return BindSsaValue("seqSet", updated);
             }
@@ -3962,7 +4022,7 @@ internal sealed partial class CfgSsaLowerer
                 }
                 var remElems = $"(lambda ((__ver_rm Int)) (ite (< __ver_rm {idxTerm}) (select (seq_elems_{seqId} {recvTerm.Term}) __ver_rm) (select (seq_elems_{seqId} {recvTerm.Term}) (+ __ver_rm 1))))";
                 var updated = new SmtTypedTerm(
-                    _types.BuildSequenceTerm(seqSort, remElems, $"(- (seq_count_{seqId} {recvTerm.Term}) 1)", seqIsImmArr, isDefault: false),
+                    _types.BuildSequenceTerm(seqSort, remElems, $"(- (seq_count_{seqId} {recvTerm.Term}) 1)", seqIsImmArr, isDefault: false, identity: seqIsImmArr ? null : NewCollectionIdentity()),
                     recvTerm.Type);
                 return BindSsaValue("seqRem", updated);
             }
@@ -3981,7 +4041,7 @@ internal sealed partial class CfgSsaLowerer
                 }
                 var insElems = $"(lambda ((__ver_ins Int)) (ite (< __ver_ins {idxTerm}) (select (seq_elems_{seqId} {recvTerm.Term}) __ver_ins) (ite (= __ver_ins {idxTerm}) {v.Term} (select (seq_elems_{seqId} {recvTerm.Term}) (- __ver_ins 1)))))";
                 var updated = new SmtTypedTerm(
-                    _types.BuildSequenceTerm(seqSort, insElems, $"(+ (seq_count_{seqId} {recvTerm.Term}) 1)", seqIsImmArr, isDefault: false),
+                    _types.BuildSequenceTerm(seqSort, insElems, $"(+ (seq_count_{seqId} {recvTerm.Term}) 1)", seqIsImmArr, isDefault: false, identity: seqIsImmArr ? null : NewCollectionIdentity()),
                     recvTerm.Type);
                 return BindSsaValue("seqIns", updated);
             }
@@ -4000,7 +4060,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 var v = _translator.ConvertTo(argValues[0], setElemType!);
                 var updated = new SmtTypedTerm(
-                    $"(mk-{setSort} (store (set_has_{setId} {recvTerm.Term}) {v.Term} true) (ite (select (set_has_{setId} {recvTerm.Term}) {v.Term}) (set_count_{setId} {recvTerm.Term}) (+ (set_count_{setId} {recvTerm.Term}) 1)))",
+                    $"(mk-{setSort} (store (set_has_{setId} {recvTerm.Term}) {v.Term} true) (ite (select (set_has_{setId} {recvTerm.Term}) {v.Term}) (set_count_{setId} {recvTerm.Term}) (+ (set_count_{setId} {recvTerm.Term}) 1)) {NewCollectionIdentity()})",
                     recvTerm.Type);
                 return BindSsaValue("setAdd", updated);
             }
@@ -4008,7 +4068,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 var v = _translator.ConvertTo(argValues[0], setElemType!);
                 var updated = new SmtTypedTerm(
-                    $"(mk-{setSort} (store (set_has_{setId} {recvTerm.Term}) {v.Term} false) (ite (select (set_has_{setId} {recvTerm.Term}) {v.Term}) (- (set_count_{setId} {recvTerm.Term}) 1) (set_count_{setId} {recvTerm.Term})))",
+                    $"(mk-{setSort} (store (set_has_{setId} {recvTerm.Term}) {v.Term} false) (ite (select (set_has_{setId} {recvTerm.Term}) {v.Term}) (- (set_count_{setId} {recvTerm.Term}) 1) (set_count_{setId} {recvTerm.Term})) {NewCollectionIdentity()})",
                     recvTerm.Type);
                 return BindSsaValue("setRem", updated);
             }
@@ -4186,6 +4246,22 @@ internal sealed partial class CfgSsaLowerer
     private SmtTypedTerm LowerHelperCall(IMethodSymbol method, SmtTypedTerm? receiver, IReadOnlyList<SmtTypedTerm> args,
         string gamma, Location loc, bool implementationCall, int inlineDepth)
     {
+        if (implementationCall && method.MethodKind == MethodKind.DelegateInvoke)
+        {
+            // The gatekeeper refuses delegate types (VER006); the prover cannot see the code a delegate runs either (#131).
+            throw new ContractLoweringException(
+                $"Calling the delegate '{method.ContainingType?.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}' runs code the prover cannot see: it may throw, or return anything.");
+        }
+
+        if (implementationCall && VerifiableSymbolHelpers.IsUnmodelledFrameworkMember(method))
+        {
+            // A framework member that reaches here has no model of its own: its result would be a fresh value with no
+            // check that the call does not throw (`char.IsDigit(s, i)` with a bad index, `Math.Round(x, 16)`) (#131).
+            throw new ContractLoweringException(
+                $"'{method.ContainingType?.Name}.{method.Name}' ({method.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)}) is a framework member the prover does not model: " +
+                "it may throw, or return a value the prover cannot see.");
+        }
+
         if (implementationCall)
         {
             CheckRecursiveCall(method, receiver, args, gamma, loc);
@@ -5218,6 +5294,9 @@ internal sealed partial class CfgSsaLowerer
                         throw new ContractLoweringException(
                             $"Assigning '{recv.Type.Name}.{mr.Member.Name}' is not modelled: it is not a stored field, so its accessor's effect is not known. Assign the field it stores, or use a constructor.");
                     }
+                    // A stored property with a hand-written `set` or `init` body (`init => field = ...`) does not store the
+                    // value as written (#131), so the assignment is not a plain store either.
+                    ThrowIfHandWrittenAccessor(mr.Member, comp, recv.Type);
 
                     var fieldTerms = new List<string>(comp.Fields.Count);
                     foreach (var f in comp.Fields)
@@ -5250,32 +5329,87 @@ internal sealed partial class CfgSsaLowerer
         _ => null
     };
 
-    private void AssignDeconstruction(IOperation target, SmtTypedTerm rhs, BlockEnv env)
+    /// <summary>The <c>Deconstruct</c> method (and those of nested parts) a deconstruction calls, as the compiler bound it.</summary>
+    private DeconstructionInfo DeconstructionInfoOf(IDeconstructionAssignmentOperation da)
+    {
+        var model = da.SemanticModel ??
+            (_compilation.ContainsSyntaxTree(da.Syntax.SyntaxTree) ? _compilation.GetSemanticModel(da.Syntax.SyntaxTree) : null);
+        return (model, da.Syntax) switch
+        {
+            ({ } m, AssignmentExpressionSyntax assignment) => m.GetDeconstructionInfo(assignment),
+            ({ } m, ForEachVariableStatementSyntax forEach) => m.GetDeconstructionInfo(forEach),
+            _ => throw new ContractLoweringException($"Deconstruction '{da.Syntax}' is not supported.")
+        };
+    }
+
+    /// <summary>
+    /// <c>(a, b) = value</c>: each target gets the part the <c>Deconstruct</c> the compiler chose gives it (#131). Only two
+    /// are modelled: a tuple's items, and a record's own (compiler-written) <c>Deconstruct</c>, which reads the member named
+    /// like each primary-constructor parameter, in the parameter order (a derived record's fields are stored base first,
+    /// so their order is not the parameters'). Any other <c>Deconstruct</c> (hand-written, an extension, a framework one
+    /// such as <c>DateOnly.Deconstruct</c>) is code the model does not follow, so it is refused.
+    /// </summary>
+    private void AssignDeconstruction(IOperation target, SmtTypedTerm rhs, BlockEnv env, DeconstructionInfo info, IOperation? valueOp,
+        SyntaxNode syntax, string gamma, bool emitObligations)
     {
         // `var (a, b) = ...` wraps the tuple of targets in a declaration expression.
         while (target is IDeclarationExpressionOperation { Expression: ITupleOperation inner })
             target = inner;
-        if (target is ITupleOperation tupleTarget && _types.TryGetComposite(rhs.Type, out var rhsComp))
+        if (target is not ITupleOperation tupleTarget)
         {
-            // A user-written Deconstruct can return the parts in any order, so the fields cannot be read directly;
-            // each target then gets an unconstrained value of its type.
-            var customDeconstruct = !rhs.Type.IsTupleType && rhs.Type.GetMembers("Deconstruct").OfType<IMethodSymbol>()
-                .Any(m => !m.IsImplicitlyDeclared);
-            for (var i = 0; i < tupleTarget.Elements.Length && i < rhsComp!.Fields.Count; i++)
+            throw new ContractLoweringException($"Deconstruction '{syntax}' is not supported.");
+        }
+
+        var parts = new SmtTypedTerm[tupleTarget.Elements.Length];
+        if (info.Method is not { } deconstruct)
+        {
+            // A tuple: its items, in order.
+            if (!rhs.Type.IsTupleType || !_types.TryGetComposite(rhs.Type, out var tupleComp) || tupleComp!.Fields.Count != parts.Length)
             {
-                var field = rhsComp.Fields[i];
-                var elemVal = customDeconstruct
-                    ? BindSsaValue("deconstructed", new SmtTypedTerm(_types.GetDefaultTerm(field.Type), field.Type), isFreshFreeSymbol: true)
-                    : new SmtTypedTerm($"({field.AccessorName} {rhs.Term})", field.Type);
-                var elemTarget = tupleTarget.Elements[i];
-                if (elemTarget is IDeclarationExpressionOperation de)
-                {
-                    AssignTarget(de.Expression, elemVal, env);
-                }
-                else
-                {
-                    AssignTarget(elemTarget, elemVal, env);
-                }
+                throw new ContractLoweringException($"Deconstruction '{syntax}' of '{rhs.Type.ToDisplayString()}' is not supported.");
+            }
+            for (var i = 0; i < parts.Length; i++)
+            {
+                parts[i] = new SmtTypedTerm($"({tupleComp.Fields[i].AccessorName} {rhs.Term})", tupleComp.Fields[i].Type);
+            }
+        }
+        else if (deconstruct is { Name: "Deconstruct", IsImplicitlyDeclared: true, IsStatic: false, ReducedFrom: null, ContainingType.IsRecord: true } &&
+                 deconstruct.Parameters.Length == parts.Length && deconstruct.Parameters.All(p => p.RefKind == RefKind.Out) &&
+                 _types.TryGetComposite(rhs.Type, out var recordComp))
+        {
+            // The compiler's Deconstruct reads `this`: a null record throws NullReferenceException.
+            CheckReceiverNotNull(rhs, valueOp, syntax, "Deconstruction", gamma, emitObligations);
+            for (var i = 0; i < parts.Length; i++)
+            {
+                var name = deconstruct.Parameters[i].Name;
+                var field = recordComp!.Fields.FirstOrDefault(f => f.Name == name) ??
+                    throw new ContractLoweringException(
+                        $"Deconstruction '{syntax}' reads '{rhs.Type.Name}.{name}', which is not a stored field, so its value is not known here.");
+                parts[i] = new SmtTypedTerm($"({field.AccessorName} {rhs.Term})", field.Type);
+            }
+        }
+        else
+        {
+            throw new ContractLoweringException(
+                $"Deconstruction '{syntax}' calls '{deconstruct.ContainingType?.Name}.Deconstruct', which is not modelled: only a tuple and a record's own Deconstruct are. Read the members instead.");
+        }
+
+        for (var i = 0; i < parts.Length; i++)
+        {
+            var elemTarget = tupleTarget.Elements[i];
+            if (elemTarget is IDeclarationExpressionOperation de)
+            {
+                elemTarget = de.Expression;
+            }
+            if (elemTarget is ITupleOperation)
+            {
+                // `var ((a, b), c) = ...`: the part is deconstructed in turn.
+                var nested = i < info.Nested.Length ? info.Nested[i] : default;
+                AssignDeconstruction(elemTarget, parts[i], env, nested, null, syntax, gamma, emitObligations);
+            }
+            else
+            {
+                AssignTarget(elemTarget, parts[i], env);
             }
         }
     }
@@ -5307,6 +5441,24 @@ internal sealed partial class CfgSsaLowerer
             if (_trustedContainers.Contains(value.Term)) _trustedContainers.Add(name);
         }
         return new SmtTypedTerm(name, value.Type);
+    }
+
+    /// <summary>
+    /// A fresh identity for an <c>ImmutableList</c>, <c>ImmutableDictionary</c> or <c>ImmutableHashSet</c> an operation
+    /// builds (#131). <c>==</c> and a record's <c>Equals</c> compare these collections by reference, and the identity is
+    /// part of the value, so two collections built apart are not known to be equal even with the same items. It is
+    /// unconstrained, not new: .NET returns the receiver itself from some operations that change nothing.
+    /// </summary>
+    private string NewCollectionIdentity()
+    {
+        if (_inQuantifierDepth > 0)
+        {
+            throw new ContractLoweringException("Building an immutable list, dictionary or set inside a quantified LINQ predicate is not supported.");
+        }
+
+        var name = $"ssa_{++_ssaCounter}_cid";
+        _decls.Add($"(declare-const {name} Int)");
+        return name;
     }
 
     private string GetOrDeclareNullRefTerm(ITypeSymbol type)
