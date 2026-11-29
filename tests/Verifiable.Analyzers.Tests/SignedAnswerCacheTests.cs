@@ -204,12 +204,12 @@ public sealed class SignedAnswerCacheTests : IDisposable
         Assert.Equal(SmtStatus.Unsat, loaded!.Status);
 
         // On Windows a deleted file stays listed until every open handle on it closes (a virus scanner or indexer
-        // may still be reading a fresh temp file), so a temp file whose delete succeeded can show up for a moment.
-        // Wait for those to clear; a temp file that is really left behind still fails the test. Windows Defender on a
-        // loaded CI runner held files past the cache's own 1.4 s delete retries and the 5 s this test used to wait,
-        // so Windows gets 30 s. (A temp file the cache could not delete is also swept as stale on a later open.)
+        // may still be reading a fresh temp file), and a file Defender still holds cannot be deleted yet; the cache
+        // retries for 1.4 s and then keeps trying in the background for 30 s more. Wait for those to clear; a temp
+        // file that is really left behind still fails the test. (One the cache never manages to delete is also swept
+        // as stale on a later open.)
         var left = Directory.GetFiles(_dir, "*.tmp");
-        var budgetMs = OperatingSystem.IsWindows() ? 30000 : 5000;
+        var budgetMs = OperatingSystem.IsWindows() ? 35000 : 5000;
         for (var waited = 0; left.Length > 0 && waited < budgetMs; waited += 100)
         {
             System.Threading.Thread.Sleep(100);
