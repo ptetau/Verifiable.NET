@@ -228,8 +228,8 @@ public sealed class QueryTests
 
     [Theory]
     [InlineData("x >= 0", 0)]
-    [InlineData("true", 2)]
-    [InlineData("Rules.Checked(x) >= 0", 2)]
+    [InlineData("true", 1)]
+    [InlineData("Rules.Checked(x) >= 0", 1)]
     public void QueryHelperPreconditionCannotBeProvedByTheAssumptionItGuards(string assume, int expected)
     {
         const string source = """
@@ -243,7 +243,8 @@ public sealed class QueryTests
         var (code, stdout, stderr) = RunCli(["ask", "--stdin", "--target", "Rules.Keep",
             "--assert", "result == Rules.Checked(x)", "--assume", assume], source);
         Assert.True(code == expected, stdout + stderr);
-        if (expected == 2) Assert.Contains("call precondition", stdout + stderr);
+        // Z3 finds an x < 0 for which the claim calls Rules.Checked with its precondition false: refuted (#112).
+        if (expected == 1) Assert.Contains("precondition does not hold", stdout + stderr);
     }
 
     [Fact]
@@ -417,7 +418,7 @@ public sealed class QueryTests
     }
 
     [Fact]
-    public void CheckedEnumCastOverflow_MakesQueryInconclusiveInsteadOfProving()
+    public void CheckedEnumCastOverflow_RefutesTheQueryInsteadOfProvingIt()
     {
         const string source = """
             using Verifiable.Contracts;
@@ -436,7 +437,8 @@ public sealed class QueryTests
             "--assert", "result == (ByteEnum)2"
         ], source);
 
-        Assert.Equal(2, code);
+        // n == 258 does not fit in a byte, so the checked cast throws: refuted (#112), not undecided.
+        Assert.Equal(1, code);
         Assert.Contains("Checked cast", stdout + stderr);
     }
 

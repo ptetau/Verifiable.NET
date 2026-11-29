@@ -109,6 +109,26 @@ public sealed class ScopedCheckTests
     }
 
     [Fact]
+    public void ScopedCheck_IsNotReportedAsAWeakenedBuild()
+    {
+        // A build that sets <VerifiableScope> gets VER107 (#110); `check --target` and `check --clause` narrow one
+        // query and say so in their output, so they must not.
+        var file = Temp(TwoBrokenMethods
+            .Replace("r > price", "r >= price")
+            .Replace("\"Tax always raises the price.\"", "\"Tax always raises the price.\", clause: \"T1\""));
+
+        var target = Json("check", "--file", file, "--target", "Shop.Tax");
+        var clause = Json("check", "--file", file, "--clause", "T1");
+
+        foreach (var (code, root) in new[] { target, clause })
+        {
+            Assert.Equal(0, code);
+            Assert.Equal("proved", root.GetProperty("status").GetString());
+            Assert.DoesNotContain(root.GetProperty("diagnostics").EnumerateArray(), d => d.GetProperty("rule").GetString() == "VER107");
+        }
+    }
+
+    [Fact]
     public void TargetedCheck_OfAProvedMethodPasses()
     {
         var file = Temp(TwoBrokenMethods.Replace("r > price", "r >= price"));

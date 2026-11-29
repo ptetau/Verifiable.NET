@@ -424,6 +424,97 @@ public sealed class ProofSuppressionAuditorTests
         Assert.Contains(Audits(withVerifiedFile), d => FirstLine(d).Contains("VER104 in Proved.cs.", StringComparison.Ordinal));
     }
 
+    // ---- VerifiableScope: a build that proves only some methods (#110) ----
+
+    private const string ScopedProject = """
+        using Verifiable.Contracts;
+        [Verifiable] public static class Ledger
+        {
+            public static int Grow(int x) { Spec.Ensures<int>(r => r > x, "grows"); return x; }
+        }
+        [Verifiable] public static class Other
+        {
+            public static int Same(int x) { Spec.Ensures<int>(r => r == x, "same"); return x; }
+        }
+        """;
+
+    [Fact]
+    public async Task VerifiableScope_SkipsTheProofsOutsideIt_AndIsReported()
+    {
+        var diagnostics = await RunAsync(
+            ScopedProject,
+            properties: new Dictionary<string, string> { ["VerifiableScope"] = "Other" },
+            prove: true);
+
+        // The false contract in Ledger is outside the scope, so it is not proved: no VER102.
+        Assert.DoesNotContain(diagnostics, d => d.Id == "VER102");
+        var audit = Assert.Single(Audits(diagnostics));
+        Assert.Equal(DiagnosticSeverity.Error, audit.Severity);
+        Assert.Equal(Location.None, audit.Location);
+        Assert.Contains("VerifiableScope", FirstLine(audit));
+        Assert.Contains("`Other`", FirstLine(audit));
+    }
+
+    [Fact]
+    public async Task VerifiableScope_UnderVerifiableAllowWeakenedProofs_IsAWarning()
+    {
+        var diagnostics = await RunAsync(
+            ScopedProject,
+            properties: new Dictionary<string, string>
+            {
+                ["VerifiableScope"] = "Other;Ledger.Grow",
+                ["VerifiableAllowWeakenedProofs"] = "true"
+            });
+
+        var audit = Assert.Single(Audits(diagnostics));
+        Assert.Equal(DiagnosticSeverity.Warning, audit.Severity);
+        Assert.Contains("`Other;Ledger.Grow`", FirstLine(audit));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("  ")]
+    [InlineData(";")]
+    public async Task VerifiableScope_Empty_IsNotReported_AndProvesEverything(string value)
+    {
+        // CompilerVisibleProperty passes an unset property as an empty value.
+        var diagnostics = await RunAsync(
+            ScopedProject,
+            properties: new Dictionary<string, string> { ["VerifiableScope"] = value },
+            prove: true);
+
+        Assert.Empty(Audits(diagnostics));
+        Assert.Contains(diagnostics, d => d.Id == "VER102");
+    }
+
+    [Fact]
+    public async Task VerifiableScope_InAProjectWithoutVerifiableCode_IsNotReported()
+    {
+        var diagnostics = await RunAsync(
+            PlainCode,
+            properties: new Dictionary<string, string> { ["VerifiableScope"] = "Helpers" });
+
+        Assert.Empty(Audits(diagnostics));
+    }
+
+    [Fact]
+    public async Task ExplicitQueryScope_ProvesOnlyItsMethods_AndIsNotReported()
+    {
+        // `verifiable-query check --target` passes its scope to the analyzer directly, not as a build property: it
+        // narrows one query and says so in its output, so it is not a weakened build.
+        var diagnostics = await AnalyzerConfigTestHarness.AnalyzeAsync(
+            [("Ledger.cs", ScopedProject)], null, null, null,
+            new ProofSuppressionAuditor(), new VerifiableSmtAnalyzer(["Other"]));
+
+        Assert.DoesNotContain(diagnostics, d => d.Id == "VER102");
+        Assert.Empty(Audits(diagnostics));
+
+        var widened = await AnalyzerConfigTestHarness.AnalyzeAsync(
+            [("Ledger.cs", ScopedProject)], null, null, null,
+            new ProofSuppressionAuditor(), new VerifiableSmtAnalyzer(["Ledger"]));
+        Assert.Contains(widened, d => d.Id == "VER102");
+    }
+
     // ---- the missing-Z3 opt-out ----
 
     [Fact]

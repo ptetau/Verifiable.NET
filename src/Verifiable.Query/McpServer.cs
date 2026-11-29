@@ -16,8 +16,8 @@ internal static class McpServer
 {
     public const string ProtocolVersion = "2025-06-18";
 
-    /// <summary>Commands that only make sense from a shell.</summary>
-    private static readonly HashSet<string> Excluded = new(StringComparer.Ordinal) { "build" };
+    /// <summary>Commands that only make sense from a shell, and <c>mcp</c> itself (the server is already running).</summary>
+    private static readonly HashSet<string> Excluded = new(StringComparer.Ordinal) { "build", "mcp" };
 
     /// <summary>Options an MCP client cannot use (stdin is the protocol channel; colour is for people).</summary>
     private static readonly HashSet<string> ExcludedOptions = new(StringComparer.Ordinal) { "--stdin", "--format", "--color", "--verbose" };
@@ -80,7 +80,7 @@ internal static class McpServer
                     w.WriteEndObject();
                     w.WriteStartObject("serverInfo");
                     w.WriteString("name", "verifiable-query");
-                    w.WriteString("version", "0.1.0");
+                    w.WriteString("version", Program.ToolVersion());
                     w.WriteEndObject();
                     w.WriteString("instructions", "Verifiable.NET checks. Every tool returns the same JSON as `verifiable-query <command> --format json`; `status` and `exitCode` mean the same on every tool (0 proved, 1 refuted, 2 undecided, 3 input_error, 4 tool_missing). Call `describe` for every command and `explain` for any rule.");
                 });
@@ -103,7 +103,7 @@ internal static class McpServer
         {
             w.WriteStartObject();
             w.WriteString("name", c.Name);
-            w.WriteString("description", $"{c.Summary} Returns the `{AgentOutput.SchemaId(c.Schema)}` JSON document.");
+            w.WriteString("description", $"{c.Summary} Returns the `{AgentOutput.SchemaId(c.Schema!)}` JSON document.");
             w.WriteStartObject("inputSchema");
             w.WriteString("type", "object");
             w.WriteStartObject("properties");

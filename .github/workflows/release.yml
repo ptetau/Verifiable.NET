@@ -7,11 +7,11 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'NuGet package version (e.g. 0.2.0). Defaults to tag or 0.1.0.'
+        description: 'NuGet package version (e.g. 0.5.0). Defaults to the tag, or to VersionPrefix in Directory.Build.props.'
         required: false
         type: string
       publish_nuget:
-        description: 'Push Verifiable.Z3 and Verifiable.NET to NuGet.org via Trusted Publishing'
+        description: 'Push Verifiable.Z3, Verifiable.NET and the Verifiable.Query tool to NuGet.org via Trusted Publishing'
         required: false
         default: true
         type: boolean
@@ -104,7 +104,7 @@ jobs:
           elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
             PKG_VER="${GITHUB_REF_NAME#v}"
           else
-            PKG_VER="0.1.0"
+            PKG_VER="$(sed -n 's|.*<VersionPrefix>\(.*\)</VersionPrefix>.*|\1|p' Directory.Build.props)"
           fi
           echo "package_version=$PKG_VER" >> "$GITHUB_OUTPUT"
           echo "Resolved NuGet package version: $PKG_VER"
@@ -173,6 +173,33 @@ jobs:
             rm -rf "$TMP"
           done
 
+      - name: Smoke Test the verifiable-query Tool Package
+        env:
+          PKG_VER: ${{ steps.version.outputs.package_version }}
+        run: |
+          set -euo pipefail
+          FEED="$PWD/artifacts/nupkg"
+          TOOLS="$(mktemp -d)"
+          dotnet tool install Verifiable.Query --version "$PKG_VER" --tool-path "$TOOLS" --add-source "$FEED"
+          test "$("$TOOLS/verifiable-query" --version)" = "$PKG_VER"
+          SRC="$(mktemp -d)"
+          cat > "$SRC/Calc.cs" <<'EOF'
+          using Verifiable.Contracts;
+          [Verifiable]
+          public static class Calc
+          {
+              public static int Inc(int x)
+              {
+                  Spec.Requires(x >= 0 && x < 100, "Small.");
+                  Spec.Ensures<int>(r => r == x + 1, "Adds one.");
+                  return x + 1;
+              }
+          }
+          EOF
+          "$TOOLS/verifiable-query" describe --format json > /dev/null
+          "$TOOLS/verifiable-query" list --file "$SRC/Calc.cs" --format json > /dev/null
+          rm -rf "$TOOLS" "$SRC"
+
       - name: Upload NuGet Artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -201,7 +228,7 @@ jobs:
         with:
           user: ${{ inputs.nuget_user || vars.NUGET_USER || secrets.NUGET_USER }}
 
-      - name: Publish Verifiable.Z3 and Verifiable.NET to NuGet.org
+      - name: Publish Verifiable.Z3, Verifiable.NET and the Verifiable.Query tool to NuGet.org
         if: github.event_name == 'push' || inputs.publish_nuget
         env:
           PKG_VER: ${{ steps.version.outputs.package_version }}
@@ -212,7 +239,7 @@ jobs:
             echo "::error::NUGET_USER (for NuGet Trusted Publishing) is not configured."
             exit 1
           fi
-          for id in Verifiable.Z3 Verifiable.NET; do
+          for id in Verifiable.Z3 Verifiable.NET Verifiable.Query; do
             pkg="artifacts/nupkg/${id}.${PKG_VER}.nupkg"
             echo "==> Pushing $pkg"
             dotnet nuget push "$pkg" \
