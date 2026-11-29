@@ -18,6 +18,31 @@ internal sealed partial class CfgSsaLowerer
     /// <summary>When set, validity obligations are reported as preconditions of a call argument.</summary>
     private string? _validityBoundary;
 
+    /// <summary>When set, added to the description of a validity obligation (which keeps its kind).</summary>
+    private string? _validityNote;
+
+    /// <summary>The variables each loop carries round that have type rules, by loop header: checked on every back edge.</summary>
+    private readonly Dictionary<Microsoft.CodeAnalysis.FlowAnalysis.BasicBlock, List<ISymbol>> _loopCarriedRuleVars = new();
+
+    /// <summary>
+    /// A loop assumes at its head that every value it carries round keeps its type's rules (they are its implicit
+    /// invariant), so each one must have them on entry and after every pass (#145). Before, a local set in the loop to
+    /// a value nobody checked (<c>a = new Account(x)</c>) was assumed valid at the head.
+    /// </summary>
+    private void EmitLoopCarriedValidity(ISymbol sym, SmtTypedTerm value, string gamma, Location loc, string when)
+    {
+        var prevNote = _validityNote;
+        _validityNote = $"'{sym.Name}' is carried round the loop, which assumes it keeps the rules of '{value.Type.Name}', {when}";
+        try
+        {
+            EmitValueInvariantObligations(value, gamma, loc);
+        }
+        finally
+        {
+            _validityNote = prevNote;
+        }
+    }
+
     /// <summary>While non-empty, assertions are wrapped as universally quantified over these Int variables.</summary>
     private readonly List<string> _assertionBinders = new();
 
@@ -226,7 +251,7 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private void EmitSequenceElementAssumptions(SmtTypedTerm seq, int seqId, ITypeSymbol elemType, string? guardCond, Location loc)
     {
-        if (!HasValidityRule(elemType)) return;
+        if (!(HasValidityRule(elemType) || IsAnnotatedNonNullReference(elemType))) return;
         var idx = $"__ver_va_{++_quantifierCounter}";
         var inRange = $"(and (>= {idx} 0) (< {idx} (seq_count_{seqId} {seq.Term})))";
         EmitQuantifiedAssumptions(seq, idx, "Int",
@@ -318,6 +343,10 @@ internal sealed partial class CfgSsaLowerer
         {
             kind = "Precondition";
             description = $"{description} ({_validityBoundary})";
+        }
+        else if (_validityNote is not null)
+        {
+            description = $"{description} ({_validityNote})";
         }
 
         AddObligation(kind, description, location, gamma, goalTerm, reason,

@@ -355,9 +355,17 @@ internal sealed partial class CfgSsaLowerer
             return false;
         }
 
-        if (cur.Type is not null && _types.TryGetSequenceInfo(cur.Type, out _, out var seqId, out var elemType, out _))
+        if (cur.Type is not null && (IsOpenSequenceInterface(cur.Type) || _types.TryGetSequenceInfo(cur.Type, out _, out _, out _, out _)))
         {
             var baseSeq = LowerExpression(cur, gamma, env, emitObligations, inlineDepth);
+            // Seen only through IReadOnlyList<T> or IImmutableList<T>, the source may be any implementation (#152).
+            ThrowIfOpenSequence(baseSeq.Type, $"The query over '{cur.Syntax}'");
+            // Enumerable's methods throw ArgumentNullException for a null source (#152).
+            CheckSourceNotNull(cur, baseSeq, gamma, $"The query over '{cur.Syntax}'", emitObligations);
+            if (!_types.TryGetSequenceInfo(baseSeq.Type, out _, out var seqId, out var elemType, out _))
+            {
+                return false;
+            }
             EmitImmutableArrayNonDefaultObligation(baseSeq, $"ImmutableArray must not be default before LINQ query '{op.Syntax}'", op.Syntax.GetLocation(), gamma);
             var countTerm = $"(seq_count_{seqId} {baseSeq.Term})";
             pipeline = new SequencePipeline(
@@ -439,6 +447,8 @@ internal sealed partial class CfgSsaLowerer
             throw new ContractLoweringException(
                 $"GroupBy key type '{sampleKey.Type.Name}' uses reference equality and is not supported in SMT.");
         }
+        // The groups are formed with EqualityComparer<TKey>.Default, so the keys must be compared as it compares them (#152).
+        ThrowIfKeyEqualityUnmodeled(sampleKey.Type, $"GroupBy with key '{kBody!.Syntax}'", groupBy: true);
 
         // GroupBy(...).Any() with no predicate <=> source has at least one matching element
         if (!isAll && groupPredOp is null)
@@ -467,7 +477,8 @@ internal sealed partial class CfgSsaLowerer
         var (kI, _) = LowerLambdaInQuantifier(kParam!, kBody!, pipe.ElementAt(iVar), gamma, env, inlineDepth);
         var (kJ, _) = LowerLambdaInQuantifier(kParam!, kBody!, pipe.ElementAt(jVar), gamma, env, inlineDepth);
         var (kl, kr, _) = _translator.UnifyForComparison(kI, kJ);
-        var keyEq = $"(= {kl} {kr})";
+        // A DateTimeOffset key is equal by instant, whatever its offset (#152).
+        var keyEq = SymbolEqualityComparer.Default.Equals(kI.Type, kJ.Type) ? EqualityTerm(kl, kr, kI.Type) : $"(= {kl} {kr})";
 
         string formula;
         if (!isAll && predKind == GroupCountPredicateKind.CountGreaterThanOne)

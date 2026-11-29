@@ -400,10 +400,13 @@ internal sealed partial class CfgSsaLowerer
         }
 
         var sequence = LowerExpression(instance, gamma, env, emitObligations, inlineDepth);
+        ThrowIfOpenSequence(sequence.Type, $"'foreach' over '{instance.Syntax}'");
         if (!_types.TryGetSequenceInfo(sequence.Type, out _, out var seqId, out var elemType, out var isImmArr))
         {
             return false;
         }
+        // GetEnumerator on a null collection throws (#152).
+        CheckSourceNotNull(instance, sequence, gamma, $"'foreach' over '{instance.Syntax}'", emitObligations);
 
         if (isImmArr)
         {
@@ -450,7 +453,7 @@ internal sealed partial class CfgSsaLowerer
         var item = $"(- {index.Term} 1)";
         var inRange = $"(and (>= {item} 0) (< {item} (seq_count_{enumerator.SequenceId} {enumerator.Sequence.Term})))";
         var element = new SmtTypedTerm($"(select (seq_elems_{enumerator.SequenceId} {enumerator.Sequence.Term}) {item})", enumerator.ElementType);
-        EmitOnDemandElementAssumptions(inRange, element, propRef.Syntax.GetLocation());
+        EmitElementAssumptionsIfTrusted(enumerator.Sequence, inRange, element, propRef.Syntax.GetLocation());
         result = element;
         return true;
     }

@@ -97,10 +97,9 @@ internal static class InitializerProjection
                     if (id.Parent is MemberAccessExpressionSyntax ma && ma.Name == id) continue;
                     if (id.Parent is MemberBindingExpressionSyntax) continue;
                     if (id.Parent is NameColonSyntax || id.Parent is NameEqualsSyntax) continue;
-                    // An initializer reads the parameter at construction time, not through a stored capture.
-                    var inInitializer = id.Ancestors().TakeWhile(a => a is not MemberDeclarationSyntax)
-                        .Any(a => a is EqualsValueClauseSyntax);
-                    if (!inInitializer) isCaptured = true;
+                    // A field or property initializer reads the parameter at construction time, not through a stored
+                    // capture; a local's initializer in a member body (`int copy = x;`) does capture it (#152).
+                    if (!IsInMemberInitializer(id)) isCaptured = true;
                     if (id.Parent is AssignmentExpressionSyntax asg && asg.Left == id ||
                         id.Parent is PrefixUnaryExpressionSyntax { RawKind: (int)Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreIncrementExpression or (int)Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreDecrementExpression } ||
                         id.Parent is PostfixUnaryExpressionSyntax ||
@@ -115,6 +114,17 @@ internal static class InitializerProjection
         }
         return (captured, anyMutated);
     }
+
+    /// <summary>
+    /// True when <paramref name="node"/> is inside the initializer of a field or property (<c>int A = x;</c>,
+    /// <c>int B { get; } = x;</c>), which runs as part of the constructor. The initializer of a local in a member body
+    /// is not one: it runs when the member does.
+    /// </summary>
+    internal static bool IsInMemberInitializer(SyntaxNode node) =>
+        node.Ancestors().TakeWhile(a => a is not MemberDeclarationSyntax || a is BaseFieldDeclarationSyntax or PropertyDeclarationSyntax)
+            .OfType<EqualsValueClauseSyntax>()
+            .Any(e => e.Parent is PropertyDeclarationSyntax ||
+                      e.Parent is VariableDeclaratorSyntax { Parent: VariableDeclarationSyntax { Parent: BaseFieldDeclarationSyntax } });
 
     /// <summary>
     /// Returns true if an object creation can be modeled purely as a field projection

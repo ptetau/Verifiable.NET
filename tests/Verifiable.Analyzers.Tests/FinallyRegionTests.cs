@@ -155,11 +155,25 @@ public class FinallyRegionTests
     }
 
     [Theory]
-    [InlineData("IReadOnlyList<int>")]
     [InlineData("ImmutableList<int>")]
     public async Task AForeachDisposesItsEnumeratorWithoutChangingTheProof(string type)
     {
-        var diags = await Run(Lease + $$"""
+        var diags = await Run(ForeachCount(type));
+        AssertNoErrors(diags);
+    }
+
+    // An IReadOnlyList<T> known only through the interface may be any implementation, so the prover does not read it
+    // (#152): the same loop is refused for that reason, not for its enumerator's Dispose.
+    [Fact]
+    public async Task AForeachOverAnIReadOnlyList_IsRefusedAsAnOpenImplementation()
+    {
+        var diags = await Run(ForeachCount("IReadOnlyList<int>"));
+        Assert.Contains(diags, d => d.Id == "VER101" && d.GetMessage().Contains("may be any implementation"));
+        Assert.DoesNotContain(diags, d => d.Id == "AD0001");
+    }
+
+    private static string ForeachCount(string type) =>
+        Lease + $$"""
             [Verifiable] public static class C
             {
                 public static int Count({{type}} xs)
@@ -175,7 +189,5 @@ public class FinallyRegionTests
                     return c;
                 }
             }
-            """);
-        AssertNoErrors(diags);
-    }
+            """;
 }
