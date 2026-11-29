@@ -19,16 +19,17 @@ namespace Verifiable.Analyzers.Smt;
 /// IEEE comparisons (false when either side is NaN; <c>-0.0 == 0.0</c>).
 /// </para>
 /// <para>
-/// <c>decimal</c> stays an exact rational, but the result of <c>*</c> and <c>/</c> is not the exact result: .NET rounds
-/// it to what 96 bits and a scale of at most 28 hold (so <c>1e-20m * 1e-20m</c> is <c>0m</c>, and <c>1m / 3m * 3m</c> is
-/// not <c>1m</c>). A product of decimals of known size and scale (literals, converted integers) that certainly fits is
-/// exact. Otherwise the result is a function of the exact result, one per operation, about which only facts that hold
+/// <c>decimal</c> stays a rational, but the result of <c>+</c>, <c>-</c>, <c>*</c> and <c>/</c> is not the exact result:
+/// .NET rounds it to what 96 bits and a scale of at most 28 hold (so <c>1e-20m * 1e-20m</c> is <c>0m</c>,
+/// <c>1m / 3m * 3m</c> is not <c>1m</c>, and <c>1e10m + 1e-28m</c> is <c>1e10m</c>, #163). A result of operands of known
+/// size and scale (literals, converted integers, values a precondition fixes to <c>d</c> places) that certainly fits is
+/// exact (see <see cref="TryGetDecimalShape"/>). Otherwise the result is a fresh value about which only facts that hold
 /// for every real value are stated: rounding is monotone (for two results of one operation, and against every decimal,
-/// since a decimal is a point of every coarser grid), so the result never crosses zero, an operand or an integer (it
-/// lies between the floor and the ceiling of the exact result). The same exact result always rounds the same way, so a
-/// contract that repeats the code's expression still matches it. Bounds on the size of the error are not stated: they
-/// made Z3 far slower and were rarely needed. <c>+</c> and <c>-</c> stay exact, which is wrong only when the result
-/// needs more than 28-29 significant digits (see docs/trusted-core.md).
+/// since a decimal is a point of every coarser grid), so the result never crosses zero, an operand, or a decimal the
+/// method compares; <c>*</c> and <c>/</c> stay between the floor and the ceiling of the exact result, <c>+</c> and
+/// <c>-</c> within 0.5 of it. The same exact result always rounds the same way, so a contract that repeats the code's
+/// expression still matches it. See docs/trusted-core.md, and scripts/probes/DecimalRounding, which checks all of this
+/// against the runtime.
 /// </para>
 /// </remarks>
 internal sealed partial class CfgSsaLowerer
@@ -132,8 +133,9 @@ internal sealed partial class CfgSsaLowerer
     }
 
     /// <summary>
-    /// What is known of a decimal term without the solver: at most <c>Scale</c> decimal places, and at most <c>Bound</c>
-    /// in size. Known for literals, converted integers, and the exact + - * of those.
+    /// What is known of a decimal term without the solver: a multiple of <c>10^-Scale</c>, and at most <c>Bound</c> in
+    /// size. Known for literals, converted integers, the exact + - * of those, rounding them, exact decimal sums, and
+    /// values a precondition fixes (see <see cref="RecordDecimalShapesFromPremise"/>).
     /// </summary>
     private readonly Dictionary<string, (int Scale, BigInteger Bound)> _decimalShapes = new(StringComparer.Ordinal);
 
@@ -144,9 +146,8 @@ internal sealed partial class CfgSsaLowerer
             (scale, bound) = shape;
             return true;
         }
-        scale = 0;
-        bound = BigInteger.Zero;
-        return false;
+        // A constant written as the translation writes decimals (the 1 of x++, for example): 12.0, (/ 1234 100), (- ...).
+        return TryParseDecimalConstantShape(term, out scale, out bound);
     }
 
     private void RecordDecimalShape(string term, int scale, BigInteger bound)
@@ -244,6 +245,22 @@ internal sealed partial class CfgSsaLowerer
             i += form.Length;
         }
         return parts;
+    }
+
+    private static bool TryParseDecimalConstantShape(string term, out int scale, out BigInteger bound)
+    {
+        scale = 0;
+        bound = BigInteger.Zero;
+        var parts = SplitSmtApplication(term);
+        if (parts is { Count: 2 } && parts[0] == "-") return TryParseDecimalConstantShape(parts[1], out scale, out bound);
+        if (parts is { Count: 3 } && parts[0] == "/" && TryParseNaturalNumeral(parts[1], out bound) && !parts[1].Contains('.') &&
+            parts[2].Length > 1 && parts[2][0] == '1' && parts[2].Skip(1).All(ch => ch == '0') && parts[2].Length - 1 <= 28)
+        {
+            scale = parts[2].Length - 1;
+            bound = BigInteger.DivRem(bound, BigInteger.Pow(10, scale), out var rem) + (rem.IsZero ? 0 : 1);
+            return true;
+        }
+        return term.EndsWith(".0", StringComparison.Ordinal) && TryParseNaturalNumeral(term, out bound);
     }
 
     /// <summary>A decimal constant as the translation writes it (<c>12.0</c>, <c>(/ 1234 100)</c>, <c>(- ...)</c>): its size, rounded up.</summary>
@@ -410,7 +427,7 @@ internal sealed partial class CfgSsaLowerer
         }
         else
         {
-            // Without them, the error is still at most half a unit of the last kept digit, which is at most 1 (a
+            // Without them: the error is at most half a unit of the last kept digit, a unit being at most 1 (a
             // rounding that leaves values beyond decimal's range alone satisfies this too).
             facts.Add($"(<= (- {exact} 0.5) {rounded})");
             facts.Add($"(<= {rounded} (+ {exact} 0.5))");

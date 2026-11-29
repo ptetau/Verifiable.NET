@@ -429,6 +429,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         // Method Spec.Requires / Spec.RequiresWhen entry assumptions
+        var unguardedRequires = new List<string>();
         foreach (var req in _currentSpecs.Requires)
         {
             try
@@ -443,13 +444,19 @@ internal sealed partial class CfgSsaLowerer
                 {
                     var reqTerm = LowerSpecGoal(req.Condition, "true", entryEnv);
                     AddAssertion(reqTerm.Term, "Requires", req.DisplayText, req.Location, req.Because, req.Clause);
-                    RecordDecimalShapesFromPremise(reqTerm.Term);
+                    unguardedRequires.Add(reqTerm.Term);
                 }
             }
             catch (ContractLoweringException ex)
             {
                 _errors.Add((req.DisplayText, req.Location, ex.Message));
             }
+        }
+
+        // Every unguarded precondition holds on every path: what they say of a decimal's places and size (#163).
+        if (unguardedRequires.Count > 0)
+        {
+            RecordDecimalShapesFromPremise($"(and {string.Join(" ", unguardedRequires)})");
         }
 
         // A method's own Spec.Decreases measure is evaluated on entry, after its preconditions.

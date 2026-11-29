@@ -9,7 +9,8 @@ namespace Verifiable.Analyzers.Smt;
 
 /// <summary>
 /// <c>Spec.Sum(start, end, k =&gt; term)</c>. Each distinct term gets a function over exact integers (or reals for
-/// <c>decimal</c>), defined by <c>sum(s, e) = e &lt;= s ? 0 : sum(s, e - 1) + term(e - 1)</c>. The function is
+/// <c>decimal</c>), defined by <c>sum(s, e) = e &lt;= s ? 0 : sum(s, e - 1) + term(e - 1)</c>, where a <c>decimal</c>
+/// <c>+</c> rounds as it does in code unless every partial sum certainly fits (#163). The function is
 /// uninterpreted and the definition is stated as ground instances at each call (two steps, or all of a short constant
 /// range), not as a quantified axiom: there is nothing for Z3 to unfold on its own, so no trigger loops and no deep
 /// unfolding (Z3's <c>define-fun-rec</c> was tried first and unfolded bounded ranges hundreds of levels deep before
