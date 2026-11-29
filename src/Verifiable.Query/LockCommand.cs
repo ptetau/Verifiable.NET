@@ -26,13 +26,13 @@ internal static class LockCommand
 
     public static string DefaultLockPath(string baseDir) => Path.Combine(baseDir, ContractLockFile.FileName);
 
-    /// <summary>Every lockable member with a contract in the non-generated source, sorted by documentation ID.</summary>
+    /// <summary>Every lockable member with a contract in source, leaving out only the Verifiable generators' own output, sorted by documentation ID.</summary>
     public static List<Candidate> Collect(Compilation compilation)
     {
         var found = new Dictionary<string, Candidate>(StringComparer.Ordinal);
         foreach (var tree in compilation.SyntaxTrees)
         {
-            if (ClauseCatalog.IsGeneratedFile(tree))
+            if (VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(tree))
             {
                 continue;
             }

@@ -28,6 +28,7 @@ internal static class VerifiableSymbolHelpers
     public const string CheckedArithmeticAttr = "Verifiable.Contracts.CheckedArithmeticAttribute";
     public const string UncheckedArithmeticAttr = "Verifiable.Contracts.UncheckedArithmeticAttribute";
     public const string NonDefaultAttr = "Verifiable.Contracts.NonDefaultAttribute";
+    public const string GeneratedCodeAttr = "System.CodeDom.Compiler.GeneratedCodeAttribute";
     public const string SpecTypeName = "Verifiable.Contracts.Spec";
 
     public static bool HasAttribute(ISymbol symbol, string metadataFullName) =>
@@ -217,6 +218,14 @@ internal static class VerifiableSymbolHelpers
             }
         }
 
+        // `[assembly: Verifiable]` does not pull in code a tool marked `[GeneratedCode]` (the output of the Regex and
+        // System.Text.Json generators, a test SDK's entry point): it stays unverified, so verified code cannot call it
+        // (VER006) and nothing claims it was proved. `[Verifiable]` written on it or on a containing type still wins.
+        if (IsMarkedGeneratedCode(symbol))
+        {
+            return VerificationScope.None;
+        }
+
         if (symbol.ContainingAssembly is { } asm)
         {
             if (HasAttribute(asm, VerifiableAttr))
@@ -233,22 +242,95 @@ internal static class VerifiableSymbolHelpers
         return VerificationScope.None;
     }
 
+    /// <summary>Whether <paramref name="symbol"/> or a type that contains it carries <c>[GeneratedCode]</c>.</summary>
+    public static bool IsMarkedGeneratedCode(ISymbol symbol)
+    {
+        for (var cur = symbol; cur is not null and not INamespaceSymbol and not IModuleSymbol and not IAssemblySymbol; cur = cur.ContainingSymbol)
+        {
+            if (HasAttribute(cur, GeneratedCodeAttr))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Whether the analyzers leave <paramref name="symbol"/> out as generated code: it is declared in the Verifiable
+    /// generators' own output (<see cref="IsVerifiableGeneratorOutput"/>), or it is a <c>[GeneratedRegex]</c> member, whose
+    /// body the Regex generator writes (a hand-written body does not compile) and which the prover models as the regex.
+    /// </summary>
+    public static bool IsExemptGeneratedCode(ISymbol symbol)
+    {
+        if (IsGeneratedByVerifiableGenerators(symbol))
+        {
+            return true;
+        }
+
+        var target = symbol is IMethodSymbol { AssociatedSymbol: IPropertySymbol property } ? property : symbol;
+        return TryGetGeneratedRegexAttribute(target, out _, out _);
+    }
+
+    /// <summary>The name Roslyn gives the folder of the Verifiable generators' output: the generator assembly's name.</summary>
+    internal const string GeneratorAssemblyName = "Verifiable.Generators";
+
+    /// <summary>The ends of the hint names the Verifiable generators give their files.</summary>
+    private static readonly string[] GeneratorHintSuffixes =
+    [
+        ".Refined.g.cs", ".TypeAlias.g.cs", ".Gate.g.cs", ".Dated.g.cs", ".ValueTable.g.cs", ".Effects.g.cs",
+        ".InboundPort.g.cs", ".MapTo.g.cs", ".ContractMetadata.g.cs"
+    ];
+
+    /// <summary>
+    /// Whether <paramref name="tree"/> is a file one of the Verifiable generators added to the compilation. Roslyn
+    /// names a generated file <c>&lt;base&gt;/Verifiable.Generators/Verifiable.Generators.&lt;Generator&gt;/&lt;hint name&gt;</c>,
+    /// and the generators' hint names end in a known suffix (<c>.Refined.g.cs</c>, <c>.ValueTable.g.cs</c>, ...). Only such
+    /// files are left out of analysis; any other file is analysed, even one named <c>*.g.cs</c> or headed
+    /// <c>// &lt;auto-generated/&gt;</c>, so hand-written <c>[Verifiable]</c> code cannot opt out of proof by looking generated.
+    /// </summary>
+    public static bool IsVerifiableGeneratorOutput(SyntaxTree? tree)
+    {
+        var path = tree?.FilePath;
+        if (string.IsNullOrEmpty(path))
+        {
+            return false;
+        }
+
+        var parts = path!.Split('/', '\\');
+        if (parts.Length < 3)
+        {
+            return false;
+        }
+
+        var file = parts[parts.Length - 1];
+        var generator = parts[parts.Length - 2];
+        var assembly = parts[parts.Length - 3];
+        if (!string.Equals(assembly, GeneratorAssemblyName, StringComparison.Ordinal) ||
+            !generator.StartsWith(GeneratorAssemblyName + ".", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        foreach (var suffix in GeneratorHintSuffixes)
+        {
+            if (file.EndsWith(suffix, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Whether <paramref name="symbol"/> is declared in a file the Verifiable generators added (see <see cref="IsVerifiableGeneratorOutput"/>).</summary>
     public static bool IsGeneratedByVerifiableGenerators(ISymbol symbol)
     {
         foreach (var loc in symbol.Locations)
         {
-            if (loc.IsInSource && loc.SourceTree?.FilePath is { } path)
+            if (loc.IsInSource && IsVerifiableGeneratorOutput(loc.SourceTree))
             {
-                if (path.EndsWith(".Refined.g.cs", StringComparison.OrdinalIgnoreCase) ||
-                    path.EndsWith(".TypeAlias.g.cs", StringComparison.OrdinalIgnoreCase) ||
-                    path.EndsWith(".Gate.g.cs", StringComparison.OrdinalIgnoreCase) ||
-                    path.EndsWith(".Dated.g.cs", StringComparison.OrdinalIgnoreCase) ||
-                    path.EndsWith(".Effects.g.cs", StringComparison.OrdinalIgnoreCase) ||
-                    path.EndsWith(".InboundPort.g.cs", StringComparison.OrdinalIgnoreCase) ||
-                    path.EndsWith(".ContractMetadata.g.cs", StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
+                return true;
             }
         }
 

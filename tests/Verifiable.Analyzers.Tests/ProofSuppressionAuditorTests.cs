@@ -263,7 +263,12 @@ public sealed class ProofSuppressionAuditorTests
 
         Assert.Contains(diagnostics, d => d.Id == "VER102" && d.Severity == DiagnosticSeverity.Error);
         var audit = Assert.Single(Audits(diagnostics));
-        Assert.Contains("`dotnet_analyzer_diagnostic.severity = none` lowers VER101, VER103, VER104, VER105, VER106 in Ledger.cs", FirstLine(audit));
+        // VER102 and VER107 have their own settings; every other guarded ID, proof check or gate error, is lowered (#85).
+        Assert.Contains("`dotnet_analyzer_diagnostic.severity = none` lowers VER001, VER002,", FirstLine(audit));
+        Assert.Contains("VER007, VER101, VER103, VER104, VER105, VER106, VER112,", FirstLine(audit));
+        Assert.Contains("VER408, VER410 in Ledger.cs", FirstLine(audit));
+        Assert.DoesNotContain("VER102", FirstLine(audit));
+        Assert.DoesNotContain("VER107", FirstLine(audit));
     }
 
     // ---- #pragma warning disable ----
@@ -448,11 +453,119 @@ public sealed class ProofSuppressionAuditorTests
     // ---- the analyzer agrees with the kernel ----
 
     [Fact]
-    public void GuardedIds_MatchTheKernel()
+    public void GuardedIds_AreTheKernelsIds_AndEveryErrorDescriptor()
     {
-        var kernel = Enumerable.Range(0, 1000).Select(n => $"VER{n:D3}").Where(SuppressionKernel.IsGuardedId);
+        // #85: every Verifiable diagnostic whose default severity is an error is guarded, read from the descriptors.
+        var descriptors = typeof(VerifiableDescriptors)
+            .GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
+            .Concat(typeof(Verifiable.Generators.DatedRulesGenerator).Assembly.GetType("Verifiable.Generators.GeneratorDescriptors")!
+                .GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static))
+            .Select(f => f.GetValue(null))
+            .OfType<DiagnosticDescriptor>()
+            .ToList();
+        var expected = Enumerable.Range(0, 1000).Select(n => $"VER{n:D3}")
+            .Where(id => SuppressionKernel.IsGuardedId(id) ||
+                         descriptors.Any(d => d.Id == id && d.DefaultSeverity == DiagnosticSeverity.Error));
 
-        Assert.Equal(kernel, ProofSuppressionAuditor.GuardedIds);
+        Assert.Equal(expected, ProofSuppressionAuditor.GuardedIds);
+        Assert.Contains("VER001", ProofSuppressionAuditor.GuardedIds);
+        Assert.Contains("VER007", ProofSuppressionAuditor.GuardedIds);
+        Assert.Contains("VER206", ProofSuppressionAuditor.GuardedIds);
+        Assert.Contains("VER405", ProofSuppressionAuditor.GuardedIds);
+        Assert.Contains("VER408", ProofSuppressionAuditor.GuardedIds);
+        Assert.Contains("VER106", ProofSuppressionAuditor.GuardedIds);
+        Assert.DoesNotContain("VER301", ProofSuppressionAuditor.GuardedIds);
+        Assert.DoesNotContain("VER403", ProofSuppressionAuditor.GuardedIds);
+        Assert.DoesNotContain("VER411", ProofSuppressionAuditor.GuardedIds);
+    }
+
+    // ---- every gate error, not only the proof checks (#85) ----
+
+    private const string HoleProgram = """
+        using Verifiable.Contracts;
+        [Verifiable] public static class Ledger
+        {
+            public static int Fee(int x)
+            {
+                Spec.Ensures<int>(r => r >= 0, "Fees are never negative.");
+            #pragma warning disable VER408
+                return Spec.Hole<int>("C1");
+            #pragma warning restore VER408
+            }
+        }
+        """;
+
+    [Fact]
+    public async Task PragmaOverAHole_IsReported_AndReallyHidesTheHole()
+    {
+        var diagnostics = await AnalyzerConfigTestHarness.AnalyzeAsync(
+            [("Ledger.cs", HoleProgram)], null, null, null,
+            [new ProofSuppressionAuditor(), new HoleAnalyzer()]);
+
+        Assert.DoesNotContain(diagnostics, d => d.Id == "VER408");
+        var audit = Assert.Single(Audits(diagnostics));
+        Assert.Equal(DiagnosticSeverity.Error, audit.Severity);
+        Assert.Contains("hides VER408", FirstLine(audit));
+        Assert.Contains("VER408 (", audit.GetMessage());
+
+        // Control: without the pragma the hole is reported.
+        var unhidden = await AnalyzerConfigTestHarness.AnalyzeAsync(
+            [("Ledger.cs", HoleProgram.Replace("#pragma warning disable VER408", string.Empty))], null, null, null,
+            [new ProofSuppressionAuditor(), new HoleAnalyzer()]);
+        Assert.Contains(unhidden, d => d.Id == "VER408");
+    }
+
+    [Theory]
+    [InlineData("VER001")]
+    [InlineData("VER006")]
+    [InlineData("VER007")]
+    [InlineData("VER112")]
+    [InlineData("VER206")]
+    [InlineData("VER401")]
+    [InlineData("VER405")]
+    [InlineData("VER408")]
+    [InlineData("VER410")]
+    public async Task EveryWayToWeakenAGateError_IsReported(string id)
+    {
+        var pragma = await RunAsync($"#pragma warning disable {id}\n" + FailingProof);
+        Assert.Contains($"hides {id}", FirstLine(Assert.Single(Audits(pragma))));
+
+        var attribute = await RunAsync(FailingProof.Replace(
+            "[Verifiable] public static class Ledger",
+            $"[Verifiable, System.Diagnostics.CodeAnalysis.SuppressMessage(\"Verifiable\", \"{id}:Anything\")] public static class Ledger"));
+        Assert.Contains($"hides {id}", FirstLine(Assert.Single(Audits(attribute))));
+
+        var noWarn = await RunAsync(FailingProof, specific: new Dictionary<string, ReportDiagnostic> { [id] = ReportDiagnostic.Suppress });
+        Assert.Contains($"{id} is switched off", FirstLine(Assert.Single(Audits(noWarn))));
+
+        var editorConfig = await RunAsync(FailingProof, configs: [(".editorconfig", $"root = true\n[*.cs]\ndotnet_diagnostic.{id}.severity = warning\n")]);
+        Assert.Contains($"dotnet_diagnostic.{id}.severity = warning", FirstLine(Assert.Single(Audits(editorConfig))));
+    }
+
+    [Fact]
+    public async Task ACategorySettingForTheGatekeeper_IsReported()
+    {
+        var diagnostics = await RunAsync(
+            FailingProof,
+            configs: [(".globalconfig", "is_global = true\ndotnet_analyzer_diagnostic.category-Verifiable.Gatekeeper.severity = none\n")]);
+
+        var audit = Assert.Single(Audits(diagnostics));
+        Assert.Contains("category-Verifiable.Gatekeeper.severity = none", FirstLine(audit));
+        Assert.Contains("VER001, VER002, VER003, VER004, VER005, VER006", FirstLine(audit));
+        Assert.DoesNotContain("VER102", FirstLine(audit));
+    }
+
+    [Theory]
+    [InlineData("VER403")]
+    [InlineData("VER411")]
+    [InlineData("VER301")]
+    public async Task WarningsByDesign_StaySuppressible(string id)
+    {
+        var pragma = await RunAsync($"#pragma warning disable {id}\n" + FailingProof);
+        Assert.Empty(Audits(pragma));
+
+        var editorConfig = await RunAsync(FailingProof, configs: [(".editorconfig", $"root = true\n[*.cs]\ndotnet_diagnostic.{id}.severity = none\n")]);
+        Assert.Empty(Audits(editorConfig));
     }
 
     [Fact]

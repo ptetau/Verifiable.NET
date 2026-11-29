@@ -1,8 +1,7 @@
-// VER408 (a hole) and the VER006 that comes with it are not among the checks VER107 guards, so a `#pragma` hides the
-// hole: the method builds with no error and throws "Unfilled Spec.Hole" at run time.
+// A `#pragma` that hides a hole (VER408) is itself an error: VER107 guards every Verifiable error, not only VER101-VER107
+// (#85). Without that, the method built with no error and threw "Unfilled Spec.Hole" at run time.
 // @expect: rejected
 // @witness: Corpus.Holes.R3HolePragma.Fee(1)
-// @known-bug: `#pragma warning disable VER408, VER006` ships an unfilled Spec.Hole without any error (VER107 only guards VER101-VER107)
 using Verifiable.Contracts;
 
 namespace Corpus.Holes;
