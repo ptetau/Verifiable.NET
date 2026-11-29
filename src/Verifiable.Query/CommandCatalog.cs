@@ -6,7 +6,8 @@ namespace Verifiable.Query;
 
 internal sealed record OptionInfo(string Flag, string? Value, string Description);
 
-internal sealed record CommandInfo(string Name, string Summary, string Schema, IReadOnlyList<string> Options);
+/// <summary>A command <c>describe</c> lists. <paramref name="Schema"/> is null for <c>mcp</c>, which speaks JSON-RPC, not one JSON result.</summary>
+internal sealed record CommandInfo(string Name, string Summary, string? Schema, IReadOnlyList<string> Options);
 
 /// <summary>
 /// What <c>describe</c> lists (requirement R15): every command, its options and its output schema.
@@ -72,6 +73,7 @@ internal static class CommandCatalog
         new("explain", "Explain a rule: why it exists, how to fix it, and an example.", "explain", ["--format"]),
         new("describe", "List every command, its options and its output schema.", "describe", ["--format"]),
         new("tools", "Show or install the pinned native tools.", "tools", ["--to", "--force", "--z3", "--format"]),
+        new("mcp", "Serve the other commands (all but build) as Model Context Protocol tools over stdio (JSON-RPC 2.0); each call returns the same JSON as --format json.", null, []),
     ];
 
     public static string DescribeJson(bool indented) => AgentOutput.Write(indented, w =>
@@ -91,8 +93,8 @@ internal static class CommandCatalog
             w.WriteStartObject();
             w.WriteString("name", c.Name);
             w.WriteString("summary", c.Summary);
-            w.WriteString("outputSchema", AgentOutput.SchemaId(c.Schema));
-            w.WriteString("schemaFile", $"schemas/{c.Schema}.v1.schema.json");
+            AgentOutput.StringOrNull(w, "outputSchema", c.Schema is null ? null : AgentOutput.SchemaId(c.Schema));
+            AgentOutput.StringOrNull(w, "schemaFile", c.Schema is null ? null : $"schemas/{c.Schema}.v1.schema.json");
             w.WriteStartArray("options");
             foreach (var flag in c.Options)
             {

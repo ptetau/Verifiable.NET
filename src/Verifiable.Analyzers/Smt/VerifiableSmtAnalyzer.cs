@@ -21,6 +21,24 @@ namespace Verifiable.Analyzers.Smt;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
 {
+    private readonly IReadOnlyList<string>? _queryScope;
+
+    /// <summary>The analyzer a build loads: it proves every <c>[Verifiable]</c> method, or only those the
+    /// <c>VerifiableScope</c> build property names (which <see cref="ProofSuppressionAuditor"/> reports as VER107).</summary>
+    public VerifiableSmtAnalyzer()
+    {
+    }
+
+    /// <summary>
+    /// For <c>verifiable-query check --target</c>/<c>--clause</c>: prove only the methods <paramref name="queryScope"/>
+    /// names. The scope is passed here, not as a build property, because it narrows one query (whose output says so),
+    /// not a build, so it is not reported as a weakened proof check. Null proves every method.
+    /// </summary>
+    internal VerifiableSmtAnalyzer(IReadOnlyList<string>? queryScope)
+    {
+        _queryScope = queryScope is { Count: > 0 } ? queryScope : null;
+    }
+
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
         [
@@ -52,7 +70,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
             globalOptions.TryGetValue("build_property.VerifiableAllowMissingZ3", out var msbuildAllowMissingZ3);
             globalOptions.TryGetValue("build_property.VerifiableScope", out var msbuildScope);
             globalOptions.TryGetValue("build_property.VerifiableZ3TimeoutMs", out var msbuildTimeout);
-            var scope = ParseScope(msbuildScope);
+            var scope = _queryScope ?? ParseScope(msbuildScope);
             var obligationTimeoutMs = int.TryParse(msbuildTimeout, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var parsedTimeout) &&
                                       parsedTimeout >= 1 && parsedTimeout <= 600_000
                 ? parsedTimeout
@@ -260,7 +278,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
 
                         var insight = SmtCounterexampleAnalyzer.Analyze(result.Model, ob.GoalClauses);
                         var ceSummary = FormatCounterexampleSummary(ob, result.Model, insight.EvaluatedResult);
-                        var baseFixHint = GetFixHint(ob.Kind);
+                        var baseFixHint = GetFixHint(ob);
                         var combinedFixHint = insight.BoundaryHint is not null
                             ? $"{baseFixHint} {insight.BoundaryHint}"
                             : baseFixHint;
@@ -1095,12 +1113,33 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
         _ => "contract obligation"
     };
 
+    /// <summary>The <c>Fix:</c> line for a failed obligation; for an overflow it names the range of the type involved.</summary>
+    internal static string GetFixHint(ProofObligation ob) =>
+        ob.Kind == "Overflow" ? OverflowFixHint(ob.ContractText) : GetFixHint(ob.Kind);
+
+    private static string OverflowFixHint(string contractText)
+    {
+        if (contractText.StartsWith("decimal ", StringComparison.Ordinal) ||
+            contractText.IndexOf("decimal.MinValue", StringComparison.Ordinal) >= 0)
+        {
+            return "Fix: Bound the inputs with Spec.Requires(...) or a [TypeAlias<decimal>] so the result stays within decimal.MinValue..decimal.MaxValue; decimal arithmetic throws OverflowException even in unchecked code.";
+        }
+
+        if (contractText.IndexOf("Conversion of", StringComparison.Ordinal) >= 0 ||
+            contractText.IndexOf("cast to", StringComparison.Ordinal) >= 0 ||
+            contractText.IndexOf("conversion to", StringComparison.Ordinal) >= 0)
+        {
+            return "Fix: Bound the value with Spec.Requires(...) or a [TypeAlias<T>] so it fits in the target type's range before converting it.";
+        }
+
+        return "Fix: Bound the inputs with Spec.Requires(...) or a [TypeAlias<T>] so the result stays within the range of its type (for integers, unchecked(...) or [UncheckedArithmetic] where wrapping is intended).";
+    }
+
     private static string GetFixHint(string obligationKind) => obligationKind switch
     {
         "Precondition" => "Fix: Add a Spec.Requires(...) precondition or an 'if' guard proving the callee precondition holds along this path.",
         "Postcondition" => "Fix: Strengthen Spec.Requires(...) preconditions or correct the return value to satisfy Spec.Ensures(...).",
         "TypeInvariant" => "Fix: Ensure all fields and [Invariant] / IsValid checks of the returned/constructed type hold under all input paths.",
-        "Overflow" => "Fix: Add integer bounds via Spec.Requires(...) or [TypeAlias<int>] so arithmetic cannot overflow 32/64-bit bounds.",
         "CollectionBounds" => "Fix: Guard collection access with ContainsKey / index bounds check or strengthen [Invariant] / Spec.Requires.",
         "LoopInvariantEntry" => "Fix: Ensure Spec.LoopInvariant(...) holds immediately before entering the loop.",
         "LoopInvariantStep" => "Fix: Strengthen Spec.LoopInvariant(...) or update the loop body so the invariant is preserved on every iteration.",

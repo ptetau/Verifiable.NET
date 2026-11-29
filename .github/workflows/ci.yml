@@ -144,8 +144,10 @@ jobs:
         run: |
           set -euo pipefail
           FEED="$PWD/artifacts/nupkg"
+          # Packed without -p:Version, so the packages carry <VersionPrefix> from Directory.Build.props.
+          PKG_VER="$(sed -n 's|.*<VersionPrefix>\(.*\)</VersionPrefix>.*|\1|p' Directory.Build.props)"
           for tfm in net8.0 net9.0 net10.0 net11.0; do
-            echo "==> Smoke testing Verifiable.NET on $tfm"
+            echo "==> Smoke testing Verifiable.NET $PKG_VER on $tfm"
             TMP="$(mktemp -d)"
             (
               cd "$TMP"
@@ -160,7 +162,7 @@ jobs:
             </packageSources>
           </configuration>
           EOF
-              dotnet add package Verifiable.NET --version 0.1.0 >/dev/null
+              dotnet add package Verifiable.NET --version "$PKG_VER" >/dev/null
               cat > Class1.cs <<'EOF'
           using Verifiable.Contracts;
           [assembly: Verifiable]

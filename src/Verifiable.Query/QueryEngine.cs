@@ -399,12 +399,45 @@ internal static class QueryEngine
                 req.Location.SourceTree?.FilePath, timeoutMs);
             var preVerdict = ProofKernel.Decide(check.Status);
             if (preVerdict == ObligationVerdict.Proved) continue;
+            if (preVerdict == ObligationVerdict.SolverMissing)
+            {
+                return new MethodQueryResult(methodDisplay, returnTypeDisplay, assertText, assumeText, because,
+                    QueryOutcomeStatus.Z3NotFound, false, outcome.Obligations.Count, null, methodLoc,
+                    Array.Empty<QueryReason>(), Array.Empty<QueryReason>(), Array.Empty<PathCounterexample>(),
+                    "The Z3 SMT solver executable could not be found.",
+                    "Run `verifiable-query tools install z3`, or pass `--z3 <path>`, or set `VERIFIABLE_Z3_PATH`.");
+            }
+
+            // An obligation in the claim or the assumption (a call in `--assert`), not in the method's own code.
+            var inClaim = req.Location.SourceTree?.FilePath == QueryExpressionBinder.ProbePath;
+            var what = SafetyFailureWords(req.Kind);
+            var fix = SafetyFixHint(req);
+            if (preVerdict == ObligationVerdict.Refuted)
+            {
+                // Z3 found inputs for which the method fails before it returns (#112): for those inputs the claim
+                // about its result does not hold, so the answer is refuted, with the inputs.
+                var values = new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (var (pName, smtName) in req.TrackedParameters)
+                {
+                    if (check.Model.TryGetValue(smtName, out var val)) values[pName] = val;
+                }
+                var at = inClaim ? methodLoc : req.Location;
+                var (reqFile, reqLine) = GetLocationInfo(at);
+                return new MethodQueryResult(methodDisplay, returnTypeDisplay, assertText, assumeText, because,
+                    QueryOutcomeStatus.Refuted, false, outcome.Obligations.Count, check.QueryHash, at,
+                    Array.Empty<QueryReason>(), Array.Empty<QueryReason>(),
+                    [new PathCounterexample(reqFile, reqLine, at, values)],
+                    inClaim
+                        ? $"Z3 found inputs for which the claim or `--assume` itself fails: {what} ({TrimPeriod(req.ContractText)}). For those inputs `{assertText}` cannot hold."
+                        : $"Z3 found inputs where `{methodDisplay}` fails before it returns: {what} ({TrimPeriod(req.ContractText)}). For those inputs `{assertText}` does not hold.",
+                    inClaim ? "Rule those inputs out with `--assume`, or rewrite the claim so every call in it gets valid arguments." : fix);
+            }
+
             return new MethodQueryResult(methodDisplay, returnTypeDisplay, assertText, assumeText, because,
-                preVerdict == ObligationVerdict.SolverMissing ? QueryOutcomeStatus.Z3NotFound : QueryOutcomeStatus.Inconclusive,
-                false, outcome.Obligations.Count, check.QueryHash, req.Location,
+                QueryOutcomeStatus.Inconclusive, false, outcome.Obligations.Count, check.QueryHash, inClaim ? methodLoc : req.Location,
                 Array.Empty<QueryReason>(), Array.Empty<QueryReason>(), Array.Empty<PathCounterexample>(),
-                $"Cannot prove call precondition: {req.ContractText} (Z3: {check.Status}). {check.ErrorMessage}".TrimEnd(),
-                "Guard the call or strengthen the input precondition before relying on the helper.");
+                $"it could not prove that {(inClaim ? "the claim or `--assume`" : $"`{methodDisplay}`")} never fails with {what} ({TrimPeriod(req.ContractText)}; Z3: {check.Status}){(string.IsNullOrWhiteSpace(check.ErrorMessage) ? string.Empty : ": " + TrimPeriod(check.ErrorMessage!))}",
+                inClaim ? "Rule those inputs out with `--assume`, or rewrite the claim so every call in it gets valid arguments." : fix);
         }
 
         var coreReasons = new List<QueryReason>();
@@ -931,6 +964,28 @@ internal static class QueryEngine
     private static bool IsGeneratedTree(string? filePath) =>
         string.IsNullOrEmpty(filePath) ||
         filePath.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>What a failed safety obligation of this kind means, for the <c>ask</c> message.</summary>
+    private static string SafetyFailureWords(string kind) => kind switch
+    {
+        "Overflow" => "an arithmetic overflow",
+        "DivisionByZero" => "a division by zero",
+        "CollectionBounds" => "an out-of-range collection access",
+        _ => "a call whose precondition does not hold"
+    };
+
+    private static string SafetyFixHint(ProofObligation ob)
+    {
+        if (ob.Kind == "Precondition")
+        {
+            return "Guard the call, or strengthen the method's Spec.Requires(...), so the callee's precondition holds on every path.";
+        }
+
+        var hint = VerifiableSmtAnalyzer.GetFixHint(ob);
+        return hint.StartsWith("Fix: ", StringComparison.Ordinal) ? hint.Substring(5) : hint;
+    }
+
+    private static string TrimPeriod(string text) => text.Trim().TrimEnd('.');
 
     private static (string File, int Line) GetLocationInfo(Location loc)
     {

@@ -73,8 +73,9 @@ public sealed class McpServerTests
     {
         var tools = Send("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}").GetProperty("result").GetProperty("tools").EnumerateArray().ToList();
         var names = tools.Select(t => t.GetProperty("name").GetString()).ToList();
-        foreach (var c in CommandCatalog.Commands.Where(c => c.Name != "build")) Assert.Contains(c.Name, names);
+        foreach (var c in CommandCatalog.Commands.Where(c => c.Name is not ("build" or "mcp"))) Assert.Contains(c.Name, names);
         Assert.DoesNotContain("build", names);
+        Assert.DoesNotContain("mcp", names); // the server does not offer itself as a tool
 
         foreach (var t in tools)
         {
