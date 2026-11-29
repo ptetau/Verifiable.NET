@@ -126,10 +126,15 @@ internal sealed class SmtTypeSystem
                 return mapSort;
             }
 
+            // IReadOnlyList<T> and IImmutableList<T> may be any implementation, so they are opaque references (an Int,
+            // like a delegate), not sequences (#152); an ImmutableList<T> converted to one keeps its own type.
+            if (orig is "System.Collections.Immutable.IImmutableList<T>" or "System.Collections.Generic.IReadOnlyList<T>")
+            {
+                return Cache(type, "Int");
+            }
+
             if (orig is "System.Collections.Immutable.ImmutableList<T>"
-                or "System.Collections.Immutable.ImmutableArray<T>"
-                or "System.Collections.Immutable.IImmutableList<T>"
-                or "System.Collections.Generic.IReadOnlyList<T>")
+                or "System.Collections.Immutable.ImmutableArray<T>")
             {
                 var elem = colNamed.TypeArguments[0];
                 var eSort = GetSort(elem);

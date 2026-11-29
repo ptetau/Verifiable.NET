@@ -1,6 +1,5 @@
 // A sequence built here holds an account that breaks its [Invariant]; reading the element back must not assume it.
 // @expect: rejected
-// @known-bug: an element read from any sequence is assumed to keep its type's rules, even when the sequence was built here from an unchecked value (left open in #145; a generic method that returns ImmutableList.Create(default(T)!) reaches it the same way)
 // @witness: Corpus.Types.R3LocalSeq.Read(-1)
 using System.Collections.Immutable;
 using Verifiable.Contracts;

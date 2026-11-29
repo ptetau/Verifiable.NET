@@ -245,8 +245,9 @@ public sealed partial class ContractMetadataGenerator
             var model = ModelFor(compilation, decl.SyntaxTree);
             foreach (var id in decl.Members.SelectMany(m => m.DescendantNodes().OfType<IdentifierNameSyntax>()))
             {
-                if (!primary.Parameters.Any(p => p.Name == id.Identifier.ValueText) ||
-                    id.Ancestors().TakeWhile(a => a is not MemberDeclarationSyntax).Any(a => a is EqualsValueClauseSyntax))
+                // A field or property initializer runs in the constructor; a local's initializer in a member body
+                // (`int copy = x;`) runs later, so it reads the captured parameter (#152).
+                if (!primary.Parameters.Any(p => p.Name == id.Identifier.ValueText) || IsInMemberInitializer(id))
                 {
                     continue;
                 }
@@ -261,6 +262,12 @@ public sealed partial class ContractMetadataGenerator
 
         return false;
     }
+
+    private static bool IsInMemberInitializer(SyntaxNode node) =>
+        node.Ancestors().TakeWhile(a => a is not MemberDeclarationSyntax || a is BaseFieldDeclarationSyntax or PropertyDeclarationSyntax)
+            .OfType<EqualsValueClauseSyntax>()
+            .Any(e => e.Parent is PropertyDeclarationSyntax ||
+                      e.Parent is VariableDeclaratorSyntax { Parent: VariableDeclarationSyntax { Parent: BaseFieldDeclarationSyntax } });
 
     /// <summary>
     /// What <paramref name="ctor"/> sets each stored member of its type (and of base types in this assembly) to, as
@@ -499,7 +506,10 @@ public sealed partial class ContractMetadataGenerator
                 return false;
             }
 
-            if (!ContractExpressionCanonicalizer.TryCanonicalize(model, assign.Right, allowInternal, out var canon) ||
+            // A right-hand side that changes something (`A = x++; B = x;`, an assignment, a ref or out argument, a call
+            // that is not known to be pure) is not a value over the parameters: the constructor is left out (#152).
+            if (HasSideEffects(model, assign.Right) ||
+                !ContractExpressionCanonicalizer.TryCanonicalize(model, assign.Right, allowInternal, out var canon) ||
                 !ProjectionSubstitution.TryApply(canon, null, map, out var value))
             {
                 return false;
@@ -509,6 +519,56 @@ public sealed partial class ContractMetadataGenerator
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// True when evaluating <paramref name="expr"/> may change a variable, a parameter or other state: it assigns,
+    /// increments or decrements, passes a <c>ref</c>, <c>out</c> or <c>in</c> argument, awaits, or calls a method that is
+    /// not <c>[Verifiable]</c> or <c>[PureAxiom]</c> code (a lambda's body counts too).
+    /// </summary>
+    private static bool HasSideEffects(SemanticModel model, ExpressionSyntax expr)
+    {
+        foreach (var node in expr.DescendantNodesAndSelf())
+        {
+            switch (node)
+            {
+                case AssignmentExpressionSyntax:
+                case PrefixUnaryExpressionSyntax pre when pre.IsKind(SyntaxKind.PreIncrementExpression) || pre.IsKind(SyntaxKind.PreDecrementExpression):
+                case PostfixUnaryExpressionSyntax post when post.IsKind(SyntaxKind.PostIncrementExpression) || post.IsKind(SyntaxKind.PostDecrementExpression):
+                case AwaitExpressionSyntax:
+                case ArgumentSyntax arg when !arg.RefKindKeyword.IsKind(SyntaxKind.None):
+                    return true;
+                case InvocationExpressionSyntax inv when model.GetSymbolInfo(inv).Symbol is IMethodSymbol callee && !IsPureCallee(callee):
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsPureCallee(IMethodSymbol callee)
+    {
+        if (callee.MethodKind == MethodKind.BuiltinOperator || IsInVerifiableScope(callee) ||
+            HasAttribute(callee, TypeRefHelper.PureAxiomAttributeMetadataName))
+        {
+            return true;
+        }
+
+        // The pure framework helpers a [Verifiable] constructor may call (nameof(...) binds no method): those of
+        // immutable values and collections, and Math.
+        var type = callee.ContainingType;
+        if (type is null)
+        {
+            return false;
+        }
+
+        var typeName = type.OriginalDefinition.ToDisplayString();
+        return type.SpecialType is SpecialType.System_String or SpecialType.System_Decimal or SpecialType.System_Int32 or
+                   SpecialType.System_Int64 or SpecialType.System_UInt32 or SpecialType.System_UInt64 ||
+               typeName is "System.Math" or "System.Linq.Enumerable" or "System.Linq.ImmutableArrayExtensions" or
+                   "System.DateOnly" or "System.DateTime" or "System.DateTimeOffset" or "System.TimeSpan" or
+                   "Verifiable.Contracts.Spec" ||
+               type.ContainingNamespace?.ToDisplayString() == "System.Collections.Immutable";
     }
 
     private static bool IsStoredMemberSymbol(ISymbol symbol, Compilation compilation) =>
