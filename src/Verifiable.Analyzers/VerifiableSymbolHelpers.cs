@@ -535,7 +535,7 @@ internal static class VerifiableSymbolHelpers
             "System.IComparable<T>" or
             "System.IEquatable<T>")
         {
-            if (typeFull == "System.Guid" && method.Name == "NewGuid")
+            if (typeFull == "System.Guid" && method.Name is "NewGuid" or "CreateVersion7")
             {
                 return false;
             }
@@ -563,9 +563,9 @@ internal static class VerifiableSymbolHelpers
             return true;
         }
 
-        if (containing == "System.Guid" && name == "NewGuid")
+        if (containing == "System.Guid" && name is "NewGuid" or "CreateVersion7")
         {
-            display = "Guid.NewGuid()";
+            display = $"Guid.{name}()";
             return true;
         }
 

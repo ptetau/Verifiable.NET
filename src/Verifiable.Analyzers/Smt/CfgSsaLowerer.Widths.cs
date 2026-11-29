@@ -555,8 +555,19 @@ internal sealed partial class CfgSsaLowerer
             return true;
         }
 
-        // An unchecked double or float out of range has an unspecified result; the model wraps it like an integer would.
-        converted = new SmtTypedTerm(AsSortOf(target, WrapIntegerTerm(truncated, min, max, bits)), target);
+        // An unchecked double or float out of range has an unspecified, platform-dependent result in C#.
+        // Model in-range values as truncated and out-of-range values as an unconstrained value of the target type.
+        var minStr = CalendarArithmetic.FormatBigInt(min);
+        var maxStr = CalendarArithmetic.FormatBigInt(max);
+        var inRange = $"(and (>= {truncated} {minStr}) (<= {truncated} {maxStr}))";
+        if (_inQuantifierDepth > 0)
+        {
+            throw new ContractLoweringException(
+                $"Unchecked conversion of '{inner.Type.Name}' to '{target.Name}' inside a quantifier is not supported; use checked(...) or bound the value.");
+        }
+
+        var undef = BindSsaValue("realCastUndef", new SmtTypedTerm(_types.GetDefaultTerm(target), target), isFreshFreeSymbol: true);
+        converted = new SmtTypedTerm($"(ite {inRange} {AsSortOf(target, truncated)} {undef.Term})", target);
         return true;
     }
 

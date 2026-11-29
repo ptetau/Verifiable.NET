@@ -1843,7 +1843,8 @@ internal sealed partial class CfgSsaLowerer
                         !conv.Conversion.IsUserDefined)
                     {
                         // `(int)x` on an int?: throws InvalidOperationException when x is empty, else the payload converted.
-                        if (!inCoalesce && (emitObligations || _inQuantifierDepth > 0))
+                        // An explicit cast inside `??` (e.g. `b ?? (int)a`) still throws on null and must be checked.
+                        if ((!inCoalesce || !conv.IsImplicit) && ChecksThrowingOperations(emitObligations))
                         {
                             EmitSafetyObligation("Precondition", $"Nullable must have a value for the cast in '{conv.Syntax}'",
                                 conv.Syntax.GetLocation(), gamma, $"(not (= {inner.Term} opt-none-{unwrapSrcId}))");
@@ -2100,6 +2101,20 @@ internal sealed partial class CfgSsaLowerer
         if (value.Type.SpecialType == SpecialType.System_String)
             return $"(= {value.Term} str-null)";
         throw new ContractLoweringException($"No SMT null representation for '{value.Type}'.");
+    }
+
+    private void EmitDictionaryKeyNonNullObligation(SmtTypedTerm key, string context, Location loc, string gamma, bool emitObligations)
+    {
+        if (!ChecksThrowingOperations(emitObligations))
+            return;
+        if (key.Type.SpecialType == SpecialType.System_String)
+        {
+            EmitSafetyObligation("Precondition", context, loc, gamma, $"(not (= {key.Term} str-null))");
+        }
+        else if (_types.TryGetNullableInfo(key.Type, out _, out var optId, out _))
+        {
+            EmitSafetyObligation("Precondition", context, loc, gamma, $"(not (= {key.Term} opt-none-{optId}))");
+        }
     }
 
     private SmtTypedTerm ConvertNullableValue(SmtTypedTerm value, ITypeSymbol target)
@@ -2557,6 +2572,7 @@ internal sealed partial class CfgSsaLowerer
             if (_types.TryGetDictionaryInfo(recv.Type, out _, out var dictId, out var kType, out var vType))
             {
                 var kConv = _translator.ConvertTo(arg, kType!);
+                EmitDictionaryKeyNonNullObligation(kConv, $"Dictionary key must be non-null for indexer '{propRef.Syntax}'", propRef.Syntax.GetLocation(), gamma, emitObligations);
                 if (emitObligations || _inQuantifierDepth > 0)
                 {
                     EmitSafetyObligation("CollectionBounds", $"Dictionary key exists for indexer '{propRef.Syntax}'", propRef.Syntax.GetLocation(), gamma,
@@ -2783,16 +2799,34 @@ internal sealed partial class CfgSsaLowerer
 
     private static bool IsMaybeNullOperand(IOperation op)
     {
-        while (op is IConversionOperation conv) op = conv.Operand;
-        var annotation = op switch
+        while (op is IConversionOperation or IParenthesizedOperation)
         {
-            IParameterReferenceOperation pr => pr.Parameter.NullableAnnotation,
-            ILocalReferenceOperation lr => lr.Local.NullableAnnotation,
-            IFieldReferenceOperation fr => fr.Field.NullableAnnotation,
-            IPropertyReferenceOperation pp => pp.Property.NullableAnnotation,
-            _ => NullableAnnotation.NotAnnotated
+            if (op is IConversionOperation conv)
+            {
+                if (conv.Type?.NullableAnnotation == NullableAnnotation.Annotated)
+                    return true;
+                op = conv.Operand;
+            }
+            else if (op is IParenthesizedOperation paren)
+            {
+                op = paren.Operand;
+            }
+        }
+
+        return op switch
+        {
+            ILiteralOperation { ConstantValue: { HasValue: true, Value: null } } => true,
+            IDefaultValueOperation { Type.IsReferenceType: true } => true,
+            IConditionalOperation cond => IsMaybeNullOperand(cond.WhenTrue) || (cond.WhenFalse is not null && IsMaybeNullOperand(cond.WhenFalse)),
+            ICoalesceOperation coal => IsMaybeNullOperand(coal.WhenNull),
+            IInvocationOperation call => call.TargetMethod.ReturnNullableAnnotation == NullableAnnotation.Annotated ||
+                                         call.Type?.NullableAnnotation == NullableAnnotation.Annotated,
+            IParameterReferenceOperation pr => pr.Parameter.NullableAnnotation == NullableAnnotation.Annotated,
+            ILocalReferenceOperation lr => lr.Local.NullableAnnotation == NullableAnnotation.Annotated,
+            IFieldReferenceOperation fr => fr.Field.NullableAnnotation == NullableAnnotation.Annotated,
+            IPropertyReferenceOperation pp => pp.Property.NullableAnnotation == NullableAnnotation.Annotated,
+            _ => op.Type?.NullableAnnotation == NullableAnnotation.Annotated
         };
-        return annotation == NullableAnnotation.Annotated;
     }
 
     /// <summary>
@@ -3348,17 +3382,37 @@ internal sealed partial class CfgSsaLowerer
             }
         }
 
+        // 3a. Extension method ImmutableDictionary/CollectionExtensions.GetValueOrDefault(dict, key[, defaultValue])
+        if (recvTerm is null && method.Name == "GetValueOrDefault" && argValues.Count >= 2)
+        {
+            var dictArgOp = GetOrderedArgOp(inv, 0);
+            while (dictArgOp is IConversionOperation dictConv) dictArgOp = dictConv.Operand;
+            var dictType = dictArgOp.Type ?? argValues[0].Type;
+            if (_types.TryGetDictionaryInfo(dictType, out _, out var extDictId, out var extKType, out var extVType))
+            {
+                var dictRecv = argValues[0];
+                var k = _translator.ConvertTo(argValues[1], extKType!);
+                EmitDictionaryKeyNonNullObligation(k, $"Dictionary key must be non-null for '{inv.Syntax}'", loc, gamma, emitObligations);
+                var def = argValues.Count == 3 ? _translator.ConvertTo(argValues[2], extVType!).Term : _types.GetDefaultTerm(extVType!);
+                EmitOnDemandElementAssumptions($"(select (map_has_{extDictId} {dictRecv.Term}) {k.Term})",
+                    new SmtTypedTerm($"(select (map_data_{extDictId} {dictRecv.Term}) {k.Term})", extVType!), loc);
+                return new SmtTypedTerm($"(ite (select (map_has_{extDictId} {dictRecv.Term}) {k.Term}) (select (map_data_{extDictId} {dictRecv.Term}) {k.Term}) {def})", extVType!);
+            }
+        }
+
         // 3. ImmutableDictionary<K, V> methods
         if (recvTerm is not null && _types.TryGetDictionaryInfo(recvTerm.Type, out var mapSort, out var dictId, out var kType, out var vType))
         {
             if (method.Name == "ContainsKey" && argValues.Count == 1)
             {
                 var k = _translator.ConvertTo(argValues[0], kType!);
+                EmitDictionaryKeyNonNullObligation(k, $"Dictionary key must be non-null for '{inv.Syntax}'", loc, gamma, emitObligations);
                 return new SmtTypedTerm($"(select (map_has_{dictId} {recvTerm.Term}) {k.Term})", _compilation.GetSpecialType(SpecialType.System_Boolean));
             }
             if (method.Name == "GetValueOrDefault" && argValues.Count >= 1)
             {
                 var k = _translator.ConvertTo(argValues[0], kType!);
+                EmitDictionaryKeyNonNullObligation(k, $"Dictionary key must be non-null for '{inv.Syntax}'", loc, gamma, emitObligations);
                 var def = argValues.Count == 2 ? _translator.ConvertTo(argValues[1], vType!).Term : _types.GetDefaultTerm(vType!);
                 EmitOnDemandElementAssumptions($"(select (map_has_{dictId} {recvTerm.Term}) {k.Term})",
                     new SmtTypedTerm($"(select (map_data_{dictId} {recvTerm.Term}) {k.Term})", vType!), loc);
@@ -3368,6 +3422,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 var k = _translator.ConvertTo(argValues[0], kType!);
                 var v = _translator.ConvertTo(argValues[1], vType!);
+                EmitDictionaryKeyNonNullObligation(k, $"Dictionary key must be non-null for '{inv.Syntax}'", loc, gamma, emitObligations);
                 if (emitObligations || _inQuantifierDepth > 0)
                 {
                     EmitSafetyObligation("CollectionBounds", "Key not already present before ImmutableDictionary.Add", loc, gamma,
@@ -3382,6 +3437,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 var k = _translator.ConvertTo(argValues[0], kType!);
                 var v = _translator.ConvertTo(argValues[1], vType!);
+                EmitDictionaryKeyNonNullObligation(k, $"Dictionary key must be non-null for '{inv.Syntax}'", loc, gamma, emitObligations);
                 var updated = new SmtTypedTerm(
                     $"(mk-{mapSort} (store (map_data_{dictId} {recvTerm.Term}) {k.Term} {v.Term}) (store (map_has_{dictId} {recvTerm.Term}) {k.Term} true) (ite (select (map_has_{dictId} {recvTerm.Term}) {k.Term}) (map_count_{dictId} {recvTerm.Term}) (+ (map_count_{dictId} {recvTerm.Term}) 1)))",
                     recvTerm.Type);
@@ -3390,6 +3446,7 @@ internal sealed partial class CfgSsaLowerer
             if (method.Name == "Remove" && argValues.Count == 1)
             {
                 var k = _translator.ConvertTo(argValues[0], kType!);
+                EmitDictionaryKeyNonNullObligation(k, $"Dictionary key must be non-null for '{inv.Syntax}'", loc, gamma, emitObligations);
                 var updated = new SmtTypedTerm(
                     $"(mk-{mapSort} (map_data_{dictId} {recvTerm.Term}) (store (map_has_{dictId} {recvTerm.Term}) {k.Term} false) (ite (select (map_has_{dictId} {recvTerm.Term}) {k.Term}) (- (map_count_{dictId} {recvTerm.Term}) 1) (map_count_{dictId} {recvTerm.Term})))",
                     recvTerm.Type);
