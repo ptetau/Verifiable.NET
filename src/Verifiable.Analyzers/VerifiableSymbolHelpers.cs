@@ -151,42 +151,65 @@ internal static class VerifiableSymbolHelpers
     public static bool IsMustConsumeType(ITypeSymbol? type) =>
         type is INamedTypeSymbol named && named.IsValueType && HasAttribute(named, MustConsumeAttr);
 
+    /// <summary>
+    /// Whether a value of <paramref name="type"/> is or holds a <c>[MustConsume]</c> token: the token type itself, or a
+    /// type built from it, at any depth: <c>Nullable&lt;T&gt;</c>, tuples, arrays, and any generic type with a token in
+    /// its type arguments (<c>Result&lt;Token, E&gt;</c>, <c>Task&lt;Token&gt;</c>, <c>List&lt;Token&gt;</c>, a user
+    /// <c>Box&lt;Token&gt;</c>). Delegate types (<c>Func&lt;Token&gt;</c>) do not hold a token, they make or take one.
+    /// </summary>
     public static bool ContainsMustConsumeElement(ITypeSymbol? type, out ITypeSymbol? foundType)
     {
-        if (type is null)
+        foundType = FindMustConsumeElement(type, depth: 0);
+        return foundType is not null;
+    }
+
+    private static ITypeSymbol? FindMustConsumeElement(ITypeSymbol? type, int depth)
+    {
+        if (type is null || depth > 16)
         {
-            foundType = null;
-            return false;
+            return null;
         }
 
         if (IsMustConsumeType(type))
         {
-            foundType = type;
-            return true;
+            return type;
         }
 
-        if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable &&
-            nullable.TypeArguments.Length == 1 &&
-            IsMustConsumeType(nullable.TypeArguments[0]))
+        switch (type)
         {
-            foundType = nullable.TypeArguments[0];
-            return true;
-        }
-
-        if (type is INamedTypeSymbol named && named.IsTupleType)
-        {
-            foreach (var elem in named.TupleElements)
-            {
-                if (IsMustConsumeType(elem.Type))
+            case IArrayTypeSymbol array:
+                return FindMustConsumeElement(array.ElementType, depth + 1);
+            case IPointerTypeSymbol pointer:
+                return FindMustConsumeElement(pointer.PointedAtType, depth + 1);
+            case INamedTypeSymbol named when named.TypeKind != TypeKind.Delegate:
+                if (named.IsTupleType)
                 {
-                    foundType = elem.Type;
-                    return true;
-                }
-            }
-        }
+                    foreach (var elem in named.TupleElements)
+                    {
+                        if (FindMustConsumeElement(elem.Type, depth + 1) is { } inTuple)
+                        {
+                            return inTuple;
+                        }
+                    }
 
-        foundType = null;
-        return false;
+                    return null;
+                }
+
+                for (var cur = named; cur is not null; cur = cur.ContainingType)
+                {
+                    foreach (var arg in cur.TypeArguments)
+                    {
+                        if (FindMustConsumeElement(arg, depth + 1) is { } inArg)
+                        {
+                            return inArg;
+                        }
+                    }
+                }
+
+                return null;
+            default:
+                return null;
+        }
     }
 
     public static VerificationScope GetScope(ISymbol symbol)
