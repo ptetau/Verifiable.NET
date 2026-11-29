@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Verifiable.Shared;
@@ -308,13 +309,27 @@ internal static class VerifiableSymbolHelpers
     /// <summary>
     /// Whether <paramref name="tree"/> is a file one of the Verifiable generators added to the compilation. Roslyn
     /// names a generated file <c>&lt;base&gt;/Verifiable.Generators/Verifiable.Generators.&lt;Generator&gt;/&lt;hint name&gt;</c>,
-    /// and the generators' hint names end in a known suffix (<c>.Refined.g.cs</c>, <c>.ValueTable.g.cs</c>, ...). Only such
-    /// files are left out of analysis; any other file is analysed, even one named <c>*.g.cs</c> or headed
-    /// <c>// &lt;auto-generated/&gt;</c>, so hand-written <c>[Verifiable]</c> code cannot opt out of proof by looking generated.
+    /// and the generators' hint names end in a known suffix (<c>.Refined.g.cs</c>, <c>.ValueTable.g.cs</c>, ...). A path
+    /// can be chosen by hand, so the file must also start with the marker the generators write
+    /// (<see cref="GeneratorOutputMarker"/>), whose hash matches the file's own text (#146). Only such files are left out
+    /// of analysis; any other file is analysed, even one named <c>*.g.cs</c>, headed <c>// &lt;auto-generated/&gt;</c>,
+    /// placed at a generator's path, or copied from generated code and edited.
     /// </summary>
     public static bool IsVerifiableGeneratorOutput(SyntaxTree? tree)
     {
-        var path = tree?.FilePath;
+        if (tree is null || !HasVerifiableGeneratorPath(tree.FilePath))
+        {
+            return false;
+        }
+
+        return StampChecks.GetValue(tree, t => new StrongBox<bool>(GeneratorOutputMarker.HasValidStamp(t.GetText().ToString()))).Value;
+    }
+
+    private static readonly ConditionalWeakTable<SyntaxTree, StrongBox<bool>> StampChecks = new();
+
+    /// <summary>Whether <paramref name="path"/> has the shape of a path Roslyn gives a Verifiable generator's file.</summary>
+    internal static bool HasVerifiableGeneratorPath(string? path)
+    {
         if (string.IsNullOrEmpty(path))
         {
             return false;
@@ -360,28 +375,14 @@ internal static class VerifiableSymbolHelpers
         return false;
     }
 
-    public static bool IsSynthesizedRecordMember(ISymbol symbol)
-    {
-        if (symbol.IsImplicitlyDeclared)
-        {
-            return true;
-        }
-
-        if (symbol is IMethodSymbol method && method.ContainingType is { IsRecord: true })
-        {
-            if (method.Name is "<Clone>$" or "PrintMembers" or "Equals" or "GetHashCode" or "Deconstruct" or "op_Equality" or "op_Inequality" or "ToString")
-            {
-                return true;
-            }
-        }
-
-        if (symbol is IPropertySymbol prop && prop.ContainingType is { IsRecord: true } && prop.Name == "EqualityContract")
-        {
-            return true;
-        }
-
-        return false;
-    }
+    /// <summary>
+    /// Whether the compiler wrote <paramref name="symbol"/> (a record's <c>Equals</c>, <c>ToString</c>, <c>&lt;Clone&gt;$</c>,
+    /// an accessor of a positional property, ...), so there is no user code in it to check. Only
+    /// <see cref="ISymbol.IsImplicitlyDeclared"/> decides: a method someone wrote is checked whatever its name, so a
+    /// hand-written <c>Equals</c>, <c>ToString</c> or <c>Deconstruct</c> on a record is proved like any other (#146).
+    /// (The entry point of top-level statements, <c>&lt;Main&gt;$</c>, is not implicitly declared, so it is checked.)
+    /// </summary>
+    public static bool IsSynthesizedRecordMember(ISymbol symbol) => symbol.IsImplicitlyDeclared;
 
     public static bool IsMutableCollectionType(ITypeSymbol type, out string displayName)
     {
@@ -403,7 +404,27 @@ internal static class VerifiableSymbolHelpers
                 "System.Collections.Generic.LinkedList<T>" or
                 "System.Collections.Generic.SortedDictionary<TKey, TValue>" or
                 "System.Collections.Generic.SortedList<TKey, TValue>" or
-                "System.Collections.Generic.SortedSet<T>")
+                "System.Collections.Generic.SortedSet<T>" or
+                // Interfaces with mutators, buffers and views that write through (#146).
+                "System.Collections.Generic.IList<T>" or
+                "System.Collections.Generic.ICollection<T>" or
+                "System.Collections.Generic.IDictionary<TKey, TValue>" or
+                "System.Collections.Generic.ISet<T>" or
+                "System.Collections.Generic.PriorityQueue<TElement, TPriority>" or
+                "System.Collections.ObjectModel.Collection<T>" or
+                "System.Collections.ObjectModel.ObservableCollection<T>" or
+                "System.Collections.ArrayList" or
+                "System.Collections.Hashtable" or
+                "System.Collections.BitArray" or
+                "System.Collections.Queue" or
+                "System.Collections.Stack" or
+                "System.Collections.SortedList" or
+                "System.Collections.IList" or
+                "System.Collections.IDictionary" or
+                "System.Span<T>" or
+                "System.Memory<T>" or
+                "System.Text.StringBuilder" ||
+                named.ContainingNamespace?.ToDisplayString() == "System.Collections.Concurrent")
             {
                 displayName = named.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
                 return true;
@@ -413,6 +434,39 @@ internal static class VerifiableSymbolHelpers
         displayName = string.Empty;
         return false;
     }
+
+    /// <summary>
+    /// Whether <paramref name="type"/> holds state shared with other threads or set up on first use: <c>Lazy&lt;T&gt;</c>
+    /// (runs its factory once, whenever first read), <c>ThreadLocal&lt;T&gt;</c>, <c>AsyncLocal&lt;T&gt;</c> and the other
+    /// <c>System.Threading</c> and <c>System.Threading.Channels</c> types (locks, timers, signals, channels) (#146).
+    /// </summary>
+    public static bool IsSharedStateType(ITypeSymbol? type, out string displayName)
+    {
+        if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
+        {
+            type = nullable.TypeArguments[0];
+        }
+
+        if (type is INamedTypeSymbol named)
+        {
+            var ns = named.ContainingNamespace?.ToDisplayString() ?? string.Empty;
+            var full = named.OriginalDefinition.ToDisplayString();
+            if (full is "System.Lazy<T>" or "System.Lazy<T, TMetadata>" ||
+                ns is "System.Threading" or "System.Threading.Channels")
+            {
+                displayName = named.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
+                return true;
+            }
+        }
+
+        displayName = string.Empty;
+        return false;
+    }
+
+    /// <summary>A pointer or function pointer (<c>int*</c>, <c>delegate*&lt;int, int&gt;</c>): memory the prover cannot follow.</summary>
+    public static bool IsUnsafeType(ITypeSymbol? type) =>
+        type is IPointerTypeSymbol or IFunctionPointerTypeSymbol ||
+        type is IArrayTypeSymbol { ElementType: var element } && IsUnsafeType(element);
 
     public const string GeneratedRegexAttr = "System.Text.RegularExpressions.GeneratedRegexAttribute";
 
@@ -485,7 +539,8 @@ internal static class VerifiableSymbolHelpers
 
         if (GetScope(method) == VerificationScope.Verifiable)
         {
-            return true;
+            // An extern method (P/Invoke, InternalCall) has no body to prove: it runs native code (#146).
+            return !IsExternMethod(method);
         }
 
         var containingType = method.ContainingType;
@@ -499,16 +554,19 @@ internal static class VerifiableSymbolHelpers
             return true;
         }
 
-        if (method.MethodKind is MethodKind.BuiltinOperator or MethodKind.Conversion)
+        if (method.MethodKind is MethodKind.BuiltinOperator)
         {
             return true;
         }
 
-        // An operator someone wrote in this compilation runs unproved code unless its type is [Verifiable] (checked above);
-        // framework operators and the ones the compiler synthesizes for records are trusted.
-        if (method.MethodKind == MethodKind.UserDefinedOperator && (method.IsImplicitlyDeclared || method.DeclaringSyntaxReferences.Length == 0))
+        // A user-defined operator or conversion runs the code its author wrote, so it is trusted only when its type is
+        // [Verifiable] (checked above), when the compiler wrote it (a record's == and !=), or when it belongs to the
+        // framework (decimal, DateTime, ...). One written here or in another assembly that is not [Verifiable] is unproved
+        // code (#146): before, every conversion and every operator from metadata was trusted.
+        if (method.MethodKind is MethodKind.UserDefinedOperator or MethodKind.Conversion)
         {
-            return true;
+            return method.IsImplicitlyDeclared ||
+                   (method.DeclaringSyntaxReferences.Length == 0 && IsFrameworkNamespace(containingType));
         }
 
         if (StringIntrinsics.IsTrustedStringMethod(method))
@@ -595,6 +653,20 @@ internal static class VerifiableSymbolHelpers
         return false;
     }
 
+    /// <summary>Whether <paramref name="type"/> is declared in a <c>System</c> or <c>Microsoft</c> namespace.</summary>
+    public static bool IsFrameworkNamespace(ITypeSymbol type)
+    {
+        var ns = type.ContainingNamespace?.ToDisplayString() ?? string.Empty;
+        return ns == "System" || ns.StartsWith("System.", StringComparison.Ordinal) ||
+               ns == "Microsoft" || ns.StartsWith("Microsoft.", StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="method"/> is declared <c>extern</c> (a <c>[DllImport]</c> P/Invoke, an <c>InternalCall</c>):
+    /// its code is native, so there is nothing to prove and nothing a verified caller can rely on (#146).
+    /// </summary>
+    public static bool IsExternMethod(IMethodSymbol method) => method.IsExtern || method.GetDllImportData() is not null;
+
     public static bool IsNondeterministicMember(ISymbol symbol, out string display)
     {
         var containing = symbol.ContainingType?.OriginalDefinition.ToDisplayString() ?? string.Empty;
@@ -650,6 +722,12 @@ internal static class VerifiableSymbolHelpers
         if (getter is null)
         {
             return true;
+        }
+
+        // An extern getter has no body to prove, though it looks like an auto-property's (#146).
+        if (IsExternMethod(getter) && !HasAttribute(prop, PureAxiomAttr) && !HasAttribute(getter, PureAxiomAttr))
+        {
+            return false;
         }
 
         if (IsTrustedPureMethod(getter) || HasAttribute(prop, PureAxiomAttr) || GetScope(prop) == VerificationScope.Verifiable)

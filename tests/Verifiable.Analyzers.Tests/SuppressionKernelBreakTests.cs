@@ -21,6 +21,8 @@ public partial class KernelSelfVerificationTests
         { "return IsProofCheckId(id) || id == AuditId;", "return IsProofCheckId(id);", "SuppressionKernel.IsGuardedId" },
         // Treats only `none` as weakening; `suggestion` and `silent` would slip through.
         { "if (belowWarning) return true;", "if (configured == ConfiguredSeverity.Suppressed) return true;", "SuppressionKernel.IsWeakening" },
+        // Lets VER107 become a warning, which no longer stops a build with weakened proofs (#146).
+        { "        if (IsGuardedId(id))\n        {\n            if (belowWarning) return true;", "        if (IsProofCheckId(id))\n        {\n            if (belowWarning) return true;", "SuppressionKernel.IsWeakening" },
         // Lets VER104 become a warning without the explicit opt-out.
         { "return !(id == \"VER104\" && allowMissingSolver);", "return id != \"VER104\";", "SuppressionKernel.IsWeakening" },
         // Misses [SuppressMessage("...", "VER107")].
