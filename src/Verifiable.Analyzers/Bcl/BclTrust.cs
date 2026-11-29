@@ -26,12 +26,17 @@ internal static class BclTrust
     internal const string DateTimeConstantsGate = "all six arguments must be constants that form a valid date and time";
     internal const string OffsetGate = "the offset must be an integral value or an exact finite constant";
     internal const string CountGate = "the count must be an integral value or an exact finite constant";
+    internal const string DigitsAndModeGate = "the digits (0..28) and the MidpointRounding mode must be constants";
+    internal const string ModeGate = "the MidpointRounding mode must be a constant";
+    internal const string OutLocalGate = "the out argument must be a local declared before the call";
+    internal const string DefaultOperandGate = "one operand must be default (the default check)";
+    internal const string GroupsConsumedGate = "the groups must be consumed at once by Any or All";
 
     /// <summary>Every gate <see cref="GateHolds"/> checks (the tests check that the manifest uses no other).</summary>
     internal static readonly string[] KnownGates =
     [
         OrdinalGate, RegexConstantsGate, RegexReceiverGate, WrittenOutGate, DigitsGate, DateConstantsGate, DateTimeConstantsGate,
-        OffsetGate, CountGate,
+        OffsetGate, CountGate, GroupsConsumedGate, DigitsAndModeGate, ModeGate, OutLocalGate, DefaultOperandGate,
     ];
 
     private const string GeneratedRegexAttribute = "System.Text.RegularExpressions.GeneratedRegexAttribute";
@@ -114,6 +119,13 @@ internal static class BclTrust
                        digits.Arguments.Where(a => a.Parameter?.Type.SpecialType == SpecialType.System_Int32)
                            .All(a => TryGetConstantInt(a.Value, out var d) && d is >= 0 and <= 28);
 
+            case DigitsAndModeGate:
+            case ModeGate:
+                return site is IInvocationOperation rounding &&
+                       rounding.Arguments.Where(a => a.Parameter is { Ordinal: > 0 }).All(a =>
+                           TryGetConstantInt(a.Value, out var v) &&
+                           (a.Parameter!.Type.SpecialType == SpecialType.System_Int32 ? v is >= 0 and <= 28 : v is >= 0 and <= 4));
+
             case DateConstantsGate:
             case DateTimeConstantsGate:
                 return site is IObjectCreationOperation date && IsConstantDate(date);
@@ -123,9 +135,45 @@ internal static class BclTrust
                 return site is IInvocationOperation offset &&
                        offset.Arguments.Where(a => a.Parameter?.Type.SpecialType == SpecialType.System_Double).All(a => IsIntegralOrFiniteConstant(a.Value));
 
+            case OutLocalGate:
+                return site is IInvocationOperation withOut &&
+                       withOut.Arguments.Where(a => a.Parameter?.RefKind == RefKind.Out)
+                           .All(a => a.Value is ILocalReferenceOperation { IsDeclaration: false });
+
+            case DefaultOperandGate:
+                return site is IBinaryOperation comparison &&
+                       IsDefaultValue(comparison.LeftOperand) != IsDefaultValue(comparison.RightOperand);
+
+            case GroupsConsumedGate:
+                return site is IInvocationOperation groupBy && IsSourceOfAnyOrAll(groupBy);
+
             default:
                 return false;
         }
+    }
+
+    private static bool IsDefaultValue(IOperation operand)
+    {
+        while (operand is IConversionOperation { IsImplicit: true } conv)
+        {
+            operand = conv.Operand;
+        }
+
+        return operand is IDefaultValueOperation;
+    }
+
+    /// <summary><c>xs.GroupBy(k).Any(...)</c> or <c>.All(...)</c>: the groups are the source of an <c>Enumerable.Any</c> or <c>All</c> call.</summary>
+    private static bool IsSourceOfAnyOrAll(IOperation op)
+    {
+        var cur = op.Parent;
+        while (cur is IConversionOperation)
+        {
+            cur = cur.Parent;
+        }
+
+        return cur is IArgumentOperation { Parameter.Ordinal: 0, Parent: IInvocationOperation consumer } &&
+               consumer.TargetMethod.ContainingType?.OriginalDefinition.ToDisplayString() == "System.Linq.Enumerable" &&
+               consumer.TargetMethod.Name is "Any" or "All";
     }
 
     private static IOperation SkipConversions(IOperation op)

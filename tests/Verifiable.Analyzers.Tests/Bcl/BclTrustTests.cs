@@ -110,12 +110,6 @@ public class BclTrustTests
     public static TheoryData<string, string, string, LanguageVersion> GatedShapes() => new()
     {
         {
-            "M:System.Text.RegularExpressions.Regex.IsMatch(System.String,System.String,System.Text.RegularExpressions.RegexOptions)",
-            Verified("""public static bool M(string s) { Spec.Requires(s != null, "in"); Spec.Ensures<bool>(r => r == (s == "a"), "only a"); return Regex.IsMatch(s, "^a\\z", RegexOptions.None); }"""),
-            Verified("""public static bool M(string s, RegexOptions o) { Spec.Requires(s != null, "in"); return Regex.IsMatch(s, "^a\\z", o); }"""),
-            LanguageVersion.Preview
-        },
-        {
             "M:System.Text.RegularExpressions.Regex.IsMatch(System.String)",
             Verified("""public static bool M(string s) { Spec.Requires(s != null, "in"); Spec.Ensures<bool>(r => r == (s == "a"), "only a"); return Patterns.OnlyA.IsMatch(s); }""",
                 """public static class Patterns { public static readonly Regex OnlyA = new Regex("^a\\z"); }"""),
@@ -176,6 +170,36 @@ public class BclTrustTests
             Verified("""public static ImmutableList<int> M(ReadOnlySpan<int> v) => ImmutableList.Create(v);"""),
             LanguageVersion.Preview
         },
+        {
+            "M:System.Math.DivRem(System.Int32,System.Int32,System.Int32@)",
+            Verified("""public static int M(int a, int b) { Spec.Requires(a >= 0 && a <= 1000 && b >= 1 && b <= 10, "small"); Spec.Ensures<int>(r => r == a / b, "quotient"); var rem = 0; return Math.DivRem(a, b, out rem); }"""),
+            Verified("""public static int M(int a, int b) { Spec.Requires(b >= 1, "positive"); return Math.DivRem(a, b, out var rem); }"""),
+            LanguageVersion.Preview
+        },
+        {
+            "M:System.Math.DivRem(System.Int64,System.Int64,System.Int64@)",
+            Verified("""public static long M(long a, long b) { Spec.Requires(a >= 0 && a <= 1000 && b >= 1 && b <= 10, "small"); Spec.Ensures<long>(r => r == a / b, "quotient"); long rem = 0; return Math.DivRem(a, b, out rem); }"""),
+            Verified("""public static long M(long a, long b) { Spec.Requires(b >= 1, "positive"); return Math.DivRem(a, b, out long rem); }"""),
+            LanguageVersion.Preview
+        },
+        {
+            "M:System.Collections.Immutable.ImmutableArray`1.op_Equality(System.Collections.Immutable.ImmutableArray{`0},System.Collections.Immutable.ImmutableArray{`0})",
+            Verified("""public static bool M(ImmutableArray<int> xs) { Spec.Ensures<bool>(r => r == xs.IsDefault, "unset"); return xs == default; }"""),
+            Verified("""public static bool M(ImmutableArray<int> xs, ImmutableArray<int> ys) => xs == ys;"""),
+            LanguageVersion.Preview
+        },
+        {
+            "M:System.Collections.Immutable.ImmutableArray`1.op_Inequality(System.Collections.Immutable.ImmutableArray{`0},System.Collections.Immutable.ImmutableArray{`0})",
+            Verified("""public static bool M(ImmutableArray<int> xs) { Spec.Ensures<bool>(r => r == !xs.IsDefault, "set"); return xs != default; }"""),
+            Verified("""public static bool M(ImmutableArray<int> xs, ImmutableArray<int> ys) => xs != ys;"""),
+            LanguageVersion.Preview
+        },
+        {
+            "M:System.Linq.Enumerable.GroupBy``2(System.Collections.Generic.IEnumerable{``0},System.Func{``0,``1})",
+            Verified("""public static bool M(ImmutableArray<int> xs) { Spec.Requires(!xs.IsDefault && xs.Length == 2 && xs[0] == xs[1], "a pair"); Spec.Ensures<bool>(r => r, "a duplicate"); return xs.GroupBy(x => x).Any(g => g.Count() > 1); }"""),
+            Verified("""public static int M(ImmutableArray<int> xs) => xs.GroupBy(x => x).Count();"""),
+            LanguageVersion.Preview
+        },
     };
 
     [Fact]
@@ -206,7 +230,7 @@ public class BclTrustTests
         var tree = CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(version));
         var compilation = CSharpCompilation.Create("Calls", [tree], AnalyzerTestHarness.CollectDefaultReferences(null));
         var model = compilation.GetSemanticModel(tree);
-        return tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>()
+        return tree.GetRoot().DescendantNodes().Where(n => n is InvocationExpressionSyntax or BinaryExpressionSyntax)
             .Select(i => model.GetSymbolInfo(i).Symbol is { } s ? BclManifest.KeyOf(s) : null)
             .OfType<string>().ToHashSet(StringComparer.Ordinal);
     }
@@ -234,6 +258,53 @@ public class BclTrustTests
     {
         var diags = await AnalyzerTestHarness.AnalyzeAsync(Verified(member), new VerifiableGatekeeperAnalyzer());
         Assert.True(diags.Any(d => d.Id == "VER006"), string.Join("\n", diags.Select(d => d.Id + ": " + d.GetMessage())));
+    }
+
+    [Theory]
+    // Listed members whose argument gate does not hold at the call.
+    [InlineData("public static bool M(string s, RegexOptions o) { Spec.Requires(s != null, \"in\"); return Regex.IsMatch(s, \"^a\\\\z\", o); }")]
+    [InlineData("public static bool M(string s, string p) { Spec.Requires(s != null && p != null, \"in\"); return Regex.IsMatch(s, p); }")]
+    [InlineData("public static bool M(string s, StringComparison c) { Spec.Requires(s != null, \"in\"); return s.StartsWith(\"a\", c); }")]
+    [InlineData("public static decimal M(decimal d, int n) => Math.Round(d, n);")]
+    [InlineData("public static decimal M(decimal d) => decimal.Round(d, 29);")]
+    [InlineData("public static decimal M(decimal d, MidpointRounding m) => decimal.Round(d, 2, m);")]
+    [InlineData("public static DateOnly M() => new DateOnly(2023, 2, 29);")]
+    [InlineData("public static DateOnly M(int y) => new DateOnly(y, 1, 1);")]
+    [InlineData("public static DateTime M(DateTime d, double h) => d.AddHours(h);")]
+    [InlineData("public static TimeSpan M(double s) => TimeSpan.FromSeconds(s);")]
+    public async Task AListedMemberWhoseGateFails_IsRefused(string member)
+    {
+        var diags = await AnalyzerTestHarness.AnalyzeAsync(Verified(member), new VerifiableGatekeeperAnalyzer());
+        Assert.True(diags.Any(d => d.Id == "VER006"), string.Join("\n", diags.Select(d => d.Id + ": " + d.GetMessage())));
+    }
+
+    [Theory]
+    [InlineData("public static decimal M(decimal d) => decimal.Round(d, 2, MidpointRounding.AwayFromZero);")]
+    [InlineData("public static DateOnly M() => new DateOnly(2024, 2, 29);")]
+    [InlineData("public static DateTime M(DateTime d, int h) { Spec.Requires(d.Ticks < 1000, \"early\"); return d.AddHours(h); }")]
+    [InlineData("public static bool M(string s) { Spec.Requires(s != null, \"in\"); return s.StartsWith(\"a\", StringComparison.Ordinal); }")]
+    public async Task AListedMemberWhoseGateHolds_IsAccepted(string member)
+    {
+        var diags = await AnalyzerTestHarness.AnalyzeAsync(Verified(member), new VerifiableGatekeeperAnalyzer());
+        Assert.True(!diags.Any(d => d.Id == "VER006"), string.Join("\n", diags.Select(d => d.Id + ": " + d.GetMessage())));
+    }
+
+    /// <summary>
+    /// <c>double.Round(x, mode)</c> and <c>float.Round(x, mode)</c> were refused before A3 (only <c>Math.Round</c> and
+    /// <c>MathF.Round</c> with a mode were trusted, by name): the floating-point model handles a constant mode for all four,
+    /// so the manifest lists them with the gate, and the result is proved.
+    /// </summary>
+    [Fact]
+    public async Task FloatRoundWithAConstantMode_IsAcceptedAndProved()
+    {
+        var source = Verified("""
+            public static double D() { Spec.Ensures<double>(r => r == 3.0, "away"); return double.Round(2.5, MidpointRounding.AwayFromZero); }
+            public static float F() { Spec.Ensures<float>(r => r == 2f, "to even"); return float.Round(2.5f, MidpointRounding.ToEven); }
+            public static double M() { Spec.Ensures<double>(r => r == 2.0, "toward zero"); return Math.Round(2.5, MidpointRounding.ToZero); }
+            """);
+        var diags = await AnalyzerTestHarness.AnalyzeAsync(source, new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer());
+        var errors = diags.Where(d => d.Id.StartsWith("VER", StringComparison.Ordinal) && (d.Severity == DiagnosticSeverity.Error || d.Id == "VER101")).ToList();
+        Assert.True(errors.Count == 0, string.Join("\n", errors.Select(d => d.Id + ": " + d.GetMessage())));
     }
 
     [Theory]

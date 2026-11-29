@@ -489,7 +489,7 @@ internal static class BclMemberProbe
     private static string Escape(string name) =>
         SyntaxFacts.GetKeywordKind(name) != SyntaxKind.None || SyntaxFacts.GetContextualKeywordKind(name) != SyntaxKind.None ? "@" + name : name;
 
-    private static string? Literal(ITypeSymbol type) => type.SpecialType switch
+    private static string? Literal(ITypeSymbol type) => type.TypeKind == TypeKind.Enum ? $"default({Show(type)})" : type.SpecialType switch
     {
         SpecialType.System_Int32 => "1",
         SpecialType.System_Int64 => "1L",

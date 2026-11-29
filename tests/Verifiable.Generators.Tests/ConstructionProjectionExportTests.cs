@@ -208,4 +208,36 @@ public class ConstructionProjectionExportTests
         // `seed` is also captured (Read uses it), in a field other assemblies cannot see; X is still known.
         Assert.Equal("seed + 1", Projection(metadata, "M:Lib.Holder.#ctor(System.Int32)")["X"]);
     }
+
+    /// <summary>
+    /// Issue #131 (A3): a constructor that calls a framework member is projected only when the analyzer trusts that call in
+    /// code and in specifications (the manifest, with its argument gate), so the generator never calls pure what the analyzer
+    /// refuses: <c>int.Parse</c> and <c>string.Format</c> were pure before (all of <c>int</c> and <c>string</c> were).
+    /// </summary>
+    [Fact]
+    public void FrameworkCalls_AreProjectedOnlyWhenTheManifestTrustsThem()
+    {
+        var metadata = Run("""
+            using System;
+            using Verifiable.Contracts;
+            namespace Lib;
+            [Verifiable] public sealed class Larger { public Larger(int a, int b) { X = Math.Max(a, b); } public int X { get; } }
+            [Verifiable] public sealed class Magnitude { public Magnitude(double x) { X = double.Abs(x); } public double X { get; } }
+            [Verifiable] public sealed class Cents { public Cents(decimal d) { X = Math.Round(d, 2); } public decimal X { get; } }
+            [Verifiable] public sealed class Parsed { public Parsed(string s) { X = int.Parse(s); } public int X { get; } }
+            [Verifiable] public sealed class Formatted { public Formatted(int a) { X = string.Format("{0}", a); } public string X { get; } }
+            [Verifiable] public sealed class Rounded { public Rounded(decimal d, int n) { X = Math.Round(d, n); } public decimal X { get; } }
+            [Verifiable] public sealed class Digit { public Digit(char c) { X = char.IsDigit(c); } public bool X { get; } }
+            """);
+
+        Assert.Contains("Max", Projection(metadata, "M:Lib.Larger.#ctor(System.Int32,System.Int32)")["X"]);
+        Assert.Contains("Abs", Projection(metadata, "M:Lib.Magnitude.#ctor(System.Double)")["X"]);
+        Assert.Contains("Round", Projection(metadata, "M:Lib.Cents.#ctor(System.Decimal)")["X"]);
+        Assert.Empty(Projection(metadata, "M:Lib.Parsed.#ctor(System.String)"));
+        Assert.Empty(Projection(metadata, "M:Lib.Formatted.#ctor(System.Int32)"));
+        // The digits argument of Math.Round(decimal, int) must be a constant (the manifest's argument gate).
+        Assert.Empty(Projection(metadata, "M:Lib.Rounded.#ctor(System.Decimal,System.Int32)"));
+        // char.IsDigit is trusted in code only (a fresh value), not in a specification, where a projection is read.
+        Assert.Empty(Projection(metadata, "M:Lib.Digit.#ctor(System.Char)"));
+    }
 }
