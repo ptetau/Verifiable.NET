@@ -218,29 +218,32 @@ internal sealed class BclEntry
 /// </summary>
 internal static partial class BclManifest
 {
-    private static BclEntry[]? _entries;
-    private static Dictionary<string, BclEntry>? _byDocId;
     private static readonly ConditionalWeakTable<ISymbol, string> KeyCache = new();
 
     /// <summary>All entries, in the order of the data table.</summary>
-    internal static IReadOnlyList<BclEntry> Entries => _entries ??= BuildEntries();
+    internal static IReadOnlyList<BclEntry> Entries => Built.Entries;
 
-    private static Dictionary<string, BclEntry> ByDocId
+    private static Dictionary<string, BclEntry> ByDocId => Built.ByDocId;
+
+    /// <summary>
+    /// The entries and the index over them, built once. Analyzers run on many threads at once: the two lazy fields this
+    /// replaces could each be built twice, so a lookup could return an entry from one build while <see cref="Entries"/>
+    /// held the other. The runtime runs a type's static initializer exactly once, whatever the threads.
+    /// </summary>
+    private static class Built
     {
-        get
-        {
-            if (_byDocId is { } existing)
-            {
-                return existing;
-            }
+        internal static readonly BclEntry[] Entries = BuildEntries();
+        internal static readonly Dictionary<string, BclEntry> ByDocId = Index(Entries);
 
+        private static Dictionary<string, BclEntry> Index(BclEntry[] entries)
+        {
             var map = new Dictionary<string, BclEntry>(StringComparer.Ordinal);
-            foreach (var entry in Entries)
+            foreach (var entry in entries)
             {
                 map.Add(entry.DocId, entry);
             }
 
-            return _byDocId = map;
+            return map;
         }
     }
 
