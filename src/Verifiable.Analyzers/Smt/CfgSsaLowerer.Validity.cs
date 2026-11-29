@@ -181,7 +181,7 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private void EmitSequenceElementAssumptions(SmtTypedTerm seq, int seqId, ITypeSymbol elemType, string? guardCond, Location loc)
     {
-        if (!HasValidityRule(elemType) || _validityNesting >= MaxValidityNesting) return;
+        if (!(HasValidityRule(elemType) || IsAnnotatedNonNullReference(elemType)) || _validityNesting >= MaxValidityNesting) return;
 
         var idx = $"__ver_va_{++_quantifierCounter}";
         var elem = new SmtTypedTerm($"(select (seq_elems_{seqId} {seq.Term}) {idx})", elemType);
