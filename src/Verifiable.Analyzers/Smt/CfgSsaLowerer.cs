@@ -2799,6 +2799,7 @@ internal sealed partial class CfgSsaLowerer
                     if (!_staticReadonlyFields.TryGetValue(backing, out var cachedProp))
                     {
                         cachedProp = BindSsaValue("sprop", new SmtTypedTerm(_types.GetDefaultTerm(prop.Type), prop.Type), isFreshFreeSymbol: true);
+                        AssumeAnnotatedNotNull(cachedProp, propRef.Syntax.GetLocation());
                         if (backing.IsReadOnly) _staticReadonlyFields[backing] = cachedProp;
                     }
                     return cachedProp;
@@ -2981,6 +2982,7 @@ internal sealed partial class CfgSsaLowerer
                 if (!_staticReadonlyFields.TryGetValue(field, out var cached))
                 {
                     cached = BindSsaValue("fld", new SmtTypedTerm(_types.GetDefaultTerm(field.Type), field.Type), isFreshFreeSymbol: true);
+                    AssumeAnnotatedNotNull(cached, fieldRef.Syntax.GetLocation());
                     _staticReadonlyFields[field] = cached;
                 }
                 return cached;
@@ -4535,6 +4537,15 @@ internal sealed partial class CfgSsaLowerer
     /// <summary>A class or record type (modelled with a null case) that the nullable annotations say is not null.</summary>
     private bool IsAnnotatedNonNullReference(ITypeSymbol type) =>
         type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.NotAnnotated && _types.TryGetNullTerm(type, out _);
+
+    /// <summary>
+    /// A static field or auto-property is known only to have its type (#145), but a non-nullable class type says it is
+    /// not null, as for parameters and fields (#150); its other rules are not assumed.
+    /// </summary>
+    private void AssumeAnnotatedNotNull(SmtTypedTerm value, Location loc)
+    {
+        if (IsAnnotatedNonNullReference(value.Type)) AssumeNotNull(value, loc);
+    }
 
     private void AssumeNotNull(SmtTypedTerm value, Location loc)
     {
