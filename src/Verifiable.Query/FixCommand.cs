@@ -53,7 +53,7 @@ internal static class FixCommand
     {
         var comp = project.GetCompilationAsync().GetAwaiter().GetResult()!;
         return comp.WithAnalyzers(Analyzers().ToImmutableArray()).GetAnalyzerDiagnosticsAsync().GetAwaiter().GetResult()
-            .Where(d => d.Location.IsInSource && !d.Location.SourceTree!.FilePath.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase))
+            .Where(d => d.Location.IsInSource && SourceTrees.IsAuthorTree(d.Location.SourceTree))
             .Where(d => rule is null || d.Id == rule)
             .Where(d => scope is null || ElmCheckEngine.SymbolInScope(DiagnosticFacts.EnclosingSymbol(comp, d.Location), scope))
             .OrderBy(d => d.Location.SourceTree!.FilePath, StringComparer.Ordinal)

@@ -62,7 +62,7 @@ internal static class ContextPacks
 
     private static IEnumerable<IMethodSymbol> AllSourceMethods(Compilation compilation)
     {
-        foreach (var tree in compilation.SyntaxTrees.Where(t => !t.FilePath.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase)))
+        foreach (var tree in compilation.SyntaxTrees.Where(SourceTrees.IsAuthorTree))
         {
             var model = compilation.GetSemanticModel(tree);
             foreach (var decl in tree.GetRoot().DescendantNodes().OfType<BaseMethodDeclarationSyntax>())
@@ -79,7 +79,7 @@ internal static class ContextPacks
 
     /// <summary>Declared in hand-written source (a partial type with a generated half still counts).</summary>
     private static bool IsSource(ISymbol s) => !s.IsImplicitlyDeclared &&
-        s.Locations.Any(l => l.IsInSource && !(l.SourceTree?.FilePath.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase) ?? true));
+        s.Locations.Any(l => l.IsInSource && SourceTrees.IsAuthorTree(l.SourceTree));
 
     private static (string File, int Line) Where(SyntaxNode node)
     {
@@ -225,7 +225,7 @@ internal static class ContextPacks
 
         // Callers: methods whose bodies call the target.
         var callers = new List<PackCaller>();
-        foreach (var tree in compilation.SyntaxTrees.Where(t => !t.FilePath.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase)))
+        foreach (var tree in compilation.SyntaxTrees.Where(SourceTrees.IsAuthorTree))
         {
             var treeModel = compilation.GetSemanticModel(tree);
             foreach (var inv in tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>())
@@ -263,7 +263,7 @@ internal static class ContextPacks
         var found = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
         foreach (var syntaxRef in type.DeclaringSyntaxReferences)
         {
-            if (syntaxRef.SyntaxTree.FilePath.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!SourceTrees.IsAuthorTree(syntaxRef.SyntaxTree)) continue;
             var model = compilation.GetSemanticModel(syntaxRef.SyntaxTree);
             foreach (var name in syntaxRef.GetSyntax().DescendantNodes().OfType<SimpleNameSyntax>())
             {
@@ -288,7 +288,7 @@ internal static class ContextPacks
     private static PackType? DescribeType(INamedTypeSymbol type, int depth)
     {
         var syntax = type.DeclaringSyntaxReferences
-            .Where(r => !r.SyntaxTree.FilePath.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase))
+            .Where(r => SourceTrees.IsAuthorTree(r.SyntaxTree))
             .Select(r => r.GetSyntax()).OfType<BaseTypeDeclarationSyntax>().FirstOrDefault();
         if (syntax is null) return null;
 

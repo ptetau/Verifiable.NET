@@ -188,8 +188,7 @@ internal sealed class TypeRuleChecks
     }
 
     private static bool IsAuthorSource(Location location) =>
-        location.IsInSource &&
-        !(location.SourceTree?.FilePath ?? string.Empty).EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase);
+        location.IsInSource && !VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(location.SourceTree);
 
     private static IEnumerable<ITypeSymbol> FieldTypes(INamedTypeSymbol type) =>
         type.GetMembers().OfType<IFieldSymbol>().Where(f => !f.IsStatic && !f.IsConst).Select(f => f.Type);

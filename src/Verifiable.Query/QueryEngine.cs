@@ -24,7 +24,7 @@ internal static class QueryEngine
 
         foreach (var tree in compilation.SyntaxTrees)
         {
-            if (IsGeneratedTree(tree.FilePath)) continue;
+            if (!SourceTrees.IsAuthorTree(tree)) continue;
 
             var model = compilation.GetSemanticModel(tree);
             var root = tree.GetRoot();
@@ -713,7 +713,7 @@ internal static class QueryEngine
         var list = new List<IMethodSymbol>();
         foreach (var tree in compilation.SyntaxTrees)
         {
-            if (IsGeneratedTree(tree.FilePath)) continue;
+            if (!SourceTrees.IsAuthorTree(tree)) continue;
             var model = compilation.GetSemanticModel(tree);
             var root = tree.GetRoot();
             foreach (var md in root.DescendantNodes().OfType<MethodDeclarationSyntax>())
@@ -808,7 +808,7 @@ internal static class QueryEngine
         var allTypeNames = new List<string>();
         foreach (var tree in compilation.SyntaxTrees)
         {
-            if (IsGeneratedTree(tree.FilePath)) continue;
+            if (!SourceTrees.IsAuthorTree(tree)) continue;
             var model = compilation.GetSemanticModel(tree);
             foreach (var td in tree.GetRoot().DescendantNodes().OfType<TypeDeclarationSyntax>())
             {
@@ -960,10 +960,6 @@ internal static class QueryEngine
             location,
             fix);
     }
-
-    private static bool IsGeneratedTree(string? filePath) =>
-        string.IsNullOrEmpty(filePath) ||
-        filePath.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>What a failed safety obligation of this kind means, for the <c>ask</c> message.</summary>
     private static string SafetyFailureWords(string kind) => kind switch

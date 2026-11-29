@@ -114,4 +114,38 @@ public sealed class GeneratedLookingFileTests
         var procedures = JsonDocument.Parse(o.ToString()).RootElement.GetProperty("procedures");
         Assert.Contains(procedures.EnumerateArray(), p => p.GetProperty("symbol").GetString() == "Rates.Price");
     }
+
+    // Issue #111: export, list, pack and ask used to skip every *.g.cs file, so contracts in a hand-written one were missing.
+    private const string Handwritten = """
+        using Verifiable.Contracts;
+
+        [Verifiable]
+        public static class Fees
+        {
+            public static int Fee(int nights)
+            {
+                Spec.Requires(nights >= 1 && nights <= 30, "Stays are short.");
+                Spec.Ensures<int>(r => r == nights * 7, "7 a night.");
+                return nights * 7;
+            }
+        }
+        """;
+
+    [Fact]
+    public void Export_List_Pack_SeeContractsInAHandWrittenGCsFile()
+    {
+        var dir = Dir();
+        var file = Path.Combine(dir, "Fees.g.cs");
+        File.WriteAllText(file, Handwritten);
+
+        var (_, export) = Json("export", "--file", file, "--format", "json");
+        Assert.Contains(export.GetProperty("contracts").EnumerateArray(), c => c.GetProperty("symbol").GetString()!.Contains("Fee"));
+
+        var (_, list) = Json("list", "--file", file, "--format", "json");
+        Assert.Contains("Fee", list.GetRawText());
+
+        var (code, pack) = Json("pack", "--file", file, "--target", "Fees.Fee", "--format", "json");
+        Assert.Equal(0, code);
+        Assert.Contains("nights * 7", pack.GetRawText());
+    }
 }
