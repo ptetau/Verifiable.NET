@@ -104,6 +104,12 @@ internal sealed partial class CfgSsaLowerer
     private readonly ContractExpressionTranslator _translator;
 
     private readonly List<string> _decls = new();
+
+    /// <summary>
+    /// <c>define-fun</c> names for shared terms (<see cref="ShareTerm"/>). They follow every declaration, because a body may
+    /// mention a symbol declared after the name was made, and precede the assertions.
+    /// </summary>
+    private readonly List<string> _defines = new();
     private readonly HashSet<string> _declaredNullRefs = new(StringComparer.Ordinal);
     private readonly Dictionary<IFieldSymbol, SmtTypedTerm> _staticReadonlyFields = new(SymbolEqualityComparer.Default);
     private readonly List<string> _assertions = new();
@@ -326,7 +332,7 @@ internal sealed partial class CfgSsaLowerer
 
     /// <summary>All declarations, then the first <paramref name="assertionCount"/> assertions.</summary>
     internal string PremisePrefix(int assertionCount) =>
-        string.Join("\n", _types.Declarations.Concat(_decls).Concat(_assertions.Take(assertionCount)));
+        string.Join("\n", _types.Declarations.Concat(_decls).Concat(_defines).Concat(_assertions.Take(assertionCount)));
 
     /// <summary>Test seam: when set on the current async flow, lowering throws an unexpected exception.</summary>
     internal static readonly System.Threading.AsyncLocal<bool> SimulateInternalFailure = new();
@@ -1466,7 +1472,7 @@ internal sealed partial class CfgSsaLowerer
             var tracked = _trackedParams.ToList();
             tracked.Add(("result", boundRet.Term));
             var conjuncts = FlattenConjuncts(gamma);
-            var preamble = string.Join("\n", _types.Declarations.Concat(_decls).Concat(_assertions));
+            var preamble = string.Join("\n", _types.Declarations.Concat(_decls).Concat(_defines).Concat(_assertions));
             var methodDisplay = $"{_method.ContainingType?.Name}.{_method.Name}";
 
             _queryObligations.Add(new QueryObligation(
@@ -2221,7 +2227,9 @@ internal sealed partial class CfgSsaLowerer
                 return new SmtTypedTerm(NullTest(subject), _compilation.GetSpecialType(SpecialType.System_Boolean));
 
             case ICoalesceOperation coalesce:
-                var value = LowerExpression(coalesce.Value, gamma, env, emitObligations, inlineDepth);
+                // The value is used twice (the null test and the present value), and again inside the left operand of an
+                // enclosing ??, so a chain would double at every level. A name keeps the formula linear.
+                var value = ShareTerm("coalesce", LowerExpression(coalesce.Value, gamma, env, emitObligations, inlineDepth));
                 var nullTest = NullTest(value);
                 if (coalesce.ValueConversion.IsUserDefined)
                     throw new ContractLoweringException($"Unsupported user-defined ?? conversion in '{op.Syntax}'.");
@@ -2359,8 +2367,8 @@ internal sealed partial class CfgSsaLowerer
              CalendarArithmetic.Classify(method.ContainingType) == CalendarTypeKind.None))
             throw new ContractLoweringException($"Unsupported lifted operator in '{bin.Syntax}'.");
 
-        var left = LowerExpression(bin.LeftOperand, gamma, env, emitObligations, inlineDepth);
-        var right = LowerExpression(bin.RightOperand, gamma, env, emitObligations, inlineDepth);
+        var left = ShareTerm("lifted", LowerExpression(bin.LeftOperand, gamma, env, emitObligations, inlineDepth));
+        var right = ShareTerm("lifted", LowerExpression(bin.RightOperand, gamma, env, emitObligations, inlineDepth));
         if (!_types.TryGetNullableInfo(left.Type, out _, out var leftId, out var inner) ||
             !_types.TryGetNullableInfo(right.Type, out _, out var rightId, out _) || leftId != rightId ||
             (inner!.SpecialType is not (SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_Decimal or SpecialType.System_Double or SpecialType.System_Single)
@@ -2938,6 +2946,8 @@ internal sealed partial class CfgSsaLowerer
         else
         {
             var recv = LowerExpression(propRef.Instance, gamma, env, emitObligations, inlineDepth);
+            if (_types.TryGetNullableInfo(recv.Type, out _, out _, out _))
+                recv = ShareTerm("nullable", recv);
             ThrowIfOpenSequence(recv.Type, $"'{propRef.Syntax}'");
             CheckReceiverNotNull(recv, propRef.Instance, propRef.Syntax, "Member access", gamma, emitObligations);
             if (_types.TryGetSequenceInfo(recv.Type, out _, out _, out _, out var isImmArr) &&
@@ -5095,6 +5105,13 @@ internal sealed partial class CfgSsaLowerer
             ? "true"
             : "(or " + string.Join(" ", edges.Select(e => e.ReachCond)) + ")";
 
+        // Each edge's condition holds its block's condition, so after a chain of diamonds (`a ?? b ?? c`, or any run of
+        // if/else) the textual condition would double at every join. A name for it keeps the formula linear.
+        if (gamma != "true")
+        {
+            gamma = ShareTerm("reach", new SmtTypedTerm(gamma, _compilation.GetSpecialType(SpecialType.System_Boolean))).Term;
+        }
+
         var mergedEnv = new BlockEnv
         {
             ThisOverride = MergeThis(edges),
@@ -5427,6 +5444,30 @@ internal sealed partial class CfgSsaLowerer
                 AssignTarget(elemTarget, parts[i], env);
             }
         }
+    }
+
+    /// <summary>
+    /// Names a term that the caller is about to use more than once, unless it is already small. The name is a
+    /// <c>define-fun</c>, a macro Z3 expands when it reads the script, so the solver sees exactly the term it would have
+    /// seen without the name: there is no new constant or equality to reason about (an equality per join made the kernel's
+    /// string proofs time out). Inside a quantifier body no name can be made, and the term itself is returned.
+    /// </summary>
+    private SmtTypedTerm ShareTerm(string prefix, SmtTypedTerm value)
+    {
+        if (value.Term.Length <= 48 || _inQuantifierDepth > 0)
+            return value;
+
+        var sort = _types.GetSort(value.Type);
+        var name = $"ssa_{++_ssaCounter}_{SmtTypeSystem.SymbolPart(prefix)}";
+        _defines.Add($"(define-fun {name} () {sort} {value.Term})");
+        PropagateBitVecOrigin(value.Term, name);
+        if (sort == "Real")
+            PropagateDecimalShape(value.Term, name);
+        else if (SmtFloat.IsFloatSort(sort))
+            PropagateExactFloatOfInteger(value.Term, name);
+        if (_knownNonNullTerms.Contains(value.Term)) _knownNonNullTerms.Add(name);
+        if (_trustedContainers.Contains(value.Term)) _trustedContainers.Add(name);
+        return new SmtTypedTerm(name, value.Type);
     }
 
     private SmtTypedTerm BindSsaValue(string prefix, SmtTypedTerm value, bool isFreshFreeSymbol = false)
@@ -6057,7 +6098,7 @@ internal sealed partial class CfgSsaLowerer
         if (location.IsInSource && !_compilation.ContainsSyntaxTree(location.SourceTree!))
             location = _method.Locations.FirstOrDefault(l => l.IsInSource) ?? Location.None;
 
-        var preamble = string.Join("\n", _types.Declarations.Concat(_decls).Concat(_assertions));
+        var preamble = string.Join("\n", _types.Declarations.Concat(_decls).Concat(_defines).Concat(_assertions));
         goalTerm = WithSumFrameLemmas(goalTerm, gamma, preamble);
         _obligations.Add(new ProofObligation(
             kind,

@@ -13,7 +13,8 @@ namespace Verifiable.Analyzers.Tests;
 /// overflow obligation exactly when the CLR threw. This is checked in all three arithmetic modes: the default (overflow
 /// must not happen), <c>[CheckedArithmetic]</c> (bit-vectors) and <c>[UncheckedArithmetic]</c> (wrap-around). A disagreement means the translation gives some construct a
 /// meaning that C# does not. See <see cref="TvOracle.Check"/> for the exact rules, and docs/trusted-core.md for what
-/// is and is not covered.
+/// is and is not covered. The environment variable <c>VERIFIABLE_TV_SCALE</c> (default 1) multiplies the number of
+/// programs every property checks, so a scheduled run can use 10.
 /// </summary>
 public class TranslationValidationProperties
 {
@@ -68,18 +69,31 @@ public class TranslationValidationProperties
     public Property UncheckedArithmeticBitsLong_AnalyzerAgreesWithClr() => Agrees(TvType.Long, TvArith.Unchecked, bits: true);
 
     private static Property Agrees(TvType t, TvArith arithmetic, bool strings = false, bool bits = false) =>
-        (from program in TvGenerators.Program(t, arithmetic, strings, bits)
-         from inputs in TvGenerators.Inputs(t, InputsPerProgram, strings)
-         select (program, inputs)).ForAll(c =>
-        {
-            var disagreement = TvOracle.Check(c.program, c.inputs);
-            if (disagreement is not null)
-            {
-                throw new TranslationDisagreement(disagreement);
-            }
-        });
+        TvProperty.Agrees(t, arithmetic, strings, bits);
+}
 
-    private sealed class TranslationDisagreement(string message) : Exception(message);
+/// <summary>
+/// The same differential check for <c>int?</c>: parameters that may be null, <c>??</c>, an explicit <c>(int)n</c> inside
+/// and outside <c>??</c>, the lifted <c>+ - * &lt; ==</c>, and <c>HasValue</c>, <c>Value</c> and <c>GetValueOrDefault()</c>.
+/// It is a class of its own so that xUnit runs it in parallel with the others. A null dereference
+/// (<see cref="InvalidOperationException"/>, "Nullable object must have a value") must be refuted as a
+/// <c>Precondition</c> obligation, and only where the CLR throws it.
+/// </summary>
+public class TranslationValidationNullableProperties
+{
+    private const int Iterations = 12;
+
+    [Property(Iterations = Iterations, Seed = 7101, ShrinkLimit = 60)]
+    public Property NullableInt_AnalyzerAgreesWithClr() => Agrees(TvArith.Default);
+
+    [Property(Iterations = Iterations, Seed = 7102, ShrinkLimit = 60)]
+    public Property CheckedArithmeticNullableInt_AnalyzerAgreesWithClr() => Agrees(TvArith.Checked);
+
+    [Property(Iterations = Iterations, Seed = 7103, ShrinkLimit = 60)]
+    public Property UncheckedArithmeticNullableInt_AnalyzerAgreesWithClr() => Agrees(TvArith.Unchecked);
+
+    private static Property Agrees(TvArith arithmetic) =>
+        TvProperty.Agrees(TvType.Int, arithmetic, nullables: true);
 }
 
 /// <summary>

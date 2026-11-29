@@ -30,7 +30,7 @@ internal static class TvGenerators
     private static readonly string[] Words = ["", "a", "b", "ab", "ba", "aab"];
 
     /// <summary>What an expression may use.</summary>
-    private sealed record Scope(TvType T, string[] Vars, bool Strings, bool Bits = false);
+    private sealed record Scope(TvType T, string[] Vars, bool Strings, bool Bits = false, bool Nullables = false);
 
     /// <summary>Mostly small values, sometimes a value at or next to the edge of the type.</summary>
     public static IGen<long> Value(TvType t)
@@ -43,22 +43,29 @@ internal static class TvGenerators
             (Gen.Element(edges), 2));
     }
 
-    public static IGen<TvInput> Input(TvType t, bool strings) =>
+    /// <summary>An <c>int?</c> input: null about a third of the time, else an ordinary value.</summary>
+    private static IGen<long?> NullableValue() =>
+        Gen.Choose((Gen.Constant((long?)null), 3), (Value(TvType.Int).Select(v => (long?)v), 6));
+
+    public static IGen<TvInput> Input(TvType t, bool strings, bool nullables = false) =>
         from x in Value(t)
         from y in Value(t)
         from b in Gen.Boolean()
         from s in strings ? Gen.Element(Words) : Gen.Constant("")
         from u in strings ? Gen.Element(Words) : Gen.Constant("")
-        select new TvInput(x, y, b, s, u);
+        from n in nullables ? NullableValue() : Gen.Constant((long?)null)
+        from m in nullables ? NullableValue() : Gen.Constant((long?)null)
+        select new TvInput(x, y, b, s, u, n, m);
 
-    public static IGen<IReadOnlyList<TvInput>> Inputs(TvType t, int count, bool strings = false) =>
-        Input(t, strings).ListOf().WithCount(count).Select(l => (IReadOnlyList<TvInput>)l.ToList());
+    public static IGen<IReadOnlyList<TvInput>> Inputs(TvType t, int count, bool strings = false, bool nullables = false) =>
+        Input(t, strings, nullables).ListOf().WithCount(count).Select(l => (IReadOnlyList<TvInput>)l.ToList());
 
-    public static IGen<TvProgram> Program(TvType t, TvArith arithmetic, bool strings = false, bool bits = false) =>
+    public static IGen<TvProgram> Program(
+        TvType t, TvArith arithmetic, bool strings = false, bool bits = false, bool nullables = false) =>
         from count in Gen.Int32().Between(0, 3)
-        from body in Body(new Scope(t, ["x", "y"], strings, bits), count, 0)
-        from result in Expr(new Scope(t, AllVars(body), strings, bits))
-        select new TvProgram(t, arithmetic, body, result, strings, bits);
+        from body in Body(new Scope(t, ["x", "y"], strings, bits, nullables), count, 0)
+        from result in Expr(new Scope(t, AllVars(body), strings, bits, nullables))
+        select new TvProgram(t, arithmetic, body, result, strings, bits, nullables);
 
     private static string[] AllVars(ImmutableArray<TvStmt> body) =>
         new[] { "x", "y" }.Concat(body.OfType<TvDecl>().Select(d => d.Name)).Concat(body.OfType<TvNarrowStep>().Select(d => d.Name)).ToArray();
@@ -131,6 +138,22 @@ internal static class TvGenerators
                      from e in smaller
                      select (TvExpr)new TvMath(name, a, e), 1),
                     (smaller.Select(e => (TvExpr)new TvMath("Abs", e, null)), 1));
+                if (scope.Nullables)
+                {
+                    var nullable = Gen.Choose(
+                        (from n in NExpr(smaller)
+                         from e in smaller
+                         select (TvExpr)new TvCoalesce(n, e), 4),
+                        (from how in Gen.Element(Unwraps)
+                         from n in NExpr(smaller)
+                         select (TvExpr)new TvNUnwrap(how, n), 4),
+                        (from v in Gen.Element(NVars)
+                         from how in Gen.Element(Unwraps)
+                         from e in smaller
+                         select (TvExpr)new TvCond(new TvNPred("HasValue", new TvNVar(v), null), new TvNUnwrap(how, new TvNVar(v)), e), 2));
+                    return Gen.Choose((plain, 4), (nullable, 6));
+                }
+
                 if (!scope.Bits)
                 {
                     return plain;
@@ -152,6 +175,28 @@ internal static class TvGenerators
                 return Gen.Choose((plain, 6), (bits, 5));
             },
             maxDepth: 3);
+
+    private static readonly string[] Unwraps = ["Value", "Cast", "GetValueOrDefault"];
+    private static readonly string[] NVars = ["n", "m"];
+    private static readonly string[] NArith = ["+", "-", "*"];
+    private static readonly string[] NCmp = ["<", "<=", ">", "==", "!="];
+
+    /// <summary>An <c>int?</c> expression of depth at most 2 over <c>n</c>, <c>m</c>, <c>null</c> and the given ints.</summary>
+    private static IGen<TvNExpr> NExpr(IGen<TvExpr> ints) =>
+        Gen.Recursive(
+            Gen.Choose(
+                (Gen.Element(NVars).Select(v => (TvNExpr)new TvNVar(v)), 5),
+                (Gen.Constant((TvNExpr)new TvNNull()), 1),
+                (ints.Select(e => (TvNExpr)new TvNFrom(e)), 1)),
+            smaller => Gen.Choose(
+                (from op in Gen.Element(NArith)
+                 from l in smaller
+                 from r in smaller
+                 select (TvNExpr)new TvNBin(op, l, r), 1),
+                (from l in smaller
+                 from r in smaller
+                 select (TvNExpr)new TvNCoalesce(l, r), 3)),
+            maxDepth: 2);
 
     private static IGen<TvExpr> Leaf(Scope scope)
     {
@@ -181,7 +226,19 @@ internal static class TvGenerators
             from r in operand
             select (TvBool)new TvCmp(op, l, r);
         var boolVar = Gen.Constant((TvBool)new TvBoolVar("b"));
-        var leaf = scope.Strings
+        var nullableLeaf = Gen.Choose(
+            (from n in NExpr(operand)
+             select (TvBool)new TvNPred("HasValue", n, null), 2),
+            (from op in Gen.Element(NCmp)
+             from l in NExpr(operand)
+             from r in NExpr(operand)
+             select (TvBool)new TvNPred(op, l, r), 4),
+            (from op in Gen.Element(new[] { "==", "!=" })
+             from l in NExpr(operand)
+             select (TvBool)new TvNPred(op, l, null), 2));
+        var leaf = scope.Nullables
+            ? Gen.Choose((cmp, 2), (boolVar, 1), (nullableLeaf, 5))
+            : scope.Strings
             ? Gen.Choose(
                 (cmp, 3),
                 (boolVar, 1),

@@ -1,0 +1,53 @@
+using System;
+using System.Globalization;
+using System.Linq;
+using GalaxyCheck;
+
+namespace Verifiable.Analyzers.Tests.TranslationValidation;
+
+/// <summary>The property every translation-validation test checks, and the iteration multiplier shared by all of them.</summary>
+internal static class TvProperty
+{
+    /// <summary>
+    /// <c>VERIFIABLE_TV_SCALE</c>: how many times more programs each translation-validation property checks. The default
+    /// is 1, which is what a normal test run does. A scheduled run can set it to 10. Each of the property's test cases
+    /// then holds this many programs (a test attribute's iteration count must be a constant, so the multiplier is applied
+    /// inside the case). An unset, non-numeric or smaller-than-1 value means 1.
+    /// </summary>
+    public static readonly int Scale = ReadScale();
+
+    private static int ReadScale() =>
+        int.TryParse(Environment.GetEnvironmentVariable("VERIFIABLE_TV_SCALE"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) && n >= 1
+            ? n
+            : 1;
+
+    public static Property Agrees(
+        TvType t, TvArith arithmetic, bool strings = false, bool bits = false, bool nullables = false, int inputsPerProgram = 3)
+    {
+        var one =
+            from program in TvGenerators.Program(t, arithmetic, strings, bits, nullables)
+            from inputs in TvGenerators.Inputs(t, inputsPerProgram, strings, nullables)
+            select (program, inputs);
+
+        return Scale == 1
+            ? one.ForAll(Check)
+            : one.ListOf().WithCount(Scale).ForAll(cases =>
+            {
+                foreach (var c in cases)
+                {
+                    Check(c);
+                }
+            });
+    }
+
+    private static void Check((TvProgram program, System.Collections.Generic.IReadOnlyList<TvInput> inputs) c)
+    {
+        var disagreement = TvOracle.Check(c.program, c.inputs);
+        if (disagreement is not null)
+        {
+            throw new TranslationDisagreement(disagreement);
+        }
+    }
+
+    private sealed class TranslationDisagreement(string message) : Exception(message);
+}
