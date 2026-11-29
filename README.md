@@ -212,7 +212,7 @@ Tag contracts and constrained types with a clause ID (`Spec.Requires(..., clause
 
 `[Verifiable]` code is sound by default. If you are upgrading from v0.4, these now fail the build:
 
-- **Overflow.** `int`, `uint`, `long`, `ulong` and `decimal` arithmetic must not overflow; a possible overflow is `VER102`. Bound the inputs with `Spec.Requires`, or allow wrap-around with `unchecked(...)` or `[UncheckedArithmetic]`.
+- **Overflow.** `int`, `uint`, `long`, `ulong` and `decimal` arithmetic must not overflow; a possible overflow is `VER102`. Bound the inputs with `Spec.Requires`, or let integer arithmetic wrap with `unchecked(...)` or `[UncheckedArithmetic]` (`decimal` is always checked).
 - **A missing Z3** is `VER104`. Opt out with `<VerifiableAllowMissingZ3>true</VerifiableAllowMissingZ3>`.
 - **Weakening any Verifiable error** with a `#pragma`, `[SuppressMessage]`, `.editorconfig` severity or `<NoWarn>` is `VER107`. Opt out with `<VerifiableAllowWeakenedProofs>true</VerifiableAllowWeakenedProofs>`.
 - **Contracts that can never be met** are `VER105`, also for methods with only `Spec.Requires`, `Spec.Hole` bodies, and types whose own rules admit no value.
