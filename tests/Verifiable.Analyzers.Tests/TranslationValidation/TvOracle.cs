@@ -36,6 +36,29 @@ internal static class TvOracle
     /// <summary>How many programs were set aside because the analyzer refused a lifted <c>int?</c> operator.</summary>
     public static int SetAside => Volatile.Read(ref _setAside);
 
+    private static int _recordPrograms, _refused;
+
+    /// <summary>How many programs with records were checked.</summary>
+    public static int RecordPrograms => Volatile.Read(ref _recordPrograms);
+
+    /// <summary>How many of them the analyzer refused with VER101 (all of them were expected to be).</summary>
+    public static int Refused => Volatile.Read(ref _refused);
+
+    private static readonly object ReportLock = new();
+
+    /// <summary>With VERIFIABLE_TV_REPORT set to a file path, appends one line per record program (for counting a big run).</summary>
+    private static void Report(string what)
+    {
+        var path = Environment.GetEnvironmentVariable("VERIFIABLE_TV_REPORT");
+        if (!string.IsNullOrEmpty(path))
+        {
+            lock (ReportLock)
+            {
+                File.AppendAllText(path, what + Environment.NewLine);
+            }
+        }
+    }
+
     public const string PinnedResult = "pinned result";
     public const string WrongResult = "wrong result";
 
@@ -58,6 +81,7 @@ internal static class TvOracle
         var source = $$"""
             using System;
             namespace TvExec;
+            {{program.RenderDeclarations("")}}
             public static class U
             {
                 {{program.Signature("M")}}
@@ -155,6 +179,7 @@ internal static class TvOracle
         sb.AppendLine("using System;");
         sb.AppendLine("using Verifiable.Contracts;");
         sb.AppendLine("namespace TvCheck;");
+        sb.Append(program.RenderDeclarations(""));
         sb.AppendLine("[Verifiable]");
         if (program.Arithmetic == TvArith.Checked)
         {
@@ -275,6 +300,7 @@ internal static class TvOracle
         }
 
         var source = BuildVerificationSource(program, cases);
+        if (program.RecordTypes.Length > 0) Report("start " + program);
         var (refutations, problems) = Analyze(source);
 
         // Lifted arithmetic on int? (n + m) is refused with VER101 ("Unsupported lifted operator"), a gap in what the
@@ -285,6 +311,20 @@ internal static class TvOracle
         {
             Interlocked.Increment(ref _setAside);
             return null;
+        }
+
+        // A record shape the structural gate refuses (unsealed record, hand-written Equals) must come back as VER101, never as
+        // a proof. Where the analyzer does refuse, there is no verdict to compare. A VER101 on a plain program stays a problem.
+        if (program.RecordTypes.Length > 0)
+        {
+            Interlocked.Increment(ref _recordPrograms);
+            var refused = program.ExpectsRefusal && problems.Any(p => p.StartsWith("VER101", StringComparison.Ordinal));
+            Report((refused ? "refused" : "checked") + " " + program);
+            if (refused)
+            {
+                Interlocked.Increment(ref _refused);
+                return null;
+            }
         }
 
         // Z3 answers "unknown" to some facts about the bits of unknown values (it is weak at int2bv and bv2int). That is
