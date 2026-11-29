@@ -202,7 +202,18 @@ public sealed class SignedAnswerCacheTests : IDisposable
 
         Assert.True(cache.TryLoad(HashA, out var loaded));
         Assert.Equal(SmtStatus.Unsat, loaded!.Status);
-        Assert.Empty(Directory.GetFiles(_dir, "*.tmp"));
+
+        // On Windows a deleted file stays listed until every open handle on it closes (a virus scanner or indexer
+        // may still be reading a fresh temp file), so a temp file whose delete succeeded can show up for a moment.
+        // Wait for those to clear; a temp file that is really left behind still fails the test.
+        var left = Directory.GetFiles(_dir, "*.tmp");
+        for (var waited = 0; left.Length > 0 && waited < 5000; waited += 100)
+        {
+            System.Threading.Thread.Sleep(100);
+            left = Directory.GetFiles(_dir, "*.tmp");
+        }
+
+        Assert.Empty(left);
     }
 
     [Fact]
