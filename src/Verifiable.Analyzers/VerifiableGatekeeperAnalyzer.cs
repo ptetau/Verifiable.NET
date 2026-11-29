@@ -1194,7 +1194,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
 
             var toString = FindToString(formattedType);
             if (toString is not null &&
-                VerifiableSymbolHelpers.IsTrustedPureMethod(toString, inSpecification: IsSpecificationUse(op, context.OwningSymbol)))
+                VerifiableSymbolHelpers.IsTrustedPureMethod(toString, null, IsSpecificationUse(op, context.OwningSymbol)))
             {
                 continue;
             }
@@ -1297,7 +1297,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>
-    /// Whether verified code may make the call <paramref name="inv"/> (<see cref="VerifiableSymbolHelpers.IsTrustedPureMethod"/>,
+    /// Whether verified code may make the call <paramref name="inv"/> (<see cref="VerifiableSymbolHelpers.IsTrustedPureMethod(IMethodSymbol, IOperation?, bool)"/>,
     /// with the call as the site of the manifest's argument gates: <c>StringComparison.Ordinal</c>, a constant regex pattern,
     /// a known regex receiver, items written out, ...). <paramref name="inSpecification"/>: the call is part of a
     /// specification, where a member the manifest lists for code only (a fresh value) is refused.

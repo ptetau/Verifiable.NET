@@ -197,6 +197,13 @@ public class BclTrustTests
             LanguageVersion.Preview
         },
         {
+            "M:System.ValueType.Equals(System.Object)",
+            Verified("""public static bool M(int x, int y, int z) { Spec.Ensures<bool>(r => r == (y == z), "fields"); return new Pt(x, y).Equals(new Pt(x, z)); }""",
+                """[Verifiable] public readonly struct Pt { public readonly int X; public readonly int Y; public Pt(int x, int y) { X = x; Y = y; } }"""),
+            Verified("""public static bool M(ValueType v, object o) => v.Equals(o);"""),
+            LanguageVersion.Preview
+        },
+        {
             "M:System.Linq.Enumerable.GroupBy``2(System.Collections.Generic.IEnumerable{``0},System.Func{``0,``1})",
             Verified("""public static bool M(ImmutableArray<int> xs) { Spec.Requires(!xs.IsDefault && xs.Length == 2 && xs[0] == xs[1], "a pair"); Spec.Ensures<bool>(r => r, "a duplicate"); return xs.GroupBy(x => x).Any(g => g.Count() > 1); }"""),
             Verified("""public static int M(ImmutableArray<int> xs) => xs.GroupBy(x => x).Count();"""),

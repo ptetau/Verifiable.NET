@@ -633,6 +633,11 @@ internal static class VerifiableSymbolHelpers
         !TotalUnmodelledFrameworkMembers.Contains(method.OriginalDefinition.GetDocumentationCommentId() ?? string.Empty);
 
     /// <summary>
+    /// <see cref="IsTrustedPureMethod(IMethodSymbol, IOperation?, bool)"/> in code, with no call site (a gated framework member is refused).
+    /// </summary>
+    public static bool IsTrustedPureMethod(IMethodSymbol method) => IsTrustedPureMethod(method, null, inSpecification: false);
+
+    /// <summary>
     /// Whether verified code may call <paramref name="method"/>: <c>[PureAxiom]</c>, <c>[Verifiable]</c> code, a
     /// <c>[GeneratedRegex]</c> factory, a constrained struct's members, a built-in operator, an operator the compiler wrote
     /// (a record's <c>==</c>), or a framework member the manifest lists for this context with its argument gate holding at
@@ -640,7 +645,7 @@ internal static class VerifiableSymbolHelpers
     /// namespace or type, so an operator of a <c>System.*</c> type, or a member of <c>ValueTuple</c>, is trusted only when it
     /// is listed. A gated member with no <paramref name="site"/> to check is refused.
     /// </summary>
-    public static bool IsTrustedPureMethod(IMethodSymbol method, IOperation? site = null, bool inSpecification = false)
+    public static bool IsTrustedPureMethod(IMethodSymbol method, IOperation? site, bool inSpecification)
     {
         if (HasAttribute(method, PureAxiomAttr))
         {
@@ -753,7 +758,7 @@ internal static class VerifiableSymbolHelpers
 
     /// <summary>
     /// Whether verified code may read <paramref name="prop"/>: <c>[PureAxiom]</c>, <c>[Verifiable]</c> code, a trusted
-    /// getter (<see cref="IsTrustedPureMethod"/>: for a framework property, the manifest decides), the members of
+    /// getter (<see cref="IsTrustedPureMethod(IMethodSymbol, IOperation?, bool)"/>: for a framework property, the manifest decides), the members of
     /// <c>Verifiable.Contracts.Unit</c> and <c>Result</c>, and an auto-property outside the framework.
     /// </summary>
     public static bool IsTrustedPropertyGetter(IPropertySymbol prop, bool inSpecification = false)
@@ -770,7 +775,7 @@ internal static class VerifiableSymbolHelpers
             return false;
         }
 
-        if (IsTrustedPureMethod(getter, inSpecification: inSpecification) || HasAttribute(prop, PureAxiomAttr) ||
+        if (IsTrustedPureMethod(getter, null, inSpecification) || HasAttribute(prop, PureAxiomAttr) ||
             GetScope(prop) == VerificationScope.Verifiable)
         {
             return true;

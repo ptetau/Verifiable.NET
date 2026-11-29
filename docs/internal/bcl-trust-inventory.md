@@ -114,16 +114,16 @@ differs), and the generator's `IsPureCallee`. Counts by area (a member is "model
 | double | 129 | 28 | 28 | 28 | 0 | 101 | 0 |
 | float | 129 | 28 | 28 | 28 | 0 | 101 | 0 |
 | integers (Byte ... UInt128) | 666 | 59 | 181 | 59 | 8 | 477 | 0 |
-| object / ValueType | 10 | 0 | 0 | 0 | 0 | 10 | 0 |
+| object / ValueType | 10 | 1 | 0 | 0 | 0 | 10 | 0 |
 | string | 183 | 23 | 16 | 15 | 1 | 161 | 5 |
-| **all** | 3321 | 674 | 686 | 500 | 77 | 2552 | 6 |
+| **all** | 3321 | 675 | 686 | 500 | 77 | 2552 | 6 |
 
 (The 6 unprobed members have a pointer in their signature, or `ImmutableArray<T>.CastUp`, which needs a reference type
 argument related to another.)
 
 ### Mismatches (gatekeeper and lowerer disagree)
 
-1. **Gatekeeper accepts, lowerer refuses (VER101 after the gatekeeper passed): 174 members.** The user sees a VER101 for code
+1. **Gatekeeper accepts, lowerer refuses (VER101 after the gatekeeper passed): 175 members.** The user sees a VER101 for code
    the gatekeeper called trusted. The groups:
    - calendar properties (`DateOnly/DateTime/DateTimeOffset.Year`, `Month`, `Day`, `Hour`..., `DayOfYear`, `Kind`, `TimeOfDay`,
      `TimeSpan.TotalMicroseconds`...) and `DateTime.Add*(double)`, `TimeSpan.From*(double)` with a non-constant argument:
@@ -134,7 +134,8 @@ argument related to another.)
    - `string.StartsWith(string)`, `string.EndsWith(string)` (culture-sensitive; the lowerer models the ordinal forms only) and
      `string.Join` with an array, span or `IEnumerable` (only written-out items are modelled);
    - `ValueTuple`: `Create`, `Equals(object)`, `GetHashCode`, `ToString`, `CompareTo` (everything on `ValueTuple` is trusted by type);
-     `KeyValuePair.Create/Deconstruct/ToString`; `Guid.Equals(object)`, `DateTime.Equals(object)`, `CompareTo(object)`, `IComparable<T>.CompareTo`;
+     `KeyValuePair.Create/Deconstruct/ToString`; `ValueType.Equals(object)` (since B3: the lowerer models it for a struct of
+     the program whose structural verdict allows it, called with a value of that struct; the probe passes an `object`); `Guid.Equals(object)`, `DateTime.Equals(object)`, `CompareTo(object)`, `IComparable<T>.CompareTo`;
    - immutable collections: the `IImmutableList/Dictionary/Set` interface members (trusted by name; the lowerer wants the concrete
      type), `ImmutableArray.Create` of an array or span, `GetEnumerator`/`MoveNext` called directly (`foreach` goes another way),
      `op_Equality`/`op_Inequality`, `ImmutableDictionary/HashSet.IsEmpty`;

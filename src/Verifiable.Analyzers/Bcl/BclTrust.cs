@@ -31,13 +31,14 @@ internal static class BclTrust
     internal const string OutLocalGate = "the out argument must be a local declared before the call";
     internal const string DefaultOperandGate = "one operand must be default (the default check)";
     internal const string BoxedArgumentGate = "the argument must be a value of the same type or of another known type, or null, not one typed object";
+    internal const string StructReceiverGate = "the receiver must be a value of a struct type (the lowerer follows its structural equality, or refuses it)";
     internal const string GroupsConsumedGate = "the groups must be consumed at once by Any or All";
 
     /// <summary>Every gate <see cref="GateHolds"/> checks (the tests check that the manifest uses no other).</summary>
     internal static readonly string[] KnownGates =
     [
         OrdinalGate, RegexConstantsGate, RegexReceiverGate, WrittenOutGate, DigitsGate, DateConstantsGate, DateTimeConstantsGate,
-        OffsetGate, CountGate, GroupsConsumedGate, DigitsAndModeGate, ModeGate, OutLocalGate, DefaultOperandGate, BoxedArgumentGate,
+        OffsetGate, CountGate, GroupsConsumedGate, DigitsAndModeGate, ModeGate, OutLocalGate, DefaultOperandGate, BoxedArgumentGate, StructReceiverGate,
     ];
 
     private const string GeneratedRegexAttribute = "System.Text.RegularExpressions.GeneratedRegexAttribute";
@@ -151,6 +152,11 @@ internal static class BclTrust
                 return site is IInvocationOperation boxed &&
                        boxed.Arguments.All(a => SkipConversions(a.Value) is var inner &&
                            (inner.Type?.SpecialType != SpecialType.System_Object || inner.ConstantValue is { HasValue: true, Value: null }));
+
+            case StructReceiverGate:
+                // A struct's default Equals (ValueType.Equals(object)) compares the fields; the lowerer models it where the
+                // struct's structural verdict allows and refuses it (VER101) where it does not (#131, B3).
+                return site is IInvocationOperation { Instance: { } instance } && SkipConversions(instance).Type is { TypeKind: TypeKind.Struct };
 
             case GroupsConsumedGate:
                 return site is IInvocationOperation groupBy && IsSourceOfAnyOrAll(groupBy);
