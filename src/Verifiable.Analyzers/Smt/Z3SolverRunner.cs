@@ -31,6 +31,9 @@ internal sealed record SmtDetailedResult(
 internal static class Z3SolverRunner
 {
     private const string DoneSentinel = "__VERIFIABLE_DONE__";
+
+    /// <summary>The second try for a query that plain <c>(check-sat)</c> left undecided (issue #160), at most 500 ms.</summary>
+    private const string RetryCheckSat = "(check-sat-using (try-for (then simplify solve-eqs smt) 500))";
     private const string ModelSentinel = "__VERIFIABLE_MODEL_DONE__";
     private const string CoreSentinel = "__VERIFIABLE_CORE_DONE__";
     private const int DefaultTimeoutMs = 2500;
@@ -807,19 +810,25 @@ internal static class Z3SolverRunner
             var modelSentinel = ModelSentinel + nonce;
             var evalSentinel = EvalSentinel + nonce;
 
-            _stdin.WriteLine("(reset)");
-            _stdin.WriteLine($"(set-option :timeout {timeoutMs})");
-            _stdin.WriteLine("(set-option :model true)");
-            if (produceUnsatCore)
+            void WriteScript()
             {
-                _stdin.WriteLine("(set-option :produce-unsat-cores true)");
+                _stdin.WriteLine("(reset)");
+                _stdin.WriteLine($"(set-option :timeout {timeoutMs})");
+                _stdin.WriteLine("(set-option :model true)");
+                if (produceUnsatCore)
+                {
+                    _stdin.WriteLine("(set-option :produce-unsat-cores true)");
+                }
+                _stdin.WriteLine(scriptBody);
             }
-            _stdin.WriteLine(scriptBody);
+
+            var hardWaitMs = timeoutMs + (HardWaitExtraMsOverride ?? DefaultHardWaitExtraMs);
+
+            WriteScript();
             _stdin.WriteLine("(check-sat)");
             _stdin.WriteLine($"(echo \"{doneSentinel}\")");
             _stdin.Flush();
 
-            var hardWaitMs = timeoutMs + (HardWaitExtraMsOverride ?? DefaultHardWaitExtraMs);
             var checkOutput = ReadUntilSentinel(doneSentinel, hardWaitMs, out var timedOut);
             if (timedOut)
             {
@@ -828,6 +837,34 @@ internal static class Z3SolverRunner
             }
 
             var status = ParseStatus(checkOutput, out var errorLine);
+
+            // Z3's default strategy sometimes gives up (timeout or incomplete) on a query that a preprocessing tactic
+            // decides in milliseconds (issue #160). Only an undecided query pays for a second try, on a fresh solver
+            // (after a gave-up check the same solver is slow), so a decided query is unchanged. A definite answer from
+            // the tactic is as sound as any other; unknown stays unknown. Not with unsat cores: the tactic can name a
+            // different core, and the core is shown to users.
+            if (status == SmtStatus.Unknown && !produceUnsatCore)
+            {
+                WriteScript();
+                _stdin.WriteLine(RetryCheckSat);
+                _stdin.WriteLine($"(echo \"{doneSentinel}\")");
+                _stdin.Flush();
+
+                var retryOutput = ReadUntilSentinel(doneSentinel, hardWaitMs, out var retryTimedOut);
+                if (retryTimedOut)
+                {
+                    shouldRecycle = true;
+                    return Stalled(hash, hardWaitMs);
+                }
+
+                var retryStatus = ParseStatus(retryOutput, out var retryError);
+                if (retryStatus == SmtStatus.Sat || retryStatus == SmtStatus.Unsat)
+                {
+                    status = retryStatus;
+                    errorLine = retryError;
+                }
+            }
+
             if (status == SmtStatus.Error)
             {
                 shouldRecycle = true;

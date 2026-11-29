@@ -235,4 +235,65 @@ public class SolverPlumbingTests
             try { System.IO.Directory.Delete(dir, recursive: true); } catch (System.IO.IOException) { /* a sleeping stand-in may still hold the folder */ }
         }
     }
+
+    [Theory]
+    [InlineData("unknown", "unsat", "Unsat")]
+    [InlineData("unknown", "sat", "Sat")]
+    [InlineData("unknown", "unknown", "Unknown")]
+    [InlineData("sat", "unsat", "Sat")]
+    [InlineData("unsat", "sat", "Unsat")]
+    public void AnUndecidedQuery_GetsOneRetryWithAPreprocessingTactic_ADecidedOneDoesNot(string plain, string retry, string expected)
+    {
+        if (OperatingSystem.IsWindows()) return; // the stand-in solver is a shell script
+
+        var dir = System.IO.Directory.CreateTempSubdirectory("verifiable-retry-").FullName;
+        try
+        {
+            var fake = System.IO.Path.Combine(dir, "fake-z3.sh");
+            System.IO.File.WriteAllText(fake, $$"""
+                #!/bin/bash
+                while IFS= read -r line; do
+                  case "$line" in
+                    '(check-sat-using'*) echo {{retry}} ;;
+                    '(check-sat)') echo {{plain}} ;;
+                    '(get-model)') echo '()' ;;
+                    '(echo "'*) s="${line#(echo \"}"; echo "${s%\")}" ;;
+                  esac
+                done
+                """.Replace("\r\n", "\n"));
+
+            var result = Z3SolverRunner.RunUncached(fake, "(declare-const k Int)", timeoutMs: 2500);
+
+            Assert.Equal(expected, result.Status.ToString());
+        }
+        finally
+        {
+            try { System.IO.Directory.Delete(dir, recursive: true); } catch (System.IO.IOException) { }
+        }
+    }
+
+    [Fact]
+    public void AQueryPlainCheckSatCannotDecide_IsDecidedByTheRetry_WithARealSolver()
+    {
+        var z3 = Z3SolverRunner.DiscoverZ3Path();
+        Assert.NotNull(z3);
+
+        // Issue #160: Z3's default strategy gives up on this one within 2.5 s; simplify + solve-eqs + smt finds the model in ~0.1 s.
+        const string script = """
+            (declare-datatype VerStr ((str-null) (str-val (str-text String))))
+            (declare-const p_x Int)
+            (declare-const p_y Int)
+            (declare-const p_b Bool)
+            (declare-const bv_1_link (_ BitVec 32))
+            (assert (and (>= p_x (- 2147483648)) (<= p_x 2147483647)))
+            (assert (and (>= p_y (- 2147483648)) (<= p_y 2147483647)))
+            (assert (and (and (= p_x 0) (= p_y 0)) p_b))
+            (assert (=> (and (<= (- 2147483648) (ite (not (= (>= p_x 0) (>= p_x 0))) (- (div (abs p_x) (abs p_x))) (div (abs p_x) (abs p_x)))) (<= (ite (not (= (>= p_x 0) (>= p_x 0))) (- (div (abs p_x) (abs p_x))) (div (abs p_x) (abs p_x))) 2147483647)) (= (ite (not (= (>= p_x 0) (>= p_x 0))) (- (div (abs p_x) (abs p_x))) (div (abs p_x) (abs p_x))) (let ((_bw (bv2int bv_1_link))) (ite (>= _bw 2147483648) (- _bw 4294967296) _bw)))))
+            (assert (not (not (= (ite (and (<= (- 128) (ite (and (<= (- 2147483648) (- (let ((_bw (bv2int (bvxor (_ bv4294967295 32) bv_1_link)))) (ite (>= _bw 2147483648) (- _bw 4294967296) _bw)) p_y)) (<= (- (let ((_bw (bv2int (bvxor (_ bv4294967295 32) bv_1_link)))) (ite (>= _bw 2147483648) (- _bw 4294967296) _bw)) p_y) 2147483647)) (- (let ((_bw (bv2int (bvxor (_ bv4294967295 32) bv_1_link)))) (ite (>= _bw 2147483648) (- _bw 4294967296) _bw)) p_y) (+ (mod (- (- (let ((_bw (bv2int (bvxor (_ bv4294967295 32) bv_1_link)))) (ite (>= _bw 2147483648) (- _bw 4294967296) _bw)) p_y) (- 2147483648)) 4294967296) (- 2147483648)))) (<= (ite (and (<= (- 2147483648) (- (let ((_bw (bv2int (bvxor (_ bv4294967295 32) bv_1_link)))) (ite (>= _bw 2147483648) (- _bw 4294967296) _bw)) p_y)) (<= (- (let ((_bw (bv2int (bvxor (_ bv4294967295 32) bv_1_link)))) (ite (>= _bw 2147483648) (- _bw 4294967296) _bw)) p_y) 2147483647)) (- (let ((_bw (bv2int (bvxor (_ bv4294967295 32) bv_1_link)))) (ite (>= _bw 2147483648) (- _bw 4294967296) _bw)) p_y) (+ (mod (- (- (let ((_bw (bv2int (bvxor (_ bv4294967295 32) bv_1_link)))) (ite (>= _bw 2147483648) (- _bw 4294967296) _bw)) p_y) (- 2147483648)) 4294967296) (- 2147483648))) 127)) (ite (and (<= (- 2147483648) (- (let ((_bw (bv2int (bvxor (_ bv4294967295 32) bv_1_link)))) (ite (>= _bw 2147483648) (- _bw 4294967296) _bw)) p_y)) (<= (- (let ((_bw (bv2int (bvxor (_ bv4294967295 32) bv_1_link)))) (ite (>= _bw 2147483648) (- _bw 4294967296) _bw)) p_y) 2147483647)) (- (let ((_bw (bv2int (bvxor (_ bv4294967295 32) bv_1_link)))) (ite (>= _bw 2147483648) (- _bw 4294967296) _bw)) p_y) (+ (mod (- (- (let ((_bw (bv2int (bvxor (_ bv4294967295 32) bv_1_link)))) (ite (>= _bw 2147483648) (- _bw 4294967296) _bw)) p_y) (- 2147483648)) 4294967296) (- 2147483648))) (+ (mod (- (ite (and (<= (- 2147483648) (- (let ((_bw (bv2int (bvxor (_ bv4294967295 32) bv_1_link)))) (ite (>= _bw 2147483648) (- _bw 4294967296) _bw)) p_y)) (<= (- (let ((_bw (bv2int (bvxor (_ bv4294967295 32) bv_1_link)))) (ite (>= _bw 2147483648) (- _bw 4294967296) _bw)) p_y) 2147483647)) (- (let ((_bw (bv2int (bvxor (_ bv4294967295 32) bv_1_link)))) (ite (>= _bw 2147483648) (- _bw 4294967296) _bw)) p_y) (+ (mod (- (- (let ((_bw (bv2int (bvxor (_ bv4294967295 32) bv_1_link)))) (ite (>= _bw 2147483648) (- _bw 4294967296) _bw)) p_y) (- 2147483648)) 4294967296) (- 2147483648))) (- 128)) 256) (- 128))) 0))))
+            """;
+
+        var result = Z3SolverRunner.RunUncached(z3!, script, timeoutMs: 2500);
+
+        Assert.Equal(SmtStatus.Sat, result.Status);
+    }
 }

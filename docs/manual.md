@@ -75,7 +75,7 @@ weakening is still listed in the build output.
 | `VerifiableClosedEnums` | `true`: non-`[Flags]` enums only take their declared members. |
 | `VerifiableNonDefaultImmutableArrays` | `true`: assume `ImmutableArray<T>` values are never `default`, and check that none is passed or returned. |
 | `VerifiableMaxSpecClauses` | How many top-level `&&` clauses a contract may have before `VER301` (default 3). |
-| `VerifiableZ3TimeoutMs` | Per-obligation Z3 timeout in milliseconds (default 2500, at most 600000). A timeout is `VER103`. |
+| `VerifiableZ3TimeoutMs` | Per-obligation Z3 timeout in milliseconds (default 2500, at most 600000). A timeout is `VER103`. A query Z3 leaves undecided gets one more try (at most 500 ms) with a preprocessing tactic, which decides some of them. |
 | `VerifiableScope` | `Type` or `Type.Method` names (`;`- or `,`-separated): prove only these. Every other `[Verifiable]` method builds unproved, so a set scope is reported as `VER107`. Leave it unset; use `verifiable-query check --target` to narrow a check instead. |
 
 ---
