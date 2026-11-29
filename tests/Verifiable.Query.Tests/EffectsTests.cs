@@ -139,7 +139,7 @@ public sealed class EffectsTests
             {
                 public Rogue() : base(BookingEffects.ChargeCard(1, 1m)) { }
             }
-            """;
+            """.ReplaceLineEndings("\n");
         var (code, diags) = Check(Source + rogue);
         Assert.Equal(3, code);
         Assert.Contains(diags, d => d.GetProperty("rule").GetString() == "CS0534" && d.GetProperty("summary").GetString()!.Contains("OnlyTheGeneratedCasesMayDeriveFromThisUnion"));

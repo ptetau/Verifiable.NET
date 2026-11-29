@@ -11,7 +11,7 @@ namespace Verifiable.Analyzers.Tests;
 /// </summary>
 public sealed class EffectsUnionAnalyzerTests
 {
-    private const string Effects = """
+    private static readonly string Effects = """
         using Verifiable.Contracts;
 
         [Effects]
@@ -25,15 +25,15 @@ public sealed class EffectsUnionAnalyzerTests
             public static BookingEffect.ChargeCard Double(BookingEffect.ChargeCard c) => c with { Amount = c.Amount * 2 };
         }
 
-        """;
+        """.ReplaceLineEndings("\n");
 
-    private const string Rogue = """
+    private static readonly string Rogue = """
         public sealed record Rogue : BookingEffect
         {
             public Rogue() : base(BookingEffects.ChargeCard(1, 1m)) { }
             private protected override void OnlyTheGeneratedCasesMayDeriveFromThisUnion() { }
         }
-        """;
+        """.ReplaceLineEndings("\n");
 
     [Fact]
     public async Task TheGeneratedCases_AreNotReported()
