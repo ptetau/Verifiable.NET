@@ -334,3 +334,4 @@ Verifiable.NET works cleanly in automated coding loops:
 - **[Agent Guide](AGENTS.md)** & **[Machine Schema Reference](docs/agents.md)** — Exact JSON schemas and automation workflows.
 - **[Compact Reference (`llms.txt`)](llms.txt)** — Single-file quick reference for LLMs.
 - **[The Trusted Core](docs/trusted-core.md)** — What decides "proved", how it is checked, and what is still trusted.
+- **[Framework members](docs/framework-members.md)** — Every .NET member that `[Verifiable]` code may call, what it can throw and what the analyzer then asks you to prove. Anything not listed is refused (`VER006`).
