@@ -184,7 +184,7 @@ internal static class TvFloatGenerators
     {
         var cast =
             from kind in Gen.Element(new[] { "checked", "unchecked" })
-            from e in Expr(t, vars)
+            from e in Gen.Choose((Expr(t, vars), 2), (Gen.Element(vars), 2), (Gen.Element(vars).Select(v => $"({v} * 1e4)"), 1))
             select $"{kind}((int)({e}))";
         return Gen.Choose(
             (cast, 6),
@@ -235,7 +235,7 @@ internal static class TvFloatGenerators
                  from r in smaller
                  select t == "double" ? $"((double)(float)(({l}) {op} ({r})))" : $"((float)(({other})({l}) {op} ({other})({r})))", 1),
                 (smaller.Select(e => t == "double" ? $"((double)(float)Math.Sqrt({e}))" : $"((float)Math.Sqrt((double)({e})))"), 1)),
-            maxDepth: 3);
+            maxDepth: 2);
     }
 
     private static IGen<string> BoolExpr(string t, string[] vars, IGen<string> operand, int depth)

@@ -42,3 +42,30 @@ public class TranslationValidationFloatProperties
     [Property(Iterations = Iterations, Seed = 7213, ShrinkLimit = 60)]
     public Property UncheckedArithmeticFloat_AnalyzerAgreesWithClr() => TvFloatProperty.Agrees("float", TvArith.Unchecked);
 }
+
+/// <summary>Pins down the one floating-point operator the generators leave out.</summary>
+public class TranslationValidationFloatRemainder
+{
+    // `%` on double is known only by its sign and size, so a wrong exact value must never be proved. It may be refuted
+    // (a counterexample with another remainder) or undecided; "proved" would be silence from the analyzer.
+    [Fact]
+    public void DoubleRemainder_WrongExactValueIsNotProved()
+    {
+        const string source = """
+            using Verifiable.Contracts;
+            namespace Tv;
+            [Verifiable]
+            public static class R
+            {
+                public static double Rem(double x, double y)
+                {
+                    Spec.Requires(x == 5.5 && y == 2.0);
+                    Spec.Ensures<double>(r => r == 99.0, "wrong exact remainder");
+                    return x % y;
+                }
+            }
+            """;
+        var (refutations, problems) = TvOracle.Analyze(source);
+        Assert.True(refutations.Count > 0 || problems.Count > 0, "a wrong remainder was proved");
+    }
+}
