@@ -293,4 +293,26 @@ public class CollectionModelTests
             """);
         AssertProved(d);
     }
+
+    [Fact]
+    public async Task CollectionExpression_OfAHashSet_IsRefused_NotTakenForEmpty()
+    {
+        // Found by the collection translation validation (#131): [x] was lowered to the set's default, so Count == 0 was provable.
+        AssertRejected(await RunAsync("""
+            public static bool F(int x)
+            {
+                Spec.Ensures<bool>(r => r, "Empty.");
+                ImmutableHashSet<int> s = [x];
+                return s.Count == 0;
+            }
+            """), "is not modelled");
+        AssertProved(await RunAsync("""
+            public static int F()
+            {
+                Spec.Ensures<int>(r => r == 0, "Empty.");
+                ImmutableHashSet<int> s = [];
+                return s.Count;
+            }
+            """));
+    }
 }

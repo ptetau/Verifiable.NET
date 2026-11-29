@@ -23,7 +23,7 @@ public sealed record TvOutcome(long? Value, string? Exception)
 }
 
 /// <summary>A VER102 the analyzer reported, read from its agent JSON block.</summary>
-public sealed record TvRefutation(string Method, string Kind, string? Reason);
+public sealed record TvRefutation(string Method, string Kind, string? Reason, string? Contract = null);
 
 /// <summary>
 /// The differential oracle. It runs a generated method on the CLR to get the real answer, then asks the analyzer to
@@ -215,7 +215,7 @@ internal static class TvOracle
         return sb.ToString();
     }
 
-    private static readonly Regex UndecidedMethod = new(
+    internal static readonly Regex UndecidedMethod = new(
         @"^VER103: Z3 returned Unknown for V\.M(?<i>\d+):", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private static readonly Dictionary<string, string> AgentProps = new() { ["build_property.VerifiableAgent"] = "1" };
@@ -228,9 +228,13 @@ internal static class TvOracle
     /// Runs the analyzer on the verification source. Returns the VER102s, and a list of problems that are not
     /// verdicts at all (analyzer crash, unsupported construct, undecided or contradictory premises, compile errors).
     /// </summary>
-    public static (List<TvRefutation> Refutations, List<string> Problems) Analyze(string source)
+    public static (List<TvRefutation> Refutations, List<string> Problems) Analyze(string source) =>
+        Analyze(source, new VerifiableSmtAnalyzer());
+
+    public static (List<TvRefutation> Refutations, List<string> Problems) Analyze(
+        string source, params Microsoft.CodeAnalysis.Diagnostics.DiagnosticAnalyzer[] analyzers)
     {
-        var diags = AnalyzerTestHarness.AnalyzeWithOptionsAsync(source, AgentProps, new VerifiableSmtAnalyzer())
+        var diags = AnalyzerTestHarness.AnalyzeWithOptionsAsync(source, AgentProps, analyzers)
             .GetAwaiter().GetResult();
         var refutations = new List<TvRefutation>();
         var problems = new List<string>();
@@ -250,7 +254,8 @@ internal static class TvOracle
                 var symbol = root.GetProperty("symbol").GetString() ?? "";
                 var kind = root.GetProperty("kind").GetString() ?? "";
                 var reason = root.TryGetProperty("reason", out var r) ? r.GetString() : null;
-                refutations.Add(new TvRefutation(symbol.Split('.').Last(), kind, reason));
+                var contract = root.TryGetProperty("contract", out var c) ? c.GetString() : null;
+                refutations.Add(new TvRefutation(symbol.Split('.').Last(), kind, reason, contract));
             }
             else if (d.Severity == DiagnosticSeverity.Error || d.Id is "AD0001" or "VER101" or "VER103" or "VER104" or "VER105")
             {
