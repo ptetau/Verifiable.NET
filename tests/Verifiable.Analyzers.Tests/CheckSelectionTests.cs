@@ -32,7 +32,8 @@ public class CheckSelectionTests
             public Box(int size)
             {
                 Spec.Requires(size > 0, "A box has a positive size.");
-                Size = size + 0;
+                // A branch: the prover follows a constructor body only when it is plain assignments.
+                if (size > 100) Size = 100; else Size = size;
             }
         }
 
@@ -42,7 +43,7 @@ public class CheckSelectionTests
             public int Size { get; }
             public Crate(int size)
             {
-                Size = size + 0;
+                if (size > 100) Size = 100; else Size = size;
             }
         }
 

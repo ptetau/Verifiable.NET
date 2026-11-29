@@ -13,7 +13,7 @@ namespace Verifiable.Generators.Tests;
 /// Issue #114: the contract export writes, for each constructor of a <c>[Verifiable]</c> type that other assemblies
 /// can call, what it sets each stored member to (<c>Construct</c> entries), and marks records whose compiler-written
 /// <c>Equals</c> compares exactly the visible stored members (<c>Equality</c>) and whose <c>with</c> copies them
-/// unchanged (<c>Copy</c>). A constructor that is not a plain projection gets no entries.
+/// unchanged (<c>Copy</c>), and whose <c>Deconstruct</c> is the compiler's (<c>Deconstruct</c>). A constructor that is not a plain projection gets no entries.
 /// </summary>
 public class ConstructionProjectionExportTests
 {
@@ -41,7 +41,7 @@ public class ConstructionProjectionExportTests
     }
 
     private static readonly Regex Entry = new(
-        "VerifiableContractMetadata\\(\"(?<id>[^\"]+)\", \"(?<kind>Construct|Equality|Copy)\", \"(?<expr>(?:[^\"\\\\]|\\\\.)*)\".*Field = \"(?<field>[^\"]*)\"\\)\\]",
+        "VerifiableContractMetadata\\(\"(?<id>[^\"]+)\", \"(?<kind>Construct|Equality|Copy|Deconstruct)\", \"(?<expr>(?:[^\"\\\\]|\\\\.)*)\".*Field = \"(?<field>[^\"]*)\"\\)\\]",
         RegexOptions.Compiled);
 
     /// <summary>The <c>Construct</c> entries of <paramref name="ctorId"/>, as member → expression.</summary>
@@ -194,6 +194,30 @@ public class ConstructionProjectionExportTests
         Assert.Null(Marker(metadata, "Equality", "T:Lib.PrivateProp"));
         Assert.Equal("X", Marker(metadata, "Equality", "T:Lib.CopyCtor"));
         Assert.Null(Marker(metadata, "Copy", "T:Lib.CopyCtor"));
+    }
+
+    [Fact]
+    public void DeconstructMarker_OnlyForTheCompilersDeconstructOfVisiblePositionalProperties()
+    {
+        var metadata = Run("""
+            using Verifiable.Contracts;
+            namespace Lib;
+            [Verifiable] public sealed record Pair(int B, int A);
+            [Verifiable] public readonly record struct Pt(int X, int Y);
+            [Verifiable] public sealed record Own(int X, int Y) { public void Deconstruct(out int y, out int x) { y = Y; x = X; } }
+            [Verifiable] public sealed record Redeclared(int X) { public int X { get; init; } = X; }
+            [Verifiable] public record Open(int X);
+            [Verifiable] public sealed record Hidden(int X) { private int X { get; init; } = X; }
+            [Verifiable] public sealed record Empty();
+            """);
+
+        Assert.Equal("B,A", Marker(metadata, "Deconstruct", "T:Lib.Pair")); // in parameter order
+        Assert.Equal("X,Y", Marker(metadata, "Deconstruct", "T:Lib.Pt"));
+        Assert.Null(Marker(metadata, "Deconstruct", "T:Lib.Own"));
+        Assert.Null(Marker(metadata, "Deconstruct", "T:Lib.Redeclared")); // not the positional property
+        Assert.Null(Marker(metadata, "Deconstruct", "T:Lib.Open"));
+        Assert.Null(Marker(metadata, "Deconstruct", "T:Lib.Hidden"));
+        Assert.Null(Marker(metadata, "Deconstruct", "T:Lib.Empty"));
     }
 
     [Fact]
