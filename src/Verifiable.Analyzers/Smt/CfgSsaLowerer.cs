@@ -3259,6 +3259,16 @@ internal sealed partial class CfgSsaLowerer
         return false;
     }
 
+    /// <summary>Refuses an assignment that runs a hand-written <c>set</c>/<c>init</c> body (or <c>get</c> body) of a stored property.</summary>
+    private static void ThrowIfHandWrittenAccessor(ISymbol member, SmtCompositeInfo comp, ITypeSymbol owner)
+    {
+        if (!InitializerProjection.IsPureStoredAssignableMember(member, comp))
+        {
+            throw new ContractLoweringException(
+                $"Assigning '{owner.Name}.{member.Name}' is not modelled: its accessor is hand-written, so it may not store the value as written. Make it an auto-property, or use a constructor.");
+        }
+    }
+
     private SmtTypedTerm LowerWithOperation(IWithOperation withOp, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
     {
         if (withOp.CloneMethod is not null && withOp.Type is INamedTypeSymbol { IsReferenceType: true } withType)
@@ -3281,8 +3291,20 @@ internal sealed partial class CfgSsaLowerer
                 if (init is ISimpleAssignmentOperation sa && sa.Target is IMemberReferenceOperation mr)
                 {
                     RefuseAccessorPrecondition(mr);
+                    // Keyed by member name below: a member that is not a stored field, or whose accessor is hand-written,
+                    // would have its write dropped or taken for a plain store (#131), as object initializers already refuse.
+                    if (!comp!.Fields.Any(f => f.Name == mr.Member.Name))
+                    {
+                        throw new ContractLoweringException(
+                            $"'with' assigning '{withOp.Type!.Name}.{mr.Member.Name}' is not modelled: it is not a stored field, so its accessor's effect is not known. Construct the new value instead.");
+                    }
+                    ThrowIfHandWrittenAccessor(mr.Member, comp, withOp.Type!);
                     var val = LowerExpression(sa.Value, gamma, env, emitObligations, inlineDepth);
                     overrides[mr.Member.Name] = _translator.ConvertTo(val, mr.Member is IPropertySymbol p ? p.Type : ((IFieldSymbol)mr.Member).Type);
+                }
+                else
+                {
+                    throw new ContractLoweringException($"Unsupported 'with' initializer '{init.Syntax}'.");
                 }
             }
         }
@@ -5252,6 +5274,9 @@ internal sealed partial class CfgSsaLowerer
                         throw new ContractLoweringException(
                             $"Assigning '{recv.Type.Name}.{mr.Member.Name}' is not modelled: it is not a stored field, so its accessor's effect is not known. Assign the field it stores, or use a constructor.");
                     }
+                    // A stored property with a hand-written `set` or `init` body (`init => field = ...`) does not store the
+                    // value as written (#131), so the assignment is not a plain store either.
+                    ThrowIfHandWrittenAccessor(mr.Member, comp, recv.Type);
 
                     var fieldTerms = new List<string>(comp.Fields.Count);
                     foreach (var f in comp.Fields)

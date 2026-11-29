@@ -166,4 +166,60 @@ public class WithRecordClassTests
     [Fact]
     public Task RecordStruct_StillWorks() => AssertClean(Program("public readonly record struct T(string Title, int State);",
         "Spec.Ensures<T>(r => r.Title == t.Title && r.State == 1, \"ok\");", "t with { State = 1 }"));
+
+    private static async Task<Diagnostic[]> AnalyzeSmtOnly(string source) =>
+        (await AnalyzerTestHarness.AnalyzeAsync(source, new VerifiableSmtAnalyzer())).ToArray();
+
+    [Theory]
+    [InlineData("public readonly record struct T(int A) { public int B { get; init => field = value < 0 ? 0 : value; } }")]
+    [InlineData("public sealed record T(int A) { public int B { get; init => field = value < 0 ? 0 : value; } }")]
+    [InlineData("public readonly record struct T(int A) { private readonly int _b; public int B { get => _b; init => _b = value * 2; } }")]
+    public async Task With_OnAPropertyWithAHandWrittenAccessor_IsRefused(string record)
+    {
+        // `with` runs the property's accessor (#131): its write must not be dropped (keyed by a name with no field) or
+        // taken for a plain store of the value (a stored property whose `init` changes it).
+        var inCode = await AnalyzeSmtOnly($$"""
+            using Verifiable.Contracts;
+            namespace Sample;
+            {{record}}
+            [Verifiable]
+            public static class X
+            {
+                public static int Set(T t, int v)
+                {
+                    Spec.Requires(t != null);
+                    Spec.Ensures<int>(r => r == v);
+                    return (t with { B = v }).B;
+                }
+            }
+            """.Replace("Spec.Requires(t != null);", record.Contains("record struct") ? "" : "Spec.Requires(t != null);"));
+        Assert.True(inCode.Any(d => d.Id == "VER101" && d.GetMessage().Contains("Assigning 'T.B' is not modelled")),
+            string.Join("\n", inCode.Select(d => $"{d.Id}: {d.GetMessage()}")));
+
+        if (record.Contains("record struct"))
+        {
+            // In a contract the `with` is lowered on its own (LowerWithOperation), and refused the same way.
+            var inContract = await AnalyzeSmtOnly($$"""
+                using Verifiable.Contracts;
+                namespace Sample;
+                {{record}}
+                [Verifiable]
+                public static class X
+                {
+                    public static int Keep(T t, int v)
+                    {
+                        Spec.Ensures<int>(r => r == (t with { B = v }).B);
+                        return v;
+                    }
+                }
+                """);
+            Assert.True(inContract.Any(d => d.Id == "VER101" && d.GetMessage().Contains("T.B")),
+                string.Join("\n", inContract.Select(d => $"{d.Id}: {d.GetMessage()}")));
+        }
+    }
+
+    [Fact]
+    public Task With_OnAnAutoInitProperty_IsProved() => AssertClean(Program(
+        "public sealed record T(int A) { public int B { get; init; } }",
+        "Spec.Ensures<T>(r => r.A == t.A && r.B == 5, \"ok\");", "t with { B = 5 }"));
 }
