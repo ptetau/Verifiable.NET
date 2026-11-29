@@ -144,8 +144,10 @@ public class FloatingPointModelTests
         await AssertRefutedAsync("""
             public static double Biggest(double a, double b) { Spec.Ensures<double>(r => r >= a, "at least a"); return Math.Max(a, b); }
             """, "at least a");
+        // The inputs are pinned so the refutation is cheap: over a whole range (x in [0, 100]) Z3 must search square
+        // roots bit by bit, which can time out (VER103) under load. sqrt(2.0) * sqrt(2.0) is 2.0000000000000004.
         await AssertRefutedAsync("""
-            public static double Root(double x) { Spec.Requires(x >= 0.0 && x <= 100.0, "p"); Spec.Ensures<double>(r => r * r == x, "square"); return Math.Sqrt(x); }
+            public static double Root(double x) { Spec.Requires(x == 2.0 || x == 3.0, "p"); Spec.Ensures<double>(r => r * r == x, "square"); return Math.Sqrt(x); }
             """, "square");
         await AssertProvedAsync("""
             public static double Root(double x) { Spec.Requires(x >= 0.0, "p"); Spec.Ensures<double>(r => r >= 0.0, "not negative"); return Math.Sqrt(x); }

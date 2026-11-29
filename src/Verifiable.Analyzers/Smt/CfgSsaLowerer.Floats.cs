@@ -213,9 +213,10 @@ internal sealed partial class CfgSsaLowerer
 
     /// <summary>
     /// <c>(decimal)d</c> and <c>(double)m</c> (and the float forms). To decimal throws <c>OverflowException</c> for NaN,
-    /// an infinity, or a value beyond decimal.MaxValue in size; the result is the value rounded to 15 significant digits
-    /// (7 for float) and to 28 decimal places, so only its sign and its distance from the exact value are stated. To
-    /// double is not correctly rounded in .NET either (it divides by a power of ten in double), so the same holds there.
+    /// an infinity, or a value beyond decimal.MaxValue in size. Its value differs between runtimes: .NET 8-10 round to
+    /// 15 significant digits (7 for float), .NET 11 converts almost exactly. So only facts true of both are stated: the
+    /// sign, zero for zero, and a distance from the exact value that covers the 15-digit rounding (see
+    /// docs/trusted-core.md). To double is not always correctly rounded either, so the same holds there.
     /// </summary>
     private bool TryLowerFloatDecimalConversion(SmtTypedTerm inner, ITypeSymbol target, string syntax, string gamma, Location loc,
         bool emitObligations, out SmtTypedTerm converted)
