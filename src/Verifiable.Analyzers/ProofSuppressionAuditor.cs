@@ -56,7 +56,9 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
     /// <inheritdoc />
     public override void Initialize(AnalysisContext context)
     {
-        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
+        // Generated-looking files are analysed too (#84): only the Verifiable generators' own output is left out, by
+        // VerifiableSymbolHelpers.IsVerifiableGeneratorOutput, so hand-written code cannot skip proof by a file name or header.
+        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.Analyze | GeneratedCodeAnalysisFlags.ReportDiagnostics);
         context.EnableConcurrentExecution();
 
         context.RegisterCompilationStartAction(start =>
@@ -96,11 +98,21 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
         ConcurrentBag<AttributeFinding> attributes,
         System.Threading.CancellationToken ct)
     {
-        if (VerifiableSymbolHelpers.GetScope(symbol) == VerificationScope.Verifiable)
+        if (VerifiableSymbolHelpers.GetScope(symbol) == VerificationScope.Verifiable &&
+            (symbol is INamedTypeSymbol || !VerifiableSymbolHelpers.IsExemptGeneratedCode(symbol)))
         {
-            foreach (var syntaxRef in symbol.DeclaringSyntaxReferences)
+            // A type's own diagnostics are reported at its first declaration; its members add their own files. So a
+            // part that another generator adds to a [Verifiable] partial type (the Regex generator's, which starts with
+            // a bare `#pragma warning disable`) is audited only if it declares a member that is analysed.
+            var refs = symbol is INamedTypeSymbol
+                ? symbol.DeclaringSyntaxReferences.Take(1)
+                : symbol.DeclaringSyntaxReferences;
+            foreach (var syntaxRef in refs)
             {
-                verifiableTrees.TryAdd(syntaxRef.SyntaxTree, true);
+                if (!VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(syntaxRef.SyntaxTree))
+                {
+                    verifiableTrees.TryAdd(syntaxRef.SyntaxTree, true);
+                }
             }
         }
 

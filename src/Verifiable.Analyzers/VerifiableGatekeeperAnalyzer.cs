@@ -31,7 +31,9 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
     /// <inheritdoc />
     public override void Initialize(AnalysisContext context)
     {
-        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
+        // Generated-looking files are analysed too (#84): only the Verifiable generators' own output is left out, by
+        // VerifiableSymbolHelpers.IsVerifiableGeneratorOutput, so hand-written code cannot skip proof by a file name or header.
+        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.Analyze | GeneratedCodeAnalysisFlags.ReportDiagnostics);
         context.EnableConcurrentExecution();
 
         context.RegisterSymbolAction(AnalyzeNamedType, SymbolKind.NamedType);
@@ -44,7 +46,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
     private static void AnalyzeNamedType(SymbolAnalysisContext context)
     {
         if (context.Symbol is not INamedTypeSymbol type) return;
-        if (type.IsImplicitlyDeclared || VerifiableSymbolHelpers.IsGeneratedByVerifiableGenerators(type)) return;
+        if (type.IsImplicitlyDeclared || VerifiableSymbolHelpers.IsExemptGeneratedCode(type)) return;
 
         var scope = VerifiableSymbolHelpers.GetScope(type);
         if (scope == VerificationScope.None) return;
@@ -77,7 +79,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
         if (context.Symbol is not IPropertySymbol prop) return;
         if (prop.IsImplicitlyDeclared ||
             VerifiableSymbolHelpers.IsSynthesizedRecordMember(prop) ||
-            VerifiableSymbolHelpers.IsGeneratedByVerifiableGenerators(prop) ||
+            VerifiableSymbolHelpers.IsExemptGeneratedCode(prop) ||
             VerifiableSymbolHelpers.HasAttribute(prop, VerifiableSymbolHelpers.GhostAttr))
         {
             return;
@@ -125,7 +127,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
         if (context.Symbol is not IFieldSymbol field) return;
         if (field.IsImplicitlyDeclared ||
             field.AssociatedSymbol is not null ||
-            VerifiableSymbolHelpers.IsGeneratedByVerifiableGenerators(field) ||
+            VerifiableSymbolHelpers.IsExemptGeneratedCode(field) ||
             VerifiableSymbolHelpers.HasAttribute(field, VerifiableSymbolHelpers.GhostAttr))
         {
             return;
@@ -181,7 +183,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
     {
         if (context.Symbol is not IMethodSymbol method) return;
         if (VerifiableSymbolHelpers.IsSynthesizedRecordMember(method) ||
-            VerifiableSymbolHelpers.IsGeneratedByVerifiableGenerators(method) ||
+            VerifiableSymbolHelpers.IsExemptGeneratedCode(method) ||
             VerifiableSymbolHelpers.HasAttribute(method, VerifiableSymbolHelpers.PureAxiomAttr))
         {
             return;
@@ -262,7 +264,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
     {
         var owning = context.OwningSymbol;
         if (VerifiableSymbolHelpers.IsSynthesizedRecordMember(owning) ||
-            VerifiableSymbolHelpers.IsGeneratedByVerifiableGenerators(owning) ||
+            VerifiableSymbolHelpers.IsExemptGeneratedCode(owning) ||
             VerifiableSymbolHelpers.HasAttribute(owning, VerifiableSymbolHelpers.PureAxiomAttr) ||
             (owning is not IMethodSymbol && VerifiableSymbolHelpers.HasAttribute(owning, VerifiableSymbolHelpers.GhostAttr)))
         {

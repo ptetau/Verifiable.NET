@@ -29,7 +29,9 @@ public sealed class ClauseCoverageAnalyzer : DiagnosticAnalyzer
     /// <inheritdoc />
     public override void Initialize(AnalysisContext context)
     {
-        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
+        // Generated-looking files are analysed too (#84): only the Verifiable generators' own output is left out, by
+        // VerifiableSymbolHelpers.IsVerifiableGeneratorOutput, so hand-written code cannot skip proof by a file name or header.
+        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.Analyze | GeneratedCodeAnalysisFlags.ReportDiagnostics);
         context.EnableConcurrentExecution();
 
         context.RegisterCompilationStartAction(start =>
@@ -38,7 +40,8 @@ public sealed class ClauseCoverageAnalyzer : DiagnosticAnalyzer
 
             start.RegisterOperationAction(ctx =>
             {
-                if (ClauseCatalog.FromInvocation((IInvocationOperation)ctx.Operation, ctx.ContainingSymbol) is { } c)
+                if (ClauseCatalog.FromInvocation((IInvocationOperation)ctx.Operation, ctx.ContainingSymbol) is { } c &&
+                    !VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(c.Location.SourceTree))
                 {
                     constructs.Add(c);
                 }
@@ -48,6 +51,11 @@ public sealed class ClauseCoverageAnalyzer : DiagnosticAnalyzer
             {
                 foreach (var c in ClauseCatalog.FromSymbol(ctx.Symbol))
                 {
+                    if (VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(c.Location.SourceTree))
+                    {
+                        continue;
+                    }
+
                     constructs.Add(c);
                 }
             }, SymbolKind.NamedType, SymbolKind.Method, SymbolKind.Property);
