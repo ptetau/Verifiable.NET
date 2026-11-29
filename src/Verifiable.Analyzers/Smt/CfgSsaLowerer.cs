@@ -3188,19 +3188,6 @@ internal sealed partial class CfgSsaLowerer
         return new SmtTypedTerm(recv.Term, type);
     }
 
-    /// <summary>
-    /// <c>with</c> on a record class of another assembly runs its copy constructor, which metadata does not show (it
-    /// is private or protected): it is modelled as a field-by-field copy only when the library exported that it is
-    /// the compiler's (#114).
-    /// </summary>
-    private void ThrowIfForeignCopyUnknown(INamedTypeSymbol type)
-    {
-        if (_structure.ForeignCopyReason(type) is { } reason)
-        {
-            throw new ContractLoweringException(reason);
-        }
-    }
-
     private static bool IsMaybeNullOperand(IOperation op)
     {
         while (op is IConversionOperation or IParenthesizedOperation)
@@ -3280,15 +3267,23 @@ internal sealed partial class CfgSsaLowerer
 
     private SmtTypedTerm LowerWithOperation(IWithOperation withOp, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
     {
-        if (withOp.CloneMethod is not null && withOp.Type is INamedTypeSymbol { IsReferenceType: true } withType)
+        if (withOp.CloneMethod is not null && withOp.Type is INamedTypeSymbol { IsReferenceType: true } withType &&
+            _structure.CopyReason(withType) is { } copyReason)
         {
-            ThrowIfForeignCopyUnknown(withType);
+            // The same rules as the clone call the control-flow graph makes of `with` (LowerRecordClone): the record must be
+            // sealed (an unsealed record's value may be a derived record whose copy constructor changes fields), and its
+            // copy constructor the compiler's, here or as its library says (#131).
+            throw new ContractLoweringException(copyReason);
         }
 
         var baseVal = LowerExpression(withOp.Operand, gamma, env, emitObligations, inlineDepth);
         CheckReceiverNotNull(baseVal, withOp.Operand, withOp.Syntax, "'with'", gamma, emitObligations);
         if (!_types.TryGetComposite(withOp.Type!, out var comp))
         {
+            if (withOp.Initializer is { Initializers.Length: > 0 })
+            {
+                throw new ContractLoweringException($"'with' on '{withOp.Type!.Name}' is not modelled.");
+            }
             return baseVal;
         }
 
