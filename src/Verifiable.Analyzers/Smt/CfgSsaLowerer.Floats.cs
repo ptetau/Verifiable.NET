@@ -772,7 +772,9 @@ internal sealed partial class CfgSsaLowerer
             }
             case "Sign" when args.Count == 1:
             {
-                if (ChecksThrowingOperations(emitObligations))
+                // A value converted from an integer or a decimal (or a constant other than NaN) is never NaN. Asking Z3
+                // would make it expand the whole integer-to-float conversion, which timed out on a loaded CI runner.
+                if (ChecksThrowingOperations(emitObligations) && !IsNeverNaN(inv.Arguments[0].Value))
                 {
                     EmitSafetyObligation("Precondition",
                         $"Math.Sign throws ArithmeticException when its argument is NaN, and '{inv.Arguments[0].Value.Syntax}' may be NaN",
@@ -797,6 +799,43 @@ internal sealed partial class CfgSsaLowerer
             return false;
         result = new SmtTypedTerm(term, returnType);
         return true;
+    }
+
+    /// <summary>
+    /// True when <paramref name="operation"/> certainly is not NaN by its shape alone: a constant that is not NaN, or a
+    /// conversion (implicit or explicit) to <c>double</c>/<c>float</c> from an integer type, <c>char</c>, <c>decimal</c>, or
+    /// from another such value. Every such conversion gives a finite or infinite number, never NaN.
+    /// </summary>
+    private static bool IsNeverNaN(IOperation operation)
+    {
+        while (true)
+        {
+            if (operation is IParenthesizedOperation paren)
+            {
+                operation = paren.Operand;
+                continue;
+            }
+
+            if (operation.ConstantValue is { HasValue: true, Value: var value })
+                return value switch { double d => !double.IsNaN(d), float f => !float.IsNaN(f), null => false, _ => true };
+
+            if (operation is IConversionOperation { Operand: var operand, Type.IsReferenceType: false })
+            {
+                switch (operand.Type?.SpecialType)
+                {
+                    case SpecialType.System_SByte: case SpecialType.System_Byte: case SpecialType.System_Int16:
+                    case SpecialType.System_UInt16: case SpecialType.System_Int32: case SpecialType.System_UInt32:
+                    case SpecialType.System_Int64: case SpecialType.System_UInt64: case SpecialType.System_Char:
+                    case SpecialType.System_Decimal:
+                        return true;
+                    case SpecialType.System_Double: case SpecialType.System_Single:
+                        operation = operand;
+                        continue;
+                }
+            }
+
+            return false;
+        }
     }
 
     /// <summary>

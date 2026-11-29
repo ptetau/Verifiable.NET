@@ -126,6 +126,35 @@ internal static class InitializerProjection
             .Any(e => e.Parent is PropertyDeclarationSyntax ||
                       e.Parent is VariableDeclaratorSyntax { Parent: VariableDeclarationSyntax { Parent: BaseFieldDeclarationSyntax } });
 
+    /// <summary>How a constructor stores its arguments: as a pure projection, or by code the prover must follow.</summary>
+    internal readonly record struct ConstructorKind(bool IsForeign, bool IsPrimary, HashSet<string>? CapturedNames, bool IsProjection);
+
+    internal static ConstructorKind ClassifyConstructor(IMethodSymbol ctor, INamedTypeSymbol targetType, SmtCompositeInfo composite, Compilation compilation)
+    {
+        var isForeign = CrossAssemblyContractCache.IsForeign(compilation, ctor);
+        var isPositionalRecordCtor = !isForeign && IsPurePositionalRecordConstructor(ctor, composite);
+        var isPureDefaultCtor = !isForeign && IsPureDefaultParameterlessConstructor(ctor, compilation);
+        var isPrimaryCtor = false;
+        HashSet<string>? capturedNames = null;
+        if (!isForeign && !isPositionalRecordCtor && !isPureDefaultCtor && IsPrimaryNonRecordConstructor(ctor))
+        {
+            var (captured, anyMutated) = AnalyzePrimaryConstructor(targetType);
+            if (!anyMutated &&
+                captured.All(c => composite.Fields.Any(f => f.Name == CapturedFieldPrefix + c.Name)))
+            {
+                isPrimaryCtor = true;
+                capturedNames = new HashSet<string>(captured.Select(c => c.Name), StringComparer.Ordinal);
+            }
+        }
+
+        return new ConstructorKind(isForeign, isPrimaryCtor, capturedNames,
+            isForeign || isPositionalRecordCtor || isPureDefaultCtor || isPrimaryCtor);
+    }
+
+    /// <summary>True when the constructor is a pure projection of its arguments (the part of <see cref="IsSupportedProjection"/> that needs the constructor only).</summary>
+    internal static bool IsProjectionConstructor(IMethodSymbol ctor, INamedTypeSymbol targetType, SmtCompositeInfo composite, Compilation compilation) =>
+        ClassifyConstructor(ctor, targetType, composite, compilation).IsProjection;
+
     /// <summary>
     /// Returns true if an object creation can be modeled purely as a field projection
     /// (positional record construction, or implicit/default parameterless construction with
@@ -163,23 +192,12 @@ internal static class InitializerProjection
             return false;
         }
 
-        var isForeign = CrossAssemblyContractCache.IsForeign(compilation, ctor);
-        var isPositionalRecordCtor = !isForeign && IsPurePositionalRecordConstructor(ctor, composite);
-        var isPureDefaultCtor = !isForeign && IsPureDefaultParameterlessConstructor(ctor, compilation);
-        var isPrimaryCtor = false;
-        HashSet<string>? capturedNames = null;
-        if (!isForeign && !isPositionalRecordCtor && !isPureDefaultCtor && IsPrimaryNonRecordConstructor(ctor))
-        {
-            var (captured, anyMutated) = AnalyzePrimaryConstructor(targetType);
-            if (!anyMutated &&
-                captured.All(c => composite.Fields.Any(f => f.Name == CapturedFieldPrefix + c.Name)))
-            {
-                isPrimaryCtor = true;
-                capturedNames = new HashSet<string>(captured.Select(c => c.Name), StringComparer.Ordinal);
-            }
-        }
+        var kind = ClassifyConstructor(ctor, targetType, composite, compilation);
+        var isForeign = kind.IsForeign;
+        var isPrimaryCtor = kind.IsPrimary;
+        var capturedNames = kind.CapturedNames;
 
-        if (!isForeign && !isPositionalRecordCtor && !isPureDefaultCtor && !isPrimaryCtor)
+        if (!kind.IsProjection)
         {
             reason = $"Constructor of '{targetType.Name}' has custom logic and cannot be lowered as a pure projection.";
             return false;

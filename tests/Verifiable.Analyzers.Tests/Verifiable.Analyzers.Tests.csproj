@@ -40,6 +40,19 @@
     <None Include="Soundness/Corpus/**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- The reference assemblies the tests compile against, for Bcl/BclTrustedTodayTests (the members they list do not depend on the runtime).
+       Matched without case: an SDK that does not bundle this target's pack restores it to the NuGet cache as microsoft.netcore.app.ref. -->
+  <Target Name="WriteBclReferenceAssemblies" AfterTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <_BclReference Include="@(ReferencePath)" Condition="$([System.String]::Copy('%(FullPath)').Replace('\','/').ToLowerInvariant().Contains('/microsoft.netcore.app.ref/'))" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(IntermediateOutputPath)bcl-reference-assemblies.txt" Lines="@(_BclReference->'%(FullPath)')" Overwrite="true" />
+  </Target>
+
+  <ItemGroup>
+    <None Include="$(IntermediateOutputPath)bcl-reference-assemblies.txt" Link="bcl-reference-assemblies.txt" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+
   <Target Name="CopyBootstrapAnalyzer" AfterTargets="Build">
     <Copy SourceFiles="@(BootstrapAnalyzer)" DestinationFolder="$(OutputPath)bootstrap" SkipUnchangedFiles="true" />
   </Target>
