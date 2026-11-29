@@ -693,4 +693,165 @@ public sealed class ContractLockTests
         Assert.Equal("VER405", d.Id);
         Assert.Contains("Sample.Rules.Total(", d.GetMessage());
     }
+
+    // Item 4: indexers, partial members and more than one lock file.
+    private static readonly string IndexerSource = """
+        using Verifiable.Contracts;
+
+        namespace Sample;
+
+        [Verifiable]
+        public sealed class Table
+        {
+            public int this[int i]
+            {
+                get
+                {
+                    Spec.Requires(i >= 0 && i < 10, "In the table.");
+                    Spec.Ensures<int>(r => r >= 0, "Never negative.");
+                    return i * 2;
+                }
+            }
+
+            public int Pick => this[3];
+
+            public int Read(int i)
+            {
+                Spec.Requires(i >= 0 && i < 10, "In the table.");
+                Spec.Ensures<int>(r => r == Pick, "The pick.");
+                return Pick;
+            }
+        }
+        """.ReplaceLineEndings("\n");
+
+    private const string IndexerId = "P:Sample.Table.Item(System.Int32)";
+
+    [Fact]
+    public void AnIndexer_IsLockable()
+    {
+        var compilation = Compile(IndexerSource).Compilation;
+        var symbol = ContractLockChecker.Resolve(compilation, IndexerId);
+        Assert.NotNull(symbol);
+        Assert.Equal(IndexerId, ContractFingerprint.SymbolId(symbol!));
+        Assert.True(ContractFingerprint.Compute(symbol!, compilation)!.HasContract);
+    }
+
+    [Theory]
+    [InlineData("i >= 0 && i < 10, \"In the table.\");\n            Spec.Ensures", "i >= 0, \"In the table.\");\n            Spec.Ensures")]
+    [InlineData("r => r >= 0", "r => true")]
+    [InlineData("public int this[int i]", "public int this[short i]")]
+    public void AnIndexersContract_IsHashed(string from, string to)
+    {
+        Assert.Contains(from, IndexerSource);
+        var changed = IndexerSource.Replace(from, to);
+        var id = to.Contains("short") ? "P:Sample.Table.Item(System.Int16)" : IndexerId;
+        Assert.NotEqual(CheckedHashOf(IndexerSource, IndexerId), CheckedHashOf(changed, id));
+    }
+
+    [Fact]
+    public void AnIndexerUsedByAContract_IsFollowed() =>
+        AssertChanges(IndexerSource, "M:Sample.Table.Read(System.Int32)", "r => r >= 0", "r => r >= -5");
+
+    [Fact]
+    public async Task ALockedIndexer_IsCheckedByTheBuild()
+    {
+        var lockText = LockFor(IndexerSource, (IndexerId, null));
+        Assert.Empty(await Run(IndexerSource, lockText));
+        Assert.Equal("VER405", Assert.Single(await Run(IndexerSource.Replace("r => r >= 0", "r => true"), lockText)).Id);
+    }
+
+    private static readonly string PartialSource = """
+        using Verifiable.Contracts;
+
+        namespace Sample;
+
+        [Verifiable]
+        public sealed partial record Range(int Lo, int Hi)
+        {
+            [Invariant("Lo never exceeds Hi.")]
+            public partial bool Ordered();
+
+            public partial bool Ordered() => Lo <= Hi;
+        }
+
+        [Verifiable]
+        public static partial class Rules
+        {
+            [UncheckedArithmetic]
+            public static partial int Twice(int x);
+
+            public static partial int Twice(int x)
+            {
+                Spec.Requires(x >= 0 && x < 100, "Small.");
+                return x + x;
+            }
+        }
+        """.ReplaceLineEndings("\n");
+
+    [Theory]
+    [InlineData("T:Sample.Range", "=> Lo <= Hi;", "=> Lo <= Hi + 1;")]                          // the body of a partial [Invariant] method
+    [InlineData("T:Sample.Range", "Lo never exceeds Hi.", "Lo is fine.")]
+    [InlineData("M:Sample.Rules.Twice(System.Int32)", "x < 100", "x < 1000")]
+    [InlineData("M:Sample.Rules.Twice(System.Int32)", "    [UncheckedArithmetic]\n", "")]             // an attribute on the defining part
+    public void APartialMember_IsHashedFromBothParts(string id, string from, string to) =>
+        AssertChanges(PartialSource, id, from, to);
+
+    [Fact]
+    public async Task TwoLockFiles_AreVER407()
+    {
+        // The build would otherwise read whichever lock comes first, so an empty second lock could replace the real one.
+        var real = LockedLock;
+        var empty = ContractLockFile.Serialize([]);
+        var files = new List<(string, string)> { ("/proj/sub/verifiable.lock.json", empty), ("/proj/verifiable.lock.json", real) };
+        var changed = Source.Replace("start < end,", "start <= end,");
+        var diags = (await AnalyzerTestHarness.AnalyzeWithAdditionalFilesAsync(changed, files, new ContractLockAnalyzer()))
+            .Where(d => d.Id.StartsWith("VER4")).ToList();
+        Assert.NotEmpty(diags);
+        Assert.Contains(diags, d => d.Id == "VER407" && d.GetMessage().Contains("more than one", System.StringComparison.Ordinal));
+    }
+
+    private static readonly string PartialPropertySource = """
+        using Verifiable.Contracts;
+
+        namespace Sample;
+
+        [Verifiable]
+        public sealed partial class Meter
+        {
+            private int _v;
+
+            [Ghost]
+            public partial int Level { get; }
+
+            public partial int Level
+            {
+                get
+                {
+                    Spec.Ensures<int>(r => r >= 0, "Never negative.");
+                    return _v < 0 ? 0 : _v;
+                }
+            }
+        }
+        """.ReplaceLineEndings("\n");
+
+    [Theory]
+    [InlineData("r => r >= 0", "r => true")]                       // the contract in the implementing part
+    [InlineData("    [Ghost]\n", "")]                               // an attribute on the defining part
+    public void APartialProperty_IsHashedFromBothParts(string from, string to) =>
+        AssertChanges(PartialPropertySource, "P:Sample.Meter.Level", from, to);
+
+    [Fact]
+    public void APartialProperty_HashesTheSameFromEitherPart()
+    {
+        // `lock` finds members by declaration, the build by documentation ID; both must give the same hash.
+        var compilation = Compile(PartialPropertySource).Compilation;
+        var tree = compilation.SyntaxTrees.Single();
+        var model = compilation.GetSemanticModel(tree);
+        var hashes = tree.GetRoot().DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax>()
+            .Select(d => ContractFingerprint.Compute(model.GetDeclaredSymbol(d)!, compilation)!.Hash)
+            .ToList();
+        Assert.Equal(2, hashes.Count);
+        Assert.Equal(hashes[0], hashes[1]);
+        Assert.Equal(CheckedHashOf(PartialPropertySource, "P:Sample.Meter.Level"), hashes[0]);
+    }
 }

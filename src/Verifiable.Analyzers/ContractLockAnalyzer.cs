@@ -33,7 +33,24 @@ public sealed class ContractLockAnalyzer : DiagnosticAnalyzer
 
         context.RegisterCompilationAction(ctx =>
         {
-            var file = ctx.Options.AdditionalFiles.FirstOrDefault(f => ContractLockFile.IsLockPath(f.Path));
+            var files = ctx.Options.AdditionalFiles.Where(f => ContractLockFile.IsLockPath(f.Path)).ToList();
+            if (files.Count > 1)
+            {
+                // Fail closed: checking only one would let a second (say, empty) lock stand in for the real one.
+                var names = string.Join(", ", files.Select(f => f.Path));
+                foreach (var extra in files)
+                {
+                    var extraText = extra.GetText(ctx.CancellationToken);
+                    ctx.ReportDiagnostic(Diagnostic.Create(
+                        VerifiableDescriptors.InvalidLockFile,
+                        extraText is null ? Location.None : FileLocation(extra.Path, extraText, 0, Math.Min(extraText.Length, 1)),
+                        $"The project has more than one contract lock ({names}). A project has one `{ContractLockFile.FileName}`; " +
+                        "merge the entries into one file (or rewrite it with `verifiable-query lock <project>`) and remove the others from AdditionalFiles."));
+                }
+                return;
+            }
+
+            var file = files.FirstOrDefault();
             if (file is null || file.GetText(ctx.CancellationToken) is not { } text)
             {
                 return;

@@ -92,7 +92,7 @@ internal sealed class ContractFingerprint
     {
         IMethodSymbol m => m.MethodKind is MethodKind.Ordinary or MethodKind.Constructor or MethodKind.UserDefinedOperator
             or MethodKind.Conversion or MethodKind.StaticConstructor,
-        IPropertySymbol p => !p.IsIndexer,
+        IPropertySymbol => true,
         INamedTypeSymbol t => t.TypeKind is TypeKind.Class or TypeKind.Struct or TypeKind.Enum,
         _ => false,
     };
@@ -108,6 +108,14 @@ internal sealed class ContractFingerprint
             return null;
         }
 
+        // The two parts of a partial property are two symbols; use the one the documentation ID names (the definition),
+        // so the hash does not depend on which part the caller found.
+        if (symbol is IPropertySymbol && symbol.GetDocumentationCommentId() is { } propertyId &&
+            DocumentationCommentId.GetFirstSymbolForDeclarationId(propertyId, compilation) is IPropertySymbol canonical)
+        {
+            symbol = canonical;
+        }
+
         var binder = new ContractBinder(compilation);
         Syntactic? own;
         switch (symbol)
@@ -121,7 +129,7 @@ internal sealed class ContractFingerprint
             }
             case IPropertySymbol p:
             {
-                var decl = p.DeclaringSyntaxReferences.Select(r => r.GetSyntax()).OfType<PropertyDeclarationSyntax>().FirstOrDefault();
+                var decl = p.DeclaringSyntaxReferences.Select(r => r.GetSyntax()).OfType<BasePropertyDeclarationSyntax>().FirstOrDefault(IsPropertyOrIndexer);
                 own = decl is null ? null : FromProperty(decl, binder);
                 break;
             }
@@ -180,13 +188,22 @@ internal sealed class ContractFingerprint
         parts.Add("constraints:" + string.Join(" ", constraints.Select(Normalize)));
         parts.Add("params:" + Normalize(decl.ParameterList));
 
+        // The other part of a partial method: its attributes and parameter defaults count as this one's.
+        var partner = binder.PartialPartner(decl);
+        if (partner is not null)
+        {
+            parts.Add("partial-params:" + Normalize(partner.ParameterList));
+        }
+
         var calls = LeadingContractBlock.GetLeadingSpecCalls(decl, binder.IsSpecCall);
         foreach (var call in calls)
         {
             parts.Add("spec:" + Normalize(call));
         }
 
-        var attrs = ConstraintAttributes(decl.AttributeLists, binder).ToList();
+        var attrs = ConstraintAttributes(decl.AttributeLists, binder)
+            .Concat(partner is null ? Enumerable.Empty<AttributeSyntax>() : ConstraintAttributes(partner.AttributeLists, binder))
+            .ToList();
         foreach (var a in attrs.Select(Normalize).OrderBy(x => x, StringComparer.Ordinal))
         {
             parts.Add("attr:" + a);
@@ -218,9 +235,33 @@ internal sealed class ContractFingerprint
         _ => decl.ParameterList.GetLocation(),
     };
 
-    internal static Syntactic FromProperty(PropertyDeclarationSyntax decl, ContractBinder binder)
+    /// <summary>True for a property or an indexer (not an event, which is also a <see cref="BasePropertyDeclarationSyntax"/>).</summary>
+    internal static bool IsPropertyOrIndexer(BasePropertyDeclarationSyntax decl) => decl is PropertyDeclarationSyntax or IndexerDeclarationSyntax;
+
+    /// <summary>
+    /// A property or indexer; for a partial one, both parts: the accessor contracts come from the part that has bodies,
+    /// the attributes from both, so the text is the same whichever part the symbol came from.
+    /// </summary>
+    internal static Syntactic FromProperty(BasePropertyDeclarationSyntax decl, ContractBinder binder)
     {
-        var parts = new List<string> { "member:property", "type:" + Normalize(decl.Type) };
+        var partner = binder.PartialPartner(decl);
+        if (partner is not null && !HasBodies(decl) && HasBodies(partner))
+        {
+            (decl, partner) = (partner, decl);
+        }
+
+        var parts = new List<string> { decl is IndexerDeclarationSyntax ? "member:indexer" : "member:property", "type:" + Normalize(decl.Type) };
+        var roots = new List<SyntaxNode>();
+        if (decl is IndexerDeclarationSyntax indexer)
+        {
+            parts.Add("params:" + Normalize(indexer.ParameterList));
+            roots.Add(indexer.ParameterList);
+        }
+        if (partner is IndexerDeclarationSyntax partnerIndexer)
+        {
+            parts.Add("partial-params:" + Normalize(partnerIndexer.ParameterList));
+        }
+
         var allCalls = new List<InvocationExpressionSyntax>();
         if (decl.AccessorList is { } list)
         {
@@ -236,25 +277,44 @@ internal sealed class ContractFingerprint
             }
         }
 
-        var attrs = ConstraintAttributes(decl.AttributeLists, binder).ToList();
+        var attrs = ConstraintAttributes(decl.AttributeLists, binder)
+            .Concat(partner is null ? Enumerable.Empty<AttributeSyntax>() : ConstraintAttributes(partner.AttributeLists, binder))
+            .ToList();
         foreach (var a in attrs.Select(Normalize).OrderBy(x => x, StringComparer.Ordinal))
         {
             parts.Add("attr:" + a);
         }
 
-        var roots = new List<SyntaxNode>(allCalls);
+        roots.AddRange(allCalls);
         roots.AddRange(attrs);
         if (attrs.Any(a => binder.ConstraintKind(a) == "Invariant"))
         {
-            parts.Add("body:" + Normalize(WithoutAttributes(decl)));
+            parts.Add("body:" + Normalize(decl.WithAttributeLists(default)));
             roots.Add(decl);
         }
 
+        var name = decl switch
+        {
+            PropertyDeclarationSyntax prop => prop.Identifier.GetLocation(),
+            IndexerDeclarationSyntax idx => idx.ThisKeyword.GetLocation(),
+            _ => decl.GetLocation(),
+        };
         var location = allCalls.Count > 0
             ? SpanLocation(allCalls[0], allCalls[allCalls.Count - 1])
-            : attrs.Count > 0 ? attrs[0].GetLocation() : decl.Identifier.GetLocation();
+            : attrs.Count > 0 ? attrs[0].GetLocation() : name;
         return new Syntactic(parts, ClausesOf(allCalls, attrs, binder), location, allCalls.Count > 0 || attrs.Count > 0, roots);
     }
+
+    /// <summary>The part of a (partial) property or indexer that holds the accessor bodies.</summary>
+    internal static BasePropertyDeclarationSyntax WithBodies(BasePropertyDeclarationSyntax decl, ContractBinder binder) =>
+        !HasBodies(decl) && binder.PartialPartner(decl) is { } partner && HasBodies(partner) ? partner : decl;
+
+    private static bool HasBodies(BasePropertyDeclarationSyntax decl) =>
+        decl switch
+        {
+            PropertyDeclarationSyntax { ExpressionBody: not null } or IndexerDeclarationSyntax { ExpressionBody: not null } => true,
+            _ => decl.AccessorList?.Accessors.Any(a => a.Body is not null || a.ExpressionBody is not null) == true,
+        };
 
     internal static Syntactic FromType(List<BaseTypeDeclarationSyntax> decls, ContractBinder binder)
     {
@@ -276,10 +336,13 @@ internal sealed class ContractFingerprint
         {
             foreach (var member in decl.Members)
             {
+                // The [Invariant] may sit on the other part of a partial member; then this part's body is the predicate.
                 var isInvariant = member switch
                 {
-                    MethodDeclarationSyntax m => ConstraintAttributes(m.AttributeLists, binder).Any(a => binder.ConstraintKind(a) == "Invariant"),
-                    PropertyDeclarationSyntax p => ConstraintAttributes(p.AttributeLists, binder).Any(a => binder.ConstraintKind(a) == "Invariant"),
+                    MethodDeclarationSyntax m => IsInvariant(m.AttributeLists, binder) ||
+                        binder.PartialPartner(m) is { } pm && IsInvariant(pm.AttributeLists, binder),
+                    PropertyDeclarationSyntax p => IsInvariant(p.AttributeLists, binder) ||
+                        binder.PartialPartner(p) is { } pp && IsInvariant(pp.AttributeLists, binder),
                     _ => false,
                 };
                 if (isInvariant || (hasAliasOrRefined && member is MethodDeclarationSyntax { Identifier.ValueText: "IsValid" }))
@@ -342,6 +405,9 @@ internal sealed class ContractFingerprint
 
     private static IEnumerable<AttributeSyntax> ConstraintAttributes(SyntaxList<AttributeListSyntax> lists, ContractBinder binder) =>
         lists.SelectMany(l => l.Attributes).Where(a => binder.ConstraintKind(a) is not null);
+
+    private static bool IsInvariant(SyntaxList<AttributeListSyntax> lists, ContractBinder binder) =>
+        lists.SelectMany(l => l.Attributes).Any(a => binder.ConstraintKind(a) == "Invariant");
 
     private static IEnumerable<AttributeSyntax> ClauseAttributes(SyntaxList<AttributeListSyntax> lists, ContractBinder binder) =>
         lists.SelectMany(l => l.Attributes).Where(a => binder.ConstraintKind(a) == "Clause");
@@ -506,4 +572,50 @@ internal sealed class ContractBinder
 
     /// <summary>Which constraint attribute <paramref name="attr"/> is, or <see langword="null"/>.</summary>
     public string? ConstraintKind(AttributeSyntax attr) => ContractFingerprint.ConstraintKind(attr, Model(attr.SyntaxTree));
+
+    /// <summary>The other part of a partial method (its definition or its implementation), or <see langword="null"/>.</summary>
+    public BaseMethodDeclarationSyntax? PartialPartner(BaseMethodDeclarationSyntax decl)
+    {
+        if (decl is not MethodDeclarationSyntax m || !m.Modifiers.Any(SyntaxKind.PartialKeyword) ||
+            Model(decl.SyntaxTree)?.GetDeclaredSymbol(m) is not IMethodSymbol symbol)
+        {
+            return null;
+        }
+        var other = symbol.PartialDefinitionPart ?? symbol.PartialImplementationPart;
+        return other?.DeclaringSyntaxReferences.Select(r => r.GetSyntax()).OfType<MethodDeclarationSyntax>().FirstOrDefault(d => d != decl);
+    }
+
+    /// <summary>
+    /// The other part of a partial property or indexer, or <see langword="null"/>: the <c>partial</c> member of the same
+    /// name (and, for an indexer, the same parameter types) in another part of the containing type. Found by syntax,
+    /// because the compiler API this package builds against has no partial-property links.
+    /// </summary>
+    public BasePropertyDeclarationSyntax? PartialPartner(BasePropertyDeclarationSyntax decl)
+    {
+        if (!decl.Modifiers.Any(SyntaxKind.PartialKeyword) || decl.Parent is not TypeDeclarationSyntax parent ||
+            Model(decl.SyntaxTree)?.GetDeclaredSymbol(parent) is not INamedTypeSymbol type)
+        {
+            return null;
+        }
+
+        var key = PartialKey(decl);
+        foreach (var part in type.DeclaringSyntaxReferences.Select(r => r.GetSyntax()).OfType<TypeDeclarationSyntax>())
+        {
+            foreach (var member in part.Members.OfType<BasePropertyDeclarationSyntax>())
+            {
+                if (member != decl && member.Modifiers.Any(SyntaxKind.PartialKeyword) && member.GetType() == decl.GetType() && PartialKey(member) == key)
+                {
+                    return member;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static string PartialKey(BasePropertyDeclarationSyntax decl) => decl switch
+    {
+        PropertyDeclarationSyntax p => p.Identifier.ValueText,
+        IndexerDeclarationSyntax i => string.Join(",", i.ParameterList.Parameters.Select(x => x.Type is null ? string.Empty : ContractFingerprint.Normalize(x.Type))),
+        _ => string.Empty,
+    };
 }

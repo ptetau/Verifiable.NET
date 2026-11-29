@@ -406,7 +406,7 @@ internal static class ContractDependencies
                 {
                     sb.Append("property:").Append(id);
                     var texts = new List<string>();
-                    foreach (var decl in decls.OfType<PropertyDeclarationSyntax>())
+                    foreach (var decl in decls.OfType<BasePropertyDeclarationSyntax>().Where(ContractFingerprint.IsPropertyOrIndexer))
                     {
                         var own = ContractFingerprint.FromProperty(decl, _binder);
                         var text = new StringBuilder(string.Join("\n", own.Parts));
@@ -414,7 +414,7 @@ internal static class ContractDependencies
                         {
                             Follow(r, depth + 1);
                         }
-                        if (ExpandedGetter(decl) is { } body)
+                        if (ExpandedGetter(ContractFingerprint.WithBodies(decl, _binder)) is { } body)
                         {
                             text.Append("\nexpanded:").Append(ContractFingerprint.Normalize(body));
                             Follow(body, depth + 1);
@@ -460,9 +460,15 @@ internal static class ContractDependencies
     }
 
     /// <summary>A getter the prover expands: an expression-bodied property or getter, or a getter that is one <c>return</c>.</summary>
-    private static SyntaxNode? ExpandedGetter(PropertyDeclarationSyntax decl)
+    private static SyntaxNode? ExpandedGetter(BasePropertyDeclarationSyntax decl)
     {
-        if (decl.ExpressionBody is { } arrow)
+        var arrowBody = decl switch
+        {
+            PropertyDeclarationSyntax p => p.ExpressionBody,
+            IndexerDeclarationSyntax i => i.ExpressionBody,
+            _ => null,
+        };
+        if (arrowBody is { } arrow)
         {
             return arrow.Expression;
         }
