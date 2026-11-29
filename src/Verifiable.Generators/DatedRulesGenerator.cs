@@ -8,6 +8,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Text;
+using Verifiable.Shared;
 
 namespace Verifiable.Generators;
 
@@ -20,7 +21,9 @@ namespace Verifiable.Generators;
 /// dates.</item>
 /// <item>Methods marked <c>[EffectiveFrom("yyyy-MM-dd", Rule = "Fee")]</c> in a static partial class are
 /// versions of one rule, each proved on its own; a dispatcher <c>Fee(DateOnly asOf, ...)</c> calls the one
-/// in force. Duplicate dates or differing signatures are VER207.</item>
+/// in force. Its contract requires a date some version covers and repeats each version's contracts, guarded by
+/// that version's dates, so callers prove against the version in force. Duplicate dates or differing signatures
+/// are VER207.</item>
 /// </list>
 /// </summary>
 [Generator(LanguageNames.CSharp)]
@@ -40,7 +43,7 @@ public sealed class DatedRulesGenerator : IIncrementalGenerator
         var versions = context.SyntaxProvider.ForAttributeWithMetadataName(
                 "Verifiable.Contracts.EffectiveFromAttribute",
                 static (node, _) => node is MethodDeclarationSyntax,
-                static (ctx, _) => (Method: (IMethodSymbol)ctx.TargetSymbol, Syntax: (MethodDeclarationSyntax)ctx.TargetNode))
+                static (ctx, _) => new Version((IMethodSymbol)ctx.TargetSymbol, (MethodDeclarationSyntax)ctx.TargetNode, ctx.SemanticModel))
             .Collect();
         context.RegisterSourceOutput(versions, static (spc, all) => EmitDispatchers(spc, all));
     }
@@ -230,75 +233,293 @@ public sealed class DatedRulesGenerator : IIncrementalGenerator
 
     private static int DayNumber(DateTime d) => (int)(d.Date - DateTime.MinValue.Date).TotalDays;
 
-    private static void EmitDispatchers(SourceProductionContext spc, ImmutableArray<(IMethodSymbol Method, MethodDeclarationSyntax Syntax)> all)
+    /// <summary>One <c>[EffectiveFrom]</c> method, with the model of its file so its contracts can be copied.</summary>
+    internal sealed record Version(IMethodSymbol Method, MethodDeclarationSyntax Syntax, SemanticModel Model);
+
+    private static void EmitDispatchers(SourceProductionContext spc, ImmutableArray<Version> all)
     {
         var groups = all
-            .Select(v => (v.Method, v.Syntax, Attr: v.Method.GetAttributes().First(a => a.AttributeClass?.ToDisplayString() == "Verifiable.Contracts.EffectiveFromAttribute")))
-            .GroupBy(v => (Type: v.Method.ContainingType, Rule: v.Attr.NamedArguments.FirstOrDefault(n => n.Key == "Rule").Value.Value as string ?? string.Empty), new GroupComparer());
+            .Select(v => (Version: v, Attr: v.Method.GetAttributes().First(a => a.AttributeClass?.ToDisplayString() == "Verifiable.Contracts.EffectiveFromAttribute")))
+            .GroupBy(v => (Type: v.Version.Method.ContainingType, Rule: v.Attr.NamedArguments.FirstOrDefault(n => n.Key == "Rule").Value.Value as string ?? string.Empty), new GroupComparer());
 
         foreach (var g in groups)
         {
             var type = g.Key.Type;
             var rule = g.Key.Rule;
-            var loc = g.First().Syntax.Identifier.GetLocation();
-            void Fail(string message) => spc.ReportDiagnostic(Diagnostic.Create(GeneratorDescriptors.InvalidDatedRule, loc, message));
+            var loc = g.First().Version.Syntax.Identifier.GetLocation();
+            void Fail(string message, Location? at = null) => spc.ReportDiagnostic(Diagnostic.Create(GeneratorDescriptors.InvalidDatedRule, at ?? loc, message));
 
-            if (rule.Length == 0 || !SyntaxFacts.IsValidIdentifier(rule)) { Fail($"[EffectiveFrom] on `{type.Name}.{g.First().Method.Name}` needs `Rule = \"Name\"`: the rule it is a version of."); continue; }
-            var typeSyntax = g.First().Syntax.Parent as TypeDeclarationSyntax;
+            if (rule.Length == 0 || !SyntaxFacts.IsValidIdentifier(rule)) { Fail($"[EffectiveFrom] on `{type.Name}.{g.First().Version.Method.Name}` needs `Rule = \"Name\"`: the rule it is a version of."); continue; }
+            var typeSyntax = g.First().Version.Syntax.Parent as TypeDeclarationSyntax;
             if (!type.IsStatic || typeSyntax is null || !typeSyntax.Modifiers.Any(m => m.IsKind(SyntaxKind.PartialKeyword)))
             {
                 Fail($"Versions of rule `{rule}` must be in a static partial class, so the dispatcher can be generated beside them.");
                 continue;
             }
 
-            var dated = new List<(DateTime Date, IMethodSymbol Method)>();
+            var dated = new List<(DateTime Date, Version Version)>();
             var ok = true;
             foreach (var v in g)
             {
                 var raw = v.Attr.ConstructorArguments.FirstOrDefault().Value as string;
                 if (!DateTime.TryParseExact(raw, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
                 {
-                    Fail($"`{type.Name}.{v.Method.Name}`: `{raw}` is not a yyyy-MM-dd date."); ok = false; continue;
+                    Fail($"`{type.Name}.{v.Version.Method.Name}`: `{raw}` is not a yyyy-MM-dd date."); ok = false; continue;
                 }
-                dated.Add((date, v.Method));
+                dated.Add((date, v.Version));
             }
             if (!ok) continue;
             dated = dated.OrderBy(d => d.Date).ToList();
 
             var dup = dated.GroupBy(d => d.Date).FirstOrDefault(x => x.Count() > 1);
-            if (dup is not null) { Fail($"Two versions of rule `{rule}` take effect on {D(dup.Key)}: {string.Join(" and ", dup.Select(d => d.Method.Name))}."); continue; }
+            if (dup is not null) { Fail($"Two versions of rule `{rule}` take effect on {D(dup.Key)}: {string.Join(" and ", dup.Select(d => d.Version.Method.Name))}."); continue; }
 
-            var sig = Signature(dated[0].Method);
-            var odd = dated.FirstOrDefault(d => Signature(d.Method) != sig);
-            if (odd.Method is not null) { Fail($"Versions of rule `{rule}` must share one signature: `{odd.Method.Name}` differs from `{dated[0].Method.Name}`."); continue; }
+            var sig = Signature(dated[0].Version.Method);
+            var odd = dated.FirstOrDefault(d => Signature(d.Version.Method) != sig);
+            if (odd.Version is not null) { Fail($"Versions of rule `{rule}` must share one signature: `{odd.Version.Method.Name}` differs from `{dated[0].Version.Method.Name}`."); continue; }
 
-            var m0 = dated[0].Method;
+            var m0 = dated[0].Version.Method;
+            if (m0.IsGenericMethod || m0.Parameters.Any(p => p.RefKind != RefKind.None))
+            {
+                Fail($"Versions of rule `{rule}` must not be generic or take `ref`, `in` or `out` parameters.");
+                continue;
+            }
+
+            // The dispatcher takes the first version's parameter names, after its date (`asOf`, unless a version
+            // parameter already has that name).
+            var names = m0.Parameters.Select(p => p.Name).ToList();
+            var dateName = "asOf";
+            for (var k = 1; dated.Any(d => d.Version.Method.Parameters.Any(p => p.Name == dateName)); k++) dateName = "asOf" + k;
+            var reserved = new HashSet<string>(names) { dateName };
+
+            // The dispatcher's contract: the date is covered, and each version's Requires and Ensures, guarded by
+            // its date range. Callers prove against it; its body calls exactly the version whose range holds, so
+            // the contract holds by construction (like the value-table lookup, generated code is not analysed).
+            var contract = new List<string>();
+            var usings = new List<string>();
+            var nsUsings = new List<string>();
+            contract.Add($"global::Verifiable.Contracts.Spec.Requires({dateName}.DayNumber >= {DayNumber(dated[0].Date)}, \"Rule {rule} applies from {D(dated[0].Date)}.\");");
+            for (var i = 0; i < dated.Count && ok; i++)
+            {
+                var (from, version) = dated[i];
+                var guard = $"{dateName}.DayNumber >= {DayNumber(from)}" + (i + 1 < dated.Count ? $" && {dateName}.DayNumber < {DayNumber(dated[i + 1].Date)}" : string.Empty);
+                var range = i + 1 < dated.Count ? $"{D(from)} to {D(dated[i + 1].Date.AddDays(-1))}" : $"from {D(from)}";
+                var copied = CopyContracts(version, names, reserved, guard, $"{version.Method.Name} ({range})", out var problem);
+                if (copied is null)
+                {
+                    Fail($"The dispatcher of rule `{rule}` must repeat the contracts of `{version.Method.Name}`, but {problem}", version.Syntax.Identifier.GetLocation());
+                    ok = false;
+                    break;
+                }
+                contract.AddRange(copied);
+                CollectUsings(version.Syntax, usings, nsUsings);
+            }
+            if (!ok) continue;
+
             var ret = m0.ReturnType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
             var parameters = string.Join(", ", m0.Parameters.Select(p => $"{p.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)} {p.Name}"));
-            var args = string.Join(", ", m0.Parameters.Select(p => p.Name));
+            var args = string.Join(", ", names);
             var sb = new StringBuilder();
             sb.AppendLine("// <auto-generated/>");
             sb.AppendLine("#nullable enable");
+            foreach (var u in usings) sb.AppendLine(u);
             if (!type.ContainingNamespace.IsGlobalNamespace) sb.AppendLine($"namespace {type.ContainingNamespace.ToDisplayString()};");
+            foreach (var u in nsUsings) sb.AppendLine(u);
             sb.AppendLine();
             sb.AppendLine($"static partial class {type.Name}");
             sb.AppendLine("{");
-            sb.AppendLine($"    /// <summary>Rule {rule} as in force on <paramref name=\"asOf\"/>: {string.Join("; ", dated.Select(d => $"{d.Method.Name} from {D(d.Date)}"))}.</summary>");
-            sb.AppendLine($"    public static {ret} {rule}(global::System.DateOnly asOf{(parameters.Length > 0 ? ", " + parameters : string.Empty)})");
+            sb.AppendLine($"    /// <summary>Rule {rule} as in force on <paramref name=\"{dateName}\"/>: {string.Join("; ", dated.Select(d => $"{d.Version.Method.Name} from {D(d.Date)}"))}.</summary>");
+            sb.AppendLine($"    public static {ret} {rule}(global::System.DateOnly {dateName}{(parameters.Length > 0 ? ", " + parameters : string.Empty)})");
             sb.AppendLine("    {");
+            // The contracts are the versions' own text; their nullable warnings were reported where they were written.
+            sb.AppendLine("#nullable disable warnings");
+            foreach (var c in contract) sb.AppendLine("        " + c);
+            sb.AppendLine("#nullable enable warnings");
             for (var i = dated.Count - 1; i >= 1; i--)
             {
-                sb.AppendLine($"        if (asOf.DayNumber >= {DayNumber(dated[i].Date)}) return {dated[i].Method.Name}({args}); // from {D(dated[i].Date)}");
+                sb.AppendLine($"        if ({dateName}.DayNumber >= {DayNumber(dated[i].Date)}) return {dated[i].Version.Method.Name}({args}); // from {D(dated[i].Date)}");
             }
-            sb.AppendLine($"        return {dated[0].Method.Name}({args}); // from {D(dated[0].Date)}");
+            sb.AppendLine($"        return {dated[0].Version.Method.Name}({args}); // from {D(dated[0].Date)}");
             sb.AppendLine("    }");
             sb.AppendLine("}");
             spc.AddSource($"{type.Name}.{rule}.Dated.g.cs", sb.ToString());
         }
     }
 
+    /// <summary>
+    /// The version's preconditions (its leading <c>Spec.Requires</c> / <c>Spec.RequiresWhen</c>, the ones the prover
+    /// counts) and postconditions, as dispatcher statements guarded by <paramref name="guard"/>, with the version's
+    /// parameters renamed to the dispatcher's. Null, with <paramref name="problem"/>, when a contract cannot be repeated.
+    /// </summary>
+    private static List<string>? CopyContracts(Version version, IReadOnlyList<string> names, HashSet<string> reserved, string guard, string label, out string problem)
+    {
+        problem = string.Empty;
+        var result = new List<string>();
+        if (version.Syntax.Body is not { } body) return result;
+        var model = version.Model;
+        var ret = version.Method.ReturnType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+
+        string? SpecName(InvocationExpressionSyntax c) =>
+            model.GetSymbolInfo(c).Symbol is IMethodSymbol m && m.ContainingType?.ToDisplayString() == "Verifiable.Contracts.Spec" ? m.Name : null;
+
+        var leading = new HashSet<InvocationExpressionSyntax>(LeadingContractBlock.GetLeadingSpecCalls(version.Syntax, c => SpecName(c) is not null));
+        // Every Ensures outside lambdas and local functions counts, as in the prover.
+        var calls = body.DescendantNodes(n => n is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax))
+            .OfType<InvocationExpressionSyntax>();
+        foreach (var call in calls)
+        {
+            var name = SpecName(call);
+            var isRequires = name is "Requires" or "RequiresWhen";
+            if (!(isRequires && leading.Contains(call)) && name is not ("Ensures" or "EnsuresWhen")) continue;
+            var isWhen = name is "RequiresWhen" or "EnsuresWhen";
+            var cond = SpecCallArguments.Get(call, name!, isWhen ? 1 : 0);
+            var when = isWhen ? SpecCallArguments.Get(call, name!, 0) : null;
+            if (cond is null || (isWhen && when is null)) continue;
+
+            var condText = Rewrite(cond, version, names, reserved, out problem);
+            if (condText is null) return null;
+            string? whenText = null;
+            if (when is not null && (whenText = Rewrite(when, version, names, reserved, out problem)) is null) return null;
+
+            var becauseExpr = SpecCallArguments.Get(call, name!, SpecCallArguments.BecauseOrdinal(name!));
+            var given = becauseExpr is null ? null : model.GetConstantValue(becauseExpr).Value as string;
+            var because = string.IsNullOrWhiteSpace(given)
+                ? $"{label}: {(isRequires ? "precondition" : "postcondition")} `{cond.ToString().Replace("`", "'")}`."
+                : $"{label}: {given}";
+            var fullGuard = whenText is null ? guard : $"{guard} && ({whenText})";
+            var lambda = model.GetSymbolInfo(call).Symbol is IMethodSymbol { IsGenericMethod: true };
+            var method = isRequires ? "RequiresWhen" : lambda ? $"EnsuresWhen<{ret}>" : "EnsuresWhen";
+            result.Add($"global::Verifiable.Contracts.Spec.{method}({fullGuard}, {condText}, {SymbolDisplay.FormatLiteral(because, quote: true)});");
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// <paramref name="expr"/> as dispatcher text: the version's parameters become the dispatcher's, names it
+    /// declares itself (lambda parameters, pattern variables) are renamed away from the dispatcher's parameters, and
+    /// members or types a dispatcher parameter would hide are fully qualified. Null when it reads a local.
+    /// </summary>
+    private static string? Rewrite(ExpressionSyntax expr, Version version, IReadOnlyList<string> names, HashSet<string> reserved, out string problem)
+    {
+        var rewriter = new ContractRewriter(version.Model, version.Method, names, reserved, expr);
+        var text = rewriter.Visit(expr)!.ToFullString().Trim();
+        problem = rewriter.Problem ?? string.Empty;
+        return rewriter.Problem is null ? text : null;
+    }
+
+    private sealed class ContractRewriter : CSharpSyntaxRewriter
+    {
+        private readonly SemanticModel _model;
+        private readonly IMethodSymbol _version;
+        private readonly IReadOnlyList<string> _names;
+        private readonly HashSet<string> _reserved;
+        private readonly SyntaxNode _root;
+        private readonly Dictionary<ISymbol, string> _renames = new(SymbolEqualityComparer.Default);
+
+        public string? Problem { get; private set; }
+
+        public ContractRewriter(SemanticModel model, IMethodSymbol version, IReadOnlyList<string> names, HashSet<string> reserved, SyntaxNode root)
+        {
+            _model = model;
+            _version = version;
+            _names = names;
+            _reserved = reserved;
+            _root = root;
+            var used = new HashSet<string>(root.DescendantTokens().Where(t => t.IsKind(SyntaxKind.IdentifierToken)).Select(t => t.ValueText));
+            foreach (var node in root.DescendantNodesAndSelf())
+            {
+                var declared = node switch
+                {
+                    ParameterSyntax or SingleVariableDesignationSyntax or VariableDeclaratorSyntax or QueryClauseSyntax or QueryContinuationSyntax or ForEachStatementSyntax => model.GetDeclaredSymbol(node),
+                    _ => null,
+                };
+                if (declared is null || !reserved.Contains(declared.Name)) continue;
+                if (node is not (ParameterSyntax or SingleVariableDesignationSyntax))
+                {
+                    Problem ??= $"its contract declares `{declared.Name}`, a name of a dispatcher parameter; rename it.";
+                    continue;
+                }
+                var fresh = declared.Name + "_";
+                while (reserved.Contains(fresh) || used.Contains(fresh)) fresh += "_";
+                used.Add(fresh);
+                _renames[declared] = fresh;
+            }
+        }
+
+        public override SyntaxNode? VisitParameter(ParameterSyntax node) =>
+            _model.GetDeclaredSymbol(node) is { } s && _renames.TryGetValue(s, out var fresh)
+                ? ((ParameterSyntax)base.VisitParameter(node)!).WithIdentifier(SyntaxFactory.Identifier(fresh).WithTriviaFrom(node.Identifier))
+                : base.VisitParameter(node);
+
+        public override SyntaxNode? VisitSingleVariableDesignation(SingleVariableDesignationSyntax node) =>
+            _model.GetDeclaredSymbol(node) is { } s && _renames.TryGetValue(s, out var fresh)
+                ? node.WithIdentifier(SyntaxFactory.Identifier(fresh).WithTriviaFrom(node.Identifier))
+                : base.VisitSingleVariableDesignation(node);
+
+        public override SyntaxNode? VisitIdentifierName(IdentifierNameSyntax node)
+        {
+            // Only simple names are looked up in scope; `x.Name`, `x?.Name` and `name:` are not.
+            if (node.Parent is MemberAccessExpressionSyntax ma && ma.Name == node) return node;
+            if (node.Parent is QualifiedNameSyntax qn && qn.Right == node) return node;
+            if (node.Parent is MemberBindingExpressionSyntax or NameColonSyntax or NameEqualsSyntax) return node;
+            if (node.IsVar) return node;
+
+            var symbol = _model.GetSymbolInfo(node).Symbol;
+            if (symbol is null) return node;
+            if (symbol is IParameterSymbol p && SymbolEqualityComparer.Default.Equals(p.ContainingSymbol, _version))
+            {
+                return SyntaxFactory.IdentifierName(_names[p.Ordinal]).WithTriviaFrom(node);
+            }
+            if (_renames.TryGetValue(symbol, out var fresh)) return SyntaxFactory.IdentifierName(fresh).WithTriviaFrom(node);
+
+            var declaredInside = symbol.Locations.Any(l => l.SourceTree == _root.SyntaxTree && _root.Span.Contains(l.SourceSpan));
+            if (declaredInside) return node;
+            if (symbol is ILocalSymbol or IRangeVariableSymbol or IParameterSymbol or IMethodSymbol { MethodKind: MethodKind.LocalFunction })
+            {
+                Problem ??= $"its contract reads `{node.Identifier.ValueText}`, which is not a parameter or a member.";
+                return node;
+            }
+            if (!_reserved.Contains(node.Identifier.ValueText)) return node;
+
+            // A dispatcher parameter of this name would hide the member or type: qualify it.
+            var qualified = symbol switch
+            {
+                ITypeSymbol or INamespaceSymbol => symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+                { IsStatic: true, ContainingType: { } t } => t.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + "." + symbol.Name,
+                _ => null,
+            };
+            if (qualified is null)
+            {
+                Problem ??= $"its contract reads `{node.Identifier.ValueText}`, which a dispatcher parameter of that name would hide; rename it.";
+                return node;
+            }
+            return SyntaxFactory.ParseExpression(qualified).WithTriviaFrom(node);
+        }
+    }
+
+    /// <summary>Adds the <c>using</c> directives in force at the version (file and namespace level), once each.</summary>
+    private static void CollectUsings(MethodDeclarationSyntax method, List<string> fileLevel, List<string> namespaceLevel)
+    {
+        if (method.SyntaxTree.GetRoot() is CompilationUnitSyntax unit)
+        {
+            foreach (var u in unit.Usings.Where(u => !u.GlobalKeyword.IsKind(SyntaxKind.GlobalKeyword)))
+            {
+                var text = u.WithoutTrivia().ToString();
+                if (!fileLevel.Contains(text)) fileLevel.Add(text);
+            }
+        }
+        foreach (var ns in method.Ancestors().OfType<BaseNamespaceDeclarationSyntax>().Reverse())
+        {
+            foreach (var u in ns.Usings)
+            {
+                var text = u.WithoutTrivia().ToString();
+                if (!namespaceLevel.Contains(text)) namespaceLevel.Add(text);
+            }
+        }
+    }
+
     private static string Signature(IMethodSymbol m) =>
-        m.ReturnType.ToDisplayString() + "(" + string.Join(",", m.Parameters.Select(p => p.Type.ToDisplayString())) + ")";
+        m.ReturnType.ToDisplayString() + "(" + string.Join(",", m.Parameters.Select(p => p.RefKind + " " + p.Type.ToDisplayString())) + ")";
 
     private sealed class GroupComparer : IEqualityComparer<(INamedTypeSymbol Type, string Rule)>
     {

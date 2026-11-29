@@ -132,6 +132,42 @@ public sealed class DatedRulesTests
         Assert.Equal("Fees.Rate", failure.GetProperty("symbol").GetString());
     }
 
+    private const string Caller = """
+
+            public static int Summer(int nights)
+            {
+                Spec.Requires(nights >= 1 && nights <= 30, "Short stays.");
+                Spec.Ensures<int>(r => r == 10 * nights, "The summer fee.");
+                return Cleaning(new DateOnly(2026, 7, 1), nights);
+            }
+        }
+        """;
+
+    private static string WithCaller(string caller, string fees = Fees) =>
+        fees.Substring(0, fees.LastIndexOf('}')).TrimEnd() + "\n" + caller.Replace("\r\n", "\n");
+
+    [Fact]
+    public void Callers_ProveAgainstTheVersionInForce()
+    {
+        var (code, root) = Check(Setup(WithCaller(Caller)));
+        Assert.True(code == 0, root.GetRawText());
+    }
+
+    [Theory]
+    [InlineData("r == 10 * nights", "r == 50", "The summer fee")] // on 2026-07-01 the second version applies
+    [InlineData("new DateOnly(2026, 7, 1)", "new DateOnly(2025, 12, 31)", "Rule Cleaning applies from 2026-01-01")] // no version applies yet
+    [InlineData("nights >= 1 && nights <= 30, \"Short", "nights >= 0 && nights <= 30, \"Short", "CleaningV2 (from 2026-07-01): Stays are short")] // misses the version's precondition
+    public void Callers_ThatBreakTheVersionInForce_AreRejected(string from, string to, string message)
+    {
+        Assert.Contains(from, Caller);
+        var (code, root) = Check(Setup(WithCaller(Caller.Replace(from, to))));
+        Assert.Equal(1, code);
+        var failures = root.GetProperty("diagnostics").EnumerateArray().Where(d => d.GetProperty("rule").GetString() == "VER102").ToList();
+        Assert.NotEmpty(failures);
+        Assert.All(failures, f => Assert.Equal("Fees.Summer", f.GetProperty("symbol").GetString()));
+        Assert.Contains(failures, f => f.GetRawText().Contains(message));
+    }
+
     [Theory]
     [InlineData("[ValueTable<decimal>(\"2026-07-01\", 120)]", "[ValueTable<decimal>(\"2026-07-05\", 120)]", "VER204", "No value applies from 2026-07-01 to 2026-07-04")]
     [InlineData("To = \"2026-06-30\"", "To = \"2026-07-03\"", "VER205", "2026-01-01..2026-07-03 overlaps the range starting 2026-07-01")]
