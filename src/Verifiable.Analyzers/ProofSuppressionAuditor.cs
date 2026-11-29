@@ -12,15 +12,17 @@ using Verifiable.Core;
 namespace Verifiable.Analyzers;
 
 /// <summary>
-/// Reports <c>VER107</c> when a project or file weakens a proof diagnostic (<c>VER101</c>-<c>VER106</c>):
-/// <c>&lt;NoWarn&gt;</c>, a ruleset, an <c>.editorconfig</c> or <c>.globalconfig</c> severity, a
-/// <c>#pragma warning disable</c> or a <c>[SuppressMessage]</c>. Without this, unproved code builds
-/// as if it were proved and nobody is told.
+/// Reports <c>VER107</c> when a project or file weakens a proof diagnostic (<c>VER101</c>-<c>VER106</c>) or any
+/// other Verifiable error (every diagnostic whose descriptor's default severity is an error, such as an unfilled
+/// hole <c>VER408</c> or a changed locked contract <c>VER405</c>): <c>&lt;NoWarn&gt;</c>, a ruleset, an
+/// <c>.editorconfig</c> or <c>.globalconfig</c> severity, a <c>#pragma warning disable</c> or a
+/// <c>[SuppressMessage]</c>. Without this, unproved code builds as if it were proved and nobody is told.
 /// </summary>
 /// <remarks>
 /// Only projects that contain <c>[Verifiable]</c> code are audited, and file-level weakenings only in
-/// files that declare <c>[Verifiable]</c> code, because nothing is proved anywhere else. Which IDs are
-/// guarded and which severities count as weakened is decided in <see cref="SuppressionKernel"/>.
+/// files that declare <c>[Verifiable]</c> code, because nothing is proved anywhere else. Which severities
+/// count as weakened is decided in <see cref="SuppressionKernel"/>; the gate errors it applies to are read from
+/// the descriptors (<see cref="GateErrorIds"/>), so a new error ID is guarded without a change here.
 /// </remarks>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
@@ -37,17 +39,76 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
     /// <summary>The MSBuild property that turns VER107 into a warning, for a project that weakens a check on purpose.</summary>
     internal const string AllowWeakenedProofsProperty = "VerifiableAllowWeakenedProofs";
 
-    /// <summary>Every ID the kernel guards, in report order. A test checks this matches the kernel.</summary>
-    internal static readonly ImmutableArray<string> GuardedIds =
-        ["VER101", "VER102", "VER103", "VER104", "VER105", "VER106", "VER107"];
-
     /// <summary>The diagnostic category of the proof checks VER101-VER106.</summary>
     internal const string ProofCategory = "Verifiable.SMT";
+
+    /// <summary>
+    /// Every diagnostic the Verifiable analyzers and generators can report, read from their descriptor classes, so a
+    /// new descriptor is covered without editing a list.
+    /// </summary>
+    internal static readonly ImmutableArray<DiagnosticDescriptor> AllDescriptors =
+        DescriptorsOf(typeof(VerifiableDescriptors))
+            .Concat(DescriptorsOf(typeof(Verifiable.Generators.GeneratorDescriptors)))
+            .Concat([ProofCheckWeakened])
+            .GroupBy(d => d.Id, StringComparer.Ordinal)
+            .Select(g => g.First())
+            .OrderBy(d => d.Id, StringComparer.Ordinal)
+            .ToImmutableArray();
+
+    /// <summary>
+    /// The gate errors outside the kernel's proof checks: every Verifiable diagnostic whose default severity is an
+    /// error. Weakening one of them is reported like weakening a proof check. Warnings by design (<c>VER106</c> aside,
+    /// which the kernel guards) stay the project's to tune: <c>VER101</c>'s warning form, <c>VER403</c>, <c>VER411</c>.
+    /// </summary>
+    internal static readonly ImmutableHashSet<string> GateErrorIds = AllDescriptors
+        .Where(d => d.DefaultSeverity == DiagnosticSeverity.Error &&
+                    d.Id.StartsWith("VER", StringComparison.Ordinal) &&
+                    !SuppressionKernel.IsGuardedId(d.Id))
+        .Select(d => d.Id)
+        .ToImmutableHashSet(StringComparer.Ordinal);
+
+    /// <summary>Every guarded ID, in report order: the kernel's proof checks and VER107, then every other gate error.</summary>
+    internal static readonly ImmutableArray<string> GuardedIds = AllDescriptors
+        .Select(d => d.Id)
+        .Where(IsGuarded)
+        .ToImmutableArray();
+
+    private static readonly ImmutableDictionary<string, DiagnosticDescriptor> DescriptorById =
+        AllDescriptors.ToImmutableDictionary(d => d.Id, StringComparer.Ordinal);
+
+    /// <summary>Whether weakening <paramref name="id"/> is reported.</summary>
+    internal static bool IsGuarded(string id) => SuppressionKernel.IsGuardedId(id) || GateErrorIds.Contains(id);
+
+    /// <summary>Whether configuring <paramref name="severity"/> for <paramref name="id"/> weakens it.</summary>
+    internal static bool IsWeakening(string id, ConfiguredSeverity severity, bool allowMissingSolver) =>
+        SuppressionKernel.IsGuardedId(id)
+            ? SuppressionKernel.IsWeakening(id, severity, allowMissingSolver)
+            : GateErrorIds.Contains(id) && SuppressionKernel.IsGateErrorWeakening(severity);
+
+    /// <summary>Whether a <c>[SuppressMessage]</c> check ID (the ID before its first <c>:</c>) names a guarded ID.</summary>
+    internal static bool SuppressMessageTargetsGuarded(string checkId) =>
+        SuppressionKernel.SuppressMessageTargetsGuardedId(checkId) || GateErrorIds.Contains(IdOf(checkId));
+
+    /// <summary>The ID a <c>[SuppressMessage]</c> check ID names: everything before its first <c>:</c>, as Roslyn reads it.</summary>
+    private static string IdOf(string checkId)
+    {
+        var colon = checkId.IndexOf(':');
+        return colon < 0 ? checkId : checkId.Substring(0, colon);
+    }
+
+    private static IEnumerable<DiagnosticDescriptor> DescriptorsOf(Type type) =>
+        type.GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
+            .Where(f => f.FieldType == typeof(DiagnosticDescriptor))
+            .Select(f => (DiagnosticDescriptor)f.GetValue(null)!);
+
+    private static string CategoryOf(string id) =>
+        DescriptorById.TryGetValue(id, out var d) ? d.Category : ProofCategory;
 
     private const string BulkKey = "dotnet_analyzer_diagnostic.severity";
 
     private const string Spirit =
-        "Proof diagnostics are errors so that code that was not proved cannot build. Lowering one hides " +
+        "Proof diagnostics and the other Verifiable errors (an unfilled hole, a changed locked contract, an " +
+        "unverified call, ...) are errors so that code that was not proved cannot build. Lowering one hides " +
         "the result without changing it: the code still has not been proved.";
 
     /// <inheritdoc />
@@ -170,7 +231,7 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
                          "System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute") ||
             attribute.ConstructorArguments.Length < 2 ||
             attribute.ConstructorArguments[1].Value is not string id ||
-            !SuppressionKernel.SuppressMessageTargetsGuardedId(id))
+            !SuppressMessageTargetsGuarded(id))
         {
             return false;
         }
@@ -208,8 +269,13 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
         "VER105" => "VER105 (contradictory premises)",
         "VER106" => "VER106 (vacuity check undecided)",
         "VER107" => "VER107 (this audit)",
-        _ => id
+        _ => DescriptorById.TryGetValue(id, out var d) ? $"{id} ({Lower(d.Title.ToString())})" : id
     };
+
+    private static string Lower(string title) =>
+        title.Length > 1 && char.IsUpper(title[0]) && !char.IsUpper(title[1])
+            ? char.ToLowerInvariant(title[0]) + title.Substring(1)
+            : title;
 
     private static string DescribeAll(IEnumerable<string> ids) => string.Join(", ", ids.Select(Describe));
 
@@ -268,7 +334,7 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
         }
 
         private bool Weakens(string id, ConfiguredSeverity severity) =>
-            SuppressionKernel.IsWeakening(id, severity, _allowMissingSolver);
+            IsWeakening(id, severity, _allowMissingSolver);
 
         public void Run()
         {
@@ -414,12 +480,11 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
         {
             var provider = _ctx.Options.AnalyzerConfigOptionsProvider;
             var global = provider.GlobalOptions;
-            var settingKeys = new[]
-            {
-                CategoryKey(ProofCategory),
-                CategoryKey(ProofCheckWeakened.Category),
-                BulkKey
-            };
+            var settingKeys = GuardedIds
+                .Select(id => CategoryKey(CategoryOf(id)))
+                .Distinct(StringComparer.Ordinal)
+                .Concat([BulkKey])
+                .ToArray();
 
             foreach (var key in settingKeys)
             {
@@ -470,15 +535,13 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
             var explicitFix = string.Join(", ", affected.Select(id => $"`dotnet_diagnostic.{id}.severity = {(id == SuppressionKernel.AuditId ? "warning" : "error")}`"));
             AddProjectWide(
                 "d|" + key + "|" + scope,
-                $"Proof check weakened: `{setting}` lowers {string.Join(", ", affected)} in {scope}. Remove it, or add dotnet_diagnostic.<ID>.severity = error for each proof ID.",
+                $"Proof check weakened: `{setting}` lowers {string.Join(", ", affected)} in {scope}. Remove it, or add dotnet_diagnostic.<ID>.severity = error for each of these IDs.",
                 $"{Capitalize(source)} sets `{setting}`. That lowers {DescribeAll(affected)} in {scope}, so code with these problems builds as if it were proved.",
                 $"Remove `{setting}`, or keep it and add {explicitFix}; a setting for one ID wins over a category or all-analyzers setting.");
         }
 
         private static bool CoveredBy(string key, string id) =>
-            key == BulkKey ||
-            (key == CategoryKey(ProofCategory) && SuppressionKernel.IsProofCheckId(id)) ||
-            (key == CategoryKey(ProofCheckWeakened.Category) && id == SuppressionKernel.AuditId);
+            key == BulkKey || key == CategoryKey(CategoryOf(id));
 
         /// <summary>A category setting beats the all-analyzers setting, so the latter does not apply where one exists.</summary>
         private bool HasCategorySettingBelowBulk(string key, string id, SyntaxTree? tree)
@@ -488,7 +551,7 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
                 return false;
             }
 
-            var categoryKey = CategoryKey(SuppressionKernel.IsProofCheckId(id) ? ProofCategory : ProofCheckWeakened.Category);
+            var categoryKey = CategoryKey(CategoryOf(id));
             var options = tree is null
                 ? _ctx.Options.AnalyzerConfigOptionsProvider.GlobalOptions
                 : _ctx.Options.AnalyzerConfigOptionsProvider.GetOptions(tree);
@@ -520,9 +583,9 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
             "dotnet_analyzer_diagnostic.category-" + category.ToLowerInvariant() + ".severity";
 
         private static string DisplayKey(string key) =>
-            key == CategoryKey(ProofCategory) ? "dotnet_analyzer_diagnostic.category-" + ProofCategory + ".severity"
-            : key == CategoryKey(ProofCheckWeakened.Category) ? "dotnet_analyzer_diagnostic.category-" + ProofCheckWeakened.Category + ".severity"
-            : key;
+            AllDescriptors.Select(d => d.Category).FirstOrDefault(c => CategoryKey(c) == key) is { } category
+                ? "dotnet_analyzer_diagnostic.category-" + category + ".severity"
+                : key;
 
         /// <summary>Whether VER107 itself could be hidden at a location in this file, so a located report might not be seen.</summary>
         private bool AuditCanBeHiddenIn(SyntaxTree tree)
@@ -532,7 +595,7 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
                 return true;
             }
 
-            if (_attributes.Any(a => SuppressionKernel.SuppressMessageTargetsGuardedId(a.CheckId) && IdOf(a.CheckId) == SuppressionKernel.AuditId) ||
+            if (_attributes.Any(a => IdOf(a.CheckId) == SuppressionKernel.AuditId) ||
                 AssemblyAttributes().Any(a => IdOf(a.CheckId) == SuppressionKernel.AuditId))
             {
                 return true;
@@ -567,7 +630,7 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
                 {
                     Add(pragma.Location, reportAt, sortKey,
                         $"Proof check weakened: `#pragma warning disable` with no IDs{where} also hides proof errors. List only the warnings you mean.",
-                        $"`#pragma warning disable` with no IDs switches off every warning and every analyzer error from here to the end of the file or the next `#pragma warning restore`. That includes {DescribeAll(GuardedIds.Where(SuppressionKernel.IsProofCheckId))}, so code here can build without being proved.",
+                        $"`#pragma warning disable` with no IDs switches off every warning and every analyzer error from here to the end of the file or the next `#pragma warning restore`. That includes {DescribeAll(GuardedIds.Where(SuppressionKernel.IsProofCheckId))} and every other Verifiable error, so code here can build without being proved.",
                         "Name the warnings you mean, for example `#pragma warning disable CS0168`, so proof checks stay on.");
                 }
                 else
@@ -612,12 +675,6 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
                         ? "Remove the attribute (it is often in `GlobalSuppressions.cs`), then fix what it reports. To leave a member out of verification on purpose, mark it `[Unverifiable]` instead."
                         : "Remove the attribute, then fix what it reports. To leave a member out of verification on purpose, mark it `[Unverifiable]` instead.");
             }
-        }
-
-        private static string IdOf(string checkId)
-        {
-            var colon = checkId.IndexOf(':');
-            return colon < 0 ? checkId : checkId.Substring(0, colon);
         }
 
         private static string FormatFiles(List<string> files)
