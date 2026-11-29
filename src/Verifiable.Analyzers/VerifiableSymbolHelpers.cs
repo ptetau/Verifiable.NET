@@ -632,6 +632,30 @@ internal static class VerifiableSymbolHelpers
         };
     }
 
+    /// <summary>
+    /// Framework members that have no model of their own but cannot throw and return a value of their type for every
+    /// argument, listed by documentation ID (#131). A call to one is a fresh value of its return type (sound, but nothing
+    /// is known about it). Every other framework member without a model is refused by the prover (VER101).
+    /// </summary>
+    private static readonly HashSet<string> TotalUnmodelledFrameworkMembers = new(StringComparer.Ordinal)
+    {
+        "M:System.Object.#ctor",
+        "M:System.Char.IsDigit(System.Char)",
+        "M:System.Char.IsLetter(System.Char)",
+        "M:System.Char.IsWhiteSpace(System.Char)",
+    };
+
+    /// <summary>
+    /// Whether <paramref name="method"/> is a framework member (declared in metadata in a <c>System</c> or
+    /// <c>Microsoft</c> namespace) that the prover has no model for, so that a call would otherwise be an unchecked fresh
+    /// value (#131): not <c>[PureAxiom]</c> and not on the list of total members.
+    /// </summary>
+    public static bool IsUnmodelledFrameworkMember(IMethodSymbol method) =>
+        method.DeclaringSyntaxReferences.Length == 0 &&
+        method.ContainingType is { } containing && IsFrameworkNamespace(containing) &&
+        !HasAttribute(method, PureAxiomAttr) &&
+        !TotalUnmodelledFrameworkMembers.Contains(method.OriginalDefinition.GetDocumentationCommentId() ?? string.Empty);
+
     public static bool IsTrustedPureMethod(IMethodSymbol method)
     {
         if (HasAttribute(method, PureAxiomAttr))
@@ -698,10 +722,14 @@ internal static class VerifiableSymbolHelpers
         // trusting whole primitive types would also admit culture-sensitive and mutating APIs.
         if (method.IsStatic && (containingType.SpecialType switch
         {
-            SpecialType.System_Decimal => method.Name is "Abs" or "Min" or "Max" or "Clamp" or "Sign" or "Round" or "Truncate" or "Floor" or "Ceiling",
+            // decimal.Add, Subtract, Multiply, Divide and Remainder are the operators + - * / % (the lowerer models them so).
+            SpecialType.System_Decimal => method.Name is "Abs" or "Min" or "Max" or "Clamp" or "Sign" or "Round" or "Truncate" or "Floor" or "Ceiling" ||
+                (method.Name is "Add" or "Subtract" or "Multiply" or "Divide" or "Remainder" && method.Parameters.Length == 2 &&
+                 method.Parameters.All(p => p.Type.SpecialType == SpecialType.System_Decimal)),
             SpecialType.System_Int32 or SpecialType.System_Int64 or
                 SpecialType.System_UInt32 or SpecialType.System_UInt64 => method.Name is "Abs" or "Min" or "Max" or "Clamp" or "Sign",
-            SpecialType.System_Char => method.Name is "IsDigit" or "IsLetter" or "IsWhiteSpace",
+            // Only the char overloads: IsDigit(string, int) and friends throw for an index outside the string (#131).
+            SpecialType.System_Char => method.Name is "IsDigit" or "IsLetter" or "IsWhiteSpace" && method.Parameters.Length == 1,
             SpecialType.System_Double or SpecialType.System_Single => IsModeledFloatingPointStatic(method),
             _ => false
         }))

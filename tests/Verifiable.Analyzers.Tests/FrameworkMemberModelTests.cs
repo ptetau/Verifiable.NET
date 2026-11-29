@@ -124,4 +124,59 @@ public class FrameworkMemberModelTests
         Assert.Contains(diags, d => d.Id == "VER005");
         Assert.DoesNotContain(diags, d => d.Id == "VER006" && d.GetMessage().Contains("ArgumentOutOfRangeException"));
     }
+
+    [Theory]
+    [InlineData("public static bool M(string s, int i) { Spec.Requires(s != null); return char.IsDigit(s, i); }")]
+    [InlineData("public static double M(double x, int d) { Spec.Requires(d >= 0 && d <= 20); return Math.Round(x, d); }")]
+    [InlineData("public static bool M(string s) { Spec.Requires(s != null); return char.IsLetter(s, 0); }")]
+    public async Task UnmodelledFrameworkMember_FailsClosedInTheLowerer(string member)
+    {
+        // These overloads are trusted by name, but have no model: the call used to be a fresh value with no check that it
+        // does not throw (an index outside the string, more than 15 digits).
+        var diags = await AnalyzeSmtOnly(Body("", member));
+        Assert.True(diags.Any(d => d.Id == "VER101" && d.GetMessage().Contains("framework member the prover does not model")), Show(diags));
+    }
+
+    [Fact]
+    public async Task CharPredicateOnAStringIndex_IsRefusedByTheGatekeeper()
+    {
+        var diags = await Analyze(Body("", "public static bool M(string s) { Spec.Requires(s != null && s.Length > 0); return char.IsDigit(s, 0); }"));
+        Assert.True(diags.Any(d => d.Id == "VER006" && d.GetMessage().Contains("Char.IsDigit")), Show(diags));
+    }
+
+    [Fact]
+    public async Task TotalUnmodelledAndModelledMembers_AreAccepted()
+    {
+        var diags = await Analyze(Body("", """
+            public static bool Digit(char c)
+            {
+                Spec.Ensures<bool>(r => r || !r);
+                return char.IsDigit(c) || char.IsLetter(c) || char.IsWhiteSpace(c);
+            }
+
+            public static decimal Arith(decimal a, decimal b)
+            {
+                Spec.Requires(a >= -1000m && a <= 1000m && b >= 1m && b <= 1000m);
+                Spec.Ensures<decimal>(r => r == a);
+                return decimal.Subtract(decimal.Add(a, b), b);
+            }
+
+            public static int Quotient(int a, int b)
+            {
+                Spec.Requires(a >= 0 && a <= 1000 && b >= 1 && b <= 10);
+                Spec.Ensures<int>(r => r == a / b);
+                var rem = 0;
+                return Math.DivRem(a, b, out rem);
+            }
+            """));
+        AssertClean(diags);
+    }
+
+    [Fact]
+    public async Task DecimalRemainderByZero_IsChecked()
+    {
+        var diags = await Analyze(Body("", "public static decimal M(decimal a, decimal b) => decimal.Remainder(a, b);"));
+        Assert.DoesNotContain(diags, d => d.Id == "VER006");
+        Assert.Contains(diags, d => d.Id == "VER102" && d.GetMessage().Contains("DivisionByZero"));
+    }
 }

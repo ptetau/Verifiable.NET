@@ -4196,6 +4196,22 @@ internal sealed partial class CfgSsaLowerer
     private SmtTypedTerm LowerHelperCall(IMethodSymbol method, SmtTypedTerm? receiver, IReadOnlyList<SmtTypedTerm> args,
         string gamma, Location loc, bool implementationCall, int inlineDepth)
     {
+        if (implementationCall && method.MethodKind == MethodKind.DelegateInvoke)
+        {
+            // The gatekeeper refuses delegate types (VER006); the prover cannot see the code a delegate runs either (#131).
+            throw new ContractLoweringException(
+                $"Calling the delegate '{method.ContainingType?.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}' runs code the prover cannot see: it may throw, or return anything.");
+        }
+
+        if (implementationCall && VerifiableSymbolHelpers.IsUnmodelledFrameworkMember(method))
+        {
+            // A framework member that reaches here has no model of its own: its result would be a fresh value with no
+            // check that the call does not throw (`char.IsDigit(s, i)` with a bad index, `Math.Round(x, 16)`) (#131).
+            throw new ContractLoweringException(
+                $"'{method.ContainingType?.Name}.{method.Name}' ({method.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)}) is a framework member the prover does not model: " +
+                "it may throw, or return a value the prover cannot see.");
+        }
+
         if (implementationCall)
         {
             CheckRecursiveCall(method, receiver, args, gamma, loc);
