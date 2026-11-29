@@ -44,7 +44,8 @@ internal sealed record NamedPremise(
     string? Reason,
     string? FilePath,
     int Line,
-    string SmtFormula);
+    string SmtFormula,
+    string? Clause = null);
 
 /// <summary>
 /// A callee guarantee assumed at a call, kept so the analyzer can check that it can hold there.
@@ -115,6 +116,8 @@ internal sealed partial class CfgSsaLowerer
 
     private int _ssaCounter;
     private int _premiseCounter;
+    private int _userRuleCount;
+    private bool _entryOnly;
 
     private IOperation? _queryAssertOp;
     private IParameterSymbol? _queryResultParam;
@@ -131,7 +134,8 @@ internal sealed partial class CfgSsaLowerer
         string DisplayText,
         string? Because = null,
         IMethodSymbol? StubMethod = null,
-        IOperation? GuardCondition = null);
+        IOperation? GuardCondition = null,
+        string? Clause = null);
 
     private sealed record EnsuresSpec(
         IParameterSymbol? LambdaParam,
@@ -140,7 +144,8 @@ internal sealed partial class CfgSsaLowerer
         string DisplayText,
         string? Because = null,
         IMethodSymbol? StubMethod = null,
-        IOperation? GuardCondition = null);
+        IOperation? GuardCondition = null,
+        string? Clause = null);
 
     private sealed record LoopSpecGroup(
         ILoopOperation Loop,
@@ -266,6 +271,49 @@ internal sealed partial class CfgSsaLowerer
     /// <summary>Goals emitted so far.</summary>
     internal int ObligationCount => _obligations.Count;
 
+    /// <summary>
+    /// Assertions made on entry: the rules of the receiver's and parameters' types and the method's preconditions.
+    /// Set once lowering has passed the entry.
+    /// </summary>
+    internal int EntryAssertionCount { get; private set; }
+
+    /// <summary>How many of the entry assertions are rules someone wrote: <c>Spec.Requires</c>, <c>IsValid</c>, <c>[Invariant]</c>.</summary>
+    internal int EntryUserRuleCount { get; private set; }
+
+    /// <summary>
+    /// Lowers only the method's entry (its parameters, their types' rules and its preconditions), not its body.
+    /// Used for a method whose body is not written yet (<c>Spec.Hole</c>).
+    /// </summary>
+    public LoweringOutcome LowerEntry(ControlFlowGraph cfg, ImmutableArray<IOperation> rawOperationBlocks)
+    {
+        _entryOnly = true;
+        try
+        {
+            return Lower(cfg, rawOperationBlocks);
+        }
+        finally
+        {
+            _entryOnly = false;
+        }
+    }
+
+    /// <summary>
+    /// The rules of <paramref name="type"/> asserted on one value of it: <c>IsValid</c>, <c>[Invariant]</c> and the rules
+    /// of its fields' types. <paramref name="userRules"/> counts the rules someone wrote among them.
+    /// </summary>
+    internal string TypeRulePremises(ITypeSymbol type, Location location, out int userRules)
+    {
+        var term = new SmtTypedTerm("v_value", type);
+        _decls.Add($"(declare-const v_value {_types.GetSort(type)})");
+        var before = _userRuleCount;
+        EmitTypeAssumptions(term, location);
+        userRules = _userRuleCount - before;
+        return PremisePrefix(_assertions.Count);
+    }
+
+    /// <summary>Errors found while lowering so far.</summary>
+    internal IReadOnlyList<(string Contract, Location Location, string Error)> Errors => _errors;
+
     /// <summary>All declarations, then the first <paramref name="assertionCount"/> assertions.</summary>
     internal string PremisePrefix(int assertionCount) =>
         string.Join("\n", _types.Declarations.Concat(_decls).Concat(_assertions.Take(assertionCount)));
@@ -347,12 +395,12 @@ internal sealed partial class CfgSsaLowerer
                 {
                     var guardTerm = LowerSpecGoal(req.GuardCondition, "true", entryEnv);
                     var reqTerm = LowerSpecGoal(req.Condition, guardTerm.Term, entryEnv);
-                    AddAssertion($"(=> {guardTerm.Term} {reqTerm.Term})", "Requires", req.DisplayText, req.Location, req.Because);
+                    AddAssertion($"(=> {guardTerm.Term} {reqTerm.Term})", "Requires", req.DisplayText, req.Location, req.Because, req.Clause);
                 }
                 else
                 {
                     var reqTerm = LowerSpecGoal(req.Condition, "true", entryEnv);
-                    AddAssertion(reqTerm.Term, "Requires", req.DisplayText, req.Location, req.Because);
+                    AddAssertion(reqTerm.Term, "Requires", req.DisplayText, req.Location, req.Because, req.Clause);
                 }
             }
             catch (ContractLoweringException ex)
@@ -388,7 +436,10 @@ internal sealed partial class CfgSsaLowerer
             }
         }
 
-        if (_errors.Count > 0 || cfg.Blocks.Length == 0)
+        EntryAssertionCount = _assertions.Count;
+        EntryUserRuleCount = _userRuleCount;
+
+        if (_entryOnly || _errors.Count > 0 || cfg.Blocks.Length == 0)
         {
             return new LoweringOutcome(_obligations, _errors);
         }
@@ -589,6 +640,7 @@ internal sealed partial class CfgSsaLowerer
                 var because = inv.Arguments.Length > becauseIdx
                     ? ExtractConstantStringArg(GetOrderedArgOp(inv, becauseIdx))
                     : null;
+                var clause = ClauseCatalog.FromInvocation(inv, method)?.Clause;
 
                 // A Requires outside the leading contract block is not a precondition. VerifiableSmtAnalyzer reports it
                 // as VER101; here it is dropped, so it is neither assumed at entry nor required of callers.
@@ -601,11 +653,11 @@ internal sealed partial class CfgSsaLowerer
                 switch (inv.TargetMethod.Name)
                 {
                     case "Requires" when inv.Arguments.Length is 2 or 3:
-                        specs.Requires.Add(new RequiresSpec(GetOrderedArgOp(inv, 0), loc, text, because));
+                        specs.Requires.Add(new RequiresSpec(GetOrderedArgOp(inv, 0), loc, text, because, Clause: clause));
                         return;
 
                     case "RequiresWhen" when inv.Arguments.Length is 3 or 4:
-                        specs.Requires.Add(new RequiresSpec(GetOrderedArgOp(inv, 1), loc, text, because, GuardCondition: GetOrderedArgOp(inv, 0)));
+                        specs.Requires.Add(new RequiresSpec(GetOrderedArgOp(inv, 1), loc, text, because, GuardCondition: GetOrderedArgOp(inv, 0), Clause: clause));
                         return;
 
                     case "Ensures" when inv.TargetMethod.TypeArguments.Length == 1 && inv.Arguments.Length is 2 or 3:
@@ -624,12 +676,12 @@ internal sealed partial class CfgSsaLowerer
                             return;
                         }
 
-                        specs.Ensures.Add(new EnsuresSpec(lambdaParam, bodyExpr!, loc, text, because));
+                        specs.Ensures.Add(new EnsuresSpec(lambdaParam, bodyExpr!, loc, text, because, Clause: clause));
                         return;
                     }
 
                     case "Ensures" when inv.TargetMethod.TypeArguments.Length == 0 && inv.Arguments.Length is 2 or 3:
-                        specs.Ensures.Add(new EnsuresSpec(null, GetOrderedArgOp(inv, 0), loc, text, because));
+                        specs.Ensures.Add(new EnsuresSpec(null, GetOrderedArgOp(inv, 0), loc, text, because, Clause: clause));
                         return;
 
                     case "EnsuresWhen" when inv.TargetMethod.TypeArguments.Length == 1 && inv.Arguments.Length is 3 or 4:
@@ -648,12 +700,12 @@ internal sealed partial class CfgSsaLowerer
                             return;
                         }
 
-                        specs.Ensures.Add(new EnsuresSpec(lambdaParam, bodyExpr!, loc, text, because, GuardCondition: GetOrderedArgOp(inv, 0)));
+                        specs.Ensures.Add(new EnsuresSpec(lambdaParam, bodyExpr!, loc, text, because, GuardCondition: GetOrderedArgOp(inv, 0), Clause: clause));
                         return;
                     }
 
                     case "EnsuresWhen" when inv.TargetMethod.TypeArguments.Length == 0 && inv.Arguments.Length is 3 or 4:
-                        specs.Ensures.Add(new EnsuresSpec(null, GetOrderedArgOp(inv, 1), loc, text, because, GuardCondition: GetOrderedArgOp(inv, 0)));
+                        specs.Ensures.Add(new EnsuresSpec(null, GetOrderedArgOp(inv, 1), loc, text, because, GuardCondition: GetOrderedArgOp(inv, 0), Clause: clause));
                         return;
 
                     case "LoopInvariant" when inv.Arguments.Length is 2 or 3:
@@ -3417,7 +3469,8 @@ internal sealed partial class CfgSsaLowerer
                         "CalleeEnsures",
                         $"{method.ContainingType?.Name}.{method.Name}: {ens.DisplayText}",
                         ensLoc,
-                        ens.Because);
+                        ens.Because,
+                        ens.Clause);
                 }
                 catch (ContractLoweringException ex)
                 {
@@ -3669,7 +3722,7 @@ internal sealed partial class CfgSsaLowerer
                 if (paramSym is not null) valEnv.Vars[paramSym] = unwrapped;
                 var invTerm = LowerExpression(isValidBody!, "true", valEnv, emitObligations: false);
                 var declLoc = isValidMethod!.Locations.FirstOrDefault() ?? loc;
-                AddAssertion(invTerm.Term, "TypeAlias", $"{value.Type.Name}.IsValid", declLoc, typeDesc);
+                AddAssertion(invTerm.Term, "TypeAlias", $"{value.Type.Name}.IsValid", declLoc, typeDesc, TypeRuleClause(value.Type));
             }
             catch (ContractLoweringException ex)
             {
@@ -3693,7 +3746,7 @@ internal sealed partial class CfgSsaLowerer
                 var invEnv = new BlockEnv { ThisOverride = value };
                 var invTerm = LowerExpression(invBody!, "true", invEnv, emitObligations: false);
                 var invLoc = invMember.Locations.FirstOrDefault() ?? loc;
-                AddAssertion(invTerm.Term, "TypeInvariant", $"[Invariant] {value.Type.Name}.{invMember.Name}", invLoc, invDesc);
+                AddAssertion(invTerm.Term, "TypeInvariant", $"[Invariant] {value.Type.Name}.{invMember.Name}", invLoc, invDesc, TypeRuleClause(invMember));
             }
             catch (ContractLoweringException ex)
             {
@@ -3830,7 +3883,7 @@ internal sealed partial class CfgSsaLowerer
                 if (paramSym is not null) valEnv.Vars[paramSym] = unwrapped;
                 var invTerm = LowerExpression(isValidBody!, "true", valEnv, emitObligations: false);
                 var declLoc = isValidMethod!.Locations.FirstOrDefault() ?? loc;
-                AddAssertion($"(=> {guardCond} {invTerm.Term})", "TypeAlias", $"{element.Type.Name}.IsValid", declLoc, typeDesc);
+                AddAssertion($"(=> {guardCond} {invTerm.Term})", "TypeAlias", $"{element.Type.Name}.IsValid", declLoc, typeDesc, TypeRuleClause(element.Type));
             }
             catch (ContractLoweringException ex)
             {
@@ -3854,7 +3907,7 @@ internal sealed partial class CfgSsaLowerer
                 var invEnv = new BlockEnv { ThisOverride = element };
                 var invTerm = LowerExpression(invBody!, "true", invEnv, emitObligations: false);
                 var invLoc = invMember.Locations.FirstOrDefault() ?? loc;
-                AddAssertion($"(=> {guardCond} {invTerm.Term})", "TypeInvariant", $"[Invariant] {element.Type.Name}.{invMember.Name}", invLoc, invDesc);
+                AddAssertion($"(=> {guardCond} {invTerm.Term})", "TypeInvariant", $"[Invariant] {element.Type.Name}.{invMember.Name}", invLoc, invDesc, TypeRuleClause(invMember));
             }
             catch (ContractLoweringException ex)
             {
@@ -4498,8 +4551,21 @@ internal sealed partial class CfgSsaLowerer
         return true;
     }
 
-    private void AddAssertion(string smtFormula, string kind, string label, Location loc, string? reason = null)
+    /// <summary>The clause ID on a <c>[TypeAlias]</c>, <c>[Refined]</c> or <c>[Invariant]</c> attribute of <paramref name="symbol"/>, if any.</summary>
+    private static string? TypeRuleClause(ISymbol symbol)
     {
+        foreach (var attr in symbol.GetAttributes())
+        {
+            if (ClauseCatalog.FromAttribute(attr, symbol) is { Clause: { } clause }) return clause;
+        }
+
+        return null;
+    }
+
+    private void AddAssertion(string smtFormula, string kind, string label, Location loc, string? reason = null, string? clause = null)
+    {
+        if (kind is "Requires" or "TypeAlias" or "TypeInvariant") _userRuleCount++;
+
         if (_assertionBinders.Count > 0)
         {
             smtFormula = $"(forall ({string.Join(" ", _assertionBinders.Select(b => $"({b} Int)"))}) (! {smtFormula} :pattern ({_assertionPatterns[_assertionPatterns.Count - 1]})))";
@@ -4513,7 +4579,7 @@ internal sealed partial class CfgSsaLowerer
 
         var id = $"p_{++_premiseCounter}_{kind}";
         var (filePath, line) = ExtractFileAndLine(loc);
-        _premises.Add(new NamedPremise(id, kind, label, reason, filePath, line, smtFormula));
+        _premises.Add(new NamedPremise(id, kind, label, reason, filePath, line, smtFormula, clause));
         _assertions.Add($"(assert (! {smtFormula} :named {id}))");
     }
 

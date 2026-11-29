@@ -41,6 +41,24 @@ public sealed class InvariantAttribute(string? description = null) : Attribute
 }
 
 /// <summary>
+/// Links a type, property, field or record parameter to a spec clause (for example <c>[Clause("L1")]</c>). A definition
+/// clause such as "Every loan has a book and a member" maps to a record's fields, not to a contract; this attribute
+/// carries that link. It counts as coverage for the clause, never changes a proof, and is part of the contract lock.
+/// The ID must be a clause ID: <see cref="Spec.Technical"/> (the technical-contract marker) is an error here.
+/// </summary>
+/// <param name="id">The clause ID, a constant string without whitespace.</param>
+[AttributeUsage(
+    AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Interface | AttributeTargets.Enum |
+    AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Parameter,
+    AllowMultiple = true,
+    Inherited = false)]
+public sealed class ClauseAttribute(string id) : Attribute
+{
+    /// <summary>Gets the ID of the spec clause.</summary>
+    public string Id { get; } = id;
+}
+
+/// <summary>
 /// Marks a value type as a linear obligation token that must be passed to a <see cref="ConsumesObligationAttribute"/> sink on every control-flow path.
 /// </summary>
 [AttributeUsage(AttributeTargets.Struct)]

@@ -71,8 +71,10 @@
               "decreases",
               "typeAlias",
               "refined",
-              "invariant"
-            ]
+              "invariant",
+              "definition"
+            ],
+            "description": "definition is a [Clause(\"L1\")] on a type, property, field or record parameter: it links fields to a spec sentence and has no predicate (guard and expr are null)."
           },
           "clause": {
             "type": [
@@ -222,6 +224,10 @@
           },
           "line": {
             "type": "integer"
+          },
+          "technical": {
+            "const": true,
+            "description": "Present only when the contract is marked Spec.Technical: it is proved like any other but outside the clause coverage gate. clause is null then."
           }
         }
       }

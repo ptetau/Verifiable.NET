@@ -60,7 +60,7 @@ internal static class CommandCatalog
         new("check", "Compile, run every analyzer and prove with Z3, in-process.", "check", ["--project", "--file", "--stdin", "--sarif", "--target", "--clause", "--timeout", "--stats", "--z3", "--no-warnings", "--format", "--limit", "--cursor", "--color"]),
         new("build", "Run dotnet build and present its diagnostics.", "check", ["--project", "--no-warnings", "--format", "--limit", "--cursor", "--color"]),
         new("list", "List queryable methods, invariants and constrained types.", "list", ["--project", "--file", "--stdin", "--format", "--limit", "--cursor"]),
-        new("clauses", "Map spec clause IDs to the contracts and types that carry them (R1), and report gaps.", "clauses", ["--project", "--manifest", "--out"]),
+        new("clauses", "Map spec clause IDs to the contracts, types and [Clause] records that carry them (R1), and report gaps. Contracts marked `Spec.Technical` are listed separately as technical.", "clauses", ["--project", "--manifest", "--out"]),
         new("holes", "List every Spec.Hole: the work list of unwritten bodies (R4). Refuted while any remain.", "holes", ["--project", "--file", "--manifest", "--out"]),
         new("lock", "Write verifiable.lock.json, or with --check report contracts that changed since it was written (R3).", "lock", ["--project", "--file", "--out", "--symbols", "--check"]),
         new("one-answer", "Report whether each procedure's contract fixes one answer (R5).", "one-answer", ["--project", "--file", "--out", "--symbol", "--timeout", "--z3"]),
