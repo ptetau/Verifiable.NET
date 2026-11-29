@@ -1,0 +1,690 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.FlowAnalysis;
+using Microsoft.CodeAnalysis.Operations;
+using Verifiable.Analyzers.Smt;
+using Verifiable.Contracts;
+using Verifiable.Generators;
+
+namespace Verifiable.Analyzers.Tests.Bcl;
+
+/// <summary>
+/// Measures, for every public member of the framework types the analyzers can trust (#131, step A0), what the
+/// gatekeeper and the lowerer do with a call to it. One tiny <c>[Verifiable]</c> method is compiled per member (against the
+/// reference assemblies) and then:
+/// <list type="bullet">
+/// <item>the gatekeeper analyzer runs over the compilation (<c>accepted</c>, or <c>refused:VERxxx</c> by the diagnostics on the call);</item>
+/// <item>the lowerer lowers the method directly, with no solver: <c>refused</c> (it reports an error, VER101), <c>opaque</c> (it
+/// accepts the call but the result is a fresh unconstrained value) or <c>modelled</c> (anything else);</item>
+/// <item>the generator's <c>IsPureCallee</c> is asked about the method, since it decides separately what a constructor may call.</item>
+/// </list>
+/// The probe passes its arguments as parameters; a second lowering passes literals for the numeric, string and char
+/// parameters (some models need constants: <c>new DateOnly(2020, 1, 1)</c>). A member that cannot be probed (no type
+/// arguments fit its constraints, a pointer in its signature, a signature the lowerer refuses even with an empty body)
+/// is <c>unprobed</c>.
+/// </summary>
+internal static class BclMemberProbe
+{
+    internal sealed record Result(string DocId, string Gatekeeper, string Lowerer, string LowererConstants, string Generator);
+
+    private static readonly string[] TypeNames =
+    [
+        "System.Object", "System.ValueType", "System.Enum", "System.String", "System.Char", "System.Boolean",
+        "System.Byte", "System.SByte", "System.Int16", "System.UInt16", "System.Int32", "System.UInt32", "System.Int64", "System.UInt64",
+        "System.Int128", "System.UInt128", "System.Half", "System.Single", "System.Double", "System.Decimal",
+        "System.Math", "System.MathF", "System.Guid", "System.DateOnly", "System.TimeOnly", "System.DateTime",
+        "System.DateTimeOffset", "System.TimeSpan", "System.Nullable", "System.Nullable`1",
+        "System.ValueTuple", "System.ValueTuple`1", "System.ValueTuple`2", "System.ValueTuple`3",
+        "System.Collections.Generic.KeyValuePair", "System.Collections.Generic.KeyValuePair`2",
+        "System.Collections.Generic.CollectionExtensions",
+        "System.IComparable", "System.IComparable`1", "System.IEquatable`1",
+        "System.Collections.Generic.IReadOnlyList`1", "System.Collections.Generic.IReadOnlyCollection`1",
+        "System.Collections.Generic.IEnumerable`1", "System.Collections.Generic.IEnumerator`1",
+        "System.Linq.Enumerable", "System.Linq.IGrouping`2", "System.Linq.ImmutableArrayExtensions",
+        "System.Text.RegularExpressions.Regex"
+    ];
+
+    private const string ImmutableNamespace = "System.Collections.Immutable";
+
+    /// <summary>Type argument choices tried in turn until a probe compiles (constraints decide which fit).</summary>
+    private const int CandidateCount = 9;
+
+    private const int ChunkSize = 500;
+
+    public static IReadOnlyList<Result> Run()
+    {
+        var refs = LoadReferences();
+        var baseCompilation = CSharpCompilation.Create("BclTypes", references: refs,
+            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        var types = CollectTypes(baseCompilation);
+        var specs = new List<Spec>();
+        foreach (var type in types)
+        {
+            CollectSpecs(type, specs);
+        }
+
+        var typeArgs = ResolveTypeInstantiations(baseCompilation, refs, types);
+        var results = new Dictionary<string, Result>(StringComparer.Ordinal);
+        var pending = specs.Where(s => typeArgs.ContainsKey(s.Type)).Select(s => new Attempt(s, typeArgs[s.Type], 0)).ToList();
+        foreach (var spec in specs.Where(s => !typeArgs.ContainsKey(s.Type)))
+        {
+            results[spec.DocId] = new Result(spec.DocId, "unprobed", "unprobed", "same", "-");
+        }
+
+        for (var round = 0; round < CandidateCount && pending.Count > 0; round++)
+        {
+            var failed = new List<Attempt>();
+            foreach (var chunk in pending.Chunk(ChunkSize))
+            {
+                RunChunk(baseCompilation, refs, chunk, round, results, failed);
+            }
+
+            pending = failed.Select(a => a with { MethodCandidate = round + 1 }).ToList();
+        }
+
+        foreach (var a in pending)
+        {
+            results[a.Spec.DocId] = new Result(a.Spec.DocId, "unprobed", "unprobed", "same", "-");
+        }
+
+        return results.Values.OrderBy(r => r.DocId, StringComparer.Ordinal).ToList();
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // References and types
+
+    private static List<MetadataReference> LoadReferences()
+    {
+        var listFile = Path.Combine(AppContext.BaseDirectory, "bcl-reference-assemblies.txt");
+        if (!File.Exists(listFile))
+        {
+            throw new InvalidOperationException($"'{listFile}' was not written by the test project build (target WriteBclReferenceAssemblies).");
+        }
+
+        var refs = File.ReadAllLines(listFile).Where(l => l.Length > 0 && File.Exists(l))
+            .Select(p => (MetadataReference)MetadataReference.CreateFromFile(p)).ToList();
+        if (refs.Count == 0)
+        {
+            throw new InvalidOperationException($"'{listFile}' lists no reference assemblies.");
+        }
+
+        refs.Add(MetadataReference.CreateFromFile(typeof(VerifiableAttribute).Assembly.Location));
+        return refs;
+    }
+
+    private static List<INamedTypeSymbol> CollectTypes(Compilation compilation)
+    {
+        var types = new List<INamedTypeSymbol>();
+        foreach (var name in TypeNames)
+        {
+            var type = compilation.GetTypeByMetadataName(name)
+                ?? throw new InvalidOperationException($"Type '{name}' was not found in the reference assemblies.");
+            types.Add(type);
+        }
+
+        var ns = compilation.GlobalNamespace;
+        foreach (var part in ImmutableNamespace.Split('.'))
+        {
+            ns = ns.GetNamespaceMembers().Single(n => n.Name == part);
+        }
+
+        void AddNested(INamedTypeSymbol t)
+        {
+            if (t.DeclaredAccessibility != Accessibility.Public) return;
+            types.Add(t);
+            foreach (var nested in t.GetTypeMembers()) AddNested(nested);
+        }
+
+        foreach (var t in ns.GetTypeMembers()) AddNested(t);
+        return types.Where(t => t.TypeKind != TypeKind.Delegate).ToList();
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Members
+
+    private sealed record Spec(INamedTypeSymbol Type, ISymbol Member, string DocId, string Kind);
+
+    private sealed record Attempt(Spec Spec, ITypeSymbol[] TypeArguments, int MethodCandidate);
+
+    private static void CollectSpecs(INamedTypeSymbol type, List<Spec> specs)
+    {
+        void Add(ISymbol m, string kind)
+        {
+            var id = m.OriginalDefinition.GetDocumentationCommentId();
+            if (id is not null) specs.Add(new Spec(type, m, id, kind));
+        }
+
+        foreach (var m in type.GetMembers())
+        {
+            if (m.DeclaredAccessibility != Accessibility.Public || m.IsImplicitlyDeclared && m is not IMethodSymbol { MethodKind: MethodKind.Constructor }) continue;
+            if (m.IsStatic && m.IsAbstract) continue;
+            switch (m)
+            {
+                case IMethodSymbol { MethodKind: MethodKind.Ordinary } method:
+                    Add(method, "method");
+                    break;
+                case IMethodSymbol { MethodKind: MethodKind.Constructor, IsStatic: false } ctor when !type.IsAbstract && !type.IsStatic:
+                    Add(ctor, "ctor");
+                    break;
+                case IMethodSymbol { MethodKind: MethodKind.UserDefinedOperator or MethodKind.Conversion } op:
+                    Add(op, "operator");
+                    break;
+                case IPropertySymbol { GetMethod.DeclaredAccessibility: Accessibility.Public } prop:
+                    Add(prop, "property");
+                    break;
+                case IFieldSymbol { IsConst: false } field when type.TypeKind != TypeKind.Enum:
+                    Add(field, "field");
+                    break;
+            }
+        }
+
+        // A struct without a constructor of its own: `new S()` makes the all-zero value.
+        if (type.IsValueType && type.TypeKind == TypeKind.Struct &&
+            !type.GetMembers().Any(m => m is IMethodSymbol { MethodKind: MethodKind.Constructor, Parameters.Length: 0, DeclaredAccessibility: Accessibility.Public }))
+        {
+            var id = "M:" + type.OriginalDefinition.GetDocumentationCommentId()![2..] + ".#ctor";
+            specs.Add(new Spec(type, type, id, "defaultctor"));
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Type instantiation
+
+    private static ITypeSymbol[] ArgsFor(Compilation c, int count, int candidate)
+    {
+        ITypeSymbol Special(SpecialType t) => c.GetSpecialType(t);
+        ITypeSymbol Pick(int i) => candidate switch
+        {
+            0 => Special(SpecialType.System_Int32),
+            1 => Special(SpecialType.System_String),
+            2 => i % 2 == 0 ? Special(SpecialType.System_Int32) : Special(SpecialType.System_String),
+            3 => i % 2 == 0 ? Special(SpecialType.System_String) : Special(SpecialType.System_Int32),
+            4 => Special(SpecialType.System_Object),
+            5 => Special(SpecialType.System_Double),
+            6 => Special(SpecialType.System_Int64),
+            7 => i % 2 == 0 ? Special(SpecialType.System_Int32) : Special(SpecialType.System_Boolean),
+            _ => c.GetTypeByMetadataName("System.DayOfWeek")!
+        };
+        return Enumerable.Range(0, count).Select(Pick).ToArray();
+    }
+
+    /// <summary>The type, constructed with the first candidate type arguments that satisfy its constraints (<c>System.Enum</c> is probed on a concrete enum).</summary>
+    private static Dictionary<INamedTypeSymbol, ITypeSymbol[]> ResolveTypeInstantiations(
+        Compilation baseCompilation, List<MetadataReference> refs, List<INamedTypeSymbol> types)
+    {
+        var map = new Dictionary<INamedTypeSymbol, ITypeSymbol[]>(SymbolEqualityComparer.Default);
+        var generic = new List<(INamedTypeSymbol Type, int Count)>();
+        foreach (var t in types)
+        {
+            var count = TotalArity(t);
+            if (count == 0) map[t] = [];
+            else generic.Add((t, count));
+        }
+
+        var source = new StringBuilder("#nullable enable\n");
+        var lines = new List<(INamedTypeSymbol Type, int Candidate)>();
+        foreach (var (type, count) in generic)
+        {
+            for (var cand = 0; cand < CandidateCount; cand++)
+            {
+                var constructed = Construct(type, ArgsFor(baseCompilation, count, cand), baseCompilation);
+                source.Append("class D").Append(lines.Count).Append(" { void M(").Append(Show(constructed)).Append(" a) { } }\n");
+                lines.Add((type, cand));
+            }
+        }
+
+        var comp = CSharpCompilation.Create("TypeCheck", [CSharpSyntaxTree.ParseText(source.ToString(), new CSharpParseOptions(LanguageVersion.Preview))],
+            refs, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        var bad = comp.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error)
+            .Select(d => d.Location.GetLineSpan().StartLinePosition.Line - 1).ToHashSet();
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var (type, cand) = lines[i];
+            if (!bad.Contains(i) && !map.ContainsKey(type))
+            {
+                map[type] = ArgsFor(baseCompilation, TotalArity(type), cand);
+            }
+        }
+
+        return map;
+    }
+
+    private static int TotalArity(INamedTypeSymbol t) => t.Arity + (t.ContainingType is { } o ? TotalArity(o) : 0);
+
+    private static INamedTypeSymbol Construct(INamedTypeSymbol def, ITypeSymbol[] allArgs, Compilation compilation)
+    {
+        var outerCount = def.ContainingType is { } o ? TotalArity(o) : 0;
+        var outer = def.ContainingType is { } oDef ? Construct(oDef.OriginalDefinition, allArgs[..outerCount], compilation) : null;
+        var current = outer is null ? def.OriginalDefinition : outer.GetTypeMembers(def.Name, def.Arity).Single();
+        return def.Arity == 0 ? current : current.Construct(allArgs[outerCount..]);
+    }
+
+    private static readonly SymbolDisplayFormat Format =
+        SymbolDisplayFormat.FullyQualifiedFormat.AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.ExpandValueTuple);
+
+    private static string Show(ITypeSymbol type) => type.ToDisplayString(Format);
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Probe text
+
+    private sealed record Probe(Attempt Attempt, string Signature, string Body, string? ConstBody);
+
+    private static Probe? BuildProbe(Compilation compilation, Attempt a)
+    {
+        var spec = a.Spec;
+        var declared = Construct(spec.Type, a.TypeArguments, compilation);
+        // System.Enum members are probed on a concrete enum, as a call on one binds to them.
+        var receiverType = spec.Type.SpecialType == SpecialType.System_Enum
+            ? compilation.GetTypeByMetadataName("System.DayOfWeek")!
+            : declared;
+
+        if (spec.Kind == "defaultctor")
+        {
+            return new Probe(a, "", $"_ = new {Show(declared)}();", null);
+        }
+
+        // The member as constructed from the type's arguments.
+        ISymbol? member = spec.Kind == "defaultctor" ? null : declared.GetMembers().FirstOrDefault(m => SymbolEqualityComparer.Default.Equals(m.OriginalDefinition, spec.Member.OriginalDefinition));
+        if (member is null) return null;
+
+        if (member is IMethodSymbol { IsGenericMethod: true } generic)
+        {
+            member = generic.Construct(ArgsFor(compilation, generic.TypeParameters.Length, a.MethodCandidate));
+        }
+
+        var parameters = member switch
+        {
+            IMethodSymbol m => m.Parameters,
+            IPropertySymbol p => p.Parameters,
+            _ => ImmutableArray<IParameterSymbol>.Empty
+        };
+
+        if (parameters.Any(p => Unprobeable(p.Type)) || Unprobeable(member is IMethodSymbol mm ? mm.ReturnType : member is IPropertySymbol pp ? pp.Type : member is IFieldSymbol ff ? ff.Type : null))
+        {
+            return null;
+        }
+
+        var isExtension = member is IMethodSymbol { IsExtensionMethod: true };
+        var hasReceiver = !member.IsStatic || isExtension;
+        var decls = new List<string>();
+
+        if (hasReceiver)
+        {
+            var recvType = isExtension ? parameters[0].Type : receiverType;
+            // Code passes an immutable array where a LINQ method takes IEnumerable<T>; the lowerer models only those.
+            if (isExtension && spec.Type.Name == "Enumerable" && recvType is INamedTypeSymbol seq &&
+                seq.OriginalDefinition.ToDisplayString() == "System.Collections.Generic.IEnumerable<T>")
+            {
+                recvType = compilation.GetTypeByMetadataName("System.Collections.Immutable.ImmutableArray`1")!.Construct(seq.TypeArguments[0]);
+            }
+
+            if (Unprobeable(recvType)) return null;
+            decls.Add($"{Show(recvType)} a0");
+        }
+
+        var constable = false;
+        string Arg(int index, IParameterSymbol p, bool constants)
+        {
+            var name = "a" + (index + 1);
+            var prefix = p.RefKind switch { RefKind.Ref => "ref ", RefKind.In => "in ", RefKind.Out => "out ", _ => "" };
+            if (p.RefKind == RefKind.Out)
+            {
+                return "out var o" + (index + 1);
+            }
+
+            if (p.Type.ToDisplayString() == "System.StringComparison" && p.RefKind == RefKind.None)
+            {
+                return "global::System.StringComparison.Ordinal";
+            }
+
+            if (p.Type is INamedTypeSymbol { TypeKind: TypeKind.Delegate } del && del.DelegateInvokeMethod is { } invoke &&
+                invoke.Parameters.All(q => q.RefKind == RefKind.None) && p.RefKind == RefKind.None)
+            {
+                var ps = string.Join(", ", invoke.Parameters.Select(_ => "_"));
+                return invoke.ReturnsVoid ? $"static ({ps}) => {{ }}" : $"static ({ps}) => default";
+            }
+
+            if (constants && p.RefKind == RefKind.None && Literal(p.Type) is { } lit)
+            {
+                constable = true;
+                return lit;
+            }
+
+            return prefix + name;
+        }
+
+        string Params(bool constants, out List<string> declsOut)
+        {
+            declsOut = new List<string>(decls);
+            var args = new List<string>();
+            var skip = isExtension ? 1 : 0;
+            for (var i = skip; i < parameters.Length; i++)
+            {
+                var p = parameters[i];
+                var arg = Arg(i, p, constants);
+                args.Add(arg);
+                if (arg == "a" + (i + 1) || arg == "ref a" + (i + 1) || arg == "in a" + (i + 1))
+                {
+                    declsOut.Add($"{Show(p.Type)} a{i + 1}");
+                }
+            }
+
+            return string.Join(", ", args);
+        }
+
+        string Statement(bool constants, out string signature)
+        {
+            if (member is IMethodSymbol { MethodKind: MethodKind.UserDefinedOperator, Name: "op_Increment" or "op_Decrement" or "op_CheckedIncrement" or "op_CheckedDecrement" })
+            {
+                constants = false;
+            }
+
+            var args = Params(constants, out var d);
+            signature = string.Join(", ", d);
+            var typeShown = Show(declared);
+            string target = hasReceiver && !isExtension ? "a0" : typeShown;
+            if (isExtension) args = args.Length == 0 ? "a0" : "a0, " + args;
+            switch (member)
+            {
+                case IMethodSymbol { MethodKind: MethodKind.Constructor }:
+                    return $"_ = new {typeShown}({args});";
+                case IMethodSymbol { MethodKind: MethodKind.Ordinary } m:
+                {
+                    var targs = m.IsGenericMethod ? "<" + string.Join(", ", m.TypeArguments.Select(Show)) + ">" : "";
+                    var call = $"{target}.{Escape(m.Name)}{targs}({args})";
+                    if (spec.Type.Name is "Enumerable" or "ImmutableArrayExtensions" && m.ReturnType is INamedTypeSymbol { Name: "IEnumerable" or "IOrderedEnumerable" })
+                    {
+                        // The lazy result of a query is not a value the lowerer follows until something consumes it.
+                        call = $"global::System.Linq.Enumerable.Count({call})";
+                    }
+
+                    return m.ReturnsVoid ? call + ";" : "_ = " + call + ";";
+                }
+                case IMethodSymbol { MethodKind: MethodKind.UserDefinedOperator or MethodKind.Conversion } op:
+                    return OperatorStatement(op, args);
+                case IPropertySymbol { IsIndexer: true }:
+                    return $"_ = {target}[{args}];";
+                case IPropertySymbol prop:
+                    return $"_ = {target}.{Escape(prop.Name)};";
+                case IFieldSymbol field:
+                    return $"_ = {target}.{Escape(field.Name)};";
+                default:
+                    throw new InvalidOperationException(member.ToDisplayString());
+            }
+        }
+
+        string OperatorStatement(IMethodSymbol op, string args)
+        {
+            var name = op.Name;
+            var a = args.Split(", ");
+            if (name is "op_Implicit")
+            {
+                return $"{Show(op.ReturnType)} r_ = {a[0]};";
+            }
+
+            if (name is "op_Explicit")
+            {
+                return $"_ = ({Show(op.ReturnType)}){a[0]};";
+            }
+
+            if (name is "op_Increment" or "op_Decrement" or "op_CheckedIncrement" or "op_CheckedDecrement")
+            {
+                var sym = name.EndsWith("Increment", StringComparison.Ordinal) ? "++" : "--";
+                var s = $"{a[0].Replace("ref ", "")}{sym};";
+                return name.StartsWith("op_Checked", StringComparison.Ordinal) ? $"checked {{ {s} }}" : s;
+            }
+
+            var checkedOp = name.StartsWith("op_Checked", StringComparison.Ordinal);
+            var core = checkedOp ? "op_" + name["op_Checked".Length..] : name;
+            string? binary = core switch
+            {
+                "op_Addition" => "+", "op_Subtraction" => "-", "op_Multiply" => "*", "op_Division" => "/", "op_Modulus" => "%",
+                "op_BitwiseAnd" => "&", "op_BitwiseOr" => "|", "op_ExclusiveOr" => "^", "op_LeftShift" => "<<", "op_RightShift" => ">>",
+                "op_UnsignedRightShift" => ">>>", "op_Equality" => "==", "op_Inequality" => "!=", "op_LessThan" => "<",
+                "op_GreaterThan" => ">", "op_LessThanOrEqual" => "<=", "op_GreaterThanOrEqual" => ">=", _ => null
+            };
+            string? unary = core switch
+            {
+                "op_UnaryNegation" => "-", "op_UnaryPlus" => "+", "op_OnesComplement" => "~", "op_LogicalNot" => "!", _ => null
+            };
+            string expr;
+            if (binary is not null && a.Length == 2) expr = $"{a[0]} {binary} {a[1]}";
+            else if (unary is not null && a.Length == 1) expr = $"{unary}{a[0]}";
+            else return "/* unsupported operator */ _ = default(int);";
+            return checkedOp ? $"_ = checked({expr});" : $"_ = {expr};";
+        }
+
+        var body = Statement(false, out var signature);
+        string? constBody = null;
+        var constantBody = Statement(true, out _);
+        if (constable)
+        {
+            constBody = constantBody;
+        }
+
+        return new Probe(a, signature, body, constBody);
+    }
+
+    private static string Escape(string name) =>
+        SyntaxFacts.GetKeywordKind(name) != SyntaxKind.None || SyntaxFacts.GetContextualKeywordKind(name) != SyntaxKind.None ? "@" + name : name;
+
+    private static string? Literal(ITypeSymbol type) => type.SpecialType switch
+    {
+        SpecialType.System_Int32 => "1",
+        SpecialType.System_Int64 => "1L",
+        SpecialType.System_UInt32 => "1u",
+        SpecialType.System_UInt64 => "1ul",
+        SpecialType.System_Int16 => "(short)1",
+        SpecialType.System_UInt16 => "(ushort)1",
+        SpecialType.System_Byte => "(byte)1",
+        SpecialType.System_SByte => "(sbyte)1",
+        SpecialType.System_Double => "1.0",
+        SpecialType.System_Single => "1.0f",
+        SpecialType.System_Decimal => "1m",
+        SpecialType.System_Boolean => "true",
+        SpecialType.System_Char => "'a'",
+        SpecialType.System_String => "\"a\"",
+        _ => null
+    };
+
+    private static bool Unprobeable(ITypeSymbol? type) => type switch
+    {
+        null => false,
+        IPointerTypeSymbol or IFunctionPointerTypeSymbol => true,
+        IArrayTypeSymbol arr => Unprobeable(arr.ElementType),
+        INamedTypeSymbol named => named.Name is "TypedReference" or "ArgIterator" or "RuntimeArgumentHandle" || named.TypeArguments.Any(Unprobeable),
+        _ => false
+    };
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Running a chunk of probes
+
+    private static void RunChunk(
+        Compilation baseCompilation,
+        List<MetadataReference> refs,
+        Attempt[] chunk,
+        int round,
+        Dictionary<string, Result> results,
+        List<Attempt> failed)
+    {
+        var probes = new List<(Probe Probe, int Line)>();
+        var source = new StringBuilder();
+        source.Append("#nullable enable\nusing System.Collections.Generic;\nusing System.Collections.Immutable;\nusing System.Linq;\nusing Verifiable.Contracts;\n[Verifiable]\npublic static class Probes\n{\n");
+        var line = 8; // zero-based line of the next text
+        var signatures = new Dictionary<string, int>(StringComparer.Ordinal);
+        var baselines = new List<(string Signature, int Line)>();
+
+        foreach (var a in chunk)
+        {
+            Probe? probe;
+            try
+            {
+                probe = BuildProbe(baseCompilation, a);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+            {
+                probe = null;
+            }
+
+            if (probe is null)
+            {
+                // Retrying with other type arguments cannot help a member that has no probe at all.
+                results[a.Spec.DocId] = new Result(a.Spec.DocId, "unprobed", "unprobed", "same", "-");
+                continue;
+            }
+
+            probes.Add((probe, line));
+            source.Append("public static void P").Append(probes.Count - 1).Append('(').Append(probe.Signature).Append(")\n");
+            source.Append("{ ").Append(probe.Body).Append(" }\n");
+            line += 2;
+            if (probe.ConstBody is not null)
+            {
+                source.Append("public static void Q").Append(probes.Count - 1).Append('(').Append(probe.Signature).Append(")\n");
+                source.Append("{ ").Append(probe.ConstBody).Append(" }\n");
+                line += 2;
+            }
+        }
+
+        // An empty method with each distinct signature: what the lowerer and gatekeeper make of the parameters alone.
+        var sigLines = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var sig in probes.Select(p => p.Probe.Signature).Distinct(StringComparer.Ordinal))
+        {
+            sigLines[sig] = line;
+            source.Append("public static void B").Append(sigLines.Count - 1).Append('(').Append(sig).Append(")\n{ }\n");
+            line += 2;
+        }
+
+        source.Append("}\n");
+
+        var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
+        var tree = CSharpSyntaxTree.ParseText(source.ToString(), parseOptions, path: "Probes.cs");
+        var compilation = CSharpCompilation.Create("BclProbes", [tree], refs,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+
+        var errorLines = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error)
+            .Select(d => d.Location.GetLineSpan().StartLinePosition.Line).ToHashSet();
+
+        var gatekeeperDiagnostics = compilation.WithAnalyzers([new VerifiableGatekeeperAnalyzer()])
+            .GetAnalyzerDiagnosticsAsync(CancellationToken.None).GetAwaiter().GetResult();
+        if (gatekeeperDiagnostics.Any(d => d.Id == "AD0001"))
+        {
+            throw new InvalidOperationException("The gatekeeper crashed on a probe: " + gatekeeperDiagnostics.First(d => d.Id == "AD0001").GetMessage());
+        }
+
+        var gatekeeper = gatekeeperDiagnostics
+            .GroupBy(d => d.Location.GetLineSpan().StartLinePosition.Line)
+            .ToDictionary(g => g.Key, g => g.Select(d => d.Id).Distinct().OrderBy(i => i, StringComparer.Ordinal).ToArray());
+
+        var model = compilation.GetSemanticModel(tree);
+        var methods = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().ToDictionary(m => m.Identifier.Text);
+
+        var sigVerdict = new Dictionary<string, (string Gatekeeper, string Lowerer)>(StringComparer.Ordinal);
+        foreach (var (sig, sigLine) in sigLines)
+        {
+            var name = "B" + sigLines.Keys.ToList().IndexOf(sig);
+            var gk = errorLines.Contains(sigLine) || errorLines.Contains(sigLine + 1) ? "unprobed" : GatekeeperVerdict(gatekeeper, sigLine, sigLine + 1);
+            var lw = errorLines.Contains(sigLine) ? "unprobed" : LowerVerdict(compilation, model, methods[name]);
+            sigVerdict[sig] = (gk, lw);
+        }
+
+        for (var i = 0; i < probes.Count; i++)
+        {
+            var (probe, start) = probes[i];
+            var docId = probe.Attempt.Spec.DocId;
+            if (errorLines.Contains(start) || errorLines.Contains(start + 1) ||
+                (probe.ConstBody is not null && (errorLines.Contains(start + 2) || errorLines.Contains(start + 3))))
+            {
+                if (round + 1 < CandidateCount && probe.Attempt.Spec.Member is IMethodSymbol { IsGenericMethod: true })
+                {
+                    failed.Add(probe.Attempt);
+                }
+                else
+                {
+                    results[docId] = new Result(docId, "unprobed", "unprobed", "same", "-");
+                }
+
+                continue;
+            }
+
+            var sigLw = sigVerdict[probe.Signature].Lowerer;
+            // Diagnostics of the signature (a parameter type the gatekeeper refuses) are reported at the signature's line.
+            var gkVerdict = GatekeeperVerdict(gatekeeper, start + 1, start + 1);
+            var lwVerdict = sigLw == "refused" || sigLw == "unprobed" ? "unprobed" : LowerVerdict(compilation, model, methods["P" + i]);
+            var lwConst = "same";
+            if (probe.ConstBody is not null)
+            {
+                lwConst = sigLw == "refused" || sigLw == "unprobed" ? "unprobed" : LowerVerdict(compilation, model, methods["Q" + i]);
+                if (lwConst == lwVerdict) lwConst = "same";
+            }
+
+            results[docId] = new Result(docId, gkVerdict, lwVerdict, lwConst, GeneratorVerdict(compilation, model, methods["P" + i]));
+        }
+    }
+
+    private static string GatekeeperVerdict(Dictionary<int, string[]> byLine, int firstLine, int lastLine)
+    {
+        var ids = new SortedSet<string>(StringComparer.Ordinal);
+        for (var l = firstLine; l <= lastLine; l++)
+        {
+            if (byLine.TryGetValue(l, out var found)) ids.UnionWith(found);
+        }
+
+        return ids.Count == 0 ? "accepted" : "refused:" + string.Join("+", ids);
+    }
+
+    private static readonly Regex OpaqueDeclaration = new(
+        @"\(declare-const ssa_\d+_(call_\w*|prop(_\w*)?|sprop|virt_\w*|fld|bin)\s", RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static string LowerVerdict(Compilation compilation, SemanticModel model, MethodDeclarationSyntax syntax)
+    {
+        var method = model.GetDeclaredSymbol(syntax)!;
+        if (model.GetOperation(syntax) is not IMethodBodyOperation block)
+        {
+            return "unprobed";
+        }
+
+        try
+        {
+            var lowerer = new CfgSsaLowerer(compilation, method);
+            var cfg = ControlFlowGraph.Create(block);
+            var outcome = lowerer.Lower(cfg, ImmutableArray.Create<IOperation>(block));
+            if (outcome.Errors.Count > 0)
+            {
+                return "refused";
+            }
+
+            return OpaqueDeclaration.IsMatch(lowerer.PremisePrefix(0)) ? "opaque" : "modelled";
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return "crash:" + ex.GetType().Name;
+        }
+    }
+
+    private static readonly MethodInfo? IsPureCallee =
+        typeof(ContractMetadataGenerator).GetMethod("IsPureCallee", BindingFlags.NonPublic | BindingFlags.Static);
+
+    private static string GeneratorVerdict(Compilation compilation, SemanticModel model, MethodDeclarationSyntax syntax)
+    {
+        var call = syntax.Body!.DescendantNodes().OfType<InvocationExpressionSyntax>().FirstOrDefault();
+        if (call is null || IsPureCallee is null || model.GetSymbolInfo(call).Symbol is not IMethodSymbol callee)
+        {
+            return "-";
+        }
+
+        return (bool)IsPureCallee.Invoke(null, [callee])! ? "pure" : "impure";
+    }
+}
