@@ -99,6 +99,7 @@ internal sealed partial class CfgSsaLowerer
     private readonly bool _closedEnums;
     private readonly bool _nonDefaultImmutableArrays;
     private readonly SmtTypeSystem _types;
+    private readonly StructuralModel _structure;
     private readonly bool _requireNoOverflow;
     private readonly ContractExpressionTranslator _translator;
 
@@ -213,6 +214,7 @@ internal sealed partial class CfgSsaLowerer
         _nonDefaultImmutableArrays = nonDefaultImmutableArrays;
         _requireNoOverflow = RequiresNoOverflow(method);
         _types = new SmtTypeSystem(UsesBitVectors(method));
+        _structure = new StructuralModel(compilation, _types);
         _translator = new ContractExpressionTranslator(compilation, _types);
     }
 
@@ -3169,23 +3171,9 @@ internal sealed partial class CfgSsaLowerer
     private SmtTypedTerm LowerRecordClone(IInvocationOperation inv, INamedTypeSymbol type, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
     {
         var shown = type.Name;
-        if (!type.IsSealed)
+        if (_structure.CopyReason(type) is { } copyReason)
         {
-            throw new ContractLoweringException(
-                $"'with' on '{shown}' is not modelled: the record is not sealed, so the value may be a derived record whose copy constructor copies more fields or changes them. Seal the record.");
-        }
-        ThrowIfForeignCopyUnknown(type);
-        // The synthesized copy constructor calls the base record's, so a hand-written one anywhere up the chain runs too.
-        for (var t = type; t is { IsRecord: true }; t = t.BaseType)
-        {
-            var own = t;
-            if (own.Constructors.Any(c => !c.IsImplicitlyDeclared && !c.IsStatic && c.Parameters.Length == 1 &&
-                                          SymbolEqualityComparer.Default.Equals(c.Parameters[0].Type, own)))
-            {
-                throw new ContractLoweringException(ReferenceEquals(own, type)
-                    ? $"'with' on '{shown}' is not modelled: the record declares its own copy constructor, which may change the copied fields."
-                    : $"'with' on '{shown}' is not modelled: its base record '{own.Name}' declares its own copy constructor, which may change the copied fields.");
-            }
+            throw new ContractLoweringException(copyReason);
         }
         var recv = LowerExpression(inv.Instance!, gamma, env, emitObligations, inlineDepth);
         CheckReceiverNotNull(recv, inv.Instance, inv.Syntax, "'with'", gamma, emitObligations);
@@ -3204,10 +3192,9 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private void ThrowIfForeignCopyUnknown(INamedTypeSymbol type)
     {
-        if (CrossAssemblyContractCache.IsForeign(_compilation, type) && !CrossAssemblyContractCache.HasFieldwiseCopy(_compilation, type))
+        if (_structure.ForeignCopyReason(type) is { } reason)
         {
-            throw new ContractLoweringException(
-                $"'with' on '{type.Name}' is not modelled: the record is declared in another assembly, which does not say that its copy constructor is the compiler's field-by-field copy. Make it a sealed record in a [Verifiable] library, or construct the new value.");
+            throw new ContractLoweringException(reason);
         }
     }
 
@@ -3282,10 +3269,9 @@ internal sealed partial class CfgSsaLowerer
     /// <summary>Refuses an assignment that runs a hand-written <c>set</c>/<c>init</c> body (or <c>get</c> body) of a stored property.</summary>
     private static void ThrowIfHandWrittenAccessor(ISymbol member, SmtCompositeInfo comp, ITypeSymbol owner)
     {
-        if (!InitializerProjection.IsPureStoredAssignableMember(member, comp))
+        if (StructuralModel.HandWrittenAccessorReason(member, comp, owner) is { } reason)
         {
-            throw new ContractLoweringException(
-                $"Assigning '{owner.Name}.{member.Name}' is not modelled: its accessor is hand-written, so it may not store the value as written. Make it an auto-property, or use a constructor.");
+            throw new ContractLoweringException(reason);
         }
     }
 
@@ -3313,12 +3299,11 @@ internal sealed partial class CfgSsaLowerer
                     RefuseAccessorPrecondition(mr);
                     // Keyed by member name below: a member that is not a stored field, or whose accessor is hand-written,
                     // would have its write dropped or taken for a plain store (#131), as object initializers already refuse.
-                    if (!comp!.Fields.Any(f => f.Name == mr.Member.Name))
+                    if (StructuralModel.NotStoredFieldReason(mr.Member, comp!, withOp.Type!) is { } notStored)
                     {
-                        throw new ContractLoweringException(
-                            $"'with' assigning '{withOp.Type!.Name}.{mr.Member.Name}' is not modelled: it is not a stored field, so its accessor's effect is not known. Construct the new value instead.");
+                        throw new ContractLoweringException(notStored);
                     }
-                    ThrowIfHandWrittenAccessor(mr.Member, comp, withOp.Type!);
+                    ThrowIfHandWrittenAccessor(mr.Member, comp!, withOp.Type!);
                     var val = LowerExpression(sa.Value, gamma, env, emitObligations, inlineDepth);
                     overrides[mr.Member.Name] = _translator.ConvertTo(val, mr.Member is IPropertySymbol p ? p.Type : ((IFieldSymbol)mr.Member).Type);
                 }
@@ -3409,14 +3394,14 @@ internal sealed partial class CfgSsaLowerer
         }
 
         Dictionary<string, SmtTypedTerm>? ctorFields = null;
-        if (!InitializerProjection.IsSupportedProjection(objCreate, _types, _compilation, out var projErr))
+        if (_structure.ProjectionReason(objCreate) is { } projErr)
         {
             // Keep compatibility with existing constrained-struct/internal constructors when not a custom DTO projection
             if (objCreate.Initializer is not null || InitializerProjection.UsesReferenceEquality(targetType))
             {
-                throw new ContractLoweringException(projErr!);
+                throw new ContractLoweringException(projErr);
             }
-            if (UnmodeledConstructionReason(objCreate) is { } unmodeled)
+            if (_structure.ConstructionReason(objCreate) is { } unmodeled)
             {
                 // User code (a constructor body, a property initializer): lower it, or refuse (see CfgSsaLowerer.Equality.cs).
                 ctorFields = LowerSourceConstructor(objCreate, comp!, unmodeled, ctorArgs, gamma, emitObligations, inlineDepth);
@@ -4520,7 +4505,7 @@ internal sealed partial class CfgSsaLowerer
             op is IUnaryOperation { OperatorMethod: { } unary } && !IsBuiltInValueOperator(unary) ||
             op is IObjectCreationOperation obj &&
                 CalendarArithmetic.Classify(obj.Type) == CalendarTypeKind.None &&
-                !InitializerProjection.IsSupportedProjection(obj, _types, _compilation, out _));
+                !_structure.IsProjection(obj));
 
     private static bool IsObjectOrWithInitializerAssignment(IAssignmentOperation assign) =>
         assign is ISimpleAssignmentOperation && assign.Parent is IObjectOrCollectionInitializerOperation;
@@ -5297,10 +5282,9 @@ internal sealed partial class CfgSsaLowerer
                 {
                     // A property that is not a stored field runs accessor code the model does not follow, so dropping
                     // the assignment would leave the object as it was (#104 found this for an `init` with a body).
-                    if (!comp.Fields.Any(f => f.Name == mr.Member.Name))
+                    if (StructuralModel.NotStoredFieldAssignmentReason(mr.Member, comp, recv.Type) is { } notStored)
                     {
-                        throw new ContractLoweringException(
-                            $"Assigning '{recv.Type.Name}.{mr.Member.Name}' is not modelled: it is not a stored field, so its accessor's effect is not known. Assign the field it stores, or use a constructor.");
+                        throw new ContractLoweringException(notStored);
                     }
                     // A stored property with a hand-written `set` or `init` body (`init => field = ...`) does not store the
                     // value as written (#131), so the assignment is not a plain store either.
