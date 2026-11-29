@@ -2739,6 +2739,15 @@ internal sealed partial class CfgSsaLowerer
         return BindSsaValue("prop", new SmtTypedTerm(_types.GetDefaultTerm(prop.Type), prop.Type), isFreshFreeSymbol: true);
     }
 
+    private static bool MentionsTypeParameter(ITypeSymbol type) => type switch
+    {
+        ITypeParameterSymbol => true,
+        IArrayTypeSymbol array => MentionsTypeParameter(array.ElementType),
+        INamedTypeSymbol named => named.TypeArguments.Any(MentionsTypeParameter) ||
+                                  (named.ContainingType is { } outer && MentionsTypeParameter(outer)),
+        _ => false,
+    };
+
     /// <summary>The compiler's backing field of a static property whose getter is <c>get;</c>, or null.</summary>
     private static IFieldSymbol? StaticAutoPropertyBackingField(IPropertySymbol prop)
     {
@@ -3952,7 +3961,18 @@ internal sealed partial class CfgSsaLowerer
 
         if (definition is not null)
             AddAssertion($"(=> {gamma} (= {retTerm.Term} {definition.Term}))", "HelperBody", method.Name, loc);
-        EmitTypeAssumptions(retTerm, loc);
+        // A generic method's return was checked against its type parameter, which has no rules, so the rules of the type
+        // argument are not assumed of it: `default(T)` or `new T()` may have made it (#145).
+        var resultFromTypeParameter = MentionsTypeParameter((method.ReducedFrom ?? method).OriginalDefinition.ReturnType);
+        if (resultFromTypeParameter) _withoutTypeRules++;
+        try
+        {
+            EmitTypeAssumptions(retTerm, loc);
+        }
+        finally
+        {
+            if (resultFromTypeParameter) _withoutTypeRules--;
+        }
 
         if (!_nonDefaultImmutableArrays &&
             VerifiableSymbolHelpers.IsNonDefaultReturn(method, globalNonDefault: false) &&
@@ -4248,7 +4268,7 @@ internal sealed partial class CfgSsaLowerer
                 $"(and (>= {value.Term} {CalendarArithmetic.FormatBigInt(eMin)}) (<= {value.Term} {CalendarArithmetic.FormatBigInt(eMax)}))",
                 "EnumRange", $"{value.Type.Name} underlying range", loc);
 
-            if (IsClosedEnum(value.Type, out _, out var closedVals))
+            if (_withoutTypeRules == 0 && IsClosedEnum(value.Type, out _, out var closedVals))
             {
                 AddAssertion(BuildClosedEnumFormula(value.Term, closedVals),
                     "ClosedEnum", $"{value.Type.Name} declared members", loc);
@@ -4416,6 +4436,8 @@ internal sealed partial class CfgSsaLowerer
 
     private void EmitOnDemandElementAssumptions(string guardCond, SmtTypedTerm element, Location loc)
     {
+        // Only the shape of a value is assumed while its type's rules are not (see _withoutTypeRules).
+        if (_withoutTypeRules > 0) return;
         // Inside Spec.ForAll / Spec.Exists the element term mentions the bound index variable; a global assertion
         // about it would leave that variable unbound (Z3: unknown constant). Skipping it only drops an assumption, so it is sound.
         // A read in the term of a Spec.Sum is kept, so the sum can assume it at the indices it unfolds (#124).

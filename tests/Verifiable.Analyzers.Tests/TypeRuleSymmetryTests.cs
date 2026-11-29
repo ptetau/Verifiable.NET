@@ -288,4 +288,54 @@ public class TypeRuleSymmetryTests
         var d = await RunAsync(ContainerProgram(kind, "Spec.Requires(x >= 0, \"Not negative.\");"));
         Assert.False(Rejected(d), Show(d));
     }
+
+    // ---- 4. Results of generic methods ---------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData("public static T Make<T>() => default!;", "Make<PosInt>().Value", "r > 0")]
+    [InlineData("public static T Make<T>() where T : new() => new T();", "(int)Make<Status>()", "r == 1 || r == 2")]
+    public async Task GenericResult_IsNotAssumedToKeepTheTypeArgumentsRules(string maker, string use, string ensures)
+    {
+        var d = await RunAsync(Wrap($$"""
+            [Verifiable]
+            public enum Status { Open = 1, Closed = 2 }
+
+            [Verifiable]
+            public static class C
+            {
+                {{maker}}
+
+                public static int Use()
+                {
+                    Spec.Ensures<int>(r => {{ensures}}, "Holds.");
+                    return {{use}};
+                }
+            }
+            """));
+        Assert.True(RejectedWith(d, "Postcondition of C.Use fails"), Show(d));
+    }
+
+    [Fact]
+    public async Task GenericResult_KeepsTheCalleesPostcondition()
+    {
+        var d = await RunAsync(Wrap("""
+            [Verifiable]
+            public static class C
+            {
+                public static int Pick<T>(T x, int n)
+                {
+                    Spec.Requires(n > 0, "Positive.");
+                    Spec.Ensures<int>(r => r == n, "Returns n.");
+                    return n;
+                }
+
+                public static int Use(PosInt p)
+                {
+                    Spec.Ensures<int>(r => r == 3, "Three.");
+                    return Pick(p, 3);
+                }
+            }
+            """));
+        Assert.False(Rejected(d), Show(d));
+    }
 }
