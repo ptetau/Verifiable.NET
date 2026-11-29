@@ -62,9 +62,7 @@ internal static class TvGenerators
 
     public static IGen<TvProgram> Program(
         TvType t, TvArith arithmetic, bool strings = false, bool bits = false, bool nullables = false) =>
-        // Nullable programs are kept to two statements: each ?? repeats its left operand in the formula, so a long
-        // program with nested ?? is slow and needs gigabytes.
-        from count in Gen.Int32().Between(0, nullables ? 2 : 3)
+        from count in Gen.Int32().Between(0, 3)
         from body in Body(new Scope(t, ["x", "y"], strings, bits, nullables), count, 0)
         from result in Expr(new Scope(t, AllVars(body), strings, bits, nullables))
         select new TvProgram(t, arithmetic, body, result, strings, bits, nullables);
@@ -183,7 +181,7 @@ internal static class TvGenerators
     private static readonly string[] NArith = ["+", "-", "*"];
     private static readonly string[] NCmp = ["<", "<=", ">", "==", "!="];
 
-    /// <summary>An <c>int?</c> expression of depth at most 1 (a longer chain of <c>??</c> makes the analyzer's term grow exponentially, see docs/trusted-core.md) over <c>n</c>, <c>m</c>, <c>null</c> and the given ints.</summary>
+    /// <summary>An <c>int?</c> expression of depth at most 2 over <c>n</c>, <c>m</c>, <c>null</c> and the given ints.</summary>
     private static IGen<TvNExpr> NExpr(IGen<TvExpr> ints) =>
         Gen.Recursive(
             Gen.Choose(
@@ -198,7 +196,7 @@ internal static class TvGenerators
                 (from l in smaller
                  from r in smaller
                  select (TvNExpr)new TvNCoalesce(l, r), 3)),
-            maxDepth: 1);
+            maxDepth: 2);
 
     private static IGen<TvExpr> Leaf(Scope scope)
     {

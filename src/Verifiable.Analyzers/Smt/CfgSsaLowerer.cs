@@ -2210,7 +2210,9 @@ internal sealed partial class CfgSsaLowerer
                 return new SmtTypedTerm(NullTest(subject), _compilation.GetSpecialType(SpecialType.System_Boolean));
 
             case ICoalesceOperation coalesce:
-                var value = LowerExpression(coalesce.Value, gamma, env, emitObligations, inlineDepth);
+                // The value is used twice (the null test and the present value), and again inside the left operand of an
+                // enclosing ??, so a chain would double at every level. A name keeps the formula linear.
+                var value = ShareTerm("coalesce", LowerExpression(coalesce.Value, gamma, env, emitObligations, inlineDepth));
                 var nullTest = NullTest(value);
                 if (coalesce.ValueConversion.IsUserDefined)
                     throw new ContractLoweringException($"Unsupported user-defined ?? conversion in '{op.Syntax}'.");
@@ -2348,8 +2350,8 @@ internal sealed partial class CfgSsaLowerer
              CalendarArithmetic.Classify(method.ContainingType) == CalendarTypeKind.None))
             throw new ContractLoweringException($"Unsupported lifted operator in '{bin.Syntax}'.");
 
-        var left = LowerExpression(bin.LeftOperand, gamma, env, emitObligations, inlineDepth);
-        var right = LowerExpression(bin.RightOperand, gamma, env, emitObligations, inlineDepth);
+        var left = ShareTerm("lifted", LowerExpression(bin.LeftOperand, gamma, env, emitObligations, inlineDepth));
+        var right = ShareTerm("lifted", LowerExpression(bin.RightOperand, gamma, env, emitObligations, inlineDepth));
         if (!_types.TryGetNullableInfo(left.Type, out _, out var leftId, out var inner) ||
             !_types.TryGetNullableInfo(right.Type, out _, out var rightId, out _) || leftId != rightId ||
             (inner!.SpecialType is not (SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_Decimal or SpecialType.System_Double or SpecialType.System_Single)
@@ -2915,6 +2917,8 @@ internal sealed partial class CfgSsaLowerer
         else
         {
             var recv = LowerExpression(propRef.Instance, gamma, env, emitObligations, inlineDepth);
+            if (_types.TryGetNullableInfo(recv.Type, out _, out _, out _))
+                recv = ShareTerm("nullable", recv);
             ThrowIfOpenSequence(recv.Type, $"'{propRef.Syntax}'");
             CheckReceiverNotNull(recv, propRef.Instance, propRef.Syntax, "Member access", gamma, emitObligations);
             if (_types.TryGetSequenceInfo(recv.Type, out _, out _, out _, out var isImmArr) &&
@@ -5090,6 +5094,13 @@ internal sealed partial class CfgSsaLowerer
             ? "true"
             : "(or " + string.Join(" ", edges.Select(e => e.ReachCond)) + ")";
 
+        // Each edge's condition holds its block's condition, so after a chain of diamonds (`a ?? b ?? c`, or any run of
+        // if/else) the textual condition would double at every join. A name for it keeps the formula linear.
+        if (gamma != "true" && gamma.Length > 48)
+        {
+            gamma = ShareTerm("reach", new SmtTypedTerm(gamma, _compilation.GetSpecialType(SpecialType.System_Boolean))).Term;
+        }
+
         var mergedEnv = new BlockEnv
         {
             ThisOverride = MergeThis(edges),
@@ -5413,6 +5424,13 @@ internal sealed partial class CfgSsaLowerer
             }
         }
     }
+
+    /// <summary>
+    /// Names a term that the caller is about to use more than once, unless it is already small. Inside a quantifier body
+    /// <see cref="BindSsaValue"/> cannot declare a symbol and returns the term itself, which is still correct.
+    /// </summary>
+    private SmtTypedTerm ShareTerm(string prefix, SmtTypedTerm value) =>
+        value.Term.Length <= 48 ? value : BindSsaValue(prefix, value);
 
     private SmtTypedTerm BindSsaValue(string prefix, SmtTypedTerm value, bool isFreshFreeSymbol = false)
     {
