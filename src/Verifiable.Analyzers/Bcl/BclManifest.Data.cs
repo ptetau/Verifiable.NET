@@ -562,7 +562,6 @@ internal static partial class BclManifest
         E("M:System.TimeSpan.op_Subtraction(System.TimeSpan,System.TimeSpan)", BclModel.CalendarArithmetic, throws: [T(Ovf, Over, "var a = TimeSpan.MinValue; var b = TimeSpan.FromTicks(1); _ = a - b;")]),
         E("M:System.TimeSpan.op_UnaryNegation(System.TimeSpan)", BclModel.CalendarArithmetic, throws: [T(Ovf, Over, "var a = TimeSpan.MinValue; _ = -a;")]),
         E("M:System.TimeSpan.op_UnaryPlus(System.TimeSpan)", BclModel.CalendarArithmetic),
-        E("M:System.DateTimeOffset.op_Implicit(System.DateTime)~System.DateTimeOffset", BclModel.CalendarConversion),
     ]);
 
     // System.Collections.Immutable

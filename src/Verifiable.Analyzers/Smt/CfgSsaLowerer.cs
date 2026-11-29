@@ -1927,6 +1927,15 @@ internal sealed partial class CfgSsaLowerer
                     ThrowIfOpenSequence(inner.Type, $"The cast '{conv.Syntax}'");
                 }
                 if (conv.Conversion.IsUserDefined &&
+                    conv.OperatorMethod?.OriginalDefinition.GetDocumentationCommentId() == "M:System.DateTimeOffset.op_Implicit(System.DateTime)~System.DateTimeOffset")
+                {
+                    // The offset of a DateTime of kind Local or Unspecified is the local time zone's, and the conversion throws
+                    // ArgumentOutOfRangeException near the ends of the range, in a zone that has an offset. The model of DateTime has
+                    // no kind and no zone, so neither the offset nor the throw can be stated (#131).
+                    throw new ContractLoweringException(
+                        $"'{conv.Syntax}' converts a DateTime to a DateTimeOffset: its offset is the local time zone's and it throws near the ends of the range in some zones, which the prover does not model. Build the value with 'new DateTimeOffset(...)' or 'DateTimeOffset.UnixEpoch.Add(...)'.");
+                }
+                if (conv.Conversion.IsUserDefined &&
                     TryLowerUserOperator(conv.OperatorMethod, new[] { inner }, gamma, conv.Syntax.GetLocation(), emitObligations, inlineDepth, out var userConv))
                 {
                     return userConv;

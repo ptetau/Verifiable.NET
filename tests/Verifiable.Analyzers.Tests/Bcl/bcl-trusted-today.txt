@@ -983,7 +983,7 @@ M:System.DateTimeOffset.op_Addition(System.DateTimeOffset,System.TimeSpan)	accep
 M:System.DateTimeOffset.op_Equality(System.DateTimeOffset,System.DateTimeOffset)	accepted	modelled	same	-
 M:System.DateTimeOffset.op_GreaterThan(System.DateTimeOffset,System.DateTimeOffset)	accepted	modelled	same	-
 M:System.DateTimeOffset.op_GreaterThanOrEqual(System.DateTimeOffset,System.DateTimeOffset)	accepted	modelled	same	-
-M:System.DateTimeOffset.op_Implicit(System.DateTime)~System.DateTimeOffset	accepted	modelled	same	-
+M:System.DateTimeOffset.op_Implicit(System.DateTime)~System.DateTimeOffset	accepted	refused	same	-
 M:System.DateTimeOffset.op_Inequality(System.DateTimeOffset,System.DateTimeOffset)	accepted	modelled	same	-
 M:System.DateTimeOffset.op_LessThan(System.DateTimeOffset,System.DateTimeOffset)	accepted	modelled	same	-
 M:System.DateTimeOffset.op_LessThanOrEqual(System.DateTimeOffset,System.DateTimeOffset)	accepted	modelled	same	-
