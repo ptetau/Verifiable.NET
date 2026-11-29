@@ -3669,6 +3669,14 @@ internal sealed partial class CfgSsaLowerer
             return bound;
         }
 
+        // A type that is not a modelled sequence (an ImmutableHashSet, say) has no model of its items. Lowering `[a, b]` to the type's
+        // default value made it an empty set, so Count == 0 was provable (found by the collection translation validation, #131).
+        // Only the empty expression is known.
+        if (!colExpr.Elements.IsEmpty)
+        {
+            throw new ContractLoweringException($"Collection expression '{colExpr.Syntax}' of type '{t.Name}' is not modelled; only an empty one is.");
+        }
+
         return new SmtTypedTerm(_types.GetDefaultTerm(t), t);
     }
 
