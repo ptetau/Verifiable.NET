@@ -162,6 +162,13 @@ internal sealed partial class CfgSsaLowerer
 
             roundedTerm = decimals == 0 ? kReal : $"(/ {kReal} {scaleReal})";
             _memoizedRoundTerms[key] = roundedTerm;
+            _roundingGrids[roundedTerm] = (x.Term, decimals);
+        }
+
+        // Rounding to d places gives a multiple of 10^-d, and never passes an integer bound of x (see TryGetDecimalShape).
+        if (TryGetDecimalShape(x.Term, out var xScale, out var xBound))
+        {
+            RecordDecimalShape(roundedTerm, Math.Min(xScale, decimals), xBound);
         }
 
         result = new SmtTypedTerm(roundedTerm, decType);

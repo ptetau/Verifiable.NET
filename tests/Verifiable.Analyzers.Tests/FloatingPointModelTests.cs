@@ -11,7 +11,7 @@ namespace Verifiable.Analyzers.Tests;
 /// Issues #127 and #143: <c>double</c>, <c>float</c> and <c>decimal</c> were exact SMT reals, so the prover proved
 /// <c>x == x</c> for a double (false for NaN), <c>0.1 + 0.2 == 0.3</c>, <c>16777216f + 1f &gt; 16777216f</c> and
 /// <c>1e-20m * 1e-20m &gt; 0m</c>. double and float are now IEEE binary64/binary32 (Z3 floating point, rounding to
-/// nearest-even), and decimal <c>*</c> and <c>/</c> round.
+/// nearest-even), and decimal <c>*</c> and <c>/</c> round, and since #163 <c>+</c> and <c>-</c> too.
 /// </summary>
 public class FloatingPointModelTests
 {
@@ -208,6 +208,51 @@ public class FloatingPointModelTests
             public static decimal Halves(int a) { Spec.Requires(a >= 0 && a <= 1000, "p"); Spec.Ensures<decimal>(r => r * 2m == a, "a product that fits is exact"); return a * 0.5m; }
             public static decimal Quotient(decimal x) { Spec.Requires(x >= 0m && x <= 1000m, "p"); Spec.Ensures<decimal>(r => r >= 0m && r <= x, "between 0 and x"); return x / 3m; }
             """);
+    }
+
+    [Fact]
+    public async Task DecimalAddAndSubtract_Round()
+    {
+        // #163: 10000000000m + 1e-28m needs 39 digits and rounds back to 10000000000m.
+        await AssertRefutedAsync("""
+            public static decimal Grow(decimal a, decimal b) { Spec.Requires(a >= 1m && a <= 1000000000000m && b > 0m && b <= 1m, "p"); Spec.Ensures<decimal>(r => r > a, "bigger"); return a + b; }
+            """, "bigger");
+        await AssertRefutedAsync("""
+            public static bool Literals() { Spec.Ensures<bool>(r => r, "bigger"); var big = 10000000000m; var tiny = 0.0000000000000000000000000001m; return big + tiny > big; }
+            """, "bigger");
+        await AssertRefutedAsync("""
+            public static bool Max() { Spec.Ensures<bool>(r => r, "smaller"); var max = 79228162514264337593543950335m; var d = 0.4m; return max - d < max; }
+            """, "smaller");
+        await AssertRefutedAsync("""
+            public static decimal Back(decimal a, decimal b) { Spec.Requires(a >= 0m && a <= 1000000m && b >= 0m && b <= 1000000m, "p"); Spec.Ensures<decimal>(r => r - b == a, "undone"); return a + b; }
+            """, "undone");
+        await AssertProvedAsync("""
+            public static decimal Monotone(decimal a, decimal b) { Spec.Requires(a >= 0m && a <= 1000000m && b >= 0m && b <= 1000000m, "p"); Spec.Ensures<decimal>(r => r >= a && r >= b && r <= 2000000m, "between"); return a + b; }
+            public static decimal Difference(decimal a, decimal b) { Spec.Requires(a >= 0m && a <= 1000000m && b >= 0m && b <= a, "p"); Spec.Ensures<decimal>(r => r >= 0m && r <= a, "between"); return a - b; }
+            public static decimal Same(decimal a, decimal b) { Spec.Requires(a >= 0m && a <= 1000000m && b >= 0m && b <= 1000000m, "p"); Spec.Ensures<decimal>(r => r == b + a, "the same rounding"); return a + b; }
+            public static decimal Chain(decimal a, decimal b, decimal c) { Spec.Requires(a >= 0m && a <= 1000000m && b >= 0m && b <= 1000000m && c >= 0m && c <= 1000000m, "p"); Spec.Ensures<decimal>(r => r >= c && r <= 3000002m, "bounded"); var t = a + b; return t + c; }
+            public static decimal Shifted(decimal a) { Spec.Requires(a >= 0m && a <= 1000000m, "p"); Spec.Ensures<decimal>(r => r <= 1000001m, "at most one more"); return a + 1m; }
+            public static decimal Integers(int a, long b) { Spec.Ensures<decimal>(r => r - b == a, "integers add exactly"); return (decimal)a + b; }
+            public static decimal Cents(int a) { Spec.Ensures<decimal>(r => r - 0.25m == a, "a sum that fits is exact"); return a + 0.25m; }
+            public static decimal Money(decimal a, decimal b)
+            {
+                Spec.Requires(decimal.Round(a, 2) == a && decimal.Round(b, 2) == b && a >= -1000000000m && a <= 1000000000m && b >= -1000000000m && b <= 1000000000m, "two-place amounts");
+                Spec.Ensures<decimal>(r => r - b == a && decimal.Round(r, 2) == r, "money adds exactly");
+                return a + b;
+            }
+            """);
+    }
+
+    [Fact]
+    public async Task DecimalSpecSum_AddsLikePlus()
+    {
+        await AssertProvedAsync("""
+            public static decimal Two(ImmutableArray<decimal> ys) { Spec.Requires(!ys.IsDefault && ys.Length == 2 && ys[0] >= 0m && ys[0] <= 1000m && ys[1] >= 0m && ys[1] <= 1000m, "p"); Spec.Ensures<decimal>(r => r == ys[0] + ys[1], "a loop of +"); return Spec.Sum(0, 2, k => ys[k]); }
+            public static decimal Longs(ImmutableArray<long> xs) { Spec.Requires(!xs.IsDefault && xs.Length == 2 && xs[0] >= -1000000000000000000 && xs[0] <= 1000000000000000000 && xs[1] >= -1000000000000000000 && xs[1] <= 1000000000000000000, "p"); Spec.Ensures<decimal>(r => r - xs[1] == xs[0], "long terms add exactly"); return Spec.Sum(0, 2, k => (decimal)xs[k]); }
+            """);
+        await AssertRefutedAsync("""
+            public static decimal Undo(ImmutableArray<decimal> ys) { Spec.Requires(!ys.IsDefault && ys.Length == 2 && ys[0] >= 0m && ys[0] <= 1000m && ys[1] >= 0m && ys[1] <= 1000m, "p"); Spec.Ensures<decimal>(r => r - ys[1] == ys[0], "undone"); return Spec.Sum(0, 2, k => ys[k]); }
+            """, "undone");
     }
 
     [Fact]

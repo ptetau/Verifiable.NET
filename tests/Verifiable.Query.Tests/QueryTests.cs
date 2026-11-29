@@ -71,7 +71,7 @@ public sealed class QueryTests
     }
 
     [Fact]
-    public void AccountingApp_PostTransfer_TotalDebitsStrictlyGrows_RefutedWithoutAssume_ProvedWhenSuccessful()
+    public void AccountingApp_PostTransfer_TotalDebitsStrictlyGrows_Refuted_NeverShrinksWhenSuccessful()
     {
         var repo = FindRepoRoot();
         var csproj = Path.Combine(repo, "samples", "AccountingApp", "AccountingApp.Shared", "AccountingApp.Shared.csproj");
@@ -87,12 +87,25 @@ public sealed class QueryTests
         Assert.Contains("-- QUERY REFUTED", unassumed.Stdout);
         Assert.Contains("Counterexample", unassumed.Stdout);
 
-        var assumed = RunCli([
+        // Even a successful transfer need not make the total strictly bigger: decimal + rounds, so a tiny amount added
+        // to a total with many digits leaves it unchanged (#163). It never makes it smaller, since the amount is positive.
+        var strict = RunCli([
             "ask",
             "--project", csproj,
             "--target", "LedgerEngine.PostTransfer",
             "--assume", "result.IsSuccess",
             "--assert", "result.State.TotalDebits > state.TotalDebits"
+        ]);
+
+        Assert.Equal(1, strict.ExitCode);
+        Assert.Contains("-- QUERY REFUTED", strict.Stdout);
+
+        var assumed = RunCli([
+            "ask",
+            "--project", csproj,
+            "--target", "LedgerEngine.PostTransfer",
+            "--assume", "result.IsSuccess",
+            "--assert", "result.State.TotalDebits >= state.TotalDebits"
         ]);
 
         Assert.Equal(0, assumed.ExitCode);

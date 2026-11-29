@@ -613,16 +613,26 @@ public class SpecSumTests
     }
 
     [Fact]
-    public void Runtime_Decimal_AddsLikeALoop_AndFallsBackToTheExactSumOnOverflow()
+    public void Runtime_Decimal_AddsLikeALoop_AndKeepsPartialSumsPastMaxValueExactly()
     {
         // Rounding is that of decimal + one term at a time: 1e28 + 0.5 rounds to even (1e28), twice.
         decimal[] xs = [10_000_000_000_000_000_000_000_000_000m, 0.5m, 0.5m];
         Assert.Equal(10_000_000_000_000_000_000_000_000_000m, Spec.Sum(0, xs.Length, k => xs[k]));
-        // A partial sum past MaxValue: the exact sum is returned instead of throwing.
+        // A partial sum past MaxValue does not throw: it is kept exactly until the sum is back in range (#163).
         decimal[] over = [decimal.MaxValue, 1m, -1m];
         Assert.Equal(decimal.MaxValue, Spec.Sum(0, over.Length, k => over[k]));
+        decimal[] twice = [decimal.MaxValue, decimal.MaxValue, -decimal.MaxValue, -decimal.MaxValue, 0.5m];
+        Assert.Equal(0.5m, Spec.Sum(0, twice.Length, k => twice[k]));
+        // Back in range, the exact partial sum is rounded as decimal + rounds it: MaxValue + 1 - 1.5 = MaxValue - 0.5
+        // rounds to the even MaxValue - 1; MaxValue + 1 - 0.5 = MaxValue + 0.5 rounds to 2^96, past the range.
+        decimal[] back = [decimal.MaxValue, 1m, -1.5m];
+        Assert.Equal(79228162514264337593543950334m, Spec.Sum(0, back.Length, k => back[k]));
+        decimal[] notBack = [decimal.MaxValue, 1m, -0.5m];
+        Assert.Throws<OverflowException>(() => Spec.Sum(0, notBack.Length, k => notBack[k]));
         decimal[] fine = [decimal.MaxValue, 0.4m];
         Assert.Equal(decimal.MaxValue + 0.4m, Spec.Sum(0, fine.Length, k => fine[k]));
+        decimal[] beyond = [decimal.MaxValue, 1m];
+        Assert.Throws<OverflowException>(() => Spec.Sum(0, beyond.Length, k => beyond[k]));
     }
 
     [Fact]

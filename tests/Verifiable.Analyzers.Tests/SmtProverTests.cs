@@ -498,7 +498,8 @@ public class SmtProverTests
                 public static Account Credit(Account acc, PositiveMoney deposit)
                 {
                     Spec.Requires(acc.Version <= 1000 && acc.TxCount <= 1000 && acc.Total <= 1000000m);
-                    Spec.Ensures<Account>(result => result.Version == acc.Version + 1 && result.Total > acc.Total);
+                    // >=, not >: decimal + rounds, so 999999.1234567890123456789012m + 1e-25m is the first amount (#163).
+                    Spec.Ensures<Account>(result => result.Version == acc.Version + 1 && result.Total >= acc.Total);
                     var nextVer = PositiveCount.From(acc.Version + 1);
                     var nextTx = NonNegCount.From(acc.TxCount + 1);
                     return acc with { Version = nextVer, TxCount = nextTx, Total = acc.Total + deposit };

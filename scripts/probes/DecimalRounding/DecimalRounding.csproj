@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A probe for #163, not part of the solution. Build it, then run it on each installed runtime:
+       dotnet build -c Release
+       dotnet exec (fx-version 8.0.34, 9.0.23, 10.0.15 or 11.0.0) bin/Release/net8.0/DecimalRounding.dll 200000 -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <RollForward>Major</RollForward>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/Verifiable.Contracts/Verifiable.Contracts.csproj" />
+  </ItemGroup>
+</Project>
