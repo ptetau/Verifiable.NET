@@ -1874,6 +1874,16 @@ internal sealed partial class CfgSsaLowerer
                             : _translator.ConvertTo(unwrapped, target);
                     }
 
+                    if (target.SpecialType == SpecialType.System_Decimal &&
+                        inner.Type.SpecialType is SpecialType.System_Double or SpecialType.System_Single &&
+                        ChecksThrowingOperations(emitObligations))
+                    {
+                        // (decimal)d throws OverflowException when d is beyond decimal.MaxValue in size (#149); it is
+                        // not the identity. (NaN and infinity throw too; the model has no such values yet.)
+                        var real = _translator.UnwrapRefinedIfApplicable(inner).Term;
+                        EmitSafetyObligation("Overflow", $"Conversion of '{inner.Type.Name}' to 'Decimal' must stay within decimal.MinValue..MaxValue (OverflowException)",
+                            conv.Syntax.GetLocation(), gamma, $"(and (<= {DecimalMinTerm} {real}) (<= {real} {DecimalMaxTerm}))");
+                    }
                     if (inCoalesce && conv.IsImplicit)
                         return ConvertNullableValue(inner, target);
                     if (TryWidenIntToBitVec(inner, target, out var widened))
@@ -3703,6 +3713,15 @@ internal sealed partial class CfgSsaLowerer
                 SpecialType.System_UInt32 or SpecialType.System_UInt64 ||
             containing?.ToDisplayString() == "System.Math")
         {
+            if (method.Name == "Sign" && inv.Arguments.Length == 1 && IsFloatingPoint(method.Parameters[0].Type) &&
+                ChecksThrowingOperations(emitObligations) && MayBeNaN(inv.Arguments[0].Value))
+            {
+                // Math.Sign(double.NaN) throws ArithmeticException (#149). The model has no NaN yet, so only an
+                // argument that cannot be NaN (a constant, or a value converted from an integer) is accepted.
+                EmitSafetyObligation("Precondition",
+                    $"Math.Sign throws ArithmeticException when its argument is NaN, and '{inv.Arguments[0].Value.Syntax}' may be NaN (NaN is not modelled, so pass a constant or a value converted from an integer)",
+                    loc, gamma, "false");
+            }
             if (TryLowerMathWidthIntrinsic(method, argValues, gamma, loc, emitObligations, out var widthResult))
             {
                 return widthResult;
@@ -4847,7 +4866,8 @@ internal sealed partial class CfgSsaLowerer
         out SmtTypedTerm converted)
     {
         converted = default!;
-        if (target.TypeKind != TypeKind.Enum && TryLowerRealToIntegral(inner, target, isChecked, gamma, loc, out converted))
+        // A real to an enum converts to the enum's underlying type, with the same checks (#149).
+        if (TryLowerRealToIntegral(inner, target, isChecked, gamma, loc, out converted))
         {
             return true;
         }

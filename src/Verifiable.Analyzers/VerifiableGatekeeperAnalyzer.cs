@@ -111,6 +111,8 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
                 $"{prop.Type.ToDisplayString()}"));
         }
 
+        ReportUnmodelledNumeric(context.ReportDiagnostic, prop.Type, loc, isCandidate);
+
         if (VerifiableSymbolHelpers.IsMutableCollectionType(prop.Type, out var colDisplay))
         {
             context.ReportDiagnostic(VerifiableDescriptors.CreateScoped(
@@ -167,6 +169,8 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
                 ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER006_DelegateType"),
                 $"{field.Type.ToDisplayString()}"));
         }
+
+        ReportUnmodelledNumeric(context.ReportDiagnostic, field.Type, loc, isCandidate);
 
         if (VerifiableSymbolHelpers.IsMutableCollectionType(field.Type, out var colDisplay))
         {
@@ -225,6 +229,8 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
                 method.ReturnType.ToDisplayString()));
         }
 
+        ReportUnmodelledNumeric(context.ReportDiagnostic, method.ReturnType, loc, isCandidate);
+
         foreach (var param in method.Parameters)
         {
             var paramLoc = param.Locations.FirstOrDefault() ?? loc;
@@ -247,6 +253,8 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
                     ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER006_DelegateType"),
                     $"{param.Type.ToDisplayString()}"));
             }
+
+            ReportUnmodelledNumeric(context.ReportDiagnostic, param.Type, paramLoc, isCandidate);
     
             if (VerifiableSymbolHelpers.IsMutableCollectionType(param.Type, out var paramCol))
             {
@@ -289,7 +297,42 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
             {
                 AnalyzeOperation(context, op, isCandidate);
             }
+
+            // One report per body is enough: every value of such a type in it is mis-modelled the same way.
+            if (block.DescendantsAndSelf().FirstOrDefault(o => IsUnmodelledNumericType(o.Type)) is { } unmodelled)
+            {
+                ReportUnmodelledNumeric(context.ReportDiagnostic, unmodelled.Type, unmodelled.Syntax.GetLocation(), isCandidate);
+            }
         }
+    }
+
+    /// <summary>
+    /// The prover has no model of these numeric types (#149): <c>nint</c>/<c>nuint</c> depend on the platform's width,
+    /// and <c>Int128</c>, <c>UInt128</c>, <c>Half</c> and <c>BigInteger</c> are library structs whose operators it would
+    /// read as plain integer arithmetic. Any use in a <c>[Verifiable]</c> cage is refused rather than mis-modelled.
+    /// </summary>
+    private static bool IsUnmodelledNumericType(ITypeSymbol? type)
+    {
+        if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable &&
+            nullable.TypeArguments.Length == 1)
+        {
+            type = nullable.TypeArguments[0];
+        }
+
+        if (type is null) return false;
+        if (type.SpecialType is SpecialType.System_IntPtr or SpecialType.System_UIntPtr) return true;
+        return type.ToDisplayString() is "System.Int128" or "System.UInt128" or "System.Half" or "System.Numerics.BigInteger";
+    }
+
+    private static void ReportUnmodelledNumeric(Action<Diagnostic> report, ITypeSymbol? type, Location location, bool isCandidate)
+    {
+        if (!IsUnmodelledNumericType(type)) return;
+        report(VerifiableDescriptors.CreateScoped(
+            VerifiableDescriptors.UnverifiedCallOrDynamic,
+            location,
+            isCandidate,
+            ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER006_UnmodelledNumeric"),
+            type!.ToDisplayString()));
     }
 
     private static void AnalyzeOperation(
