@@ -16,7 +16,7 @@ namespace Verifiable.Generators;
 /// so referencing compilations can verify helper predicates, specifications, and invariants across assembly boundaries.
 /// </summary>
 [Generator(LanguageNames.CSharp)]
-public sealed class ContractMetadataGenerator : IIncrementalGenerator
+public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
 {
     internal sealed record ExportedEntry(
         string MemberId,
@@ -25,7 +25,8 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
         string? Description,
         int Order,
         string Tree,
-        string? NotExported = null);
+        string? NotExported = null,
+        string? Field = null);
 
     /// <summary>What a contract that could not be exported is, which decides how it is reported (#101, #104).</summary>
     internal enum ProblemKind
@@ -147,10 +148,10 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
     internal static string? Format(IEnumerable<ExportedEntry> entries)
     {
         var all = new List<ExportedEntry>();
-        var seen = new HashSet<(string MemberId, string Kind, string Expression, string? NotExported)>();
+        var seen = new HashSet<(string MemberId, string Kind, string Expression, string? NotExported, string? Field)>();
         foreach (var entry in entries)
         {
-            if (seen.Add((entry.MemberId, entry.Kind, entry.Expression, entry.NotExported)))
+            if (seen.Add((entry.MemberId, entry.Kind, entry.Expression, entry.NotExported, entry.Field)))
             {
                 all.Add(entry);
             }
@@ -166,6 +167,8 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
             var c = StringComparer.Ordinal.Compare(a.MemberId, b.MemberId);
             if (c != 0) return c;
             c = StringComparer.Ordinal.Compare(a.Kind, b.Kind);
+            if (c != 0) return c;
+            c = StringComparer.Ordinal.Compare(a.Field, b.Field);
             if (c != 0) return c;
             c = a.Order.CompareTo(b.Order);
             if (c != 0) return c;
@@ -192,6 +195,10 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
             if (entry.NotExported is not null)
             {
                 sb.Append(", NotExported = ").Append(TypeRefHelper.EscapeStringLiteral(entry.NotExported));
+            }
+            if (entry.Field is not null)
+            {
+                sb.Append(", Field = ").Append(TypeRefHelper.EscapeStringLiteral(entry.Field));
             }
             sb.AppendLine(")]");
         }
@@ -268,7 +275,11 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
                 return ExtractResult.Empty;
             }
 
-            return ExtractTypeRuleEntries(model, td, type, allowInternal);
+            var rules = ExtractTypeRuleEntries(model, td, type, allowInternal);
+            var construction = ExtractConstructionEntries(model, td, type, allowInternal);
+            return construction.IsDefaultOrEmpty
+                ? rules
+                : new ExtractResult(rules.Entries.AddRange(construction), rules.Problems);
         }
 
         return ExtractResult.Empty;

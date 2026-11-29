@@ -144,9 +144,10 @@ public class CrossAssemblyComputedPropertyTests
     [Fact]
     public async Task PositionalAndAutoProperties_AreStillStoredFields()
     {
-        AssertProved(await ProveAsync("new T(3).Value == 3"));
-        AssertProved(await ProveAsync("new T(3) with { Value = 4 } == new T(4)"));
-        AssertProved(await ProveAsync("new Pt(1, 2).Y == 2"));
+        // A stored field reads the same value each time. (What `new T(3)` sets Value to is another question: this
+        // library is not [Verifiable], so it exports no construction projection and the value is unknown, #114.)
+        AssertProved(await ProveAsync("t.Value != 3 || t.Value * 3 == 9", "T t"));
+        AssertProved(await ProveAsync("p.Y != 2 || p.Y + p.Y == 4", "Pt p"));
         AssertProved(await ProveAsync("new Auto { X = 3 }.X == 3"));
         AssertProved(await ProveAsync("new Auto { Y = 3 }.Y == 3"));
     }
