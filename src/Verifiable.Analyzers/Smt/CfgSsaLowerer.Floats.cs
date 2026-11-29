@@ -19,22 +19,21 @@ namespace Verifiable.Analyzers.Smt;
 /// IEEE comparisons (false when either side is NaN; <c>-0.0 == 0.0</c>).
 /// </para>
 /// <para>
-/// <c>decimal</c> stays an exact rational, but the result of <c>+ - * /</c> is not the exact result: .NET rounds it to
-/// what 96 bits and a scale of at most 28 hold (so <c>1e-20m * 1e-20m</c> is <c>0m</c>, <c>1m / 3m * 3m</c> is not
-/// <c>1m</c>). That rounding is a function of the exact result, one per operation kind, about which only facts that
-/// hold for every real value are stated: the sign is kept or the result is zero, the error is within half a unit in the
-/// 28th decimal place plus a relative 1e-28, an operand (a decimal, so a point of the grid) is never crossed, and a sum
-/// or difference smaller than 7.92 in size is exact. The same exact result always rounds the same way, so a contract
-/// that repeats the code's expression still matches it.
+/// <c>decimal</c> stays an exact rational, but the result of <c>*</c> and <c>/</c> is not the exact result: .NET rounds
+/// it to what 96 bits and a scale of at most 28 hold (so <c>1e-20m * 1e-20m</c> is <c>0m</c>, and <c>1m / 3m * 3m</c> is
+/// not <c>1m</c>). A product of decimals of known size and scale (literals, converted integers) that certainly fits is
+/// exact. Otherwise the result is a function of the exact result, one per operation, about which only facts that hold
+/// for every real value are stated: rounding is monotone (for two results of one operation, and against every decimal,
+/// since a decimal is a point of every coarser grid), so the result never crosses zero, an operand or an integer (it
+/// lies between the floor and the ceiling of the exact result). The same exact result always rounds the same way, so a
+/// contract that repeats the code's expression still matches it. Bounds on the size of the error are not stated: they
+/// made Z3 far slower and were rarely needed. <c>+</c> and <c>-</c> stay exact, which is wrong only when the result
+/// needs more than 28-29 significant digits (see docs/trusted-core.md).
 /// </para>
 /// </remarks>
 internal sealed partial class CfgSsaLowerer
 {
-    /// <summary>2^96 / 10^28: below this, every decimal with at most 28 decimal places is exact at scale 28.</summary>
-    private const string DecimalExactBelow = "(/ 79228162514264337593543950336.0 10000000000000000000000000000.0)";
-
     private const string DecimalHalfUlp28 = "(/ 1.0 20000000000000000000000000000.0)";
-    private const string DecimalRelativeError = "(/ 1.0 10000000000000000000000000000.0)";
 
     private readonly HashSet<string> _statedFacts = new(StringComparer.Ordinal);
 
@@ -96,25 +95,84 @@ internal sealed partial class CfgSsaLowerer
 
     // ---- decimal rounding ----------------------------------------------------------------------------------------
 
-    /// <summary>The result of a decimal <c>+ - * /</c>: the exact result, rounded as .NET rounds it (see the remarks).</summary>
+    /// <summary>
+    /// The result of a decimal <c>*</c> or <c>/</c>: the exact result when it certainly fits (see
+    /// <see cref="TryGetDecimalShape"/>), else the exact result rounded as .NET rounds it (see the remarks).
+    /// </summary>
     private string DecimalResult(BinaryOperatorKind kind, string l, string r, Location loc)
     {
-        var (function, op) = kind switch
+        var exact = kind == BinaryOperatorKind.Multiply ? $"(* {l} {r})" : $"(/ {l} {r})";
+        if (kind == BinaryOperatorKind.Multiply &&
+            TryGetDecimalShape(l, out var ls, out var lb) && TryGetDecimalShape(r, out var rs, out var rb) &&
+            ls + rs <= 28 && lb * rb * BigInteger.Pow(10, ls + rs) < (BigInteger.One << 96))
         {
-            BinaryOperatorKind.Add => ("ver-dec-add", "+"),
-            BinaryOperatorKind.Subtract => ("ver-dec-add", "-"),
-            BinaryOperatorKind.Multiply => ("ver-dec-mul", "*"),
-            _ => ("ver-dec-div", "/"),
-        };
-        var exact = $"({op} {l} {r})";
-        return DecimalRounded(function, exact, new[] { l, r }, exactWhenSmall: kind is BinaryOperatorKind.Add or BinaryOperatorKind.Subtract, loc);
+            // The product has at most ls + rs decimal places, and at that scale its digits fit 96 bits: it is exact.
+            RecordDecimalShape(exact, ls + rs, lb * rb);
+            return exact;
+        }
+        return DecimalRounded(kind == BinaryOperatorKind.Multiply ? "ver-dec-mul" : "ver-dec-div", exact, new[] { l, r }, loc);
     }
+
+    /// <summary>
+    /// What is known of a decimal term without the solver: at most <c>Scale</c> decimal places, and at most <c>Bound</c>
+    /// in size. Known for literals, converted integers, and the exact + - * of those.
+    /// </summary>
+    private readonly Dictionary<string, (int Scale, BigInteger Bound)> _decimalShapes = new(StringComparer.Ordinal);
+
+    private bool TryGetDecimalShape(string term, out int scale, out BigInteger bound)
+    {
+        if (_decimalShapes.TryGetValue(term, out var shape))
+        {
+            (scale, bound) = shape;
+            return true;
+        }
+        scale = 0;
+        bound = BigInteger.Zero;
+        return false;
+    }
+
+    private void RecordDecimalShape(string term, int scale, BigInteger bound)
+    {
+        if (scale <= 28)
+            _decimalShapes[term] = (scale, bound);
+    }
+
+    /// <summary>A decimal constant: its scale, and its size rounded up.</summary>
+    private void RecordDecimalLiteralShape(string term, decimal value)
+    {
+        var scale = (decimal.GetBits(value)[3] >> 16) & 0xFF;
+        RecordDecimalShape(term, scale, new BigInteger(decimal.Ceiling(Math.Abs(value))));
+    }
+
+    /// <summary>An integer of <paramref name="source"/>'s type converted to decimal: scale 0, within the type's range.</summary>
+    private void RecordConvertedIntegerShape(string term, ITypeSymbol source)
+    {
+        if (TryGetIntegralBounds(source, out var min, out var max, out _, out _))
+            RecordDecimalShape(term, 0, BigInteger.Max(BigInteger.Abs(min), BigInteger.Abs(max)));
+    }
+
+    /// <summary>The exact sum or difference of two decimals of known shape has a known shape too.</summary>
+    private void RecordDecimalSumShape(string l, string r, string exact)
+    {
+        if (TryGetDecimalShape(l, out var ls, out var lb) && TryGetDecimalShape(r, out var rs, out var rb))
+            RecordDecimalShape(exact, Math.Max(ls, rs), lb + rb);
+    }
+
+    /// <summary>Records that <paramref name="derived"/> holds the same decimal as <paramref name="source"/> (an SSA name bound to it, a negation).</summary>
+    private void PropagateDecimalShape(string source, string derived)
+    {
+        if (TryGetDecimalShape(source, out var scale, out var bound))
+            _decimalShapes[derived] = (scale, bound);
+    }
+
+    /// <summary>The rounded results made so far, by rounding function: their exact value and their term.</summary>
+    private readonly Dictionary<string, List<(string Exact, string Rounded)>> _roundedTerms = new(StringComparer.Ordinal);
 
     /// <summary>
     /// <c>(function exact)</c>, with the facts every real rounding satisfies (stated once per exact term, outside
     /// quantifiers; inside one the value is just the unknown rounding).
     /// </summary>
-    private string DecimalRounded(string function, string exact, IReadOnlyList<string> gridPoints, bool exactWhenSmall, Location loc)
+    private string DecimalRounded(string function, string exact, IReadOnlyList<string> gridPoints, Location loc)
     {
         DeclareOnce($"(declare-fun {function} (Real) Real)");
         var rounded = $"({function} {exact})";
@@ -123,25 +181,30 @@ internal sealed partial class CfgSsaLowerer
             return rounded;
         }
 
-        var size = $"(ite (>= {exact} 0.0) {exact} (- {exact}))";
-        var error = $"(+ {DecimalHalfUlp28} (* {DecimalRelativeError} {size}))";
-        var facts = new List<string>
-        {
-            $"(<= (- {exact} {error}) {rounded})",
-            $"(<= {rounded} (+ {exact} {error}))",
-        };
+        var facts = new List<string>();
         // Rounding is monotone and a decimal value is a point of every coarser grid, so the result never crosses a decimal.
         foreach (var point in new[] { "0.0" }.Concat(gridPoints).Distinct(StringComparer.Ordinal))
         {
             facts.Add($"(=> (<= {exact} {point}) (<= {rounded} {point}))");
             facts.Add($"(=> (>= {exact} {point}) (>= {rounded} {point}))");
         }
-        if (exactWhenSmall)
+        // Integers are decimals (at scale 0, below 2^96), so the result never crosses one either: it lies between the
+        // floor and the ceiling of the exact result (which makes an integer result exact). Beyond 2^96 the operation
+        // throws, so what is said of the result there does not matter.
+        facts.Add($"(<= (to_real (to_int {exact})) {rounded})");
+        facts.Add($"(<= {rounded} (- (to_real (to_int (- {exact})))))");
+        // Monotone: a larger exact result never rounds to a smaller one (for the other results of the same operation).
+        if (!_roundedTerms.TryGetValue(function, out var earlier))
         {
-            // Both operands have at most 28 decimal places, so the exact sum does; below 2^96 / 10^28 it fits at scale 28.
-            facts.Add($"(=> (< {size} {DecimalExactBelow}) (= {rounded} {exact}))");
+            earlier = new List<(string, string)>();
+            _roundedTerms[function] = earlier;
         }
-
+        foreach (var (otherExact, otherRounded) in earlier.Take(16))
+        {
+            facts.Add($"(=> (<= {exact} {otherExact}) (<= {rounded} {otherRounded}))");
+            facts.Add($"(=> (<= {otherExact} {exact}) (<= {otherRounded} {rounded}))");
+        }
+        earlier.Add((exact, rounded));
         AddAssertion($"(and {string.Join(" ", facts)})", "DecimalRounding", $"decimal rounding of {exact}", loc);
         return rounded;
     }
@@ -185,7 +248,7 @@ internal sealed partial class CfgSsaLowerer
                 var finite = $"(and (fp.lt {x} {limit}) (fp.gt {x} (fp.neg {limit})))";
                 AddAssertion(
                     $"(=> {finite} (and (<= (- {exact} {error}) {result}) (<= {result} (+ {exact} {error})) " +
-                    $"(=> (fp.isPositive {x}) (>= {result} 0.0)) (=> (fp.isNegative {x}) (<= {result} 0.0))))",
+                    $"(=> (fp.isPositive {x}) (>= {result} 0.0)) (=> (fp.isNegative {x}) (<= {result} 0.0)) (=> (fp.isZero {x}) (= {result} 0.0))))",
                     "DecimalRounding", $"(decimal) of {x}", loc);
             }
             converted = new SmtTypedTerm(result, target);
@@ -215,6 +278,25 @@ internal sealed partial class CfgSsaLowerer
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// An integer converted to double or float, rounded to nearest. An Int-sorted value goes through the bit-vector of its
+    /// type (see <c>ToBitVec</c>): Z3 decides the conversion from bits far more easily than from an Int.
+    /// </summary>
+    private bool TryLowerIntegralToFloat(SmtTypedTerm inner, ITypeSymbol target, out SmtTypedTerm converted)
+    {
+        converted = default!;
+        var dstSort = _types.GetSort(target);
+        if (!SmtFloat.IsFloatSort(dstSort) || _types.GetSort(inner.Type) != "Int" ||
+            !TryGetIntegralBounds(inner.Type, out var min, out var max, out var bits, out var signed))
+            return false;
+
+        var width = Math.Max(bits, 32);
+        var bv = ToBitVec(inner.Term, width, min, max);
+        var toFp = signed ? SmtFloat.ToFp(dstSort) : SmtFloat.ToFp(dstSort).Replace("to_fp", "to_fp_unsigned");
+        converted = new SmtTypedTerm($"({toFp} {SmtFloat.Rne} {bv})", target);
+        return true;
     }
 
     /// <summary>

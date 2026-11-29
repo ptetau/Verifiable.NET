@@ -29,11 +29,7 @@ internal sealed partial class CfgSsaLowerer
     private readonly Dictionary<string, SumFunctionInfo> _sumFunctions = new(StringComparer.Ordinal);
 
     /// <summary>A sum function: its declaration, its one-step definition over the parameter names, and its extra parameters.</summary>
-    private sealed record SumFunctionInfo(string Name, string Declaration, string Unfolding, string[] ParamNames, bool BvIndex)
-    {
-        /// <summary>For a decimal sum: the rounding function of each step, the exact step, the sum before it and the term.</summary>
-        public (string Function, string ExactStep, string Previous, string Term)? Rounding { get; init; }
-    }
+    private sealed record SumFunctionInfo(string Name, string Declaration, string Unfolding, string[] ParamNames, bool BvIndex);
 
     /// <summary>
     /// Sum functions by the shape of their term with the sequences it reads taken out, each with those sequences. Two
@@ -122,12 +118,10 @@ internal sealed partial class CfgSsaLowerer
         var args = string.Concat(extra.Select(p => " " + p.Argument));
 
         var width = resultType.SpecialType == SpecialType.System_Int32 ? 32 : 64;
-        // A decimal sum adds with decimal +, which rounds (#143): its value rounds each step as a loop `total += term`
-        // does, and the exact sum, for the overflow check, is a second function.
-        var valueFn = SumFunction(valueSort, converted.Term, idxVar, idxSort, extra, isDecimal ? "ver-dec-add" : null);
+        var valueFn = SumFunction(valueSort, converted.Term, idxVar, idxSort, extra);
         var exactFn = valueIsBv
             ? SumFunction($"(_ BitVec {2 * width})", $"((_ sign_extend {width}) {converted.Term})", idxVar, idxSort, extra)
-            : isDecimal ? SumFunction(valueSort, converted.Term, idxVar, idxSort, extra) : valueFn;
+            : valueFn;
         var termReads = SumTermReads(idxVar, reads);
         _sumTermReads[valueFn] = termReads;
         _sumTermReads[exactFn] = termReads;
@@ -270,7 +264,7 @@ internal sealed partial class CfgSsaLowerer
     /// The sum function for this term, declared once per distinct definition: an uninterpreted function whose meaning is
     /// given by unfolding instances (<see cref="EmitSumUnfolding"/>) of <c>f(s, e) = e &lt;= s ? 0 : f(s, e - 1) + term(e - 1)</c>.
     /// </summary>
-    private string SumFunction(string sort, string termAtIndex, string idxVar, string idxSort, IReadOnlyList<SumParam> extra, string? roundWith = null)
+    private string SumFunction(string sort, string termAtIndex, string idxVar, string idxSort, IReadOnlyList<SumParam> extra)
     {
         var bvIndex = idxSort != "Int";
         var empty = bvIndex ? $"(bvsle {SumEndParam} {SumStartParam})" : $"(<= {SumEndParam} {SumStartParam})";
@@ -286,26 +280,16 @@ internal sealed partial class CfgSsaLowerer
         var paramDecls = string.Concat(extra.Select(p => $" ({p.Name} {p.Sort})"));
         var paramNames = string.Concat(extra.Select(p => " " + p.Name));
 
-        var key = $"{sort}|{idxSort}|{paramDecls}|{termAtLast}|{roundWith}";
+        var key = $"{sort}|{idxSort}|{paramDecls}|{termAtLast}";
         if (!_sumFunctions.TryGetValue(key, out var fn))
         {
             var name = $"ver-sum-{++_sumFunctionCounter}";
             var declaration = $"(declare-fun {name} ({idxSort} {idxSort}{string.Concat(extra.Select(p => " " + p.Sort))}) {sort})";
-            var previousSum = $"({name} {SumStartParam} {previous}{paramNames})";
-            var step = $"({add} {previousSum} {termAtLast})";
             var unfolding =
                 $"(= ({name} {SumStartParam} {SumEndParam}{paramNames}) " +
-                $"(ite {empty} {zero} {(roundWith is null ? step : $"({roundWith} {step})")}))";
-            fn = new SumFunctionInfo(name, declaration, unfolding, extra.Select(p => p.Name).ToArray(), bvIndex)
-            {
-                Rounding = roundWith is null ? null : (roundWith, step, previousSum, termAtLast),
-            };
+                $"(ite {empty} {zero} ({add} ({name} {SumStartParam} {previous}{paramNames}) {termAtLast})))";
+            fn = new SumFunctionInfo(name, declaration, unfolding, extra.Select(p => p.Name).ToArray(), bvIndex);
             _sumFunctions[key] = fn;
-        }
-
-        if (roundWith is not null)
-        {
-            DeclareOnce($"(declare-fun {roundWith} (Real) Real)");
         }
 
         // A rolled-back attempt (see EmitSequenceElementAssumptions) may have dropped the declaration: declare it again.
@@ -349,12 +333,6 @@ internal sealed partial class CfgSsaLowerer
                 if (_emittedSumUnfoldings.Add(instance))
                 {
                     AddAssertion(instance, "SumUnfolding", "Spec.Sum, one step of its definition", loc);
-                    if (fn.Rounding is { } rounding)
-                    {
-                        // The rounding of this step, with the facts any decimal + has (the sum so far and the term are decimals).
-                        string At(string e) => $"(let (({SumStartParam} {start}) ({SumEndParam} {at}){bindings}) {e})";
-                        DecimalRounded(rounding.Function, At(rounding.ExactStep), new[] { At(rounding.Previous), At(rounding.Term) }, exactWhenSmall: true, loc);
-                    }
                     // The term this instance adds reads elements at at - 1: each is a value of its type, with its rules.
                     if (_sumTermReads.TryGetValue(function, out var reads))
                     {

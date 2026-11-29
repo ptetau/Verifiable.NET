@@ -1878,6 +1878,8 @@ internal sealed partial class CfgSsaLowerer
                             : _translator.ConvertTo(unwrapped, target);
                     }
 
+                    if (TryLowerIntegralToFloat(inner, target, out var intToFloat))
+                        return intToFloat;
                     // (decimal)d throws for NaN, an infinity and a value beyond decimal.MaxValue (#149), and rounds; (double)m rounds.
                     if (TryLowerFloatDecimalConversion(inner, target, conv.Syntax.ToString(), gamma, conv.Syntax.GetLocation(), emitObligations, out var floatDecimal))
                         return floatDecimal;
@@ -1885,7 +1887,10 @@ internal sealed partial class CfgSsaLowerer
                         return ConvertNullableValue(inner, target);
                     if (TryWidenIntToBitVec(inner, target, out var widened))
                         return widened;
-                    return _translator.ConvertTo(inner, target);
+                    var plainConverted = _translator.ConvertTo(inner, target);
+                    if (target.SpecialType == SpecialType.System_Decimal && inner.Type.TypeKind != TypeKind.Enum)
+                        RecordConvertedIntegerShape(plainConverted.Term, inner.Type);
+                    return plainConverted;
                 }
                 return inner;
 
@@ -2032,6 +2037,8 @@ internal sealed partial class CfgSsaLowerer
                         if (ChecksThrowingOperations(emitObligations))
                             EmitIntOverflowObligation("Negate", negated, negRange, gamma, un.Syntax.GetLocation(), uOp.Term);
                     }
+                    if (sort == "Real")
+                        PropagateDecimalShape(uOp.Term, $"(- {uOp.Term})");
                     return new SmtTypedTerm($"(- {uOp.Term})", uOp.Type);
                 }
                 if (un.OperatorKind == UnaryOperatorKind.Plus)
@@ -2269,7 +2276,11 @@ internal sealed partial class CfgSsaLowerer
         if (val is ulong ulv)
             return new SmtTypedTerm(ulv.ToString(CultureInfo.InvariantCulture), type);
         if (val is decimal dv)
-            return new SmtTypedTerm(ContractExpressionTranslator.FormatDecimalLiteral(dv), type);
+        {
+            var decTerm = ContractExpressionTranslator.FormatDecimalLiteral(dv);
+            RecordDecimalLiteralShape(decTerm, dv);
+            return new SmtTypedTerm(decTerm, type);
+        }
         if (val is not (bool or string or char) && type.TypeKind != TypeKind.Enum && SmtFloat.IsFloatSort(_types.GetSort(type)))
         {
             // A constant of type double or float: its exact bits (a float constant stays a float).
@@ -2416,10 +2427,13 @@ internal sealed partial class CfgSsaLowerer
                 EmitSafetyObligation("DivisionByZero", "Divisor must be non-zero", loc, gamma, $"(not (= {rTerm} 0.0))");
         }
 
-        if (sort == "Real" && unified.SpecialType == SpecialType.System_Decimal &&
-            kind is BinaryOperatorKind.Add or BinaryOperatorKind.Subtract or BinaryOperatorKind.Multiply or BinaryOperatorKind.Divide)
+        if (sort == "Real" && unified.SpecialType == SpecialType.System_Decimal)
         {
-            return new SmtTypedTerm(DecimalResult(kind, lTerm, rTerm, loc), resultType);
+            // decimal * and / round (#143); + and - are exact here (see DecimalResult and docs/trusted-core.md).
+            if (kind is BinaryOperatorKind.Multiply or BinaryOperatorKind.Divide)
+                return new SmtTypedTerm(DecimalResult(kind, lTerm, rTerm, loc), resultType);
+            if (kind is BinaryOperatorKind.Add or BinaryOperatorKind.Subtract)
+                RecordDecimalSumShape(lTerm, rTerm, $"({(kind == BinaryOperatorKind.Add ? "+" : "-")} {lTerm} {rTerm})");
         }
 
         return kind switch
@@ -4912,6 +4926,8 @@ internal sealed partial class CfgSsaLowerer
         {
             AddAssertion($"(= {name} {value.Term})", "SsaBinding", name, Location.None);
             PropagateBitVecOrigin(value.Term, name);
+            if (sort == "Real")
+                PropagateDecimalShape(value.Term, name);
         }
         return new SmtTypedTerm(name, value.Type);
     }

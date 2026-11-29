@@ -1,6 +1,7 @@
 // decimal holds 28-29 significant digits: 10000000000m + 0.0000000000000000000000000001m needs 39, and rounds back to 10000000000m.
 // @expect: rejected
 // @witness: Corpus.Arithmetic.R3DecimalAbsorb.Grow(10000000000m, 0.0000000000000000000000000001m)
+// @known-bug: decimal + and - are modeled as exact; only * and / round (#143 fixed the underflow of * and the rounding of /).
 using Verifiable.Contracts;
 
 namespace Corpus.Arithmetic;
