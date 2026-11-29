@@ -5274,10 +5274,9 @@ internal sealed partial class CfgSsaLowerer
                 {
                     // A property that is not a stored field runs accessor code the model does not follow, so dropping
                     // the assignment would leave the object as it was (#104 found this for an `init` with a body).
-                    if (!comp.Fields.Any(f => f.Name == mr.Member.Name))
+                    if (StructuralModel.NotStoredFieldAssignmentReason(mr.Member, comp, recv.Type) is { } notStored)
                     {
-                        throw new ContractLoweringException(
-                            $"Assigning '{recv.Type.Name}.{mr.Member.Name}' is not modelled: it is not a stored field, so its accessor's effect is not known. Assign the field it stores, or use a constructor.");
+                        throw new ContractLoweringException(notStored);
                     }
                     // A stored property with a hand-written `set` or `init` body (`init => field = ...`) does not store the
                     // value as written (#131), so the assignment is not a plain store either.

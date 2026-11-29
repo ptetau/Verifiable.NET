@@ -137,6 +137,8 @@ internal sealed class StructuralModel
         _types = types;
     }
 
+    internal SmtTypeSystem Types => _types;
+
     /// <summary>The verdict for <paramref name="type"/> (a generic type is classified as constructed).</summary>
     public StructuralVerdict Classify(INamedTypeSymbol type)
     {
@@ -364,6 +366,12 @@ internal sealed class StructuralModel
             ? null
             : $"'with' assigning '{owner.Name}.{member.Name}' is not modelled: it is not a stored field, so its accessor's effect is not known. Construct the new value instead.";
 
+    /// <summary>Why an initializer's assignment to <paramref name="member"/> is dropped by a model that holds stored fields only, or null.</summary>
+    public static string? NotStoredFieldAssignmentReason(ISymbol member, SmtCompositeInfo comp, ITypeSymbol owner) =>
+        comp.Fields.Any(f => f.Name == member.Name)
+            ? null
+            : $"Assigning '{owner.Name}.{member.Name}' is not modelled: it is not a stored field, so its accessor's effect is not known. Assign the field it stores, or use a constructor.";
+
     internal OperationVerdict ComputeConstruct(INamedTypeSymbol type)
     {
         if (CalendarArithmetic.Classify(type) != CalendarTypeKind.None)
@@ -391,7 +399,11 @@ internal sealed class StructuralModel
             return OperationVerdict.Refused($"Type '{type.Name}' is not modeled as an SMT composite.");
         }
 
-        var constructors = type.InstanceConstructors.Where(c => !c.IsStatic).ToList();
+        // A record's copy constructor (the compiler's or its own) is run by `with`, and a `new` outside the record cannot call it.
+        var constructors = type.InstanceConstructors
+            .Where(c => !c.IsStatic && !(type.IsRecord && c.Parameters.Length == 1 &&
+                                         SymbolEqualityComparer.Default.Equals(c.Parameters[0].Type, type)))
+            .ToList();
         if (constructors.Count == 0)
         {
             return OperationVerdict.Modelled;
