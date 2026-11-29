@@ -234,7 +234,7 @@ public class CrossAssemblyUnexportedRuleTests
     public async Task TypeAliasWithUnwritableStaticField_WithIsRefused()
     {
         var diags = await AnalyzeAsync("""
-                public static Level Use(Level l) => l with { Value = 0 };
+                public static Level Use(Level l) => l with { };
             """);
         AssertRefused(diags, "Level with { ... }", "Level.IsValid(int)", "`Level.Floor`, which is private");
     }

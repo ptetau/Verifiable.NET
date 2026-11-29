@@ -299,6 +299,31 @@ internal sealed partial class CfgSsaLowerer
     }
 
     /// <summary>
+    /// An instance method assumes <c>this</c> keeps its type's validity rules (see <c>LowerCore</c>), so the receiver of a
+    /// call must, like an argument (#145). A constructor's receiver is the object being built, which is not assumed
+    /// valid, and a compiler-written member (a record's <c>Equals</c>, <c>ToString</c>) assumes nothing.
+    /// </summary>
+    private void EmitReceiverValidityObligations(IMethodSymbol method, SmtTypedTerm? receiver, string gamma, Location loc)
+    {
+        if (receiver is null || method.IsStatic || method.MethodKind == MethodKind.Constructor ||
+            method.IsImplicitlyDeclared || IsFrameworkMethod(method) || !HasValidityRule(receiver.Type))
+        {
+            return;
+        }
+
+        var prev = _validityBoundary;
+        _validityBoundary = $"receiver of '{method.ContainingType?.Name}.{method.Name}'";
+        try
+        {
+            EmitValueInvariantObligations(receiver, gamma, loc);
+        }
+        finally
+        {
+            _validityBoundary = prev;
+        }
+    }
+
+    /// <summary>
     /// A constructor call is a call: its <c>Spec.Requires</c> must hold, and an explicit constructor body
     /// assumes its parameters are valid like any method.
     /// </summary>

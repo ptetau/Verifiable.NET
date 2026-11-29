@@ -1,0 +1,160 @@
+using System.Linq;
+using System.Threading.Tasks;
+using Microsoft.CodeAnalysis;
+using Verifiable.Analyzers.Smt;
+using Xunit;
+
+namespace Verifiable.Analyzers.Tests;
+
+/// <summary>
+/// A type's rules (TypeAlias <c>IsValid</c>, <c>[Invariant]</c>, closed enums) may be assumed of a value only where every
+/// way that value can be made has been checked against them (#145).
+/// </summary>
+public class TypeRuleSymmetryTests
+{
+    private static async Task<Diagnostic[]> RunAsync(string source)
+    {
+        var diags = await AnalyzerTestHarness.AnalyzeAsync(source, new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer());
+        return diags.ToArray();
+    }
+
+    private static bool Rejected(Diagnostic[] d) => d.Any(x => x.Severity == DiagnosticSeverity.Error || x.Id == "VER106");
+
+    private static bool RejectedWith(Diagnostic[] d, string messagePart) =>
+        d.Any(x => x.Severity == DiagnosticSeverity.Error && x.GetMessage().Contains(messagePart));
+
+    private static string Show(Diagnostic[] d) => string.Join("\n", d.Select(x => x.ToString()));
+
+    private static string Wrap(string body) => $$"""
+        using System.Collections.Immutable;
+        using Verifiable.Contracts;
+
+        namespace Sample;
+
+        [TypeAlias<int>("Positive.")]
+        public readonly partial record struct PosInt
+        {
+            public static bool IsValid(int value) => value > 0;
+
+            public int ReadPos()
+            {
+                Spec.Ensures<int>(r => r > 0, "A valid value is positive.");
+                var v = Value;
+                return v;
+            }
+        }
+
+        [Verifiable]
+        public sealed record Account(int Balance)
+        {
+            [Invariant("A balance is never negative.")]
+            public bool NonNegative() => Balance >= 0;
+
+            public int ReadBalance()
+            {
+                Spec.Ensures<int>(r => r >= 0, "A valid account has a non-negative balance.");
+                var b = Balance;
+                return b;
+            }
+        }
+
+        {{body}}
+        """;
+
+    // ---- 1. Receivers, `new` of a type alias -------------------------------------------------------------------
+
+    [Fact]
+    public async Task InvalidReceiver_OfInstanceMethod_IsRejected()
+    {
+        var d = await RunAsync(Wrap("""
+            [Verifiable]
+            public static class C
+            {
+                public static int Caller(Account a)
+                {
+                    Spec.Ensures<int>(r => r >= 0, "Still non-negative.");
+                    return (a with { Balance = -100 }).ReadBalance();
+                }
+            }
+            """));
+        Assert.True(RejectedWith(d, "[Invariant] Account.NonNegative (receiver of 'Account.ReadBalance')"), Show(d));
+    }
+
+    [Fact]
+    public async Task ValidReceiver_OfInstanceMethod_IsProved()
+    {
+        var d = await RunAsync(Wrap("""
+            [Verifiable]
+            public static class C
+            {
+                public static int Caller(Account a, int x)
+                {
+                    Spec.Requires(x >= 0, "Not negative.");
+                    Spec.Ensures<int>(r => r >= 0, "Still non-negative.");
+                    return (a with { Balance = x }).ReadBalance();
+                }
+            }
+            """));
+        Assert.False(Rejected(d), Show(d));
+    }
+
+    [Fact]
+    public async Task NewTypeAlias_FromUncheckedValue_IsRejected_BecauseTheConstructorThrows()
+    {
+        var d = await RunAsync(Wrap("""
+            [Verifiable]
+            public static class C
+            {
+                public static int Caller(int x)
+                {
+                    Spec.Requires(x >= 0, "Not negative.");
+                    var p = new PosInt(x);
+                    return x;
+                }
+            }
+            """));
+        Assert.True(RejectedWith(d, "'new PosInt(...)' throws unless PosInt.IsValid holds"), Show(d));
+    }
+
+    [Fact]
+    public async Task NewTypeAlias_FromCheckedValue_CallsItsMethod_IsProved()
+    {
+        var d = await RunAsync(Wrap("""
+            [Verifiable]
+            public static class C
+            {
+                public static int Caller(int x)
+                {
+                    Spec.Requires(x > 0, "Positive.");
+                    Spec.Ensures<int>(r => r > 0, "Still positive.");
+                    return new PosInt(x).ReadPos();
+                }
+            }
+            """));
+        Assert.False(Rejected(d), Show(d));
+    }
+
+    [Fact]
+    public async Task ReadUnchecked_OnAnInvalidReceiver_IsRejected()
+    {
+        var d = await RunAsync("""
+            using System;
+            using Verifiable.Contracts;
+
+            namespace Sample;
+
+            [Refined<int>]
+            public readonly partial record struct Slot
+            {
+                public static bool IsValid(int idx) => idx is >= 0 and < 4;
+
+                public int ReadFar(ReadOnlySpan<int> buffer)
+                {
+                    Spec.Requires(buffer.Length >= 4, "Room for every slot.");
+                    return (this with { Value = 1000 }).ReadUnchecked(buffer);
+                }
+            }
+            """);
+        Assert.True(RejectedWith(d, "Slot.IsValid (receiver of 'Slot.ReadUnchecked')"), Show(d));
+    }
+}

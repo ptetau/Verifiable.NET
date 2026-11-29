@@ -3121,6 +3121,21 @@ internal sealed partial class CfgSsaLowerer
 
         var constructed = BindSsaValue("new_" + SmtTypeSystem.SymbolPart(targetType.Name),
             new SmtTypedTerm($"({comp.ConstructorName} {string.Join(" ", args)})", targetType));
+        if (ChecksThrowingOperations(emitObligations) && VerifiableSymbolHelpers.IsConstrainedStruct(targetType) &&
+            objCreate.Constructor is { Parameters.Length: 1 })
+        {
+            // The generated positional constructor throws ArgumentOutOfRangeException unless IsValid holds (#145).
+            var prevBoundary = _validityBoundary;
+            _validityBoundary = $"'new {targetType.Name}(...)' throws unless {targetType.Name}.IsValid holds";
+            try
+            {
+                EmitValueInvariantObligations(constructed, gamma, objCreate.Syntax.GetLocation());
+            }
+            finally
+            {
+                _validityBoundary = prevBoundary;
+            }
+        }
         if (emitObligations && objCreate.Initializer is null && objCreate.Constructor is { } calledCtor && ctorArgs.All(a => a is not null))
         {
             AssumeConstructorEnsuresAtNew(calledCtor, ctorArgs.Select(a => a!).ToList(), constructed, gamma, objCreate.Syntax.GetLocation());
@@ -3858,6 +3873,8 @@ internal sealed partial class CfgSsaLowerer
         }
 
         EmitArgumentValidityObligations(method, args, gamma, loc);
+        // A call inside a contract or an expanded helper body runs in that code, which is checked where it is verified.
+        if (implementationCall) EmitReceiverValidityObligations(method, receiver, gamma, loc);
 
         var calleeRequires = CheckMethodRequires(method, specs, calleeEnv, gamma, loc);
 
