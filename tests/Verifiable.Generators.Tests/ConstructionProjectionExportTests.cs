@@ -122,7 +122,7 @@ public class ConstructionProjectionExportTests
             [Verifiable] public sealed class Logged { public Logged(int x) { Log.Write(x); X = x; } public int X { get; } }
             [Verifiable] public sealed class Branchy { public Branchy(int x) { if (x > 0) X = x; } public int X { get; } }
             [Verifiable] public sealed class Escapes { public Escapes(int x) { X = Twice(this); } public int X { get; } public static int Twice(Escapes e) => 2; }
-            [Verifiable] public sealed class Computed { public Computed(int x) { X = x; } public int X { get; } public int Y { get => X; set { X = value; } } }
+            [Verifiable] public sealed class Computed { public Computed(int x) { X = x; } public int X { get; private set; } public int Y { get => X; set { X = value; } } }
             [Verifiable] public sealed class SetsComputed { public SetsComputed(int x) { Y = x; } public int X { get; private set; } public int Y { get => X; set { X = value; } } }
             """);
 
