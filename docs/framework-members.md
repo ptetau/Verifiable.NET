@@ -1,0 +1,931 @@
+# Framework members that [Verifiable] code may use
+
+Code marked `[Verifiable]` may call only the .NET members in this list. The prover has a model for each one, or it knows the member is safe to treat as an unknown value of its type. Anything that is not listed is refused with `VER006`, and the message names the member.
+
+For each member the table says:
+
+- **Where**: whether it may be used in code, in specifications (`Spec.Requires`, `Spec.Ensures`), or in both. A few members are unknown values to the prover. They are fine in code, but a specification could not say anything useful about them, so they are refused there.
+- **Can throw**: what the member can throw, and what the analyzer then asks you to prove so that it never does. For example, a division asks you to show that the divisor is not zero. "Refused otherwise" means the analyzer does not ask for a proof: it refuses the arguments that would throw.
+- **Condition**: what the arguments must look like at the call. If the call does not meet it, the call is refused (`VER006` or `VER101`).
+
+The documentation ID of each member (the form .NET uses in its XML documentation) is kept in a comment in the first column, so you can search for it in this file.
+
+This file is generated from the manifest (`src/Verifiable.Analyzers/Bcl/BclManifest.Data.cs`) by `BclDocsTests`. Do not edit it by hand. A test fails when it is out of date. To update it after a change to the manifest:
+
+```
+VERIFIABLE_UPDATE_SNAPSHOTS=1 dotnet test tests/Verifiable.Analyzers.Tests -c Release --filter FullyQualifiedName~BclDocsTests
+```
+
+The manifest lists 592 members.
+
+## System
+
+### Boolean
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `FalseString` <!-- F:System.Boolean.FalseString --> | code only | nothing | none |
+| `TrueString` <!-- F:System.Boolean.TrueString --> | code only | nothing | none |
+| `new Boolean()` <!-- M:System.Boolean.#ctor --> | code and specifications | nothing | none |
+
+### Byte
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `new Byte()` <!-- M:System.Byte.#ctor --> | code and specifications | nothing | none |
+
+### Char
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `IsDigit(char)` <!-- M:System.Char.IsDigit(System.Char) --> | code only | nothing | none |
+| `IsLetter(char)` <!-- M:System.Char.IsLetter(System.Char) --> | code only | nothing | none |
+| `IsWhiteSpace(char)` <!-- M:System.Char.IsWhiteSpace(System.Char) --> | code only | nothing | none |
+| `ToString()` <!-- M:System.Char.ToString --> | code and specifications | nothing | none |
+| `new Char()` <!-- M:System.Char.#ctor --> | code and specifications | nothing | none |
+
+### DateOnly
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `AddDays(int)` <!-- M:System.DateOnly.AddDays(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `CompareTo(DateOnly)` <!-- M:System.DateOnly.CompareTo(System.DateOnly) --> | code and specifications | nothing | none |
+| `CompareTo(object)` <!-- M:System.DateOnly.CompareTo(System.Object) --> | code and specifications | `ArgumentException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The argument must be a value of the same type or of another known type, or null, not one typed object |
+| `DayNumber` <!-- P:System.DateOnly.DayNumber --> | code and specifications | nothing | none |
+| `DayOfWeek` <!-- P:System.DateOnly.DayOfWeek --> | code and specifications | nothing | none |
+| `Equals(DateOnly)` <!-- M:System.DateOnly.Equals(System.DateOnly) --> | code and specifications | nothing | none |
+| `Equals(object)` <!-- M:System.DateOnly.Equals(System.Object) --> | code and specifications | nothing | The argument must be a value of the same type or of another known type, or null, not one typed object |
+| `FromDayNumber(int)` <!-- M:System.DateOnly.FromDayNumber(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `MaxValue` <!-- P:System.DateOnly.MaxValue --> | code and specifications | nothing | none |
+| `MinValue` <!-- P:System.DateOnly.MinValue --> | code and specifications | nothing | none |
+| `new DateOnly()` <!-- M:System.DateOnly.#ctor --> | code and specifications | nothing | none |
+| `new DateOnly(int, int, int)` <!-- M:System.DateOnly.#ctor(System.Int32,System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The year, month and day must be constants that form a valid date |
+| `operator !=(DateOnly, DateOnly)` <!-- M:System.DateOnly.op_Inequality(System.DateOnly,System.DateOnly) --> | code and specifications | nothing | none |
+| `operator <(DateOnly, DateOnly)` <!-- M:System.DateOnly.op_LessThan(System.DateOnly,System.DateOnly) --> | code and specifications | nothing | none |
+| `operator <=(DateOnly, DateOnly)` <!-- M:System.DateOnly.op_LessThanOrEqual(System.DateOnly,System.DateOnly) --> | code and specifications | nothing | none |
+| `operator ==(DateOnly, DateOnly)` <!-- M:System.DateOnly.op_Equality(System.DateOnly,System.DateOnly) --> | code and specifications | nothing | none |
+| `operator >(DateOnly, DateOnly)` <!-- M:System.DateOnly.op_GreaterThan(System.DateOnly,System.DateOnly) --> | code and specifications | nothing | none |
+| `operator >=(DateOnly, DateOnly)` <!-- M:System.DateOnly.op_GreaterThanOrEqual(System.DateOnly,System.DateOnly) --> | code and specifications | nothing | none |
+
+### DateTime
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Add(TimeSpan)` <!-- M:System.DateTime.Add(System.TimeSpan) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `AddDays(double)` <!-- M:System.DateTime.AddDays(System.Double) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | The offset must be an integral value or an exact finite constant |
+| `AddHours(double)` <!-- M:System.DateTime.AddHours(System.Double) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | The offset must be an integral value or an exact finite constant |
+| `AddMilliseconds(double)` <!-- M:System.DateTime.AddMilliseconds(System.Double) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | The offset must be an integral value or an exact finite constant |
+| `AddMinutes(double)` <!-- M:System.DateTime.AddMinutes(System.Double) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | The offset must be an integral value or an exact finite constant |
+| `AddSeconds(double)` <!-- M:System.DateTime.AddSeconds(System.Double) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | The offset must be an integral value or an exact finite constant |
+| `AddTicks(long)` <!-- M:System.DateTime.AddTicks(System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `CompareTo(DateTime)` <!-- M:System.DateTime.CompareTo(System.DateTime) --> | code and specifications | nothing | none |
+| `CompareTo(object)` <!-- M:System.DateTime.CompareTo(System.Object) --> | code and specifications | `ArgumentException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The argument must be a value of the same type or of another known type, or null, not one typed object |
+| `Date` <!-- P:System.DateTime.Date --> | code and specifications | nothing | none |
+| `DayOfWeek` <!-- P:System.DateTime.DayOfWeek --> | code and specifications | nothing | none |
+| `Equals(DateTime)` <!-- M:System.DateTime.Equals(System.DateTime) --> | code and specifications | nothing | none |
+| `Equals(object)` <!-- M:System.DateTime.Equals(System.Object) --> | code and specifications | nothing | The argument must be a value of the same type or of another known type, or null, not one typed object |
+| `MaxValue` <!-- F:System.DateTime.MaxValue --> | code and specifications | nothing | none |
+| `MinValue` <!-- F:System.DateTime.MinValue --> | code and specifications | nothing | none |
+| `Subtract(DateTime)` <!-- M:System.DateTime.Subtract(System.DateTime) --> | code and specifications | nothing | none |
+| `Subtract(TimeSpan)` <!-- M:System.DateTime.Subtract(System.TimeSpan) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `Ticks` <!-- P:System.DateTime.Ticks --> | code and specifications | nothing | none |
+| `TimeOfDay` <!-- P:System.DateTime.TimeOfDay --> | code and specifications | nothing | none |
+| `UnixEpoch` <!-- F:System.DateTime.UnixEpoch --> | code and specifications | nothing | none |
+| `new DateTime()` <!-- M:System.DateTime.#ctor --> | code and specifications | nothing | none |
+| `new DateTime(int, int, int)` <!-- M:System.DateTime.#ctor(System.Int32,System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The year, month and day must be constants that form a valid date |
+| `new DateTime(int, int, int, int, int, int)` <!-- M:System.DateTime.#ctor(System.Int32,System.Int32,System.Int32,System.Int32,System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | All six arguments must be constants that form a valid date and time |
+| `new DateTime(long)` <!-- M:System.DateTime.#ctor(System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `operator !=(DateTime, DateTime)` <!-- M:System.DateTime.op_Inequality(System.DateTime,System.DateTime) --> | code and specifications | nothing | none |
+| `operator +(DateTime, TimeSpan)` <!-- M:System.DateTime.op_Addition(System.DateTime,System.TimeSpan) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `operator -(DateTime, DateTime)` <!-- M:System.DateTime.op_Subtraction(System.DateTime,System.DateTime) --> | code and specifications | nothing | none |
+| `operator -(DateTime, TimeSpan)` <!-- M:System.DateTime.op_Subtraction(System.DateTime,System.TimeSpan) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `operator <(DateTime, DateTime)` <!-- M:System.DateTime.op_LessThan(System.DateTime,System.DateTime) --> | code and specifications | nothing | none |
+| `operator <=(DateTime, DateTime)` <!-- M:System.DateTime.op_LessThanOrEqual(System.DateTime,System.DateTime) --> | code and specifications | nothing | none |
+| `operator ==(DateTime, DateTime)` <!-- M:System.DateTime.op_Equality(System.DateTime,System.DateTime) --> | code and specifications | nothing | none |
+| `operator >(DateTime, DateTime)` <!-- M:System.DateTime.op_GreaterThan(System.DateTime,System.DateTime) --> | code and specifications | nothing | none |
+| `operator >=(DateTime, DateTime)` <!-- M:System.DateTime.op_GreaterThanOrEqual(System.DateTime,System.DateTime) --> | code and specifications | nothing | none |
+
+### DateTimeOffset
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Add(TimeSpan)` <!-- M:System.DateTimeOffset.Add(System.TimeSpan) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `AddDays(double)` <!-- M:System.DateTimeOffset.AddDays(System.Double) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | The offset must be an integral value or an exact finite constant |
+| `AddHours(double)` <!-- M:System.DateTimeOffset.AddHours(System.Double) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | The offset must be an integral value or an exact finite constant |
+| `AddMilliseconds(double)` <!-- M:System.DateTimeOffset.AddMilliseconds(System.Double) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | The offset must be an integral value or an exact finite constant |
+| `AddMinutes(double)` <!-- M:System.DateTimeOffset.AddMinutes(System.Double) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | The offset must be an integral value or an exact finite constant |
+| `AddSeconds(double)` <!-- M:System.DateTimeOffset.AddSeconds(System.Double) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | The offset must be an integral value or an exact finite constant |
+| `AddTicks(long)` <!-- M:System.DateTimeOffset.AddTicks(System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `CompareTo(DateTimeOffset)` <!-- M:System.DateTimeOffset.CompareTo(System.DateTimeOffset) --> | code and specifications | nothing | none |
+| `DayOfWeek` <!-- P:System.DateTimeOffset.DayOfWeek --> | code and specifications | nothing | none |
+| `Equals(DateTimeOffset)` <!-- M:System.DateTimeOffset.Equals(System.DateTimeOffset) --> | code and specifications | nothing | none |
+| `Equals(object)` <!-- M:System.DateTimeOffset.Equals(System.Object) --> | code and specifications | nothing | The argument must be a value of the same type or of another known type, or null, not one typed object |
+| `MaxValue` <!-- F:System.DateTimeOffset.MaxValue --> | code and specifications | nothing | none |
+| `MinValue` <!-- F:System.DateTimeOffset.MinValue --> | code and specifications | nothing | none |
+| `Offset` <!-- P:System.DateTimeOffset.Offset --> | code and specifications | nothing | none |
+| `Subtract(DateTimeOffset)` <!-- M:System.DateTimeOffset.Subtract(System.DateTimeOffset) --> | code and specifications | nothing | none |
+| `Subtract(TimeSpan)` <!-- M:System.DateTimeOffset.Subtract(System.TimeSpan) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `Ticks` <!-- P:System.DateTimeOffset.Ticks --> | code and specifications | nothing | none |
+| `ToUnixTimeMilliseconds()` <!-- M:System.DateTimeOffset.ToUnixTimeMilliseconds --> | code and specifications | nothing | none |
+| `ToUnixTimeSeconds()` <!-- M:System.DateTimeOffset.ToUnixTimeSeconds --> | code and specifications | nothing | none |
+| `UnixEpoch` <!-- F:System.DateTimeOffset.UnixEpoch --> | code and specifications | nothing | none |
+| `UtcTicks` <!-- P:System.DateTimeOffset.UtcTicks --> | code and specifications | nothing | none |
+| `new DateTimeOffset()` <!-- M:System.DateTimeOffset.#ctor --> | code and specifications | nothing | none |
+| `operator !=(DateTimeOffset, DateTimeOffset)` <!-- M:System.DateTimeOffset.op_Inequality(System.DateTimeOffset,System.DateTimeOffset) --> | code and specifications | nothing | none |
+| `operator +(DateTimeOffset, TimeSpan)` <!-- M:System.DateTimeOffset.op_Addition(System.DateTimeOffset,System.TimeSpan) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `operator -(DateTimeOffset, DateTimeOffset)` <!-- M:System.DateTimeOffset.op_Subtraction(System.DateTimeOffset,System.DateTimeOffset) --> | code and specifications | nothing | none |
+| `operator -(DateTimeOffset, TimeSpan)` <!-- M:System.DateTimeOffset.op_Subtraction(System.DateTimeOffset,System.TimeSpan) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `operator <(DateTimeOffset, DateTimeOffset)` <!-- M:System.DateTimeOffset.op_LessThan(System.DateTimeOffset,System.DateTimeOffset) --> | code and specifications | nothing | none |
+| `operator <=(DateTimeOffset, DateTimeOffset)` <!-- M:System.DateTimeOffset.op_LessThanOrEqual(System.DateTimeOffset,System.DateTimeOffset) --> | code and specifications | nothing | none |
+| `operator ==(DateTimeOffset, DateTimeOffset)` <!-- M:System.DateTimeOffset.op_Equality(System.DateTimeOffset,System.DateTimeOffset) --> | code and specifications | nothing | none |
+| `operator >(DateTimeOffset, DateTimeOffset)` <!-- M:System.DateTimeOffset.op_GreaterThan(System.DateTimeOffset,System.DateTimeOffset) --> | code and specifications | nothing | none |
+| `operator >=(DateTimeOffset, DateTimeOffset)` <!-- M:System.DateTimeOffset.op_GreaterThanOrEqual(System.DateTimeOffset,System.DateTimeOffset) --> | code and specifications | nothing | none |
+
+### Decimal
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Abs(decimal)` <!-- M:System.Decimal.Abs(System.Decimal) --> | code and specifications | nothing | none |
+| `Add(decimal, decimal)` <!-- M:System.Decimal.Add(System.Decimal,System.Decimal) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `Ceiling(decimal)` <!-- M:System.Decimal.Ceiling(System.Decimal) --> | code and specifications | nothing | none |
+| `Clamp(decimal, decimal, decimal)` <!-- M:System.Decimal.Clamp(System.Decimal,System.Decimal,System.Decimal) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
+| `Divide(decimal, decimal)` <!-- M:System.Decimal.Divide(System.Decimal,System.Decimal) --> | code and specifications | `OverflowException`: the result must fit in its type<br>`DivideByZeroException`: the divisor must not be zero | none |
+| `Floor(decimal)` <!-- M:System.Decimal.Floor(System.Decimal) --> | code and specifications | nothing | none |
+| `Max(decimal, decimal)` <!-- M:System.Decimal.Max(System.Decimal,System.Decimal) --> | code and specifications | nothing | none |
+| `Min(decimal, decimal)` <!-- M:System.Decimal.Min(System.Decimal,System.Decimal) --> | code and specifications | nothing | none |
+| `Multiply(decimal, decimal)` <!-- M:System.Decimal.Multiply(System.Decimal,System.Decimal) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `Remainder(decimal, decimal)` <!-- M:System.Decimal.Remainder(System.Decimal,System.Decimal) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero | none |
+| `Round(decimal)` <!-- M:System.Decimal.Round(System.Decimal) --> | code and specifications | nothing | none |
+| `Round(decimal, MidpointRounding)` <!-- M:System.Decimal.Round(System.Decimal,System.MidpointRounding) --> | code and specifications | `ArgumentException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The digits (0..28) and the MidpointRounding mode must be constants |
+| `Round(decimal, int)` <!-- M:System.Decimal.Round(System.Decimal,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The digits argument must be a constant in 0..28 |
+| `Round(decimal, int, MidpointRounding)` <!-- M:System.Decimal.Round(System.Decimal,System.Int32,System.MidpointRounding) --> | code and specifications | `ArgumentOutOfRangeException`: refused otherwise: the analyzer accepts only arguments that cannot throw this<br>`ArgumentException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The digits (0..28) and the MidpointRounding mode must be constants |
+| `Sign(decimal)` <!-- M:System.Decimal.Sign(System.Decimal) --> | code and specifications | nothing | none |
+| `Subtract(decimal, decimal)` <!-- M:System.Decimal.Subtract(System.Decimal,System.Decimal) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `Truncate(decimal)` <!-- M:System.Decimal.Truncate(System.Decimal) --> | code and specifications | nothing | none |
+| `explicit operator byte(decimal)` <!-- M:System.Decimal.op_Explicit(System.Decimal)~System.Byte --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `explicit operator char(decimal)` <!-- M:System.Decimal.op_Explicit(System.Decimal)~System.Char --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `explicit operator decimal(double)` <!-- M:System.Decimal.op_Explicit(System.Double)~System.Decimal --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `explicit operator decimal(float)` <!-- M:System.Decimal.op_Explicit(System.Single)~System.Decimal --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `explicit operator double(decimal)` <!-- M:System.Decimal.op_Explicit(System.Decimal)~System.Double --> | code and specifications | nothing | none |
+| `explicit operator float(decimal)` <!-- M:System.Decimal.op_Explicit(System.Decimal)~System.Single --> | code and specifications | nothing | none |
+| `explicit operator int(decimal)` <!-- M:System.Decimal.op_Explicit(System.Decimal)~System.Int32 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `explicit operator long(decimal)` <!-- M:System.Decimal.op_Explicit(System.Decimal)~System.Int64 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `explicit operator sbyte(decimal)` <!-- M:System.Decimal.op_Explicit(System.Decimal)~System.SByte --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `explicit operator short(decimal)` <!-- M:System.Decimal.op_Explicit(System.Decimal)~System.Int16 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `explicit operator uint(decimal)` <!-- M:System.Decimal.op_Explicit(System.Decimal)~System.UInt32 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `explicit operator ulong(decimal)` <!-- M:System.Decimal.op_Explicit(System.Decimal)~System.UInt64 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `explicit operator ushort(decimal)` <!-- M:System.Decimal.op_Explicit(System.Decimal)~System.UInt16 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `implicit operator decimal(byte)` <!-- M:System.Decimal.op_Implicit(System.Byte)~System.Decimal --> | code and specifications | nothing | none |
+| `implicit operator decimal(char)` <!-- M:System.Decimal.op_Implicit(System.Char)~System.Decimal --> | code and specifications | nothing | none |
+| `implicit operator decimal(int)` <!-- M:System.Decimal.op_Implicit(System.Int32)~System.Decimal --> | code and specifications | nothing | none |
+| `implicit operator decimal(long)` <!-- M:System.Decimal.op_Implicit(System.Int64)~System.Decimal --> | code and specifications | nothing | none |
+| `implicit operator decimal(sbyte)` <!-- M:System.Decimal.op_Implicit(System.SByte)~System.Decimal --> | code and specifications | nothing | none |
+| `implicit operator decimal(short)` <!-- M:System.Decimal.op_Implicit(System.Int16)~System.Decimal --> | code and specifications | nothing | none |
+| `implicit operator decimal(uint)` <!-- M:System.Decimal.op_Implicit(System.UInt32)~System.Decimal --> | code and specifications | nothing | none |
+| `implicit operator decimal(ulong)` <!-- M:System.Decimal.op_Implicit(System.UInt64)~System.Decimal --> | code and specifications | nothing | none |
+| `implicit operator decimal(ushort)` <!-- M:System.Decimal.op_Implicit(System.UInt16)~System.Decimal --> | code and specifications | nothing | none |
+| `new Decimal()` <!-- M:System.Decimal.#ctor --> | code and specifications | nothing | none |
+| `operator !=(decimal, decimal)` <!-- M:System.Decimal.op_Inequality(System.Decimal,System.Decimal) --> | code and specifications | nothing | none |
+| `operator %(decimal, decimal)` <!-- M:System.Decimal.op_Modulus(System.Decimal,System.Decimal) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero | none |
+| `operator *(decimal, decimal)` <!-- M:System.Decimal.op_Multiply(System.Decimal,System.Decimal) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `operator +(decimal)` <!-- M:System.Decimal.op_UnaryPlus(System.Decimal) --> | code and specifications | nothing | none |
+| `operator +(decimal, decimal)` <!-- M:System.Decimal.op_Addition(System.Decimal,System.Decimal) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `operator ++(decimal)` <!-- M:System.Decimal.op_Increment(System.Decimal) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `operator -(decimal)` <!-- M:System.Decimal.op_UnaryNegation(System.Decimal) --> | code and specifications | nothing | none |
+| `operator -(decimal, decimal)` <!-- M:System.Decimal.op_Subtraction(System.Decimal,System.Decimal) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `operator --(decimal)` <!-- M:System.Decimal.op_Decrement(System.Decimal) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `operator /(decimal, decimal)` <!-- M:System.Decimal.op_Division(System.Decimal,System.Decimal) --> | code and specifications | `OverflowException`: the result must fit in its type<br>`DivideByZeroException`: the divisor must not be zero | none |
+| `operator <(decimal, decimal)` <!-- M:System.Decimal.op_LessThan(System.Decimal,System.Decimal) --> | code and specifications | nothing | none |
+| `operator <=(decimal, decimal)` <!-- M:System.Decimal.op_LessThanOrEqual(System.Decimal,System.Decimal) --> | code and specifications | nothing | none |
+| `operator ==(decimal, decimal)` <!-- M:System.Decimal.op_Equality(System.Decimal,System.Decimal) --> | code and specifications | nothing | none |
+| `operator >(decimal, decimal)` <!-- M:System.Decimal.op_GreaterThan(System.Decimal,System.Decimal) --> | code and specifications | nothing | none |
+| `operator >=(decimal, decimal)` <!-- M:System.Decimal.op_GreaterThanOrEqual(System.Decimal,System.Decimal) --> | code and specifications | nothing | none |
+
+### Double
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Abs(double)` <!-- M:System.Double.Abs(System.Double) --> | code and specifications | nothing | none |
+| `Ceiling(double)` <!-- M:System.Double.Ceiling(System.Double) --> | code and specifications | nothing | none |
+| `Clamp(double, double, double)` <!-- M:System.Double.Clamp(System.Double,System.Double,System.Double) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
+| `CompareTo(double)` <!-- M:System.Double.CompareTo(System.Double) --> | code and specifications | nothing | none |
+| `Equals(double)` <!-- M:System.Double.Equals(System.Double) --> | code and specifications | nothing | none |
+| `Floor(double)` <!-- M:System.Double.Floor(System.Double) --> | code and specifications | nothing | none |
+| `FusedMultiplyAdd(double, double, double)` <!-- M:System.Double.FusedMultiplyAdd(System.Double,System.Double,System.Double) --> | code and specifications | nothing | none |
+| `IsFinite(double)` <!-- M:System.Double.IsFinite(System.Double) --> | code and specifications | nothing | none |
+| `IsInfinity(double)` <!-- M:System.Double.IsInfinity(System.Double) --> | code and specifications | nothing | none |
+| `IsNaN(double)` <!-- M:System.Double.IsNaN(System.Double) --> | code and specifications | nothing | none |
+| `IsNegative(double)` <!-- M:System.Double.IsNegative(System.Double) --> | code and specifications | nothing | none |
+| `IsNegativeInfinity(double)` <!-- M:System.Double.IsNegativeInfinity(System.Double) --> | code and specifications | nothing | none |
+| `IsNormal(double)` <!-- M:System.Double.IsNormal(System.Double) --> | code and specifications | nothing | none |
+| `IsPositiveInfinity(double)` <!-- M:System.Double.IsPositiveInfinity(System.Double) --> | code and specifications | nothing | none |
+| `IsSubnormal(double)` <!-- M:System.Double.IsSubnormal(System.Double) --> | code and specifications | nothing | none |
+| `Max(double, double)` <!-- M:System.Double.Max(System.Double,System.Double) --> | code and specifications | nothing | none |
+| `Min(double, double)` <!-- M:System.Double.Min(System.Double,System.Double) --> | code and specifications | nothing | none |
+| `Round(double)` <!-- M:System.Double.Round(System.Double) --> | code and specifications | nothing | none |
+| `Round(double, MidpointRounding)` <!-- M:System.Double.Round(System.Double,System.MidpointRounding) --> | code and specifications | `ArgumentException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The MidpointRounding mode must be a constant |
+| `Sign(double)` <!-- M:System.Double.Sign(System.Double) --> | code and specifications | `ArithmeticException`: the number must not be NaN | none |
+| `Sqrt(double)` <!-- M:System.Double.Sqrt(System.Double) --> | code and specifications | nothing | none |
+| `Truncate(double)` <!-- M:System.Double.Truncate(System.Double) --> | code and specifications | nothing | none |
+| `new Double()` <!-- M:System.Double.#ctor --> | code and specifications | nothing | none |
+| `operator !=(double, double)` <!-- M:System.Double.op_Inequality(System.Double,System.Double) --> | code and specifications | nothing | none |
+| `operator <(double, double)` <!-- M:System.Double.op_LessThan(System.Double,System.Double) --> | code and specifications | nothing | none |
+| `operator <=(double, double)` <!-- M:System.Double.op_LessThanOrEqual(System.Double,System.Double) --> | code and specifications | nothing | none |
+| `operator ==(double, double)` <!-- M:System.Double.op_Equality(System.Double,System.Double) --> | code and specifications | nothing | none |
+| `operator >(double, double)` <!-- M:System.Double.op_GreaterThan(System.Double,System.Double) --> | code and specifications | nothing | none |
+| `operator >=(double, double)` <!-- M:System.Double.op_GreaterThanOrEqual(System.Double,System.Double) --> | code and specifications | nothing | none |
+
+### Guid
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Empty` <!-- F:System.Guid.Empty --> | code and specifications | nothing | none |
+| `Equals(Guid)` <!-- M:System.Guid.Equals(System.Guid) --> | code and specifications | nothing | none |
+| `new Guid()` <!-- M:System.Guid.#ctor --> | code and specifications | nothing | none |
+| `operator !=(Guid, Guid)` <!-- M:System.Guid.op_Inequality(System.Guid,System.Guid) --> | code and specifications | nothing | none |
+| `operator <(Guid, Guid)` <!-- M:System.Guid.op_LessThan(System.Guid,System.Guid) --> | code and specifications | nothing | none |
+| `operator <=(Guid, Guid)` <!-- M:System.Guid.op_LessThanOrEqual(System.Guid,System.Guid) --> | code and specifications | nothing | none |
+| `operator ==(Guid, Guid)` <!-- M:System.Guid.op_Equality(System.Guid,System.Guid) --> | code and specifications | nothing | none |
+| `operator >(Guid, Guid)` <!-- M:System.Guid.op_GreaterThan(System.Guid,System.Guid) --> | code and specifications | nothing | none |
+| `operator >=(Guid, Guid)` <!-- M:System.Guid.op_GreaterThanOrEqual(System.Guid,System.Guid) --> | code and specifications | nothing | none |
+
+### Half
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `checked explicit operator Int128(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.Int128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator UInt128(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.UInt128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator byte(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.Byte --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator char(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.Char --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator int(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.Int32 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator long(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.Int64 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator nint(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.IntPtr --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator nuint(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.UIntPtr --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator sbyte(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.SByte --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator short(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.Int16 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator uint(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.UInt32 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator ulong(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.UInt64 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator ushort(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.UInt16 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+
+### IEquatable<T>
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Equals(T)` <!-- M:System.IEquatable`1.Equals(`0) --> | code and specifications | nothing | none |
+
+### Int128
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `checked explicit operator Int128(double)` <!-- M:System.Int128.op_CheckedExplicit(System.Double)~System.Int128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator Int128(float)` <!-- M:System.Int128.op_CheckedExplicit(System.Single)~System.Int128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator UInt128(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.UInt128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator byte(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.Byte --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator char(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.Char --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator int(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.Int32 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator long(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.Int64 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator nint(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.IntPtr --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator nuint(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.UIntPtr --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator sbyte(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.SByte --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator short(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.Int16 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator uint(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.UInt32 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator ulong(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.UInt64 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator ushort(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.UInt16 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+
+### Int16
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `new Int16()` <!-- M:System.Int16.#ctor --> | code and specifications | nothing | none |
+
+### Int32
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Abs(int)` <!-- M:System.Int32.Abs(System.Int32) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `Clamp(int, int, int)` <!-- M:System.Int32.Clamp(System.Int32,System.Int32,System.Int32) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
+| `Max(int, int)` <!-- M:System.Int32.Max(System.Int32,System.Int32) --> | code and specifications | nothing | none |
+| `Min(int, int)` <!-- M:System.Int32.Min(System.Int32,System.Int32) --> | code and specifications | nothing | none |
+| `Sign(int)` <!-- M:System.Int32.Sign(System.Int32) --> | code and specifications | nothing | none |
+| `new Int32()` <!-- M:System.Int32.#ctor --> | code and specifications | nothing | none |
+
+### Int64
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Abs(long)` <!-- M:System.Int64.Abs(System.Int64) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `Clamp(long, long, long)` <!-- M:System.Int64.Clamp(System.Int64,System.Int64,System.Int64) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
+| `Max(long, long)` <!-- M:System.Int64.Max(System.Int64,System.Int64) --> | code and specifications | nothing | none |
+| `Min(long, long)` <!-- M:System.Int64.Min(System.Int64,System.Int64) --> | code and specifications | nothing | none |
+| `Sign(long)` <!-- M:System.Int64.Sign(System.Int64) --> | code and specifications | nothing | none |
+| `new Int64()` <!-- M:System.Int64.#ctor --> | code and specifications | nothing | none |
+
+### Math
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Abs(decimal)` <!-- M:System.Math.Abs(System.Decimal) --> | code and specifications | nothing | none |
+| `Abs(double)` <!-- M:System.Math.Abs(System.Double) --> | code and specifications | nothing | none |
+| `Abs(float)` <!-- M:System.Math.Abs(System.Single) --> | code and specifications | nothing | none |
+| `Abs(int)` <!-- M:System.Math.Abs(System.Int32) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `Abs(long)` <!-- M:System.Math.Abs(System.Int64) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `Abs(sbyte)` <!-- M:System.Math.Abs(System.SByte) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `Abs(short)` <!-- M:System.Math.Abs(System.Int16) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `Ceiling(decimal)` <!-- M:System.Math.Ceiling(System.Decimal) --> | code and specifications | nothing | none |
+| `Ceiling(double)` <!-- M:System.Math.Ceiling(System.Double) --> | code and specifications | nothing | none |
+| `Clamp(byte, byte, byte)` <!-- M:System.Math.Clamp(System.Byte,System.Byte,System.Byte) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
+| `Clamp(decimal, decimal, decimal)` <!-- M:System.Math.Clamp(System.Decimal,System.Decimal,System.Decimal) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
+| `Clamp(double, double, double)` <!-- M:System.Math.Clamp(System.Double,System.Double,System.Double) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
+| `Clamp(float, float, float)` <!-- M:System.Math.Clamp(System.Single,System.Single,System.Single) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
+| `Clamp(int, int, int)` <!-- M:System.Math.Clamp(System.Int32,System.Int32,System.Int32) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
+| `Clamp(long, long, long)` <!-- M:System.Math.Clamp(System.Int64,System.Int64,System.Int64) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
+| `Clamp(sbyte, sbyte, sbyte)` <!-- M:System.Math.Clamp(System.SByte,System.SByte,System.SByte) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
+| `Clamp(short, short, short)` <!-- M:System.Math.Clamp(System.Int16,System.Int16,System.Int16) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
+| `Clamp(uint, uint, uint)` <!-- M:System.Math.Clamp(System.UInt32,System.UInt32,System.UInt32) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
+| `Clamp(ulong, ulong, ulong)` <!-- M:System.Math.Clamp(System.UInt64,System.UInt64,System.UInt64) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
+| `Clamp(ushort, ushort, ushort)` <!-- M:System.Math.Clamp(System.UInt16,System.UInt16,System.UInt16) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
+| `DivRem(byte, byte)` <!-- M:System.Math.DivRem(System.Byte,System.Byte) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero | none |
+| `DivRem(int, int)` <!-- M:System.Math.DivRem(System.Int32,System.Int32) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero<br>`OverflowException`: the result must fit in its type | none |
+| `DivRem(int, int, out int)` <!-- M:System.Math.DivRem(System.Int32,System.Int32,System.Int32@) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero<br>`OverflowException`: the result must fit in its type | The out argument must be a local declared before the call |
+| `DivRem(long, long)` <!-- M:System.Math.DivRem(System.Int64,System.Int64) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero<br>`OverflowException`: the result must fit in its type | none |
+| `DivRem(long, long, out long)` <!-- M:System.Math.DivRem(System.Int64,System.Int64,System.Int64@) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero<br>`OverflowException`: the result must fit in its type | The out argument must be a local declared before the call |
+| `DivRem(sbyte, sbyte)` <!-- M:System.Math.DivRem(System.SByte,System.SByte) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero | none |
+| `DivRem(short, short)` <!-- M:System.Math.DivRem(System.Int16,System.Int16) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero | none |
+| `DivRem(uint, uint)` <!-- M:System.Math.DivRem(System.UInt32,System.UInt32) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero | none |
+| `DivRem(ulong, ulong)` <!-- M:System.Math.DivRem(System.UInt64,System.UInt64) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero | none |
+| `DivRem(ushort, ushort)` <!-- M:System.Math.DivRem(System.UInt16,System.UInt16) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero | none |
+| `Floor(decimal)` <!-- M:System.Math.Floor(System.Decimal) --> | code and specifications | nothing | none |
+| `Floor(double)` <!-- M:System.Math.Floor(System.Double) --> | code and specifications | nothing | none |
+| `FusedMultiplyAdd(double, double, double)` <!-- M:System.Math.FusedMultiplyAdd(System.Double,System.Double,System.Double) --> | code and specifications | nothing | none |
+| `Max(byte, byte)` <!-- M:System.Math.Max(System.Byte,System.Byte) --> | code and specifications | nothing | none |
+| `Max(decimal, decimal)` <!-- M:System.Math.Max(System.Decimal,System.Decimal) --> | code and specifications | nothing | none |
+| `Max(double, double)` <!-- M:System.Math.Max(System.Double,System.Double) --> | code and specifications | nothing | none |
+| `Max(float, float)` <!-- M:System.Math.Max(System.Single,System.Single) --> | code and specifications | nothing | none |
+| `Max(int, int)` <!-- M:System.Math.Max(System.Int32,System.Int32) --> | code and specifications | nothing | none |
+| `Max(long, long)` <!-- M:System.Math.Max(System.Int64,System.Int64) --> | code and specifications | nothing | none |
+| `Max(sbyte, sbyte)` <!-- M:System.Math.Max(System.SByte,System.SByte) --> | code and specifications | nothing | none |
+| `Max(short, short)` <!-- M:System.Math.Max(System.Int16,System.Int16) --> | code and specifications | nothing | none |
+| `Max(uint, uint)` <!-- M:System.Math.Max(System.UInt32,System.UInt32) --> | code and specifications | nothing | none |
+| `Max(ulong, ulong)` <!-- M:System.Math.Max(System.UInt64,System.UInt64) --> | code and specifications | nothing | none |
+| `Max(ushort, ushort)` <!-- M:System.Math.Max(System.UInt16,System.UInt16) --> | code and specifications | nothing | none |
+| `Min(byte, byte)` <!-- M:System.Math.Min(System.Byte,System.Byte) --> | code and specifications | nothing | none |
+| `Min(decimal, decimal)` <!-- M:System.Math.Min(System.Decimal,System.Decimal) --> | code and specifications | nothing | none |
+| `Min(double, double)` <!-- M:System.Math.Min(System.Double,System.Double) --> | code and specifications | nothing | none |
+| `Min(float, float)` <!-- M:System.Math.Min(System.Single,System.Single) --> | code and specifications | nothing | none |
+| `Min(int, int)` <!-- M:System.Math.Min(System.Int32,System.Int32) --> | code and specifications | nothing | none |
+| `Min(long, long)` <!-- M:System.Math.Min(System.Int64,System.Int64) --> | code and specifications | nothing | none |
+| `Min(sbyte, sbyte)` <!-- M:System.Math.Min(System.SByte,System.SByte) --> | code and specifications | nothing | none |
+| `Min(short, short)` <!-- M:System.Math.Min(System.Int16,System.Int16) --> | code and specifications | nothing | none |
+| `Min(uint, uint)` <!-- M:System.Math.Min(System.UInt32,System.UInt32) --> | code and specifications | nothing | none |
+| `Min(ulong, ulong)` <!-- M:System.Math.Min(System.UInt64,System.UInt64) --> | code and specifications | nothing | none |
+| `Min(ushort, ushort)` <!-- M:System.Math.Min(System.UInt16,System.UInt16) --> | code and specifications | nothing | none |
+| `Round(decimal)` <!-- M:System.Math.Round(System.Decimal) --> | code and specifications | nothing | none |
+| `Round(decimal, MidpointRounding)` <!-- M:System.Math.Round(System.Decimal,System.MidpointRounding) --> | code and specifications | `ArgumentException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The digits (0..28) and the MidpointRounding mode must be constants |
+| `Round(decimal, int)` <!-- M:System.Math.Round(System.Decimal,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The digits argument must be a constant in 0..28 |
+| `Round(decimal, int, MidpointRounding)` <!-- M:System.Math.Round(System.Decimal,System.Int32,System.MidpointRounding) --> | code and specifications | `ArgumentOutOfRangeException`: refused otherwise: the analyzer accepts only arguments that cannot throw this<br>`ArgumentException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The digits (0..28) and the MidpointRounding mode must be constants |
+| `Round(double)` <!-- M:System.Math.Round(System.Double) --> | code and specifications | nothing | none |
+| `Round(double, MidpointRounding)` <!-- M:System.Math.Round(System.Double,System.MidpointRounding) --> | code and specifications | `ArgumentException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The MidpointRounding mode must be a constant |
+| `Sign(decimal)` <!-- M:System.Math.Sign(System.Decimal) --> | code and specifications | nothing | none |
+| `Sign(double)` <!-- M:System.Math.Sign(System.Double) --> | code and specifications | `ArithmeticException`: the number must not be NaN | none |
+| `Sign(float)` <!-- M:System.Math.Sign(System.Single) --> | code and specifications | `ArithmeticException`: the number must not be NaN | none |
+| `Sign(int)` <!-- M:System.Math.Sign(System.Int32) --> | code and specifications | nothing | none |
+| `Sign(long)` <!-- M:System.Math.Sign(System.Int64) --> | code and specifications | nothing | none |
+| `Sign(sbyte)` <!-- M:System.Math.Sign(System.SByte) --> | code and specifications | nothing | none |
+| `Sign(short)` <!-- M:System.Math.Sign(System.Int16) --> | code and specifications | nothing | none |
+| `Sqrt(double)` <!-- M:System.Math.Sqrt(System.Double) --> | code and specifications | nothing | none |
+| `Truncate(decimal)` <!-- M:System.Math.Truncate(System.Decimal) --> | code and specifications | nothing | none |
+| `Truncate(double)` <!-- M:System.Math.Truncate(System.Double) --> | code and specifications | nothing | none |
+
+### MathF
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Abs(float)` <!-- M:System.MathF.Abs(System.Single) --> | code and specifications | nothing | none |
+| `Ceiling(float)` <!-- M:System.MathF.Ceiling(System.Single) --> | code and specifications | nothing | none |
+| `Floor(float)` <!-- M:System.MathF.Floor(System.Single) --> | code and specifications | nothing | none |
+| `FusedMultiplyAdd(float, float, float)` <!-- M:System.MathF.FusedMultiplyAdd(System.Single,System.Single,System.Single) --> | code and specifications | nothing | none |
+| `Max(float, float)` <!-- M:System.MathF.Max(System.Single,System.Single) --> | code and specifications | nothing | none |
+| `Min(float, float)` <!-- M:System.MathF.Min(System.Single,System.Single) --> | code and specifications | nothing | none |
+| `Round(float)` <!-- M:System.MathF.Round(System.Single) --> | code and specifications | nothing | none |
+| `Round(float, MidpointRounding)` <!-- M:System.MathF.Round(System.Single,System.MidpointRounding) --> | code and specifications | `ArgumentException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The MidpointRounding mode must be a constant |
+| `Sign(float)` <!-- M:System.MathF.Sign(System.Single) --> | code and specifications | `ArithmeticException`: the number must not be NaN | none |
+| `Sqrt(float)` <!-- M:System.MathF.Sqrt(System.Single) --> | code and specifications | nothing | none |
+| `Truncate(float)` <!-- M:System.MathF.Truncate(System.Single) --> | code and specifications | nothing | none |
+
+### Nullable<T>
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `HasValue` <!-- P:System.Nullable`1.HasValue --> | code and specifications | nothing | none |
+| `Value` <!-- P:System.Nullable`1.Value --> | code and specifications | `InvalidOperationException`: the nullable value must have a value | none |
+| `explicit operator T(T?)` <!-- M:System.Nullable`1.op_Explicit(System.Nullable{`0})~`0 --> | code and specifications | `InvalidOperationException`: the nullable value must have a value | none |
+| `implicit operator T?(T)` <!-- M:System.Nullable`1.op_Implicit(`0)~System.Nullable{`0} --> | code and specifications | nothing | none |
+| `new Nullable<T>()` <!-- M:System.Nullable`1.#ctor --> | code and specifications | nothing | none |
+| `new Nullable<T>(T)` <!-- M:System.Nullable`1.#ctor(`0) --> | code and specifications | nothing | none |
+
+### SByte
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `new SByte()` <!-- M:System.SByte.#ctor --> | code and specifications | nothing | none |
+
+### Single
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Abs(float)` <!-- M:System.Single.Abs(System.Single) --> | code and specifications | nothing | none |
+| `Ceiling(float)` <!-- M:System.Single.Ceiling(System.Single) --> | code and specifications | nothing | none |
+| `Clamp(float, float, float)` <!-- M:System.Single.Clamp(System.Single,System.Single,System.Single) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
+| `CompareTo(float)` <!-- M:System.Single.CompareTo(System.Single) --> | code and specifications | nothing | none |
+| `Equals(float)` <!-- M:System.Single.Equals(System.Single) --> | code and specifications | nothing | none |
+| `Floor(float)` <!-- M:System.Single.Floor(System.Single) --> | code and specifications | nothing | none |
+| `FusedMultiplyAdd(float, float, float)` <!-- M:System.Single.FusedMultiplyAdd(System.Single,System.Single,System.Single) --> | code and specifications | nothing | none |
+| `IsFinite(float)` <!-- M:System.Single.IsFinite(System.Single) --> | code and specifications | nothing | none |
+| `IsInfinity(float)` <!-- M:System.Single.IsInfinity(System.Single) --> | code and specifications | nothing | none |
+| `IsNaN(float)` <!-- M:System.Single.IsNaN(System.Single) --> | code and specifications | nothing | none |
+| `IsNegative(float)` <!-- M:System.Single.IsNegative(System.Single) --> | code and specifications | nothing | none |
+| `IsNegativeInfinity(float)` <!-- M:System.Single.IsNegativeInfinity(System.Single) --> | code and specifications | nothing | none |
+| `IsNormal(float)` <!-- M:System.Single.IsNormal(System.Single) --> | code and specifications | nothing | none |
+| `IsPositiveInfinity(float)` <!-- M:System.Single.IsPositiveInfinity(System.Single) --> | code and specifications | nothing | none |
+| `IsSubnormal(float)` <!-- M:System.Single.IsSubnormal(System.Single) --> | code and specifications | nothing | none |
+| `Max(float, float)` <!-- M:System.Single.Max(System.Single,System.Single) --> | code and specifications | nothing | none |
+| `Min(float, float)` <!-- M:System.Single.Min(System.Single,System.Single) --> | code and specifications | nothing | none |
+| `Round(float)` <!-- M:System.Single.Round(System.Single) --> | code and specifications | nothing | none |
+| `Round(float, MidpointRounding)` <!-- M:System.Single.Round(System.Single,System.MidpointRounding) --> | code and specifications | `ArgumentException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The MidpointRounding mode must be a constant |
+| `Sign(float)` <!-- M:System.Single.Sign(System.Single) --> | code and specifications | `ArithmeticException`: the number must not be NaN | none |
+| `Sqrt(float)` <!-- M:System.Single.Sqrt(System.Single) --> | code and specifications | nothing | none |
+| `Truncate(float)` <!-- M:System.Single.Truncate(System.Single) --> | code and specifications | nothing | none |
+| `new Single()` <!-- M:System.Single.#ctor --> | code and specifications | nothing | none |
+| `operator !=(float, float)` <!-- M:System.Single.op_Inequality(System.Single,System.Single) --> | code and specifications | nothing | none |
+| `operator <(float, float)` <!-- M:System.Single.op_LessThan(System.Single,System.Single) --> | code and specifications | nothing | none |
+| `operator <=(float, float)` <!-- M:System.Single.op_LessThanOrEqual(System.Single,System.Single) --> | code and specifications | nothing | none |
+| `operator ==(float, float)` <!-- M:System.Single.op_Equality(System.Single,System.Single) --> | code and specifications | nothing | none |
+| `operator >(float, float)` <!-- M:System.Single.op_GreaterThan(System.Single,System.Single) --> | code and specifications | nothing | none |
+| `operator >=(float, float)` <!-- M:System.Single.op_GreaterThanOrEqual(System.Single,System.Single) --> | code and specifications | nothing | none |
+
+### String
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Contains(char)` <!-- M:System.String.Contains(System.Char) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `Contains(char, StringComparison)` <!-- M:System.String.Contains(System.Char,System.StringComparison) --> | code and specifications | `NullReferenceException`: the receiver must not be null | The StringComparison argument must be the constant StringComparison.Ordinal |
+| `Contains(string)` <!-- M:System.String.Contains(System.String) --> | code and specifications | `NullReferenceException`: the receiver must not be null<br>`ArgumentNullException`: the argument must not be null | none |
+| `Contains(string, StringComparison)` <!-- M:System.String.Contains(System.String,System.StringComparison) --> | code and specifications | `NullReferenceException`: the receiver must not be null<br>`ArgumentNullException`: the argument must not be null | The StringComparison argument must be the constant StringComparison.Ordinal |
+| `Empty` <!-- F:System.String.Empty --> | code only | nothing | none |
+| `EndsWith(char)` <!-- M:System.String.EndsWith(System.Char) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `EndsWith(string, StringComparison)` <!-- M:System.String.EndsWith(System.String,System.StringComparison) --> | code and specifications | `NullReferenceException`: the receiver must not be null<br>`ArgumentNullException`: the argument must not be null | The StringComparison argument must be the constant StringComparison.Ordinal |
+| `IsNullOrEmpty(string)` <!-- M:System.String.IsNullOrEmpty(System.String) --> | code and specifications | nothing | none |
+| `IsNullOrWhiteSpace(string)` <!-- M:System.String.IsNullOrWhiteSpace(System.String) --> | code and specifications | nothing | none |
+| `Join(char, ReadOnlySpan<string>)` <!-- M:System.String.Join(System.Char,System.ReadOnlySpan{System.String}) --> | code and specifications | nothing | The items must be written out at the call (f(a, b), f(new[] { a, b }) or f([a, b])) |
+| `Join(char, string[])` <!-- M:System.String.Join(System.Char,System.String[]) --> | code and specifications | `ArgumentNullException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The items must be written out at the call (f(a, b), f(new[] { a, b }) or f([a, b])) |
+| `Join(string, IEnumerable<string>)` <!-- M:System.String.Join(System.String,System.Collections.Generic.IEnumerable{System.String}) --> | code and specifications | `ArgumentNullException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The items must be written out at the call (f(a, b), f(new[] { a, b }) or f([a, b])) |
+| `Join(string, ReadOnlySpan<string>)` <!-- M:System.String.Join(System.String,System.ReadOnlySpan{System.String}) --> | code and specifications | nothing | The items must be written out at the call (f(a, b), f(new[] { a, b }) or f([a, b])) |
+| `Join(string, string[])` <!-- M:System.String.Join(System.String,System.String[]) --> | code and specifications | `ArgumentNullException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The items must be written out at the call (f(a, b), f(new[] { a, b }) or f([a, b])) |
+| `Length` <!-- P:System.String.Length --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `StartsWith(char)` <!-- M:System.String.StartsWith(System.Char) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `StartsWith(string, StringComparison)` <!-- M:System.String.StartsWith(System.String,System.StringComparison) --> | code and specifications | `NullReferenceException`: the receiver must not be null<br>`ArgumentNullException`: the argument must not be null | The StringComparison argument must be the constant StringComparison.Ordinal |
+| `Trim()` <!-- M:System.String.Trim --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `implicit operator ReadOnlySpan<char>(string)` <!-- M:System.String.op_Implicit(System.String)~System.ReadOnlySpan{System.Char} --> | code and specifications | nothing | none |
+| `operator !=(string, string)` <!-- M:System.String.op_Inequality(System.String,System.String) --> | code and specifications | nothing | none |
+| `operator ==(string, string)` <!-- M:System.String.op_Equality(System.String,System.String) --> | code and specifications | nothing | none |
+
+### TimeOnly
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `new TimeOnly()` <!-- M:System.TimeOnly.#ctor --> | code and specifications | nothing | none |
+| `operator !=(TimeOnly, TimeOnly)` <!-- M:System.TimeOnly.op_Inequality(System.TimeOnly,System.TimeOnly) --> | code and specifications | nothing | none |
+| `operator -(TimeOnly, TimeOnly)` <!-- M:System.TimeOnly.op_Subtraction(System.TimeOnly,System.TimeOnly) --> | code and specifications | nothing | none |
+| `operator <(TimeOnly, TimeOnly)` <!-- M:System.TimeOnly.op_LessThan(System.TimeOnly,System.TimeOnly) --> | code and specifications | nothing | none |
+| `operator <=(TimeOnly, TimeOnly)` <!-- M:System.TimeOnly.op_LessThanOrEqual(System.TimeOnly,System.TimeOnly) --> | code and specifications | nothing | none |
+| `operator ==(TimeOnly, TimeOnly)` <!-- M:System.TimeOnly.op_Equality(System.TimeOnly,System.TimeOnly) --> | code and specifications | nothing | none |
+| `operator >(TimeOnly, TimeOnly)` <!-- M:System.TimeOnly.op_GreaterThan(System.TimeOnly,System.TimeOnly) --> | code and specifications | nothing | none |
+| `operator >=(TimeOnly, TimeOnly)` <!-- M:System.TimeOnly.op_GreaterThanOrEqual(System.TimeOnly,System.TimeOnly) --> | code and specifications | nothing | none |
+
+### TimeSpan
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Add(TimeSpan)` <!-- M:System.TimeSpan.Add(System.TimeSpan) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `CompareTo(TimeSpan)` <!-- M:System.TimeSpan.CompareTo(System.TimeSpan) --> | code and specifications | nothing | none |
+| `CompareTo(object)` <!-- M:System.TimeSpan.CompareTo(System.Object) --> | code and specifications | `ArgumentException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The argument must be a value of the same type or of another known type, or null, not one typed object |
+| `Days` <!-- P:System.TimeSpan.Days --> | code and specifications | nothing | none |
+| `Duration()` <!-- M:System.TimeSpan.Duration --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `Equals(TimeSpan)` <!-- M:System.TimeSpan.Equals(System.TimeSpan) --> | code and specifications | nothing | none |
+| `Equals(object)` <!-- M:System.TimeSpan.Equals(System.Object) --> | code and specifications | nothing | The argument must be a value of the same type or of another known type, or null, not one typed object |
+| `FromDays(double)` <!-- M:System.TimeSpan.FromDays(System.Double) --> | code and specifications | `OverflowException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The count must be an integral value or an exact finite constant |
+| `FromDays(int)` <!-- M:System.TimeSpan.FromDays(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `FromHours(double)` <!-- M:System.TimeSpan.FromHours(System.Double) --> | code and specifications | `OverflowException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The count must be an integral value or an exact finite constant |
+| `FromHours(int)` <!-- M:System.TimeSpan.FromHours(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `FromMilliseconds(double)` <!-- M:System.TimeSpan.FromMilliseconds(System.Double) --> | code and specifications | `OverflowException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The count must be an integral value or an exact finite constant |
+| `FromMilliseconds(long)` <!-- M:System.TimeSpan.FromMilliseconds(System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `FromMinutes(double)` <!-- M:System.TimeSpan.FromMinutes(System.Double) --> | code and specifications | `OverflowException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The count must be an integral value or an exact finite constant |
+| `FromMinutes(long)` <!-- M:System.TimeSpan.FromMinutes(System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `FromSeconds(double)` <!-- M:System.TimeSpan.FromSeconds(System.Double) --> | code and specifications | `OverflowException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The count must be an integral value or an exact finite constant |
+| `FromSeconds(long)` <!-- M:System.TimeSpan.FromSeconds(System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `FromTicks(long)` <!-- M:System.TimeSpan.FromTicks(System.Int64) --> | code and specifications | nothing | none |
+| `Hours` <!-- P:System.TimeSpan.Hours --> | code and specifications | nothing | none |
+| `MaxValue` <!-- F:System.TimeSpan.MaxValue --> | code and specifications | nothing | none |
+| `Milliseconds` <!-- P:System.TimeSpan.Milliseconds --> | code and specifications | nothing | none |
+| `MinValue` <!-- F:System.TimeSpan.MinValue --> | code and specifications | nothing | none |
+| `Minutes` <!-- P:System.TimeSpan.Minutes --> | code and specifications | nothing | none |
+| `Negate()` <!-- M:System.TimeSpan.Negate --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `Seconds` <!-- P:System.TimeSpan.Seconds --> | code and specifications | nothing | none |
+| `Subtract(TimeSpan)` <!-- M:System.TimeSpan.Subtract(System.TimeSpan) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `Ticks` <!-- P:System.TimeSpan.Ticks --> | code and specifications | nothing | none |
+| `TotalDays` <!-- P:System.TimeSpan.TotalDays --> | code and specifications | nothing | none |
+| `TotalHours` <!-- P:System.TimeSpan.TotalHours --> | code and specifications | nothing | none |
+| `TotalMilliseconds` <!-- P:System.TimeSpan.TotalMilliseconds --> | code and specifications | nothing | none |
+| `TotalMinutes` <!-- P:System.TimeSpan.TotalMinutes --> | code and specifications | nothing | none |
+| `TotalSeconds` <!-- P:System.TimeSpan.TotalSeconds --> | code and specifications | nothing | none |
+| `Zero` <!-- F:System.TimeSpan.Zero --> | code and specifications | nothing | none |
+| `new TimeSpan()` <!-- M:System.TimeSpan.#ctor --> | code and specifications | nothing | none |
+| `new TimeSpan(int, int, int)` <!-- M:System.TimeSpan.#ctor(System.Int32,System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `new TimeSpan(int, int, int, int)` <!-- M:System.TimeSpan.#ctor(System.Int32,System.Int32,System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `new TimeSpan(long)` <!-- M:System.TimeSpan.#ctor(System.Int64) --> | code and specifications | nothing | none |
+| `operator !=(TimeSpan, TimeSpan)` <!-- M:System.TimeSpan.op_Inequality(System.TimeSpan,System.TimeSpan) --> | code and specifications | nothing | none |
+| `operator *(TimeSpan, double)` <!-- M:System.TimeSpan.op_Multiply(System.TimeSpan,System.Double) --> | code and specifications | `OverflowException`: the result must fit in its type<br>`ArgumentException`: the number must not be NaN | none |
+| `operator *(double, TimeSpan)` <!-- M:System.TimeSpan.op_Multiply(System.Double,System.TimeSpan) --> | code and specifications | `OverflowException`: the result must fit in its type<br>`ArgumentException`: the number must not be NaN | none |
+| `operator +(TimeSpan)` <!-- M:System.TimeSpan.op_UnaryPlus(System.TimeSpan) --> | code and specifications | nothing | none |
+| `operator +(TimeSpan, TimeSpan)` <!-- M:System.TimeSpan.op_Addition(System.TimeSpan,System.TimeSpan) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `operator -(TimeSpan)` <!-- M:System.TimeSpan.op_UnaryNegation(System.TimeSpan) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `operator -(TimeSpan, TimeSpan)` <!-- M:System.TimeSpan.op_Subtraction(System.TimeSpan,System.TimeSpan) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `operator /(TimeSpan, TimeSpan)` <!-- M:System.TimeSpan.op_Division(System.TimeSpan,System.TimeSpan) --> | code and specifications | nothing | none |
+| `operator /(TimeSpan, double)` <!-- M:System.TimeSpan.op_Division(System.TimeSpan,System.Double) --> | code and specifications | `OverflowException`: the result must fit in its type<br>`ArgumentException`: the number must not be NaN | none |
+| `operator <(TimeSpan, TimeSpan)` <!-- M:System.TimeSpan.op_LessThan(System.TimeSpan,System.TimeSpan) --> | code and specifications | nothing | none |
+| `operator <=(TimeSpan, TimeSpan)` <!-- M:System.TimeSpan.op_LessThanOrEqual(System.TimeSpan,System.TimeSpan) --> | code and specifications | nothing | none |
+| `operator ==(TimeSpan, TimeSpan)` <!-- M:System.TimeSpan.op_Equality(System.TimeSpan,System.TimeSpan) --> | code and specifications | nothing | none |
+| `operator >(TimeSpan, TimeSpan)` <!-- M:System.TimeSpan.op_GreaterThan(System.TimeSpan,System.TimeSpan) --> | code and specifications | nothing | none |
+| `operator >=(TimeSpan, TimeSpan)` <!-- M:System.TimeSpan.op_GreaterThanOrEqual(System.TimeSpan,System.TimeSpan) --> | code and specifications | nothing | none |
+
+### UInt128
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `checked explicit operator Int128(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.Int128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator UInt128(double)` <!-- M:System.UInt128.op_CheckedExplicit(System.Double)~System.UInt128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator UInt128(float)` <!-- M:System.UInt128.op_CheckedExplicit(System.Single)~System.UInt128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator UInt128(int)` <!-- M:System.UInt128.op_CheckedExplicit(System.Int32)~System.UInt128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator UInt128(long)` <!-- M:System.UInt128.op_CheckedExplicit(System.Int64)~System.UInt128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator UInt128(nint)` <!-- M:System.UInt128.op_CheckedExplicit(System.IntPtr)~System.UInt128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator UInt128(sbyte)` <!-- M:System.UInt128.op_CheckedExplicit(System.SByte)~System.UInt128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator UInt128(short)` <!-- M:System.UInt128.op_CheckedExplicit(System.Int16)~System.UInt128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator byte(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.Byte --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator char(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.Char --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator int(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.Int32 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator long(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.Int64 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator nint(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.IntPtr --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator nuint(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.UIntPtr --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator sbyte(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.SByte --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator short(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.Int16 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator uint(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.UInt32 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator ulong(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.UInt64 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator ushort(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.UInt16 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+
+### UInt16
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `new UInt16()` <!-- M:System.UInt16.#ctor --> | code and specifications | nothing | none |
+
+### UInt32
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Clamp(uint, uint, uint)` <!-- M:System.UInt32.Clamp(System.UInt32,System.UInt32,System.UInt32) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
+| `Max(uint, uint)` <!-- M:System.UInt32.Max(System.UInt32,System.UInt32) --> | code and specifications | nothing | none |
+| `Min(uint, uint)` <!-- M:System.UInt32.Min(System.UInt32,System.UInt32) --> | code and specifications | nothing | none |
+| `Sign(uint)` <!-- M:System.UInt32.Sign(System.UInt32) --> | code and specifications | nothing | none |
+| `new UInt32()` <!-- M:System.UInt32.#ctor --> | code and specifications | nothing | none |
+
+### UInt64
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Clamp(ulong, ulong, ulong)` <!-- M:System.UInt64.Clamp(System.UInt64,System.UInt64,System.UInt64) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
+| `Max(ulong, ulong)` <!-- M:System.UInt64.Max(System.UInt64,System.UInt64) --> | code and specifications | nothing | none |
+| `Min(ulong, ulong)` <!-- M:System.UInt64.Min(System.UInt64,System.UInt64) --> | code and specifications | nothing | none |
+| `Sign(ulong)` <!-- M:System.UInt64.Sign(System.UInt64) --> | code and specifications | nothing | none |
+| `new UInt64()` <!-- M:System.UInt64.#ctor --> | code and specifications | nothing | none |
+
+### ValueTuple
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Equals(ValueTuple)` <!-- M:System.ValueTuple.Equals(System.ValueTuple) --> | code and specifications | nothing | none |
+| `new ValueTuple()` <!-- M:System.ValueTuple.#ctor --> | code and specifications | nothing | none |
+
+### ValueTuple<T>
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Equals(ValueTuple<T>)` <!-- M:System.ValueTuple`1.Equals(System.ValueTuple{`0}) --> | code and specifications | nothing | none |
+| `Item1` <!-- F:System.ValueTuple`1.Item1 --> | code and specifications | nothing | none |
+| `new ValueTuple<T>()` <!-- M:System.ValueTuple`1.#ctor --> | code and specifications | nothing | none |
+| `new ValueTuple<T>(T)` <!-- M:System.ValueTuple`1.#ctor(`0) --> | code and specifications | nothing | none |
+
+### ValueTuple<T1, T2>
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Equals(ValueTuple<T1, T2>)` <!-- M:System.ValueTuple`2.Equals(System.ValueTuple{`0,`1}) --> | code and specifications | nothing | none |
+| `Item1` <!-- F:System.ValueTuple`2.Item1 --> | code and specifications | nothing | none |
+| `Item2` <!-- F:System.ValueTuple`2.Item2 --> | code and specifications | nothing | none |
+| `new ValueTuple<T1, T2>()` <!-- M:System.ValueTuple`2.#ctor --> | code and specifications | nothing | none |
+| `new ValueTuple<T1, T2>(T1, T2)` <!-- M:System.ValueTuple`2.#ctor(`0,`1) --> | code and specifications | nothing | none |
+
+### ValueTuple<T1, T2, T3>
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Equals(ValueTuple<T1, T2, T3>)` <!-- M:System.ValueTuple`3.Equals(System.ValueTuple{`0,`1,`2}) --> | code and specifications | nothing | none |
+| `Item1` <!-- F:System.ValueTuple`3.Item1 --> | code and specifications | nothing | none |
+| `Item2` <!-- F:System.ValueTuple`3.Item2 --> | code and specifications | nothing | none |
+| `Item3` <!-- F:System.ValueTuple`3.Item3 --> | code and specifications | nothing | none |
+| `new ValueTuple<T1, T2, T3>()` <!-- M:System.ValueTuple`3.#ctor --> | code and specifications | nothing | none |
+| `new ValueTuple<T1, T2, T3>(T1, T2, T3)` <!-- M:System.ValueTuple`3.#ctor(`0,`1,`2) --> | code and specifications | nothing | none |
+
+### ValueTuple<T1, T2, T3, T4>
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Equals(ValueTuple<T1, T2, T3, T4>)` <!-- M:System.ValueTuple`4.Equals(System.ValueTuple{`0,`1,`2,`3}) --> | code and specifications | nothing | none |
+| `Item1` <!-- F:System.ValueTuple`4.Item1 --> | code and specifications | nothing | none |
+| `Item2` <!-- F:System.ValueTuple`4.Item2 --> | code and specifications | nothing | none |
+| `Item3` <!-- F:System.ValueTuple`4.Item3 --> | code and specifications | nothing | none |
+| `Item4` <!-- F:System.ValueTuple`4.Item4 --> | code and specifications | nothing | none |
+| `new ValueTuple<T1, T2, T3, T4>()` <!-- M:System.ValueTuple`4.#ctor --> | code and specifications | nothing | none |
+| `new ValueTuple<T1, T2, T3, T4>(T1, T2, T3, T4)` <!-- M:System.ValueTuple`4.#ctor(`0,`1,`2,`3) --> | code and specifications | nothing | none |
+
+### ValueTuple<T1, T2, T3, T4, T5>
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Equals(ValueTuple<T1, T2, T3, T4, T5>)` <!-- M:System.ValueTuple`5.Equals(System.ValueTuple{`0,`1,`2,`3,`4}) --> | code and specifications | nothing | none |
+| `Item1` <!-- F:System.ValueTuple`5.Item1 --> | code and specifications | nothing | none |
+| `Item2` <!-- F:System.ValueTuple`5.Item2 --> | code and specifications | nothing | none |
+| `Item3` <!-- F:System.ValueTuple`5.Item3 --> | code and specifications | nothing | none |
+| `Item4` <!-- F:System.ValueTuple`5.Item4 --> | code and specifications | nothing | none |
+| `Item5` <!-- F:System.ValueTuple`5.Item5 --> | code and specifications | nothing | none |
+| `new ValueTuple<T1, T2, T3, T4, T5>()` <!-- M:System.ValueTuple`5.#ctor --> | code and specifications | nothing | none |
+| `new ValueTuple<T1, T2, T3, T4, T5>(T1, T2, T3, T4, T5)` <!-- M:System.ValueTuple`5.#ctor(`0,`1,`2,`3,`4) --> | code and specifications | nothing | none |
+
+### ValueTuple<T1, T2, T3, T4, T5, T6>
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Equals(ValueTuple<T1, T2, T3, T4, T5, T6>)` <!-- M:System.ValueTuple`6.Equals(System.ValueTuple{`0,`1,`2,`3,`4,`5}) --> | code and specifications | nothing | none |
+| `Item1` <!-- F:System.ValueTuple`6.Item1 --> | code and specifications | nothing | none |
+| `Item2` <!-- F:System.ValueTuple`6.Item2 --> | code and specifications | nothing | none |
+| `Item3` <!-- F:System.ValueTuple`6.Item3 --> | code and specifications | nothing | none |
+| `Item4` <!-- F:System.ValueTuple`6.Item4 --> | code and specifications | nothing | none |
+| `Item5` <!-- F:System.ValueTuple`6.Item5 --> | code and specifications | nothing | none |
+| `Item6` <!-- F:System.ValueTuple`6.Item6 --> | code and specifications | nothing | none |
+| `new ValueTuple<T1, T2, T3, T4, T5, T6>()` <!-- M:System.ValueTuple`6.#ctor --> | code and specifications | nothing | none |
+| `new ValueTuple<T1, T2, T3, T4, T5, T6>(T1, T2, T3, T4, T5, T6)` <!-- M:System.ValueTuple`6.#ctor(`0,`1,`2,`3,`4,`5) --> | code and specifications | nothing | none |
+
+### ValueTuple<T1, T2, T3, T4, T5, T6, T7>
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Equals(ValueTuple<T1, T2, T3, T4, T5, T6, T7>)` <!-- M:System.ValueTuple`7.Equals(System.ValueTuple{`0,`1,`2,`3,`4,`5,`6}) --> | code and specifications | nothing | none |
+| `Item1` <!-- F:System.ValueTuple`7.Item1 --> | code and specifications | nothing | none |
+| `Item2` <!-- F:System.ValueTuple`7.Item2 --> | code and specifications | nothing | none |
+| `Item3` <!-- F:System.ValueTuple`7.Item3 --> | code and specifications | nothing | none |
+| `Item4` <!-- F:System.ValueTuple`7.Item4 --> | code and specifications | nothing | none |
+| `Item5` <!-- F:System.ValueTuple`7.Item5 --> | code and specifications | nothing | none |
+| `Item6` <!-- F:System.ValueTuple`7.Item6 --> | code and specifications | nothing | none |
+| `Item7` <!-- F:System.ValueTuple`7.Item7 --> | code and specifications | nothing | none |
+| `new ValueTuple<T1, T2, T3, T4, T5, T6, T7>()` <!-- M:System.ValueTuple`7.#ctor --> | code and specifications | nothing | none |
+| `new ValueTuple<T1, T2, T3, T4, T5, T6, T7>(T1, T2, T3, T4, T5, T6, T7)` <!-- M:System.ValueTuple`7.#ctor(`0,`1,`2,`3,`4,`5,`6) --> | code and specifications | nothing | none |
+
+### ValueType
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Equals(object)` <!-- M:System.ValueType.Equals(System.Object) --> | code and specifications | nothing | The receiver must be a value of a struct type (the lowerer follows its structural equality, or refuses it) |
+
+## System.Collections.Generic
+
+### IReadOnlyCollection<T>
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Count` <!-- P:System.Collections.Generic.IReadOnlyCollection`1.Count --> | code only | nothing | none |
+
+### KeyValuePair<T1, T2>
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Key` <!-- P:System.Collections.Generic.KeyValuePair`2.Key --> | code only | nothing | none |
+| `Value` <!-- P:System.Collections.Generic.KeyValuePair`2.Value --> | code only | nothing | none |
+| `new KeyValuePair<T1, T2>()` <!-- M:System.Collections.Generic.KeyValuePair`2.#ctor --> | code and specifications | nothing | none |
+| `new KeyValuePair<T1, T2>(T1, T2)` <!-- M:System.Collections.Generic.KeyValuePair`2.#ctor(`0,`1) --> | code and specifications | nothing | none |
+
+## System.Collections.Immutable
+
+### IImmutableQueue<T>
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `IsEmpty` <!-- P:System.Collections.Immutable.IImmutableQueue`1.IsEmpty --> | code only | nothing | none |
+
+### IImmutableStack<T>
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `IsEmpty` <!-- P:System.Collections.Immutable.IImmutableStack`1.IsEmpty --> | code only | nothing | none |
+
+### ImmutableArray
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Create<T>()` <!-- M:System.Collections.Immutable.ImmutableArray.Create``1 --> | code and specifications | nothing | none |
+| `Create<T>(ReadOnlySpan<T>)` <!-- M:System.Collections.Immutable.ImmutableArray.Create``1(System.ReadOnlySpan{``0}) --> | code and specifications | nothing | The items must be written out at the call (f(a, b), f(new[] { a, b }) or f([a, b])) |
+| `Create<T>(T)` <!-- M:System.Collections.Immutable.ImmutableArray.Create``1(``0) --> | code and specifications | nothing | none |
+| `Create<T>(T, T)` <!-- M:System.Collections.Immutable.ImmutableArray.Create``1(``0,``0) --> | code and specifications | nothing | none |
+| `Create<T>(T, T, T)` <!-- M:System.Collections.Immutable.ImmutableArray.Create``1(``0,``0,``0) --> | code and specifications | nothing | none |
+| `Create<T>(T, T, T, T)` <!-- M:System.Collections.Immutable.ImmutableArray.Create``1(``0,``0,``0,``0) --> | code and specifications | nothing | none |
+| `Create<T>(T[])` <!-- M:System.Collections.Immutable.ImmutableArray.Create``1(``0[]) --> | code and specifications | nothing | The items must be written out at the call (f(a, b), f(new[] { a, b }) or f([a, b])) |
+
+### ImmutableArray<T>
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Add(T)` <!-- M:System.Collections.Immutable.ImmutableArray`1.Add(`0) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
+| `Empty` <!-- F:System.Collections.Immutable.ImmutableArray`1.Empty --> | code and specifications | nothing | none |
+| `Insert(int, T)` <!-- M:System.Collections.Immutable.ImmutableArray`1.Insert(System.Int32,`0) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one<br>`ArgumentOutOfRangeException`: the index must be in range | none |
+| `IsDefault` <!-- P:System.Collections.Immutable.ImmutableArray`1.IsDefault --> | code and specifications | nothing | none |
+| `IsDefaultOrEmpty` <!-- P:System.Collections.Immutable.ImmutableArray`1.IsDefaultOrEmpty --> | code and specifications | nothing | none |
+| `IsEmpty` <!-- P:System.Collections.Immutable.ImmutableArray`1.IsEmpty --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
+| `Length` <!-- P:System.Collections.Immutable.ImmutableArray`1.Length --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
+| `RemoveAt(int)` <!-- M:System.Collections.Immutable.ImmutableArray`1.RemoveAt(System.Int32) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one<br>`ArgumentOutOfRangeException`: the index must be in range | none |
+| `SetItem(int, T)` <!-- M:System.Collections.Immutable.ImmutableArray`1.SetItem(System.Int32,`0) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one<br>`ArgumentOutOfRangeException`: the index must be in range | none |
+| `new ImmutableArray<T>()` <!-- M:System.Collections.Immutable.ImmutableArray`1.#ctor --> | code and specifications | nothing | none |
+| `operator !=(ImmutableArray<T>, ImmutableArray<T>)` <!-- M:System.Collections.Immutable.ImmutableArray`1.op_Inequality(System.Collections.Immutable.ImmutableArray{`0},System.Collections.Immutable.ImmutableArray{`0}) --> | code and specifications | nothing | One operand must be default (the default check) |
+| `operator ==(ImmutableArray<T>, ImmutableArray<T>)` <!-- M:System.Collections.Immutable.ImmutableArray`1.op_Equality(System.Collections.Immutable.ImmutableArray{`0},System.Collections.Immutable.ImmutableArray{`0}) --> | code and specifications | nothing | One operand must be default (the default check) |
+| `this[int]` <!-- P:System.Collections.Immutable.ImmutableArray`1.Item(System.Int32) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one<br>`IndexOutOfRangeException`: the index must be in range | none |
+
+### ImmutableArray<T>.Builder
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Count` <!-- P:System.Collections.Immutable.ImmutableArray`1.Builder.Count --> | code only | nothing | none |
+
+### ImmutableArray<T>.Enumerator
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Current` <!-- P:System.Collections.Immutable.ImmutableArray`1.Enumerator.Current --> | code only | nothing | none |
+
+### ImmutableDictionary<T1, T2>
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Add(T1, T2)` <!-- M:System.Collections.Immutable.ImmutableDictionary`2.Add(`0,`1) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`ArgumentException`: the key must not already be in the dictionary | none |
+| `ContainsKey(T1)` <!-- M:System.Collections.Immutable.ImmutableDictionary`2.ContainsKey(`0) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`NullReferenceException`: the receiver must not be null | none |
+| `Count` <!-- P:System.Collections.Immutable.ImmutableDictionary`2.Count --> | code and specifications | nothing | none |
+| `Empty` <!-- F:System.Collections.Immutable.ImmutableDictionary`2.Empty --> | code and specifications | nothing | none |
+| `Remove(T1)` <!-- M:System.Collections.Immutable.ImmutableDictionary`2.Remove(`0) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`NullReferenceException`: the receiver must not be null | none |
+| `SetItem(T1, T2)` <!-- M:System.Collections.Immutable.ImmutableDictionary`2.SetItem(`0,`1) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`NullReferenceException`: the receiver must not be null | none |
+| `this[T1]` <!-- P:System.Collections.Immutable.ImmutableDictionary`2.Item(`0) --> | code and specifications | `KeyNotFoundException`: the key must be in the dictionary<br>`ArgumentNullException`: the argument must not be null | none |
+
+### ImmutableDictionary<T1, T2>.Builder
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Count` <!-- P:System.Collections.Immutable.ImmutableDictionary`2.Builder.Count --> | code only | nothing | none |
+
+### ImmutableHashSet<T>
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Add(T)` <!-- M:System.Collections.Immutable.ImmutableHashSet`1.Add(`0) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `Contains(T)` <!-- M:System.Collections.Immutable.ImmutableHashSet`1.Contains(`0) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `Count` <!-- P:System.Collections.Immutable.ImmutableHashSet`1.Count --> | code and specifications | nothing | none |
+| `Empty` <!-- F:System.Collections.Immutable.ImmutableHashSet`1.Empty --> | code and specifications | nothing | none |
+| `Remove(T)` <!-- M:System.Collections.Immutable.ImmutableHashSet`1.Remove(`0) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+
+### ImmutableHashSet<T>.Builder
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Count` <!-- P:System.Collections.Immutable.ImmutableHashSet`1.Builder.Count --> | code only | nothing | none |
+
+### ImmutableList
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Create<T>()` <!-- M:System.Collections.Immutable.ImmutableList.Create``1 --> | code and specifications | nothing | none |
+| `Create<T>(ReadOnlySpan<T>)` <!-- M:System.Collections.Immutable.ImmutableList.Create``1(System.ReadOnlySpan{``0}) --> | code and specifications | nothing | The items must be written out at the call (f(a, b), f(new[] { a, b }) or f([a, b])) |
+| `Create<T>(T)` <!-- M:System.Collections.Immutable.ImmutableList.Create``1(``0) --> | code and specifications | nothing | none |
+| `Create<T>(T[])` <!-- M:System.Collections.Immutable.ImmutableList.Create``1(``0[]) --> | code and specifications | `ArgumentNullException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The items must be written out at the call (f(a, b), f(new[] { a, b }) or f([a, b])) |
+
+### ImmutableList<T>
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Add(T)` <!-- M:System.Collections.Immutable.ImmutableList`1.Add(`0) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `Count` <!-- P:System.Collections.Immutable.ImmutableList`1.Count --> | code and specifications | nothing | none |
+| `Empty` <!-- F:System.Collections.Immutable.ImmutableList`1.Empty --> | code and specifications | nothing | none |
+| `Insert(int, T)` <!-- M:System.Collections.Immutable.ImmutableList`1.Insert(System.Int32,`0) --> | code and specifications | `ArgumentOutOfRangeException`: the index must be in range | none |
+| `IsEmpty` <!-- P:System.Collections.Immutable.ImmutableList`1.IsEmpty --> | code and specifications | nothing | none |
+| `RemoveAt(int)` <!-- M:System.Collections.Immutable.ImmutableList`1.RemoveAt(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the index must be in range | none |
+| `SetItem(int, T)` <!-- M:System.Collections.Immutable.ImmutableList`1.SetItem(System.Int32,`0) --> | code and specifications | `ArgumentOutOfRangeException`: the index must be in range | none |
+| `this[int]` <!-- P:System.Collections.Immutable.ImmutableList`1.Item(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the index must be in range | none |
+
+### ImmutableList<T>.Builder
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Count` <!-- P:System.Collections.Immutable.ImmutableList`1.Builder.Count --> | code only | nothing | none |
+
+### ImmutableList<T>.Enumerator
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Current` <!-- P:System.Collections.Immutable.ImmutableList`1.Enumerator.Current --> | code only | nothing | none |
+
+### ImmutableQueue<T>
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Empty` <!-- P:System.Collections.Immutable.ImmutableQueue`1.Empty --> | code and specifications | nothing | none |
+| `IsEmpty` <!-- P:System.Collections.Immutable.ImmutableQueue`1.IsEmpty --> | code only | nothing | none |
+
+### ImmutableSortedDictionary<T1, T2>
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Count` <!-- P:System.Collections.Immutable.ImmutableSortedDictionary`2.Count --> | code only | nothing | none |
+| `Empty` <!-- F:System.Collections.Immutable.ImmutableSortedDictionary`2.Empty --> | code and specifications | nothing | none |
+| `IsEmpty` <!-- P:System.Collections.Immutable.ImmutableSortedDictionary`2.IsEmpty --> | code only | nothing | none |
+
+### ImmutableSortedDictionary<T1, T2>.Builder
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Count` <!-- P:System.Collections.Immutable.ImmutableSortedDictionary`2.Builder.Count --> | code only | nothing | none |
+
+### ImmutableSortedSet<T>
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Count` <!-- P:System.Collections.Immutable.ImmutableSortedSet`1.Count --> | code only | nothing | none |
+| `Empty` <!-- F:System.Collections.Immutable.ImmutableSortedSet`1.Empty --> | code and specifications | nothing | none |
+| `IsEmpty` <!-- P:System.Collections.Immutable.ImmutableSortedSet`1.IsEmpty --> | code only | nothing | none |
+
+### ImmutableSortedSet<T>.Builder
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Count` <!-- P:System.Collections.Immutable.ImmutableSortedSet`1.Builder.Count --> | code only | nothing | none |
+
+### ImmutableStack<T>
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Empty` <!-- P:System.Collections.Immutable.ImmutableStack`1.Empty --> | code and specifications | nothing | none |
+| `IsEmpty` <!-- P:System.Collections.Immutable.ImmutableStack`1.IsEmpty --> | code only | nothing | none |
+
+## System.Linq
+
+### Enumerable
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `All<T>(IEnumerable<T>, Func<T, bool>)` <!-- M:System.Linq.Enumerable.All``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Boolean}) --> | code and specifications | `ArgumentNullException`: the argument must not be null | none |
+| `Any<T>(IEnumerable<T>)` <!-- M:System.Linq.Enumerable.Any``1(System.Collections.Generic.IEnumerable{``0}) --> | code and specifications | `ArgumentNullException`: the argument must not be null | none |
+| `Any<T>(IEnumerable<T>, Func<T, bool>)` <!-- M:System.Linq.Enumerable.Any``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Boolean}) --> | code and specifications | `ArgumentNullException`: the argument must not be null | none |
+| `Count<T>(IEnumerable<T>)` <!-- M:System.Linq.Enumerable.Count``1(System.Collections.Generic.IEnumerable{``0}) --> | code and specifications | `ArgumentNullException`: the argument must not be null | none |
+| `Count<T>(IEnumerable<T>, Func<T, bool>)` <!-- M:System.Linq.Enumerable.Count``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Boolean}) --> | code and specifications | `ArgumentNullException`: the argument must not be null | none |
+| `GroupBy<T1, T2>(IEnumerable<T1>, Func<T1, T2>)` <!-- M:System.Linq.Enumerable.GroupBy``2(System.Collections.Generic.IEnumerable{``0},System.Func{``0,``1}) --> | code and specifications | `ArgumentNullException`: the argument must not be null | The groups must be consumed at once by Any or All |
+| `Select<T1, T2>(IEnumerable<T1>, Func<T1, T2>)` <!-- M:System.Linq.Enumerable.Select``2(System.Collections.Generic.IEnumerable{``0},System.Func{``0,``1}) --> | code and specifications | `ArgumentNullException`: the argument must not be null | none |
+| `Where<T>(IEnumerable<T>, Func<T, bool>)` <!-- M:System.Linq.Enumerable.Where``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Boolean}) --> | code and specifications | `ArgumentNullException`: the argument must not be null | none |
+
+### IGrouping<T1, T2>
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Key` <!-- P:System.Linq.IGrouping`2.Key --> | code only | nothing | none |
+
+### ImmutableArrayExtensions
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `All<T>(ImmutableArray<T>, Func<T, bool>)` <!-- M:System.Linq.ImmutableArrayExtensions.All``1(System.Collections.Immutable.ImmutableArray{``0},System.Func{``0,System.Boolean}) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
+| `Any<T>(ImmutableArray<T>)` <!-- M:System.Linq.ImmutableArrayExtensions.Any``1(System.Collections.Immutable.ImmutableArray{``0}) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
+| `Any<T>(ImmutableArray<T>, Func<T, bool>)` <!-- M:System.Linq.ImmutableArrayExtensions.Any``1(System.Collections.Immutable.ImmutableArray{``0},System.Func{``0,System.Boolean}) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
+| `Select<T1, T2>(ImmutableArray<T1>, Func<T1, T2>)` <!-- M:System.Linq.ImmutableArrayExtensions.Select``2(System.Collections.Immutable.ImmutableArray{``0},System.Func{``0,``1}) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
+| `Where<T>(ImmutableArray<T>, Func<T, bool>)` <!-- M:System.Linq.ImmutableArrayExtensions.Where``1(System.Collections.Immutable.ImmutableArray{``0},System.Func{``0,System.Boolean}) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
+
+## System.Text.RegularExpressions
+
+### Regex
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `InfiniteMatchTimeout` <!-- F:System.Text.RegularExpressions.Regex.InfiniteMatchTimeout --> | code only | nothing | none |
+| `IsMatch(string)` <!-- M:System.Text.RegularExpressions.Regex.IsMatch(System.String) --> | code and specifications | `ArgumentNullException`: the argument must not be null | The receiver must be a [GeneratedRegex] method or property, or a static readonly field, with a pattern the regex model supports |
+| `IsMatch(string, string)` <!-- M:System.Text.RegularExpressions.Regex.IsMatch(System.String,System.String) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`ArgumentException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The pattern (and options) must be constants the regex model supports |
+| `IsMatch(string, string, RegexOptions)` <!-- M:System.Text.RegularExpressions.Regex.IsMatch(System.String,System.String,System.Text.RegularExpressions.RegexOptions) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`ArgumentException`: refused otherwise: the analyzer accepts only arguments that cannot throw this<br>`ArgumentOutOfRangeException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The pattern (and options) must be constants the regex model supports |
