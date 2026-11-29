@@ -261,4 +261,47 @@ public class DatedRulesGeneratorTests
 
         Assert.Contains(diagnostics, d => d.Id == "VER207" && d.GetMessage().Contains("`ref`"));
     }
+
+    [Fact]
+    public void GeneratedMembers_ExportTheirContracts_ForOtherAssemblies()
+    {
+        // #99: the contract-metadata generator does not see this generator's output, so the lookup and the
+        // dispatcher export their own contracts, in the same format.
+        var generated = Compiles(Header + """
+            [ValueTable("2026-01-01", 100)]
+            [ValueTable("2026-07-01", 120)]
+            public static partial class BaseFee
+            {
+            }
+
+            [Verifiable]
+            public static partial class Fees
+            {
+                [EffectiveFrom("2026-01-01", Rule = "Cleaning")]
+                public static int CleaningV1(int nights)
+                {
+                    Spec.Requires(nights >= 1, "At least one night.");
+                    return 100 / nights;
+                }
+            }
+
+            [Verifiable]
+            internal static partial class Hidden
+            {
+                [EffectiveFrom("2026-01-01", Rule = "Secret")]
+                public static int SecretV1(int n)
+                {
+                    Spec.Requires(n >= 1);
+                    return n;
+                }
+            }
+            """);
+
+        Assert.Contains("[assembly: global::Verifiable.Contracts.VerifiableContractMetadata(\"M:Shop.BaseFee.For(System.DateOnly)\", \"Requires\", \"date.DayNumber >= global::Shop.BaseFee.FirstDayNumber\", \"The table covers dates on or after 2026-01-01.\"", generated);
+        Assert.Contains("VerifiableContractMetadata(\"M:Shop.BaseFee.For(System.DateOnly)\", \"Ensures\"", generated);
+        Assert.Contains("VerifiableContractMetadata(\"M:Shop.Fees.Cleaning(System.DateOnly,System.Int32)\", \"Requires\", \"asOf.DayNumber >= 739616\", \"Rule Cleaning applies from 2026-01-01.\"", generated);
+        Assert.Contains("VerifiableContractMetadata(\"M:Shop.Fees.Cleaning(System.DateOnly,System.Int32)\", \"Requires\", \"global::Verifiable.Contracts.Spec.Implies(asOf.DayNumber >= 739616, nights >= 1)\"", generated);
+        // Not visible outside the assembly (no InternalsVisibleTo): nothing to export.
+        Assert.DoesNotContain("M:Shop.Hidden.Secret", generated);
+    }
 }

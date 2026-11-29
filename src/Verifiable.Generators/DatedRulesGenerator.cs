@@ -38,14 +38,16 @@ public sealed class DatedRulesGenerator : IIncrementalGenerator
                 static (node, _) => node is ClassDeclarationSyntax c && c.AttributeLists.SelectMany(l => l.Attributes).Any(IsValueTableName),
                 static (ctx, _) => (Symbol: ctx.SemanticModel.GetDeclaredSymbol((ClassDeclarationSyntax)ctx.Node) as INamedTypeSymbol, Syntax: (ClassDeclarationSyntax)ctx.Node))
             .Where(static t => t.Symbol is not null);
-        context.RegisterSourceOutput(tables, static (spc, t) => EmitTable(spc, t.Symbol!, t.Syntax));
+        // Each output also exports the contracts of the members it generates, for callers in other assemblies (#99):
+        // the contract-metadata generator does not see other generators' output.
+        context.RegisterSourceOutput(tables.Combine(context.CompilationProvider), static (spc, t) => EmitTable(spc, t.Left.Symbol!, t.Left.Syntax, t.Right));
 
         var versions = context.SyntaxProvider.ForAttributeWithMetadataName(
                 "Verifiable.Contracts.EffectiveFromAttribute",
                 static (node, _) => node is MethodDeclarationSyntax,
                 static (ctx, _) => new Version((IMethodSymbol)ctx.TargetSymbol, (MethodDeclarationSyntax)ctx.TargetNode, ctx.SemanticModel))
             .Collect();
-        context.RegisterSourceOutput(versions, static (spc, all) => EmitDispatchers(spc, all));
+        context.RegisterSourceOutput(versions.Combine(context.CompilationProvider), static (spc, t) => EmitDispatchers(spc, t.Left, t.Right));
     }
 
     private static bool IsValueTableName(AttributeSyntax a)
@@ -112,7 +114,17 @@ public sealed class DatedRulesGenerator : IIncrementalGenerator
         };
     }
 
-    private static void EmitTable(SourceProductionContext spc, INamedTypeSymbol type, ClassDeclarationSyntax syntax)
+    /// <summary>Adds <paramref name="source"/>, and the contract metadata of the members it declares (#99).</summary>
+    private static void AddWithContracts(SourceProductionContext spc, Compilation compilation, string hintName, string source)
+    {
+        spc.AddSource(hintName + ".g.cs", source);
+        if (ContractMetadataGenerator.ForGeneratedSource(compilation, source, spc.CancellationToken) is { } metadata)
+        {
+            spc.AddSource(hintName + ".ContractMetadata.g.cs", metadata);
+        }
+    }
+
+    private static void EmitTable(SourceProductionContext spc, INamedTypeSymbol type, ClassDeclarationSyntax syntax, Compilation compilation)
     {
         var name = type.Name;
         var loc = syntax.Identifier.GetLocation();
@@ -228,7 +240,7 @@ public sealed class DatedRulesGenerator : IIncrementalGenerator
         sb.AppendLine($"        return {first.Literal}; // from {D(first.From)}");
         sb.AppendLine("    }");
         sb.AppendLine("}");
-        spc.AddSource($"{name}.ValueTable.g.cs", sb.ToString());
+        AddWithContracts(spc, compilation, $"{name}.ValueTable", sb.ToString());
     }
 
     private static int DayNumber(DateTime d) => (int)(d.Date - DateTime.MinValue.Date).TotalDays;
@@ -236,7 +248,7 @@ public sealed class DatedRulesGenerator : IIncrementalGenerator
     /// <summary>One <c>[EffectiveFrom]</c> method, with the model of its file so its contracts can be copied.</summary>
     internal sealed record Version(IMethodSymbol Method, MethodDeclarationSyntax Syntax, SemanticModel Model);
 
-    private static void EmitDispatchers(SourceProductionContext spc, ImmutableArray<Version> all)
+    private static void EmitDispatchers(SourceProductionContext spc, ImmutableArray<Version> all, Compilation compilation)
     {
         var groups = all
             .Select(v => (Version: v, Attr: v.Method.GetAttributes().First(a => a.AttributeClass?.ToDisplayString() == "Verifiable.Contracts.EffectiveFromAttribute")))
@@ -342,7 +354,7 @@ public sealed class DatedRulesGenerator : IIncrementalGenerator
             sb.AppendLine($"        return {dated[0].Version.Method.Name}({args}); // from {D(dated[0].Date)}");
             sb.AppendLine("    }");
             sb.AppendLine("}");
-            spc.AddSource($"{type.Name}.{rule}.Dated.g.cs", sb.ToString());
+            AddWithContracts(spc, compilation, $"{type.Name}.{rule}.Dated", sb.ToString());
         }
     }
 
