@@ -338,4 +338,42 @@ public class TypeRuleSymmetryTests
             """));
         Assert.False(Rejected(d), Show(d));
     }
+
+    // ---- 5. Length of a string alias -----------------------------------------------------------------------------
+
+    private static string StringAlias(string isValid) => $$"""
+        using Verifiable.Contracts;
+
+        namespace Sample;
+
+        [TypeAlias<string>("A short title.")]
+        public readonly partial record struct Title
+        {
+            public static bool IsValid({{isValid}}
+        }
+
+        [Verifiable]
+        public static class C
+        {
+            public static int Len(Title t)
+            {
+                Spec.Ensures<int>(r => r <= 5, "At most five.");
+                return t.Length;
+            }
+        }
+        """;
+
+    [Fact]
+    public async Task StringAliasLength_WhenIsValidAllowsNull_IsRejected()
+    {
+        var d = await RunAsync(StringAlias("string? value) => value is null || value.Length <= 5;"));
+        Assert.True(RejectedWith(d, "Value must be non-null for 't.Length'"), Show(d));
+    }
+
+    [Fact]
+    public async Task StringAliasLength_WhenIsValidRulesOutNull_IsProved()
+    {
+        var d = await RunAsync(StringAlias("string value) => value is { Length: <= 5 };"));
+        Assert.False(Rejected(d), Show(d));
+    }
 }

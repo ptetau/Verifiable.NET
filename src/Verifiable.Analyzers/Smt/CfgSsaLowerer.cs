@@ -2725,6 +2725,14 @@ internal sealed partial class CfgSsaLowerer
                 {
                     EmitStringNonNullObligation(recv, $"Receiver must be non-null for '{propRef.Syntax}'", propRef.Syntax.GetLocation(), gamma);
                 }
+                else if (prop.Name == "Length" &&
+                         SmtTypeSystem.TryGetConstrainedUnderlying(recv.Type, out var aliasUnderlying) &&
+                         aliasUnderlying!.SpecialType == SpecialType.System_String)
+                {
+                    // A string alias's generated Length reads Value.Length, which throws when Value is null (#145).
+                    EmitStringNonNullObligation(_translator.UnwrapRefinedIfApplicable(recv),
+                        $"Value must be non-null for '{propRef.Syntax}'", propRef.Syntax.GetLocation(), gamma);
+                }
                 else if (prop.Name == "Value" && _types.TryGetNullableInfo(recv.Type, out _, out var valOptId, out _))
                 {
                     EmitSafetyObligation("Precondition", $"Nullable must have a value for '{propRef.Syntax}'",
