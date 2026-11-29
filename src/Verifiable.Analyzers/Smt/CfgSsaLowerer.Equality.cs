@@ -612,8 +612,8 @@ internal sealed partial class CfgSsaLowerer
         IObjectCreationOperation objCreate,
         SmtCompositeInfo comp,
         string why,
+        IReadOnlyList<SmtTypedTerm?> ctorArgs,
         string gamma,
-        BlockEnv env,
         bool emitObligations,
         int inlineDepth)
     {
@@ -633,16 +633,16 @@ internal sealed partial class CfgSsaLowerer
             throw new ContractLoweringException(refusal);
         }
 
+        // The arguments were evaluated by the caller, as written, and are bound here by parameter (#151).
         var calleeEnv = new BlockEnv();
-        var args = new List<SmtTypedTerm>(objCreate.Arguments.Length);
-        foreach (var arg in objCreate.Arguments.OrderBy(a => a.Parameter?.Ordinal ?? 0))
+        var args = new List<SmtTypedTerm>(ctor.Parameters.Length);
+        foreach (var parameter in ctor.Parameters)
         {
-            if (arg.Parameter is null)
+            if (parameter.Ordinal >= ctorArgs.Count || ctorArgs[parameter.Ordinal] is not { } value)
             {
                 throw new ContractLoweringException(refusal);
             }
-            var value = _translator.ConvertTo(LowerExpression(arg.Value, gamma, env, emitObligations, inlineDepth), arg.Parameter.Type);
-            calleeEnv.Vars[arg.Parameter] = value;
+            calleeEnv.Vars[parameter] = value;
             args.Add(value);
         }
 

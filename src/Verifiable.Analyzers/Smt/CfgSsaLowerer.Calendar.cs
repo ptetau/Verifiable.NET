@@ -253,9 +253,9 @@ internal sealed partial class CfgSsaLowerer
                     return true;
                 }
                 if (objCreate.Arguments.Length == 3 &&
-                    TryGetConstantInt(objCreate.Arguments[0].Value, out var y) &&
-                    TryGetConstantInt(objCreate.Arguments[1].Value, out var m) &&
-                    TryGetConstantInt(objCreate.Arguments[2].Value, out var d))
+                    TryGetConstantInt(ArgumentFor(objCreate.Arguments, 0).Value, out var y) &&
+                    TryGetConstantInt(ArgumentFor(objCreate.Arguments, 1).Value, out var m) &&
+                    TryGetConstantInt(ArgumentFor(objCreate.Arguments, 2).Value, out var d))
                 {
                     if (!CalendarArithmetic.TryComputeDayNumber(y, m, d, out var dayNum))
                     {
@@ -272,23 +272,23 @@ internal sealed partial class CfgSsaLowerer
                     result = new SmtTypedTerm("0", targetType!);
                     return true;
                 }
-                if (objCreate.Arguments.Length == 1 && objCreate.Arguments[0].Parameter?.Type.SpecialType == SpecialType.System_Int64)
+                if (objCreate.Arguments.Length == 1 && ArgumentFor(objCreate.Arguments, 0).Parameter?.Type.SpecialType == SpecialType.System_Int64)
                 {
-                    var ticks = _translator.IntTermForIndex(LowerExpression(objCreate.Arguments[0].Value, gamma, env, emitObligations, inlineDepth));
+                    var ticks = _translator.IntTermForIndex(LowerExpression(ArgumentFor(objCreate.Arguments, 0).Value, gamma, env, emitObligations, inlineDepth));
                     EmitDateTimeRangeObligation(ticks, $"DateTime ticks out of range in '{objCreate.Syntax}'", loc, gamma);
                     result = new SmtTypedTerm(ticks, targetType!);
                     return true;
                 }
                 if (objCreate.Arguments.Length is 3 or 6 &&
-                    TryGetConstantInt(objCreate.Arguments[0].Value, out var dy) &&
-                    TryGetConstantInt(objCreate.Arguments[1].Value, out var dm) &&
-                    TryGetConstantInt(objCreate.Arguments[2].Value, out var dd))
+                    TryGetConstantInt(ArgumentFor(objCreate.Arguments, 0).Value, out var dy) &&
+                    TryGetConstantInt(ArgumentFor(objCreate.Arguments, 1).Value, out var dm) &&
+                    TryGetConstantInt(ArgumentFor(objCreate.Arguments, 2).Value, out var dd))
                 {
                     int hh = 0, mm = 0, ss = 0;
                     if (objCreate.Arguments.Length == 6 &&
-                        (!TryGetConstantInt(objCreate.Arguments[3].Value, out hh) ||
-                         !TryGetConstantInt(objCreate.Arguments[4].Value, out mm) ||
-                         !TryGetConstantInt(objCreate.Arguments[5].Value, out ss)))
+                        (!TryGetConstantInt(ArgumentFor(objCreate.Arguments, 3).Value, out hh) ||
+                         !TryGetConstantInt(ArgumentFor(objCreate.Arguments, 4).Value, out mm) ||
+                         !TryGetConstantInt(ArgumentFor(objCreate.Arguments, 5).Value, out ss)))
                     {
                         throw new ContractLoweringException($"DateTime(y, m, d, h, min, s) requires constant arguments in '{objCreate.Syntax}'.");
                     }
@@ -312,18 +312,18 @@ internal sealed partial class CfgSsaLowerer
                     result = new SmtTypedTerm("0", targetType!);
                     return true;
                 }
-                if (objCreate.Arguments.Length == 1 && objCreate.Arguments[0].Parameter?.Type.SpecialType == SpecialType.System_Int64)
+                if (objCreate.Arguments.Length == 1 && ArgumentFor(objCreate.Arguments, 0).Parameter?.Type.SpecialType == SpecialType.System_Int64)
                 {
-                    var ticks = _translator.IntTermForIndex(LowerExpression(objCreate.Arguments[0].Value, gamma, env, emitObligations, inlineDepth));
+                    var ticks = _translator.IntTermForIndex(LowerExpression(ArgumentFor(objCreate.Arguments, 0).Value, gamma, env, emitObligations, inlineDepth));
                     EmitTimeSpanRangeObligation(ticks, $"TimeSpan ticks out of range in '{objCreate.Syntax}'", loc, gamma);
                     result = new SmtTypedTerm(ticks, targetType!);
                     return true;
                 }
                 if (objCreate.Arguments.Length == 3)
                 {
-                    var tsH = _translator.IntTermForIndex(LowerExpression(objCreate.Arguments[0].Value, gamma, env, emitObligations, inlineDepth));
-                    var tsM = _translator.IntTermForIndex(LowerExpression(objCreate.Arguments[1].Value, gamma, env, emitObligations, inlineDepth));
-                    var tsS = _translator.IntTermForIndex(LowerExpression(objCreate.Arguments[2].Value, gamma, env, emitObligations, inlineDepth));
+                    var tsH = _translator.IntTermForIndex(LowerExpression(ArgumentFor(objCreate.Arguments, 0).Value, gamma, env, emitObligations, inlineDepth));
+                    var tsM = _translator.IntTermForIndex(LowerExpression(ArgumentFor(objCreate.Arguments, 1).Value, gamma, env, emitObligations, inlineDepth));
+                    var tsS = _translator.IntTermForIndex(LowerExpression(ArgumentFor(objCreate.Arguments, 2).Value, gamma, env, emitObligations, inlineDepth));
                     var sum = $"(+ (* {tsH} {CalendarArithmetic.TicksPerHour}) (* {tsM} {CalendarArithmetic.TicksPerMinute}) (* {tsS} {CalendarArithmetic.TicksPerSecond}))";
                     EmitTimeSpanRangeObligation(sum, $"TimeSpan overflow in '{objCreate.Syntax}'", loc, gamma);
                     result = new SmtTypedTerm(sum, targetType!);
@@ -331,10 +331,10 @@ internal sealed partial class CfgSsaLowerer
                 }
                 if (objCreate.Arguments.Length == 4)
                 {
-                    var tsD = _translator.IntTermForIndex(LowerExpression(objCreate.Arguments[0].Value, gamma, env, emitObligations, inlineDepth));
-                    var tsH = _translator.IntTermForIndex(LowerExpression(objCreate.Arguments[1].Value, gamma, env, emitObligations, inlineDepth));
-                    var tsM = _translator.IntTermForIndex(LowerExpression(objCreate.Arguments[2].Value, gamma, env, emitObligations, inlineDepth));
-                    var tsS = _translator.IntTermForIndex(LowerExpression(objCreate.Arguments[3].Value, gamma, env, emitObligations, inlineDepth));
+                    var tsD = _translator.IntTermForIndex(LowerExpression(ArgumentFor(objCreate.Arguments, 0).Value, gamma, env, emitObligations, inlineDepth));
+                    var tsH = _translator.IntTermForIndex(LowerExpression(ArgumentFor(objCreate.Arguments, 1).Value, gamma, env, emitObligations, inlineDepth));
+                    var tsM = _translator.IntTermForIndex(LowerExpression(ArgumentFor(objCreate.Arguments, 2).Value, gamma, env, emitObligations, inlineDepth));
+                    var tsS = _translator.IntTermForIndex(LowerExpression(ArgumentFor(objCreate.Arguments, 3).Value, gamma, env, emitObligations, inlineDepth));
                     var sum = $"(+ (* {tsD} {CalendarArithmetic.TicksPerDay}) (* {tsH} {CalendarArithmetic.TicksPerHour}) (* {tsM} {CalendarArithmetic.TicksPerMinute}) (* {tsS} {CalendarArithmetic.TicksPerSecond}))";
                     EmitTimeSpanRangeObligation(sum, $"TimeSpan overflow in '{objCreate.Syntax}'", loc, gamma);
                     result = new SmtTypedTerm(sum, targetType!);
