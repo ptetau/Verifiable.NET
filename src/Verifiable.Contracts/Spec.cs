@@ -269,61 +269,83 @@ public static class Spec
     /// <summary>
     /// The sum of <paramref name="term"/> over every integer index <c>k</c> in the half-open range
     /// <c>[startInclusive, endExclusive)</c>; an empty range (<c>endExclusive &lt;= startInclusive</c>) sums to 0.
-    /// The prover reads it as the exact sum, defined step by step (sum to e = sum to e - 1, plus the term at e - 1).
+    /// The prover reads it step by step (sum to e = sum to e - 1, plus the term at e - 1), with decimal <c>+</c>, which
+    /// rounds when the exact sum needs more than 28-29 significant digits.
     /// </summary>
     /// <param name="startInclusive">Inclusive lower index bound.</param>
     /// <param name="endExclusive">Exclusive upper index bound.</param>
-    /// <param name="term">Pure term evaluated for each index <c>k</c>, in increasing order (once more when a partial sum overflows).</param>
+    /// <param name="term">Pure term evaluated once for each index <c>k</c>, in increasing order.</param>
     /// <returns>
     /// The terms added one by one with <see cref="decimal"/> <c>+</c>, in increasing order of <c>k</c>, so the result
     /// (and its rounding) is exactly that of a loop <c>total += term(k)</c>. A partial sum outside the range of
-    /// <see cref="decimal"/> does not throw: the exact sum, rounded once, is returned instead.
+    /// <see cref="decimal"/> does not throw: it is kept exactly, and the next partial sum back in range is rounded as
+    /// decimal <c>+</c> rounds an exact sum.
     /// </returns>
-    /// <exception cref="OverflowException">The exact sum is outside <see cref="decimal.MinValue"/>..<see cref="decimal.MaxValue"/>.</exception>
+    /// <exception cref="OverflowException">The final sum is outside <see cref="decimal.MinValue"/>..<see cref="decimal.MaxValue"/>.</exception>
     [PureAxiom]
     public static decimal Sum(int startInclusive, int endExclusive, Func<int, decimal> term)
     {
         var total = 0m;
+        // The exact partial sum, units of 10^-scale, while it is outside the range of decimal.
+        BigInteger? wide = null;
+        var scale = 0;
         for (var k = startInclusive; k < endExclusive; k++)
         {
             var value = term(k);
-            try
+            if (wide is null)
             {
-                total += value;
+                try
+                {
+                    total += value;
+                    continue;
+                }
+                catch (OverflowException)
+                {
+                    (wide, scale) = Units(total);
+                }
             }
-            catch (OverflowException)
+
+            var (units, termScale) = Units(value);
+            var sum = wide.Value;
+            if (termScale > scale)
             {
-                return ExactDecimalSum(startInclusive, endExclusive, term);
+                sum *= BigInteger.Pow(10, termScale - scale);
+                scale = termScale;
             }
+            sum += units * BigInteger.Pow(10, scale - termScale);
+            if (TryExactToDecimal(sum, scale, out var back))
+            {
+                total = back;
+                wide = null;
+            }
+            else
+            {
+                wide = sum;
+            }
+        }
+
+        if (wide is not null)
+        {
+            throw new OverflowException("Spec.Sum: the sum is outside the range of decimal.");
         }
         return total;
     }
 
-    /// <summary>The exact sum of the terms, rounded once (half to even); <see cref="OverflowException"/> when it does not fit.</summary>
-    private static decimal ExactDecimalSum(int startInclusive, int endExclusive, Func<int, decimal> term)
+    /// <summary>A decimal as its signed coefficient and scale.</summary>
+    private static (BigInteger Units, int Scale) Units(decimal value)
     {
-        var total = BigInteger.Zero;
-        var scale = 0;
-        for (var k = startInclusive; k < endExclusive; k++)
-        {
-            var bits = decimal.GetBits(term(k));
-            var termScale = (bits[3] >> 16) & 0xFF;
-            var mantissa = new BigInteger((uint)bits[0])
-                | (new BigInteger((uint)bits[1]) << 32)
-                | (new BigInteger((uint)bits[2]) << 64);
-            if (bits[3] < 0) mantissa = -mantissa;
-            if (termScale > scale)
-            {
-                total *= BigInteger.Pow(10, termScale - scale);
-                scale = termScale;
-            }
-            total += mantissa * BigInteger.Pow(10, scale - termScale);
-        }
-        return ExactToDecimal(total, scale);
+        var bits = decimal.GetBits(value);
+        var units = new BigInteger((uint)bits[0])
+            | (new BigInteger((uint)bits[1]) << 32)
+            | (new BigInteger((uint)bits[2]) << 64);
+        return (bits[3] < 0 ? -units : units, (bits[3] >> 16) & 0xFF);
     }
 
-    /// <summary>The decimal nearest to <c>units / 10^scale</c> (ties to even); <see cref="OverflowException"/> when it does not fit.</summary>
-    private static decimal ExactToDecimal(BigInteger units, int scale)
+    /// <summary>
+    /// The decimal nearest to <c>units / 10^scale</c> (ties to even) at the largest scale at most <paramref name="scale"/>
+    /// whose coefficient fits 96 bits, as decimal <c>+</c> rounds; false when it does not fit at scale 0.
+    /// </summary>
+    private static bool TryExactToDecimal(BigInteger units, int scale, out decimal result)
     {
         var limit = (BigInteger.One << 96) - 1;
         var negative = units.Sign < 0;
@@ -342,10 +364,12 @@ public static class Spec
                 var lo = unchecked((int)(uint)(q & uint.MaxValue));
                 var mid = unchecked((int)(uint)((q >> 32) & uint.MaxValue));
                 var hi = unchecked((int)(uint)(q >> 64));
-                return new decimal(lo, mid, hi, negative && !q.IsZero, (byte)(scale - drop));
+                result = new decimal(lo, mid, hi, negative && !q.IsZero, (byte)(scale - drop));
+                return true;
             }
         }
-        throw new OverflowException("Spec.Sum: the sum is outside the range of decimal.");
+        result = 0m;
+        return false;
     }
 
     /// <summary>

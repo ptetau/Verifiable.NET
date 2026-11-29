@@ -429,6 +429,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         // Method Spec.Requires / Spec.RequiresWhen entry assumptions
+        var unguardedRequires = new List<string>();
         foreach (var req in _currentSpecs.Requires)
         {
             try
@@ -443,12 +444,19 @@ internal sealed partial class CfgSsaLowerer
                 {
                     var reqTerm = LowerSpecGoal(req.Condition, "true", entryEnv);
                     AddAssertion(reqTerm.Term, "Requires", req.DisplayText, req.Location, req.Because, req.Clause);
+                    unguardedRequires.Add(reqTerm.Term);
                 }
             }
             catch (ContractLoweringException ex)
             {
                 _errors.Add((req.DisplayText, req.Location, ex.Message));
             }
+        }
+
+        // Every unguarded precondition holds on every path: what they say of a decimal's places and size (#163).
+        if (unguardedRequires.Count > 0)
+        {
+            RecordDecimalShapesFromPremise($"(and {string.Join(" ", unguardedRequires)})");
         }
 
         // A method's own Spec.Decreases measure is evaluated on entry, after its preconditions.
@@ -2554,11 +2562,14 @@ internal sealed partial class CfgSsaLowerer
 
         if (sort == "Real" && unified.SpecialType == SpecialType.System_Decimal)
         {
-            // decimal * and / round (#143); + and - are exact here (see DecimalResult and docs/trusted-core.md).
-            if (kind is BinaryOperatorKind.Multiply or BinaryOperatorKind.Divide)
+            // decimal + - * / round (#143, #163) unless the exact result certainly fits (see DecimalResult and docs/trusted-core.md).
+            if (kind is BinaryOperatorKind.Multiply or BinaryOperatorKind.Divide or BinaryOperatorKind.Add or BinaryOperatorKind.Subtract)
                 return new SmtTypedTerm(DecimalResult(kind, lTerm, rTerm, loc), resultType);
-            if (kind is BinaryOperatorKind.Add or BinaryOperatorKind.Subtract)
-                RecordDecimalSumShape(lTerm, rTerm, $"({(kind == BinaryOperatorKind.Add ? "+" : "-")} {lTerm} {rTerm})");
+            if (kind is BinaryOperatorKind.LessThan or BinaryOperatorKind.LessThanOrEqual or BinaryOperatorKind.GreaterThan or BinaryOperatorKind.GreaterThanOrEqual)
+            {
+                RecordDecimalPoint(lTerm, loc);
+                RecordDecimalPoint(rTerm, loc);
+            }
         }
 
         return kind switch
@@ -5729,8 +5740,13 @@ internal sealed partial class CfgSsaLowerer
         // Always emit path-guarded non-null check in all modes (implementation, spec, query, helper).
         EmitStringNonNullObligation(inputTerm, $"Input must be non-null for Regex.IsMatch in '{inv.Syntax}'", loc, gamma);
 
+        // Anchored literal alternatives (^a|b$) are decided directly as prefix/suffix/equality tests, which Z3 handles far better than str.in_re.
+        var textTerm = $"(str-text {inputTerm.Term})";
+        var matchTerm = RegexModel.TryTranslateAnchoredLiterals(pattern, options, textTerm, out var directTerm)
+            ? directTerm
+            : $"(str.in_re {textTerm} {smtRe})";
         result = new SmtTypedTerm(
-            $"(str.in_re (str-text {inputTerm.Term}) {smtRe})",
+            matchTerm,
             _compilation.GetSpecialType(SpecialType.System_Boolean));
         return true;
     }
@@ -5915,6 +5931,7 @@ internal sealed partial class CfgSsaLowerer
 
     private void AddAssertion(string smtFormula, string kind, string label, Location loc, string? reason = null, string? clause = null)
     {
+        FlushRoundingLinks();
         if (kind is "Requires" or "TypeAlias" or "TypeInvariant") _userRuleCount++;
 
         if (_assertionBinders.Count > 0)

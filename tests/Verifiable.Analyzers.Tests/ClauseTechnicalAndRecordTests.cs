@@ -411,4 +411,81 @@ public sealed class ClauseTechnicalAndRecordTests
         var same = await AnalyzerTestHarness.AnalyzeWithAdditionalFilesAsync(Loan, files, new ContractLockAnalyzer());
         Assert.DoesNotContain(same, d => d.Id == "VER405");
     }
+
+    // Issue #111: Clause on [ValueTable], [EffectiveFrom] and [Migration] is read like the one on [TypeAlias].
+    private static string DatedSource(string tableClause, string versionClause, string migrationClause) => $$"""
+        using System;
+        using Verifiable.Contracts;
+
+        namespace Sample;
+
+        [ValueTable<int>("2026-01-01", 5, Clause = {{tableClause}})]
+        public static partial class Fee;
+
+        public sealed record OldOne(int A);
+        public sealed record NewOne(int A);
+
+        [Verifiable]
+        public static class Rules
+        {
+            [EffectiveFrom("2026-01-01", Rule = "Cap", Clause = {{versionClause}})]
+            public static int CapV1(int x)
+            {
+                Spec.Requires(x >= 0 && x <= 100, "Small.", clause: Spec.Technical);
+                Spec.Ensures<int>(r => r == x, "Same.", clause: Spec.Technical);
+                return x;
+            }
+
+            [Migration(Clause = {{migrationClause}})]
+            public static NewOne Move(OldOne o)
+            {
+                Spec.Requires(o.A >= 0 && o.A <= 100, "Small.", clause: Spec.Technical);
+                Spec.Ensures<NewOne>(r => r.A == o.A, "Same.", clause: Spec.Technical);
+                return new NewOne(o.A);
+            }
+        }
+        """;
+
+    [Fact]
+    public async Task DatedRuleClauses_CoverTheManifest()
+    {
+        var diags = await Run(DatedSource("\"C1\"", "\"L1\"", "\"L1\""));
+        Assert.DoesNotContain(diags, d => d.Id is "VER401" or "VER402" or "VER404");
+    }
+
+    [Theory]
+    [InlineData("\"Nope\"", "\"L1\"", "\"L1\"")]
+    [InlineData("\"C1\"", "\"Nope\"", "\"L1\"")]
+    [InlineData("\"C1\"", "\"L1\"", "\"Nope\"")]
+    public async Task DatedRuleClause_NotInManifest_IsVER401(string t, string v, string m)
+    {
+        var diags = await Run(DatedSource(t, v, m));
+        Assert.Contains(diags, d => d.Id == "VER401");
+    }
+
+    [Theory]
+    [InlineData("\"C 1\"", "\"L1\"", "\"L1\"")]
+    [InlineData("\"C1\"", "\"\"", "\"L1\"")]
+    [InlineData("\"C1\"", "\"L1\"", "\" \"")]
+    public async Task DatedRuleClause_WithWhitespace_IsVER404(string t, string v, string m)
+    {
+        var diags = await Run(DatedSource(t, v, m));
+        Assert.Contains(diags, d => d.Id == "VER404");
+    }
+
+    [Fact]
+    public async Task DatedRuleClauses_AreTheOnlyCoverage_WhenNothingElseNamesThem()
+    {
+        // Without the clauses on the dated attributes, C1 and L1 would be uncovered.
+        var diags = await Run(DatedSource("null", "null", "null"));
+        Assert.Equal(2, diags.Count(d => d.Id == "VER402"));
+    }
+
+    [Fact]
+    public async Task MigrationOutsideVerifiableScope_DoesNotCover()
+    {
+        var src = DatedSource("\"C1\"", "\"L1\"", "\"L1\"").ReplaceLineEndings("\n").Replace("[Verifiable]\n", "[Unverifiable]\n");
+        var diags = await Run(src);
+        Assert.Contains(diags, d => d.Id == "VER402");
+    }
 }

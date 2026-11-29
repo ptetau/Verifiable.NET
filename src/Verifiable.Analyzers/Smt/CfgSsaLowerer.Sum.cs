@@ -9,7 +9,8 @@ namespace Verifiable.Analyzers.Smt;
 
 /// <summary>
 /// <c>Spec.Sum(start, end, k =&gt; term)</c>. Each distinct term gets a function over exact integers (or reals for
-/// <c>decimal</c>), defined by <c>sum(s, e) = e &lt;= s ? 0 : sum(s, e - 1) + term(e - 1)</c>. The function is
+/// <c>decimal</c>), defined by <c>sum(s, e) = e &lt;= s ? 0 : sum(s, e - 1) + term(e - 1)</c>, where a <c>decimal</c>
+/// <c>+</c> rounds as it does in code unless every partial sum certainly fits (#163). The function is
 /// uninterpreted and the definition is stated as ground instances at each call (two steps, or all of a short constant
 /// range), not as a quantified axiom: there is nothing for Z3 to unfold on its own, so no trigger loops and no deep
 /// unfolding (Z3's <c>define-fun-rec</c> was tried first and unfolded bounded ranges hundreds of levels deep before
@@ -118,9 +119,14 @@ internal sealed partial class CfgSsaLowerer
         var args = string.Concat(extra.Select(p => " " + p.Argument));
 
         var width = resultType.SpecialType == SpecialType.System_Int32 ? 32 : 64;
-        var valueFn = SumFunction(valueSort, converted.Term, idxVar, idxSort, extra);
+        // A decimal sum adds with decimal +, which rounds (#163), unless every partial sum certainly fits (see
+        // ExactDecimalSumShape); then it is the exact sum, and its size and scale are known.
+        var sumScale = 0;
+        var sumBound = System.Numerics.BigInteger.Zero;
+        var roundedDecimal = isDecimal && !ExactDecimalSumShape(converted.Term, out sumScale, out sumBound);
+        var valueFn = SumFunction(valueSort, converted.Term, idxVar, idxSort, extra, roundedDecimal);
         var exactFn = valueIsBv
-            ? SumFunction($"(_ BitVec {2 * width})", $"((_ sign_extend {width}) {converted.Term})", idxVar, idxSort, extra)
+            ? SumFunction($"(_ BitVec {2 * width})", $"((_ sign_extend {width}) {converted.Term})", idxVar, idxSort, extra, roundedDecimal: false)
             : valueFn;
         var termReads = SumTermReads(idxVar, reads);
         _sumTermReads[valueFn] = termReads;
@@ -174,7 +180,27 @@ internal sealed partial class CfgSsaLowerer
                 premise is null ? fits : $"(=> {premise} {fits})");
         }
 
+        if (isDecimal && !roundedDecimal)
+        {
+            RecordDecimalShape(valueSum, sumScale, sumBound);
+        }
+
         return new SmtTypedTerm(valueSum, resultType);
+    }
+
+    /// <summary>
+    /// When every term of a decimal sum is a multiple of <c>10^-s</c> and at most <c>B</c> in size (see
+    /// <c>TryGetDecimalShape</c>), each partial sum of fewer than 2^32 terms is a multiple of <c>10^-s</c> and at most
+    /// <c>(2^32 - 1) * B</c>; when that fits 96 bits at scale <c>s</c>, every partial sum is a decimal, so decimal +
+    /// never rounds and the sum is exact (long terms, for example: <c>(2^32 - 1) * 2^63 &lt; 2^96</c>).
+    /// </summary>
+    private bool ExactDecimalSumShape(string termAtIndex, out int scale, out System.Numerics.BigInteger bound)
+    {
+        var maxCount = (System.Numerics.BigInteger.One << 32) - 1;
+        bound = System.Numerics.BigInteger.Zero;
+        if (!TryGetDecimalShape(termAtIndex, out scale, out var termBound)) return false;
+        bound = maxCount * termBound;
+        return bound * System.Numerics.BigInteger.Pow(10, scale) < (System.Numerics.BigInteger.One << 96);
     }
 
     /// <summary>
@@ -264,7 +290,7 @@ internal sealed partial class CfgSsaLowerer
     /// The sum function for this term, declared once per distinct definition: an uninterpreted function whose meaning is
     /// given by unfolding instances (<see cref="EmitSumUnfolding"/>) of <c>f(s, e) = e &lt;= s ? 0 : f(s, e - 1) + term(e - 1)</c>.
     /// </summary>
-    private string SumFunction(string sort, string termAtIndex, string idxVar, string idxSort, IReadOnlyList<SumParam> extra)
+    private string SumFunction(string sort, string termAtIndex, string idxVar, string idxSort, IReadOnlyList<SumParam> extra, bool roundedDecimal)
     {
         var bvIndex = idxSort != "Int";
         var empty = bvIndex ? $"(bvsle {SumEndParam} {SumStartParam})" : $"(<= {SumEndParam} {SumStartParam})";
@@ -280,14 +306,30 @@ internal sealed partial class CfgSsaLowerer
         var paramDecls = string.Concat(extra.Select(p => $" ({p.Name} {p.Sort})"));
         var paramNames = string.Concat(extra.Select(p => " " + p.Name));
 
-        var key = $"{sort}|{idxSort}|{paramDecls}|{termAtLast}";
+        var key = $"{sort}|{idxSort}|{paramDecls}|{termAtLast}|{(roundedDecimal ? "rounded" : "exact")}";
         if (!_sumFunctions.TryGetValue(key, out var fn))
         {
             var name = $"ver-sum-{++_sumFunctionCounter}";
             var declaration = $"(declare-fun {name} ({idxSort} {idxSort}{string.Concat(extra.Select(p => " " + p.Sort))}) {sort})";
-            var unfolding =
-                $"(= ({name} {SumStartParam} {SumEndParam}{paramNames}) " +
-                $"(ite {empty} {zero} ({add} ({name} {SumStartParam} {previous}{paramNames}) {termAtLast})))";
+            var prefix = $"({name} {SumStartParam} {previous}{paramNames})";
+            string unfolding;
+            if (roundedDecimal)
+            {
+                // decimal +, as the run-time Spec.Sum adds (one term at a time, in increasing order): the rounding of the
+                // exact step, the same function as a loop's total += term, with the facts every rounding satisfies.
+                var exactStep = $"(+ {prefix} {termAtLast})";
+                var rounded = DecimalRoundingTerm("ver-dec-add", exactStep);
+                LinkRounding("ver-dec-add");
+                unfolding =
+                    $"(and (= ({name} {SumStartParam} {SumEndParam}{paramNames}) (ite {empty} {zero} {rounded})) " +
+                    $"{DecimalRoundingFacts(exactStep, rounded, new[] { prefix, termAtLast }, integerBounds: false)})";
+            }
+            else
+            {
+                unfolding =
+                    $"(= ({name} {SumStartParam} {SumEndParam}{paramNames}) " +
+                    $"(ite {empty} {zero} ({add} {prefix} {termAtLast})))";
+            }
             fn = new SumFunctionInfo(name, declaration, unfolding, extra.Select(p => p.Name).ToArray(), bvIndex);
             _sumFunctions[key] = fn;
         }

@@ -106,6 +106,10 @@ internal static class ClauseCatalog
     private const string TypeAliasDef = "Verifiable.Contracts.TypeAliasAttribute<TUnderlying>";
     private const string ClauseAttr = "Verifiable.Contracts.ClauseAttribute";
     private const string RefinedDef = "Verifiable.Contracts.RefinedAttribute<TUnderlying>";
+    private const string ValueTableDef = "Verifiable.Contracts.ValueTableAttribute<T>";
+    private const string ValueTableAttr = "Verifiable.Contracts.ValueTableAttribute";
+    private const string EffectiveFromAttr = "Verifiable.Contracts.EffectiveFromAttribute";
+    private const string MigrationAttr = "Verifiable.Contracts.MigrationAttribute";
 
     /// <summary>Reads the construct a <c>Spec.*</c> call is, or <see langword="null"/> if it is not a contract call.</summary>
     public static ClauseConstruct? FromInvocation(IInvocationOperation inv, ISymbol? owner)
@@ -199,7 +203,19 @@ internal static class ClauseCatalog
         if (cls is { IsGenericType: true })
         {
             var def = cls.ConstructedFrom.ToDisplayString();
-            kind = def == TypeAliasDef ? "typeAlias" : def == RefinedDef ? "refined" : null;
+            kind = def == TypeAliasDef ? "typeAlias" : def == RefinedDef ? "refined" : def == ValueTableDef ? "valueTable" : null;
+        }
+        else if (cls?.ToDisplayString() == ValueTableAttr)
+        {
+            kind = "valueTable";
+        }
+        else if (cls?.ToDisplayString() == EffectiveFromAttr)
+        {
+            kind = "effectiveFrom";
+        }
+        else if (cls?.ToDisplayString() == MigrationAttr)
+        {
+            kind = "migration";
         }
         else if (cls?.ToDisplayString() == VerifiableSymbolHelpers.InvariantAttr)
         {
@@ -242,9 +258,13 @@ internal static class ClauseCatalog
             }
         }
 
-        var because = attr.ConstructorArguments.Length >= 1 ? attr.ConstructorArguments[0].Value as string : null;
+        // The first constructor argument is a description only for the type-level attributes; a table row's first argument is its date.
+        var hasDescription = kind is "typeAlias" or "refined" or "invariant";
+        var because = hasDescription && attr.ConstructorArguments.Length >= 1 ? attr.ConstructorArguments[0].Value as string : null;
         var location = attr.ApplicationSyntaxReference?.GetSyntax().GetLocation() ?? target.Locations.FirstOrDefault() ?? Location.None;
-        return new ClauseConstruct(kind, target, clause, problem, because, location, NeedsClause(target, location), technical, IsCheckedScope(kind, target));
+        // A dated-rule attribute that names no clause is not a VER403 case: a table row or a version is one of several parts of a rule.
+        var needsClause = kind is not ("valueTable" or "effectiveFrom" or "migration") && NeedsClause(target, location);
+        return new ClauseConstruct(kind, target, clause, problem, because, location, needsClause, technical, IsCheckedScope(kind, target));
     }
 
     /// <summary>
@@ -398,7 +418,7 @@ internal static class ClauseCatalog
     }
 
     private static bool IsCheckedScope(string kind, ISymbol symbol) =>
-        kind is "typeAlias" or "refined" or "definition" ||
+        kind is "typeAlias" or "refined" or "definition" or "valueTable" ||
         VerifiableSymbolHelpers.GetScope(symbol) == VerificationScope.Verifiable;
 
     private static string SortKey(ClauseConstruct c)

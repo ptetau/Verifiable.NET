@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 using Verifiable.Analyzers.Smt;
+using Verifiable.Core;
 using Xunit;
 
 namespace Verifiable.Analyzers.Tests;
@@ -186,6 +187,141 @@ public class RegexModelDotNetParityTests
             """);
         var verdict = await Analyze(source);
         Assert.False(verdict.Rejected, verdict.Messages);
+    }
+
+    // Issue #123: anchored literal alternatives are decided as prefix/suffix/equality tests; they must agree with .NET on every input.
+    private static readonly string[] AnchoredPatterns =
+    [
+        "^a|b$", "a", "^a", "a$", "^a$", @"\Aab", @"ab\z", @"ab\Z", @"\Aab\z", @"\Aab\Z", @"^ab\z|cd$",
+        @"^a\.b$", @"a\|b", @"^a\*", @"\^a", @"a\$", @"^\(x\)$", @"\[a\]\{1\}\+\?\#", "", "^", "$", "^$", @"\A", @"\z", @"\Z",
+        "a|", "^a|^b", "a$|b", @"^\ a", "\u00e9$", "^a b$",
+    ];
+
+    private static readonly string[] AnchoredInputs =
+    [
+        "", "\n", "\n\n", "a", "a\n", "a\n\n", "b", "b\n", "ab", "ab\n", "xab", "abx", "aXb", "a.b", "a.b\n", "a|b", "a*", "^a", "a$",
+        "(x)", "(x)\n", "[a]{1}+?#", "b\n\n", "a\r\n", " a", "a b", "a b\n", "\u00e9", "\u00e9\n", "cd", "cd\n", "abcd",
+    ];
+
+    public static IEnumerable<object[]> AnchoredOptionSets() =>
+        new[] { 0, 16, 4, 8, 512, 1024, 16 | 4 | 8 | 512 }.Select(o => new object[] { o });
+
+    private static string SmtText(string text) => ContractExpressionTranslator.EscapeSmtString(text);
+
+    [Theory]
+    [MemberData(nameof(AnchoredOptionSets))]
+    public void AnchoredLiterals_AgreeWithDotNet(int options)
+    {
+        var failures = new List<string>();
+        var checkedCases = 0;
+        foreach (var pattern in AnchoredPatterns)
+        {
+            Regex regex;
+            try
+            {
+                regex = new Regex(pattern, (RegexOptions)options);
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
+            {
+                continue;
+            }
+
+            Assert.True(RegexModel.TryTranslateAnchoredLiterals(pattern, options, "t", out var term), $"'{pattern}' should be rewritten");
+            foreach (var input in AnchoredInputs)
+            {
+                var expected = regex.IsMatch(input);
+                var script = $"(declare-const t String)\n(assert (= t {SmtText(input)}))\n";
+                var wrong = Z3SolverRunner.Execute(script + $"(assert (not (= {term} {(expected ? "true" : "false")})))");
+                var right = Z3SolverRunner.Execute(script + $"(assert (= {term} {(expected ? "true" : "false")}))");
+                checkedCases++;
+                if (wrong.Status != SmtStatus.Unsat || right.Status != SmtStatus.Sat)
+                {
+                    failures.Add($"{pattern} on {SmtText(input)}: .NET says {expected}, model {wrong.Status}/{right.Status}");
+                }
+            }
+        }
+
+        Assert.True(checkedCases > 500, $"only {checkedCases} cases ran");
+        Assert.True(failures.Count == 0, string.Join("\n", failures.Take(10)));
+    }
+
+    // Anything that is not an anchored literal, and every option the rewrite does not cover, keeps the general str.in_re model.
+    [Theory]
+    [InlineData("a.b", 0)]
+    [InlineData("ab*", 0)]
+    [InlineData("a{2}", 0)]
+    [InlineData("[ab]", 0)]
+    [InlineData("(a)", 0)]
+    [InlineData("a^b", 0)]
+    [InlineData("a$b", 0)]
+    [InlineData("a$$", 0)]
+    [InlineData("^^a", 0)]
+    [InlineData(@"a\d", 0)]
+    [InlineData(@"a\n", 0)]
+    [InlineData(@"a\", 0)]
+    [InlineData(@"\Bab", 0)]
+    [InlineData(@"\bab", 0)]
+    [InlineData("a}", 0)]
+    [InlineData("a#b", 0)]
+    [InlineData("^a\n$", 0)]  // a control character in the pattern: left to the general model
+    [InlineData("^a$", 1)]    // IgnoreCase
+    [InlineData("^a$", 2)]    // Multiline: ^ and $ are line anchors
+    [InlineData("^a$", 32)]   // IgnorePatternWhitespace
+    [InlineData("^a$", 64)]   // RightToLeft
+    [InlineData("^a$", 256)]  // ECMAScript
+    [InlineData("^a$", 256 | 1)]
+    [InlineData("^a$", 2 | 8)]
+    public void NotAnAnchoredLiteral_FallsBackToTheGeneralModel(string pattern, int options)
+    {
+        Assert.False(RegexModel.TryTranslateAnchoredLiterals(pattern, options, "t", out _));
+    }
+
+    [Theory]
+    [InlineData("^a|b$")]
+    [InlineData(@"\Aab\z|cd\Z")]
+    public void AnchoredLiterals_UseNoRegularExpressionTerm(string pattern)
+    {
+        Assert.True(RegexModel.TryTranslateAnchoredLiterals(pattern, 0, "t", out var term));
+        Assert.DoesNotContain("in_re", term);
+    }
+
+    // The whole analyzer, pinned to one input: the verdict must follow the runtime's answer (and the opposite claim must be rejected).
+    [Theory]
+    [InlineData("^a|b$", "a")]
+    [InlineData("^a|b$", "xb\n")]
+    [InlineData("^a|b$", "xa")]
+    [InlineData("^a|b$", "b\n\n")]
+    [InlineData(@"^a\.b$", "a.b\n")]
+    [InlineData(@"^a\.b$", "axb")]
+    [InlineData(@"\Aab\z", "ab\n")]
+    [InlineData(@"ab\Z", "ab\n")]
+    [InlineData(@"ab\Z", "ab\n\n")]
+    public async Task AnchoredLiterals_VerdictFollowsDotNet(string pattern, string input)
+    {
+        var expected = Regex.IsMatch(input, pattern);
+        string Source(bool claim) => Program($$"""
+            public static bool M(string s)
+            {
+                Spec.Requires(s == {{CSharpLiteral(input)}});
+                Spec.Ensures<bool>(r => r == {{(claim ? "true" : "false")}});
+                return Regex.IsMatch(s, {{CSharpLiteral(pattern)}});
+            }
+            """);
+
+        var right = await Analyze(Source(expected));
+        Assert.False(right.Rejected, right.Messages);
+        var wrong = await Analyze(Source(!expected));
+        Assert.True(wrong.Rejected, "the opposite claim must not be proved");
+    }
+
+    private static string CSharpLiteral(string text)
+    {
+        var sb = new System.Text.StringBuilder("\"");
+        foreach (var ch in text)
+        {
+            sb.Append(ch is '"' or '\\' || ch < ' ' || ch > '~' ? $"\\u{(int)ch:x4}" : ch.ToString());
+        }
+        return sb.Append('"').ToString();
     }
 
     private static async Task<Verdict> Analyze(string source)
