@@ -171,7 +171,7 @@ public class RegexModelDotNetParityTests
     [InlineData(@"^[a-z-[^aeiou]]\z", "b")]
     [InlineData(@"^[a-z-[b-d-[c]]]\z", "c")]
     [InlineData(@"^[a-z-[b-d-[c]]]\z", "b")]
-    public void ClassSubtraction_AgreesWithDotNet(string pattern, string input)
+    public async Task ClassSubtraction_AgreesWithDotNet(string pattern, string input)
     {
         var expected = Regex.IsMatch(input, pattern);
         Assert.True(RegexModel.TryTranslate(pattern, 0, out _, out var error), error);
@@ -184,7 +184,7 @@ public class RegexModelDotNetParityTests
                 return Regex.IsMatch(s, @"{{pattern}}");
             }
             """);
-        var verdict = Analyze(source).GetAwaiter().GetResult();
+        var verdict = await Analyze(source);
         Assert.False(verdict.Rejected, verdict.Messages);
     }
 
