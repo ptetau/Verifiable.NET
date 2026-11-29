@@ -6,14 +6,14 @@ Three full worked examples showing how Verifiable.NET proves business rules at c
 | --- | --- | --- |
 | [**TodoApp**](TodoApp/README.md) | Todo workflow manager — Shared core + Blazor Wasm + ASP.NET Core + SQLite | `[assembly: Verifiable]`, `[TypeAlias<T>]` spirit rules, `[Invariant]`, `[InboundPort]`, `[MustConsume]` UI/API/DB protocol, `Spec.LoopInvariant` + `Spec.Decreases`, idempotent SQLite replay |
 | [**AccountingApp**](AccountingApp/README.md) | Double-entry ledger — Shared core + Blazor Wasm + ASP.NET Core + SQLite | `TotalDebits == TotalCredits` proved across `OpenAccount`, `PostTransfer`, 3-leg `PostFeeSplitTransfer`, multi-line `PostBalancedEntry`, `ReverseEntry`, and `ComputeTrialBalance` |
-| [**InventoryPricing**](InventoryPricing/README.md) | Warehouse stock & cart pricing — Pure verified domain library | `[CheckedArithmetic]` 32-bit BitVec overflow/underflow proofs, `Result<T, PricingError>`, `BasisPoints` share bounds, `WarehouseBin.ReadUnchecked` fixed-buffer bounds |
+| [**InventoryPricing**](InventoryPricing/README.md) | Warehouse stock & cart pricing — Pure verified domain library | Overflow/underflow proofs (checked by default; `[CheckedArithmetic]` for the 32-bit bit-vector model), `Result<T, PricingError>`, `BasisPoints` share bounds, `WarehouseBin.ReadUnchecked` fixed-buffer bounds |
 
 ## Running Everything Together
 
 From the repository root:
 
 ```powershell
-# Full build (Release, VERIFIABLE_AGENT=1) + all 5 test suites (GALAXYCHECK_AGENT=1)
+# Full build (Release, VERIFIABLE_AGENT=1) + every test project in the solution (GALAXYCHECK_AGENT=1)
 powershell -ExecutionPolicy Bypass -File scripts/verify.ps1
 ```
 
@@ -72,4 +72,4 @@ Each sample's README walks through its domain rules, verified methods, GalaxyChe
 
 ## One-answer check in CI
 
-Every sample method with a result postcondition must fix one answer: no input may have two different results that both meet the contract. CI builds the samples (`Verifiable.Samples.slnf`) with `-p:VerifiableRequireOneAnswer=true`, so an open contract is `VER410` and fails the build. `ComputeTrialBalance` is the one method marked `[AnyValidResult]`, because the contract language cannot yet state a sum over a list. Methods whose result holds a collection are reported as `VER411` warnings by design and do not fail the build. See the manual, section 14.
+Every sample method with a result postcondition must fix one answer: no input may have two different results that both meet the contract. CI builds the samples (`Verifiable.Samples.slnf`) with `-p:VerifiableRequireOneAnswer=true`, so an open contract is `VER410` and fails the build. No sample method needs `[AnyValidResult]`: `ComputeTrialBalance` states its totals exactly with `Spec.Sum`. Methods whose result holds a collection are reported as `VER411` warnings by design and do not fail the build. See the manual, section 14.

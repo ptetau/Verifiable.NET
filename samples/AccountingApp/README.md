@@ -9,8 +9,9 @@ A full-stack double-entry accounting application (`AccountingApp.Shared` + Blazo
 - **Constrained value types (`[TypeAlias<T>]` with spirit messages)** in [DomainTypes.cs](AccountingApp.Shared/DomainTypes.cs):
   - `AccountId` (`int`, `value >= 1`) and `JournalEntryId` (`int`, `value >= 1`) — positive nominal identifiers.
   - `AccountName` (`string`, `1..100` chars) and `CurrencyCode` (`string`, length `3`) — validated labels and ISO-style currency codes.
-  - `PositiveAmount` (`decimal`, `value > 0m && value <= 1000000000m`), `PositiveDecimal` (`decimal`, `value > 0m`), and `NonNegativeDecimal` (`decimal`, `value >= 0m`) — non-negative running totals and positive transfer/line amounts.
+  - `PositiveAmount` (`decimal`, `value > 0m && value <= 1000000000m`), `PositiveDecimal` (`decimal`, `value > 0m && value <= Limits.Total`), and `NonNegativeDecimal` (`decimal`, `value >= 0m && value <= Limits.Total`) — positive transfer/line amounts and non-negative running totals. `Limits.Total` (10^27) keeps every total inside the `decimal` range, so the overflow checks prove.
 - **Type `[Invariant]`s:**
+  - `Account.BalanceWithinCapacity`: a balance stays within `±Limits.Balance` (10^18).
   - `PostedJournalEntry.IsBalanced`: every posted entry has at least two lines and `TotalDebits == TotalCredits`.
   - `LedgerState.IsBalanced`: across the entire ledger, `TotalDebits == TotalCredits` always holds (*"Across the entire ledger, total debits must always equal total credits."*).
 - **Verified operations in [LedgerEngine.cs](AccountingApp.Shared/LedgerEngine.cs):**
@@ -64,15 +65,15 @@ Actual output from Z3:
 Claim: s => s.TotalDebits == s.TotalCredits
 
 [HOLDS] LedgerState.CreateEmpty  (1 path)
-[HOLDS] LedgerUiState.Initial  (1 path)  -- because: [Invariant] LedgerState.IsBalanced ("Across the entire ledger, total debits must always equal total credits.") [DomainTypes.cs:89]
-[HOLDS] LedgerEngine.PostCheckedAssetTransfer  (1 path)  -- because: [Invariant] LedgerState.IsBalanced ("Across the entire ledger, total debits must always equal total credits.") [DomainTypes.cs:89]
-[HOLDS] LedgerEngine.OpenAccount  (2 paths)  -- because: [Invariant] LedgerState.IsBalanced ("Across the entire ledger, total debits must always equal total credits.") [DomainTypes.cs:89]
-[HOLDS] LedgerEngine.PostTransfer  (6 paths)  -- because: [Invariant] LedgerState.IsBalanced ("Across the entire ledger, total debits must always equal total credits.") [DomainTypes.cs:89]
-[HOLDS] LedgerEngine.PostFeeSplitTransfer  (7 paths)  -- because: [Invariant] LedgerState.IsBalanced ("Across the entire ledger, total debits must always equal total credits.") [DomainTypes.cs:89]
-[HOLDS] LedgerEngine.PostBalancedEntry  (5 paths)  -- because: [Invariant] LedgerState.IsBalanced ("Across the entire ledger, total debits must always equal total credits.") [DomainTypes.cs:89]; branch condition reaching return (LedgerEngine.cs:432) [LedgerEngine.cs:432]
-[HOLDS] LedgerEngine.ReverseEntry  (6 paths)  -- because: [Invariant] LedgerState.IsBalanced ("Across the entire ledger, total debits must always equal total credits.") [DomainTypes.cs:89]; LedgerEngine.FindJournalIndex: Spec.Ensures<int>(result => result >= -1 && result < journal.Count, "Returns either -1 (not found) or a valid index into the journal list.") ("Returns either -1 (not found) or a valid index into the journal list.") [LedgerEngine.cs:437]; [Invariant] PostedJournalEntry.IsBalanced ("Every posted journal entry must have equal debits and credits across at least two lines.") [DomainTypes.cs:77]; branch condition reaching return (LedgerEngine.cs:500) [LedgerEngine.cs:500]; branch condition reaching return (LedgerEngine.cs:540) [LedgerEngine.cs:540]
-[HOLDS] LedgerUiEngine.OnCommitConfirmed  (1 path)  -- because: [Invariant] LedgerState.IsBalanced ("Across the entire ledger, total debits must always equal total credits.") [DomainTypes.cs:89]
-[HOLDS] LedgerUiEngine.OnCommitFailed  (1 path)  -- because: [Invariant] LedgerState.IsBalanced ("Across the entire ledger, total debits must always equal total credits.") [DomainTypes.cs:89]
+[HOLDS] LedgerUiState.Initial  (1 path)  -- because: [Invariant] LedgerState.IsBalanced ("Across the entire ledger, total debits must always equal total credits.") [DomainTypes.cs:100]
+[HOLDS] LedgerEngine.PostCheckedAssetTransfer  (1 path)  -- because: [Invariant] LedgerState.IsBalanced ("Across the entire ledger, total debits must always equal total credits.") [DomainTypes.cs:100]
+[HOLDS] LedgerEngine.OpenAccount  (2 paths)  -- because: [Invariant] LedgerState.IsBalanced ("Across the entire ledger, total debits must always equal total credits.") [DomainTypes.cs:100]
+[HOLDS] LedgerEngine.PostTransfer  (9 paths)  -- because: [Invariant] LedgerState.IsBalanced ("Across the entire ledger, total debits must always equal total credits.") [DomainTypes.cs:100]
+[HOLDS] LedgerEngine.PostFeeSplitTransfer  (10 paths)  -- because: [Invariant] LedgerState.IsBalanced ("Across the entire ledger, total debits must always equal total credits.") [DomainTypes.cs:100]
+[HOLDS] LedgerEngine.PostBalancedEntry  (8 paths)  -- because: [Invariant] LedgerState.IsBalanced ("Across the entire ledger, total debits must always equal total credits.") [DomainTypes.cs:100]; branch condition reaching return (LedgerEngine.cs:535) [LedgerEngine.cs:535]
+[HOLDS] LedgerEngine.ReverseEntry  (8 paths)  -- because: [Invariant] LedgerState.IsBalanced ("Across the entire ledger, total debits must always equal total credits.") [DomainTypes.cs:100]; LedgerEngine.FindJournalIndex: Spec.Ensures<int>(result => result >= -1 && result < journal.Count, "Returns either -1 (not found) or a valid index into the journal list.") ("Returns either -1 (not found) or a valid index into the journal list.") [LedgerEngine.cs:540]; [Invariant] PostedJournalEntry.IsBalanced ("Every posted journal entry must have equal debits and credits across at least two lines.") [DomainTypes.cs:88]; branch condition reaching return (LedgerEngine.cs:607) [LedgerEngine.cs:607]; branch condition reaching return (LedgerEngine.cs:657) [LedgerEngine.cs:657]
+[HOLDS] LedgerUiEngine.OnCommitConfirmed  (1 path)  -- because: [Invariant] LedgerState.IsBalanced ("Across the entire ledger, total debits must always equal total credits.") [DomainTypes.cs:100]
+[HOLDS] LedgerUiEngine.OnCommitFailed  (1 path)  -- because: [Invariant] LedgerState.IsBalanced ("Across the entire ledger, total debits must always equal total credits.") [DomainTypes.cs:100]
 
 All 10 checked methods satisfy the claim.
 ```
@@ -83,9 +84,11 @@ Suppose someone writes a 3-leg fee split and forgets to subtract `fee` from `net
 
 ```powershell
 @'
-using Verifiable.Contracts; [assembly: Verifiable] public readonly record struct Ledger(decimal Debits, decimal Credits) { public static Ledger SplitFeeBug(Ledger s, decimal gross, decimal fee) { Spec.Requires(s.Debits == s.Credits && gross > 0m && fee > 0m && fee < gross); var net = gross; return new Ledger(s.Debits + net + fee, s.Credits + gross); } }
+using Verifiable.Contracts; [assembly: Verifiable] public readonly record struct Ledger(decimal Debits, decimal Credits) { public static Ledger SplitFeeBug(Ledger s, decimal gross, decimal fee) { Spec.Requires(s.Debits >= 0m && s.Debits <= 1_000_000m && s.Debits == s.Credits && gross > 0m && gross <= 1_000_000m && fee > 0m && fee < gross); var net = gross; return new Ledger(s.Debits + net + fee, s.Credits + gross); } }
 '@ | dotnet run --project src/Verifiable.Query -c Release -- ask --stdin --target Ledger.SplitFeeBug --assert "result.Debits == result.Credits" --because "3-leg fee splits must keep debits equal to credits."
 ```
+
+The bounds on `s.Debits` and `gross` keep the `decimal` sums in range. Overflow is checked by default (also for `decimal`), so without them the query answers `undecided` (exit code `2`), naming the overflow.
 
 Actual counterexample from Z3 (exit code `1`):
 
@@ -95,8 +98,8 @@ Actual counterexample from Z3 (exit code `1`):
 Z3 found inputs where your claim is false in `Ledger.SplitFeeBug`.
 
   |
-1 | using Verifiable.Contracts; [assembly: Verifiable] public readonly record struct Ledger(decimal Debits, decimal Credits) { public static Ledger SplitFeeBug(Ledger s, decimal gross, decimal fee) { Spec.Requires(s.Debits == s.Credits && gross > 0m && fee > 0m && fee < gross); var net = gross; return new Ledger(s.Debits + net + fee, s.Credits + gross); } }
-  |                                                                                                                                                                                                                                                                                                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+1 | using Verifiable.Contracts; [assembly: Verifiable] public readonly record struct Ledger(decimal Debits, decimal Credits) { public static Ledger SplitFeeBug(Ledger s, decimal gross, decimal fee) { Spec.Requires(s.Debits >= 0m && s.Debits <= 1_000_000m && s.Debits == s.Credits && gross > 0m && gross <= 1_000_000m && fee > 0m && fee < gross); var net = gross; return new Ledger(s.Debits + net + fee, s.Credits + gross); } }
+  |                                                                                                                                                                                                                                                                                                                                                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 Why this question matters:
     3-leg fee splits must keep debits equal to credits.
@@ -110,5 +113,11 @@ Counterexample (reaching StdinInput.cs:1):
     fee = 0.25m
     result = Ledger_1(0.75m, 0.5m)
 
-Fix: Strengthen `Spec.Requires(...)` / `--assume`, enforce a `[TypeAlias<T>]` / `[Invariant]`, or fix the implementation.
+Why the check failed for `result.Debits == result.Credits`:
+    Left  (result.Debits):  0.75m
+    Right (result.Credits): 0.5m
+    Expected `0.75m == 0.5m`, which is false.
+
+Fix: Strengthen `Spec.Requires(...)` / `--assume`, enforce a `[TypeAlias<T>]`
+/ `[Invariant]`, or fix the implementation.
 ```
