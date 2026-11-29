@@ -172,12 +172,12 @@ public sealed class ContractLockTests
     [Theory]
     [InlineData("{ not json")]
     [InlineData("""{ "version": 1 }""")]
-    [InlineData("""{ "version": 3, "locked": [] }""")]
-    [InlineData("""{ "version": "2", "locked": [] }""")]
-    [InlineData("""{ "version": 2, "locked": [ { "symbol": "T:Sample.Price", "hash": "sha256:abc" } ] }""")]
-    [InlineData("""{ "version": 2, "locked": [ { "symbol": "T:Sample.Price", "hash": "md5:00000000000000000000000000000000000000000000000000000000000000aa" } ] }""")]
-    [InlineData("""{ "version": 2, "locked": [ { "symbol": "T:Sample.Price", "hash": "sha256:00000000000000000000000000000000000000000000000000000000000000AA" } ] }""")]
-    [InlineData("""{ "version": 2, "locked": [ { "hash": "sha256:0000000000000000000000000000000000000000000000000000000000000000" } ] }""")]
+    [InlineData("""{ "version": 4, "locked": [] }""")]
+    [InlineData("""{ "version": "3", "locked": [] }""")]
+    [InlineData("""{ "version": 3, "locked": [ { "symbol": "T:Sample.Price", "hash": "sha256:abc" } ] }""")]
+    [InlineData("""{ "version": 3, "locked": [ { "symbol": "T:Sample.Price", "hash": "md5:00000000000000000000000000000000000000000000000000000000000000aa" } ] }""")]
+    [InlineData("""{ "version": 3, "locked": [ { "symbol": "T:Sample.Price", "hash": "sha256:00000000000000000000000000000000000000000000000000000000000000AA" } ] }""")]
+    [InlineData("""{ "version": 3, "locked": [ { "hash": "sha256:0000000000000000000000000000000000000000000000000000000000000000" } ] }""")]
     public async Task MalformedLock_IsVER407(string lockText)
     {
         var diags = await Run(Source, lockText);
@@ -189,7 +189,7 @@ public sealed class ContractLockTests
     public async Task DuplicateSymbol_IsVER407()
     {
         var h = HashOf(Source, BookId);
-        var lockText = $$"""{ "version": 2, "locked": [ { "symbol": "{{BookId}}", "hash": "{{h}}" }, { "symbol": "{{BookId}}", "hash": "{{h}}" } ] }""";
+        var lockText = $$"""{ "version": 3, "locked": [ { "symbol": "{{BookId}}", "hash": "{{h}}" }, { "symbol": "{{BookId}}", "hash": "{{h}}" } ] }""";
         var d = Assert.Single(await Run(Source, lockText));
         Assert.Equal("VER407", d.Id);
         Assert.Contains("more than once", d.GetMessage());
@@ -219,16 +219,18 @@ public sealed class ContractLockTests
         Assert.Equal("C\"1", parsed.Entries[0].Clause);
     }
 
-    [Fact]
-    public async Task FormatOneLock_IsVER407_AskingForARewrite()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)] // format 2 hashes did not cover the rules of the types a contract uses (#147)
+    public async Task AnOlderFormatLock_IsVER407_AskingForARewrite(int version)
     {
-        // Format 1 hashes covered only the contract's tokens; comparing them with format 2 hashes would report every
-        // entry as changed, so the whole file is rejected once, with what to do.
-        var old = LockedLock.Replace("\"version\": 2", "\"version\": 1");
-        Assert.Contains("\"version\": 1", old);
+        // Older hashes cover less than format 3 hashes; comparing them would report every entry as changed, so the
+        // whole file is rejected once, with what to do.
+        var old = LockedLock.Replace("\"version\": 3", $"\"version\": {version}");
+        Assert.Contains($"\"version\": {version}", old);
         var d = Assert.Single(await Run(Source, old));
         Assert.Equal("VER407", d.Id);
-        Assert.Contains("format 1", d.GetMessage());
+        Assert.Contains($"format {version}", d.GetMessage());
         Assert.Contains("verifiable-query lock", d.GetMessage());
         Assert.True(ContractLockFile.Parse(old).IsOldFormat);
         Assert.False(ContractLockFile.Parse(LockedLock).IsOldFormat);
@@ -579,4 +581,116 @@ public sealed class ContractLockTests
     [InlineData("[assembly: Verifiable]", "[assembly: VerifiableCandidate]")]
     public void AnAttributeThatChangesWhetherTheMemberIsVerified_ChangesTheHash(string from, string to) =>
         AssertChanges(GeneratedCodeSource, UsingBookId, from, to);
+
+    // Item 3: the rules of the types a contract uses are assumed (parameters, receiver) or checked (results).
+    private static readonly string TypeRuleSource = """
+        using System.Collections.Immutable;
+        using Verifiable.Contracts;
+
+        namespace Sample;
+
+        [TypeAlias<decimal>("Prices are never negative")]
+        public readonly partial record struct Price
+        {
+            public static bool IsValid(decimal value) => value >= 0m;
+        }
+
+        [Refined<int>("Positive")]
+        public readonly partial record struct Qty
+        {
+            public static bool IsValid(int value) => Limits.AtLeastOne(value);
+        }
+
+        public static class Limits
+        {
+            public static bool AtLeastOne(int v) => v >= 1;
+        }
+
+        public sealed record Range(int Lo, int Hi)
+        {
+            [Invariant("Lo never exceeds Hi.")]
+            public bool Ordered => Lo <= Hi;
+
+            public int Width()
+            {
+                Spec.Ensures<int>(r => r >= 0, "Never negative.");
+                return Hi - Lo;
+            }
+        }
+
+        public sealed record Line(Price Unit, int Count);
+
+        public sealed record Plain(int A);
+
+        public sealed record Box<T>(T Item, int Size)
+        {
+            [Invariant("A box has a size.")]
+            public bool Sized => Size > 0;
+        }
+
+        public sealed record Node(int V, Node? Next);
+
+        [Verifiable]
+        public static class Rules
+        {
+            public static decimal Total(Price p, int n)
+            {
+                Spec.Requires(n >= 0 && n <= 10, "A few.");
+                return 0m;
+            }
+
+            public static Range Make(int x)
+            {
+                Spec.Requires(x >= 0 && x <= 10, "Small.");
+                return new Range(0, x);
+            }
+
+            public static int Count(ImmutableArray<Qty> items, (Price P, int N) pair, Price? maybe, Range[] ranges, Line line, Plain plain, Box<Qty> box, Node node)
+            {
+                Spec.Requires(pair.N >= 0, "Not negative.");
+                return pair.N;
+            }
+        }
+        """.ReplaceLineEndings("\n");
+
+    private const string TotalId = "M:Sample.Rules.Total(Sample.Price,System.Int32)";
+    private const string MakeId = "M:Sample.Rules.Make(System.Int32)";
+    private const string WidthId = "M:Sample.Range.Width";
+    private const string CountId = "M:Sample.Rules.Count(System.Collections.Immutable.ImmutableArray{Sample.Qty},System.ValueTuple{Sample.Price,System.Int32},System.Nullable{Sample.Price},Sample.Range[],Sample.Line,Sample.Plain,Sample.Box{Sample.Qty},Sample.Node)";
+
+    [Theory]
+    [InlineData(TotalId, "value >= 0m", "value >= 1m")]                                   // a parameter's alias rule
+    [InlineData(TotalId, "Prices are never negative", "Prices are fine")]
+    [InlineData(MakeId, "Lo <= Hi;", "Lo < Hi;")]                                          // a result's invariant
+    [InlineData(MakeId, "    [Invariant(\"Lo never exceeds Hi.\")]", "    [Invariant(\"Wide.\")]\n    public bool Wide => Hi > Lo + 1000;\n\n    [Invariant(\"Lo never exceeds Hi.\")]")]
+    [InlineData(WidthId, "Lo <= Hi;", "Lo <= Hi + 5;")]                                   // the receiver's invariant
+    [InlineData(CountId, "Limits.AtLeastOne(value)", "Limits.AtLeastOne(value + 1)")]     // inside ImmutableArray<T>
+    [InlineData(CountId, "v >= 1;", "v >= 2;")]                                            // a helper an IsValid calls
+    [InlineData(CountId, "value >= 0m", "value >= 1m")]                                    // inside a tuple, a Nullable<T>, a field of a record
+    [InlineData(CountId, "Size > 0;", "Size > 1;")]                                        // a generic source type
+    [InlineData(CountId, "public sealed record Plain(int A);", "public sealed record Plain(int A)\n{\n    [Invariant(\"Big.\")]\n    public bool Big => A > 1000;\n}")] // a new rule on a type with none
+    [InlineData(CountId, "public sealed record Node(int V, Node? Next);", "public sealed record Node(int V, Node? Next)\n{\n    [Invariant(\"V.\")]\n    public bool Pos => V > 0;\n}")] // a cycle
+    public void TheRulesOfTheTypesAContractUses_ArePartOfIt(string id, string from, string to) =>
+        AssertChanges(TypeRuleSource, id, from, to);
+
+    [Fact]
+    public void ARangeInAnArray_IsFollowed() =>
+        AssertChanges(TypeRuleSource, CountId, "Lo <= Hi;", "Lo < Hi;");
+
+    [Theory]
+    [InlineData("public sealed record Plain(int A);", "public sealed record Plain(int A, int B);")] // a type with no rules gains a field
+    [InlineData("return Hi - Lo;", "return Hi - Lo + 0;")]                                      // a method body of a used type
+    public void WhatTheTypesDoNotRule_KeepsTheHash(string from, string to) =>
+        AssertKeeps(TypeRuleSource, CountId, from, to);
+
+    [Fact]
+    public async Task AnEditedParameterTypeRule_IsVER405_AtTheLockedMember()
+    {
+        // Only the method is locked (as `lock --symbols` would do), not the type.
+        var lockText = LockFor(TypeRuleSource, (TotalId, null));
+        Assert.Empty(await Run(TypeRuleSource, lockText));
+        var d = Assert.Single(await Run(TypeRuleSource.Replace("value >= 0m", "value >= 1m"), lockText));
+        Assert.Equal("VER405", d.Id);
+        Assert.Contains("Sample.Rules.Total(", d.GetMessage());
+    }
 }

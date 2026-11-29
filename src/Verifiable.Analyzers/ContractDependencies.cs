@@ -155,7 +155,12 @@ internal static class ContractDependencies
             }
         }
 
-        /// <summary>Queues the enum types in <paramref name="symbol"/>'s signature.</summary>
+        /// <summary>
+        /// Queues the source types in <paramref name="symbol"/>'s signature, whose rules the prover assumes of the
+        /// parameters and the receiver and checks of the result: parameter, return and receiver types (and for a type,
+        /// its base type and the types of its fields and properties), with the element types of arrays, tuples and
+        /// generic types.
+        /// </summary>
         public void FollowSignature(ISymbol symbol, int depth)
         {
             switch (symbol)
@@ -166,10 +171,46 @@ internal static class ContractDependencies
                     {
                         EnqueueType(p.Type, depth);
                     }
+                    if (!m.IsStatic || m.MethodKind == MethodKind.Constructor)
+                    {
+                        EnqueueType(m.ContainingType, depth);
+                    }
                     break;
                 case IPropertySymbol p:
                     EnqueueType(p.Type, depth);
+                    foreach (var parameter in p.Parameters)
+                    {
+                        EnqueueType(parameter.Type, depth);
+                    }
+                    if (!p.IsStatic)
+                    {
+                        EnqueueType(p.ContainingType, depth);
+                    }
                     break;
+                case INamedTypeSymbol t:
+                    FollowStructure(t, depth);
+                    break;
+            }
+        }
+
+        /// <summary>
+        /// Queues the types whose rules are part of <paramref name="type"/>'s: its base type (its <c>[Invariant]</c> members
+        /// hold here too) and the types of its instance fields and properties (the prover assumes their rules of every value).
+        /// </summary>
+        private void FollowStructure(INamedTypeSymbol type, int depth)
+        {
+            EnqueueType(type.BaseType, depth);
+            foreach (var member in type.GetMembers())
+            {
+                switch (member)
+                {
+                    case IFieldSymbol { IsStatic: false } f:
+                        EnqueueType(f.Type, depth);
+                        break;
+                    case IPropertySymbol { IsStatic: false, IsIndexer: false } p:
+                        EnqueueType(p.Type, depth);
+                        break;
+                }
             }
         }
 
@@ -180,11 +221,9 @@ internal static class ContractDependencies
                 case IArrayTypeSymbol arr:
                     EnqueueType(arr.ElementType, depth);
                     break;
-                case INamedTypeSymbol { TypeKind: TypeKind.Enum } e:
-                    Enqueue(e, depth);
-                    break;
-                case INamedTypeSymbol { IsGenericType: true } g:
-                    foreach (var t in g.TypeArguments)
+                case INamedTypeSymbol named:
+                    Enqueue(named, depth);
+                    foreach (var t in named.TypeArguments)
                     {
                         EnqueueType(t, depth);
                     }
@@ -206,7 +245,7 @@ internal static class ContractDependencies
                     or MethodKind.Constructor or MethodKind.PropertyGet,
                 IPropertySymbol => true,
                 IFieldSymbol f => f.HasConstantValue || (f.IsStatic && f.IsReadOnly),
-                INamedTypeSymbol { TypeKind: TypeKind.Enum } => true,
+                INamedTypeSymbol { TypeKind: TypeKind.Enum or TypeKind.Class or TypeKind.Struct } => true,
                 _ => false,
             };
             if (!relevant || !InSource(symbol) || !_seen.Add(symbol))
@@ -240,10 +279,54 @@ internal static class ContractDependencies
                 .ToList();
         }
 
+        /// <summary>
+        /// A class or struct a contract uses: its rules (<c>[TypeAlias]</c>/<c>[Refined]</c> and <c>IsValid</c>, <c>[Invariant]</c>
+        /// members, <c>[Clause]</c> links) and its <c>Verifiable.Contracts</c> attributes, as its own lock entry hashes them; and,
+        /// followed, the helpers those rules call and the types whose rules are part of its own. A type with none of these adds
+        /// nothing, so a plain record can change freely, but gaining a rule changes the hash.
+        /// </summary>
+        private string? DescribeType(INamedTypeSymbol type, string id, List<SyntaxNode> decls, int depth)
+        {
+            FollowStructure(type, depth + 1);
+            var typeDecls = decls.OfType<BaseTypeDeclarationSyntax>().ToList();
+            var own = typeDecls.Count == 0 ? null : ContractFingerprint.FromType(typeDecls, _binder);
+            var attrs = CheckingAttributes(type, includeContainers: false).OrderBy(x => x, StringComparer.Ordinal).ToList();
+            if (own is not { HasContract: true } && attrs.Count == 0)
+            {
+                return null;
+            }
+
+            var sb = new StringBuilder("type:").Append(id);
+            if (own is not null)
+            {
+                foreach (var r in own.Roots)
+                {
+                    Follow(r, depth + 1);
+                }
+                foreach (var part in own.Parts)
+                {
+                    sb.Append('\n').Append(part);
+                }
+            }
+            foreach (var a in attrs)
+            {
+                sb.Append("\ncheck-attr:").Append(a);
+            }
+            return sb.ToString();
+        }
+
         private IEnumerable<string> DescribeSymbol(ISymbol symbol, int depth)
         {
             var id = symbol.GetDocumentationCommentId() ?? symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
             var decls = SourceDeclarations(symbol);
+            if (symbol is INamedTypeSymbol { TypeKind: not TypeKind.Enum } type)
+            {
+                if (DescribeType(type, id, decls, depth) is { } text)
+                {
+                    yield return text;
+                }
+                yield break;
+            }
             if (decls.Count == 0)
             {
                 // Generated only: not followed, but a generated value-table lookup reads the rows on its type.

@@ -226,7 +226,7 @@ And these behave differently:
 - `with` on a record class is modelled only when the record is sealed, has no hand-written copy constructor (its own or a base record's), and the receiver is not nullable; otherwise it is `VER101`.
 - An `[EffectiveFrom]` dispatcher requires a date on or after the first version.
 - A `[Migration]` may not have `Spec.Requires` (`VER112`); a field read only in contracts does not count as read (`VER113`). An `[Effects]` method with a default body is `VER208`.
-- The contract lock is format 2. Rewrite an old `verifiable.lock.json` with `verifiable-query lock <project>`.
+- The contract lock is format 3. Rewrite an old `verifiable.lock.json` with `verifiable-query lock <project>`.
 - `verifiable-query` exit codes are the same on every command: `0` proved, `1` refuted, `2` undecided, `3` input error, `4` tool missing.
 
 The [manual](docs/manual.md#what-the-build-checks-by-default) explains each one.
