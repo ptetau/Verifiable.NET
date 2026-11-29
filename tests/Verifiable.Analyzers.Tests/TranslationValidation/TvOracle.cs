@@ -437,7 +437,7 @@ internal static class TvTree
 
         return node.GetType()
             .GetProperties(BindingFlags.Public | BindingFlags.Instance)
-            .Where(p => p.GetIndexParameters().Length == 0 && p.Name != "EqualityContract")
+            .Where(p => p.GetIndexParameters().Length == 0 && p.Name is not ("EqualityContract" or "Records"))
             .Any(p => Contains<T>(p.GetValue(node)));
     }
 }
