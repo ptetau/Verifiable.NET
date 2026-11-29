@@ -297,6 +297,8 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
         IOperation op,
         bool isCandidate)
     {
+        ReportUnexportedPrecondition(context, op, isCandidate);
+
         switch (op)
         {
             case IVariableDeclaratorOperation varDecl:
@@ -737,6 +739,40 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
     }
 
     private static bool IsDirectLinqCallbackInvocation(IInvocationOperation inv) => false;
+
+    /// <summary>
+    /// A call to a member of another assembly whose preconditions that assembly could not export (#101). The call
+    /// cannot be proved against a contract the prover does not have, so it is refused, naming the reason.
+    /// </summary>
+    private static void ReportUnexportedPrecondition(OperationBlockAnalysisContext context, IOperation op, bool isCandidate)
+    {
+        var callee = op switch
+        {
+            IInvocationOperation inv => inv.TargetMethod,
+            IObjectCreationOperation obj => obj.Constructor,
+            IBinaryOperation bin => bin.OperatorMethod,
+            IUnaryOperation un => un.OperatorMethod,
+            IConversionOperation conv => conv.OperatorMethod,
+            _ => null
+        };
+        if (callee?.ContainingAssembly is null ||
+            SymbolEqualityComparer.Default.Equals(callee.ContainingAssembly, context.Compilation.Assembly) ||
+            !Smt.CrossAssemblyContractCache.TryGetUnexportedPrecondition(context.Compilation, callee, out var reason))
+        {
+            return;
+        }
+
+        var display = callee.MethodKind == MethodKind.Constructor
+            ? $"new {callee.ContainingType?.Name}(...)"
+            : $"{callee.ContainingType?.Name}.{callee.Name}(...)";
+        context.ReportDiagnostic(VerifiableDescriptors.CreateScoped(
+            VerifiableDescriptors.UnverifiedCallOrDynamic,
+            op.Syntax.GetLocation(),
+            isCandidate,
+            ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER006_ContractNotExported"),
+            display,
+            reason));
+    }
 
     private static bool IsTrustedInvocation(IInvocationOperation inv)
     {

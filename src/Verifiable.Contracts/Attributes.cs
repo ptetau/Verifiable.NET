@@ -230,6 +230,13 @@ public sealed class VerifiableContractMetadataAttribute(
     /// same code as <c>verifiable-query export</c>. The prover reads <see cref="Expression"/>, not this.
     /// </summary>
     public string? ExprTree { get; init; }
+
+    /// <summary>
+    /// Set when this entry stands for a precondition that could not be exported (it uses a private helper, for
+    /// example): says which one and why. Such an entry is a <c>Requires</c> of <c>false</c>, so no caller in another
+    /// assembly can be proved against it, and an analyzer that reads this property refuses the call with the reason.
+    /// </summary>
+    public string? NotExported { get; init; }
 }
 
 /// <summary>

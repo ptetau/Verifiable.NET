@@ -36,6 +36,9 @@ internal sealed class CrossAssemblyContractCache
         public StubEntry? Body { get; set; }
         public List<StubEntry> Requires { get; } = new();
         public List<StubEntry> Ensures { get; } = new();
+
+        /// <summary>Why a precondition of this member cannot be used here; any entry makes calls fail closed (#101).</summary>
+        public List<string> NotExported { get; } = new();
     }
 
     private sealed class AssemblyContracts
@@ -122,7 +125,32 @@ internal sealed class CrossAssemblyContractCache
         }
 
         var asmContracts = ForCompilation(compilation).GetOrBuild(method.ContainingAssembly);
-        return asmContracts.Members.TryGetValue(method.OriginalDefinition, out var mc) && mc.Requires.Count > 0;
+        return asmContracts.Members.TryGetValue(method.OriginalDefinition, out var mc) &&
+            (mc.Requires.Count > 0 || mc.NotExported.Count > 0);
+    }
+
+    /// <summary>
+    /// True when a precondition of <paramref name="method"/>, declared in another assembly, is not available here:
+    /// the library marked it as not exportable (it uses a private helper, for example), or its exported expression
+    /// does not compile in this compilation. A call to such a member cannot be checked, so it is refused (#101).
+    /// </summary>
+    public static bool TryGetUnexportedPrecondition(Compilation compilation, IMethodSymbol method, out string reason)
+    {
+        reason = string.Empty;
+        if (method.ContainingAssembly is null ||
+            SymbolEqualityComparer.Default.Equals(method.ContainingAssembly, compilation.Assembly))
+        {
+            return false;
+        }
+
+        var asmContracts = ForCompilation(compilation).GetOrBuild(method.ContainingAssembly);
+        if (asmContracts.Members.TryGetValue(method.OriginalDefinition, out var mc) && mc.NotExported.Count > 0)
+        {
+            reason = string.Join("; ", mc.NotExported);
+            return true;
+        }
+
+        return false;
     }
 
     public static bool TryGetBodyOperation(
@@ -211,6 +239,7 @@ internal sealed class CrossAssemblyContractCache
         var rawEntries = new List<(ISymbol Member, string Kind, string Expression, string? Description)>();
         var bodySet = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
         var reqSet = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
+        var notExportedEntries = new List<(ISymbol Member, string Reason)>();
 
         foreach (var attr in assembly.GetAttributes())
         {
@@ -241,6 +270,15 @@ internal sealed class CrossAssemblyContractCache
                 continue;
             }
 
+            // A precondition the library could not export (#101). Its expression is `false`, which an older
+            // analyzer turns into an unprovable precondition; here it is refused with the library's reason instead.
+            if (kind == "Requires" && NamedString(attr, "NotExported") is { } notExported)
+            {
+                notExportedEntries.Add((resolved.OriginalDefinition, notExported));
+                reqSet.Add(resolved.OriginalDefinition);
+                continue;
+            }
+
             rawEntries.Add((resolved.OriginalDefinition, kind, expr, desc));
             if (kind is "Body" or "IsValid" or "Invariant")
             {
@@ -252,12 +290,48 @@ internal sealed class CrossAssemblyContractCache
             }
         }
 
-        if (rawEntries.Count == 0)
+        var members = new Dictionary<ISymbol, MemberContracts>(SymbolEqualityComparer.Default);
+        MemberContracts For(ISymbol member)
         {
-            return AssemblyContracts.Empty;
+            if (!members.TryGetValue(member, out var mc))
+            {
+                mc = new MemberContracts();
+                members[member] = mc;
+            }
+            return mc;
         }
 
-        var stubPlan = new List<(string StubName, ISymbol Member, string Kind, string Expression, string? Description)>();
+        foreach (var (member, reason) in notExportedEntries)
+        {
+            For(member).NotExported.Add(reason);
+        }
+
+        // Every precondition read from the metadata must reach the prover. One whose expression does not compile
+        // here (it names something this compilation cannot see) would otherwise be dropped without a word, and
+        // callers proved against a weaker contract; it fails closed instead (#101).
+        var loadedRequires = new HashSet<int>();
+        void FailUnloadedRequires()
+        {
+            for (var i = 0; i < rawEntries.Count; i++)
+            {
+                var (member, kind, expr, _) = rawEntries[i];
+                if (kind == "Requires" && !loadedRequires.Contains(i))
+                {
+                    For(member).NotExported.Add($"its exported precondition `{expr}` cannot be read in this compilation");
+                }
+            }
+        }
+
+        AssemblyContracts Result() => members.Count == 0
+            ? AssemblyContracts.Empty
+            : new AssemblyContracts(members, bodySet, reqSet);
+
+        if (rawEntries.Count == 0)
+        {
+            return Result();
+        }
+
+        var stubPlan = new List<(int Index, string StubName, ISymbol Member, string Kind, string Expression, string? Description)>();
         var sb = new StringBuilder();
         sb.AppendLine("#nullable enable");
         sb.AppendLine("#pragma warning disable");
@@ -266,23 +340,24 @@ internal sealed class CrossAssemblyContractCache
             .AppendLine();
         sb.AppendLine("{");
 
-        var idx = 0;
-        foreach (var (member, kind, expr, desc) in rawEntries)
+        for (var idx = 0; idx < rawEntries.Count; idx++)
         {
-            var stubName = $"__stub_{idx++}";
+            var (member, kind, expr, desc) = rawEntries[idx];
+            var stubName = $"__stub_{idx}";
             if (!TryAppendStubMethod(sb, stubName, member, kind, expr))
             {
                 continue;
             }
 
-            stubPlan.Add((stubName, member, kind, expr, desc));
+            stubPlan.Add((idx, stubName, member, kind, expr, desc));
         }
 
         sb.AppendLine("}");
 
         if (stubPlan.Count == 0)
         {
-            return AssemblyContracts.Empty;
+            FailUnloadedRequires();
+            return Result();
         }
 
         var parseOptions = (_compilation.SyntaxTrees.FirstOrDefault()?.Options as CSharpParseOptions)
@@ -294,7 +369,8 @@ internal sealed class CrossAssemblyContractCache
 
         if (stubTree.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error))
         {
-            return AssemblyContracts.Empty;
+            FailUnloadedRequires();
+            return Result();
         }
 
         var stubCompilation = _compilation.AddSyntaxTrees(stubTree);
@@ -304,8 +380,7 @@ internal sealed class CrossAssemblyContractCache
             .OfType<MethodDeclarationSyntax>()
             .ToDictionary(m => m.Identifier.ValueText, m => m, StringComparer.Ordinal);
 
-        var members = new Dictionary<ISymbol, MemberContracts>(SymbolEqualityComparer.Default);
-        foreach (var (stubName, member, kind, expr, desc) in stubPlan)
+        foreach (var (index, stubName, member, kind, expr, desc) in stubPlan)
         {
             if (!methodDecls.TryGetValue(stubName, out var md) || md.ExpressionBody is null)
             {
@@ -333,12 +408,7 @@ internal sealed class CrossAssemblyContractCache
                 continue;
             }
 
-            if (!members.TryGetValue(member, out var mc))
-            {
-                mc = new MemberContracts();
-                members[member] = mc;
-            }
-
+            var mc = For(member);
             var entry = new StubEntry(retValue, stubMethod, expr, desc);
             switch (kind)
             {
@@ -349,6 +419,7 @@ internal sealed class CrossAssemblyContractCache
                     break;
                 case "Requires":
                     mc.Requires.Add(entry);
+                    loadedRequires.Add(index);
                     break;
                 case "Ensures":
                     mc.Ensures.Add(entry);
@@ -356,7 +427,21 @@ internal sealed class CrossAssemblyContractCache
             }
         }
 
-        return new AssemblyContracts(members, bodySet, reqSet);
+        FailUnloadedRequires();
+        return Result();
+    }
+
+    private static string? NamedString(AttributeData attr, string name)
+    {
+        foreach (var arg in attr.NamedArguments)
+        {
+            if (arg.Key == name && arg.Value.Value is string value && !string.IsNullOrWhiteSpace(value))
+            {
+                return value;
+            }
+        }
+
+        return null;
     }
 
     private static bool TryAppendStubMethod(

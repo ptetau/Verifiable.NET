@@ -23,6 +23,7 @@ internal sealed class ContractExpressionCanonicalizer : CSharpSyntaxRewriter
     private readonly bool _allowInternal;
     private readonly IParameterSymbol? _resultParam;
     private bool _failed;
+    private string? _reason;
 
     private ContractExpressionCanonicalizer(
         SemanticModel model,
@@ -41,6 +42,20 @@ internal sealed class ContractExpressionCanonicalizer : CSharpSyntaxRewriter
         ExpressionSyntax expression,
         bool allowInternal,
         out string canonicalExpression,
+        IParameterSymbol? resultParam = null) =>
+        TryCanonicalize(model, expression, allowInternal, out canonicalExpression, out _, resultParam);
+
+    /// <summary>
+    /// As <see cref="TryCanonicalize(SemanticModel, ExpressionSyntax, bool, out string, IParameterSymbol?)"/>, and on
+    /// failure says why in plain English (for example "it uses `Api.Ok(int)`, which is private"), so a contract that
+    /// cannot be exported can be reported instead of silently left out (#101).
+    /// </summary>
+    public static bool TryCanonicalize(
+        SemanticModel model,
+        ExpressionSyntax expression,
+        bool allowInternal,
+        out string canonicalExpression,
+        out string? failureReason,
         IParameterSymbol? resultParam = null)
     {
         var rewriter = new ContractExpressionCanonicalizer(
@@ -52,11 +67,19 @@ internal sealed class ContractExpressionCanonicalizer : CSharpSyntaxRewriter
         if (rewriter._failed || rewritten is null)
         {
             canonicalExpression = string.Empty;
+            failureReason = rewriter._reason ?? "the expression cannot be written in a form other assemblies can read";
             return false;
         }
 
         canonicalExpression = rewritten.NormalizeWhitespace().ToFullString();
-        return !string.IsNullOrWhiteSpace(canonicalExpression);
+        if (string.IsNullOrWhiteSpace(canonicalExpression))
+        {
+            failureReason = "the expression is empty";
+            return false;
+        }
+
+        failureReason = null;
+        return true;
     }
 
     public override SyntaxNode? Visit(SyntaxNode? node) =>
@@ -67,7 +90,7 @@ internal sealed class ContractExpressionCanonicalizer : CSharpSyntaxRewriter
 
     public override SyntaxNode? VisitBaseExpression(BaseExpressionSyntax node)
     {
-        _failed = true;
+        Refuse("it uses `base`");
         return node;
     }
 
@@ -82,7 +105,7 @@ internal sealed class ContractExpressionCanonicalizer : CSharpSyntaxRewriter
             var targetType = _model.GetTypeInfo(node).ConvertedType ?? _model.GetTypeInfo(node).Type;
             if (targetType is null || !IsTypeAccessible(targetType))
             {
-                _failed = true;
+                Refuse(targetType is null ? $"the type of `{node}` is not known here" : Inaccessible(targetType));
                 return node;
             }
 
@@ -107,7 +130,7 @@ internal sealed class ContractExpressionCanonicalizer : CSharpSyntaxRewriter
         var symbol = _model.GetSymbolInfo(node).Symbol as IMethodSymbol;
         if (symbol is null)
         {
-            _failed = true;
+            Refuse($"`{node}` does not bind to a single method here (a member that another source generator writes cannot be exported)");
             return node;
         }
 
@@ -141,7 +164,7 @@ internal sealed class ContractExpressionCanonicalizer : CSharpSyntaxRewriter
         {
             if (!IsSymbolAccessible(symbol.ReducedFrom))
             {
-                _failed = true;
+                Refuse(Inaccessible(symbol.ReducedFrom));
                 return node;
             }
 
@@ -167,7 +190,7 @@ internal sealed class ContractExpressionCanonicalizer : CSharpSyntaxRewriter
         {
             if (!IsSymbolAccessible(symbol))
             {
-                _failed = true;
+                Refuse(Inaccessible(symbol));
                 return node;
             }
 
@@ -183,7 +206,7 @@ internal sealed class ContractExpressionCanonicalizer : CSharpSyntaxRewriter
         {
             if (!IsSymbolAccessible(symbol))
             {
-                _failed = true;
+                Refuse(Inaccessible(symbol));
                 return node;
             }
 
@@ -224,7 +247,7 @@ internal sealed class ContractExpressionCanonicalizer : CSharpSyntaxRewriter
         {
             if (!IsTypeAccessible(typeSym))
             {
-                _failed = true;
+                Refuse(Inaccessible(typeSym));
                 return node;
             }
 
@@ -237,7 +260,7 @@ internal sealed class ContractExpressionCanonicalizer : CSharpSyntaxRewriter
             {
                 return TryFormatConstant(constField.ConstantValue, constField.Type, out var lit)
                     ? SyntaxFactory.ParseExpression(lit).WithTriviaFrom(node)
-                    : Fail(node);
+                    : Fail(node, UnwritableConstant(constField));
             }
 
             return SyntaxFactory.ParseExpression(
@@ -251,7 +274,7 @@ internal sealed class ContractExpressionCanonicalizer : CSharpSyntaxRewriter
             {
                 if (!IsSymbolAccessible(symbol))
                 {
-                    _failed = true;
+                    Refuse(Inaccessible(symbol));
                     return node;
                 }
 
@@ -262,7 +285,7 @@ internal sealed class ContractExpressionCanonicalizer : CSharpSyntaxRewriter
 
             if (!IsSymbolAccessible(symbol))
             {
-                _failed = true;
+                Refuse(Inaccessible(symbol));
                 return node;
             }
 
@@ -281,7 +304,7 @@ internal sealed class ContractExpressionCanonicalizer : CSharpSyntaxRewriter
         {
             if (!IsTypeAccessible(typeSym))
             {
-                _failed = true;
+                Refuse(Inaccessible(typeSym));
                 return node;
             }
 
@@ -298,7 +321,7 @@ internal sealed class ContractExpressionCanonicalizer : CSharpSyntaxRewriter
         {
             if (!IsTypeAccessible(typeSym))
             {
-                _failed = true;
+                Refuse(Inaccessible(typeSym));
                 return node;
             }
 
@@ -315,7 +338,7 @@ internal sealed class ContractExpressionCanonicalizer : CSharpSyntaxRewriter
         {
             if (!IsTypeAccessible(typeSym))
             {
-                _failed = true;
+                Refuse(Inaccessible(typeSym));
                 return node;
             }
 
@@ -352,7 +375,7 @@ internal sealed class ContractExpressionCanonicalizer : CSharpSyntaxRewriter
         {
             if (!IsTypeAccessible(typeSym))
             {
-                _failed = true;
+                Refuse(Inaccessible(typeSym));
                 return node;
             }
 
@@ -365,7 +388,7 @@ internal sealed class ContractExpressionCanonicalizer : CSharpSyntaxRewriter
             {
                 return TryFormatConstant(constField.ConstantValue, constField.Type, out var lit)
                     ? SyntaxFactory.ParseExpression(lit).WithTriviaFrom(node)
-                    : Fail(node);
+                    : Fail(node, UnwritableConstant(constField));
             }
 
             return SyntaxFactory.ParseExpression(
@@ -377,7 +400,7 @@ internal sealed class ContractExpressionCanonicalizer : CSharpSyntaxRewriter
         {
             if (!IsSymbolAccessible(symbol))
             {
-                _failed = true;
+                Refuse(Inaccessible(symbol));
                 return node;
             }
 
@@ -404,7 +427,7 @@ internal sealed class ContractExpressionCanonicalizer : CSharpSyntaxRewriter
         var ctor = _model.GetSymbolInfo(node).Symbol as IMethodSymbol;
         if (type is null || !IsTypeAccessible(type) || (ctor is not null && !IsSymbolAccessible(ctor)))
         {
-            _failed = true;
+            Refuse(type is null ? $"the type of `{node}` is not known here" : Inaccessible(type, ctor));
             return node;
         }
 
@@ -421,7 +444,7 @@ internal sealed class ContractExpressionCanonicalizer : CSharpSyntaxRewriter
         var ctor = _model.GetSymbolInfo(node).Symbol as IMethodSymbol;
         if (type is null || !IsTypeAccessible(type) || (ctor is not null && !IsSymbolAccessible(ctor)))
         {
-            _failed = true;
+            Refuse(type is null ? $"the type of `{node}` is not known here" : Inaccessible(type, ctor));
             return node;
         }
 
@@ -444,7 +467,7 @@ internal sealed class ContractExpressionCanonicalizer : CSharpSyntaxRewriter
                     var leftSym = _model.GetSymbolInfo(assign.Left).Symbol;
                     if (leftSym is not null && !IsSymbolAccessible(leftSym))
                     {
-                        _failed = true;
+                        Refuse(Inaccessible(leftSym));
                         return node;
                     }
 
@@ -499,7 +522,7 @@ internal sealed class ContractExpressionCanonicalizer : CSharpSyntaxRewriter
         {
             if (!IsTypeAccessible(ta))
             {
-                _failed = true;
+                Refuse(Inaccessible(ta));
                 return SyntaxFactory.IdentifierName(name);
             }
 
@@ -625,11 +648,118 @@ internal sealed class ContractExpressionCanonicalizer : CSharpSyntaxRewriter
     private static string EscapeIdentifier(string name) =>
         SyntaxFacts.GetKeywordKind(name) != SyntaxKind.None ? "@" + name : name;
 
-    private SyntaxNode Fail(SyntaxNode node)
+    private SyntaxNode Fail(SyntaxNode node, string reason)
     {
-        _failed = true;
+        Refuse(reason);
         return node;
     }
+
+    /// <summary>Stops the rewrite; the first reason given is the one reported (#101).</summary>
+    private void Refuse(string reason)
+    {
+        if (!_failed)
+        {
+            _failed = true;
+            _reason = reason;
+        }
+    }
+
+    private string UnwritableConstant(IFieldSymbol constField) =>
+        $"it uses the constant `{Display(constField)}`, which is {AccessibilityText(constField)} and whose value cannot be written out";
+
+    private string Inaccessible(ITypeSymbol type, IMethodSymbol? ctor) =>
+        !IsTypeAccessible(type) || ctor is null ? Inaccessible(type) : Inaccessible(ctor);
+
+    /// <summary>Says which symbol in <paramref name="symbol"/> other assemblies cannot see, and why.</summary>
+    private string Inaccessible(ISymbol? symbol)
+    {
+        if (symbol is null)
+        {
+            return "it uses a symbol that is not known here";
+        }
+
+        var offender = FindInaccessible(symbol) ?? symbol;
+        if (offender is IPropertySymbol { GetMethod: { } getter } prop &&
+            IsAccessibilityExportable(prop.DeclaredAccessibility, prop.ContainingAssembly))
+        {
+            return $"it uses `{Display(prop)}`, whose getter is {AccessibilityText(getter)}";
+        }
+
+        return $"it uses `{Display(offender)}`, which is {AccessibilityText(offender)}";
+    }
+
+    private ISymbol? FindInaccessible(ISymbol symbol)
+    {
+        switch (symbol)
+        {
+            case IArrayTypeSymbol arr:
+                return FindInaccessible(arr.ElementType);
+            case IPointerTypeSymbol ptr:
+                return FindInaccessible(ptr.PointedAtType);
+            case ITypeParameterSymbol:
+                return null;
+            case INamedTypeSymbol named:
+                if (named.SpecialType != SpecialType.None)
+                {
+                    return null;
+                }
+
+                for (var cur = named; cur is not null; cur = cur.ContainingType)
+                {
+                    if (!IsAccessibilityExportable(cur.DeclaredAccessibility, cur.ContainingAssembly))
+                    {
+                        return cur;
+                    }
+                }
+
+                foreach (var ta in named.TypeArguments)
+                {
+                    if (FindInaccessible(ta) is { } inner)
+                    {
+                        return inner;
+                    }
+                }
+
+                return null;
+        }
+
+        if (symbol is ITypeSymbol)
+        {
+            return null;
+        }
+
+        if (!IsAccessibilityExportable(symbol.DeclaredAccessibility, symbol.ContainingAssembly))
+        {
+            return symbol;
+        }
+
+        if (symbol.ContainingType is not null && FindInaccessible(symbol.ContainingType) is { } container)
+        {
+            return container;
+        }
+
+        if (symbol is IPropertySymbol prop && prop.GetMethod is not null &&
+            !IsAccessibilityExportable(prop.GetMethod.DeclaredAccessibility, prop.ContainingAssembly))
+        {
+            return prop;
+        }
+
+        return null;
+    }
+
+    private string AccessibilityText(ISymbol symbol) =>
+        symbol.DeclaredAccessibility switch
+        {
+            Accessibility.Private => "private",
+            Accessibility.ProtectedAndInternal => "private protected",
+            Accessibility.Internal when !SymbolEqualityComparer.Default.Equals(symbol.ContainingAssembly, _sourceAssembly) =>
+                $"internal to {symbol.ContainingAssembly?.Name ?? "another assembly"}",
+            Accessibility.Internal => "internal and this assembly has no [InternalsVisibleTo]",
+            _ => "not visible to other assemblies"
+        };
+
+    private static string Display(ISymbol symbol) =>
+        symbol.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat);
 
     private static bool TryFormatConstant(object? value, ITypeSymbol type, out string literal)
     {

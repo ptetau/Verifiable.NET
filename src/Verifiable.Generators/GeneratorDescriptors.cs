@@ -69,4 +69,26 @@ internal static class GeneratorDescriptors
         category: Category,
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true);
+
+    /// <summary>
+    /// A precondition of a member other assemblies can call could not be written into the contract metadata (#101).
+    /// A warning, not an error: calls from other assemblies to the member are refused (VER006) whatever this is set
+    /// to, so lowering it hides nothing a proof relies on.
+    /// </summary>
+    public static readonly DiagnosticDescriptor PreconditionNotExported = new(
+        id: "VER209",
+        title: "Precondition cannot be exported to other assemblies",
+        messageFormat: "{0}",
+        category: Category,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
+
+    /// <summary>A postcondition could not be exported; callers in other assemblies simply cannot rely on it (#101).</summary>
+    public static readonly DiagnosticDescriptor PostconditionNotExported = new(
+        id: "VER210",
+        title: "Postcondition cannot be exported to other assemblies",
+        messageFormat: "{0}",
+        category: Category,
+        defaultSeverity: DiagnosticSeverity.Info,
+        isEnabledByDefault: true);
 }
