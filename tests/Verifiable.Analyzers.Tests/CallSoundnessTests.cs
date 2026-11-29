@@ -184,4 +184,80 @@ public class CallSoundnessTests
             """);
         Assert.Contains(diags, d => d.Id == "VER102");
     }
+
+    // ---- #150: virtual properties, constrained interface calls, contracted interface members ----
+
+    private const string VirtualTypes = """
+        using Verifiable.Contracts;
+        [Verifiable] public record VBase(int X) { public virtual int Read => 10; public virtual int Get() => 10; }
+        [Verifiable] public sealed record VLeaf(int X) : VBase(X) { public override int Read => 7; public override int Get() => 7; }
+        public interface ICalc { [Verifiable] int Calc() { Spec.Ensures<int>(r => r == 42, "Forty-two."); return 42; } }
+        [Verifiable] public readonly record struct GoodCalc : ICalc;
+        """;
+
+    [Fact]
+    public async Task AVirtualPropertyOnAnUnsealedReceiverIsAnUnknownValue()
+    {
+        // The base getter's body (10) is not what runs on a derived record, so nothing is known about the read.
+        var diags = await Run(VirtualTypes + """
+            [Verifiable] public static class C
+            {
+                public static int Read(VBase b) { Spec.Ensures<int>(r => r == 10, "Base."); return b.Read; }
+                public static bool Twice(VBase b) { Spec.Ensures<bool>(r => r, "Same."); return b.Read == b.Read; }
+            }
+            """);
+        Assert.Contains(diags, d => d.Id == "VER102" && Msg(d).Contains("C.Read", System.StringComparison.Ordinal));
+        Assert.Contains(diags, d => d.Id == "VER102" && Msg(d).Contains("C.Twice", System.StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AVirtualMemberOnASealedReceiverRunsItsOverride()
+    {
+        // The call binds to VBase.Get, but on a VLeaf the override is what runs.
+        var diags = await Run(VirtualTypes + """
+            [Verifiable] public static class C
+            {
+                public static int Read(VLeaf b) { Spec.Ensures<int>(r => r == 7, "Leaf."); return b.Read; }
+                public static int Call(VLeaf b) { Spec.Ensures<int>(r => r == 7, "Leaf."); return b.Get(); }
+                public static int Wrong(VLeaf b) { Spec.Ensures<int>(r => r == 10, "Base."); return b.Get(); }
+            }
+            """);
+        var errors = diags.Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
+        Assert.True(errors.Count == 1 && errors[0].Id == "VER102" && Msg(errors[0]).Contains("C.Wrong", System.StringComparison.Ordinal),
+            string.Join("\n", errors.Select(Msg)));
+    }
+
+    [Fact]
+    public async Task AnInterfaceCallOnAStructConstrainedTypeParameterIsRefused()
+    {
+        var diags = await Run(VirtualTypes + """
+            [Verifiable] public static class C
+            {
+                public static int Call<T>(T t) where T : struct, ICalc { Spec.Ensures<int>(r => r == 42, "Trusts."); return t.Calc(); }
+            }
+            """);
+        Assert.Contains(diags, d => d.Id == "VER101" && Msg(d).Contains("type parameter 'T'", System.StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AnInterfaceCallOnAKnownStructUsesWhatRuns()
+    {
+        // GoodCalc keeps the default method, so its contract is the one that holds.
+        var diags = await Run(VirtualTypes + """
+            [Verifiable] public static class C
+            {
+                public static int Call(GoodCalc g) { Spec.Ensures<int>(r => r == 42, "Default."); return ((ICalc)g).Calc(); }
+            }
+            """);
+        AssertNoErrors(diags);
+    }
+
+    [Fact]
+    public async Task ImplementingAContractedInterfaceMethodIsRefused()
+    {
+        var diags = await Run(VirtualTypes + """
+            [Verifiable] public readonly record struct BadCalc : ICalc { public int Calc() => 0; }
+            """);
+        Assert.Contains(diags, d => d.Id == "VER101" && Msg(d).Contains("implements contracted ICalc.Calc", System.StringComparison.Ordinal));
+    }
 }

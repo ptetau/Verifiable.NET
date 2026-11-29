@@ -140,7 +140,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
                     ReportOneAnswer(opCtx, method, msbuildZ3Path, closedEnums, globalNonDefaultImmArr);
                 }
 
-                if (!initializer && method.IsOverride &&
+                if (!initializer && (method.IsOverride || method.ContainingType?.AllInterfaces.Length > 0) &&
                     CfgSsaLowerer.FindContractedOverriddenMethod(opCtx.Compilation, method) is { } contractedBase)
                 {
                     opCtx.ReportDiagnostic(OverrideOfContractedMethodError(method, contractedBase));
@@ -786,13 +786,16 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
         var display = $"{method.ContainingType?.Name}.{method.Name}";
         var baseDisplay = $"{baseMethod.ContainingType?.Name}.{baseMethod.Name}";
         var loc = method.Locations.FirstOrDefault(l => l.IsInSource) ?? Location.None;
+        var verb = baseMethod.ContainingType?.TypeKind == TypeKind.Interface ? "implements" : "overrides";
         var elm = ElmDiagnosticFormatter.Format(
             "OVERRIDE OF A CONTRACTED METHOD",
             loc,
-            $"`{display}` overrides `{baseDisplay}`, which has `Spec.Requires`/`Spec.Ensures`, and an override is not checked against the base contracts.",
+            $"`{display}` {verb} `{baseDisplay}`, which has `Spec.Requires`/`Spec.Ensures`, and an override or implementation is not checked against those contracts.",
             explanation: "A caller that holds the base type is proved against the base method's contracts, but the call runs the override. If the override breaks the promise, the proof is wrong.",
-            fixHint: $"Do not override `{baseDisplay}` in `[Verifiable]` code. Make the contracted method non-virtual (or `sealed`), or move the varying behaviour into a separate method that has no contracts of its own.",
-            summary: $"{display} overrides contracted {baseDisplay}; overrides are not checked against base contracts. Do not override it.");
+            fixHint: verb == "implements"
+                ? $"Do not implement `{baseDisplay}` in `[Verifiable]` code: keep the interface's default method, or move its contract to a method of the type."
+                : $"Do not override `{baseDisplay}` in `[Verifiable]` code. Make the contracted method non-virtual (or `sealed`), or move the varying behaviour into a separate method that has no contracts of its own.",
+            summary: $"{display} {verb} contracted {baseDisplay}; it is not checked against those contracts. Do not {(verb == "implements" ? "implement" : "override")} it.");
         return Diagnostic.Create(VerifiableDescriptors.InvalidContractExpression, loc, elm);
     }
 

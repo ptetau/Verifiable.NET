@@ -2799,8 +2799,20 @@ internal sealed partial class CfgSsaLowerer
         if (IsNonNullElementRead(instance))
             return; // An element of a non-nullable element type is assumed non-null where it is read (see EmitOnDemandElementAssumptions).
 
+        // A reference or boxing conversion keeps the operand's term (see ConvertTo), so its null case is the operand's.
+        var valueType = recv.Type;
+        for (var op = instance;
+             op is IConversionOperation { Conversion.IsUserDefined: false, Type.IsReferenceType: true } conv && conv.Operand.Type is { } operandType;
+             op = conv.Operand)
+        {
+            if (_types.GetSort(operandType) == _types.GetSort(valueType)) break;
+            valueType = operandType;
+        }
+        if (valueType.IsValueType && valueType.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T)
+            return; // A boxed struct is never null.
+
         string nullTerm;
-        if (_types.TryGetNullTerm(recv.Type, out var modelledNull))
+        if (_types.TryGetNullTerm(valueType, out var modelledNull))
         {
             nullTerm = modelledNull;
         }
@@ -2879,6 +2891,25 @@ internal sealed partial class CfgSsaLowerer
 
     private SmtTypedTerm ResolveMemberAccess(SmtTypedTerm receiver, string memberName, bool emitObligations, int inlineDepth, string gamma = "true")
     {
+        // A virtual or abstract property (a stored auto-property too) may be overridden: what is read is known only when
+        // the receiver's type is a sealed class or a struct (#150). Otherwise each read is a fresh value of its type that
+        // nothing is known about, as for a computed property of another assembly; its body and contract are not used.
+        if (!IsExactType(receiver.Type))
+        {
+            for (var t = receiver.Type; t is not null; t = t.BaseType)
+            {
+                if (t.GetMembers(memberName).OfType<IPropertySymbol>().FirstOrDefault() is { } declared)
+                {
+                    if (IsOverridable(declared))
+                    {
+                        return BindSsaValue("virt_" + SmtTypeSystem.SymbolPart(declared.Name),
+                            new SmtTypedTerm(_types.GetDefaultTerm(declared.Type), declared.Type), isFreshFreeSymbol: true);
+                    }
+                    break;
+                }
+            }
+        }
+
         if (_translator.TryTranslateMemberOnReceiver(receiver, memberName) is { } direct)
         {
             if (memberName == "Length" && receiver.Type.SpecialType == SpecialType.System_String &&
@@ -3861,11 +3892,23 @@ internal sealed partial class CfgSsaLowerer
             CheckReceiverNotNull(recvTerm, inv.Instance, inv.Syntax, "Call", gamma, emitObligations);
         }
 
-        if (inv.IsVirtual && !method.IsSealed &&
-            (inv.Instance?.Type is null || (!inv.Instance.Type.IsSealed && !inv.Instance.Type.IsValueType)))
+        if (inv.Instance is not null && !method.IsStatic && (inv.IsVirtual || IsOverridable(method)))
         {
-            throw new ContractLoweringException(
-                $"Virtual call to '{method.ContainingType?.Name}.{method.Name}' on unsealed type '{inv.Instance?.Type?.Name ?? method.ContainingType?.Name}' cannot be verified: a non-[Verifiable] subclass may override it. Seal the type or method.");
+            // A virtual call runs the receiver's implementation. It is known only when the receiver's type is: a sealed
+            // class or a struct, seen through any reference or boxing conversion. A type parameter is never known,
+            // even with `where T : struct` (#150): any struct may implement the interface its own way.
+            var exactType = ExactReceiverType(inv.Instance, out var exactSeen);
+            if (exactType is null)
+            {
+                var shown = inv.Instance.Type is ITypeParameterSymbol tp ? $"type parameter '{tp.Name}'" : $"unsealed type '{inv.Instance.Type?.Name ?? method.ContainingType?.Name}'";
+                throw new ContractLoweringException(
+                    $"Virtual call to '{method.ContainingType?.Name}.{method.Name}' on {shown} cannot be verified: a non-[Verifiable] subclass or implementation may override it. Seal the type or method.");
+            }
+            if (ExactImplementation(exactType, method) is { } impl && !SymbolEqualityComparer.Default.Equals(impl, method))
+            {
+                method = impl;
+                if (recvTerm is not null && exactSeen) recvTerm = new SmtTypedTerm(recvTerm.Term, exactType);
+            }
         }
 
         if (!_expandingCalls.Add(method.OriginalDefinition))
@@ -4276,6 +4319,60 @@ internal sealed partial class CfgSsaLowerer
 
     /// <summary>While positive, <see cref="EmitTypeAssumptions"/> does not assume non-nullable references are non-null.</summary>
     private int _withoutNonNullAnnotations;
+
+    /// <summary>Can a derived type or an implementation replace this member? (Interface members are virtual or abstract.)</summary>
+    private static bool IsOverridable(ISymbol member) =>
+        !member.IsStatic && !member.IsSealed &&
+        (member.IsVirtual || member.IsAbstract || member.IsOverride || member.ContainingType?.TypeKind == TypeKind.Interface);
+
+    private static bool IsExactType(ITypeSymbol? type) =>
+        type is not null and not ITypeParameterSymbol && type.TypeKind != TypeKind.Interface && (type.IsSealed || type.IsValueType);
+
+    /// <summary>
+    /// The receiver's type when no other implementation can run: a sealed class or a struct, looked for through reference
+    /// and boxing conversions (which keep the operand's term). <paramref name="throughConversion"/> is true when it was
+    /// found under a conversion. Null when the type that runs is not known.
+    /// </summary>
+    private ITypeSymbol? ExactReceiverType(IOperation instance, out bool throughConversion)
+    {
+        throughConversion = false;
+        var op = instance;
+        while (true)
+        {
+            if (IsExactType(op.Type)) return op.Type;
+            if (op is IConversionOperation { Conversion.IsUserDefined: false, Type.IsReferenceType: true } conv &&
+                conv.Operand.Type is { } operandType && _types.GetSort(operandType) != _types.GetSort(conv.Type!))
+            {
+                throughConversion = true;
+                op = conv.Operand;
+                continue;
+            }
+            if (op is IParenthesizedOperation paren)
+            {
+                op = paren.Operand;
+                continue;
+            }
+            return null;
+        }
+    }
+
+    /// <summary>The member of <paramref name="exactType"/> that runs for <paramref name="member"/>: its implementation or most-derived override.</summary>
+    private static T? ExactImplementation<T>(ITypeSymbol exactType, T member) where T : class, ISymbol
+    {
+        if (member.ContainingType?.TypeKind == TypeKind.Interface)
+            return exactType.FindImplementationForInterfaceMember(member) as T;
+        for (var t = exactType; t is not null; t = t.BaseType)
+        {
+            foreach (var candidate in t.GetMembers(member.Name).OfType<T>())
+            {
+                for (ISymbol? m = candidate; m is not null; m = m switch { IMethodSymbol ms => ms.OverriddenMethod, IPropertySymbol ps => ps.OverriddenProperty, _ => null })
+                {
+                    if (SymbolEqualityComparer.Default.Equals(m.OriginalDefinition, member.OriginalDefinition)) return candidate;
+                }
+            }
+        }
+        return null;
+    }
 
     private bool IsNonNullElementRead(IOperation? op)
     {
