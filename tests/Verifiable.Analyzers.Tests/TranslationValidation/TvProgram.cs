@@ -275,8 +275,19 @@ public sealed record TvNarrowStep(string Name, string Narrow, TvExpr Init, strin
 /// <paramref name="Strings"/> is set: some statements, then a return.
 /// </summary>
 public sealed record TvProgram(
-    TvType Type, TvArith Arithmetic, ImmutableArray<TvStmt> Body, TvExpr Result, bool Strings = false, bool Bits = false, bool Nullables = false)
+    TvType Type, TvArith Arithmetic, ImmutableArray<TvStmt> Body, TvExpr Result, bool Strings = false, bool Bits = false, bool Nullables = false,
+    ImmutableArray<TvRecord> Records = default)
 {
+    /// <summary>The record types the method uses (empty for a program without records).</summary>
+    public ImmutableArray<TvRecord> RecordTypes => Records.IsDefault ? ImmutableArray<TvRecord>.Empty : Records;
+
+    /// <summary>True when the program declares a record the analyzer is expected to refuse.</summary>
+    public bool ExpectsRefusal => RecordTypes.Any(r => r.Shape != TvRecordShape.Plain);
+
+    /// <summary>The record declarations, one per line.</summary>
+    public string RenderDeclarations(string indent) =>
+        string.Concat(RecordTypes.Select(r => indent + r.Render() + Environment.NewLine));
+
     public string RenderBody(string indent)
     {
         var sb = new StringBuilder();
@@ -295,12 +306,12 @@ public sealed record TvProgram(
 
     public bool Equals(TvProgram? other) =>
         other is not null && Type == other.Type && Arithmetic == other.Arithmetic &&
-        Strings == other.Strings && Bits == other.Bits && Nullables == other.Nullables && Body.SequenceEqual(other.Body) && Result == other.Result;
+        Strings == other.Strings && Bits == other.Bits && Nullables == other.Nullables && RecordTypes.SequenceEqual(other.RecordTypes) && Body.SequenceEqual(other.Body) && Result == other.Result;
 
     public override int GetHashCode() => HashCode.Combine(Type, Arithmetic, Body.Length, Result);
 
     public override string ToString() =>
-        $"{(Arithmetic == TvArith.Default ? "" : $"[{Arithmetic}Arithmetic] ")}{Signature("M")} {{ {RenderBody("").Replace(Environment.NewLine, " ").Trim()} }}";
+        $"{RenderDeclarations("").Replace(Environment.NewLine, " ")}{(Arithmetic == TvArith.Default ? "" : $"[{Arithmetic}Arithmetic] ")}{Signature("M")} {{ {RenderBody("").Replace(Environment.NewLine, " ").Trim()} }}";
 }
 
 /// <summary>One set of argument values for a generated method. <c>S</c> and <c>T</c> are used only by string programs.</summary>
@@ -347,4 +358,117 @@ internal static class TvSyntax
         var l = value.ToString(CultureInfo.InvariantCulture) + "L";
         return value < 0 ? $"({l})" : l;
     }
+}
+
+/// <summary>How a generated record is declared: an ordinary one the analyzer models, or one it must refuse.</summary>
+public enum TvRecordShape
+{
+    Plain,
+
+    /// <summary>A record class that is not sealed: equality and <c>with</c> are refused.</summary>
+    Unsealed,
+
+    /// <summary>A sealed record with a hand-written <c>Equals</c>: equality is refused.</summary>
+    CustomEquals
+}
+
+/// <summary>A positional record. <c>Fields</c> are (name, type) with type <c>int</c>, <c>bool</c> or <c>int?</c>.</summary>
+public sealed record TvRecord(string Name, bool IsStruct, TvRecordShape Shape, ImmutableArray<(string Name, string Type)> Fields)
+{
+    public string Render()
+    {
+        var list = string.Join(", ", Fields.Select(f => $"{f.Type} {f.Name}"));
+        if (IsStruct)
+        {
+            return $"public record struct {Name}({list});";
+        }
+
+        return Shape switch
+        {
+            TvRecordShape.Unsealed => $"public record {Name}({list});",
+            TvRecordShape.CustomEquals => $"public sealed record {Name}({list}) {{ public bool Equals({Name}? o) => o is not null && {Fields[0].Name} == o.{Fields[0].Name}; public override int GetHashCode() => 0; }}",
+            _ => $"public sealed record {Name}({list});"
+        };
+    }
+
+    public bool Equals(TvRecord? other) =>
+        other is not null && Name == other.Name && IsStruct == other.IsStruct && Shape == other.Shape && Fields.SequenceEqual(other.Fields);
+
+    public override int GetHashCode() => HashCode.Combine(Name, IsStruct, Shape, Fields.Length);
+}
+
+/// <summary>A record-valued expression.</summary>
+public abstract record TvRec(TvRecord Type)
+{
+    public abstract string Render(TvType t);
+    public override string ToString() => Render(TvType.Int);
+
+    internal static string Arg(object a, TvType t) => a switch
+    {
+        TvExpr e => e.Render(t),
+        TvBool b => b.Render(t),
+        TvNExpr n => n.Render(t),
+        _ => throw new InvalidOperationException()
+    };
+}
+
+public sealed record TvRecVar(TvRecord Of, string Name) : TvRec(Of)
+{
+    public override string Render(TvType t) => Name;
+}
+
+/// <summary><c>new R(a, b, c)</c>. Each argument is a <see cref="TvExpr"/>, <see cref="TvBool"/> or <see cref="TvNExpr"/> by field type.</summary>
+public sealed record TvRecNew(TvRecord Of, ImmutableArray<object> Args) : TvRec(Of)
+{
+    public override string Render(TvType t) => $"new {Of.Name}({string.Join(", ", Args.Select(a => Arg(a, t)))})";
+    public bool Equals(TvRecNew? other) => other is not null && Of == other.Of && Args.SequenceEqual(other.Args);
+    public override int GetHashCode() => HashCode.Combine(Of, Args.Length);
+}
+
+/// <summary><c>src with { A = e, C = n }</c>.</summary>
+public sealed record TvRecWith(TvRecord Of, TvRec Source, ImmutableArray<(string Field, object Value)> Changes) : TvRec(Of)
+{
+    public override string Render(TvType t) =>
+        $"({Source.Render(t)} with {{ {string.Join(", ", Changes.Select(c => $"{c.Field} = {Arg(c.Value, t)}"))} }})";
+    public bool Equals(TvRecWith? other) => other is not null && Of == other.Of && Source == other.Source && Changes.SequenceEqual(other.Changes);
+    public override int GetHashCode() => HashCode.Combine(Of, Source, Changes.Length);
+}
+
+/// <summary><c>r.A</c> where A is an int field.</summary>
+public sealed record TvFieldInt(TvRec Rec, string Field) : TvExpr
+{
+    public override string Render(TvType t) => $"{Rec.Render(t)}.{Field}";
+}
+
+/// <summary><c>r.B</c> where B is a bool field.</summary>
+public sealed record TvFieldBool(TvRec Rec, string Field) : TvBool
+{
+    public override string Render(TvType t) => $"{Rec.Render(t)}.{Field}";
+}
+
+/// <summary><c>r.C</c> where C is an int? field.</summary>
+public sealed record TvFieldN(TvRec Rec, string Field) : TvNExpr
+{
+    public override string Render(TvType t) => $"{Rec.Render(t)}.{Field}";
+}
+
+/// <summary>Record equality: <c>a == b</c>, <c>a != b</c> or <c>a.Equals(b)</c>.</summary>
+public sealed record TvRecEq(string Op, TvRec Left, TvRec Right) : TvBool
+{
+    public override string Render(TvType t) =>
+        Op == "Equals" ? $"{Left.Render(t)}.Equals({Right.Render(t)})" : $"({Left.Render(t)} {Op} {Right.Render(t)})";
+}
+
+/// <summary><c>R r = e;</c></summary>
+public sealed record TvRecDecl(string Name, TvRec Init) : TvStmt
+{
+    public override string Render(TvType t) => $"{Init.Type.Name} {Name} = {Init.Render(t)};";
+}
+
+/// <summary><c>var (d0, _, _) = r;</c>: the int fields are bound to locals, the others discarded. <c>Names[i]</c> is null for a discard.</summary>
+public sealed record TvDeconstruct(TvRec Source, ImmutableArray<string?> Names) : TvStmt
+{
+    public override string Render(TvType t) => $"var ({string.Join(", ", Names.Select(n => n ?? "_"))}) = {Source.Render(t)};";
+    public bool Equals(TvDeconstruct? other) => other is not null && Source == other.Source && Names.SequenceEqual(other.Names);
+    public override int GetHashCode() => HashCode.Combine(Source, Names.Length);
 }
