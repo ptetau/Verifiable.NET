@@ -1,8 +1,7 @@
-// The generated dispatcher `Cleaning(DateOnly, int)` has no contract and is not analysed (generated code), so a caller can
-// pass `nights = 0`, which the dispatcher hands to CleaningV2 although CleaningV2 requires `nights >= 2`. The division then throws.
+// The generated dispatcher `Cleaning(DateOnly, int)` must repeat each version's Spec.Requires for the dates it is in force.
+// The caller passes any `nights >= 0` on 2026-08-01, where CleaningV2 requires `nights >= 2`; `Use(0)` divides by zero.
 // @expect: rejected
 // @witness: Corpus.Dated.R3Caller.Use(0)
-// @known-bug: the [EffectiveFrom] dispatcher drops the versions' Spec.Requires; callers are proved without meeting them
 using System;
 using Verifiable.Contracts;
 
