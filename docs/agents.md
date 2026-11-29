@@ -14,19 +14,19 @@ dotnet test Verifiable.NET.sln -c Release --no-build
 ```
 
 ### Structured Counterexample JSON (`VER102`) & Elm Output
-The first console line of every diagnostic (`VER001`–`VER203`) carries a concise, actionable summary (including the obligation, method, and counterexample for `VER102`, or the failing contract/reason for `VER101`–`VER103`), followed by the full Elm-style block.
+The first console line of every diagnostic carries a concise, actionable summary (including the obligation, method, and counterexample for `VER102`, or the failing contract/reason for `VER101`–`VER103`), followed by the full Elm-style block.
 For the complete multiline message and JSON when MSBuild truncates diagnostics to one console line, run
 `dotnet build MyProject.csproj -p:VerifiableAgent=1 -p:ErrorLog=proof.sarif%2Cversion=2.1`
 and read the diagnostic entry's `message.text` under `runs[].results[]` in `proof.sarif`.
 
-All diagnostics (`VER001`–`VER203`) use an Elm-style layout (single-line console summary, `-- TITLE ---- File.cs` banner, numbered source excerpt with `^` caret underline, `"Why this rule exists:"`, and a concrete `Fix:` line).
+The gatekeeper, proof, constrained-type, `[MapTo]` and export diagnostics use an Elm-style layout (single-line console summary, `-- TITLE ---- File.cs` banner, numbered source excerpt with `^` caret underline, `"Why this rule exists:"`, and a concrete `Fix:` line).
 When Z3 refutes a contract (`SAT`) with `VERIFIABLE_AGENT=1`, `Verifiable.Analyzers` outputs:
 - Single-line console summary, Elm-style banner, source caret, optional `"Why this rule exists:"` (from `because` / attribute `description`), `Contract:`, and `Counterexample:` (`fromBal = 0.0`, `amount = 1.0`)
 - A `Fix:` line naming the exact remediation
 - A single-line `<verifiable-counterexample>{...}</verifiable-counterexample>` payload containing:
   - `rule`: `"VER102"`
   - `symbol`: `"DeclaringType.Method"`
-  - `kind`: `"Precondition" | "Postcondition" | "TypeInvariant" | "Overflow" | "DivisionByZero" | "CollectionBounds" | "LoopInvariantEntry" | "LoopInvariantStep" | "LoopDecreasesEntry" | "LoopDecreasesStep" | "RecursionDecreases" | "SwitchExpressionException"`
+  - `kind`: `"Precondition" | "Postcondition" | "TypeInvariant" | "Overflow" | "DivisionByZero" | "CollectionBounds" | "LoopInvariantEntry" | "LoopInvariantStep" | "LoopDecreasesEntry" | "LoopDecreasesStep" | "RecursionDecreases" | "SwitchExpressionException" | "NonNullCheck"`
   - `contract`: exact contract or check description
   - `reason` *(optional)*: human-readable `because` or attribute `description` string when present
   - `counterexample`: key-value map of parameter names to Z3 counterexample values
@@ -34,7 +34,7 @@ When Z3 refutes a contract (`SAT`) with `VERIFIABLE_AGENT=1`, `Verifiable.Analyz
   - `fix`: actionable fix string
 
 ### Every Diagnostic Ends With `Fix:`
-All Gatekeeper (`VER001`–`VER007`), SMT (`VER101`–`VER106`), and Source Generator (`VER201`–`VER203`) diagnostics include a single-line console summary, an Elm-style explanation, and a concrete `Fix:` guidance clause. See [`docs/manual.md`](manual.md) and [`README.md`](../README.md) for full details and examples.
+Gatekeeper (`VER001`–`VER007`), SMT (`VER101`–`VER107`) and the constrained-type, `[MapTo]` and export diagnostics (`VER201`–`VER203`, `VER211`, `VER212`) include a single-line console summary, an Elm-style explanation, and a concrete `Fix:` guidance clause. Every rule, with its fix and a worked example, is also available from `verifiable-query explain <ID>`. See [`docs/manual.md`](manual.md#10-diagnostic-reference-ver001ver411) for the full list.
 
 ## 2. Z3 Discovery & Caching
 
@@ -47,7 +47,7 @@ All Gatekeeper (`VER001`–`VER007`), SMT (`VER101`–`VER106`), and Source Gene
 
 If none is found, `VER104` stops the build: nothing was proved, so nothing may pass as verified. Set `<VerifiableAllowMissingZ3>true</VerifiableAllowMissingZ3>` to build without proofs on purpose (it becomes a warning).
 
-Queries run over persistent `z3 -in` worker processes with `(echo "__VERIFIABLE_DONE__")` sentinels, `(set-option :timeout 2500)`, and SHA-256 in-memory caching plus a signed disk cache in `<LocalApplicationData>/Verifiable/smt-cache-v2` (owner-only folder built before its key is written; a folder or key open to group/others, or a link, is never trusted; on Windows the folder gets a protected ACL for you, SYSTEM and Administrators, and a folder or key owned by anyone else or with an ACL entry for anyone else is moved aside and rebuilt; each entry carries an HMAC-SHA256 over its query hash and answer, keyed with a per-user secret; entries that fail to verify are ignored). The query hash includes the Z3 binary's resolved path, size and timestamp, checked on every query, so replacing Z3 (even behind a symlink) invalidates old answers.
+Queries run over persistent `z3 -in` worker processes with `(echo "__VERIFIABLE_DONE__<nonce>")` sentinels (a fresh random nonce per query), a per-obligation `(set-option :timeout 2500)` (`VerifiableZ3TimeoutMs` or `check --timeout` changes it), and SHA-256 in-memory caching plus a signed disk cache in `<LocalApplicationData>/Verifiable/smt-cache-v2` (owner-only folder built before its key is written; a folder or key open to group/others, or a link, is never trusted; on Windows the folder gets a protected ACL for you, SYSTEM and Administrators, and a folder or key owned by anyone else or with an ACL entry for anyone else is moved aside and rebuilt; each entry carries an HMAC-SHA256 over its query hash and answer, keyed with a per-user secret; entries that fail to verify are ignored). The query hash includes the Z3 binary's resolved path, size and timestamp, checked on every query, so replacing Z3 (even behind a symlink) invalidates old answers.
 
 ## 3. GalaxyCheck Integration (`external/GalaxyCheck`)
 
@@ -59,7 +59,7 @@ For full GalaxyCheck agent documentation, see `external/GalaxyCheck/docs/agents.
 
 ## 4. `Verifiable.Query` CLI Agent Schema
 
-`Verifiable.Query` (`verifiable-query`, pure .NET Core) exposes `ask`, `check-invariant`, `check`, `build`, and `list` over `--project`, `--file`, or `--stdin`.
+`Verifiable.Query` (`verifiable-query`, a .NET tool) reads sources from `--project`, `--file` or `--stdin`. Its commands are `ask`, `check-invariant`, `check`, `build`, `list`, `clauses`, `holes`, `lock`, `one-answer`, `export`, `impact`, `pack`, `fix`, `data`, `explain`, `describe`, `tools` and `mcp`; the [command reference in the manual](manual.md#command-reference) lists each one's options, exit codes and schema. This section and the ones below describe how agents use them.
 
 Every command follows one output contract (requirement R12):
 
@@ -70,8 +70,8 @@ Every command follows one output contract (requirement R12):
   | --- | --- | --- |
   | 0 | `proved` | Everything asked was proved; `check` found no errors. |
   | 1 | `refuted` | A claim was disproved, or `check` / `build` found proof or rule errors. |
-  | 2 | `undecided` | The solver could not decide (`VER103`, `VER106`) and nothing was refuted. |
-  | 3 | `input_error` | Bad arguments, missing files, or code that does not compile (`CS*`). |
+  | 2 | `undecided` | The solver could not decide (`VER103`, `VER106`), or a safety obligation of an `ask` query could not be proved, and nothing was refuted. |
+  | 3 | `input_error` | Bad arguments, missing files, code that does not compile (`CS*`), or a malformed clause manifest (`VER404`). |
   | 4 | `tool_missing` | Z3 was not found (`VER104`). |
 
 - **`--format json`** writes one JSON document to stdout. Its first property is `schema`, e.g. `"verifiable-query/check@1"`. The schemas are published in [`docs/schemas`](schemas/) (one per command: `check`, `query`, `list`, `clauses`, `export`, `holes`, `lock`, `one-answer`, `pack`, `fix`, `impact`, `data`, `tools`, `explain`, `describe`), are closed (no extra properties), and fix the property order. The version after `@` changes only on a breaking change.
@@ -115,9 +115,11 @@ public static partial class NightlyRate { }
 - Rows go on a static partial class. Each applies from its date (inclusive) until the next row starts, or until its `To`. The generator adds `[Verifiable]` `For(DateOnly date)`, plus `FirstDayNumber` (and `LastDayNumber` when the last row has a `To`). The lookup's contracts give the value for each range (one `Spec.EnsuresWhen` per row), so callers prove against the table.
 - `[ValueTable("2026-01-01", 3)]` takes the value's type from the literal (`int`, `long`, `double`, `bool`, `string`); `[ValueTable<decimal>(...)]` sets it, for `decimal` in particular, since attributes cannot hold decimal literals.
 - A gap is `VER204`, an overlap or repeated start date `VER205`, both naming the dates and pointing at the row; a table that cannot be read is `VER206`.
-- Versions of a rule: mark methods in a static partial class `[EffectiveFrom("2026-07-01", Rule = "Cleaning", Clause = "C5")]`. Each version is an ordinary method, proved on its own; a generated `Cleaning(DateOnly asOf, ...)` calls the one in force. Repeated dates, differing signatures, `ref`/`out`/`in` parameters or a non-partial class are `VER207`.
+- Versions of a rule: mark methods in a static partial class `[EffectiveFrom("2026-07-01", Rule = "Cleaning")]`. Each version is an ordinary method, proved on its own; a generated `Cleaning(DateOnly asOf, ...)` calls the one in force. Repeated dates, differing signatures, `ref`/`out`/`in` parameters or a non-partial class are `VER207`.
 - The dispatcher's contract is what callers prove against. It requires a date on or after the first version (`Spec.Requires(asOf.DayNumber >= ..., "Rule Cleaning applies from 2026-01-01.")`): before that no version applies, so such a call is rejected. It then repeats each version's preconditions (the leading `Spec.Requires` / `Spec.RequiresWhen`) and postconditions as `Spec.RequiresWhen` / `Spec.EnsuresWhen` guarded by that version's dates, with the version's parameters renamed to the dispatcher's (the first version's names). So a call on 2026-08-01 must meet the 2026-07-01 version's `Requires`, and may use its `Ensures`. A version contract that reads a local variable cannot be repeated and is `VER207`.
 - Like the value-table lookup, the dispatcher's body is generated and not analysed: it calls exactly the version whose dates hold, so its contract holds when the versions are proved.
+- The generator exports the contracts of `For` and of the dispatcher in the contract metadata, so callers in other assemblies are held to the same date preconditions and may rely on the same postconditions.
+- `[ValueTable]`, `[EffectiveFrom]` and `[Migration]` accept a `Clause` property, but no check reads it yet. Put clause IDs on the versions' contracts instead.
 
 ### Check data against current rules (`data`)
 
@@ -158,7 +160,7 @@ Agents fix faster from an exact edit than from prose (requirement R15).
 
 ### Context packs (`pack`)
 
-One command gives an agent everything it needs to work on a method, and nothing else (requirement R13). A `--holes` form will follow once holes (R4) land:
+One command gives an agent everything it needs to work on a method, and nothing else (requirement R13). To work through the holes, list them with `verifiable-query holes` and pack each one by its method:
 
 ```bash
 verifiable-query pack --project App.csproj --target Schedule.CanBook --max-tokens 4000 --format json
@@ -188,7 +190,7 @@ verifiable-query check --project App.csproj --target "LedgerEngine,LedgerState" 
 - `--target` (alias `--symbol`) takes `Type` or `Type.Member` names, comma-separated, simple or namespace-qualified. Only those methods are sent to Z3, and only diagnostics about them are reported. A name that matches nothing is an input error (exit `3`) with suggestions.
 - Proof answers are cached by query hash, in memory and in a signed disk cache, so an unchanged proof is never re-solved. `--stats` adds `elapsedMs`, `queries`, `memoryCacheHits`, `diskCacheHits` and `solverRuns`; it is off by default because it differs between runs.
 - `--timeout <ms>` sets the per-obligation solver timeout (default 2500). A timeout is `VER103`, status `undecided` (exit `2`), and the diagnostic names the `symbol`, the `obligation` kind (`Postcondition`, `Overflow`, `LoopInvariantStep`, ...), the `contract` and its `line`, so the agent can split that one step or add a helper.
-- Measured on `samples/AccountingApp` (4 cores): one method is 71 proof queries against 398 for the project. Warm, it takes about 0.7 s in-process and about 3.3 s as a fresh process, most of which is .NET and compiler start-up. The time target is open question 7.
+- Measured on `samples/AccountingApp` (4 cores) when the scoped check was added: one method was 71 proof queries against 398 for the project. Warm, it took about 0.7 s in-process and about 3.3 s as a fresh process, most of which is .NET and compiler start-up.
 
 ### Effects for the outer shell (`[Effects]`)
 
@@ -227,7 +229,7 @@ new DomainModel<TodoSqliteSystem, TodoBoard>()
 
 ### MCP server (`mcp`)
 
-Some agent hosts call tools more reliably than shell commands (requirement R17). `verifiable-query mcp` serves every command except `build` as a Model Context Protocol tool over stdio (newline-delimited JSON-RPC 2.0, protocol `2025-06-18`):
+Some agent hosts call tools more reliably than shell commands (requirement R17). `verifiable-query mcp` serves every command that `describe` lists, except `build`, as a Model Context Protocol tool over stdio (newline-delimited JSON-RPC 2.0, protocol `2025-06-18`):
 
 ```json
 { "mcpServers": { "verifiable": { "command": "verifiable-query", "args": ["mcp"] } } }
@@ -241,10 +243,10 @@ Some agent hosts call tools more reliably than shell commands (requirement R17).
 
 Agents only ever call `dotnet` commands; native tools sit behind `verifiable-query` (requirement R16). Today that is Z3; APE (SWI-Prolog) for the pipeline's ACE step will join it once its packaging is decided.
 
-On a machine with only the .NET SDK, two commands set everything up:
+On a machine with only the .NET SDK, two commands set everything up. `Verifiable.Query` is not on NuGet.org: download `Verifiable.Query.<version>.nupkg` from the GitHub release into a folder first.
 
 ```bash
-dotnet tool install -g Verifiable.Query
+dotnet tool install -g Verifiable.Query --add-source <folder>
 verifiable-query tools install          # downloads Z3 5.3.3, checks its SHA-256, unpacks to ~/.verifiable/z3
 ```
 

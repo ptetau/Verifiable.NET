@@ -71,7 +71,7 @@
               "changed",
               "unknown"
             ],
-            "description": "widened: old implies new (accepts more). narrowed: new implies old (accepts less). changed: neither. unknown: not decided (see note)."
+            "description": "added / removed: the contract exists on one side only. widened: old implies new (accepts more). narrowed: new implies old (accepts less). equivalent: both (the text changed, the meaning did not). changed: neither. unknown: not decided (see note)."
           },
           "oldText": {
             "type": [
@@ -176,7 +176,7 @@
                     "changed",
                     "unknown"
                   ],
-                  "description": "widened: old implies new (accepts more). narrowed: new implies old (accepts less). changed: neither. unknown: not decided (see note)."
+                  "description": "added / removed: the contract exists on one side only. widened: old implies new (accepts more). narrowed: new implies old (accepts less). equivalent: both (the text changed, the meaning did not). changed: neither. unknown: not decided (see note)."
                 },
                 "oldText": {
                   "type": [

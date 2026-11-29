@@ -9,7 +9,7 @@ Verifiable.NET is designed so LLM coding agents can write, migrate, verify, and 
 | `VERIFIABLE_AGENT=1` | Emits single-line `<verifiable-counterexample>{...}</verifiable-counterexample>` JSON on Z3 proof failures (`VER102`). |
 | `GALAXYCHECK_AGENT=1` | Fixes GalaxyCheck seed to `0`, suppresses passing output, caps failure output to 40 lines, and emits `<galaxycheck-failure>{...}</galaxycheck-failure>` JSON. |
 | `GALAXYCHECK_SEED=n` | Overrides GalaxyCheck's default seed for reproducible property runs. |
-| `VERIFIABLE_Z3_PATH` | Optional explicit path to `z3` / `z3.exe`. Auto-discovery also checks `.tools/z3/` and `~/.verifiable/z3/`. |
+| `VERIFIABLE_Z3_PATH` | Optional explicit path to `z3` / `z3.exe`. Auto-discovery also checks the `VerifiableZ3Path` MSBuild property, `.tools/z3/`, `~/.verifiable/z3/` and `PATH`. |
 
 ## 2. One-Command Verification
 
@@ -33,7 +33,7 @@ powershell -ExecutionPolicy Bypass -File scripts/install-z3.ps1
 bash scripts/install-z3.sh
 ```
 
-Or, with only the .NET SDK, use the one front door: `verifiable-query tools install` (pinned Z3, SHA-256 checked; `verifiable-query tools status` shows what is installed).
+Or, with only the .NET SDK, use the one front door: `verifiable-query tools install` (pinned Z3, SHA-256 checked; `verifiable-query tools status` shows what is installed). In this repository run it as `dotnet run --project src/Verifiable.Query -c Release -- tools install`.
 
 ## 3. Reading Machine-Readable Failure Blocks
 
@@ -52,6 +52,7 @@ Run pure .NET Core formal queries without modifying source files (`verifiable-qu
 - `ask --project <p> --target <Type.Method|Type> --assert <expr> [--assume <expr>] [--because <text>]`
 - `check-invariant --project <p> --type <TypeName> --expr <lambda> [--assume <expr>]`
 - `list --project <p>` (or `--file` / `--stdin`)
+- `check --project <p> [--target Type.Method]` proves just what you are working on; `pack --project <p> --target Type.Method` gives the context for one method; `holes <p>` lists unwritten bodies; `explain VER102` explains a rule; `fix --project <p>` returns code fixes as text edits. `describe --format json` lists every command, and `docs/manual.md` section 9 is the full command reference (`docs/agents.md` §4 describes the agent workflow).
 
 Exit codes are the same on every command (`0`=proved, `1`=refuted, `2`=undecided, `3`=input error, `4`=tool missing), and JSON `status` gives the same word. JSON follows the versioned schemas in `docs/schemas`, pages with `--limit`/`--cursor`, and is byte-identical for the same input (see `docs/agents.md` §4). With `--format json`, pure JSON is emitted; with `--format elm` + `VERIFIABLE_AGENT=1`, Elm output includes a single-line `<verifiable-query-result>{...}</verifiable-query-result>` (or `<verifiable-symbols>{...}</verifiable-symbols>` for `list`).
 
@@ -64,6 +65,13 @@ Exit codes are the same on every command (`0`=proved, `1`=refuted, `2`=undecided
    - `VER006`/`VER005` -> split pure logic via Sandwich I/O and replace `throw` with `Result<T, TError>`
 3. Promote `[VerifiableCandidate]` -> `[Verifiable]` at the highest appropriate level (`[assembly: Verifiable]` or class/struct level; opt out boundary types/methods with `[Unverifiable]`). Push invariants into `[TypeAlias<T>("why")]` / `[Refined<T>("why")]` (`public static bool IsValid(...)`), add `[Invariant("why")]` bool methods/properties, and attach `Spec.Requires(..., "why")` / `Spec.Ensures<T>(..., "why")` / `Spec.LoopInvariant(..., "why")` / `Spec.Decreases(..., "why")` for Z3 verification.
 4. Keep I/O boundaries safe by exposing `[InboundPort]` and wiring `[MustConsume]` obligation tokens across UI -> API -> DB.
+
+Rules that trip agents up:
+- Do not silence a Verifiable diagnostic. A `#pragma warning disable`, `[SuppressMessage]`, `<NoWarn>` or `.editorconfig` severity that lowers any Verifiable error is itself an error (`VER107`). Leave code out of verification with `[Unverifiable]` instead.
+- Overflow is checked by default: `int`, `long` and `decimal` arithmetic that can overflow is `VER102`. Bound the inputs with `Spec.Requires`.
+- Every `while`, `do` and `for` loop, and every recursive method, needs `Spec.Decreases` (`VER101`).
+- Use `return Spec.Hole<T>("C3");` for a body you have not written yet, never `throw new NotImplementedException()` (`VER005`). Each hole fails the build (`VER408`) until it is filled.
+- Do not edit a contract listed in `verifiable.lock.json`; edit only the body (`VER405`).
 
 ## 5. Documentation & Compact Reference
 

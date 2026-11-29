@@ -34,7 +34,7 @@ internal static class RuleCatalog
             "A proof is about values. Mutable fields and shared mutable objects let other code change what the proof relied on, so it would no longer mean what it says.",
             "Make the type immutable: a readonly record struct or record with init-only members, and `with` expressions for changes.",
             "[Verifiable]\npublic class Counter\n{\n    public int Count;\n    public void Increment() => Count++;\n}",
-            "[Verifiable]\npublic readonly record struct Counter(int Count)\n{\n    public Counter Increment() => this with { Count = Count + 1 };\n}"),
+            "[Verifiable]\npublic readonly record struct Counter(int Count)\n{\n    public Counter Increment()\n    {\n        Spec.Requires(Count >= 0 && Count < 1000, \"Counters stay small.\");\n        return this with { Count = Count + 1 };\n    }\n}"),
         ["VER002"] = new(
             "Mutable collections can change behind a proof's back, and the prover models only immutable collections.",
             "Use ImmutableList, ImmutableArray or ImmutableDictionary.",
@@ -51,13 +51,13 @@ internal static class RuleCatalog
             "[Verifiable]\npublic static class Orders\n{\n    public static long Stamp() => DateTime.UtcNow.Ticks;\n}",
             "[Verifiable]\npublic static class Orders\n{\n    public static long Stamp(long nowTicks) => nowTicks;\n}"),
         ["VER005"] = new(
-            "A throw is a hidden exit the prover cannot follow, so a proof about the result would not cover it.",
-            "Return a Result<T, TError> (or another union) and let the caller decide.",
+            "A throw is a hidden exit the prover cannot follow, so a proof about the result would not cover it. The same holds for try/catch, async code, lock, goto and local functions, and for a while, do or foreach loop with no Spec.LoopInvariant or Spec.Decreases, whose effect the prover cannot summarise.",
+            "Return a Result<T, TError> (or another union) and let the caller decide. Annotate loops with Spec.LoopInvariant and Spec.Decreases, use a static method instead of a local function, and keep async and I/O in the shell. For a body not written yet, use Spec.Hole instead of throwing.",
             "[Verifiable]\npublic static class Accounts\n{\n    public static int Withdraw(int balance, int amount)\n    {\n        if (amount > balance) throw new InvalidOperationException();\n        return balance - amount;\n    }\n}",
-            "[Verifiable]\npublic static class Accounts\n{\n    public static Result<int, string> Withdraw(int balance, int amount) =>\n        amount > balance ? Result<int, string>.Fail(\"Insufficient funds.\") : Result<int, string>.Ok(balance - amount);\n}"),
+            "[Verifiable]\npublic static class Accounts\n{\n    public static Result<int, string> Withdraw(int balance, int amount)\n    {\n        Spec.Requires(balance >= 0 && amount >= 0, \"Balances and amounts are not negative.\");\n        return amount > balance ? Result<int, string>.Fail(\"Insufficient funds.\") : Result<int, string>.Ok(balance - amount);\n    }\n}"),
         ["VER006"] = new(
-            "A call into unverified code, or a virtual or dynamic call, has no contract the prover can rely on, so anything could happen there.",
-            "Mark the callee [Verifiable] (with contracts), call a verified method instead, or move the call to the shell around the pure core (the Sandwich split code fix).",
+            "A call into unverified code, or a virtual, dynamic, reflection or delegate call, has no contract the prover can rely on, so anything could happen there. A call into another assembly is refused too when that assembly could not export the callee's preconditions (it reported VER211), because proving the call against a weaker contract would be unsound.",
+            "Mark the callee [Verifiable] (with contracts), call a verified method instead, or move the call to the shell around the pure core (the Sandwich split code fix). Pass data instead of delegates. For a callee in another assembly, make the helpers its precondition uses public there, or write the condition inline.",
             "public static class Helpers\n{\n    public static int Twice(int x) => x * 2;\n}\n\n[Verifiable]\npublic static class Calc\n{\n    public static int F(int x) => Helpers.Twice(x);\n}",
             "[Verifiable]\npublic static class Helpers\n{\n    public static int Twice(int x)\n    {\n        Spec.Requires(x >= -1000 && x <= 1000, \"Small inputs.\");\n        return x * 2;\n    }\n}\n\n[Verifiable]\npublic static class Calc\n{\n    public static int F(int x)\n    {\n        Spec.Requires(x >= -1000 && x <= 1000, \"Small inputs.\");\n        return Helpers.Twice(x);\n    }\n}"),
         ["VER007"] = new(
@@ -67,8 +67,8 @@ internal static class RuleCatalog
         ["VER101"] = new(
             "A contract the prover cannot translate would be silently ignored, so it is reported instead.",
             "Rewrite the contract with supported pure expressions, move a misplaced Spec.Requires to the top of the method, or split it into helpers.",
-            "public static int F(int x)\n{\n    var y = x + 1;\n    Spec.Requires(x > 0, \"Positive.\");\n    return y;\n}",
-            "public static int F(int x)\n{\n    Spec.Requires(x > 0, \"Positive.\");\n    var y = x + 1;\n    return y;\n}"),
+            "public static int F(int x)\n{\n    var y = x + 1;\n    Spec.Requires(x > 0 && x < 1000, \"Small and positive.\");\n    return y;\n}",
+            "public static int F(int x)\n{\n    Spec.Requires(x > 0 && x < 1000, \"Small and positive.\");\n    var y = x + 1;\n    return y;\n}"),
         ["VER102"] = new(
             "Z3 found concrete inputs that break a contract, an invariant, or a safety check such as overflow. The counterexample shows them.",
             "Strengthen the preconditions or correct the body so the contract holds on every path.",
@@ -80,7 +80,7 @@ internal static class RuleCatalog
             null, null),
         ["VER104"] = new(
             "Without Z3 nothing can be proved, and unchecked code must not pass as verified.",
-            "Run `verifiable-query tools install z3`, or set VERIFIABLE_Z3_PATH.",
+            "Reference Verifiable.NET (which includes Verifiable.Z3), run `verifiable-query tools install z3`, or set VERIFIABLE_Z3_PATH. To build without proofs on purpose, set <VerifiableAllowMissingZ3>true</VerifiableAllowMissingZ3>.",
             null, null),
         ["VER105"] = new(
             "When a method's assumptions (its Spec.Requires and the rules of its parameter types) contradict each other, it can never be called and every goal is trivially true, so its proofs would mean nothing. The same holds for a type whose own rules (IsValid, [Invariant]) admit no value. Checked even when there is nothing else to prove, and for a Spec.Hole body.",
@@ -92,8 +92,8 @@ internal static class RuleCatalog
             "Simplify the contracts the method relies on (or the type's rules), or split it into helpers.",
             null, null),
         ["VER107"] = new(
-            "A project or file switched off a proof diagnostic (VER101-VER106), so failing proofs would pass silently.",
-            "Remove the suppression, or set VerifiableAllowWeakenedProofs on purpose.",
+            "A project or file lowered a proof diagnostic (VER101-VER106) or another Verifiable error (a hole, a changed locked contract, a gatekeeper rule) below an error, with <NoWarn>, a ruleset, an .editorconfig or .globalconfig severity, #pragma warning disable or [SuppressMessage]. Unproved code would then build as if it were proved.",
+            "Remove the setting the message names. Use [Unverifiable] to leave code out of verification on purpose. A project that must weaken a check for a while (during a migration, say) sets <VerifiableAllowWeakenedProofs>true</VerifiableAllowWeakenedProofs>, which makes VER107 a warning that still lists every weakening.",
             null, null),
         ["VER112"] = new(
             "A migration must give every valid old value a new value, or some old records would be lost; the prover can only show that for a static, verified mapping that always returns and assumes nothing but the old types' rules. A precondition would be assumed, so old values outside it would have no proved mapping.",
