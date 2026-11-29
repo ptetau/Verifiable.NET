@@ -22,6 +22,12 @@ internal sealed record SmtCompositeInfo(
 {
     /// <summary>The sort each field was declared with. A field whose type was still being declared (a cycle) is <c>Int</c>.</summary>
     public IReadOnlyList<string> FieldSorts { get; init; } = Array.Empty<string>();
+
+    /// <summary>
+    /// For a reference type, the datatype's second, field-less constructor that stands for <c>null</c>. It is a case of
+    /// its own, so <c>null</c> is never equal to a value that a constructor builds, however few values the type has.
+    /// </summary>
+    public string? NullConstructorName { get; init; }
 }
 
 internal sealed class SmtTypeSystem
@@ -126,10 +132,15 @@ internal sealed class SmtTypeSystem
                 return mapSort;
             }
 
+            // IReadOnlyList<T> and IImmutableList<T> may be any implementation, so they are opaque references (an Int,
+            // like a delegate), not sequences (#152); an ImmutableList<T> converted to one keeps its own type.
+            if (orig is "System.Collections.Immutable.IImmutableList<T>" or "System.Collections.Generic.IReadOnlyList<T>")
+            {
+                return Cache(type, "Int");
+            }
+
             if (orig is "System.Collections.Immutable.ImmutableList<T>"
-                or "System.Collections.Immutable.ImmutableArray<T>"
-                or "System.Collections.Immutable.IImmutableList<T>"
-                or "System.Collections.Generic.IReadOnlyList<T>")
+                or "System.Collections.Immutable.ImmutableArray<T>")
             {
                 var elem = colNamed.TypeArguments[0];
                 var eSort = GetSort(elem);
@@ -191,16 +202,20 @@ internal sealed class SmtTypeSystem
                     fieldDecls.Append($" ({f.AccessorName} {fSort})");
                 }
 
+                // A reference type's values are its objects plus null, which gets its own constructor (#150): as a
+                // constant of the object sort, null had to equal one of the objects when the type has few of them.
+                var nullCtor = composite.IsReferenceType ? $"null-{dtSort}" : null;
+                var nullDecl = nullCtor is null ? "" : $" ({nullCtor})";
                 if (fields.Count == 0)
                 {
-                    _declarations.Add($"(declare-datatype {dtSort} (({ctorName})))");
+                    _declarations.Add($"(declare-datatype {dtSort} (({ctorName}){nullDecl}))");
                 }
                 else
                 {
-                    _declarations.Add($"(declare-datatype {dtSort} (({ctorName}{fieldDecls})))");
+                    _declarations.Add($"(declare-datatype {dtSort} (({ctorName}{fieldDecls}){nullDecl}))");
                 }
 
-                var info = new SmtCompositeInfo(dtSort, ctorName, fields, composite) { FieldSorts = fieldSorts };
+                var info = new SmtCompositeInfo(dtSort, ctorName, fields, composite) { FieldSorts = fieldSorts, NullConstructorName = nullCtor };
                 _compositesBySort[dtSort] = info;
                 return Cache(type, dtSort);
             }
@@ -221,6 +236,19 @@ internal sealed class SmtTypeSystem
 
     public bool TryGetCompositeBySort(string sortName, out SmtCompositeInfo? info) =>
         _compositesBySort.TryGetValue(sortName, out info);
+
+    /// <summary>The term for <c>null</c> of a modelled reference type (a composite): its null constructor.</summary>
+    public bool TryGetNullTerm(ITypeSymbol type, out string nullTerm)
+    {
+        if (type.IsReferenceType && TryGetComposite(type, out var info) && info!.NullConstructorName is { } name)
+        {
+            nullTerm = name;
+            return true;
+        }
+
+        nullTerm = "";
+        return false;
+    }
 
     public bool TryGetDictionaryInfo(ITypeSymbol type, out string sortName, out int id, out ITypeSymbol? keyType, out ITypeSymbol? valType)
     {
@@ -360,6 +388,12 @@ internal sealed class SmtTypeSystem
 
         if (_compositesBySort.TryGetValue(sort, out var comp))
         {
+            // The default of a reference type is null.
+            if (comp.NullConstructorName is { } nullCtor)
+            {
+                return nullCtor;
+            }
+
             if (comp.Fields.Count == 0)
             {
                 return comp.ConstructorName;

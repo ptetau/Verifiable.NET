@@ -1,0 +1,208 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Operations;
+
+namespace Verifiable.Analyzers.Smt;
+
+/// <summary>
+/// What the collection model must not take for granted (#152): a reference left at its default is null, not an empty
+/// collection; a possibly-null source makes LINQ throw; an <c>IReadOnlyList&lt;T&gt;</c> or <c>IImmutableList&lt;T&gt;</c>
+/// may be any implementation; and keys are compared the way .NET's default comparer compares them.
+/// </summary>
+internal sealed partial class CfgSsaLowerer
+{
+    /// <summary>
+    /// The interfaces a sequence can be seen through whose implementation is open: a parameter, field or call result of
+    /// such a type may be a mutable or hand-written class whose reads differ, so it is not modelled as a sequence. A
+    /// value known to be an <c>ImmutableList&lt;T&gt;</c> or <c>ImmutableArray&lt;T&gt;</c> keeps that type when it is
+    /// converted to one (see <c>ContractExpressionTranslator.ConvertTo</c>).
+    /// </summary>
+    internal static bool IsOpenSequenceInterface(ITypeSymbol type) =>
+        type is INamedTypeSymbol { IsGenericType: true } named &&
+        named.OriginalDefinition.ToDisplayString() is
+            "System.Collections.Generic.IReadOnlyList<T>" or "System.Collections.Immutable.IImmutableList<T>";
+
+    private static string OpenSequenceReason(ITypeSymbol type) =>
+        $"'{type.ToDisplayString()}' may be any implementation (a mutable or hand-written list whose reads differ), so it is not modelled; " +
+        "take an ImmutableList<T> or ImmutableArray<T> instead";
+
+    /// <summary>Refuses a member, indexer, method or query on a value seen only through an open sequence interface.</summary>
+    private static void ThrowIfOpenSequence(ITypeSymbol type, string what)
+    {
+        if (IsOpenSequenceInterface(type))
+        {
+            throw new ContractLoweringException($"{what} is not modelled: {OpenSequenceReason(type)}.");
+        }
+    }
+
+    /// <summary>
+    /// Where branches meet, a variable of an open sequence interface type may hold an <c>ImmutableList&lt;T&gt;</c> on one
+    /// path and something else on another: the values have different sorts, so the merge is an opaque value of the
+    /// interface (whatever it holds is not known), or null when no such merge is needed.
+    /// </summary>
+    private SmtTypedTerm? MergeOfDifferentSequenceKinds(IReadOnlyList<SmtTypedTerm> values, ITypeSymbol declared)
+    {
+        if (!IsOpenSequenceInterface(declared) || values.Select(v => _types.GetSort(v.Type)).Distinct(StringComparer.Ordinal).Count() < 2)
+        {
+            return null;
+        }
+        return BindSsaValue("phi_open", new SmtTypedTerm(_types.GetDefaultTerm(declared), declared), isFreshFreeSymbol: true);
+    }
+
+    /// <summary>
+    /// Collections whose elements are known to keep their type's rules (#145): one that came in from outside (a
+    /// parameter, <c>this</c>, a call's result, a field or element of one of those, a value a loop carries round, which
+    /// is checked on every pass), and the names given to it. A collection built in the method is not one of them: its
+    /// elements are whatever was put in, and the solver sees those, so an element read from it is not assumed valid.
+    /// </summary>
+    private readonly HashSet<string> _trustedContainers = new(StringComparer.Ordinal);
+
+    private void TrustContainer(SmtTypedTerm value)
+    {
+        if (_withoutTypeRules == 0 &&
+            (_types.TryGetSequenceInfo(value.Type, out _, out _, out _, out _) || _types.TryGetDictionaryInfo(value.Type, out _, out _, out _, out _)))
+        {
+            _trustedContainers.Add(value.Term);
+        }
+    }
+
+    /// <summary>An element read from <paramref name="container"/> keeps its type's rules only when the container is trusted.</summary>
+    private void EmitElementAssumptionsIfTrusted(SmtTypedTerm container, string guardCond, SmtTypedTerm element, Location loc)
+    {
+        if (_trustedContainers.Contains(container.Term))
+        {
+            EmitOnDemandElementAssumptions(guardCond, element, loc);
+        }
+    }
+
+    /// <summary>
+    /// A LINQ source (or a <c>foreach</c> collection, or the dictionary of an extension call) that may be null: the call
+    /// throws <c>ArgumentNullException</c> (#152), so the source must be proved non-null under the path condition, like
+    /// a member access (#150: no longer by looking for its name in the path condition).
+    /// </summary>
+    private void CheckSourceNotNull(IOperation source, SmtTypedTerm value, string gamma, string what, bool emitObligations)
+    {
+        var op = source;
+        while (op is IArgumentOperation arg) op = arg.Value;
+        if (value.Type.IsReferenceType && value.Type.SpecialType != SpecialType.System_String &&
+            IsMaybeNullOperand(op) && ChecksThrowingOperations(emitObligations))
+        {
+            var nullTerm = _types.TryGetNullTerm(value.Type, out var modelled) ? modelled : GetOrDeclareNullRefTerm(value.Type);
+            EmitSafetyObligation("Precondition", $"Source must be non-null for {what}", op.Syntax.GetLocation(), gamma,
+                $"(not (= {value.Term} {nullTerm}))", $"{what} on a possibly-null '{value.Type.Name}' throws when it is null.");
+        }
+    }
+
+    /// <summary>
+    /// The value C# gives a <paramref name="type"/> before anything is stored in it (#152): null for a reference type
+    /// (other than a string, which has its own null), and for a struct every field at its own default. An
+    /// <c>ImmutableArray&lt;T&gt;</c> default is <c>IsDefault</c>, as the type system models it.
+    /// </summary>
+    private SmtTypedTerm ZeroValue(ITypeSymbol type, string what) =>
+        new(ZeroTerm(type, what, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default)), type);
+
+    private string ZeroTerm(ITypeSymbol type, string what, HashSet<ITypeSymbol> seen)
+    {
+        if (type.IsReferenceType && type.SpecialType != SpecialType.System_String)
+        {
+            return GetOrDeclareNullRefTerm(type);
+        }
+
+        if (!type.IsValueType || type.TypeKind == TypeKind.Enum ||
+            _types.TryGetNullableInfo(type, out _, out _, out _) ||
+            !_types.TryGetComposite(type, out var comp) || comp is null || comp.Fields.Count == 0 ||
+            !seen.Add(type))
+        {
+            return _types.GetDefaultTerm(type);
+        }
+
+        try
+        {
+            var args = comp.Fields.Select((f, i) =>
+                i < comp.FieldSorts.Count && comp.FieldSorts[i] == "Int" && _types.GetSort(f.Type) != "Int"
+                    ? "0"
+                    : ZeroFieldTerm(type, f, what, seen));
+            return $"({comp.ConstructorName} {string.Join(" ", args)})";
+        }
+        finally
+        {
+            seen.Remove(type);
+        }
+    }
+
+    /// <summary>
+    /// A stored field left at its default by <paramref name="what"/>. A reference-type field is then null; the model
+    /// can say so only for a field declared nullable (whose reads must check for null), so a field that is not is refused
+    /// instead of being read as an empty collection or a default object (#152).
+    /// </summary>
+    private string ZeroFieldTerm(ITypeSymbol owner, SmtFieldInfo field, string what, HashSet<ITypeSymbol>? seen = null)
+    {
+        if (field.Type.IsReferenceType && field.Type.SpecialType != SpecialType.System_String &&
+            field.Type.NullableAnnotation != NullableAnnotation.Annotated)
+        {
+            throw new ContractLoweringException(
+                $"{what} leaves '{owner.Name}.{field.Name}' null, but it is a '{field.Type.ToDisplayString()}' that is not declared nullable, " +
+                "and reading it would throw; the model does not represent that null. Set it (through a constructor or an initializer), or declare it nullable.");
+        }
+
+        return ZeroTerm(field.Type, what, seen ?? new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
+    }
+
+    /// <summary>The members an object initializer written at <paramref name="objCreate"/> assigns, by name.</summary>
+    private static HashSet<string> InitializerMemberNames(IObjectCreationOperation objCreate)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        if (objCreate.Syntax is Microsoft.CodeAnalysis.CSharp.Syntax.BaseObjectCreationExpressionSyntax { Initializer: { } init })
+        {
+            foreach (var e in init.Expressions)
+            {
+                if (e is Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax { Left: Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax id })
+                {
+                    names.Add(id.Identifier.ValueText);
+                }
+            }
+        }
+        return names;
+    }
+
+    /// <summary>
+    /// Why the keys of a dictionary or set, or of a <c>GroupBy</c>, are not compared by the model as .NET's default
+    /// comparer for <paramref name="keyType"/> compares them, or null when they are. A map's keys are SMT values, so two
+    /// keys are one exactly when their terms are equal: that is wrong for a <c>DateTimeOffset</c> (one instant at two
+    /// offsets is one key), for an immutable collection (compared by reference) and for anything else whose equality the
+    /// model does not hold.
+    /// </summary>
+    private string? KeyEqualityReason(ITypeSymbol keyType, bool groupBy)
+    {
+        var t = UnwrapNullable(keyType);
+        if (t is INamedTypeSymbol named && named.OriginalDefinition.ToDisplayString().StartsWith("System.Collections.Immutable.", StringComparison.Ordinal))
+        {
+            return $"'{t.Name}' is compared by reference, not by its items";
+        }
+        if (IsOpenSequenceInterface(t) || InitializerProjection.UsesReferenceEquality(t) || t.TypeKind == TypeKind.Interface)
+        {
+            return $"'{t.Name}' is compared by reference";
+        }
+        if (UnmodeledEqualityReason(t, viaOperator: false) is { } reason)
+        {
+            return reason;
+        }
+        // A GroupBy compares keys with the formula EqualityTerm builds (by instant for a DateTimeOffset); a dictionary or
+        // set indexes an SMT array by the key's term, which would hold one instant at two offsets as two keys.
+        if (!groupBy && ContainsDateTimeOffset(t, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default)))
+        {
+            return $"'{t.Name}' keys are equal when their instants are, whatever their offsets, which the model of a map does not hold; key by UtcTicks instead";
+        }
+        return null;
+    }
+
+    private void ThrowIfKeyEqualityUnmodeled(ITypeSymbol keyType, string what, bool groupBy = false)
+    {
+        if (KeyEqualityReason(keyType, groupBy) is { } reason)
+        {
+            throw new ContractLoweringException($"{what} is not modelled: {reason}.");
+        }
+    }
+}

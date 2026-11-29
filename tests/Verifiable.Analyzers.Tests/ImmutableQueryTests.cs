@@ -70,7 +70,7 @@ public class ImmutableQueryTests
                     return items.Any(x => x.Status == State.Active);
                 }
 
-                public static int CountAboveMin(IReadOnlyList<int> xs)
+                public static int CountAboveMin(ImmutableList<int> xs)
                 {
                     Spec.Ensures<int>(r => r == xs.Count(x => x > Limits.Minimum) && r >= 0 && r <= xs.Count);
                     return xs.Where(x => x > Limits.Minimum).Count();
