@@ -20,7 +20,8 @@ internal sealed class ClauseConstruct
         string? problem,
         string? because,
         Location location,
-        bool needsClause)
+        bool needsClause,
+        bool isTechnical = false)
     {
         Kind = kind;
         Symbol = symbol;
@@ -29,9 +30,10 @@ internal sealed class ClauseConstruct
         Because = because;
         Location = location;
         NeedsClause = needsClause;
+        IsTechnical = isTechnical;
     }
 
-    /// <summary><c>requires</c>, <c>ensures</c>, <c>loopInvariant</c>, <c>decreases</c>, <c>hole</c>, <c>typeAlias</c>, <c>refined</c> or <c>invariant</c>.</summary>
+    /// <summary><c>requires</c>, <c>ensures</c>, <c>loopInvariant</c>, <c>decreases</c>, <c>hole</c>, <c>typeAlias</c>, <c>refined</c>, <c>invariant</c> or <c>definition</c> (a <c>[Clause]</c> on a record, property, field or parameter).</summary>
     public string Kind { get; }
 
     /// <summary>The method, type or property that carries the construct.</summary>
@@ -51,6 +53,12 @@ internal sealed class ClauseConstruct
 
     /// <summary>True if, with a manifest present, a missing clause is worth a warning (VER403).</summary>
     public bool NeedsClause { get; }
+
+    /// <summary>
+    /// True when the contract is marked <c>clause: "-"</c> (or <c>Clause = "-"</c>): a technical contract that is proved
+    /// like any other but is left out of the coverage gate. <see cref="Clause"/> is <see langword="null"/> then.
+    /// </summary>
+    public bool IsTechnical { get; }
 
     /// <summary>Symbol display such as <c>Bookings.Schedule.Book(Schedule, Booking)</c>.</summary>
     public string SymbolDisplay => ClauseCatalog.DisplaySymbol(Symbol);
@@ -86,6 +94,7 @@ internal sealed class ClauseCoverage
 internal static class ClauseCatalog
 {
     private const string TypeAliasDef = "Verifiable.Contracts.TypeAliasAttribute<TUnderlying>";
+    private const string ClauseAttr = "Verifiable.Contracts.ClauseAttribute";
     private const string RefinedDef = "Verifiable.Contracts.RefinedAttribute<TUnderlying>";
 
     /// <summary>Reads the construct a <c>Spec.*</c> call is, or <see langword="null"/> if it is not a contract call.</summary>
@@ -122,6 +131,7 @@ internal static class ClauseCatalog
         var because = isHole ? null : ConstantString(FindArg(inv, becauseOrdinal));
         string? clause = null;
         string? problem = null;
+        var technical = false;
         var clauseArg = FindArg(inv, SpecCallArguments.ClauseOrdinal(method.Name));
         if (clauseArg is not null && !clauseArg.IsImplicit)
         {
@@ -142,7 +152,18 @@ internal static class ClauseCatalog
             }
             else if (cv.Value is string s)
             {
-                if (ClauseManifest.IsValidId(s))
+                if (s == ClauseManifest.Technical)
+                {
+                    if (isHole)
+                    {
+                        problem = "A `Spec.Hole` is spec work still to do, so it must name a real clause (or none). `Spec.Technical` is reserved for technical contracts.";
+                    }
+                    else
+                    {
+                        technical = true;
+                    }
+                }
+                else if (ClauseManifest.IsValidId(s))
                 {
                     clause = s;
                 }
@@ -157,7 +178,7 @@ internal static class ClauseCatalog
             }
         }
 
-        return new ClauseConstruct(kind, owner, clause, problem, because, inv.Syntax.GetLocation(), NeedsClause(owner, inv.Syntax.GetLocation()));
+        return new ClauseConstruct(kind, owner, clause, problem, because, inv.Syntax.GetLocation(), NeedsClause(owner, inv.Syntax.GetLocation()), technical);
     }
 
     /// <summary>Reads the construct a <c>[TypeAlias]</c>, <c>[Refined]</c> or <c>[Invariant]</c> attribute is, or <see langword="null"/>.</summary>
@@ -174,6 +195,10 @@ internal static class ClauseCatalog
         {
             kind = "invariant";
         }
+        else if (cls?.ToDisplayString() == ClauseAttr)
+        {
+            return FromClauseAttribute(attr, target);
+        }
 
         if (kind is null)
         {
@@ -182,6 +207,7 @@ internal static class ClauseCatalog
 
         string? clause = null;
         string? problem = null;
+        var technical = false;
         foreach (var named in attr.NamedArguments)
         {
             if (named.Key != "Clause")
@@ -191,7 +217,11 @@ internal static class ClauseCatalog
 
             if (named.Value.Value is string s)
             {
-                if (ClauseManifest.IsValidId(s))
+                if (s == ClauseManifest.Technical)
+                {
+                    technical = true;
+                }
+                else if (ClauseManifest.IsValidId(s))
                 {
                     clause = s;
                 }
@@ -204,7 +234,39 @@ internal static class ClauseCatalog
 
         var because = attr.ConstructorArguments.Length >= 1 ? attr.ConstructorArguments[0].Value as string : null;
         var location = attr.ApplicationSyntaxReference?.GetSyntax().GetLocation() ?? target.Locations.FirstOrDefault() ?? Location.None;
-        return new ClauseConstruct(kind, target, clause, problem, because, location, NeedsClause(target, location));
+        return new ClauseConstruct(kind, target, clause, problem, because, location, NeedsClause(target, location), technical);
+    }
+
+    /// <summary>
+    /// Reads a <c>[Clause("L1")]</c> on a type, property, field or parameter: it links a record's fields to a spec
+    /// sentence, so it counts as coverage. <c>"-"</c> is an error, since there is nothing technical about it to mark.
+    /// </summary>
+    private static ClauseConstruct FromClauseAttribute(AttributeData attr, ISymbol target)
+    {
+        var location = attr.ApplicationSyntaxReference?.GetSyntax().GetLocation() ?? target.Locations.FirstOrDefault() ?? Location.None;
+        string? clause = null;
+        string? problem = null;
+        if (attr.ConstructorArguments.Length == 1 && attr.ConstructorArguments[0].Value is string s)
+        {
+            if (s == ClauseManifest.Technical)
+            {
+                problem = "`[Clause(Spec.Technical)]` is meaningless: `Spec.Technical` marks a technical contract and takes no clause, while `[Clause]` links a record to a spec sentence. Name the clause ID, or remove the attribute.";
+            }
+            else if (ClauseManifest.IsValidId(s))
+            {
+                clause = s;
+            }
+            else
+            {
+                problem = "The `[Clause]` ID must not be empty or contain whitespace.";
+            }
+        }
+        else
+        {
+            problem = "The `[Clause]` argument must be a constant string, such as \"L1\".";
+        }
+
+        return new ClauseConstruct("definition", target, clause, problem, null, location, false);
     }
 
     /// <summary>The constructs on a declared symbol's own attributes.</summary>
@@ -217,6 +279,46 @@ internal static class ClauseCatalog
                 yield return c;
             }
         }
+
+        // [Clause] on a parameter: a record's primary-constructor parameters belong to its type, other parameters to their method.
+        IEnumerable<IParameterSymbol> parameters = symbol switch
+        {
+            INamedTypeSymbol t => t.InstanceConstructors
+                .Where(ctor => ctor.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is TypeDeclarationSyntax))
+                .SelectMany(ctor => ctor.Parameters),
+            IMethodSymbol { MethodKind: MethodKind.Ordinary or MethodKind.Constructor } m when !m.IsImplicitlyDeclared => m.Parameters,
+            _ => Array.Empty<IParameterSymbol>(),
+        };
+        foreach (var parameter in parameters)
+        {
+            foreach (var attr in parameter.GetAttributes())
+            {
+                if (attr.AttributeClass?.ToDisplayString() == ClauseAttr)
+                {
+                    yield return FromClauseAttribute(attr, parameter);
+                }
+            }
+        }
+    }
+
+    /// <summary>Drops a <c>[Clause]</c> construct seen twice (a record parameter is also a property and a constructor parameter).</summary>
+    public static List<ClauseConstruct> Distinct(IEnumerable<ClauseConstruct> constructs)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var result = new List<ClauseConstruct>();
+        foreach (var c in constructs)
+        {
+            if (c.Kind == "definition")
+            {
+                var span = c.Location.GetLineSpan();
+                if (!seen.Add($"{span.Path}|{c.Location.SourceSpan.Start}|{c.Clause}"))
+                {
+                    continue;
+                }
+            }
+            result.Add(c);
+        }
+        return result;
     }
 
     /// <summary>
@@ -256,11 +358,18 @@ internal static class ClauseCatalog
                             result.AddRange(FromSymbol(sym));
                         }
                         break;
+
+                    case VariableDeclaratorSyntax { Parent.Parent: FieldDeclarationSyntax } declarator:
+                        if (model.GetDeclaredSymbol(declarator) is { } field)
+                        {
+                            result.AddRange(FromSymbol(field));
+                        }
+                        break;
                 }
             }
         }
 
-        return result;
+        return Distinct(result);
     }
 
     /// <summary>Compares the constructs with a manifest. Results are sorted so output is stable.</summary>
@@ -272,7 +381,8 @@ internal static class ClauseCatalog
         var used = new HashSet<string>(all.Where(c => c.Clause is not null && c.Kind != "hole").Select(c => c.Clause!), StringComparer.Ordinal);
         var unknown = all.Where(c => c.Clause is not null && !ids.Contains(c.Clause)).OrderBy(SortKey, StringComparer.Ordinal).ToList();
         var uncovered = manifest.Clauses.Where(c => !used.Contains(c.Id)).ToList();
-        var without = all.Where(c => c.Clause is null && c.Problem is null && c.NeedsClause).OrderBy(SortKey, StringComparer.Ordinal).ToList();
+        // Loop invariants and termination measures are proof structure, and a technical contract ("-") is excluded on purpose.
+        var without = all.Where(c => c.Clause is null && c.Problem is null && c.NeedsClause && !c.IsTechnical && c.Kind is not ("loopInvariant" or "decreases")).OrderBy(SortKey, StringComparer.Ordinal).ToList();
         return new ClauseCoverage(unknown, uncovered, without);
     }
 

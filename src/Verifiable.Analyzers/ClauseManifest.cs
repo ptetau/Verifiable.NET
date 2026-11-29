@@ -73,10 +73,16 @@ internal sealed class ClauseManifest
         path is not null &&
         string.Equals(System.IO.Path.GetFileName(path), FileName, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// The reserved clause value <c>"-"</c>: it marks a technical contract that is proved like any other but left out of
+    /// the clause coverage gate. It is never a clause ID and is never matched against the manifest.
+    /// </summary>
+    public const string Technical = "-";
+
     /// <summary>True if <paramref name="id"/> is usable as a clause ID: not empty and without whitespace.</summary>
     public static bool IsValidId(string? id)
     {
-        if (string.IsNullOrEmpty(id))
+        if (string.IsNullOrEmpty(id) || id == Technical)
         {
             return false;
         }

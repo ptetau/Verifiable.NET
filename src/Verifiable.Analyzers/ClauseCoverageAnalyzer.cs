@@ -50,7 +50,7 @@ public sealed class ClauseCoverageAnalyzer : DiagnosticAnalyzer
                 {
                     constructs.Add(c);
                 }
-            }, SymbolKind.NamedType, SymbolKind.Method, SymbolKind.Property);
+            }, SymbolKind.NamedType, SymbolKind.Method, SymbolKind.Property, SymbolKind.Field);
 
             start.RegisterCompilationEndAction(end => Report(end, start.Options, constructs));
         });
@@ -58,7 +58,7 @@ public sealed class ClauseCoverageAnalyzer : DiagnosticAnalyzer
 
     private static void Report(CompilationAnalysisContext ctx, AnalyzerOptions options, ConcurrentBag<ClauseConstruct> bag)
     {
-        var constructs = bag.ToList();
+        var constructs = ClauseCatalog.Distinct(bag.OrderBy(c => c.Location.SourceSpan.Start));
 
         foreach (var c in constructs.Where(c => c.Problem is not null).OrderBy(c => c.Location.SourceSpan.Start))
         {
@@ -95,7 +95,7 @@ public sealed class ClauseCoverageAnalyzer : DiagnosticAnalyzer
             ctx.ReportDiagnostic(Diagnostic.Create(
                 VerifiableDescriptors.MissingClause,
                 c.Location,
-                $"This {Describe(c.Kind)} in `{c.SymbolDisplay}` has no clause ID, so nothing links it to the spec. Add `clause: \"C1\"` (contract calls) or `Clause = \"C1\"` (attributes)."));
+                $"This {Describe(c.Kind)} in `{c.SymbolDisplay}` has no clause ID, so nothing links it to the spec. Add `clause: \"C1\"` (contract calls) or `Clause = \"C1\"` (attributes). A technical contract that no spec sentence asks for takes `clause: Spec.Technical` (or `Clause = Spec.Technical`) to stay out of this check."));
         }
 
         foreach (var clause in coverage.Uncovered)
@@ -103,7 +103,7 @@ public sealed class ClauseCoverageAnalyzer : DiagnosticAnalyzer
             ctx.ReportDiagnostic(Diagnostic.Create(
                 VerifiableDescriptors.UncoveredClause,
                 ManifestLocation(file.Path, text, clause.Start, clause.Length),
-                $"Clause \"{clause.Id}\" in the manifest has no contract, type alias, refinement or invariant in this project that names it."));
+                $"Clause \"{clause.Id}\" in the manifest has no contract, type alias, refinement, invariant or `[Clause]` in this project that names it."));
         }
     }
 
@@ -116,6 +116,7 @@ public sealed class ClauseCoverageAnalyzer : DiagnosticAnalyzer
         "typeAlias" => "type alias",
         "refined" => "refined type",
         "hole" => "unfilled hole",
+        "definition" => "`[Clause]`",
         _ => "invariant",
     };
 

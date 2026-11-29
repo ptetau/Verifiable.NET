@@ -10,6 +10,13 @@ namespace Verifiable.Contracts;
 public static class Spec
 {
     /// <summary>
+    /// The reserved clause value <c>"-"</c>, which is not a clause ID. Write <c>clause: Spec.Technical</c> on a proof-only <c>Requires</c> or <c>Ensures</c>
+    /// (or <c>Clause = Spec.Technical</c> on an attribute): it is proved and checked like any contract, and only left out of the
+    /// clause coverage gate (<c>VER403</c>). It is not a clause ID. Not allowed on <c>Spec.Hole</c> or <c>[Clause]</c>.
+    /// </summary>
+    public const string Technical = "-";
+
+    /// <summary>
     /// Marks a method body that has not been written yet. The build always fails on it (<c>VER408</c>, Debug and Release alike),
     /// the method is never treated as proved, and with <c>VERIFIABLE_AGENT=1</c> the build lists the hole with its signature,
     /// contracts and clause text so an agent knows what to write. Use it as <c>return Spec.Hole&lt;T&gt;("C3");</c>.

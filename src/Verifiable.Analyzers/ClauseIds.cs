@@ -83,8 +83,11 @@ internal static class ClauseIds
         return ClauseAttributes.Contains(name);
     }
 
+    // The reserved "-" marks a technical contract: it is not a clause ID.
     private static string? Literal(ExpressionSyntax expr) =>
-        expr is LiteralExpressionSyntax lit && lit.IsKind(SyntaxKind.StringLiteralExpression) ? lit.Token.ValueText : null;
+        expr is LiteralExpressionSyntax lit && lit.IsKind(SyntaxKind.StringLiteralExpression) && lit.Token.ValueText != ClauseManifest.Technical
+            ? lit.Token.ValueText
+            : null;
 
     /// <summary>
     /// The clause for a diagnostic at <paramref name="location"/>: the clause of the contract or attribute
