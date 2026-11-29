@@ -114,7 +114,9 @@ internal sealed partial class CfgSsaLowerer
                 return sum;
             }
             // a - b never crosses a or -b; a + b never crosses a or b.
-            return DecimalRounded("ver-dec-add", sum, new[] { l, kind == BinaryOperatorKind.Add ? r : $"(- {r})" }, loc);
+            var addend = kind == BinaryOperatorKind.Add ? r : $"(- {r})";
+            PropagateDecimalShape(r, addend);
+            return DecimalRounded("ver-dec-add", sum, new[] { l, addend }, loc);
         }
 
         var exact = kind == BinaryOperatorKind.Multiply ? $"(* {l} {r})" : $"(/ {l} {r})";
@@ -293,15 +295,18 @@ internal sealed partial class CfgSsaLowerer
             return rounded;
         }
 
-        // Integer bounds (to_int) are slow for Z3 in loops; for + and - the compared decimals do that job (see RecordDecimalPoint).
-        var facts = new List<string> { DecimalRoundingFacts(exact, rounded, gridPoints, integerBounds: true) };
+        // The floor and the ceiling (to_int) make Z3 slow in loops and in the vacuity check, so a sum or difference
+        // is related to the compared decimals instead (see RecordDecimalPoint).
+        var isSum = function == "ver-dec-add";
+        var facts = new List<string> { DecimalRoundingFacts(exact, rounded, gridPoints, integerBounds: !isSum) };
         if (_assertionBinders.Count == 0 && !BoundNameToken.IsMatch(exact))
         {
+            var rounding = new PointRounding(exact, rounded, isSum ? gridPoints.ToArray() : Array.Empty<string>());
             foreach (var point in _decimalPoints)
             {
-                facts.Add(DecimalPointFact(exact, rounded, point));
+                facts.AddRange(DecimalPointFacts(rounding, point));
             }
-            _pointRoundings.Add((exact, rounded));
+            _pointRoundings.Add(rounding);
         }
         // Monotone: a larger exact result never rounds to a smaller one (for the other results of the same operation).
         if (!_roundedTerms.TryGetValue(function, out var earlier))
@@ -350,8 +355,11 @@ internal sealed partial class CfgSsaLowerer
     /// <summary>The ground decimal values compared so far (see <see cref="RecordDecimalPoint"/>).</summary>
     private readonly List<string> _decimalPoints = new();
 
+    /// <summary>A ground rounded result, and for a sum or difference its two addends (<c>a</c> and <c>b</c>, or <c>a</c> and <c>-b</c>).</summary>
+    private sealed record PointRounding(string Exact, string Rounded, string[] Addends);
+
     /// <summary>The ground rounded results made so far, which every compared decimal is related to.</summary>
-    private readonly List<(string Exact, string Rounded)> _pointRoundings = new();
+    private readonly List<PointRounding> _pointRoundings = new();
 
     /// <summary>
     /// An operand of a decimal comparison (<c>&lt; &lt;= &gt; &gt;=</c>) is the value of a C# decimal expression, so it
@@ -370,9 +378,29 @@ internal sealed partial class CfgSsaLowerer
         }
 
         _decimalPoints.Add(term);
-        foreach (var (exact, rounded) in _pointRoundings)
+        foreach (var rounding in _pointRoundings)
         {
-            AddAssertion(DecimalPointFact(exact, rounded, term), "DecimalRounding", $"decimal rounding of {exact} against {term}", loc);
+            AddAssertion($"(and {string.Join(" ", DecimalPointFacts(rounding, term))})", "DecimalRounding",
+                $"decimal rounding of {rounding.Exact} against {term}", loc);
+        }
+    }
+
+    /// <summary>
+    /// The rounded result stays on its side of <paramref name="point"/>, and, for a sum <c>x + c</c> whose addend
+    /// <c>c</c> and the point <c>K</c> both have a known shape, of <c>K + c</c> too when that is certainly a decimal
+    /// (from <c>x &lt;= K</c>, <c>x + c &lt;= K + c</c>: from <c>amount &lt;= 1000m</c>, <c>amount + 1m &lt;= 1001m</c>).
+    /// </summary>
+    private IEnumerable<string> DecimalPointFacts(PointRounding rounding, string point)
+    {
+        yield return DecimalPointFact(rounding.Exact, rounding.Rounded, point);
+        if (rounding.Addends.Length == 0 || !TryGetDecimalShape(point, out var ps, out var pb)) yield break;
+        foreach (var addend in rounding.Addends)
+        {
+            if (TryGetDecimalShape(addend, out var cs, out var cb) &&
+                (pb + cb) * BigInteger.Pow(10, Math.Max(ps, cs)) < (BigInteger.One << 96))
+            {
+                yield return DecimalPointFact(rounding.Exact, rounding.Rounded, $"(+ {point} {addend})");
+            }
         }
     }
 

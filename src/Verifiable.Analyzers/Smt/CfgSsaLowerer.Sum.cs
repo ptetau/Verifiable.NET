@@ -320,7 +320,7 @@ internal sealed partial class CfgSsaLowerer
                 var rounded = DecimalRoundingTerm("ver-dec-add", exactStep);
                 unfolding =
                     $"(and (= ({name} {SumStartParam} {SumEndParam}{paramNames}) (ite {empty} {zero} {rounded})) " +
-                    $"{DecimalRoundingFacts(exactStep, rounded, new[] { prefix, termAtLast }, integerBounds: true)})";
+                    $"{DecimalRoundingFacts(exactStep, rounded, new[] { prefix, termAtLast }, integerBounds: false)})";
             }
             else
             {
