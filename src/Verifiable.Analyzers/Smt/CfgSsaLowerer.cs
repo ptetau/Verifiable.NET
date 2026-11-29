@@ -2064,7 +2064,7 @@ internal sealed partial class CfgSsaLowerer
 
             case IDeconstructionAssignmentOperation da:
                 var daRhs = LowerExpression(da.Value, gamma, env, emitObligations, inlineDepth);
-                AssignDeconstruction(da.Target, daRhs, env);
+                AssignDeconstruction(da.Target, daRhs, env, DeconstructionInfoOf(da), da.Value, da.Syntax, gamma, emitObligations);
                 return daRhs;
 
             case ICompoundAssignmentOperation ca:
@@ -5309,32 +5309,87 @@ internal sealed partial class CfgSsaLowerer
         _ => null
     };
 
-    private void AssignDeconstruction(IOperation target, SmtTypedTerm rhs, BlockEnv env)
+    /// <summary>The <c>Deconstruct</c> method (and those of nested parts) a deconstruction calls, as the compiler bound it.</summary>
+    private DeconstructionInfo DeconstructionInfoOf(IDeconstructionAssignmentOperation da)
+    {
+        var model = da.SemanticModel ??
+            (_compilation.ContainsSyntaxTree(da.Syntax.SyntaxTree) ? _compilation.GetSemanticModel(da.Syntax.SyntaxTree) : null);
+        return (model, da.Syntax) switch
+        {
+            ({ } m, AssignmentExpressionSyntax assignment) => m.GetDeconstructionInfo(assignment),
+            ({ } m, ForEachVariableStatementSyntax forEach) => m.GetDeconstructionInfo(forEach),
+            _ => throw new ContractLoweringException($"Deconstruction '{da.Syntax}' is not supported.")
+        };
+    }
+
+    /// <summary>
+    /// <c>(a, b) = value</c>: each target gets the part the <c>Deconstruct</c> the compiler chose gives it (#131). Only two
+    /// are modelled: a tuple's items, and a record's own (compiler-written) <c>Deconstruct</c>, which reads the member named
+    /// like each primary-constructor parameter, in the parameter order (a derived record's fields are stored base first,
+    /// so their order is not the parameters'). Any other <c>Deconstruct</c> (hand-written, an extension, a framework one
+    /// such as <c>DateOnly.Deconstruct</c>) is code the model does not follow, so it is refused.
+    /// </summary>
+    private void AssignDeconstruction(IOperation target, SmtTypedTerm rhs, BlockEnv env, DeconstructionInfo info, IOperation? valueOp,
+        SyntaxNode syntax, string gamma, bool emitObligations)
     {
         // `var (a, b) = ...` wraps the tuple of targets in a declaration expression.
         while (target is IDeclarationExpressionOperation { Expression: ITupleOperation inner })
             target = inner;
-        if (target is ITupleOperation tupleTarget && _types.TryGetComposite(rhs.Type, out var rhsComp))
+        if (target is not ITupleOperation tupleTarget)
         {
-            // A user-written Deconstruct can return the parts in any order, so the fields cannot be read directly;
-            // each target then gets an unconstrained value of its type.
-            var customDeconstruct = !rhs.Type.IsTupleType && rhs.Type.GetMembers("Deconstruct").OfType<IMethodSymbol>()
-                .Any(m => !m.IsImplicitlyDeclared);
-            for (var i = 0; i < tupleTarget.Elements.Length && i < rhsComp!.Fields.Count; i++)
+            throw new ContractLoweringException($"Deconstruction '{syntax}' is not supported.");
+        }
+
+        var parts = new SmtTypedTerm[tupleTarget.Elements.Length];
+        if (info.Method is not { } deconstruct)
+        {
+            // A tuple: its items, in order.
+            if (!rhs.Type.IsTupleType || !_types.TryGetComposite(rhs.Type, out var tupleComp) || tupleComp!.Fields.Count != parts.Length)
             {
-                var field = rhsComp.Fields[i];
-                var elemVal = customDeconstruct
-                    ? BindSsaValue("deconstructed", new SmtTypedTerm(_types.GetDefaultTerm(field.Type), field.Type), isFreshFreeSymbol: true)
-                    : new SmtTypedTerm($"({field.AccessorName} {rhs.Term})", field.Type);
-                var elemTarget = tupleTarget.Elements[i];
-                if (elemTarget is IDeclarationExpressionOperation de)
-                {
-                    AssignTarget(de.Expression, elemVal, env);
-                }
-                else
-                {
-                    AssignTarget(elemTarget, elemVal, env);
-                }
+                throw new ContractLoweringException($"Deconstruction '{syntax}' of '{rhs.Type.ToDisplayString()}' is not supported.");
+            }
+            for (var i = 0; i < parts.Length; i++)
+            {
+                parts[i] = new SmtTypedTerm($"({tupleComp.Fields[i].AccessorName} {rhs.Term})", tupleComp.Fields[i].Type);
+            }
+        }
+        else if (deconstruct is { Name: "Deconstruct", IsImplicitlyDeclared: true, IsStatic: false, ReducedFrom: null, ContainingType.IsRecord: true } &&
+                 deconstruct.Parameters.Length == parts.Length && deconstruct.Parameters.All(p => p.RefKind == RefKind.Out) &&
+                 _types.TryGetComposite(rhs.Type, out var recordComp))
+        {
+            // The compiler's Deconstruct reads `this`: a null record throws NullReferenceException.
+            CheckReceiverNotNull(rhs, valueOp, syntax, "Deconstruction", gamma, emitObligations);
+            for (var i = 0; i < parts.Length; i++)
+            {
+                var name = deconstruct.Parameters[i].Name;
+                var field = recordComp!.Fields.FirstOrDefault(f => f.Name == name) ??
+                    throw new ContractLoweringException(
+                        $"Deconstruction '{syntax}' reads '{rhs.Type.Name}.{name}', which is not a stored field, so its value is not known here.");
+                parts[i] = new SmtTypedTerm($"({field.AccessorName} {rhs.Term})", field.Type);
+            }
+        }
+        else
+        {
+            throw new ContractLoweringException(
+                $"Deconstruction '{syntax}' calls '{deconstruct.ContainingType?.Name}.Deconstruct', which is not modelled: only a tuple and a record's own Deconstruct are. Read the members instead.");
+        }
+
+        for (var i = 0; i < parts.Length; i++)
+        {
+            var elemTarget = tupleTarget.Elements[i];
+            if (elemTarget is IDeclarationExpressionOperation de)
+            {
+                elemTarget = de.Expression;
+            }
+            if (elemTarget is ITupleOperation)
+            {
+                // `var ((a, b), c) = ...`: the part is deconstructed in turn.
+                var nested = i < info.Nested.Length ? info.Nested[i] : default;
+                AssignDeconstruction(elemTarget, parts[i], env, nested, null, syntax, gamma, emitObligations);
+            }
+            else
+            {
+                AssignTarget(elemTarget, parts[i], env);
             }
         }
     }
