@@ -31,7 +31,8 @@ internal enum StructuralOperation
 
 /// <summary>
 /// The answer for one operation: modelled, or refused with the text the user sees. <see cref="Conditional"/> marks a
-/// refusal that a later step may still lift (a constructor body the prover follows when it is plain assignments).
+/// refusal that the call site may still lift for the member it binds to: a constructor body the prover follows when it is
+/// plain assignments, or a verified hand-written <c>Equals</c> or <c>==</c> that a direct call runs.
 /// </summary>
 internal readonly record struct OperationVerdict(string? Reason, bool Conditional = false)
 {
@@ -138,7 +139,9 @@ internal sealed class StructuralVerdict
 /// <c>with</c> or initializer assigns, which constructor a <c>new</c> calls, which <c>Deconstruct</c> overload the compiler
 /// chose for <c>var (a, b) = x</c> and how its out parameters map to members (by name, never by position), whether a type
 /// pattern's operand is the subject's own type, whether a subject that may be null has a null value in the model, and
-/// whether a property subpattern's member can be read. The call site asks the verdict first, then makes its own checks.
+/// whether a property subpattern's member can be read, and which <c>Equals</c> or operator a comparison binds to (a
+/// hand-written one is run only when the verdict is conditional and that method is verified). The call site asks the
+/// verdict first, then makes its own checks, and refuses with the verdict's text.
 /// </para>
 /// </remarks>
 internal sealed class StructuralModel
