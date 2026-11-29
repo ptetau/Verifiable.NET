@@ -1953,6 +1953,8 @@ internal sealed partial class CfgSsaLowerer
                     if (TryFoldIntegralConstant(conv, out var foldedConv))
                         return foldedConv;
                     var convChecked = IsConversionChecked(conv, _compilation);
+                    if (TryLowerBclConversion(conv, inner, target, convChecked, gamma, emitObligations, out var bclConverted))
+                        return bclConverted;
                     if (!SymbolEqualityComparer.Default.Equals(inner.Type, target) &&
                         _types.TryGetNullableInfo(inner.Type, out _, out var srcId, out var srcType) &&
                         _types.TryGetNullableInfo(target, out _, out var dstId, out var dstType))
@@ -2148,6 +2150,9 @@ internal sealed partial class CfgSsaLowerer
                     return foldedUnary;
                 if (TryLowerUserOperator(un.OperatorMethod, new[] { uOp }, gamma, un.Syntax.GetLocation(), emitObligations, inlineDepth, out var userUnary))
                     return userUnary;
+                if (un.OperatorKind is UnaryOperatorKind.Minus or UnaryOperatorKind.Plus &&
+                    TryLowerBclUnaryOperator(un.OperatorKind, uOp, un, gamma, emitObligations, out var decimalUnary))
+                    return decimalUnary;
                 if (un.OperatorKind == UnaryOperatorKind.BitwiseNegation)
                     return LowerBitwiseComplement(uOp, un.Type ?? uOp.Type);
                 if (un.OperatorKind == UnaryOperatorKind.Not)
@@ -2497,13 +2502,17 @@ internal sealed partial class CfgSsaLowerer
             {
                 // `==` on double and float is IEEE equality: NaN equals nothing, -0.0 equals 0.0 (#127).
                 var (lFp, rFp, uFp) = _translator.UnifyNumericPair(left, right);
-                return LowerFloatOperator(kind, lFp, rFp, _types.GetSort(uFp), resultType, emitObligations);
+                return TryLowerBclBinaryOperator(kind, uFp.SpecialType, left, right, resultType, gamma, loc, emitObligations, out var fpEquality)
+                    ? fpEquality
+                    : LowerFloatOperator(kind, lFp, rFp, _types.GetSort(uFp), resultType, emitObligations);
             }
-            ThrowIfEqualityUnmodeled(left.Type, viaOperator: false);
-            ThrowIfEqualityUnmodeled(right.Type, viaOperator: false);
-            var (lEq, rEq, _) = _translator.UnifyForComparison(left, right);
-            var eq = SymbolEqualityComparer.Default.Equals(left.Type, right.Type) ? EqualityTerm(lEq, rEq, left.Type) : $"(= {lEq} {rEq})";
-            return new SmtTypedTerm(kind == BinaryOperatorKind.Equals ? eq : $"(not {eq})", _compilation.GetSpecialType(SpecialType.System_Boolean));
+            if ((_translator.UnwrapRefinedIfApplicable(left).Type.SpecialType == SpecialType.System_Decimal ||
+                 _translator.UnwrapRefinedIfApplicable(right).Type.SpecialType == SpecialType.System_Decimal) &&
+                TryLowerBclBinaryOperator(kind, SpecialType.System_Decimal, left, right, resultType, gamma, loc, emitObligations, out var decEquality))
+            {
+                return decEquality;
+            }
+            return LowerStructuralEquality(kind, left, right);
         }
 
         if (kind is BinaryOperatorKind.Add or BinaryOperatorKind.Subtract &&
@@ -2519,21 +2528,16 @@ internal sealed partial class CfgSsaLowerer
 
         if (SmtFloat.IsFloatSort(sort))
         {
-            return LowerFloatOperator(kind, lTerm, rTerm, sort, resultType, emitObligations);
+            // The comparisons are manifest members (double.op_LessThan, ...); the arithmetic of double and float is the language's own.
+            return TryLowerBclBinaryOperator(kind, unified.SpecialType, left, right, resultType, gamma, loc, emitObligations, out var fpResult)
+                ? fpResult
+                : LowerFloatOperator(kind, lTerm, rTerm, sort, resultType, emitObligations);
         }
 
-        if (sort == "Real" && unified.SpecialType == SpecialType.System_Decimal && ChecksThrowingOperations(emitObligations) &&
-            kind is BinaryOperatorKind.Add or BinaryOperatorKind.Subtract or BinaryOperatorKind.Multiply or BinaryOperatorKind.Divide)
+        if (sort == "Real" && unified.SpecialType == SpecialType.System_Decimal &&
+            TryLowerBclBinaryOperator(kind, SpecialType.System_Decimal, left, right, resultType, gamma, loc, emitObligations, out var decResult))
         {
-            // decimal arithmetic throws OverflowException when the result does not fit, in every arithmetic mode
-            // (`unchecked` does not apply to it). The analyzer's decimal is an exact real, and C# rounds an exact result
-            // to 28-29 significant digits, which never moves a value that is within +-MaxValue outside it. So requiring the
-            // exact result to be within +-MaxValue is sound; it may reject a result just past MaxValue that would round back.
-            var dop = kind switch { BinaryOperatorKind.Add => "+", BinaryOperatorKind.Subtract => "-", BinaryOperatorKind.Multiply => "*", _ => "/" };
-            var exactDec = kind == BinaryOperatorKind.Divide ? $"(/ {lTerm} (ite (= {rTerm} 0.0) 1.0 {rTerm}))" : $"({dop} {lTerm} {rTerm})";
-            var inDec = $"(and (<= {DecimalMinTerm} {exactDec}) (<= {exactDec} {DecimalMaxTerm}))";
-            var operandsDec = $"(and (<= {DecimalMinTerm} {lTerm}) (<= {lTerm} {DecimalMaxTerm}) (<= {DecimalMinTerm} {rTerm}) (<= {rTerm} {DecimalMaxTerm}))";
-            EmitSafetyObligation("Overflow", $"decimal {kind} must stay within decimal.MinValue..MaxValue (OverflowException)", loc, gamma, $"(=> {operandsDec} {inDec})");
+            return decResult;
         }
 
         if (IsBitwiseOrShift(kind) && TryLowerBitwiseOperator(kind, lTerm, rTerm, sort, IsShift(kind) ? left.Type : unified, resultType, out var bitwise))
@@ -2578,18 +2582,6 @@ internal sealed partial class CfgSsaLowerer
         {
             if (ChecksThrowingOperations(emitObligations))
                 EmitSafetyObligation("DivisionByZero", "Divisor must be non-zero", loc, gamma, $"(not (= {rTerm} 0.0))");
-        }
-
-        if (sort == "Real" && unified.SpecialType == SpecialType.System_Decimal)
-        {
-            // decimal + - * / round (#143, #163) unless the exact result certainly fits (see DecimalResult and docs/trusted-core.md).
-            if (kind is BinaryOperatorKind.Multiply or BinaryOperatorKind.Divide or BinaryOperatorKind.Add or BinaryOperatorKind.Subtract)
-                return new SmtTypedTerm(DecimalResult(kind, lTerm, rTerm, loc), resultType);
-            if (kind is BinaryOperatorKind.LessThan or BinaryOperatorKind.LessThanOrEqual or BinaryOperatorKind.GreaterThan or BinaryOperatorKind.GreaterThanOrEqual)
-            {
-                RecordDecimalPoint(lTerm, loc);
-                RecordDecimalPoint(rTerm, loc);
-            }
         }
 
         return kind switch
@@ -4121,15 +4113,10 @@ internal sealed partial class CfgSsaLowerer
             argValues = argValues.Select(v => ShareTerm("arg", v)).ToList();
         }
 
-        // 7. double and float (Math, MathF and their own members), decimal rounding & Calendar arithmetic
-        if (TryLowerFloatIntrinsic(inv, recvTerm, argValues, gamma, loc, emitObligations, out var floatResult))
+        // 7. Math, double, float and decimal members the manifest lists (Smt/CfgSsaLowerer.Bcl.cs), then calendar arithmetic
+        if (TryLowerBclInvocation(inv, recvTerm, argValues, gamma, loc, emitObligations, out var bclResult))
         {
-            return floatResult;
-        }
-
-        if (TryLowerDecimalRounding(inv, argValues, loc, out var roundResult))
-        {
-            return roundResult;
+            return bclResult;
         }
 
         if (TryLowerCalendarInvocation(inv, recvTerm, argValues, gamma, env, emitObligations, inlineDepth, out var calResult))
@@ -4137,74 +4124,9 @@ internal sealed partial class CfgSsaLowerer
             return calResult;
         }
 
-        // 8. Math / decimal helpers
-        if (method.IsStatic && method.Name == "DivRem" &&
-            (containing?.ToDisplayString() == "System.Math" || containing?.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64) &&
-            TryLowerDivRem(method, argValues, gamma, loc, emitObligations, out var divRemResult))
+        if (TryLowerUnlistedNumericInvocation(inv, argValues, gamma, loc, emitObligations, out var unlistedResult))
         {
-            return divRemResult;
-        }
-
-        if (containing?.SpecialType is SpecialType.System_Decimal && method.IsStatic && argValues.Count == 2 &&
-            method.Name is "Add" or "Subtract" or "Multiply" or "Divide" or "Remainder" &&
-            method.Parameters.All(pm => pm.Type.SpecialType == SpecialType.System_Decimal))
-        {
-            var decKind = method.Name switch
-            {
-                "Add" => BinaryOperatorKind.Add, "Subtract" => BinaryOperatorKind.Subtract, "Multiply" => BinaryOperatorKind.Multiply,
-                "Divide" => BinaryOperatorKind.Divide, _ => BinaryOperatorKind.Remainder
-            };
-            return LowerBinaryOperator(decKind, argValues[0], argValues[1], method.ReturnType, gamma, loc, emitObligations);
-        }
-
-        if (containing?.SpecialType is SpecialType.System_Decimal or SpecialType.System_Int32 or SpecialType.System_Int64 or
-                SpecialType.System_UInt32 or SpecialType.System_UInt64 ||
-            containing?.ToDisplayString() == "System.Math")
-        {
-            if (TryLowerMathWidthIntrinsic(method, argValues, gamma, loc, emitObligations, out var widthResult))
-            {
-                return widthResult;
-            }
-            if (method.Name == "Abs" && argValues.Count == 1)
-            {
-                var a = _translator.UnwrapRefinedIfApplicable(argValues[0]);
-                var sort = _types.GetSort(a.Type);
-                var zero = sort == "Real" ? "0.0" : sort == "Int" ? "0" : _translator.FormatIntLiteral(0, sort == "(_ BitVec 64)" ? 64 : 32);
-                var lt = ContractExpressionTranslator.IsBitVecSort(sort) ? "bvslt" : "<";
-                var neg = ContractExpressionTranslator.IsBitVecSort(sort) ? "bvneg" : "-";
-                var checkAbs = ChecksThrowingOperations(emitObligations);
-                if (checkAbs && sort is "(_ BitVec 32)" or "(_ BitVec 64)")
-                {
-                    // Math.Abs(MinValue) has no positive counterpart and throws OverflowException.
-                    var minVal = sort == "(_ BitVec 32)" ? "(_ bv2147483648 32)" : "(_ bv9223372036854775808 64)";
-                    EmitSafetyObligation("Overflow", "Math.Abs(MinValue) throws OverflowException", loc, gamma, $"(not (= {a.Term} {minVal}))");
-                }
-                else if (checkAbs && sort == "Int" && a.Type.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 && TryGetIntegralRange(a.Type, out var absRange))
-                {
-                    // Math.Abs(MinValue) has no positive counterpart and throws OverflowException.
-                    EmitSafetyObligation("Overflow", "Math.Abs(MinValue) throws OverflowException", loc, gamma,
-                        $"(=> {InRange(a.Term, absRange)} (not (= {a.Term} {absRange.Min})))");
-                }
-                else if (checkAbs && sort == "Int" && a.Type.SpecialType is SpecialType.System_Int16 or SpecialType.System_SByte &&
-                         TryGetIntegralBounds(a.Type, out var smallMin, out _, out _, out _))
-                {
-                    EmitSafetyObligation("Overflow", "Math.Abs(MinValue) throws OverflowException", loc, gamma,
-                        $"(not (= {a.Term} {CalendarArithmetic.FormatBigInt(smallMin)}))");
-                }
-                return new SmtTypedTerm($"(ite ({lt} {a.Term} {zero}) ({neg} {a.Term}) {a.Term})", method.ReturnType);
-            }
-            if (method.Name == "Max" && argValues.Count == 2)
-            {
-                var (a, b, u) = _translator.UnifyNumericPair(argValues[0], argValues[1]);
-                var ge = ContractExpressionTranslator.IsBitVecSort(_types.GetSort(u)) ? "bvsge" : ">=";
-                return new SmtTypedTerm($"(ite ({ge} {a} {b}) {a} {b})", method.ReturnType);
-            }
-            if (method.Name == "Min" && argValues.Count == 2)
-            {
-                var (a, b, u) = _translator.UnifyNumericPair(argValues[0], argValues[1]);
-                var le = ContractExpressionTranslator.IsBitVecSort(_types.GetSort(u)) ? "bvsle" : "<=";
-                return new SmtTypedTerm($"(ite ({le} {a} {b}) {a} {b})", method.ReturnType);
-            }
+            return unlistedResult;
         }
 
         if (method.Name == "Equals" && !method.IsStatic && recvTerm is not null && argValues.Count == 1 && StructuralModel.IsUserEquals(method))
