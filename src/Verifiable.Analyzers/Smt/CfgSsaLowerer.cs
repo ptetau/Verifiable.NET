@@ -2608,6 +2608,54 @@ internal sealed partial class CfgSsaLowerer
         throw new ContractLoweringException($"Member '{memberName}' not found or unsupported on '{receiver.Type.Name}'.");
     }
 
+    private SmtTypedTerm LowerRecordClone(IInvocationOperation inv, INamedTypeSymbol type, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
+    {
+        var shown = type.Name;
+        if (!type.IsSealed)
+        {
+            throw new ContractLoweringException(
+                $"'with' on '{shown}' is not modelled: the record is not sealed, so the value may be a derived record whose copy constructor copies more fields or changes them. Seal the record.");
+        }
+        // The synthesized copy constructor calls the base record's, so a hand-written one anywhere up the chain runs too.
+        for (var t = type; t is { IsRecord: true }; t = t.BaseType)
+        {
+            var own = t;
+            if (own.Constructors.Any(c => !c.IsImplicitlyDeclared && !c.IsStatic && c.Parameters.Length == 1 &&
+                                          SymbolEqualityComparer.Default.Equals(c.Parameters[0].Type, own)))
+            {
+                throw new ContractLoweringException(ReferenceEquals(own, type)
+                    ? $"'with' on '{shown}' is not modelled: the record declares its own copy constructor, which may change the copied fields."
+                    : $"'with' on '{shown}' is not modelled: its base record '{own.Name}' declares its own copy constructor, which may change the copied fields.");
+            }
+        }
+        if (IsMaybeNullOperand(inv.Instance!))
+        {
+            throw new ContractLoweringException(
+                $"'with' on a possibly-null '{shown}' is not modelled: a null receiver throws. Check it for null first.");
+        }
+        var recv = LowerExpression(inv.Instance!, gamma, env, emitObligations, inlineDepth);
+        if (!_types.TryGetComposite(type, out _))
+        {
+            throw new ContractLoweringException($"'with' on '{shown}' is not modelled.");
+        }
+        // A fresh object with the same field values (the model has no object identity: reference equality on records is refused elsewhere).
+        return new SmtTypedTerm(recv.Term, type);
+    }
+
+    private static bool IsMaybeNullOperand(IOperation op)
+    {
+        while (op is IConversionOperation conv) op = conv.Operand;
+        var annotation = op switch
+        {
+            IParameterReferenceOperation pr => pr.Parameter.NullableAnnotation,
+            ILocalReferenceOperation lr => lr.Local.NullableAnnotation,
+            IFieldReferenceOperation fr => fr.Field.NullableAnnotation,
+            IPropertyReferenceOperation pp => pp.Property.NullableAnnotation,
+            _ => NullableAnnotation.NotAnnotated
+        };
+        return annotation == NullableAnnotation.Annotated;
+    }
+
     private SmtTypedTerm LowerWithOperation(IWithOperation withOp, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
     {
         var baseVal = LowerExpression(withOp.Operand, gamma, env, emitObligations, inlineDepth);
@@ -2857,6 +2905,13 @@ internal sealed partial class CfgSsaLowerer
 
             // Requires / RequiresWhen / Ensures / EnsuresWhen / LoopInvariant / Decreases are compile-time annotations processed outside statement simulation
             return new SmtTypedTerm("0", _compilation.GetSpecialType(SpecialType.System_Int32));
+        }
+
+        // The compiler lowers `x with { ... }` on a record class to a call of the synthesized clone method followed by
+        // the member assignments; the clone is a copy of every field, so model it as one (or refuse when it may not be).
+        if (method.Name == "<Clone>$" && containing is { IsRecord: true, IsReferenceType: true } && inv.Instance is not null)
+        {
+            return LowerRecordClone(inv, containing, gamma, env, emitObligations, inlineDepth);
         }
 
         // 0a. Regex.IsMatch (must intercept BEFORE eagerly lowering inv.Instance so [GeneratedRegex] factory isn't treated as a helper call)
