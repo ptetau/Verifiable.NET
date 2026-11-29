@@ -245,7 +245,8 @@ public sealed class ClauseTechnicalAndRecordTests
 
     // ---- #76 ------------------------------------------------------------------------------------------------------
 
-    private const string Loan = """
+    // Normalised to LF: on a Windows checkout the file has CRLF, and the tests below replace lines ending in "\n".
+    private static readonly string Loan = """
         using Verifiable.Contracts;
 
         namespace Sample;
@@ -258,7 +259,7 @@ public sealed class ClauseTechnicalAndRecordTests
         {
             public static bool IsValid(decimal value) => value >= 0m;
         }
-        """;
+        """.ReplaceLineEndings("\n");
 
     [Fact]
     public async Task ClauseOnType_CoversTheClause() => Assert.Empty(await Run(Loan));
