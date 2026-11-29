@@ -345,6 +345,10 @@ internal sealed partial class CfgSsaLowerer
         var methodLoc = _method.Locations.FirstOrDefault() ?? Location.None;
         var entryEnv = new BlockEnv();
         _entryParamVars.Clear();
+        // A void method's or constructor's postconditions are checked where its body ends, not where an initializer
+        // or a primary constructor's base call (lowered with the constructor as its method) ends (#116).
+        _checkVoidExit = _method.ReturnsVoid &&
+                         cfg.OriginalOperation is IConstructorBodyOperation or IMethodBodyOperation or IBlockOperation;
         _entryThis = null;
 
         if (!_method.IsStatic && _method.ContainingType is { } recvType)
@@ -681,10 +685,10 @@ internal sealed partial class CfgSsaLowerer
                     case "Ensures" when inv.TargetMethod.TypeArguments.Length == 1 && inv.Arguments.Length is 2 or 3:
                     {
                         var declaredType = inv.TargetMethod.TypeArguments[0];
-                        if (!SymbolEqualityComparer.Default.Equals(declaredType, method.ReturnType))
+                        if (!SymbolEqualityComparer.Default.Equals(declaredType, ResultType(method)))
                         {
                             specs.Errors.Add((text, loc,
-                                $"Spec.Ensures<{declaredType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}> type argument does not match method return type '{method.ReturnType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}'."));
+                                $"Spec.Ensures<{declaredType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}> type argument does not match method return type '{ResultType(method).ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}'."));
                             return;
                         }
 
@@ -705,10 +709,10 @@ internal sealed partial class CfgSsaLowerer
                     case "EnsuresWhen" when inv.TargetMethod.TypeArguments.Length == 1 && inv.Arguments.Length is 3 or 4:
                     {
                         var declaredType = inv.TargetMethod.TypeArguments[0];
-                        if (!SymbolEqualityComparer.Default.Equals(declaredType, method.ReturnType))
+                        if (!SymbolEqualityComparer.Default.Equals(declaredType, ResultType(method)))
                         {
                             specs.Errors.Add((text, loc,
-                                $"Spec.EnsuresWhen<{declaredType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}> type argument does not match method return type '{method.ReturnType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}'."));
+                                $"Spec.EnsuresWhen<{declaredType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}> type argument does not match method return type '{ResultType(method).ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}'."));
                             return;
                         }
 
@@ -774,6 +778,13 @@ internal sealed partial class CfgSsaLowerer
 
         return specs;
     }
+
+    /// <summary>
+    /// What a postcondition's result is: the return type, or for a constructor the type it builds, since its "result"
+    /// is the object it built (#116).
+    /// </summary>
+    internal static ITypeSymbol ResultType(IMethodSymbol method) =>
+        method.MethodKind == MethodKind.Constructor && method.ContainingType is { } built ? built : method.ReturnType;
 
     private static bool TryExtractLambdaPredicate(
         IOperation argOp,
@@ -850,6 +861,10 @@ internal sealed partial class CfgSsaLowerer
             {
                 incoming[dst].Add(new IncomingEdge(src, edgeGamma, edgeEnv.Clone()));
             }
+            else
+            {
+                VerifyVoidExit(edgeGamma, edgeEnv);
+            }
         });
         var (preGamma, preEnv) = MergeIncomingEdges(preEdges);
         var headerLoc = header.BranchValue?.Syntax.GetLocation() ?? _method.Locations.FirstOrDefault() ?? Location.None;
@@ -897,6 +912,12 @@ internal sealed partial class CfgSsaLowerer
             var smtVar = BindSsaValue("loop_" + SmtTypeSystem.SymbolPart(sym.Name), new SmtTypedTerm(_types.GetDefaultTerm(type), type), isFreshFreeSymbol: true);
             loopEnv.Vars[sym] = smtVar;
             EmitTypeAssumptions(smtVar, headerLoc);
+        }
+
+        // A constructor that stores a field of the object it builds inside the loop: the object is havocked too (#116).
+        if (BuildsThis && loopBody.Any(b => LoopBlockOperations(b).Any(op => op.DescendantsAndSelf().Any(WritesThis))))
+        {
+            loopEnv.ThisOverride = FreshConstructedThis();
         }
 
         var invAssumptions = new List<string>();
@@ -1153,8 +1174,10 @@ internal sealed partial class CfgSsaLowerer
         {
             bodyIncoming[dst].Add(new IncomingEdge(src, edgeGamma, env.Clone()));
         }
-        else if (dst.Kind != BasicBlockKind.Exit)
+        else
         {
+            // An edge to the method's end goes out too: through the enclosing loops to the outermost one, which checks
+            // a void method's or constructor's postconditions there.
             outerExit(src, dst, edgeGamma, env);
         }
     }
@@ -1192,11 +1215,19 @@ internal sealed partial class CfgSsaLowerer
             {
                 incoming[condDest].Add(new IncomingEdge(block, CombineAnd(gamma, condTerm), env.Clone()));
             }
+            else
+            {
+                VerifyVoidExit(CombineAnd(gamma, condTerm), env);
+            }
 
             if (block.FallThroughSuccessor?.Destination is { Kind: not BasicBlockKind.Exit } fallDest &&
                 block.FallThroughSuccessor.Semantics == ControlFlowBranchSemantics.Regular)
             {
                 incoming[fallDest].Add(new IncomingEdge(block, CombineAnd(gamma, fallTerm), env.Clone()));
+            }
+            else if (block.FallThroughSuccessor is { Destination.Kind: BasicBlockKind.Exit, Semantics: ControlFlowBranchSemantics.Regular or ControlFlowBranchSemantics.Return })
+            {
+                VerifyVoidExit(CombineAnd(gamma, fallTerm), env);
             }
             return;
         }
@@ -1217,12 +1248,17 @@ internal sealed partial class CfgSsaLowerer
         {
             incoming[next].Add(new IncomingEdge(block, gamma, env.Clone()));
         }
+        else if (block.FallThroughSuccessor is { Destination.Kind: BasicBlockKind.Exit, Semantics: ControlFlowBranchSemantics.Regular })
+        {
+            VerifyVoidExit(gamma, env);
+        }
     }
 
     private void HandleReturnBranch(BasicBlock block, string gamma, BlockEnv env)
     {
         if (block.BranchValue is null)
         {
+            VerifyVoidExit(gamma, env);
             return;
         }
 
@@ -1342,7 +1378,48 @@ internal sealed partial class CfgSsaLowerer
         }
     }
 
-    private void VerifyReturnSpecsAndInvariants(SmtTypedTerm retTerm, string gamma, Location retLoc, BlockEnv postEnv)
+    /// <summary>Whether the graph being lowered is the body of a void method or constructor, whose end checks its postconditions.</summary>
+    private bool _checkVoidExit;
+
+    /// <summary>
+    /// A path that reaches the end of a void method or of a constructor: its postconditions must hold there, as at a
+    /// method's <c>return</c>. A constructor's are about the object it built, which is <c>this</c> at that point, and
+    /// also its "result" (<c>Spec.Ensures&lt;T&gt;</c> with <c>T</c> its type, or <c>Spec.Result&lt;T&gt;()</c>) (#116).
+    /// </summary>
+    private void VerifyVoidExit(string gamma, BlockEnv env)
+    {
+        if (!_checkVoidExit || _queryAssertOp is not null || _currentSpecs.Ensures.Count == 0) return;
+
+        var loc = VoidExitLocation();
+        if (BuildsThis)
+        {
+            var built = env.ThisOverride ?? _entryThis;
+            if (built is null) return;
+            VerifyEnsures(built, gamma, loc, env, built);
+        }
+        else
+        {
+            VerifyEnsures(null, gamma, loc, env, _entryThis);
+        }
+    }
+
+    /// <summary>The closing brace of the body (or its expression), where a void method or constructor ends.</summary>
+    private Location VoidExitLocation()
+    {
+        var decl = _method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax();
+        return decl switch
+        {
+            BaseMethodDeclarationSyntax { Body: { } body } => body.CloseBraceToken.GetLocation(),
+            BaseMethodDeclarationSyntax { ExpressionBody: { } arrow } => arrow.Expression.GetLocation(),
+            _ => _method.Locations.FirstOrDefault() ?? Location.None
+        };
+    }
+
+    /// <summary>
+    /// Emits a goal for each of the method's postconditions where it returns <paramref name="retTerm"/> (null for a
+    /// void method): the parameters are their values on entry, and <c>this</c> is <paramref name="self"/>.
+    /// </summary>
+    private void VerifyEnsures(SmtTypedTerm? retTerm, string gamma, Location retLoc, BlockEnv postEnv, SmtTypedTerm? self)
     {
         foreach (var ens in _currentSpecs.Ensures)
         {
@@ -1353,11 +1430,11 @@ internal sealed partial class CfgSsaLowerer
                 {
                     ensEnv.Vars[kv.Key] = kv.Value;
                 }
-                if (_entryThis is not null)
+                if (self is not null)
                 {
-                    ensEnv.ThisOverride = _entryThis;
+                    ensEnv.ThisOverride = self;
                 }
-                if (ens.LambdaParam is not null)
+                if (ens.LambdaParam is not null && retTerm is not null)
                 {
                     ensEnv.Vars[ens.LambdaParam] = retTerm;
                 }
@@ -1381,7 +1458,7 @@ internal sealed partial class CfgSsaLowerer
                     ens.Because,
                     contractLocation: ens.Location,
                     contractLocationLabel: "The postcondition that failed is declared here:",
-                    resultSmtTerm: retTerm.Term,
+                    resultSmtTerm: retTerm?.Term,
                     goalClauses: clauses);
             }
             catch (ContractLoweringException ex)
@@ -1389,6 +1466,11 @@ internal sealed partial class CfgSsaLowerer
                 _errors.Add((ens.DisplayText, ens.Location, ex.Message));
             }
         }
+    }
+
+    private void VerifyReturnSpecsAndInvariants(SmtTypedTerm retTerm, string gamma, Location retLoc, BlockEnv postEnv)
+    {
+        VerifyEnsures(retTerm, gamma, retLoc, postEnv, _entryThis);
 
         if (VerifiableSymbolHelpers.IsNonDefaultReturn(_method, _nonDefaultImmutableArrays) &&
             _types.TryGetSequenceInfo(retTerm.Type, out _, out var retSeqId, out _, out var retIsImmArr) &&
@@ -1983,13 +2065,21 @@ internal sealed partial class CfgSsaLowerer
                 return LowerWithOperation(withOp, gamma, env, emitObligations, inlineDepth);
 
             case IObjectCreationOperation objCreate:
-                return LowerObjectCreation(objCreate, gamma, env, emitObligations, inlineDepth);
+            {
+                var created = LowerObjectCreation(objCreate, gamma, env, emitObligations, inlineDepth);
+                HavocThisIfPassedByReference(objCreate.Arguments, env);
+                return created;
+            }
 
             case ITupleOperation tuple:
                 return LowerTuple(tuple, gamma, env, emitObligations, inlineDepth);
 
             case IInvocationOperation inv:
-                return LowerInvocation(inv, gamma, env, emitObligations, inlineDepth);
+            {
+                var called = LowerInvocation(inv, gamma, env, emitObligations, inlineDepth);
+                HavocThisIfPassedByReference(inv.Arguments, env);
+                return called;
+            }
 
             case ICollectionExpressionOperation colExpr:
                 return LowerCollectionExpression(colExpr, gamma, env, emitObligations, inlineDepth);
@@ -2864,8 +2954,64 @@ internal sealed partial class CfgSsaLowerer
             args.Add(fieldTerm);
         }
 
-        var constructed = new SmtTypedTerm($"({comp.ConstructorName} {string.Join(" ", args)})", targetType);
-        return BindSsaValue("new_" + SmtTypeSystem.SymbolPart(targetType.Name), constructed);
+        var constructed = BindSsaValue("new_" + SmtTypeSystem.SymbolPart(targetType.Name),
+            new SmtTypedTerm($"({comp.ConstructorName} {string.Join(" ", args)})", targetType));
+        if (emitObligations && objCreate.Initializer is null && objCreate.Constructor is { } calledCtor && ctorArgs.All(a => a is not null))
+        {
+            AssumeConstructorEnsuresAtNew(calledCtor, ctorArgs.Select(a => a!).ToList(), constructed, gamma, objCreate.Syntax.GetLocation());
+        }
+        return constructed;
+    }
+
+    /// <summary>
+    /// At <c>new T(...)</c>: the constructor's postconditions hold of the object it returns (#116). An object
+    /// initializer changes the object after the constructor, so its postconditions are not assumed then.
+    /// </summary>
+    private void AssumeConstructorEnsuresAtNew(IMethodSymbol ctor, IReadOnlyList<SmtTypedTerm> args, SmtTypedTerm built, string gamma, Location loc)
+    {
+        var specs = ExtractMethodSpecs(_compilation, ctor, default);
+        if (specs.Ensures.Count == 0) return;
+
+        var calleeEnv = new BlockEnv();
+        for (var i = 0; i < ctor.Parameters.Length && i < args.Count; i++)
+        {
+            calleeEnv.Vars[ctor.Parameters[i]] = args[i];
+            if (ctor.OriginalDefinition.Parameters.Length == ctor.Parameters.Length)
+                calleeEnv.Vars[ctor.OriginalDefinition.Parameters[i]] = args[i];
+        }
+
+        var requires = new List<string>();
+        foreach (var req in specs.Requires)
+        {
+            if (req.StubMethod is not null)
+            {
+                CrossAssemblyContractCache.BindStubParameters(calleeEnv.Vars, ctor, req.StubMethod, args);
+            }
+        }
+        foreach (var ens in specs.Ensures)
+        {
+            if (ens.StubMethod is not null)
+            {
+                CrossAssemblyContractCache.BindStubParameters(calleeEnv.Vars, ctor, ens.StubMethod, args);
+            }
+        }
+
+        foreach (var req in specs.Requires)
+        {
+            try
+            {
+                var reqTerm = LowerExpression(req.Condition, gamma, calleeEnv, emitObligations: false).Term;
+                requires.Add(req.GuardCondition is null
+                    ? reqTerm
+                    : $"(=> {LowerExpression(req.GuardCondition, gamma, calleeEnv, emitObligations: false).Term} {reqTerm})");
+            }
+            catch (ContractLoweringException)
+            {
+                // Only the context of the vacuity check is weaker without it.
+            }
+        }
+
+        AssumeConstructorEnsures(ctor, specs, calleeEnv, built, requires, gamma, loc, chained: false);
     }
 
     private SmtTypedTerm LowerTuple(ITupleOperation tuple, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
@@ -3491,6 +3637,12 @@ internal sealed partial class CfgSsaLowerer
         if (!implementationCall)
             return definition ?? throw new ContractLoweringException($"Unsupported method call '{method.ContainingType?.Name}.{method.Name}' inside specification.");
 
+        if (method.MethodKind == MethodKind.Constructor && receiver is not null)
+        {
+            // `: this(...)` or `: base(...)`: what the called constructor guarantees about the object holds afterwards.
+            AssumeConstructorEnsures(method, specs, calleeEnv, receiver, calleeRequires, gamma, loc, chained: true);
+        }
+
         if (method.ReturnsVoid)
         {
             return new SmtTypedTerm("0", _compilation.GetSpecialType(SpecialType.System_Int32));
@@ -3562,6 +3714,71 @@ internal sealed partial class CfgSsaLowerer
 
         return retTerm;
     }
+
+    /// <summary>
+    /// Assumes a constructor's postconditions about the object it built, <paramref name="built"/>, as a method call
+    /// assumes its callee's (#116). They were proved where the constructor's body ends (or, for one of another
+    /// assembly, are what its metadata exports). For a <c>: base(...)</c> call, a postcondition that reads a virtual
+    /// member is not assumed: the derived type may override it.
+    /// </summary>
+    private void AssumeConstructorEnsures(
+        IMethodSymbol ctor,
+        MethodSpecs specs,
+        BlockEnv calleeEnv,
+        SmtTypedTerm built,
+        IReadOnlyList<string> calleeRequires,
+        string gamma,
+        Location loc,
+        bool chained)
+    {
+        if (specs.Ensures.Count == 0) return;
+
+        var ensEnv = calleeEnv.Clone();
+        ensEnv.ThisOverride = built;
+        ensEnv.SpecResult = built;
+        var sameType = SymbolEqualityComparer.Default.Equals(ctor.ContainingType, built.Type);
+        foreach (var ens in specs.Ensures)
+        {
+            if (chained && !sameType && ReadsOverridableMember(ens)) continue;
+            if (ens.LambdaParam is not null)
+            {
+                ensEnv.Vars[ens.LambdaParam] = built;
+            }
+
+            try
+            {
+                var effectiveGamma = gamma;
+                if (ens.GuardCondition is not null)
+                {
+                    var guardTerm = LowerExpression(ens.GuardCondition, gamma, ensEnv, emitObligations: false);
+                    effectiveGamma = CombineAnd(gamma, guardTerm.Term);
+                }
+
+                var ensTerm = LowerExpression(ens.BodyExpr, effectiveGamma, ensEnv, emitObligations: false);
+                var ensLoc = ens.Location != Location.None ? ens.Location : loc;
+                var label = $"{ctor.ContainingType?.Name}.{ctor.ContainingType?.Name}: {ens.DisplayText}";
+                _calleeGuarantees.Add(new CalleeGuarantee(
+                    label,
+                    ens.Because,
+                    loc,
+                    ensLoc,
+                    calleeRequires.Aggregate(effectiveGamma, CombineAnd),
+                    ensTerm.Term,
+                    _assertions.Count,
+                    _obligations.Count));
+                AddAssertion($"(=> {effectiveGamma} {ensTerm.Term})", "CalleeEnsures", label, ensLoc, ens.Because, ens.Clause);
+            }
+            catch (ContractLoweringException)
+            {
+                // A postcondition that cannot be lowered here is not assumed, which only weakens what is known.
+            }
+        }
+    }
+
+    private static bool ReadsOverridableMember(EnsuresSpec ens) =>
+        new[] { ens.BodyExpr, ens.GuardCondition }.Where(o => o is not null).SelectMany(o => o!.DescendantsAndSelf()).Any(o =>
+            o is IMemberReferenceOperation { Member: { } m } && (m.IsVirtual || m.IsAbstract || m.IsOverride) ||
+            o is IInvocationOperation { TargetMethod: { } t } && (t.IsVirtual || t.IsAbstract || t.IsOverride));
 
     private bool CanUseHelperBody(IOperation body) =>
         !body.DescendantsAndSelf().Any(op =>
@@ -4040,7 +4257,7 @@ internal sealed partial class CfgSsaLowerer
 
         var mergedEnv = new BlockEnv
         {
-            ThisOverride = edges[0].Env.ThisOverride,
+            ThisOverride = MergeThis(edges),
             SpecResult = edges[0].Env.SpecResult
         };
         foreach (var e in edges)
@@ -4110,10 +4327,98 @@ internal sealed partial class CfgSsaLowerer
         return (gamma, mergedEnv);
     }
 
+    /// <summary>
+    /// The receiver where branches meet. Only a constructor changes it, by storing the fields of the object it builds,
+    /// so the branches can disagree only there (#116).
+    /// </summary>
+    private SmtTypedTerm? MergeThis(List<IncomingEdge> edges)
+    {
+        var first = edges[0].Env.ThisOverride;
+        if (first is null || edges.All(e => e.Env.ThisOverride is { } t && t.Term == first.Term))
+        {
+            return first;
+        }
+
+        var withThis = edges.Where(e => e.Env.ThisOverride is not null).ToList();
+        if (withThis.Count != edges.Count)
+        {
+            return FreshConstructedThis();
+        }
+
+        var iteExpr = withThis[withThis.Count - 1].Env.ThisOverride!.Term;
+        for (var i = withThis.Count - 2; i >= 0; i--)
+        {
+            iteExpr = $"(ite {withThis[i].ReachCond} {withThis[i].Env.ThisOverride!.Term} {iteExpr})";
+        }
+
+        return BindSsaValue("phi_this", new SmtTypedTerm(iteExpr, first.Type));
+    }
+
+    /// <summary>
+    /// A field of the object a constructor builds passed as <c>ref</c> or <c>out</c> can be changed by the callee in
+    /// any way, so nothing is known about the object afterwards (#116).
+    /// </summary>
+    private void HavocThisIfPassedByReference(ImmutableArray<IArgumentOperation> arguments, BlockEnv env)
+    {
+        if (BuildsThis && arguments.Any(WritesThis))
+        {
+            env.ThisOverride = FreshConstructedThis();
+        }
+    }
+
+    /// <summary>True while lowering a constructor: the only member whose body stores the fields of <c>this</c>.</summary>
+    private bool BuildsThis => _method.MethodKind == MethodKind.Constructor && !_method.IsStatic;
+
+    /// <summary>
+    /// The object a constructor builds after a store the model does not follow: any value of its type's shape, with
+    /// none of its rules assumed (#116).
+    /// </summary>
+    private SmtTypedTerm FreshConstructedThis()
+    {
+        var type = _method.ContainingType;
+        var fresh = BindSsaValue("this_unknown", new SmtTypedTerm(_types.GetDefaultTerm(type), type), isFreshFreeSymbol: true);
+        _withoutTypeRules++;
+        try
+        {
+            EmitTypeAssumptions(fresh, _method.Locations.FirstOrDefault() ?? Location.None);
+        }
+        finally
+        {
+            _withoutTypeRules--;
+        }
+
+        return fresh;
+    }
+
     private void AssignTarget(IOperation target, SmtTypedTerm value, BlockEnv env, bool updateCaptureAlias = true)
     {
         switch (target)
         {
+            case IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } when BuildsThis:
+                // `this = ...` in a struct constructor, or a field store below: the object being built changes (#116).
+                env.ThisOverride = value;
+                break;
+            case IMemberReferenceOperation { Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } thisMember
+                when BuildsThis:
+            {
+                RefuseAccessorPrecondition(thisMember);
+                var self = env.ThisOverride ?? _entryThis;
+                if (self is null || !_types.TryGetComposite(self.Type, out var selfComp) || selfComp!.Fields.Count == 0 ||
+                    !selfComp.Fields.Any(f => f.Name == thisMember.Member.Name))
+                {
+                    // A member that is not a stored field runs accessor code the model does not follow, so nothing is
+                    // known about the object afterwards.
+                    env.ThisOverride = FreshConstructedThis();
+                    break;
+                }
+
+                var selfFields = selfComp.Fields.Select(f => f.Name == thisMember.Member.Name
+                    ? _translator.ConvertTo(value, f.Type).Term
+                    : $"({f.AccessorName} {self.Term})");
+                env.ThisOverride = BindSsaValue("upd_" + SmtTypeSystem.SymbolPart(thisMember.Member.Name),
+                    new SmtTypedTerm($"({selfComp.ConstructorName} {string.Join(" ", selfFields)})", self.Type));
+                break;
+            }
             case ILocalReferenceOperation lr:
                 env.Vars[lr.Local] = _translator.ConvertTo(value, lr.Local.Type);
                 break;
@@ -5216,6 +5521,24 @@ internal sealed partial class CfgSsaLowerer
             }
         }
         return set;
+    }
+
+    /// <summary>A store into the object a constructor builds: an assignment to <c>this</c> or to one of its members.</summary>
+    private static bool WritesThis(IOperation op)
+    {
+        var target = op switch
+        {
+            ISimpleAssignmentOperation sa => sa.Target,
+            ICompoundAssignmentOperation ca => ca.Target,
+            ICoalesceAssignmentOperation co => co.Target,
+            IIncrementOrDecrementOperation inc => inc.Target,
+            IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out } arg => arg.Value,
+            IDeconstructionAssignmentOperation da => da.Target,
+            _ => null
+        };
+        return target is not null && target.DescendantsAndSelf().Any(t =>
+            t is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } &&
+            (t.Parent is IMemberReferenceOperation || ReferenceEquals(t, target)));
     }
 
     private static void AddAssignedSym(IOperation target, Dictionary<CaptureId, ISymbol> captureAliases, HashSet<ISymbol> set)

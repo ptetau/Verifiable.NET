@@ -506,8 +506,9 @@ public sealed class ContractMetadataGenerator : IIncrementalGenerator
                             TreeImplies(model, arg0, arg1!)));
                     }
                 }
-                else if (target.Name is "Ensures" or "EnsuresWhen" && !method.ReturnsVoid)
+                else if (target.Name is "Ensures" or "EnsuresWhen" && (!method.ReturnsVoid || isConstructor))
                 {
+                    // A constructor's postconditions are about the object it built: `this` and the result (#116).
                     var predArg = isWhen ? arg1! : arg0;
                     ExpressionSyntax? ensExpr = null;
                     IParameterSymbol? lambdaParam = null;

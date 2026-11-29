@@ -593,7 +593,9 @@ internal sealed class CrossAssemblyContractCache
                 return false;
             }
 
-            if (kind == "Ensures" && method.ReturnsVoid)
+            // A constructor's postconditions are about the object it built, which is also its result (#116).
+            var isConstructor = method.MethodKind == MethodKind.Constructor;
+            if (kind == "Ensures" && method.ReturnsVoid && !isConstructor)
             {
                 return false;
             }
@@ -616,7 +618,7 @@ internal sealed class CrossAssemblyContractCache
 
             if (kind == "Ensures")
             {
-                parameters.Add($"{method.ReturnType.ToDisplayString(StubTypeFormat)} {ResultPlaceholder}");
+                parameters.Add($"{(isConstructor ? method.ContainingType : method.ReturnType).ToDisplayString(StubTypeFormat)} {ResultPlaceholder}");
             }
 
             sb.Append("    internal static ")
