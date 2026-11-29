@@ -1,0 +1,195 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Diagnostics;
+using Verifiable.Core;
+
+namespace Verifiable.Analyzers.Smt;
+
+/// <summary>What Z3 said about a type's rules: can some value satisfy them all, and if not, which rules clash.</summary>
+internal sealed record TypeRuleOutcome(SmtStatus Status, IReadOnlyList<string> Conflict);
+
+/// <summary>
+/// Checks, once per type and compilation, that some value satisfies all the rules a type declares (<c>IsValid</c> of a
+/// <c>[TypeAlias]</c> or <c>[Refined]</c> type, its <c>[Invariant]</c> members, and the rules of its fields' types).
+/// If none does, every proof that assumes a value of the type passes for nothing (#79). Reported as <c>VER105</c> at the
+/// type, or <c>VER106</c> when Z3 cannot decide.
+/// </summary>
+internal sealed class TypeRuleChecks
+{
+    /// <summary>How deep <see cref="CoversMethod"/> looks through field types.</summary>
+    private const int MaxFieldDepth = 3;
+
+    private readonly Compilation _compilation;
+    private readonly IReadOnlyList<string>? _scope;
+    private readonly bool _closedEnums;
+    private readonly bool _nonDefaultImmutableArrays;
+    private readonly string? _z3Path;
+    private readonly ConcurrentDictionary<ITypeSymbol, Lazy<TypeRuleOutcome?>> _outcomes = new(SymbolEqualityComparer.Default);
+
+    public TypeRuleChecks(Compilation compilation, IReadOnlyList<string>? scope, bool closedEnums, bool nonDefaultImmutableArrays, string? z3Path)
+    {
+        _compilation = compilation;
+        _scope = scope;
+        _closedEnums = closedEnums;
+        _nonDefaultImmutableArrays = nonDefaultImmutableArrays;
+        _z3Path = z3Path;
+    }
+
+    /// <summary>
+    /// Whether the type is checked here: declared in this compilation's own source, it declares rules of its own, and
+    /// it is neither <c>[Unverifiable]</c> nor only a <c>[VerifiableCandidate]</c>. A type's rules are assumed by every
+    /// <c>[Verifiable]</c> method that uses it, so a type need not be <c>[Verifiable]</c> itself to be checked.
+    /// </summary>
+    public bool IsChecked(INamedTypeSymbol type)
+    {
+        if (!SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, _compilation.Assembly) ||
+            type.IsImplicitlyDeclared ||
+            !type.Locations.Any(IsAuthorSource) ||
+            !DeclaresRules(type) ||
+            OptedOut(type))
+        {
+            return false;
+        }
+
+        return _scope is null || _scope.Contains(type.Name) ||
+               _scope.Contains(type.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat));
+    }
+
+    /// <summary>The outcome of the type's check, or <see langword="null"/> when it is not checked.</summary>
+    public TypeRuleOutcome? Outcome(INamedTypeSymbol type) =>
+        IsChecked(type) ? _outcomes.GetOrAdd(type, t => new Lazy<TypeRuleOutcome?>(() => Compute((INamedTypeSymbol)t))).Value : null;
+
+    /// <summary>
+    /// Whether the method's contradiction is already reported at a type: its receiver's or a parameter's type, or a field
+    /// type inside one, admits no value. Only a <c>[Verifiable]</c> type counts: the suppression audit (VER107) watches
+    /// the files of <c>[Verifiable]</c> code, so a report at any other type could be switched off unseen, and the
+    /// methods that rely on it are then reported as well.
+    /// </summary>
+    public bool CoversMethod(IMethodSymbol method)
+    {
+        var visited = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+        if (!method.IsStatic && method.ContainingType is { } receiver && Covers(receiver, 0, visited)) return true;
+        return method.Parameters.Any(p => Covers(p.Type, 0, visited));
+    }
+
+    /// <summary>Reports <c>VER105</c> / <c>VER106</c> at a type whose rules admit no value (or that Z3 cannot decide).</summary>
+    public void Report(SymbolAnalysisContext ctx)
+    {
+        if (ctx.Symbol is not INamedTypeSymbol type || Outcome(type) is not { } outcome) return;
+
+        var location = type.Locations.FirstOrDefault(IsAuthorSource) ?? Location.None;
+        var display = type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
+        if (ProofKernel.PremisesContradict(outcome.Status))
+        {
+            // A field whose type admits no value is reported at that type; the types built from it are not reported again.
+            if (FieldTypes(type).Any(f => f is INamedTypeSymbol nf && !SymbolEqualityComparer.Default.Equals(nf, type) &&
+                                          Outcome(nf) is { Status: SmtStatus.Unsat }))
+            {
+                return;
+            }
+
+            var conflict = outcome.Conflict.Count > 0
+                ? "These rules cannot all hold at once:\n    - " + string.Join("\n    - ", outcome.Conflict)
+                : "Z3 could not narrow the conflict down to named rules.";
+            var elm = ElmDiagnosticFormatter.Format(
+                "CONTRADICTORY PREMISES",
+                location,
+                $"No value of `{display}` satisfies all its rules, so every proof that assumes one, true or false, passes for nothing. Those proofs have been rejected.",
+                explanation: conflict,
+                fixHint: "Fix: Correct the conflicting rules (`IsValid` of a `[TypeAlias<T>]` / `[Refined<T>]` type, its `[Invariant]` members, or the rules of its fields' types) so that at least one value satisfies them all.",
+                summary: $"No value of {display} satisfies all its rules, so proofs about it are vacuous" +
+                         (outcome.Conflict.Count > 0 ? ": " + OneLine(string.Join("; ", outcome.Conflict)) : "."));
+            ctx.ReportDiagnostic(Diagnostic.Create(VerifiableDescriptors.ContradictoryPremises, location, elm));
+        }
+        else if (outcome.Status != SmtStatus.SolverUnavailable && VacuityKernel.CheckUndecided(outcome.Status))
+        {
+            var elm = ElmDiagnosticFormatter.Format(
+                "VACUITY CHECK UNDECIDED",
+                location,
+                $"Z3 could not decide, within its fixed work budget, whether any value of `{display}` satisfies all its rules. If none does, every proof that assumes one is vacuous.",
+                fixHint: "Fix: Simplify the type's rules (`IsValid`, `[Invariant]`), especially non-linear arithmetic and quantifiers.",
+                summary: $"Could not check that some value of {display} satisfies all its rules, so proofs about it may be vacuous: simplify its rules.");
+            ctx.ReportDiagnostic(Diagnostic.Create(VerifiableDescriptors.VacuityCheckUndecided, location, elm));
+        }
+    }
+
+    private bool Covers(ITypeSymbol type, int depth, HashSet<ITypeSymbol> visited)
+    {
+        if (type is INamedTypeSymbol { IsGenericType: true } nullable &&
+            nullable.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
+        {
+            type = nullable.TypeArguments[0];
+        }
+
+        if (depth > MaxFieldDepth || type is not INamedTypeSymbol named || !visited.Add(named)) return false;
+        if (VerifiableSymbolHelpers.GetScope(named) == VerificationScope.Verifiable &&
+            Outcome(named) is { Status: SmtStatus.Unsat })
+        {
+            return true;
+        }
+
+        return FieldTypes(named).Any(f => Covers(f, depth + 1, visited));
+    }
+
+    private TypeRuleOutcome? Compute(INamedTypeSymbol type)
+    {
+        var anchor = type.GetMembers().OfType<IMethodSymbol>()
+                         .FirstOrDefault(m => m.MethodKind is MethodKind.Ordinary or MethodKind.PropertyGet) ??
+                     type.InstanceConstructors.FirstOrDefault();
+        if (anchor is null) return null;
+
+        var location = type.Locations.FirstOrDefault(IsAuthorSource) ?? Location.None;
+        var sourceFile = location.SourceTree?.FilePath;
+        try
+        {
+            var lowerer = new CfgSsaLowerer(_compilation, anchor, closedEnums: _closedEnums, nonDefaultImmutableArrays: _nonDefaultImmutableArrays);
+            var script = lowerer.TypeRulePremises(type, location, out var userRules);
+
+            // A rule that cannot be translated is reported where it is used (VER101); nothing is said about it here.
+            if (userRules == 0 || lowerer.Errors.Count > 0) return null;
+
+            var status = VerifiableSmtAnalyzer.RunPremiseCheck(script, _z3Path, sourceFile);
+            if (status != SmtStatus.Unsat) return new TypeRuleOutcome(status, Array.Empty<string>());
+
+            var tracking = new CfgSsaLowerer(_compilation, anchor, trackProofPremises: true, closedEnums: _closedEnums, nonDefaultImmutableArrays: _nonDefaultImmutableArrays);
+            var named = tracking.TypeRulePremises(type, location, out _);
+            return new TypeRuleOutcome(status, VerifiableSmtAnalyzer.ExplainConflict(named, tracking.Premises, _z3Path, sourceFile));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // A type the SMT model does not cover is not checked here; methods using it are checked as usual.
+            return null;
+        }
+    }
+
+    /// <summary>A type declares rules when it is a <c>[TypeAlias]</c> / <c>[Refined]</c> type with <c>IsValid</c>, or declares an <c>[Invariant]</c>.</summary>
+    private static bool DeclaresRules(INamedTypeSymbol type) =>
+        SmtTypeSystem.TryGetIsValidMethod(type, out _) ||
+        SmtTypeSystem.GetInvariantMembers(type).Any(m => SymbolEqualityComparer.Default.Equals(m.ContainingType, type));
+
+    private static bool OptedOut(ISymbol symbol)
+    {
+        for (var cur = symbol; cur is not null and not INamespaceSymbol; cur = cur.ContainingSymbol)
+        {
+            if (VerifiableSymbolHelpers.HasAttribute(cur, VerifiableSymbolHelpers.UnverifiableAttr) ||
+                VerifiableSymbolHelpers.HasAttribute(cur, VerifiableSymbolHelpers.VerifiableCandidateAttr))
+            {
+                return true;
+            }
+        }
+
+        return VerifiableSymbolHelpers.GetScope(symbol) == VerificationScope.Candidate;
+    }
+
+    private static bool IsAuthorSource(Location location) =>
+        location.IsInSource &&
+        !(location.SourceTree?.FilePath ?? string.Empty).EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase);
+
+    private static IEnumerable<ITypeSymbol> FieldTypes(INamedTypeSymbol type) =>
+        type.GetMembers().OfType<IFieldSymbol>().Where(f => !f.IsStatic && !f.IsConst).Select(f => f.Type);
+
+    private static string OneLine(string text) => string.Join(" ", text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim()));
+}

@@ -74,6 +74,12 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
                 msbuildAllowMissingZ3 == "1" || string.Equals(msbuildAllowMissingZ3, "true", StringComparison.OrdinalIgnoreCase);
 
             var reportedUnavailable = 0;
+            var typeChecks = new TypeRuleChecks(compilationCtx.Compilation, scope, closedEnums, globalNonDefaultImmArr, msbuildZ3Path);
+
+            // A type whose own rules admit no value: every proof that assumes one passes for nothing (#79).
+            compilationCtx.RegisterSymbolAction(
+                symCtx => typeChecks.Report(symCtx),
+                SymbolKind.NamedType);
 
             compilationCtx.RegisterOperationBlockAction(opCtx =>
             {
@@ -109,13 +115,6 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
                     opCtx.ReportDiagnostic(OverrideOfContractedMethodError(method, contractedBase));
                 }
 
-                // A body with a Spec.Hole is not written yet, so there is nothing to prove: no obligation is checked and
-                // nothing is reported proved. VER408 (HoleAnalyzer) fails the build for it.
-                if (HoleCatalog.ContainsHole(opCtx.OperationBlocks))
-                {
-                    return;
-                }
-
                 var sourceTree = opCtx.OperationBlocks.FirstOrDefault()?.Syntax.SyntaxTree;
                 var nonDefaultImmArr = globalNonDefaultImmArr;
                 if (sourceTree is not null &&
@@ -125,6 +124,15 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
                 {
                     nonDefaultImmArr =
                         treeNonDefault == "1" || string.Equals(treeNonDefault, "true", StringComparison.OrdinalIgnoreCase);
+                }
+
+                // A body with a Spec.Hole is not written yet, so there is nothing to prove: no obligation is checked and
+                // nothing is reported proved. VER408 (HoleAnalyzer) fails the build for it. Its contract is still checked
+                // for being possible to meet, before anyone tries to fill the hole (#79).
+                if (HoleCatalog.ContainsHole(opCtx.OperationBlocks))
+                {
+                    CheckEntryOnly(opCtx, method, closedEnums, nonDefaultImmArr, msbuildZ3Path, sourceTree?.FilePath, typeChecks);
+                    return;
                 }
 
                 // Every [Verifiable] method is lowered. Only what lowering finds decides whether it is checked.
@@ -167,6 +175,9 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
                         HasKnownObligationSource(opCtx.Compilation, method, opCtx.OperationBlocks, closedEnums, nonDefaultImmArr));
                 if (selection == MethodCheck.NothingToProve)
                 {
+                    // Nothing is proved, but preconditions no input can meet still mean the method can never be called (#79).
+                    new VacuityCheck(opCtx, method, closedEnums, nonDefaultImmArr, msbuildZ3Path, sourceTree?.FilePath, typeChecks)
+                        .CheckEntry(lowerer);
                     return;
                 }
 
@@ -306,7 +317,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
                 // A refuted goal shows its own premises are satisfiable, which settles it only if it saw all of them.
                 if (allObligations.Count > 0)
                 {
-                    var vacuity = new VacuityCheck(opCtx, method, closedEnums, nonDefaultImmArr, msbuildZ3Path, sourceTree?.FilePath);
+                    var vacuity = new VacuityCheck(opCtx, method, closedEnums, nonDefaultImmArr, msbuildZ3Path, sourceTree?.FilePath, typeChecks);
                     var allPremises = allObligations.OrderByDescending(o => o.ScriptPreamble.Length).First().ScriptPreamble;
                     var premises = longestRefutedPreamble < allPremises.Length
                         ? vacuity.Run(allPremises)
@@ -314,7 +325,8 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
 
                     if (ProofKernel.PremisesContradict(premises))
                     {
-                        vacuity.ReportContradictoryPremises();
+                        // A parameter type with no valid value is reported once, at the type, not at every method using it.
+                        if (!vacuity.CoveredByTypeReport) vacuity.ReportContradictoryPremises();
                     }
                     else if (VacuityKernel.CheckUndecided(premises))
                     {
@@ -330,6 +342,38 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
                 }
             });
         });
+    }
+
+    /// <summary>
+    /// The entry check of <see cref="VacuityCheck.CheckEntry"/> for a method whose body is not lowered (a <c>Spec.Hole</c>).
+    /// </summary>
+    private static void CheckEntryOnly(
+        OperationBlockAnalysisContext opCtx,
+        IMethodSymbol method,
+        bool closedEnums,
+        bool nonDefaultImmArr,
+        string? z3Path,
+        string? sourceFilePath,
+        TypeRuleChecks typeChecks)
+    {
+        var body = opCtx.OperationBlocks.FirstOrDefault(b => b is IBlockOperation or IMethodBodyOperation or IConstructorBodyOperation);
+        if (body is null) return;
+
+        var lowerer = new CfgSsaLowerer(opCtx.Compilation, method, closedEnums: closedEnums, nonDefaultImmutableArrays: nonDefaultImmArr);
+        try
+        {
+            var outcome = lowerer.LowerEntry(opCtx.GetControlFlowGraph(body), opCtx.OperationBlocks);
+
+            // A contract that cannot be translated is reported elsewhere (VER101 once the hole is filled); a partial
+            // premise set is not checked here.
+            if (outcome.Errors.Count > 0) return;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return;
+        }
+
+        new VacuityCheck(opCtx, method, closedEnums, nonDefaultImmArr, z3Path, sourceFilePath, typeChecks).CheckEntry(lowerer);
     }
 
     /// <summary>
@@ -407,7 +451,8 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
         bool closedEnums,
         bool nonDefaultImmArr,
         string? msbuildZ3Path,
-        string? sourceFilePath)
+        string? sourceFilePath,
+        TypeRuleChecks? typeChecks = null)
     {
         private CfgSsaLowerer? _tracking;
         private List<ProofObligation>? _trackedObligations;
@@ -418,20 +463,36 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
         public List<string> Undecided { get; } = new();
 
         /// <summary>Runs one premise check with the short timeout. Undecided scripts are remembered and not retried.</summary>
-        public SmtStatus Run(string script)
-        {
-            var key = Z3SolverRunner.ComputeSha256(script);
-            if (UndecidedPremiseChecks.ContainsKey(key)) return SmtStatus.Unknown;
+        public SmtStatus Run(string script) => RunPremiseCheck(script, msbuildZ3Path, sourceFilePath);
 
-            // The option sets a work budget only; it adds no assertion, so it cannot change sat or unsat.
-            var budgeted = $"(set-option :rlimit {PremiseCheckResourceLimit})\n" + script;
-            var status = Z3SolverRunner.Execute(budgeted, msbuildZ3Path, sourceFilePath, timeoutMs: PremiseCheckTimeoutMs).Status;
-            if (VacuityKernel.CheckUndecided(status))
+        /// <summary>
+        /// Whether a type whose rules admit no value already reports this method's contradiction (at the type), so the
+        /// method is not reported again.
+        /// </summary>
+        public bool CoveredByTypeReport => typeChecks is not null && typeChecks.CoversMethod(method);
+
+        /// <summary>
+        /// Checks that the method can be called at all: its preconditions together with the rules of its receiver's and
+        /// parameters' types (<c>VER105</c>, or <c>VER106</c> when Z3 cannot decide). Used where the main check does
+        /// not run: a method with nothing to prove, and a method whose body is a <c>Spec.Hole</c>.
+        /// </summary>
+        public void CheckEntry(CfgSsaLowerer lowerer)
+        {
+            // Only rules someone wrote can clash; the built-in facts about int ranges, strings and collections cannot.
+            if (lowerer.EntryUserRuleCount == 0) return;
+
+            var status = Run(lowerer.PremisePrefix(lowerer.EntryAssertionCount));
+            if (status == SmtStatus.SolverUnavailable) return;
+            if (ProofKernel.PremisesContradict(status))
             {
-                UndecidedPremiseChecks.TryAdd(key, 0);
+                if (!CoveredByTypeReport) ReportContradictoryPremises(entryOnly: true);
+            }
+            else if (VacuityKernel.CheckUndecided(status))
+            {
+                Undecided.Add("whether the method's preconditions and the rules of its parameter types can all hold at once");
             }
 
-            return status;
+            ReportUndecided();
         }
 
         /// <summary>
@@ -469,14 +530,25 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
             }
         }
 
-        public void ReportContradictoryPremises()
+        public void ReportContradictoryPremises(bool entryOnly = false)
         {
             var lines = new List<string>();
-            var obligations = TrackedObligations();
-            if (obligations.Count > 0)
+            if (entryOnly)
             {
-                var namedPremises = obligations.OrderByDescending(o => o.ScriptPreamble.Length).First().ScriptPreamble;
-                lines.AddRange(ExplainConflict(namedPremises));
+                var tracking = TrackedEntry();
+                if (tracking is not null)
+                {
+                    lines.AddRange(ExplainConflict(tracking.PremisePrefix(tracking.EntryAssertionCount)));
+                }
+            }
+            else
+            {
+                var obligations = TrackedObligations();
+                if (obligations.Count > 0)
+                {
+                    var namedPremises = obligations.OrderByDescending(o => o.ScriptPreamble.Length).First().ScriptPreamble;
+                    lines.AddRange(ExplainConflict(namedPremises));
+                }
             }
 
             var loc = method.Locations.FirstOrDefault() ?? Location.None;
@@ -486,7 +558,9 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
             var elm = ElmDiagnosticFormatter.Format(
                 "CONTRADICTORY PREMISES",
                 loc,
-                $"No input satisfies the assumptions of `{Display}`, so Z3 would \"prove\" any contract here, true or false. Its proofs have been rejected.",
+                entryOnly
+                    ? $"No input satisfies the preconditions of `{Display}` together with the rules of its parameter types, so it can never be called, and any proof about it, true or false, would pass for nothing."
+                    : $"No input satisfies the assumptions of `{Display}`, so Z3 would \"prove\" any contract here, true or false. Its proofs have been rejected.",
                 explanation: conflict,
                 fixHint: "Fix: Correct the conflicting rules (`Spec.Requires`, `[Invariant]`, `[TypeAlias<T>]`, or a callee's `Spec.Ensures` / `[PureAxiom]`) so that at least one input satisfies them all. Only the `Spec.Requires` calls at the top of a method count as entry preconditions.",
                 summary: $"Premises of {Display} contradict each other, so its proofs are vacuous" +
@@ -541,6 +615,22 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
             opCtx.ReportDiagnostic(Diagnostic.Create(VerifiableDescriptors.VacuityCheckUndecided, loc, elm));
         }
 
+        /// <summary>Lowers the method's entry again with named premises, so an unsat core can say which assumptions clash.</summary>
+        private CfgSsaLowerer? TrackedEntry()
+        {
+            var body = opCtx.OperationBlocks.FirstOrDefault(b => b is IBlockOperation or IMethodBodyOperation or IConstructorBodyOperation);
+            if (body is null) return null;
+
+            _tracking = new CfgSsaLowerer(
+                opCtx.Compilation,
+                method,
+                trackProofPremises: true,
+                closedEnums: closedEnums,
+                nonDefaultImmutableArrays: nonDefaultImmArr);
+            _tracking.LowerEntry(opCtx.GetControlFlowGraph(body), opCtx.OperationBlocks);
+            return _tracking;
+        }
+
         /// <summary>Lowers the method again with named premises, so an unsat core can say which assumptions clash.</summary>
         private List<ProofObligation> TrackedObligations()
         {
@@ -565,27 +655,56 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
         }
 
         /// <summary>Names the assumptions in the unsat core of a script of named premises.</summary>
-        private List<string> ExplainConflict(string namedScript)
+        private List<string> ExplainConflict(string namedScript) =>
+            VerifiableSmtAnalyzer.ExplainConflict(namedScript, _tracking!.Premises, msbuildZ3Path, sourceFilePath);
+    }
+
+    /// <summary>Runs one premise check with the short timeout. Undecided scripts are remembered and not retried.</summary>
+    internal static SmtStatus RunPremiseCheck(string script, string? msbuildZ3Path, string? sourceFilePath)
+    {
+        var key = Z3SolverRunner.ComputeSha256(script);
+        if (UndecidedPremiseChecks.ContainsKey(key)) return SmtStatus.Unknown;
+
+        // The option sets a work budget only; it adds no assertion, so it cannot change sat or unsat.
+        var budgeted = $"(set-option :rlimit {PremiseCheckResourceLimit})\n" + script;
+        var status = Z3SolverRunner.Execute(budgeted, msbuildZ3Path, sourceFilePath, timeoutMs: PremiseCheckTimeoutMs).Status;
+        if (status != SmtStatus.SolverUnavailable && VacuityKernel.CheckUndecided(status))
         {
-            var lines = new List<string>();
-            var core = Z3SolverRunner.ExecuteWithUnsatCore(namedScript, msbuildZ3Path, sourceFilePath);
-            if (core.Status != SmtStatus.Unsat) return lines;
-
-            var byId = _tracking!.Premises.ToDictionary(p => p.Id, StringComparer.Ordinal);
-            foreach (var id in core.UnsatCore)
-            {
-                if (!byId.TryGetValue(id, out var premise) || premise.Kind == "SsaBinding") continue;
-                var where = premise.FilePath is null
-                    ? string.Empty
-                    : $" ({System.IO.Path.GetFileName(premise.FilePath)}:{premise.Line})";
-                var why = string.IsNullOrWhiteSpace(premise.Reason) || premise.Label.Contains(premise.Reason!.Trim())
-                    ? string.Empty
-                    : $" — {premise.Reason!.Trim()}";
-                lines.Add($"{premise.Kind}: {premise.Label}{where}{why}");
-            }
-
-            return lines;
+            UndecidedPremiseChecks.TryAdd(key, 0);
         }
+
+        return status;
+    }
+
+    /// <summary>
+    /// Names the assumptions in the unsat core of a script of named premises, one line each: the kind of rule, the rule,
+    /// its clause ID (<c>clause:</c> on a <c>Spec</c> call, <c>Clause =</c> on an attribute), where it is written, and why.
+    /// </summary>
+    internal static List<string> ExplainConflict(
+        string namedScript,
+        IReadOnlyList<NamedPremise> premises,
+        string? msbuildZ3Path,
+        string? sourceFilePath)
+    {
+        var lines = new List<string>();
+        var core = Z3SolverRunner.ExecuteWithUnsatCore(namedScript, msbuildZ3Path, sourceFilePath);
+        if (core.Status != SmtStatus.Unsat) return lines;
+
+        var byId = premises.ToDictionary(p => p.Id, StringComparer.Ordinal);
+        foreach (var id in core.UnsatCore)
+        {
+            if (!byId.TryGetValue(id, out var premise) || premise.Kind == "SsaBinding") continue;
+            var clause = premise.Clause is null ? string.Empty : $" [clause {premise.Clause}]";
+            var where = premise.FilePath is null
+                ? string.Empty
+                : $" ({System.IO.Path.GetFileName(premise.FilePath)}:{premise.Line})";
+            var why = string.IsNullOrWhiteSpace(premise.Reason) || premise.Label.Contains(premise.Reason!.Trim())
+                ? string.Empty
+                : $" — {premise.Reason!.Trim()}";
+            lines.Add($"{premise.Kind}: {premise.Label}{clause}{where}{why}");
+        }
+
+        return lines;
     }
 
     internal static string BuildQueryScript(ProofObligation ob) =>
