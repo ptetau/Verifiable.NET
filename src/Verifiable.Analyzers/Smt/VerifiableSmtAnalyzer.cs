@@ -972,7 +972,6 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
                 if (op is IInvocationOperation inv)
                 {
                     var ct = inv.TargetMethod.ContainingType;
-                    var ctOrig = ct?.OriginalDefinition.ToDisplayString();
 
                     if (ct?.ToDisplayString() == VerifiableSymbolHelpers.SpecTypeName)
                     {
@@ -997,78 +996,43 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
                         return true;
                     }
 
-                    if (inv.TargetMethod.Name == "Add" &&
-                        ctOrig == "System.Collections.Immutable.ImmutableDictionary<TKey, TValue>")
-                    {
-                        return true;
-                    }
-
-                    if (ctOrig == "System.Collections.Immutable.ImmutableArray<T>" &&
-                        inv.TargetMethod.Name is "Add" or "SetItem" or "RemoveAt" or "Insert")
-                    {
-                        return true;
-                    }
-
-                    if (ctOrig == "System.Collections.Immutable.ImmutableList<T>" &&
-                        inv.TargetMethod.Name is "SetItem" or "RemoveAt" or "Insert")
-                    {
-                        return true;
-                    }
-
-                    if (ctOrig is "System.Linq.Enumerable" or "System.Linq.ImmutableArrayExtensions")
-                    {
-                        return true;
-                    }
-
-                    if (ctOrig == "System.Text.RegularExpressions.Regex" && inv.TargetMethod.Name == "IsMatch")
-                    {
-                        return true;
-                    }
-
-                    if (ct?.SpecialType == SpecialType.System_String &&
-                        !inv.TargetMethod.IsStatic &&
-                        inv.TargetMethod.Name is "Trim" or "Contains" or "StartsWith" or "EndsWith")
-                    {
-                        return true;
-                    }
-
-                    if (CalendarArithmetic.IsTrustedCalendarMethod(inv.TargetMethod))
+                    if (CanThrow(inv.TargetMethod))
                     {
                         return true;
                     }
                 }
 
-                if (op is IBinaryOperation bin &&
-                    (CalendarArithmetic.Classify(bin.LeftOperand.Type) != CalendarTypeKind.None ||
-                     CalendarArithmetic.Classify(bin.RightOperand.Type) != CalendarTypeKind.None) &&
-                    bin.OperatorKind is BinaryOperatorKind.Add or BinaryOperatorKind.Subtract)
+                // A framework operator or conversion that can throw (DateTime + TimeSpan, decimal / decimal, (int)decimal).
+                if (op switch
+                    {
+                        IBinaryOperation binOp => binOp.OperatorMethod,
+                        IUnaryOperation unOp => unOp.OperatorMethod,
+                        IConversionOperation convOp2 => convOp2.OperatorMethod,
+                        ICompoundAssignmentOperation compound => compound.OperatorMethod,
+                        IIncrementOrDecrementOperation incDec => incDec.OperatorMethod,
+                        IObjectCreationOperation creation => creation.Constructor,
+                        _ => null
+                    } is { } operatorMethod && CanThrow(operatorMethod))
                 {
                     return true;
                 }
 
-                if (op is IUnaryOperation { OperatorKind: UnaryOperatorKind.Minus } un &&
-                    CalendarArithmetic.Classify(un.Operand.Type) == CalendarTypeKind.TimeSpan)
+                if (op is IPropertyReferenceOperation pr && (pr.Property.IsIndexer || CanThrow(pr.Property)))
                 {
                     return true;
-                }
-
-                if (op is IPropertyReferenceOperation pr)
-                {
-                    if (pr.Property.IsIndexer)
-                    {
-                        return true;
-                    }
-                    if (pr.Instance?.Type?.OriginalDefinition.ToDisplayString() == "System.Collections.Immutable.ImmutableArray<T>" &&
-                        pr.Property.Name is "Length" or "Count" or "IsEmpty")
-                    {
-                        return true;
-                    }
                 }
             }
         }
 
         return false;
     }
+
+    /// <summary>
+    /// A framework member the manifest says can throw (its throws carry the obligations the lowerer emits), or one it does
+    /// not list, which the gatekeeper refuses anyway (#131). The manifest, not a list of names, decides.
+    /// </summary>
+    private static bool CanThrow(ISymbol member) =>
+        Bcl.BclTrust.IsFrameworkMember(member) && (Bcl.BclManifest.Find(member) is not { } entry || entry.Throws.Length > 0);
 
     // Syntax only: this is a severity hint, so a name match is close enough.
     private static bool ConstructorHasSpecRequires(IMethodSymbol ctor) =>

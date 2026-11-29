@@ -47,6 +47,7 @@ internal static class BclMemberProbe
         "System.Math", "System.MathF", "System.Guid", "System.DateOnly", "System.TimeOnly", "System.DateTime",
         "System.DateTimeOffset", "System.TimeSpan", "System.Nullable", "System.Nullable`1",
         "System.ValueTuple", "System.ValueTuple`1", "System.ValueTuple`2", "System.ValueTuple`3",
+        "System.ValueTuple`4", "System.ValueTuple`5", "System.ValueTuple`6", "System.ValueTuple`7",
         "System.Collections.Generic.KeyValuePair", "System.Collections.Generic.KeyValuePair`2",
         "System.Collections.Generic.CollectionExtensions",
         "System.IComparable", "System.IComparable`1", "System.IEquatable`1",
@@ -63,7 +64,14 @@ internal static class BclMemberProbe
 
     private const int ChunkSize = 500;
 
-    public static IReadOnlyList<Result> Run()
+    public static IReadOnlyList<Result> Run() => Run(specification: false);
+
+    /// <summary>
+    /// With <paramref name="specification"/>, each call is made inside <c>Spec.Requires(Use(call))</c> instead, and only the
+    /// gatekeeper's verdict is measured (the lowerer and generator columns are <c>-</c>): what a specification may use. A
+    /// member whose probe is not an expression (a void call, <c>x++</c>) is <c>unprobed</c> there.
+    /// </summary>
+    public static IReadOnlyList<Result> Run(bool specification)
     {
         var refs = LoadReferences();
         var baseCompilation = CSharpCompilation.Create("BclTypes", references: refs,
@@ -89,7 +97,7 @@ internal static class BclMemberProbe
             var failed = new List<Attempt>();
             foreach (var chunk in pending.Chunk(ChunkSize))
             {
-                RunChunk(baseCompilation, refs, chunk, round, results, failed);
+                RunChunk(baseCompilation, refs, chunk, round, results, failed, specification);
             }
 
             pending = failed.Select(a => a with { MethodCandidate = round + 1 }).ToList();
@@ -481,7 +489,7 @@ internal static class BclMemberProbe
     private static string Escape(string name) =>
         SyntaxFacts.GetKeywordKind(name) != SyntaxKind.None || SyntaxFacts.GetContextualKeywordKind(name) != SyntaxKind.None ? "@" + name : name;
 
-    private static string? Literal(ITypeSymbol type) => type.SpecialType switch
+    private static string? Literal(ITypeSymbol type) => type.TypeKind == TypeKind.Enum ? $"default({Show(type)})" : type.SpecialType switch
     {
         SpecialType.System_Int32 => "1",
         SpecialType.System_Int64 => "1L",
@@ -518,12 +526,19 @@ internal static class BclMemberProbe
         Attempt[] chunk,
         int round,
         Dictionary<string, Result> results,
-        List<Attempt> failed)
+        List<Attempt> failed,
+        bool specification)
     {
         var probes = new List<(Probe Probe, int Line)>();
         var source = new StringBuilder();
         source.Append("#nullable enable\nusing System.Collections.Generic;\nusing System.Collections.Immutable;\nusing System.Linq;\nusing Verifiable.Contracts;\n[Verifiable]\npublic static class Probes\n{\n");
         var line = 8; // zero-based line of the next text
+        if (specification)
+        {
+            source.Append("public static bool Use<T>(T value) => true;\n");
+            line++;
+        }
+
         var signatures = new Dictionary<string, int>(StringComparer.Ordinal);
         var baselines = new List<(string Signature, int Line)>();
 
@@ -537,6 +552,13 @@ internal static class BclMemberProbe
             catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
             {
                 probe = null;
+            }
+
+            if (probe is not null && specification)
+            {
+                probe = SpecificationBody(probe.Body) is { } specBody
+                    ? probe with { Body = specBody, ConstBody = probe.ConstBody is null ? null : SpecificationBody(probe.ConstBody) }
+                    : null;
             }
 
             if (probe is null)
@@ -596,7 +618,7 @@ internal static class BclMemberProbe
         {
             var name = "B" + sigLines.Keys.ToList().IndexOf(sig);
             var gk = errorLines.Contains(sigLine) || errorLines.Contains(sigLine + 1) ? "unprobed" : GatekeeperVerdict(gatekeeper, sigLine, sigLine + 1);
-            var lw = errorLines.Contains(sigLine) ? "unprobed" : LowerVerdict(compilation, model, methods[name]);
+            var lw = errorLines.Contains(sigLine) ? "unprobed" : specification ? "-" : LowerVerdict(compilation, model, methods[name]);
             sigVerdict[sig] = (gk, lw);
         }
 
@@ -622,6 +644,17 @@ internal static class BclMemberProbe
             var sigLw = sigVerdict[probe.Signature].Lowerer;
             // Diagnostics of the signature (a parameter type the gatekeeper refuses) are reported at the signature's line.
             var gkVerdict = GatekeeperVerdict(gatekeeper, start + 1, start + 1);
+            if (probe.ConstBody is not null && GatekeeperVerdict(gatekeeper, start + 3, start + 3) is var gkConst && gkConst != gkVerdict)
+            {
+                // A member whose argument gate needs constants (a constant date, a constant regex pattern): accepted with literals only.
+                gkVerdict += "/literals:" + gkConst;
+            }
+            if (specification)
+            {
+                results[docId] = new Result(docId, gkVerdict, "-", "same", "-");
+                continue;
+            }
+
             var lwVerdict = sigLw == "refused" || sigLw == "unprobed" ? "unprobed" : LowerVerdict(compilation, model, methods["P" + i]);
             var lwConst = "same";
             if (probe.ConstBody is not null)
@@ -632,6 +665,24 @@ internal static class BclMemberProbe
 
             results[docId] = new Result(docId, gkVerdict, lwVerdict, lwConst, GeneratorVerdict(compilation, model, methods["P" + i]));
         }
+    }
+
+    private static readonly Regex ImplicitConversionStatement = new(@"^(?<type>\S+) r_ = (?<value>.+);$", RegexOptions.CultureInvariant);
+
+    /// <summary>The probe statement as a specification: <c>Spec.Requires(Use(value))</c>, or null when it is not a value.</summary>
+    private static string? SpecificationBody(string body)
+    {
+        if (body.StartsWith("_ = ", StringComparison.Ordinal) && body.EndsWith(';'))
+        {
+            return $"global::Verifiable.Contracts.Spec.Requires(Use({body[4..^1]}));";
+        }
+
+        if (ImplicitConversionStatement.Match(body) is { Success: true } m)
+        {
+            return $"global::Verifiable.Contracts.Spec.Requires(Use<{m.Groups["type"].Value}>({m.Groups["value"].Value}));";
+        }
+
+        return null;
     }
 
     private static string GatekeeperVerdict(Dictionary<int, string[]> byLine, int firstLine, int lastLine)
@@ -679,12 +730,13 @@ internal static class BclMemberProbe
 
     private static string GeneratorVerdict(Compilation compilation, SemanticModel model, MethodDeclarationSyntax syntax)
     {
-        var call = syntax.Body!.DescendantNodes().OfType<InvocationExpressionSyntax>().FirstOrDefault();
+        // The innermost call: a LINQ operator is probed as Count(<call>), and the generator is asked about <call>.
+        var call = syntax.Body!.DescendantNodes().OfType<InvocationExpressionSyntax>().LastOrDefault();
         if (call is null || IsPureCallee is null || model.GetSymbolInfo(call).Symbol is not IMethodSymbol callee)
         {
             return "-";
         }
 
-        return (bool)IsPureCallee.Invoke(null, [callee])! ? "pure" : "impure";
+        return (bool)IsPureCallee.Invoke(null, [callee, model.GetOperation(call)])! ? "pure" : "impure";
     }
 }
