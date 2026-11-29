@@ -424,6 +424,147 @@ public class SpecSumTests
     }
 
     // ---------------------------------------------------------------------------------------------
+    // Items with their own rules (#124): a term that reads an element of a valid sequence is bounded by the
+    // element type's IsValid / [Invariant]s, so the sum's overflow check sees those bounds.
+    // ---------------------------------------------------------------------------------------------
+
+    private static async Task<List<Diagnostic>> AnalyzeSourceAsync(string source)
+    {
+        var diags = await AnalyzerTestHarness.AnalyzeAsync(source, new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer());
+        return diags.Where(d => d.Severity == DiagnosticSeverity.Error || d.Id is "VER103" or "AD0001").ToList();
+    }
+
+    private static string AmountSource(string isValid) => $$"""
+        using System.Collections.Immutable;
+        using Verifiable.Contracts;
+        namespace Repro;
+        [TypeAlias<decimal>("An amount.")]
+        public readonly partial record struct Amount { public static bool IsValid(decimal value) => {{isValid}}; }
+        [Verifiable]
+        public sealed record Basket(ImmutableArray<Amount> Amounts)
+        {
+            [Invariant("The total is never negative.")]
+            public bool TotalNotNegative => Amounts.IsDefault || Spec.Sum(0, Amounts.Length, i => Amounts[i].Value) >= 0m;
+        }
+        [Verifiable]
+        public static class Totals
+        {
+            public static decimal Total(ImmutableArray<Amount> amounts)
+            {
+                Spec.Requires(!amounts.IsDefault, "A real list.");
+                return Spec.Sum(0, amounts.Length, i => amounts[i].Value);
+            }
+        }
+        """;
+
+    [Fact]
+    public async Task SumOfAliasItems_FitsBecauseOfTheAliasRule()
+    {
+        // The repro of #124: each amount is at most 1000, so Length * 1000 fits in decimal.
+        var errors = await AnalyzeSourceAsync(AmountSource("value >= 0m && value <= 1000m"));
+        Assert.True(errors.Count == 0, Describe(errors));
+    }
+
+    [Fact]
+    public async Task SumOfAliasItems_WithoutAnUpperBound_IsStillRefuted()
+    {
+        // Same shape, but an amount has no upper bound: the sum can overflow, in both members.
+        var errors = await AnalyzeSourceAsync(AmountSource("value >= 0m"));
+        Assert.True(errors.All(d => d.Id == "VER102"), Describe(errors));
+        Assert.Equal(2, errors.Count(d => d.GetMessage().Contains("Spec.Sum must fit in decimal", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task SumOfIntAliasItems_InAnIntSum_IsStillRefuted()
+    {
+        // 2^31 - 1 items of 1000 do not fit in an int: the item rule does not make an int sum safe.
+        var errors = await AnalyzeSourceAsync("""
+            using System.Collections.Immutable;
+            using Verifiable.Contracts;
+            [TypeAlias<int>("A count.")]
+            public readonly partial record struct Count { public static bool IsValid(int value) => value >= 0 && value <= 1000; }
+            [Verifiable]
+            public static class Totals
+            {
+                public static int Total(ImmutableArray<Count> counts)
+                {
+                    Spec.Requires(!counts.IsDefault, "A real list.");
+                    return Spec.Sum(0, counts.Length, i => counts[i].Value);
+                }
+            }
+            """);
+        Assert.Contains(errors, d => d.Id == "VER102" && d.GetMessage().Contains("Spec.Sum must fit in int", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task SumOfLongAliasItems_InALongSum_IsProved()
+    {
+        var errors = await AnalyzeSourceAsync("""
+            using System.Collections.Immutable;
+            using Verifiable.Contracts;
+            [TypeAlias<long>("Cents.")]
+            public readonly partial record struct Cents { public static bool IsValid(long value) => value >= -1_000_000 && value <= 1_000_000; }
+            [Verifiable]
+            public static class Totals
+            {
+                public static long Total(ImmutableArray<Cents> xs)
+                {
+                    Spec.Requires(!xs.IsDefault, "A real list.");
+                    return Spec.Sum(0, xs.Length, i => xs[i].Value);
+                }
+            }
+            """);
+        Assert.True(errors.Count == 0, Describe(errors));
+    }
+
+    private static string OrderSource(string unitPriceRule) => $$"""
+        using System.Collections.Immutable;
+        using Verifiable.Contracts;
+        namespace Shop;
+        [TypeAlias<int>("A quantity is from 1 to 100.")]
+        public readonly partial record struct Quantity { public static bool IsValid(int value) => value >= 1 && value <= 100; }
+        [TypeAlias<decimal>("A unit price.")]
+        public readonly partial record struct UnitPrice { public static bool IsValid(decimal value) => {{unitPriceRule}}; }
+        [Verifiable]
+        public sealed record Line(Quantity Quantity, UnitPrice UnitPrice, decimal Amount)
+        {
+            [Invariant("The amount is the quantity times the unit price.")]
+            public bool AmountIsQuantityTimesPrice => Amount == Quantity.Value * UnitPrice.Value;
+        }
+        [Verifiable]
+        public sealed record Order(ImmutableArray<Line> Lines)
+        {
+            [Invariant("The total is never negative.")]
+            public bool TotalNotNegative => Lines.IsDefault || Spec.Sum(0, Lines.Length, i => Lines[i].Amount) >= 0m;
+        }
+        [Verifiable]
+        public static class Totals
+        {
+            public static decimal Total(Order order)
+            {
+                Spec.Requires(order is not null && !order.Lines.IsDefault, "An order.");
+                return Spec.Sum(0, order.Lines.Length, i => order.Lines[i].Amount);
+            }
+        }
+        """;
+
+    [Fact]
+    public async Task SumOfRecordItems_FitsBecauseOfTheirInvariants()
+    {
+        // Each line's amount is quantity * unit price by its invariant, so at most 100 * 1000.
+        var errors = await AnalyzeSourceAsync(OrderSource("value >= 0m && value <= 1000m"));
+        Assert.True(errors.Count == 0, Describe(errors));
+    }
+
+    [Fact]
+    public async Task SumOfRecordItems_WithAnUnboundedField_IsStillRefuted()
+    {
+        var errors = await AnalyzeSourceAsync(OrderSource("value >= 0m"));
+        Assert.True(errors.All(d => d.Id == "VER102"), Describe(errors));
+        Assert.Contains(errors, d => d.GetMessage().Contains("Spec.Sum must fit in decimal", StringComparison.Ordinal));
+    }
+
+    // ---------------------------------------------------------------------------------------------
     // Run time: the exact sum, with an overflow only when the sum itself does not fit.
     // ---------------------------------------------------------------------------------------------
 

@@ -81,10 +81,12 @@ internal sealed partial class CfgSsaLowerer
 
         SmtTypedTerm term;
         List<string> obligations;
+        var reads = new List<(string Guard, SmtTypedTerm Element)>();
         _specSumDepth++;
         _inSpecQuantifierDepth++;
         _binderSorts[idxVar] = idxSort;
         _sumInstanceScopes.Push(OpenSumInstanceScope(keep: false));
+        _sumElementReads.Push(reads);
         try
         {
             (term, obligations) = LowerLambdaInQuantifier(
@@ -92,6 +94,7 @@ internal sealed partial class CfgSsaLowerer
         }
         finally
         {
+            _sumElementReads.Pop();
             _sumInstanceScopes.Pop();
             _binderSorts.Remove(idxVar);
             _inSpecQuantifierDepth--;
@@ -119,6 +122,9 @@ internal sealed partial class CfgSsaLowerer
         var exactFn = valueIsBv
             ? SumFunction($"(_ BitVec {2 * width})", $"((_ sign_extend {width}) {converted.Term})", idxVar, idxSort, extra)
             : valueFn;
+        var termReads = SumTermReads(idxVar, reads);
+        _sumTermReads[valueFn] = termReads;
+        _sumTermReads[exactFn] = termReads;
         var valueSum = $"({valueFn} {startArg} {endArg}{args})";
         var exactSum = $"({exactFn} {startArg} {endArg}{args})";
         // The call, and the call one unfolding of it makes (the sum without its last term).
@@ -162,7 +168,8 @@ internal sealed partial class CfgSsaLowerer
             // it is left out, because it makes Z3 unfold the sum far deeper for nothing.
             var premise = valueIsBv
                 ? null
-                : SumRangePremise(_translator.IntTermForIndex(startTerm), _translator.IntTermForIndex(endTerm), exactSum, termBody!, resultType, isDecimal);
+                : SumRangePremise(_translator.IntTermForIndex(startTerm), _translator.IntTermForIndex(endTerm), exactSum, termBody!, resultType, isDecimal)
+                  ?? (bv ? null : SumItemRulePremise(startArg, endArg, exactSum, converted.Term, idxVar, termReads, lifted.Count > 0, resultType, isDecimal, loc));
             EmitSafetyObligation("Overflow", $"Spec.Sum must fit in {what} (it throws OverflowException otherwise)", loc, gamma,
                 premise is null ? fits : $"(=> {premise} {fits})");
         }
@@ -326,6 +333,11 @@ internal sealed partial class CfgSsaLowerer
                 if (_emittedSumUnfoldings.Add(instance))
                 {
                     AddAssertion(instance, "SumUnfolding", "Spec.Sum, one step of its definition", loc);
+                    // The term this instance adds reads elements at at - 1: each is a value of its type, with its rules.
+                    if (_sumTermReads.TryGetValue(function, out var reads))
+                    {
+                        EmitSumTermElementRules(reads, fn.BvIndex ? $"(bvsub {at} (_ bv1 32))" : $"(- {at} 1)", loc);
+                    }
                 }
             }
             else if (_sumInstanceScopes.Count > 0 && FreeBoundNames(instance).All(_sumInstanceScopes.Peek().Visible.Contains))
@@ -336,6 +348,46 @@ internal sealed partial class CfgSsaLowerer
     }
 
     private const int MaxUnfoldedConstantRange = 64;
+
+    /// <summary>
+    /// The element reads made while the term of each Spec.Sum being lowered is lowered (see
+    /// <c>EmitOnDemandElementAssumptions</c>): inside the term they cannot be assumed, because they mention its index.
+    /// </summary>
+    private readonly Stack<List<(string Guard, SmtTypedTerm Element)>> _sumElementReads = new();
+
+    /// <summary>For each sum function, the elements its term reads (over the term's index only), with the index's name.</summary>
+    private readonly Dictionary<string, SumTermRead[]> _sumTermReads = new(StringComparer.Ordinal);
+
+    /// <summary>An element the term of a sum reads at <see cref="Index"/>, and when it is there (in bounds, present).</summary>
+    private sealed record SumTermRead(string Index, string Guard, SmtTypedTerm Element);
+
+    /// <summary>The reads that mention no bound variable but the term's own index (others cannot be assumed at the top level).</summary>
+    private static SumTermRead[] SumTermReads(string idxVar, List<(string Guard, SmtTypedTerm Element)> reads) =>
+        reads
+            .Where(r => FreeBoundNames(r.Guard + " " + r.Element.Term).All(n => n == idxVar))
+            .GroupBy(r => r.Guard + "|" + r.Element.Term, StringComparer.Ordinal)
+            .Select(g => new SumTermRead(idxVar, g.First().Guard, g.First().Element))
+            .ToArray();
+
+    /// <summary>
+    /// The rules of each element the term reads, at one index (a ground term): every element is a value of its own type,
+    /// so its TypeAlias <c>IsValid</c> and <c>[Invariant]</c>s hold, as they do wherever an element is read (#124).
+    /// </summary>
+    private void EmitSumTermElementRules(IEnumerable<SumTermRead> reads, string index, Location loc)
+    {
+        if (_inSpecQuantifierDepth > 0 || _inQuantifierDepth > 0 || _assertionBinders.Count > 0 || BoundNameToken.IsMatch(index)) return;
+        foreach (var read in reads)
+        {
+            EmitOnDemandElementAssumptions(
+                SubstituteIndex(read.Guard, read.Index, index),
+                new SmtTypedTerm(SubstituteIndex(read.Element.Term, read.Index, index), read.Element.Type),
+                loc);
+        }
+    }
+
+    /// <summary>The text with the sum index <paramref name="idxVar"/> replaced by <paramref name="value"/>. Nested binders have other names, so nothing shadows it.</summary>
+    private static string SubstituteIndex(string text, string idxVar, string value) =>
+        Regex.Replace(text, $@"(?<![A-Za-z0-9_\-.$]){Regex.Escape(idxVar)}(?![A-Za-z0-9_])", _ => value, RegexOptions.CultureInvariant);
 
     private readonly HashSet<string> _emittedSumUnfoldings = new(StringComparer.Ordinal);
 
@@ -535,6 +587,54 @@ internal sealed partial class CfgSsaLowerer
         var hiTerm = isDecimal ? ToRealLiteral(hi) : FormatSmtInt(hi);
         return $"(and {bounds} (=> (< {startInt} {endInt}) (and (<= (* {count} {loTerm}) {exactSum}) (<= {exactSum} (* {count} {hiTerm})))))";
     }
+
+    private int _sumWitnessCounter;
+
+    /// <summary>
+    /// When the term reads elements whose types have rules (TypeAlias <c>IsValid</c>, <c>[Invariant]</c>s, enums), those
+    /// rules may bound every term. A range has fewer than 2^32 indices, so terms within <c>[L, H]</c>, the result type's
+    /// range divided by 2^32 - 1, always add up to a value that fits. The premise says so for one index <c>w</c>: if the
+    /// term at <c>w</c> is within <c>[L, H]</c> (or <c>w</c> is outside the range), the sum is between
+    /// <c>n * L</c> and <c>n * H</c>. <c>w</c> is a fresh constant, so it stands for the index where a term is out of
+    /// bounds when there is one (a Skolem constant: the real run, with that choice of <c>w</c>, satisfies the premise),
+    /// and the element rules at <c>w</c> are assumed like those of any other element read. No quantifier is needed.
+    /// Only at the top level (no lifted binders), with an Int or Real sum. Null when it cannot help.
+    /// </summary>
+    private string? SumItemRulePremise(
+        string startInt, string endInt, string exactSum, string termAtIndex, string idxVar,
+        IReadOnlyList<SumTermRead> reads, bool hasLiftedBinders, ITypeSymbol resultType, bool isDecimal, Location loc)
+    {
+        if (hasLiftedBinders || _inSpecQuantifierDepth > 0 || _inQuantifierDepth > 0 || _assertionBinders.Count > 0 ||
+            BoundNameToken.IsMatch(startInt) || BoundNameToken.IsMatch(endInt) ||
+            !reads.Any(r => HasElementRules(r.Element.Type)) ||
+            !TryGetValueRange(resultType, out var resultLo, out var resultHi))
+        {
+            return null;
+        }
+
+        var maxCount = (System.Numerics.BigInteger.One << 32) - 1;
+        var hi = System.Numerics.BigInteger.Divide(resultHi, maxCount);
+        var lo = -System.Numerics.BigInteger.Divide(-resultLo, maxCount);
+        if (hi.Sign <= 0 || lo.Sign >= 0) return null;
+
+        var w = $"ver-sum-w-{++_sumWitnessCounter}";
+        _decls.Add($"(declare-const {w} Int)");
+        EmitSumTermElementRules(reads, w, loc);
+
+        var termAtW = SubstituteIndex(termAtIndex, idxVar, w);
+        var loTerm = isDecimal ? ToRealLiteral(lo) : FormatSmtInt(lo);
+        var hiTerm = isDecimal ? ToRealLiteral(hi) : FormatSmtInt(hi);
+        const string intMin = "(- 2147483648)";
+        const string intMax = "2147483647";
+        var bounds = $"(and (<= {intMin} {startInt}) (<= {startInt} {intMax}) (<= {intMin} {endInt}) (<= {endInt} {intMax}))";
+        var count = isDecimal ? $"(to_real (- {endInt} {startInt}))" : $"(- {endInt} {startInt})";
+        var termInBounds = $"(=> (and (<= {startInt} {w}) (< {w} {endInt})) (and (<= {loTerm} {termAtW}) (<= {termAtW} {hiTerm})))";
+        return $"(=> {termInBounds} (and {bounds} (=> (< {startInt} {endInt}) (and (<= (* {count} {loTerm}) {exactSum}) (<= {exactSum} (* {count} {hiTerm}))))))";
+    }
+
+    /// <summary>A value of this type is assumed to satisfy a rule when it is read (see <c>EmitOnDemandElementAssumptions</c>).</summary>
+    private bool HasElementRules(ITypeSymbol type) =>
+        type.TypeKind == TypeKind.Enum || CalendarArithmetic.Classify(type) != CalendarTypeKind.None || HasValidityRule(type);
 
     private static readonly System.Numerics.BigInteger DecimalMaxInteger = System.Numerics.BigInteger.Parse("79228162514264337593543950335", System.Globalization.CultureInfo.InvariantCulture);
 
