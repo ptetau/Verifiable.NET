@@ -4093,6 +4093,18 @@ internal sealed partial class CfgSsaLowerer
             return new SmtTypedTerm(_types.GetDefaultTerm(method.ReturnType), method.ReturnType);
         }
 
+        // Abs, Max, Min, Clamp and Sign use each argument more than once (`Max(a, b)` is `(ite (>= a b) a b)`), so a nested
+        // call such as Max(1, Max(2, Max(3, ...))) doubled the formula at every level: 60 levels ran out of memory. A long
+        // argument is named once (a define-fun, which Z3 expands as it reads), and the formula stays linear.
+        if (method.IsStatic && method.Name is "Abs" or "Max" or "Min" or "Clamp" or "Sign" &&
+            (containing?.ToDisplayString() is "System.Math" or "System.MathF" || containing?.SpecialType is
+                SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_UInt32 or SpecialType.System_UInt64 or
+                SpecialType.System_Int16 or SpecialType.System_SByte or SpecialType.System_Byte or SpecialType.System_UInt16 or
+                SpecialType.System_Decimal or SpecialType.System_Double or SpecialType.System_Single))
+        {
+            argValues = argValues.Select(v => ShareTerm("arg", v)).ToList();
+        }
+
         // 7. Math, double, float and decimal members the manifest lists (Smt/CfgSsaLowerer.Bcl.cs), then calendar arithmetic
         if (TryLowerBclInvocation(inv, recvTerm, argValues, gamma, loc, emitObligations, out var bclResult))
         {
