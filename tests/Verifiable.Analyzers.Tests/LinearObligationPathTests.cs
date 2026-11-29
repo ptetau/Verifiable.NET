@@ -99,6 +99,12 @@ public class LinearObligationPathTests
         "static int P() { var t = Make(1); var id = t.Id; Sink(t); return id; }",
         // Unboxing makes a fresh token, which is then consumed once (#148).
         "static void P(object o) { Sink((Token)o); }",
+        // An `in` parameter borrows the token: the callee reads it, the caller still owns and consumes it (#148).
+        "static int Peek(in Token t) => t.Id; static int P() { var t = Make(1); var id = Peek(in t); Sink(t); return id; }",
+        "static int Peek(in Token t) => Peek2(in t); static int Peek2(in Token t) => t.Id;",
+        "static int Peek(ref readonly Token t) => t.Id; static void P() { var t = Make(1); _ = Peek(in t); Sink(t); }",
+        // A sink that takes its token by `in` still consumes it.
+        "[ConsumesObligation] static void SinkIn(in Token t) { _ = t.Id; } static void P() { var t = Make(1); SinkIn(in t); }",
     };
 
     [Theory]
@@ -145,6 +151,12 @@ public class LinearObligationPathTests
         { "static void P() { var t = Make(1); Token? held = t; Sink(t); }", "was stored in a variable of type" },
         { "static int P() { var id = Make(1).Id; return id; }", "was produced as a temporary and dropped" },
         { "static int P() { return Make(1).Id; }", "was produced as a temporary and dropped" },
+        // A borrowed (`in`) token must not be consumed, moved or returned by the borrower (#148).
+        { "static void Use(in Token t) { Sink(t); } static void P() { var t = Make(1); Use(in t); Sink(t); }", "is borrowed through an `in` parameter" },
+        { "static Token Copy(in Token t) => t;", "is borrowed through an `in` parameter" },
+        { "static void Use(in Token t) { var q = t; Sink(q); }", "is borrowed through an `in` parameter" },
+        { "static int Peek(in Token t) => t.Id; static int P() => Peek(Make(1));", "which only borrows it" },
+        { "static int Peek(in Token t) => t.Id; static int P() { var t = Make(1); Sink(t); return Peek(in t); }", "was used after being consumed" },
         // Boxing hides a copy of the token (#148).
         { "static bool P() { object o = Make(1); return o is null; }", "was converted to `object`" },
         { "static void P() { var t = Make(1); object o = t; Sink((Token)o); Sink(t); }", "was converted to `object`" },

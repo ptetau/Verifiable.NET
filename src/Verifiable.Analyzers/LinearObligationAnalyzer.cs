@@ -414,6 +414,12 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
     private static bool HoldsTokenIndirectly(ITypeSymbol? type) =>
         type is not null && !IsToken(type) && VerifiableSymbolHelpers.ContainsMustConsumeElement(type, out _);
 
+    /// <summary>
+    /// An <c>in</c> (or <c>ref readonly</c>) parameter borrows the caller's token: unless the method is a sink, the
+    /// caller still owns it, so the method may read it but must not consume, move or return it.
+    /// </summary>
+    private static bool IsBorrowing(RefKind refKind) => refKind is RefKind.In or RefKind.RefReadOnlyParameter;
+
     private static bool IsAwaitable(ITypeSymbol? type) =>
         type is INamedTypeSymbol named &&
         (named.Name == "Task" || named.Name == "ValueTask") &&
@@ -495,6 +501,9 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
 
         public Dictionary<ISymbol, Location> ConsumedSites { get; } = new(SymbolEqualityComparer.Default);
 
+        /// <summary>The method's own <c>in</c> token parameters, which it borrows from its caller (see <see cref="IsBorrowing"/>).</summary>
+        public HashSet<ISymbol> Borrowed { get; } = new(SymbolEqualityComparer.Default);
+
         public bool TryGetCapture(CaptureId id, out CaptureAlias alias) => captures.TryGetValue(id, out alias!);
 
         public LocalSummary? Run()
@@ -512,6 +521,13 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
                 foreach (var p in ms.Parameters)
                 {
                     ownSymbols.Add(p);
+                    if (IsToken(p.Type) && IsBorrowing(p.RefKind) && !isSinkMethod)
+                    {
+                        // Borrowed: the caller still owns the token, so this method neither consumes nor leaks it.
+                        Borrowed.Add(p);
+                        continue;
+                    }
+
                     // An out parameter holds no token on entry: the caller gets whatever the method assigns to it.
                     if (IsToken(p.Type) && p.RefKind != RefKind.Out)
                     {
@@ -1486,6 +1502,20 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
         /// </summary>
         private void ConsumeSymbol(ISymbol sym, bool weak, Location site, ConsumeContext context, bool reportUninitialized)
         {
+            if (analysis.Borrowed.Contains(sym))
+            {
+                Report(
+                    site,
+                    sym.Locations.FirstOrDefault(),
+                    sym.Locations.FirstOrDefault() is { IsInSource: true } ? "It is borrowed through this `in` parameter:" : null,
+                    "BORROWED OBLIGATION",
+                    sym.Name,
+                    GetTypeName(sym),
+                    "is borrowed through an `in` parameter, so this method must not consume, move or return it: the caller still owns it",
+                    $"Take `{sym.Name}` by value and mark the method `[ConsumesObligation]` if it takes the token over, or only read `{sym.Name}` here.");
+                return;
+            }
+
             if (!state.TryGetValue(sym, out var cur))
             {
                 if (reportUninitialized)
@@ -2025,7 +2055,22 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
                         consumedExpressions.Add(argVal);
                     }
                 }
-                else if (refKind == RefKind.In || returnOwned.Contains(owner) || !IsToken(arg.Parameter?.Type))
+                else if (IsBorrowing(refKind) && !TryResolve(argVal, out _))
+                {
+                    // `Peek(Create(1))` with `Peek(in Token t)`: the callee only borrows the fresh token, so nothing owns it.
+                    Walk(argVal, skipMovedRoot: true);
+                    consumedExpressions.Add(argVal);
+                    Report(
+                        arg.Syntax.GetLocation(),
+                        null,
+                        null,
+                        "DROPPED OBLIGATION",
+                        "<temporary>",
+                        argVal.Type?.Name ?? "token",
+                        $"was passed by `in` to `{target?.Name ?? "the method"}`, which only borrows it, and then dropped without being stored or consumed",
+                        "Bind the obligation to a local variable (`var token = ...;`), lend it with `in`, and then consume it.");
+                }
+                else if (IsBorrowing(refKind) || returnOwned.Contains(owner) || !IsToken(arg.Parameter?.Type))
                 {
                     // Borrowed (`in`), handed on as part of a returned value, or copied into a parameter that is not a token.
                     Walk(arg.Value);
