@@ -106,8 +106,29 @@ public class CrossAssemblyComputedPropertyTests
     {
         AssertNotProved(await ProveAsync("new T(3).Block == 0"));
         AssertNotProved(await ProveAsync("new T(3).Bumped == 3"));
-        // The read itself is fine: a fact that holds for any value of the property is proved.
-        AssertProved(await ProveAsync("new T(3).Block <= int.MaxValue"));
+        // Gatekeeper rejects unverified computed properties with VER006 (#139); SMT alone still models them as unknown values.
+        Assert.Contains(await ProveAsync("new T(3).Block <= int.MaxValue"), d => d.Id == "VER006");
+        AssertProved(await AnalyzerTestHarness.AnalyzeWithReferencesAsync(
+            """
+            using Verifiable.Contracts;
+            using Lib;
+
+            namespace App;
+
+            [Verifiable]
+            public static class Caller
+            {
+                public static bool Use()
+                {
+                    Spec.Ensures<bool>(r => r, "Holds.");
+                    return new T(3).Block <= int.MaxValue;
+                }
+            }
+            """,
+            [AnalyzerTestHarness.CompileLibraryReference(Library, "Lib")],
+            null,
+            null,
+            new VerifiableSmtAnalyzer()));
     }
 
     [Fact]
@@ -136,7 +157,6 @@ public class CrossAssemblyComputedPropertyTests
             [AnalyzerTestHarness.CompileLibraryReference(Library, "Lib")],
             null,
             null,
-            new VerifiableGatekeeperAnalyzer(),
             new VerifiableSmtAnalyzer());
         AssertProved(oneRead);
     }

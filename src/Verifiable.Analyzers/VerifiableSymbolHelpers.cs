@@ -590,7 +590,14 @@ internal static class VerifiableSymbolHelpers
             return true;
         }
 
-        if (containing is "System.Random" or "System.Security.Cryptography.RandomNumberGenerator" or "System.Diagnostics.Stopwatch" or "System.Environment" or "System.Console")
+        if (containing is "System.Random" or "System.Security.Cryptography.RandomNumberGenerator" or "System.Diagnostics.Stopwatch" or "System.Environment" or "System.Console" or "System.AppContext")
+        {
+            display = $"{symbol.ContainingType!.Name}.{name}";
+            return true;
+        }
+
+        if ((containing == "System.Globalization.CultureInfo" && name is "CurrentCulture" or "CurrentUICulture" or "InstalledUICulture") ||
+            (containing == "System.TimeZoneInfo" && name == "Local"))
         {
             display = $"{symbol.ContainingType!.Name}.{name}";
             return true;
@@ -612,5 +619,66 @@ internal static class VerifiableSymbolHelpers
 
         display = string.Empty;
         return false;
+    }
+
+    public static bool IsTrustedPropertyGetter(IPropertySymbol prop)
+    {
+        var getter = prop.GetMethod;
+        if (getter is null)
+        {
+            return true;
+        }
+
+        if (IsTrustedPureMethod(getter) || HasAttribute(prop, PureAxiomAttr) || GetScope(prop) == VerificationScope.Verifiable)
+        {
+            return true;
+        }
+
+        var containingType = prop.ContainingType;
+        if (containingType is null)
+        {
+            return false;
+        }
+
+        if (containingType.SpecialType == SpecialType.System_String && prop.Name is "Length" or "Empty" or "Chars")
+        {
+            return true;
+        }
+
+        var orig = containingType.OriginalDefinition.ToDisplayString();
+        if (containingType.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T ||
+            orig is "Verifiable.Contracts.Unit" or "Verifiable.Contracts.Result<T, TError>" or
+                "System.Collections.Generic.IReadOnlyList<T>" or "System.Collections.Generic.IReadOnlyCollection<T>" or
+                "System.Linq.IGrouping<TKey, TElement>" or
+                "System.DateOnly" or "System.DateTime" or "System.DateTimeOffset" or "System.TimeSpan")
+        {
+            return true;
+        }
+
+        if (orig.StartsWith("System.Collections.Immutable.", StringComparison.Ordinal) &&
+            prop.Name is "Empty" or "Length" or "Count" or "IsEmpty" or "IsDefault" or "IsDefaultOrEmpty" or "Item")
+        {
+            return true;
+        }
+
+        // Source-visible auto-properties and positional record parameters have no user-written getter body.
+        if (!getter.DeclaringSyntaxReferences.IsDefaultOrEmpty)
+        {
+            foreach (var synRef in getter.DeclaringSyntaxReferences)
+            {
+                var syn = synRef.GetSyntax();
+                if ((syn is Microsoft.CodeAnalysis.CSharp.Syntax.AccessorDeclarationSyntax acc &&
+                     acc.Body is null && acc.ExpressionBody is null) ||
+                    syn is Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        // Metadata properties with [CompilerGenerated] getter (auto-properties / positional records).
+        return getter.GetAttributes().Any(a => a.AttributeClass?.Name == "CompilerGeneratedAttribute");
     }
 }
