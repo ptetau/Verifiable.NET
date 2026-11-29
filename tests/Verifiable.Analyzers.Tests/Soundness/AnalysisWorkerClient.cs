@@ -21,6 +21,7 @@ internal static class AnalysisWorkerClient
 
     private static readonly object Gate = new();
     private static Process? _worker;
+    private static long _workerHeapLimit;
     private static readonly StringBuilder StdErr = new();
     private static string[]? _references;
 
@@ -32,7 +33,11 @@ internal static class AnalysisWorkerClient
                 .OfType<Microsoft.CodeAnalysis.PortableExecutableReference>()
                 .Select(r => r.FilePath!).ToArray();
 
-            var worker = _worker is { HasExited: false } ? _worker : Start();
+            // The worker's managed heap is capped at the memory limit, so runaway allocation fails fast with an
+            // OutOfMemoryException on every OS. Its resident size, polled below, is only a backstop: macOS compresses
+            // and swaps memory, so a worker can allocate far past the limit while its resident size stays under it.
+            if (_worker is { HasExited: false } && _workerHeapLimit != memoryLimit) Kill(_worker);
+            var worker = _worker is { HasExited: false } ? _worker : Start(memoryLimit);
             var request = JsonSerializer.Serialize(new WorkerRequest(source, analyzers, _references));
             try
             {
@@ -83,12 +88,27 @@ internal static class AnalysisWorkerClient
             }
 
             var response = JsonSerializer.Deserialize<WorkerResponse>(line)!;
+            if (IsOutOfMemory(response))
+            {
+                Kill(worker); // a heap that hit its cap is no state to analyze the next program in
+                fatal.Add($"The analyzers used more than {memoryLimit / (1024 * 1024)} MB of memory (the analysis process's heap limit); the analysis process was replaced.");
+                return [];
+            }
+
             if (response.Error is not null) fatal.Add("The analysis threw: " + response.Error);
             return response.Diagnostics;
         }
     }
 
-    private static Process Start()
+    /// <summary>
+    /// True when the analysis ran out of heap: the worker caught the exception itself, or Roslyn caught it in an
+    /// analyzer and reported it as AD0001.
+    /// </summary>
+    private static bool IsOutOfMemory(WorkerResponse response) =>
+        (response.Error?.Contains(nameof(OutOfMemoryException), StringComparison.Ordinal) ?? false) ||
+        response.Diagnostics.Any(d => d.Id == "AD0001" && d.Message.Contains(nameof(OutOfMemoryException), StringComparison.Ordinal));
+
+    private static Process Start(long heapLimit)
     {
         var host = Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "dotnet"
             ? Environment.ProcessPath!
@@ -102,6 +122,7 @@ internal static class AnalysisWorkerClient
             UseShellExecute = false,
             CreateNoWindow = true,
         };
+        info.Environment["DOTNET_GCHeapHardLimit"] = "0x" + heapLimit.ToString("X", System.Globalization.CultureInfo.InvariantCulture);
         if (unix)
         {
             // The soft limit may be raised up to the hard limit; if that fails the worker simply keeps the default.
@@ -122,6 +143,7 @@ internal static class AnalysisWorkerClient
         };
         process.BeginErrorReadLine();
         _worker = process;
+        _workerHeapLimit = heapLimit;
         return process;
     }
 
