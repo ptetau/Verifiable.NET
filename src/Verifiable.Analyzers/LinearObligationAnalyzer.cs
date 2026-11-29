@@ -187,7 +187,9 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
     /// <inheritdoc />
     public override void Initialize(AnalysisContext context)
     {
-        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
+        // Generated-looking files are analysed too (#84): only the Verifiable generators' own output is left out, by
+        // VerifiableSymbolHelpers.IsVerifiableGeneratorOutput, so hand-written code cannot skip proof by a file name or header.
+        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.Analyze | GeneratedCodeAnalysisFlags.ReportDiagnostics);
         context.EnableConcurrentExecution();
 
         context.RegisterOperationBlockAction(AnalyzeOperationBlock);
@@ -216,7 +218,7 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
         }
 
         var first = GetInitializedMembers(initializer).FirstOrDefault();
-        if (!holdsToken || first is null || VerifiableSymbolHelpers.IsGeneratedByVerifiableGenerators(first))
+        if (!holdsToken || first is null || VerifiableSymbolHelpers.IsExemptGeneratedCode(first))
         {
             return;
         }
@@ -244,7 +246,7 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
     {
         var owning = context.OwningSymbol;
         if (VerifiableSymbolHelpers.IsSynthesizedRecordMember(owning) ||
-            VerifiableSymbolHelpers.IsGeneratedByVerifiableGenerators(owning))
+            VerifiableSymbolHelpers.IsExemptGeneratedCode(owning))
         {
             return;
         }
