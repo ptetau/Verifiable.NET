@@ -5096,7 +5096,7 @@ internal sealed partial class CfgSsaLowerer
 
         // Each edge's condition holds its block's condition, so after a chain of diamonds (`a ?? b ?? c`, or any run of
         // if/else) the textual condition would double at every join. A name for it keeps the formula linear.
-        if (gamma != "true" && gamma.Length > 48)
+        if (gamma != "true" && gamma.Length > ReachShareThreshold)
         {
             gamma = ShareTerm("reach", new SmtTypedTerm(gamma, _compilation.GetSpecialType(SpecialType.System_Boolean))).Term;
         }
@@ -5424,6 +5424,12 @@ internal sealed partial class CfgSsaLowerer
             }
         }
     }
+
+    /// <summary>
+    /// A join condition is named only past this length. Naming every join adds an equality per branch, which slows Z3 on
+    /// ordinary methods (the kernel's string proofs time out); a chain of diamonds passes this length within a few levels.
+    /// </summary>
+    private const int ReachShareThreshold = 1024;
 
     /// <summary>
     /// Names a term that the caller is about to use more than once, unless it is already small. Inside a quantifier body
