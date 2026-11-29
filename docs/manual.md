@@ -1,8 +1,34 @@
 # Verifiable.NET User Manual
 
-This manual is organized around the concrete problems you run into while building reliable C# applications, with plain-English recipes you can copy straight into your project.
+This manual is organized around the concrete problems you run into while building reliable C# applications, with plain-English recipes you can copy straight into your project. It is the reference for every attribute, diagnostic and `verifiable-query` command. The agent workflow (context packs, scoped checks, MCP, dated rules, migrations, effects) is described in [`docs/agents.md`](agents.md); this manual links to it where it matters.
 
 ---
+
+## Getting started
+
+### Install
+
+Add one package to the project that holds your domain code:
+
+```bash
+dotnet add package Verifiable.NET
+```
+
+`Verifiable.NET` brings the contracts library, the source generators, the analyzers, the code fixes, and `Verifiable.Z3`, which ships Z3 for `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64` and `osx-arm64`. Projects can target .NET 8, 9, 10 or 11. Then mark code `[Verifiable]` (or put `[assembly: Verifiable]` in one file) and build: every proof runs inside `dotnet build`.
+
+The command-line tool `verifiable-query` ([section 9](#9-asking-formal-questions-verifiablequery--verifiable-query)) is not on NuGet.org. Download `Verifiable.Query.<version>.nupkg` from the GitHub release into a folder and run `dotnet tool install -g Verifiable.Query --add-source <folder>`, or run it from a checkout with `dotnet run --project src/Verifiable.Query -c Release -- <command> ...`.
+
+### What the build checks by default
+
+`[Verifiable]` code is sound by default: nothing passes as proved unless it was. In particular:
+
+- **Integer and `decimal` overflow is checked.** A possible overflow is `VER102`. Bound the inputs with `Spec.Requires`. Integer arithmetic may wrap where you say so, with `unchecked(...)` or `[UncheckedArithmetic]`; `decimal` always throws on overflow, so it is always checked (see [Integer overflow](#integer-overflow)).
+- **A missing Z3 fails the build** (`VER104`).
+- **Weakening any Verifiable error is itself an error** (`VER107`): a `<NoWarn>`, `#pragma warning disable`, `[SuppressMessage]` or `.editorconfig` severity that lowers it.
+- **Contracts that can never be met are rejected** (`VER105`), including methods with only `Spec.Requires`, `Spec.Hole` bodies, and types whose own rules admit no value.
+- **Files that look generated are analysed.** Only the Verifiable generators' own output is exempt (see [Generated code](#7-choosing-where-verification-applies-scopes)).
+- **Calls into other assemblies fail closed.** If a library cannot export a precondition, verified callers in other assemblies are refused (`VER006`), and the library gets `VER211` (see Cross-assembly verification in [section 3](#3-proving-method-behavior-for-all-inputs-spec)).
+- **Every `while`, `do` and `for` loop, and every recursive method, needs a termination measure** (`Spec.Decreases`), or it is `VER101`.
 
 ### Bring your own Z3
 
@@ -16,12 +42,16 @@ require `Verifiable.Z3`. Put `z3` on `PATH`, set `VERIFIABLE_Z3_PATH`, or pass
 `VerifiableZ3Path`, `VerifiableAgent`, `VerifiableAllowMissingZ3` and
 `VerifiableAllowWeakenedProofs` to the compiler; no hand-written `CompilerVisibleProperty` entries are needed.
 
+Z3 is looked for in this order: `VERIFIABLE_Z3_PATH`, the `VerifiableZ3Path` property (the `Verifiable.Z3` package sets it), `.tools/z3/` in the source folder or up to six folders above it, `~/.verifiable/z3/` (where `scripts/install-z3.sh`, `scripts/install-z3.ps1` and `verifiable-query tools install` put it), then `PATH`.
+
 If Z3 cannot be found, `VER104` stops the build, because nothing was proved.
 To build without proofs on purpose (for example on a machine that only packs),
 set `<VerifiableAllowMissingZ3>true</VerifiableAllowMissingZ3>`. `VER104` then
 stays a warning, even under `TreatWarningsAsErrors` or `-warnaserror`.
 
-`[Verifiable]` code is sound by default. Anything that lowers a proof check or
+### Weakened checks (`VER107`)
+
+Anything that lowers a proof check or
 another Verifiable error, such as a hole or a changed locked contract (a
 `<NoWarn>`, a `#pragma warning disable`, a `[SuppressMessage]`, an `.editorconfig`
 severity) is reported by `VER107`, and that report is a build **error**. A project
@@ -29,6 +59,22 @@ that has to weaken a check on purpose, for example while migrating, sets
 `<VerifiableAllowWeakenedProofs>true</VerifiableAllowWeakenedProofs>`. `VER107` then
 stays a warning, even under `TreatWarningsAsErrors` or `-warnaserror`, so each
 weakening is still listed in the build output.
+
+### Build properties
+
+| Property | Effect |
+| --- | --- |
+| `VerifiableZ3Path` | Path to the Z3 executable. |
+| `VerifiableAllowMissingZ3` | `true`: a missing Z3 is a `VER104` warning, not an error. |
+| `VerifiableAllowWeakenedProofs` | `true`: `VER107` is a warning, not an error. |
+| `VerifiableAgent` | `true` or `1`: the same machine-readable output as `VERIFIABLE_AGENT=1`. |
+| `VerifiableRequireOneAnswer` | `true`: run the one-answer check in the build (`VER410`, `VER411`; [section 14](#14-one-answer-check-anyvalidresult-verifiablerequireoneanswer)). |
+| `VerifiableClosedEnums` | `true`: non-`[Flags]` enums only take their declared members. |
+| `VerifiableNonDefaultImmutableArrays` | `true`: assume `ImmutableArray<T>` values are never `default`, and check that none is passed or returned. |
+| `VerifiableMaxSpecClauses` | How many top-level `&&` clauses a contract may have before `VER301` (default 3). |
+| `VerifiableZ3TimeoutMs` | Per-obligation Z3 timeout in milliseconds (default 2500, at most 600000). A timeout is `VER103`. |
+
+---
 
 ## 1. Making invalid values unrepresentable (`[TypeAlias<T>]`)
 
@@ -60,7 +106,8 @@ For each constrained type, `Verifiable.Generators` creates:
 - Implicit widening back to `TUnderlying` (`int raw = todoId;`) so existing math and formatting stay ergonomic
 - Relational operators (`<`, `<=`, `>`, `>=`) for numeric types and `.Length` / `ToString()` for `string`
 - Checked `From(value)` (adds `Spec.Requires(IsValid(value), description)` for Z3 and throws `ArgumentOutOfRangeException` with your description on invalid runtime input)
-- Safe `TryFrom(value, out result)` and `TryFrom(value) -> MarshalResult<T>`
+- Safe `TryFrom(value, out result)`, `TryFrom(value) -> MarshalResult<T>` and `TryMarshal(value, fieldName = "value") -> MarshalResult<T>` (the `[InboundPort]` gates use it, with the field name in the violation)
+- The generated members are not analysed. `From`, the conversion and comparison operators and `ReadUnchecked` are `[PureAxiom]`, so verified code uses them through their contracts
 - Validating `<Name>JsonConverter` (handles JSON values and dictionary keys, throwing `JsonException` with your description if invalid wire data arrives)
 - For `0 <= value < N` bounds predicates (`int`): `UpperBoundExclusive` and `ReadUnchecked<T>(ReadOnlySpan<T>)`
 
@@ -94,7 +141,7 @@ Both Z3 (at compile time) and generated `[InboundPort]` gates (at runtime) autom
 
 ## 3. Proving method behavior for all inputs (`Spec.*`)
 
-**Cross-assembly verification:** When a library is compiled with `Verifiable.Generators`, `ContractMetadataGenerator` automatically exports canonical `[assembly: VerifiableContractMetadata(...)]` metadata for externally accessible `[Verifiable]` / `[Ghost]` helpers, `Spec.Requires` / `Spec.Ensures` contracts, `[Invariant]` members, `[TypeAlias<T>]` predicates, and `[MapTo]` projections. Members that other Verifiable generators write export their contracts in the same form: a `[ValueTable]` class's `For(DateOnly)` lookup and an `[EffectiveFrom]` rule's dispatcher, so a caller in another assembly must meet the date and version preconditions and may rely on the version's postconditions. Referencing compilations bind and verify these contracts across assembly boundaries with Z3 automatically. Helpers that rely on private non-constant implementation details (or assemblies built without `Verifiable.Generators`) fail closed with `VER101` rather than assuming unverified behavior.
+**Cross-assembly verification:** When a library is compiled with `Verifiable.Generators`, `ContractMetadataGenerator` automatically exports canonical `[assembly: VerifiableContractMetadata(...)]` metadata for externally accessible `[Verifiable]` / `[Ghost]` helpers, `Spec.Requires` / `Spec.Ensures` contracts, `[Invariant]` members, `[TypeAlias<T>]` predicates, and `[MapTo]` projections. Members that other Verifiable generators write export their contracts in the same form: a `[ValueTable]` class's `For(DateOnly)` lookup and an `[EffectiveFrom]` rule's dispatcher, so a caller in another assembly must meet the date and version preconditions and may rely on the version's postconditions. Referencing compilations bind and verify these contracts across assembly boundaries with Z3 automatically. Members of assemblies built without `Verifiable.Generators` have no exported contract, so verified code cannot rely on them: a call is refused (`VER006`), and a helper whose body cannot be seen is not expanded inside a contract (`VER101`).
 
 **Contracts that cannot be exported fail closed.** A contract is exported as a self-contained C# expression, so it can only use what other assemblies can see. When a precondition (`Spec.Requires` or `Spec.RequiresWhen`) of a member other assemblies can call cannot be exported, it is not left out: the library build reports `VER211` (a warning) at the precondition, saying why, and the metadata gets a marker in its place. A verified caller in another assembly is then refused with `VER006`, naming the member and the reason, instead of being proved against a weaker contract. Callers in the library's own assembly are not affected. A precondition cannot be exported when it uses a private helper, or an internal one without `[InternalsVisibleTo]`; a private constant whose value cannot be written out (such as `double.NaN`); a member another source generator writes (a `[ValueTable]` class's `For`, for example: generators do not see each other's output); when a constructor's precondition reads the object being built; or when the member is an operator, a generic method, a method or constructor of a generic type, or has `ref`/`in`/`out` parameters or a `ref` return, whose contracts are not exported at all. Constructor preconditions are exported and checked at `new` in the calling assembly, like a method's (a primary constructor's base call, `record D() : Base(0)`, into another assembly's constructor with preconditions is refused, as such base calls are not checked; write an explicit constructor). Preconditions on property accessors (`get`, `set`, `init`) are not exported: reading or setting such a property from another assembly is refused. They are not checked inside the library either: a read through a getter with preconditions, and an assignment (an object or `with` initializer, too) through an `init`/`set` accessor with preconditions, are `VER101`; put such a check on a constructor or method. Assigning a property that is not a stored field (an `init` or `set` with a body) is `VER101` too, as the model does not follow accessor code. The fix is to make the helper public (or internal with `[InternalsVisibleTo]` for the calling assembly) or to write the condition inline; for a generic method or an accessor, call it only inside its own assembly, or through a plain public `[Verifiable]` method with the same preconditions. The same refusal applies when an exported precondition does not compile in the calling compilation (it names something the caller cannot see). A postcondition (`Spec.Ensures`) that cannot be exported is only dropped, which just means callers in other assemblies cannot rely on it: the library build reports `VER212` (info) and calls are not refused. `[PureAxiom]` members export their `Spec.Requires` and `Spec.Ensures` too (never their body).
 
@@ -130,15 +177,15 @@ public static LedgerState PostCheckedAssetTransfer(
 }
 ```
 
-All `Spec.*` methods carry `[Conditional("VERIFIABLE_SPEC")]`, so the compiler strips them completely from compiled IL—zero runtime overhead.
+The contract statements (`Spec.Requires`, `Spec.RequiresWhen`, `Spec.Ensures`, `Spec.EnsuresWhen`, `Spec.LoopInvariant` and `Spec.Decreases`) carry `[Conditional("VERIFIABLE_SPEC")]`. Nothing defines that symbol, so the compiler removes the calls and their arguments from the compiled IL: they cost nothing at run time. The helpers that return a value (`Spec.Implies`, `Spec.ForAll`, `Spec.Exists`, `Spec.Sum`, `Spec.Result<T>()`) are ordinary methods. Inside a contract they are removed with it; called from ordinary code they run. `Spec.Hole` always throws ([Holes](#holes-bodies-not-written-yet)).
 
 **Where preconditions go.** Put `Spec.Requires` / `Spec.RequiresWhen` in the method's *leading contract block*: the top-level statements before the first statement that is not a `Spec.*` call. `Spec.Requires`, `Spec.Ensures` and their `When` forms may come in any order inside it. The same rule holds for constructors and accessors. An expression-bodied member whose whole body is one `Spec.*` call also counts. A `Spec.Requires` anywhere else (inside an `if`, `else`, loop or nested block, after an ordinary statement, or inside a lambda or local function) is a `VER101` error. It is not assumed when the method is proved and not required of callers, so it cannot hide a bug on another path. For a rule that applies only in some cases, write `Spec.RequiresWhen(condition, requirement, because)` at the top, or have callers check the condition with an `if`. The prover, the `[InboundPort]` runtime gate and the cross-assembly contract export all use this rule.
 
-### Proving `while` loops (`Spec.LoopInvariant` & `Spec.Decreases`)
+### Proving loops (`Spec.LoopInvariant` & `Spec.Decreases`)
 
 **Problem:** Loops can loop forever or drift out of bounds unless you state what stays true each step and why the loop must stop.
 
-**Solution:** Inside any `while` loop in a `[Verifiable]` method, add `Spec.LoopInvariant(cond, because)` and `Spec.Decreases(measure, because)`:
+**Solution:** Inside any loop (`while`, `do`, `for` or `foreach`) in a `[Verifiable]` method, add `Spec.LoopInvariant(cond, because)` and `Spec.Decreases(measure, because)`:
 
 ```csharp
 var i = 0;
@@ -164,7 +211,7 @@ Z3 checks four facts automatically:
 
 **The rules.**
 - `Spec.LoopInvariant` and `Spec.Decreases` are the first statements of the loop body, before any other statement. They are checked where the loop is entered and at the top of every pass, so one written further down would not mean what it says; it is a `VER101` error.
-- Every `while`, `do` and `for` loop needs a `Spec.Decreases`. Without it nothing shows the loop ends, and a proof about what follows it would hold without ever being used. A `foreach` over a finite collection ends on its own and needs none.
+- Every `while`, `do` and `for` loop needs a `Spec.Decreases`. Without it nothing shows the loop ends, and a proof about what follows it would hold without ever being used; it is a `VER101` error. A `foreach` over a finite collection ends on its own and needs no measure, but it still needs a `Spec.LoopInvariant`: a `while`, `do` or `foreach` body with neither call is `VER005`.
 - Loops can be nested. Each loop has its own invariant and measure; an inner loop runs all its passes on every pass of the outer one.
 - `foreach` over an `ImmutableArray<T>`, `ImmutableList<T>` or `IReadOnlyList<T>` hands out the items of the sequence, so facts about them from `Spec.Requires` (for example `xs.All(...)`) hold for each item. The loop does not know which item it is on.
 
@@ -271,10 +318,57 @@ Nullable expressions work in both the implementation and the contract. For `deci
 - **Strings & Regular Expressions:** `string.IsNullOrEmpty`, `string.IsNullOrWhiteSpace` (Unicode whitespace), `Trim()`, `Contains`, `StartsWith`, `EndsWith` (ordinal only: `StartsWith(string)` and `EndsWith(string)` without a `StringComparison` are culture-sensitive, so they are rejected with VER101, as are non-ordinal `StringComparison` values; write `StringComparison.Ordinal`; `Contains(string)` and the `char` overloads are ordinal already). Reading `s.Length` or calling a string method needs `s` proved non-null, and `x.Value` or `(int)x` on a nullable needs `x.HasValue`. Positional patterns are modelled on tuples (`(a, b) switch { (> 0, _) => ... }`, `(a, b) is (> 0, _)`), so a missing tuple case in a switch expression is reported; a positional pattern that needs a `Deconstruct` method (records, user types) and other pattern kinds that are not modelled, such as list patterns, are rejected with VER101, bounded `string.Join` (up to 32 literal/`params` elements) and `char.ToString()` lower directly to Z3 string theory with path-guarded non-null receiver/argument checks. Static `Regex.IsMatch(input, constPattern[, options])`, `[GeneratedRegex]` factories, and `static readonly Regex` fields with constant patterns translate a decidable subset (anchors `^`/`$`/`\A`/`\Z`/`\z`, character classes, quantifiers, grouping, alternation) to Z3 `str.in_re` and always require non-null input. A quantifier on an anchor (`^*`, `^{2}`, `$?`) is rejected with VER101, as are patterns .NET itself refuses (a quantifier with nothing to repeat such as `{2}a`, or stacked quantifiers such as `a{2}{3}` and `a*{2}`); a `{` that does not form a valid `{n}`, `{n,}` or `{n,m}` stays literal text.
 - **Enums & Closed-Domain Verification:** Every `enum` input automatically carries its underlying integral bounds (e.g. `0..255` for `byte`-backed enums), and checked/unchecked casts (including nullable targets and exact enum-to-`decimal` conversions) are modeled accurately. By default enums remain open to match C# runtime casting semantics; opt into closed-domain axioms (constraining non-`[Flags]` enums to declared members so newly added enum values surface missing branches as `VER102`) either project-wide via `<VerifiableClosedEnums>true</VerifiableClosedEnums>` or per enum with `[Verifiable] public enum OrderStatus { ... }`.
 - **Object-Initializer Projections, Write-Once Boundary DTOs & `[MapTo]`:** Pure single-expression helpers expand both positional record constructors (`new State(dto.A, dto.B)`) and object initializers (`new State { A = dto.A, B = dto.B }`). Constructing and immediately initializing an external mutable boundary DTO in a single `new TargetDto { ... }` expression is supported for field-level postconditions, while post-init mutation (`VER001`) and reference-identity `==`/`Equals` on non-record classes (`VER101`) remain rejected. To eliminate 1:1 projection boilerplate, apply `[MapTo(typeof(OrderState))]` (with optional `MethodName = "..."`) on a source DTO type to generate a `[Verifiable]` extension method (`dto.ToOrderState()`), or apply `[MapTo]` on a `static partial` mapper method (`public static partial OrderResponse ToResponse(OrderDto dto);`) when mapping external types. Missing fields or non-implicit type mismatches emit `VER203` (use `[InboundPort]` when validating raw primitives into `[TypeAlias<T>]`).
-- **`with` on records:** `x with { P = v }` copies every field of `x` except the ones named, on a `record struct` and on a sealed `record` class. It is refused with VER101 when the result may not be a plain copy: a record class that is not sealed (a derived record's copy constructor may copy more or change fields), one that declares its own copy constructor, or a possibly-null receiver (`T?`). The result of `with` on a record class is a new object, and object identity is not modelled (`ReferenceEquals` is refused with VER006).
+- **`with` on records:** `x with { P = v }` copies every field of `x` except the ones named, on a `record struct` and on a sealed `record` class. It is refused with VER101 when the result may not be a plain copy: a record class that is not sealed (a derived record's copy constructor may copy more or change fields), one with a hand-written copy constructor (its own or a base record's), or a possibly-null receiver (`T?`). The result of `with` on a record class is a new object, and object identity is not modelled (`ReferenceEquals` is refused with VER006).
 - **Conditional Contracts & Index Quantifiers (`Spec.Implies`, `Spec.EnsuresWhen`, `Spec.RequiresWhen`, `Spec.ForAll`, `Spec.Exists`):** Express conditional rules directly without `!cond || ...` boilerplate via `Spec.Implies(antecedent, consequent)`, `Spec.RequiresWhen(cond, req, because)`, and `Spec.EnsuresWhen<T>(cond, r => ..., because)` (or `Spec.EnsuresWhen(cond, post, because)`). State index-relational sequence properties directly with bounded quantifiers `Spec.ForAll(startInclusive, endExclusive, i => ...)` and `Spec.Exists(startInclusive, endExclusive, i => ...)`, including order-preservation proofs across `ImmutableArray<T>` / `ImmutableList<T>` `RemoveAt` and `Insert`. For totals, `Spec.Sum(startInclusive, endExclusive, k => ...)` (see Totals, above).
 - **Pure LINQ over Immutable Sequences & `[NonDefault]`:** `Any`, `All`, `Count`, `Where`, `Select`, and `GroupBy` uniqueness predicates (e.g. `items.GroupBy(i => i.CategoryId).Any(g => g.Count() > 1)` or `.All(g => g.Count() == 1)`) over `ImmutableList<T>`, `ImmutableArray<T>`, `IImmutableList<T>`, and `IReadOnlyList<T>` lower to quantified Z3 array formulas. `ImmutableArray<T>` models `IsDefault` distinctly from `Empty`, requiring non-default arrays on reads, `Add`/`SetItem`/`RemoveAt`/`Insert`, and LINQ queries. Eliminate repeated `!arr.IsDefault` boilerplate by annotating parameters, fields/properties, or returns with `[NonDefault]` (or enabling project-wide `<VerifiableNonDefaultImmutableArrays>true</VerifiableNonDefaultImmutableArrays>` / `.editorconfig` `verifiable.non_default_immutable_arrays = true`), which assumes incoming arrays are initialized and verifies call sites, constructors, and returns never supply `default(ImmutableArray<T>)`.
 - **Decimal Rounding & Pure Calendar Arithmetic:** `decimal.Round` / `Math.Round` (constant scale `0..28`, all `MidpointRounding` modes), `decimal.Truncate`, `decimal.Floor`, and `decimal.Ceiling` use exact linear integer/real constraints. Pure deterministic `DateOnly`, `DateTime`, `DateTimeOffset`, and `TimeSpan` operations (`AddDays`, `AddHours`, `AddMinutes`, `AddSeconds`, `AddMilliseconds`, `AddTicks`, `DayNumber`, `DayOfWeek`, `TotalSeconds`/`TotalHours`/`TotalDays`, subtraction, comparisons) are verified with automatic calendar-range and overflow checks, while ambient clock reads (`Now`, `UtcNow`, `Today`) continue to fail with `VER004`.
+
+### Integer overflow
+
+`[Verifiable]` code is sound by default, so `int`, `uint`, `long` and `ulong` arithmetic must not overflow. Z3 models these types with their real 32- and 64-bit ranges, assumes every input (parameter, field or property read, call result) is a value of its type, and checks every `+`, `-`, `*`, unary `-`, `Math.Abs` and `MinValue / -1` for overflow. A method that can overflow is rejected with a `VER102` `Overflow` counterexample; bound the inputs with `Spec.Requires` to fix it:
+
+```csharp
+public static int Next(int x)
+{
+    Spec.Requires(x >= 0 && x <= 1000, "Small inputs only.");   // without this bound: VER102 Overflow at x = int.MaxValue
+    Spec.Ensures<int>(r => r > x, "The successor is bigger.");
+    return x + 1;
+}
+```
+
+Wrap-around is allowed only when you say so:
+
+- `unchecked(...)` or `unchecked { }` around an expression lets just that arithmetic wrap, and the prover models the wrapped result (so `unchecked(x + 1) > x` is *not* provable).
+- `[UncheckedArithmetic]` (on assembly, type or method) lets all `int`/`long`/`uint`/`ulong` arithmetic in the scope wrap in the same way, as a default C# build does. Proofs stay sound because the wrapped value is what the prover reasons about; it just does not require that overflow never happens. Use it for hashes, checksums and ring-buffer indices.
+- `[CheckedArithmetic]` (on assembly, type or method) restores the default inside an `[UncheckedArithmetic]` scope, and models integers as bit-vectors, which is the most precise model and the slowest to prove.
+- A `checked(...)` expression or block must never overflow, even inside an `[UncheckedArithmetic]` scope, because there C# throws.
+- The nearest attribute wins: method, then enclosing types, then the assembly.
+- `MinValue / -1`, `MinValue % -1`, `Math.Abs(MinValue)` and `Math.DivRem(MinValue, -1)` throw `OverflowException` in every mode, so they are always checked. `Math.DivRem(a, b)` also needs `b != 0`, and its tuple result is `(a / b, a % b)`. Only the tuple overload on `int` and `long` is modelled exactly; for other `DivRem` overloads the obligations are checked but the result is unconstrained.
+- `decimal` `+`, `-`, `*` and `/` (and `decimal.Add`, `Subtract`, `Multiply`, `Divide`) throw `OverflowException` when the result is outside `decimal.MinValue..MaxValue`, whatever the arithmetic mode (`unchecked` does not apply to `decimal`). The prover requires the exact result to be within that range, so `d + 1m` needs `d < decimal.MaxValue`, and `d / e` with a tiny `e` is rejected unless bounded. This is slightly stricter than C# right at the edge (a result a hair above `MaxValue` can round back and not throw); it never accepts a run that throws.
+- Enum arithmetic (`e + 1`, `e - 1`, `e++`, `e - e2`) is done in the enum's underlying type: a `byte`-based enum goes from 255 to 0 in an unchecked scope, and in a checked scope or default mode that wrap is an `Overflow` refutation, exactly like `byte` arithmetic. Every enum input is assumed to be within its underlying type's range.
+
+Contracts follow the same rules. A `Spec.Requires`, `Spec.Ensures`, `Spec.LoopInvariant`, `Spec.Decreases` measure, or the bounds and body of `Spec.ForAll` / `Spec.Exists` is evaluated as ordinary C# at run time, so its `+ - * -x` on `int`, `uint`, `long` and `ulong` is checked like code arithmetic, in the mode of the enclosing method or type:
+
+- Default mode: each such operation must be shown not to overflow, under the conditions where it is evaluated (`a && b` only evaluates `b` when `a` holds, so `x <= 1000 && x + x >= 0` is fine). A `Requires` of the method itself is checked under the clauses before it; a callee's `Requires` is checked at each call; an `Ensures` is checked at each return. A failure is a `VER102` `Overflow` on the contract.
+- `[UncheckedArithmetic]`: the contract wraps like the code, and the prover reasons about the wrapped value.
+- `[CheckedArithmetic]`: bit-vectors, as for code.
+- A quantifier variable `Spec.ForAll(lo, hi, i => ...)` is an `int` in `[lo, hi)`, and its body is checked the same way. So is the term of `Spec.Sum`; the sum itself must fit its type in every mode (see Totals, above).
+
+```csharp
+Spec.Requires(x >= 0 && x <= 1000, "Small inputs only.");   // without the bound: VER102 on `x + 1`
+Spec.Ensures<int>(r => r == x + 1, "The successor.");
+```
+
+### Integer widths, casts and bit operations
+
+The prover gives each integer type the meaning C# gives it:
+
+- `~ & | ^ << >>` (and `>>>`) work on `int`, `uint`, `long`, `ulong` and on enums by their underlying type. A shift count is masked to 5 or 6 bits, `>>` is arithmetic on a signed type and logical on an unsigned one. Under `[CheckedArithmetic]`, `int` and `long` are bit-vectors and use the bit-vector operators directly. Otherwise the operands are converted to a bit-vector of the type's width and back; `x & 0xFF`, `x & 1` and a shift by a constant are plain arithmetic. Facts about the bits of unknown operands (`x ^ y ^ y == x`) can make Z3 answer `unknown` (`VER103`) in that mode; bounding the operands, or `[CheckedArithmetic]`, helps.
+- An unchecked narrowing cast keeps the low bits: `(byte)300` is 44, `(sbyte)200` is -56, `(int)` of a `long` wraps, and `(uint)-1` is `uint.MaxValue`. Inside `checked(...)` the value must fit and the prover checks it. A `decimal` (or `double`) cast to an integer truncates toward zero, and a `decimal` that does not fit throws.
+- Tuple `==` and `!=` compare element by element with each element's own `==`, nested tuples included. `double` and `float` are modeled without NaN, so comparing two non-constant floating-point elements (for example `(d, 1) == (d, 1)`, which is false in C# when `d` is NaN) is rejected with `VER101`; compare against a constant, or compare the values separately.
+- `byte`, `sbyte`, `short`, `ushort` and `char` arithmetic is done in `int`, and `b += 1`, `b++` and `b <<= 1` convert the result back to the narrow type, as C# does. In the default mode the conversion must not lose bits (an `Overflow` refutation, like `int` arithmetic); `unchecked(...)` and `[UncheckedArithmetic]` let it wrap.
+- `Math.Clamp` and `Math.Sign` are modelled (`Math.Clamp` throws when `min > max`, so that is checked).
+- A division inside a contract (a `Spec.Ensures`, a callee's `Spec.Requires` at a call, a loop invariant) has the same divisor check as in code, because evaluating the contract at run time throws too.
 
 ---
 
@@ -378,7 +472,7 @@ Nearest attribute wins: a method `[Unverifiable]` overrides a class `[Verifiable
 
 **Problem:** You want to verify a domain hypothesis right now (for example *"does every ledger transition preserve `TotalDebits == TotalCredits`?"*), check why a property holds, or test a `--assume` hypothesis without modifying your source files.
 
-**Solution:** Use `Verifiable.Query` (`verifiable-query`, a pure `.NET Core` CLI requiring only .NET + Z3):
+**Solution:** Use `Verifiable.Query` (`verifiable-query`, a .NET command-line tool that needs only .NET and Z3; see [Install](#install)):
 
 - **Check a single method (`ask`):**
   ```bash
@@ -402,27 +496,64 @@ Nearest attribute wins: a method `[Unverifiable]` overrides a class `[Verifiable
   ```
 - **Query quick snippets from stdin (`--stdin`) or standalone `.cs` files (`--file`):**
   Pipe C# directly into `--stdin`, or pass `--file FileA.cs --file FileB.cs`.
-- **Exit codes & machine output:**
-  - `0` — Claim proved across all reachable paths (Z3 unsat core lists exact `[Invariant]` / `[TypeAlias<T>]` / `Spec.Requires` rules and spirit strings; flags vacuous proofs if premises are unreachable).
-  - `1` — Refuted (concrete counterexample + `file:line`).
-  - `2` — Undecided (solver timeout/unknown, nothing refuted).
-  - `3` — Input/compilation error or unbound query expression (lists variables and properties in scope).
-  - `4` — Z3 binary not found (`VERIFIABLE_Z3_PATH` / `scripts/install-z3.*`).
-  The same codes apply to `check` and `build` (CS errors are `3`, a missing Z3 is `4`). JSON `status` uses the words `proved`, `refuted`, `undecided`, `input_error`, `tool_missing`; see `docs/agents.md` and `docs/schemas`.
-  Pass `--format json` for pure JSON, or set `VERIFIABLE_AGENT=1` with default `--format elm` to append `<verifiable-query-result>{...}</verifiable-query-result>`.
+
+Before it checks the claim, `ask` proves the safety obligations on the way (overflow, division by zero, collection bounds, callee preconditions). If one of them fails, the answer is `undecided` (exit `2`), with the obligation named, not `refuted`: bound the inputs with `Spec.Requires` or `--assume` and ask again.
+
+### Exit codes and machine output
+
+Every command uses the same exit codes, and JSON `status` gives the same word:
+
+| Exit | `status` | Meaning |
+| --- | --- | --- |
+| `0` | `proved` | The claim was proved on every reachable path (the Z3 unsat core lists the `[Invariant]`, `[TypeAlias<T>]` and `Spec.Requires` rules used, with their `because` text; a proof whose premises are unreachable is flagged as vacuous), or the check or report found nothing wrong. |
+| `1` | `refuted` | A counterexample was found (with `file:line`), or `check` / `build` found proof or rule errors, or a report found what it looks for (an uncovered clause, a hole, a changed lock entry, an open contract, a failing row, a broken proof). |
+| `2` | `undecided` | The solver timed out or answered `unknown` (`VER103`, `VER106`), or a safety obligation of `ask` could not be proved, and nothing was refuted. |
+| `3` | `input_error` | Bad arguments, a missing file, code that does not compile (`CS*`), a malformed clause manifest (`VER404`), or a query expression that does not bind (the message lists the names in scope). |
+| `4` | `tool_missing` | Z3 was not found (`VER104`). Run `verifiable-query tools install z3`, set `VERIFIABLE_Z3_PATH`, or pass `--z3 <path>`. |
+
+Pass `--format json` for one JSON document on standard output. Its first property is `schema` (for example `verifiable-query/check@1`), and each command's schema is published in [`docs/schemas`](schemas/). With the default `--format elm` and `VERIFIABLE_AGENT=1`, the same JSON is appended on one line inside `<verifiable-query-result>`, `<verifiable-check-result>` or `<verifiable-symbols>` tags. The full output contract (paging, byte-identical output, field lists) is in [`docs/agents.md`, section 4](agents.md#4-verifiablequery-cli-agent-schema).
+
+### Command reference
+
+`verifiable-query --help` prints the usage, and `verifiable-query describe --format json` lists every command with its options and schema. Commands that read sources take `--project <csproj-or-dir>`, `--file <a.cs>` (repeatable) or `--stdin`; `build`, `clauses`, `holes`, `lock`, `one-answer` and `export` also take the project as their first argument. Every command takes `--format json|elm`; `ask`, `check-invariant`, `check`, `one-answer`, `impact` and `tools` take `--z3 <path>`.
+
+| Command | What it does | Main options | Exit codes | Schema |
+| --- | --- | --- | --- | --- |
+| `ask` | Prove or refute a boolean claim about a method's result (`result` is the return value). | `--target Type.Method` or `Type`, `--all`, `--assert` (alias `--expr`), `--assume`, `--because`, `--timeout <ms>` (default 5000), `--verbose` | 0–4 | `query@1` |
+| `check-invariant` | Check a claim on every `[Verifiable]` method that returns a given type. | `--type`, `--expr` (alias `--assert`), `--assume`, `--because`, `--timeout` | 0–4 | `query@1` |
+| `check` | Compile, run every analyzer and prove with Z3, in process, and print each diagnostic in full. With `--sarif <file>` it presents a SARIF 2.1 log from `dotnet build -p:ErrorLog=build.sarif%2Cversion=2.1` instead. | `--target`/`--symbol` (only these symbols), `--clause <ids>` (only the symbols that carry them), `--timeout <ms>` (default 2500), `--stats`, `--no-warnings`, `--color auto\|always\|never`, `--limit`, `--cursor` | 0–4 | `check@1` |
+| `build` | Run `dotnet build` on a project or solution and present its `CS*` and `VER*` diagnostics. Arguments after `--` go to `dotnet build`. | `--no-warnings`, `--color`, `--limit`, `--cursor` | 0–4 | `check@1` |
+| `list` | List queryable `[Verifiable]` methods, `[Invariant]` members and constrained types. | `--limit`, `--cursor` | 0, 3 | `list@1` |
+| `clauses` | Map clause IDs to the contracts, types and `[Clause]` records that carry them ([section 12](#12-clause-ids-and-coverage-clause-verifiableclausesjson)). | `--manifest`, `--out` | 0, 1, 3 | `clauses@1` |
+| `holes` | List every `Spec.Hole` ([Holes](#holes-bodies-not-written-yet)). | `--manifest`, `--out` | 0, 1 (any hole), 3 | `holes@1` |
+| `lock` | Write `verifiable.lock.json`, or with `--check` report what changed ([Contract lock](#contract-lock)). | `--out`, `--symbols <pattern>`, `--check` | 0, 1, 3 | `lock@1` |
+| `one-answer` | Report whether each contract fixes one result ([section 14](#14-one-answer-check-anyvalidresult-verifiablerequireoneanswer)). | `--out`, `--symbol <pattern>`, `--timeout` | 0, 1, 3 | `one-answer@1` |
+| `export` | Print every contract as JSON expression trees ([section 13](#13-contract-export-verifiable-query-export)). | `--out`, `--limit`, `--offset`, `--cursor` | 0, 3 | `export@1` |
+| `impact` | Compare an export from before a change with one from after (`--new`) or with the new sources (`--project`), and list the proofs each change breaks. | `--old <export.json>`, `--new <export.json>` | 0, 1 (a proof broke), 3 | `impact@1` |
+| `pack` | Everything an agent needs to work on one method: signature, contracts, clause text, types, helpers, callers. | `--target` or `--clause`, `--max-tokens <n>`, `--manifest`, `--limit`, `--cursor` | 0, 3 | `pack@1` |
+| `fix` | Run the IDE code fixes and return them as text edits; `--apply` writes them. | `--rule <id>`, `--target`, `--apply`, `--limit`, `--cursor` | 0, 3 | `fix@1` |
+| `data` | Run the real `IsValid` and `[Invariant]` code over existing rows and count failures by rule and clause. | `--type`, `--rows <file.csv\|file.json>`, or `--sql <query> --connection <cs>` (SQLite) | 0, 1 (a row fails), 3 | `data@1` |
+| `explain` | Explain rules: why each exists, how to fix it, a worked example, and its code fixes. Without IDs it lists every rule. | rule IDs, e.g. `explain VER102 VER105` | 0, 3 (unknown ID) | `explain@1` |
+| `describe` | List every command, its options, its schema and the exit codes. | | 0 | `describe@1` |
+| `tools` | `tools status [z3]` shows the pinned native tools; `tools install [z3]` downloads and checks the pinned Z3. | `--to <dir>`, `--force` | 0, 3, 4 (status: a tool is missing) | `tools@1` |
+| `mcp` | Serve every command except `build` as a Model Context Protocol tool over stdio. Each call gives the same JSON as `--format json`. | | | (JSON-RPC) |
+
+How agents use `pack`, `check --target`, `fix`, `explain`, `data`, `impact`, `mcp` and `tools` in a fill loop is described in [`docs/agents.md`](agents.md#4-verifiablequery-cli-agent-schema), with each command's options and output in detail.
 
 ---
 
 ## 10. Diagnostic Reference (`VER001`–`VER411`)
 
-| Code | Banner Title | What Happened & Typical Fix |
+Every Verifiable diagnostic is listed here with its default severity (an error unless the row says otherwise). `verifiable-query explain <ID>` gives the same rule with a worked example. The second column is the banner title of the Elm-style message. `VER112`–`VER114`, `VER204`–`VER209` and `VER401`–`VER408` have plain one-paragraph messages (`VER408` starts with `HOLE:`); for them the column is a short name.
+
+| Code | Title | What Happened & Typical Fix |
 | --- | --- | --- |
 | `VER001` | `MUTABLE STATE` | Mutable class, non-readonly struct, settable property, or `ref`/`out` aliasing inside a verified cage. Use `readonly record struct` or immutable `record` with `with`. |
 | `VER002` | `MUTABLE COLLECTION` | Mutable collection (`List<T>`, `Dictionary<K,V>`, `T[]`, `HashSet<T>`). Switch to `ImmutableList<T>`, `ImmutableDictionary<K,V>`, `ImmutableHashSet<T>`, or `ImmutableArray<T>`. |
 | `VER003` | `UNCHECKED INITIALIZATION` | `default(T)` or `new T()` skipped `[TypeAlias<T>]` / `[Invariant]`. Construct via `T.From(...)`, `T.TryFrom(...)`, or `[InboundPort]`. |
 | `VER004` | `AMBIENT AUTHORITY` | Called `DateTime.Now`/`UtcNow`, `Guid.NewGuid()`, `Random`, `Stopwatch`, `Environment.*`, or touched mutable static state. Pass values in as parameters. |
-| `VER005` | `DISALLOWED CONTROL FLOW` | Unannotated `while`/`foreach`, `async`/`await`, `throw`, `try/catch`, `lock`, `goto`, or a local function (its body is not analysed: use a `static` method instead). Annotate `while` loops with `Spec.LoopInvariant` + `Spec.Decreases`; use `Result<T, TError>` instead of exceptions. |
-| `VER006` | `UNVERIFIED CALL` | Called an unverified external method, reflection, `dynamic`, or a delegate, or a member of another assembly whose preconditions that assembly could not export (see Cross-assembly verification; the message gives the reason). Delegate types (`Func<>`, `Action<>`, any `delegate`) are also refused as a parameter, field, property, return type or local: a delegate holds code the prover cannot see. Pass data, call a `[Verifiable]` method directly, or `switch` over an enum. Mark deterministic helpers `[Verifiable]` / `[PureAxiom]`, or move I/O to the outer shell. |
+| `VER005` | `DISALLOWED CONTROL FLOW` | A `while`, `do` or `foreach` loop with no `Spec.LoopInvariant` or `Spec.Decreases`, an `async` or `Task`-returning method, `await`, `throw`, `try`/`catch`, `lock`, `goto`, or a local function (its body is not analysed: use a `static` method instead). Annotate loops with `Spec.LoopInvariant` + `Spec.Decreases`; use `Result<T, TError>` instead of exceptions. |
+| `VER006` | `UNVERIFIED CALL` | Called an unverified external method, reflection, `dynamic`, or a delegate, or a member of another assembly whose preconditions that assembly could not export (see Cross-assembly verification in section 3; the message gives the reason). Also a member of code a tool marked `[GeneratedCode]` that is not itself `[Verifiable]` (see section 7). Delegate types (`Func<>`, `Action<>`, any `delegate`) are also refused as a parameter, field, property, return type or local: a delegate holds code the prover cannot see. Pass data, call a `[Verifiable]` method directly, or `switch` over an enum. Mark deterministic helpers `[Verifiable]` / `[PureAxiom]`, or move I/O to the outer shell. |
 | `VER007` | `UNCONSUMED OBLIGATION` / `UNTRACKED OBLIGATION` | Dropped, overwrote, discarded, or double-consumed a `[MustConsume]` token, passed it to a method that is not `[ConsumesObligation]`, or stored it in an array, tuple, `Nullable<T>`, field or collection. Route it to `[ConsumesObligation]`, return it, or call `Obligation.Discard(...)`. |
 | `VER101` | `UNSUPPORTED CONTRACT` / `METHOD NOT CHECKED` | Contract or code could not be lowered to SMT (for example mismatched `Spec.Ensures<T>` return type, `Spec.LoopInvariant` placed outside a loop or below another loop-body statement, a `while`/`do`/`for` loop with no `Spec.Decreases`, or a recursive method with no `Spec.Decreases`). Rewrite with supported pure expressions. In a `[Verifiable]` method with no contracts and no obligation found, it is a warning, so the method does not look proved; mark it `[Unverifiable]` if it needs no proof. A `Spec.Requires` / `Spec.RequiresWhen` that is not in the method's leading contract block (inside a branch, loop, lambda or local function, or after an ordinary statement) is also `VER101`: it is not a precondition, so move it to the top of the method, or use `Spec.RequiresWhen(condition, requirement, because)` or an `if` guard in callers. |
 | `VER102` | `PROOF FAILED` | Z3 proved a contract can be violated and produced a counterexample plus your `because`/`description` spirit text. Strengthen `Spec.Requires` or fix the bug. |
@@ -430,13 +561,17 @@ Nearest attribute wins: a method `[Unverifiable]` overrides a class `[Verifiable
 | `VER104` | `Z3 SOLVER NOT FOUND` | Z3 binary missing (`scripts/install-z3.ps1` / `scripts/install-z3.sh`), so no proof was checked. Build error by default, because unchecked code must not pass as verified. To build without proofs on purpose, set `<VerifiableAllowMissingZ3>true</VerifiableAllowMissingZ3>` (downgrades it to a warning). |
 | `VER105` | `CONTRADICTORY PREMISES` | A proof rests on assumptions that cannot hold, so Z3 would "prove" any contract there. Reported at the method when no input satisfies all its assumptions (`Spec.Requires`, `[Invariant]`, `[TypeAlias<T>]`, callee guarantees, ...), listing the ones that clash with their clause IDs (`clause:` on a `Spec` call, `Clause =` on an attribute). This includes a method with nothing else to prove (only `Spec.Requires`, a `void` method) and one whose body is a `Spec.Hole`: preconditions that the rules of the parameter types rule out mean the method can never be called. Also reported at a type when no value satisfies all its own rules (`IsValid` of a `[TypeAlias<T>]` / `[Refined<T>]` type, its `[Invariant]` members, and the rules of its fields' types), even if no method uses it; a method that takes such a type is then not reported again when the type is `[Verifiable]` (every `[TypeAlias<T>]` type is). Also reported at a call when the callee's `Spec.Ensures` (or `[PureAxiom]`) cannot hold there, although the call is reachable: every goal after it on that path would be vacuous. Fix the conflicting rule. Dead branches and unreachable calls are not reported. Only the `Spec.Requires` calls in the leading contract block are entry preconditions; one inside a branch is a `VER101` error and is not assumed. |
 | `VER106` | `VACUITY CHECK UNDECIDED` | Warning. Z3 could not decide, within its fixed work budget, whether a method's assumptions, or a callee guarantee at one of its calls, can hold, so its proofs may be vacuous. Reported once per method, or at a type when Z3 cannot decide whether any value satisfies its rules. Simplify the contracts it relies on (non-linear arithmetic, quantifiers) or split it into helpers with their own contracts. |
-| `VER107` | `PROOF CHECK WEAKENED` | A setting lowers a proof check (`VER101`-`VER106`) or any other Verifiable error below an error, so unproved code would build. "Any other Verifiable error" means every ID whose descriptor's default severity is `Error` (the gatekeeper's `VER001`-`VER007`, migrations, clause and lock errors, holes `VER408`, `VER410`, the generators' `VER201`-`VER208`); the list is read from the descriptors, so a new error ID is covered. Warnings by design (`VER101`'s warning form, `VER403`, `VER411`) and suggestions stay yours to tune. The settings: `<NoWarn>` / `-nowarn`, a ruleset, `dotnet_diagnostic.<ID>.severity` (or a category or all-analyzer severity) in `.editorconfig` / `.globalconfig`, `#pragma warning disable`, or `[SuppressMessage]` / `[assembly: SuppressMessage]`. Reported once per setting, at the pragma or attribute, or without a location for project-wide settings. The message names the setting and how to undo it. Only checked in projects (and, for file-level settings, files) with `[Verifiable]` code. Default severity: `Error`; with `<VerifiableAllowWeakenedProofs>true</VerifiableAllowWeakenedProofs>` it is a `Warning`, so a project that weakens a check on purpose still lists every weakening. `VER104` as a warning under `VerifiableAllowMissingZ3` is the deliberate opt-out and is not reported. Limits: `VER107` itself can be switched off the same ways, and `<WarningsNotAsErrors>` only changes promotion, so it is not reported (see `docs/trusted-core.md`). |
-| `VER201` | `INVALID CONSTRAINED TYPE` | Type with `[TypeAlias<T>]` / `[Refined<T>]` is missing `readonly partial record struct` modifiers. |
-| `VER202` | `MISSING ISVALID PREDICATE` | Constrained struct is missing `public static bool IsValid(T value) => ...;`. |
+| `VER107` | `PROOF CHECK WEAKENED` | A setting lowers a proof check (`VER101`-`VER106`) or any other Verifiable error below an error, so unproved code would build. "Any other Verifiable error" means every ID whose descriptor's default severity is `Error` (the gatekeeper's `VER001`-`VER007`, migrations, clause and lock errors, holes `VER408`, `VER410`, the generator and effects errors `VER201`-`VER209`); the list is read from the descriptors, so a new error ID is covered. Warnings by design (`VER101`'s warning form, `VER211`, `VER403`, `VER411`) and suggestions (`VER212`, `VER301`, `VER302`) stay yours to tune. The settings: `<NoWarn>` / `-nowarn`, a ruleset, `dotnet_diagnostic.<ID>.severity` (or a category or all-analyzer severity) in `.editorconfig` / `.globalconfig`, `#pragma warning disable`, or `[SuppressMessage]` / `[assembly: SuppressMessage]`. Reported once per setting, at the pragma or attribute, or without a location for project-wide settings. The message names the setting and how to undo it. Only checked in projects (and, for file-level settings, files) with `[Verifiable]` code. Default severity: `Error`; with `<VerifiableAllowWeakenedProofs>true</VerifiableAllowWeakenedProofs>` it is a `Warning`, so a project that weakens a check on purpose still lists every weakening. `VER104` as a warning under `VerifiableAllowMissingZ3` is the deliberate opt-out and is not reported. Limits: `VER107` itself can be switched off the same ways, and `<WarningsNotAsErrors>` only changes promotion, so it is not reported (see `docs/trusted-core.md`). |
 | `VER112` | `MIGRATION CANNOT BE PROVED TOTAL` | A `[Migration]` must be static, in `[Verifiable]` code, return the new type itself (not nullable, not `Result`), and assume nothing but the old types' rules: a `Spec.Requires` / `Spec.RequiresWhen` or `[NonDefault]` parameter on a migration is refused, because old values outside it would have no proved mapping. See `docs/agents.md`, Proved migrations. |
 | `VER113` | `MIGRATION DROPS A FIELD WITHOUT NAMING IT` | A stored field of an old type is neither read nor listed in `Drops`. Reads inside contracts or `nameof` do not count; passing the whole old value to a helper counts only the fields that helper (a non-virtual method with a body in the same project) reads; any other use of the whole value counts as reading none. |
 | `VER114` | `MIGRATION DROPS LIST IS WRONG` | A `Drops` entry names a field that does not exist, or that the mapping reads. |
+| `VER201` | `INVALID CONSTRAINED TYPE` | Type with `[TypeAlias<T>]` / `[Refined<T>]` is missing `readonly partial record struct` modifiers. |
+| `VER202` | `MISSING ISVALID PREDICATE` | Constrained struct is missing `public static bool IsValid(T value) => ...;`. |
 | `VER203` | `INVALID MAPTO PROJECTION` | `[MapTo]` declaration is malformed, missing a matching source member for a target field/parameter, or requires narrowing/validation (use `[InboundPort]` for `[TypeAlias<T>]` targets). |
+| `VER204` | `VALUE TABLE GAP` | A `[ValueTable]` leaves a day between two rows with no value: a row's `To` is more than one day before the next row's start. The message names the dates and points at the row. Make each `To` the day before the next start, or leave `To` out. See `docs/agents.md`, Dated rules and value tables. |
+| `VER205` | `VALUE TABLE OVERLAP` | Two `[ValueTable]` rows cover the same day: a row's `To` is on or after the next row's start, or two rows start on the same date. Shorten one range. |
+| `VER206` | `INVALID VALUE TABLE` | A `[ValueTable]` cannot be read: it is not on a non-nested `static partial class`, a date is not `yyyy-MM-dd`, a `To` is before its start, the rows give different value types, a value does not fit the type, or the type is not `int`, `long`, `decimal`, `double`, `bool` or `string` (use `[ValueTable<decimal>]` for `decimal`). |
+| `VER207` | `INVALID DATED RULE` | The `[EffectiveFrom]` versions of a rule cannot be dispatched: no `Rule = "Name"`, not in a `static partial class`, a date that is not `yyyy-MM-dd`, two versions on the same date, versions with different signatures, generic versions or `ref` / `in` / `out` parameters, or a version contract that reads a local variable (the dispatcher could not repeat it). |
 | `VER208` | `INVALID EFFECTS DECLARATION` | An `[Effects]` interface is not a non-nested partial interface, or an effect is not a `void`, non-generic instance method without `ref`/`out`, with a distinct name and no body. A default body would let shells that do not handle the effect compile. See `docs/agents.md`, Effects for the outer shell. |
 | `VER209` | `TYPE DERIVES FROM A CLOSED EFFECTS UNION` | A type in the project derives from a generated effects union (it would have to override `OnlyTheGeneratedCasesMayDeriveFromThisUnion`, otherwise it is `CS0534`). The shell's `Handle` would not know it, and the union's copy constructor throws for it. Add an effect to the `[Effects]` interface instead. |
 | `VER211` | `PRECONDITION NOT EXPORTED`, `TYPE RULE NOT EXPORTED`, `PROPERTY NOT EXPORTED` | A precondition of a member other assemblies can call (a method, constructor or property accessor), a type rule (`IsValid`, `[Invariant]`) of a type they can construct, or a computed property's value cannot be written into the contract metadata (it uses a private helper, an unwritable private constant or another generator's member, or the member is an accessor, operator or generic method). Warning: the calls, constructions or reads from other assemblies that need it are refused with `VER006` either way. Make the helper public (or internal with `[InternalsVisibleTo]`), or inline the condition. |
@@ -447,59 +582,12 @@ Nearest attribute wins: a method `[Unverifiable]` overrides a class `[Verifiable
 | `VER402` | `UNCOVERED CLAUSE` | A clause in the manifest has no contract, type alias, refinement, invariant or `[Clause]` in this project that names it. Reported at the clause's entry in the manifest. Default severity: `Error`. |
 | `VER403` | `MISSING CLAUSE ID` | With a manifest present, a `Requires`/`Ensures` or constrained type in `[Verifiable]` scope has no clause ID. One warning per construct. `Spec.LoopInvariant`, `Spec.Decreases` and contracts marked `clause: Spec.Technical` are not reported. |
 | `VER404` | `INVALID CLAUSE` | A `clause` is not a constant string, or is empty or contains whitespace; `Spec.Hole(Spec.Technical)` or `[Clause(Spec.Technical)]` (`Spec.Technical` is reserved for technical contracts); or the manifest itself is malformed (bad JSON, empty, whitespace or duplicate ID). Reported even without a manifest. Default severity: `Error`. |
-| `VER410` | `CONTRACT ALLOWS MORE THAN ONE RESULT` | Only with `<VerifiableRequireOneAnswer>true</VerifiableRequireOneAnswer>`. For a `[Verifiable]` method with a `Spec.Ensures`, Z3 found an input where two different results both meet the contract, so a body that passes the proof may not be the one intended. The message gives the input and the two results. Mark the method `[AnyValidResult("why")]` if several answers are really acceptable. Default severity: `Error`. See section 14. |
-| `VER411` | `COULD NOT TELL IF THE CONTRACT FIXES ONE RESULT` | Only with `VerifiableRequireOneAnswer`. Z3 could not decide, the result type cannot be compared, or the result holds a collection so the difference found may not be real. Default severity: `Warning`. |
 | `VER405` | `LOCKED CONTRACT CHANGED` | A member listed in `verifiable.lock.json` has a contract whose hash differs from the lock: its leading `Spec.*` block, parameters, return type or constraint attributes, an attribute that changes how it is checked (`[PureAxiom]`, `[Unverifiable]`, `[AnyValidResult]`, arithmetic and scope attributes), or a helper body, constant or enum the contract reaches. The message names the member and clause and shows both hashes. Reported at the contract block. Default severity: `Error`. |
 | `VER406` | `LOCKED MEMBER MISSING` | A lock entry names a member that no longer exists in the project (renamed, moved or deleted). Reported at the entry in the lock file. Default severity: `Error`. |
 | `VER407` | `INVALID CONTRACT LOCK` | `verifiable.lock.json` is malformed: bad JSON, wrong or missing `version`, duplicate symbol, or a hash that is not `sha256:` plus 64 lowercase hex digits. A format 1 lock (written before hashes covered helpers, constants and checking attributes) is reported once with a request to rewrite it with `verifiable-query lock`. Default severity: `Error`. |
 | `VER408` | `HOLE` | A `Spec.Hole` marks a body that is not written yet. One error per hole, at the call, naming the method and the clause (with its manifest text if there is one). Always an error, in Debug and Release. The method is never proved. See section 12, Holes. |
-
-### Integer overflow
-
-`[Verifiable]` code is sound by default, so `int`, `uint`, `long` and `ulong` arithmetic must not overflow. Z3 models these types with their real 32- and 64-bit ranges, assumes every input (parameter, field or property read, call result) is a value of its type, and checks every `+`, `-`, `*`, unary `-`, `Math.Abs` and `MinValue / -1` for overflow. A method that can overflow is rejected with a `VER102` `Overflow` counterexample; bound the inputs with `Spec.Requires` to fix it:
-
-```csharp
-public static int Next(int x)
-{
-    Spec.Requires(x >= 0 && x <= 1000, "Small inputs only.");   // without this bound: VER102 Overflow at x = int.MaxValue
-    Spec.Ensures<int>(r => r > x, "The successor is bigger.");
-    return x + 1;
-}
-```
-
-Wrap-around is allowed only when you say so:
-
-- `unchecked(...)` or `unchecked { }` around an expression lets just that arithmetic wrap, and the prover models the wrapped result (so `unchecked(x + 1) > x` is *not* provable).
-- `[UncheckedArithmetic]` (on assembly, type or method) lets all `int`/`long`/`uint`/`ulong` arithmetic in the scope wrap in the same way, as a default C# build does. Proofs stay sound because the wrapped value is what the prover reasons about; it just does not require that overflow never happens. Use it for hashes, checksums and ring-buffer indices.
-- `[CheckedArithmetic]` (on assembly, type or method) restores the default inside an `[UncheckedArithmetic]` scope, and models integers as bit-vectors, which is the most precise model and the slowest to prove.
-- A `checked(...)` expression or block must never overflow, even inside an `[UncheckedArithmetic]` scope, because there C# throws.
-- The nearest attribute wins: method, then enclosing types, then the assembly.
-- `MinValue / -1`, `MinValue % -1`, `Math.Abs(MinValue)` and `Math.DivRem(MinValue, -1)` throw `OverflowException` in every mode, so they are always checked. `Math.DivRem(a, b)` also needs `b != 0`, and its tuple result is `(a / b, a % b)`. Only the tuple overload on `int` and `long` is modelled exactly; for other `DivRem` overloads the obligations are checked but the result is unconstrained.
-- `decimal` `+`, `-`, `*` and `/` (and `decimal.Add`, `Subtract`, `Multiply`, `Divide`) throw `OverflowException` when the result is outside `decimal.MinValue..MaxValue`, whatever the arithmetic mode (`unchecked` does not apply to `decimal`). The prover requires the exact result to be within that range, so `d + 1m` needs `d < decimal.MaxValue`, and `d / e` with a tiny `e` is rejected unless bounded. This is slightly stricter than C# right at the edge (a result a hair above `MaxValue` can round back and not throw); it never accepts a run that throws.
-- Enum arithmetic (`e + 1`, `e - 1`, `e++`, `e - e2`) is done in the enum's underlying type: a `byte`-based enum goes from 255 to 0 in an unchecked scope, and in a checked scope or default mode that wrap is an `Overflow` refutation, exactly like `byte` arithmetic. Every enum input is assumed to be within its underlying type's range.
-
-Contracts follow the same rules. A `Spec.Requires`, `Spec.Ensures`, `Spec.LoopInvariant`, `Spec.Decreases` measure, or the bounds and body of `Spec.ForAll` / `Spec.Exists` is evaluated as ordinary C# at run time, so its `+ - * -x` on `int`, `uint`, `long` and `ulong` is checked like code arithmetic, in the mode of the enclosing method or type:
-
-- Default mode: each such operation must be shown not to overflow, under the conditions where it is evaluated (`a && b` only evaluates `b` when `a` holds, so `x <= 1000 && x + x >= 0` is fine). A `Requires` of the method itself is checked under the clauses before it; a callee's `Requires` is checked at each call; an `Ensures` is checked at each return. A failure is a `VER102` `Overflow` on the contract.
-- `[UncheckedArithmetic]`: the contract wraps like the code, and the prover reasons about the wrapped value.
-- `[CheckedArithmetic]`: bit-vectors, as for code.
-- A quantifier variable `Spec.ForAll(lo, hi, i => ...)` is an `int` in `[lo, hi)`, and its body is checked the same way. So is the term of `Spec.Sum`; the sum itself must fit its type in every mode (see Totals, in section 3).
-
-```csharp
-Spec.Requires(x >= 0 && x <= 1000, "Small inputs only.");   // without the bound: VER102 on `x + 1`
-Spec.Ensures<int>(r => r == x + 1, "The successor.");
-```
-
-### Integer widths, casts and bit operations
-
-The prover gives each integer type the meaning C# gives it:
-
-- `~ & | ^ << >>` (and `>>>`) work on `int`, `uint`, `long`, `ulong` and on enums by their underlying type. A shift count is masked to 5 or 6 bits, `>>` is arithmetic on a signed type and logical on an unsigned one. Under `[CheckedArithmetic]`, `int` and `long` are bit-vectors and use the bit-vector operators directly. Otherwise the operands are converted to a bit-vector of the type's width and back; `x & 0xFF`, `x & 1` and a shift by a constant are plain arithmetic. Facts about the bits of unknown operands (`x ^ y ^ y == x`) can make Z3 answer `unknown` (`VER103`) in that mode; bounding the operands, or `[CheckedArithmetic]`, helps.
-- An unchecked narrowing cast keeps the low bits: `(byte)300` is 44, `(sbyte)200` is -56, `(int)` of a `long` wraps, and `(uint)-1` is `uint.MaxValue`. Inside `checked(...)` the value must fit and the prover checks it. A `decimal` (or `double`) cast to an integer truncates toward zero, and a `decimal` that does not fit throws.
-- Tuple `==` and `!=` compare element by element with each element's own `==`, nested tuples included. `double` and `float` are modeled without NaN, so comparing two non-constant floating-point elements (for example `(d, 1) == (d, 1)`, which is false in C# when `d` is NaN) is rejected with `VER101`; compare against a constant, or compare the values separately.
-- `byte`, `sbyte`, `short`, `ushort` and `char` arithmetic is done in `int`, and `b += 1`, `b++` and `b <<= 1` convert the result back to the narrow type, as C# does. In the default mode the conversion must not lose bits (an `Overflow` refutation, like `int` arithmetic); `unchecked(...)` and `[UncheckedArithmetic]` let it wrap.
-- `Math.Clamp` and `Math.Sign` are modelled (`Math.Clamp` throws when `min > max`, so that is checked).
-- A division inside a contract (a `Spec.Ensures`, a callee's `Spec.Requires` at a call, a loop invariant) has the same divisor check as in code, because evaluating the contract at run time throws too.
+| `VER410` | `CONTRACT ALLOWS MORE THAN ONE RESULT` | Only with `<VerifiableRequireOneAnswer>true</VerifiableRequireOneAnswer>`. For a `[Verifiable]` method with a `Spec.Ensures`, Z3 found an input where two different results both meet the contract, so a body that passes the proof may not be the one intended. The message gives the input and the two results. Mark the method `[AnyValidResult("why")]` if several answers are really acceptable. Default severity: `Error`. See section 14. |
+| `VER411` | `COULD NOT TELL IF THE CONTRACT FIXES ONE RESULT` | Only with `VerifiableRequireOneAnswer`. Z3 could not decide, the result type cannot be compared, or the result holds a collection so the difference found may not be real. Default severity: `Warning`. |
 
 ---
 
@@ -555,7 +643,7 @@ The NuGet package adds `verifiable.clauses.json` (and `verifiable.lock.json`) fr
 
 **Only proved contracts count.** A contract counts as coverage only if the build proves it: it must be in `[Verifiable]` scope, not on an `[Unverifiable]` or `[VerifiableCandidate]` member and not in unmarked code. A clause named only by an unproved contract is `VER402`. `[TypeAlias]` and `[Refined]` types always count (their generator makes them `[Verifiable]`), and so does `[Clause]` (a link to a spec sentence, with nothing to prove); `[Invariant]` follows the scope of the type it sits on.
 
-**Limits.** `VER402` counts constructs in the current project only. A clause covered in another project must be listed only in that project's manifest. Generated code is not checked.
+**Limits.** `VER402` counts constructs in the current project only. A clause covered in another project must be listed only in that project's manifest. The Verifiable generators' own output is not counted; hand-written `*.g.cs` and `<auto-generated>` files are counted like any other. `[ValueTable]`, `[EffectiveFrom]` and `[Migration]` accept a `Clause` property, but no check reads it yet: it does not cover a clause and is not checked against the manifest. Put the clause on the contracts of the version or migration instead.
 
 **The JSON report.** Analyzers cannot write files, so the report comes from the query tool:
 
@@ -596,11 +684,11 @@ So making a helper `=> true`, raising a limit constant, or adding `[PureAxiom]` 
 
 The method body after the contract block (including `Spec.LoopInvariant` and `Spec.Decreases`) stays free. Changing a parameter type or adding a parameter changes the documentation ID; when exactly one other overload of that name exists the build reports it as a changed contract (`VER405`), otherwise the member counts as missing (`VER406`).
 
-| Diagnostic | Meaning |
-| --- | --- |
-| `VER405` | A locked contract changed. Names the member and clause, shows expected and actual hash, points at the contract block. |
-| `VER406` | A locked member no longer exists. Points at the lock entry. |
-| `VER407` | The lock file is malformed (bad JSON, duplicate symbol, bad hash, bad version), or is a format 1 lock. |
+The lock gives three errors (see [section 10](#10-diagnostic-reference-ver001ver411)):
+
+- `VER405`: a locked contract changed. It names the member and clause, shows the expected and actual hash, and points at the contract block.
+- `VER406`: a locked member no longer exists. It points at the lock entry.
+- `VER407`: the lock file is malformed (bad JSON, duplicate symbol, bad hash, bad version), or is a format 1 lock.
 
 **The CLI.** The pipeline writes the lock after it emits code:
 
@@ -614,6 +702,7 @@ Without `--check` it writes the lock for every member that has a contract (sorte
 **Format 1 locks.** Format 2 hashes cover more than format 1 hashes did (helpers, constants, checking attributes), so the two cannot be compared. A format 1 lock gives one `VER407` (and exit `3` from `lock --check` or `lock --symbols`) instead of a `VER405` for every entry. Check that the locked contracts and the helpers they use are still the approved ones, then rewrite the whole file with `verifiable-query lock <project>`.
 
 **Limits.** The lock is only as strong as who can write it: keep `verifiable.lock.json` out of the body author's reach (for example a CODEOWNERS rule). The CLI lists members in every source file except the Verifiable generators' own output; a hand-written `*.g.cs` or `<auto-generated>` file is not skipped. The match of `Spec.*` calls is syntactic (`Spec.Requires(...)`, `Verifiable.Contracts.Spec.Requires(...)`).
+
 ### Holes: bodies not written yet
 
 A hole marks a body the LLM still has to write. `throw new NotImplementedException()` breaks the no-throw rule, and an empty body gives a misleading proof failure; a hole does neither:
@@ -648,7 +737,7 @@ verifiable-query export <project-or-dir> [--out contracts.json] [--limit n] [--o
 verifiable-query export --project App.csproj | --file File.cs [...]
 ```
 
-It reads the sources and does not run the prover. It prints the document, at most `--limit` entries (default 50, largest 1000) with `page.nextCursor` for the next page. `--out` writes **every** entry, unpaged, to a file. Exit code `0`, or `3` for a load error. The same source gives the same bytes every time: UTF-8 without a byte order mark, LF line breaks, fixed property order, two-space indent, no timestamps, and file paths relative to the project folder (the current folder for `--file`) with `/`. Generated files (`*.g.cs`) are skipped.
+It reads the sources and does not run the prover. It prints the document, at most `--limit` entries (default 50, largest 1000) with `page.nextCursor` for the next page. `--out` writes **every** entry, unpaged, to a file. Exit code `0`, or `3` for a load error. The same source gives the same bytes every time: UTF-8 without a byte order mark, LF line breaks, fixed property order, two-space indent, no timestamps, and file paths relative to the project folder (the current folder for `--file`) with `/`. Every file whose name ends in `.g.cs` is skipped, hand-written ones too, so contracts in such a file are not exported (and `impact` does not see them).
 
 The format is **`verifiable-query/export@1`**, described by the JSON Schema [`docs/schemas/export.v1.schema.json`](schemas/export.v1.schema.json). A change that breaks readers gets a new version (`export@2`); adding an optional property does not.
 
@@ -729,3 +818,17 @@ public static int PickSlot(int n) { ... }
 ```
 
 **Build option.** The check can be slow, so it is off by default. Set `<VerifiableRequireOneAnswer>true</VerifiableRequireOneAnswer>` (or `-p:VerifiableRequireOneAnswer=true`, for example in CI) and the Z3 analyzer runs it for each `[Verifiable]` method with a `Spec.Ensures`: an unmarked open method is `VER410` (error, with the counterexample), an undecided one is `VER411` (warning). A method that is `fixed` or marked produces nothing. CI runs this on the samples (`dotnet build Verifiable.Samples.slnf -p:VerifiableRequireOneAnswer=true --no-incremental`), so every sample method with a result postcondition is `fixed`, or marked, or a `VER411` warning for a collection result. `src/Verifiable.Core` sets the property in its own project file, so every build of the kernel runs the check (and, with warnings as errors, a `VER411` would stop that build); all its methods fix one answer. Do not set the property on the whole solution: other projects have open methods.
+
+## 15. Dated rules, migrations, effects and model tests
+
+These features are described in full in [`docs/agents.md`](agents.md), because they are mostly used by spec pipelines and agents. In short:
+
+| Feature | What it gives you | Diagnostics | Details |
+| --- | --- | --- | --- |
+| `[ValueTable]` / `[ValueTable<T>]` | Rows of a value keyed by a "from" date on a `static partial class`. The generator writes a `[Verifiable]` `For(DateOnly)` lookup whose contracts give the value for each range, so callers prove against the table. | `VER204`, `VER205`, `VER206` | [Dated rules and value tables](agents.md#dated-rules-and-value-tables-valuetable-effectivefrom) |
+| `[EffectiveFrom("yyyy-MM-dd", Rule = "Name")]` | Versions of a rule, each an ordinary method proved on its own. A generated `Name(DateOnly asOf, ...)` calls the version in force. Its contract requires a date on or after the first version and repeats each version's `Requires` and `Ensures`, guarded by its dates. | `VER207` | as above |
+| `[Migration(Drops = new[] { "..." })]` | A static mapping from old types to a new one, proved for every valid old value: every new invariant must hold, and every old field must be read or listed in `Drops`. A migration may not have `Spec.Requires`. | `VER112`, `VER113`, `VER114` | [Proved migrations](agents.md#proved-migrations-migration) |
+| `[Effects]` | A partial interface of `void` effects. The generator writes a closed union of effect records, factories for verified code, and `Handle` / `HandleAll` for the shell, so an unhandled effect does not compile. An effect may not have a default body. | `VER208`, `VER209` | [Effects for the outer shell](agents.md#effects-for-the-outer-shell-effects) |
+| `Verifiable.Testing.DomainModel<TDb, TState>` | Random command sequences run against the pure model and the database, with crashes and duplicate deliveries injected, comparing the two after every step. | | [Model-versus-database tests](agents.md#model-versus-database-tests-domainmodel) |
+
+The generated lookup and dispatcher bodies are not analysed; they are trusted to meet the contracts the generator writes for them (see [The Trusted Core](trusted-core.md#what-is-still-trusted-not-proved)). Their contracts are exported to other assemblies like any other.
