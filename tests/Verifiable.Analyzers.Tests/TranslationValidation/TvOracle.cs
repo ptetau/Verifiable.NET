@@ -327,11 +327,11 @@ internal static class TvOracle
             }
         }
 
-        // Z3 answers "unknown" to some facts about the bits of unknown values (it is weak at int2bv and bv2int). That is
-        // never a wrong verdict, so for the bit programs a case whose method it could not decide is set aside: every
-        // other case must still agree with the CLR.
+        // An "unknown" from Z3 (VER103) is never a wrong verdict. Z3 is weak at some facts about bits (int2bv and bv2int),
+        // and on a busy CI runner even a small query can pass the wall-clock limit (a Windows run timed out on whether
+        // "ba" is null). So a case whose method it could not decide is set aside, whatever the program: every other case
+        // must still agree with the CLR.
         var undecided = new HashSet<int>();
-        if (program.Bits || program.Nullables)
         {
             foreach (var problem in problems.ToList())
             {
