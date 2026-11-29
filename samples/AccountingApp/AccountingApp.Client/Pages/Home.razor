@@ -176,6 +176,8 @@
             : "Replay mismatch detected.";
     }
 
+    // Takes over the command's obligation and discharges it through Dispatcher.DispatchAsync.
+    [ConsumesObligation]
     private async Task DispatchAndApplyAsync(UnsentLedgerCommand cmd)
     {
         var res = await Dispatcher.DispatchAsync(cmd);

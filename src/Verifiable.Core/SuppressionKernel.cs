@@ -27,7 +27,7 @@ internal enum ConfiguredSeverity
 }
 
 /// <summary>
-/// Decides when a project has weakened a proof check, which <c>VER107</c> then reports.
+/// Decides when a project has weakened a proof check or another gate error, which <c>VER107</c> then reports.
 /// </summary>
 /// <remarks>
 /// A proof diagnostic stops the build because it is an error. Lowering it below an error lets unproved
@@ -106,6 +106,27 @@ internal static class SuppressionKernel
         }
 
         return id == AuditId && belowWarning;
+    }
+
+    /// <summary>
+    /// Whether configuring <paramref name="configured"/> for a gate error weakens it. A gate error is any other
+    /// Verifiable diagnostic whose descriptor's default severity is an error (an unfilled hole, a changed locked
+    /// contract, an unverified call, ...; the analyzer reads the list from the descriptors). Like a proof check, it
+    /// stops the build on purpose, so anything below an error counts as weakening it.
+    /// </summary>
+    internal static bool IsGateErrorWeakening(ConfiguredSeverity configured)
+    {
+        Spec.Ensures<bool>(
+            r => r == (configured == ConfiguredSeverity.Warning ||
+                       configured == ConfiguredSeverity.Info ||
+                       configured == ConfiguredSeverity.Hidden ||
+                       configured == ConfiguredSeverity.Suppressed),
+            "A gate error lowered below an error lets the code it rejects build, so it is reported.");
+
+        return configured == ConfiguredSeverity.Warning ||
+               configured == ConfiguredSeverity.Info ||
+               configured == ConfiguredSeverity.Hidden ||
+               configured == ConfiguredSeverity.Suppressed;
     }
 
     /// <summary>
