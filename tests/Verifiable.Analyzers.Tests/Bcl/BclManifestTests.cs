@@ -44,7 +44,7 @@ public class BclManifestTests
             var c = line.Split('\t');
             var lowerer = c[2];
             var literal = c[3] == "same" ? lowerer : c[3];
-            rows.Add(new SnapshotRow(c[0], c[1] == "accepted", lowerer == "modelled" || literal == "modelled",
+            rows.Add(new SnapshotRow(c[0], c[1] == "accepted" || c[1].EndsWith("/literals:accepted", StringComparison.Ordinal), lowerer == "modelled" || literal == "modelled",
                 lowerer == "opaque" || literal == "opaque"));
         }
 

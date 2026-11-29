@@ -584,7 +584,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
                             createdCol));
                     }
                 }
-                else if (!VerifiableSymbolHelpers.IsModelledFrameworkConstruction(objCreate.Type, objCreate.Constructor) &&
+                else if (!VerifiableSymbolHelpers.IsModelledFrameworkConstruction(objCreate) &&
                          !IsThrownException(objCreate))
                 {
                     // A framework constructor the prover does not model may throw or build a value it cannot see (#131).
@@ -643,7 +643,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
                         $"System.Reflection member '{memRef.Member.Name}'"));
                 }
                 else if (memRef is IPropertyReferenceOperation propRef &&
-                         !VerifiableSymbolHelpers.IsTrustedPropertyGetter(propRef.Property))
+                         !VerifiableSymbolHelpers.IsTrustedPropertyGetter(propRef.Property, IsSpecificationUse(propRef, context.OwningSymbol)))
                 {
                     context.ReportDiagnostic(VerifiableDescriptors.CreateScoped(
                         VerifiableDescriptors.UnverifiedCallOrDynamic,
@@ -651,6 +651,16 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
                         isCandidate,
                         ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER006_UnverifiedCall"),
                         $"property '{propRef.Property.ContainingType?.Name}.{propRef.Property.Name}'"));
+                }
+                else if (memRef is IFieldReferenceOperation fieldRef &&
+                         !IsTrustedFrameworkFieldRead(fieldRef, IsSpecificationUse(fieldRef, context.OwningSymbol)))
+                {
+                    context.ReportDiagnostic(VerifiableDescriptors.CreateScoped(
+                        VerifiableDescriptors.UnverifiedCallOrDynamic,
+                        op.Syntax.GetLocation(),
+                        isCandidate,
+                        ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER006_UnverifiedCall"),
+                        $"field '{fieldRef.Field.ContainingType?.Name}.{fieldRef.Field.Name}'"));
                 }
                 break;
 
@@ -701,7 +711,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
                 }
                 else if (VerifiableSymbolHelpers.HasAttribute(inv.TargetMethod, VerifiableSymbolHelpers.GhostAttr)
                     ? !IsSpecificationUse(inv, context.OwningSymbol)
-                    : !IsTrustedInvocation(inv))
+                    : !IsTrustedInvocation(inv, IsSpecificationUse(inv, context.OwningSymbol)))
                 {
                     var calleeDisplay = $"{inv.TargetMethod.ContainingType?.Name}.{inv.TargetMethod.Name}(...)";
                     var isCultureParse = IsCultureSensitiveParseMethod(inv.TargetMethod);
@@ -866,6 +876,26 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
             IPropertySymbol ps => ps.SetMethod is null || ps.SetMethod.IsInitOnly,
             _ => false
         };
+    }
+
+    /// <summary>
+    /// Whether verified code may read the framework field <paramref name="fieldRef"/> (#131): a constant (an enum member,
+    /// <c>int.MaxValue</c>) or a tuple's element field (<c>t.Item1</c>, <c>t.Name</c>: the compiler's tuple shape, which the
+    /// model stores like any composite field) always; any other framework field only when the manifest lists it for the
+    /// context (<c>string.Empty</c>, <c>Guid.Empty</c>, <c>DateTime.MinValue</c>, <c>ImmutableArray&lt;T&gt;.Empty</c>). A field
+    /// outside the framework is not judged here.
+    /// </summary>
+    private static bool IsTrustedFrameworkFieldRead(IFieldReferenceOperation fieldRef, bool inSpecification)
+    {
+        var field = fieldRef.Field;
+        if (field.IsConst || !Bcl.BclTrust.IsFrameworkMember(field) ||
+            field.ContainingType is { IsTupleType: true } || field.CorrespondingTupleField is not null ||
+            (fieldRef.Parent is IAssignmentOperation assignment && assignment.Target == fieldRef))
+        {
+            return true;
+        }
+
+        return Bcl.BclTrust.IsTrusted(field, inSpecification ? Bcl.BclUse.Spec : Bcl.BclUse.Code, fieldRef);
     }
 
     private static bool IsSpecificationUse(IOperation op, ISymbol owningSymbol)
@@ -1094,7 +1124,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
     /// <summary>
     /// A user-defined operator or conversion is a call like any other: one that is not verified (its type is not
     /// <c>[Verifiable]</c>, it is <c>[Unverifiable]</c>, or it comes from an assembly that is not verified) runs unproved
-    /// code, so it is refused (#146). Framework operators and the ones the compiler writes for records stay trusted.
+    /// code, so it is refused (#146). The ones the compiler writes for records stay trusted; a framework operator only when the manifest lists it (#131).
     /// </summary>
     private static void ReportUntrustedOperator(OperationBlockAnalysisContext context, IOperation op, bool isCandidate)
     {
@@ -1108,7 +1138,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
             _ => null
         };
         if (method is null || method.MethodKind is not (MethodKind.UserDefinedOperator or MethodKind.Conversion) ||
-            VerifiableSymbolHelpers.IsTrustedPureMethod(method))
+            VerifiableSymbolHelpers.IsTrustedPureMethod(method, op, IsSpecificationUse(op, context.OwningSymbol)))
         {
             return;
         }
@@ -1164,7 +1194,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
 
             var toString = FindToString(formattedType);
             if (toString is not null &&
-                (StringIntrinsics.IsCharToString(toString) || VerifiableSymbolHelpers.IsTrustedPureMethod(toString)))
+                VerifiableSymbolHelpers.IsTrustedPureMethod(toString, inSpecification: IsSpecificationUse(op, context.OwningSymbol)))
             {
                 continue;
             }
@@ -1208,8 +1238,9 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
     /// <summary>
     /// Reading a static field or property of a type outside verified scope first runs that type's static constructor,
     /// and its static field and property initializers: code nothing has checked (#146). Such a read is refused unless
-    /// that code only computes values from constants (<see cref="StaticInitialization.RunsUncheckedCode"/>). The framework's
-    /// types, verified types and constants are not affected.
+    /// that code only computes values from constants (<see cref="StaticInitialization.RunsUncheckedCode"/>). Verified types
+    /// and constants are not affected, nor the framework's types: a framework member is read only when the manifest lists it
+    /// (the field and property checks), and the framework's own type initialization is part of that trust.
     /// </summary>
     private static void ReportStaticInitialization(OperationBlockAnalysisContext context, IOperation op, bool isCandidate)
     {
@@ -1221,7 +1252,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
         };
         if (member?.ContainingType is not { } type ||
             type.TypeKind == TypeKind.Enum ||
-            VerifiableSymbolHelpers.IsFrameworkNamespace(type) ||
+            Bcl.BclTrust.IsFrameworkMember(member) ||
             VerifiableSymbolHelpers.IsConstrainedStruct(type) ||
             VerifiableSymbolHelpers.GetScope(type) == VerificationScope.Verifiable ||
             VerifiableSymbolHelpers.IsExemptGeneratedCode(type) ||
@@ -1265,71 +1296,12 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
         return null;
     }
 
-    internal static bool IsTrustedInvocation(IInvocationOperation inv)
-    {
-        var method = inv.TargetMethod;
-        if (method.ContainingType?.SpecialType == SpecialType.System_String)
-        {
-            return StringIntrinsics.IsTrustedStringInvocation(inv);
-        }
-
-        if (method.ContainingType?.OriginalDefinition.ToDisplayString() == "System.Text.RegularExpressions.Regex")
-        {
-            return IsSupportedRegexIsMatch(inv);
-        }
-
-        return VerifiableSymbolHelpers.IsTrustedPureMethod(method);
-    }
-
-    private static bool IsSupportedRegexIsMatch(IInvocationOperation inv)
-    {
-        var method = inv.TargetMethod;
-        if (method.Name != "IsMatch")
-        {
-            return false;
-        }
-
-        if (method.IsStatic)
-        {
-            if (method.Parameters.Length is < 2 or > 3)
-            {
-                return false;
-            }
-            if (method.Parameters[0].Type.SpecialType != SpecialType.System_String ||
-                method.Parameters[1].Type.SpecialType != SpecialType.System_String)
-            {
-                return false;
-            }
-            if (method.Parameters.Length == 3 &&
-                method.Parameters[2].Type.ToDisplayString() != "System.Text.RegularExpressions.RegexOptions")
-            {
-                return false;
-            }
-            return true;
-        }
-
-        if (method.Parameters.Length == 1 &&
-            method.Parameters[0].Type.SpecialType == SpecialType.System_String &&
-            inv.Instance is not null)
-        {
-            if (inv.Instance is IInvocationOperation factoryInv &&
-                VerifiableSymbolHelpers.TryGetGeneratedRegexAttribute(factoryInv.TargetMethod, out _, out _))
-            {
-                return true;
-            }
-
-            if (inv.Instance is IPropertyReferenceOperation propRef &&
-                VerifiableSymbolHelpers.TryGetGeneratedRegexAttribute(propRef.Property, out _, out _))
-            {
-                return true;
-            }
-
-            if (inv.Instance is IFieldReferenceOperation { Field: { IsStatic: true, IsReadOnly: true } })
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    /// <summary>
+    /// Whether verified code may make the call <paramref name="inv"/> (<see cref="VerifiableSymbolHelpers.IsTrustedPureMethod"/>,
+    /// with the call as the site of the manifest's argument gates: <c>StringComparison.Ordinal</c>, a constant regex pattern,
+    /// a known regex receiver, items written out, ...). <paramref name="inSpecification"/>: the call is part of a
+    /// specification, where a member the manifest lists for code only (a fresh value) is refused.
+    /// </summary>
+    internal static bool IsTrustedInvocation(IInvocationOperation inv, bool inSpecification = false) =>
+        VerifiableSymbolHelpers.IsTrustedPureMethod(inv.TargetMethod, inv, inSpecification);
 }

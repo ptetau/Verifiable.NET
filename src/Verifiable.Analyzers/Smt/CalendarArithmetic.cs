@@ -88,37 +88,16 @@ internal static class CalendarArithmetic
         return true;
     }
 
-    public static bool IsTrustedCalendarMethod(IMethodSymbol method)
-    {
-        var kind = Classify(method.ContainingType);
-        if (kind == CalendarTypeKind.None)
-        {
-            return false;
-        }
-
-        if (VerifiableSymbolHelpers.IsNondeterministicMember(method, out _))
-        {
-            return false;
-        }
-
-        var name = method.Name;
-        return kind switch
-        {
-            CalendarTypeKind.DateOnly => name is
-                "AddDays" or "FromDayNumber" or "CompareTo" or "Equals",
-            CalendarTypeKind.DateTime => name is
-                "AddDays" or "AddHours" or "AddMinutes" or "AddSeconds" or "AddMilliseconds" or
-                "AddTicks" or "Add" or "Subtract" or "CompareTo" or "Equals",
-            CalendarTypeKind.DateTimeOffset => name is
-                "AddDays" or "AddHours" or "AddMinutes" or "AddSeconds" or "AddMilliseconds" or
-                "AddTicks" or "Add" or "Subtract" or "ToUnixTimeSeconds" or "ToUnixTimeMilliseconds" or
-                "CompareTo" or "Equals",
-            CalendarTypeKind.TimeSpan => name is
-                "FromTicks" or "FromDays" or "FromHours" or "FromMinutes" or "FromSeconds" or "FromMilliseconds" or
-                "Add" or "Subtract" or "Negate" or "Duration" or "CompareTo" or "Equals",
-            _ => false
-        };
-    }
+    /// <summary>
+    /// Whether <paramref name="method"/> is a method of <c>DateOnly</c>, <c>DateTime</c>, <c>DateTimeOffset</c> or
+    /// <c>TimeSpan</c> that the manifest lists for verified code (#131): not by name any more, so an overload the calendar
+    /// model does not cover (<c>DateTime.Equals(object)</c>, <c>TimeSpan.FromDays(int, int, ...)</c>) is not trusted. The
+    /// argument gates (an integral or constant offset) are the lowerer's to check.
+    /// </summary>
+    public static bool IsTrustedCalendarMethod(IMethodSymbol method) =>
+        Classify(method.ContainingType) != CalendarTypeKind.None &&
+        !VerifiableSymbolHelpers.IsNondeterministicMember(method, out _) &&
+        Bcl.BclTrust.IsFrameworkMember(method) && Bcl.BclTrust.IsListed(method, Bcl.BclUse.Code);
 
     public static bool TryComputeDayNumber(int year, int month, int day, out int dayNumber)
     {

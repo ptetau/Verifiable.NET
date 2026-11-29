@@ -555,54 +555,50 @@ internal static class VerifiableSymbolHelpers
         return false;
     }
 
-    /// <summary>The static members of <c>double</c> and <c>float</c> the prover models exactly (IEEE 754).</summary>
-    private static bool IsModeledFloatingPointStatic(IMethodSymbol method) =>
-        method.Name is "IsNaN" or "IsInfinity" or "IsPositiveInfinity" or "IsNegativeInfinity" or "IsFinite" or "IsNegative" or
-            "IsNormal" or "IsSubnormal" or "Abs" or "Min" or "Max" or "Clamp" or "Sign" or "Sqrt" or "Truncate" or "Floor" or
-            "Ceiling" or "FusedMultiplyAdd" ||
-        (method.Name == "Round" && method.Parameters.Length == 1);
+    /// <summary>
+    /// Whether <c>new T(...)</c> of a framework type is a construction the prover models (#131): the manifest
+    /// (<see cref="Bcl.BclManifest"/>) lists the constructor, or for <c>new S()</c> of a struct with no constructor of its own
+    /// the struct's default construction. Any other framework constructor may throw or compute a value the prover does not
+    /// know (<c>new string('a', 3)</c>, <c>new Guid(s)</c>, <c>new decimal(n)</c>), so it is refused. A type outside the
+    /// framework is not judged here. The argument gates (constant dates) are the caller's to check: the gatekeeper uses
+    /// <see cref="IsModelledFrameworkConstruction(Microsoft.CodeAnalysis.Operations.IObjectCreationOperation)"/>, the lowerer checks its constants itself.
+    /// </summary>
+    public static bool IsModelledFrameworkConstruction(ITypeSymbol type, IMethodSymbol? ctor) =>
+        FrameworkConstructionEntry(type, ctor, out var entry) is not { } framework ? true : framework && entry is not null;
 
     /// <summary>
-    /// Whether <c>new T(...)</c> of a framework type is a construction the prover models (#131). Only these are: a
-    /// struct's <c>new S()</c> with no constructor of its own (every field zero), <c>new T?(v)</c>, <c>new ValueTuple&lt;...&gt;(...)</c>,
-    /// <c>new KeyValuePair&lt;K, V&gt;(k, v)</c> (neither can throw), and the calendar constructors listed in
-    /// <see cref="IsModelledCalendarConstructor"/>. Any other framework constructor may throw or compute a value the
-    /// prover does not know (<c>new string('a', 3)</c>, <c>new Guid(s)</c>, <c>new decimal(n)</c>), so it is refused.
-    /// A type outside the framework is not judged here.
+    /// <see cref="IsModelledFrameworkConstruction(ITypeSymbol, IMethodSymbol?)"/> with the entry's argument gate checked at
+    /// <paramref name="creation"/> (<c>new DateOnly(2024, 2, 30)</c> is not a valid constant date).
     /// </summary>
-    public static bool IsModelledFrameworkConstruction(ITypeSymbol type, IMethodSymbol? ctor)
+    public static bool IsModelledFrameworkConstruction(Microsoft.CodeAnalysis.Operations.IObjectCreationOperation creation)
     {
-        if (!IsFrameworkNamespace(type))
+        if (creation.Type is not { } type)
         {
             return true;
         }
 
-        if (type.IsValueType && (ctor is null || (ctor.IsImplicitlyDeclared && ctor.Parameters.Length == 0)))
+        return FrameworkConstructionEntry(type, creation.Constructor, out var entry) is not { } framework ||
+               (framework && entry is not null && Bcl.BclTrust.GateHolds(entry, creation));
+    }
+
+    /// <summary>Null for a type outside the framework; otherwise true, with the manifest entry of the construction or null.</summary>
+    private static bool? FrameworkConstructionEntry(ITypeSymbol type, IMethodSymbol? ctor, out Bcl.BclEntry? entry)
+    {
+        entry = null;
+        if (!IsFrameworkNamespace(type) || !type.OriginalDefinition.DeclaringSyntaxReferences.IsDefaultOrEmpty)
         {
-            return true;
+            return null;
         }
 
-        if (ctor is null)
+        var key = ctor is null || (type.IsValueType && ctor.IsImplicitlyDeclared && ctor.Parameters.Length == 0)
+            ? (type is INamedTypeSymbol named ? Bcl.BclManifest.KeyOfDefaultConstruction(named) : null)
+            : Bcl.BclManifest.KeyOf(ctor);
+        if (key is not null && Bcl.BclManifest.TryGet(key, out var found) && Bcl.BclTrust.UseAllows(found.Use, Bcl.BclUse.Code))
         {
-            return false;
+            entry = found;
         }
 
-        if (type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
-        {
-            return ctor.Parameters.Length == 1;
-        }
-
-        if (IsModelledTupleConstructor(type, ctor))
-        {
-            return true;
-        }
-
-        if (type.OriginalDefinition.ToDisplayString() == "System.Collections.Generic.KeyValuePair<TKey, TValue>")
-        {
-            return ctor.Parameters.Length == 2;
-        }
-
-        return IsModelledCalendarConstructor(type, ctor);
+        return true;
     }
 
     /// <summary><c>new ValueTuple&lt;T1, ..., Tn&gt;(item1, ..., itemn)</c> with up to seven items: it stores each argument in its field.</summary>
@@ -611,26 +607,6 @@ internal static class VerifiableSymbolHelpers
         tuple.ContainingNamespace?.ToDisplayString() == "System" && tuple.Name == "ValueTuple" &&
         tuple.TupleElements.Length == ctor.Parameters.Length && ctor.Parameters.Length <= 7 &&
         ctor.Parameters.Select((p, i) => p.Name == "item" + (i + 1) && tuple.TupleElements[i].CorrespondingTupleField?.Name == "Item" + (i + 1)).All(ok => ok);
-
-    /// <summary>
-    /// The calendar constructors the lowerer models (see <c>CfgSsaLowerer.Calendar.cs</c>): <c>DateOnly(int, int, int)</c>,
-    /// <c>DateTime(long)</c>, <c>DateTime(int, int, int)</c>, <c>DateTime(int, int, int, int, int, int)</c>, <c>TimeSpan(long)</c>,
-    /// <c>TimeSpan(int, int, int)</c> and <c>TimeSpan(int, int, int, int)</c>. The date forms need constant arguments,
-    /// which the lowerer checks (VER101 otherwise).
-    /// </summary>
-    public static bool IsModelledCalendarConstructor(ITypeSymbol type, IMethodSymbol ctor)
-    {
-        var ps = ctor.Parameters;
-        bool AllInt() => ps.All(p => p.Type.SpecialType == SpecialType.System_Int32);
-        var oneLong = ps.Length == 1 && ps[0].Type.SpecialType == SpecialType.System_Int64;
-        return type.OriginalDefinition.ToDisplayString() switch
-        {
-            "System.DateOnly" => ps.Length == 3 && AllInt(),
-            "System.DateTime" => oneLong || (ps.Length is 3 or 6 && AllInt()),
-            "System.TimeSpan" => oneLong || (ps.Length is 3 or 4 && AllInt()),
-            _ => false
-        };
-    }
 
     /// <summary>
     /// Framework members that have no model of their own but cannot throw and return a value of their type for every
@@ -656,7 +632,15 @@ internal static class VerifiableSymbolHelpers
         !HasAttribute(method, PureAxiomAttr) &&
         !TotalUnmodelledFrameworkMembers.Contains(method.OriginalDefinition.GetDocumentationCommentId() ?? string.Empty);
 
-    public static bool IsTrustedPureMethod(IMethodSymbol method)
+    /// <summary>
+    /// Whether verified code may call <paramref name="method"/>: <c>[PureAxiom]</c>, <c>[Verifiable]</c> code, a
+    /// <c>[GeneratedRegex]</c> factory, a constrained struct's members, a built-in operator, an operator the compiler wrote
+    /// (a record's <c>==</c>), or a framework member the manifest lists for this context with its argument gate holding at
+    /// <paramref name="site"/> (<see cref="Bcl.BclTrust.IsTrusted"/>, #131). Anything else is refused: there is no trust by
+    /// namespace or type, so an operator of a <c>System.*</c> type, or a member of <c>ValueTuple</c>, is trusted only when it
+    /// is listed. A gated member with no <paramref name="site"/> to check is refused.
+    /// </summary>
+    public static bool IsTrustedPureMethod(IMethodSymbol method, IOperation? site = null, bool inSpecification = false)
     {
         if (HasAttribute(method, PureAxiomAttr))
         {
@@ -696,125 +680,21 @@ internal static class VerifiableSymbolHelpers
         }
 
         // A user-defined operator or conversion runs the code its author wrote, so it is trusted only when its type is
-        // [Verifiable] (checked above), when the compiler wrote it (a record's == and !=), or when it belongs to the
-        // framework (decimal, DateTime, ...). One written here or in another assembly that is not [Verifiable] is unproved
-        // code (#146): before, every conversion and every operator from metadata was trusted.
-        if (method.MethodKind is MethodKind.UserDefinedOperator or MethodKind.Conversion)
-        {
-            return method.IsImplicitlyDeclared ||
-                   (method.DeclaringSyntaxReferences.Length == 0 && IsFrameworkNamespace(containingType));
-        }
-
-        if (StringIntrinsics.IsTrustedStringMethod(method))
+        // [Verifiable] (checked above), when the compiler wrote it (a record's == and !=), or when the manifest lists it
+        // (decimal, DateTime, ...; below). One written here or in another assembly that is not [Verifiable] is unproved
+        // code (#146).
+        if (method.MethodKind is MethodKind.UserDefinedOperator or MethodKind.Conversion && method.IsImplicitlyDeclared)
         {
             return true;
         }
 
-        if (Smt.CalendarArithmetic.IsTrustedCalendarMethod(method))
-        {
-            return true;
-        }
-
-        var ns = containingType.ContainingNamespace?.ToDisplayString() ?? string.Empty;
-        var typeFull = containingType.OriginalDefinition.ToDisplayString();
-
-        // Default display names use C# aliases. Match pure helpers by symbol identity;
-        // trusting whole primitive types would also admit culture-sensitive and mutating APIs.
-        if (method.IsStatic && (containingType.SpecialType switch
-        {
-            // decimal.Add, Subtract, Multiply, Divide and Remainder are the operators + - * / % (the lowerer models them so).
-            SpecialType.System_Decimal => method.Name is "Abs" or "Min" or "Max" or "Clamp" or "Sign" or "Round" or "Truncate" or "Floor" or "Ceiling" ||
-                (method.Name is "Add" or "Subtract" or "Multiply" or "Divide" or "Remainder" && method.Parameters.Length == 2 &&
-                 method.Parameters.All(p => p.Type.SpecialType == SpecialType.System_Decimal)),
-            SpecialType.System_Int32 or SpecialType.System_Int64 or
-                SpecialType.System_UInt32 or SpecialType.System_UInt64 => method.Name is "Abs" or "Min" or "Max" or "Clamp" or "Sign",
-            // Only the char overloads: IsDigit(string, int) and friends throw for an index outside the string (#131).
-            SpecialType.System_Char => method.Name is "IsDigit" or "IsLetter" or "IsWhiteSpace" && method.Parameters.Length == 1,
-            SpecialType.System_Double or SpecialType.System_Single => IsModeledFloatingPointStatic(method),
-            _ => false
-        }))
-        {
-            return true;
-        }
-
-        // double.Equals(double) and double.CompareTo(double) are modelled with their NaN rules (NaN equals NaN there).
-        if (!method.IsStatic && containingType.SpecialType is SpecialType.System_Double or SpecialType.System_Single &&
-            method.Name is "Equals" or "CompareTo" && method.Parameters.Length == 1 &&
-            SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, containingType))
-        {
-            return true;
-        }
-
-        if (ns == "System.Collections.Immutable")
-        {
-            return typeFull switch
-            {
-                "System.Collections.Immutable.ImmutableArray" or
-                "System.Collections.Immutable.ImmutableList" => method.Name is "Create",
-                "System.Collections.Immutable.ImmutableArray<T>" or
-                "System.Collections.Immutable.ImmutableList<T>" or
-                "System.Collections.Immutable.IImmutableList<T>" => method.Name is
-                    "Add" or "SetItem" or "RemoveAt" or "Insert" or
-                    "get_Length" or "get_Count" or "get_IsEmpty" or "get_IsDefault" or "get_IsDefaultOrEmpty" or "get_Item" or
-                    "GetEnumerator",
-                "System.Collections.Immutable.ImmutableArray<T>.Enumerator" or
-                "System.Collections.Immutable.ImmutableList<T>.Enumerator" => method.Name is "MoveNext" or "get_Current",
-                "System.Collections.Immutable.ImmutableDictionary<TKey, TValue>" or
-                "System.Collections.Immutable.IImmutableDictionary<TKey, TValue>" => method.Name is
-                    "ContainsKey" or "GetValueOrDefault" or "Add" or "SetItem" or "Remove" or "get_Count" or "get_Item",
-                "System.Collections.Immutable.ImmutableHashSet<T>" or
-                "System.Collections.Immutable.IImmutableSet<T>" => method.Name is
-                    "Contains" or "Add" or "Remove" or "get_Count",
-                _ => false
-            };
-        }
-
-        if (typeFull == "System.Math")
-        {
-            return method.Name is "Abs" or "Min" or "Max" or "Clamp" or "Sign" or "DivRem" or "Round" or "Truncate" or "Floor" or "Ceiling" ||
-                   method.Name is "Sqrt" or "FusedMultiplyAdd";
-        }
-
-        if (typeFull == "System.MathF")
-        {
-            return method.Name is "Abs" or "Min" or "Max" or "Clamp" or "Sign" or "Round" or "Truncate" or "Floor" or "Ceiling" or "Sqrt" or "FusedMultiplyAdd";
-        }
-
-        if (typeFull is "System.Linq.Enumerable" or "System.Linq.ImmutableArrayExtensions")
-        {
-            return method.Name is "Any" or "All" or "Count" or "Where" or "Select" or "GroupBy";
-        }
-
-        if (typeFull == "System.Guid")
-        {
-            return method.Name is "Equals";
-        }
-
-        if (typeFull is
-            "System.ValueTuple" or
-            "System.Collections.Generic.KeyValuePair<TKey, TValue>" or
-            "System.Collections.Generic.KeyValuePair" or
-            "System.IComparable<T>" or
-            "System.IEquatable<T>")
-        {
-            return true;
-        }
-
-        if (containingType.IsTupleType || containingType.TypeKind == TypeKind.Enum)
-        {
-            return true;
-        }
-
-        return false;
+        // A framework member: the manifest decides (#131, A3).
+        return Bcl.BclTrust.IsFrameworkMember(method) &&
+               Bcl.BclTrust.IsTrusted(method, inSpecification ? Bcl.BclUse.Spec : Bcl.BclUse.Code, site);
     }
 
     /// <summary>Whether <paramref name="type"/> is declared in a <c>System</c> or <c>Microsoft</c> namespace.</summary>
-    public static bool IsFrameworkNamespace(ITypeSymbol type)
-    {
-        var ns = type.ContainingNamespace?.ToDisplayString() ?? string.Empty;
-        return ns == "System" || ns.StartsWith("System.", StringComparison.Ordinal) ||
-               ns == "Microsoft" || ns.StartsWith("Microsoft.", StringComparison.Ordinal);
-    }
+    public static bool IsFrameworkNamespace(ITypeSymbol type) => Bcl.BclTrust.IsFrameworkNamespace(type);
 
     /// <summary>
     /// Whether <paramref name="method"/> is declared <c>extern</c> (a <c>[DllImport]</c> P/Invoke, an <c>InternalCall</c>):
@@ -871,7 +751,12 @@ internal static class VerifiableSymbolHelpers
         return false;
     }
 
-    public static bool IsTrustedPropertyGetter(IPropertySymbol prop)
+    /// <summary>
+    /// Whether verified code may read <paramref name="prop"/>: <c>[PureAxiom]</c>, <c>[Verifiable]</c> code, a trusted
+    /// getter (<see cref="IsTrustedPureMethod"/>: for a framework property, the manifest decides), the members of
+    /// <c>Verifiable.Contracts.Unit</c> and <c>Result</c>, and an auto-property outside the framework.
+    /// </summary>
+    public static bool IsTrustedPropertyGetter(IPropertySymbol prop, bool inSpecification = false)
     {
         var getter = prop.GetMethod;
         if (getter is null)
@@ -885,7 +770,8 @@ internal static class VerifiableSymbolHelpers
             return false;
         }
 
-        if (IsTrustedPureMethod(getter) || HasAttribute(prop, PureAxiomAttr) || GetScope(prop) == VerificationScope.Verifiable)
+        if (IsTrustedPureMethod(getter, inSpecification: inSpecification) || HasAttribute(prop, PureAxiomAttr) ||
+            GetScope(prop) == VerificationScope.Verifiable)
         {
             return true;
         }
@@ -896,23 +782,15 @@ internal static class VerifiableSymbolHelpers
             return false;
         }
 
-        if (containingType.SpecialType == SpecialType.System_String && prop.Name is "Length" or "Empty" or "Chars")
+        // A framework property is trusted only when the manifest lists it (IsTrustedPureMethod above): not by its type
+        // (every property of DateTime, IReadOnlyList<T>, ... before #131), nor because its getter is compiler-written.
+        if (Bcl.BclTrust.IsFrameworkMember(prop))
         {
-            return true;
+            return false;
         }
 
         var orig = containingType.OriginalDefinition.ToDisplayString();
-        if (containingType.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T ||
-            orig is "Verifiable.Contracts.Unit" or "Verifiable.Contracts.Result<T, TError>" or
-                "System.Collections.Generic.IReadOnlyList<T>" or "System.Collections.Generic.IReadOnlyCollection<T>" or
-                "System.Linq.IGrouping<TKey, TElement>" or
-                "System.DateOnly" or "System.DateTime" or "System.DateTimeOffset" or "System.TimeSpan")
-        {
-            return true;
-        }
-
-        if (orig.StartsWith("System.Collections.Immutable.", StringComparison.Ordinal) &&
-            prop.Name is "Empty" or "Length" or "Count" or "IsEmpty" or "IsDefault" or "IsDefaultOrEmpty" or "Item")
+        if (orig is "Verifiable.Contracts.Unit" or "Verifiable.Contracts.Result<T, TError>")
         {
             return true;
         }
