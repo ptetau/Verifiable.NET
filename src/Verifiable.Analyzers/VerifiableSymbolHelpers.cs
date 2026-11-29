@@ -448,7 +448,8 @@ internal static class VerifiableSymbolHelpers
 
         if (GetScope(method) == VerificationScope.Verifiable)
         {
-            return true;
+            // An extern method (P/Invoke, InternalCall) has no body to prove: it runs native code (#146).
+            return !IsExternMethod(method);
         }
 
         var containingType = method.ContainingType;
@@ -558,6 +559,12 @@ internal static class VerifiableSymbolHelpers
         return false;
     }
 
+    /// <summary>
+    /// Whether <paramref name="method"/> is declared <c>extern</c> (a <c>[DllImport]</c> P/Invoke, an <c>InternalCall</c>):
+    /// its code is native, so there is nothing to prove and nothing a verified caller can rely on (#146).
+    /// </summary>
+    public static bool IsExternMethod(IMethodSymbol method) => method.IsExtern || method.GetDllImportData() is not null;
+
     public static bool IsNondeterministicMember(ISymbol symbol, out string display)
     {
         var containing = symbol.ContainingType?.OriginalDefinition.ToDisplayString() ?? string.Empty;
@@ -613,6 +620,12 @@ internal static class VerifiableSymbolHelpers
         if (getter is null)
         {
             return true;
+        }
+
+        // An extern getter has no body to prove, though it looks like an auto-property's (#146).
+        if (IsExternMethod(getter) && !HasAttribute(prop, PureAxiomAttr) && !HasAttribute(getter, PureAxiomAttr))
+        {
+            return false;
         }
 
         if (IsTrustedPureMethod(getter) || HasAttribute(prop, PureAxiomAttr) || GetScope(prop) == VerificationScope.Verifiable)

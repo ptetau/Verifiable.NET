@@ -195,6 +195,16 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
         var isCandidate = scope == VerificationScope.Candidate;
         var loc = method.Locations.FirstOrDefault() ?? Location.None;
 
+        if (VerifiableSymbolHelpers.IsExternMethod(method))
+        {
+            context.ReportDiagnostic(VerifiableDescriptors.CreateScoped(
+                VerifiableDescriptors.UnverifiedCallOrDynamic,
+                loc,
+                isCandidate,
+                ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER006_Extern"),
+                $"{method.ContainingType?.Name}.{method.Name}"));
+        }
+
         if (method.IsAsync || IsTaskLike(method.ReturnType))
         {
             context.ReportDiagnostic(VerifiableDescriptors.CreateScoped(

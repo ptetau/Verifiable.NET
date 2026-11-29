@@ -249,4 +249,25 @@ public class GatekeeperTests
         Assert.Contains("^", msg);
         Assert.Contains("Fix:", msg);
     }
+
+    [Theory]
+    [InlineData("[System.Runtime.InteropServices.DllImport(\"native\")] private static extern int Next();", "Next()")]
+    [InlineData("[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.InternalCall)] private static extern int Next();", "Next()")]
+    [InlineData("private static extern int Next { [System.Runtime.InteropServices.DllImport(\"native\")] get; }", "Next")]
+    public async Task ExternMembersInAVerifiableType_AreRefused(string declaration, string use)
+    {
+        // Issue #146 (2): an extern member runs native code; it is refused where it is declared and where it is used.
+        var source = $$"""
+            using Verifiable.Contracts;
+            [Verifiable]
+            public static class Native
+            {
+                {{declaration}}
+                public static int Read() => {{use}};
+            }
+            """;
+        var diagnostics = await AnalyzerTestHarness.AnalyzeAsync(source, new VerifiableGatekeeperAnalyzer());
+        Assert.Contains(diagnostics, d => d.Id == "VER006" && d.GetMessage().Contains("`extern`"));
+        Assert.Contains(diagnostics, d => d.Id == "VER006" && d.GetMessage().Contains("crosses out of the verified closed world"));
+    }
 }

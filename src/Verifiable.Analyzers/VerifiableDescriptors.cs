@@ -498,6 +498,10 @@ internal static class VerifiableDescriptors
                 "`dynamic` dispatch crosses out of the verified closed world.",
                 "Runtime dynamic binding defers method resolution and type checks until execution, making static proof impossible.",
                 "Use concrete static types or interfaces/records instead of `dynamic`."),
+            "VER006_Extern" => (
+                $"The `extern` method `{subject}` (a `[DllImport]` P/Invoke or a runtime call) cannot live inside a `[Verifiable]` cage.",
+                "An `extern` method runs native code the prover cannot see: it may read or change outside state, return a different value on each call, or fail to load.",
+                "Move the native call to an `[Unverifiable]` shell and pass its result into verified code as a value, or mark it `[PureAxiom]` if it is a trusted pure primitive."),
             "VER006_DelegateType" => (
                 $"A delegate type (`{subject}`) cannot be used as a parameter, field, property, return type or local in a `[Verifiable]` cage.",
                 "A delegate holds code the prover cannot see, so nothing can be proved about what calling it does.",
