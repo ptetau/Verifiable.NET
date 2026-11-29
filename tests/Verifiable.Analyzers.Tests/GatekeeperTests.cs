@@ -270,4 +270,48 @@ public class GatekeeperTests
         Assert.Contains(diagnostics, d => d.Id == "VER006" && d.GetMessage().Contains("`extern`"));
         Assert.Contains(diagnostics, d => d.Id == "VER006" && d.GetMessage().Contains("crosses out of the verified closed world"));
     }
+
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("[Verifiable]", false)]
+    public async Task OperatorsAndConversionsOfAnotherAssembly_AreTrustedOnlyWhenVerified(string attribute, bool refused)
+    {
+        // Issue #146 (3): an operator or conversion from metadata was trusted whatever its assembly.
+        var library = AnalyzerTestHarness.CompileLibraryReference($$"""
+            using Verifiable.Contracts;
+            namespace Lib;
+            {{attribute}}
+            public readonly record struct Money(int V)
+            {
+                public static Money operator +(Money a, Money b) => new Money(a.V + b.V);
+                public static explicit operator int(Money m) => m.V;
+                public static implicit operator Money(int v) => new Money(v);
+            }
+            """);
+        const string source = """
+            using Verifiable.Contracts;
+            using Lib;
+            [Verifiable]
+            public static class Use
+            {
+                public static int Sum(Money a, Money b) => (int)(a + b);
+                public static Money Lift(int v) => v;
+                public static decimal Framework(decimal a, decimal b) => a + b;
+            }
+            """;
+        var diagnostics = await AnalyzerTestHarness.AnalyzeWithReferencesAsync(source, [library], null, null, new VerifiableGatekeeperAnalyzer());
+        var ver006 = diagnostics.Where(d => d.Id == "VER006").Select(d => d.GetMessage()).ToList();
+        if (refused)
+        {
+            Assert.Contains(ver006, m => m.Contains("Money.op_Addition"));
+            Assert.Contains(ver006, m => m.Contains("Money.op_Explicit"));
+            Assert.Contains(ver006, m => m.Contains("Money.op_Implicit"));
+        }
+        else
+        {
+            Assert.Empty(ver006);
+        }
+
+        Assert.DoesNotContain(ver006, m => m.Contains("Decimal"));
+    }
 }

@@ -463,16 +463,19 @@ internal static class VerifiableSymbolHelpers
             return true;
         }
 
-        if (method.MethodKind is MethodKind.BuiltinOperator or MethodKind.Conversion)
+        if (method.MethodKind is MethodKind.BuiltinOperator)
         {
             return true;
         }
 
-        // An operator someone wrote in this compilation runs unproved code unless its type is [Verifiable] (checked above);
-        // framework operators and the ones the compiler synthesizes for records are trusted.
-        if (method.MethodKind == MethodKind.UserDefinedOperator && (method.IsImplicitlyDeclared || method.DeclaringSyntaxReferences.Length == 0))
+        // A user-defined operator or conversion runs the code its author wrote, so it is trusted only when its type is
+        // [Verifiable] (checked above), when the compiler wrote it (a record's == and !=), or when it belongs to the
+        // framework (decimal, DateTime, ...). One written here or in another assembly that is not [Verifiable] is unproved
+        // code (#146): before, every conversion and every operator from metadata was trusted.
+        if (method.MethodKind is MethodKind.UserDefinedOperator or MethodKind.Conversion)
         {
-            return true;
+            return method.IsImplicitlyDeclared ||
+                   (method.DeclaringSyntaxReferences.Length == 0 && IsFrameworkNamespace(containingType));
         }
 
         if (StringIntrinsics.IsTrustedStringMethod(method))
@@ -557,6 +560,14 @@ internal static class VerifiableSymbolHelpers
         }
 
         return false;
+    }
+
+    /// <summary>Whether <paramref name="type"/> is declared in a <c>System</c> or <c>Microsoft</c> namespace.</summary>
+    public static bool IsFrameworkNamespace(ITypeSymbol type)
+    {
+        var ns = type.ContainingNamespace?.ToDisplayString() ?? string.Empty;
+        return ns == "System" || ns.StartsWith("System.", StringComparison.Ordinal) ||
+               ns == "Microsoft" || ns.StartsWith("Microsoft.", StringComparison.Ordinal);
     }
 
     /// <summary>

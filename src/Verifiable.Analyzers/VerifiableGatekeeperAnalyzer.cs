@@ -308,6 +308,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
         bool isCandidate)
     {
         ReportUnexportedPrecondition(context, op, isCandidate);
+        ReportUntrustedOperator(context, op, isCandidate);
 
         switch (op)
         {
@@ -889,6 +890,40 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
             ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER006_PropertyNotExported"),
             $"{prop.ContainingType?.Name}.{prop.Name}",
             string.Join("; ", reasons)));
+    }
+
+    /// <summary>
+    /// A user-defined operator or conversion is a call like any other: one that is not verified (its type is not
+    /// <c>[Verifiable]</c>, it is <c>[Unverifiable]</c>, or it comes from an assembly that is not verified) runs unproved
+    /// code, so it is refused (#146). Framework operators and the ones the compiler writes for records stay trusted.
+    /// </summary>
+    private static void ReportUntrustedOperator(OperationBlockAnalysisContext context, IOperation op, bool isCandidate)
+    {
+        var method = op switch
+        {
+            IBinaryOperation bin => bin.OperatorMethod,
+            IUnaryOperation un => un.OperatorMethod,
+            IConversionOperation { Conversion.IsUserDefined: true } conv => conv.OperatorMethod,
+            ICompoundAssignmentOperation ca => ca.OperatorMethod,
+            IIncrementOrDecrementOperation inc => inc.OperatorMethod,
+            _ => null
+        };
+        if (method is null || method.MethodKind is not (MethodKind.UserDefinedOperator or MethodKind.Conversion) ||
+            VerifiableSymbolHelpers.IsTrustedPureMethod(method))
+        {
+            return;
+        }
+
+        var display = $"{method.ContainingType?.Name}.{method.Name}(...)";
+        var calleeLoc = method.Locations.FirstOrDefault(l => l.IsInSource);
+        context.ReportDiagnostic(VerifiableDescriptors.CreateScopedWithContext(
+            VerifiableDescriptors.UnverifiedCallOrDynamic,
+            op.Syntax.GetLocation(),
+            isCandidate,
+            ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER006_UnverifiedCall"),
+            calleeLoc,
+            calleeLoc is not null ? $"Operator `{display}` is declared here (not `[Verifiable]`):" : null,
+            display));
     }
 
     private static bool IsTrustedInvocation(IInvocationOperation inv)
