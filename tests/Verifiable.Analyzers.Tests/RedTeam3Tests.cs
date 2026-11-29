@@ -298,10 +298,9 @@ public sealed class RedTeam3Tests
     [Fact]
     public async Task Migration_APreconditionNarrowsEveryOldValueAndReadsTheDroppedField()
     {
-        // BUG: a Spec.Requires on a migration is assumed, so the new invariant is "proved" only for old stays of at most
-        // 14 nights: valid old values of 15 to 30 nights still break it. Nothing reports that the mapping is not
-        // total (VER112). Mentioning `old.Notes` in the precondition also counts as reading it, so the dropped field
-        // needs no `Drops` entry (no VER113).
+        // Fixed (#88): a Spec.Requires on a migration would be assumed, so the new invariant would be "proved" only for
+        // old stays of at most 14 nights. A precondition on a migration is VER112, and mentioning `old.Notes` in a
+        // contract does not count as reading it, so the dropped field still needs a `Drops` entry (VER113).
         var diags = await RunMigration("""
             [Verifiable]
             public static class Migrations
@@ -314,14 +313,15 @@ public sealed class RedTeam3Tests
                 }
             }
             """);
-        Assert.Empty(diags);
+        Assert.Contains(diags, d => d.Id == "VER112" && d.GetMessage().Contains("precondition"));
+        Assert.Contains(diags, d => d.Id == "VER113" && d.GetMessage().Contains("`Notes`"));
     }
 
     [Fact]
     public async Task Migration_PassingTheWholeOldValueToAHelperCountsAsReadingEveryField()
     {
-        // BUG (misleading): `Cap(old)` reads only Nights, but passing `old` counts as reading every field, so `Notes` is
-        // dropped without a `Drops` entry and without VER113.
+        // Fixed (#88): `Cap(old)` reads only Nights, and passing `old` to it counts as reading just that, so `Notes` is
+        // dropped without a `Drops` entry: VER113.
         var diags = await AnalyzerTestHarness.AnalyzeAsync(
             MigrationTypes + """
             [Verifiable]
@@ -338,6 +338,7 @@ public sealed class RedTeam3Tests
             }
             """,
             new MigrationAnalyzer());
-        Assert.DoesNotContain(diags, d => d.Id == "VER113");
+        Assert.Contains(diags, d => d.Id == "VER113" && d.GetMessage().Contains("`Notes`"));
+        Assert.DoesNotContain(diags, d => d.Id == "VER113" && !d.GetMessage().Contains("`Notes`"));
     }
 }

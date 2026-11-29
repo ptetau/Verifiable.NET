@@ -96,11 +96,11 @@ internal static class RuleCatalog
             "Remove the suppression, or set VerifiableAllowWeakenedProofs on purpose.",
             null, null),
         ["VER112"] = new(
-            "A migration must give every valid old value a new value, or some old records would be lost; the prover can only show that for a static, verified mapping that always returns.",
-            "Make the migration static, keep it in [Verifiable] code, and return the new type itself (not nullable, not Result).",
+            "A migration must give every valid old value a new value, or some old records would be lost; the prover can only show that for a static, verified mapping that always returns and assumes nothing but the old types' rules. A precondition would be assumed, so old values outside it would have no proved mapping.",
+            "Make the migration static, keep it in [Verifiable] code, return the new type itself (not nullable, not Result), and remove any Spec.Requires / Spec.RequiresWhen or [NonDefault]: handle every old value in the mapping.",
             null, null),
         ["VER113"] = new(
-            "A field the mapping never reads is lost in the new type. Losing data must be a decision, not an accident.",
+            "A field the mapping never reads is lost in the new type. Losing data must be a decision, not an accident. Reads inside contracts do not count, and passing the whole old value to a helper counts only the fields that helper (a non-virtual method in the same project) reads.",
             "Map the field to the new type, or name it: [Migration(Drops = new[] { \"Notes\" })].",
             "[Verifiable]\npublic static class Migrations\n{\n    [Migration]\n    public static NewStay Migrate(OldStay old) => new NewStay(old.Nights);\n}\n\npublic sealed record OldStay(int Nights, string Notes);\npublic sealed record NewStay(int Nights);",
             "[Verifiable]\npublic static class Migrations\n{\n    [Migration(Drops = new[] { \"Notes\" })]\n    public static NewStay Migrate(OldStay old) => new NewStay(old.Nights);\n}\n\npublic sealed record OldStay(int Nights, string Notes);\npublic sealed record NewStay(int Nights);"),
