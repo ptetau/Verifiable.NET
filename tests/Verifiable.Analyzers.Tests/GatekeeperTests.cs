@@ -314,4 +314,40 @@ public class GatekeeperTests
 
         Assert.DoesNotContain(ver006, m => m.Contains("Decimal"));
     }
+
+    [Theory]
+    [InlineData("string", "s", false)]
+    [InlineData("char", "s", false)]
+    [InlineData("Tag", "s", false)]
+    [InlineData("Tag?", "s", false)]
+    [InlineData("int", "s", true)]
+    [InlineData("double", "s", true)]
+    [InlineData("object", "s", true)]
+    [InlineData("Plain", "s", true)]
+    [InlineData("int", "compound", true)]
+    public async Task StringConcatenation_ChecksTheImplicitToString(string type, string form, bool refused)
+    {
+        // Issue #146 (4): `"text" + x` calls x.ToString(), which is checked like a call written out.
+        var body = form == "compound" ? "var s = \"n: \"; s += x; return s;" : "return \"n: \" + x;";
+        var source = $$"""
+            using Verifiable.Contracts;
+            [Verifiable] public sealed record Tag(int V);
+            public sealed class Plain { public override string ToString() => "plain"; }
+            [Verifiable]
+            public static class Show
+            {
+                public static string Label({{type}} x) { {{body}} }
+            }
+            """;
+        var diagnostics = await AnalyzerTestHarness.AnalyzeAsync(source, new VerifiableGatekeeperAnalyzer());
+        var toString = diagnostics.Where(d => d.Id == "VER006" && d.GetMessage().Contains(".ToString(...)")).ToList();
+        if (refused)
+        {
+            Assert.Single(toString);
+        }
+        else
+        {
+            Assert.Empty(toString);
+        }
+    }
 }

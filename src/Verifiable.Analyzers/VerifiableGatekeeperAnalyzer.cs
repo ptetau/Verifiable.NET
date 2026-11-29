@@ -309,6 +309,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
     {
         ReportUnexportedPrecondition(context, op, isCandidate);
         ReportUntrustedOperator(context, op, isCandidate);
+        ReportImplicitToString(context, op, isCandidate);
 
         switch (op)
         {
@@ -924,6 +925,87 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
             calleeLoc,
             calleeLoc is not null ? $"Operator `{display}` is declared here (not `[Verifiable]`):" : null,
             display));
+    }
+
+    /// <summary>
+    /// <c>"text" + x</c> (and <c>s += x</c>) calls <c>x.ToString()</c> when <c>x</c> is not a string. That call is checked
+    /// as if it were written out (#146): an unverified <c>ToString</c> (a class's own, a <c>double</c>'s culture-dependent
+    /// one, <c>object</c>'s virtual one) is <c>VER006</c>, a <c>char</c> or a verified type's is fine.
+    /// </summary>
+    private static void ReportImplicitToString(OperationBlockAnalysisContext context, IOperation op, bool isCandidate)
+    {
+        var (kind, left, right, type) = op switch
+        {
+            IBinaryOperation bin => (bin.OperatorKind, bin.LeftOperand, bin.RightOperand, bin.Type),
+            ICompoundAssignmentOperation ca => (ca.OperatorKind, ca.Target, ca.Value, ca.Type),
+            _ => (BinaryOperatorKind.None, null, null, null)
+        };
+        if (kind != BinaryOperatorKind.Add || type?.SpecialType != SpecialType.System_String || left is null || right is null)
+        {
+            return;
+        }
+
+        foreach (var operand in new[] { left, right })
+        {
+            var formatted = operand;
+            while (formatted is IConversionOperation { IsImplicit: true } conv)
+            {
+                formatted = conv.Operand;
+            }
+
+            var formattedType = formatted.Type;
+            if (formattedType is null || formattedType.SpecialType == SpecialType.System_String)
+            {
+                continue; // a null literal or a string: no ToString call
+            }
+
+            if (formattedType is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
+            {
+                formattedType = nullable.TypeArguments[0];
+            }
+
+            var toString = FindToString(formattedType);
+            if (toString is not null &&
+                (StringIntrinsics.IsCharToString(toString) || VerifiableSymbolHelpers.IsTrustedPureMethod(toString)))
+            {
+                continue;
+            }
+
+            var display = $"{formattedType.Name}.ToString(...)";
+            var calleeLoc = toString?.Locations.FirstOrDefault(l => l.IsInSource);
+            context.ReportDiagnostic(VerifiableDescriptors.CreateScopedWithContext(
+                VerifiableDescriptors.UnverifiedCallOrDynamic,
+                formatted.Syntax.GetLocation(),
+                isCandidate,
+                ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER006_UnverifiedCall"),
+                calleeLoc,
+                calleeLoc is not null ? $"`{display}`, called by the string concatenation, is declared here (not `[Verifiable]`):" : null,
+                display));
+        }
+    }
+
+    /// <summary>The parameterless <c>ToString</c> a value of <paramref name="type"/> runs, or null when it is not known.</summary>
+    private static IMethodSymbol? FindToString(ITypeSymbol type)
+    {
+        if (type is ITypeParameterSymbol || type.TypeKind == TypeKind.Interface)
+        {
+            return null; // dispatched at run time
+        }
+
+        for (var cur = type; cur is not null; cur = cur.BaseType)
+        {
+            var found = cur.GetMembers("ToString").OfType<IMethodSymbol>()
+                .FirstOrDefault(m => !m.IsStatic && m.Parameters.Length == 0);
+            if (found is not null)
+            {
+                // A virtual ToString of a type that may have subclasses can be overridden by code not seen here.
+                return found.IsVirtual || found.IsAbstract || (found.IsOverride && !found.IsSealed && !type.IsSealed && !type.IsValueType)
+                    ? null
+                    : found;
+            }
+        }
+
+        return null;
     }
 
     private static bool IsTrustedInvocation(IInvocationOperation inv)
