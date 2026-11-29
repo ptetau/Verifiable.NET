@@ -5081,6 +5081,19 @@ internal sealed partial class CfgSsaLowerer
         return true;
     }
 
+    /// <summary>A [GeneratedRegex] with a finite match timeout can throw RegexMatchTimeoutException, which the model does not represent.</summary>
+    private static bool CheckGeneratedRegexTimeout(ISymbol member, out string? error)
+    {
+        error = null;
+        if (VerifiableSymbolHelpers.HasFiniteGeneratedRegexTimeout(member, out var ms))
+        {
+            error = $"[GeneratedRegex] '{member.Name}' has a match timeout of {ms} ms, so IsMatch can throw RegexMatchTimeoutException, which is not modeled; remove the timeout (or pass Timeout.Infinite).";
+            return false;
+        }
+
+        return true;
+    }
+
     private bool TryExtractRegexSpecFromInstance(IOperation instance, out string pattern, out int options, out string? error)
     {
         pattern = string.Empty;
@@ -5093,13 +5106,13 @@ internal sealed partial class CfgSsaLowerer
         if (cur is IInvocationOperation factoryInv &&
             VerifiableSymbolHelpers.TryGetGeneratedRegexAttribute(factoryInv.TargetMethod, out pattern, out options))
         {
-            return true;
+            return CheckGeneratedRegexTimeout(factoryInv.TargetMethod, out error);
         }
 
         if (cur is IPropertyReferenceOperation propRef &&
             VerifiableSymbolHelpers.TryGetGeneratedRegexAttribute(propRef.Property, out pattern, out options))
         {
-            return true;
+            return CheckGeneratedRegexTimeout(propRef.Property, out error);
         }
 
         if (cur is IFieldReferenceOperation { Field: { IsStatic: true, IsReadOnly: true } field })
