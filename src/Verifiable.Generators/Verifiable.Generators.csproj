@@ -24,6 +24,8 @@
     <Compile Include="..\Verifiable.Analyzers\SpecCallArguments.cs" Link="Shared\SpecCallArguments.cs" />
     <Compile Include="..\Verifiable.Analyzers\ContractTree.cs" Link="Shared\ContractTree.cs" />
     <Compile Include="..\Verifiable.Analyzers\GeneratorOutputMarker.cs" Link="Shared\GeneratorOutputMarker.cs" />
+    <Compile Include="..\Verifiable.Analyzers\Bcl\BclManifest.cs" Link="Shared\Bcl\BclManifest.cs" />
+    <Compile Include="..\Verifiable.Analyzers\Bcl\BclManifest.Data.cs" Link="Shared\Bcl\BclManifest.Data.cs" />
   </ItemGroup>
 
   <ItemGroup>

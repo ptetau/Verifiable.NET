@@ -106,7 +106,7 @@ internal static class BclMemberProbe
     // ---------------------------------------------------------------------------------------------------------------
     // References and types
 
-    private static List<MetadataReference> LoadReferences()
+    internal static List<MetadataReference> LoadReferences()
     {
         var listFile = Path.Combine(AppContext.BaseDirectory, "bcl-reference-assemblies.txt");
         if (!File.Exists(listFile))

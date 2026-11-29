@@ -689,6 +689,20 @@ internal sealed partial class CfgSsaLowerer
             return true;
         }
 
+        // TimeSpan * double, double * TimeSpan, TimeSpan / double
+        if (lk == CalendarTypeKind.TimeSpan && rk == CalendarTypeKind.None && IsDoubleTerm(right) &&
+            kind is BinaryOperatorKind.Multiply or BinaryOperatorKind.Divide)
+        {
+            result = LowerTimeSpanScale(left.Term, right.Term, kind == BinaryOperatorKind.Divide, resultType, gamma, loc);
+            return true;
+        }
+
+        if (lk == CalendarTypeKind.None && rk == CalendarTypeKind.TimeSpan && IsDoubleTerm(left) && kind == BinaryOperatorKind.Multiply)
+        {
+            result = LowerTimeSpanScale(right.Term, left.Term, divide: false, resultType, gamma, loc);
+            return true;
+        }
+
         // TimeSpan +/- TimeSpan
         if (lk == CalendarTypeKind.TimeSpan && rk == CalendarTypeKind.TimeSpan &&
             kind is BinaryOperatorKind.Add or BinaryOperatorKind.Subtract)
@@ -701,6 +715,28 @@ internal sealed partial class CfgSsaLowerer
         }
 
         return false;
+    }
+
+    private bool IsDoubleTerm(SmtTypedTerm term) => term.Type.SpecialType == SpecialType.System_Double && SmtFloat.IsFloatSort(_types.GetSort(term.Type));
+
+    /// <summary>
+    /// <c>TimeSpan * double</c> and <c>TimeSpan / double</c>. .NET computes <c>Math.Round((double)ticks * factor)</c> (or <c>/ divisor</c>) and
+    /// throws <c>ArgumentException</c> when the factor is NaN, and <c>OverflowException</c> when the rounded value is NaN or
+    /// outside the range of a long (2^63 itself passes and gives <c>TimeSpan.MaxValue</c>). Both are obligations; the result is
+    /// the rounded value as ticks.
+    /// </summary>
+    private SmtTypedTerm LowerTimeSpanScale(string ticks, string factor, bool divide, ITypeSymbol resultType, string gamma, Location loc)
+    {
+        const string sort = SmtFloat.Double;
+        var asDouble = $"({SmtFloat.ToFp(sort)} {SmtFloat.Rne} (to_real {ticks}))";
+        var rounded = $"(fp.roundToIntegral {SmtFloat.Rne} ({(divide ? "fp.div" : "fp.mul")} {SmtFloat.Rne} {asDouble} {factor}))";
+        var limit = SmtFloat.ExactIntegerLiteral(BigInteger.One << 63, sort)!;
+        EmitSafetyObligation("Precondition", $"TimeSpan {(divide ? "division" : "multiplication")} by NaN throws ArgumentException", loc, gamma,
+            $"(not (fp.isNaN {factor}))");
+        EmitSafetyObligation("Overflow", $"TimeSpan {(divide ? "division" : "multiplication")} result outside the TimeSpan range throws OverflowException", loc, gamma,
+            $"(or (fp.isNaN {factor}) (and (not (fp.isNaN {rounded})) (fp.leq {rounded} {limit}) (fp.geq {rounded} (fp.neg {limit}))))");
+        return new SmtTypedTerm(
+            $"(ite (fp.eq {rounded} {limit}) {CalendarArithmetic.FormatLongInt(CalendarArithmetic.TimeSpanMaxTicks)} (to_int (fp.to_real {rounded})))", resultType);
     }
 
     /// <summary>How .NET turns a double count of units into ticks: <c>DateTime.AddX</c> and <c>TimeSpan.FromX</c> use different arithmetic.</summary>
