@@ -11,7 +11,7 @@ namespace Verifiable.Analyzers.Tests;
 /// Issue #101: a precondition the library cannot export (it uses a private helper, a constant the canonicalizer
 /// cannot write, another generator's member, or the member's shape is not exported) used to be left out of the
 /// metadata, so callers in other assemblies were proved without it. Such calls now fail closed with VER006, and the
-/// library build reports VER209 at the precondition (VER210 for a postcondition, which is only dropped).
+/// library build reports VER211 at the precondition (VER212 for a postcondition, which is only dropped).
 /// </summary>
 public class CrossAssemblyUnexportedContractTests
 {
@@ -220,7 +220,7 @@ public class CrossAssemblyUnexportedContractTests
         var diags = await AnalyzerTestHarness.AnalyzeWithReferencesAsync(
             Library, null, null, null, new VerifiableGatekeeperAnalyzer());
 
-        var pre = diags.Where(d => d.Id == "VER209").ToList();
+        var pre = diags.Where(d => d.Id == "VER211").ToList();
         Assert.All(pre, d => Assert.Equal(DiagnosticSeverity.Warning, d.Severity));
         Assert.Contains(pre, d => d.GetMessage().Contains("Spec.Requires(Ok(x)") && d.GetMessage().Contains("`Api.Ok(int)`, which is private") &&
                                   d.GetMessage().Contains("Make every helper the contract uses public"));
@@ -232,7 +232,7 @@ public class CrossAssemblyUnexportedContractTests
         Assert.DoesNotContain(pre, d => d.GetMessage().Contains("IsPositive"));
         Assert.Equal(6, pre.Count);
 
-        var post = Assert.Single(diags, d => d.Id == "VER210");
+        var post = Assert.Single(diags, d => d.Id == "VER212");
         Assert.Equal(DiagnosticSeverity.Info, post.Severity);
         Assert.Contains("The result is positive.", post.GetMessage());
     }

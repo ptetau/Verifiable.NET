@@ -76,7 +76,7 @@ internal static class GeneratorDescriptors
     /// to, so lowering it hides nothing a proof relies on.
     /// </summary>
     public static readonly DiagnosticDescriptor PreconditionNotExported = new(
-        id: "VER209",
+        id: "VER211",
         title: "Precondition cannot be exported to other assemblies",
         messageFormat: "{0}",
         category: Category,
@@ -85,7 +85,7 @@ internal static class GeneratorDescriptors
 
     /// <summary>A postcondition could not be exported; callers in other assemblies simply cannot rely on it (#101).</summary>
     public static readonly DiagnosticDescriptor PostconditionNotExported = new(
-        id: "VER210",
+        id: "VER212",
         title: "Postcondition cannot be exported to other assemblies",
         messageFormat: "{0}",
         category: Category,

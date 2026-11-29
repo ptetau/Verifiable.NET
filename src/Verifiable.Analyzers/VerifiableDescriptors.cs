@@ -469,7 +469,7 @@ internal static class VerifiableDescriptors
             "VER006_ContractNotExported" => (
                 $"Call `{subject}` cannot be checked: its assembly could not export its preconditions ({detail ?? "no reason given"}).",
                 "A call is proved against the callee's preconditions. When a precondition is missing from the callee assembly's contract metadata, the call would be proved against a weaker contract, so it is refused instead.",
-                "In the callee's assembly, make the helpers its precondition uses public (or internal, with [InternalsVisibleTo] for this assembly), or write the condition inline; that build reports VER209 at each such precondition. Or move this call to an [Unverifiable] shell."),
+                "In the callee's assembly, make the helpers its precondition uses public (or internal, with [InternalsVisibleTo] for this assembly), or write the condition inline; that build reports VER211 at each such precondition. Or move this call to an [Unverifiable] shell."),
             "VER006_CultureSensitiveParse" => (
                 $"Call `{subject}` is culture-sensitive or may throw on invalid input, so it cannot be called inside a `[Verifiable]` cage.",
                 "Locale-dependent parsing behaves differently across machines and throws exceptions on malformed strings.",

@@ -10,7 +10,7 @@ namespace Verifiable.Generators.Tests;
 
 /// <summary>
 /// Issue #101: a precondition the contract export cannot write is not left out. It becomes a fail-closed marker
-/// (a <c>Requires</c> of <c>false</c> carrying <c>NotExported</c>) and VER209; a postcondition is dropped with VER210.
+/// (a <c>Requires</c> of <c>false</c> carrying <c>NotExported</c>) and VER211; a postcondition is dropped with VER212.
 /// </summary>
 public class ContractMetadataExportTests
 {
@@ -40,7 +40,7 @@ public class ContractMetadataExportTests
     }
 
     [Fact]
-    public void PrivateHelperInRequires_WritesFailClosedMarker_AndVER209()
+    public void PrivateHelperInRequires_WritesFailClosedMarker_AndVER211()
     {
         var (metadata, diags) = Run("""
             using Verifiable.Contracts;
@@ -67,7 +67,7 @@ public class ContractMetadataExportTests
         // The precondition that can be exported still is.
         Assert.Contains("\"Requires\", \"x < 1000\", \"x is small.\"", metadata);
 
-        var d = Assert.Single(diags, x => x.Id == "VER209");
+        var d = Assert.Single(diags, x => x.Id == "VER211");
         Assert.Equal(DiagnosticSeverity.Warning, d.Severity);
         Assert.Contains("Spec.Requires(Ok(x)", d.GetMessage());
         Assert.Contains("`Api.F(int)`", d.GetMessage());
@@ -100,7 +100,7 @@ public class ContractMetadataExportTests
         Assert.DoesNotContain("NotExported", metadata);
         Assert.Contains("\"Requires\", \"global::Lib.Api.Ok(x)\"", metadata);
         Assert.Contains("\"Ensures\", \"global::Lib.Api.Ok(__verifiable_result)\"", metadata);
-        Assert.DoesNotContain(diags, x => x.Id is "VER209" or "VER210");
+        Assert.DoesNotContain(diags, x => x.Id is "VER211" or "VER212");
     }
 
     [Fact]
@@ -125,16 +125,16 @@ public class ContractMetadataExportTests
             """;
 
         var (without, withoutDiags) = Run(source);
-        Assert.Contains("this assembly has no [InternalsVisibleTo]", Assert.Single(withoutDiags, x => x.Id == "VER209").GetMessage());
+        Assert.Contains("this assembly has no [InternalsVisibleTo]", Assert.Single(withoutDiags, x => x.Id == "VER211").GetMessage());
         Assert.Contains("NotExported", without);
 
         var (with, withDiags) = Run(source, "[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"App\")]");
-        Assert.DoesNotContain(withDiags, x => x.Id == "VER209");
+        Assert.DoesNotContain(withDiags, x => x.Id == "VER211");
         Assert.DoesNotContain("NotExported", with);
     }
 
     [Fact]
-    public void PrivateHelperInEnsures_IsDroppedWithVER210_NoMarker()
+    public void PrivateHelperInEnsures_IsDroppedWithVER212_NoMarker()
     {
         var (metadata, diags) = Run("""
             using Verifiable.Contracts;
@@ -156,8 +156,8 @@ public class ContractMetadataExportTests
 
         Assert.DoesNotContain("NotExported", metadata);
         Assert.DoesNotContain("\"Ensures\"", metadata);
-        Assert.DoesNotContain(diags, x => x.Id == "VER209");
-        var d = Assert.Single(diags, x => x.Id == "VER210");
+        Assert.DoesNotContain(diags, x => x.Id == "VER211");
+        var d = Assert.Single(diags, x => x.Id == "VER212");
         Assert.Equal(DiagnosticSeverity.Info, d.Severity);
         Assert.Contains("which is private", d.GetMessage());
     }
@@ -198,7 +198,7 @@ public class ContractMetadataExportTests
         Assert.Contains("VerifiableContractMetadata(\"M:Lib.Box.#ctor(System.Int32)\", \"Requires\", \"false\"", metadata);
         Assert.Contains("VerifiableContractMetadata(\"M:Lib.Box.Pick``1(``0,System.Int32)\", \"Requires\", \"false\"", metadata);
         Assert.DoesNotContain("Hidden", metadata);
-        Assert.Equal(2, diags.Count(x => x.Id == "VER209"));
+        Assert.Equal(2, diags.Count(x => x.Id == "VER211"));
     }
 
     [Fact]
@@ -226,6 +226,6 @@ public class ContractMetadataExportTests
         Assert.Equal(2, metadata.Split(", NotExported = ").Length - 1);
         Assert.Contains("Ok(x)", metadata);
         Assert.Contains("Ok(y)", metadata);
-        Assert.Equal(2, diags.Count(x => x.Id == "VER209"));
+        Assert.Equal(2, diags.Count(x => x.Id == "VER211"));
     }
 }
