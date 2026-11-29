@@ -12,8 +12,8 @@ namespace Verifiable.Analyzers.Smt;
 //
 // A call, operator or conversion of a framework member is looked up in the manifest (Bcl/BclManifest.cs) by the
 // documentation ID of the member; the entry's BclModel names the handler in the registry below. This step moves the
-// math, numeric and decimal groups, and (step A2b) the string, regex and calendar groups, and (step A2c) the immutable collections and LINQ (the models in BclRegistry.Models);
-// the other models keep their old paths until later steps. A member with no manifest entry is not served here and goes down the path it always did.
+// math, numeric and decimal groups, and (step A2b) the string, regex and calendar groups, and (step A2c) the immutable collections and LINQ, and
+// (step A2d) the rest: construction, tuple items, Guid.Empty, Nullable<T>, struct equality and ordering, and the opaque members. Every BclModel has a handler. A member with no manifest entry is not served here and goes down the path it always did.
 
 /// <summary>Where a framework member is used, and what the handler needs to lower it.</summary>
 internal sealed class BclSite
@@ -49,6 +49,7 @@ internal sealed class BclSite
     internal ITypeSymbol? Target { get; init; }
     internal bool IsChecked { get; init; }
     internal bool ImplicitInCoalesce { get; init; }
+    internal bool UserDefinedConversion { get; init; }
     internal string Syntax { get; init; } = string.Empty;
 }
 
@@ -60,6 +61,14 @@ internal static class BclRegistry
 {
     private static readonly Dictionary<BclModel, BclHandler> Handlers = new()
     {
+        [BclModel.Opaque] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerOpaqueMember(s, out r),
+        [BclModel.DefaultConstruction] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerFrameworkConstructionMember(s, BclModel.DefaultConstruction, out r),
+        [BclModel.CompositeConstruction] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerFrameworkConstructionMember(s, BclModel.CompositeConstruction, out r),
+        [BclModel.TupleItem] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerTupleItemMember(s, out r),
+        [BclModel.GuidEmpty] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerGuidEmptyMember(s, out r),
+        [BclModel.NullableOperation] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerNullableMember(s, out r),
+        [BclModel.StructEquality] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerStructEqualityMember(s, out r),
+        [BclModel.StructOrdering] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerStructOrderingMember(s, out r),
         [BclModel.NumericAbs] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerNumericAbs(s, out r),
         [BclModel.NumericMinMax] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerNumericMinMax(s, out r),
         [BclModel.NumericClampSign] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerNumericClampSign(s, out r),
@@ -193,6 +202,34 @@ internal static class BclRegistry
         return name is null || l is null || r is null || owner is null ? null : $"M:{owner}.{name}({l},{r})";
     }
 
+    /// <summary>The documentation ID of the <c>==</c>, <c>!=</c>, <c>&lt;</c>... operator method of <c>Guid</c> or <c>TimeOnly</c> (the structs the model compares as values), or null.</summary>
+    internal static string? StructOperatorDocId(ITypeSymbol? type, BinaryOperatorKind kind)
+    {
+        var t = type?.OriginalDefinition.ToDisplayString() is "System.Guid" or "System.TimeOnly" ? type.OriginalDefinition.ToDisplayString() : null;
+        var name = kind switch
+        {
+            BinaryOperatorKind.Equals => "op_Equality",
+            BinaryOperatorKind.NotEquals => "op_Inequality",
+            BinaryOperatorKind.LessThan => "op_LessThan",
+            BinaryOperatorKind.LessThanOrEqual => "op_LessThanOrEqual",
+            BinaryOperatorKind.GreaterThan => "op_GreaterThan",
+            BinaryOperatorKind.GreaterThanOrEqual => "op_GreaterThanOrEqual",
+            _ => null,
+        };
+        return t is null || name is null ? null : $"M:{t}.{name}({t},{t})";
+    }
+
+    /// <summary>The documentation ID of the <c>Nullable&lt;T&gt;</c> conversion a lifted conversion stands for: unwrapping (<c>(int)n</c>) or wrapping (<c>int?</c> from <c>int</c>, or from another nullable).</summary>
+    internal static string NullableConversionDocId(bool unwrapping) =>
+        unwrapping ? "M:System.Nullable`1.op_Explicit(System.Nullable{`0})~`0" : "M:System.Nullable`1.op_Implicit(`0)~System.Nullable{`0}";
+
+    /// <summary>The documentation ID of the <c>Nullable&lt;T&gt;</c> constructor of <paramref name="parameters"/> parameters (0 or 1).</summary>
+    internal static string NullableConstructorDocId(int parameters) =>
+        parameters == 1 ? "M:System.Nullable`1.#ctor(`0)" : "M:System.Nullable`1.#ctor";
+
+    /// <summary>The documentation ID of the <c>Nullable&lt;T&gt;.HasValue</c> property.</summary>
+    internal const string NullableHasValueDocId = "P:System.Nullable`1.HasValue";
+
     /// <summary>The documentation ID of the unary operator of decimal (<c>-x</c>, <c>+x</c>).</summary>
     internal static string? UnaryOperatorDocId(SpecialType type, UnaryOperatorKind kind)
     {
@@ -231,7 +268,8 @@ internal sealed partial class CfgSsaLowerer
             Entry = entry, Invocation = inv, Receiver = recv, Arguments = args, Gamma = gamma, Location = loc, EmitObligations = emitObligations,
             Env = env, InlineDepth = inlineDepth,
         };
-        return RunBclHandler(handler, site, out result);
+        // A Nullable<T> call that is not the HasValue getter of a modelled nullable, and an Equals the handler does not take, go on as they always did.
+        return entry.Model is BclModel.NullableOperation or BclModel.StructEquality ? handler(this, site, out result) : RunBclHandler(handler, site, out result);
     }
 
     /// <summary>
@@ -771,15 +809,356 @@ internal sealed partial class CfgSsaLowerer
         throw new ContractLoweringException(
             $"'{syntax}' converts a DateTime to a DateTimeOffset: its offset is the local time zone's and it throws near the ends of the range in some zones, which the prover does not model. Build the value with 'new DateTimeOffset(...)' or 'DateTimeOffset.UnixEpoch.Add(...)'.");
 
+    // ---- construction, tuple items, Guid.Empty, Nullable<T>, structural equality and ordering, opaque members (step A2d) ----
+
+    /// <summary>
+    /// A member that is total and has no model of its own, kept as a fresh value on purpose: a call (<c>char.IsDigit(c)</c>), a static
+    /// field (<c>string.Empty</c>) or an instance property (<c>IReadOnlyCollection&lt;T&gt;.Count</c>). Each is lowered exactly as an
+    /// unlisted member of that shape always was.
+    /// </summary>
+    internal bool LowerOpaqueMember(BclSite site, out SmtTypedTerm result)
+    {
+        BclRegistry.Require(site, BclModel.Opaque);
+        result = default!;
+        if (site.Invocation is { } inv)
+        {
+            result = LowerHelperCallOnce(inv.TargetMethod, site.Receiver, site.Arguments, site.Gamma, site.Location, site.EmitObligations, site.InlineDepth);
+            return true;
+        }
+
+        switch (site.Member)
+        {
+            case IFieldSymbol { IsStatic: true } field:
+                result = field.HasConstantValue
+                    ? FormatConstantScalarValue(field.ConstantValue, field.Type)
+                    : LowerOpaqueStaticField(field, site.Location, site.EmitObligations);
+                return true;
+            case IPropertySymbol { IsStatic: false } prop when site.Receiver is { } receiver:
+                result = ResolveMemberAccess(receiver, prop.Name, site.EmitObligations, site.InlineDepth, site.Gamma);
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>A call whose body or contract is lowered at the call, guarded against recursion (the end of <c>LowerInvocation</c>).</summary>
+    private SmtTypedTerm LowerHelperCallOnce(IMethodSymbol method, SmtTypedTerm? receiver, IReadOnlyList<SmtTypedTerm> args, string gamma, Location loc, bool emitObligations, int inlineDepth)
+    {
+        if (!_expandingCalls.Add(method.OriginalDefinition))
+        {
+            throw new ContractLoweringException($"Recursive specification expansion of '{method.Name}' is not supported.");
+        }
+
+        try
+        {
+            return LowerHelperCall(method, receiver, args, gamma, loc, emitObligations, inlineDepth);
+        }
+        finally
+        {
+            _expandingCalls.Remove(method.OriginalDefinition);
+        }
+    }
+
+    /// <summary>
+    /// A static field with no constant value is a value the model knows nothing about: the same on every read of a <c>static readonly</c> one
+    /// (it never changes after its initializer), a fresh one for another. Not available in a specification.
+    /// </summary>
+    private SmtTypedTerm LowerOpaqueStaticField(IFieldSymbol field, Location loc, bool emitObligations)
+    {
+        if (!emitObligations)
+            throw new ContractLoweringException($"Unsupported static field '{field.Name}' in specification.");
+        if (field.IsReadOnly && _inQuantifierDepth == 0)
+        {
+            // A static readonly field never changes after its initializer, so every read sees the same unknown value.
+            if (!_staticReadonlyFields.TryGetValue(field, out var cached))
+            {
+                cached = BindSsaValue("fld", new SmtTypedTerm(_types.GetDefaultTerm(field.Type), field.Type), isFreshFreeSymbol: true);
+                AssumeAnnotatedNotNull(cached, loc);
+                _staticReadonlyFields[field] = cached;
+            }
+            return cached;
+        }
+        return BindSsaValue("fld", new SmtTypedTerm(_types.GetDefaultTerm(field.Type), field.Type), isFreshFreeSymbol: true);
+    }
+
+    /// <summary>The constructors of the default-construction and composite-construction models: the construction the lowerer builds for any struct or record.</summary>
+    internal bool LowerFrameworkConstructionMember(BclSite site, BclModel model, out SmtTypedTerm result)
+    {
+        BclRegistry.Require(site, model);
+        result = LowerStoredConstruction(site.Creation!, site.Gamma, site.Env!, site.EmitObligations, site.InlineDepth);
+        return true;
+    }
+
+    /// <summary>A field of a <c>ValueTuple</c>: read from the composite, as every field of a composite is.</summary>
+    internal bool LowerTupleItemMember(BclSite site, out SmtTypedTerm result)
+    {
+        BclRegistry.Require(site, BclModel.TupleItem);
+        result = ResolveMemberAccess(site.Receiver!, site.Member!.Name, site.EmitObligations, site.InlineDepth, site.Gamma);
+        return true;
+    }
+
+    /// <summary><c>Guid.Empty</c> is the all-zero Guid, which the model holds as 0.</summary>
+    internal bool LowerGuidEmptyMember(BclSite site, out SmtTypedTerm result)
+    {
+        BclRegistry.Require(site, BclModel.GuidEmpty);
+        result = new SmtTypedTerm("0", site.ResultType!);
+        return true;
+    }
+
+    /// <summary>
+    /// <c>Nullable&lt;T&gt;</c>: the constructors, the <c>HasValue</c> and <c>Value</c> properties (<c>Value</c> of an empty one throws, an obligation),
+    /// the <c>get_HasValue</c> call the control-flow graph makes for <c>??=</c>, and the lifted conversions. False where the site is not one of these.
+    /// </summary>
+    internal bool LowerNullableMember(BclSite site, out SmtTypedTerm result)
+    {
+        BclRegistry.Require(site, BclModel.NullableOperation);
+        result = default!;
+        if (site.Creation is { } creation)
+        {
+            var targetType = creation.Type!;
+            if (creation.Constructor is { Parameters.Length: 1 } &&
+                targetType.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T &&
+                _types.TryGetNullableInfo(targetType, out _, out var newOptId, out var newPayload) &&
+                creation.Arguments.Length == 1)
+            {
+                // `new T?(v)` holds v (#131): it used to be the default, null.
+                var payload = _translator.ConvertTo(LowerExpression(creation.Arguments[0].Value, site.Gamma, site.Env!, site.EmitObligations, site.InlineDepth), newPayload!);
+                result = new SmtTypedTerm($"(opt-some-{newOptId} {payload.Term})", targetType);
+                return true;
+            }
+
+            result = LowerStoredConstruction(creation, site.Gamma, site.Env!, site.EmitObligations, site.InlineDepth);
+            return true;
+        }
+
+        if (site.Invocation is { } inv)
+        {
+            // The CFG for `x ??= v` on a nullable value type tests `x.HasValue` with a call of its getter (#131: it used to
+            // be an unknown bool; an unmodelled framework member is refused now).
+            if (site.Entry!.DocId != BclRegistry.NullableHasValueDocId || site.Receiver is not { } hasValueRecv || inv.Arguments.Length != 0 ||
+                !_types.TryGetNullableInfo(hasValueRecv.Type, out _, out _, out _))
+            {
+                return false;
+            }
+
+            result = new SmtTypedTerm($"(not {NullTest(hasValueRecv)})", _compilation.GetSpecialType(SpecialType.System_Boolean));
+            return true;
+        }
+
+        if (site.Operand is not null)
+        {
+            return LowerNullableConversion(site, out result);
+        }
+
+        if (site.Member is IPropertySymbol prop && site.Receiver is { } recv)
+        {
+            if (prop.Name == "Value" && ChecksThrowingOperations(site.EmitObligations) && _types.TryGetNullableInfo(recv.Type, out _, out var valOptId, out _))
+            {
+                EmitSafetyObligation("Precondition", $"Nullable must have a value for '{site.Syntax}'", site.Location, site.Gamma, $"(not (= {recv.Term} opt-none-{valOptId}))");
+            }
+
+            result = ResolveMemberAccess(recv, prop.Name, site.EmitObligations, site.InlineDepth, site.Gamma);
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// A conversion that wraps into, unwraps from or lifts across <c>Nullable&lt;T&gt;</c> (found by the operator's documentation ID, as the
+    /// compiler's lifted conversions have no operator method). False when neither side is nullable, or when the model has no
+    /// conversion for the shape: the caller's generic tail follows.
+    /// </summary>
+    private bool TryLowerBclNullableConversion(IConversionOperation conv, SmtTypedTerm inner, ITypeSymbol target, bool isChecked, bool implicitInCoalesce, string gamma, bool emitObligations, out SmtTypedTerm result)
+    {
+        result = default!;
+        if (SymbolEqualityComparer.Default.Equals(inner.Type, target))
+        {
+            return false;
+        }
+
+        var sourceNullable = _types.TryGetNullableInfo(inner.Type, out _, out _, out _);
+        var targetNullable = _types.TryGetNullableInfo(target, out _, out _, out _);
+        if (!sourceNullable && !targetNullable ||
+            !BclManifest.TryGet(BclRegistry.NullableConversionDocId(unwrapping: sourceNullable && !targetNullable), out var entry) ||
+            BclRegistry.HandlerFor(entry.Model) is not { } handler)
+        {
+            return false;
+        }
+
+        var site = new BclSite
+        {
+            Entry = entry, Operand = inner, Target = target, IsChecked = isChecked, ImplicitInCoalesce = implicitInCoalesce, UserDefinedConversion = conv.Conversion.IsUserDefined,
+            Gamma = gamma, Location = conv.Syntax.GetLocation(), EmitObligations = emitObligations, Syntax = conv.Syntax.ToString(),
+        };
+        return handler(this, site, out result);
+    }
+
+    private bool LowerNullableConversion(BclSite site, out SmtTypedTerm result)
+    {
+        result = default!;
+        var inner = site.Operand!;
+        var target = site.Target!;
+        var gamma = site.Gamma;
+        var loc = site.Location;
+        var convChecked = site.IsChecked;
+        var inCoalesce = site.ImplicitInCoalesce;
+        if (SymbolEqualityComparer.Default.Equals(inner.Type, target))
+        {
+            return false;
+        }
+
+        if (_types.TryGetNullableInfo(inner.Type, out _, out var srcId, out var srcType) &&
+            _types.TryGetNullableInfo(target, out _, out var dstId, out var dstType))
+        {
+            var payload = new SmtTypedTerm($"(opt-val-{srcId} {inner.Term})", srcType!);
+            var nonNullGamma = CombineAnd(gamma, $"(not (= {inner.Term} opt-none-{srcId}))");
+            SmtTypedTerm converted;
+            if (TryLowerIntegralOrEnumConversion(payload, dstType!, convChecked, nonNullGamma, loc, out var convPayload))
+            {
+                converted = convPayload;
+            }
+            else if (inCoalesce)
+            {
+                converted = ConvertNullableValue(payload, dstType!);
+            }
+            else
+            {
+                converted = _translator.ConvertTo(payload, dstType!);
+            }
+            result = new SmtTypedTerm($"(ite (= {inner.Term} opt-none-{srcId}) opt-none-{dstId} (opt-some-{dstId} {converted.Term}))", target);
+            return true;
+        }
+
+        if (!_types.TryGetNullableInfo(inner.Type, out _, out _, out _) &&
+            _types.TryGetNullableInfo(target, out _, out var targetOptId, out var targetInner) &&
+            TryLowerIntegralOrEnumConversion(inner, targetInner!, convChecked, gamma, loc, out var innerConverted))
+        {
+            result = new SmtTypedTerm($"(opt-some-{targetOptId} {innerConverted.Term})", target);
+            return true;
+        }
+
+        if (_types.TryGetNullableInfo(inner.Type, out _, out var unwrapSrcId, out var unwrapSrcType) &&
+            !_types.TryGetNullableInfo(target, out _, out _, out _) &&
+            !site.UserDefinedConversion)
+        {
+            // `(int)x` on an int?: throws InvalidOperationException when x is empty, else the payload converted.
+            // An explicit cast inside `??` (e.g. `b ?? (int)a`) still throws on null and must be checked.
+            if (!inCoalesce && ChecksThrowingOperations(site.EmitObligations))
+            {
+                EmitSafetyObligation("Precondition", $"Nullable must have a value for the cast in '{site.Syntax}'", loc, gamma, $"(not (= {inner.Term} opt-none-{unwrapSrcId}))");
+            }
+            var unwrapped = new SmtTypedTerm($"(opt-val-{unwrapSrcId} {inner.Term})", unwrapSrcType!);
+            if (SymbolEqualityComparer.Default.Equals(unwrapSrcType, target))
+            {
+                result = unwrapped;
+                return true;
+            }
+            var unwrapNonNullGamma = CombineAnd(gamma, $"(not (= {inner.Term} opt-none-{unwrapSrcId}))");
+            if (TryLowerIntegralOrEnumConversion(unwrapped, target, convChecked, unwrapNonNullGamma, loc, out var unwrapConverted))
+            {
+                result = unwrapConverted;
+                return true;
+            }
+            result = inCoalesce ? ConvertNullableValue(unwrapped, target) : _translator.ConvertTo(unwrapped, target);
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary><c>==</c> and <c>!=</c> of a struct the model compares as a value (<c>Guid</c>, <c>TimeOnly</c>), and the <c>Equals</c> of those and of <c>ValueTuple</c>: the structural rule (<c>StructuralModel.Classify</c>).</summary>
+    internal bool LowerStructEqualityMember(BclSite site, out SmtTypedTerm result)
+    {
+        BclRegistry.Require(site, BclModel.StructEquality);
+        result = default!;
+        if (site.IsOperator)
+        {
+            result = LowerStructuralEquality(site.OperatorKind, site.Left!, site.Right!);
+            return true;
+        }
+
+        if (site.Invocation is { } inv && !inv.TargetMethod.IsStatic && site.Receiver is { } receiver && site.Arguments.Count == 1)
+        {
+            result = LowerStructuralEquals(inv, inv.TargetMethod, receiver, site.Arguments[0], site.Gamma, site.Location, site.EmitObligations);
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary><c>&lt;</c>, <c>&lt;=</c>, <c>&gt;</c>, <c>&gt;=</c> of <c>Guid</c> and <c>TimeOnly</c>, which the model holds as integers.</summary>
+    internal bool LowerStructOrderingMember(BclSite site, out SmtTypedTerm result)
+    {
+        BclRegistry.Require(site, BclModel.StructOrdering);
+        var (lTerm, rTerm, unified) = _translator.UnifyNumericPair(site.Left!, site.Right!);
+        result = LowerOrdering(site.OperatorKind, lTerm, rTerm, ContractExpressionTranslator.IsBitVecSort(_types.GetSort(unified)));
+        return true;
+    }
+
+    private SmtTypedTerm LowerOrdering(BinaryOperatorKind kind, string lTerm, string rTerm, bool isBv)
+    {
+        var boolType = _compilation.GetSpecialType(SpecialType.System_Boolean);
+        return kind switch
+        {
+            BinaryOperatorKind.LessThan => new SmtTypedTerm($"({(isBv ? "bvslt" : "<")} {lTerm} {rTerm})", boolType),
+            BinaryOperatorKind.LessThanOrEqual => new SmtTypedTerm($"({(isBv ? "bvsle" : "<=")} {lTerm} {rTerm})", boolType),
+            BinaryOperatorKind.GreaterThan => new SmtTypedTerm($"({(isBv ? "bvsgt" : ">")} {lTerm} {rTerm})", boolType),
+            _ => new SmtTypedTerm($"({(isBv ? "bvsge" : ">=")} {lTerm} {rTerm})", boolType),
+        };
+    }
+
+    /// <summary>A <c>==</c>, <c>!=</c>, <c>&lt;</c>... on <c>Guid</c> or <c>TimeOnly</c>, found by the operator's documentation ID. False for any other operand type.</summary>
+    private bool TryLowerBclStructOperator(BinaryOperatorKind kind, SmtTypedTerm left, SmtTypedTerm right, ITypeSymbol resultType, string gamma, Location loc, bool emitObligations, out SmtTypedTerm result)
+    {
+        result = default!;
+        if ((BclRegistry.StructOperatorDocId(left.Type, kind) ?? BclRegistry.StructOperatorDocId(right.Type, kind)) is not { } docId ||
+            !BclManifest.TryGet(docId, out var entry) || BclRegistry.HandlerFor(entry.Model) is not { } handler)
+        {
+            return false;
+        }
+
+        var site = new BclSite
+        {
+            Entry = entry, IsOperator = true, OperatorKind = kind, Left = left, Right = right, ResultType = resultType,
+            Gamma = gamma, Location = loc, EmitObligations = emitObligations, Syntax = docId,
+        };
+        return RunBclHandler(handler, site, out result);
+    }
+
     // ---- dispatch of the calendar and string sites that are not calls
 
-    /// <summary>A constructor of a calendar type. A constructor the manifest does not list keeps the old path (which refuses it, VER101).</summary>
+    /// <summary>
+    /// A constructor of a framework type the manifest lists: a calendar type, a struct's <c>new S()</c> (all zero), a tuple or
+    /// <c>KeyValuePair</c>, or <c>Nullable&lt;T&gt;</c>. The entry is the constructor's, or, for a struct with no constructor symbol of its
+    /// own, the type's <c>#ctor</c> (<see cref="BclManifest.KeyOfDefaultConstruction"/>). A constructor the manifest does not list keeps the
+    /// old path (a calendar one the model refuses, VER101; any other is refused by the gate in <c>LowerObjectCreation</c>).
+    /// </summary>
     private bool TryLowerBclObjectCreation(IObjectCreationOperation objCreate, string gamma, BlockEnv env, bool emitObligations, int inlineDepth, out SmtTypedTerm result)
     {
         result = default!;
-        if (objCreate.Constructor is { } ctor && BclRegistry.TryResolve(ctor, out var entry, out var handler))
+        var ctor = objCreate.Constructor;
+        BclEntry? entry = null;
+        if (ctor is not null && BclManifest.Find(ctor) is { } byCtor)
         {
-            if (entry.Model != BclModel.CalendarConstruction)
+            entry = byCtor;
+        }
+        else if ((ctor is null || (ctor.IsImplicitlyDeclared && ctor.Parameters.Length == 0)) &&
+                 objCreate.Type is INamedTypeSymbol { IsValueType: true } valueType && VerifiableSymbolHelpers.IsFrameworkNamespace(valueType) &&
+                 BclManifest.KeyOfDefaultConstruction(valueType) is { } defaultKey && BclManifest.TryGet(defaultKey, out var byType))
+        {
+            entry = byType;
+        }
+
+        if (entry is not null && BclRegistry.HandlerFor(entry.Model) is { } handler)
+        {
+            // A framework constructor the prover does not model is refused by the gate in LowerObjectCreation, whatever the manifest says.
+            if (entry.Model is not BclModel.CalendarConstruction && !VerifiableSymbolHelpers.IsModelledFrameworkConstruction(objCreate.Type!, ctor))
+            {
+                return false;
+            }
+
+            if (entry.Model is not (BclModel.CalendarConstruction or BclModel.DefaultConstruction or BclModel.CompositeConstruction or BclModel.NullableOperation))
             {
                 return false;
             }
@@ -795,8 +1174,11 @@ internal sealed partial class CfgSsaLowerer
         return TryLowerCalendarObjectCreation(objCreate, gamma, env, emitObligations, inlineDepth, out result);
     }
 
-    /// <summary>A static property or field of a calendar type (<c>DateTime.MaxValue</c>, <c>TimeSpan.Zero</c>). One the manifest does not list (the <c>TicksPer*</c> constants) keeps the old path.</summary>
-    private bool TryLowerBclStaticMember(ISymbol member, ITypeSymbol memberType, out SmtTypedTerm result)
+    /// <summary>
+    /// A static property or field the manifest lists: of a calendar type (<c>DateTime.MaxValue</c>, <c>TimeSpan.Zero</c>), an immutable collection's
+    /// <c>Empty</c>, <c>Guid.Empty</c>, or an opaque one (<c>string.Empty</c>). One the manifest does not list (the <c>TicksPer*</c> constants) keeps the old path.
+    /// </summary>
+    private bool TryLowerBclStaticMember(ISymbol member, ITypeSymbol memberType, Location loc, bool emitObligations, out SmtTypedTerm result)
     {
         result = default!;
         if (member.ContainingType is null)
@@ -806,33 +1188,47 @@ internal sealed partial class CfgSsaLowerer
 
         if (BclRegistry.TryResolve(member, out var entry, out var handler))
         {
-            if (entry.Model == BclModel.ImmutableEmpty)
+            var site = new BclSite { Entry = entry, Member = member, ResultType = memberType, Syntax = member.Name, Location = loc, EmitObligations = emitObligations };
+            if (entry.Model is BclModel.ImmutableEmpty or BclModel.GuidEmpty)
             {
-                return handler(this, new BclSite { Entry = entry, Member = member, ResultType = memberType, Syntax = member.Name }, out result);
+                return handler(this, site, out result);
             }
 
-            if (entry.Model != BclModel.CalendarStaticMember)
+            if (entry.Model is not (BclModel.CalendarStaticMember or BclModel.Opaque))
             {
                 return false;
             }
 
-            return RunBclHandler(handler, new BclSite { Entry = entry, Member = member, ResultType = memberType, Syntax = member.Name }, out result);
+            return RunBclHandler(handler, site, out result);
         }
 
         return TryLowerCalendarStaticMember(member.ContainingType, member.Name, memberType, out result);
     }
 
-    /// <summary>The read of <c>string.Length</c>, of an instance property of a calendar type, or of the length, count or emptiness of an immutable collection. False for any other property, and where the translator states no value.</summary>
-    private bool TryLowerBclPropertyRead(IPropertySymbol prop, SmtTypedTerm receiver, string gamma, Location loc, bool emitObligations, out SmtTypedTerm result)
+    /// <summary>The read of an instance field the manifest lists (<c>ValueTuple.Item1</c>); false for any other field.</summary>
+    private bool TryLowerBclFieldRead(IFieldSymbol field, SmtTypedTerm receiver, string gamma, bool emitObligations, int inlineDepth, out SmtTypedTerm result)
+    {
+        result = default!;
+        return BclRegistry.TryResolve(field, out var entry, out var handler) && entry.Model is BclModel.TupleItem &&
+               handler(this, new BclSite { Entry = entry, Member = field, Receiver = receiver, Gamma = gamma, EmitObligations = emitObligations, InlineDepth = inlineDepth }, out result);
+    }
+
+    /// <summary>The read of <c>string.Length</c>, of an instance property of a calendar type, of the length, count or emptiness of an immutable collection, of <c>Nullable&lt;T&gt;</c> or of an opaque property. False for any other property, and where the translator states no value.</summary>
+    private bool TryLowerBclPropertyRead(IPropertySymbol prop, SmtTypedTerm receiver, string gamma, SyntaxNode at, bool emitObligations, int inlineDepth, out SmtTypedTerm result)
     {
         result = default!;
         if (!BclRegistry.TryResolve(prop, out var entry, out var handler) ||
-            entry.Model is not (BclModel.StringLength or BclModel.CalendarProperty or BclModel.ImmutableSequenceProperty or BclModel.ImmutableDictionaryOperation or BclModel.ImmutableSetOperation))
+            entry.Model is not (BclModel.StringLength or BclModel.CalendarProperty or BclModel.ImmutableSequenceProperty or BclModel.ImmutableDictionaryOperation or
+                BclModel.ImmutableSetOperation or BclModel.NullableOperation or BclModel.Opaque))
         {
             return false;
         }
 
-        return handler(this, new BclSite { Entry = entry, Member = prop, Receiver = receiver, Gamma = gamma, Location = loc, EmitObligations = emitObligations }, out result);
+        return handler(this, new BclSite
+        {
+            Entry = entry, Member = prop, Receiver = receiver, Gamma = gamma, Location = at.GetLocation(), EmitObligations = emitObligations, InlineDepth = inlineDepth,
+            Syntax = entry.Model == BclModel.NullableOperation ? at.ToString() : string.Empty,
+        }, out result);
     }
 
     /// <summary>The operators of the calendar types, found by the operator's documentation ID. False when it is not a manifest member, or when the shape is not one the calendar model covers (the caller's generic path follows).</summary>
