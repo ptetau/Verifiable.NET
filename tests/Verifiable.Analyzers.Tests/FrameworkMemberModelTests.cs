@@ -156,7 +156,9 @@ public class FrameworkMemberModelTests
 
             public static decimal Arith(decimal a, decimal b)
             {
+                // Two decimal places each, so a + b fits without rounding (#163): with more digits .NET can round.
                 Spec.Requires(a >= -1000m && a <= 1000m && b >= 1m && b <= 1000m);
+                Spec.Requires(decimal.Round(a, 2) == a && decimal.Round(b, 2) == b);
                 Spec.Ensures<decimal>(r => r == a);
                 return decimal.Subtract(decimal.Add(a, b), b);
             }
