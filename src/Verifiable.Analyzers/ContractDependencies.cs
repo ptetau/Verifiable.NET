@@ -50,9 +50,10 @@ internal static class ContractDependencies
     private const string ValueTableAttr = "Verifiable.Contracts.ValueTableAttribute";
 
     /// <summary>The parts to add to <paramref name="root"/>'s fingerprint. <paramref name="roots"/> are the hashed syntax nodes.</summary>
-    public static List<string> Describe(ISymbol root, IEnumerable<SyntaxNode> roots, Compilation compilation)
+    public static List<string> Describe(ISymbol root, IEnumerable<SyntaxNode> roots, ContractBinder binder)
     {
-        var walker = new Walker(compilation, root);
+        var compilation = binder.Compilation;
+        var walker = new Walker(binder, root);
         var parts = new List<string>();
 
         foreach (var a in CheckingAttributes(root, includeContainers: true).OrderBy(x => x, StringComparer.Ordinal))
@@ -84,18 +85,15 @@ internal static class ContractDependencies
 
     private sealed class Walker
     {
-        private readonly Compilation _compilation;
+        private readonly ContractBinder _binder;
         private readonly ISymbol _root;
-        private readonly HashSet<SyntaxTree> _trees;
-        private readonly Dictionary<SyntaxTree, SemanticModel> _models = new();
         private readonly HashSet<ISymbol> _seen = new(SymbolEqualityComparer.Default);
         private readonly Queue<(ISymbol Symbol, int Depth)> _queue = new();
 
-        public Walker(Compilation compilation, ISymbol root)
+        public Walker(ContractBinder binder, ISymbol root)
         {
-            _compilation = compilation;
+            _binder = binder;
             _root = root.OriginalDefinition;
-            _trees = new HashSet<SyntaxTree>(compilation.SyntaxTrees);
             _seen.Add(_root);
             if (root is IMethodSymbol { PartialImplementationPart: { } impl })
             {
@@ -123,11 +121,10 @@ internal static class ContractDependencies
         /// <summary>Queues every symbol <paramref name="node"/> refers to.</summary>
         public void Follow(SyntaxNode node, int depth)
         {
-            if (!_trees.Contains(node.SyntaxTree))
+            if (_binder.Model(node.SyntaxTree) is not { } model)
             {
                 return;
             }
-            var model = Model(node.SyntaxTree);
             foreach (var n in node.DescendantNodesAndSelf())
             {
                 if (n is not ExpressionSyntax expr)
@@ -223,18 +220,8 @@ internal static class ContractDependencies
         }
 
         private bool InSource(ISymbol symbol) =>
-            symbol.DeclaringSyntaxReferences.Any(r => _trees.Contains(r.SyntaxTree)) ||
-            symbol is IMethodSymbol { PartialImplementationPart: { } impl } && impl.DeclaringSyntaxReferences.Any(r => _trees.Contains(r.SyntaxTree));
-
-        private SemanticModel Model(SyntaxTree tree)
-        {
-            if (!_models.TryGetValue(tree, out var model))
-            {
-                model = _compilation.GetSemanticModel(tree);
-                _models[tree] = model;
-            }
-            return model;
-        }
+            symbol.DeclaringSyntaxReferences.Any(r => _binder.Contains(r.SyntaxTree)) ||
+            symbol is IMethodSymbol { PartialImplementationPart: { } impl } && impl.DeclaringSyntaxReferences.Any(r => _binder.Contains(r.SyntaxTree));
 
         /// <summary>Hand-written declarations of <paramref name="symbol"/> (generated files left out), in a stable order.</summary>
         private List<SyntaxNode> SourceDeclarations(ISymbol symbol)
@@ -245,7 +232,7 @@ internal static class ContractDependencies
                 refs = refs.Concat(impl.DeclaringSyntaxReferences);
             }
             return refs
-                .Where(r => _trees.Contains(r.SyntaxTree) && !VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(r.SyntaxTree))
+                .Where(r => _binder.Contains(r.SyntaxTree) && !VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(r.SyntaxTree))
                 .Select(r => r.GetSyntax())
                 .ToList();
         }
@@ -304,13 +291,13 @@ internal static class ContractDependencies
                     var texts = new List<string>();
                     foreach (var decl in decls.OfType<BaseMethodDeclarationSyntax>())
                     {
-                        var own = ContractFingerprint.FromMethod(decl);
+                        var own = ContractFingerprint.FromMethod(decl, _binder);
                         var text = new StringBuilder(string.Join("\n", own.Parts));
                         foreach (var r in own.Roots)
                         {
                             Follow(r, depth + 1);
                         }
-                        if (ExpandedBody(decl) is { } body)
+                        if (ExpandedBody(decl, _binder) is { } body)
                         {
                             text.Append("\nexpanded:").Append(ContractFingerprint.Normalize(body));
                             Follow(body, depth + 1);
@@ -335,7 +322,7 @@ internal static class ContractDependencies
                     var texts = new List<string>();
                     foreach (var decl in decls.OfType<PropertyDeclarationSyntax>())
                     {
-                        var own = ContractFingerprint.FromProperty(decl);
+                        var own = ContractFingerprint.FromProperty(decl, _binder);
                         var text = new StringBuilder(string.Join("\n", own.Parts));
                         foreach (var r in own.Roots)
                         {
@@ -369,7 +356,7 @@ internal static class ContractDependencies
     /// The body the prover would expand at a call (mirrors <c>SmtTypeSystem.TryExtractSingleReturnOperation</c> with
     /// leading contracts allowed): an expression body, or a block that is the leading <c>Spec.*</c> block and one <c>return</c>.
     /// </summary>
-    private static SyntaxNode? ExpandedBody(BaseMethodDeclarationSyntax decl)
+    private static SyntaxNode? ExpandedBody(BaseMethodDeclarationSyntax decl, ContractBinder binder)
     {
         if (decl.ExpressionBody is { } arrow)
         {
@@ -377,7 +364,7 @@ internal static class ContractDependencies
         }
         if (decl.Body is { Statements.Count: > 0 } body && body.Statements.Last() is ReturnStatementSyntax ret)
         {
-            var leading = LeadingContractBlock.GetLeadingSpecCalls(decl, ContractFingerprint.IsSpecCall).Count;
+            var leading = LeadingContractBlock.GetLeadingSpecCalls(decl, binder.IsSpecCall).Count;
             if (body.Statements.Count == leading + 1)
             {
                 return ret;

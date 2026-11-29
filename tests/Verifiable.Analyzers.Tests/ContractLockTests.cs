@@ -424,4 +424,131 @@ public sealed class ContractLockTests
 
         Assert.NotEqual(Hash("r >= 0 && r <= 10"), Hash("true"));
     }
+    // ---- #147: the lock reads contracts the way the prover does -----------------------------------------------------
+
+    /// <summary>The hash of <paramref name="id"/>, after checking that <paramref name="source"/> compiles.</summary>
+    private static string CheckedHashOf(string source, string id)
+    {
+        var compilation = Compile(source).Compilation;
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var symbol = ContractLockChecker.Resolve(compilation, id);
+        Assert.NotNull(symbol);
+        var fp = ContractFingerprint.Compute(symbol!, compilation);
+        Assert.NotNull(fp);
+        return fp!.Hash;
+    }
+
+    private static void AssertChanges(string source, string id, string from, string to)
+    {
+        Assert.Contains(from, source);
+        Assert.NotEqual(CheckedHashOf(source, id), CheckedHashOf(source.Replace(from, to), id));
+    }
+
+    private static void AssertKeeps(string source, string id, string from, string to)
+    {
+        Assert.Contains(from, source);
+        Assert.Equal(CheckedHashOf(source, id), CheckedHashOf(source.Replace(from, to), id));
+    }
+
+    // Item 1: Spec calls written without the `Spec.` qualifier bind to Spec all the same, and the prover assumes them.
+    private static readonly string UsingStaticSource = """
+        using Verifiable.Contracts;
+        using static Verifiable.Contracts.Spec;
+        using S = Verifiable.Contracts.Spec;
+
+        namespace Sample;
+
+        [Verifiable]
+        public static class Rules
+        {
+            public static int Book(int start, int end)
+            {
+                Spec.Requires(start >= 0 && start < end, "A booking ends after it starts.");
+                Ensures<int>(r => r > 0, "The span is positive.");
+                var span = end - start;
+                return span;
+            }
+
+            public static bool Small(int x) => x < 10;
+
+            public static int UsesHelper(int x)
+            {
+                Spec.Requires(Small(x), "A small input.");
+                return x;
+            }
+
+            public static int Twice(int x)
+            {
+                Requires(x >= 0, "Not negative.");
+                return x + x;
+            }
+
+            public static int UsesTwice(int x)
+            {
+                Spec.Requires(x >= 0 && x < 100, "In range.");
+                Spec.Ensures<int>(r => r == Twice(x), "Twice.");
+                return x + x;
+            }
+        }
+        """.ReplaceLineEndings("\n");
+
+    private const string UsingBookId = "M:Sample.Rules.Book(System.Int32,System.Int32)";
+
+    [Theory]
+    [InlineData("        var span", "        Requires(end > 1000, \"Injected.\");\n        var span")]                // using static, after the block
+    [InlineData("        Spec.Requires(start", "        Requires(end > 1000, \"Injected.\");\n        Spec.Requires(start")] // using static, first
+    [InlineData("        var span", "        S.Requires(end > 1000, \"Injected.\");\n        var span")]              // a using alias
+    [InlineData("        var span", "        global::Verifiable.Contracts.Spec.Requires(end > 1000, \"Injected.\");\n        var span")]
+    [InlineData("r => r > 0", "r => r > 1")]                                                                         // a using-static Ensures
+    public void ASpecCallWithoutTheSpecQualifier_IsPartOfTheContract(string from, string to) =>
+        AssertChanges(UsingStaticSource, UsingBookId, from, to);
+
+    [Fact]
+    public void AUsingStaticSpecCall_InAHelper_IsFollowed() =>
+        AssertChanges(UsingStaticSource, "M:Sample.Rules.UsesTwice(System.Int32)", "Requires(x >= 0, \"Not negative.\");", "Requires(x >= 1, \"Not negative.\");");
+
+    [Fact]
+    public void AUsingStaticBlock_StillLeavesTheBodyFree() =>
+        AssertKeeps(UsingStaticSource, UsingBookId, "var span = end - start;", "var span = end - start + 0;");
+
+    [Fact]
+    public async Task AnInjectedUsingStaticRequires_IsVER405()
+    {
+        var lockText = LockFor(UsingStaticSource, (UsingBookId, null));
+        Assert.Empty(await Run(UsingStaticSource, lockText));
+        var injected = UsingStaticSource.Replace("        var span", "        Requires(end > 1000, \"Injected.\");\n        var span");
+        Assert.Equal("VER405", Assert.Single(await Run(injected, lockText)).Id);
+    }
+
+    private static readonly string AliasedAttributeSource = """
+        using Verifiable.Contracts;
+        using Inv = Verifiable.Contracts.InvariantAttribute;
+        using Alias = Verifiable.Contracts.TypeAliasAttribute<decimal>;
+
+        namespace Sample;
+
+        [Alias("Prices are never negative")]
+        public readonly partial record struct Price
+        {
+            public static bool IsValid(decimal value) => value >= 0m;
+        }
+
+        [Verifiable]
+        public sealed record Range(int Lo, int Hi)
+        {
+            [Inv("Lo never exceeds Hi.")]
+            public bool Ordered => Lo <= Hi;
+
+            [Inv("Small.")]
+            public bool Small() => Hi < 100;
+        }
+        """.ReplaceLineEndings("\n");
+
+    [Theory]
+    [InlineData("T:Sample.Price", "value >= 0m", "value >= -1m")]                       // IsValid of an alias declared through a using alias
+    [InlineData("T:Sample.Range", "Lo <= Hi;", "Lo <= Hi + 1;")]                        // an aliased [Invariant] property
+    [InlineData("T:Sample.Range", "Hi < 100;", "Hi < 1000;")]                           // an aliased [Invariant] method
+    [InlineData("T:Sample.Range", "    [Inv(\"Small.\")]", "    [Inv(\"Big.\")]\n    public bool Big => Hi > 1000;\n\n    [Inv(\"Small.\")]")]
+    public void AnAliasedConstraintAttribute_IsPartOfTheTypesContract(string id, string from, string to) =>
+        AssertChanges(AliasedAttributeSource, id, from, to);
 }
