@@ -202,7 +202,8 @@ public partial interface IBookingEffects
 
 - The generator emits a closed union `BookingEffect` (one sealed record per effect, e.g. `BookingEffect.ChargeCard(BookingId, Amount)`), factories `BookingEffects.ChargeCard(...)` for verified code to call (the prover does not lower constructors of derived records, so use the factories rather than `new`), and `BookingEffectDispatch.Handle` / `HandleAll` for the shell.
 - Pure code returns effects as values, e.g. `ImmutableList<BookingEffect>`. The shell implements `IBookingEffects`, so a missing handler — including for a newly added effect — is a compile error (`CS0535`).
-- Effects must be `void`, non-generic, without `ref`/`out`, with distinct names, on a non-nested partial interface; otherwise `VER208`.
+- Effects must be `void`, non-generic, without `ref`/`out`, with distinct names, on a non-nested partial interface; otherwise `VER208`. An effect may not have a default body or be `static` (`VER208`): a default body would let old shells compile and the effect would silently do nothing.
+- The union is closed. Only its generated cases override its abstract member `OnlyTheGeneratedCasesMayDeriveFromThisUnion`, so another record deriving from it is a compile error (`CS0534`); another assembly cannot override that member at all. A type in the same project that overrides it anyway is `VER209`, and the union's copy constructor (which C# requires to be protected) throws for any type but the generated cases. `with` on a case works as usual.
 
 ### Model-versus-database tests (`DomainModel`)
 

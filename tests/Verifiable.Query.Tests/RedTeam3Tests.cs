@@ -46,7 +46,7 @@ public sealed class RedTeam3Tests
             void RefundCard(int bookingId, decimal amount) { }
         }
 
-        // Not one of the generated cases: the union's protected copy constructor lets any record derive from it.
+        // Not one of the generated cases: it derives through the union's protected copy constructor.
         public sealed record Rogue : BookingEffect
         {
             public Rogue() : base(BookingEffects.ChargeCard(1, 1m)) { }
@@ -71,52 +71,63 @@ public sealed class RedTeam3Tests
         }
         """;
 
-    private static Assembly CompileEffects(out int checkCode, out JsonElement check)
+    private static string Write(string source)
     {
-        var dir = Dir("effects");
-        var file = Path.Combine(dir, "Booking.cs");
-        File.WriteAllText(file, Effects);
-        (checkCode, check) = Run("check", "--file", file);
+        var file = Path.Combine(Dir("effects"), "Booking.cs");
+        File.WriteAllText(file, source);
+        return file;
+    }
+
+    [Fact]
+    public void Effects_ANewEffectWithADefaultBody_IsVER208()
+    {
+        // Fixed (#90): an effect declared with a default body would let every old shell compile, and the effect would
+        // do nothing when handled. It is now VER208, so the shells must be updated (CS0535 once the body is removed).
+        var (code, root) = Run("check", "--file", Write(Effects));
+        Assert.NotEqual(0, code);
+        Assert.Contains(root.GetProperty("diagnostics").EnumerateArray(), d =>
+            d.GetProperty("rule").GetString() == "VER208" &&
+            d.GetProperty("summary").GetString()!.Contains("RefundCard") &&
+            d.GetProperty("summary").GetString()!.Contains("must not have a body"));
+    }
+
+    [Fact]
+    public void Effects_TheUnionIsClosed_ARecordDerivingThroughTheCopyConstructorDoesNotBuild()
+    {
+        // Fixed (#90): a record's synthesized copy constructor is protected, so any record could derive from the union,
+        // and Handle then threw for it. The union now has an abstract member only its own cases override, so `Rogue`
+        // is a compile error (CS0534); in another assembly it cannot be overridden at all.
+        var handled = Effects.Replace("    void RefundCard(int bookingId, decimal amount) { }", "    void RefundCard(int bookingId, decimal amount);")
+            .Replace("    public void ChargeCard(int bookingId, decimal amount) => Log.Add($\"charge #{bookingId} {amount}\");",
+                "    public void ChargeCard(int bookingId, decimal amount) => Log.Add($\"charge #{bookingId} {amount}\");\n    public void RefundCard(int bookingId, decimal amount) => Log.Add($\"refund #{bookingId} {amount}\");");
+        var (code, root) = Run("check", "--file", Write(handled));
+        Assert.Equal(3, code);
+        var cs = Assert.Single(root.GetProperty("diagnostics").EnumerateArray());
+        Assert.Equal("CS0534", cs.GetProperty("rule").GetString());
+        Assert.Contains("Rogue", cs.GetProperty("summary").GetString());
+
+        // Overriding that member on purpose is VER209, and the copy constructor refuses every type but the generated
+        // cases, so such a value cannot even be made.
+        var file = Write(handled.Replace("    public Rogue() : base(BookingEffects.ChargeCard(1, 1m)) { }",
+            "    public Rogue() : base(BookingEffects.ChargeCard(1, 1m)) { }\n    private protected override void OnlyTheGeneratedCasesMayDeriveFromThisUnion() { }"));
+        (code, root) = Run("check", "--file", file);
+        Assert.Equal(1, code);
+        var hit = Assert.Single(root.GetProperty("diagnostics").EnumerateArray());
+        Assert.Equal("VER209", hit.GetProperty("rule").GetString());
+        Assert.Contains("Rogue", hit.GetProperty("summary").GetString());
+
         var loaded = WorkspaceLoader.Load(null, new[] { file }, null);
         var (assembly, error) = DataCheck.Load(loaded.Compilation!);
         Assert.Null(error);
-        return assembly!;
-    }
+        var thrown = Assert.Throws<TargetInvocationException>(() => Activator.CreateInstance(assembly!.GetType("Rogue")!));
+        Assert.IsType<InvalidOperationException>(thrown.InnerException);
 
-    [Fact]
-    public void Effects_ANewEffectWithADefaultBody_IsNotACompileErrorAndIsSilentlyDropped()
-    {
-        // BUG: the manual says a missing handler, including for a newly added effect, is a compile error (CS0535). An
-        // effect declared with a default body is accepted by the generator (no VER208), every old shell compiles, and
-        // the effect does nothing when handled.
-        var assembly = CompileEffects(out var code, out var check);
-        Assert.True(code == 0, check.GetRawText());
-
-        var effects = assembly.GetType("Bookings")!.GetMethod("Cancel")!.Invoke(null, [7])!;
+        // The generated cases still work, refunds included.
+        var effects = assembly!.GetType("Bookings")!.GetMethod("Cancel")!.Invoke(null, [7])!;
         var shell = Activator.CreateInstance(assembly.GetType("Shell")!)!;
         assembly.GetType("BookingEffectDispatch")!.GetMethod("HandleAll")!.Invoke(null, [shell, effects]);
         var log = ((IEnumerable)shell.GetType().GetProperty("Log")!.GetValue(shell)!).Cast<string>().ToArray();
-        Assert.Empty(log); // the refund was "handled" by the interface's empty default body
-    }
-
-    [Fact]
-    public void Effects_TheUnionIsNotClosed_ARecordDerivesThroughTheCopyConstructor()
-    {
-        // BUG: the generator says the union is closed ("the union's constructor is private, so no other case exists"),
-        // but a record's synthesized copy constructor is protected, so any record can derive from the union. Handle then
-        // throws ArgumentOutOfRangeException for it at run time. (EffectsTests checks `GetConstructors()`, which only
-        // lists public constructors.)
-        var assembly = CompileEffects(out var code, out var check);
-        Assert.True(code == 0, check.GetRawText());
-
-        var union = assembly.GetType("BookingEffect")!;
-        Assert.Contains(union.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic), c => c.IsFamily);
-
-        var rogue = Activator.CreateInstance(assembly.GetType("Rogue")!)!;
-        var shell = Activator.CreateInstance(assembly.GetType("Shell")!)!;
-        var handle = assembly.GetType("BookingEffectDispatch")!.GetMethod("Handle")!;
-        var thrown = Assert.Throws<TargetInvocationException>(() => handle.Invoke(null, [shell, rogue]));
-        Assert.IsType<ArgumentOutOfRangeException>(thrown.InnerException);
+        Assert.Equal(new[] { "refund #7 10" }, log);
     }
 
     // ---- R9: data check --------------------------------------------------------------------------------------------

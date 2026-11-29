@@ -2,7 +2,10 @@ using System;
 using System.Collections;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text.Json;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Xunit;
 
 namespace Verifiable.Query.Tests;
@@ -101,13 +104,71 @@ public sealed class EffectsTests
         Assert.True(union.IsAbstract);
         Assert.Equal(new[] { "ChargeCard", "SendConfirmation" }, union.GetNestedTypes().Select(t => t.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray());
         Assert.All(union.GetNestedTypes(), t => Assert.True(t.IsSealed));
-        Assert.Empty(union.GetConstructors()); // closed: no public or protected constructor
+        Assert.Empty(union.GetConstructors()); // no public constructor
+        // C# requires the copy constructor to be protected; it is the only non-private one, and it refuses other types.
+        var family = Assert.Single(union.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic), c => !c.IsPrivate);
+        Assert.Equal(new[] { union }, family.GetParameters().Select(p => p.ParameterType).ToArray());
+    }
+
+    [Fact]
+    public void WithOnAGeneratedCase_StillWorks()
+    {
+        var source = Source.Replace("public sealed class Shell", """
+            public static class Retry
+            {
+                public static BookingEffect.ChargeCard Double(BookingEffect.ChargeCard c) => c with { Amount = c.Amount * 2 };
+            }
+
+            public sealed class Shell
+            """);
+        var loaded = WorkspaceLoader.Load(null, new[] { Write(source) }, null);
+        var (assembly, error) = DataCheck.Load(loaded.Compilation!);
+        Assert.Null(error);
+        var charge = assembly!.GetType("BookingEffects")!.GetMethod("ChargeCard")!.Invoke(null, [7, 60m])!;
+        var doubled = assembly.GetType("Retry")!.GetMethod("Double")!.Invoke(null, [charge])!;
+        Assert.Equal("ChargeCard { BookingId = 7, Amount = 120 }", doubled.ToString());
+        Assert.Equal(charge.GetType(), doubled.GetType());
+    }
+
+    [Fact]
+    public void ARecordDerivingFromTheUnion_DoesNotBuild_AndAnotherAssemblyCannotDeriveAtAll()
+    {
+        var rogue = """
+
+            public sealed record Rogue : BookingEffect
+            {
+                public Rogue() : base(BookingEffects.ChargeCard(1, 1m)) { }
+            }
+            """;
+        var (code, diags) = Check(Source + rogue);
+        Assert.Equal(3, code);
+        Assert.Contains(diags, d => d.GetProperty("rule").GetString() == "CS0534" && d.GetProperty("summary").GetString()!.Contains("OnlyTheGeneratedCasesMayDeriveFromThisUnion"));
+
+        // Overriding the member on purpose builds, but is reported.
+        var overriding = rogue.Replace("{ }\n}", "{ }\n    private protected override void OnlyTheGeneratedCasesMayDeriveFromThisUnion() { }\n}");
+        (code, diags) = Check(Source + overriding);
+        Assert.Equal(1, code);
+        var hit = Assert.Single(diags);
+        Assert.Equal("VER209", hit.GetProperty("rule").GetString());
+        Assert.Contains("closed", hit.GetProperty("summary").GetString());
+
+        // In another assembly the union's private protected member cannot even be overridden.
+        var loaded = WorkspaceLoader.Load(null, new[] { Write(Source) }, null);
+        using var image = new MemoryStream();
+        Assert.True(loaded.Compilation!.Emit(image).Success);
+        var outside = CSharpCompilation.Create("Outside",
+            [CSharpSyntaxTree.ParseText(overriding)],
+            loaded.Compilation.References.Append(MetadataReference.CreateFromImage(image.ToArray())),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.Contains(outside.GetDiagnostics(), d => d.Id is "CS0115" or "CS0534" && d.Severity == DiagnosticSeverity.Error);
     }
 
     [Theory]
     [InlineData("    void ChargeCard(int bookingId, decimal amount);", "    int ChargeCard(int bookingId, decimal amount);", "must return void")]
     [InlineData("public partial interface IBookingEffects", "public interface IBookingEffects", "must be partial")]
     [InlineData("    void ChargeCard(int bookingId, decimal amount);", "    void ChargeCard(int bookingId, decimal amount);\n    void ChargeCard(int bookingId);", "declared more than once")]
+    [InlineData("    void ChargeCard(int bookingId, decimal amount);", "    void ChargeCard(int bookingId, decimal amount) { }", "must not have a body")]
+    [InlineData("    void ChargeCard(int bookingId, decimal amount);", "    void ChargeCard(int bookingId, decimal amount);\n    static void Audit(int bookingId) { }", "must not be static")]
     public void BadDeclarations_AreReported(string from, string to, string message)
     {
         var (_, diags) = Check(Source.Replace(from, to));
