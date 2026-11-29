@@ -236,26 +236,34 @@ public sealed class RedTeam3Tests
     [InlineData("public const int MaxNights = 30;", "public const int MaxNights = 14;")]
     [InlineData("nights >= 1 && nights <= 30;", "nights >= 1 && nights <= 7;")]
     [InlineData("[ValueTable(\"2026-01-01\", 30)]", "[ValueTable(\"2026-01-01\", 14)]")]
-    public void Impact_ANarrowingThroughAConstantHelperOrValueTable_IsNotReported(string from, string to)
+    public void Impact_ANarrowingThroughAConstantHelperOrValueTable_IsReported(string from, string to)
     {
-        // BUG: each edit narrows a precondition or postcondition (30 nights -> 14 or 7), but the contract's text is
-        // unchanged, so impact pairs equal texts, skips them, and reports no change at all (exit 0). Value tables are
-        // generated code, which the export skips.
+        // Each edit narrows a precondition or postcondition (30 nights -> 14 or 7) while the contract's text is
+        // unchanged. Impact compares what the contract depends on (constant values, helper bodies, value-table rows),
+        // so the change is reported, and for a constant or helper Z3 says `narrowed`.
         var v2 = ImpactV1.Replace(from, to);
         Assert.NotEqual(ImpactV1, v2);
-        var (code, root) = Impact(v2);
-        Assert.Equal(0, code);
-        Assert.Empty(root.GetProperty("changes").EnumerateArray());
+        var (_, root) = Impact(v2);
+        var changes = root.GetProperty("changes").EnumerateArray().ToList();
+        Assert.NotEmpty(changes);
+        if (!from.Contains("ValueTable"))
+        {
+            Assert.Contains(changes, c => c.GetProperty("change").GetString() == "narrowed");
+        }
+        else
+        {
+            Assert.Contains(changes, c => c.GetProperty("note").GetString()!.Contains("TableMax.For"));
+        }
     }
 
     [Fact]
-    public void Impact_RenamingTheResultParameter_IsReportedAsChanged()
+    public void Impact_RenamingTheResultParameter_IsEquivalent()
     {
-        // BUG (false alarm): `r => r >= 0` and `price => price >= 0` are the same postcondition, but the result is a
-        // variable named after the lambda parameter, so Z3 compares two unrelated variables: "changed", not "equivalent".
+        // `r => r >= 0` and `price => price >= 0` are the same postcondition: the result is one variable whatever the
+        // lambda parameter is called, so the change is `equivalent`, not `changed`.
         var (_, root) = Impact(ImpactV1.Replace("Spec.Ensures<int>(r => r >= 0, \"Prices", "Spec.Ensures<int>(price => price >= 0, \"Prices"));
         var change = Assert.Single(root.GetProperty("changes").EnumerateArray());
-        Assert.Equal("changed", change.GetProperty("change").GetString());
+        Assert.Equal("equivalent", change.GetProperty("change").GetString());
     }
 
     // ---- R1: clause report -----------------------------------------------------------------------------------------
@@ -295,7 +303,7 @@ public sealed class RedTeam3Tests
         var code = Program.Run(["clauses", dir], null, o, new StringWriter());
         var root = JsonDocument.Parse(o.ToString()).RootElement;
         Assert.Equal(1, code);
-        Assert.Equal(["C1", "C2"], root.GetProperty("uncoveredClauses").EnumerateArray().Select(e => e.GetString()).ToArray());
+        Assert.Equal(["C1", "C2"], root.GetProperty("uncoveredClauses").EnumerateArray().Select(e => e.GetString()!).ToArray());
         Assert.Equal(2, root.GetProperty("unchecked").GetArrayLength());
     }
 }

@@ -586,6 +586,8 @@ The format is **`verifiable-query/export@1`**, described by the JSON Schema [`do
 
 **Entries** (`contracts`) are sorted by `symbol`, then `file`, `line` and `kind`. Each has `symbol` (`Type.Member(param types)` for a method contract, `Type` for a type rule, `Type.Member` for an invariant), `kind`, `clause`, `reason` (the `because` or description text), `text` (the contract as written, on one line), `result` (the name an `Ensures` lambda gives the return value), `guard`, `expr`, `file` and `line` (1-based). `clause`, `reason`, `result` and `guard` are `null` when absent.
 
+**Dependencies.** A contract whose meaning depends on more than its text has an optional `dependencies` array (omitted when empty): `{kind: "constant", name, type, value}` for a source constant it names, `{kind: "helper", name, params, text, body, dependencies}` for a helper it calls (`body` is the expression tree when the helper is a single expression, else `null`), and `{kind: "valueTable", name, text}` for a `[ValueTable]` lookup (`text` is the rows). `verifiable-query impact` uses them to compare what contracts mean, not only what they say.
+
 | `kind` | `expr` is | `guard` is |
 | --- | --- | --- |
 | `requires`, `ensures` | the condition (for `Ensures<T>(r => ...)` the lambda body, with `r` as `result`) | the condition of `RequiresWhen` / `EnsuresWhen`, else `null` |

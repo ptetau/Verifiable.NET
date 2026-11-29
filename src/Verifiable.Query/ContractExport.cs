@@ -329,6 +329,12 @@ internal static class ContractExport
                 WriteNode(w, ContractTreeBuilder.Build(c.Model, c.Expression, c.ResultParameter));
                 w.WriteString("file", c.File);
                 w.WriteNumber("line", c.Line);
+                var dependencies = ContractDependencies.Build(c.Model, c.Guard, c.Expression);
+                if (dependencies.Count > 0)
+                {
+                    w.WritePropertyName("dependencies");
+                    WriteNode(w, dependencies);
+                }
                 if (c.Technical) w.WriteBoolean("technical", true);
                 w.WriteEndObject();
             }
