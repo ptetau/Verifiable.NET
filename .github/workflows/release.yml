@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'NuGet package version (e.g. 0.2.0). Defaults to tag or 0.1.0.'
+        description: 'NuGet package version (e.g. 0.5.0). Defaults to the tag, or to VersionPrefix in Directory.Build.props.'
         required: false
         type: string
       publish_nuget:
@@ -104,7 +104,7 @@ jobs:
           elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
             PKG_VER="${GITHUB_REF_NAME#v}"
           else
-            PKG_VER="0.1.0"
+            PKG_VER="$(sed -n 's|.*<VersionPrefix>\(.*\)</VersionPrefix>.*|\1|p' Directory.Build.props)"
           fi
           echo "package_version=$PKG_VER" >> "$GITHUB_OUTPUT"
           echo "Resolved NuGet package version: $PKG_VER"

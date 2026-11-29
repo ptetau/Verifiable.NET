@@ -3,18 +3,20 @@
 set -euo pipefail
 feed="$(cd "${1:?path to packed components}" && pwd)"
 z3="${2:?absolute path to Z3}"
+# Packed without -p:Version, so the packages carry <VersionPrefix> from Directory.Build.props.
+ver="$(sed -n 's|.*<VersionPrefix>\(.*\)</VersionPrefix>.*|\1|p' "$(dirname "$0")/../Directory.Build.props")"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
 export NUGET_PACKAGES="$tmp/packages"
-cat > Smoke.csproj <<'EOF'
+cat > Smoke.csproj <<EOF
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Verifiable.Contracts" Version="0.1.0" />
-    <PackageReference Include="Verifiable.Analyzers" Version="0.1.0" />
-    <PackageReference Include="Verifiable.Generators" Version="0.1.0" />
-    <PackageReference Include="Verifiable.CodeFixes" Version="0.1.0" />
+    <PackageReference Include="Verifiable.Contracts" Version="$ver" />
+    <PackageReference Include="Verifiable.Analyzers" Version="$ver" />
+    <PackageReference Include="Verifiable.Generators" Version="$ver" />
+    <PackageReference Include="Verifiable.CodeFixes" Version="$ver" />
   </ItemGroup>
 </Project>
 EOF

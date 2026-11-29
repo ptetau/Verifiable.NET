@@ -27,6 +27,9 @@ internal sealed record QueryBindOutcome(
 
 internal static class QueryExpressionBinder
 {
+    /// <summary>The file the claim and the assumption are compiled in, beside the project's own sources.</summary>
+    internal const string ProbePath = "__VerifiableQueryProbe.g.cs";
+
     private static readonly CSharpParseOptions ParseOptions = new(LanguageVersion.Preview);
 
     public static bool TryParseLambdaClaim(
@@ -169,7 +172,7 @@ internal static class QueryExpressionBinder
         }
         sb.AppendLine("}");
 
-        var probeTree = CSharpSyntaxTree.ParseText(sb.ToString(), ParseOptions, path: "__VerifiableQueryProbe.g.cs");
+        var probeTree = CSharpSyntaxTree.ParseText(sb.ToString(), ParseOptions, path: ProbePath);
         var withProbe = baseCompilation.AddSyntaxTrees(probeTree);
 
         var probeErrors = withProbe.GetDiagnostics()

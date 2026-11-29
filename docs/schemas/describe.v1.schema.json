@@ -59,10 +59,16 @@
             "type": "string"
           },
           "outputSchema": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "schemaFile": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "options": {
             "type": "array",

@@ -497,7 +497,7 @@ Nearest attribute wins: a method `[Unverifiable]` overrides a class `[Verifiable
 - **Query quick snippets from stdin (`--stdin`) or standalone `.cs` files (`--file`):**
   Pipe C# directly into `--stdin`, or pass `--file FileA.cs --file FileB.cs`.
 
-Before it checks the claim, `ask` proves the safety obligations on the way (overflow, division by zero, collection bounds, callee preconditions). If one of them fails, the answer is `undecided` (exit `2`), with the obligation named, not `refuted`: bound the inputs with `Spec.Requires` or `--assume` and ask again.
+Before it checks the claim, `ask` proves the safety obligations on the way (overflow, division by zero, collection bounds, callee preconditions). If Z3 finds inputs that break one of them, the answer is `refuted` (exit `1`): the method fails before it returns for those inputs, and the message names the obligation and gives the inputs. If Z3 cannot decide one, the answer is `undecided` (exit `2`). Either way, bound the inputs with `Spec.Requires` or `--assume` and ask again.
 
 ### Exit codes and machine output
 
@@ -536,7 +536,7 @@ Pass `--format json` for one JSON document on standard output. Its first propert
 | `explain` | Explain rules: why each exists, how to fix it, a worked example, and its code fixes. Without IDs it lists every rule. | rule IDs, e.g. `explain VER102 VER105` | 0, 3 (unknown ID) | `explain@1` |
 | `describe` | List every command, its options, its schema and the exit codes. | | 0 | `describe@1` |
 | `tools` | `tools status [z3]` shows the pinned native tools; `tools install [z3]` downloads and checks the pinned Z3. | `--to <dir>`, `--force` | 0, 3, 4 (status: a tool is missing) | `tools@1` |
-| `mcp` | Serve every command except `build` as a Model Context Protocol tool over stdio. Each call gives the same JSON as `--format json`. | | | (JSON-RPC) |
+| `mcp` | Serve every command except `build` (and `mcp` itself) as a Model Context Protocol tool over stdio. Each call gives the same JSON as `--format json`. | | | (JSON-RPC) |
 
 How agents use `pack`, `check --target`, `fix`, `explain`, `data`, `impact`, `mcp` and `tools` in a fill loop is described in [`docs/agents.md`](agents.md#4-verifiablequery-cli-agent-schema), with each command's options and output in detail.
 
