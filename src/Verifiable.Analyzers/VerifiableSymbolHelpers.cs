@@ -337,28 +337,14 @@ internal static class VerifiableSymbolHelpers
         return false;
     }
 
-    public static bool IsSynthesizedRecordMember(ISymbol symbol)
-    {
-        if (symbol.IsImplicitlyDeclared)
-        {
-            return true;
-        }
-
-        if (symbol is IMethodSymbol method && method.ContainingType is { IsRecord: true })
-        {
-            if (method.Name is "<Clone>$" or "PrintMembers" or "Equals" or "GetHashCode" or "Deconstruct" or "op_Equality" or "op_Inequality" or "ToString")
-            {
-                return true;
-            }
-        }
-
-        if (symbol is IPropertySymbol prop && prop.ContainingType is { IsRecord: true } && prop.Name == "EqualityContract")
-        {
-            return true;
-        }
-
-        return false;
-    }
+    /// <summary>
+    /// Whether the compiler wrote <paramref name="symbol"/> (a record's <c>Equals</c>, <c>ToString</c>, <c>&lt;Clone&gt;$</c>,
+    /// an accessor of a positional property, ...), so there is no user code in it to check. Only
+    /// <see cref="ISymbol.IsImplicitlyDeclared"/> decides: a method someone wrote is checked whatever its name, so a
+    /// hand-written <c>Equals</c>, <c>ToString</c> or <c>Deconstruct</c> on a record is proved like any other (#146).
+    /// (The entry point of top-level statements, <c>&lt;Main&gt;$</c>, is not implicitly declared, so it is checked.)
+    /// </summary>
+    public static bool IsSynthesizedRecordMember(ISymbol symbol) => symbol.IsImplicitlyDeclared;
 
     public static bool IsMutableCollectionType(ITypeSymbol type, out string displayName)
     {
