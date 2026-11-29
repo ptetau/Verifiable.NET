@@ -478,6 +478,18 @@ internal static class VerifiableDescriptors
                 $"Call `{subject}` cannot be checked: its assembly could not export its preconditions ({detail ?? "no reason given"}).",
                 "A call is proved against the callee's preconditions. When a precondition is missing from the callee assembly's contract metadata, the call would be proved against a weaker contract, so it is refused instead.",
                 "In the callee's assembly, make the helpers its precondition uses public (or internal, with [InternalsVisibleTo] for this assembly), or write the condition inline; that build reports VER211 at each such precondition. Or move this call to an [Unverifiable] shell."),
+            "VER006_RuleNotExported" => (
+                $"`{subject}` cannot be checked: its assembly could not export the rules of the type ({detail ?? "no reason given"}).",
+                "That assembly's methods assume every value of the type they receive keeps its rules (its `IsValid` or `[Invariant]`). A value made here could not be held to a rule the prover does not have, so making one is refused instead. Values received from that assembly can still be passed on.",
+                "In the type's assembly, make the rule and the helpers it uses public (or internal, with [InternalsVisibleTo] for this assembly), or write it as one expression over public members; that build reports VER211 at the rule. Or make the value with one of that assembly's [Verifiable] methods, or move this code to an [Unverifiable] shell."),
+            "VER006_PropertyNotExported" => (
+                $"`{subject}` cannot be checked: its assembly could not export what using it requires ({detail ?? "no reason given"}).",
+                "Reading or setting a property runs its accessor. When the accessor's precondition, or the property's value, is missing from the contract metadata, the access would be proved against less than the property really does, so it is refused instead.",
+                "In the property's assembly, move an accessor precondition onto a method, and write a computed property as one expression over public members; that build reports VER211 there. Or move this code to an [Unverifiable] shell."),
+            "VER006_PrimaryBaseCall" => (
+                $"The base constructor call `{subject}` in a primary constructor cannot be checked: the base constructor, in another assembly, has preconditions, and the arguments of a primary constructor's base call are not checked against them.",
+                "A call is proved against the callee's preconditions. Here they would not be checked at all, so the call is refused instead.",
+                "Write an explicit constructor (`public Derived(...) : base(...) { }`), whose base call is checked, or move this type to an [Unverifiable] shell."),
             "VER006_CultureSensitiveParse" => (
                 $"Call `{subject}` is culture-sensitive or may throw on invalid input, so it cannot be called inside a `[Verifiable]` cage.",
                 "Locale-dependent parsing behaves differently across machines and throws exceptions on malformed strings.",
