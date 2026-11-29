@@ -400,10 +400,13 @@ internal sealed partial class CfgSsaLowerer
         }
 
         var sequence = LowerExpression(instance, gamma, env, emitObligations, inlineDepth);
+        ThrowIfOpenSequence(sequence.Type, $"'foreach' over '{instance.Syntax}'");
         if (!_types.TryGetSequenceInfo(sequence.Type, out _, out var seqId, out var elemType, out var isImmArr))
         {
             return false;
         }
+        // GetEnumerator on a null collection throws (#152).
+        ThrowIfPossiblyNullSource(instance, sequence, gamma, $"'foreach' over '{instance.Syntax}'");
 
         if (isImmArr)
         {

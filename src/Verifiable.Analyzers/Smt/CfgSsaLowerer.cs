@@ -1796,6 +1796,11 @@ internal sealed partial class CfgSsaLowerer
                     }
                 }
                 var inner = LowerExpression(conv.Operand, gamma, env, emitObligations, inlineDepth);
+                if (conv.Type is { } castTarget && IsOpenSequenceInterface(inner.Type) && _types.GetSort(castTarget) != _types.GetSort(inner.Type))
+                {
+                    // A cast from IReadOnlyList<T> to a collection may throw, and what it yields is not known (#152).
+                    ThrowIfOpenSequence(inner.Type, $"The cast '{conv.Syntax}'");
+                }
                 if (conv.Conversion.IsUserDefined &&
                     TryLowerUserOperator(conv.OperatorMethod, new[] { inner }, gamma, conv.Syntax.GetLocation(), emitObligations, inlineDepth, out var userConv))
                 {
@@ -1916,7 +1921,8 @@ internal sealed partial class CfgSsaLowerer
                 return LowerLiteralOperation(lit);
 
             case IDefaultValueOperation def:
-                return new SmtTypedTerm(_types.GetDefaultTerm(def.Type!), def.Type!);
+                // A reference is null, and a struct's reference-type fields are too (#152), not empty collections.
+                return ZeroValue(def.Type!, $"'{def.Syntax}'");
 
             case ISimpleAssignmentOperation sa:
                 var saRhs = LowerExpression(sa.Value, gamma, env, emitObligations, inlineDepth);
@@ -2617,6 +2623,7 @@ internal sealed partial class CfgSsaLowerer
             var arg = LowerExpression(propRef.Arguments[0].Value, gamma, env, emitObligations, inlineDepth);
             if (_types.TryGetDictionaryInfo(recv.Type, out _, out var dictId, out var kType, out var vType))
             {
+                ThrowIfKeyEqualityUnmodeled(kType!, $"The indexer '{propRef.Syntax}'");
                 var kConv = _translator.ConvertTo(arg, kType!);
                 EmitDictionaryKeyNonNullObligation(kConv, $"Dictionary key must be non-null for indexer '{propRef.Syntax}'", propRef.Syntax.GetLocation(), gamma, emitObligations);
                 if (ChecksThrowingOperations(emitObligations))
@@ -2709,6 +2716,7 @@ internal sealed partial class CfgSsaLowerer
         else
         {
             var recv = LowerExpression(propRef.Instance, gamma, env, emitObligations, inlineDepth);
+            ThrowIfOpenSequence(recv.Type, $"'{propRef.Syntax}'");
             if (recv.Type.IsReferenceType && recv.Type.SpecialType != SpecialType.System_String &&
                 IsMaybeNullOperand(propRef.Instance) && !IsNullGuardedInGamma(gamma, recv.Term))
             {
@@ -3141,12 +3149,17 @@ internal sealed partial class CfgSsaLowerer
             return new SmtTypedTerm(comp.ConstructorName, targetType);
         }
 
+        var initializedLater = InitializerMemberNames(objCreate);
         var args = new List<string>(comp.Fields.Count);
         foreach (var f in comp.Fields)
         {
+            // A field the construction does not set keeps its default: null for a reference (#152). In the control-flow
+            // graph an object initializer's assignments follow the creation, so a member it names is set there.
             var fieldTerm = argMap.TryGetValue(f.Name, out var v)
                 ? _translator.ConvertTo(v, f.Type).Term
-                : _types.GetDefaultTerm(f.Type);
+                : initializedLater.Contains(f.Name)
+                    ? _types.GetDefaultTerm(f.Type)
+                    : ZeroFieldTerm(targetType, f, $"'{objCreate.Syntax}'");
             if (emitObligations &&
                 (f.IsNonDefault || _nonDefaultImmutableArrays) &&
                 _types.TryGetSequenceInfo(f.Type, out _, out var fSeqId, out _, out var fIsImmArr) &&
@@ -3448,16 +3461,29 @@ internal sealed partial class CfgSsaLowerer
                 _knownConcreteSequences[bound.Term] = concrete;
                 return bound;
             }
+
+            // An array that is not written out at the call may be null (Create throws ArgumentNullException) or anything
+            // else the model does not follow (#152); other overloads (a span, a range of an array) are not modelled.
+            throw new ContractLoweringException(
+                $"'{inv.Syntax}' is not modelled: only Create with its items written out (Create(a, b), Create(new[] {{ a, b }}), Create([a, b])) is.");
         }
 
         var recvTerm = inv.Instance is not null ? LowerExpression(inv.Instance, gamma, env, emitObligations, inlineDepth) : null;
+        if (recvTerm is not null) ThrowIfOpenSequence(recvTerm.Type, $"'{inv.Syntax}'");
+        // A comparer of the caller's choosing decides which keys are equal; the model only knows the default (#152).
+        if (containing?.ContainingNamespace?.ToDisplayString() is "System.Collections.Immutable" or "System.Linq" &&
+            method.Parameters.Any(p => p.Type.OriginalDefinition.ToDisplayString() is
+                "System.Collections.Generic.IEqualityComparer<T>" or "System.Collections.Generic.IComparer<T>"))
+        {
+            throw new ContractLoweringException($"'{inv.Syntax}' takes a comparer, which is not modelled: only the key type's default comparer is.");
+        }
 
         // The CFG for `nullable ?? fallback` extracts the present payload with this call.
         if (recvTerm is not null && containing?.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T &&
             method.Name == "GetValueOrDefault" && inv.Arguments.Length == 0 &&
             _types.TryGetNullableInfo(recvTerm.Type, out _, out var optId, out var payloadType))
         {
-            return new SmtTypedTerm($"(ite {NullTest(recvTerm)} {_types.GetDefaultTerm(payloadType!)} (opt-val-{optId} {recvTerm.Term}))", payloadType!);
+            return new SmtTypedTerm($"(ite {NullTest(recvTerm)} {ZeroValue(payloadType!, $"'{inv.Syntax}'").Term} (opt-val-{optId} {recvTerm.Term}))", payloadType!);
         }
 
         var evaluated = new List<(int Ordinal, SmtTypedTerm Value)>(inv.Arguments.Length);
@@ -3540,10 +3566,12 @@ internal sealed partial class CfgSsaLowerer
             var dictType = dictArgOp.Type ?? argValues[0].Type;
             if (_types.TryGetDictionaryInfo(dictType, out _, out var extDictId, out var extKType, out var extVType))
             {
+                ThrowIfPossiblyNullSource(dictArgOp, argValues[0], gamma, $"'{inv.Syntax}'");
+                ThrowIfKeyEqualityUnmodeled(extKType!, $"Looking up a key in '{inv.Syntax}'");
                 var dictRecv = argValues[0];
                 var k = _translator.ConvertTo(argValues[1], extKType!);
                 EmitDictionaryKeyNonNullObligation(k, $"Dictionary key must be non-null for '{inv.Syntax}'", loc, gamma, emitObligations);
-                var def = argValues.Count == 3 ? _translator.ConvertTo(argValues[2], extVType!).Term : _types.GetDefaultTerm(extVType!);
+                var def = argValues.Count == 3 ? _translator.ConvertTo(argValues[2], extVType!).Term : ZeroValue(extVType!, $"'{inv.Syntax}'").Term;
                 EmitOnDemandElementAssumptions($"(select (map_has_{extDictId} {dictRecv.Term}) {k.Term})",
                     new SmtTypedTerm($"(select (map_data_{extDictId} {dictRecv.Term}) {k.Term})", extVType!), loc);
                 return new SmtTypedTerm($"(ite (select (map_has_{extDictId} {dictRecv.Term}) {k.Term}) (select (map_data_{extDictId} {dictRecv.Term}) {k.Term}) {def})", extVType!);
@@ -3553,6 +3581,7 @@ internal sealed partial class CfgSsaLowerer
         // 3. ImmutableDictionary<K, V> methods
         if (recvTerm is not null && _types.TryGetDictionaryInfo(recvTerm.Type, out var mapSort, out var dictId, out var kType, out var vType))
         {
+            if (method.Name != "get_Count") ThrowIfKeyEqualityUnmodeled(kType!, $"'{inv.Syntax}'");
             if (method.Name == "ContainsKey" && argValues.Count == 1)
             {
                 var k = _translator.ConvertTo(argValues[0], kType!);
@@ -3563,7 +3592,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 var k = _translator.ConvertTo(argValues[0], kType!);
                 EmitDictionaryKeyNonNullObligation(k, $"Dictionary key must be non-null for '{inv.Syntax}'", loc, gamma, emitObligations);
-                var def = argValues.Count == 2 ? _translator.ConvertTo(argValues[1], vType!).Term : _types.GetDefaultTerm(vType!);
+                var def = argValues.Count == 2 ? _translator.ConvertTo(argValues[1], vType!).Term : ZeroValue(vType!, $"'{inv.Syntax}'").Term;
                 EmitOnDemandElementAssumptions($"(select (map_has_{dictId} {recvTerm.Term}) {k.Term})",
                     new SmtTypedTerm($"(select (map_data_{dictId} {recvTerm.Term}) {k.Term})", vType!), loc);
                 return new SmtTypedTerm($"(ite (select (map_has_{dictId} {recvTerm.Term}) {k.Term}) (select (map_data_{dictId} {recvTerm.Term}) {k.Term}) {def})", vType!);
@@ -3687,6 +3716,7 @@ internal sealed partial class CfgSsaLowerer
         // 5. ImmutableHashSet<T> methods
         if (recvTerm is not null && _types.TryGetSetInfo(recvTerm.Type, out var setSort, out var setId, out var setElemType))
         {
+            if (method.Name != "get_Count") ThrowIfKeyEqualityUnmodeled(setElemType!, $"'{inv.Syntax}'");
             if (method.Name == "Contains" && argValues.Count == 1)
             {
                 var v = _translator.ConvertTo(argValues[0], setElemType!);
@@ -4617,6 +4647,11 @@ internal sealed partial class CfgSsaLowerer
                 mergedEnv.Vars[sym] = values[0].Val;
                 continue;
             }
+            if (MergeOfDifferentSequenceKinds(values.Select(v => v.Val).ToList(), GetSymbolType(sym)) is { } opaqueVar)
+            {
+                mergedEnv.Vars[sym] = opaqueVar;
+                continue;
+            }
 
             var type = values[0].Val.Type;
             var iteExpr = values[values.Count - 1].Val.Term;
@@ -4645,6 +4680,12 @@ internal sealed partial class CfgSsaLowerer
             if (values.All(v => v.Val.Term == values[0].Val.Term))
             {
                 mergedEnv.Captures[cap] = values[0].Val;
+                continue;
+            }
+            if (values.Select(v => v.Val.Type).FirstOrDefault(IsOpenSequenceInterface) is { } openType &&
+                MergeOfDifferentSequenceKinds(values.Select(v => v.Val).ToList(), openType) is { } opaqueCap)
+            {
+                mergedEnv.Captures[cap] = opaqueCap;
                 continue;
             }
 
@@ -5278,7 +5319,13 @@ internal sealed partial class CfgSsaLowerer
             return TryExtractBoundedJoinElements(inv.Arguments[0].Value, out elements, out _);
         }
 
-        // Fixed-arity overloads: ImmutableArray.Create(a), Create(a, b), Create(a, b, c), Create(a, b, c, d)
+        // Fixed-arity overloads: ImmutableArray.Create(a), Create(a, b), Create(a, b, c), Create(a, b, c, d). Each
+        // parameter is an item; Create(array, start, length) and the like are other overloads (#152).
+        var itemType = inv.TargetMethod.TypeArguments.Length == 1 ? inv.TargetMethod.TypeArguments[0] : null;
+        if (itemType is null || inv.TargetMethod.Parameters.Any(p => p.IsParams || !SymbolEqualityComparer.Default.Equals(p.Type, itemType)))
+        {
+            return false;
+        }
         foreach (var arg in inv.Arguments.OrderBy(a => a.Parameter?.Ordinal ?? 0))
         {
             elements.Add(arg.Value);
