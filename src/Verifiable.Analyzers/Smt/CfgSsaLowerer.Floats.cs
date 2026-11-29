@@ -96,15 +96,31 @@ internal sealed partial class CfgSsaLowerer
     // ---- decimal rounding ----------------------------------------------------------------------------------------
 
     /// <summary>
-    /// The result of a decimal <c>*</c> or <c>/</c>: the exact result when it certainly fits (see
+    /// The result of a decimal <c>+</c>, <c>-</c>, <c>*</c> or <c>/</c>: the exact result when it certainly fits (see
     /// <see cref="TryGetDecimalShape"/>), else the exact result rounded as .NET rounds it (see the remarks).
     /// </summary>
     private string DecimalResult(BinaryOperatorKind kind, string l, string r, Location loc)
     {
+        var limit = BigInteger.One << 96;
+        if (kind is BinaryOperatorKind.Add or BinaryOperatorKind.Subtract)
+        {
+            var sum = $"({(kind == BinaryOperatorKind.Add ? "+" : "-")} {l} {r})";
+            if (TryGetDecimalShape(l, out var ss, out var sb) && TryGetDecimalShape(r, out var ts, out var tb) &&
+                (sb + tb) * BigInteger.Pow(10, Math.Max(ss, ts)) < limit)
+            {
+                // Both are multiples of 10^-s (s the larger scale), so the exact result is too, and at that scale its
+                // digits fit 96 bits: it is a decimal, and .NET returns it unrounded.
+                RecordDecimalShape(sum, Math.Max(ss, ts), sb + tb);
+                return sum;
+            }
+            // a - b never crosses a or -b; a + b never crosses a or b.
+            return DecimalRounded("ver-dec-add", sum, new[] { l, kind == BinaryOperatorKind.Add ? r : $"(- {r})" }, loc);
+        }
+
         var exact = kind == BinaryOperatorKind.Multiply ? $"(* {l} {r})" : $"(/ {l} {r})";
         if (kind == BinaryOperatorKind.Multiply &&
             TryGetDecimalShape(l, out var ls, out var lb) && TryGetDecimalShape(r, out var rs, out var rb) &&
-            ls + rs <= 28 && lb * rb * BigInteger.Pow(10, ls + rs) < (BigInteger.One << 96))
+            ls + rs <= 28 && lb * rb * BigInteger.Pow(10, ls + rs) < limit)
         {
             // The product has at most ls + rs decimal places, and at that scale its digits fit 96 bits: it is exact.
             RecordDecimalShape(exact, ls + rs, lb * rb);
@@ -151,11 +167,108 @@ internal sealed partial class CfgSsaLowerer
             RecordDecimalShape(term, 0, BigInteger.Max(BigInteger.Abs(min), BigInteger.Abs(max)));
     }
 
-    /// <summary>The exact sum or difference of two decimals of known shape has a known shape too.</summary>
-    private void RecordDecimalSumShape(string l, string r, string exact)
+    /// <summary>The <c>decimal.Round(x, d)</c> (and Truncate, Floor, Ceiling) terms made so far: their argument and <c>d</c>.</summary>
+    private readonly Dictionary<string, (string Argument, int Digits)> _roundingGrids = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Shapes that a precondition gives (#163): an unguarded <c>Spec.Requires</c> holds on every path of the method, so
+    /// when its top-level conjuncts say that <c>x</c> has <c>d</c> decimal places (<c>decimal.Round(x, d) == x</c>, in
+    /// either order, also through an inlined helper) and bound it on both sides by constants, <c>x</c> is a multiple of
+    /// <c>10^-d</c> no larger than the bounds, everywhere in the method. That is the usual way to say that an amount is
+    /// money, and it keeps sums of such amounts exact.
+    /// </summary>
+    private void RecordDecimalShapesFromPremise(string formula)
     {
-        if (TryGetDecimalShape(l, out var ls, out var lb) && TryGetDecimalShape(r, out var rs, out var rb))
-            RecordDecimalShape(exact, Math.Max(ls, rs), lb + rb);
+        var conjuncts = new List<string>();
+        FlattenConjunction(formula, conjuncts);
+        var grids = new Dictionary<string, int>(StringComparer.Ordinal);
+        var lower = new Dictionary<string, BigInteger>(StringComparer.Ordinal);
+        var upper = new Dictionary<string, BigInteger>(StringComparer.Ordinal);
+        foreach (var conjunct in conjuncts)
+        {
+            var parts = SplitSmtApplication(conjunct);
+            if (parts is not { Count: 3 }) continue;
+            var (op, left, right) = (parts[0], parts[1], parts[2]);
+            if (op == "=")
+            {
+                if (_roundingGrids.TryGetValue(left, out var lg) && lg.Argument == right) grids[right] = lg.Digits;
+                else if (_roundingGrids.TryGetValue(right, out var rg) && rg.Argument == left) grids[left] = rg.Digits;
+                continue;
+            }
+
+            // x <= c and c >= x bound x from above; x >= c and c <= x from below. The size bound is |c| rounded up.
+            bool? xIsLeft = TryParseDecimalNumeral(right, out var c) ? true : TryParseDecimalNumeral(left, out c) ? false : null;
+            if (xIsLeft is null || op is not ("<=" or "<" or ">=" or ">")) continue;
+            var x = xIsLeft.Value ? left : right;
+            if (BoundNameToken.IsMatch(x)) continue;
+            var upperBound = (op is "<=" or "<") == xIsLeft.Value;
+            (upperBound ? upper : lower)[x] = c;
+        }
+
+        foreach (var pair in grids)
+        {
+            if (lower.TryGetValue(pair.Key, out var lo) && upper.TryGetValue(pair.Key, out var hi) && !BoundNameToken.IsMatch(pair.Key))
+            {
+                RecordDecimalShape(pair.Key, pair.Value, BigInteger.Max(lo, hi));
+            }
+        }
+    }
+
+    private static void FlattenConjunction(string formula, List<string> into)
+    {
+        var parts = SplitSmtApplication(formula);
+        if (parts is { Count: > 0 } && parts[0] == "and")
+        {
+            foreach (var part in parts.Skip(1)) FlattenConjunction(part, into);
+        }
+        else
+        {
+            into.Add(formula);
+        }
+    }
+
+    /// <summary>The head and arguments of an SMT application <c>(f a b ...)</c>, or null.</summary>
+    private static List<string>? SplitSmtApplication(string term)
+    {
+        if (term.Length < 2 || term[0] != '(' || term[term.Length - 1] != ')') return null;
+        var parts = new List<string>();
+        var i = 1;
+        while (i < term.Length - 1)
+        {
+            if (char.IsWhiteSpace(term[i])) { i++; continue; }
+            var form = ReadSmtForm(term, i);
+            if (form is null) return null;
+            parts.Add(form);
+            i += form.Length;
+        }
+        return parts;
+    }
+
+    /// <summary>A decimal constant as the translation writes it (<c>12.0</c>, <c>(/ 1234 100)</c>, <c>(- ...)</c>): its size, rounded up.</summary>
+    private static bool TryParseDecimalNumeral(string term, out BigInteger ceilingOfSize)
+    {
+        ceilingOfSize = BigInteger.Zero;
+        var parts = SplitSmtApplication(term);
+        if (parts is { Count: 2 } && parts[0] == "-") return TryParseDecimalNumeral(parts[1], out ceilingOfSize);
+        if (parts is { Count: 3 } && parts[0] == "/" &&
+            TryParseNaturalNumeral(parts[1], out var num) && TryParseNaturalNumeral(parts[2], out var den) && !den.IsZero)
+        {
+            ceilingOfSize = BigInteger.DivRem(num, den, out var rem) + (rem.IsZero ? 0 : 1);
+            return true;
+        }
+        return TryParseNaturalNumeral(term, out ceilingOfSize);
+    }
+
+    /// <summary><c>123</c>, <c>123.0</c> or <c>123.45</c> (rounded up).</summary>
+    private static bool TryParseNaturalNumeral(string text, out BigInteger ceiling)
+    {
+        ceiling = BigInteger.Zero;
+        var dot = text.IndexOf('.');
+        var whole = dot < 0 ? text : text.Substring(0, dot);
+        var fraction = dot < 0 ? "" : text.Substring(dot + 1);
+        if (whole.Length == 0 || !whole.All(char.IsDigit) || !fraction.All(char.IsDigit)) return false;
+        ceiling = BigInteger.Parse(whole, CultureInfo.InvariantCulture) + (fraction.Any(ch => ch != '0') ? 1 : 0);
+        return true;
     }
 
     /// <summary>Records that <paramref name="derived"/> holds the same decimal as <paramref name="source"/> (an SSA name bound to it, a negation).</summary>
@@ -174,25 +287,22 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private string DecimalRounded(string function, string exact, IReadOnlyList<string> gridPoints, Location loc)
     {
-        DeclareOnce($"(declare-fun {function} (Real) Real)");
-        var rounded = $"({function} {exact})";
+        var rounded = DecimalRoundingTerm(function, exact);
         if (_inQuantifierDepth > 0 || !_statedFacts.Add(rounded))
         {
             return rounded;
         }
 
-        var facts = new List<string>();
-        // Rounding is monotone and a decimal value is a point of every coarser grid, so the result never crosses a decimal.
-        foreach (var point in new[] { "0.0" }.Concat(gridPoints).Distinct(StringComparer.Ordinal))
+        // Integer bounds (to_int) are slow for Z3 in loops; for + and - the compared decimals do that job (see RecordDecimalPoint).
+        var facts = new List<string> { DecimalRoundingFacts(exact, rounded, gridPoints, integerBounds: true) };
+        if (_assertionBinders.Count == 0 && !BoundNameToken.IsMatch(exact))
         {
-            facts.Add($"(=> (<= {exact} {point}) (<= {rounded} {point}))");
-            facts.Add($"(=> (>= {exact} {point}) (>= {rounded} {point}))");
+            foreach (var point in _decimalPoints)
+            {
+                facts.Add(DecimalPointFact(exact, rounded, point));
+            }
+            _pointRoundings.Add((exact, rounded));
         }
-        // Integers are decimals (at scale 0, below 2^96), so the result never crosses one either: it lies between the
-        // floor and the ceiling of the exact result (which makes an integer result exact). Beyond 2^96 the operation
-        // throws, so what is said of the result there does not matter.
-        facts.Add($"(<= (to_real (to_int {exact})) {rounded})");
-        facts.Add($"(<= {rounded} (- (to_real (to_int (- {exact})))))");
         // Monotone: a larger exact result never rounds to a smaller one (for the other results of the same operation).
         if (!_roundedTerms.TryGetValue(function, out var earlier))
         {
@@ -208,6 +318,66 @@ internal sealed partial class CfgSsaLowerer
         AddAssertion($"(and {string.Join(" ", facts)})", "DecimalRounding", $"decimal rounding of {exact}", loc);
         return rounded;
     }
+
+    /// <summary><c>(function exact)</c>, the rounding function declared.</summary>
+    private string DecimalRoundingTerm(string function, string exact)
+    {
+        DeclareOnce($"(declare-fun {function} (Real) Real)");
+        return $"({function} {exact})";
+    }
+
+    /// <summary>The facts every rounding of <paramref name="exact"/> to a decimal satisfies (see the remarks).</summary>
+    private static string DecimalRoundingFacts(string exact, string rounded, IReadOnlyList<string> gridPoints, bool integerBounds)
+    {
+        var facts = new List<string>();
+        // Rounding is monotone and a decimal value is a point of every coarser grid, so the result never crosses a decimal.
+        foreach (var point in new[] { "0.0" }.Concat(gridPoints).Distinct(StringComparer.Ordinal))
+        {
+            facts.Add($"(=> (<= {exact} {point}) (<= {rounded} {point}))");
+            facts.Add($"(=> (>= {exact} {point}) (>= {rounded} {point}))");
+        }
+        // Integers are decimals (at scale 0, below 2^96), so the result never crosses one either: it lies between the
+        // floor and the ceiling of the exact result (which makes an integer result exact). Beyond 2^96 the operation
+        // throws, so what is said of the result there does not matter.
+        if (integerBounds)
+        {
+            facts.Add($"(<= (to_real (to_int {exact})) {rounded})");
+            facts.Add($"(<= {rounded} (- (to_real (to_int (- {exact})))))");
+        }
+        return $"(and {string.Join(" ", facts)})";
+    }
+
+    /// <summary>The ground decimal values compared so far (see <see cref="RecordDecimalPoint"/>).</summary>
+    private readonly List<string> _decimalPoints = new();
+
+    /// <summary>The ground rounded results made so far, which every compared decimal is related to.</summary>
+    private readonly List<(string Exact, string Rounded)> _pointRoundings = new();
+
+    /// <summary>
+    /// An operand of a decimal comparison (<c>&lt; &lt;= &gt; &gt;=</c>) is the value of a C# decimal expression, so it
+    /// is a decimal, and no rounding to the decimal grid crosses it: each rounded result made before or after is
+    /// stated to stay on its side. This is what lets a loop invariant such as <c>total &lt;= 1000m * i</c> survive
+    /// <c>total += x</c> with <c>x &lt;= 1000m</c>, which the floor and ceiling of the exact result (to_int) also give,
+    /// but far more slowly. A value whose computation throws is not a decimal, but on that path the comparison is
+    /// never made, and a rounding that leaves values beyond decimal's range alone still satisfies the fact.
+    /// </summary>
+    private void RecordDecimalPoint(string term, Location loc)
+    {
+        if (_inQuantifierDepth > 0 || _assertionBinders.Count > 0 || term == "0.0" || BoundNameToken.IsMatch(term) ||
+            _decimalPoints.Contains(term))
+        {
+            return;
+        }
+
+        _decimalPoints.Add(term);
+        foreach (var (exact, rounded) in _pointRoundings)
+        {
+            AddAssertion(DecimalPointFact(exact, rounded, term), "DecimalRounding", $"decimal rounding of {exact} against {term}", loc);
+        }
+    }
+
+    private static string DecimalPointFact(string exact, string rounded, string point) =>
+        $"(and (=> (<= {exact} {point}) (<= {rounded} {point})) (=> (>= {exact} {point}) (>= {rounded} {point})))";
 
     // ---- conversions -----------------------------------------------------------------------------------------------
 

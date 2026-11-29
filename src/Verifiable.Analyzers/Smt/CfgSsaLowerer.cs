@@ -443,6 +443,7 @@ internal sealed partial class CfgSsaLowerer
                 {
                     var reqTerm = LowerSpecGoal(req.Condition, "true", entryEnv);
                     AddAssertion(reqTerm.Term, "Requires", req.DisplayText, req.Location, req.Because, req.Clause);
+                    RecordDecimalShapesFromPremise(reqTerm.Term);
                 }
             }
             catch (ContractLoweringException ex)
@@ -2554,11 +2555,14 @@ internal sealed partial class CfgSsaLowerer
 
         if (sort == "Real" && unified.SpecialType == SpecialType.System_Decimal)
         {
-            // decimal * and / round (#143); + and - are exact here (see DecimalResult and docs/trusted-core.md).
-            if (kind is BinaryOperatorKind.Multiply or BinaryOperatorKind.Divide)
+            // decimal + - * / round (#143, #163) unless the exact result certainly fits (see DecimalResult and docs/trusted-core.md).
+            if (kind is BinaryOperatorKind.Multiply or BinaryOperatorKind.Divide or BinaryOperatorKind.Add or BinaryOperatorKind.Subtract)
                 return new SmtTypedTerm(DecimalResult(kind, lTerm, rTerm, loc), resultType);
-            if (kind is BinaryOperatorKind.Add or BinaryOperatorKind.Subtract)
-                RecordDecimalSumShape(lTerm, rTerm, $"({(kind == BinaryOperatorKind.Add ? "+" : "-")} {lTerm} {rTerm})");
+            if (kind is BinaryOperatorKind.LessThan or BinaryOperatorKind.LessThanOrEqual or BinaryOperatorKind.GreaterThan or BinaryOperatorKind.GreaterThanOrEqual)
+            {
+                RecordDecimalPoint(lTerm, loc);
+                RecordDecimalPoint(rTerm, loc);
+            }
         }
 
         return kind switch
