@@ -273,7 +273,10 @@ internal static class AnalyzerTestHarness
             new TypeAliasGenerator().AsSourceGenerator(),
             new InboundPortGenerator().AsSourceGenerator(),
             new MapToGenerator().AsSourceGenerator(),
-            new ContractMetadataGenerator().AsSourceGenerator()
+            new ContractMetadataGenerator().AsSourceGenerator(),
+            // Dated rules (R6) and effects (R10), so corpus programs can use [ValueTable], [EffectiveFrom] and [Effects].
+            new DatedRulesGenerator().AsSourceGenerator(),
+            new EffectsGenerator().AsSourceGenerator()
         };
         if (extraGenerators is not null)
         {

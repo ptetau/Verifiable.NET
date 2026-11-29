@@ -1,0 +1,289 @@
+using System;
+using System.Collections;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text.Json;
+using Xunit;
+
+namespace Verifiable.Query.Tests;
+
+/// <summary>
+/// Break-it round 3: tool results that are wrong today, for effects (R10), the data check (R9), change impact (R7)
+/// and clause coverage (R1). Each test asserts the current behaviour; a test marked <c>// BUG:</c> pins down a wrong
+/// result, so it fails once the bug is fixed, and then its assertion is turned around.
+/// </summary>
+[Collection("CurrentDirectory")]
+public sealed class RedTeam3Tests
+{
+    private static string Dir(string prefix)
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "vq-rt3-" + prefix + "-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    private static (int Code, JsonElement Root) Run(params string[] args)
+    {
+        using var o = new StringWriter();
+        var code = Program.Run(args.Append("--format").Append("json").ToArray(), null, o, new StringWriter());
+        return (code, JsonDocument.Parse(o.ToString()).RootElement.Clone());
+    }
+
+    // ---- R10: effects ----------------------------------------------------------------------------------------------
+
+    private const string Effects = """
+        using System.Collections.Generic;
+        using System.Collections.Immutable;
+        using Verifiable.Contracts;
+
+        [Effects]
+        public partial interface IBookingEffects
+        {
+            void SendConfirmation(string email, int bookingId);
+            void ChargeCard(int bookingId, decimal amount);
+            // Added later, with a default body so existing shells keep compiling.
+            void RefundCard(int bookingId, decimal amount) { }
+        }
+
+        // Not one of the generated cases: the union's protected copy constructor lets any record derive from it.
+        public sealed record Rogue : BookingEffect
+        {
+            public Rogue() : base(BookingEffects.ChargeCard(1, 1m)) { }
+        }
+
+        [Verifiable]
+        public static class Bookings
+        {
+            public static ImmutableList<BookingEffect> Cancel(int bookingId)
+            {
+                Spec.Requires(bookingId > 0, "A booking.");
+                return ImmutableList.Create(BookingEffects.RefundCard(bookingId, 10m));
+            }
+        }
+
+        // Written before RefundCard existed: it handles the other two effects only.
+        public sealed class Shell : IBookingEffects
+        {
+            public List<string> Log { get; } = new();
+            public void SendConfirmation(string email, int bookingId) => Log.Add($"mail {email} #{bookingId}");
+            public void ChargeCard(int bookingId, decimal amount) => Log.Add($"charge #{bookingId} {amount}");
+        }
+        """;
+
+    private static Assembly CompileEffects(out int checkCode, out JsonElement check)
+    {
+        var dir = Dir("effects");
+        var file = Path.Combine(dir, "Booking.cs");
+        File.WriteAllText(file, Effects);
+        (checkCode, check) = Run("check", "--file", file);
+        var loaded = WorkspaceLoader.Load(null, new[] { file }, null);
+        var (assembly, error) = DataCheck.Load(loaded.Compilation!);
+        Assert.Null(error);
+        return assembly!;
+    }
+
+    [Fact]
+    public void Effects_ANewEffectWithADefaultBody_IsNotACompileErrorAndIsSilentlyDropped()
+    {
+        // BUG: the manual says a missing handler, including for a newly added effect, is a compile error (CS0535). An
+        // effect declared with a default body is accepted by the generator (no VER208), every old shell compiles, and
+        // the effect does nothing when handled.
+        var assembly = CompileEffects(out var code, out var check);
+        Assert.True(code == 0, check.GetRawText());
+
+        var effects = assembly.GetType("Bookings")!.GetMethod("Cancel")!.Invoke(null, [7])!;
+        var shell = Activator.CreateInstance(assembly.GetType("Shell")!)!;
+        assembly.GetType("BookingEffectDispatch")!.GetMethod("HandleAll")!.Invoke(null, [shell, effects]);
+        var log = ((IEnumerable)shell.GetType().GetProperty("Log")!.GetValue(shell)!).Cast<string>().ToArray();
+        Assert.Empty(log); // the refund was "handled" by the interface's empty default body
+    }
+
+    [Fact]
+    public void Effects_TheUnionIsNotClosed_ARecordDerivesThroughTheCopyConstructor()
+    {
+        // BUG: the generator says the union is closed ("the union's constructor is private, so no other case exists"),
+        // but a record's synthesized copy constructor is protected, so any record can derive from the union. Handle then
+        // throws ArgumentOutOfRangeException for it at run time. (EffectsTests checks `GetConstructors()`, which only
+        // lists public constructors.)
+        var assembly = CompileEffects(out var code, out var check);
+        Assert.True(code == 0, check.GetRawText());
+
+        var union = assembly.GetType("BookingEffect")!;
+        Assert.Contains(union.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic), c => c.IsFamily);
+
+        var rogue = Activator.CreateInstance(assembly.GetType("Rogue")!)!;
+        var shell = Activator.CreateInstance(assembly.GetType("Shell")!)!;
+        var handle = assembly.GetType("BookingEffectDispatch")!.GetMethod("Handle")!;
+        var thrown = Assert.Throws<TargetInvocationException>(() => handle.Invoke(null, [shell, rogue]));
+        Assert.IsType<ArgumentOutOfRangeException>(thrown.InnerException);
+    }
+
+    // ---- R9: data check --------------------------------------------------------------------------------------------
+
+    private const string DataDomain = """
+        using Verifiable.Contracts;
+
+        [Verifiable]
+        public enum Status { Open, Closed }
+
+        public sealed record Booking(int Nights, Status Status)
+        {
+            public int Guests { get; init; }
+
+            [Invariant("Stays are 1 to 30 nights.")]
+            public bool ShortStay => Nights >= 1 && Nights <= 30;
+
+            [Invariant("At most 4 guests.")]
+            public bool FewGuests => Guests <= 4;
+        }
+        """;
+
+    private static (int Code, JsonElement Root) Data(string csv)
+    {
+        var dir = Dir("data");
+        File.WriteAllText(Path.Combine(dir, "Domain.cs"), DataDomain);
+        File.WriteAllText(Path.Combine(dir, "rows.csv"), csv);
+        return Run("data", "--file", Path.Combine(dir, "Domain.cs"), "--type", "Booking", "--rows", Path.Combine(dir, "rows.csv"));
+    }
+
+    [Fact]
+    public void Data_AnInitPropertyColumnIsIgnored_SoItsInvariantIsCheckedOnTheDefault()
+    {
+        // BUG: `Guests` is an init-only property, not a constructor parameter. Its column is ignored and the invariant
+        // runs on Guests = 0, so a row with 99 guests (breaking "At most 4 guests") is reported valid.
+        var (code, root) = Data("nights,status,guests\n3,Open,99\n");
+        Assert.Equal(0, code);
+        Assert.Equal(0, root.GetProperty("failedRows").GetInt32());
+    }
+
+    [Fact]
+    public void Data_AnUndeclaredValueOfAClosedEnum_IsAccepted()
+    {
+        // BUG: `Status` is a closed enum ([Verifiable] enum), so proofs assume it is Open or Closed. The data check parses
+        // "7" with Enum.Parse, which accepts any number, and reports the row valid.
+        var (code, root) = Data("nights,status,guests\n3,7,1\n");
+        Assert.Equal(0, code);
+        Assert.Equal(0, root.GetProperty("failedRows").GetInt32());
+    }
+
+    // ---- R7: change impact -----------------------------------------------------------------------------------------
+
+    private const string ImpactV1 = """
+        using System;
+        using Verifiable.Contracts;
+
+        public static class Limits
+        {
+            public const int MaxNights = 30;
+        }
+
+        [ValueTable("2026-01-01", 30)]
+        public static partial class TableMax { }
+
+        [Verifiable]
+        public static class Rules
+        {
+            public static bool ShortStay(int nights) => nights >= 1 && nights <= 30;
+
+            public static int Price(int nights)
+            {
+                Spec.Requires(nights >= 1 && nights <= Limits.MaxNights, "Stays are 1 to 30 nights.");
+                Spec.Ensures<int>(r => r >= 0, "Prices are never negative.");
+                return nights * 10;
+            }
+
+            public static int Fee(int nights)
+            {
+                Spec.Requires(ShortStay(nights), "A short stay.");
+                Spec.Ensures<int>(r => r >= 0, "Fees are never negative.");
+                return nights * 2;
+            }
+
+            public static bool Allowed(DateOnly day, int nights)
+            {
+                Spec.Requires(day.DayNumber >= TableMax.FirstDayNumber, "Dates the table covers.");
+                Spec.Ensures<bool>(r => r == (nights <= TableMax.For(day)), "Stays up to the limit in force.");
+                return nights <= TableMax.For(day);
+            }
+        }
+        """;
+
+    private static (int Code, JsonElement Root) Impact(string v2)
+    {
+        var dir = Dir("impact");
+        Directory.CreateDirectory(Path.Combine(dir, "v1"));
+        Directory.CreateDirectory(Path.Combine(dir, "v2"));
+        File.WriteAllText(Path.Combine(dir, "v1", "A.cs"), ImpactV1);
+        File.WriteAllText(Path.Combine(dir, "v2", "A.cs"), v2);
+        var (exportCode, _) = Run("export", Path.Combine(dir, "v1"), "--out", Path.Combine(dir, "v1.json"));
+        Assert.Equal(0, exportCode);
+        return Run("impact", "--old", Path.Combine(dir, "v1.json"), "--project", Path.Combine(dir, "v2"));
+    }
+
+    [Theory]
+    [InlineData("public const int MaxNights = 30;", "public const int MaxNights = 14;")]
+    [InlineData("nights >= 1 && nights <= 30;", "nights >= 1 && nights <= 7;")]
+    [InlineData("[ValueTable(\"2026-01-01\", 30)]", "[ValueTable(\"2026-01-01\", 14)]")]
+    public void Impact_ANarrowingThroughAConstantHelperOrValueTable_IsNotReported(string from, string to)
+    {
+        // BUG: each edit narrows a precondition or postcondition (30 nights -> 14 or 7), but the contract's text is
+        // unchanged, so impact pairs equal texts, skips them, and reports no change at all (exit 0). Value tables are
+        // generated code, which the export skips.
+        var v2 = ImpactV1.Replace(from, to);
+        Assert.NotEqual(ImpactV1, v2);
+        var (code, root) = Impact(v2);
+        Assert.Equal(0, code);
+        Assert.Empty(root.GetProperty("changes").EnumerateArray());
+    }
+
+    [Fact]
+    public void Impact_RenamingTheResultParameter_IsReportedAsChanged()
+    {
+        // BUG (false alarm): `r => r >= 0` and `price => price >= 0` are the same postcondition, but the result is a
+        // variable named after the lambda parameter, so Z3 compares two unrelated variables: "changed", not "equivalent".
+        var (_, root) = Impact(ImpactV1.Replace("Spec.Ensures<int>(r => r >= 0, \"Prices", "Spec.Ensures<int>(price => price >= 0, \"Prices"));
+        var change = Assert.Single(root.GetProperty("changes").EnumerateArray());
+        Assert.Equal("changed", change.GetProperty("change").GetString());
+    }
+
+    // ---- R1: clause report -----------------------------------------------------------------------------------------
+
+    [Fact]
+    public void Clauses_TheReportCountsContractsThatAreNeverProved()
+    {
+        // BUG: both clauses are covered only by contracts that are never proved (outside [Verifiable], and
+        // [Unverifiable]), and both bodies break them. The report says every clause is covered (exit 0).
+        var dir = Dir("clauses");
+        File.WriteAllText(Path.Combine(dir, "verifiable.clauses.json"),
+            """{ "clauses": [ { "id": "C1", "text": "Fees are never negative." }, { "id": "C2", "text": "Discounts never exceed the price." } ] }""");
+        File.WriteAllText(Path.Combine(dir, "A.cs"), """
+            using Verifiable.Contracts;
+
+            public static class Legacy
+            {
+                public static int Fee(int x)
+                {
+                    Spec.Ensures<int>(r => r >= 0, "Fees are never negative.", clause: "C1");
+                    return x;
+                }
+            }
+
+            [Verifiable]
+            public static class Domain
+            {
+                [Unverifiable]
+                public static int Discount(int price, int pct)
+                {
+                    Spec.Ensures<int>(r => r <= price, "Discounts never exceed the price.", clause: "C2");
+                    return price * pct;
+                }
+            }
+            """);
+        using var o = new StringWriter();
+        var code = Program.Run(["clauses", dir], null, o, new StringWriter());
+        var root = JsonDocument.Parse(o.ToString()).RootElement;
+        Assert.Equal(0, code);
+        Assert.Empty(root.GetProperty("uncoveredClauses").EnumerateArray());
+    }
+}
