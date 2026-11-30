@@ -48,8 +48,6 @@ public class BclManifestTests
         ["M:System.Collections.Immutable.ImmutableArray.Create``1(System.ReadOnlySpan{``0})"] = "items written out",
         ["M:System.Collections.Immutable.ImmutableList.Create``1(``0[])"] = "items written out",
         ["M:System.Collections.Immutable.ImmutableList.Create``1(System.ReadOnlySpan{``0})"] = "items written out",
-        ["M:System.Math.DivRem(System.Int32,System.Int32,System.Int32@)"] = "an out argument declared before the call",
-        ["M:System.Math.DivRem(System.Int64,System.Int64,System.Int64@)"] = "an out argument declared before the call",
         ["M:System.Collections.Immutable.ImmutableArray`1.op_Equality(System.Collections.Immutable.ImmutableArray{`0},System.Collections.Immutable.ImmutableArray{`0})"] = "compared with default",
         ["M:System.Collections.Immutable.ImmutableArray`1.op_Inequality(System.Collections.Immutable.ImmutableArray{`0},System.Collections.Immutable.ImmutableArray{`0})"] = "compared with default",
         ["M:System.DateOnly.Equals(System.Object)"] = "a boxed value of a known type, or null",

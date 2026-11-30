@@ -28,7 +28,7 @@ internal static class BclTrust
     internal const string CountGate = "the count must be an integral value or an exact finite constant";
     internal const string DigitsAndModeGate = "the digits (0..28) and the MidpointRounding mode must be constants";
     internal const string ModeGate = "the MidpointRounding mode must be a constant";
-    internal const string OutLocalGate = "the out argument must be a local declared before the call";
+    internal const string OutLocalGate = "the out argument must be a local variable or discard";
     internal const string DefaultOperandGate = "one operand must be default (the default check)";
     internal const string BoxedArgumentGate = "the argument must be a value of the same type or of another known type, or null, not one typed object";
     internal const string StructReceiverGate = "the receiver must be a value of a struct type (the lowerer follows its structural equality, or refuses it)";
@@ -140,7 +140,7 @@ internal static class BclTrust
             case OutLocalGate:
                 return site is IInvocationOperation withOut &&
                        withOut.Arguments.Where(a => a.Parameter?.RefKind == RefKind.Out)
-                           .All(a => a.Value is ILocalReferenceOperation { IsDeclaration: false });
+                           .All(a => IsLocalOrDiscardOutTarget(a.Value));
 
             case DefaultOperandGate:
                 return site is IBinaryOperation comparison &&
@@ -198,6 +198,17 @@ internal static class BclTrust
         }
 
         return op;
+    }
+
+    private static bool IsLocalOrDiscardOutTarget(IOperation value)
+    {
+        var cur = SkipConversions(value);
+        while (cur is IDeclarationExpressionOperation decl)
+        {
+            cur = SkipConversions(decl.Expression);
+        }
+
+        return cur is ILocalReferenceOperation or IDiscardOperation;
     }
 
     private static bool IsConstant(IOperation op) =>

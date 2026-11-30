@@ -2213,9 +2213,9 @@ M:System.Math.Cosh(System.Double)	refused:VER006	refused	same	impure
 M:System.Math.DivRem(System.Byte,System.Byte)	accepted	modelled	same	pure
 M:System.Math.DivRem(System.Int16,System.Int16)	accepted	modelled	same	pure
 M:System.Math.DivRem(System.Int32,System.Int32)	accepted	modelled	same	pure
-M:System.Math.DivRem(System.Int32,System.Int32,System.Int32@)	refused:VER006	refused	same	impure
+M:System.Math.DivRem(System.Int32,System.Int32,System.Int32@)	accepted	modelled	same	impure
 M:System.Math.DivRem(System.Int64,System.Int64)	accepted	modelled	same	pure
-M:System.Math.DivRem(System.Int64,System.Int64,System.Int64@)	refused:VER006	refused	same	impure
+M:System.Math.DivRem(System.Int64,System.Int64,System.Int64@)	accepted	modelled	same	impure
 M:System.Math.DivRem(System.IntPtr,System.IntPtr)	accepted	modelled	same	pure
 M:System.Math.DivRem(System.SByte,System.SByte)	accepted	modelled	same	pure
 M:System.Math.DivRem(System.UInt16,System.UInt16)	accepted	modelled	same	pure
