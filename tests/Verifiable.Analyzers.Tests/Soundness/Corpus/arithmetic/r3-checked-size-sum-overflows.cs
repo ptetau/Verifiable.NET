@@ -3,6 +3,7 @@
 // that memory while other tests ran. The analyzer must still reject the sum; CollectionSizeWidthTests checks the
 // overflow obligation it emits.
 // @expect: rejected
+// @no-witness: the overflow needs two arrays of 2^30 items at run time, more memory than a CI runner can hold beside the suite.
 using System.Collections.Immutable;
 using Verifiable.Contracts;
 
