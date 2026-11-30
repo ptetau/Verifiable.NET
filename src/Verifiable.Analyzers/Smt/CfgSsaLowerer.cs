@@ -3653,14 +3653,6 @@ internal sealed partial class CfgSsaLowerer
             throw new ContractLoweringException($"'{inv.Syntax}' takes a comparer, which is not modelled: only the key type's default comparer is.");
         }
 
-        // The CFG for `nullable ?? fallback` extracts the present payload with this call.
-        if (recvTerm is not null && containing?.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T &&
-            method.Name == "GetValueOrDefault" && inv.Arguments.Length == 0 &&
-            _types.TryGetNullableInfo(recvTerm.Type, out _, out var optId, out var payloadType))
-        {
-            return new SmtTypedTerm($"(ite {NullTest(recvTerm)} {ZeroValue(payloadType!, $"'{inv.Syntax}'").Term} (opt-val-{optId} {recvTerm.Term}))", payloadType!);
-        }
-
         var evaluated = new List<(int Ordinal, SmtTypedTerm Value)>(inv.Arguments.Length);
         foreach (var arg in inv.Arguments)
         {
@@ -3757,15 +3749,6 @@ internal sealed partial class CfgSsaLowerer
         if (recvTerm is not null && TryLowerBclCollectionInvocation(inv, recvTerm, argValues, gamma, loc, emitObligations, out var collectionResult))
         {
             return collectionResult;
-        }
-
-        // 6. Immutable collection static Create()
-        if (containing?.OriginalDefinition.ToDisplayString() is
-            "System.Collections.Immutable.ImmutableDictionary" or
-            "System.Collections.Immutable.ImmutableHashSet" &&
-            method.Name == "Create" && argValues.Count == 0)
-        {
-            return new SmtTypedTerm(_types.GetDefaultTerm(method.ReturnType), method.ReturnType);
         }
 
         // Abs, Max, Min, Clamp and Sign use each argument more than once (`Max(a, b)` is `(ite (>= a b) a b)`), so a nested

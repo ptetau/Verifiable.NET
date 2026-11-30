@@ -24,7 +24,7 @@ internal static class TvGenerators
     private static readonly string[] CmpOps = ["<", "<=", ">", ">=", "==", "!="];
     private static readonly string[] MinMax = ["Min", "Max"];
     private static readonly string[] LogicOps = ["&&", "||"];
-    private static readonly string[] StrPreds = ["Contains", "StartsWith", "=="];
+    private static readonly string[] StrPreds = ["Contains", "StartsWith", "==", "Equals"];
 
     // Two letters are enough to make prefixes and substrings that do and do not match. Plain ASCII letters also keep
     // culture-sensitive StartsWith equal to the ordinal prefix test.
@@ -303,7 +303,11 @@ internal static class TvGenerators
                      from a in smaller
                      from e in smaller
                      select (TvExpr)new TvMath(name, a, e), 1),
-                    (smaller.Select(e => (TvExpr)new TvMath("Abs", e, null)), 1));
+                    (smaller.Select(e => (TvExpr)new TvMath("Abs", e, null)), 1),
+                    (from a in smaller
+                     from e in smaller
+                     from remainder in Gen.Element(new[] { false, true })
+                     select (TvExpr)new TvDivRem(a, e, remainder), 1));
                 if (scope.Nullables)
                 {
                     var nullable = Gen.Choose(
@@ -415,6 +419,14 @@ internal static class TvGenerators
             from l in operand
             from r in operand
             select (TvBool)new TvCmp(op, l, r);
+        var equals = Gen.Choose(
+            (from l in operand
+             from r in operand
+             select (TvBool)new TvEquals(l, r), 2),
+            (from narrow in Gen.Element(scope.T == TvType.Int ? IntNarrow : LongNarrow)
+             from l in operand
+             from r in operand
+             select (TvBool)new TvNarrowEquals(narrow, l, r), 3));
         var boolVar = Gen.Constant((TvBool)new TvBoolVar("b"));
         var nullableLeaf = Gen.Choose(
             (from n in NExpr(operand, scope)
@@ -429,17 +441,18 @@ internal static class TvGenerators
         var recLeaf = RecordBoolLeaf(scope, operand);
         var leaf = scope.Nullables
             ? recLeaf is null
-                ? Gen.Choose((cmp, 2), (boolVar, 1), (nullableLeaf, 5))
-                : Gen.Choose((cmp, 2), (boolVar, 1), (nullableLeaf, 3), (recLeaf, 6))
+                ? Gen.Choose((cmp, 2), (boolVar, 1), (nullableLeaf, 5), (equals, 1))
+                : Gen.Choose((cmp, 2), (boolVar, 1), (nullableLeaf, 3), (recLeaf, 6), (equals, 1))
             : scope.Strings
             ? Gen.Choose(
                 (cmp, 3),
+                (equals, 1),
                 (boolVar, 1),
                 (from op in Gen.Element(StrPreds)
                  from l in Str()
                  from r in Str()
                  select (TvBool)new TvStrPred(op, l, r), 3))
-            : Gen.Choose((cmp, 4), (boolVar, 1));
+            : Gen.Choose((cmp, 3), (equals, 1), (boolVar, 1));
         if (depth == 0)
         {
             return leaf;
