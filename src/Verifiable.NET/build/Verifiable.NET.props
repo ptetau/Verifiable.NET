@@ -10,6 +10,8 @@
     <CompilerVisibleProperty Include="VerifiableMaxSpecClauses" />
     <CompilerVisibleProperty Include="VerifiableScope" />
     <CompilerVisibleProperty Include="VerifiableZ3TimeoutMs" />
+    <CompilerVisibleProperty Include="VerifiableZ3Rlimit" />
+    <CompilerVisibleProperty Include="VerifiableCacheDir" />
   </ItemGroup>
 
   <!-- With VerifiableAllowMissingZ3, VER104 is a warning; keep it one under TreatWarningsAsErrors / -warnaserror. -->

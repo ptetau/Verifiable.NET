@@ -251,7 +251,9 @@ public static class Program
         var applyFixes = false;
         string? outPath = null;
         var timeoutGiven = false;
+        int? rlimit = null;
         var stats = false;
+        var profile = false;
         var limit = AgentOutput.DefaultLimit;
         var offset = 0;
         string? symbolPattern = null;
@@ -397,6 +399,21 @@ public static class Program
                     break;
                 case "--stats":
                     stats = true;
+                    break;
+                case "--profile":
+                    profile = true;
+                    break;
+                case "--rlimit":
+                    var rlText = NextVal();
+                    if (!int.TryParse(rlText, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var parsedRl) || parsedRl < 0)
+                    {
+                        var rlErr = new QueryReport(command, string.Empty, null, null, null, QueryOutcomeStatus.Error,
+                            Array.Empty<MethodQueryResult>(), "INVALID OPTION VALUE",
+                            $"`--rlimit` must be a whole number from 0, not `{rlText}`.", Location.None, "Example: --rlimit 15000000");
+                        WriteOutput(command, rlErr, format, colorMode, agentMode, verbose, isRedirected, stdout, stderr);
+                        return ResolveExitCode(QueryOutcomeStatus.Error);
+                    }
+                    rlimit = parsedRl;
                     break;
                 case "--limit":
                     var limitText = NextVal();
@@ -730,7 +747,8 @@ public static class Program
             var checkReport = ElmCheckEngine.CheckCompilation(
                 loadResult.Compilation, loadResult.CompilationErrors, z3Path, includeWarnings,
                 scope, timeoutGiven ? timeoutMs.Value : null, generatorDiagnostics: loadResult.GeneratorDiagnostics,
-                additionalFiles: ClauseScope.AdditionalFiles(project, files, manifestPath));
+                additionalFiles: ClauseScope.AdditionalFiles(project, files, manifestPath),
+                rlimit: rlimit, profile: profile);
             if (stats)
             {
                 var after = Verifiable.Analyzers.Smt.Z3SolverRunner.GetStats();

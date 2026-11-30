@@ -10,6 +10,8 @@ Verifiable.NET is designed so LLM coding agents can write, migrate, verify, and 
 | `GALAXYCHECK_AGENT=1` | Fixes GalaxyCheck seed to `0`, suppresses passing output, caps failure output to 40 lines, and emits `<galaxycheck-failure>{...}</galaxycheck-failure>` JSON. |
 | `GALAXYCHECK_SEED=n` | Overrides GalaxyCheck's default seed for reproducible property runs. |
 | `VERIFIABLE_Z3_PATH` | Optional explicit path to `z3` / `z3.exe`. Auto-discovery also checks the `VerifiableZ3Path` MSBuild property, `.tools/z3/`, `~/.verifiable/z3/` and `PATH`. |
+| `VERIFIABLE_Z3_RLIMIT` | Optional deterministic per-obligation Z3 resource limit (also configurable via `<VerifiableZ3Rlimit>` or `verifiable-query check --rlimit <n>`). |
+| `VERIFIABLE_CACHE_DIR` | Optional directory for HMAC-signed proof caching (also `<VerifiableCacheDir>`). Pair with `VERIFIABLE_CACHE_KEY` (>= 16 chars) for portable CI proof caches across runner VMs. |
 
 ## 2. One-Command Verification
 

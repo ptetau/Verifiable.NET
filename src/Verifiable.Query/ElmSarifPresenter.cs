@@ -26,7 +26,8 @@ internal sealed record CheckReport(
     int WarningCount,
     int SuppressedWarningCount,
     IReadOnlyList<PresentedDiagnostic> Diagnostics,
-    CheckStats? Stats = null);
+    CheckStats? Stats = null,
+    IReadOnlyList<Verifiable.Analyzers.Smt.SolverProfileEntry>? Profile = null);
 
 /// <summary>
 /// Opt-in (<c>--stats</c>) timing and proof-cache counts for a check. They differ from run to run, so they are
