@@ -207,7 +207,11 @@ public sealed class ScopedCheckTests
         Assert.Equal(0, code);
         var stats = root.GetProperty("stats");
         Assert.Equal(0, stats.GetProperty("solverRuns").GetInt64());
-        Assert.True(stats.GetProperty("elapsedMs").GetInt64() < 5000, $"Warm scoped check took {stats.GetProperty("elapsedMs").GetInt64()} ms.");
+        // The limit is wall-clock time. On a CI runner the other test projects run at the same time on two to four shared
+        // cores (#198 saw 8.4 s on Windows for a check that takes 1.4 s alone), so CI gets a looser limit; the solver
+        // check above is what catches a warm run that does real work.
+        var limitMs = Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" ? 15000 : 5000;
+        Assert.True(stats.GetProperty("elapsedMs").GetInt64() < limitMs, $"Warm scoped check took {stats.GetProperty("elapsedMs").GetInt64()} ms (limit {limitMs} ms).");
     }
 
     [Theory]

@@ -10,9 +10,9 @@ namespace Verifiable.Analyzers.Tests;
 /// <summary>
 /// Issue #149: numeric conversions and operations that throw were taken as total. A real converted to an enum skipped
 /// the range check of its underlying type, <c>(decimal)d</c> was the identity (it throws past decimal.MaxValue), and
-/// <c>Math.Sign(double)</c> ignored that it throws on NaN. Numeric types the prover has no model of (<c>Half</c>,
-/// <c>BigInteger</c>) are refused with VER006 (<c>nint</c> and <c>nuint</c> are modelled since #194, see
-/// <see cref="NativeIntegerTests"/>, and so are <c>Int128</c> and <c>UInt128</c>, see <see cref="WideIntegerTests"/>).
+/// <c>Math.Sign(double)</c> ignored that it throws on NaN. Numeric types the prover has no model of (<c>BigInteger</c>)
+/// are refused with VER006 (<c>nint</c> and <c>nuint</c> are modelled since #194, see <see cref="NativeIntegerTests"/>, and
+/// so are <c>Int128</c> and <c>UInt128</c>, see <see cref="WideIntegerTests"/>, and <c>Half</c>, see <see cref="HalfModelTests"/>).
 /// </summary>
 public class NumericConversionCheckTests
 {
@@ -129,7 +129,6 @@ public class NumericConversionCheckTests
     }
 
     [Theory]
-    [InlineData("System.Half", "public static Half F(Half a) => a;")]
     [InlineData("System.Numerics.BigInteger", "public static BigInteger F(BigInteger a) => a + 1;")]
     public async Task UnmodelledNumericType_IsRefused(string type, string method)
     {

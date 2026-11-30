@@ -284,73 +284,9 @@ public class BclAgreementTests
     /// <summary>
     /// Members the lowerer models (the snapshot's lowerer column) that the gatekeeper refuses, so code cannot reach the
     /// model: each is a model kept from before the manifest, with the reason it is not trusted. The list must not grow
-    /// silently; a member that becomes trusted must leave it.
+    /// silently; a member that becomes trusted must leave it. It is empty since #194 validated every such member.
     /// </summary>
-    internal static readonly Dictionary<string, string> ModelledButRefused = Reasons(
-        ("System.Half cannot be used in a [Verifiable] cage (VER006: the prover has no model of it), so no member of it is reachable from code; the lowerer's float handler models its conversions and operators all the same",
-            [
-                "M:System.Half.Equals(System.Half)",
-                "M:System.Half.op_Addition(System.Half,System.Half)",
-                "M:System.Half.op_CheckedExplicit(System.Half)~System.Byte",
-                "M:System.Half.op_CheckedExplicit(System.Half)~System.Char",
-                "M:System.Half.op_CheckedExplicit(System.Half)~System.Int128",
-                "M:System.Half.op_CheckedExplicit(System.Half)~System.Int16",
-                "M:System.Half.op_CheckedExplicit(System.Half)~System.Int32",
-                "M:System.Half.op_CheckedExplicit(System.Half)~System.Int64",
-                "M:System.Half.op_CheckedExplicit(System.Half)~System.IntPtr",
-                "M:System.Half.op_CheckedExplicit(System.Half)~System.SByte",
-                "M:System.Half.op_CheckedExplicit(System.Half)~System.UInt128",
-                "M:System.Half.op_CheckedExplicit(System.Half)~System.UInt16",
-                "M:System.Half.op_CheckedExplicit(System.Half)~System.UInt32",
-                "M:System.Half.op_CheckedExplicit(System.Half)~System.UInt64",
-                "M:System.Half.op_CheckedExplicit(System.Half)~System.UIntPtr",
-                "M:System.Half.op_Decrement(System.Half)",
-                "M:System.Half.op_Division(System.Half,System.Half)",
-                "M:System.Half.op_Equality(System.Half,System.Half)",
-                "M:System.Half.op_Explicit(System.Char)~System.Half",
-                "M:System.Half.op_Explicit(System.Decimal)~System.Half",
-                "M:System.Half.op_Explicit(System.Double)~System.Half",
-                "M:System.Half.op_Explicit(System.Half)~System.Byte",
-                "M:System.Half.op_Explicit(System.Half)~System.Char",
-                "M:System.Half.op_Explicit(System.Half)~System.Decimal",
-                "M:System.Half.op_Explicit(System.Half)~System.Double",
-                "M:System.Half.op_Explicit(System.Half)~System.Int128",
-                "M:System.Half.op_Explicit(System.Half)~System.Int16",
-                "M:System.Half.op_Explicit(System.Half)~System.Int32",
-                "M:System.Half.op_Explicit(System.Half)~System.Int64",
-                "M:System.Half.op_Explicit(System.Half)~System.IntPtr",
-                "M:System.Half.op_Explicit(System.Half)~System.SByte",
-                "M:System.Half.op_Explicit(System.Half)~System.Single",
-                "M:System.Half.op_Explicit(System.Half)~System.UInt128",
-                "M:System.Half.op_Explicit(System.Half)~System.UInt16",
-                "M:System.Half.op_Explicit(System.Half)~System.UInt32",
-                "M:System.Half.op_Explicit(System.Half)~System.UInt64",
-                "M:System.Half.op_Explicit(System.Half)~System.UIntPtr",
-                "M:System.Half.op_Explicit(System.Int16)~System.Half",
-                "M:System.Half.op_Explicit(System.Int32)~System.Half",
-                "M:System.Half.op_Explicit(System.Int64)~System.Half",
-                "M:System.Half.op_Explicit(System.IntPtr)~System.Half",
-                "M:System.Half.op_Explicit(System.Single)~System.Half",
-                "M:System.Half.op_Explicit(System.UInt16)~System.Half",
-                "M:System.Half.op_Explicit(System.UInt32)~System.Half",
-                "M:System.Half.op_Explicit(System.UInt64)~System.Half",
-                "M:System.Half.op_Explicit(System.UIntPtr)~System.Half",
-                "M:System.Half.op_GreaterThan(System.Half,System.Half)",
-                "M:System.Half.op_GreaterThanOrEqual(System.Half,System.Half)",
-                "M:System.Half.op_Implicit(System.Byte)~System.Half",
-                "M:System.Half.op_Implicit(System.SByte)~System.Half",
-                "M:System.Half.op_Increment(System.Half)",
-                "M:System.Half.op_Inequality(System.Half,System.Half)",
-                "M:System.Half.op_LessThan(System.Half,System.Half)",
-                "M:System.Half.op_LessThanOrEqual(System.Half,System.Half)",
-                "M:System.Half.op_Modulus(System.Half,System.Half)",
-                "M:System.Half.op_Multiply(System.Half,System.Half)",
-                "M:System.Half.op_Subtraction(System.Half,System.Half)",
-                "M:System.Half.op_UnaryNegation(System.Half)",
-                "M:System.Half.op_UnaryPlus(System.Half)",
-                "M:System.Int128.op_Explicit(System.Int128)~System.Half",
-                "M:System.UInt128.op_Explicit(System.UInt128)~System.Half"
-            ]));
+    internal static readonly Dictionary<string, string> ModelledButRefused = Reasons();
 
     private static Dictionary<string, string> Reasons(params (string Reason, string[] DocIds)[] groups)
     {

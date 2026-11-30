@@ -21,6 +21,7 @@ internal static partial class BclManifest
         Area9(),
         Area10(),
         Area11(),
+        AreaHalf(),
     ];
 
     // Opaque: total members kept as a fresh value on purpose
@@ -739,7 +740,7 @@ internal static partial class BclManifest
     // overflow them unless it says unchecked, as with int and long (BclAgreementTests.ConservativeObligations). / and % by
     // zero throw DivideByZeroException, or on .NET 8, for a dividend of 2^64 or more, ArgumentOutOfRangeException or
     // IndexOutOfRangeException (so the throw names their base type, SystemException). The conversions to and from Half are
-    // not listed: they wait for its model.
+    // listed in the Half area.
     private static BclEntry[] Area11() => Area("Int128 and UInt128",
     [
         E("P:System.Int128.MaxValue", BclModel.WideInteger),
@@ -908,5 +909,73 @@ internal static partial class BclManifest
         E("M:System.UInt128.op_Explicit(System.UInt128)~System.IntPtr", BclModel.WideInteger),
         E("M:System.UInt128.op_Explicit(System.UInt128)~System.UIntPtr", BclModel.WideInteger),
         E("M:System.UInt128.op_Implicit(System.UIntPtr)~System.UInt128", BclModel.WideInteger),
+    ]);
+
+    // System.Half: IEEE binary16 (#194), with its conversions to and from nint, nuint, Int128 and UInt128 (also the two that
+    // Int128 and UInt128 declare).
+    private static BclEntry[] AreaHalf() => Area("System.Half: IEEE binary16",
+    [
+        E("M:System.Half.CompareTo(System.Half)", BclModel.FloatIntrinsic),
+        E("M:System.Half.Equals(System.Half)", BclModel.FloatIntrinsic),
+        E("M:System.Half.op_Addition(System.Half,System.Half)", BclModel.HalfArithmetic),
+        E("M:System.Half.op_Subtraction(System.Half,System.Half)", BclModel.HalfArithmetic),
+        E("M:System.Half.op_Multiply(System.Half,System.Half)", BclModel.HalfArithmetic),
+        E("M:System.Half.op_Division(System.Half,System.Half)", BclModel.HalfArithmetic),
+        E("M:System.Half.op_Modulus(System.Half,System.Half)", BclModel.HalfArithmetic),
+        E("M:System.Half.op_Decrement(System.Half)", BclModel.HalfArithmetic),
+        E("M:System.Half.op_Increment(System.Half)", BclModel.HalfArithmetic),
+        E("M:System.Half.op_UnaryNegation(System.Half)", BclModel.HalfArithmetic),
+        E("M:System.Half.op_UnaryPlus(System.Half)", BclModel.HalfArithmetic),
+        E("M:System.Half.op_Equality(System.Half,System.Half)", BclModel.FloatOperator),
+        E("M:System.Half.op_GreaterThan(System.Half,System.Half)", BclModel.FloatOperator),
+        E("M:System.Half.op_GreaterThanOrEqual(System.Half,System.Half)", BclModel.FloatOperator),
+        E("M:System.Half.op_Inequality(System.Half,System.Half)", BclModel.FloatOperator),
+        E("M:System.Half.op_LessThan(System.Half,System.Half)", BclModel.FloatOperator),
+        E("M:System.Half.op_LessThanOrEqual(System.Half,System.Half)", BclModel.FloatOperator),
+        E("M:System.Half.op_CheckedExplicit(System.Half)~System.Byte", BclModel.HalfConversion, throws: [T(Ovf, Over, "var h = (Half)300f; _ = checked((byte)h);")]),
+        E("M:System.Half.op_CheckedExplicit(System.Half)~System.Char", BclModel.HalfConversion, throws: [T(Ovf, Over, "var h = (Half)(-2f); _ = checked((char)h);")]),
+        E("M:System.Half.op_CheckedExplicit(System.Half)~System.Int16", BclModel.HalfConversion, throws: [T(Ovf, Over, "var h = (Half)40000f; _ = checked((short)h);")]),
+        E("M:System.Half.op_CheckedExplicit(System.Half)~System.Int32", BclModel.HalfConversion, throws: [T(Ovf, Over, "var h = (Half)float.PositiveInfinity; _ = checked((int)h);")]),
+        E("M:System.Half.op_CheckedExplicit(System.Half)~System.Int64", BclModel.HalfConversion, throws: [T(Ovf, Over, "var h = (Half)float.NegativeInfinity; _ = checked((long)h);")]),
+        E("M:System.Half.op_CheckedExplicit(System.Half)~System.SByte", BclModel.HalfConversion, throws: [T(Ovf, Over, "var h = (Half)200f; _ = checked((sbyte)h);")]),
+        E("M:System.Half.op_CheckedExplicit(System.Half)~System.UInt16", BclModel.HalfConversion, throws: [T(Ovf, Over, "var h = (Half)(-1f); _ = checked((ushort)h);")]),
+        E("M:System.Half.op_CheckedExplicit(System.Half)~System.UInt32", BclModel.HalfConversion, throws: [T(Ovf, Over, "var h = (Half)(-1f); _ = checked((uint)h);")]),
+        E("M:System.Half.op_CheckedExplicit(System.Half)~System.UInt64", BclModel.HalfConversion, throws: [T(Ovf, Over, "var h = (Half)float.NaN; _ = checked((ulong)h);")]),
+        E("M:System.Half.op_Explicit(System.Char)~System.Half", BclModel.HalfConversion),
+        E("M:System.Half.op_Explicit(System.Decimal)~System.Half", BclModel.HalfConversion),
+        E("M:System.Half.op_Explicit(System.Double)~System.Half", BclModel.HalfConversion),
+        E("M:System.Half.op_Explicit(System.Int16)~System.Half", BclModel.HalfConversion),
+        E("M:System.Half.op_Explicit(System.Int32)~System.Half", BclModel.HalfConversion),
+        E("M:System.Half.op_Explicit(System.Int64)~System.Half", BclModel.HalfConversion),
+        E("M:System.Half.op_Explicit(System.Single)~System.Half", BclModel.HalfConversion),
+        E("M:System.Half.op_Explicit(System.UInt16)~System.Half", BclModel.HalfConversion),
+        E("M:System.Half.op_Explicit(System.UInt32)~System.Half", BclModel.HalfConversion),
+        E("M:System.Half.op_Explicit(System.UInt64)~System.Half", BclModel.HalfConversion),
+        E("M:System.Half.op_Explicit(System.Half)~System.Byte", BclModel.HalfConversion),
+        E("M:System.Half.op_Explicit(System.Half)~System.Char", BclModel.HalfConversion),
+        E("M:System.Half.op_Explicit(System.Half)~System.Decimal", BclModel.HalfConversion, throws: [T(Ovf, Over, "var h = (Half)float.NaN; _ = (decimal)h;")]),
+        E("M:System.Half.op_Explicit(System.Half)~System.Double", BclModel.HalfConversion),
+        E("M:System.Half.op_Explicit(System.Half)~System.Int16", BclModel.HalfConversion),
+        E("M:System.Half.op_Explicit(System.Half)~System.Int32", BclModel.HalfConversion),
+        E("M:System.Half.op_Explicit(System.Half)~System.Int64", BclModel.HalfConversion),
+        E("M:System.Half.op_Explicit(System.Half)~System.SByte", BclModel.HalfConversion),
+        E("M:System.Half.op_Explicit(System.Half)~System.Single", BclModel.HalfConversion),
+        E("M:System.Half.op_Explicit(System.Half)~System.UInt16", BclModel.HalfConversion),
+        E("M:System.Half.op_Explicit(System.Half)~System.UInt32", BclModel.HalfConversion),
+        E("M:System.Half.op_Explicit(System.Half)~System.UInt64", BclModel.HalfConversion),
+        E("M:System.Half.op_Implicit(System.Byte)~System.Half", BclModel.HalfConversion),
+        E("M:System.Half.op_Implicit(System.SByte)~System.Half", BclModel.HalfConversion),
+        E("M:System.Half.op_CheckedExplicit(System.Half)~System.Int128", BclModel.HalfConversion, throws: [T(Ovf, Over, "var h = (Half)float.NaN; _ = checked((Int128)h);")]),
+        E("M:System.Half.op_CheckedExplicit(System.Half)~System.IntPtr", BclModel.HalfConversion, throws: [T(Ovf, Over, "var h = (Half)float.PositiveInfinity; _ = checked((nint)h);")]),
+        E("M:System.Half.op_CheckedExplicit(System.Half)~System.UInt128", BclModel.HalfConversion, throws: [T(Ovf, Over, "var h = (Half)(-0.5f); _ = checked((UInt128)h);")]),
+        E("M:System.Half.op_CheckedExplicit(System.Half)~System.UIntPtr", BclModel.HalfConversion, throws: [T(Ovf, Over, "var h = (Half)(-1f); _ = checked((nuint)h);")]),
+        E("M:System.Half.op_Explicit(System.Half)~System.Int128", BclModel.HalfConversion),
+        E("M:System.Half.op_Explicit(System.Half)~System.IntPtr", BclModel.HalfConversion),
+        E("M:System.Half.op_Explicit(System.Half)~System.UInt128", BclModel.HalfConversion),
+        E("M:System.Half.op_Explicit(System.Half)~System.UIntPtr", BclModel.HalfConversion),
+        E("M:System.Half.op_Explicit(System.IntPtr)~System.Half", BclModel.HalfConversion),
+        E("M:System.Half.op_Explicit(System.UIntPtr)~System.Half", BclModel.HalfConversion),
+        E("M:System.Int128.op_Explicit(System.Int128)~System.Half", BclModel.HalfConversion),
+        E("M:System.UInt128.op_Explicit(System.UInt128)~System.Half", BclModel.HalfConversion),
     ]);
 }

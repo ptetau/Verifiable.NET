@@ -350,9 +350,13 @@ internal sealed class ContractExpressionTranslator
         {
             // C# converts the other operand to the floating-point type (an integer rounds to nearest; float widens to
             // double exactly). decimal never mixes with double or float without a cast.
+            // System.Half mixes with nothing in C# (its conversions are explicit operator calls), so a pair with no
+            // double or float in it is two Half values.
             var fpType = ls == SmtFloat.Double || rs == SmtFloat.Double
                 ? _compilation.GetSpecialType(SpecialType.System_Double)
-                : _compilation.GetSpecialType(SpecialType.System_Single);
+                : ls == SmtFloat.Single || rs == SmtFloat.Single
+                    ? _compilation.GetSpecialType(SpecialType.System_Single)
+                    : ls == SmtFloat.Half ? left.Type : right.Type;
             return (ConvertTo(left, fpType).Term, ConvertTo(right, fpType).Term, fpType);
         }
 

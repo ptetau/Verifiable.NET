@@ -303,7 +303,7 @@ internal sealed class StructuralModel
         {
             // ValueType.Equals may compare the bits of a struct, and has done so for floating-point fields on some
             // runtimes, where -0.0 and 0.0 differ and two NaNs may too.
-            return $"'{named.Name}' is a struct holding a double or float, and the struct's default Equals is not known to compare them as double.Equals does; " +
+            return $"'{named.Name}' is a struct holding a double or float (or a Half), and the struct's default Equals is not known to compare them as double.Equals does; " +
                    "make it a record struct, or compare the fields";
         }
 
