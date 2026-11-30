@@ -92,6 +92,10 @@ internal sealed class SmtTypeSystem
         if (type.TypeKind == TypeKind.Enum)
             return Cache(type, "Int");
 
+        // Int128 and UInt128 are Ints in their range, like uint and ulong (#194), whatever the arithmetic mode.
+        if (WideIntegers.Is(type))
+            return Cache(type, "Int");
+
         var fullDisplay = type.OriginalDefinition.ToDisplayString();
         if (fullDisplay == "System.Guid")
             return Cache(type, "Int");

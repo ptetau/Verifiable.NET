@@ -50,7 +50,8 @@ internal sealed partial class CfgSsaLowerer
         if (checkThrows)
         {
             EmitSafetyObligation("DivisionByZero", "Divisor must be non-zero", loc, gamma, $"(not (= {rTerm} 0))");
-            if (resultType.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 && TryGetIntegralRange(resultType, out var range))
+            if ((resultType.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 || WideIntegers.Is(resultType, out var wideSigned) && wideSigned) &&
+                TryGetIntegralRange(resultType, out var range))
             {
                 // MinValue / -1 and MinValue % -1 throw OverflowException even in unchecked code.
                 EmitSafetyObligation("Overflow", $"MinValue {(isDivide ? "/" : "%")} -1 throws OverflowException", loc, gamma,

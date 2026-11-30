@@ -1936,6 +1936,11 @@ internal sealed partial class CfgSsaLowerer
                     ThrowIfOpenSequence(inner.Type, $"The cast '{conv.Syntax}'");
                 }
                 if (conv.Conversion.IsUserDefined &&
+                    TryLowerWideIntegerOperator(conv.OperatorMethod, new[] { inner }, conv, gamma, emitObligations, out var wideConv))
+                {
+                    return wideConv;
+                }
+                if (conv.Conversion.IsUserDefined &&
                     TryLowerUserOperator(conv.OperatorMethod, new[] { inner }, gamma, conv.Syntax.GetLocation(), emitObligations, inlineDepth, out var userConv))
                 {
                     return userConv;
@@ -2040,7 +2045,11 @@ internal sealed partial class CfgSsaLowerer
                 var curTarget = LowerExpression(ca.Target, gamma, env, emitObligations, inlineDepth);
                 var rhsVal = LowerExpression(ca.Value, gamma, env, emitObligations, inlineDepth);
                 SmtTypedTerm combined;
-                if (TryLowerUserOperator(ca.OperatorMethod, new[] { curTarget, rhsVal }, gamma, ca.Syntax.GetLocation(), emitObligations, inlineDepth, out var userCa))
+                if (TryLowerWideIntegerOperator(ca.OperatorMethod, new[] { curTarget, rhsVal }, ca, gamma, emitObligations, out var wideCa))
+                {
+                    combined = wideCa;
+                }
+                else if (TryLowerUserOperator(ca.OperatorMethod, new[] { curTarget, rhsVal }, gamma, ca.Syntax.GetLocation(), emitObligations, inlineDepth, out var userCa))
                 {
                     combined = userCa;
                 }
@@ -2060,7 +2069,11 @@ internal sealed partial class CfgSsaLowerer
             case IIncrementOrDecrementOperation inc:
                 var prev = LowerExpression(inc.Target, gamma, env, emitObligations, inlineDepth);
                 SmtTypedTerm next;
-                if (TryLowerUserOperator(inc.OperatorMethod, new[] { prev }, gamma, inc.Syntax.GetLocation(), emitObligations, inlineDepth, out var userInc))
+                if (TryLowerWideIntegerOperator(inc.OperatorMethod, new[] { prev }, inc, gamma, emitObligations, out var wideInc))
+                {
+                    next = wideInc;
+                }
+                else if (TryLowerUserOperator(inc.OperatorMethod, new[] { prev }, gamma, inc.Syntax.GetLocation(), emitObligations, inlineDepth, out var userInc))
                 {
                     next = userInc;
                 }
@@ -2090,6 +2103,8 @@ internal sealed partial class CfgSsaLowerer
                 var uOp = LowerExpression(un.Operand, gamma, env, emitObligations, inlineDepth);
                 if (TryFoldIntegralConstant(un, out var foldedUnary))
                     return foldedUnary;
+                if (TryLowerWideIntegerOperator(un.OperatorMethod, new[] { uOp }, un, gamma, emitObligations, out var wideUnary))
+                    return wideUnary;
                 if (TryLowerUserOperator(un.OperatorMethod, new[] { uOp }, gamma, un.Syntax.GetLocation(), emitObligations, inlineDepth, out var userUnary))
                     return userUnary;
                 if (un.OperatorKind is UnaryOperatorKind.Minus or UnaryOperatorKind.Plus &&
@@ -2155,6 +2170,8 @@ internal sealed partial class CfgSsaLowerer
                 }
                 var lhs = LowerExpression(bin.LeftOperand, gamma, env, emitObligations, inlineDepth);
                 var rhs = LowerExpression(bin.RightOperand, gamma, env, emitObligations, inlineDepth);
+                if (TryLowerWideIntegerOperator(bin.OperatorMethod, new[] { lhs, rhs }, bin, gamma, emitObligations, out var wideBin))
+                    return wideBin;
                 if (bin.OperatorKind is BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals &&
                     TryLowerUserEquality(bin, lhs, rhs, gamma, emitObligations, inlineDepth, out var userEq))
                     return userEq;
@@ -5285,6 +5302,14 @@ internal sealed partial class CfgSsaLowerer
         out bool isSigned)
     {
         var effective = type is INamedTypeSymbol { TypeKind: TypeKind.Enum, EnumUnderlyingType: { } u } ? u : type;
+        if (WideIntegers.Is(effective, out var wideSigned))
+        {
+            (min, max) = WideIntegers.Bounds(wideSigned);
+            bitWidth = 128;
+            isSigned = wideSigned;
+            return true;
+        }
+
         switch (effective.SpecialType)
         {
             case SpecialType.System_SByte:
@@ -5971,7 +5996,7 @@ internal sealed partial class CfgSsaLowerer
             !VerifiableSymbolHelpers.HasAttribute(assembly, VerifiableSymbolHelpers.UncheckedArithmeticAttr);
     }
 
-    /// <summary>The value range of a C# integer type whose arithmetic can overflow (<c>int</c>, <c>uint</c>, <c>long</c>, <c>ulong</c>).</summary>
+    /// <summary>The value range of a C# integer type whose arithmetic can overflow (<c>int</c>, <c>uint</c>, <c>long</c>, <c>ulong</c>, <c>Int128</c>, <c>UInt128</c>).</summary>
     internal readonly record struct IntegralRange(string Min, string Max, string Modulus);
 
     internal static bool TryGetIntegralRange(ITypeSymbol? type, out IntegralRange range)
@@ -5982,6 +6007,9 @@ internal sealed partial class CfgSsaLowerer
             SpecialType.System_UInt32 => new IntegralRange("0", "4294967295", "4294967296"),
             SpecialType.System_Int64 => new IntegralRange("(- 9223372036854775808)", "9223372036854775807", "18446744073709551616"),
             SpecialType.System_UInt64 => new IntegralRange("0", "18446744073709551615", "18446744073709551616"),
+            _ when WideIntegers.Is(type, out var signed) && signed =>
+                new IntegralRange("(- 170141183460469231731687303715884105728)", "170141183460469231731687303715884105727", "340282366920938463463374607431768211456"),
+            _ when WideIntegers.Is(type) => new IntegralRange("0", "340282366920938463463374607431768211455", "340282366920938463463374607431768211456"),
             _ => default,
         };
         return range.Modulus is not null;

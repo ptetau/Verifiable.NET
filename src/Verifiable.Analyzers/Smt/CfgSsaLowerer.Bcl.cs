@@ -74,6 +74,7 @@ internal static class BclRegistry
         [BclModel.NumericClampSign] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerNumericClampSign(s, out r),
         [BclModel.IntegerDivRem] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerIntegerDivRem(s, out r),
         [BclModel.CheckedConversion] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerBclConversion(s, BclModel.CheckedConversion, out r),
+        [BclModel.WideInteger] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerWideIntegerMember(s, out r),
         [BclModel.FloatIntrinsic] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerFloatIntrinsicMember(s, out r),
         [BclModel.FloatOperator] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerFloatOperatorMember(s, out r),
         [BclModel.DecimalArithmetic] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerDecimalArithmetic(s, out r),
@@ -251,6 +252,7 @@ internal sealed partial class CfgSsaLowerer
         BlockEnv env, int inlineDepth, bool emitObligations, out SmtTypedTerm result)
     {
         result = default!;
+        ThrowIfUnlistedWideIntegerMember(inv.TargetMethod, inv.Syntax);
         if (!BclRegistry.TryResolve(inv.TargetMethod, out var entry, out var handler))
         {
             // A member with no manifest entry keeps its old path. Two of these are modelled today although the manifest does not list
@@ -1194,7 +1196,7 @@ internal sealed partial class CfgSsaLowerer
                 return handler(this, site, out result);
             }
 
-            if (entry.Model is not (BclModel.CalendarStaticMember or BclModel.Opaque))
+            if (entry.Model is not (BclModel.CalendarStaticMember or BclModel.Opaque or BclModel.WideInteger))
             {
                 return false;
             }
