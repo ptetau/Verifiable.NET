@@ -225,6 +225,40 @@ public class WideIntegerTests
             """));
     }
 
+    // ---- values in other places ---------------------------------------------------------------------------------
+
+    [Theory, MemberData(nameof(AllModes))]
+    public async Task RecordsNullablesLoopsAndArguments(string mode)
+    {
+        await AssertProvedAsync("public readonly record struct Money(Int128 Cents);\n" + Wrap(mode, """
+            public static Money Add(Money a, long cents) { Spec.Requires(a.Cents >= 0 && a.Cents < Int128.MaxValue / 2 && cents >= 0, "small"); Spec.Ensures<Money>(r => r.Cents >= a.Cents, "grows"); return a with { Cents = a.Cents + cents }; }
+            public static bool Same(Money a) { Spec.Ensures<bool>(r => r, "a record equals itself"); return a == new Money(a.Cents); }
+            public static Int128 OrZero(Int128? n) { Spec.Ensures<Int128>(r => n.HasValue ? r == n.Value : r == 0, "the value or zero"); return n ?? Int128.Zero; }
+            public static Int128 Twice(Int128 a) { Spec.Requires(a >= 0 && a <= long.MaxValue, "fits"); Spec.Ensures<Int128>(r => r == 2 * a, "twice"); return Plus(a, a); }
+            private static Int128 Plus(Int128 a, Int128 b) { Spec.Requires(a >= 0 && a <= long.MaxValue && b >= 0 && b <= long.MaxValue, "fits"); Spec.Ensures<Int128>(r => r == a + b, "sum"); return a + b; }
+            public static UInt128 Count(UInt128 n)
+            {
+                Spec.Requires(n <= 1000, "short");
+                Spec.Ensures<UInt128>(r => r == n, "counts up to n");
+                UInt128 i = 0;
+                while (i < n)
+                {
+                    Spec.LoopInvariant(i <= n, "in range");
+                    Spec.Decreases((long)(n - i), "closer to n");
+                    i++;
+                }
+                return i;
+            }
+            public static Int128 Default() { Spec.Ensures<Int128>(r => r == 0, "zero"); return default; }
+            """));
+        await AssertRefutedAsync("public readonly record struct Money(Int128 Cents);\n" + Wrap(mode, """
+            public static Money Add(Money a, long cents) { Spec.Ensures<Money>(r => r.Cents >= a.Cents, "grows"); return a with { Cents = checked(a.Cents + cents) }; }
+            """));
+        await AssertRefutedAsync(Wrap(mode, """
+            public static Int128 OrMax(Int128? n) { Spec.Ensures<Int128>(r => r < Int128.MaxValue, "below the top"); return n ?? Int128.MaxValue; }
+            """), "below the top");
+    }
+
     // ---- what stays refused ------------------------------------------------------------------------------------
 
     [Theory]
