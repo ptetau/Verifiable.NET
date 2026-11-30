@@ -245,17 +245,18 @@ public class BclRegistryTests
         }
     }
 
-    [Fact]
-    public void TheOverloadsTheManifestLeavesOut_AreNotServed()
+        [Fact]
+    public void TheParamsArrayCreateOverloads_ResolveToTheirEntry()
     {
-        // The params array overload of Create and GroupBy have no entry; they keep their old path (reported in step A2c).
+        // The params array overloads of Create have an entry since A3 (gate: the items are written out at the call); GroupBy too.
         var compilation = CSharpCompilation.Create("BclRefs", references: BclMemberProbe.LoadReferences(),
             options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         foreach (var id in new[] { "M:System.Collections.Immutable.ImmutableArray.Create``1(``0[])", "M:System.Collections.Immutable.ImmutableList.Create``1(``0[])" })
         {
             foreach (var symbol in DocumentationCommentId.GetSymbolsForDeclarationId(id, compilation))
             {
-                Assert.False(BclRegistry.TryResolve(symbol, out _, out _), id);
+                Assert.True(BclRegistry.TryResolve(symbol, out var entry, out _), id);
+                Assert.Equal(id, entry.DocId);
             }
         }
     }
