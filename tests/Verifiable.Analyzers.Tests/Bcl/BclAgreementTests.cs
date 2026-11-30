@@ -480,16 +480,14 @@ public class BclAgreementTests
                 "M:System.UInt128.op_UnaryNegation(System.UInt128)",
                 "M:System.UInt128.op_UnaryPlus(System.UInt128)"
             ]),
-        ("nint and nuint: the manifest has no entry for Math.Abs, Clamp, Max, Min and Sign of them (A2a left them on the old path); the gatekeeper refuses the type, the lowerer models them as 64-bit integers",
+        ("the instance Equals(T) of nint and nuint has no entry (code writes ==); the lowerer models it as equality, which is the same at both widths",
             [
-                "M:System.Math.Abs(System.IntPtr)",
-                "M:System.Math.Clamp(System.IntPtr,System.IntPtr,System.IntPtr)",
-                "M:System.Math.Clamp(System.UIntPtr,System.UIntPtr,System.UIntPtr)",
-                "M:System.Math.Max(System.IntPtr,System.IntPtr)",
-                "M:System.Math.Max(System.UIntPtr,System.UIntPtr)",
-                "M:System.Math.Min(System.IntPtr,System.IntPtr)",
-                "M:System.Math.Min(System.UIntPtr,System.UIntPtr)",
-                "M:System.Math.Sign(System.IntPtr)"
+                "M:System.IntPtr.Equals(System.IntPtr)",
+                "M:System.UIntPtr.Equals(System.UIntPtr)"
+            ]),
+        ("Math.DivRem of nuint (it returns a tuple) has no entry; the lowerer models it with the tuple DivRem path (an unsigned quotient and remainder, the same at both widths)",
+            [
+                "M:System.Math.DivRem(System.UIntPtr,System.UIntPtr)"
             ]),
         ("the static int.DivRem and long.DivRem that return a tuple have no entry (the manifest lists Math.DivRem); the lowerer models the tuple result",
             [

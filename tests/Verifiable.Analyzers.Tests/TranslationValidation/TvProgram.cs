@@ -11,7 +11,34 @@ namespace Verifiable.Analyzers.Tests.TranslationValidation;
 public enum TvType
 {
     Int,
-    Long
+    Long,
+
+    /// <summary>For rendering only: an <c>Int</c> program written with <c>nint</c>, verified as a 32-bit (x86) assembly (#194).</summary>
+    NInt32,
+
+    /// <summary>For rendering only: a <c>Long</c> program written with <c>nint</c>, verified as a 64-bit (x64) assembly (#194).</summary>
+    NInt64
+}
+
+/// <summary>
+/// Whether a generated program is verified as written (<c>int</c> or <c>long</c>) or written with <c>nint</c> (#194). The
+/// CLR always runs the <c>int</c> or <c>long</c> program: on a 32-bit process <c>nint</c> computes exactly as <c>int</c>
+/// does (the same IL on a native int: 32-bit operations, shift counts masked to 5 bits) and on a 64-bit process as
+/// <c>long</c>, so the test machine's 64-bit runtime gives the answer for both widths.
+/// </summary>
+public enum TvNative
+{
+    /// <summary>Verified as written.</summary>
+    None,
+
+    /// <summary>Written with <c>nint</c> and verified for one platform: x86 for an <c>Int</c> program, x64 for a <c>Long</c> one.</summary>
+    Pinned,
+
+    /// <summary>
+    /// An <c>Int</c> program written with <c>nint</c> and verified as AnyCPU: the answer of the <c>int</c> program is the
+    /// 32-bit one, that of the same program in <c>long</c> the 64-bit one, and the proof must hold for both.
+    /// </summary>
+    AnyCpu
 }
 
 /// <summary>How a generated method's integer arithmetic is declared.</summary>
@@ -276,8 +303,18 @@ public sealed record TvNarrowStep(string Name, string Narrow, TvExpr Init, strin
 /// </summary>
 public sealed record TvProgram(
     TvType Type, TvArith Arithmetic, ImmutableArray<TvStmt> Body, TvExpr Result, bool Strings = false, bool Bits = false, bool Nullables = false,
-    ImmutableArray<TvRecord> Records = default)
+    ImmutableArray<TvRecord> Records = default, TvNative Native = TvNative.None)
 {
+    /// <summary>The type the verification source is written in: <see cref="Type"/>, or <c>nint</c> (#194).</summary>
+    public TvType RenderType => Native == TvNative.None ? Type : Type == TvType.Int ? TvType.NInt32 : TvType.NInt64;
+
+    /// <summary>The platform the verification source is compiled for: it pins the width of <c>nint</c>.</summary>
+    public Microsoft.CodeAnalysis.Platform Platform => Native switch
+    {
+        TvNative.Pinned => Type == TvType.Int ? Microsoft.CodeAnalysis.Platform.X86 : Microsoft.CodeAnalysis.Platform.X64,
+        _ => Microsoft.CodeAnalysis.Platform.AnyCpu,
+    };
+
     /// <summary>The record types the method uses (empty for a program without records).</summary>
     public ImmutableArray<TvRecord> RecordTypes => Records.IsDefault ? ImmutableArray<TvRecord>.Empty : Records;
 
@@ -288,30 +325,34 @@ public sealed record TvProgram(
     public string RenderDeclarations(string indent) =>
         string.Concat(RecordTypes.Select(r => indent + r.Render() + Environment.NewLine));
 
-    public string RenderBody(string indent)
+    public string RenderBody(string indent) => RenderBody(indent, Type);
+
+    public string RenderBody(string indent, TvType t)
     {
         var sb = new StringBuilder();
         foreach (var s in Body)
         {
-            sb.Append(indent).AppendLine(s.Render(Type));
+            sb.Append(indent).AppendLine(s.Render(t));
         }
 
-        sb.Append(indent).Append("return ").Append(Result.Render(Type)).AppendLine(";");
+        sb.Append(indent).Append("return ").Append(Result.Render(t)).AppendLine(";");
         return sb.ToString();
     }
 
-    public string Signature(string name) =>
-        $"public static {TvSyntax.TypeName(Type)} {name}({TvSyntax.TypeName(Type)} x, {TvSyntax.TypeName(Type)} y, bool b" +
+    public string Signature(string name) => Signature(name, Type);
+
+    public string Signature(string name, TvType t) =>
+        $"public static {TvSyntax.TypeName(t)} {name}({TvSyntax.TypeName(t)} x, {TvSyntax.TypeName(t)} y, bool b" +
         (Nullables ? ", int? n, int? m)" : Strings ? ", string s, string t)" : ")");
 
     public bool Equals(TvProgram? other) =>
         other is not null && Type == other.Type && Arithmetic == other.Arithmetic &&
-        Strings == other.Strings && Bits == other.Bits && Nullables == other.Nullables && RecordTypes.SequenceEqual(other.RecordTypes) && Body.SequenceEqual(other.Body) && Result == other.Result;
+        Strings == other.Strings && Bits == other.Bits && Nullables == other.Nullables && Native == other.Native && RecordTypes.SequenceEqual(other.RecordTypes) && Body.SequenceEqual(other.Body) && Result == other.Result;
 
     public override int GetHashCode() => HashCode.Combine(Type, Arithmetic, Body.Length, Result);
 
     public override string ToString() =>
-        $"{RenderDeclarations("").Replace(Environment.NewLine, " ")}{(Arithmetic == TvArith.Default ? "" : $"[{Arithmetic}Arithmetic] ")}{Signature("M")} {{ {RenderBody("").Replace(Environment.NewLine, " ").Trim()} }}";
+        $"{RenderDeclarations("").Replace(Environment.NewLine, " ")}{(Native == TvNative.None ? "" : $"[{Native} nint, {Platform}] ")}{(Arithmetic == TvArith.Default ? "" : $"[{Arithmetic}Arithmetic] ")}{Signature("M", RenderType)} {{ {RenderBody("", RenderType).Replace(Environment.NewLine, " ").Trim()} }}";
 }
 
 /// <summary>One set of argument values for a generated method. <c>S</c> and <c>T</c> are used only by string programs.</summary>
@@ -331,7 +372,7 @@ public sealed record TvInput(long X, long Y, bool B, string S = "", string T = "
     }
 
     public string RenderPin(TvProgram p) =>
-        $"x == {TvSyntax.Literal(X, p.Type)} && y == {TvSyntax.Literal(Y, p.Type)} && {(B ? "b" : "!b")}" +
+        $"x == {TvSyntax.Literal(X, p.RenderType)} && y == {TvSyntax.Literal(Y, p.RenderType)} && {(B ? "b" : "!b")}" +
         (p.Strings ? $" && s == \"{S}\" && t == \"{T}\"" : "") +
         (p.Nullables ? $" && n == {NLit(N)} && m == {NLit(M)}" : "");
 
@@ -342,11 +383,19 @@ public sealed record TvInput(long X, long Y, bool B, string S = "", string T = "
 
 internal static class TvSyntax
 {
-    public static string TypeName(TvType t) => t == TvType.Int ? "int" : "long";
+    public static string TypeName(TvType t) => t switch { TvType.Int => "int", TvType.Long => "long", _ => "nint" };
 
     /// <summary>A literal of type <paramref name="t"/>, in parentheses when negative.</summary>
     public static string Literal(long value, TvType t)
     {
+        if (t is TvType.NInt32 or TvType.NInt64)
+        {
+            // A nint value, so that arithmetic on two literals is nint arithmetic, not int arithmetic converted to nint.
+            return value is >= int.MinValue and <= int.MaxValue
+                ? $"((nint){Literal(value, TvType.Int)})"
+                : $"unchecked((nint){Literal(value, TvType.Long)})";
+        }
+
         if (t == TvType.Int)
         {
             if (value == int.MinValue) return "int.MinValue";

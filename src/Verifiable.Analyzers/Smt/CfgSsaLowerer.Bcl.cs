@@ -73,6 +73,7 @@ internal static class BclRegistry
         [BclModel.NumericMinMax] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerNumericMinMax(s, out r),
         [BclModel.NumericClampSign] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerNumericClampSign(s, out r),
         [BclModel.IntegerDivRem] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerIntegerDivRem(s, out r),
+        [BclModel.NativeIntegerLimit] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerNativeIntegerLimit(s, out r),
         [BclModel.CheckedConversion] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerBclConversion(s, BclModel.CheckedConversion, out r),
         [BclModel.FloatIntrinsic] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerFloatIntrinsicMember(s, out r),
         [BclModel.FloatOperator] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerFloatOperatorMember(s, out r),
@@ -350,8 +351,8 @@ internal sealed partial class CfgSsaLowerer
 
     /// <summary>
     /// The numeric members the manifest does not list but the lowerer has always modelled (the A0 snapshot shows them as refused by the
-    /// gatekeeper and modelled by the lowerer: <c>nint</c> <c>Abs</c>, <c>Max</c>, <c>Min</c>, <c>Clamp</c>, <c>Sign</c>, and the tuple
-    /// <c>int.DivRem</c>, <c>long.DivRem</c>). They keep their old path, with no handler and no entry, until the manifest lists them or the
+    /// gatekeeper and modelled by the lowerer: the tuple <c>int.DivRem</c>, <c>long.DivRem</c>, and <c>Math.DivRem</c> of <c>nuint</c>;
+    /// the <c>nint</c> <c>Math</c> members are listed since #194). They keep their old path, with no handler and no entry, until the manifest lists them or the
     /// lowerer stops modelling them. A member the manifest lists never comes here.
     /// </summary>
     private bool TryLowerUnlistedNumericInvocation(IInvocationOperation inv, IReadOnlyList<SmtTypedTerm> argValues, string gamma, Location loc, bool emitObligations, out SmtTypedTerm result)
@@ -396,16 +397,23 @@ internal sealed partial class CfgSsaLowerer
         return LowerNumericAbsCore(site, out result);
     }
 
-    private bool LowerNumericAbsCore(BclSite site, out SmtTypedTerm result)
+    private bool LowerNumericAbsCore(BclSite site, out SmtTypedTerm result) => LowerNumericAbsAt(site, site.Gamma, out result);
+
+    private bool LowerNumericAbsAt(BclSite site, string gamma, out SmtTypedTerm result)
     {
         result = default!;
         var method = site.Invocation!.TargetMethod;
         var argValues = site.Arguments;
-        var gamma = site.Gamma;
         var loc = site.Location;
         if (method.Name != "Abs" || argValues.Count != 1)
         {
             return false;
+        }
+
+        if (_nativeBits is null && IsNativeInteger(method.ReturnType))
+        {
+            // Math.Abs(nint.MinValue) throws, and nint.MinValue is the process's (#194).
+            return TryAtEachNativeWidth(gamma, (string g, out SmtTypedTerm r) => LowerNumericAbsAt(site, g, out r), out result);
         }
 
         var a = _translator.UnwrapRefinedIfApplicable(argValues[0]);
@@ -420,7 +428,7 @@ internal sealed partial class CfgSsaLowerer
             var minVal = sort == "(_ BitVec 32)" ? "(_ bv2147483648 32)" : "(_ bv9223372036854775808 64)";
             EmitSafetyObligation("Overflow", "Math.Abs(MinValue) throws OverflowException", loc, gamma, $"(not (= {a.Term} {minVal}))");
         }
-        else if (checkAbs && sort == "Int" && a.Type.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 && TryGetIntegralRange(a.Type, out var absRange))
+        else if (checkAbs && sort == "Int" && a.Type.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_IntPtr && TryGetIntegralRange(a.Type, out var absRange))
         {
             // Math.Abs(MinValue) has no positive counterpart and throws OverflowException.
             EmitSafetyObligation("Overflow", "Math.Abs(MinValue) throws OverflowException", loc, gamma,
@@ -1194,7 +1202,7 @@ internal sealed partial class CfgSsaLowerer
                 return handler(this, site, out result);
             }
 
-            if (entry.Model is not (BclModel.CalendarStaticMember or BclModel.Opaque))
+            if (entry.Model is not (BclModel.CalendarStaticMember or BclModel.Opaque or BclModel.NativeIntegerLimit))
             {
                 return false;
             }
