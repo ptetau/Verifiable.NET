@@ -38,7 +38,13 @@ internal static class Z3SolverRunner
     /// one, and a loaded CI runner starved it past 500 ms.
     /// </summary>
     private static string RetryCheckSat(int timeoutMs) =>
-        $"(check-sat-using (try-for (then simplify solve-eqs smt) {Math.Max(500, timeoutMs / 2).ToString(System.Globalization.CultureInfo.InvariantCulture)}))";
+        $"(check-sat-using (try-for (then simplify solve-eqs smt) {RetryTimeoutMs(timeoutMs).ToString(System.Globalization.CultureInfo.InvariantCulture)}))";
+
+    private static int RetryTimeoutMs(int timeoutMs) => Math.Max(500, timeoutMs / 2);
+
+    /// <summary>Whether a script converts between Ints and bit-vectors, which the int-blasting retry is for.</summary>
+    internal static bool MixesIntsAndBitVectors(string scriptBody) =>
+        scriptBody.Contains("bv2int", StringComparison.Ordinal) || scriptBody.Contains("int2bv", StringComparison.Ordinal);
     private const string ModelSentinel = "__VERIFIABLE_MODEL_DONE__";
     private const string CoreSentinel = "__VERIFIABLE_CORE_DONE__";
     private const int DefaultTimeoutMs = 2500;
@@ -815,10 +821,12 @@ internal static class Z3SolverRunner
             var modelSentinel = ModelSentinel + nonce;
             var evalSentinel = EvalSentinel + nonce;
 
-            void WriteScript()
+            void WriteScript(int scriptTimeoutMs = 0, int bvSolver = 0)
             {
                 _stdin.WriteLine("(reset)");
-                _stdin.WriteLine($"(set-option :timeout {timeoutMs})");
+                // The solver for bit-vectors outlives (reset), so every script names the one it uses.
+                _stdin.WriteLine($"(set-option :smt.bv.solver {bvSolver.ToString(System.Globalization.CultureInfo.InvariantCulture)})");
+                _stdin.WriteLine($"(set-option :timeout {(scriptTimeoutMs > 0 ? scriptTimeoutMs : timeoutMs).ToString(System.Globalization.CultureInfo.InvariantCulture)})");
                 _stdin.WriteLine("(set-option :model true)");
                 if (produceUnsatCore)
                 {
@@ -848,6 +856,33 @@ internal static class Z3SolverRunner
             // (after a gave-up check the same solver is slow), so a decided query is unchanged. A definite answer from
             // the tactic is as sound as any other; unknown stays unknown. Not with unsat cores: the tactic can name a
             // different core, and the core is shown to users.
+            //
+            // A query that ties Ints to bit-vectors (bv2int, int2bv: a collection size under [CheckedArithmetic], #184) is
+            // one Z3's default bit-vector solver gives up on even when it is easy (i < n as vectors, n the vector of an Int
+            // count, so (bv2int i) < count). Its int-blasting solver (smt.bv.solver 2) decides those at once, so such a
+            // query gets that try before the tactic. As with the tactic, a definite answer is as sound as any other.
+            if (status == SmtStatus.Unknown && !produceUnsatCore && MixesIntsAndBitVectors(scriptBody))
+            {
+                WriteScript(RetryTimeoutMs(timeoutMs), bvSolver: 2);
+                _stdin.WriteLine("(check-sat)");
+                _stdin.WriteLine($"(echo \"{doneSentinel}\")");
+                _stdin.Flush();
+
+                var bvOutput = ReadUntilSentinel(doneSentinel, hardWaitMs, out var bvTimedOut);
+                if (bvTimedOut)
+                {
+                    shouldRecycle = true;
+                    return Stalled(hash, hardWaitMs);
+                }
+
+                var bvStatus = ParseStatus(bvOutput, out var bvError);
+                if (bvStatus == SmtStatus.Sat || bvStatus == SmtStatus.Unsat)
+                {
+                    status = bvStatus;
+                    errorLine = bvError;
+                }
+            }
+
             if (status == SmtStatus.Unknown && !produceUnsatCore)
             {
                 WriteScript();

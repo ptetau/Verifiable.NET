@@ -37,17 +37,8 @@ internal sealed class ContractExpressionTranslator
             return IntResult($"(ite (= {unwrapped.Term} str-null) 0 (str.len (str-text {unwrapped.Term})))");
         }
 
-        if (_types.TryGetDictionaryInfo(receiver.Type, out _, out var dictId, out _, out _) && memberName == "Count")
-        {
-            return new SmtTypedTerm($"(map_count_{dictId} {receiver.Term})", _compilation.GetSpecialType(SpecialType.System_Int32));
-        }
-
         if (_types.TryGetSequenceInfo(receiver.Type, out _, out var seqId, out _, out var isImmArr))
         {
-            if (memberName is "Count" or "Length")
-            {
-                return new SmtTypedTerm($"(seq_count_{seqId} {receiver.Term})", _compilation.GetSpecialType(SpecialType.System_Int32));
-            }
             if (isImmArr && memberName == "IsDefault")
             {
                 return new SmtTypedTerm($"(seq_is_default_{seqId} {receiver.Term})", _compilation.GetSpecialType(SpecialType.System_Boolean));
@@ -60,11 +51,6 @@ internal sealed class ContractExpressionTranslator
             {
                 return new SmtTypedTerm($"(= (seq_count_{seqId} {receiver.Term}) 0)", _compilation.GetSpecialType(SpecialType.System_Boolean));
             }
-        }
-
-        if (_types.TryGetSetInfo(receiver.Type, out _, out var setId, out _) && memberName == "Count")
-        {
-            return new SmtTypedTerm($"(set_count_{setId} {receiver.Term})", _compilation.GetSpecialType(SpecialType.System_Int32));
         }
 
         if (_types.TryGetNullableInfo(receiver.Type, out _, out var optId, out var innerType))
@@ -94,6 +80,22 @@ internal sealed class ContractExpressionTranslator
             }
         }
 
+        return null;
+    }
+
+    /// <summary>
+    /// The size of an immutable collection (a dictionary's or set's <c>Count</c>, a list's <c>Count</c>, an array's <c>Length</c>
+    /// or <c>Count</c>) as the SMT Int the collection model keeps, or null when <paramref name="memberName"/> is not its size.
+    /// It is an Int in every mode: <c>CfgSsaLowerer.SizeAsInt</c> gives it the sort of the scope's <c>int</c> (#184).
+    /// </summary>
+    public string? TryTranslateCollectionSize(SmtTypedTerm receiver, string memberName)
+    {
+        if (_types.TryGetDictionaryInfo(receiver.Type, out _, out var dictId, out _, out _) && memberName == "Count")
+            return $"(map_count_{dictId} {receiver.Term})";
+        if (_types.TryGetSequenceInfo(receiver.Type, out _, out var seqId, out _, out _) && memberName is "Count" or "Length")
+            return $"(seq_count_{seqId} {receiver.Term})";
+        if (_types.TryGetSetInfo(receiver.Type, out _, out var setId, out _) && memberName == "Count")
+            return $"(set_count_{setId} {receiver.Term})";
         return null;
     }
 

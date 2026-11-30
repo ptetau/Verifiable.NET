@@ -4406,7 +4406,12 @@ internal sealed partial class CfgSsaLowerer
         {
             TrustContainer(value);
             AddAssertion($"(>= (seq_count_{seqId} {value.Term}) 0)", "CollectionAxiom", $"{value.Type.Name}.Count >= 0", loc);
-            AddAssertion($"(<= (seq_count_{seqId} {value.Term}) 2147483647)", "CollectionAxiom", $"{value.Type.Name}.Count fits an int", loc);
+            // An ImmutableArray holds an array, and no .NET array is longer than Array.MaxLength (0x7FFFFFC7), so its
+            // Length + 1 never overflows an int (#184). A list's Count is only known to fit an int.
+            if (isImmArr)
+                AddAssertion($"(<= (seq_count_{seqId} {value.Term}) 2147483591)", "CollectionAxiom", $"{value.Type.Name}.Length is at most Array.MaxLength", loc);
+            else
+                AddAssertion($"(<= (seq_count_{seqId} {value.Term}) 2147483647)", "CollectionAxiom", $"{value.Type.Name}.Count fits an int", loc);
             EmitSequenceElementAssumptions(value, seqId, seqElemType!, guardCond: null, loc);
             if (isImmArr)
             {

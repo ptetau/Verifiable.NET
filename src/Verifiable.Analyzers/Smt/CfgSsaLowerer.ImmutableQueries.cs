@@ -52,7 +52,6 @@ internal sealed partial class CfgSsaLowerer
 
         var loc = inv.Syntax.GetLocation();
         var boolType = _compilation.GetSpecialType(SpecialType.System_Boolean);
-        var intType = _compilation.GetSpecialType(SpecialType.System_Int32);
 
         switch (method.Name)
         {
@@ -164,7 +163,7 @@ internal sealed partial class CfgSsaLowerer
                 // Unfiltered Count() is just the sequence length (quantifier-free!)
                 if (!pipe!.HasFilter && predArg is null)
                 {
-                    result = _translator.ConvertTo(new SmtTypedTerm(pipe.CountTerm, intType), intType);
+                    result = SizeAsInt(pipe.CountTerm);
                     return true;
                 }
 
@@ -180,7 +179,7 @@ internal sealed partial class CfgSsaLowerer
                 {
                     if (concreteElems.Count == 0)
                     {
-                        result = new SmtTypedTerm(_translator.FormatIntLiteral(0, 32), intType);
+                        result = SizeAsInt("0");
                         return true;
                     }
 
@@ -202,7 +201,7 @@ internal sealed partial class CfgSsaLowerer
                     }
 
                     var totalSum = sumTerms.Count == 1 ? sumTerms[0] : $"(+ {string.Join(" ", sumTerms)})";
-                    result = _translator.ConvertTo(new SmtTypedTerm(totalSum, intType), intType);
+                    result = SizeAsInt(totalSum);
                     return true;
                 }
 
@@ -244,7 +243,7 @@ internal sealed partial class CfgSsaLowerer
                         "LinqCountAxiom", "Count == Length iff all elements match", loc);
                 }
 
-                result = _translator.ConvertTo(new SmtTypedTerm(cntName, intType), intType);
+                result = SizeAsInt(cntName);
                 return true;
             }
 
