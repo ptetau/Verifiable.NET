@@ -44,6 +44,80 @@ internal sealed class SignedAnswerCache
         return string.IsNullOrEmpty(root) ? null : Path.Combine(root, "Verifiable", "smt-cache-v2");
     }
 
+    /// <summary>Minimum length (in characters) required for an explicit portable CI HMAC secret (<c>VERIFIABLE_CACHE_KEY</c>).</summary>
+    internal const int MinPortableSecretLength = 16;
+
+    /// <summary>Whether a valid portable HMAC key is configured in the environment.</summary>
+    internal static bool HasPortableKeyConfigured()
+    {
+        var secret = Environment.GetEnvironmentVariable("VERIFIABLE_CACHE_KEY");
+        return secret is not null && secret.Trim().Length >= MinPortableSecretLength;
+    }
+
+    /// <summary>
+    /// Opens the cache configured by an explicit directory/key, <c>VERIFIABLE_CACHE_DIR</c>/<c>VERIFIABLE_CACHE_KEY</c>,
+    /// or <see cref="DefaultDirectory"/>. When a portable secret (<c>VERIFIABLE_CACHE_KEY</c>) is supplied, entries are
+    /// authenticated with an HMAC key derived from that secret instead of a host-local <c>cache.key</c> file, so CI
+    /// caches restored across runner VMs stay valid while untrusted entries without the secret are rejected.
+    /// </summary>
+    internal static SignedAnswerCache? OpenConfigured(string? explicitDirectory = null, string? explicitSecret = null)
+    {
+        var dir = !string.IsNullOrWhiteSpace(explicitDirectory)
+            ? explicitDirectory
+            : Environment.GetEnvironmentVariable("VERIFIABLE_CACHE_DIR");
+        if (string.IsNullOrWhiteSpace(dir))
+        {
+            dir = DefaultDirectory();
+        }
+
+        var secret = !string.IsNullOrWhiteSpace(explicitSecret)
+            ? explicitSecret
+            : Environment.GetEnvironmentVariable("VERIFIABLE_CACHE_KEY");
+        if (!string.IsNullOrWhiteSpace(secret))
+        {
+            return OpenPortable(dir, secret!);
+        }
+
+        return Open(dir);
+    }
+
+    /// <summary>
+    /// Opens a shareable cache authenticated by <paramref name="secret"/> (at least <see cref="MinPortableSecretLength"/>
+    /// characters). Returns <c>null</c> if the secret is too short or the directory is a link/reparse point.
+    /// </summary>
+    internal static SignedAnswerCache? OpenPortable(string? directory, string secret)
+    {
+        if (string.IsNullOrWhiteSpace(directory)) return null;
+        var trimmed = secret?.Trim() ?? string.Empty;
+        if (trimmed.Length < MinPortableSecretLength) return null;
+
+        try
+        {
+            var full = Path.GetFullPath(directory!);
+            if (File.Exists(full)) return null;
+            if (!Directory.Exists(full))
+            {
+                Directory.CreateDirectory(full);
+            }
+
+            var attrs = new DirectoryInfo(full).Attributes;
+            if ((attrs & FileAttributes.ReparsePoint) != 0) return null;
+
+            byte[] key;
+            using (var sha = SHA256.Create())
+            {
+                key = sha.ComputeHash(Utf8NoBom.GetBytes("Verifiable.PortableCache.v1:" + trimmed));
+            }
+
+            SweepStaleTempFiles(full);
+            return new SignedAnswerCache(full, key);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     /// <summary>
     /// Opens (creating if needed) the cache in <paramref name="directory"/>. Returns <c>null</c> if the folder
     /// or its key cannot be set up safely, in which case callers must not use a disk cache at all.

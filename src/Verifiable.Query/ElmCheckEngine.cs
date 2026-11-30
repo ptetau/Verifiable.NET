@@ -28,7 +28,9 @@ internal static class ElmCheckEngine
         IReadOnlyList<string>? scope = null,
         int? timeoutMs = null,
         IReadOnlyList<Diagnostic>? generatorDiagnostics = null,
-        IReadOnlyList<string>? additionalFiles = null)
+        IReadOnlyList<string>? additionalFiles = null,
+        int? rlimit = null,
+        bool profile = false)
     {
         var fromGenerators = (generatorDiagnostics ?? Array.Empty<Diagnostic>())
             .Where(d => includeWarnings || d.Severity == DiagnosticSeverity.Error)
@@ -45,7 +47,7 @@ internal static class ElmCheckEngine
                     DiagnosticFacts.From(d.Properties, normalized, null));
             })
             .ToList();
-        var report = CheckCompilationCore(compilation, compilationErrors, z3Path, includeWarnings, scope, timeoutMs, additionalFiles);
+        var report = CheckCompilationCore(compilation, compilationErrors, z3Path, includeWarnings, scope, timeoutMs, additionalFiles, rlimit, profile);
         if (fromGenerators.Count == 0) return report;
         return report with
         {
@@ -62,7 +64,9 @@ internal static class ElmCheckEngine
         bool includeWarnings,
         IReadOnlyList<string>? scope,
         int? timeoutMs,
-        IReadOnlyList<string>? additionalFiles = null)
+        IReadOnlyList<string>? additionalFiles = null,
+        int? rlimit = null,
+        bool profile = false)
     {
         if (compilationErrors.Count > 0)
         {
@@ -80,7 +84,7 @@ internal static class ElmCheckEngine
                     FirstLine(rw.Message),
                     ElmSarifPresenter.FormatRewrittenElmBlock(rw)));
             }
-            return new CheckReport("check", compilationErrors.Count, 0, 0, list);
+            return new CheckReport("check", compilationErrors.Count, 0, 0, list, Profile: profile ? Array.Empty<SolverProfileEntry>() : null);
         }
 
         var analyzers = ImmutableArray.Create<DiagnosticAnalyzer>(
@@ -98,7 +102,7 @@ internal static class ElmCheckEngine
             new EffectsUnionAnalyzer(),
             new VerifiableNullabilitySuppressor());
 
-        var configProvider = new DictAnalyzerConfigOptionsProvider(z3Path, timeoutMs);
+        var configProvider = new DictAnalyzerConfigOptionsProvider(z3Path, timeoutMs, rlimit);
         // The files `dotnet build` passes as AdditionalFiles: the clause manifest and the contract lock.
         var additional = (additionalFiles ?? Array.Empty<string>())
             .Where(File.Exists)
@@ -112,8 +116,19 @@ internal static class ElmCheckEngine
             logAnalyzerExecutionTime: false,
             reportSuppressedDiagnostics: true);
 
-        var cwa = compilation.WithAnalyzers(analyzers, withAnalyzersOptions);
-        var allDiags = cwa.GetAllDiagnosticsAsync().GetAwaiter().GetResult();
+        System.Collections.Concurrent.ConcurrentQueue<SolverProfileEntry>? profileQueue = profile ? new() : null;
+        var prevProfile = Z3SolverRunner.ActiveProfile.Value;
+        Z3SolverRunner.ActiveProfile.Value = profileQueue;
+        ImmutableArray<Diagnostic> allDiags;
+        try
+        {
+            var cwa = compilation.WithAnalyzers(analyzers, withAnalyzersOptions);
+            allDiags = cwa.GetAllDiagnosticsAsync().GetAwaiter().GetResult();
+        }
+        finally
+        {
+            Z3SolverRunner.ActiveProfile.Value = prevProfile;
+        }
 
         var presented = new List<PresentedDiagnostic>();
         var errorCount = 0;
@@ -187,7 +202,19 @@ internal static class ElmCheckEngine
             }
         }
 
-        return new CheckReport("check", errorCount, warningCount, suppressedCount, presented);
+        IReadOnlyList<SolverProfileEntry>? profileEntries = null;
+        if (profileQueue is not null)
+        {
+            profileEntries = profileQueue
+                .OrderByDescending(p => p.RlimitCount)
+                .ThenBy(p => p.Symbol, StringComparer.Ordinal)
+                .ThenBy(p => p.Line)
+                .ThenBy(p => p.Obligation, StringComparer.Ordinal)
+                .ThenBy(p => p.Contract, StringComparer.Ordinal)
+                .ToList();
+        }
+
+        return new CheckReport("check", errorCount, warningCount, suppressedCount, presented, Profile: profileEntries);
     }
 
     public static (int ExitCode, CheckReport Report, string? BuildError) RunDotnetBuild(
@@ -329,6 +356,22 @@ internal static class ElmCheckEngine
             sb.Append($"Stats: {stats.ElapsedMs} ms, {stats.Queries} proof queries ({stats.MemoryCacheHits} from memory cache, {stats.DiskCacheHits} from disk cache, {stats.SolverRuns} solved by Z3).");
         }
 
+        if (report.Profile is { } prof)
+        {
+            sb.AppendLine();
+            sb.AppendLine();
+            sb.AppendLine($"Profile ({prof.Count} {(prof.Count == 1 ? "obligation" : "obligations")}):");
+            foreach (var p in prof.Take(20))
+            {
+                var reasonSuffix = p.ReasonUnknown is null ? string.Empty : $" (reason: {p.ReasonUnknown})";
+                sb.AppendLine($"  {p.RlimitCount,10} steps  [{p.Source,-6} {p.Status,-7}]  {p.Symbol} ({p.Obligation})  {AgentOutput.NormalizePath(p.FilePath)}:{p.Line}{reasonSuffix}");
+            }
+            if (prof.Count > 20)
+            {
+                sb.Append($"  ... and {prof.Count - 20} more (use --format json for full profile).");
+            }
+        }
+
         if (agentMode)
         {
             sb.AppendLine();
@@ -337,7 +380,7 @@ internal static class ElmCheckEngine
                 .Append("</verifiable-check-result>");
         }
 
-        return sb.ToString();
+        return sb.ToString().TrimEnd();
     }
 
     internal static string BuildJson(CheckReport report, bool indented, int limit, int offset)
@@ -374,6 +417,25 @@ internal static class ElmCheckEngine
             else
             {
                 w.WriteNull("stats");
+            }
+            if (report.Profile is { } prof)
+            {
+                w.WriteStartArray("profile");
+                foreach (var p in prof)
+                {
+                    w.WriteStartObject();
+                    w.WriteString("symbol", p.Symbol);
+                    w.WriteString("obligation", p.Obligation);
+                    w.WriteString("contract", p.Contract);
+                    w.WriteString("file", AgentOutput.NormalizePath(p.FilePath));
+                    w.WriteNumber("line", p.Line);
+                    w.WriteString("status", p.Status);
+                    w.WriteString("source", p.Source);
+                    w.WriteNumber("rlimitCount", p.RlimitCount);
+                    AgentOutput.StringOrNull(w, "reasonUnknown", p.ReasonUnknown);
+                    w.WriteEndObject();
+                }
+                w.WriteEndArray();
             }
             w.WriteEndObject();
         });
@@ -464,14 +526,14 @@ internal static class ElmCheckEngine
         return names;
     }
 
-    private sealed class DictAnalyzerConfigOptionsProvider(string? z3Path, int? timeoutMs = null) : AnalyzerConfigOptionsProvider
+    private sealed class DictAnalyzerConfigOptionsProvider(string? z3Path, int? timeoutMs = null, int? rlimit = null) : AnalyzerConfigOptionsProvider
     {
-        private readonly AnalyzerConfigOptions _global = new DictOptions(z3Path, timeoutMs);
+        private readonly AnalyzerConfigOptions _global = new DictOptions(z3Path, timeoutMs, rlimit);
         public override AnalyzerConfigOptions GlobalOptions => _global;
         public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) => _global;
         public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => _global;
 
-        private sealed class DictOptions(string? z3Path, int? timeoutMs) : AnalyzerConfigOptions
+        private sealed class DictOptions(string? z3Path, int? timeoutMs, int? rlimit) : AnalyzerConfigOptions
         {
             public override bool TryGetValue(string key, out string value)
             {
@@ -483,6 +545,11 @@ internal static class ElmCheckEngine
                 if (key == "build_property.VerifiableZ3TimeoutMs" && timeoutMs is int t)
                 {
                     value = t.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    return true;
+                }
+                if (key == "build_property.VerifiableZ3Rlimit" && rlimit is int rl)
+                {
+                    value = rl.ToString(System.Globalization.CultureInfo.InvariantCulture);
                     return true;
                 }
                 value = string.Empty;

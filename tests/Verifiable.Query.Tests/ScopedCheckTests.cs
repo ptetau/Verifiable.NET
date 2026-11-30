@@ -191,6 +191,42 @@ public sealed class ScopedCheckTests
         var file = Temp(TwoBrokenMethods);
         var (_, root) = Json("check", "--file", file, "--target", "Shop.Tax");
         Assert.Equal(JsonValueKind.Null, root.GetProperty("stats").ValueKind);
+        Assert.False(root.TryGetProperty("profile", out _));
+    }
+
+    [Fact]
+    public void Rlimit_And_Profile_ReportReasonUnknownAndObligationSteps()
+    {
+        var file = Temp("""
+            using Verifiable.Contracts;
+
+            [Verifiable]
+            public static class HardFloat
+            {
+                public static double Calc(double a, double b)
+                {
+                    Spec.Requires(a > 1.0 && a < 10.0 && b > 1.0 && b < 10.0, "Inputs are bounded.");
+                    Spec.Ensures<double>(r => r != 3.141592653589793, "Not pi.");
+                    return (a * b) + (a / b);
+                }
+            }
+            """);
+        var (code, root) = Json("check", "--file", file, "--rlimit", "25", "--profile");
+
+        Assert.Equal(2, code);
+        Assert.Equal("undecided", root.GetProperty("status").GetString());
+        var diags = root.GetProperty("diagnostics").EnumerateArray().ToList();
+        Assert.NotEmpty(diags);
+        Assert.Contains(diags, d => d.GetProperty("rule").GetString() == "VER103" &&
+                                    (d.GetProperty("summary").GetString() ?? string.Empty).Contains("max. resource limit exceeded"));
+
+        var profile = root.GetProperty("profile").EnumerateArray().ToList();
+        Assert.NotEmpty(profile);
+        Assert.Contains(profile, p =>
+            p.GetProperty("symbol").GetString() == "HardFloat.Calc" &&
+            p.GetProperty("source").GetString() == "solver" &&
+            p.GetProperty("rlimitCount").GetInt64() >= 25 &&
+            p.GetProperty("reasonUnknown").GetString() == "max. resource limit exceeded");
     }
 
     /// <summary>

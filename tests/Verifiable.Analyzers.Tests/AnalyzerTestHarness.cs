@@ -320,27 +320,12 @@ internal static class AnalyzerTestHarness
         public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => DictionaryConfigOptions.Empty;
     }
 
-    /// <summary>
-    /// The solver timeout tests use on CI when a test sets none. The analyzer's own default is 2.5 s per query; a GitHub
-    /// macOS runner has three cores shared by thousands of tests and their Z3 processes, and small proofs passed that limit
-    /// there (VER103) that take well under a second on an idle machine. CI only, so a local run stays fast; a test that
-    /// sets <c>build_property.VerifiableZ3TimeoutMs</c> keeps its own value. Real builds are unaffected.
-    /// </summary>
-    internal static readonly string? CiSolverTimeoutMs =
-        Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" ? "7500" : null;
-
     private sealed class DictionaryConfigOptions(IReadOnlyDictionary<string, string> props) : AnalyzerConfigOptions
     {
         public static readonly DictionaryConfigOptions Empty = new(new Dictionary<string, string>());
         public override bool TryGetValue(string key, [NotNullWhen(true)] out string? value)
         {
             if (props.TryGetValue(key, out value)) return true;
-            if (key == "build_property.VerifiableZ3TimeoutMs" && CiSolverTimeoutMs is { } ci)
-            {
-                value = ci;
-                return true;
-            }
-
             value = null;
             return false;
         }

@@ -207,6 +207,65 @@
           "type": "integer"
         }
       }
+    },
+    "profile": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "description": "Only present with --profile. Per-obligation deterministic Z3 resource counts and cache sources, sorted by rlimitCount descending.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "symbol",
+          "obligation",
+          "contract",
+          "file",
+          "line",
+          "status",
+          "source",
+          "rlimitCount",
+          "reasonUnknown"
+        ],
+        "properties": {
+          "symbol": {
+            "type": "string"
+          },
+          "obligation": {
+            "type": "string"
+          },
+          "contract": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "solver",
+              "disk",
+              "memory"
+            ]
+          },
+          "rlimitCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reasonUnknown": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
     }
   }
 }

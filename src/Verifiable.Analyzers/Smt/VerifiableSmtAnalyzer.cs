@@ -70,10 +70,16 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
             globalOptions.TryGetValue("build_property.VerifiableAllowMissingZ3", out var msbuildAllowMissingZ3);
             globalOptions.TryGetValue("build_property.VerifiableScope", out var msbuildScope);
             globalOptions.TryGetValue("build_property.VerifiableZ3TimeoutMs", out var msbuildTimeout);
+            globalOptions.TryGetValue("build_property.VerifiableZ3Rlimit", out var msbuildRlimit);
+            globalOptions.TryGetValue("build_property.VerifiableCacheDir", out var msbuildCacheDir);
             var scope = _queryScope ?? ParseScope(msbuildScope);
             var obligationTimeoutMs = int.TryParse(msbuildTimeout, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var parsedTimeout) &&
                                       parsedTimeout >= 1 && parsedTimeout <= 600_000
                 ? parsedTimeout
+                : (int?)null;
+            var obligationRlimit = int.TryParse(msbuildRlimit, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var parsedRlimit) &&
+                                   parsedRlimit >= 0
+                ? parsedRlimit
                 : (int?)null;
             globalOptions.TryGetValue("build_property.VerifiableRequireOneAnswer", out var msbuildRequireOneAnswer);
             var requireOneAnswer =
@@ -229,9 +235,26 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
                 {
                     var script = BuildQueryScript(ob);
                     var satEvals = SmtCounterexampleAnalyzer.BuildSatEvalExprs(ob.ResultSmtTerm, ob.GoalClauses);
-                    var result = obligationTimeoutMs is int customTimeout
-                        ? Z3SolverRunner.Execute(script, msbuildZ3Path, sourceTree?.FilePath, timeoutMs: customTimeout, satEvalExprs: satEvals)
-                        : Z3SolverRunner.Execute(script, msbuildZ3Path, sourceTree?.FilePath, satEvalExprs: satEvals);
+                    var span = ob.Location.GetMappedLineSpan();
+                    var symbolName = method.ContainingType is { } ct ? $"{ct.Name}.{method.Name}" : method.Name;
+                    var prevContext = Z3SolverRunner.CurrentCallContext.Value;
+                    Z3SolverRunner.CurrentCallContext.Value = new SolverCallContext(
+                        symbolName,
+                        ob.Kind,
+                        OneLine(ob.ContractText),
+                        span.Path ?? sourceTree?.FilePath ?? string.Empty,
+                        span.StartLinePosition.Line + 1);
+                    SmtQueryResult result;
+                    try
+                    {
+                        result = obligationTimeoutMs is int customTimeout
+                            ? Z3SolverRunner.Execute(script, msbuildZ3Path, sourceTree?.FilePath, timeoutMs: customTimeout, satEvalExprs: satEvals, rlimit: obligationRlimit, cacheDirectory: msbuildCacheDir)
+                            : Z3SolverRunner.Execute(script, msbuildZ3Path, sourceTree?.FilePath, satEvalExprs: satEvals, rlimit: obligationRlimit, cacheDirectory: msbuildCacheDir);
+                    }
+                    finally
+                    {
+                        Z3SolverRunner.CurrentCallContext.Value = prevContext;
+                    }
                     var verdict = ProofKernel.Decide(result.Status);
 
                     if (verdict == ObligationVerdict.Proved)
@@ -777,8 +800,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
         if (UndecidedPremiseChecks.ContainsKey(key)) return SmtStatus.Unknown;
 
         // The option sets a work budget only; it adds no assertion, so it cannot change sat or unsat.
-        var budgeted = $"(set-option :rlimit {PremiseCheckResourceLimit})\n" + script;
-        var status = Z3SolverRunner.Execute(budgeted, msbuildZ3Path, sourceFilePath, timeoutMs: PremiseCheckTimeoutMs).Status;
+        var status = Z3SolverRunner.Execute(script, msbuildZ3Path, sourceFilePath, timeoutMs: PremiseCheckTimeoutMs, rlimit: PremiseCheckResourceLimit).Status;
         if (status != SmtStatus.SolverUnavailable && VacuityKernel.CheckUndecided(status))
         {
             UndecidedPremiseChecks.TryAdd(key, 0);

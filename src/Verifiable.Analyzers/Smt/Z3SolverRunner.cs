@@ -19,28 +19,67 @@ internal sealed record SmtQueryResult(
     SmtStatus Status,
     string QueryHash,
     IReadOnlyDictionary<string, string> Model,
-    string? ErrorMessage);
+    string? ErrorMessage,
+    long RlimitCount = 0,
+    string? ReasonUnknown = null);
 
 internal sealed record SmtDetailedResult(
     SmtStatus Status,
     string QueryHash,
     IReadOnlyDictionary<string, string> Model,
     IReadOnlyList<string> UnsatCore,
-    string? ErrorMessage);
+    string? ErrorMessage,
+    long RlimitCount = 0,
+    string? ReasonUnknown = null);
+
+internal sealed record SolverCallContext(
+    string Symbol,
+    string Obligation,
+    string Contract,
+    string FilePath,
+    int Line);
+
+internal sealed record SolverProfileEntry(
+    string Symbol,
+    string Obligation,
+    string Contract,
+    string FilePath,
+    int Line,
+    string Status,
+    string Source,
+    long RlimitCount,
+    string? ReasonUnknown);
 
 internal static class Z3SolverRunner
 {
     private const string DoneSentinel = "__VERIFIABLE_DONE__";
+    private const string InfoSentinel = "__VERIFIABLE_INFO_DONE__";
 
     /// <summary>
-    /// The second try for a query that plain <c>(check-sat)</c> left undecided (issue #160). It gets half the query's
-    /// timeout and at least 500 ms. A fixed 500 ms was too little on a busy machine: the tactic needs about 0.1 s on an idle
-    /// one, and a loaded CI runner starved it past 500 ms.
+    /// Deterministic Z3 resource budget for an ordinary proof obligation (about 3–7 s of solver work), replacing
+    /// machine-speed-dependent wall-clock cutoffs so laptops and loaded CI runners produce the same verdict.
     /// </summary>
-    private static string RetryCheckSat(int timeoutMs) =>
-        $"(check-sat-using (try-for (then simplify solve-eqs smt) {RetryTimeoutMs(timeoutMs).ToString(System.Globalization.CultureInfo.InvariantCulture)}))";
+    internal const int DefaultRlimit = 15_000_000;
+
+    /// <summary>Deterministic Z3 resource budget for queries containing <c>str.in_re</c> regular-expression constraints.</summary>
+    internal const int RegexRlimit = 50_000_000;
+
+    private const int DefaultBackstopTimeoutMs = 30_000;
+    private const int RegexBackstopTimeoutMs = 60_000;
+
+    /// <summary>
+    /// The second try for a query that plain <c>(check-sat)</c> left undecided (issue #160). Under a deterministic
+    /// <c>:rlimit</c>, the tactic runs under half the query's resource budget; under an explicit wall-clock timeout
+    /// (with <c>rlimit == 0</c>), it uses <c>try-for</c> with half the timeout and at least 500 ms.
+    /// </summary>
+    private static string RetryCheckSat(int timeoutMs, int rlimit) =>
+        rlimit > 0
+            ? "(check-sat-using (then simplify solve-eqs smt))"
+            : $"(check-sat-using (try-for (then simplify solve-eqs smt) {RetryTimeoutMs(timeoutMs).ToString(System.Globalization.CultureInfo.InvariantCulture)}))";
 
     private static int RetryTimeoutMs(int timeoutMs) => Math.Max(500, timeoutMs / 2);
+
+    private static int RetryRlimit(int rlimit) => rlimit > 0 ? Math.Max(1_000_000, rlimit / 2) : 0;
 
     /// <summary>Whether a script converts between Ints and bit-vectors, which the int-blasting retry is for.</summary>
     internal static bool MixesIntsAndBitVectors(string scriptBody) =>
@@ -48,11 +87,10 @@ internal static class Z3SolverRunner
     private const string ModelSentinel = "__VERIFIABLE_MODEL_DONE__";
     private const string CoreSentinel = "__VERIFIABLE_CORE_DONE__";
     private const int DefaultTimeoutMs = 2500;
-
-    // Regular-expression constraints are much slower for Z3 than the rest (a Unicode `\d` is a union of 37 ranges), and a
-    // proof that takes about 2 s on a developer machine can run past 2.5 s on a shared CI runner. A longer limit
-    // only turns a spurious "unknown" into the real answer; it cannot make a refuted obligation look proved.
     private const int RegexTimeoutMs = 10000;
+
+    internal static readonly AsyncLocal<SolverCallContext?> CurrentCallContext = new();
+    internal static readonly AsyncLocal<ConcurrentQueue<SolverProfileEntry>?> ActiveProfile = new();
 
     private static readonly ConcurrentDictionary<string, SmtQueryResult> MemoryCache = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, SmtDetailedResult> DetailedMemoryCache = new(StringComparer.Ordinal);
@@ -220,7 +258,9 @@ internal static class Z3SolverRunner
         string? msbuildZ3Path = null,
         string? sourceFilePath = null,
         int timeoutMs = DefaultTimeoutMs,
-        IReadOnlyList<(string Key, string SmtExpr)>? satEvalExprs = null)
+        IReadOnlyList<(string Key, string SmtExpr)>? satEvalExprs = null,
+        int? rlimit = null,
+        string? cacheDirectory = null)
     {
         var z3Path = DiscoverZ3Path(msbuildZ3Path, sourceFilePath);
         if (z3Path is null)
@@ -228,38 +268,95 @@ internal static class Z3SolverRunner
             return new SmtQueryResult(SmtStatus.SolverUnavailable, string.Empty, new Dictionary<string, string>(), "Z3 binary not found.");
         }
 
-        if (timeoutMs == DefaultTimeoutMs && smtScriptBody.Contains("str.in_re", StringComparison.Ordinal))
-        {
-            timeoutMs = RegexTimeoutMs;
-        }
+        var (effectiveRlimit, effectiveTimeoutMs) = ResolveBudget(smtScriptBody, timeoutMs, rlimit);
 
         Interlocked.Increment(ref _queries);
-        var hashInput = BuildHashInput(Z3Identity(z3Path), string.Empty, timeoutMs, smtScriptBody, satEvalExprs);
+        var solverKey = SignedAnswerCache.HasPortableKeyConfigured() ? Z3ContentIdentity(z3Path) : Z3Identity(z3Path);
+        var hashInput = BuildHashInput(solverKey, string.Empty, effectiveTimeoutMs, smtScriptBody, satEvalExprs, effectiveRlimit);
         var hash = ComputeSha256(hashInput);
         if (MemoryCache.TryGetValue(hash, out var cached))
         {
             Interlocked.Increment(ref _memoryHits);
+            RecordProfile(cached, "memory");
             return cached;
         }
 
-        if (TryLoadDiskCache(hash, out var diskCached))
+        if (TryLoadDiskCache(hash, cacheDirectory, out var diskCached))
         {
             Interlocked.Increment(ref _diskHits);
             MemoryCache.TryAdd(hash, diskCached!);
+            RecordProfile(diskCached!, "disk");
             return diskCached!;
         }
 
         Interlocked.Increment(ref _solverRuns);
         var pool = PoolFor(z3Path);
-        var result = pool.RunQuery(smtScriptBody, hash, timeoutMs, satEvalExprs);
+        var result = pool.RunQuery(smtScriptBody, hash, effectiveTimeoutMs, satEvalExprs, effectiveRlimit);
+        RecordProfile(result, "solver");
 
         if (ProofKernel.IsCacheable(result.Status))
         {
             MemoryCache.TryAdd(hash, result);
-            TrySaveDiskCache(hash, result);
+            TrySaveDiskCache(hash, cacheDirectory, result);
         }
 
         return result;
+    }
+
+    internal static void ClearMemoryCachesForTesting()
+    {
+        MemoryCache.Clear();
+        DetailedMemoryCache.Clear();
+    }
+
+    private static void RecordProfile(SmtQueryResult result, string source)
+    {
+        if (ActiveProfile.Value is not { } queue || CurrentCallContext.Value is not { } ctx)
+        {
+            return;
+        }
+
+        queue.Enqueue(new SolverProfileEntry(
+            ctx.Symbol,
+            ctx.Obligation,
+            ctx.Contract,
+            ctx.FilePath,
+            ctx.Line,
+            result.Status.ToString().ToLowerInvariant(),
+            source,
+            result.RlimitCount,
+            result.ReasonUnknown));
+    }
+
+    internal static (int Rlimit, int TimeoutMs) ResolveBudget(string smtScriptBody, int timeoutMs, int? rlimit)
+    {
+        var isRegex = smtScriptBody.Contains("str.in_re", StringComparison.Ordinal);
+        if (rlimit is int explicitRlimit && explicitRlimit >= 0)
+        {
+            var backstop = timeoutMs == DefaultTimeoutMs && explicitRlimit > 0
+                ? (isRegex ? RegexBackstopTimeoutMs : DefaultBackstopTimeoutMs)
+                : timeoutMs;
+            return (explicitRlimit, backstop);
+        }
+
+        var envRlimitText = Environment.GetEnvironmentVariable("VERIFIABLE_Z3_RLIMIT");
+        if (int.TryParse(envRlimitText, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var envRlimit) &&
+            envRlimit >= 1)
+        {
+            var backstop = timeoutMs == DefaultTimeoutMs
+                ? (isRegex ? RegexBackstopTimeoutMs : DefaultBackstopTimeoutMs)
+                : timeoutMs;
+            return (envRlimit, backstop);
+        }
+
+        if (timeoutMs == DefaultTimeoutMs)
+        {
+            return isRegex
+                ? (RegexRlimit, RegexBackstopTimeoutMs)
+                : (DefaultRlimit, DefaultBackstopTimeoutMs);
+        }
+
+        return (0, timeoutMs);
     }
 
     public static SmtDetailedResult ExecuteWithUnsatCore(
@@ -267,7 +364,8 @@ internal static class Z3SolverRunner
         string? msbuildZ3Path = null,
         string? sourceFilePath = null,
         int timeoutMs = 5000,
-        IReadOnlyList<(string Key, string SmtExpr)>? satEvalExprs = null)
+        IReadOnlyList<(string Key, string SmtExpr)>? satEvalExprs = null,
+        int? rlimit = null)
     {
         var z3Path = DiscoverZ3Path(msbuildZ3Path, sourceFilePath);
         if (z3Path is null)
@@ -280,7 +378,10 @@ internal static class Z3SolverRunner
                 "Z3 binary not found.");
         }
 
-        var hashInput = BuildHashInput(Z3Identity(z3Path), "CORE", timeoutMs, smtScriptBody, satEvalExprs);
+        var effectiveRlimit = rlimit ?? (timeoutMs == 5000 ? DefaultRlimit : 0);
+        var effectiveTimeoutMs = effectiveRlimit > 0 && timeoutMs == 5000 ? DefaultBackstopTimeoutMs : timeoutMs;
+
+        var hashInput = BuildHashInput(Z3Identity(z3Path), "CORE", effectiveTimeoutMs, smtScriptBody, satEvalExprs, effectiveRlimit);
         var hash = ComputeSha256(hashInput);
         if (DetailedMemoryCache.TryGetValue(hash, out var cached))
         {
@@ -288,7 +389,7 @@ internal static class Z3SolverRunner
         }
 
         var pool = PoolFor(z3Path);
-        var result = pool.RunDetailedQuery(smtScriptBody, hash, timeoutMs, produceUnsatCore: true, satEvalExprs);
+        var result = pool.RunDetailedQuery(smtScriptBody, hash, effectiveTimeoutMs, produceUnsatCore: true, satEvalExprs, effectiveRlimit);
 
         if (ProofKernel.IsCacheable(result.Status))
         {
@@ -307,7 +408,8 @@ internal static class Z3SolverRunner
         string mode,
         int timeoutMs,
         string smtScriptBody,
-        IReadOnlyList<(string Key, string SmtExpr)>? satEvalExprs)
+        IReadOnlyList<(string Key, string SmtExpr)>? satEvalExprs,
+        int rlimit = 0)
     {
         var evals = new StringBuilder();
         if (satEvalExprs is not null)
@@ -318,28 +420,61 @@ internal static class Z3SolverRunner
             }
         }
 
+        var budget = rlimit > 0
+            ? $"rlimit={rlimit.ToString(System.Globalization.CultureInfo.InvariantCulture)};timeout={timeoutMs.ToString(System.Globalization.CultureInfo.InvariantCulture)}"
+            : timeoutMs.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
         return SolverPlumbingKernel.CacheKeyMaterial(
             solverIdentity,
             mode,
-            timeoutMs.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            budget,
             smtScriptBody,
             evals.ToString());
     }
 
-    private static readonly Lazy<SignedAnswerCache?> DiskCache =
-        new(() => SignedAnswerCache.Open(SignedAnswerCache.DefaultDirectory()));
+    private static readonly ConcurrentDictionary<string, SignedAnswerCache?> DiskCaches = new(StringComparer.Ordinal);
 
-    private static bool TryLoadDiskCache(string hash, out SmtQueryResult? result)
+    private static SignedAnswerCache? GetDiskCache(string? explicitDirectory)
     {
-        result = null;
-        return DiskCache.Value?.TryLoad(hash, out result) == true;
+        var dir = !string.IsNullOrWhiteSpace(explicitDirectory)
+            ? explicitDirectory!
+            : Environment.GetEnvironmentVariable("VERIFIABLE_CACHE_DIR") ?? string.Empty;
+        var secret = Environment.GetEnvironmentVariable("VERIFIABLE_CACHE_KEY") ?? string.Empty;
+        var cacheKey = dir + "|" + secret;
+        return DiskCaches.GetOrAdd(cacheKey, _ => SignedAnswerCache.OpenConfigured(explicitDirectory));
     }
 
-    private static void TrySaveDiskCache(string hash, SmtQueryResult result) =>
-        DiskCache.Value?.Save(hash, result);
+    private static bool TryLoadDiskCache(string hash, string? cacheDirectory, out SmtQueryResult? result)
+    {
+        result = null;
+        return GetDiskCache(cacheDirectory)?.TryLoad(hash, out result) == true;
+    }
+
+    private static void TrySaveDiskCache(string hash, string? cacheDirectory, SmtQueryResult result) =>
+        GetDiskCache(cacheDirectory)?.Save(hash, result);
 
     private static readonly System.Reflection.MethodInfo? ResolveLinkTargetMethod =
         typeof(File).GetMethod("ResolveLinkTarget", new[] { typeof(string), typeof(bool) });
+
+    /// <summary>
+    /// Host-independent content identity (SHA-256 of the Z3 executable and any dynamically loaded <c>libz3</c>),
+    /// used when <c>VERIFIABLE_CACHE_KEY</c> enables a portable CI cache shared across runner VMs.
+    /// </summary>
+    internal static string Z3ContentIdentity(string z3Path)
+    {
+        try
+        {
+            var target = ResolveLink(z3Path);
+            var info = new FileInfo(target);
+            var stamp = $"{target}|{info.Length}|{info.LastWriteTimeUtc.Ticks}";
+            var exeHash = LibraryHashes.GetOrAdd(stamp, _ => HashFile(target));
+            return $"z3-sha256:{exeHash}{DynamicLibraryContentHashes(z3Path, target)}";
+        }
+        catch
+        {
+            return $"unreadable|{UnreadableIdentityNonce}";
+        }
+    }
 
     /// <summary>
     /// Identifies the Z3 binary by its resolved path, size and timestamp, so replacing Z3 (directly or behind a
@@ -414,6 +549,52 @@ internal static class Z3SolverRunner
         }
 
         return sb.ToString();
+    }
+
+    private static string DynamicLibraryContentHashes(string z3Path, string target)
+    {
+        var folders = new List<string>();
+        void Add(string? f)
+        {
+            if (!string.IsNullOrWhiteSpace(f) && !folders.Contains(f!)) folders.Add(f!);
+        }
+
+        Add(Path.GetDirectoryName(Path.GetFullPath(z3Path)));
+        Add(Path.GetDirectoryName(target));
+        foreach (var variable in new[] { "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH" })
+        {
+            var value = Environment.GetEnvironmentVariable(variable);
+            if (string.IsNullOrEmpty(value)) continue;
+            foreach (var f in value!.Split(Path.PathSeparator)) Add(f.Trim());
+        }
+
+        var hashes = new List<string>();
+        foreach (var folder in folders)
+        {
+            string[] files;
+            try { files = Directory.GetFiles(folder, "libz3*"); }
+            catch { continue; }
+
+            Array.Sort(files, StringComparer.Ordinal);
+            foreach (var file in files)
+            {
+                var name = Path.GetFileName(file);
+                if (!(name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
+                    || name.EndsWith(".dylib", StringComparison.Ordinal)
+                    || name.Contains(".so", StringComparison.Ordinal)))
+                {
+                    continue;
+                }
+
+                var lib = ResolveLink(file);
+                var li = new FileInfo(lib);
+                var stamp = $"{lib}|{li.Length}|{li.LastWriteTimeUtc.Ticks}";
+                var hash = LibraryHashes.GetOrAdd(stamp, _ => HashFile(lib));
+                hashes.Add($"{name}:{hash}");
+            }
+        }
+
+        return hashes.Count == 0 ? string.Empty : "|libs:" + string.Join(",", hashes);
     }
 
     private static string HashFile(string path)
@@ -665,10 +846,17 @@ internal static class Z3SolverRunner
             string scriptBody,
             string hash,
             int timeoutMs,
-            IReadOnlyList<(string Key, string SmtExpr)>? satEvalExprs = null)
+            IReadOnlyList<(string Key, string SmtExpr)>? satEvalExprs = null,
+            int rlimit = 0)
         {
-            var detailed = RunDetailedQuery(scriptBody, hash, timeoutMs, produceUnsatCore: false, satEvalExprs);
-            return new SmtQueryResult(detailed.Status, detailed.QueryHash, detailed.Model, detailed.ErrorMessage);
+            var detailed = RunDetailedQuery(scriptBody, hash, timeoutMs, produceUnsatCore: false, satEvalExprs, rlimit);
+            return new SmtQueryResult(
+                detailed.Status,
+                detailed.QueryHash,
+                detailed.Model,
+                detailed.ErrorMessage,
+                detailed.RlimitCount,
+                detailed.ReasonUnknown);
         }
 
         /// <summary>
@@ -681,12 +869,13 @@ internal static class Z3SolverRunner
             string hash,
             int timeoutMs,
             bool produceUnsatCore,
-            IReadOnlyList<(string Key, string SmtExpr)>? satEvalExprs = null)
+            IReadOnlyList<(string Key, string SmtExpr)>? satEvalExprs = null,
+            int rlimit = 0)
         {
-            var result = RunDetailedQueryOnce(scriptBody, hash, timeoutMs, produceUnsatCore, satEvalExprs);
+            var result = RunDetailedQueryOnce(scriptBody, hash, timeoutMs, produceUnsatCore, satEvalExprs, rlimit);
             if (IsStall(result))
             {
-                result = RunDetailedQueryOnce(scriptBody, hash, timeoutMs, produceUnsatCore, satEvalExprs);
+                result = RunDetailedQueryOnce(scriptBody, hash, timeoutMs, produceUnsatCore, satEvalExprs, rlimit);
             }
 
             return result;
@@ -702,7 +891,8 @@ internal static class Z3SolverRunner
             string hash,
             int timeoutMs,
             bool produceUnsatCore,
-            IReadOnlyList<(string Key, string SmtExpr)>? satEvalExprs)
+            IReadOnlyList<(string Key, string SmtExpr)>? satEvalExprs,
+            int rlimit)
         {
             _semaphore.Wait();
             Z3Worker? worker = null;
@@ -715,7 +905,7 @@ internal static class Z3SolverRunner
                     worker = Z3Worker.Start(_z3Path);
                 }
 
-                return worker.ExecuteDetailed(scriptBody, hash, timeoutMs, produceUnsatCore, satEvalExprs, out recycle);
+                return worker.ExecuteDetailed(scriptBody, hash, timeoutMs, rlimit, produceUnsatCore, satEvalExprs, out recycle);
             }
             catch (Exception ex)
             {
@@ -807,25 +997,30 @@ internal static class Z3SolverRunner
             string scriptBody,
             string hash,
             int timeoutMs,
+            int rlimit,
             bool produceUnsatCore,
             IReadOnlyList<(string Key, string SmtExpr)>? satEvalExprs,
             out bool shouldRecycle)
         {
             shouldRecycle = false;
+            var collectStats = ActiveProfile.Value is not null;
 
             // Each sentinel carries a fresh nonce. A model value can never equal it, because nothing Z3 was
             // told mentions it, so a counterexample that prints a sentinel's base text cannot end a read early.
             var nonce = Guid.NewGuid().ToString("N");
             var doneSentinel = DoneSentinel + nonce;
+            var infoSentinel = InfoSentinel + nonce;
             var coreSentinel = CoreSentinel + nonce;
             var modelSentinel = ModelSentinel + nonce;
             var evalSentinel = EvalSentinel + nonce;
 
-            void WriteScript(int scriptTimeoutMs = 0, int bvSolver = 0)
+            void WriteScript(int scriptTimeoutMs = 0, int scriptRlimit = -1, int bvSolver = 0)
             {
                 _stdin.WriteLine("(reset)");
-                // The solver for bit-vectors outlives (reset), so every script names the one it uses.
+                // Both :smt.bv.solver and :rlimit outlive (reset) in Z3, so every script sets both explicitly.
+                var appliedRlimit = scriptRlimit >= 0 ? scriptRlimit : rlimit;
                 _stdin.WriteLine($"(set-option :smt.bv.solver {bvSolver.ToString(System.Globalization.CultureInfo.InvariantCulture)})");
+                _stdin.WriteLine($"(set-option :rlimit {appliedRlimit.ToString(System.Globalization.CultureInfo.InvariantCulture)})");
                 _stdin.WriteLine($"(set-option :timeout {(scriptTimeoutMs > 0 ? scriptTimeoutMs : timeoutMs).ToString(System.Globalization.CultureInfo.InvariantCulture)})");
                 _stdin.WriteLine("(set-option :model true)");
                 if (produceUnsatCore)
@@ -836,6 +1031,29 @@ internal static class Z3SolverRunner
             }
 
             var hardWaitMs = timeoutMs + (HardWaitExtraMsOverride ?? DefaultHardWaitExtraMs);
+
+            bool TryReadDiagnostics(bool includeReasonUnknown, out string? reason, out long rlimitSteps, out bool infoTimedOut)
+            {
+                reason = null;
+                rlimitSteps = 0;
+                if (includeReasonUnknown)
+                {
+                    _stdin.WriteLine("(get-info :reason-unknown)");
+                }
+                _stdin.WriteLine("(get-info :all-statistics)");
+                _stdin.WriteLine($"(echo \"{infoSentinel}\")");
+                _stdin.Flush();
+
+                var infoOut = ReadUntilSentinel(infoSentinel, hardWaitMs, out infoTimedOut);
+                if (infoTimedOut) return false;
+
+                if (includeReasonUnknown)
+                {
+                    reason = ParseReasonUnknown(infoOut);
+                }
+                rlimitSteps = ParseRlimitCount(infoOut);
+                return true;
+            }
 
             WriteScript();
             _stdin.WriteLine("(check-sat)");
@@ -850,20 +1068,22 @@ internal static class Z3SolverRunner
             }
 
             var status = ParseStatus(checkOutput, out var errorLine);
+            string? unknownReason = null;
+            long totalRlimit = 0;
 
-            // Z3's default strategy sometimes gives up (timeout or incomplete) on a query that a preprocessing tactic
-            // decides in milliseconds (issue #160). Only an undecided query pays for a second try, on a fresh solver
-            // (after a gave-up check the same solver is slow), so a decided query is unchanged. A definite answer from
-            // the tactic is as sound as any other; unknown stays unknown. Not with unsat cores: the tactic can name a
-            // different core, and the core is shown to users.
-            //
-            // A query that ties Ints to bit-vectors (bv2int, int2bv: a collection size under [CheckedArithmetic], #184) is
-            // one Z3's default bit-vector solver gives up on even when it is easy (i < n as vectors, n the vector of an Int
-            // count, so (bv2int i) < count). Its int-blasting solver (smt.bv.solver 2) decides those at once, so such a
-            // query gets that try before the tactic. As with the tactic, a definite answer is as sound as any other.
+            if (status == SmtStatus.Unknown || (collectStats && status is SmtStatus.Sat or SmtStatus.Unsat))
+            {
+                if (!TryReadDiagnostics(status == SmtStatus.Unknown, out unknownReason, out var stepCount, out var diagTimedOut))
+                {
+                    shouldRecycle = true;
+                    return Stalled(hash, hardWaitMs);
+                }
+                totalRlimit += stepCount;
+            }
+
             if (status == SmtStatus.Unknown && !produceUnsatCore && MixesIntsAndBitVectors(scriptBody))
             {
-                WriteScript(RetryTimeoutMs(timeoutMs), bvSolver: 2);
+                WriteScript(rlimit > 0 ? 0 : RetryTimeoutMs(timeoutMs), RetryRlimit(rlimit), bvSolver: 2);
                 _stdin.WriteLine("(check-sat)");
                 _stdin.WriteLine($"(echo \"{doneSentinel}\")");
                 _stdin.Flush();
@@ -876,17 +1096,28 @@ internal static class Z3SolverRunner
                 }
 
                 var bvStatus = ParseStatus(bvOutput, out var bvError);
+                if (collectStats || bvStatus == SmtStatus.Unknown)
+                {
+                    if (!TryReadDiagnostics(bvStatus == SmtStatus.Unknown, out var bvReason, out var bvSteps, out var bvDiagTimedOut))
+                    {
+                        shouldRecycle = true;
+                        return Stalled(hash, hardWaitMs);
+                    }
+                    totalRlimit += bvSteps;
+                    unknownReason ??= bvReason;
+                }
                 if (bvStatus == SmtStatus.Sat || bvStatus == SmtStatus.Unsat)
                 {
                     status = bvStatus;
                     errorLine = bvError;
+                    unknownReason = null;
                 }
             }
 
             if (status == SmtStatus.Unknown && !produceUnsatCore)
             {
-                WriteScript();
-                _stdin.WriteLine(RetryCheckSat(timeoutMs));
+                WriteScript(scriptRlimit: RetryRlimit(rlimit));
+                _stdin.WriteLine(RetryCheckSat(timeoutMs, rlimit));
                 _stdin.WriteLine($"(echo \"{doneSentinel}\")");
                 _stdin.Flush();
 
@@ -898,24 +1129,35 @@ internal static class Z3SolverRunner
                 }
 
                 var retryStatus = ParseStatus(retryOutput, out var retryError);
+                if (collectStats || retryStatus == SmtStatus.Unknown)
+                {
+                    if (!TryReadDiagnostics(retryStatus == SmtStatus.Unknown, out var retryReason, out var retrySteps, out var retryDiagTimedOut))
+                    {
+                        shouldRecycle = true;
+                        return Stalled(hash, hardWaitMs);
+                    }
+                    totalRlimit += retrySteps;
+                    unknownReason ??= retryReason;
+                }
                 if (retryStatus == SmtStatus.Sat || retryStatus == SmtStatus.Unsat)
                 {
                     status = retryStatus;
                     errorLine = retryError;
+                    unknownReason = null;
                 }
             }
 
             if (status == SmtStatus.Error)
             {
                 shouldRecycle = true;
-                return new SmtDetailedResult(SmtStatus.Error, hash, new Dictionary<string, string>(), Array.Empty<string>(), errorLine ?? "Z3 returned an error.");
+                return new SmtDetailedResult(SmtStatus.Error, hash, new Dictionary<string, string>(), Array.Empty<string>(), errorLine ?? "Z3 returned an error.", totalRlimit);
             }
 
             if (status == SmtStatus.Unsat)
             {
                 if (!produceUnsatCore)
                 {
-                    return new SmtDetailedResult(SmtStatus.Unsat, hash, new Dictionary<string, string>(), Array.Empty<string>(), null);
+                    return new SmtDetailedResult(SmtStatus.Unsat, hash, new Dictionary<string, string>(), Array.Empty<string>(), null, totalRlimit);
                 }
 
                 _stdin.WriteLine("(get-unsat-core)");
@@ -930,12 +1172,15 @@ internal static class Z3SolverRunner
                 }
 
                 var core = ParseUnsatCore(coreOutput);
-                return new SmtDetailedResult(SmtStatus.Unsat, hash, new Dictionary<string, string>(), core, null);
+                return new SmtDetailedResult(SmtStatus.Unsat, hash, new Dictionary<string, string>(), core, null, totalRlimit);
             }
 
             if (status != SmtStatus.Sat)
             {
-                return new SmtDetailedResult(status, hash, new Dictionary<string, string>(), Array.Empty<string>(), status == SmtStatus.Unknown ? "Z3 returned unknown." : null);
+                var unknownMsg = status == SmtStatus.Unknown
+                    ? FormatUnknownMessage(unknownReason, totalRlimit)
+                    : null;
+                return new SmtDetailedResult(status, hash, new Dictionary<string, string>(), Array.Empty<string>(), unknownMsg, totalRlimit, unknownReason);
             }
 
             _stdin.WriteLine("(get-model)");
@@ -976,7 +1221,75 @@ internal static class Z3SolverRunner
                 MergeEvaluatedValues(evalOutput, satEvalExprs, model);
             }
 
-            return new SmtDetailedResult(SmtStatus.Sat, hash, model, Array.Empty<string>(), null);
+            return new SmtDetailedResult(SmtStatus.Sat, hash, model, Array.Empty<string>(), null, totalRlimit);
+        }
+
+        private static string FormatUnknownMessage(string? reasonUnknown, long rlimitCount)
+        {
+            var hasReason = !string.IsNullOrWhiteSpace(reasonUnknown);
+            if (hasReason && rlimitCount > 0)
+            {
+                return $"Z3 stopped after {rlimitCount.ToString(System.Globalization.CultureInfo.InvariantCulture)} resource steps (reason: {reasonUnknown}).";
+            }
+            if (hasReason)
+            {
+                return $"Z3 returned unknown (reason: {reasonUnknown}).";
+            }
+            if (rlimitCount > 0)
+            {
+                return $"Z3 returned unknown after {rlimitCount.ToString(System.Globalization.CultureInfo.InvariantCulture)} resource steps.";
+            }
+            return "Z3 returned unknown.";
+        }
+
+        internal static string? ParseReasonUnknown(string infoOutput)
+        {
+            if (string.IsNullOrWhiteSpace(infoOutput)) return null;
+            const string tag = ":reason-unknown";
+            var idx = infoOutput.IndexOf(tag, StringComparison.Ordinal);
+            if (idx < 0) return null;
+
+            var pos = idx + tag.Length;
+            while (pos < infoOutput.Length && char.IsWhiteSpace(infoOutput[pos])) pos++;
+            if (pos >= infoOutput.Length) return null;
+
+            if (infoOutput[pos] == '"')
+            {
+                var endQuote = infoOutput.IndexOf('"', pos + 1);
+                if (endQuote > pos)
+                {
+                    return infoOutput.Substring(pos + 1, endQuote - pos - 1).Trim();
+                }
+            }
+            else if (infoOutput[pos] == '(')
+            {
+                var form = ReadBalancedForm(infoOutput, pos, out _);
+                if (!string.IsNullOrWhiteSpace(form)) return form!.Trim();
+            }
+            else
+            {
+                var end = pos;
+                while (end < infoOutput.Length && infoOutput[end] != ')' && !char.IsWhiteSpace(infoOutput[end])) end++;
+                if (end > pos) return infoOutput.Substring(pos, end - pos).Trim();
+            }
+
+            return null;
+        }
+
+        internal static long ParseRlimitCount(string infoOutput)
+        {
+            if (string.IsNullOrWhiteSpace(infoOutput)) return 0;
+            const string tag = ":rlimit-count";
+            var idx = infoOutput.IndexOf(tag, StringComparison.Ordinal);
+            if (idx < 0) return 0;
+
+            var pos = idx + tag.Length;
+            while (pos < infoOutput.Length && char.IsWhiteSpace(infoOutput[pos])) pos++;
+            var end = pos;
+            while (end < infoOutput.Length && char.IsDigit(infoOutput[end])) end++;
+            return end > pos && long.TryParse(infoOutput.Substring(pos, end - pos), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var val)
+                ? val
+                : 0;
         }
 
         /// <summary>

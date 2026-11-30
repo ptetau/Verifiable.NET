@@ -18,6 +18,8 @@
   <!-- Samples and tests reference the analyzer by project, not by package, so its build properties are exposed here. -->
   <ItemGroup Condition="!$([System.String]::Copy('$(MSBuildProjectDirectory)').Replace('\','/').Contains('/external/'))">
     <CompilerVisibleProperty Include="VerifiableRequireOneAnswer" />
+    <CompilerVisibleProperty Include="VerifiableZ3Rlimit" />
+    <CompilerVisibleProperty Include="VerifiableCacheDir" />
   </ItemGroup>
 
   <Import Project="$(MSBuildThisFileDirectory)src\Verifiable.Z3\build\Verifiable.Z3.props"
