@@ -28,63 +28,20 @@ internal static class StringIntrinsics
     // System.StringComparison.Ordinal == 4
     private const int StringComparisonOrdinal = 4;
 
-    public static bool IsTrustedStringMethod(IMethodSymbol method)
-    {
-        if (IsCharToString(method))
-        {
-            return true;
-        }
+    /// <summary>
+    /// Whether the manifest lists <paramref name="method"/>, a member of <c>string</c> or <c>char.ToString()</c>, for verified
+    /// code (#131). Its argument gate (a constant <c>StringComparison.Ordinal</c>) is not checked here: see
+    /// <see cref="IsTrustedStringInvocation"/>.
+    /// </summary>
+    public static bool IsTrustedStringMethod(IMethodSymbol method) =>
+        (IsCharToString(method) || method.ContainingType?.SpecialType == SpecialType.System_String) &&
+        Bcl.BclTrust.IsFrameworkMember(method) && Bcl.BclTrust.IsListed(method, Bcl.BclUse.Code);
 
-        if (method.ContainingType?.SpecialType != SpecialType.System_String)
-        {
-            return false;
-        }
-
-        if (method.IsStatic)
-        {
-            return method.Name switch
-            {
-                "IsNullOrEmpty" when method.Parameters.Length == 1 &&
-                    method.Parameters[0].Type.SpecialType == SpecialType.System_String => true,
-                "IsNullOrWhiteSpace" when method.Parameters.Length == 1 &&
-                    method.Parameters[0].Type.SpecialType == SpecialType.System_String => true,
-                "Join" => IsSupportedJoinOverload(method),
-                _ => false
-            };
-        }
-
-        return method.Name switch
-        {
-            "Trim" when method.Parameters.Length == 0 => true,
-            "Contains" => IsSupportedSearchOverload(method, allowCharWithComparison: true),
-            "StartsWith" => IsSupportedSearchOverload(method, allowCharWithComparison: false),
-            "EndsWith" => IsSupportedSearchOverload(method, allowCharWithComparison: false),
-            _ => false
-        };
-    }
-
-    public static bool IsTrustedStringInvocation(IInvocationOperation inv)
-    {
-        var method = inv.TargetMethod;
-        if (!IsTrustedStringMethod(method))
-        {
-            return false;
-        }
-
-        // If a StringComparison parameter is present, only compile-time Ordinal is culture-independent and supported.
-        foreach (var arg in inv.Arguments)
-        {
-            if (arg.Parameter?.Type.ToDisplayString() == "System.StringComparison")
-            {
-                if (!IsOrdinalComparison(arg.Value))
-                {
-                    return false;
-                }
-            }
-        }
-
-        return true;
-    }
+    /// <summary>A call of a <see cref="IsTrustedStringMethod"/> whose argument gate holds (a <c>StringComparison</c> argument is the constant <c>Ordinal</c>).</summary>
+    public static bool IsTrustedStringInvocation(IInvocationOperation inv, bool inSpecification = false) =>
+        (IsCharToString(inv.TargetMethod) || inv.TargetMethod.ContainingType?.SpecialType == SpecialType.System_String) &&
+        Bcl.BclTrust.IsFrameworkMember(inv.TargetMethod) &&
+        Bcl.BclTrust.IsTrusted(inv.TargetMethod, inSpecification ? Bcl.BclUse.Spec : Bcl.BclUse.Code, inv);
 
     public static StringIntrinsicKind Classify(IInvocationOperation inv, out string? error)
     {
