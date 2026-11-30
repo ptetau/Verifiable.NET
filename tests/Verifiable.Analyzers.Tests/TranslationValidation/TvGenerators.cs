@@ -307,8 +307,7 @@ internal static class TvGenerators
                     (from a in smaller
                      from e in smaller
                      from remainder in Gen.Element(new[] { false, true })
-                     // nint.DivRem is not trusted yet (#194): a native program divides with / and % instead.
-                     select scope.Native ? (TvExpr)new TvBin(remainder ? "%" : "/", a, e) : new TvDivRem(a, e, remainder), 1));
+                     select (TvExpr)new TvDivRem(a, e, remainder), 1));
                 if (scope.Nullables)
                 {
                     var nullable = Gen.Choose(
@@ -423,8 +422,7 @@ internal static class TvGenerators
         var equals = Gen.Choose(
             (from l in operand
              from r in operand
-             // nint.Equals(nint) is not trusted yet (#194): a native program compares with == instead.
-             select scope.Native ? (TvBool)new TvCmp("==", l, r) : new TvEquals(l, r), 2),
+             select (TvBool)new TvEquals(l, r), 2),
             (from narrow in Gen.Element(scope.T == TvType.Int ? IntNarrow : LongNarrow)
              from l in operand
              from r in operand

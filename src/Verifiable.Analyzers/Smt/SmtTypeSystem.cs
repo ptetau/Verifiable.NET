@@ -75,6 +75,11 @@ internal sealed class SmtTypeSystem
         if (type.SpecialType == SpecialType.System_Single)
             return Cache(type, SmtFloat.Single);
 
+        // System.Half is IEEE binary16 (#194): .NET computes each operation in float and rounds back, which gives the
+        // binary16 result rounded once (float has 24 >= 2 * 11 + 2 bits), and so Z3's own binary16 operations.
+        if (SmtFloat.IsHalfType(type))
+            return Cache(type, SmtFloat.Half);
+
         if (type.SpecialType == SpecialType.System_String)
             return Cache(type, "VerStr");
 
@@ -91,6 +96,10 @@ internal sealed class SmtTypeSystem
             return Cache(type, "Int");
 
         if (type.TypeKind == TypeKind.Enum)
+            return Cache(type, "Int");
+
+        // Int128 and UInt128 are Ints in their range, like uint and ulong (#194), whatever the arithmetic mode.
+        if (WideIntegers.Is(type))
             return Cache(type, "Int");
 
         var fullDisplay = type.OriginalDefinition.ToDisplayString();
@@ -392,6 +401,7 @@ internal sealed class SmtTypeSystem
             case "Real": return "0.0";
             case SmtFloat.Double: return SmtFloat.PositiveZero(SmtFloat.Double);
             case SmtFloat.Single: return SmtFloat.PositiveZero(SmtFloat.Single);
+            case SmtFloat.Half: return SmtFloat.PositiveZero(SmtFloat.Half);
             case "(_ BitVec 32)": return "(_ bv0 32)";
             case "(_ BitVec 64)": return "(_ bv0 64)";
             case "VerStr": return "str-null";

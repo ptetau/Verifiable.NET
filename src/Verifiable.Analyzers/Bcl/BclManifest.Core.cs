@@ -125,6 +125,8 @@ internal static partial class BclManifest
         E("M:System.Int16.Equals(System.Int16)", BclModel.StructEquality),
         E("M:System.Int32.Equals(System.Int32)", BclModel.StructEquality),
         E("M:System.Int64.Equals(System.Int64)", BclModel.StructEquality),
+        E("M:System.IntPtr.Equals(System.IntPtr)", BclModel.StructEquality),
+        E("M:System.UIntPtr.Equals(System.UIntPtr)", BclModel.StructEquality),
         E("M:System.SByte.Equals(System.SByte)", BclModel.StructEquality),
         E("M:System.TimeOnly.Equals(System.TimeOnly)", BclModel.StructEquality),
         E("M:System.UInt16.Equals(System.UInt16)", BclModel.StructEquality),

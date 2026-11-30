@@ -16,7 +16,7 @@ This file is generated from the manifest (`src/Verifiable.Analyzers/Bcl/BclManif
 VERIFIABLE_UPDATE_SNAPSHOTS=1 dotnet test tests/Verifiable.Analyzers.Tests -c Release --filter FullyQualifiedName~BclDocsTests
 ```
 
-The manifest lists 580 members.
+The manifest lists 798 members.
 
 ## System
 
@@ -253,11 +253,155 @@ The manifest lists 580 members.
 | `operator >(Guid, Guid)` <!-- M:System.Guid.op_GreaterThan(System.Guid,System.Guid) --> | code and specifications | nothing | none |
 | `operator >=(Guid, Guid)` <!-- M:System.Guid.op_GreaterThanOrEqual(System.Guid,System.Guid) --> | code and specifications | nothing | none |
 
+### Half
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `CompareTo(Half)` <!-- M:System.Half.CompareTo(System.Half) --> | code and specifications | nothing | none |
+| `Equals(Half)` <!-- M:System.Half.Equals(System.Half) --> | code and specifications | nothing | none |
+| `checked explicit operator Int128(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.Int128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator UInt128(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.UInt128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator byte(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.Byte --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator char(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.Char --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator int(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.Int32 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator long(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.Int64 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator nint(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.IntPtr --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator nuint(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.UIntPtr --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator sbyte(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.SByte --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator short(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.Int16 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator uint(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.UInt32 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator ulong(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.UInt64 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator ushort(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.UInt16 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `explicit operator Half(char)` <!-- M:System.Half.op_Explicit(System.Char)~System.Half --> | code and specifications | nothing | none |
+| `explicit operator Half(decimal)` <!-- M:System.Half.op_Explicit(System.Decimal)~System.Half --> | code and specifications | nothing | none |
+| `explicit operator Half(double)` <!-- M:System.Half.op_Explicit(System.Double)~System.Half --> | code and specifications | nothing | none |
+| `explicit operator Half(float)` <!-- M:System.Half.op_Explicit(System.Single)~System.Half --> | code and specifications | nothing | none |
+| `explicit operator Half(int)` <!-- M:System.Half.op_Explicit(System.Int32)~System.Half --> | code and specifications | nothing | none |
+| `explicit operator Half(long)` <!-- M:System.Half.op_Explicit(System.Int64)~System.Half --> | code and specifications | nothing | none |
+| `explicit operator Half(nint)` <!-- M:System.Half.op_Explicit(System.IntPtr)~System.Half --> | code and specifications | nothing | none |
+| `explicit operator Half(nuint)` <!-- M:System.Half.op_Explicit(System.UIntPtr)~System.Half --> | code and specifications | nothing | none |
+| `explicit operator Half(short)` <!-- M:System.Half.op_Explicit(System.Int16)~System.Half --> | code and specifications | nothing | none |
+| `explicit operator Half(uint)` <!-- M:System.Half.op_Explicit(System.UInt32)~System.Half --> | code and specifications | nothing | none |
+| `explicit operator Half(ulong)` <!-- M:System.Half.op_Explicit(System.UInt64)~System.Half --> | code and specifications | nothing | none |
+| `explicit operator Half(ushort)` <!-- M:System.Half.op_Explicit(System.UInt16)~System.Half --> | code and specifications | nothing | none |
+| `explicit operator Int128(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.Int128 --> | code and specifications | nothing | none |
+| `explicit operator UInt128(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.UInt128 --> | code and specifications | nothing | none |
+| `explicit operator byte(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.Byte --> | code and specifications | nothing | none |
+| `explicit operator char(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.Char --> | code and specifications | nothing | none |
+| `explicit operator decimal(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.Decimal --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `explicit operator double(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.Double --> | code and specifications | nothing | none |
+| `explicit operator float(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.Single --> | code and specifications | nothing | none |
+| `explicit operator int(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.Int32 --> | code and specifications | nothing | none |
+| `explicit operator long(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.Int64 --> | code and specifications | nothing | none |
+| `explicit operator nint(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.IntPtr --> | code and specifications | nothing | none |
+| `explicit operator nuint(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.UIntPtr --> | code and specifications | nothing | none |
+| `explicit operator sbyte(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.SByte --> | code and specifications | nothing | none |
+| `explicit operator short(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.Int16 --> | code and specifications | nothing | none |
+| `explicit operator uint(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.UInt32 --> | code and specifications | nothing | none |
+| `explicit operator ulong(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.UInt64 --> | code and specifications | nothing | none |
+| `explicit operator ushort(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.UInt16 --> | code and specifications | nothing | none |
+| `implicit operator Half(byte)` <!-- M:System.Half.op_Implicit(System.Byte)~System.Half --> | code and specifications | nothing | none |
+| `implicit operator Half(sbyte)` <!-- M:System.Half.op_Implicit(System.SByte)~System.Half --> | code and specifications | nothing | none |
+| `operator !=(Half, Half)` <!-- M:System.Half.op_Inequality(System.Half,System.Half) --> | code and specifications | nothing | none |
+| `operator %(Half, Half)` <!-- M:System.Half.op_Modulus(System.Half,System.Half) --> | code and specifications | nothing | none |
+| `operator *(Half, Half)` <!-- M:System.Half.op_Multiply(System.Half,System.Half) --> | code and specifications | nothing | none |
+| `operator +(Half)` <!-- M:System.Half.op_UnaryPlus(System.Half) --> | code and specifications | nothing | none |
+| `operator +(Half, Half)` <!-- M:System.Half.op_Addition(System.Half,System.Half) --> | code and specifications | nothing | none |
+| `operator ++(Half)` <!-- M:System.Half.op_Increment(System.Half) --> | code and specifications | nothing | none |
+| `operator -(Half)` <!-- M:System.Half.op_UnaryNegation(System.Half) --> | code and specifications | nothing | none |
+| `operator -(Half, Half)` <!-- M:System.Half.op_Subtraction(System.Half,System.Half) --> | code and specifications | nothing | none |
+| `operator --(Half)` <!-- M:System.Half.op_Decrement(System.Half) --> | code and specifications | nothing | none |
+| `operator /(Half, Half)` <!-- M:System.Half.op_Division(System.Half,System.Half) --> | code and specifications | nothing | none |
+| `operator <(Half, Half)` <!-- M:System.Half.op_LessThan(System.Half,System.Half) --> | code and specifications | nothing | none |
+| `operator <=(Half, Half)` <!-- M:System.Half.op_LessThanOrEqual(System.Half,System.Half) --> | code and specifications | nothing | none |
+| `operator ==(Half, Half)` <!-- M:System.Half.op_Equality(System.Half,System.Half) --> | code and specifications | nothing | none |
+| `operator >(Half, Half)` <!-- M:System.Half.op_GreaterThan(System.Half,System.Half) --> | code and specifications | nothing | none |
+| `operator >=(Half, Half)` <!-- M:System.Half.op_GreaterThanOrEqual(System.Half,System.Half) --> | code and specifications | nothing | none |
+
 ### IEquatable<T>
 
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
 | `Equals(T)` <!-- M:System.IEquatable`1.Equals(`0) --> | code and specifications | nothing | none |
+
+### Int128
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Equals(Int128)` <!-- M:System.Int128.Equals(System.Int128) --> | code and specifications | nothing | none |
+| `MaxValue` <!-- P:System.Int128.MaxValue --> | code and specifications | nothing | none |
+| `MinValue` <!-- P:System.Int128.MinValue --> | code and specifications | nothing | none |
+| `NegativeOne` <!-- P:System.Int128.NegativeOne --> | code and specifications | nothing | none |
+| `One` <!-- P:System.Int128.One --> | code and specifications | nothing | none |
+| `Zero` <!-- P:System.Int128.Zero --> | code and specifications | nothing | none |
+| `checked explicit operator Int128(double)` <!-- M:System.Int128.op_CheckedExplicit(System.Double)~System.Int128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator Int128(float)` <!-- M:System.Int128.op_CheckedExplicit(System.Single)~System.Int128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator UInt128(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.UInt128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator byte(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.Byte --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator char(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.Char --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator int(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.Int32 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator long(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.Int64 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator nint(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.IntPtr --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator nuint(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.UIntPtr --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator sbyte(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.SByte --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator short(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.Int16 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator uint(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.UInt32 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator ulong(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.UInt64 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator ushort(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.UInt16 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `explicit operator Half(Int128)` <!-- M:System.Int128.op_Explicit(System.Int128)~System.Half --> | code and specifications | nothing | none |
+| `explicit operator Int128(decimal)` <!-- M:System.Int128.op_Explicit(System.Decimal)~System.Int128 --> | code and specifications | nothing | none |
+| `explicit operator Int128(double)` <!-- M:System.Int128.op_Explicit(System.Double)~System.Int128 --> | code and specifications | nothing | none |
+| `explicit operator Int128(float)` <!-- M:System.Int128.op_Explicit(System.Single)~System.Int128 --> | code and specifications | nothing | none |
+| `explicit operator UInt128(Int128)` <!-- M:System.Int128.op_Explicit(System.Int128)~System.UInt128 --> | code and specifications | nothing | none |
+| `explicit operator byte(Int128)` <!-- M:System.Int128.op_Explicit(System.Int128)~System.Byte --> | code and specifications | nothing | none |
+| `explicit operator char(Int128)` <!-- M:System.Int128.op_Explicit(System.Int128)~System.Char --> | code and specifications | nothing | none |
+| `explicit operator decimal(Int128)` <!-- M:System.Int128.op_Explicit(System.Int128)~System.Decimal --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `explicit operator double(Int128)` <!-- M:System.Int128.op_Explicit(System.Int128)~System.Double --> | code and specifications | nothing | none |
+| `explicit operator float(Int128)` <!-- M:System.Int128.op_Explicit(System.Int128)~System.Single --> | code and specifications | nothing | none |
+| `explicit operator int(Int128)` <!-- M:System.Int128.op_Explicit(System.Int128)~System.Int32 --> | code and specifications | nothing | none |
+| `explicit operator long(Int128)` <!-- M:System.Int128.op_Explicit(System.Int128)~System.Int64 --> | code and specifications | nothing | none |
+| `explicit operator nint(Int128)` <!-- M:System.Int128.op_Explicit(System.Int128)~System.IntPtr --> | code and specifications | nothing | none |
+| `explicit operator nuint(Int128)` <!-- M:System.Int128.op_Explicit(System.Int128)~System.UIntPtr --> | code and specifications | nothing | none |
+| `explicit operator sbyte(Int128)` <!-- M:System.Int128.op_Explicit(System.Int128)~System.SByte --> | code and specifications | nothing | none |
+| `explicit operator short(Int128)` <!-- M:System.Int128.op_Explicit(System.Int128)~System.Int16 --> | code and specifications | nothing | none |
+| `explicit operator uint(Int128)` <!-- M:System.Int128.op_Explicit(System.Int128)~System.UInt32 --> | code and specifications | nothing | none |
+| `explicit operator ulong(Int128)` <!-- M:System.Int128.op_Explicit(System.Int128)~System.UInt64 --> | code and specifications | nothing | none |
+| `explicit operator ushort(Int128)` <!-- M:System.Int128.op_Explicit(System.Int128)~System.UInt16 --> | code and specifications | nothing | none |
+| `implicit operator Int128(byte)` <!-- M:System.Int128.op_Implicit(System.Byte)~System.Int128 --> | code and specifications | nothing | none |
+| `implicit operator Int128(char)` <!-- M:System.Int128.op_Implicit(System.Char)~System.Int128 --> | code and specifications | nothing | none |
+| `implicit operator Int128(int)` <!-- M:System.Int128.op_Implicit(System.Int32)~System.Int128 --> | code and specifications | nothing | none |
+| `implicit operator Int128(long)` <!-- M:System.Int128.op_Implicit(System.Int64)~System.Int128 --> | code and specifications | nothing | none |
+| `implicit operator Int128(nint)` <!-- M:System.Int128.op_Implicit(System.IntPtr)~System.Int128 --> | code and specifications | nothing | none |
+| `implicit operator Int128(nuint)` <!-- M:System.Int128.op_Implicit(System.UIntPtr)~System.Int128 --> | code and specifications | nothing | none |
+| `implicit operator Int128(sbyte)` <!-- M:System.Int128.op_Implicit(System.SByte)~System.Int128 --> | code and specifications | nothing | none |
+| `implicit operator Int128(short)` <!-- M:System.Int128.op_Implicit(System.Int16)~System.Int128 --> | code and specifications | nothing | none |
+| `implicit operator Int128(uint)` <!-- M:System.Int128.op_Implicit(System.UInt32)~System.Int128 --> | code and specifications | nothing | none |
+| `implicit operator Int128(ulong)` <!-- M:System.Int128.op_Implicit(System.UInt64)~System.Int128 --> | code and specifications | nothing | none |
+| `implicit operator Int128(ushort)` <!-- M:System.Int128.op_Implicit(System.UInt16)~System.Int128 --> | code and specifications | nothing | none |
+| `op_CheckedDecrement(Int128)` <!-- M:System.Int128.op_CheckedDecrement(System.Int128) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `op_CheckedIncrement(Int128)` <!-- M:System.Int128.op_CheckedIncrement(System.Int128) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `operator !=(Int128, Int128)` <!-- M:System.Int128.op_Inequality(System.Int128,System.Int128) --> | code and specifications | nothing | none |
+| `operator %(Int128, Int128)` <!-- M:System.Int128.op_Modulus(System.Int128,System.Int128) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero<br>`SystemException`: the divisor must not be zero<br>`OverflowException`: the result must fit in its type | none |
+| `operator &(Int128, Int128)` <!-- M:System.Int128.op_BitwiseAnd(System.Int128,System.Int128) --> | code and specifications | nothing | none |
+| `operator *(Int128, Int128)` <!-- M:System.Int128.op_Multiply(System.Int128,System.Int128) --> | code and specifications | nothing | none |
+| `operator +(Int128)` <!-- M:System.Int128.op_UnaryPlus(System.Int128) --> | code and specifications | nothing | none |
+| `operator +(Int128, Int128)` <!-- M:System.Int128.op_Addition(System.Int128,System.Int128) --> | code and specifications | nothing | none |
+| `operator ++(Int128)` <!-- M:System.Int128.op_Increment(System.Int128) --> | code and specifications | nothing | none |
+| `operator -(Int128)` <!-- M:System.Int128.op_UnaryNegation(System.Int128) --> | code and specifications | nothing | none |
+| `operator -(Int128, Int128)` <!-- M:System.Int128.op_Subtraction(System.Int128,System.Int128) --> | code and specifications | nothing | none |
+| `operator --(Int128)` <!-- M:System.Int128.op_Decrement(System.Int128) --> | code and specifications | nothing | none |
+| `operator /(Int128, Int128)` <!-- M:System.Int128.op_Division(System.Int128,System.Int128) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero<br>`SystemException`: the divisor must not be zero<br>`OverflowException`: the result must fit in its type | none |
+| `operator <(Int128, Int128)` <!-- M:System.Int128.op_LessThan(System.Int128,System.Int128) --> | code and specifications | nothing | none |
+| `operator <=(Int128, Int128)` <!-- M:System.Int128.op_LessThanOrEqual(System.Int128,System.Int128) --> | code and specifications | nothing | none |
+| `operator ==(Int128, Int128)` <!-- M:System.Int128.op_Equality(System.Int128,System.Int128) --> | code and specifications | nothing | none |
+| `operator >(Int128, Int128)` <!-- M:System.Int128.op_GreaterThan(System.Int128,System.Int128) --> | code and specifications | nothing | none |
+| `operator >=(Int128, Int128)` <!-- M:System.Int128.op_GreaterThanOrEqual(System.Int128,System.Int128) --> | code and specifications | nothing | none |
+| `operator \|(Int128, Int128)` <!-- M:System.Int128.op_BitwiseOr(System.Int128,System.Int128) --> | code and specifications | nothing | none |
+| `operator checked *(Int128, Int128)` <!-- M:System.Int128.op_CheckedMultiply(System.Int128,System.Int128) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `operator checked +(Int128, Int128)` <!-- M:System.Int128.op_CheckedAddition(System.Int128,System.Int128) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `operator checked -(Int128)` <!-- M:System.Int128.op_CheckedUnaryNegation(System.Int128) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `operator checked -(Int128, Int128)` <!-- M:System.Int128.op_CheckedSubtraction(System.Int128,System.Int128) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `operator checked /(Int128, Int128)` <!-- M:System.Int128.op_CheckedDivision(System.Int128,System.Int128) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero<br>`SystemException`: the divisor must not be zero<br>`OverflowException`: the result must fit in its type | none |
 
 ### Int16
 
@@ -296,6 +440,8 @@ The manifest lists 580 members.
 
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
+| `DivRem(nint, nint)` <!-- M:System.IntPtr.DivRem(System.IntPtr,System.IntPtr) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero<br>`OverflowException`: the result must fit in its type | none |
+| `Equals(nint)` <!-- M:System.IntPtr.Equals(System.IntPtr) --> | code and specifications | nothing | none |
 | `MaxValue` <!-- P:System.IntPtr.MaxValue --> | code and specifications | nothing | none |
 | `MinValue` <!-- P:System.IntPtr.MinValue --> | code and specifications | nothing | none |
 | `Size` <!-- P:System.IntPtr.Size --> | code and specifications | nothing | none |
@@ -332,6 +478,8 @@ The manifest lists 580 members.
 | `DivRem(int, int, out int)` <!-- M:System.Math.DivRem(System.Int32,System.Int32,System.Int32@) --> | code only | `DivideByZeroException`: the divisor must not be zero<br>`OverflowException`: the result must fit in its type | The out argument must be a local variable or discard |
 | `DivRem(long, long)` <!-- M:System.Math.DivRem(System.Int64,System.Int64) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero<br>`OverflowException`: the result must fit in its type | none |
 | `DivRem(long, long, out long)` <!-- M:System.Math.DivRem(System.Int64,System.Int64,System.Int64@) --> | code only | `DivideByZeroException`: the divisor must not be zero<br>`OverflowException`: the result must fit in its type | The out argument must be a local variable or discard |
+| `DivRem(nint, nint)` <!-- M:System.Math.DivRem(System.IntPtr,System.IntPtr) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero<br>`OverflowException`: the result must fit in its type | none |
+| `DivRem(nuint, nuint)` <!-- M:System.Math.DivRem(System.UIntPtr,System.UIntPtr) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero | none |
 | `DivRem(sbyte, sbyte)` <!-- M:System.Math.DivRem(System.SByte,System.SByte) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero | none |
 | `DivRem(short, short)` <!-- M:System.Math.DivRem(System.Int16,System.Int16) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero | none |
 | `DivRem(uint, uint)` <!-- M:System.Math.DivRem(System.UInt32,System.UInt32) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero | none |
@@ -550,6 +698,89 @@ The manifest lists 580 members.
 | `operator >(TimeSpan, TimeSpan)` <!-- M:System.TimeSpan.op_GreaterThan(System.TimeSpan,System.TimeSpan) --> | code and specifications | nothing | none |
 | `operator >=(TimeSpan, TimeSpan)` <!-- M:System.TimeSpan.op_GreaterThanOrEqual(System.TimeSpan,System.TimeSpan) --> | code and specifications | nothing | none |
 
+### UInt128
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Equals(UInt128)` <!-- M:System.UInt128.Equals(System.UInt128) --> | code and specifications | nothing | none |
+| `MaxValue` <!-- P:System.UInt128.MaxValue --> | code and specifications | nothing | none |
+| `MinValue` <!-- P:System.UInt128.MinValue --> | code and specifications | nothing | none |
+| `One` <!-- P:System.UInt128.One --> | code and specifications | nothing | none |
+| `Zero` <!-- P:System.UInt128.Zero --> | code and specifications | nothing | none |
+| `checked explicit operator Int128(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.Int128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator UInt128(double)` <!-- M:System.UInt128.op_CheckedExplicit(System.Double)~System.UInt128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator UInt128(float)` <!-- M:System.UInt128.op_CheckedExplicit(System.Single)~System.UInt128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator UInt128(int)` <!-- M:System.UInt128.op_CheckedExplicit(System.Int32)~System.UInt128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator UInt128(long)` <!-- M:System.UInt128.op_CheckedExplicit(System.Int64)~System.UInt128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator UInt128(nint)` <!-- M:System.UInt128.op_CheckedExplicit(System.IntPtr)~System.UInt128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator UInt128(sbyte)` <!-- M:System.UInt128.op_CheckedExplicit(System.SByte)~System.UInt128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator UInt128(short)` <!-- M:System.UInt128.op_CheckedExplicit(System.Int16)~System.UInt128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator byte(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.Byte --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator char(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.Char --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator int(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.Int32 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator long(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.Int64 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator nint(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.IntPtr --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator nuint(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.UIntPtr --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator sbyte(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.SByte --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator short(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.Int16 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator uint(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.UInt32 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator ulong(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.UInt64 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator ushort(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.UInt16 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `explicit operator Half(UInt128)` <!-- M:System.UInt128.op_Explicit(System.UInt128)~System.Half --> | code and specifications | nothing | none |
+| `explicit operator Int128(UInt128)` <!-- M:System.UInt128.op_Explicit(System.UInt128)~System.Int128 --> | code and specifications | nothing | none |
+| `explicit operator UInt128(decimal)` <!-- M:System.UInt128.op_Explicit(System.Decimal)~System.UInt128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `explicit operator UInt128(double)` <!-- M:System.UInt128.op_Explicit(System.Double)~System.UInt128 --> | code and specifications | nothing | none |
+| `explicit operator UInt128(float)` <!-- M:System.UInt128.op_Explicit(System.Single)~System.UInt128 --> | code and specifications | nothing | none |
+| `explicit operator UInt128(int)` <!-- M:System.UInt128.op_Explicit(System.Int32)~System.UInt128 --> | code and specifications | nothing | none |
+| `explicit operator UInt128(long)` <!-- M:System.UInt128.op_Explicit(System.Int64)~System.UInt128 --> | code and specifications | nothing | none |
+| `explicit operator UInt128(nint)` <!-- M:System.UInt128.op_Explicit(System.IntPtr)~System.UInt128 --> | code and specifications | nothing | none |
+| `explicit operator UInt128(sbyte)` <!-- M:System.UInt128.op_Explicit(System.SByte)~System.UInt128 --> | code and specifications | nothing | none |
+| `explicit operator UInt128(short)` <!-- M:System.UInt128.op_Explicit(System.Int16)~System.UInt128 --> | code and specifications | nothing | none |
+| `explicit operator byte(UInt128)` <!-- M:System.UInt128.op_Explicit(System.UInt128)~System.Byte --> | code and specifications | nothing | none |
+| `explicit operator char(UInt128)` <!-- M:System.UInt128.op_Explicit(System.UInt128)~System.Char --> | code and specifications | nothing | none |
+| `explicit operator decimal(UInt128)` <!-- M:System.UInt128.op_Explicit(System.UInt128)~System.Decimal --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `explicit operator double(UInt128)` <!-- M:System.UInt128.op_Explicit(System.UInt128)~System.Double --> | code and specifications | nothing | none |
+| `explicit operator float(UInt128)` <!-- M:System.UInt128.op_Explicit(System.UInt128)~System.Single --> | code and specifications | nothing | none |
+| `explicit operator int(UInt128)` <!-- M:System.UInt128.op_Explicit(System.UInt128)~System.Int32 --> | code and specifications | nothing | none |
+| `explicit operator long(UInt128)` <!-- M:System.UInt128.op_Explicit(System.UInt128)~System.Int64 --> | code and specifications | nothing | none |
+| `explicit operator nint(UInt128)` <!-- M:System.UInt128.op_Explicit(System.UInt128)~System.IntPtr --> | code and specifications | nothing | none |
+| `explicit operator nuint(UInt128)` <!-- M:System.UInt128.op_Explicit(System.UInt128)~System.UIntPtr --> | code and specifications | nothing | none |
+| `explicit operator sbyte(UInt128)` <!-- M:System.UInt128.op_Explicit(System.UInt128)~System.SByte --> | code and specifications | nothing | none |
+| `explicit operator short(UInt128)` <!-- M:System.UInt128.op_Explicit(System.UInt128)~System.Int16 --> | code and specifications | nothing | none |
+| `explicit operator uint(UInt128)` <!-- M:System.UInt128.op_Explicit(System.UInt128)~System.UInt32 --> | code and specifications | nothing | none |
+| `explicit operator ulong(UInt128)` <!-- M:System.UInt128.op_Explicit(System.UInt128)~System.UInt64 --> | code and specifications | nothing | none |
+| `explicit operator ushort(UInt128)` <!-- M:System.UInt128.op_Explicit(System.UInt128)~System.UInt16 --> | code and specifications | nothing | none |
+| `implicit operator UInt128(byte)` <!-- M:System.UInt128.op_Implicit(System.Byte)~System.UInt128 --> | code and specifications | nothing | none |
+| `implicit operator UInt128(char)` <!-- M:System.UInt128.op_Implicit(System.Char)~System.UInt128 --> | code and specifications | nothing | none |
+| `implicit operator UInt128(nuint)` <!-- M:System.UInt128.op_Implicit(System.UIntPtr)~System.UInt128 --> | code and specifications | nothing | none |
+| `implicit operator UInt128(uint)` <!-- M:System.UInt128.op_Implicit(System.UInt32)~System.UInt128 --> | code and specifications | nothing | none |
+| `implicit operator UInt128(ulong)` <!-- M:System.UInt128.op_Implicit(System.UInt64)~System.UInt128 --> | code and specifications | nothing | none |
+| `implicit operator UInt128(ushort)` <!-- M:System.UInt128.op_Implicit(System.UInt16)~System.UInt128 --> | code and specifications | nothing | none |
+| `op_CheckedDecrement(UInt128)` <!-- M:System.UInt128.op_CheckedDecrement(System.UInt128) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `op_CheckedIncrement(UInt128)` <!-- M:System.UInt128.op_CheckedIncrement(System.UInt128) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `operator !=(UInt128, UInt128)` <!-- M:System.UInt128.op_Inequality(System.UInt128,System.UInt128) --> | code and specifications | nothing | none |
+| `operator %(UInt128, UInt128)` <!-- M:System.UInt128.op_Modulus(System.UInt128,System.UInt128) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero<br>`SystemException`: the divisor must not be zero | none |
+| `operator &(UInt128, UInt128)` <!-- M:System.UInt128.op_BitwiseAnd(System.UInt128,System.UInt128) --> | code and specifications | nothing | none |
+| `operator *(UInt128, UInt128)` <!-- M:System.UInt128.op_Multiply(System.UInt128,System.UInt128) --> | code and specifications | nothing | none |
+| `operator +(UInt128)` <!-- M:System.UInt128.op_UnaryPlus(System.UInt128) --> | code and specifications | nothing | none |
+| `operator +(UInt128, UInt128)` <!-- M:System.UInt128.op_Addition(System.UInt128,System.UInt128) --> | code and specifications | nothing | none |
+| `operator ++(UInt128)` <!-- M:System.UInt128.op_Increment(System.UInt128) --> | code and specifications | nothing | none |
+| `operator -(UInt128)` <!-- M:System.UInt128.op_UnaryNegation(System.UInt128) --> | code and specifications | nothing | none |
+| `operator -(UInt128, UInt128)` <!-- M:System.UInt128.op_Subtraction(System.UInt128,System.UInt128) --> | code and specifications | nothing | none |
+| `operator --(UInt128)` <!-- M:System.UInt128.op_Decrement(System.UInt128) --> | code and specifications | nothing | none |
+| `operator /(UInt128, UInt128)` <!-- M:System.UInt128.op_Division(System.UInt128,System.UInt128) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero<br>`SystemException`: the divisor must not be zero | none |
+| `operator <(UInt128, UInt128)` <!-- M:System.UInt128.op_LessThan(System.UInt128,System.UInt128) --> | code and specifications | nothing | none |
+| `operator <=(UInt128, UInt128)` <!-- M:System.UInt128.op_LessThanOrEqual(System.UInt128,System.UInt128) --> | code and specifications | nothing | none |
+| `operator ==(UInt128, UInt128)` <!-- M:System.UInt128.op_Equality(System.UInt128,System.UInt128) --> | code and specifications | nothing | none |
+| `operator >(UInt128, UInt128)` <!-- M:System.UInt128.op_GreaterThan(System.UInt128,System.UInt128) --> | code and specifications | nothing | none |
+| `operator >=(UInt128, UInt128)` <!-- M:System.UInt128.op_GreaterThanOrEqual(System.UInt128,System.UInt128) --> | code and specifications | nothing | none |
+| `operator \|(UInt128, UInt128)` <!-- M:System.UInt128.op_BitwiseOr(System.UInt128,System.UInt128) --> | code and specifications | nothing | none |
+| `operator checked *(UInt128, UInt128)` <!-- M:System.UInt128.op_CheckedMultiply(System.UInt128,System.UInt128) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `operator checked +(UInt128, UInt128)` <!-- M:System.UInt128.op_CheckedAddition(System.UInt128,System.UInt128) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `operator checked -(UInt128)` <!-- M:System.UInt128.op_CheckedUnaryNegation(System.UInt128) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `operator checked -(UInt128, UInt128)` <!-- M:System.UInt128.op_CheckedSubtraction(System.UInt128,System.UInt128) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `operator checked /(UInt128, UInt128)` <!-- M:System.UInt128.op_CheckedDivision(System.UInt128,System.UInt128) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero<br>`SystemException`: the divisor must not be zero | none |
+
 ### UInt16
 
 | Member | Where | Can throw | Condition |
@@ -583,6 +814,8 @@ The manifest lists 580 members.
 
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
+| `DivRem(nuint, nuint)` <!-- M:System.UIntPtr.DivRem(System.UIntPtr,System.UIntPtr) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero | none |
+| `Equals(nuint)` <!-- M:System.UIntPtr.Equals(System.UIntPtr) --> | code and specifications | nothing | none |
 | `MaxValue` <!-- P:System.UIntPtr.MaxValue --> | code and specifications | nothing | none |
 | `MinValue` <!-- P:System.UIntPtr.MinValue --> | code and specifications | nothing | none |
 | `Size` <!-- P:System.UIntPtr.Size --> | code and specifications | nothing | none |

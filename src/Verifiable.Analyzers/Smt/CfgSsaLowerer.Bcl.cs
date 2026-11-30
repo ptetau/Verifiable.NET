@@ -75,8 +75,11 @@ internal static class BclRegistry
         [BclModel.IntegerDivRem] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerIntegerDivRem(s, out r),
         [BclModel.NativeIntegerLimit] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerNativeIntegerLimit(s, out r),
         [BclModel.CheckedConversion] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerBclConversion(s, BclModel.CheckedConversion, out r),
+        [BclModel.WideInteger] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerWideIntegerMember(s, out r),
         [BclModel.FloatIntrinsic] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerFloatIntrinsicMember(s, out r),
         [BclModel.FloatOperator] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerFloatOperatorMember(s, out r),
+        [BclModel.HalfArithmetic] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerHalfArithmetic(s, out r),
+        [BclModel.HalfConversion] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerHalfConversion(s, out r),
         [BclModel.DecimalArithmetic] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerDecimalArithmetic(s, out r),
         [BclModel.DecimalOperator] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerDecimalOperator(s, out r),
         [BclModel.DecimalRounding] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerDecimalRoundingMember(s, out r),
@@ -255,6 +258,7 @@ internal sealed partial class CfgSsaLowerer
         BlockEnv env, int inlineDepth, bool emitObligations, out SmtTypedTerm result)
     {
         result = default!;
+        ThrowIfUnlistedWideIntegerMember(inv.TargetMethod, inv.Syntax);
         if (!BclRegistry.TryResolve(inv.TargetMethod, out var entry, out var handler))
         {
             // A member with no manifest entry keeps its old path. Two of these are modelled today although the manifest does not list
@@ -354,8 +358,8 @@ internal sealed partial class CfgSsaLowerer
 
     /// <summary>
     /// The numeric members the manifest does not list but the lowerer has always modelled (the A0 snapshot shows them as refused by the
-    /// gatekeeper and modelled by the lowerer: the tuple <c>int.DivRem</c>, <c>long.DivRem</c>, and <c>Math.DivRem</c> of <c>nuint</c>;
-    /// the <c>nint</c> <c>Math</c> members are listed since #194). They keep their old path, with no handler and no entry, until the manifest lists them or the
+    /// gatekeeper and modelled by the lowerer: the tuple <c>int.DivRem</c> and <c>long.DivRem</c>;
+    /// the <c>nint</c> <c>Math</c> members, <c>DivRem</c> and <c>Equals</c> of <c>nint</c> and <c>nuint</c> are listed since #194). They keep their old path, with no handler and no entry, until the manifest lists them or the
     /// lowerer stops modelling them. A member the manifest lists never comes here.
     /// </summary>
     private bool TryLowerUnlistedNumericInvocation(IInvocationOperation inv, IReadOnlyList<SmtTypedTerm> argValues, string gamma, Location loc, bool emitObligations, out SmtTypedTerm result)
@@ -690,7 +694,8 @@ internal sealed partial class CfgSsaLowerer
             return false;
         }
 
-        if (entry.Model is not (BclModel.DecimalConversion or BclModel.CheckedConversion or BclModel.CalendarConversion or BclModel.StringConversion))
+        if (entry.Model is not (BclModel.DecimalConversion or BclModel.CheckedConversion or BclModel.CalendarConversion or BclModel.StringConversion or
+            BclModel.HalfConversion))
         {
             return false;
         }
@@ -700,7 +705,8 @@ internal sealed partial class CfgSsaLowerer
             Entry = entry, Operand = inner, Target = target, IsChecked = isChecked, ImplicitInCoalesce = implicitInCoalesce, Gamma = gamma, Location = conv.Syntax.GetLocation(),
             EmitObligations = emitObligations, Syntax = conv.Syntax.ToString(),
         };
-        return handler(this, site, out result);
+        // A Half conversion the handler cannot lower (a lifted one, say) is refused, not left to the generic tail.
+        return entry.Model == BclModel.HalfConversion ? RunBclHandler(handler, site, out result) : handler(this, site, out result);
     }
 
     /// <summary>
@@ -1214,7 +1220,7 @@ internal sealed partial class CfgSsaLowerer
                 return handler(this, site, out result);
             }
 
-            if (entry.Model is not (BclModel.CalendarStaticMember or BclModel.Opaque or BclModel.NativeIntegerLimit))
+            if (entry.Model is not (BclModel.CalendarStaticMember or BclModel.Opaque or BclModel.NativeIntegerLimit or BclModel.WideInteger))
             {
                 return false;
             }

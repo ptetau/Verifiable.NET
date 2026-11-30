@@ -20,6 +20,8 @@ internal static partial class BclManifest
         Area8(),
         Area9(),
         Area10(),
+        Area11(),
+        AreaHalf(),
     ];
 
 }

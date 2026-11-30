@@ -101,6 +101,14 @@ internal static partial class BclManifest
         E("M:System.Math.DivRem(System.Int64,System.Int64,System.Int64@)", BclModel.IntegerDivRem, BclUse.Code, gate: BclTrust.OutLocalGate, throws: [
             T(Dbz, DivZero, "long r; _ = Math.DivRem(1L, 0L, out r);"),
             T(Ovf, Over, "long r; _ = Math.DivRem(long.MinValue, -1L, out r);")]),
+        E("M:System.Math.DivRem(System.IntPtr,System.IntPtr)", BclModel.IntegerDivRem, throws: [
+            T(Dbz, DivZero, "_ = Math.DivRem((nint)1, (nint)0);"),
+            T(Ovf, Over, "_ = Math.DivRem(nint.MinValue, (nint)(-1));")]),
+        E("M:System.Math.DivRem(System.UIntPtr,System.UIntPtr)", BclModel.IntegerDivRem, throws: [T(Dbz, DivZero, "_ = Math.DivRem((nuint)1, (nuint)0);")]),
+        E("M:System.IntPtr.DivRem(System.IntPtr,System.IntPtr)", BclModel.IntegerDivRem, throws: [
+            T(Dbz, DivZero, "_ = nint.DivRem((nint)1, (nint)0);"),
+            T(Ovf, Over, "_ = nint.DivRem(nint.MinValue, (nint)(-1));")]),
+        E("M:System.UIntPtr.DivRem(System.UIntPtr,System.UIntPtr)", BclModel.IntegerDivRem, throws: [T(Dbz, DivZero, "_ = nuint.DivRem((nuint)1, (nuint)0);")]),
         E("M:System.Math.DivRem(System.SByte,System.SByte)", BclModel.IntegerDivRem, throws: [T(Dbz, DivZero, "_ = Math.DivRem((sbyte)1, (sbyte)0);")]),
         E("M:System.Math.DivRem(System.UInt16,System.UInt16)", BclModel.IntegerDivRem, throws: [T(Dbz, DivZero, "_ = Math.DivRem((ushort)1, (ushort)0);")]),
         E("M:System.Math.DivRem(System.UInt32,System.UInt32)", BclModel.IntegerDivRem, throws: [T(Dbz, DivZero, "_ = Math.DivRem(1u, 0u);")]),
