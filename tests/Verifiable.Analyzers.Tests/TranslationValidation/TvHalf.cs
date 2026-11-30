@@ -163,9 +163,16 @@ internal static class TvHalfGenerators
     {
         var cast =
             from kind in Gen.Element(new[] { "checked", "unchecked" })
-            from target in Gen.Element(new[] { "int", "int", "short", "byte" })
+            from target in Gen.Element(new[] { "int", "int", "short", "byte", "nint", "nuint", "Int128", "UInt128" })
             from e in Gen.Choose((Expr(vars), 2), (Gen.Element(vars), 2))
-            select target == "int" ? $"{kind}((int)({e}))" : $"((int){kind}(({target})({e})))";
+            select target switch
+            {
+                "int" => $"{kind}((int)({e}))",
+                // Unchecked, NaN and the infinities saturate for Int128 (a specified value, not what the oracle calls
+                // unspecified), so these are only generated checked; a finite Half always fits long.
+                "Int128" or "UInt128" => $"((int)(long)checked(({target})({e})))",
+                _ => $"((int){kind}(({target})({e})))",
+            };
         return Gen.Choose(
             (cast, 6),
             (Gen.Constant("i"), 1),
@@ -194,7 +201,8 @@ internal static class TvHalfGenerators
             (Gen.Element(Literals), 5),
             (Gen.Constant("((Half)i)"), 1),
             (Gen.Constant("((Half)(long)i)"), 1),
-            (Gen.Constant("((Half)(i / 2))"), 1));
+            (Gen.Constant("((Half)(i / 2))"), 1),
+            (Gen.Element(new[] { "((Half)(Int128)i)", "((Half)((Int128)i * (Int128)i * (Int128)i))", "((Half)(UInt128)(long)i)", "((Half)(nint)i)", "((Half)(nuint)(uint)(i & 0xFFFF))" }), 1));
         return Gen.Recursive(
             leaf,
             smaller => Gen.Choose(

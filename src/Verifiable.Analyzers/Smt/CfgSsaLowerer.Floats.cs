@@ -637,7 +637,16 @@ internal sealed partial class CfgSsaLowerer
 
         var dstSort = _types.GetSort(target);
         string truncated;
-        if (ContractExpressionTranslator.IsBitVecSort(dstSort))
+        if (sort == SmtFloat.Half && bits > 17)
+        {
+            // A finite Half is at most 65504 in size, so its truncation, where it is in range, fits 17 signed bits: a narrow
+            // vector, extended, which Z3 decides far faster than one of the target's width (#194).
+            var small = $"((_ fp.to_sbv 17) RTZ {x})";
+            truncated = ContractExpressionTranslator.IsBitVecSort(dstSort)
+                ? $"((_ sign_extend {(dstSort == "(_ BitVec 32)" ? 15 : 47)}) {small})"
+                : FromBitVec(small, 17, signed: true);
+        }
+        else if (ContractExpressionTranslator.IsBitVecSort(dstSort))
         {
             var width = dstSort == "(_ BitVec 32)" ? 32 : 64;
             truncated = $"((_ fp.to_sbv {width}) RTZ {x})";

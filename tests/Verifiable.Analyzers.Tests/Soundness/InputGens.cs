@@ -42,6 +42,12 @@ internal static class InputGens
                 (Gen.UInt64().Between(0, 20), 6),
                 (Gen.Element(new[] { ulong.MaxValue, ulong.MaxValue - 1, (ulong)long.MaxValue, (ulong)long.MaxValue + 1, (ulong)uint.MaxValue + 1 }), 2),
                 (Gen.UInt64(), 2)).Select(v => (object?)v),
+            // nint and nuint (#194): the range of this process (64-bit on every CI runner), with the 32-bit edges among the edges.
+            SpecialType.System_IntPtr => Integers(nint.MinValue, nint.MaxValue).Select(v => (object?)(nint)v),
+            SpecialType.System_UIntPtr => Gen.Choose(
+                (Gen.UInt64().Between(0, 20), 6),
+                (Gen.Element(new[] { (ulong)nuint.MaxValue, (ulong)nuint.MaxValue - 1, uint.MaxValue, (ulong)uint.MaxValue + 1, (ulong)int.MaxValue + 1 }), 2),
+                (Gen.UInt64().Between(0, nuint.MaxValue), 2)).Select(v => (object?)(nuint)v),
             SpecialType.System_Char => Gen.Choose(
                 (Gen.Element(Chars), 6),
                 (Gen.Int32().Between(0, char.MaxValue).Select(i => (char)i), 4)).Select(c => (object?)c),
@@ -52,7 +58,10 @@ internal static class InputGens
                 (Gen.Int32().Between(-20, 20).Select(i => (decimal)i), 5),
                 (Gen.Element(new[] { 0.5m, -0.5m, 0.1m, 1.0000000000000000000000000001m, decimal.MaxValue, decimal.MinValue, decimal.MaxValue - 1, 79228162514264337593543950334.5m }), 3),
                 (Gen.Decimal(), 2)).Select(d => (object?)d),
-            _ => type.ToDisplayString() == "System.Half" ? Halves() : null,
+            _ when type.ToDisplayString() == "System.Int128" => WideIntegers(signed: true),
+            _ when type.ToDisplayString() == "System.UInt128" => WideIntegers(signed: false),
+            _ when type.ToDisplayString() == "System.Half" => Halves(),
+            _ => null,
         };
 
         if (gen is null) return null;
@@ -83,6 +92,25 @@ internal static class InputGens
             (Gen.Int64().Between(Math.Max(min, -20), Math.Min(max, 20)), 6),
             (Gen.Element(edges), 3),
             (Gen.Int64().Between(min, max), 1));
+    }
+
+    /// <summary>
+    /// <c>Int128</c> or <c>UInt128</c> (#194): mostly small values, often an edge (the type's own, and those of <c>long</c> and
+    /// <c>ulong</c>, and the sizes where (double)x is not exact on every runtime), sometimes any 128 bits.
+    /// </summary>
+    private static IGen<object?> WideIntegers(bool signed)
+    {
+        var edges = new List<UInt128>
+        {
+            0, 1, 2, 255, 256, ulong.MaxValue, (UInt128)ulong.MaxValue + 1, (UInt128)long.MaxValue, (UInt128)long.MaxValue + 1,
+            (UInt128)1 << 88, ((UInt128)1 << 104) - 1, (UInt128)1 << 127, ((UInt128)1 << 127) - 1, ((UInt128)1 << 127) + 1,
+            UInt128.MaxValue, UInt128.MaxValue - 1,
+        };
+        var bits = from hi in Gen.UInt64() from lo in Gen.UInt64() select ((UInt128)hi << 64) | lo;
+        var small = Gen.Int32().Between(-20, 20).Select(i => unchecked((UInt128)(Int128)i));
+        var any = Gen.Choose((small, 6), (Gen.Element(edges.ToArray()), 3), (bits, 2));
+        // The same bits, read as Int128 (so the edges come in both signs) or as UInt128.
+        return signed ? any.Select(u => (object?)unchecked((Int128)u)) : any.Select(u => (object?)u);
     }
 
     public static IGen<object?[]> Combine(IReadOnlyList<IGen<object?>> gens)

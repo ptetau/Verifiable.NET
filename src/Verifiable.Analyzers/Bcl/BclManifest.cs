@@ -94,8 +94,12 @@ internal enum BclModel
     NumericClampSign,
     /// <summary><c>Math.DivRem(a, b)</c> (<c>TryLowerDivRem</c>).</summary>
     IntegerDivRem,
+    /// <summary><c>nint.MaxValue</c>, <c>nint.MinValue</c>, <c>nuint.MaxValue</c>, <c>nuint.MinValue</c> and <c>Size</c>: the process's limits, 32 or 64 bits (<c>LowerNativeIntegerLimit</c>, #194).</summary>
+    NativeIntegerLimit,
     /// <summary>The checked explicit conversions of <c>Int128</c>, <c>UInt128</c> and <c>Half</c> (<c>TryLowerIntegralOrEnumConversion</c>, <c>TryLowerRealToIntegral</c>).</summary>
     CheckedConversion,
+    /// <summary>The constants, operators, conversions and <c>Equals</c> of <c>Int128</c> and <c>UInt128</c> (<c>LowerWideIntegerMember</c>, <c>Smt/CfgSsaLowerer.WideIntegers.cs</c>).</summary>
+    WideInteger,
 
     // ---- double, float, Math and MathF
     /// <summary>The members of <c>double</c>, <c>float</c>, <c>Math</c> and <c>MathF</c> on floating point, and <c>Equals</c> and <c>CompareTo</c> of <c>System.Half</c> (<c>TryLowerFloatIntrinsic</c>).</summary>
@@ -346,6 +350,7 @@ internal static partial class BclManifest
     private const string Knf = "System.Collections.Generic.KeyNotFoundException";
     private const string Arith = "System.ArithmeticException";
     private const string Ioor = "System.IndexOutOfRangeException";
+    private const string Sys = "System.SystemException";
 
     private const BclObligationKind NoCheck = BclObligationKind.None;
     private const BclObligationKind Pre = BclObligationKind.Precondition;

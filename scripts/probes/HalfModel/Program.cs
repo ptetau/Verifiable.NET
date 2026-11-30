@@ -29,6 +29,19 @@ Console.WriteLine($"Runtime {Environment.Version}{(quick ? ", quick" : "")}");
 
 var all = Enumerable.Range(0, 65536).Select(i => (ushort)i).ToArray();
 
+// ---- the 128-bit and native integers (wide mode, and the full run) ----------------------------------------------
+if (!extraOnly)
+{
+    CheckWideAndNative();
+    if (args.Contains("wide"))
+    {
+        foreach (var (k, v) in counts.OrderBy(p => p.Key, StringComparer.Ordinal)) Console.WriteLine($"{k}: {v}");
+        foreach (var n in notes.Take(40)) Console.WriteLine("NOTE " + n);
+        Console.WriteLine(violations == 0 ? "OK: no violation" : $"{violations} violations");
+        return violations == 0 ? 0 : 1;
+    }
+}
+
 // ---- CompareTo: -1, 0 or 1; NaN below everything and equal to itself; -0 equals +0 ---------------------------------
 Parallel.For(0, 65536, new ParallelOptions { MaxDegreeOfParallelism = 2 }, i =>
 {
@@ -341,6 +354,81 @@ static BigInteger ToBig(object o) => o switch
     byte v => v, sbyte v => v, short v => v, ushort v => v, char v => v, int v => v, uint v => v, long v => v, ulong v => v,
     _ => throw new InvalidOperationException(),
 };
+
+// Int128, UInt128, nint and nuint (64-bit process here; nint is then long, nuint ulong):
+// - to Half: rounded once to nearest-even, infinity at 65520 (whatever the route through double, as every value
+//   that rounds differently there is far beyond 65520);
+// - Half to Int128 and UInt128 is (Int128)(double)h, checked and unchecked, throws included (so the model of double
+//   to Int128 applies); Half to nint and nuint truncates as Half to long and ulong do, and the checked forms throw
+//   exactly when the truncation is out of range (NaN and the infinities too).
+void CheckWideAndNative()
+{
+    var wideRng = new Random(1940);
+    var values = new List<BigInteger>();
+    for (var v = -140_000; v <= 140_000; v++) values.Add(v);
+    for (var k = 0; k < 2_000_000; k++)
+    {
+        var bits = wideRng.Next(1, 128);
+        var mag = (new BigInteger(wideRng.NextInt64()) << 64 | new BigInteger((ulong)wideRng.NextInt64())) & ((BigInteger.One << bits) - 1);
+        values.Add(wideRng.Next(2) == 0 ? mag : -mag);
+    }
+    foreach (var e in new[] { 53, 54, 63, 64, 65, 88, 100, 104, 126, 127 })
+    {
+        values.Add(BigInteger.One << e); values.Add((BigInteger.One << e) - 1); values.Add((BigInteger.One << e) + 1); values.Add(-(BigInteger.One << e));
+    }
+    values.Add((BigInteger.One << 128) - 1);
+    var i128Min = -(BigInteger.One << 127);
+    var i128Max = (BigInteger.One << 127) - 1;
+    var u128Max = (BigInteger.One << 128) - 1;
+    long n = 0;
+    foreach (var v in values)
+    {
+        var expected = v.IsZero ? 0.0 : RoundRationalToHalf(v, BigInteger.One);
+        if (v >= i128Min && v <= i128Max) { n++; CheckResultQuiet($"(Half)(Int128){v}", (Half)(Int128)v, expected); }
+        if (v >= 0 && v <= u128Max) { n++; CheckResultQuiet($"(Half)(UInt128){v}", (Half)(UInt128)v, expected); }
+        if (v >= long.MinValue && v <= long.MaxValue) { n++; CheckResultQuiet($"(Half)(nint){v}", (Half)(nint)(long)v, expected); }
+        if (v >= 0 && v <= ulong.MaxValue) { n++; CheckResultQuiet($"(Half)(nuint){v}", (Half)(nuint)(ulong)v, expected); }
+    }
+    Count("Int128, UInt128, nint, nuint to Half checked", n);
+
+    foreach (var bits in all)
+    {
+        var h = BitConverter.UInt16BitsToHalf(bits);
+        var x = Decode(bits);
+        var d = (double)h;
+        Same($"(Int128){bits:X4}", () => (Int128)h, () => (Int128)d);
+        Same($"checked((Int128)){bits:X4}", () => checked((Int128)h), () => checked((Int128)d));
+        Same($"(UInt128){bits:X4}", () => (UInt128)h, () => (UInt128)d);
+        Same($"checked((UInt128)){bits:X4}", () => checked((UInt128)h), () => checked((UInt128)d));
+        CheckIntegral("nint", x, long.MinValue, long.MaxValue, () => (long)(nint)h, () => (long)checked((nint)h));
+        CheckIntegral("nuint", x, ulong.MinValue, ulong.MaxValue, () => (ulong)(nuint)h, () => (ulong)checked((nuint)h));
+        // The facts the model of double to Int128 and UInt128 states, on the Half values: truncation in range; checked,
+        // a throw exactly outside [-2^127, 2^127) and [0, 2^128) (NaN too); unchecked, NaN is 0 and the rest saturates.
+        object Wide(Func<object> f) { try { return f(); } catch (OverflowException) { return "throws"; } }
+        var t = double.IsFinite(x) ? new BigInteger(Math.Truncate(x)) : BigInteger.Zero;
+        var u128 = Wide(() => checked((UInt128)h));
+        var expectU = double.IsNaN(x) || double.IsInfinity(x) || x < 0 ? "throws" : (object)(UInt128)t;
+        if (!u128.Equals(expectU)) Violation($"checked((UInt128)){x:R} = {u128}, expected {expectU}");
+        var i128 = Wide(() => checked((Int128)h));
+        var expectI = double.IsNaN(x) || double.IsInfinity(x) ? "throws" : (object)(Int128)t;
+        if (!i128.Equals(expectI)) Violation($"checked((Int128)){x:R} = {i128}, expected {expectI}");
+        var uu = (UInt128)h;
+        var expectUu = double.IsNaN(x) ? UInt128.Zero : x <= 0 || double.IsNegativeInfinity(x) ? UInt128.Zero : double.IsPositiveInfinity(x) ? UInt128.MaxValue : (UInt128)t;
+        if (uu != expectUu) Violation($"(UInt128){x:R} = {uu}, expected {expectUu}");
+        var ii = (Int128)h;
+        var expectIi = double.IsNaN(x) ? Int128.Zero : double.IsPositiveInfinity(x) ? Int128.MaxValue : double.IsNegativeInfinity(x) ? Int128.MinValue : (Int128)t;
+        if (ii != expectIi) Violation($"(Int128){x:R} = {ii}, expected {expectIi}");
+    }
+    Count("Half to Int128, UInt128, nint, nuint checked", 65536);
+
+    void Same(string what, Func<object> a, Func<object> b)
+    {
+        object Run(Func<object> f) { try { return f(); } catch (OverflowException) { return "OverflowException"; } }
+        var ra = Run(a);
+        var rb = Run(b);
+        if (!ra.Equals(rb)) Violation($"{what}: {ra} but through double {rb}");
+    }
+}
 
 // ---- the reference -------------------------------------------------------------------------------------------
 

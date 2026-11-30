@@ -19,7 +19,7 @@ public class BclRegistryTests
 {
     private static readonly BclModel[] Moved =
     [
-        BclModel.NumericAbs, BclModel.NumericMinMax, BclModel.NumericClampSign, BclModel.IntegerDivRem, BclModel.CheckedConversion,
+        BclModel.NumericAbs, BclModel.NumericMinMax, BclModel.NumericClampSign, BclModel.IntegerDivRem, BclModel.NativeIntegerLimit, BclModel.CheckedConversion,
         BclModel.FloatIntrinsic, BclModel.FloatOperator, BclModel.DecimalArithmetic, BclModel.DecimalOperator, BclModel.DecimalRounding,
         BclModel.DecimalConversion,
         BclModel.StringIntrinsic, BclModel.StringLength, BclModel.StringEquality, BclModel.StringConversion, BclModel.RegexIsMatch,
@@ -29,7 +29,7 @@ public class BclRegistryTests
         BclModel.ImmutableIndexer, BclModel.ImmutableDictionaryOperation, BclModel.ImmutableSetOperation, BclModel.LinqQuery,
         BclModel.Opaque, BclModel.DefaultConstruction, BclModel.CompositeConstruction, BclModel.TupleItem, BclModel.GuidEmpty,
         BclModel.NullableOperation, BclModel.StructEquality, BclModel.StructOrdering,
-        BclModel.HalfArithmetic, BclModel.HalfConversion,
+        BclModel.WideInteger, BclModel.HalfArithmetic, BclModel.HalfConversion,
     ];
 
     private static readonly BclModel[] LastGroup =

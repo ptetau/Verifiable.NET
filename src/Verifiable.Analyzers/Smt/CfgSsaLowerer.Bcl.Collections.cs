@@ -29,7 +29,7 @@ internal sealed partial class CfgSsaLowerer
         return true;
     }
 
-    /// <summary><c>ImmutableList.Create</c> and <c>ImmutableArray.Create</c> with the items written out.</summary>
+    /// <summary><c>ImmutableList.Create</c> and <c>ImmutableArray.Create</c> with the items written out, and the parameterless <c>ImmutableDictionary.Create</c> and <c>ImmutableHashSet.Create</c> (their <c>Empty</c>).</summary>
     internal bool LowerImmutableCreateMember(BclSite site, out SmtTypedTerm result)
     {
         BclRegistry.Require(site, BclModel.ImmutableCreate);
@@ -40,6 +40,14 @@ internal sealed partial class CfgSsaLowerer
     {
         result = default!;
         var method = inv.TargetMethod;
+        if (inv.Arguments.Length == 0 &&
+            method.ContainingType?.OriginalDefinition.ToDisplayString() is "System.Collections.Immutable.ImmutableDictionary" or "System.Collections.Immutable.ImmutableHashSet")
+        {
+            // Create() returns the type's Empty instance (the same object, so the same identity).
+            result = new SmtTypedTerm(_types.GetDefaultTerm(method.ReturnType), method.ReturnType);
+            return true;
+        }
+
         if (!_types.TryGetSequenceInfo(method.ReturnType, out var createSeqSort, out var createSeqId, out var createElemType, out var createIsImmArr))
         {
             return false;

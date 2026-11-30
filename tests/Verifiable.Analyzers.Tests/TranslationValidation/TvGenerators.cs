@@ -24,14 +24,14 @@ internal static class TvGenerators
     private static readonly string[] CmpOps = ["<", "<=", ">", ">=", "==", "!="];
     private static readonly string[] MinMax = ["Min", "Max"];
     private static readonly string[] LogicOps = ["&&", "||"];
-    private static readonly string[] StrPreds = ["Contains", "StartsWith", "=="];
+    private static readonly string[] StrPreds = ["Contains", "StartsWith", "==", "Equals"];
 
     // Two letters are enough to make prefixes and substrings that do and do not match. Plain ASCII letters also keep
     // culture-sensitive StartsWith equal to the ordinal prefix test.
     private static readonly string[] Words = ["", "a", "b", "ab", "ba", "aab"];
 
     /// <summary>What an expression may use.</summary>
-    private sealed record Scope(TvType T, string[] Vars, bool Strings, bool Bits = false, bool Nullables = false, TvRecord[]? Types = null, TvRecVar[]? Recs = null);
+    private sealed record Scope(TvType T, string[] Vars, bool Strings, bool Bits = false, bool Nullables = false, TvRecord[]? Types = null, TvRecVar[]? Recs = null, bool Native = false);
 
     /// <summary>Mostly small values, sometimes a value at or next to the edge of the type.</summary>
     public static IGen<long> Value(TvType t)
@@ -62,10 +62,10 @@ internal static class TvGenerators
         Input(t, strings, nullables).ListOf().WithCount(count).Select(l => (IReadOnlyList<TvInput>)l.ToList());
 
     public static IGen<TvProgram> Program(
-        TvType t, TvArith arithmetic, bool strings = false, bool bits = false, bool nullables = false) =>
+        TvType t, TvArith arithmetic, bool strings = false, bool bits = false, bool nullables = false, bool native = false) =>
         from count in Gen.Int32().Between(0, 3)
-        from body in Body(new Scope(t, ["x", "y"], strings, bits, nullables), count, 0)
-        from result in Expr(new Scope(t, AllVars(body), strings, bits, nullables))
+        from body in Body(new Scope(t, ["x", "y"], strings, bits, nullables, Native: native), count, 0)
+        from result in Expr(new Scope(t, AllVars(body), strings, bits, nullables, Native: native))
         select new TvProgram(t, arithmetic, body, result, strings, bits, nullables);
 
     /// <summary>
@@ -303,7 +303,12 @@ internal static class TvGenerators
                      from a in smaller
                      from e in smaller
                      select (TvExpr)new TvMath(name, a, e), 1),
-                    (smaller.Select(e => (TvExpr)new TvMath("Abs", e, null)), 1));
+                    (smaller.Select(e => (TvExpr)new TvMath("Abs", e, null)), 1),
+                    (from a in smaller
+                     from e in smaller
+                     from remainder in Gen.Element(new[] { false, true })
+                     // nint.DivRem is not trusted yet (#194): a native program divides with / and % instead.
+                     select scope.Native ? (TvExpr)new TvBin(remainder ? "%" : "/", a, e) : new TvDivRem(a, e, remainder), 1));
                 if (scope.Nullables)
                 {
                     var nullable = Gen.Choose(
@@ -415,6 +420,15 @@ internal static class TvGenerators
             from l in operand
             from r in operand
             select (TvBool)new TvCmp(op, l, r);
+        var equals = Gen.Choose(
+            (from l in operand
+             from r in operand
+             // nint.Equals(nint) is not trusted yet (#194): a native program compares with == instead.
+             select scope.Native ? (TvBool)new TvCmp("==", l, r) : new TvEquals(l, r), 2),
+            (from narrow in Gen.Element(scope.T == TvType.Int ? IntNarrow : LongNarrow)
+             from l in operand
+             from r in operand
+             select (TvBool)new TvNarrowEquals(narrow, l, r), 3));
         var boolVar = Gen.Constant((TvBool)new TvBoolVar("b"));
         var nullableLeaf = Gen.Choose(
             (from n in NExpr(operand, scope)
@@ -429,17 +443,18 @@ internal static class TvGenerators
         var recLeaf = RecordBoolLeaf(scope, operand);
         var leaf = scope.Nullables
             ? recLeaf is null
-                ? Gen.Choose((cmp, 2), (boolVar, 1), (nullableLeaf, 5))
-                : Gen.Choose((cmp, 2), (boolVar, 1), (nullableLeaf, 3), (recLeaf, 6))
+                ? Gen.Choose((cmp, 2), (boolVar, 1), (nullableLeaf, 5), (equals, 1))
+                : Gen.Choose((cmp, 2), (boolVar, 1), (nullableLeaf, 3), (recLeaf, 6), (equals, 1))
             : scope.Strings
             ? Gen.Choose(
                 (cmp, 3),
+                (equals, 1),
                 (boolVar, 1),
                 (from op in Gen.Element(StrPreds)
                  from l in Str()
                  from r in Str()
                  select (TvBool)new TvStrPred(op, l, r), 3))
-            : Gen.Choose((cmp, 4), (boolVar, 1));
+            : Gen.Choose((cmp, 3), (equals, 1), (boolVar, 1));
         if (depth == 0)
         {
             return leaf;

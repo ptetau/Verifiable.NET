@@ -431,10 +431,10 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>
-    /// The prover has no model of these numeric types (#149): <c>nint</c>/<c>nuint</c> depend on the platform's width,
-    /// and <c>Int128</c>, <c>UInt128</c> and <c>BigInteger</c> are library structs whose operators it would read as plain
-    /// integer arithmetic. Any use in a <c>[Verifiable]</c> cage is refused rather than mis-modelled. (<c>Half</c> is
-    /// modelled as IEEE binary16 since #194; its members are trusted one by one, through the manifest.)
+    /// The prover has no model of this numeric type (#149): <c>BigInteger</c> is a library struct whose operators it would
+    /// read as plain integer arithmetic. Any use in a <c>[Verifiable]</c> cage is refused rather than mis-modelled. (<c>nint</c>
+    /// and <c>nuint</c> are modelled at both widths, <c>Int128</c> and <c>UInt128</c> as 128-bit integers, and <c>Half</c> as
+    /// IEEE binary16, since #194; each of their members is trusted only as the manifest lists it.)
     /// </summary>
     private static bool IsUnmodelledNumericType(ITypeSymbol? type)
     {
@@ -445,8 +445,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
         }
 
         if (type is null) return false;
-        if (type.SpecialType is SpecialType.System_IntPtr or SpecialType.System_UIntPtr) return true;
-        return type.ToDisplayString() is "System.Int128" or "System.UInt128" or "System.Numerics.BigInteger";
+        return type.ToDisplayString() is "System.Numerics.BigInteger";
     }
 
     private static void ReportUnmodelledNumeric(Action<Diagnostic> report, ITypeSymbol? type, Location location, bool isCandidate)

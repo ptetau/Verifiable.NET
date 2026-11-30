@@ -144,6 +144,37 @@ internal sealed partial class CfgSsaLowerer
         var srcSort = _types.GetSort(inner.Type);
         var dstSort = _types.GetSort(target);
         var isChecked = MemberName(entry) == "op_CheckedExplicit";
+        if (srcSort == SmtFloat.Half && WideIntegers.Is(target, out var wideSigned))
+        {
+            // (Int128)h is (Int128)(double)h on .NET 8 to 11, checked and unchecked (Half to double is exact): truncated,
+            // NaN 0 and the infinities saturated unchecked; checked, NaN, the infinities and (for UInt128) any negative
+            // value but -0 throw.
+            result = LowerFloatToWideInteger(inner, target, wideSigned, isChecked, site.Gamma, site.Location, site.EmitObligations);
+            return true;
+        }
+
+        if (dstSort == SmtFloat.Half && WideIntegers.Is(inner.Type, out _))
+        {
+            result = WideIntegerToHalf(inner.Term, target);
+            return true;
+        }
+
+        if (srcSort == SmtFloat.Half && IsNativeInteger(target))
+        {
+            // Every finite Half fits nint at both widths, so the width only matters for the range checks: truncated, and the
+            // checked form throws for NaN, the infinities and (to nuint) a value at or below -1.
+            result = AtEachNativeWidth(site.Gamma, g =>
+                TryLowerRealToIntegral(inner, target, isChecked, g, site.Location, out var r) ? r : throw new ContractLoweringException($"'{site.Syntax}' is not modelled."));
+            return true;
+        }
+
+        if (dstSort == SmtFloat.Half && IsNativeInteger(inner.Type))
+        {
+            // Rounded once to nearest, the value being in the range of the width (the same at both).
+            result = AtEachNativeWidth(site.Gamma, _ => IntegerToHalf(inner, target));
+            return true;
+        }
+
         if (srcSort == SmtFloat.Half && target.TypeKind != TypeKind.Enum && TryGetIntegralBounds(target, out _, out _, out _, out _))
         {
             return TryLowerRealToIntegral(inner, target, isChecked, site.Gamma, site.Location, out result);
@@ -152,12 +183,7 @@ internal sealed partial class CfgSsaLowerer
         if (dstSort == SmtFloat.Half && inner.Type.TypeKind != TypeKind.Enum && TryGetIntegralBounds(inner.Type, out _, out _, out _, out _))
         {
             // Rounded to nearest once; at or beyond 65520 in size, infinity.
-            if (TryLowerIntegralToFloat(inner, target, out result))
-            {
-                return true;
-            }
-
-            result = _translator.ConvertTo(inner, target);
+            result = IntegerToHalf(inner, target);
             return true;
         }
 
@@ -176,6 +202,42 @@ internal sealed partial class CfgSsaLowerer
         }
 
         throw new ContractLoweringException($"'{site.Syntax}': this conversion of System.Half ('{inner.Type}' to '{target}') is not modelled.");
+    }
+
+    /// <summary>
+    /// An integer of a C# integer type (or <c>char</c>, <c>nint</c>, <c>nuint</c>) to Half. A type of at most 8 bits converts
+    /// exactly (and is remembered as that integer); a wider one in the Int sort is clamped to 2^16 as
+    /// <see cref="WideIntegerToHalf"/> does, which Z3 decides far faster than a conversion of the whole width.
+    /// </summary>
+    private SmtTypedTerm IntegerToHalf(SmtTypedTerm inner, ITypeSymbol target)
+    {
+        if (TryGetIntegralBounds(inner.Type, out _, out _, out var bits, out _) && bits <= 8 && TryLowerIntegralToFloat(inner, target, out var exact))
+        {
+            return exact;
+        }
+
+        return _types.GetSort(inner.Type) == "Int" ? WideIntegerToHalf(inner.Term, target) : _translator.ConvertTo(inner, target);
+    }
+
+    /// <summary>
+    /// <c>(Half)x</c> of an <c>Int128</c> or <c>UInt128</c>: rounded once to nearest (.NET goes through double, and every value
+    /// whose double is not exact is far beyond 65520, where both give infinity). Clamped to 2^16 first, which rounds to
+    /// infinity as well, so the conversion is from a 32-bit vector.
+    /// </summary>
+    private SmtTypedTerm WideIntegerToHalf(string x, ITypeSymbol target)
+    {
+        var limit = new System.Numerics.BigInteger(65536);
+        string clamped;
+        if (TryParseNumeral(x, out var known))
+        {
+            clamped = CalendarArithmetic.FormatBigInt(System.Numerics.BigInteger.Max(-limit, System.Numerics.BigInteger.Min(limit, known)));
+        }
+        else
+        {
+            clamped = $"(ite (< {x} (- 65536)) (- 65536) (ite (> {x} 65536) 65536 {x}))";
+        }
+
+        return new SmtTypedTerm($"({SmtFloat.ToFp(SmtFloat.Half)} {SmtFloat.Rne} {ToBitVec(clamped, 32, -limit, limit)})", target);
     }
 
     /// <summary>

@@ -86,8 +86,7 @@ public class HalfModelTests
             """);
         await AssertRefusedAsync("public static bool N(Half h) => Half.IsNaN(h);", "VER006", "IsNaN");
         await AssertRefusedAsync("public static Half M() => Half.MaxValue;", "VER006", "MaxValue");
-        await AssertRefusedAsync("public static long L(Half h) => (long)(Int128)h;", "VER006", "Int128");
-        await AssertRefusedAsync("public static nint P(Half h) => (nint)h;", "VER006", "nint");
+        await AssertRefusedAsync("public static Half R(Half h) => Half.Round(h);", "VER006", "Round");
     }
 
     [Fact]
@@ -188,5 +187,40 @@ public class HalfModelTests
             public static int C(Half a, Half b) { Spec.Requires(a < b, "p"); Spec.Ensures<int>(r => r == -1, "below"); return a.CompareTo(b); }
             public static int D(Half a) { Spec.Requires(a != a, "NaN"); Spec.Ensures<int>(r => r == -1, "NaN is below"); return a.CompareTo((Half)0f); }
             """);
+    }
+
+    [Fact]
+    public async Task Int128AndUInt128_ConvertWithHalf()
+    {
+        await AssertProvedAsync("""
+            public static Half A() { Spec.Ensures<Half>(r => r > (Half)65504f, "infinity"); return (Half)Int128.MaxValue; }
+            public static Half B() { Spec.Ensures<Half>(r => r < (Half)(-65504f), "minus infinity"); return (Half)Int128.MinValue; }
+            public static Half C(Int128 x) { Spec.Requires(x >= 0 && x <= 2048, "p"); Spec.Ensures<Half>(r => r >= (Half)0f && r <= (Half)2048f, "in range"); return (Half)x; }
+            public static Half D() { Spec.Ensures<Half>(r => r == (Half)2048f, "a tie, to even"); return (Half)(UInt128)2049; }
+            public static Int128 E() { Spec.Ensures<Int128>(r => r == -2, "toward zero"); return (Int128)(Half)(-2.5f); }
+            public static Int128 F() { Spec.Ensures<Int128>(r => r == Int128.MaxValue, "saturates"); return (Int128)(Half)float.PositiveInfinity; }
+            public static UInt128 G() { Spec.Ensures<UInt128>(r => r == 0, "NaN is 0"); return (UInt128)((Half)0f / (Half)0f); }
+            public static UInt128 H2(Half h) { Spec.Requires(h >= (Half)0f && h <= (Half)65504f, "p"); Spec.Ensures<UInt128>(r => r <= 65504, "fits"); return checked((UInt128)h); }
+            """);
+        await AssertRefutedAsync("public static UInt128 I(Half h) { Spec.Requires(h > (Half)(-1f) && h < (Half)10f, \"p\"); return checked((UInt128)h); }", "Overflow");
+        await AssertRefutedAsync("public static Int128 J(Half h) { Spec.Requires(!(h < (Half)0f), \"p\"); return checked((Int128)h); }", "Overflow");
+        await AssertRefutedAsync("""
+            public static Half K(Int128 x) { Spec.Requires(x >= 0, "p"); Spec.Ensures<Half>(r => r <= (Half)65504f, "finite"); return (Half)x; }
+            """, "finite");
+    }
+
+    [Fact]
+    public async Task NintAndNuint_ConvertWithHalf_AtBothWidths()
+    {
+        await AssertProvedAsync("""
+            public static Half A(nint n) { Spec.Requires(n >= -2048 && n <= 2048, "p"); Spec.Ensures<Half>(r => r >= (Half)(-2048f) && r <= (Half)2048f, "in range"); return (Half)n; }
+            public static nint B() { Spec.Ensures<nint>(r => r == -2, "toward zero"); return (nint)(Half)(-2.5f); }
+            public static nuint C(Half h) { Spec.Requires(h > (Half)(-1f) && h <= (Half)65504f, "p"); Spec.Ensures<nuint>(r => r <= 65504, "fits"); return checked((nuint)h); }
+            public static nint D(Half h) { Spec.Requires(h == h && h >= (Half)(-65504f) && h <= (Half)65504f, "finite"); return checked((nint)h); }
+            """);
+        await AssertRefutedAsync("public static nuint E(Half h) { Spec.Requires(h < (Half)10f, \"p\"); return checked((nuint)h); }", "Overflow");
+        await AssertRefutedAsync("""
+            public static Half F(nuint n) { Spec.Ensures<Half>(r => r <= (Half)65504f, "finite"); return (Half)n; }
+            """, "finite");
     }
 }

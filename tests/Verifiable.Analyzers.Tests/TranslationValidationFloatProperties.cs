@@ -48,7 +48,8 @@ public class TranslationValidationFloatProperties
 /// ties, with <c>+ - * /</c>, unary <c>-</c> and <c>+</c>, <c>++</c>, <c>--</c>, <c>+=</c>, the comparisons, <c>Equals</c>,
 /// <c>CompareTo</c>, conversions from double, float, int and long (the overflow to infinity at 65520, the ties next to the
 /// subnormals and to 1, a double that rounding through float would get wrong), round trips through float and double, and
-/// checked and unchecked conversions to int, short and byte. See <see cref="TvHalfOracle.Check"/>.
+/// checked and unchecked conversions to int, short, byte, nint and nuint, checked ones to Int128 and UInt128, and from
+/// Int128, UInt128, nint and nuint. See <see cref="TvHalfOracle.Check"/>.
 /// </summary>
 public class TranslationValidationHalfProperties
 {
