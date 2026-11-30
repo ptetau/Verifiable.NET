@@ -31,58 +31,15 @@ env:
   GALAXYCHECK_AGENT: "1"
 
 jobs:
-  verify-linux:
-    runs-on: ubuntu-latest
-    container:
-      image: mcr.microsoft.com/dotnet/sdk:11.0
-    timeout-minutes: 25
-    env:
-      DOTNET_ROLL_FORWARD: Major
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-
-      - name: Install Z3 & Archive Tools
-        run: |
-          command -v unzip >/dev/null 2>&1 || (apt-get update && apt-get install -y --no-install-recommends unzip)
-          bash scripts/install-z3.sh
-
-      - name: Build & Test
-        run: |
-          dotnet restore Verifiable.NET.sln
-          dotnet build Verifiable.NET.sln -c Release --no-restore -m:1
-          dotnet test Verifiable.NET.sln -c Release --no-build --verbosity normal
-
-  verify-windows:
-    runs-on: windows-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-
-      - name: Setup .NET 8, 9, 10 & 11
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: |
-            8.0.x
-            9.0.x
-            10.0.x
-            11.0.x
-
-      - name: Install Z3 (Windows)
-        shell: pwsh
-        run: powershell -ExecutionPolicy Bypass -File scripts/install-z3.ps1
-
-      - name: Build & Test
-        run: |
-          dotnet restore Verifiable.NET.sln
-          dotnet build Verifiable.NET.sln -c Release --no-restore -m:1
-          dotnet test Verifiable.NET.sln -c Release --no-build --verbosity normal
+  # The full CI run (every test shard on Linux, Windows and macOS, the one-answer check and the pack smoke test)
+  # must pass before anything is published.
+  ci:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
 
   publish:
-    needs: [verify-linux, verify-windows]
+    needs: [ci]
     runs-on: ubuntu-latest
     container:
       image: mcr.microsoft.com/dotnet/sdk:11.0

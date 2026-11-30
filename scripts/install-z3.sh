@@ -1,14 +1,22 @@
 #!/usr/bin/env bash
+# Installs Z3 to ~/.verifiable/z3 (or the directory given as the first argument).
+# The version is pinned to the one the Verifiable.Z3 package ships and `verifiable-query tools install` downloads
+# (src/Verifiable.Query/NativeTools.cs), and the download is checked against its SHA-256 there. A new Z3 release can
+# change which proofs succeed, so it is adopted on purpose, by changing the version and hashes in both places.
 set -euo pipefail
 
 DEST="${1:-$HOME/.verifiable/z3}"
-FALLBACK_VERSION="${Z3_VERSION:-z3-5.3.3}"
+Z3_VERSION_NUMBER="5.3.3"
+VERSION="z3-${Z3_VERSION_NUMBER}"
 
 if [ -x "$DEST/z3" ]; then
   VER="$("$DEST/z3" --version)"
-  echo "Z3 already installed at $DEST/z3 ($VER)"
-  echo "VERIFIABLE_Z3_PATH=$DEST/z3"
-  exit 0
+  if [[ "$VER" == "Z3 version ${Z3_VERSION_NUMBER} "* ]]; then
+    echo "Z3 already installed at $DEST/z3 ($VER)"
+    echo "VERIFIABLE_Z3_PATH=$DEST/z3"
+    exit 0
+  fi
+  echo "Replacing $VER at $DEST/z3 with Z3 ${Z3_VERSION_NUMBER}."
 fi
 
 OS="$(uname -s)"
@@ -16,38 +24,44 @@ ARCH="$(uname -m)"
 
 case "${OS}:${ARCH}" in
   Linux:x86_64)
-    PATTERN="x64-glibc.*\.zip$"
-    FALLBACK_ASSET="${FALLBACK_VERSION}-x64-glibc-2.39.zip"
+    ASSET="${VERSION}-x64-glibc-2.39.zip"
+    SHA256="d56f60b06f432f33de5810f7f1a384a339131f361e2d54d08ea83eea14326880"
+    ;;
+  Linux:aarch64|Linux:arm64)
+    ASSET="${VERSION}-arm64-glibc-2.38.zip"
+    SHA256="d4586e12af2609499e07d615ac578256125b19f396f0d6ca358fe7b22988bcec"
     ;;
   Darwin:arm64)
-    PATTERN="arm64-osx.*\.zip$"
-    FALLBACK_ASSET="${FALLBACK_VERSION}-arm64-osx-13.3.zip"
+    ASSET="${VERSION}-arm64-osx-13.3.zip"
+    SHA256="6957e6c75266d7ca8fa77030e86e83d78624567dcdf34cc11f4192fdc6f93c6b"
     ;;
   Darwin:x86_64)
-    PATTERN="x64-osx.*\.zip$"
-    FALLBACK_ASSET="${FALLBACK_VERSION}-x64-osx-13.3.zip"
+    ASSET="${VERSION}-x64-osx-13.3.zip"
+    SHA256="ace69787d5a21762154b103abe68178188f38e02362fb0f82d346621af90f8e7"
     ;;
   *)
-    echo "Unsupported platform ${OS}:${ARCH}. Please install Z3 manually and set VERIFIABLE_Z3_PATH." >&2
+    echo "Unsupported platform ${OS}:${ARCH}. Please install Z3 ${Z3_VERSION_NUMBER} manually and set VERIFIABLE_Z3_PATH." >&2
     exit 1
     ;;
 esac
 
-ASSET_URL=""
-if command -v curl >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
-  ASSET_URL="$(curl -fsSL -H "User-Agent: Verifiable.NET-Installer" "https://api.github.com/repos/Z3Prover/z3/releases/latest" \
-    | python3 -c "import json,re,sys; d=json.load(sys.stdin); m=[a['browser_download_url'] for a in d.get('assets',[]) if re.search(r'$PATTERN', a['name'])]; print(m[0] if m else '')" || true)"
-fi
-
-if [ -z "$ASSET_URL" ]; then
-  ASSET_URL="https://github.com/Z3Prover/z3/releases/download/${FALLBACK_VERSION}/${FALLBACK_ASSET}"
-fi
+ASSET_URL="https://github.com/Z3Prover/z3/releases/download/${VERSION}/${ASSET}"
 
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
 echo "Downloading Z3 from $ASSET_URL ..."
 curl -fsSL "$ASSET_URL" -o "$TMP_DIR/z3.zip"
+
+if command -v sha256sum >/dev/null 2>&1; then
+  ACTUAL="$(sha256sum "$TMP_DIR/z3.zip" | cut -d' ' -f1)"
+else
+  ACTUAL="$(shasum -a 256 "$TMP_DIR/z3.zip" | cut -d' ' -f1)"
+fi
+if [ "$ACTUAL" != "$SHA256" ]; then
+  echo "Checksum mismatch for $ASSET: expected $SHA256, got $ACTUAL. Nothing was installed." >&2
+  exit 1
+fi
 
 if command -v unzip >/dev/null 2>&1; then
   unzip -q "$TMP_DIR/z3.zip" -d "$TMP_DIR/extract"
