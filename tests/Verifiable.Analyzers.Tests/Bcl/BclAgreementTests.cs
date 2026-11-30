@@ -488,41 +488,6 @@ public class BclAgreementTests
         ("Math.DivRem of nuint (it returns a tuple) has no entry; the lowerer models it with the tuple DivRem path (an unsigned quotient and remainder, the same at both widths)",
             [
                 "M:System.Math.DivRem(System.UIntPtr,System.UIntPtr)"
-            ]),
-        ("the static int.DivRem and long.DivRem that return a tuple have no entry (the manifest lists Math.DivRem); the lowerer models the tuple result",
-            [
-                "M:System.Int32.DivRem(System.Int32,System.Int32)",
-                "M:System.Int64.DivRem(System.Int64,System.Int64)"
-            ]),
-        ("the instance Equals(T) of a primitive, string or TimeOnly has no entry (code writes ==, or calls object.Equals through an entry of its own); the lowerer models it as equality",
-            [
-                "M:System.Boolean.Equals(System.Boolean)",
-                "M:System.Byte.Equals(System.Byte)",
-                "M:System.Char.Equals(System.Char)",
-                "M:System.Decimal.Equals(System.Decimal)",
-                "M:System.Int16.Equals(System.Int16)",
-                "M:System.Int32.Equals(System.Int32)",
-                "M:System.Int64.Equals(System.Int64)",
-                "M:System.SByte.Equals(System.SByte)",
-                "M:System.String.Equals(System.String)",
-                "M:System.TimeOnly.Equals(System.TimeOnly)",
-                "M:System.UInt16.Equals(System.UInt16)",
-                "M:System.UInt32.Equals(System.UInt32)",
-                "M:System.UInt64.Equals(System.UInt64)"
-            ]),
-        ("Nullable<T>.GetValueOrDefault() has no entry; the lowerer models it by name",
-            [
-                "M:System.Nullable`1.GetValueOrDefault"
-            ]),
-        ("the parameterless Create of ImmutableDictionary and ImmutableHashSet has no entry (only the ImmutableArray and ImmutableList factories do); the lowerer models it as the empty collection",
-            [
-                "M:System.Collections.Immutable.ImmutableDictionary.Create``2",
-                "M:System.Collections.Immutable.ImmutableHashSet.Create``1"
-            ]),
-        ("the ReadOnlySpan<char> overloads of Regex.IsMatch have no entry; the lowerer models them for a constant pattern",
-            [
-                "M:System.Text.RegularExpressions.Regex.IsMatch(System.ReadOnlySpan{System.Char},System.String)",
-                "M:System.Text.RegularExpressions.Regex.IsMatch(System.ReadOnlySpan{System.Char},System.String,System.Text.RegularExpressions.RegexOptions)"
             ]));
 
     private static Dictionary<string, string> Reasons(params (string Reason, string[] DocIds)[] groups)

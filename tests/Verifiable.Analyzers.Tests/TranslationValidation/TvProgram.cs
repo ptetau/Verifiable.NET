@@ -120,6 +120,13 @@ public sealed record TvMath(string Name, TvExpr A, TvExpr? B) : TvExpr
         B is null ? $"Math.{Name}({A.Render(t)})" : $"Math.{Name}({A.Render(t)}, {B.Render(t)})";
 }
 
+/// <summary><c>int.DivRem(a, b).Quotient</c> or <c>.Remainder</c> (and the same on <c>long</c>): it throws where <c>/</c> does.</summary>
+public sealed record TvDivRem(TvExpr A, TvExpr B, bool Remainder) : TvExpr
+{
+    public override string Render(TvType t) =>
+        $"{TvSyntax.TypeName(t)}.DivRem({A.Render(t)}, {B.Render(t)}).{(Remainder ? "Remainder" : "Quotient")}";
+}
+
 /// <summary>An <c>int?</c>-valued expression: the parameters <c>n</c> and <c>m</c>, <c>null</c>, an int, or a lifted operation.</summary>
 public abstract record TvNExpr
 {
@@ -227,6 +234,21 @@ public sealed record TvBoolVar(string Name) : TvBool
 public sealed record TvCmp(string Op, TvExpr Left, TvExpr Right) : TvBool
 {
     public override string Render(TvType t) => $"({Left.Render(t)} {Op} {Right.Render(t)})";
+}
+
+/// <summary><c>l.Equals(r)</c> on the program's integer type: the value comparison, <c>==</c> by another name.</summary>
+public sealed record TvEquals(TvExpr Left, TvExpr Right) : TvBool
+{
+    public override string Render(TvType t) => $"({Left.Render(t)}).Equals({Right.Render(t)})";
+}
+
+/// <summary>
+/// <c>unchecked((N)l).Equals(unchecked((N)r))</c> for a narrow or unsigned type <c>N</c>: the instance <c>Equals</c> of that type, on
+/// operands that wrapped into it.
+/// </summary>
+public sealed record TvNarrowEquals(string Narrow, TvExpr Left, TvExpr Right) : TvBool
+{
+    public override string Render(TvType t) => $"unchecked(({Narrow})({Left.Render(t)})).Equals(unchecked(({Narrow})({Right.Render(t)})))";
 }
 
 public sealed record TvNot(TvBool Operand) : TvBool
