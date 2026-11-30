@@ -890,6 +890,12 @@ internal sealed partial class CfgSsaLowerer
     private bool TryReadModelledMember(SmtTypedTerm receiver, string memberName, string gamma, out SmtTypedTerm result)
     {
         result = default!;
+        if (_translator.TryTranslateCollectionSize(receiver, memberName) is { } size)
+        {
+            result = SizeAsInt(size);
+            return true;
+        }
+
         if (_translator.TryTranslateMemberOnReceiver(receiver, memberName) is not { } direct)
         {
             return false;

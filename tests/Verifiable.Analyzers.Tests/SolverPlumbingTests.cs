@@ -106,6 +106,32 @@ public class SolverPlumbingTests
         }
     }
 
+    // An index i below n as bit-vectors, n the bit-vector of an Int count c: so (bv2int i) < c. Z3's default bit-vector solver
+    // answers unknown; its int-blasting solver decides it (#184).
+    private const string MixedSortsScript = """
+        (declare-const c Int)
+        (declare-const i (_ BitVec 32))
+        (declare-const n (_ BitVec 32))
+        (assert (and (<= 0 c) (<= c 2147483647)))
+        (assert (= c (bv2int n)))
+        (assert (and (bvsge i (_ bv0 32)) (bvslt i n)))
+        (assert (not (< (bv2int i) c)))
+        """;
+
+    [Fact]
+    public void AQueryThatMixesIntsAndBitVectors_IsDecidedByTheIntBlastingRetry_AndTheNextQueryIsUnaffected()
+    {
+        Assert.True(Z3SolverRunner.MixesIntsAndBitVectors(MixedSortsScript));
+        Assert.False(Z3SolverRunner.MixesIntsAndBitVectors(UnsatScript));
+
+        var mixed = Z3SolverRunner.Execute($"; {Guid.NewGuid():N}\n" + MixedSortsScript);
+        Assert.Equal(SmtStatus.Unsat, mixed.Status);
+
+        var sat = Z3SolverRunner.Execute($"; {Guid.NewGuid():N}\n(declare-const v (_ BitVec 32))\n(assert (= (bvmul v (_ bv3 32)) (_ bv21 32)))\n");
+        Assert.Equal(SmtStatus.Sat, sat.Status);
+        Assert.Equal("7", sat.Model["v"]);
+    }
+
     private const string UnsatScript = "(declare-const x Int)\n(assert (> x 5))\n(assert (< x 3))";
 
     /// <summary>A stand-in solver that goes silent on its first <paramref name="silentStarts"/> starts, then runs the real one.</summary>
