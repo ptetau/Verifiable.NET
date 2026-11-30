@@ -230,6 +230,9 @@ internal static class BclRegistry
     /// <summary>The documentation ID of the <c>Nullable&lt;T&gt;.HasValue</c> property.</summary>
     internal const string NullableHasValueDocId = "P:System.Nullable`1.HasValue";
 
+    /// <summary>The documentation ID of the parameterless <c>Nullable&lt;T&gt;.GetValueOrDefault()</c>.</summary>
+    internal const string NullableGetValueOrDefaultDocId = "M:System.Nullable`1.GetValueOrDefault";
+
     /// <summary>The documentation ID of the unary operator of decimal (<c>-x</c>, <c>+x</c>).</summary>
     internal static string? UnaryOperatorDocId(SpecialType type, UnaryOperatorKind kind)
     {
@@ -935,6 +938,15 @@ internal sealed partial class CfgSsaLowerer
         {
             // The CFG for `x ??= v` on a nullable value type tests `x.HasValue` with a call of its getter (#131: it used to
             // be an unknown bool; an unmodelled framework member is refused now).
+            if (site.Entry!.DocId == BclRegistry.NullableGetValueOrDefaultDocId && site.Receiver is { } defaultRecv && inv.Arguments.Length == 0 &&
+                _types.TryGetNullableInfo(defaultRecv.Type, out _, out var defaultOptId, out var defaultPayload))
+            {
+                // `x.GetValueOrDefault()` is the payload, or the payload type's zero value for an empty nullable; it never throws. The
+                // control-flow graph for `nullable ?? fallback` extracts the present payload with this call.
+                result = new SmtTypedTerm($"(ite {NullTest(defaultRecv)} {ZeroValue(defaultPayload!, $"'{inv.Syntax}'").Term} (opt-val-{defaultOptId} {defaultRecv.Term}))", defaultPayload!);
+                return true;
+            }
+
             if (site.Entry!.DocId != BclRegistry.NullableHasValueDocId || site.Receiver is not { } hasValueRecv || inv.Arguments.Length != 0 ||
                 !_types.TryGetNullableInfo(hasValueRecv.Type, out _, out _, out _))
             {

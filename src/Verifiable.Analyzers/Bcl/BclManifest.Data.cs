@@ -128,6 +128,7 @@ internal static partial class BclManifest
         E("M:System.Nullable`1.#ctor(`0)", BclModel.NullableOperation),
         E("M:System.Nullable`1.op_Explicit(System.Nullable{`0})~`0", BclModel.NullableOperation, throws: [T(Ioe, Pre, "int? n = null; _ = (int)n;")]),
         E("M:System.Nullable`1.op_Implicit(`0)~System.Nullable{`0}", BclModel.NullableOperation),
+        E("M:System.Nullable`1.GetValueOrDefault", BclModel.NullableOperation),
         E("P:System.Nullable`1.HasValue", BclModel.NullableOperation),
         E("P:System.Nullable`1.Value", BclModel.NullableOperation, throws: [T(Ioe, Pre, "int? n = null; _ = n.Value;")]),
     ]);
@@ -148,6 +149,7 @@ internal static partial class BclManifest
         E("M:System.String.EndsWith(System.String,System.StringComparison)", BclModel.StringIntrinsic, gate: "the StringComparison argument must be the constant StringComparison.Ordinal", throws: [
             T(Nre, Pre, "string s = null!; _ = s.EndsWith(\"a\", StringComparison.Ordinal);"),
             T(Ane, Pre, "string a = null!; _ = \"x\".EndsWith(a, StringComparison.Ordinal);")]),
+        E("M:System.String.Equals(System.String)", BclModel.StructEquality, throws: [T(Nre, Pre, "string s = null!; _ = s.Equals(\"a\");")]),
         E("M:System.String.IsNullOrEmpty(System.String)", BclModel.StringIntrinsic),
         E("M:System.String.IsNullOrWhiteSpace(System.String)", BclModel.StringIntrinsic),
         E("M:System.String.StartsWith(System.Char)", BclModel.StringIntrinsic, throws: [T(Nre, Pre, "string s = null!; _ = s.StartsWith('a');")]),
@@ -166,6 +168,11 @@ internal static partial class BclManifest
             T(Ane, Pre, "string s = null!; _ = Regex.IsMatch(s, \"a\", RegexOptions.None);"),
             T(Ae, Gated, "_ = Regex.IsMatch(\"a\", \"(\", RegexOptions.None);"),
             T(Aoore, Gated, "_ = Regex.IsMatch(\"a\", \"a\", (RegexOptions)(-1));")]),
+        E("M:System.Text.RegularExpressions.Regex.IsMatch(System.ReadOnlySpan{System.Char},System.String)", BclModel.RegexIsMatch, gate: "the pattern (and options) must be constants the regex model supports", throws: [
+            T(Ae, Gated, "_ = Regex.IsMatch(\"a\".AsSpan(), \"(\");")]),
+        E("M:System.Text.RegularExpressions.Regex.IsMatch(System.ReadOnlySpan{System.Char},System.String,System.Text.RegularExpressions.RegexOptions)", BclModel.RegexIsMatch, gate: "the pattern (and options) must be constants the regex model supports", throws: [
+            T(Ae, Gated, "_ = Regex.IsMatch(\"a\".AsSpan(), \"(\", RegexOptions.None);"),
+            T(Aoore, Gated, "_ = Regex.IsMatch(\"a\".AsSpan(), \"a\", (RegexOptions)(-1));")]),
         E("M:System.Text.RegularExpressions.Regex.IsMatch(System.String)", BclModel.RegexIsMatch, gate: "the receiver must be a [GeneratedRegex] method or property, or a static readonly field, with a pattern the regex model supports", throws: [
             T(Ane, Pre, "string s = null!; _ = new Regex(\"a\").IsMatch(s);")]),
         E("M:System.String.Join(System.String,System.String[])", BclModel.StringIntrinsic, gate: "the items must be written out at the call (f(a, b), f(new[] { a, b }) or f([a, b]))", throws: [
@@ -241,6 +248,12 @@ internal static partial class BclManifest
         E("M:System.UInt32.Sign(System.UInt32)", BclModel.NumericClampSign),
         E("M:System.UInt64.Clamp(System.UInt64,System.UInt64,System.UInt64)", BclModel.NumericClampSign, throws: [T(Ae, Pre, "_ = ulong.Clamp(1UL, 2UL, 1UL);")]),
         E("M:System.UInt64.Sign(System.UInt64)", BclModel.NumericClampSign),
+        E("M:System.Int32.DivRem(System.Int32,System.Int32)", BclModel.IntegerDivRem, throws: [
+            T(Dbz, DivZero, "_ = int.DivRem(1, 0);"),
+            T(Ovf, Over, "_ = int.DivRem(int.MinValue, -1);")]),
+        E("M:System.Int64.DivRem(System.Int64,System.Int64)", BclModel.IntegerDivRem, throws: [
+            T(Dbz, DivZero, "_ = long.DivRem(1L, 0L);"),
+            T(Ovf, Over, "_ = long.DivRem(long.MinValue, -1L);")]),
         E("M:System.Math.DivRem(System.Byte,System.Byte)", BclModel.IntegerDivRem, throws: [T(Dbz, DivZero, "_ = Math.DivRem((byte)1, (byte)0);")]),
         E("M:System.Math.DivRem(System.Int16,System.Int16)", BclModel.IntegerDivRem, throws: [T(Dbz, DivZero, "_ = Math.DivRem((short)1, (short)0);")]),
         E("M:System.Math.DivRem(System.Int32,System.Int32)", BclModel.IntegerDivRem, throws: [
@@ -424,6 +437,18 @@ internal static partial class BclManifest
     // Equality and ordering of framework structs
     private static BclEntry[] Area7() => Area("Equality and ordering of framework structs",
     [
+        E("M:System.Boolean.Equals(System.Boolean)", BclModel.StructEquality),
+        E("M:System.Byte.Equals(System.Byte)", BclModel.StructEquality),
+        E("M:System.Char.Equals(System.Char)", BclModel.StructEquality),
+        E("M:System.Decimal.Equals(System.Decimal)", BclModel.StructEquality),
+        E("M:System.Int16.Equals(System.Int16)", BclModel.StructEquality),
+        E("M:System.Int32.Equals(System.Int32)", BclModel.StructEquality),
+        E("M:System.Int64.Equals(System.Int64)", BclModel.StructEquality),
+        E("M:System.SByte.Equals(System.SByte)", BclModel.StructEquality),
+        E("M:System.TimeOnly.Equals(System.TimeOnly)", BclModel.StructEquality),
+        E("M:System.UInt16.Equals(System.UInt16)", BclModel.StructEquality),
+        E("M:System.UInt32.Equals(System.UInt32)", BclModel.StructEquality),
+        E("M:System.UInt64.Equals(System.UInt64)", BclModel.StructEquality),
         E("M:System.Guid.Equals(System.Guid)", BclModel.StructEquality),
         E("M:System.Guid.op_Equality(System.Guid,System.Guid)", BclModel.StructEquality),
         E("M:System.Guid.op_Inequality(System.Guid,System.Guid)", BclModel.StructEquality),
@@ -610,6 +635,8 @@ internal static partial class BclManifest
         E("M:System.Collections.Immutable.ImmutableArray.Create``1(``0,``0)", BclModel.ImmutableCreate),
         E("M:System.Collections.Immutable.ImmutableArray.Create``1(``0,``0,``0)", BclModel.ImmutableCreate),
         E("M:System.Collections.Immutable.ImmutableArray.Create``1(``0,``0,``0,``0)", BclModel.ImmutableCreate),
+        E("M:System.Collections.Immutable.ImmutableDictionary.Create``2", BclModel.ImmutableCreate),
+        E("M:System.Collections.Immutable.ImmutableHashSet.Create``1", BclModel.ImmutableCreate),
         E("M:System.Collections.Immutable.ImmutableList.Create``1", BclModel.ImmutableCreate),
         E("M:System.Collections.Immutable.ImmutableList.Create``1(``0)", BclModel.ImmutableCreate),
         E("M:System.Collections.Immutable.ImmutableArray.Create``1(``0[])", BclModel.ImmutableCreate, gate: "the items must be written out at the call (f(a, b), f(new[] { a, b }) or f([a, b]))"),
