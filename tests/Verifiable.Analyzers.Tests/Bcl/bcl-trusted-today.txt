@@ -1847,8 +1847,8 @@ M:System.IntPtr.CopySign(System.IntPtr,System.IntPtr)	refused:VER006	refused	sam
 M:System.IntPtr.CreateChecked``1(``0)	refused:VER006	refused	same	impure
 M:System.IntPtr.CreateSaturating``1(``0)	refused:VER006	refused	same	impure
 M:System.IntPtr.CreateTruncating``1(``0)	refused:VER006	refused	same	impure
-M:System.IntPtr.DivRem(System.IntPtr,System.IntPtr)	refused:VER006	refused	same	impure
-M:System.IntPtr.Equals(System.IntPtr)	refused:VER006	modelled	same	impure
+M:System.IntPtr.DivRem(System.IntPtr,System.IntPtr)	accepted	modelled	same	pure
+M:System.IntPtr.Equals(System.IntPtr)	accepted	modelled	same	pure
 M:System.IntPtr.Equals(System.Object)	refused:VER006	refused	same	impure
 M:System.IntPtr.GetHashCode	refused:VER006	refused	same	impure
 M:System.IntPtr.IsEvenInteger(System.IntPtr)	refused:VER006	refused	same	impure
@@ -2216,12 +2216,12 @@ M:System.Math.DivRem(System.Int32,System.Int32)	accepted	modelled	same	pure
 M:System.Math.DivRem(System.Int32,System.Int32,System.Int32@)	refused:VER006	refused	same	impure
 M:System.Math.DivRem(System.Int64,System.Int64)	accepted	modelled	same	pure
 M:System.Math.DivRem(System.Int64,System.Int64,System.Int64@)	refused:VER006	refused	same	impure
-M:System.Math.DivRem(System.IntPtr,System.IntPtr)	refused:VER006	refused	same	impure
+M:System.Math.DivRem(System.IntPtr,System.IntPtr)	accepted	modelled	same	pure
 M:System.Math.DivRem(System.SByte,System.SByte)	accepted	modelled	same	pure
 M:System.Math.DivRem(System.UInt16,System.UInt16)	accepted	modelled	same	pure
 M:System.Math.DivRem(System.UInt32,System.UInt32)	accepted	modelled	same	pure
 M:System.Math.DivRem(System.UInt64,System.UInt64)	accepted	modelled	same	pure
-M:System.Math.DivRem(System.UIntPtr,System.UIntPtr)	refused:VER006	modelled	same	impure
+M:System.Math.DivRem(System.UIntPtr,System.UIntPtr)	accepted	modelled	same	pure
 M:System.Math.Exp(System.Double)	refused:VER006	refused	same	impure
 M:System.Math.Floor(System.Decimal)	accepted	modelled	same	pure
 M:System.Math.Floor(System.Double)	accepted	modelled	same	pure
@@ -3211,9 +3211,9 @@ M:System.UIntPtr.CompareTo(System.UIntPtr)	refused:VER006	refused	same	impure
 M:System.UIntPtr.CreateChecked``1(``0)	refused:VER006	refused	same	impure
 M:System.UIntPtr.CreateSaturating``1(``0)	refused:VER006	refused	same	impure
 M:System.UIntPtr.CreateTruncating``1(``0)	refused:VER006	refused	same	impure
-M:System.UIntPtr.DivRem(System.UIntPtr,System.UIntPtr)	refused:VER006	refused	same	impure
+M:System.UIntPtr.DivRem(System.UIntPtr,System.UIntPtr)	accepted	modelled	same	pure
 M:System.UIntPtr.Equals(System.Object)	refused:VER006	refused	same	impure
-M:System.UIntPtr.Equals(System.UIntPtr)	refused:VER006	modelled	same	impure
+M:System.UIntPtr.Equals(System.UIntPtr)	accepted	modelled	same	pure
 M:System.UIntPtr.GetHashCode	refused:VER006	refused	same	impure
 M:System.UIntPtr.IsEvenInteger(System.UIntPtr)	refused:VER006	refused	same	impure
 M:System.UIntPtr.IsOddInteger(System.UIntPtr)	refused:VER006	refused	same	impure

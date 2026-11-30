@@ -356,8 +356,8 @@ internal sealed partial class CfgSsaLowerer
 
     /// <summary>
     /// The numeric members the manifest does not list but the lowerer has always modelled (the A0 snapshot shows them as refused by the
-    /// gatekeeper and modelled by the lowerer: the tuple <c>int.DivRem</c>, <c>long.DivRem</c>, and <c>Math.DivRem</c> of <c>nuint</c>;
-    /// the <c>nint</c> <c>Math</c> members are listed since #194). They keep their old path, with no handler and no entry, until the manifest lists them or the
+    /// gatekeeper and modelled by the lowerer: the tuple <c>int.DivRem</c> and <c>long.DivRem</c>;
+    /// the <c>nint</c> <c>Math</c> members, <c>DivRem</c> and <c>Equals</c> of <c>nint</c> and <c>nuint</c> are listed since #194). They keep their old path, with no handler and no entry, until the manifest lists them or the
     /// lowerer stops modelling them. A member the manifest lists never comes here.
     /// </summary>
     private bool TryLowerUnlistedNumericInvocation(IInvocationOperation inv, IReadOnlyList<SmtTypedTerm> argValues, string gamma, Location loc, bool emitObligations, out SmtTypedTerm result)
