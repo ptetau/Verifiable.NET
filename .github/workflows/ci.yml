@@ -10,21 +10,58 @@ on:
 env:
   DOTNET_CLI_TELEMETRY_OPTOUT: true
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+  DOTNET_NOLOGO: true
   VERIFIABLE_AGENT: "1"
   GALAXYCHECK_AGENT: "1"
 
+# The tests are split into five shards per platform, run as parallel jobs. Together the filters cover every test once:
+#   main    every test project except Verifiable.Analyzers.Tests, plus the break-it corpus (Soundness.*);
+#           also the one-answer check of the samples
+#   tv-a    TranslationValidationProperties and NativeIntegerTranslationValidationProperties
+#   tv-b    every other translation-validation class
+#   a-l     the other analyzer test classes whose name starts with A to L
+#   m-z     every remaining analyzer test (a catch-all, so a new class is never left out)
+# verify-linux, verify-windows and verify-macos pass only when every shard of their platform passes.
+
 jobs:
-  verify-linux:
+  test-linux:
+    name: linux (${{ matrix.shard }})
     runs-on: ubuntu-latest
     container:
       image: mcr.microsoft.com/dotnet/sdk:11.0
     timeout-minutes: 40
     env:
       DOTNET_ROLL_FORWARD: Major
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: main
+            target: Verifiable.NET.sln
+            filter: "FullyQualifiedName!~Verifiable.Analyzers.Tests.|FullyQualifiedName~Verifiable.Analyzers.Tests.Soundness."
+          - shard: tv-a
+            target: tests/Verifiable.Analyzers.Tests
+            filter: "FullyQualifiedName~TranslationValidationProperties."
+          - shard: tv-b
+            target: tests/Verifiable.Analyzers.Tests
+            filter: "FullyQualifiedName~TranslationValidation&FullyQualifiedName!~TranslationValidationProperties."
+          - shard: a-l
+            target: tests/Verifiable.Analyzers.Tests
+            filter: "(FullyQualifiedName~Verifiable.Analyzers.Tests.A|FullyQualifiedName~Verifiable.Analyzers.Tests.B|FullyQualifiedName~Verifiable.Analyzers.Tests.C|FullyQualifiedName~Verifiable.Analyzers.Tests.D|FullyQualifiedName~Verifiable.Analyzers.Tests.E|FullyQualifiedName~Verifiable.Analyzers.Tests.F|FullyQualifiedName~Verifiable.Analyzers.Tests.G|FullyQualifiedName~Verifiable.Analyzers.Tests.H|FullyQualifiedName~Verifiable.Analyzers.Tests.I|FullyQualifiedName~Verifiable.Analyzers.Tests.J|FullyQualifiedName~Verifiable.Analyzers.Tests.K|FullyQualifiedName~Verifiable.Analyzers.Tests.L)&FullyQualifiedName!~TranslationValidation&FullyQualifiedName!~Verifiable.Analyzers.Tests.Soundness."
+          - shard: m-z
+            target: tests/Verifiable.Analyzers.Tests
+            filter: "FullyQualifiedName!~TranslationValidation&FullyQualifiedName!~Verifiable.Analyzers.Tests.Soundness.&FullyQualifiedName!~Verifiable.Analyzers.Tests.A&FullyQualifiedName!~Verifiable.Analyzers.Tests.B&FullyQualifiedName!~Verifiable.Analyzers.Tests.C&FullyQualifiedName!~Verifiable.Analyzers.Tests.D&FullyQualifiedName!~Verifiable.Analyzers.Tests.E&FullyQualifiedName!~Verifiable.Analyzers.Tests.F&FullyQualifiedName!~Verifiable.Analyzers.Tests.G&FullyQualifiedName!~Verifiable.Analyzers.Tests.H&FullyQualifiedName!~Verifiable.Analyzers.Tests.I&FullyQualifiedName!~Verifiable.Analyzers.Tests.J&FullyQualifiedName!~Verifiable.Analyzers.Tests.K&FullyQualifiedName!~Verifiable.Analyzers.Tests.L"
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-linux-${{ hashFiles('**/*.csproj', '**/*.props', '**/*.targets') }}
+          restore-keys: nuget-linux-
 
       - name: Install Z3 & Archive Tools
         run: |
@@ -37,15 +74,40 @@ jobs:
       - name: Build (Release + Z3 SMT Verification)
         run: dotnet build Verifiable.NET.sln -c Release --no-restore -m:1
 
-      - name: Test (GalaxyCheck + Roslyn + SQLite Fault Injection)
-        run: dotnet test Verifiable.NET.sln -c Release --no-build --verbosity normal --blame-hang-timeout 15m --blame-hang-dump-type none
+      - name: Test (${{ matrix.shard }})
+        shell: bash
+        env:
+          TEST_TARGET: ${{ matrix.target }}
+          TEST_FILTER: ${{ matrix.filter }}
+        run: dotnet test "$TEST_TARGET" -c Release --no-build --verbosity normal --blame-hang-timeout 15m --blame-hang-dump-type none --filter "$TEST_FILTER"
 
       - name: "One-answer check (samples; --no-incremental so it always runs)"
+        if: matrix.shard == 'main'
         run: dotnet build Verifiable.Samples.slnf -c Release --no-restore --no-incremental -m:1 -p:VerifiableRequireOneAnswer=true
 
-  verify-windows:
+  test-windows:
+    name: windows (${{ matrix.shard }})
     runs-on: windows-latest
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: main
+            target: Verifiable.NET.sln
+            filter: "FullyQualifiedName!~Verifiable.Analyzers.Tests.|FullyQualifiedName~Verifiable.Analyzers.Tests.Soundness."
+          - shard: tv-a
+            target: tests/Verifiable.Analyzers.Tests
+            filter: "FullyQualifiedName~TranslationValidationProperties."
+          - shard: tv-b
+            target: tests/Verifiable.Analyzers.Tests
+            filter: "FullyQualifiedName~TranslationValidation&FullyQualifiedName!~TranslationValidationProperties."
+          - shard: a-l
+            target: tests/Verifiable.Analyzers.Tests
+            filter: "(FullyQualifiedName~Verifiable.Analyzers.Tests.A|FullyQualifiedName~Verifiable.Analyzers.Tests.B|FullyQualifiedName~Verifiable.Analyzers.Tests.C|FullyQualifiedName~Verifiable.Analyzers.Tests.D|FullyQualifiedName~Verifiable.Analyzers.Tests.E|FullyQualifiedName~Verifiable.Analyzers.Tests.F|FullyQualifiedName~Verifiable.Analyzers.Tests.G|FullyQualifiedName~Verifiable.Analyzers.Tests.H|FullyQualifiedName~Verifiable.Analyzers.Tests.I|FullyQualifiedName~Verifiable.Analyzers.Tests.J|FullyQualifiedName~Verifiable.Analyzers.Tests.K|FullyQualifiedName~Verifiable.Analyzers.Tests.L)&FullyQualifiedName!~TranslationValidation&FullyQualifiedName!~Verifiable.Analyzers.Tests.Soundness."
+          - shard: m-z
+            target: tests/Verifiable.Analyzers.Tests
+            filter: "FullyQualifiedName!~TranslationValidation&FullyQualifiedName!~Verifiable.Analyzers.Tests.Soundness.&FullyQualifiedName!~Verifiable.Analyzers.Tests.A&FullyQualifiedName!~Verifiable.Analyzers.Tests.B&FullyQualifiedName!~Verifiable.Analyzers.Tests.C&FullyQualifiedName!~Verifiable.Analyzers.Tests.D&FullyQualifiedName!~Verifiable.Analyzers.Tests.E&FullyQualifiedName!~Verifiable.Analyzers.Tests.F&FullyQualifiedName!~Verifiable.Analyzers.Tests.G&FullyQualifiedName!~Verifiable.Analyzers.Tests.H&FullyQualifiedName!~Verifiable.Analyzers.Tests.I&FullyQualifiedName!~Verifiable.Analyzers.Tests.J&FullyQualifiedName!~Verifiable.Analyzers.Tests.K&FullyQualifiedName!~Verifiable.Analyzers.Tests.L"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -59,6 +121,21 @@ jobs:
             9.0.x
             10.0.x
             11.0.x
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-windows-${{ hashFiles('**/*.csproj', '**/*.props', '**/*.targets') }}
+          restore-keys: nuget-windows-
+
+      # The Windows install takes about 90 s (the zip expands slowly); the cache keeps the Z3 it installed until the
+      # install script changes.
+      - name: Cache Z3
+        uses: actions/cache@v4
+        with:
+          path: ~/.verifiable/z3
+          key: z3-windows-${{ hashFiles('scripts/install-z3.ps1') }}
 
       - name: Install Z3 (Windows)
         shell: pwsh
@@ -70,15 +147,40 @@ jobs:
       - name: Build (Release + Z3 SMT Verification)
         run: dotnet build Verifiable.NET.sln -c Release --no-restore -m:1
 
-      - name: Test (GalaxyCheck + Roslyn + SQLite Fault Injection)
-        run: dotnet test Verifiable.NET.sln -c Release --no-build --verbosity normal --blame-hang-timeout 15m --blame-hang-dump-type none
+      - name: Test (${{ matrix.shard }})
+        shell: bash
+        env:
+          TEST_TARGET: ${{ matrix.target }}
+          TEST_FILTER: ${{ matrix.filter }}
+        run: dotnet test "$TEST_TARGET" -c Release --no-build --verbosity normal --blame-hang-timeout 15m --blame-hang-dump-type none --filter "$TEST_FILTER"
 
       - name: "One-answer check (samples; --no-incremental so it always runs)"
+        if: matrix.shard == 'main'
         run: dotnet build Verifiable.Samples.slnf -c Release --no-restore --no-incremental -m:1 -p:VerifiableRequireOneAnswer=true
 
-  verify-macos:
+  test-macos:
+    name: macos (${{ matrix.shard }})
     runs-on: macos-latest
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: main
+            target: Verifiable.NET.sln
+            filter: "FullyQualifiedName!~Verifiable.Analyzers.Tests.|FullyQualifiedName~Verifiable.Analyzers.Tests.Soundness."
+          - shard: tv-a
+            target: tests/Verifiable.Analyzers.Tests
+            filter: "FullyQualifiedName~TranslationValidationProperties."
+          - shard: tv-b
+            target: tests/Verifiable.Analyzers.Tests
+            filter: "FullyQualifiedName~TranslationValidation&FullyQualifiedName!~TranslationValidationProperties."
+          - shard: a-l
+            target: tests/Verifiable.Analyzers.Tests
+            filter: "(FullyQualifiedName~Verifiable.Analyzers.Tests.A|FullyQualifiedName~Verifiable.Analyzers.Tests.B|FullyQualifiedName~Verifiable.Analyzers.Tests.C|FullyQualifiedName~Verifiable.Analyzers.Tests.D|FullyQualifiedName~Verifiable.Analyzers.Tests.E|FullyQualifiedName~Verifiable.Analyzers.Tests.F|FullyQualifiedName~Verifiable.Analyzers.Tests.G|FullyQualifiedName~Verifiable.Analyzers.Tests.H|FullyQualifiedName~Verifiable.Analyzers.Tests.I|FullyQualifiedName~Verifiable.Analyzers.Tests.J|FullyQualifiedName~Verifiable.Analyzers.Tests.K|FullyQualifiedName~Verifiable.Analyzers.Tests.L)&FullyQualifiedName!~TranslationValidation&FullyQualifiedName!~Verifiable.Analyzers.Tests.Soundness."
+          - shard: m-z
+            target: tests/Verifiable.Analyzers.Tests
+            filter: "FullyQualifiedName!~TranslationValidation&FullyQualifiedName!~Verifiable.Analyzers.Tests.Soundness.&FullyQualifiedName!~Verifiable.Analyzers.Tests.A&FullyQualifiedName!~Verifiable.Analyzers.Tests.B&FullyQualifiedName!~Verifiable.Analyzers.Tests.C&FullyQualifiedName!~Verifiable.Analyzers.Tests.D&FullyQualifiedName!~Verifiable.Analyzers.Tests.E&FullyQualifiedName!~Verifiable.Analyzers.Tests.F&FullyQualifiedName!~Verifiable.Analyzers.Tests.G&FullyQualifiedName!~Verifiable.Analyzers.Tests.H&FullyQualifiedName!~Verifiable.Analyzers.Tests.I&FullyQualifiedName!~Verifiable.Analyzers.Tests.J&FullyQualifiedName!~Verifiable.Analyzers.Tests.K&FullyQualifiedName!~Verifiable.Analyzers.Tests.L"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -93,6 +195,13 @@ jobs:
             10.0.x
             11.0.x
 
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-macos-${{ hashFiles('**/*.csproj', '**/*.props', '**/*.targets') }}
+          restore-keys: nuget-macos-
+
       - name: Install Z3 (macOS)
         run: bash scripts/install-z3.sh
 
@@ -102,14 +211,44 @@ jobs:
       - name: Build (Release + Z3 SMT Verification)
         run: dotnet build Verifiable.NET.sln -c Release --no-restore -m:1
 
-      - name: Test (GalaxyCheck + Roslyn + SQLite Fault Injection)
-        run: dotnet test Verifiable.NET.sln -c Release --no-build --verbosity normal --blame-hang-timeout 15m --blame-hang-dump-type none
+      - name: Test (${{ matrix.shard }})
+        shell: bash
+        env:
+          TEST_TARGET: ${{ matrix.target }}
+          TEST_FILTER: ${{ matrix.filter }}
+        run: dotnet test "$TEST_TARGET" -c Release --no-build --verbosity normal --blame-hang-timeout 15m --blame-hang-dump-type none --filter "$TEST_FILTER"
 
       - name: "One-answer check (samples; --no-incremental so it always runs)"
+        if: matrix.shard == 'main'
         run: dotnet build Verifiable.Samples.slnf -c Release --no-restore --no-incremental -m:1 -p:VerifiableRequireOneAnswer=true
 
+  # One check per platform under the old job names, so required status checks keep working.
+  verify-linux:
+    needs: test-linux
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every Linux shard passed
+        run: test "${{ needs.test-linux.result }}" = "success"
+
+  verify-windows:
+    needs: test-windows
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every Windows shard passed
+        run: test "${{ needs.test-windows.result }}" = "success"
+
+  verify-macos:
+    needs: test-macos
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every macOS shard passed
+        run: test "${{ needs.test-macos.result }}" = "success"
+
+  # Packing does not depend on the test results, so it runs alongside the tests instead of after them.
   pack:
-    needs: [verify-linux, verify-windows, verify-macos]
     runs-on: ubuntu-latest
     container:
       image: mcr.microsoft.com/dotnet/sdk:11.0
@@ -118,6 +257,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-linux-${{ hashFiles('**/*.csproj', '**/*.props', '**/*.targets') }}
+          restore-keys: nuget-linux-
 
       - name: Stage Z3 Binaries for Verifiable.Z3
         run: |
