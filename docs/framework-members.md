@@ -16,7 +16,7 @@ This file is generated from the manifest (`src/Verifiable.Analyzers/Bcl/BclManif
 VERIFIABLE_UPDATE_SNAPSHOTS=1 dotnet test tests/Verifiable.Analyzers.Tests -c Release --filter FullyQualifiedName~BclDocsTests
 ```
 
-The manifest lists 592 members.
+The manifest lists 546 members.
 
 ## System
 
@@ -249,48 +249,11 @@ The manifest lists 592 members.
 | `operator >(Guid, Guid)` <!-- M:System.Guid.op_GreaterThan(System.Guid,System.Guid) --> | code and specifications | nothing | none |
 | `operator >=(Guid, Guid)` <!-- M:System.Guid.op_GreaterThanOrEqual(System.Guid,System.Guid) --> | code and specifications | nothing | none |
 
-### Half
-
-| Member | Where | Can throw | Condition |
-| --- | --- | --- | --- |
-| `checked explicit operator Int128(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.Int128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator UInt128(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.UInt128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator byte(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.Byte --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator char(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.Char --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator int(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.Int32 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator long(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.Int64 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator nint(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.IntPtr --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator nuint(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.UIntPtr --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator sbyte(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.SByte --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator short(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.Int16 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator uint(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.UInt32 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator ulong(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.UInt64 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator ushort(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.UInt16 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-
 ### IEquatable<T>
 
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
 | `Equals(T)` <!-- M:System.IEquatable`1.Equals(`0) --> | code and specifications | nothing | none |
-
-### Int128
-
-| Member | Where | Can throw | Condition |
-| --- | --- | --- | --- |
-| `checked explicit operator Int128(double)` <!-- M:System.Int128.op_CheckedExplicit(System.Double)~System.Int128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator Int128(float)` <!-- M:System.Int128.op_CheckedExplicit(System.Single)~System.Int128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator UInt128(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.UInt128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator byte(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.Byte --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator char(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.Char --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator int(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.Int32 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator long(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.Int64 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator nint(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.IntPtr --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator nuint(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.UIntPtr --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator sbyte(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.SByte --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator short(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.Int16 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator uint(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.UInt32 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator ulong(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.UInt64 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator ushort(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.UInt16 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
 
 ### Int16
 
@@ -557,30 +520,6 @@ The manifest lists 592 members.
 | `operator ==(TimeSpan, TimeSpan)` <!-- M:System.TimeSpan.op_Equality(System.TimeSpan,System.TimeSpan) --> | code and specifications | nothing | none |
 | `operator >(TimeSpan, TimeSpan)` <!-- M:System.TimeSpan.op_GreaterThan(System.TimeSpan,System.TimeSpan) --> | code and specifications | nothing | none |
 | `operator >=(TimeSpan, TimeSpan)` <!-- M:System.TimeSpan.op_GreaterThanOrEqual(System.TimeSpan,System.TimeSpan) --> | code and specifications | nothing | none |
-
-### UInt128
-
-| Member | Where | Can throw | Condition |
-| --- | --- | --- | --- |
-| `checked explicit operator Int128(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.Int128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator UInt128(double)` <!-- M:System.UInt128.op_CheckedExplicit(System.Double)~System.UInt128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator UInt128(float)` <!-- M:System.UInt128.op_CheckedExplicit(System.Single)~System.UInt128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator UInt128(int)` <!-- M:System.UInt128.op_CheckedExplicit(System.Int32)~System.UInt128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator UInt128(long)` <!-- M:System.UInt128.op_CheckedExplicit(System.Int64)~System.UInt128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator UInt128(nint)` <!-- M:System.UInt128.op_CheckedExplicit(System.IntPtr)~System.UInt128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator UInt128(sbyte)` <!-- M:System.UInt128.op_CheckedExplicit(System.SByte)~System.UInt128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator UInt128(short)` <!-- M:System.UInt128.op_CheckedExplicit(System.Int16)~System.UInt128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator byte(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.Byte --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator char(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.Char --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator int(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.Int32 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator long(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.Int64 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator nint(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.IntPtr --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator nuint(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.UIntPtr --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator sbyte(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.SByte --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator short(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.Int16 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator uint(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.UInt32 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator ulong(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.UInt64 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator ushort(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.UInt16 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
 
 ### UInt16
 

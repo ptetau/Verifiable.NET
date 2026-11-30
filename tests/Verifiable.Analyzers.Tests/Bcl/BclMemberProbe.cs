@@ -66,12 +66,27 @@ internal static class BclMemberProbe
 
     public static IReadOnlyList<Result> Run() => Run(specification: false);
 
+    /// <summary>What the lowerer did with one probe: its verdict (as in the snapshot), the obligation kinds it emitted, and its errors.</summary>
+    internal sealed record Lowering(string Verdict, IReadOnlyList<string> ObligationKinds, IReadOnlyList<string> Errors);
+
+    /// <summary>
+    /// The lowerer's detail per member (#131, A4): the probe with parameters (<see cref="Plain"/>), the probe with literals
+    /// where a gate needs constants (<see cref="Constants"/>, null when the member has none), and the same signature with an
+    /// empty body (<see cref="Baseline"/>), whose obligations are not the member's.
+    /// </summary>
+    internal sealed record Detail(Lowering? Plain, Lowering? Constants, Lowering? Baseline);
+
+    /// <summary>The probe of <see cref="Run()"/>, also reporting the lowerer's obligations for each member that was lowered.</summary>
+    public static IReadOnlyList<Result> RunWithDetails(Dictionary<string, Detail> details) => Run(specification: false, details);
+
     /// <summary>
     /// With <paramref name="specification"/>, each call is made inside <c>Spec.Requires(Use(call))</c> instead, and only the
     /// gatekeeper's verdict is measured (the lowerer and generator columns are <c>-</c>): what a specification may use. A
     /// member whose probe is not an expression (a void call, <c>x++</c>) is <c>unprobed</c> there.
     /// </summary>
-    public static IReadOnlyList<Result> Run(bool specification)
+    public static IReadOnlyList<Result> Run(bool specification) => Run(specification, null);
+
+    private static IReadOnlyList<Result> Run(bool specification, Dictionary<string, Detail>? details)
     {
         var refs = LoadReferences();
         var baseCompilation = CSharpCompilation.Create("BclTypes", references: refs,
@@ -97,7 +112,7 @@ internal static class BclMemberProbe
             var failed = new List<Attempt>();
             foreach (var chunk in pending.Chunk(ChunkSize))
             {
-                RunChunk(baseCompilation, refs, chunk, round, results, failed, specification);
+                RunChunk(baseCompilation, refs, chunk, round, results, failed, specification, details);
             }
 
             pending = failed.Select(a => a with { MethodCandidate = round + 1 }).ToList();
@@ -448,6 +463,11 @@ internal static class BclMemberProbe
                 return $"_ = ({Show(op.ReturnType)}){a[0]};";
             }
 
+            if (name is "op_CheckedExplicit")
+            {
+                return $"_ = checked(({Show(op.ReturnType)}){a[0]});";
+            }
+
             if (name is "op_Increment" or "op_Decrement" or "op_CheckedIncrement" or "op_CheckedDecrement")
             {
                 var sym = name.EndsWith("Increment", StringComparison.Ordinal) ? "++" : "--";
@@ -527,7 +547,8 @@ internal static class BclMemberProbe
         int round,
         Dictionary<string, Result> results,
         List<Attempt> failed,
-        bool specification)
+        bool specification,
+        Dictionary<string, Detail>? details)
     {
         var probes = new List<(Probe Probe, int Line)>();
         var source = new StringBuilder();
@@ -613,13 +634,14 @@ internal static class BclMemberProbe
         var model = compilation.GetSemanticModel(tree);
         var methods = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().ToDictionary(m => m.Identifier.Text);
 
-        var sigVerdict = new Dictionary<string, (string Gatekeeper, string Lowerer)>(StringComparer.Ordinal);
+        var sigVerdict = new Dictionary<string, (string Gatekeeper, string Lowerer, Lowering? Detail)>(StringComparer.Ordinal);
         foreach (var (sig, sigLine) in sigLines)
         {
             var name = "B" + sigLines.Keys.ToList().IndexOf(sig);
             var gk = errorLines.Contains(sigLine) || errorLines.Contains(sigLine + 1) ? "unprobed" : GatekeeperVerdict(gatekeeper, sigLine, sigLine + 1);
-            var lw = errorLines.Contains(sigLine) ? "unprobed" : specification ? "-" : LowerVerdict(compilation, model, methods[name]);
-            sigVerdict[sig] = (gk, lw);
+            Lowering? lowering = errorLines.Contains(sigLine) || specification ? null : Lower(compilation, model, methods[name]);
+            var lw = errorLines.Contains(sigLine) ? "unprobed" : specification ? "-" : lowering!.Verdict;
+            sigVerdict[sig] = (gk, lw, lowering);
         }
 
         for (var i = 0; i < probes.Count; i++)
@@ -655,12 +677,20 @@ internal static class BclMemberProbe
                 continue;
             }
 
-            var lwVerdict = sigLw == "refused" || sigLw == "unprobed" ? "unprobed" : LowerVerdict(compilation, model, methods["P" + i]);
+            var plain = sigLw == "refused" || sigLw == "unprobed" ? null : Lower(compilation, model, methods["P" + i]);
+            var lwVerdict = plain?.Verdict ?? "unprobed";
             var lwConst = "same";
+            Lowering? withConstants = null;
             if (probe.ConstBody is not null)
             {
-                lwConst = sigLw == "refused" || sigLw == "unprobed" ? "unprobed" : LowerVerdict(compilation, model, methods["Q" + i]);
+                withConstants = sigLw == "refused" || sigLw == "unprobed" ? null : Lower(compilation, model, methods["Q" + i]);
+                lwConst = withConstants?.Verdict ?? "unprobed";
                 if (lwConst == lwVerdict) lwConst = "same";
+            }
+
+            if (details is not null)
+            {
+                details[docId] = new Detail(plain, withConstants, sigVerdict[probe.Signature].Detail);
             }
 
             results[docId] = new Result(docId, gkVerdict, lwVerdict, lwConst, GeneratorVerdict(compilation, model, methods["P" + i]));
@@ -699,12 +729,15 @@ internal static class BclMemberProbe
     private static readonly Regex OpaqueDeclaration = new(
         @"\(declare-const ssa_\d+_(call_\w*|prop(_\w*)?|sprop|virt_\w*|fld|bin)\s", RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
-    private static string LowerVerdict(Compilation compilation, SemanticModel model, MethodDeclarationSyntax syntax)
+    internal static string LowerVerdict(Compilation compilation, SemanticModel model, MethodDeclarationSyntax syntax) =>
+        Lower(compilation, model, syntax).Verdict;
+
+    internal static Lowering Lower(Compilation compilation, SemanticModel model, MethodDeclarationSyntax syntax)
     {
         var method = model.GetDeclaredSymbol(syntax)!;
         if (model.GetOperation(syntax) is not IMethodBodyOperation block)
         {
-            return "unprobed";
+            return new Lowering("unprobed", [], []);
         }
 
         try
@@ -712,16 +745,18 @@ internal static class BclMemberProbe
             var lowerer = new CfgSsaLowerer(compilation, method);
             var cfg = ControlFlowGraph.Create(block);
             var outcome = lowerer.Lower(cfg, ImmutableArray.Create<IOperation>(block));
+            var kinds = outcome.Obligations.Select(o => o.Kind).ToList();
+            var errors = outcome.Errors.Select(e => e.Error).ToList();
             if (outcome.Errors.Count > 0)
             {
-                return "refused";
+                return new Lowering("refused", kinds, errors);
             }
 
-            return OpaqueDeclaration.IsMatch(lowerer.PremisePrefix(0)) ? "opaque" : "modelled";
+            return new Lowering(OpaqueDeclaration.IsMatch(lowerer.PremisePrefix(0)) ? "opaque" : "modelled", kinds, errors);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return "crash:" + ex.GetType().Name;
+            return new Lowering("crash:" + ex.GetType().Name, [], []);
         }
     }
 
