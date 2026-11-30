@@ -364,9 +364,16 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private SmtTypedTerm LowerWideIntegerToFloat(SmtTypedTerm inner, bool signed, ITypeSymbol target, string dstSort, Location loc)
     {
-        // Rounded from the exact real: Z3 decides that far faster than from a 128-bit vector tied to the Int.
+        // A value that fits long (or ulong) is rounded from its 64-bit vector, as long's conversion is, which Z3 decides
+        // quickly; a larger one from the exact real (a 128-bit vector tied to the Int is far slower).
         var x = inner.Term;
-        var rounded = $"({SmtFloat.ToFp(SmtFloat.Double)} {SmtFloat.Rne} (to_real {x}))";
+        var (smallMin, smallMax) = signed ? ((BigInteger)long.MinValue, (BigInteger)long.MaxValue) : (BigInteger.Zero, (BigInteger)ulong.MaxValue);
+        var toDouble = SmtFloat.ToFp(SmtFloat.Double);
+        var fromBits = $"({(signed ? toDouble : toDouble.Replace("to_fp", "to_fp_unsigned"))} {SmtFloat.Rne} {ToBitVec(x, 64, smallMin, smallMax)})";
+        var fromReal = $"({toDouble} {SmtFloat.Rne} (to_real {x}))";
+        var rounded = TryParseNumeral(x, out var known)
+            ? (known >= smallMin && known <= smallMax ? fromBits : fromReal)
+            : $"(ite (and (<= {CalendarArithmetic.FormatBigInt(smallMin)} {x}) (<= {x} {CalendarArithmetic.FormatBigInt(smallMax)})) {fromBits} {fromReal})";
         var low = CalendarArithmetic.FormatBigInt(BigInteger.One << 88);
         var high = CalendarArithmetic.FormatBigInt(BigInteger.One << 104);
         var size = signed ? $"(ite (< {x} 0) (- {x}) {x})" : x;
