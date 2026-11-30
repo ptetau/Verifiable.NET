@@ -11,7 +11,8 @@ using Xunit;
 namespace Verifiable.Analyzers.Tests.Bcl;
 
 /// <summary>
-/// Issue #131, steps A2a, A2b and A2c: the lowerer reaches the math, numeric, decimal, string, regex, calendar, immutable collection and LINQ members through
+/// Issue #131, steps A2a to A2d: the lowerer reaches every framework member the manifest lists (math, numeric, decimal, string, regex, calendar, immutable collection,
+/// LINQ, construction, tuple items, Guid.Empty, Nullable, struct equality and ordering, opaque) through
 /// the registry (<c>Smt/CfgSsaLowerer.Bcl.cs</c>), by their manifest entry.
 /// </summary>
 public class BclRegistryTests
@@ -26,6 +27,14 @@ public class BclRegistryTests
         BclModel.CalendarArithmetic, BclModel.CalendarConversion,
         BclModel.ImmutableEmpty, BclModel.ImmutableCreate, BclModel.ImmutableSequenceUpdate, BclModel.ImmutableSequenceProperty,
         BclModel.ImmutableIndexer, BclModel.ImmutableDictionaryOperation, BclModel.ImmutableSetOperation, BclModel.LinqQuery,
+        BclModel.Opaque, BclModel.DefaultConstruction, BclModel.CompositeConstruction, BclModel.TupleItem, BclModel.GuidEmpty,
+        BclModel.NullableOperation, BclModel.StructEquality, BclModel.StructOrdering,
+    ];
+
+    private static readonly BclModel[] LastGroup =
+    [
+        BclModel.Opaque, BclModel.DefaultConstruction, BclModel.CompositeConstruction, BclModel.TupleItem, BclModel.GuidEmpty,
+        BclModel.NullableOperation, BclModel.StructEquality, BclModel.StructOrdering,
     ];
 
     private static readonly BclModel[] Collections =
@@ -41,6 +50,18 @@ public class BclRegistryTests
     }
 
     [Fact]
+    public void EveryBclModel_HasAHandler()
+    {
+        // Nothing is left on a name-based path for a member the manifest lists: every model, with no exception, has a handler.
+        foreach (var model in Enum.GetValues<BclModel>())
+        {
+            Assert.NotNull(BclRegistry.HandlerFor(model));
+        }
+
+        Assert.Equal(Enum.GetValues<BclModel>().OrderBy(m => m), BclRegistry.Models.OrderBy(m => m));
+    }
+
+    [Fact]
     public void EveryEntryOfAMovedModel_IsServedByTheRegistry_WithItsOwnHandler()
     {
         var compilation = CSharpCompilation.Create("BclRefs", references: BclMemberProbe.LoadReferences(),
@@ -51,28 +72,24 @@ public class BclRegistryTests
         {
             count++;
             var symbols = DocumentationCommentId.GetSymbolsForDeclarationId(entry.DocId, compilation);
+            if (symbols.Length == 0 && entry.DocId.EndsWith(".#ctor", StringComparison.Ordinal) &&
+                DocumentationCommentId.GetSymbolsForDeclarationId("T:" + entry.DocId[2..^6], compilation) is [INamedTypeSymbol { IsValueType: true } structType] &&
+                BclManifest.KeyOfDefaultConstruction(structType) == entry.DocId)
+            {
+                // A struct's `new S()` has no constructor symbol: the lowerer finds its entry by the type's key.
+                if (BclManifest.TryGet(entry.DocId, out var byType) && ReferenceEquals(byType, entry) && BclRegistry.HandlerFor(entry.Model) is not null) continue;
+                problems.Add($"{entry.DocId}: not served by its type's key");
+                continue;
+            }
+
             if (symbols.Length != 1) { problems.Add($"{entry.DocId}: {symbols.Length} members"); continue; }
             if (!BclRegistry.TryResolve(symbols[0], out var found, out var handler)) { problems.Add($"{entry.DocId}: not served"); continue; }
             if (!ReferenceEquals(found, entry)) problems.Add($"{entry.DocId}: resolved to another entry");
             if (handler != BclRegistry.HandlerFor(entry.Model)) problems.Add($"{entry.DocId}: the handler of another model");
         }
 
-        Assert.True(count > 340, $"only {count} entries");
+        Assert.Equal(BclManifest.Entries.Count, count);
         Assert.True(problems.Count == 0, string.Join("\n", problems));
-    }
-
-    [Fact]
-    public void AnEntryOfAnotherModel_IsNotServed()
-    {
-        var compilation = CSharpCompilation.Create("BclRefs", references: BclMemberProbe.LoadReferences(),
-            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-        foreach (var entry in BclManifest.Entries.Where(e => !Moved.Contains(e.Model)))
-        {
-            foreach (var symbol in DocumentationCommentId.GetSymbolsForDeclarationId(entry.DocId, compilation))
-            {
-                Assert.False(BclRegistry.TryResolve(symbol, out _, out _), entry.DocId);
-            }
-        }
     }
 
     [Fact]
@@ -241,6 +258,86 @@ public class BclRegistryTests
                 Assert.True(BclRegistry.TryResolve(symbol, out var entry, out _), id);
                 Assert.Equal(id, entry.DocId);
             }
+        }
+    }
+
+    [Fact]
+    public void ALastGroupHandlerRefusesASiteOfAnotherModel_OrWithNoEntry()
+    {
+        foreach (var model in LastGroup)
+        {
+            var other = BclManifest.Entries.First(e => e.Model == LastGroup.First(m => m != model));
+            Assert.Contains("without a manifest entry", Assert.Throws<ContractLoweringException>(() => BclRegistry.Require(new BclSite(), model)).Message);
+            Assert.Contains(other.Model.ToString(), Assert.Throws<ContractLoweringException>(() => BclRegistry.Require(new BclSite { Entry = other }, model)).Message);
+        }
+    }
+
+    [Fact]
+    public void TheLastGroupMembers_ResolveToTheirOwnModel()
+    {
+        var compilation = CSharpCompilation.Create("BclRefs", references: BclMemberProbe.LoadReferences(),
+            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        foreach (var (id, model) in new[]
+        {
+            ("M:System.Char.IsDigit(System.Char)", BclModel.Opaque),
+            ("F:System.String.Empty", BclModel.Opaque),
+            ("P:System.Collections.Generic.KeyValuePair`2.Key", BclModel.Opaque),
+            ("M:System.ValueTuple`2.#ctor(`0,`1)", BclModel.CompositeConstruction),
+            ("F:System.ValueTuple`2.Item1", BclModel.TupleItem),
+            ("F:System.Guid.Empty", BclModel.GuidEmpty),
+            ("M:System.Nullable`1.#ctor(`0)", BclModel.NullableOperation),
+            ("P:System.Nullable`1.HasValue", BclModel.NullableOperation),
+            ("P:System.Nullable`1.Value", BclModel.NullableOperation),
+            ("M:System.Guid.Equals(System.Guid)", BclModel.StructEquality),
+            ("M:System.Guid.op_LessThan(System.Guid,System.Guid)", BclModel.StructOrdering),
+        })
+        {
+            var symbol = Assert.Single(DocumentationCommentId.GetSymbolsForDeclarationId(id, compilation));
+            Assert.True(BclRegistry.TryResolve(symbol, out var entry, out _), id);
+            Assert.Equal(model, entry.Model);
+        }
+    }
+
+    [Fact]
+    public void TheStructOperatorKeys_AreTheManifestEntriesOfGuidAndTimeOnly()
+    {
+        var compilation = CSharpCompilation.Create("BclRefs", references: BclMemberProbe.LoadReferences(),
+            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var guid = compilation.GetSpecialType(SpecialType.System_Int32);
+        Assert.Null(BclRegistry.StructOperatorDocId(guid, BinaryOperatorKind.Equals));
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var typeId in new[] { "T:System.Guid", "T:System.TimeOnly" })
+        {
+            var type = (ITypeSymbol)Assert.Single(DocumentationCommentId.GetSymbolsForDeclarationId(typeId, compilation));
+            foreach (var kind in Enum.GetValues<BinaryOperatorKind>())
+            {
+                if (BclRegistry.StructOperatorDocId(type, kind) is { } id)
+                {
+                    Assert.True(BclManifest.TryGet(id, out var entry), id);
+                    Assert.Equal(kind is BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals ? BclModel.StructEquality : BclModel.StructOrdering, entry.Model);
+                    keys.Add(id);
+                }
+            }
+        }
+
+        // Every operator entry of the two models is reached by its key.
+        foreach (var entry in BclManifest.Entries.Where(e => e.Model is BclModel.StructEquality or BclModel.StructOrdering && e.DocId.Contains(".op_")))
+        {
+            Assert.Contains(entry.DocId, keys);
+        }
+    }
+
+    [Fact]
+    public void TheNullableKeys_AreTheManifestEntries()
+    {
+        foreach (var id in new[]
+        {
+            BclRegistry.NullableConversionDocId(unwrapping: true), BclRegistry.NullableConversionDocId(unwrapping: false),
+            BclRegistry.NullableConstructorDocId(0), BclRegistry.NullableConstructorDocId(1), BclRegistry.NullableHasValueDocId,
+        })
+        {
+            Assert.True(BclManifest.TryGet(id, out var entry), id);
+            Assert.Equal(BclModel.NullableOperation, entry.Model);
         }
     }
 }

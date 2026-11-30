@@ -1947,35 +1947,8 @@ internal sealed partial class CfgSsaLowerer
                     var convChecked = IsConversionChecked(conv, _compilation);
                     if (TryLowerBclConversion(conv, inner, target, convChecked, inCoalesce && conv.IsImplicit, gamma, emitObligations, out var bclConverted))
                         return bclConverted;
-                    if (!SymbolEqualityComparer.Default.Equals(inner.Type, target) &&
-                        _types.TryGetNullableInfo(inner.Type, out _, out var srcId, out var srcType) &&
-                        _types.TryGetNullableInfo(target, out _, out var dstId, out var dstType))
-                    {
-                        var payload = new SmtTypedTerm($"(opt-val-{srcId} {inner.Term})", srcType!);
-                        var nonNullGamma = CombineAnd(gamma, $"(not (= {inner.Term} opt-none-{srcId}))");
-                        SmtTypedTerm converted;
-                        if (TryLowerIntegralOrEnumConversion(payload, dstType!, convChecked, nonNullGamma, conv.Syntax.GetLocation(), out var convPayload))
-                        {
-                            converted = convPayload;
-                        }
-                        else if (inCoalesce && conv.IsImplicit)
-                        {
-                            converted = ConvertNullableValue(payload, dstType!);
-                        }
-                        else
-                        {
-                            converted = _translator.ConvertTo(payload, dstType!);
-                        }
-                        return new SmtTypedTerm($"(ite (= {inner.Term} opt-none-{srcId}) opt-none-{dstId} (opt-some-{dstId} {converted.Term}))", target);
-                    }
-
-                    if (!SymbolEqualityComparer.Default.Equals(inner.Type, target) &&
-                        !_types.TryGetNullableInfo(inner.Type, out _, out _, out _) &&
-                        _types.TryGetNullableInfo(target, out _, out var targetOptId, out var targetInner) &&
-                        TryLowerIntegralOrEnumConversion(inner, targetInner!, convChecked, gamma, conv.Syntax.GetLocation(), out var innerConverted))
-                    {
-                        return new SmtTypedTerm($"(opt-some-{targetOptId} {innerConverted.Term})", target);
-                    }
+                    if (TryLowerBclNullableConversion(conv, inner, target, convChecked, inCoalesce && conv.IsImplicit, gamma, emitObligations, out var nullableConverted))
+                        return nullableConverted;
 
                     if (!SymbolEqualityComparer.Default.Equals(inner.Type, target) &&
                         !_types.TryGetNullableInfo(inner.Type, out _, out _, out _) &&
@@ -1983,29 +1956,6 @@ internal sealed partial class CfgSsaLowerer
                         TryLowerIntegralOrEnumConversion(inner, target, convChecked, gamma, conv.Syntax.GetLocation(), out var directConverted))
                     {
                         return directConverted;
-                    }
-
-                    if (!SymbolEqualityComparer.Default.Equals(inner.Type, target) &&
-                        _types.TryGetNullableInfo(inner.Type, out _, out var unwrapSrcId, out var unwrapSrcType) &&
-                        !_types.TryGetNullableInfo(target, out _, out _, out _) &&
-                        !conv.Conversion.IsUserDefined)
-                    {
-                        // `(int)x` on an int?: throws InvalidOperationException when x is empty, else the payload converted.
-                        // An explicit cast inside `??` (e.g. `b ?? (int)a`) still throws on null and must be checked.
-                        if ((!inCoalesce || !conv.IsImplicit) && ChecksThrowingOperations(emitObligations))
-                        {
-                            EmitSafetyObligation("Precondition", $"Nullable must have a value for the cast in '{conv.Syntax}'",
-                                conv.Syntax.GetLocation(), gamma, $"(not (= {inner.Term} opt-none-{unwrapSrcId}))");
-                        }
-                        var unwrapped = new SmtTypedTerm($"(opt-val-{unwrapSrcId} {inner.Term})", unwrapSrcType!);
-                        if (SymbolEqualityComparer.Default.Equals(unwrapSrcType, target))
-                            return unwrapped;
-                        var unwrapNonNullGamma = CombineAnd(gamma, $"(not (= {inner.Term} opt-none-{unwrapSrcId}))");
-                        if (TryLowerIntegralOrEnumConversion(unwrapped, target, convChecked, unwrapNonNullGamma, conv.Syntax.GetLocation(), out var unwrapConverted))
-                            return unwrapConverted;
-                        return inCoalesce && conv.IsImplicit
-                            ? ConvertNullableValue(unwrapped, target)
-                            : _translator.ConvertTo(unwrapped, target);
                     }
 
                     if (TryLowerIntegralToFloat(inner, target, out var intToFloat))
@@ -2501,9 +2451,19 @@ internal sealed partial class CfgSsaLowerer
             {
                 return decEquality;
             }
-            return TryLowerBclStringEquality(kind, left, right, resultType, gamma, loc, emitObligations, out var strEquality)
-                ? strEquality
+            if (TryLowerBclStringEquality(kind, left, right, resultType, gamma, loc, emitObligations, out var strEquality))
+            {
+                return strEquality;
+            }
+            return TryLowerBclStructOperator(kind, left, right, resultType, gamma, loc, emitObligations, out var structEquality)
+                ? structEquality
                 : LowerStructuralEquality(kind, left, right);
+        }
+
+        if (kind is BinaryOperatorKind.LessThan or BinaryOperatorKind.LessThanOrEqual or BinaryOperatorKind.GreaterThan or BinaryOperatorKind.GreaterThanOrEqual &&
+            TryLowerBclStructOperator(kind, left, right, resultType, gamma, loc, emitObligations, out var structOrdering))
+        {
+            return structOrdering;
         }
 
         if (kind is BinaryOperatorKind.Add or BinaryOperatorKind.Subtract &&
@@ -2577,10 +2537,8 @@ internal sealed partial class CfgSsaLowerer
 
         return kind switch
         {
-            BinaryOperatorKind.LessThan => new SmtTypedTerm($"({(isBv ? "bvslt" : "<")} {lTerm} {rTerm})", boolType),
-            BinaryOperatorKind.LessThanOrEqual => new SmtTypedTerm($"({(isBv ? "bvsle" : "<=")} {lTerm} {rTerm})", boolType),
-            BinaryOperatorKind.GreaterThan => new SmtTypedTerm($"({(isBv ? "bvsgt" : ">")} {lTerm} {rTerm})", boolType),
-            BinaryOperatorKind.GreaterThanOrEqual => new SmtTypedTerm($"({(isBv ? "bvsge" : ">=")} {lTerm} {rTerm})", boolType),
+            BinaryOperatorKind.LessThan or BinaryOperatorKind.LessThanOrEqual or BinaryOperatorKind.GreaterThan or BinaryOperatorKind.GreaterThanOrEqual =>
+                LowerOrdering(kind, lTerm, rTerm, isBv),
             BinaryOperatorKind.Add => new SmtTypedTerm($"({(isBv ? "bvadd" : "+")} {lTerm} {rTerm})", resultType),
             BinaryOperatorKind.Subtract => new SmtTypedTerm($"({(isBv ? "bvsub" : "-")} {lTerm} {rTerm})", resultType),
             BinaryOperatorKind.Multiply => new SmtTypedTerm($"({(isBv ? "bvmul" : "*")} {lTerm} {rTerm})", resultType),
@@ -2843,15 +2801,11 @@ internal sealed partial class CfgSsaLowerer
         if (propRef.Instance is null)
         {
             if (prop.ContainingType is not null &&
-                TryLowerBclStaticMember(prop, prop.Type, out var calStatic))
+                TryLowerBclStaticMember(prop, prop.Type, propRef.Syntax.GetLocation(), emitObligations, out var calStatic))
             {
                 return calStatic;
             }
             var containing = prop.ContainingType?.OriginalDefinition.ToDisplayString() ?? string.Empty;
-            if (containing == "System.String" && prop.Name == "Empty")
-            {
-                return new SmtTypedTerm("(str-val \"\")", prop.Type);
-            }
             if (containing == "Verifiable.Contracts.Unit" && prop.Name == "Value")
             {
                 return new SmtTypedTerm(_types.GetDefaultTerm(prop.Type), prop.Type);
@@ -2913,13 +2867,8 @@ internal sealed partial class CfgSsaLowerer
                     EmitStringNonNullObligation(_translator.UnwrapRefinedIfApplicable(recv),
                         $"Value must be non-null for '{propRef.Syntax}'", propRef.Syntax.GetLocation(), gamma);
                 }
-                else if (prop.Name == "Value" && _types.TryGetNullableInfo(recv.Type, out _, out var valOptId, out _))
-                {
-                    EmitSafetyObligation("Precondition", $"Nullable must have a value for '{propRef.Syntax}'",
-                        propRef.Syntax.GetLocation(), gamma, $"(not (= {recv.Term} opt-none-{valOptId}))");
-                }
             }
-            return TryLowerBclPropertyRead(prop, recv, gamma, propRef.Syntax.GetLocation(), emitObligations, out var modelledRead)
+            return TryLowerBclPropertyRead(prop, recv, gamma, propRef.Syntax, emitObligations, inlineDepth, out var modelledRead)
                 ? modelledRead
                 : ResolveMemberAccess(recv, prop.Name, emitObligations, inlineDepth, gamma);
         }
@@ -3014,15 +2963,11 @@ internal sealed partial class CfgSsaLowerer
         if (fieldRef.Instance is null)
         {
             if (field.ContainingType is not null &&
-                TryLowerBclStaticMember(field, field.Type, out var calStatic))
+                TryLowerBclStaticMember(field, field.Type, fieldRef.Syntax.GetLocation(), emitObligations, out var calStatic))
             {
                 return calStatic;
             }
             var containing = field.ContainingType?.OriginalDefinition.ToDisplayString() ?? string.Empty;
-            if (field.ContainingType?.ToDisplayString() == "System.Guid" && field.Name == "Empty")
-            {
-                return new SmtTypedTerm("0", field.Type);
-            }
             if (field.HasConstantValue)
             {
                 return FormatConstantScalarValue(field.ConstantValue, field.Type);
@@ -3031,25 +2976,14 @@ internal sealed partial class CfgSsaLowerer
             {
                 return new SmtTypedTerm(_types.GetDefaultTerm(field.Type), field.Type);
             }
-            if (!emitObligations)
-                throw new ContractLoweringException($"Unsupported static field '{field.Name}' in specification.");
-            if (field.IsReadOnly && _inQuantifierDepth == 0)
-            {
-                // A static readonly field never changes after its initializer, so every read sees the same unknown value.
-                if (!_staticReadonlyFields.TryGetValue(field, out var cached))
-                {
-                    cached = BindSsaValue("fld", new SmtTypedTerm(_types.GetDefaultTerm(field.Type), field.Type), isFreshFreeSymbol: true);
-                    AssumeAnnotatedNotNull(cached, fieldRef.Syntax.GetLocation());
-                    _staticReadonlyFields[field] = cached;
-                }
-                return cached;
-            }
-            return BindSsaValue("fld", new SmtTypedTerm(_types.GetDefaultTerm(field.Type), field.Type), isFreshFreeSymbol: true);
+            return LowerOpaqueStaticField(field, fieldRef.Syntax.GetLocation(), emitObligations);
         }
 
         var recv = LowerExpression(fieldRef.Instance, gamma, env, emitObligations, inlineDepth);
         CheckReceiverNotNull(recv, fieldRef.Instance, fieldRef.Syntax, "Field access", gamma, emitObligations);
-        return ResolveMemberAccess(recv, field.Name, emitObligations, inlineDepth, gamma);
+        return TryLowerBclFieldRead(field, recv, gamma, emitObligations, inlineDepth, out var tupleItem)
+            ? tupleItem
+            : ResolveMemberAccess(recv, field.Name, emitObligations, inlineDepth, gamma);
     }
 
     private SmtTypedTerm ResolveMemberAccess(SmtTypedTerm receiver, string memberName, bool emitObligations, int inlineDepth, string gamma = "true")
@@ -3300,8 +3234,7 @@ internal sealed partial class CfgSsaLowerer
             return calObj;
         }
 
-        var targetType = objCreate.Type!;
-        if (!VerifiableSymbolHelpers.IsModelledFrameworkConstruction(targetType, objCreate.Constructor))
+        if (!VerifiableSymbolHelpers.IsModelledFrameworkConstruction(objCreate.Type!, objCreate.Constructor))
         {
             // Before #131 such a construction was its type's default value (null for `new string('a', 3)`, 0 for
             // `new decimal(n)`), with no check that it does not throw (`new Guid(s)`).
@@ -3310,16 +3243,16 @@ internal sealed partial class CfgSsaLowerer
                 "Modelled are a struct's `new S()`, `new T?(v)`, `new ValueTuple<...>(...)`, `new KeyValuePair<K, V>(k, v)` and the calendar constructors.");
         }
 
-        if (objCreate.Constructor is { Parameters.Length: 1 } &&
-            targetType.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T &&
-            _types.TryGetNullableInfo(targetType, out _, out var newOptId, out var newPayload) &&
-            objCreate.Arguments.Length == 1)
-        {
-            // `new T?(v)` holds v (#131): it used to be the default, null.
-            var payload = _translator.ConvertTo(LowerExpression(objCreate.Arguments[0].Value, gamma, env, emitObligations, inlineDepth), newPayload!);
-            return new SmtTypedTerm($"(opt-some-{newOptId} {payload.Term})", targetType);
-        }
+        return LowerStoredConstruction(objCreate, gamma, env, emitObligations, inlineDepth);
+    }
 
+    /// <summary>
+    /// <c>new T(...)</c> of a type whose value the model stores as its fields (a record, a struct, a tuple, <c>KeyValuePair</c>), or as the type's
+    /// default (an unlisted struct). The framework constructors the manifest lists reach it through their handlers; the types of this program directly.
+    /// </summary>
+    private SmtTypedTerm LowerStoredConstruction(IObjectCreationOperation objCreate, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
+    {
+        var targetType = objCreate.Type!;
         if (!_types.TryGetComposite(targetType, out var comp))
         {
             return new SmtTypedTerm(_types.GetDefaultTerm(targetType), targetType);
@@ -3728,15 +3661,6 @@ internal sealed partial class CfgSsaLowerer
             return new SmtTypedTerm($"(ite {NullTest(recvTerm)} {ZeroValue(payloadType!, $"'{inv.Syntax}'").Term} (opt-val-{optId} {recvTerm.Term}))", payloadType!);
         }
 
-        // The CFG for `x ??= v` on a nullable value type tests `x.HasValue` with a call of its getter (#131: it used to
-        // be an unknown bool; an unmodelled framework member is refused now).
-        if (recvTerm is not null && containing?.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T &&
-            method.Name == "get_HasValue" && inv.Arguments.Length == 0 &&
-            _types.TryGetNullableInfo(recvTerm.Type, out _, out _, out _))
-        {
-            return new SmtTypedTerm($"(not {NullTest(recvTerm)})", _compilation.GetSpecialType(SpecialType.System_Boolean));
-        }
-
         var evaluated = new List<(int Ordinal, SmtTypedTerm Value)>(inv.Arguments.Length);
         foreach (var arg in inv.Arguments)
         {
@@ -3903,18 +3827,7 @@ internal sealed partial class CfgSsaLowerer
             }
         }
 
-        if (!_expandingCalls.Add(method.OriginalDefinition))
-        {
-            throw new ContractLoweringException($"Recursive specification expansion of '{method.Name}' is not supported.");
-        }
-        try
-        {
-            return LowerHelperCall(method, recvTerm, argValues, gamma, loc, emitObligations, inlineDepth);
-        }
-        finally
-        {
-            _expandingCalls.Remove(method.OriginalDefinition);
-        }
+        return LowerHelperCallOnce(method, recvTerm, argValues, gamma, loc, emitObligations, inlineDepth);
     }
 
     /// <summary>True when the receiver is a C# string, even if it was converted to an interface such as IEquatable&lt;string&gt;.</summary>
