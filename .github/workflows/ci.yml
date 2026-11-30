@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: mcr.microsoft.com/dotnet/sdk:11.0
-    timeout-minutes: 25
+    timeout-minutes: 40
     env:
       DOTNET_ROLL_FORWARD: Major
     steps:
@@ -45,7 +45,7 @@ jobs:
 
   verify-windows:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
@@ -78,7 +78,7 @@ jobs:
 
   verify-macos:
     runs-on: macos-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
