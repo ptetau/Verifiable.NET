@@ -350,15 +350,6 @@ public class BclAgreementTests
                 "M:System.Half.op_UnaryPlus(System.Half)",
                 "M:System.Int128.op_Explicit(System.Int128)~System.Half",
                 "M:System.UInt128.op_Explicit(System.UInt128)~System.Half"
-            ]),
-        ("the instance Equals(T) of nint and nuint has no entry (code writes ==); the lowerer models it as equality, which is the same at both widths",
-            [
-                "M:System.IntPtr.Equals(System.IntPtr)",
-                "M:System.UIntPtr.Equals(System.UIntPtr)"
-            ]),
-        ("Math.DivRem of nuint (it returns a tuple) has no entry; the lowerer models it with the tuple DivRem path (an unsigned quotient and remainder, the same at both widths)",
-            [
-                "M:System.Math.DivRem(System.UIntPtr,System.UIntPtr)"
             ]));
 
     private static Dictionary<string, string> Reasons(params (string Reason, string[] DocIds)[] groups)

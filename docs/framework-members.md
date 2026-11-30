@@ -16,7 +16,7 @@ This file is generated from the manifest (`src/Verifiable.Analyzers/Bcl/BclManif
 VERIFIABLE_UPDATE_SNAPSHOTS=1 dotnet test tests/Verifiable.Analyzers.Tests -c Release --filter FullyQualifiedName~BclDocsTests
 ```
 
-The manifest lists 730 members.
+The manifest lists 736 members.
 
 ## System
 
@@ -374,6 +374,8 @@ The manifest lists 730 members.
 
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
+| `DivRem(nint, nint)` <!-- M:System.IntPtr.DivRem(System.IntPtr,System.IntPtr) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero<br>`OverflowException`: the result must fit in its type | none |
+| `Equals(nint)` <!-- M:System.IntPtr.Equals(System.IntPtr) --> | code and specifications | nothing | none |
 | `MaxValue` <!-- P:System.IntPtr.MaxValue --> | code and specifications | nothing | none |
 | `MinValue` <!-- P:System.IntPtr.MinValue --> | code and specifications | nothing | none |
 | `Size` <!-- P:System.IntPtr.Size --> | code and specifications | nothing | none |
@@ -410,6 +412,8 @@ The manifest lists 730 members.
 | `DivRem(int, int, out int)` <!-- M:System.Math.DivRem(System.Int32,System.Int32,System.Int32@) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero<br>`OverflowException`: the result must fit in its type | The out argument must be a local declared before the call |
 | `DivRem(long, long)` <!-- M:System.Math.DivRem(System.Int64,System.Int64) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero<br>`OverflowException`: the result must fit in its type | none |
 | `DivRem(long, long, out long)` <!-- M:System.Math.DivRem(System.Int64,System.Int64,System.Int64@) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero<br>`OverflowException`: the result must fit in its type | The out argument must be a local declared before the call |
+| `DivRem(nint, nint)` <!-- M:System.Math.DivRem(System.IntPtr,System.IntPtr) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero<br>`OverflowException`: the result must fit in its type | none |
+| `DivRem(nuint, nuint)` <!-- M:System.Math.DivRem(System.UIntPtr,System.UIntPtr) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero | none |
 | `DivRem(sbyte, sbyte)` <!-- M:System.Math.DivRem(System.SByte,System.SByte) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero | none |
 | `DivRem(short, short)` <!-- M:System.Math.DivRem(System.Int16,System.Int16) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero | none |
 | `DivRem(uint, uint)` <!-- M:System.Math.DivRem(System.UInt32,System.UInt32) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero | none |
@@ -743,6 +747,8 @@ The manifest lists 730 members.
 
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
+| `DivRem(nuint, nuint)` <!-- M:System.UIntPtr.DivRem(System.UIntPtr,System.UIntPtr) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero | none |
+| `Equals(nuint)` <!-- M:System.UIntPtr.Equals(System.UIntPtr) --> | code and specifications | nothing | none |
 | `MaxValue` <!-- P:System.UIntPtr.MaxValue --> | code and specifications | nothing | none |
 | `MinValue` <!-- P:System.UIntPtr.MinValue --> | code and specifications | nothing | none |
 | `Size` <!-- P:System.UIntPtr.Size --> | code and specifications | nothing | none |
