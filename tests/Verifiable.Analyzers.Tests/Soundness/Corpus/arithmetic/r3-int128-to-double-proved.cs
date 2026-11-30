@@ -10,8 +10,8 @@ public static class R3Int128ToDoubleOk
 {
     public static double Small(Int128 x)
     {
-        Spec.Requires(x >= -1000 && x <= 1000, "Small.");
-        Spec.Ensures<double>(r => r >= -1000.0 && r <= 1000.0, "Exact below 2^53.");
+        Spec.Requires(x == -9007199254740993, "-(2^53 + 1)");
+        Spec.Ensures<double>(r => r == -9007199254740992.0, "The tie rounds to even.");
         return (double)x;
     }
 

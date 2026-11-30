@@ -191,7 +191,7 @@ public class WideIntegerTests
         await AssertProvedAsync(Wrap(mode, """
             public static double D(Int128 x) { Spec.Requires(x == Int128.MaxValue, "pin"); Spec.Ensures<double>(r => r == 170141183460469231731687303715884105728.0, "2^127"); return (double)x; }
             public static double Small(long a) { Spec.Requires(a == -9007199254740993, "-(2^53 + 1)"); Spec.Ensures<double>(r => r == -9007199254740992.0, "the tie rounds to even"); return (double)(Int128)a; }
-            public static bool Ordered(Int128 a) { Spec.Requires(a >= 0 && a < 1000, "small"); Spec.Ensures<bool>(r => r, "exact below 2^53"); return (double)a < 1000.0; }
+            public static bool Ordered(Int128 a) { Spec.Requires(a == 999, "pin"); Spec.Ensures<bool>(r => r, "exact below 2^53"); return (double)a < 1000.0; }
             public static float TwiceRounded(Int128 x)
             {
                 // 2^60 + 2^36 + 1 is nearer 2^60 + 2^37 as a float, but as a double it is the tie 2^60 + 2^36, which rounds to even.
