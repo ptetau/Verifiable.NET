@@ -50,7 +50,8 @@ internal sealed partial class CfgSsaLowerer
         if (checkThrows)
         {
             EmitSafetyObligation("DivisionByZero", "Divisor must be non-zero", loc, gamma, $"(not (= {rTerm} 0))");
-            if (resultType.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_IntPtr && TryGetIntegralRange(resultType, out var range))
+            if ((resultType.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_IntPtr || WideIntegers.Is(resultType, out var wideSigned) && wideSigned) &&
+                TryGetIntegralRange(resultType, out var range))
             {
                 // MinValue / -1 and MinValue % -1 throw OverflowException even in unchecked code.
                 EmitSafetyObligation("Overflow", $"MinValue {(isDivide ? "/" : "%")} -1 throws OverflowException", loc, gamma,
@@ -157,6 +158,12 @@ internal sealed partial class CfgSsaLowerer
         if (method.Name != "DivRem" || args.Count < 2)
             return false;
 
+        if (_nativeBits is null && IsNativeInteger(method.Parameters[0].Type))
+        {
+            // nint and nuint: the quotient and remainder at each width of the process, MinValue / -1 included (#194).
+            return TryAtEachNativeWidth(gamma, (string g, out SmtTypedTerm r) => TryLowerDivRem(method, args, g, loc, emitObligations, out r), out result);
+        }
+
         var a = _translator.UnwrapRefinedIfApplicable(args[0]);
         var b = _translator.UnwrapRefinedIfApplicable(args[1]);
         var sort = _types.GetSort(a.Type);
@@ -165,7 +172,7 @@ internal sealed partial class CfgSsaLowerer
 
         var (lTerm, rTerm, _) = _translator.UnifyNumericPair(a, b);
         var q = LowerIntegerDivision(BinaryOperatorKind.Divide, lTerm, rTerm, sort, a.Type, gamma, loc, emitObligations);
-        var isWide = a.Type.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64;
+        var isWide = a.Type.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 || IsNativeInteger(a.Type);
         if (args.Count != 2 || !isWide || method.ReturnType is not INamedTypeSymbol { IsTupleType: true } tupleType ||
             !_types.TryGetComposite(tupleType, out var comp) || comp!.Fields.Count != 2)
         {

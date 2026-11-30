@@ -98,12 +98,20 @@ internal enum BclModel
     NativeIntegerLimit,
     /// <summary>The checked explicit conversions of <c>Int128</c>, <c>UInt128</c> and <c>Half</c> (<c>TryLowerIntegralOrEnumConversion</c>, <c>TryLowerRealToIntegral</c>).</summary>
     CheckedConversion,
+    /// <summary>The constants, operators, conversions and <c>Equals</c> of <c>Int128</c> and <c>UInt128</c> (<c>LowerWideIntegerMember</c>, <c>Smt/CfgSsaLowerer.WideIntegers.cs</c>).</summary>
+    WideInteger,
 
     // ---- double, float, Math and MathF
-    /// <summary>The members of <c>double</c>, <c>float</c>, <c>Math</c> and <c>MathF</c> on floating point (<c>TryLowerFloatIntrinsic</c>).</summary>
+    /// <summary>The members of <c>double</c>, <c>float</c>, <c>Math</c> and <c>MathF</c> on floating point, and <c>Equals</c> and <c>CompareTo</c> of <c>System.Half</c> (<c>TryLowerFloatIntrinsic</c>).</summary>
     FloatIntrinsic,
-    /// <summary>The comparison operators of <c>double</c> and <c>float</c> (<c>LowerFloatOperator</c>).</summary>
+    /// <summary>The comparison operators of <c>double</c>, <c>float</c> and <c>System.Half</c> (<c>LowerFloatOperator</c>).</summary>
     FloatOperator,
+
+    // ---- System.Half (IEEE binary16, #194)
+    /// <summary>Half <c>+ - * / %</c>, <c>++</c>, <c>--</c> and unary <c>-</c> and <c>+</c> (<c>LowerHalfArithmetic</c>, <c>Smt/CfgSsaLowerer.Half.cs</c>).</summary>
+    HalfArithmetic,
+    /// <summary>The conversions of Half to and from double, float, decimal and the integers, checked and unchecked (<c>LowerHalfConversion</c>).</summary>
+    HalfConversion,
 
     // ---- decimal
     /// <summary><c>decimal</c> <c>+ - * / %</c>, <c>++</c>, <c>--</c> and the <c>Add</c>, <c>Subtract</c>, <c>Multiply</c>, <c>Divide</c>, <c>Remainder</c> methods (<c>LowerBinaryOperator</c>, <c>DecimalResult</c>).</summary>
@@ -342,6 +350,7 @@ internal static partial class BclManifest
     private const string Knf = "System.Collections.Generic.KeyNotFoundException";
     private const string Arith = "System.ArithmeticException";
     private const string Ioor = "System.IndexOutOfRangeException";
+    private const string Sys = "System.SystemException";
 
     private const BclObligationKind NoCheck = BclObligationKind.None;
     private const BclObligationKind Pre = BclObligationKind.Precondition;
