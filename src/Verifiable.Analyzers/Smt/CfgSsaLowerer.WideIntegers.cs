@@ -184,7 +184,8 @@ internal sealed partial class CfgSsaLowerer
                     EmitIntOverflowObligation("Negate", negated, range, site.Gamma, site.Location, args[0].Term);
                 }
 
-                result = new SmtTypedTerm(negated, type);
+                // Under [CheckedArithmetic] the result wraps whether or not the overflow was refuted, as + - * do there.
+                result = new SmtTypedTerm(_types.UseBitVec ? WrapIntoRange(negated, range) : negated, type);
                 return true;
             }
 
@@ -371,9 +372,12 @@ internal sealed partial class CfgSsaLowerer
         var toDouble = SmtFloat.ToFp(SmtFloat.Double);
         var fromBits = $"({(signed ? toDouble : toDouble.Replace("to_fp", "to_fp_unsigned"))} {SmtFloat.Rne} {ToBitVec(x, 64, smallMin, smallMax)})";
         var fromReal = $"({toDouble} {SmtFloat.Rne} (to_real {x}))";
-        var rounded = TryParseNumeral(x, out var known)
-            ? (known >= smallMin && known <= smallMax ? fromBits : fromReal)
-            : $"(ite (and (<= {CalendarArithmetic.FormatBigInt(smallMin)} {x}) (<= {x} {CalendarArithmetic.FormatBigInt(smallMax)})) {fromBits} {fromReal})";
+        var isKnown = TryParseNumeral(x, out var known);
+        if (isKnown && known >= smallMin && known <= smallMax)
+        {
+            return Finish(fromBits);
+        }
+
         var low = CalendarArithmetic.FormatBigInt(BigInteger.One << 88);
         var high = CalendarArithmetic.FormatBigInt(BigInteger.One << 104);
         var size = signed ? $"(ite (< {x} 0) (- {x}) {x})" : x;
@@ -392,7 +396,13 @@ internal sealed partial class CfgSsaLowerer
                 "IntegerRounding", $"(double) of {target.Name} source {x}", loc);
         }
 
-        var asDouble = $"(ite {unsure} {other} {rounded})";
-        return new SmtTypedTerm(dstSort == SmtFloat.Double ? asDouble : $"({SmtFloat.ToFp(SmtFloat.Single)} {SmtFloat.Rne} {asDouble})", target);
+        // Only a value past long (or ulong) can be in [2^88, 2^104), so the common case stays on the 64-bit vector alone.
+        var large = $"(ite {unsure} {other} {fromReal})";
+        return Finish(isKnown
+            ? large
+            : $"(ite (and (<= {CalendarArithmetic.FormatBigInt(smallMin)} {x}) (<= {x} {CalendarArithmetic.FormatBigInt(smallMax)})) {fromBits} {large})");
+
+        SmtTypedTerm Finish(string asDouble) =>
+            new(dstSort == SmtFloat.Double ? asDouble : $"({SmtFloat.ToFp(SmtFloat.Single)} {SmtFloat.Rne} {asDouble})", target);
     }
 }
