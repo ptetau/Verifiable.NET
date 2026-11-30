@@ -38,7 +38,7 @@ jobs:
         run: dotnet build Verifiable.NET.sln -c Release --no-restore -m:1
 
       - name: Test (GalaxyCheck + Roslyn + SQLite Fault Injection)
-        run: dotnet test Verifiable.NET.sln -c Release --no-build --verbosity normal
+        run: dotnet test Verifiable.NET.sln -c Release --no-build --verbosity normal --blame-hang-timeout 15m --blame-hang-dump-type none
 
       - name: "One-answer check (samples; --no-incremental so it always runs)"
         run: dotnet build Verifiable.Samples.slnf -c Release --no-restore --no-incremental -m:1 -p:VerifiableRequireOneAnswer=true
@@ -71,7 +71,7 @@ jobs:
         run: dotnet build Verifiable.NET.sln -c Release --no-restore -m:1
 
       - name: Test (GalaxyCheck + Roslyn + SQLite Fault Injection)
-        run: dotnet test Verifiable.NET.sln -c Release --no-build --verbosity normal
+        run: dotnet test Verifiable.NET.sln -c Release --no-build --verbosity normal --blame-hang-timeout 15m --blame-hang-dump-type none
 
       - name: "One-answer check (samples; --no-incremental so it always runs)"
         run: dotnet build Verifiable.Samples.slnf -c Release --no-restore --no-incremental -m:1 -p:VerifiableRequireOneAnswer=true
@@ -103,7 +103,7 @@ jobs:
         run: dotnet build Verifiable.NET.sln -c Release --no-restore -m:1
 
       - name: Test (GalaxyCheck + Roslyn + SQLite Fault Injection)
-        run: dotnet test Verifiable.NET.sln -c Release --no-build --verbosity normal
+        run: dotnet test Verifiable.NET.sln -c Release --no-build --verbosity normal --blame-hang-timeout 15m --blame-hang-dump-type none
 
       - name: "One-answer check (samples; --no-incremental so it always runs)"
         run: dotnet build Verifiable.Samples.slnf -c Release --no-restore --no-incremental -m:1 -p:VerifiableRequireOneAnswer=true

@@ -367,51 +367,14 @@ public class BclAgreementTests
                 "M:System.UInt128.op_Explicit(System.UInt128)~System.UIntPtr",
                 "M:System.UInt128.op_Implicit(System.UIntPtr)~System.UInt128"
             ]),
-        ("nint and nuint: the manifest has no entry for Math.Abs, Clamp, Max, Min and Sign of them (A2a left them on the old path); the gatekeeper refuses the type, the lowerer models them as 64-bit integers",
+        ("the instance Equals(T) of nint and nuint has no entry (code writes ==); the lowerer models it as equality, which is the same at both widths",
             [
-                "M:System.Math.Abs(System.IntPtr)",
-                "M:System.Math.Clamp(System.IntPtr,System.IntPtr,System.IntPtr)",
-                "M:System.Math.Clamp(System.UIntPtr,System.UIntPtr,System.UIntPtr)",
-                "M:System.Math.Max(System.IntPtr,System.IntPtr)",
-                "M:System.Math.Max(System.UIntPtr,System.UIntPtr)",
-                "M:System.Math.Min(System.IntPtr,System.IntPtr)",
-                "M:System.Math.Min(System.UIntPtr,System.UIntPtr)",
-                "M:System.Math.Sign(System.IntPtr)"
+                "M:System.IntPtr.Equals(System.IntPtr)",
+                "M:System.UIntPtr.Equals(System.UIntPtr)"
             ]),
-        ("the static int.DivRem and long.DivRem that return a tuple have no entry (the manifest lists Math.DivRem); the lowerer models the tuple result",
+        ("Math.DivRem of nuint (it returns a tuple) has no entry; the lowerer models it with the tuple DivRem path (an unsigned quotient and remainder, the same at both widths)",
             [
-                "M:System.Int32.DivRem(System.Int32,System.Int32)",
-                "M:System.Int64.DivRem(System.Int64,System.Int64)"
-            ]),
-        ("the instance Equals(T) of a primitive, string or TimeOnly has no entry (code writes ==, or calls object.Equals through an entry of its own); the lowerer models it as equality",
-            [
-                "M:System.Boolean.Equals(System.Boolean)",
-                "M:System.Byte.Equals(System.Byte)",
-                "M:System.Char.Equals(System.Char)",
-                "M:System.Decimal.Equals(System.Decimal)",
-                "M:System.Int16.Equals(System.Int16)",
-                "M:System.Int32.Equals(System.Int32)",
-                "M:System.Int64.Equals(System.Int64)",
-                "M:System.SByte.Equals(System.SByte)",
-                "M:System.String.Equals(System.String)",
-                "M:System.TimeOnly.Equals(System.TimeOnly)",
-                "M:System.UInt16.Equals(System.UInt16)",
-                "M:System.UInt32.Equals(System.UInt32)",
-                "M:System.UInt64.Equals(System.UInt64)"
-            ]),
-        ("Nullable<T>.GetValueOrDefault() has no entry; the lowerer models it by name",
-            [
-                "M:System.Nullable`1.GetValueOrDefault"
-            ]),
-        ("the parameterless Create of ImmutableDictionary and ImmutableHashSet has no entry (only the ImmutableArray and ImmutableList factories do); the lowerer models it as the empty collection",
-            [
-                "M:System.Collections.Immutable.ImmutableDictionary.Create``2",
-                "M:System.Collections.Immutable.ImmutableHashSet.Create``1"
-            ]),
-        ("the ReadOnlySpan<char> overloads of Regex.IsMatch have no entry; the lowerer models them for a constant pattern",
-            [
-                "M:System.Text.RegularExpressions.Regex.IsMatch(System.ReadOnlySpan{System.Char},System.String)",
-                "M:System.Text.RegularExpressions.Regex.IsMatch(System.ReadOnlySpan{System.Char},System.String,System.Text.RegularExpressions.RegexOptions)"
+                "M:System.Math.DivRem(System.UIntPtr,System.UIntPtr)"
             ]));
 
     private static Dictionary<string, string> Reasons(params (string Reason, string[] DocIds)[] groups)

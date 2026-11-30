@@ -524,8 +524,8 @@ internal static class VerifiableDescriptors
                 "Pass the data instead, call a concrete `[Verifiable]` method directly, or dispatch over a closed union / enum with `switch`."),
             "VER006_UnmodelledNumeric" => (
                 $"The numeric type `{subject}` cannot be used in a `[Verifiable]` cage: the prover has no model of it.",
-                "`nint` and `nuint` are 32 or 64 bits depending on the platform, and `Half` and `BigInteger` are library structs whose operators would otherwise be read as plain integer arithmetic, so a proof about them could be wrong.",
-                "Use `int`, `long`, `uint`, `ulong`, `Int128`, `UInt128` or `decimal` in verified code, and convert at an `[Unverifiable]` boundary."),
+                "`Half` and `BigInteger` are library structs whose operators would otherwise be read as plain integer arithmetic, so a proof about them could be wrong.",
+                "Use `int`, `long`, `uint`, `ulong`, `nint`, `nuint`, `Int128`, `UInt128` or `decimal` in verified code, and convert at an `[Unverifiable]` boundary."),
             "VER006_Delegate" => (
                 "Invoking an opaque delegate crosses out of the verified closed world.",
                 "Z3 cannot know what arbitrary side effects or return values an unanalyzed delegate might produce.",

@@ -73,6 +73,51 @@ public class TranslationValidationProperties
 }
 
 /// <summary>
+/// The same differential check for <c>nint</c> (#194): each generated <c>int</c> or <c>long</c> program is verified
+/// written with <c>nint</c>. Built for x86, the analyzer must agree with the CLR's run of the <c>int</c> program (what a
+/// 32-bit process computes); built for x64, with the <c>long</c> program (a 64-bit process); built AnyCPU, with both at
+/// once (<see cref="TvNative.AnyCpu"/>). A class of its own so that xUnit runs it in parallel with the others.
+/// </summary>
+public class NativeIntegerTranslationValidationProperties
+{
+    private const int Iterations = 30;
+
+    [Property(Iterations = Iterations, Seed = 19401, ShrinkLimit = 60)]
+    public Property NInt32_AnalyzerAgreesWithClr() => TvProperty.Agrees(TvType.Int, TvArith.Default, native: TvNative.Pinned);
+
+    [Property(Iterations = Iterations, Seed = 19402, ShrinkLimit = 60)]
+    public Property NInt64_AnalyzerAgreesWithClr() => TvProperty.Agrees(TvType.Long, TvArith.Default, native: TvNative.Pinned);
+
+    [Property(Iterations = Iterations, Seed = 19403, ShrinkLimit = 60)]
+    public Property UncheckedNInt32_AnalyzerAgreesWithClr() => TvProperty.Agrees(TvType.Int, TvArith.Unchecked, native: TvNative.Pinned);
+
+    [Property(Iterations = Iterations, Seed = 19404, ShrinkLimit = 60)]
+    public Property UncheckedNInt64_AnalyzerAgreesWithClr() => TvProperty.Agrees(TvType.Long, TvArith.Unchecked, native: TvNative.Pinned);
+
+    [Property(Iterations = Iterations, Seed = 19405, ShrinkLimit = 60)]
+    public Property CheckedArithmeticNInt64_AnalyzerAgreesWithClr() => TvProperty.Agrees(TvType.Long, TvArith.Checked, native: TvNative.Pinned);
+
+    [Property(Iterations = Iterations, Seed = 19406, ShrinkLimit = 60)]
+    public Property BitsNInt32_AnalyzerAgreesWithClr() => TvProperty.Agrees(TvType.Int, TvArith.Default, bits: true, native: TvNative.Pinned);
+
+    [Property(Iterations = Iterations, Seed = 19407, ShrinkLimit = 60)]
+    public Property UncheckedBitsNInt64_AnalyzerAgreesWithClr() => TvProperty.Agrees(TvType.Long, TvArith.Unchecked, bits: true, native: TvNative.Pinned);
+
+    // AnyCPU: the proof must hold at both widths.
+    [Property(Iterations = Iterations, Seed = 19408, ShrinkLimit = 60)]
+    public Property AnyCpuNInt_AnalyzerAgreesWithBothWidths() => TvProperty.Agrees(TvType.Int, TvArith.Default, native: TvNative.AnyCpu);
+
+    [Property(Iterations = Iterations, Seed = 19409, ShrinkLimit = 60)]
+    public Property AnyCpuUncheckedNInt_AnalyzerAgreesWithBothWidths() => TvProperty.Agrees(TvType.Int, TvArith.Unchecked, native: TvNative.AnyCpu);
+
+    [Property(Iterations = Iterations, Seed = 19410, ShrinkLimit = 60)]
+    public Property AnyCpuBitsNInt_AnalyzerAgreesWithBothWidths() => TvProperty.Agrees(TvType.Int, TvArith.Unchecked, bits: true, native: TvNative.AnyCpu);
+
+    [Property(Iterations = Iterations, Seed = 19411, ShrinkLimit = 60)]
+    public Property AnyCpuCheckedArithmeticNInt_AnalyzerAgreesWithBothWidths() => TvProperty.Agrees(TvType.Int, TvArith.Checked, native: TvNative.AnyCpu);
+}
+
+/// <summary>
 /// The same differential check for <c>int?</c>: parameters that may be null, <c>??</c>, an explicit <c>(int)n</c> inside
 /// and outside <c>??</c>, the lifted <c>+ - * &lt; ==</c>, and <c>HasValue</c>, <c>Value</c> and <c>GetValueOrDefault()</c>.
 /// It is a class of its own so that xUnit runs it in parallel with the others. A null dereference

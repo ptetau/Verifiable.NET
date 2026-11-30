@@ -19,7 +19,7 @@ public class BclRegistryTests
 {
     private static readonly BclModel[] Moved =
     [
-        BclModel.NumericAbs, BclModel.NumericMinMax, BclModel.NumericClampSign, BclModel.IntegerDivRem, BclModel.CheckedConversion,
+        BclModel.NumericAbs, BclModel.NumericMinMax, BclModel.NumericClampSign, BclModel.IntegerDivRem, BclModel.NativeIntegerLimit, BclModel.CheckedConversion,
         BclModel.FloatIntrinsic, BclModel.FloatOperator, BclModel.DecimalArithmetic, BclModel.DecimalOperator, BclModel.DecimalRounding,
         BclModel.DecimalConversion,
         BclModel.StringIntrinsic, BclModel.StringLength, BclModel.StringEquality, BclModel.StringConversion, BclModel.RegexIsMatch,

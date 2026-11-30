@@ -34,7 +34,7 @@ internal sealed partial class CfgSsaLowerer
             return false;
         // A constant of a floating-point, decimal or bool type is folded too: the compiler computed it with C#'s own
         // rounding (`0.1 + 0.2 == 0.3` is false, `1e-20m * 1e-20m` is 0m), and the program runs that constant.
-        if (op.Type.TypeKind != TypeKind.Enum && !IsPlainIntegral(op.Type, out _, out _, out _, out _) &&
+        if (op.Type.TypeKind != TypeKind.Enum && !IsNativeInteger(op.Type) && !IsPlainIntegral(op.Type, out _, out _, out _, out _) &&
             op.Type.SpecialType is not (SpecialType.System_Double or SpecialType.System_Single or SpecialType.System_Decimal or SpecialType.System_Boolean))
             return false;
         folded = FormatConstantScalarValue(op.ConstantValue.Value, op.Type);
@@ -209,7 +209,7 @@ internal sealed partial class CfgSsaLowerer
     }
 
     /// <summary>Whether <paramref name="type"/> is an integer type that is not an enum, and gives its bounds.</summary>
-    private static bool IsPlainIntegral(ITypeSymbol? type, out BigInteger min, out BigInteger max, out int bits, out bool signed)
+    private bool IsPlainIntegral(ITypeSymbol? type, out BigInteger min, out BigInteger max, out int bits, out bool signed)
     {
         min = max = BigInteger.Zero;
         bits = 0;
@@ -556,6 +556,19 @@ internal sealed partial class CfgSsaLowerer
             return false;
 
         var truncated = ContractExpressionTranslator.TruncateToInt(inner.Term);
+        if (inner.Type.SpecialType == SpecialType.System_Decimal && !isChecked && IsNativeInteger(target) && bits < 64)
+        {
+            // An unchecked (nint)d or (nuint)d is (nint)(long)d or (nuint)(ulong)d (#194): the decimal conversion throws
+            // outside long (ulong), and a 32-bit process then keeps the low 32 bits.
+            var signedTarget = target.SpecialType == SpecialType.System_IntPtr;
+            var wideMin = signedTarget ? new BigInteger(long.MinValue) : BigInteger.Zero;
+            var wideMax = signedTarget ? new BigInteger(long.MaxValue) : new BigInteger(ulong.MaxValue);
+            EmitSafetyObligation("Overflow", $"Conversion of '{inner.Type.Name}' to '{(signedTarget ? "Int64" : "UInt64")}' (on the way to '{target.Name}') must stay within its range", loc, gamma,
+                $"(and (>= {truncated} {CalendarArithmetic.FormatBigInt(wideMin)}) (<= {truncated} {CalendarArithmetic.FormatBigInt(wideMax)}))");
+            converted = new SmtTypedTerm(WrapIntegerTerm(truncated, min, max, bits), target);
+            return true;
+        }
+
         if (inner.Type.SpecialType == SpecialType.System_Decimal || isChecked)
         {
             EmitSafetyObligation("Overflow", $"Conversion of '{inner.Type.Name}' to '{target.Name}' must stay within target range", loc, gamma,
@@ -632,6 +645,16 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private ITypeSymbol? PromotedOperationType(BinaryOperatorKind kind, ITypeSymbol target, IOperation? value)
     {
+        if (IsNativeInteger(target))
+        {
+            // x op= y on nint or nuint is done in that type when y converts to it (C# then picks its operator); a
+            // y of a wider type (x += someLong) is done in long and converted back, which is refused (#194).
+            if (IsShift(kind) || value is null || SymbolEqualityComparer.Default.Equals(value.Type, target))
+                return target;
+            throw new ContractLoweringException(
+                $"A compound assignment to '{target.ToDisplayString()}' with an operand of type '{value.Type?.ToDisplayString()}' is not supported; convert the operand to '{target.ToDisplayString()}' first.");
+        }
+
         var intType = _compilation.GetSpecialType(SpecialType.System_Int32);
         var longType = _compilation.GetSpecialType(SpecialType.System_Int64);
         ITypeSymbol Promote(ITypeSymbol t) => t.SpecialType switch
@@ -682,7 +705,7 @@ internal sealed partial class CfgSsaLowerer
     private SmtTypedTerm ConvertIntegralOperand(SmtTypedTerm value, ITypeSymbol type) =>
         TryWidenIntToBitVec(value, type, out var widened) ? widened : _translator.ConvertTo(value, type);
 
-    private static bool TryGetConstantOperand(SmtTypedTerm? rhs, IOperation? rhsOperation, out string constantText)
+    private bool TryGetConstantOperand(SmtTypedTerm? rhs, IOperation? rhsOperation, out string constantText)
     {
         constantText = "1";
         if (rhs is null)

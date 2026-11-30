@@ -84,7 +84,8 @@ internal sealed class SmtTypeSystem
         if (type.SpecialType == SpecialType.System_Int64)
             return Cache(type, UseBitVec ? "(_ BitVec 64)" : "Int");
 
-        if (type.SpecialType is SpecialType.System_UInt32 or SpecialType.System_UInt64 or
+        // nint and nuint are Int in every mode: their width is the process's, chosen per operation (#194).
+        if (type.SpecialType is SpecialType.System_UInt32 or SpecialType.System_UInt64 or SpecialType.System_IntPtr or SpecialType.System_UIntPtr or
             SpecialType.System_Int16 or SpecialType.System_UInt16 or
             SpecialType.System_Byte or SpecialType.System_SByte or SpecialType.System_Char)
             return Cache(type, "Int");

@@ -94,6 +94,8 @@ internal enum BclModel
     NumericClampSign,
     /// <summary><c>Math.DivRem(a, b)</c> (<c>TryLowerDivRem</c>).</summary>
     IntegerDivRem,
+    /// <summary><c>nint.MaxValue</c>, <c>nint.MinValue</c>, <c>nuint.MaxValue</c>, <c>nuint.MinValue</c> and <c>Size</c>: the process's limits, 32 or 64 bits (<c>LowerNativeIntegerLimit</c>, #194).</summary>
+    NativeIntegerLimit,
     /// <summary>The checked explicit conversions of <c>Int128</c>, <c>UInt128</c> and <c>Half</c> (<c>TryLowerIntegralOrEnumConversion</c>, <c>TryLowerRealToIntegral</c>).</summary>
     CheckedConversion,
     /// <summary>The constants, operators, conversions and <c>Equals</c> of <c>Int128</c> and <c>UInt128</c> (<c>LowerWideIntegerMember</c>, <c>Smt/CfgSsaLowerer.WideIntegers.cs</c>).</summary>
