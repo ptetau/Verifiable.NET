@@ -16,7 +16,7 @@ This file is generated from the manifest (`src/Verifiable.Analyzers/Bcl/BclManif
 VERIFIABLE_UPDATE_SNAPSHOTS=1 dotnet test tests/Verifiable.Analyzers.Tests -c Release --filter FullyQualifiedName~BclDocsTests
 ```
 
-The manifest lists 792 members.
+The manifest lists 736 members.
 
 ## System
 
@@ -253,71 +253,6 @@ The manifest lists 792 members.
 | `operator >(Guid, Guid)` <!-- M:System.Guid.op_GreaterThan(System.Guid,System.Guid) --> | code and specifications | nothing | none |
 | `operator >=(Guid, Guid)` <!-- M:System.Guid.op_GreaterThanOrEqual(System.Guid,System.Guid) --> | code and specifications | nothing | none |
 
-### Half
-
-| Member | Where | Can throw | Condition |
-| --- | --- | --- | --- |
-| `CompareTo(Half)` <!-- M:System.Half.CompareTo(System.Half) --> | code and specifications | nothing | none |
-| `Equals(Half)` <!-- M:System.Half.Equals(System.Half) --> | code and specifications | nothing | none |
-| `checked explicit operator Int128(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.Int128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator UInt128(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.UInt128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator byte(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.Byte --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator char(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.Char --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator int(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.Int32 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator long(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.Int64 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator nint(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.IntPtr --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator nuint(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.UIntPtr --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator sbyte(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.SByte --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator short(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.Int16 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator uint(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.UInt32 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator ulong(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.UInt64 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `checked explicit operator ushort(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.UInt16 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `explicit operator Half(char)` <!-- M:System.Half.op_Explicit(System.Char)~System.Half --> | code and specifications | nothing | none |
-| `explicit operator Half(decimal)` <!-- M:System.Half.op_Explicit(System.Decimal)~System.Half --> | code and specifications | nothing | none |
-| `explicit operator Half(double)` <!-- M:System.Half.op_Explicit(System.Double)~System.Half --> | code and specifications | nothing | none |
-| `explicit operator Half(float)` <!-- M:System.Half.op_Explicit(System.Single)~System.Half --> | code and specifications | nothing | none |
-| `explicit operator Half(int)` <!-- M:System.Half.op_Explicit(System.Int32)~System.Half --> | code and specifications | nothing | none |
-| `explicit operator Half(long)` <!-- M:System.Half.op_Explicit(System.Int64)~System.Half --> | code and specifications | nothing | none |
-| `explicit operator Half(nint)` <!-- M:System.Half.op_Explicit(System.IntPtr)~System.Half --> | code and specifications | nothing | none |
-| `explicit operator Half(nuint)` <!-- M:System.Half.op_Explicit(System.UIntPtr)~System.Half --> | code and specifications | nothing | none |
-| `explicit operator Half(short)` <!-- M:System.Half.op_Explicit(System.Int16)~System.Half --> | code and specifications | nothing | none |
-| `explicit operator Half(uint)` <!-- M:System.Half.op_Explicit(System.UInt32)~System.Half --> | code and specifications | nothing | none |
-| `explicit operator Half(ulong)` <!-- M:System.Half.op_Explicit(System.UInt64)~System.Half --> | code and specifications | nothing | none |
-| `explicit operator Half(ushort)` <!-- M:System.Half.op_Explicit(System.UInt16)~System.Half --> | code and specifications | nothing | none |
-| `explicit operator Int128(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.Int128 --> | code and specifications | nothing | none |
-| `explicit operator UInt128(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.UInt128 --> | code and specifications | nothing | none |
-| `explicit operator byte(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.Byte --> | code and specifications | nothing | none |
-| `explicit operator char(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.Char --> | code and specifications | nothing | none |
-| `explicit operator decimal(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.Decimal --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `explicit operator double(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.Double --> | code and specifications | nothing | none |
-| `explicit operator float(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.Single --> | code and specifications | nothing | none |
-| `explicit operator int(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.Int32 --> | code and specifications | nothing | none |
-| `explicit operator long(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.Int64 --> | code and specifications | nothing | none |
-| `explicit operator nint(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.IntPtr --> | code and specifications | nothing | none |
-| `explicit operator nuint(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.UIntPtr --> | code and specifications | nothing | none |
-| `explicit operator sbyte(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.SByte --> | code and specifications | nothing | none |
-| `explicit operator short(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.Int16 --> | code and specifications | nothing | none |
-| `explicit operator uint(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.UInt32 --> | code and specifications | nothing | none |
-| `explicit operator ulong(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.UInt64 --> | code and specifications | nothing | none |
-| `explicit operator ushort(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.UInt16 --> | code and specifications | nothing | none |
-| `implicit operator Half(byte)` <!-- M:System.Half.op_Implicit(System.Byte)~System.Half --> | code and specifications | nothing | none |
-| `implicit operator Half(sbyte)` <!-- M:System.Half.op_Implicit(System.SByte)~System.Half --> | code and specifications | nothing | none |
-| `operator !=(Half, Half)` <!-- M:System.Half.op_Inequality(System.Half,System.Half) --> | code and specifications | nothing | none |
-| `operator %(Half, Half)` <!-- M:System.Half.op_Modulus(System.Half,System.Half) --> | code and specifications | nothing | none |
-| `operator *(Half, Half)` <!-- M:System.Half.op_Multiply(System.Half,System.Half) --> | code and specifications | nothing | none |
-| `operator +(Half)` <!-- M:System.Half.op_UnaryPlus(System.Half) --> | code and specifications | nothing | none |
-| `operator +(Half, Half)` <!-- M:System.Half.op_Addition(System.Half,System.Half) --> | code and specifications | nothing | none |
-| `operator ++(Half)` <!-- M:System.Half.op_Increment(System.Half) --> | code and specifications | nothing | none |
-| `operator -(Half)` <!-- M:System.Half.op_UnaryNegation(System.Half) --> | code and specifications | nothing | none |
-| `operator -(Half, Half)` <!-- M:System.Half.op_Subtraction(System.Half,System.Half) --> | code and specifications | nothing | none |
-| `operator --(Half)` <!-- M:System.Half.op_Decrement(System.Half) --> | code and specifications | nothing | none |
-| `operator /(Half, Half)` <!-- M:System.Half.op_Division(System.Half,System.Half) --> | code and specifications | nothing | none |
-| `operator <(Half, Half)` <!-- M:System.Half.op_LessThan(System.Half,System.Half) --> | code and specifications | nothing | none |
-| `operator <=(Half, Half)` <!-- M:System.Half.op_LessThanOrEqual(System.Half,System.Half) --> | code and specifications | nothing | none |
-| `operator ==(Half, Half)` <!-- M:System.Half.op_Equality(System.Half,System.Half) --> | code and specifications | nothing | none |
-| `operator >(Half, Half)` <!-- M:System.Half.op_GreaterThan(System.Half,System.Half) --> | code and specifications | nothing | none |
-| `operator >=(Half, Half)` <!-- M:System.Half.op_GreaterThanOrEqual(System.Half,System.Half) --> | code and specifications | nothing | none |
-
 ### IEquatable<T>
 
 | Member | Where | Can throw | Condition |
@@ -348,7 +283,6 @@ The manifest lists 792 members.
 | `checked explicit operator uint(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.UInt32 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
 | `checked explicit operator ulong(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.UInt64 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
 | `checked explicit operator ushort(Int128)` <!-- M:System.Int128.op_CheckedExplicit(System.Int128)~System.UInt16 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `explicit operator Half(Int128)` <!-- M:System.Int128.op_Explicit(System.Int128)~System.Half --> | code and specifications | nothing | none |
 | `explicit operator Int128(decimal)` <!-- M:System.Int128.op_Explicit(System.Decimal)~System.Int128 --> | code and specifications | nothing | none |
 | `explicit operator Int128(double)` <!-- M:System.Int128.op_Explicit(System.Double)~System.Int128 --> | code and specifications | nothing | none |
 | `explicit operator Int128(float)` <!-- M:System.Int128.op_Explicit(System.Single)~System.Int128 --> | code and specifications | nothing | none |
@@ -440,6 +374,8 @@ The manifest lists 792 members.
 
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
+| `DivRem(nint, nint)` <!-- M:System.IntPtr.DivRem(System.IntPtr,System.IntPtr) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero<br>`OverflowException`: the result must fit in its type | none |
+| `Equals(nint)` <!-- M:System.IntPtr.Equals(System.IntPtr) --> | code and specifications | nothing | none |
 | `MaxValue` <!-- P:System.IntPtr.MaxValue --> | code and specifications | nothing | none |
 | `MinValue` <!-- P:System.IntPtr.MinValue --> | code and specifications | nothing | none |
 | `Size` <!-- P:System.IntPtr.Size --> | code and specifications | nothing | none |
@@ -476,6 +412,8 @@ The manifest lists 792 members.
 | `DivRem(int, int, out int)` <!-- M:System.Math.DivRem(System.Int32,System.Int32,System.Int32@) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero<br>`OverflowException`: the result must fit in its type | The out argument must be a local declared before the call |
 | `DivRem(long, long)` <!-- M:System.Math.DivRem(System.Int64,System.Int64) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero<br>`OverflowException`: the result must fit in its type | none |
 | `DivRem(long, long, out long)` <!-- M:System.Math.DivRem(System.Int64,System.Int64,System.Int64@) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero<br>`OverflowException`: the result must fit in its type | The out argument must be a local declared before the call |
+| `DivRem(nint, nint)` <!-- M:System.Math.DivRem(System.IntPtr,System.IntPtr) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero<br>`OverflowException`: the result must fit in its type | none |
+| `DivRem(nuint, nuint)` <!-- M:System.Math.DivRem(System.UIntPtr,System.UIntPtr) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero | none |
 | `DivRem(sbyte, sbyte)` <!-- M:System.Math.DivRem(System.SByte,System.SByte) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero | none |
 | `DivRem(short, short)` <!-- M:System.Math.DivRem(System.Int16,System.Int16) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero | none |
 | `DivRem(uint, uint)` <!-- M:System.Math.DivRem(System.UInt32,System.UInt32) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero | none |
@@ -722,7 +660,6 @@ The manifest lists 792 members.
 | `checked explicit operator uint(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.UInt32 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
 | `checked explicit operator ulong(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.UInt64 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
 | `checked explicit operator ushort(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.UInt16 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
-| `explicit operator Half(UInt128)` <!-- M:System.UInt128.op_Explicit(System.UInt128)~System.Half --> | code and specifications | nothing | none |
 | `explicit operator Int128(UInt128)` <!-- M:System.UInt128.op_Explicit(System.UInt128)~System.Int128 --> | code and specifications | nothing | none |
 | `explicit operator UInt128(decimal)` <!-- M:System.UInt128.op_Explicit(System.Decimal)~System.UInt128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
 | `explicit operator UInt128(double)` <!-- M:System.UInt128.op_Explicit(System.Double)~System.UInt128 --> | code and specifications | nothing | none |
@@ -810,6 +747,8 @@ The manifest lists 792 members.
 
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
+| `DivRem(nuint, nuint)` <!-- M:System.UIntPtr.DivRem(System.UIntPtr,System.UIntPtr) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero | none |
+| `Equals(nuint)` <!-- M:System.UIntPtr.Equals(System.UIntPtr) --> | code and specifications | nothing | none |
 | `MaxValue` <!-- P:System.UIntPtr.MaxValue --> | code and specifications | nothing | none |
 | `MinValue` <!-- P:System.UIntPtr.MinValue --> | code and specifications | nothing | none |
 | `Size` <!-- P:System.UIntPtr.Size --> | code and specifications | nothing | none |

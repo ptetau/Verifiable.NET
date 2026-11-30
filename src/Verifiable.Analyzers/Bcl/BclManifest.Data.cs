@@ -288,6 +288,14 @@ internal static partial class BclManifest
         E("M:System.Math.DivRem(System.UInt16,System.UInt16)", BclModel.IntegerDivRem, throws: [T(Dbz, DivZero, "_ = Math.DivRem((ushort)1, (ushort)0);")]),
         E("M:System.Math.DivRem(System.UInt32,System.UInt32)", BclModel.IntegerDivRem, throws: [T(Dbz, DivZero, "_ = Math.DivRem(1u, 0u);")]),
         E("M:System.Math.DivRem(System.UInt64,System.UInt64)", BclModel.IntegerDivRem, throws: [T(Dbz, DivZero, "_ = Math.DivRem(1UL, 0UL);")]),
+        E("M:System.Math.DivRem(System.IntPtr,System.IntPtr)", BclModel.IntegerDivRem, throws: [
+            T(Dbz, DivZero, "_ = Math.DivRem((nint)1, (nint)0);"),
+            T(Ovf, Over, "_ = Math.DivRem(nint.MinValue, (nint)(-1));")]),
+        E("M:System.Math.DivRem(System.UIntPtr,System.UIntPtr)", BclModel.IntegerDivRem, throws: [T(Dbz, DivZero, "_ = Math.DivRem((nuint)1, (nuint)0);")]),
+        E("M:System.IntPtr.DivRem(System.IntPtr,System.IntPtr)", BclModel.IntegerDivRem, throws: [
+            T(Dbz, DivZero, "_ = nint.DivRem((nint)1, (nint)0);"),
+            T(Ovf, Over, "_ = nint.DivRem(nint.MinValue, (nint)(-1));")]),
+        E("M:System.UIntPtr.DivRem(System.UIntPtr,System.UIntPtr)", BclModel.IntegerDivRem, throws: [T(Dbz, DivZero, "_ = nuint.DivRem((nuint)1, (nuint)0);")]),
     ]);
 
     // double, float, Math and MathF
@@ -465,6 +473,8 @@ internal static partial class BclManifest
         E("M:System.UInt16.Equals(System.UInt16)", BclModel.StructEquality),
         E("M:System.UInt32.Equals(System.UInt32)", BclModel.StructEquality),
         E("M:System.UInt64.Equals(System.UInt64)", BclModel.StructEquality),
+        E("M:System.IntPtr.Equals(System.IntPtr)", BclModel.StructEquality),
+        E("M:System.UIntPtr.Equals(System.UIntPtr)", BclModel.StructEquality),
         E("M:System.Guid.Equals(System.Guid)", BclModel.StructEquality),
         E("M:System.Guid.op_Equality(System.Guid,System.Guid)", BclModel.StructEquality),
         E("M:System.Guid.op_Inequality(System.Guid,System.Guid)", BclModel.StructEquality),

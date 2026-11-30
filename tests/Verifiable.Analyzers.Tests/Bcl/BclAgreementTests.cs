@@ -284,18 +284,9 @@ public class BclAgreementTests
     /// <summary>
     /// Members the lowerer models (the snapshot's lowerer column) that the gatekeeper refuses, so code cannot reach the
     /// model: each is a model kept from before the manifest, with the reason it is not trusted. The list must not grow
-    /// silently; a member that becomes trusted must leave it.
+    /// silently; a member that becomes trusted must leave it. It is empty since #194 validated every such member.
     /// </summary>
-    internal static readonly Dictionary<string, string> ModelledButRefused = Reasons(
-        ("the instance Equals(T) of nint and nuint has no entry (code writes ==); the lowerer models it as equality, which is the same at both widths",
-            [
-                "M:System.IntPtr.Equals(System.IntPtr)",
-                "M:System.UIntPtr.Equals(System.UIntPtr)"
-            ]),
-        ("Math.DivRem of nuint (it returns a tuple) has no entry; the lowerer models it with the tuple DivRem path (an unsigned quotient and remainder, the same at both widths)",
-            [
-                "M:System.Math.DivRem(System.UIntPtr,System.UIntPtr)"
-            ]));
+    internal static readonly Dictionary<string, string> ModelledButRefused = Reasons();
 
     private static Dictionary<string, string> Reasons(params (string Reason, string[] DocIds)[] groups)
     {
