@@ -16,7 +16,8 @@ namespace Verifiable.Analyzers.Smt;
 // - / and % throw for a zero divisor (DivideByZeroException; .NET 8 throws ArgumentOutOfRangeException or
 //   IndexOutOfRangeException when the dividend is 2^64 or more), and Int128.MinValue / -1 and % -1 throw OverflowException,
 //   checked or not;
-// - an explicit conversion to a narrower integer keeps the low bits; the checked one throws when the value does not fit;
+// - an explicit conversion to a narrower integer keeps the low bits; the checked one throws when the value does not fit
+//   (to and from nint and nuint at each width of the process, see CfgSsaLowerer.NativeIntegers.cs);
 // - (Int128)d and (UInt128)d of a double (or float) truncate and saturate: NaN is 0, a value below the range the minimum,
 //   one above it the maximum; checked, they throw for NaN and for d outside [-2^127, 2^127) or [0, 2^128) (so -0.5 throws
 //   for UInt128, -0.0 does not);
@@ -60,8 +61,8 @@ internal sealed partial class CfgSsaLowerer
     /// <summary>
     /// The operators of <c>Int128</c> and <c>UInt128</c> (and the conversions they declare), found by the operator method of a
     /// binary, unary, increment, compound assignment or conversion operation. False when <paramref name="op"/> is not a member
-    /// of either type, or is one of the conversions to and from <c>nint</c>, <c>nuint</c> and <c>Half</c>, which keep the path
-    /// of those types. A member the manifest does not list is refused.
+    /// of either type, or is one of the conversions to and from <c>Half</c>, which keep the path of that type. A member the
+    /// manifest does not list is refused.
     /// </summary>
     private bool TryLowerWideIntegerOperator(IMethodSymbol? op, IReadOnlyList<SmtTypedTerm> args, IOperation operation, string gamma, bool emitObligations,
         out SmtTypedTerm result)
@@ -73,7 +74,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         if (op.MethodKind == MethodKind.Conversion &&
-            (op.Parameters.Length != 1 || IsTypeOfAnotherNumericModel(op.Parameters[0].Type) || IsTypeOfAnotherNumericModel(op.ReturnType)))
+            (op.Parameters.Length != 1 || IsHalf(op.Parameters[0].Type) || IsHalf(op.ReturnType)))
         {
             return false;
         }
@@ -96,9 +97,8 @@ internal sealed partial class CfgSsaLowerer
         return RunBclHandler(handler, site, out result);
     }
 
-    /// <summary><c>nint</c>, <c>nuint</c> and <c>Half</c>: numeric types modelled (or refused) on their own path.</summary>
-    private static bool IsTypeOfAnotherNumericModel(ITypeSymbol type) =>
-        type.SpecialType is SpecialType.System_IntPtr or SpecialType.System_UIntPtr || type.ToDisplayString() == "System.Half";
+    /// <summary><c>Half</c>: a numeric type modelled (or refused) on its own path.</summary>
+    private static bool IsHalf(ITypeSymbol type) => type.ToDisplayString() == "System.Half";
 
     /// <summary>A call of an <c>Int128</c> or <c>UInt128</c> method the manifest does not list: refused, never taken as an unknown value.</summary>
     private static void ThrowIfUnlistedWideIntegerMember(ISymbol member, SyntaxNode syntax)
@@ -268,14 +268,15 @@ internal sealed partial class CfgSsaLowerer
         var loc = site.Location;
         var srcSort = _types.GetSort(source);
         var dstSort = _types.GetSort(target);
-        if (IsPlainIntegral(source, out _, out _, out _, out _) && IsPlainIntegral(target, out _, out _, out _, out _))
+        if (InvolvesNativeInteger(source, target) || IsPlainIntegral(source, out _, out _, out _, out _) && IsPlainIntegral(target, out _, out _, out _, out _))
         {
             // Explicit: the low bits (wrap-around); checked: an Overflow obligation. A conversion that always fits keeps the value.
-            if (!TryLowerIntegralOrEnumConversion(inner, target, isChecked, gamma, loc, out result))
-            {
-                result = ConvertIntegralOperand(inner, target);
-            }
-
+            // To and from nint and nuint this is done at each width of the process: the IL (the same on .NET 8 to 11) is conv.i,
+            // conv.u, conv.ovf.i(.un) and conv.ovf.u.un of the low 64 bits after a check of the high ones, and conv.i8 or
+            // conv.u8 the other way, which is truncation to the width (or its range, checked) and sign or zero extension.
+            SmtTypedTerm Integral(string g) =>
+                TryLowerIntegralOrEnumConversion(inner, target, isChecked, g, loc, out var converted) ? converted : ConvertIntegralOperand(inner, target);
+            result = InvolvesNativeInteger(source, target) ? AtEachNativeWidth(gamma, Integral) : Integral(gamma);
             return true;
         }
 

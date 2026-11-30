@@ -728,8 +728,8 @@ internal static partial class BclManifest
     // Int128 and UInt128 (#194). The operators that wrap (+ - * ++ -- and unary -) throw nothing, but verified code must not
     // overflow them unless it says unchecked, as with int and long (BclAgreementTests.ConservativeObligations). / and % by
     // zero throw DivideByZeroException, or on .NET 8, for a dividend of 2^64 or more, ArgumentOutOfRangeException or
-    // IndexOutOfRangeException (so the throw names their base type, SystemException). The conversions to and from nint,
-    // nuint and Half are not listed: they wait for the models of those types.
+    // IndexOutOfRangeException (so the throw names their base type, SystemException). The conversions to and from Half are
+    // not listed: they wait for its model.
     private static BclEntry[] Area11() => Area("Int128 and UInt128",
     [
         E("P:System.Int128.MaxValue", BclModel.WideInteger),
@@ -884,5 +884,19 @@ internal static partial class BclManifest
         E("M:System.UInt128.op_Subtraction(System.UInt128,System.UInt128)", BclModel.WideInteger),
         E("M:System.UInt128.op_UnaryNegation(System.UInt128)", BclModel.WideInteger),
         E("M:System.UInt128.op_UnaryPlus(System.UInt128)", BclModel.WideInteger),
+        // To and from nint and nuint: at each width of the process (32 or 64 bits), as the IL of the operators does.
+        E("M:System.Int128.op_CheckedExplicit(System.Int128)~System.IntPtr", BclModel.WideInteger, throws: [T(Ovf, Over, "Int128 a = Int128.MaxValue; _ = checked((nint)a);")]),
+        E("M:System.Int128.op_CheckedExplicit(System.Int128)~System.UIntPtr", BclModel.WideInteger, throws: [T(Ovf, Over, "Int128 a = -1; _ = checked((nuint)a);")]),
+        E("M:System.Int128.op_Explicit(System.Int128)~System.IntPtr", BclModel.WideInteger),
+        E("M:System.Int128.op_Explicit(System.Int128)~System.UIntPtr", BclModel.WideInteger),
+        E("M:System.Int128.op_Implicit(System.IntPtr)~System.Int128", BclModel.WideInteger),
+        E("M:System.Int128.op_Implicit(System.UIntPtr)~System.Int128", BclModel.WideInteger),
+        E("M:System.UInt128.op_CheckedExplicit(System.IntPtr)~System.UInt128", BclModel.WideInteger, throws: [T(Ovf, Over, "nint i = -1; _ = checked((UInt128)i);")]),
+        E("M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.IntPtr", BclModel.WideInteger, throws: [T(Ovf, Over, "UInt128 a = UInt128.MaxValue; _ = checked((nint)a);")]),
+        E("M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.UIntPtr", BclModel.WideInteger, throws: [T(Ovf, Over, "UInt128 a = UInt128.MaxValue; _ = checked((nuint)a);")]),
+        E("M:System.UInt128.op_Explicit(System.IntPtr)~System.UInt128", BclModel.WideInteger),
+        E("M:System.UInt128.op_Explicit(System.UInt128)~System.IntPtr", BclModel.WideInteger),
+        E("M:System.UInt128.op_Explicit(System.UInt128)~System.UIntPtr", BclModel.WideInteger),
+        E("M:System.UInt128.op_Implicit(System.UIntPtr)~System.UInt128", BclModel.WideInteger),
     ]);
 }

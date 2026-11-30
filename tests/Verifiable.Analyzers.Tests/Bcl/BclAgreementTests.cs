@@ -351,22 +351,6 @@ public class BclAgreementTests
                 "M:System.Int128.op_Explicit(System.Int128)~System.Half",
                 "M:System.UInt128.op_Explicit(System.UInt128)~System.Half"
             ]),
-        ("the conversions between Int128 or UInt128 and nint or nuint have no entry: they wait for nint (V3 of #194); the gatekeeper refuses nint, and the lowerer leaves these conversions on the path of nint",
-            [
-                "M:System.Int128.op_CheckedExplicit(System.Int128)~System.IntPtr",
-                "M:System.Int128.op_CheckedExplicit(System.Int128)~System.UIntPtr",
-                "M:System.Int128.op_Explicit(System.Int128)~System.IntPtr",
-                "M:System.Int128.op_Explicit(System.Int128)~System.UIntPtr",
-                "M:System.Int128.op_Implicit(System.IntPtr)~System.Int128",
-                "M:System.Int128.op_Implicit(System.UIntPtr)~System.Int128",
-                "M:System.UInt128.op_CheckedExplicit(System.IntPtr)~System.UInt128",
-                "M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.IntPtr",
-                "M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.UIntPtr",
-                "M:System.UInt128.op_Explicit(System.IntPtr)~System.UInt128",
-                "M:System.UInt128.op_Explicit(System.UInt128)~System.IntPtr",
-                "M:System.UInt128.op_Explicit(System.UInt128)~System.UIntPtr",
-                "M:System.UInt128.op_Implicit(System.UIntPtr)~System.UInt128"
-            ]),
         ("the instance Equals(T) of nint and nuint has no entry (code writes ==); the lowerer models it as equality, which is the same at both widths",
             [
                 "M:System.IntPtr.Equals(System.IntPtr)",

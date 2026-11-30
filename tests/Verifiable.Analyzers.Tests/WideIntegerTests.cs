@@ -225,6 +225,24 @@ public class WideIntegerTests
             """));
     }
 
+    [Theory, MemberData(nameof(AllModes))]
+    public async Task NativeIntegerConversions_AtBothWidths(string mode)
+    {
+        await AssertProvedAsync(Wrap(mode, """
+            public static Int128 Widen(nint n) { Spec.Ensures<Int128>(r => r >= long.MinValue && r <= long.MaxValue && r == n, "sign-extended"); return n; }
+            public static UInt128 WidenU(nuint n) { Spec.Ensures<UInt128>(r => r <= ulong.MaxValue, "zero-extended"); return n; }
+            public static nint Back(nint n) { Int128 w = n; Spec.Ensures<nint>(r => r == n, "the same value"); return checked((nint)w); }
+            public static nint Fits(Int128 x) { Spec.Requires(x >= int.MinValue && x <= int.MaxValue, "fits int"); return checked((nint)x); }
+            public static nuint Low(UInt128 x) { Spec.Requires(x == UInt128.MaxValue, "pin"); Spec.Ensures<nuint>(r => r == nuint.MaxValue, "all ones at either width"); return (nuint)x; }
+            public static UInt128 Negative(nint n) { Spec.Requires(n == -1, "pin"); Spec.Ensures<UInt128>(r => r == UInt128.MaxValue, "sign-extended"); return unchecked((UInt128)n); }
+            """));
+        // Right in a 64-bit process, wrong in a 32-bit one.
+        await AssertRefutedAsync(Wrap(mode, "public static nint F(Int128 x) { Spec.Requires(x >= 0 && x <= long.MaxValue, \"fits long\"); return checked((nint)x); }"), "32-bit");
+        await AssertRefutedAsync(Wrap(mode, "public static long F(Int128 x) { Spec.Requires(x == (Int128)uint.MaxValue + 1, \"2^32\"); Spec.Ensures<long>(r => r == (long)x, \"kept\"); return (long)(nint)x; }"), "kept");
+        await AssertRefutedAsync(Wrap(mode, "public static UInt128 F(nint n) => checked((UInt128)n);"), "range");
+        await AssertRefutedAsync(Wrap(mode, "public static nuint F(UInt128 x) => checked((nuint)x);"), "range");
+    }
+
     // ---- values in other places ---------------------------------------------------------------------------------
 
     [Theory, MemberData(nameof(AllModes))]
@@ -266,7 +284,6 @@ public class WideIntegerTests
     [InlineData("public static Int128 F(Int128 a) => a ^ 1;")]
     [InlineData("public static Int128 F(Int128 a) => ~a;")]
     [InlineData("public static Int128 F(Int128 a) => Int128.Abs(a);")]
-    [InlineData("public static Int128 F(nint a) => a;")]
     public async Task UnlistedMembers_AreRefused(string method)
     {
         var (_, problems) = await RunAsync(Wrap("", method));

@@ -11,6 +11,7 @@ using System.Text.RegularExpressions;
 using GalaxyCheck;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Verifiable.Analyzers.Smt;
 
 namespace Verifiable.Analyzers.Tests.TranslationValidation;
 
@@ -18,24 +19,35 @@ namespace Verifiable.Analyzers.Tests.TranslationValidation;
 /// A generated method <c>static T M(T x, T y, bool b)</c> where <c>T</c> is <c>Int128</c> or <c>UInt128</c> (#194): some
 /// statements, then a return. Expressions are C# text.
 /// </summary>
-public sealed record WProgram(string T, TvArith Arithmetic, ImmutableArray<string> Body, string Result)
+public sealed record WProgram(string T, TvArith Arithmetic, ImmutableArray<string> Body, string Result, Platform Platform = Platform.AnyCpu)
 {
     public string Signature(string name) => $"public static {T} {name}({T} x, {T} y, bool b)";
 
-    public string RenderBody(string indent)
+    /// <summary>
+    /// The body. A program built for x64 or x86 may convert through <c>nint</c> and <c>nuint</c>; with <paramref name="asClr"/>
+    /// these are written as the types of that width (<c>long</c>/<c>ulong</c>, <c>int</c>/<c>uint</c>), which is what the IL of
+    /// the conversions does in such a process, so the 64-bit test runtime gives the answer of both platforms.
+    /// </summary>
+    public string RenderBody(string indent, bool asClr = false)
     {
         var sb = new StringBuilder();
         foreach (var s in Body)
         {
-            sb.Append(indent).AppendLine(s);
+            sb.Append(indent).AppendLine(Clr(s, asClr));
         }
 
-        sb.Append(indent).Append("return ").Append(Result).AppendLine(";");
+        sb.Append(indent).Append("return ").Append(Clr(Result, asClr)).AppendLine(";");
         return sb.ToString();
     }
 
+    private string Clr(string code, bool asClr) =>
+        !asClr || Platform == Platform.AnyCpu
+            ? code
+            : code.Replace("(nint)", Platform == Platform.X86 ? "(int)" : "(long)", StringComparison.Ordinal)
+                .Replace("(nuint)", Platform == Platform.X86 ? "(uint)" : "(ulong)", StringComparison.Ordinal);
+
     public override string ToString() =>
-        $"{(Arithmetic == TvArith.Default ? "" : $"[{Arithmetic}Arithmetic] ")}{Signature("M")} {{ {RenderBody("").Replace(Environment.NewLine, " ").Trim()} }}";
+        $"{(Platform == Platform.AnyCpu ? "" : $"({Platform}) ")}{(Arithmetic == TvArith.Default ? "" : $"[{Arithmetic}Arithmetic] ")}{Signature("M")} {{ {RenderBody("").Replace(Environment.NewLine, " ").Trim()} }}";
 }
 
 /// <summary>One set of argument values (as <c>UInt128</c> bits; an <c>Int128</c> program reads them as signed).</summary>
@@ -106,16 +118,20 @@ internal static class TvWideGenerators
         (from x in Value() from y in Value() from b in Gen.Boolean() select new WInput(x, y, b))
         .ListOf().WithCount(count).Select(l => (IReadOnlyList<WInput>)l.ToList());
 
-    public static IGen<WProgram> Program(string t, TvArith arithmetic) =>
-        from count in Gen.Int32().Between(0, 2)
-        from body in Body(t, count, ["x", "y"])
-        from result in Expr(t, VarsOf(body))
-        select new WProgram(t, arithmetic, body, result);
+    public static IGen<WProgram> Program(string t, TvArith arithmetic, Platform platform = Platform.AnyCpu)
+    {
+        // A program built for x64 or x86 also converts through nint and nuint.
+        var native = platform != Platform.AnyCpu;
+        return from count in Gen.Int32().Between(0, 2)
+               from body in Body(t, count, ["x", "y"], native)
+               from result in Expr(t, VarsOf(body), native)
+               select new WProgram(t, arithmetic, body, result, platform);
+    }
 
     private static string[] VarsOf(ImmutableArray<string> body) =>
         new[] { "x", "y" }.Concat(Enumerable.Range(0, body.Count(s => !s.StartsWith("if", StringComparison.Ordinal))).Select(n => $"v{n}")).ToArray();
 
-    private static IGen<ImmutableArray<string>> Body(string t, int remaining, string[] vars)
+    private static IGen<ImmutableArray<string>> Body(string t, int remaining, string[] vars, bool native)
     {
         if (remaining == 0)
         {
@@ -124,17 +140,17 @@ internal static class TvWideGenerators
 
         var name = $"v{vars.Length - 2}";
         var decl =
-            from init in Expr(t, vars)
+            from init in Expr(t, vars, native)
             from step in Gen.Choose(
                 (Gen.Constant(""), 4),
                 (Gen.Element(new[] { $" {name}++;", $" {name}--;" }), 1),
-                (from op in Gen.Element(new[] { "+", "-", "*" }) from e in Expr(t, vars) select $" {name} {op}= {e};", 1))
-            from rest in Body(t, remaining - 1, [.. vars, name])
+                (from op in Gen.Element(new[] { "+", "-", "*" }) from e in Expr(t, vars, native) select $" {name} {op}= {e};", 1))
+            from rest in Body(t, remaining - 1, [.. vars, name], native)
             select rest.Insert(0, $"{t} {name} = {init};{step}");
         var ifReturn =
-            from c in BoolExpr(t, Expr(t, vars))
-            from v in Expr(t, vars)
-            from rest in Body(t, remaining - 1, vars)
+            from c in BoolExpr(t, Expr(t, vars, native))
+            from v in Expr(t, vars, native)
+            from rest in Body(t, remaining - 1, vars, native)
             select rest.Insert(0, $"if ({c}) {{ return {v}; }}");
         return Gen.Choose((decl, 3), (ifReturn, 1));
     }
@@ -152,7 +168,7 @@ internal static class TvWideGenerators
             (e.Select(v => $"((({v}) & {t}.MaxValue) | (({t})4294967296 * 4294967296 * 4294967296 * 256))"), 1),
             (e.Select(v => $"(({v}) % (({t})4294967296 * 4294967296 * 8388608))"), 1));
 
-    private static IGen<string> Expr(string t, string[] vars)
+    private static IGen<string> Expr(string t, string[] vars, bool native)
     {
         var other = t == "Int128" ? "UInt128" : "Int128";
         var leaf = Gen.Choose((Gen.Element(vars), 6), (Gen.Element(Literals(t)), 4));
@@ -181,7 +197,7 @@ internal static class TvWideGenerators
                  from a in smaller
                  from e in smaller
                  select $"({c} ? {a} : {e})", 2),
-                (from narrow in Gen.Element(new[] { "long", "int", "ulong", "uint", "short", "byte", "char", other })
+                (from narrow in Gen.Element(native ? new[] { "nint", "nuint", "nint", "nuint", "long", "int", other } : new[] { "long", "int", "ulong", "uint", "short", "byte", "char", other })
                  from wrap in Gen.Element(new[] { "checked", "unchecked" })
                  from e in smaller
                  select $"{wrap}(({t})({narrow})({e}))", 3),
@@ -246,7 +262,7 @@ internal static class TvWideOracle
             {
                 {{program.Signature("M")}}
                 {
-            {{program.RenderBody("        ")}}
+            {{program.RenderBody("        ", asClr: true)}}
                 }
             }
             public static class C
@@ -255,7 +271,7 @@ internal static class TvWideOracle
                 {
                     checked
                     {
-            {{program.RenderBody("            ")}}
+            {{program.RenderBody("            ", asClr: true)}}
                     }
                 }
             }
@@ -363,7 +379,7 @@ internal static class TvWideOracle
         System.Threading.Interlocked.Add(ref _cases, cases.Count);
         System.Threading.Interlocked.Add(ref _compared, cases.Count(c => CompareValue(program, c)));
         var source = BuildVerificationSource(program, cases);
-        var (refutations, problems) = TvOracle.Analyze(source);
+        var (refutations, problems) = TvOracle.Analyze(source, program.Platform, new VerifiableSmtAnalyzer());
 
         var undecided = new HashSet<int>();
         foreach (var problem in problems.ToList())
@@ -436,10 +452,10 @@ internal static class TvWideOracle
 
 internal static class TvWideProperty
 {
-    public static Property Agrees(string t, TvArith arithmetic, int inputsPerProgram = 3)
+    public static Property Agrees(string t, TvArith arithmetic, Platform platform = Platform.AnyCpu, int inputsPerProgram = 3)
     {
         var one =
-            from program in TvWideGenerators.Program(t, arithmetic)
+            from program in TvWideGenerators.Program(t, arithmetic, platform)
             from inputs in TvWideGenerators.Inputs(inputsPerProgram)
             select (program, inputs);
 
