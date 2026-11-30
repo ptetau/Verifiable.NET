@@ -6,6 +6,13 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+  # release.yml runs the same checks before it publishes.
+  workflow_call:
+
+# A new push to a pull request cancels its older run. Runs on main and release runs are never cancelled.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   DOTNET_CLI_TELEMETRY_OPTOUT: true
@@ -62,6 +69,12 @@ jobs:
           path: ~/.nuget/packages
           key: nuget-linux-${{ hashFiles('**/*.csproj', '**/*.props', '**/*.targets') }}
           restore-keys: nuget-linux-
+
+      - name: Cache Z3
+        uses: actions/cache@v4
+        with:
+          path: ~/.verifiable/z3
+          key: z3-linux-${{ hashFiles('scripts/install-z3.sh') }}
 
       - name: Install Z3 & Archive Tools
         run: |
@@ -129,8 +142,7 @@ jobs:
           key: nuget-windows-${{ hashFiles('**/*.csproj', '**/*.props', '**/*.targets') }}
           restore-keys: nuget-windows-
 
-      # The Windows install takes about 90 s (the zip expands slowly); the cache keeps the Z3 it installed until the
-      # install script changes.
+      # The install script pins the Z3 version and checks its SHA-256, so the cache is keyed by the script.
       - name: Cache Z3
         uses: actions/cache@v4
         with:
@@ -201,6 +213,12 @@ jobs:
           path: ~/.nuget/packages
           key: nuget-macos-${{ hashFiles('**/*.csproj', '**/*.props', '**/*.targets') }}
           restore-keys: nuget-macos-
+
+      - name: Cache Z3
+        uses: actions/cache@v4
+        with:
+          path: ~/.verifiable/z3
+          key: z3-macos-${{ hashFiles('scripts/install-z3.sh') }}
 
       - name: Install Z3 (macOS)
         run: bash scripts/install-z3.sh
