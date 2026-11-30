@@ -1,7 +1,8 @@
 // Under [CheckedArithmetic] the sum of two lengths overflows when the arrays hold 2^31 items between them.
-// The witness wraps two arrays of 2^30 bytes that are never written, so the run touches little memory.
+// No witness: showing it at run time needs two arrays of 2^30 items, which crashed the macOS CI runner (7 GB) by holding
+// that memory while other tests ran. The analyzer must still reject the sum; CollectionSizeWidthTests checks the
+// overflow obligation it emits.
 // @expect: rejected
-// @witness: Corpus.Arithmetic.R3CheckedSizeSum.Both(System.Runtime.InteropServices.ImmutableCollectionsMarshal.AsImmutableArray(System.GC.AllocateUninitializedArray<byte>(1 << 30)), System.Runtime.InteropServices.ImmutableCollectionsMarshal.AsImmutableArray(System.GC.AllocateUninitializedArray<byte>(1 << 30)))
 using System.Collections.Immutable;
 using Verifiable.Contracts;
 
