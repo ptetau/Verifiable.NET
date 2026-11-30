@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A probe for #194 (System.Half), not part of the solution. Build it, then run it on each installed runtime:
+       dotnet build -c Release
+       dotnet exec (fx-version 8.0.34, 9.0.23, 10.0.15 or 11.0.0) bin/Release/net8.0/HalfModel.dll [quick]
+       It checks, against an exact reference rounding written here, every fact the analyzer's Half model states. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <RollForward>Major</RollForward>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+  </PropertyGroup>
+</Project>

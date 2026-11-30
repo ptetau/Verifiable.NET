@@ -16,7 +16,7 @@ This file is generated from the manifest (`src/Verifiable.Analyzers/Bcl/BclManif
 VERIFIABLE_UPDATE_SNAPSHOTS=1 dotnet test tests/Verifiable.Analyzers.Tests -c Release --filter FullyQualifiedName~BclDocsTests
 ```
 
-The manifest lists 546 members.
+The manifest lists 596 members.
 
 ## System
 
@@ -248,6 +248,61 @@ The manifest lists 546 members.
 | `operator ==(Guid, Guid)` <!-- M:System.Guid.op_Equality(System.Guid,System.Guid) --> | code and specifications | nothing | none |
 | `operator >(Guid, Guid)` <!-- M:System.Guid.op_GreaterThan(System.Guid,System.Guid) --> | code and specifications | nothing | none |
 | `operator >=(Guid, Guid)` <!-- M:System.Guid.op_GreaterThanOrEqual(System.Guid,System.Guid) --> | code and specifications | nothing | none |
+
+### Half
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `CompareTo(Half)` <!-- M:System.Half.CompareTo(System.Half) --> | code and specifications | nothing | none |
+| `Equals(Half)` <!-- M:System.Half.Equals(System.Half) --> | code and specifications | nothing | none |
+| `checked explicit operator byte(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.Byte --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator char(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.Char --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator int(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.Int32 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator long(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.Int64 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator sbyte(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.SByte --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator short(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.Int16 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator uint(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.UInt32 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator ulong(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.UInt64 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `checked explicit operator ushort(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.UInt16 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `explicit operator Half(char)` <!-- M:System.Half.op_Explicit(System.Char)~System.Half --> | code and specifications | nothing | none |
+| `explicit operator Half(decimal)` <!-- M:System.Half.op_Explicit(System.Decimal)~System.Half --> | code and specifications | nothing | none |
+| `explicit operator Half(double)` <!-- M:System.Half.op_Explicit(System.Double)~System.Half --> | code and specifications | nothing | none |
+| `explicit operator Half(float)` <!-- M:System.Half.op_Explicit(System.Single)~System.Half --> | code and specifications | nothing | none |
+| `explicit operator Half(int)` <!-- M:System.Half.op_Explicit(System.Int32)~System.Half --> | code and specifications | nothing | none |
+| `explicit operator Half(long)` <!-- M:System.Half.op_Explicit(System.Int64)~System.Half --> | code and specifications | nothing | none |
+| `explicit operator Half(short)` <!-- M:System.Half.op_Explicit(System.Int16)~System.Half --> | code and specifications | nothing | none |
+| `explicit operator Half(uint)` <!-- M:System.Half.op_Explicit(System.UInt32)~System.Half --> | code and specifications | nothing | none |
+| `explicit operator Half(ulong)` <!-- M:System.Half.op_Explicit(System.UInt64)~System.Half --> | code and specifications | nothing | none |
+| `explicit operator Half(ushort)` <!-- M:System.Half.op_Explicit(System.UInt16)~System.Half --> | code and specifications | nothing | none |
+| `explicit operator byte(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.Byte --> | code and specifications | nothing | none |
+| `explicit operator char(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.Char --> | code and specifications | nothing | none |
+| `explicit operator decimal(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.Decimal --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `explicit operator double(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.Double --> | code and specifications | nothing | none |
+| `explicit operator float(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.Single --> | code and specifications | nothing | none |
+| `explicit operator int(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.Int32 --> | code and specifications | nothing | none |
+| `explicit operator long(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.Int64 --> | code and specifications | nothing | none |
+| `explicit operator sbyte(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.SByte --> | code and specifications | nothing | none |
+| `explicit operator short(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.Int16 --> | code and specifications | nothing | none |
+| `explicit operator uint(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.UInt32 --> | code and specifications | nothing | none |
+| `explicit operator ulong(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.UInt64 --> | code and specifications | nothing | none |
+| `explicit operator ushort(Half)` <!-- M:System.Half.op_Explicit(System.Half)~System.UInt16 --> | code and specifications | nothing | none |
+| `implicit operator Half(byte)` <!-- M:System.Half.op_Implicit(System.Byte)~System.Half --> | code and specifications | nothing | none |
+| `implicit operator Half(sbyte)` <!-- M:System.Half.op_Implicit(System.SByte)~System.Half --> | code and specifications | nothing | none |
+| `operator !=(Half, Half)` <!-- M:System.Half.op_Inequality(System.Half,System.Half) --> | code and specifications | nothing | none |
+| `operator %(Half, Half)` <!-- M:System.Half.op_Modulus(System.Half,System.Half) --> | code and specifications | nothing | none |
+| `operator *(Half, Half)` <!-- M:System.Half.op_Multiply(System.Half,System.Half) --> | code and specifications | nothing | none |
+| `operator +(Half)` <!-- M:System.Half.op_UnaryPlus(System.Half) --> | code and specifications | nothing | none |
+| `operator +(Half, Half)` <!-- M:System.Half.op_Addition(System.Half,System.Half) --> | code and specifications | nothing | none |
+| `operator ++(Half)` <!-- M:System.Half.op_Increment(System.Half) --> | code and specifications | nothing | none |
+| `operator -(Half)` <!-- M:System.Half.op_UnaryNegation(System.Half) --> | code and specifications | nothing | none |
+| `operator -(Half, Half)` <!-- M:System.Half.op_Subtraction(System.Half,System.Half) --> | code and specifications | nothing | none |
+| `operator --(Half)` <!-- M:System.Half.op_Decrement(System.Half) --> | code and specifications | nothing | none |
+| `operator /(Half, Half)` <!-- M:System.Half.op_Division(System.Half,System.Half) --> | code and specifications | nothing | none |
+| `operator <(Half, Half)` <!-- M:System.Half.op_LessThan(System.Half,System.Half) --> | code and specifications | nothing | none |
+| `operator <=(Half, Half)` <!-- M:System.Half.op_LessThanOrEqual(System.Half,System.Half) --> | code and specifications | nothing | none |
+| `operator ==(Half, Half)` <!-- M:System.Half.op_Equality(System.Half,System.Half) --> | code and specifications | nothing | none |
+| `operator >(Half, Half)` <!-- M:System.Half.op_GreaterThan(System.Half,System.Half) --> | code and specifications | nothing | none |
+| `operator >=(Half, Half)` <!-- M:System.Half.op_GreaterThanOrEqual(System.Half,System.Half) --> | code and specifications | nothing | none |
 
 ### IEquatable<T>
 

@@ -2040,7 +2040,11 @@ internal sealed partial class CfgSsaLowerer
                 var curTarget = LowerExpression(ca.Target, gamma, env, emitObligations, inlineDepth);
                 var rhsVal = LowerExpression(ca.Value, gamma, env, emitObligations, inlineDepth);
                 SmtTypedTerm combined;
-                if (TryLowerUserOperator(ca.OperatorMethod, new[] { curTarget, rhsVal }, gamma, ca.Syntax.GetLocation(), emitObligations, inlineDepth, out var userCa))
+                if (TryLowerHalfOperator(ca.OperatorMethod, new[] { curTarget, rhsVal }, ca.Type!, gamma, ca.Syntax.GetLocation(), emitObligations, ca.Syntax.ToString(), out var halfCa))
+                {
+                    combined = halfCa;
+                }
+                else if (TryLowerUserOperator(ca.OperatorMethod, new[] { curTarget, rhsVal }, gamma, ca.Syntax.GetLocation(), emitObligations, inlineDepth, out var userCa))
                 {
                     combined = userCa;
                 }
@@ -2060,7 +2064,11 @@ internal sealed partial class CfgSsaLowerer
             case IIncrementOrDecrementOperation inc:
                 var prev = LowerExpression(inc.Target, gamma, env, emitObligations, inlineDepth);
                 SmtTypedTerm next;
-                if (TryLowerUserOperator(inc.OperatorMethod, new[] { prev }, gamma, inc.Syntax.GetLocation(), emitObligations, inlineDepth, out var userInc))
+                if (TryLowerHalfOperator(inc.OperatorMethod, new[] { prev }, inc.Type!, gamma, inc.Syntax.GetLocation(), emitObligations, inc.Syntax.ToString(), out var halfInc))
+                {
+                    next = halfInc;
+                }
+                else if (TryLowerUserOperator(inc.OperatorMethod, new[] { prev }, gamma, inc.Syntax.GetLocation(), emitObligations, inlineDepth, out var userInc))
                 {
                     next = userInc;
                 }
@@ -2090,6 +2098,8 @@ internal sealed partial class CfgSsaLowerer
                 var uOp = LowerExpression(un.Operand, gamma, env, emitObligations, inlineDepth);
                 if (TryFoldIntegralConstant(un, out var foldedUnary))
                     return foldedUnary;
+                if (TryLowerHalfOperator(un.OperatorMethod, new[] { uOp }, un.Type!, gamma, un.Syntax.GetLocation(), emitObligations, un.Syntax.ToString(), out var halfUnary))
+                    return halfUnary;
                 if (TryLowerUserOperator(un.OperatorMethod, new[] { uOp }, gamma, un.Syntax.GetLocation(), emitObligations, inlineDepth, out var userUnary))
                     return userUnary;
                 if (un.OperatorKind is UnaryOperatorKind.Minus or UnaryOperatorKind.Plus &&
@@ -2155,6 +2165,8 @@ internal sealed partial class CfgSsaLowerer
                 }
                 var lhs = LowerExpression(bin.LeftOperand, gamma, env, emitObligations, inlineDepth);
                 var rhs = LowerExpression(bin.RightOperand, gamma, env, emitObligations, inlineDepth);
+                if (TryLowerHalfOperator(bin.OperatorMethod, new[] { lhs, rhs }, bin.Type!, gamma, bin.Syntax.GetLocation(), emitObligations, bin.Syntax.ToString(), out var halfBin))
+                    return halfBin;
                 if (bin.OperatorKind is BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals &&
                     TryLowerUserEquality(bin, lhs, rhs, gamma, emitObligations, inlineDepth, out var userEq))
                     return userEq;

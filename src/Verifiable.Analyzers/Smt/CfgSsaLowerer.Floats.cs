@@ -80,7 +80,7 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private string FloatRemainder(string l, string r, string sort)
     {
-        var function = sort == SmtFloat.Single ? "ver-fmod-32" : "ver-fmod-64";
+        var function = sort switch { SmtFloat.Single => "ver-fmod-32", SmtFloat.Half => "ver-fmod-16", _ => "ver-fmod-64" };
         DeclareOnce($"(declare-fun {function} ({sort} {sort}) {sort})");
         var rem = $"({function} {l} {r})";
         if (_inQuantifierDepth == 0 && _statedFacts.Add(rem))
@@ -509,6 +509,12 @@ internal sealed partial class CfgSsaLowerer
         if (SmtFloat.IsFloatSort(srcSort) && target.SpecialType == SpecialType.System_Decimal)
         {
             var x = inner.Term;
+            if (srcSort == SmtFloat.Half)
+            {
+                // (decimal)h is (decimal)(float)h on .NET 8 to 11 (#194), and Half to float is exact.
+                x = $"({SmtFloat.ToFp(SmtFloat.Single)} {SmtFloat.Rne} {x})";
+                srcSort = SmtFloat.Single;
+            }
             var limit = SmtFloat.ExactIntegerLiteral(BigInteger.One << 96, srcSort)!;
             if (ChecksThrowingOperations(emitObligations))
             {
@@ -534,6 +540,12 @@ internal sealed partial class CfgSsaLowerer
                     "DecimalRounding", $"(decimal) of {x}", loc);
             }
             converted = new SmtTypedTerm(result, target);
+            return true;
+        }
+
+        if (inner.Type.SpecialType == SpecialType.System_Decimal && dstSort == SmtFloat.Half)
+        {
+            converted = DecimalToHalf(inner.Term, target, loc);
             return true;
         }
 
@@ -578,7 +590,7 @@ internal sealed partial class CfgSsaLowerer
         var bv = ToBitVec(inner.Term, width, min, max);
         var toFp = signed ? SmtFloat.ToFp(dstSort) : SmtFloat.ToFp(dstSort).Replace("to_fp", "to_fp_unsigned");
         converted = new SmtTypedTerm($"({toFp} {SmtFloat.Rne} {bv})", target);
-        if (bits <= (dstSort == SmtFloat.Single ? 16 : 32))
+        if (bits <= dstSort switch { SmtFloat.Single => 16, SmtFloat.Half => 8, _ => 32 })
         {
             // Exact: the significand holds every value of the type, so converting back gives the integer itself.
             _exactFloatOfInteger[converted.Term] = inner;
@@ -705,8 +717,10 @@ internal sealed partial class CfgSsaLowerer
             return false;
         }
 
+        // The static members of Half (IsNaN, Abs, Round, ...) are not modelled (#194): only its operators, conversions,
+        // Equals and CompareTo are.
         var typeName = containing.ToDisplayString();
-        if (!method.IsStatic || !(typeName is "System.Math" or "System.MathF" || SmtFloat.IsFloatingPointType(containing)))
+        if (!method.IsStatic || SmtFloat.IsHalfType(containing) || !(typeName is "System.Math" or "System.MathF" || SmtFloat.IsFloatingPointType(containing)))
             return false;
         if (argValues.Count == 0 || method.Parameters.Length != argValues.Count || !SmtFloat.IsFloatingPointType(method.Parameters[0].Type))
             return false;

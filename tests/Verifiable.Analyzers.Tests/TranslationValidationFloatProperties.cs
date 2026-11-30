@@ -43,6 +43,27 @@ public class TranslationValidationFloatProperties
     public Property UncheckedArithmeticFloat_AnalyzerAgreesWithClr() => TvFloatProperty.Agrees("float", TvArith.Unchecked);
 }
 
+/// <summary>
+/// The same for <c>System.Half</c> (#194): generated methods over NaN, the infinities, the zeros, 65504, the subnormals and
+/// ties, with <c>+ - * /</c>, unary <c>-</c> and <c>+</c>, <c>++</c>, <c>--</c>, <c>+=</c>, the comparisons, <c>Equals</c>,
+/// <c>CompareTo</c>, conversions from double, float, int and long (the overflow to infinity at 65520, the ties next to the
+/// subnormals and to 1, a double that rounding through float would get wrong), round trips through float and double, and
+/// checked and unchecked conversions to int, short and byte. See <see cref="TvHalfOracle.Check"/>.
+/// </summary>
+public class TranslationValidationHalfProperties
+{
+    private const int Iterations = 12;
+
+    [Property(Iterations = Iterations, Seed = 7221, ShrinkLimit = 60)]
+    public Property Half_AnalyzerAgreesWithClr() => TvHalfProperty.Agrees(TvArith.Default);
+
+    [Property(Iterations = Iterations, Seed = 7222, ShrinkLimit = 60)]
+    public Property CheckedArithmeticHalf_AnalyzerAgreesWithClr() => TvHalfProperty.Agrees(TvArith.Checked);
+
+    [Property(Iterations = Iterations, Seed = 7223, ShrinkLimit = 60)]
+    public Property UncheckedArithmeticHalf_AnalyzerAgreesWithClr() => TvHalfProperty.Agrees(TvArith.Unchecked);
+}
+
 /// <summary>Pins down the one floating-point operator the generators leave out.</summary>
 public class TranslationValidationFloatRemainder
 {

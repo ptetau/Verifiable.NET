@@ -76,6 +76,8 @@ internal static class BclRegistry
         [BclModel.CheckedConversion] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerBclConversion(s, BclModel.CheckedConversion, out r),
         [BclModel.FloatIntrinsic] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerFloatIntrinsicMember(s, out r),
         [BclModel.FloatOperator] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerFloatOperatorMember(s, out r),
+        [BclModel.HalfArithmetic] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerHalfArithmetic(s, out r),
+        [BclModel.HalfConversion] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerHalfConversion(s, out r),
         [BclModel.DecimalArithmetic] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerDecimalArithmetic(s, out r),
         [BclModel.DecimalOperator] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerDecimalOperator(s, out r),
         [BclModel.DecimalRounding] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerDecimalRoundingMember(s, out r),
@@ -679,7 +681,8 @@ internal sealed partial class CfgSsaLowerer
             return false;
         }
 
-        if (entry.Model is not (BclModel.DecimalConversion or BclModel.CheckedConversion or BclModel.CalendarConversion or BclModel.StringConversion))
+        if (entry.Model is not (BclModel.DecimalConversion or BclModel.CheckedConversion or BclModel.CalendarConversion or BclModel.StringConversion or
+            BclModel.HalfConversion))
         {
             return false;
         }
@@ -689,7 +692,8 @@ internal sealed partial class CfgSsaLowerer
             Entry = entry, Operand = inner, Target = target, IsChecked = isChecked, ImplicitInCoalesce = implicitInCoalesce, Gamma = gamma, Location = conv.Syntax.GetLocation(),
             EmitObligations = emitObligations, Syntax = conv.Syntax.ToString(),
         };
-        return handler(this, site, out result);
+        // A Half conversion the handler cannot lower (a lifted one, say) is refused, not left to the generic tail.
+        return entry.Model == BclModel.HalfConversion ? RunBclHandler(handler, site, out result) : handler(this, site, out result);
     }
 
     /// <summary>

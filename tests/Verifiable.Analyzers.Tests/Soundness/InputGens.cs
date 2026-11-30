@@ -52,11 +52,24 @@ internal static class InputGens
                 (Gen.Int32().Between(-20, 20).Select(i => (decimal)i), 5),
                 (Gen.Element(new[] { 0.5m, -0.5m, 0.1m, 1.0000000000000000000000000001m, decimal.MaxValue, decimal.MinValue, decimal.MaxValue - 1, 79228162514264337593543950334.5m }), 3),
                 (Gen.Decimal(), 2)).Select(d => (object?)d),
-            _ => null,
+            _ => type.ToDisplayString() == "System.Half" ? Halves() : null,
         };
 
         if (gen is null) return null;
         return isNullable && type.IsReferenceType ? Gen.Choose((gen, 8), (Gen.Constant<object?>(null), 2)) : gen;
+    }
+
+    /// <summary>
+    /// System.Half (#194): small integers, the edges of binary16 (NaN, the infinities, the zeros, 65504, the smallest normal,
+    /// the subnormals, 2048 where the spacing becomes 2) and any bit pattern.
+    /// </summary>
+    private static IGen<object?> Halves()
+    {
+        var edges = new ushort[] { 0x7E00, 0x7C00, 0xFC00, 0x0000, 0x8000, 0x7BFF, 0xFBFF, 0x0400, 0x8400, 0x0001, 0x8001, 0x03FF, 0x3C00, 0xBC00, 0x3C01, 0x3BFF, 0x6800, 0x6801, 0x3800 };
+        return Gen.Choose(
+            (Gen.Int32().Between(-20, 20).Select(i => (Half)i), 5),
+            (Gen.Element(edges).Select(BitConverter.UInt16BitsToHalf), 3),
+            (Gen.Int32().Between(0, ushort.MaxValue).Select(b => BitConverter.UInt16BitsToHalf((ushort)b)), 2)).Select(h => (object?)h);
     }
 
     /// <summary>Mostly small values, often a value at or next to an edge of the type, sometimes anything at all.</summary>

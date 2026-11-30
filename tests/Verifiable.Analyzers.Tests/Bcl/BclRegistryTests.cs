@@ -29,6 +29,7 @@ public class BclRegistryTests
         BclModel.ImmutableIndexer, BclModel.ImmutableDictionaryOperation, BclModel.ImmutableSetOperation, BclModel.LinqQuery,
         BclModel.Opaque, BclModel.DefaultConstruction, BclModel.CompositeConstruction, BclModel.TupleItem, BclModel.GuidEmpty,
         BclModel.NullableOperation, BclModel.StructEquality, BclModel.StructOrdering,
+        BclModel.HalfArithmetic, BclModel.HalfConversion,
     ];
 
     private static readonly BclModel[] LastGroup =
@@ -115,10 +116,11 @@ public class BclRegistryTests
             foreach (var k in unary) if (BclRegistry.UnaryOperatorDocId(t, k) is { } id) keys.Add(id);
         }
 
-        // Every operator entry of the moved models, except ++, -- and the conversions (found by their operator method), has a key; every key that is a manifest member is of a moved model.
+        // Every operator entry of the moved models, except ++, --, the conversions and the operators of System.Half (found by their
+        // operator method: Half has no SpecialType), has a key; every key that is a manifest member is of a moved model.
         foreach (var entry in BclManifest.Entries.Where(e => e.Model is BclModel.DecimalArithmetic or BclModel.DecimalOperator or BclModel.FloatOperator && e.DocId.Contains(".op_")))
         {
-            if (entry.DocId.Contains("op_Increment") || entry.DocId.Contains("op_Decrement")) continue;
+            if (entry.DocId.Contains("op_Increment") || entry.DocId.Contains("op_Decrement") || entry.DocId.StartsWith("M:System.Half.", StringComparison.Ordinal)) continue;
             Assert.Contains(entry.DocId, keys);
         }
 
