@@ -29,6 +29,7 @@ public class BclRegistryTests
         BclModel.ImmutableIndexer, BclModel.ImmutableDictionaryOperation, BclModel.ImmutableSetOperation, BclModel.LinqQuery,
         BclModel.Opaque, BclModel.DefaultConstruction, BclModel.CompositeConstruction, BclModel.TupleItem, BclModel.GuidEmpty,
         BclModel.NullableOperation, BclModel.StructEquality, BclModel.StructOrdering,
+        BclModel.WideInteger,
     ];
 
     private static readonly BclModel[] LastGroup =
