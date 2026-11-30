@@ -26,7 +26,7 @@ internal static class TvProperty
         TvNative native = TvNative.None)
     {
         var one =
-            from program in TvGenerators.Program(t, arithmetic, strings, bits, nullables).Select(p => p with { Native = native })
+            from program in TvGenerators.Program(t, arithmetic, strings, bits, nullables, native != TvNative.None).Select(p => p with { Native = native })
             from inputs in TvGenerators.Inputs(t, inputsPerProgram, strings, nullables)
             select (program, inputs);
 

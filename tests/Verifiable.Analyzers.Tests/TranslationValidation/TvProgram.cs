@@ -98,10 +98,9 @@ public sealed record TvBitNot(TvExpr Operand) : TvExpr
 /// </summary>
 public sealed record TvShift(string Op, TvExpr Left, TvExpr Count) : TvExpr
 {
-    public override string Render(TvType t) =>
-        t == TvType.Int
-            ? $"({Left.Render(t)} {Op} {Count.Render(t)})"
-            : $"({Left.Render(t)} {Op} unchecked((int)({Count.Render(t)})))";
+    // Every type writes the count the same way, so a count that overflows (say -x of MinValue) means the same in the
+    // int, long and nint versions of one program, which the nint check compares (#194).
+    public override string Render(TvType t) => $"({Left.Render(t)} {Op} unchecked((int)({Count.Render(t)})))";
 }
 
 /// <summary>

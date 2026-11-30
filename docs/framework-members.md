@@ -16,7 +16,7 @@ This file is generated from the manifest (`src/Verifiable.Analyzers/Bcl/BclManif
 VERIFIABLE_UPDATE_SNAPSHOTS=1 dotnet test tests/Verifiable.Analyzers.Tests -c Release --filter FullyQualifiedName~BclDocsTests
 ```
 
-The manifest lists 566 members.
+The manifest lists 580 members.
 
 ## System
 
@@ -292,6 +292,14 @@ The manifest lists 566 members.
 | `Sign(long)` <!-- M:System.Int64.Sign(System.Int64) --> | code and specifications | nothing | none |
 | `new Int64()` <!-- M:System.Int64.#ctor --> | code and specifications | nothing | none |
 
+### IntPtr
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `MaxValue` <!-- P:System.IntPtr.MaxValue --> | code and specifications | nothing | none |
+| `MinValue` <!-- P:System.IntPtr.MinValue --> | code and specifications | nothing | none |
+| `Size` <!-- P:System.IntPtr.Size --> | code and specifications | nothing | none |
+
 ### Math
 
 | Member | Where | Can throw | Condition |
@@ -301,6 +309,7 @@ The manifest lists 566 members.
 | `Abs(float)` <!-- M:System.Math.Abs(System.Single) --> | code and specifications | nothing | none |
 | `Abs(int)` <!-- M:System.Math.Abs(System.Int32) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
 | `Abs(long)` <!-- M:System.Math.Abs(System.Int64) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `Abs(nint)` <!-- M:System.Math.Abs(System.IntPtr) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
 | `Abs(sbyte)` <!-- M:System.Math.Abs(System.SByte) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
 | `Abs(short)` <!-- M:System.Math.Abs(System.Int16) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
 | `Ceiling(decimal)` <!-- M:System.Math.Ceiling(System.Decimal) --> | code and specifications | nothing | none |
@@ -311,6 +320,8 @@ The manifest lists 566 members.
 | `Clamp(float, float, float)` <!-- M:System.Math.Clamp(System.Single,System.Single,System.Single) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
 | `Clamp(int, int, int)` <!-- M:System.Math.Clamp(System.Int32,System.Int32,System.Int32) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
 | `Clamp(long, long, long)` <!-- M:System.Math.Clamp(System.Int64,System.Int64,System.Int64) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
+| `Clamp(nint, nint, nint)` <!-- M:System.Math.Clamp(System.IntPtr,System.IntPtr,System.IntPtr) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
+| `Clamp(nuint, nuint, nuint)` <!-- M:System.Math.Clamp(System.UIntPtr,System.UIntPtr,System.UIntPtr) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
 | `Clamp(sbyte, sbyte, sbyte)` <!-- M:System.Math.Clamp(System.SByte,System.SByte,System.SByte) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
 | `Clamp(short, short, short)` <!-- M:System.Math.Clamp(System.Int16,System.Int16,System.Int16) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
 | `Clamp(uint, uint, uint)` <!-- M:System.Math.Clamp(System.UInt32,System.UInt32,System.UInt32) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
@@ -335,6 +346,8 @@ The manifest lists 566 members.
 | `Max(float, float)` <!-- M:System.Math.Max(System.Single,System.Single) --> | code and specifications | nothing | none |
 | `Max(int, int)` <!-- M:System.Math.Max(System.Int32,System.Int32) --> | code and specifications | nothing | none |
 | `Max(long, long)` <!-- M:System.Math.Max(System.Int64,System.Int64) --> | code and specifications | nothing | none |
+| `Max(nint, nint)` <!-- M:System.Math.Max(System.IntPtr,System.IntPtr) --> | code and specifications | nothing | none |
+| `Max(nuint, nuint)` <!-- M:System.Math.Max(System.UIntPtr,System.UIntPtr) --> | code and specifications | nothing | none |
 | `Max(sbyte, sbyte)` <!-- M:System.Math.Max(System.SByte,System.SByte) --> | code and specifications | nothing | none |
 | `Max(short, short)` <!-- M:System.Math.Max(System.Int16,System.Int16) --> | code and specifications | nothing | none |
 | `Max(uint, uint)` <!-- M:System.Math.Max(System.UInt32,System.UInt32) --> | code and specifications | nothing | none |
@@ -346,6 +359,8 @@ The manifest lists 566 members.
 | `Min(float, float)` <!-- M:System.Math.Min(System.Single,System.Single) --> | code and specifications | nothing | none |
 | `Min(int, int)` <!-- M:System.Math.Min(System.Int32,System.Int32) --> | code and specifications | nothing | none |
 | `Min(long, long)` <!-- M:System.Math.Min(System.Int64,System.Int64) --> | code and specifications | nothing | none |
+| `Min(nint, nint)` <!-- M:System.Math.Min(System.IntPtr,System.IntPtr) --> | code and specifications | nothing | none |
+| `Min(nuint, nuint)` <!-- M:System.Math.Min(System.UIntPtr,System.UIntPtr) --> | code and specifications | nothing | none |
 | `Min(sbyte, sbyte)` <!-- M:System.Math.Min(System.SByte,System.SByte) --> | code and specifications | nothing | none |
 | `Min(short, short)` <!-- M:System.Math.Min(System.Int16,System.Int16) --> | code and specifications | nothing | none |
 | `Min(uint, uint)` <!-- M:System.Math.Min(System.UInt32,System.UInt32) --> | code and specifications | nothing | none |
@@ -362,6 +377,7 @@ The manifest lists 566 members.
 | `Sign(float)` <!-- M:System.Math.Sign(System.Single) --> | code and specifications | `ArithmeticException`: the number must not be NaN | none |
 | `Sign(int)` <!-- M:System.Math.Sign(System.Int32) --> | code and specifications | nothing | none |
 | `Sign(long)` <!-- M:System.Math.Sign(System.Int64) --> | code and specifications | nothing | none |
+| `Sign(nint)` <!-- M:System.Math.Sign(System.IntPtr) --> | code and specifications | nothing | none |
 | `Sign(sbyte)` <!-- M:System.Math.Sign(System.SByte) --> | code and specifications | nothing | none |
 | `Sign(short)` <!-- M:System.Math.Sign(System.Int16) --> | code and specifications | nothing | none |
 | `Sqrt(double)` <!-- M:System.Math.Sqrt(System.Double) --> | code and specifications | nothing | none |
@@ -562,6 +578,14 @@ The manifest lists 566 members.
 | `Min(ulong, ulong)` <!-- M:System.UInt64.Min(System.UInt64,System.UInt64) --> | code and specifications | nothing | none |
 | `Sign(ulong)` <!-- M:System.UInt64.Sign(System.UInt64) --> | code and specifications | nothing | none |
 | `new UInt64()` <!-- M:System.UInt64.#ctor --> | code and specifications | nothing | none |
+
+### UIntPtr
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `MaxValue` <!-- P:System.UIntPtr.MaxValue --> | code and specifications | nothing | none |
+| `MinValue` <!-- P:System.UIntPtr.MinValue --> | code and specifications | nothing | none |
+| `Size` <!-- P:System.UIntPtr.Size --> | code and specifications | nothing | none |
 
 ### ValueTuple
 
