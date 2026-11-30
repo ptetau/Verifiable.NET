@@ -11,8 +11,8 @@ using Xunit;
 namespace Verifiable.Analyzers.Tests.Bcl;
 
 /// <summary>
-/// Issue #131, step A2a: the lowerer reaches the math, numeric and decimal members through the registry
-/// (<c>Smt/CfgSsaLowerer.Bcl.cs</c>), by their manifest entry.
+/// Issue #131, steps A2a and A2b: the lowerer reaches the math, numeric, decimal, string, regex and calendar members through
+/// the registry (<c>Smt/CfgSsaLowerer.Bcl.cs</c>), by their manifest entry.
 /// </summary>
 public class BclRegistryTests
 {
@@ -21,6 +21,9 @@ public class BclRegistryTests
         BclModel.NumericAbs, BclModel.NumericMinMax, BclModel.NumericClampSign, BclModel.IntegerDivRem, BclModel.CheckedConversion,
         BclModel.FloatIntrinsic, BclModel.FloatOperator, BclModel.DecimalArithmetic, BclModel.DecimalOperator, BclModel.DecimalRounding,
         BclModel.DecimalConversion,
+        BclModel.StringIntrinsic, BclModel.StringLength, BclModel.StringEquality, BclModel.StringConversion, BclModel.RegexIsMatch,
+        BclModel.CalendarConstruction, BclModel.CalendarStaticMember, BclModel.CalendarProperty, BclModel.CalendarComparison,
+        BclModel.CalendarArithmetic, BclModel.CalendarConversion,
     ];
 
     [Fact]
@@ -46,7 +49,7 @@ public class BclRegistryTests
             if (handler != BclRegistry.HandlerFor(entry.Model)) problems.Add($"{entry.DocId}: the handler of another model");
         }
 
-        Assert.True(count > 200, $"only {count} entries");
+        Assert.True(count > 340, $"only {count} entries");
         Assert.True(problems.Count == 0, string.Join("\n", problems));
     }
 
@@ -97,6 +100,79 @@ public class BclRegistryTests
         foreach (var key in keys.Where(k => BclManifest.TryGet(k, out _)))
         {
             Assert.Contains(BclManifest.Entries.Single(e => e.DocId == key).Model, new[] { BclModel.DecimalArithmetic, BclModel.DecimalOperator, BclModel.FloatOperator });
+        }
+    }
+
+    [Fact]
+    public void TheCalendarOperatorKeysAgreeWithTheManifest()
+    {
+        var kinds = new[] { CalendarTypeKind.DateOnly, CalendarTypeKind.DateTime, CalendarTypeKind.DateTimeOffset, CalendarTypeKind.TimeSpan, CalendarTypeKind.None };
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var k in Enum.GetValues<BinaryOperatorKind>())
+        {
+            foreach (var l in kinds)
+            {
+                foreach (var r in kinds)
+                {
+                    foreach (var (ld, rd) in new[] { (false, false), (true, false), (false, true) })
+                    {
+                        if (BclRegistry.CalendarBinaryOperatorDocId(k, l, r, ld, rd) is { } id && BclManifest.TryGet(id, out _)) keys.Add(id);
+                    }
+                }
+            }
+        }
+
+        // Every binary operator of a calendar entry the lowerer reaches by its key (TimeOnly is not a calendar type of the model).
+        foreach (var entry in BclManifest.Entries.Where(e => e.Model is BclModel.CalendarComparison or BclModel.CalendarArithmetic &&
+                     e.DocId.Contains(".op_") && !e.DocId.Contains("op_Unary") && !e.DocId.StartsWith("M:System.TimeOnly.", StringComparison.Ordinal)))
+        {
+            Assert.Contains(entry.DocId, keys);
+        }
+
+        foreach (var key in keys)
+        {
+            Assert.Contains(BclManifest.Entries.Single(e => e.DocId == key).Model, new[] { BclModel.CalendarComparison, BclModel.CalendarArithmetic });
+        }
+    }
+
+    [Fact]
+    public void TheStringEqualityKeysAreTheManifestOperators()
+    {
+        Assert.Equal("M:System.String.op_Equality(System.String,System.String)", BclRegistry.BinaryOperatorDocId(SpecialType.System_String, BinaryOperatorKind.Equals));
+        Assert.Equal("M:System.String.op_Inequality(System.String,System.String)", BclRegistry.BinaryOperatorDocId(SpecialType.System_String, BinaryOperatorKind.NotEquals));
+        Assert.All(new[] { BclManifest.TryGet("M:System.String.op_Equality(System.String,System.String)", out var e1) ? e1 : null,
+                           BclManifest.TryGet("M:System.String.op_Inequality(System.String,System.String)", out var e2) ? e2 : null },
+            e => Assert.Equal(BclModel.StringEquality, e!.Model));
+    }
+
+    [Fact]
+    public void ASiteOfTheNewModels_IsRefusedByTheHandlerOfAnotherModel()
+    {
+        var length = BclManifest.Entries.First(e => e.Model == BclModel.StringLength);
+        var ticks = BclManifest.Entries.First(e => e.Model == BclModel.CalendarProperty);
+        // The manifest lists no entry of CalendarConversion (the member is refused, so the A0 snapshot does not accept it).
+        var conversion = new BclEntry("M:System.DateTimeOffset.op_Implicit(System.DateTime)~System.DateTimeOffset", BclModel.CalendarConversion, BclUse.Both, null, []);
+        Assert.Same(length, BclRegistry.Require(new BclSite { Entry = length }, BclModel.StringLength));
+        Assert.Contains("StringLength", Assert.Throws<ContractLoweringException>(() => BclRegistry.Require(new BclSite { Entry = length }, BclModel.CalendarProperty)).Message);
+        Assert.Contains("CalendarProperty", Assert.Throws<ContractLoweringException>(() => BclRegistry.Require(new BclSite { Entry = ticks }, BclModel.StringLength)).Message);
+        Assert.Contains("CalendarConversion", Assert.Throws<ContractLoweringException>(() => BclRegistry.Require(new BclSite { Entry = conversion }, BclModel.StringConversion)).Message);
+    }
+
+    [Fact]
+    public void TheStringAndRegexEntriesKeepTheirArgumentGates()
+    {
+        // The gates the handlers enforce (the lowerer refuses, VER101, a call that does not meet them) stay in the manifest.
+        foreach (var id in new[]
+        {
+            "M:System.String.Contains(System.String,System.StringComparison)",
+            "M:System.String.EndsWith(System.String,System.StringComparison)",
+            "M:System.String.StartsWith(System.String,System.StringComparison)",
+            "M:System.Text.RegularExpressions.Regex.IsMatch(System.String,System.String)",
+        })
+        {
+            Assert.True(BclManifest.TryGet(id, out var entry), id);
+            Assert.NotNull(entry.ArgumentGate);
+            Assert.True(BclRegistry.HandlerFor(entry.Model) is not null, id);
         }
     }
 }

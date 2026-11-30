@@ -10,6 +10,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
+using Verifiable.Analyzers.Bcl;
 using Verifiable.Shared;
 
 namespace Verifiable.Analyzers.Smt;
@@ -175,7 +176,7 @@ internal sealed partial class CfgSsaLowerer
         public List<(string Contract, Location Location, string Error)> Errors { get; } = new();
     }
 
-    private sealed class BlockEnv
+    internal sealed class BlockEnv
     {
         public Dictionary<ISymbol, SmtTypedTerm> Vars { get; } = new(SymbolEqualityComparer.Default);
         public Dictionary<CaptureId, SmtTypedTerm> Captures { get; } = new();
@@ -1935,15 +1936,6 @@ internal sealed partial class CfgSsaLowerer
                     ThrowIfOpenSequence(inner.Type, $"The cast '{conv.Syntax}'");
                 }
                 if (conv.Conversion.IsUserDefined &&
-                    conv.OperatorMethod?.OriginalDefinition.GetDocumentationCommentId() == "M:System.DateTimeOffset.op_Implicit(System.DateTime)~System.DateTimeOffset")
-                {
-                    // The offset of a DateTime of kind Local or Unspecified is the local time zone's, and the conversion throws
-                    // ArgumentOutOfRangeException near the ends of the range, in a zone that has an offset. The model of DateTime has
-                    // no kind and no zone, so neither the offset nor the throw can be stated (#131).
-                    throw new ContractLoweringException(
-                        $"'{conv.Syntax}' converts a DateTime to a DateTimeOffset: its offset is the local time zone's and it throws near the ends of the range in some zones, which the prover does not model. Build the value with 'new DateTimeOffset(...)' or 'DateTimeOffset.UnixEpoch.Add(...)'.");
-                }
-                if (conv.Conversion.IsUserDefined &&
                     TryLowerUserOperator(conv.OperatorMethod, new[] { inner }, gamma, conv.Syntax.GetLocation(), emitObligations, inlineDepth, out var userConv))
                 {
                     return userConv;
@@ -1953,7 +1945,7 @@ internal sealed partial class CfgSsaLowerer
                     if (TryFoldIntegralConstant(conv, out var foldedConv))
                         return foldedConv;
                     var convChecked = IsConversionChecked(conv, _compilation);
-                    if (TryLowerBclConversion(conv, inner, target, convChecked, gamma, emitObligations, out var bclConverted))
+                    if (TryLowerBclConversion(conv, inner, target, convChecked, inCoalesce && conv.IsImplicit, gamma, emitObligations, out var bclConverted))
                         return bclConverted;
                     if (!SymbolEqualityComparer.Default.Equals(inner.Type, target) &&
                         _types.TryGetNullableInfo(inner.Type, out _, out var srcId, out var srcType) &&
@@ -2159,12 +2151,9 @@ internal sealed partial class CfgSsaLowerer
                     return new SmtTypedTerm($"(not {uOp.Term})", _compilation.GetSpecialType(SpecialType.System_Boolean));
                 if (un.OperatorKind == UnaryOperatorKind.Minus)
                 {
-                    if (CalendarArithmetic.Classify(uOp.Type) == CalendarTypeKind.TimeSpan)
+                    if (TryLowerBclCalendarUnaryMinus(uOp, un, gamma, out var timeSpanNegation))
                     {
-                        EmitSafetyObligation("Overflow", $"TimeSpan unary negation overflow on TimeSpan.MinValue in '{un.Syntax}'",
-                            un.Syntax.GetLocation(), gamma,
-                            $"(not (= {uOp.Term} {CalendarArithmetic.FormatLongInt(CalendarArithmetic.TimeSpanMinTicks)}))");
-                        return new SmtTypedTerm($"(- {uOp.Term})", uOp.Type);
+                        return timeSpanNegation;
                     }
                     uOp = _translator.UnwrapRefinedIfApplicable(uOp);
                     var sort = _types.GetSort(uOp.Type);
@@ -2467,7 +2456,7 @@ internal sealed partial class CfgSsaLowerer
         bool emitObligations = true,
         bool checkOverflow = true)
     {
-        if (TryLowerCalendarBinaryOperator(kind, left, right, resultType, gamma, loc, out var calRes))
+        if (TryLowerBclCalendarBinaryOperator(kind, left, right, resultType, gamma, loc, out var calRes))
         {
             return calRes;
         }
@@ -2512,7 +2501,9 @@ internal sealed partial class CfgSsaLowerer
             {
                 return decEquality;
             }
-            return LowerStructuralEquality(kind, left, right);
+            return TryLowerBclStringEquality(kind, left, right, resultType, gamma, loc, emitObligations, out var strEquality)
+                ? strEquality
+                : LowerStructuralEquality(kind, left, right);
         }
 
         if (kind is BinaryOperatorKind.Add or BinaryOperatorKind.Subtract &&
@@ -2878,7 +2869,7 @@ internal sealed partial class CfgSsaLowerer
         if (propRef.Instance is null)
         {
             if (prop.ContainingType is not null &&
-                TryLowerCalendarStaticMember(prop.ContainingType, prop.Name, prop.Type, out var calStatic))
+                TryLowerBclStaticMember(prop, prop.Type, out var calStatic))
             {
                 return calStatic;
             }
@@ -2968,7 +2959,9 @@ internal sealed partial class CfgSsaLowerer
                         propRef.Syntax.GetLocation(), gamma, $"(not (= {recv.Term} opt-none-{valOptId}))");
                 }
             }
-            return ResolveMemberAccess(recv, prop.Name, emitObligations, inlineDepth, gamma);
+            return TryLowerBclPropertyRead(prop, recv, gamma, out var modelledRead)
+                ? modelledRead
+                : ResolveMemberAccess(recv, prop.Name, emitObligations, inlineDepth, gamma);
         }
 
         if (!emitObligations)
@@ -3061,7 +3054,7 @@ internal sealed partial class CfgSsaLowerer
         if (fieldRef.Instance is null)
         {
             if (field.ContainingType is not null &&
-                TryLowerCalendarStaticMember(field.ContainingType, field.Name, field.Type, out var calStatic))
+                TryLowerBclStaticMember(field, field.Type, out var calStatic))
             {
                 return calStatic;
             }
@@ -3129,18 +3122,8 @@ internal sealed partial class CfgSsaLowerer
             }
         }
 
-        if (_translator.TryTranslateMemberOnReceiver(receiver, memberName) is { } direct)
+        if (TryReadModelledMember(receiver, memberName, gamma, out var direct))
         {
-            if (memberName == "Length" && receiver.Type.SpecialType == SpecialType.System_String &&
-                _types.GetSort(direct.Type) == "(_ BitVec 32)")
-            {
-                // Under [CheckedArithmetic] the length is a 32-bit vector; a .NET string holds at most 0x3FFFFFDF code
-                // units, so the conversion from Z3's unbounded length never wraps for a real string.
-                // The receiver is a real string only where it is read (a concatenation built on another path can be
-                // longer than any string), so the bound holds under the path condition (#149).
-                var bound = $"(or (= {receiver.Term} str-null) (<= (str.len (str-text {receiver.Term})) 1073741791))";
-                AddAssertion(gamma == "true" ? bound : $"(=> {gamma} {bound})", "StringAxiom", "string length bound", Location.None);
-            }
             return direct;
         }
 
@@ -3361,7 +3344,7 @@ internal sealed partial class CfgSsaLowerer
 
     private SmtTypedTerm LowerObjectCreation(IObjectCreationOperation objCreate, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
     {
-        if (TryLowerCalendarObjectCreation(objCreate, gamma, env, emitObligations, inlineDepth, out var calObj))
+        if (TryLowerBclObjectCreation(objCreate, gamma, env, emitObligations, inlineDepth, out var calObj))
         {
             return calObj;
         }
@@ -3745,7 +3728,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         // 0a. Regex.IsMatch (must intercept BEFORE eagerly lowering inv.Instance so [GeneratedRegex] factory isn't treated as a helper call)
-        if (TryLowerRegexIsMatch(inv, gamma, env, emitObligations, inlineDepth, out var regexResult))
+        if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.RegexIsMatch, out var regexResult))
         {
             return regexResult;
         }
@@ -3757,13 +3740,9 @@ internal sealed partial class CfgSsaLowerer
         }
 
         // 0c. String intrinsics (intercept before eager arg lowering so string.Join params arrays/spans are handled cleanly)
-        if (containing?.SpecialType == SpecialType.System_String || StringIntrinsics.IsCharToString(method))
+        if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.StringIntrinsic, out var strResult))
         {
-            var strRecv = inv.Instance is not null ? LowerExpression(inv.Instance, gamma, env, emitObligations, inlineDepth) : null;
-            if (TryLowerStringIntrinsic(inv, strRecv, gamma, env, emitObligations, inlineDepth, out var strResult))
-            {
-                return strResult;
-            }
+            return strResult;
         }
 
         // 0d. ImmutableList.Create / ImmutableArray.Create with params elements
@@ -4114,14 +4093,9 @@ internal sealed partial class CfgSsaLowerer
         }
 
         // 7. Math, double, float and decimal members the manifest lists (Smt/CfgSsaLowerer.Bcl.cs), then calendar arithmetic
-        if (TryLowerBclInvocation(inv, recvTerm, argValues, gamma, loc, emitObligations, out var bclResult))
+        if (TryLowerBclInvocation(inv, recvTerm, argValues, gamma, loc, env, inlineDepth, emitObligations, out var bclResult))
         {
             return bclResult;
-        }
-
-        if (TryLowerCalendarInvocation(inv, recvTerm, argValues, gamma, env, emitObligations, inlineDepth, out var calResult))
-        {
-            return calResult;
         }
 
         if (TryLowerUnlistedNumericInvocation(inv, argValues, gamma, loc, emitObligations, out var unlistedResult))

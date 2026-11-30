@@ -12,8 +12,8 @@ namespace Verifiable.Analyzers.Smt;
 //
 // A call, operator or conversion of a framework member is looked up in the manifest (Bcl/BclManifest.cs) by the
 // documentation ID of the member; the entry's BclModel names the handler in the registry below. This step moves the
-// math, numeric and decimal groups (the models in BclRegistry.Models); the other models keep their old paths until
-// later steps. A member with no manifest entry is not served here and goes down the path it always did.
+// math, numeric and decimal groups, and (step A2b) the string, regex and calendar groups (the models in BclRegistry.Models);
+// the other models keep their old paths until later steps. A member with no manifest entry is not served here and goes down the path it always did.
 
 /// <summary>Where a framework member is used, and what the handler needs to lower it.</summary>
 internal sealed class BclSite
@@ -24,6 +24,12 @@ internal sealed class BclSite
     internal string Gamma { get; init; } = "true";
     internal Location Location { get; init; } = Location.None;
     internal bool EmitObligations { get; init; }
+    internal CfgSsaLowerer.BlockEnv? Env { get; init; }
+    internal int InlineDepth { get; init; }
+
+    // A construction, or a static member or property read
+    internal IObjectCreationOperation? Creation { get; init; }
+    internal ISymbol? Member { get; init; }
 
     // A call
     internal IInvocationOperation? Invocation { get; init; }
@@ -42,6 +48,7 @@ internal sealed class BclSite
     internal SmtTypedTerm? Operand { get; init; }
     internal ITypeSymbol? Target { get; init; }
     internal bool IsChecked { get; init; }
+    internal bool ImplicitInCoalesce { get; init; }
     internal string Syntax { get; init; } = string.Empty;
 }
 
@@ -64,6 +71,17 @@ internal static class BclRegistry
         [BclModel.DecimalOperator] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerDecimalOperator(s, out r),
         [BclModel.DecimalRounding] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerDecimalRoundingMember(s, out r),
         [BclModel.DecimalConversion] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerBclConversion(s, BclModel.DecimalConversion, out r),
+        [BclModel.StringIntrinsic] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerStringIntrinsicMember(s, out r),
+        [BclModel.StringLength] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerModelledMemberRead(s, BclModel.StringLength, out r),
+        [BclModel.StringEquality] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerStringEqualityMember(s, out r),
+        [BclModel.StringConversion] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerStringConversionMember(s, out r),
+        [BclModel.RegexIsMatch] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerRegexIsMatchMember(s, out r),
+        [BclModel.CalendarConstruction] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerCalendarConstructionMember(s, out r),
+        [BclModel.CalendarStaticMember] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerCalendarStaticMemberRead(s, out r),
+        [BclModel.CalendarProperty] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerModelledMemberRead(s, BclModel.CalendarProperty, out r),
+        [BclModel.CalendarComparison] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerCalendarMember(s, BclModel.CalendarComparison, out r),
+        [BclModel.CalendarArithmetic] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerCalendarMember(s, BclModel.CalendarArithmetic, out r),
+        [BclModel.CalendarConversion] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerCalendarConversionMember(s, out r),
     };
 
     /// <summary>The models this registry serves.</summary>
@@ -111,6 +129,7 @@ internal static class BclRegistry
         SpecialType.System_Decimal => "System.Decimal",
         SpecialType.System_Double => "System.Double",
         SpecialType.System_Single => "System.Single",
+        SpecialType.System_String => "System.String",
         _ => null,
     };
 
@@ -135,6 +154,37 @@ internal static class BclRegistry
         return name is null || TypeName(type) is not { } t ? null : $"M:{t}.{name}({t},{t})";
     }
 
+    /// <summary>The documentation ID of the operator method of a calendar type (<c>DateTime - TimeSpan</c>, <c>TimeSpan * double</c>), from the two operand types.</summary>
+    internal static string? CalendarBinaryOperatorDocId(BinaryOperatorKind kind, CalendarTypeKind left, CalendarTypeKind right, bool leftIsDouble, bool rightIsDouble)
+    {
+        var name = kind switch
+        {
+            BinaryOperatorKind.Add => "op_Addition",
+            BinaryOperatorKind.Subtract => "op_Subtraction",
+            BinaryOperatorKind.Multiply => "op_Multiply",
+            BinaryOperatorKind.Divide => "op_Division",
+            BinaryOperatorKind.Equals => "op_Equality",
+            BinaryOperatorKind.NotEquals => "op_Inequality",
+            BinaryOperatorKind.LessThan => "op_LessThan",
+            BinaryOperatorKind.LessThanOrEqual => "op_LessThanOrEqual",
+            BinaryOperatorKind.GreaterThan => "op_GreaterThan",
+            BinaryOperatorKind.GreaterThanOrEqual => "op_GreaterThanOrEqual",
+            _ => null,
+        };
+        string? Operand(CalendarTypeKind k, bool isDouble) => k switch
+        {
+            CalendarTypeKind.DateOnly => "System.DateOnly",
+            CalendarTypeKind.DateTime => "System.DateTime",
+            CalendarTypeKind.DateTimeOffset => "System.DateTimeOffset",
+            CalendarTypeKind.TimeSpan => "System.TimeSpan",
+            _ => isDouble ? "System.Double" : null,
+        };
+        var l = Operand(left, leftIsDouble);
+        var r = Operand(right, rightIsDouble);
+        var owner = left != CalendarTypeKind.None ? l : r;
+        return name is null || l is null || r is null || owner is null ? null : $"M:{owner}.{name}({l},{r})";
+    }
+
     /// <summary>The documentation ID of the unary operator of decimal (<c>-x</c>, <c>+x</c>).</summary>
     internal static string? UnaryOperatorDocId(SpecialType type, UnaryOperatorKind kind)
     {
@@ -153,7 +203,7 @@ internal sealed partial class CfgSsaLowerer
     /// and refused (VER101) if the handler cannot lower this call.
     /// </summary>
     private bool TryLowerBclInvocation(IInvocationOperation inv, SmtTypedTerm? recv, IReadOnlyList<SmtTypedTerm> args, string gamma, Location loc,
-        bool emitObligations, out SmtTypedTerm result)
+        BlockEnv env, int inlineDepth, bool emitObligations, out SmtTypedTerm result)
     {
         result = default!;
         if (!BclRegistry.TryResolve(inv.TargetMethod, out var entry, out var handler))
@@ -161,13 +211,56 @@ internal sealed partial class CfgSsaLowerer
             // A member with no manifest entry keeps its old path. Two of these are modelled today although the manifest does not list
             // them (it lists what the A0 snapshot accepts): Math.Round(double, MidpointRounding) and the refusal of Equals/CompareTo(object)
             // on double and float (the message names the comparison). They go when the manifest lists them (a later A2 step).
-            return BclManifest.Find(inv.TargetMethod) is null &&
-                   (TryLowerFloatIntrinsic(inv, recv, args, gamma, loc, emitObligations, out result) ||
-                    TryLowerDecimalRounding(inv, args, loc, out result));
+            // The calendar members the manifest does not list (Equals/CompareTo(object), the overloads it leaves out) are the same.
+            return (BclManifest.Find(inv.TargetMethod) is null &&
+                    (TryLowerFloatIntrinsic(inv, recv, args, gamma, loc, emitObligations, out result) ||
+                     TryLowerDecimalRounding(inv, args, loc, out result))) ||
+                   TryLowerCalendarInvocation(inv, recv, args, gamma, env, emitObligations, inlineDepth, out result);
         }
 
-        var site = new BclSite { Entry = entry, Invocation = inv, Receiver = recv, Arguments = args, Gamma = gamma, Location = loc, EmitObligations = emitObligations };
+        var site = new BclSite
+        {
+            Entry = entry, Invocation = inv, Receiver = recv, Arguments = args, Gamma = gamma, Location = loc, EmitObligations = emitObligations,
+            Env = env, InlineDepth = inlineDepth,
+        };
         return RunBclHandler(handler, site, out result);
+    }
+
+    /// <summary>
+    /// A call of a string or regex member, found before the arguments are lowered (the handlers lower them themselves). Returns
+    /// false when the member is not of <paramref name="model"/>. A member with no served entry (<c>string.Join</c>,
+    /// <c>string.StartsWith(string)</c>, the other <c>Regex.IsMatch</c> overloads) goes down the path it always did.
+    /// </summary>
+    private bool TryLowerBclEarlyInvocation(IInvocationOperation inv, string gamma, BlockEnv env, bool emitObligations, int inlineDepth, BclModel model, out SmtTypedTerm result)
+    {
+        result = default!;
+        if (BclRegistry.TryResolve(inv.TargetMethod, out var entry, out var handler))
+        {
+            if (entry.Model != model)
+            {
+                return false;
+            }
+
+            var site = new BclSite
+            {
+                Entry = entry, Invocation = inv, Gamma = gamma, Location = inv.Syntax.GetLocation(), EmitObligations = emitObligations,
+                Env = env, InlineDepth = inlineDepth,
+            };
+            return RunBclHandler(handler, site, out result);
+        }
+
+        if (model == BclModel.RegexIsMatch)
+        {
+            return TryLowerRegexIsMatch(inv, gamma, env, emitObligations, inlineDepth, out result);
+        }
+
+        if (inv.TargetMethod.ContainingType?.SpecialType == SpecialType.System_String || StringIntrinsics.IsCharToString(inv.TargetMethod))
+        {
+            var strRecv = inv.Instance is not null ? LowerExpression(inv.Instance, gamma, env, emitObligations, inlineDepth) : null;
+            return TryLowerStringIntrinsic(inv, strRecv, gamma, env, emitObligations, inlineDepth, out result);
+        }
+
+        return false;
     }
 
     private bool RunBclHandler(BclHandler handler, BclSite site, out SmtTypedTerm result)
@@ -512,18 +605,36 @@ internal sealed partial class CfgSsaLowerer
     /// conversions of <c>Int128</c>, <c>UInt128</c> and <c>Half</c>), found by the operator's documentation ID. False when the
     /// operator is not a manifest member of these models, or when the conversion is only a value-preserving one the caller finishes.
     /// </summary>
-    private bool TryLowerBclConversion(IConversionOperation conv, SmtTypedTerm inner, ITypeSymbol target, bool isChecked, string gamma, bool emitObligations, out SmtTypedTerm result)
+    private bool TryLowerBclConversion(IConversionOperation conv, SmtTypedTerm inner, ITypeSymbol target, bool isChecked, bool implicitInCoalesce, string gamma, bool emitObligations, out SmtTypedTerm result)
     {
         result = default!;
-        if (conv.OperatorMethod is not { } op || !BclRegistry.TryResolve(op, out var entry, out var handler) ||
-            entry.Model is not (BclModel.DecimalConversion or BclModel.CheckedConversion))
+        if (conv.OperatorMethod is not { } op)
+        {
+            return false;
+        }
+
+        if (!BclRegistry.TryResolve(op, out var entry, out var handler))
+        {
+            // The manifest does not list DateTime to DateTimeOffset (it lists what the A0 snapshot accepts, and this is refused), but its
+            // model is CalendarConversion: the conversion is refused by that handler, with an entry-less site, until the manifest lists it.
+            if (conv.Conversion.IsUserDefined &&
+                op.OriginalDefinition.GetDocumentationCommentId() == "M:System.DateTimeOffset.op_Implicit(System.DateTime)~System.DateTimeOffset" &&
+                BclRegistry.HandlerFor(BclModel.CalendarConversion) is not null)
+            {
+                RefuseDateTimeToOffsetConversion(conv.Syntax.ToString());
+            }
+
+            return false;
+        }
+
+        if (entry.Model is not (BclModel.DecimalConversion or BclModel.CheckedConversion or BclModel.CalendarConversion or BclModel.StringConversion))
         {
             return false;
         }
 
         var site = new BclSite
         {
-            Entry = entry, Operand = inner, Target = target, IsChecked = isChecked, Gamma = gamma, Location = conv.Syntax.GetLocation(),
+            Entry = entry, Operand = inner, Target = target, IsChecked = isChecked, ImplicitInCoalesce = implicitInCoalesce, Gamma = gamma, Location = conv.Syntax.GetLocation(),
             EmitObligations = emitObligations, Syntax = conv.Syntax.ToString(),
         };
         return handler(this, site, out result);
@@ -551,5 +662,231 @@ internal sealed partial class CfgSsaLowerer
         }
 
         return TryLowerFloatDecimalConversion(inner, target, site.Syntax, site.Gamma, site.Location, site.EmitObligations, out result);
+    }
+
+    // ---- string, regex and calendar handlers (step A2b) ----
+
+    internal bool LowerStringIntrinsicMember(BclSite site, out SmtTypedTerm result)
+    {
+        BclRegistry.Require(site, BclModel.StringIntrinsic);
+        var inv = site.Invocation!;
+        var recv = inv.Instance is not null ? LowerExpression(inv.Instance, site.Gamma, site.Env!, site.EmitObligations, site.InlineDepth) : null;
+        return TryLowerStringIntrinsic(inv, recv, site.Gamma, site.Env!, site.EmitObligations, site.InlineDepth, out result);
+    }
+
+    internal bool LowerRegexIsMatchMember(BclSite site, out SmtTypedTerm result)
+    {
+        BclRegistry.Require(site, BclModel.RegexIsMatch);
+        return TryLowerRegexIsMatch(site.Invocation!, site.Gamma, site.Env!, site.EmitObligations, site.InlineDepth, out result);
+    }
+
+    internal bool LowerStringEqualityMember(BclSite site, out SmtTypedTerm result)
+    {
+        BclRegistry.Require(site, BclModel.StringEquality);
+        result = LowerStructuralEquality(site.OperatorKind, site.Left!, site.Right!);
+        return true;
+    }
+
+    /// <summary>The implicit conversion of a string to <c>ReadOnlySpan&lt;char&gt;</c>: the span is the string, as the generic tail of a conversion makes it.</summary>
+    internal bool LowerStringConversionMember(BclSite site, out SmtTypedTerm result)
+    {
+        BclRegistry.Require(site, BclModel.StringConversion);
+        result = site.ImplicitInCoalesce ? ConvertNullableValue(site.Operand!, site.Target!) : _translator.ConvertTo(site.Operand!, site.Target!);
+        return true;
+    }
+
+    internal bool LowerCalendarConstructionMember(BclSite site, out SmtTypedTerm result)
+    {
+        BclRegistry.Require(site, BclModel.CalendarConstruction);
+        return TryLowerCalendarObjectCreation(site.Creation!, site.Gamma, site.Env!, site.EmitObligations, site.InlineDepth, out result);
+    }
+
+    internal bool LowerCalendarStaticMemberRead(BclSite site, out SmtTypedTerm result)
+    {
+        BclRegistry.Require(site, BclModel.CalendarStaticMember);
+        var member = site.Member!;
+        return TryLowerCalendarStaticMember(member.ContainingType, member.Name, site.ResultType!, out result);
+    }
+
+    /// <summary>The read of an instance property whose value the translator states: <c>string.Length</c> and the properties of the calendar types.</summary>
+    internal bool LowerModelledMemberRead(BclSite site, BclModel model, out SmtTypedTerm result)
+    {
+        BclRegistry.Require(site, model);
+        return TryReadModelledMember(site.Receiver!, site.Member!.Name, site.Gamma, out result);
+    }
+
+    /// <summary>The calendar handler of the comparison and arithmetic models: a call, a unary minus or a binary operator.</summary>
+    internal bool LowerCalendarMember(BclSite site, BclModel model, out SmtTypedTerm result)
+    {
+        BclRegistry.Require(site, model);
+        if (site.Invocation is { } inv)
+        {
+            return TryLowerCalendarInvocation(inv, site.Receiver, site.Arguments, site.Gamma, site.Env!, site.EmitObligations, site.InlineDepth, out result);
+        }
+
+        if (site.Right is null)
+        {
+            result = default!;
+            if (site.UnaryKind != UnaryOperatorKind.Minus || site.Operand is not { } operand)
+            {
+                return false;
+            }
+
+            EmitSafetyObligation("Overflow", $"TimeSpan unary negation overflow on TimeSpan.MinValue in '{site.Syntax}'", site.Location, site.Gamma,
+                $"(not (= {operand.Term} {CalendarArithmetic.FormatLongInt(CalendarArithmetic.TimeSpanMinTicks)}))");
+            result = new SmtTypedTerm($"(- {operand.Term})", operand.Type);
+            return true;
+        }
+
+        return TryLowerCalendarBinaryOperator(site.OperatorKind, site.Left!, site.Right, site.ResultType!, site.Gamma, site.Location, out result);
+    }
+
+    /// <summary>The implicit conversion of <c>DateTime</c> to <c>DateTimeOffset</c> is refused: its offset is the local time zone's.</summary>
+    internal bool LowerCalendarConversionMember(BclSite site, out SmtTypedTerm result)
+    {
+        BclRegistry.Require(site, BclModel.CalendarConversion);
+        RefuseDateTimeToOffsetConversion(site.Syntax);
+        result = default!;
+        return false;
+    }
+
+    private static void RefuseDateTimeToOffsetConversion(string syntax) =>
+        // The offset of a DateTime of kind Local or Unspecified is the local time zone's, and the conversion throws
+        // ArgumentOutOfRangeException near the ends of the range, in a zone that has an offset. The model of DateTime has
+        // no kind and no zone, so neither the offset nor the throw can be stated (#131).
+        throw new ContractLoweringException(
+            $"'{syntax}' converts a DateTime to a DateTimeOffset: its offset is the local time zone's and it throws near the ends of the range in some zones, which the prover does not model. Build the value with 'new DateTimeOffset(...)' or 'DateTimeOffset.UnixEpoch.Add(...)'.");
+
+    // ---- dispatch of the calendar and string sites that are not calls
+
+    /// <summary>A constructor of a calendar type. A constructor the manifest does not list keeps the old path (which refuses it, VER101).</summary>
+    private bool TryLowerBclObjectCreation(IObjectCreationOperation objCreate, string gamma, BlockEnv env, bool emitObligations, int inlineDepth, out SmtTypedTerm result)
+    {
+        result = default!;
+        if (objCreate.Constructor is { } ctor && BclRegistry.TryResolve(ctor, out var entry, out var handler))
+        {
+            if (entry.Model != BclModel.CalendarConstruction)
+            {
+                return false;
+            }
+
+            var site = new BclSite
+            {
+                Entry = entry, Creation = objCreate, Gamma = gamma, Location = objCreate.Syntax.GetLocation(), EmitObligations = emitObligations,
+                Env = env, InlineDepth = inlineDepth,
+            };
+            return RunBclHandler(handler, site, out result);
+        }
+
+        return TryLowerCalendarObjectCreation(objCreate, gamma, env, emitObligations, inlineDepth, out result);
+    }
+
+    /// <summary>A static property or field of a calendar type (<c>DateTime.MaxValue</c>, <c>TimeSpan.Zero</c>). One the manifest does not list (the <c>TicksPer*</c> constants) keeps the old path.</summary>
+    private bool TryLowerBclStaticMember(ISymbol member, ITypeSymbol memberType, out SmtTypedTerm result)
+    {
+        result = default!;
+        if (member.ContainingType is null)
+        {
+            return false;
+        }
+
+        if (BclRegistry.TryResolve(member, out var entry, out var handler))
+        {
+            if (entry.Model != BclModel.CalendarStaticMember)
+            {
+                return false;
+            }
+
+            return RunBclHandler(handler, new BclSite { Entry = entry, Member = member, ResultType = memberType, Syntax = member.Name }, out result);
+        }
+
+        return TryLowerCalendarStaticMember(member.ContainingType, member.Name, memberType, out result);
+    }
+
+    /// <summary>The read of <c>string.Length</c> or of an instance property of a calendar type. False for any other property, and where the translator states no value.</summary>
+    private bool TryLowerBclPropertyRead(IPropertySymbol prop, SmtTypedTerm receiver, string gamma, out SmtTypedTerm result)
+    {
+        result = default!;
+        if (!BclRegistry.TryResolve(prop, out var entry, out var handler) || entry.Model is not (BclModel.StringLength or BclModel.CalendarProperty))
+        {
+            return false;
+        }
+
+        return handler(this, new BclSite { Entry = entry, Member = prop, Receiver = receiver, Gamma = gamma }, out result);
+    }
+
+    /// <summary>The operators of the calendar types, found by the operator's documentation ID. False when it is not a manifest member, or when the shape is not one the calendar model covers (the caller's generic path follows).</summary>
+    private bool TryLowerBclCalendarBinaryOperator(BinaryOperatorKind kind, SmtTypedTerm left, SmtTypedTerm right, ITypeSymbol resultType, string gamma, Location loc, out SmtTypedTerm result)
+    {
+        result = default!;
+        var lk = CalendarArithmetic.Classify(left.Type);
+        var rk = CalendarArithmetic.Classify(right.Type);
+        if (lk == CalendarTypeKind.None && rk == CalendarTypeKind.None)
+        {
+            return false;
+        }
+
+        if (BclRegistry.CalendarBinaryOperatorDocId(kind, lk, rk, IsDoubleTerm(left), IsDoubleTerm(right)) is not { } docId ||
+            !BclManifest.TryGet(docId, out var entry) || entry.Model is not (BclModel.CalendarComparison or BclModel.CalendarArithmetic) ||
+            BclRegistry.HandlerFor(entry.Model) is not { } handler)
+        {
+            return false;
+        }
+
+        var site = new BclSite
+        {
+            Entry = entry, IsOperator = true, OperatorKind = kind, Left = left, Right = right, ResultType = resultType, Gamma = gamma, Location = loc, Syntax = docId,
+        };
+        return handler(this, site, out result);
+    }
+
+    /// <summary><c>-x</c> on a <c>TimeSpan</c> (<c>TimeSpan.op_UnaryNegation</c>): the result, with the obligation that <c>x</c> is not <c>TimeSpan.MinValue</c>. False for any other operand.</summary>
+    private bool TryLowerBclCalendarUnaryMinus(SmtTypedTerm operand, IUnaryOperation un, string gamma, out SmtTypedTerm result)
+    {
+        result = default!;
+        if (CalendarArithmetic.Classify(operand.Type) != CalendarTypeKind.TimeSpan ||
+            !BclManifest.TryGet("M:System.TimeSpan.op_UnaryNegation(System.TimeSpan)", out var entry) || BclRegistry.HandlerFor(entry.Model) is not { } handler)
+        {
+            return false;
+        }
+
+        var site = new BclSite
+        {
+            Entry = entry, IsOperator = true, UnaryKind = UnaryOperatorKind.Minus, Operand = operand, Gamma = gamma, Location = un.Syntax.GetLocation(), Syntax = un.Syntax.ToString(),
+        };
+        return RunBclHandler(handler, site, out result);
+    }
+
+    /// <summary>A string <c>==</c> or <c>!=</c> (<c>string.op_Equality</c>, <c>op_Inequality</c>): the structural equality of the two strings.</summary>
+    private bool TryLowerBclStringEquality(BinaryOperatorKind kind, SmtTypedTerm left, SmtTypedTerm right, ITypeSymbol resultType, string gamma, Location loc, bool emitObligations, out SmtTypedTerm result)
+    {
+        result = default!;
+        return (_translator.UnwrapRefinedIfApplicable(left).Type.SpecialType == SpecialType.System_String ||
+                _translator.UnwrapRefinedIfApplicable(right).Type.SpecialType == SpecialType.System_String) &&
+               TryLowerBclBinaryOperator(kind, SpecialType.System_String, left, right, resultType, gamma, loc, emitObligations, out result);
+    }
+
+    /// <summary>The value a framework property reads as when the translator states it (a string's length, a calendar value's ticks); false when it states none.</summary>
+    private bool TryReadModelledMember(SmtTypedTerm receiver, string memberName, string gamma, out SmtTypedTerm result)
+    {
+        result = default!;
+        if (_translator.TryTranslateMemberOnReceiver(receiver, memberName) is not { } direct)
+        {
+            return false;
+        }
+
+        if (memberName == "Length" && receiver.Type.SpecialType == SpecialType.System_String &&
+            _types.GetSort(direct.Type) == "(_ BitVec 32)")
+        {
+            // Under [CheckedArithmetic] the length is a 32-bit vector; a .NET string holds at most 0x3FFFFFDF code
+            // units, so the conversion from Z3's unbounded length never wraps for a real string.
+            // The receiver is a real string only where it is read (a concatenation built on another path can be
+            // longer than any string), so the bound holds under the path condition (#149).
+            var bound = $"(or (= {receiver.Term} str-null) (<= (str.len (str-text {receiver.Term})) 1073741791))";
+            AddAssertion(gamma == "true" ? bound : $"(=> {gamma} {bound})", "StringAxiom", "string length bound", Location.None);
+        }
+
+        result = direct;
+        return true;
     }
 }
