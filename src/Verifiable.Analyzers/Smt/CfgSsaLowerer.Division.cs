@@ -149,11 +149,13 @@ internal sealed partial class CfgSsaLowerer
 
     /// <summary>
     /// <c>Math.DivRem(a, b)</c> (and the <c>out</c> overload): it throws exactly where <c>/</c> and <c>%</c> do, so it gets the
-    /// same obligations. The tuple overload on <c>int</c>/<c>long</c> is modelled as <c>(a / b, a % b)</c>.
+    /// same obligations. The tuple overload on <c>int</c>/<c>long</c> is modelled as <c>(a / b, a % b)</c>, and the <c>out</c>
+    /// overload binds the <c>out</c> remainder local to <c>a % b</c> and returns <c>a / b</c>.
     /// </summary>
-    private bool TryLowerDivRem(IMethodSymbol method, IReadOnlyList<SmtTypedTerm> args, string gamma, Location loc, bool emitObligations, out SmtTypedTerm result)
+    private bool TryLowerDivRem(IInvocationOperation inv, IReadOnlyList<SmtTypedTerm> args, string gamma, Location loc, bool emitObligations, BlockEnv? env, out SmtTypedTerm result)
     {
         result = default!;
+        var method = inv.TargetMethod;
         if (method.Name != "DivRem" || args.Count < 2)
             return false;
 
@@ -166,12 +168,18 @@ internal sealed partial class CfgSsaLowerer
         var (lTerm, rTerm, _) = _translator.UnifyNumericPair(a, b);
         var q = LowerIntegerDivision(BinaryOperatorKind.Divide, lTerm, rTerm, sort, a.Type, gamma, loc, emitObligations);
         var isWide = a.Type.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64;
+        if (args.Count == 3 && isWide && method.Parameters.Length == 3 && method.Parameters[2].RefKind == RefKind.Out &&
+            SymbolEqualityComparer.Default.Equals(method.ReturnType, a.Type))
+        {
+            var rOut = LowerIntegerDivision(BinaryOperatorKind.Remainder, lTerm, rTerm, sort, a.Type, gamma, loc, emitObligations);
+            BindOutArgument(inv, 2, BindSsaValue("divrem_r", new SmtTypedTerm(rOut.Term, a.Type)), env);
+            result = BindSsaValue("divrem_q", new SmtTypedTerm(q.Term, method.ReturnType));
+            return true;
+        }
+
         if (args.Count != 2 || !isWide || method.ReturnType is not INamedTypeSymbol { IsTupleType: true } tupleType ||
             !_types.TryGetComposite(tupleType, out var comp) || comp!.Fields.Count != 2)
         {
-            // The obligations are emitted. `DivRem(a, b, out r)` returns the quotient (its `out` argument is unknown after
-            // the call, like any other); any other form's result is an unconstrained value of its type (#131: it used
-            // to fall through to a helper call, which now refuses an unmodelled framework member).
             result = SymbolEqualityComparer.Default.Equals(method.ReturnType, a.Type)
                 ? BindSsaValue("divrem_q", new SmtTypedTerm(q.Term, method.ReturnType))
                 : BindSsaValue("divrem", new SmtTypedTerm(_types.GetDefaultTerm(method.ReturnType), method.ReturnType), isFreshFreeSymbol: true);

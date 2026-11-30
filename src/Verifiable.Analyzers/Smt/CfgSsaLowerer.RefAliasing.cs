@@ -89,15 +89,79 @@ internal sealed partial class CfgSsaLowerer
         }
     }
 
+    private readonly HashSet<IArgumentOperation> _boundOutArguments = new();
+
+    /// <summary>
+    /// Validates an <c>out</c> argument before a call without reading its prior value (C# never reads an <c>out</c> argument
+    /// on entry, and an inline <c>out var x</c> or <c>out _</c> has no prior value to lower).
+    /// </summary>
+    private SmtTypedTerm LowerOutArgumentEntry(IArgumentOperation arg, IInvocationOperation inv, bool emitObligations)
+    {
+        if (!emitObligations || _inQuantifierDepth > 0)
+        {
+            throw new ContractLoweringException(
+                $"The out argument '{arg.Value.Syntax}' in '{inv.Syntax}' is not supported inside a specification or quantifier.");
+        }
+
+        var outType = arg.Parameter?.Type ?? arg.Value.Type
+            ?? throw new ContractLoweringException($"The out argument '{arg.Value.Syntax}' has no type.");
+        return new SmtTypedTerm(_types.GetDefaultTerm(outType), outType);
+    }
+
+    /// <summary>
+    /// Binds a modelled <c>out</c> parameter (<c>Math.DivRem</c>, <c>TryParse</c>, <c>TryGetValue</c>, ...) to its exact SSA
+    /// term in <paramref name="env"/> and marks it so <see cref="HavocByReferenceArguments"/> does not overwrite it.
+    /// </summary>
+    internal void BindOutArgument(IInvocationOperation? inv, int parameterOrdinal, SmtTypedTerm value, BlockEnv? env)
+    {
+        if (inv is null || env is null)
+        {
+            return;
+        }
+
+        var arg = inv.Arguments.FirstOrDefault(a => a.Parameter?.Ordinal == parameterOrdinal && a.Parameter.RefKind == RefKind.Out);
+        if (arg is null)
+        {
+            return;
+        }
+
+        var target = arg.Value;
+        while (target is IDeclarationExpressionOperation decl)
+        {
+            target = decl.Expression;
+        }
+
+        if (target is IDiscardOperation)
+        {
+            _boundOutArguments.Add(arg);
+            return;
+        }
+
+        if (target is not (ILocalReferenceOperation or IFlowCaptureReferenceOperation))
+        {
+            throw new ContractLoweringException(
+                $"The out argument '{arg.Value.Syntax}' in '{inv.Syntax}' must be a local variable or '_'.");
+        }
+
+        AssignTarget(target, value, env);
+        _boundOutArguments.Add(arg);
+    }
+
     /// <summary>
     /// After a call, each variable passed as <c>out</c> or <c>ref</c> holds a value the callee chose: anything of its
-    /// type (no contract can say which, since verified methods take no <c>ref</c>/<c>out</c> parameters). The object
+    /// type (no contract can say which, since verified methods take no <c>ref</c>/<c>out</c> parameters), unless a modelled
+    /// framework call already bound the exact <c>out</c> value via <see cref="BindOutArgument"/>. The object
     /// a constructor builds is handled by <see cref="HavocThisIfPassedByReference"/>.
     /// </summary>
     private void HavocByReferenceArguments(ImmutableArray<IArgumentOperation> arguments, BlockEnv env)
     {
         foreach (var arg in arguments)
         {
+            if (_boundOutArguments.Remove(arg))
+            {
+                continue;
+            }
+
             if (arg.Parameter?.RefKind is not (RefKind.Ref or RefKind.Out) || (BuildsThis && WritesThis(arg)))
             {
                 continue;

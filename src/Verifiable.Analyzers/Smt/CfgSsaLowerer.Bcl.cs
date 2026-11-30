@@ -371,7 +371,7 @@ internal sealed partial class CfgSsaLowerer
         var site = new BclSite { Invocation = inv, Arguments = argValues, Gamma = gamma, Location = loc, EmitObligations = emitObligations };
         if (method.IsStatic && method.Name == "DivRem" &&
             (containing?.ToDisplayString() == "System.Math" || containing?.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64) &&
-            TryLowerDivRem(method, argValues, gamma, loc, emitObligations, out result))
+            TryLowerDivRem(inv, argValues, gamma, loc, emitObligations, null, out result))
         {
             return true;
         }
@@ -480,7 +480,7 @@ internal sealed partial class CfgSsaLowerer
     internal bool LowerIntegerDivRem(BclSite site, out SmtTypedTerm result)
     {
         BclRegistry.Require(site, BclModel.IntegerDivRem);
-        return TryLowerDivRem(site.Invocation!.TargetMethod, site.Arguments, site.Gamma, site.Location, site.EmitObligations, out result);
+        return TryLowerDivRem(site.Invocation!, site.Arguments, site.Gamma, site.Location, site.EmitObligations, site.Env, out result);
     }
 
     internal bool LowerFloatIntrinsicMember(BclSite site, out SmtTypedTerm result)

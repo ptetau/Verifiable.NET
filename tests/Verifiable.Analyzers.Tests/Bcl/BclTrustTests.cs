@@ -173,18 +173,6 @@ public class BclTrustTests
             LanguageVersion.Preview
         },
         {
-            "M:System.Math.DivRem(System.Int32,System.Int32,System.Int32@)",
-            Verified("""public static int M(int a, int b) { Spec.Requires(a >= 0 && a <= 1000 && b >= 1 && b <= 10, "small"); Spec.Ensures<int>(r => r == a / b, "quotient"); var rem = 0; return Math.DivRem(a, b, out rem); }"""),
-            Verified("""public static int M(int a, int b) { Spec.Requires(b >= 1, "positive"); return Math.DivRem(a, b, out var rem); }"""),
-            LanguageVersion.Preview
-        },
-        {
-            "M:System.Math.DivRem(System.Int64,System.Int64,System.Int64@)",
-            Verified("""public static long M(long a, long b) { Spec.Requires(a >= 0 && a <= 1000 && b >= 1 && b <= 10, "small"); Spec.Ensures<long>(r => r == a / b, "quotient"); long rem = 0; return Math.DivRem(a, b, out rem); }"""),
-            Verified("""public static long M(long a, long b) { Spec.Requires(b >= 1, "positive"); return Math.DivRem(a, b, out long rem); }"""),
-            LanguageVersion.Preview
-        },
-        {
             "M:System.Collections.Immutable.ImmutableArray`1.op_Equality(System.Collections.Immutable.ImmutableArray{`0},System.Collections.Immutable.ImmutableArray{`0})",
             Verified("""public static bool M(ImmutableArray<int> xs) { Spec.Ensures<bool>(r => r == xs.IsDefault, "unset"); return xs == default; }"""),
             Verified("""public static bool M(ImmutableArray<int> xs, ImmutableArray<int> ys) => xs == ys;"""),
@@ -226,6 +214,42 @@ public class BclTrustTests
         }
 
         return data;
+    }
+
+    [Fact]
+    public async Task OutLocalGate_ProvesInlineOutAndDiscard_AndRefusesFieldOrSpec()
+    {
+        var proved = Verified("""
+            public static (int Q, int R, int QDiscard, long QL, long RL) M(int a, int b, long al, long bl)
+            {
+                Spec.Requires(a >= -1000 && a <= 1000 && b >= 1 && b <= 10, "small int");
+                Spec.Requires(al >= -1000L && al <= 1000L && bl >= 1L && bl <= 10L, "small long");
+                Spec.Ensures<(int Q, int R, int QDiscard, long QL, long RL)>(
+                    r => r.Q == a / b && r.R == a % b && r.QDiscard == a / b && r.QL == al / bl && r.RL == al % bl,
+                    "exact quotient and remainder");
+                var q = Math.DivRem(a, b, out var rem);
+                var qd = Math.DivRem(a, b, out _);
+                long remL;
+                var ql = Math.DivRem(al, bl, out remL);
+                return (q, rem, qd, ql, remL);
+            }
+            """);
+        var ok = await AnalyzerTestHarness.AnalyzeWithLanguageVersionAsync(proved, LanguageVersion.Preview, null, null, null, new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer());
+        var errors = ok.Where(d => d.Id.StartsWith("VER", StringComparison.Ordinal) && (d.Severity == DiagnosticSeverity.Error || d.Id == "VER101")).ToList();
+        Assert.True(errors.Count == 0, string.Join("\n", errors.Select(d => d.Id + ": " + d.GetMessage())));
+
+        var fieldTarget = Verified(
+            "public static int M(int a, int b) { Spec.Requires(b >= 1, \"pos\"); var box = new Box(); return Math.DivRem(a, b, out box.R); }",
+            "[Unverifiable] public struct Box { public int R; }");
+        var refusedField = await AnalyzerTestHarness.AnalyzeWithLanguageVersionAsync(fieldTarget, LanguageVersion.Preview, null, null, null, new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer());
+        Assert.Contains(refusedField, d => d.Id == "VER006");
+        Assert.Contains(refusedField, d => d.Id == "VER101");
+
+        var inSpec = Verified(
+            "public static int M(int a, int b) { Spec.Requires(b >= 1, \"pos\"); Spec.Ensures<int>(r => r == Math.DivRem(a, b, out var rem), \"spec\"); return a / b; }");
+        var refusedSpec = await AnalyzerTestHarness.AnalyzeWithLanguageVersionAsync(inSpec, LanguageVersion.Preview, null, null, null, new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer());
+        Assert.Contains(refusedSpec, d => d.Id == "VER006");
+        Assert.Contains(refusedSpec, d => d.Id == "VER101");
     }
 
     [Fact]

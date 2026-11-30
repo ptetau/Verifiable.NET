@@ -25,7 +25,7 @@
     <Compile Include="..\Verifiable.Analyzers\ContractTree.cs" Link="Shared\ContractTree.cs" />
     <Compile Include="..\Verifiable.Analyzers\GeneratorOutputMarker.cs" Link="Shared\GeneratorOutputMarker.cs" />
     <Compile Include="..\Verifiable.Analyzers\Bcl\BclManifest.cs" Link="Shared\Bcl\BclManifest.cs" />
-    <Compile Include="..\Verifiable.Analyzers\Bcl\BclManifest.Data.cs" Link="Shared\Bcl\BclManifest.Data.cs" />
+    <Compile Include="..\Verifiable.Analyzers\Bcl\BclManifest.*.cs" Link="Shared\Bcl\%(Filename)%(Extension)" />
     <Compile Include="..\Verifiable.Analyzers\Bcl\BclTrust.cs" Link="Shared\Bcl\BclTrust.cs" />
   </ItemGroup>
 

@@ -3705,7 +3705,9 @@ internal sealed partial class CfgSsaLowerer
         var evaluated = new List<(int Ordinal, SmtTypedTerm Value)>(inv.Arguments.Length);
         foreach (var arg in inv.Arguments)
         {
-            var v = LowerExpression(arg.Value, gamma, env, emitObligations, inlineDepth);
+            var v = arg.Parameter?.RefKind == RefKind.Out
+                ? LowerOutArgumentEntry(arg, inv, emitObligations)
+                : LowerExpression(arg.Value, gamma, env, emitObligations, inlineDepth);
             evaluated.Add((arg.Parameter?.Ordinal ?? evaluated.Count, _translator.ConvertTo(v, arg.Parameter?.Type ?? v.Type)));
         }
         // Roslyn supplies implicit default arguments as bound operations. Evaluate in

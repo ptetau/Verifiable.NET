@@ -1,0 +1,97 @@
+using System;
+
+namespace Verifiable.Analyzers.Bcl;
+
+internal static partial class BclManifest
+{
+    // System.Collections.Immutable
+    private static BclEntry[] Area9() => Area("System.Collections.Immutable",
+    [
+        E("F:System.Collections.Immutable.ImmutableArray`1.Empty", BclModel.ImmutableEmpty),
+        E("F:System.Collections.Immutable.ImmutableDictionary`2.Empty", BclModel.ImmutableEmpty),
+        E("F:System.Collections.Immutable.ImmutableHashSet`1.Empty", BclModel.ImmutableEmpty),
+        E("F:System.Collections.Immutable.ImmutableList`1.Empty", BclModel.ImmutableEmpty),
+        E("F:System.Collections.Immutable.ImmutableSortedDictionary`2.Empty", BclModel.ImmutableEmpty),
+        E("F:System.Collections.Immutable.ImmutableSortedSet`1.Empty", BclModel.ImmutableEmpty),
+        E("P:System.Collections.Immutable.ImmutableQueue`1.Empty", BclModel.ImmutableEmpty),
+        E("P:System.Collections.Immutable.ImmutableStack`1.Empty", BclModel.ImmutableEmpty),
+        E("M:System.Collections.Immutable.ImmutableArray.Create``1", BclModel.ImmutableCreate),
+        E("M:System.Collections.Immutable.ImmutableArray.Create``1(``0)", BclModel.ImmutableCreate),
+        E("M:System.Collections.Immutable.ImmutableArray.Create``1(``0,``0)", BclModel.ImmutableCreate),
+        E("M:System.Collections.Immutable.ImmutableArray.Create``1(``0,``0,``0)", BclModel.ImmutableCreate),
+        E("M:System.Collections.Immutable.ImmutableArray.Create``1(``0,``0,``0,``0)", BclModel.ImmutableCreate),
+        E("M:System.Collections.Immutable.ImmutableDictionary.Create``2", BclModel.ImmutableCreate),
+        E("M:System.Collections.Immutable.ImmutableHashSet.Create``1", BclModel.ImmutableCreate),
+        E("M:System.Collections.Immutable.ImmutableList.Create``1", BclModel.ImmutableCreate),
+        E("M:System.Collections.Immutable.ImmutableList.Create``1(``0)", BclModel.ImmutableCreate),
+        E("M:System.Collections.Immutable.ImmutableArray.Create``1(``0[])", BclModel.ImmutableCreate, gate: "the items must be written out at the call (f(a, b), f(new[] { a, b }) or f([a, b]))"),
+        E("M:System.Collections.Immutable.ImmutableArray.Create``1(System.ReadOnlySpan{``0})", BclModel.ImmutableCreate, gate: "the items must be written out at the call (f(a, b), f(new[] { a, b }) or f([a, b]))"),
+        E("M:System.Collections.Immutable.ImmutableList.Create``1(``0[])", BclModel.ImmutableCreate, gate: "the items must be written out at the call (f(a, b), f(new[] { a, b }) or f([a, b]))", throws: [
+            T(Ane, Gated, "int[] a = null!; _ = ImmutableList.Create(a);")]),
+        E("M:System.Collections.Immutable.ImmutableList.Create``1(System.ReadOnlySpan{``0})", BclModel.ImmutableCreate, gate: "the items must be written out at the call (f(a, b), f(new[] { a, b }) or f([a, b]))"),
+        E("M:System.Collections.Immutable.ImmutableArray`1.Add(`0)", BclModel.ImmutableSequenceUpdate, throws: [T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.Add(1);")]),
+        E("M:System.Collections.Immutable.ImmutableArray`1.Insert(System.Int32,`0)", BclModel.ImmutableSequenceUpdate, throws: [
+            T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.Insert(0, 1);"),
+            T(Aoore, Bounds, "var a = ImmutableArray.Create(1); _ = a.Insert(2, 1);")]),
+        E("M:System.Collections.Immutable.ImmutableArray`1.RemoveAt(System.Int32)", BclModel.ImmutableSequenceUpdate, throws: [
+            T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.RemoveAt(0);"),
+            T(Aoore, Bounds, "var a = ImmutableArray.Create(1); _ = a.RemoveAt(1);")]),
+        E("M:System.Collections.Immutable.ImmutableArray`1.SetItem(System.Int32,`0)", BclModel.ImmutableSequenceUpdate, throws: [
+            T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.SetItem(0, 1);"),
+            T(Aoore, Bounds, "var a = ImmutableArray.Create(1); _ = a.SetItem(1, 1);")]),
+        E("M:System.Collections.Immutable.ImmutableList`1.Add(`0)", BclModel.ImmutableSequenceUpdate, throws: [T(Nre, Pre, "ImmutableList<int>? l = null; _ = l.Add(1);")]),
+        E("M:System.Collections.Immutable.ImmutableList`1.Insert(System.Int32,`0)", BclModel.ImmutableSequenceUpdate, throws: [T(Aoore, Bounds, "var a = ImmutableList.Create(1); _ = a.Insert(2, 1);")]),
+        E("M:System.Collections.Immutable.ImmutableList`1.RemoveAt(System.Int32)", BclModel.ImmutableSequenceUpdate, throws: [T(Aoore, Bounds, "var a = ImmutableList.Create(1); _ = a.RemoveAt(1);")]),
+        E("M:System.Collections.Immutable.ImmutableList`1.SetItem(System.Int32,`0)", BclModel.ImmutableSequenceUpdate, throws: [T(Aoore, Bounds, "var a = ImmutableList.Create(1); _ = a.SetItem(1, 1);")]),
+        E("P:System.Collections.Immutable.ImmutableArray`1.IsDefault", BclModel.ImmutableSequenceProperty),
+        E("M:System.Collections.Immutable.ImmutableArray`1.op_Equality(System.Collections.Immutable.ImmutableArray{`0},System.Collections.Immutable.ImmutableArray{`0})", BclModel.ImmutableSequenceProperty, gate: "one operand must be default (the default check)"),
+        E("M:System.Collections.Immutable.ImmutableArray`1.op_Inequality(System.Collections.Immutable.ImmutableArray{`0},System.Collections.Immutable.ImmutableArray{`0})", BclModel.ImmutableSequenceProperty, gate: "one operand must be default (the default check)"),
+        E("P:System.Collections.Immutable.ImmutableArray`1.IsDefaultOrEmpty", BclModel.ImmutableSequenceProperty),
+        E("P:System.Collections.Immutable.ImmutableArray`1.IsEmpty", BclModel.ImmutableSequenceProperty, throws: [T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.IsEmpty;")]),
+        E("P:System.Collections.Immutable.ImmutableArray`1.Length", BclModel.ImmutableSequenceProperty, throws: [T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.Length;")]),
+        E("P:System.Collections.Immutable.ImmutableList`1.Count", BclModel.ImmutableSequenceProperty),
+        E("P:System.Collections.Immutable.ImmutableList`1.IsEmpty", BclModel.ImmutableSequenceProperty),
+        E("P:System.Collections.Immutable.ImmutableArray`1.Item(System.Int32)", BclModel.ImmutableIndexer, throws: [
+            T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a[0];"),
+            T(Ioor, Bounds, "var a = ImmutableArray.Create(1); _ = a[1];")]),
+        E("P:System.Collections.Immutable.ImmutableDictionary`2.Item(`0)", BclModel.ImmutableIndexer, throws: [
+            T(Knf, Bounds, "var d = ImmutableDictionary<int, int>.Empty; _ = d[1];"),
+            T(Ane, Pre, "var d = ImmutableDictionary<string, int>.Empty; _ = d[null!];")]),
+        E("P:System.Collections.Immutable.ImmutableList`1.Item(System.Int32)", BclModel.ImmutableIndexer, throws: [T(Aoore, Bounds, "var l = ImmutableList.Create(1); _ = l[1];")]),
+        E("M:System.Collections.Immutable.ImmutableDictionary`2.Add(`0,`1)", BclModel.ImmutableDictionaryOperation, throws: [
+            T(Ane, Pre, "var d = ImmutableDictionary<string, int>.Empty; _ = d.Add(null!, 1);"),
+            T(Ae, Bounds, "var d = ImmutableDictionary<int, int>.Empty.Add(1, 1); _ = d.Add(1, 2);")]),
+        E("M:System.Collections.Immutable.ImmutableDictionary`2.ContainsKey(`0)", BclModel.ImmutableDictionaryOperation, throws: [
+            T(Ane, Pre, "var d = ImmutableDictionary<string, int>.Empty; _ = d.ContainsKey(null!);"),
+            T(Nre, Pre, "ImmutableDictionary<int, int>? d = null; _ = d.ContainsKey(1);")]),
+        E("M:System.Collections.Immutable.ImmutableDictionary`2.Remove(`0)", BclModel.ImmutableDictionaryOperation, throws: [
+            T(Ane, Pre, "var d = ImmutableDictionary<string, int>.Empty; _ = d.Remove(null!);"),
+            T(Nre, Pre, "ImmutableDictionary<int, int>? d = null; _ = d.Remove(1);")]),
+        E("M:System.Collections.Immutable.ImmutableDictionary`2.SetItem(`0,`1)", BclModel.ImmutableDictionaryOperation, throws: [
+            T(Ane, Pre, "var d = ImmutableDictionary<string, int>.Empty; _ = d.SetItem(null!, 1);"),
+            T(Nre, Pre, "ImmutableDictionary<int, int>? d = null; _ = d.SetItem(1, 1);")]),
+        E("P:System.Collections.Immutable.ImmutableDictionary`2.Count", BclModel.ImmutableDictionaryOperation),
+        E("M:System.Collections.Immutable.ImmutableHashSet`1.Add(`0)", BclModel.ImmutableSetOperation, throws: [T(Nre, Pre, "ImmutableHashSet<int>? h = null; _ = h.Add(1);")]),
+        E("M:System.Collections.Immutable.ImmutableHashSet`1.Contains(`0)", BclModel.ImmutableSetOperation, throws: [T(Nre, Pre, "ImmutableHashSet<int>? h = null; _ = h.Contains(1);")]),
+        E("M:System.Collections.Immutable.ImmutableHashSet`1.Remove(`0)", BclModel.ImmutableSetOperation, throws: [T(Nre, Pre, "ImmutableHashSet<int>? h = null; _ = h.Remove(1);")]),
+        E("P:System.Collections.Immutable.ImmutableHashSet`1.Count", BclModel.ImmutableSetOperation),
+    ]);
+
+    // LINQ over immutable sequences
+    private static BclEntry[] Area10() => Area("LINQ over immutable sequences",
+    [
+        E("M:System.Linq.Enumerable.All``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Boolean})", BclModel.LinqQuery, throws: [T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.All(x => x > 0);")]),
+        E("M:System.Linq.Enumerable.Any``1(System.Collections.Generic.IEnumerable{``0})", BclModel.LinqQuery, throws: [T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.Any();")]),
+        E("M:System.Linq.Enumerable.Any``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Boolean})", BclModel.LinqQuery, throws: [T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.Any(x => x > 0);")]),
+        E("M:System.Linq.Enumerable.Count``1(System.Collections.Generic.IEnumerable{``0})", BclModel.LinqQuery, throws: [T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.Count();")]),
+        E("M:System.Linq.Enumerable.Count``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Boolean})", BclModel.LinqQuery, throws: [T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.Count(x => x > 0);")]),
+        E("M:System.Linq.Enumerable.GroupBy``2(System.Collections.Generic.IEnumerable{``0},System.Func{``0,``1})", BclModel.LinqQuery, gate: "the groups must be consumed at once by Any or All", throws: [T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.GroupBy(x => x).Any();")]),
+        E("M:System.Linq.Enumerable.Select``2(System.Collections.Generic.IEnumerable{``0},System.Func{``0,``1})", BclModel.LinqQuery, throws: [T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.Select(x => x).Any();")]),
+        E("M:System.Linq.Enumerable.Where``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Boolean})", BclModel.LinqQuery, throws: [T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.Where(x => x > 0).Any();")]),
+        E("M:System.Linq.ImmutableArrayExtensions.All``1(System.Collections.Immutable.ImmutableArray{``0},System.Func{``0,System.Boolean})", BclModel.LinqQuery, throws: [T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.All(x => x > 0);")]),
+        E("M:System.Linq.ImmutableArrayExtensions.Any``1(System.Collections.Immutable.ImmutableArray{``0})", BclModel.LinqQuery, throws: [T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.Any();")]),
+        E("M:System.Linq.ImmutableArrayExtensions.Any``1(System.Collections.Immutable.ImmutableArray{``0},System.Func{``0,System.Boolean})", BclModel.LinqQuery, throws: [T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.Any(x => x > 0);")]),
+        E("M:System.Linq.ImmutableArrayExtensions.Select``2(System.Collections.Immutable.ImmutableArray{``0},System.Func{``0,``1})", BclModel.LinqQuery, throws: [T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.Select(x => x);")]),
+        E("M:System.Linq.ImmutableArrayExtensions.Where``1(System.Collections.Immutable.ImmutableArray{``0},System.Func{``0,System.Boolean})", BclModel.LinqQuery, throws: [T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.Where(x => x > 0);")]),
+    ]);
+}
