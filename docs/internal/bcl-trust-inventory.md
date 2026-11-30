@@ -193,3 +193,18 @@ Three holes the manifest's witnesses showed were closed in the same PR: `TimeSpa
 carry the NaN and overflow obligations; a method call on a collection that may be null (`ImmutableList<int>? l`) now needs a non-null
 receiver, whichever collection branch handles it; and `DateTimeOffset o = dateTime` is refused (VER101), since its offset and its throw
 depend on the local time zone. A collection whose type is not annotated `?` is still trusted to be non-null, as for every other reference type.
+
+## 5. The gatekeeper reads the manifest (step A3)
+
+Every decision of section 1 outside the lowerer now asks `src/Verifiable.Analyzers/Bcl/BclTrust.cs`, which is linked into
+`Verifiable.Generators` like the manifest: `IsTrustedPureMethod`, `IsTrustedPropertyGetter`, `IsModelledFrameworkConstruction`,
+`StringIntrinsics.IsTrustedStringMethod`/`IsTrustedStringInvocation`, `CalendarArithmetic.IsTrustedCalendarMethod`, the regex check
+(`IsSupportedRegexIsMatch` is gone), framework field reads (new: constants and tuple element fields stay structural), `StaticInitialization.IsPlain`
+(plus `new Regex(constant)` for a static regex field, which the regex model reads), `HasKnownObligationSource` (a framework member the manifest
+says can throw, or does not list) and the generator's `IsPureCallee` (an entry whose `Use` is `Both`). A member is trusted when the
+manifest lists it, its `Use` allows the context (`IsSpecificationUse` decides code or specification) and its argument gate holds at the
+call (`BclTrust.GateHolds`; a gate it does not know fails). The rules by namespace and type (framework operators and conversions;
+`ValueTuple`, `KeyValuePair`, `IComparable<T>`, `IEquatable<T>`, tuples and enums; every property of the calendar types, `Nullable<T>`,
+`IReadOnlyList<T>`, `IGrouping`) are deleted. The snapshot's gatekeeper column now says `/literals:accepted` for a member accepted only
+with constant arguments; `BclTrustTests` checks the agreement in code (the snapshot) and in specifications (a second probe run), and the
+entries the probe cannot call in their gated shape (`BclManifestTests.ShapeOnly`) with a program each.

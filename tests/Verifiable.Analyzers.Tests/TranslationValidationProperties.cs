@@ -117,6 +117,28 @@ public class TranslationValidationRecordProperties
 }
 
 /// <summary>
+/// The same differential check for immutable collections of <c>int</c> (array, list, dictionary, hash set): construction, <c>Add</c>,
+/// <c>SetItem</c>, <c>RemoveAt</c>, <c>Insert</c>, <c>Remove</c>, the indexer, sizes, <c>Contains</c>, and LINQ <c>Any</c>/<c>All</c>/<c>Count</c>
+/// over <c>Where</c>/<c>Select</c>. Indexes and keys go past the ends, so many programs throw, and the analyzer must refute a collection
+/// obligation exactly when the CLR does. Parameters may be <c>?</c>-annotated (null) or a default array. Collections compare by
+/// reference: <c>==</c> on two of them must be refused, and the same through a record must never prove two collections built apart equal.
+/// A small share of programs use members the analyzer does not model; those must come back as VER101.
+/// </summary>
+public class TranslationValidationCollectionProperties
+{
+    private const int Iterations = 12;
+
+    [Property(Iterations = Iterations, Seed = 7301, ShrinkLimit = 40)]
+    public Property Collections_AnalyzerAgreesWithClr() => TvProperty.AgreesOnCollections(TvArith.Default);
+
+    [Property(Iterations = Iterations, Seed = 7302, ShrinkLimit = 40)]
+    public Property CheckedArithmeticCollections_AnalyzerAgreesWithClr() => TvProperty.AgreesOnCollections(TvArith.Checked);
+
+    [Property(Iterations = Iterations, Seed = 7303, ShrinkLimit = 40)]
+    public Property UncheckedArithmeticCollections_AnalyzerAgreesWithClr() => TvProperty.AgreesOnCollections(TvArith.Unchecked);
+}
+
+/// <summary>
 /// Regression tests for the translation bugs the differential suite found, and tests that pin down the known gaps
 /// it skips on purpose.
 /// </summary>
