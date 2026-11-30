@@ -431,9 +431,9 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>
-    /// The prover has no model of these numeric types (#149): <c>nint</c>/<c>nuint</c> depend on the platform's width,
-    /// and <c>Int128</c>, <c>UInt128</c>, <c>Half</c> and <c>BigInteger</c> are library structs whose operators it would
-    /// read as plain integer arithmetic. Any use in a <c>[Verifiable]</c> cage is refused rather than mis-modelled.
+    /// The prover has no model of these numeric types (#149): <c>Int128</c>, <c>UInt128</c>, <c>Half</c> and <c>BigInteger</c>
+    /// are library structs whose operators it would read as plain integer arithmetic. Any use in a <c>[Verifiable]</c> cage
+    /// is refused rather than mis-modelled. (<c>nint</c> and <c>nuint</c> are modelled at both widths since #194.)
     /// </summary>
     private static bool IsUnmodelledNumericType(ITypeSymbol? type)
     {
@@ -444,7 +444,6 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
         }
 
         if (type is null) return false;
-        if (type.SpecialType is SpecialType.System_IntPtr or SpecialType.System_UIntPtr) return true;
         return type.ToDisplayString() is "System.Int128" or "System.UInt128" or "System.Half" or "System.Numerics.BigInteger";
     }
 

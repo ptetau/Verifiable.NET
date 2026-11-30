@@ -31,7 +31,7 @@ internal static class TvGenerators
     private static readonly string[] Words = ["", "a", "b", "ab", "ba", "aab"];
 
     /// <summary>What an expression may use.</summary>
-    private sealed record Scope(TvType T, string[] Vars, bool Strings, bool Bits = false, bool Nullables = false, TvRecord[]? Types = null, TvRecVar[]? Recs = null);
+    private sealed record Scope(TvType T, string[] Vars, bool Strings, bool Bits = false, bool Nullables = false, TvRecord[]? Types = null, TvRecVar[]? Recs = null, bool Native = false);
 
     /// <summary>Mostly small values, sometimes a value at or next to the edge of the type.</summary>
     public static IGen<long> Value(TvType t)
@@ -62,10 +62,10 @@ internal static class TvGenerators
         Input(t, strings, nullables).ListOf().WithCount(count).Select(l => (IReadOnlyList<TvInput>)l.ToList());
 
     public static IGen<TvProgram> Program(
-        TvType t, TvArith arithmetic, bool strings = false, bool bits = false, bool nullables = false) =>
+        TvType t, TvArith arithmetic, bool strings = false, bool bits = false, bool nullables = false, bool native = false) =>
         from count in Gen.Int32().Between(0, 3)
-        from body in Body(new Scope(t, ["x", "y"], strings, bits, nullables), count, 0)
-        from result in Expr(new Scope(t, AllVars(body), strings, bits, nullables))
+        from body in Body(new Scope(t, ["x", "y"], strings, bits, nullables, Native: native), count, 0)
+        from result in Expr(new Scope(t, AllVars(body), strings, bits, nullables, Native: native))
         select new TvProgram(t, arithmetic, body, result, strings, bits, nullables);
 
     /// <summary>
@@ -307,7 +307,8 @@ internal static class TvGenerators
                     (from a in smaller
                      from e in smaller
                      from remainder in Gen.Element(new[] { false, true })
-                     select (TvExpr)new TvDivRem(a, e, remainder), 1));
+                     // nint.DivRem is not trusted yet (#194): a native program divides with / and % instead.
+                     select scope.Native ? (TvExpr)new TvBin(remainder ? "%" : "/", a, e) : new TvDivRem(a, e, remainder), 1));
                 if (scope.Nullables)
                 {
                     var nullable = Gen.Choose(
@@ -422,7 +423,8 @@ internal static class TvGenerators
         var equals = Gen.Choose(
             (from l in operand
              from r in operand
-             select (TvBool)new TvEquals(l, r), 2),
+             // nint.Equals(nint) is not trusted yet (#194): a native program compares with == instead.
+             select scope.Native ? (TvBool)new TvCmp("==", l, r) : new TvEquals(l, r), 2),
             (from narrow in Gen.Element(scope.T == TvType.Int ? IntNarrow : LongNarrow)
              from l in operand
              from r in operand

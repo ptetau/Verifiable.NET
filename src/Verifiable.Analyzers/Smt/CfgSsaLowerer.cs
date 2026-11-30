@@ -1944,33 +1944,13 @@ internal sealed partial class CfgSsaLowerer
                 {
                     if (TryFoldIntegralConstant(conv, out var foldedConv))
                         return foldedConv;
-                    var convChecked = IsConversionChecked(conv, _compilation);
-                    if (TryLowerBclConversion(conv, inner, target, convChecked, inCoalesce && conv.IsImplicit, gamma, emitObligations, out var bclConverted))
-                        return bclConverted;
-                    if (TryLowerBclNullableConversion(conv, inner, target, convChecked, inCoalesce && conv.IsImplicit, gamma, emitObligations, out var nullableConverted))
-                        return nullableConverted;
-
-                    if (!SymbolEqualityComparer.Default.Equals(inner.Type, target) &&
-                        !_types.TryGetNullableInfo(inner.Type, out _, out _, out _) &&
-                        !_types.TryGetNullableInfo(target, out _, out _, out _) &&
-                        TryLowerIntegralOrEnumConversion(inner, target, convChecked, gamma, conv.Syntax.GetLocation(), out var directConverted))
+                    if (_nativeBits is null && InvolvesNativeInteger(inner.Type, target))
                     {
-                        return directConverted;
+                        // A conversion to or from nint or nuint: at each width of the process (#194).
+                        var nativeInner = inner;
+                        return AtEachNativeWidth(gamma, g => LowerConversionTail(conv, nativeInner, target, inCoalesce, g, emitObligations));
                     }
-
-                    if (TryLowerIntegralToFloat(inner, target, out var intToFloat))
-                        return intToFloat;
-                    // (decimal)d throws for NaN, an infinity and a value beyond decimal.MaxValue (#149), and rounds; (double)m rounds.
-                    if (TryLowerFloatDecimalConversion(inner, target, conv.Syntax.ToString(), gamma, conv.Syntax.GetLocation(), emitObligations, out var floatDecimal))
-                        return floatDecimal;
-                    if (inCoalesce && conv.IsImplicit)
-                        return ConvertNullableValue(inner, target);
-                    if (TryWidenIntToBitVec(inner, target, out var widened))
-                        return widened;
-                    var plainConverted = _translator.ConvertTo(inner, target);
-                    if (target.SpecialType == SpecialType.System_Decimal && inner.Type.TypeKind != TypeKind.Enum)
-                        RecordConvertedIntegerShape(plainConverted.Term, inner.Type);
-                    return plainConverted;
+                    return LowerConversionTail(conv, inner, target, inCoalesce, gamma, emitObligations);
                 }
                 return inner;
 
@@ -2047,11 +2027,18 @@ internal sealed partial class CfgSsaLowerer
                 else
                 {
                     var caChecked = MustNotOverflow(ca.Syntax, ca.IsChecked);
-                    if (!TryLowerIntegralUpdate(ca.OperatorKind, ca.Target.Type ?? ca.Type!, curTarget, rhsVal, ca.Value, caChecked, gamma, ca.Syntax.GetLocation(), emitObligations, out combined))
+                    SmtTypedTerm CompoundAt(string g)
                     {
-                        combined = LowerBinaryOperator(ca.OperatorKind, curTarget, rhsVal, ca.Type!, gamma, ca.Syntax.GetLocation(), emitObligations,
-                            checkOverflow: caChecked);
+                        if (!TryLowerIntegralUpdate(ca.OperatorKind, ca.Target.Type ?? ca.Type!, curTarget, rhsVal, ca.Value, caChecked, g, ca.Syntax.GetLocation(), emitObligations, out var c))
+                        {
+                            c = LowerBinaryOperator(ca.OperatorKind, curTarget, rhsVal, ca.Type!, g, ca.Syntax.GetLocation(), emitObligations,
+                                checkOverflow: caChecked);
+                        }
+
+                        return c;
                     }
+
+                    combined = InvolvesNativeInteger(ca.Target.Type, ca.Type, rhsVal.Type) ? AtEachNativeWidth(gamma, CompoundAt) : CompoundAt(gamma);
                 }
                 var combinedSsa = BindSsaValue("assign", combined);
                 AssignTarget(ca.Target, combinedSsa, env);
@@ -2063,6 +2050,16 @@ internal sealed partial class CfgSsaLowerer
                 if (TryLowerUserOperator(inc.OperatorMethod, new[] { prev }, gamma, inc.Syntax.GetLocation(), emitObligations, inlineDepth, out var userInc))
                 {
                     next = userInc;
+                }
+                else if (InvolvesNativeInteger(inc.Target.Type, inc.Type))
+                {
+                    // nint++ and nuint--: at each width of the process (#194).
+                    var nativeKind = inc.Kind == OperationKind.Increment ? BinaryOperatorKind.Add : BinaryOperatorKind.Subtract;
+                    var nativeChecked = MustNotOverflow(inc.Syntax, inc.IsChecked);
+                    next = AtEachNativeWidth(gamma, g =>
+                        TryLowerIntegralUpdate(nativeKind, inc.Target.Type ?? inc.Type!, prev, null, null, nativeChecked, g, inc.Syntax.GetLocation(), emitObligations, out var n)
+                            ? n
+                            : throw new ContractLoweringException($"Unsupported '{inc.Syntax}' on '{inc.Type}'."));
                 }
                 else
                 {
@@ -2092,49 +2089,13 @@ internal sealed partial class CfgSsaLowerer
                     return foldedUnary;
                 if (TryLowerUserOperator(un.OperatorMethod, new[] { uOp }, gamma, un.Syntax.GetLocation(), emitObligations, inlineDepth, out var userUnary))
                     return userUnary;
-                if (un.OperatorKind is UnaryOperatorKind.Minus or UnaryOperatorKind.Plus &&
-                    TryLowerBclUnaryOperator(un.OperatorKind, uOp, un, gamma, emitObligations, out var decimalUnary))
-                    return decimalUnary;
-                if (un.OperatorKind == UnaryOperatorKind.BitwiseNegation)
-                    return LowerBitwiseComplement(uOp, un.Type ?? uOp.Type);
-                if (un.OperatorKind == UnaryOperatorKind.Not)
-                    return new SmtTypedTerm($"(not {uOp.Term})", _compilation.GetSpecialType(SpecialType.System_Boolean));
-                if (un.OperatorKind == UnaryOperatorKind.Minus)
+                if (_nativeBits is null && InvolvesNativeInteger(un.Type, uOp.Type))
                 {
-                    if (TryLowerBclCalendarUnaryMinus(uOp, un, gamma, out var timeSpanNegation))
-                    {
-                        return timeSpanNegation;
-                    }
-                    uOp = _translator.UnwrapRefinedIfApplicable(uOp);
-                    var sort = _types.GetSort(uOp.Type);
-                    if (SmtFloat.IsFloatSort(sort))
-                        return new SmtTypedTerm($"(fp.neg {uOp.Term})", uOp.Type);
-                    if (_types.UseBitVec && sort is "(_ BitVec 32)" or "(_ BitVec 64)")
-                    {
-                        if (ChecksThrowingOperations(emitObligations) && MustNotOverflow(un.Syntax, un.IsChecked))
-                        {
-                            var minVal = sort == "(_ BitVec 32)" ? "(_ bv2147483648 32)" : "(_ bv9223372036854775808 64)";
-                            EmitSafetyObligation("Overflow", $"Unary negation overflow check on '{un.Syntax}'", un.Syntax.GetLocation(), gamma, $"(not (= {uOp.Term} {minVal}))");
-                        }
-                        return new SmtTypedTerm($"(bvneg {uOp.Term})", uOp.Type);
-                    }
-                    if (sort == "Int" && TryGetIntegralRange(un.Type ?? uOp.Type, out var negRange))
-                    {
-                        var negated = $"(- {uOp.Term})";
-                        if (!MustNotOverflow(un.Syntax, un.IsChecked))
-                            return new SmtTypedTerm(WrapIntoRange(negated, negRange), un.Type ?? uOp.Type);
-                        if (ChecksThrowingOperations(emitObligations))
-                            EmitIntOverflowObligation("Negate", negated, negRange, gamma, un.Syntax.GetLocation(), uOp.Term);
-                    }
-                    if (sort == "Real")
-                        PropagateDecimalShape(uOp.Term, $"(- {uOp.Term})");
-                    return new SmtTypedTerm($"(- {uOp.Term})", uOp.Type);
+                    // -x and ~x on nint and nuint: at each width of the process (#194).
+                    var nativeOperand = uOp;
+                    return AtEachNativeWidth(gamma, g => LowerBuiltInUnary(un, nativeOperand, g, emitObligations));
                 }
-                if (un.OperatorKind == UnaryOperatorKind.Plus)
-                    return uOp;
-                if (!emitObligations)
-                    throw new ContractLoweringException($"Unsupported unary operator '{un.OperatorKind}' in specification.");
-                return uOp;
+                return LowerBuiltInUnary(un, uOp, gamma, emitObligations);
 
             case IBinaryOperation bin:
                 if (!bin.IsLifted && TryFoldIntegralConstant(bin, out var foldedBinary))
@@ -2365,6 +2326,8 @@ internal sealed partial class CfgSsaLowerer
         }
         if (val is bool b)
             return new SmtTypedTerm(b ? "true" : "false", type);
+        if (IsNativeInteger(type))
+            return new SmtTypedTerm(CalendarArithmetic.FormatBigInt(ConvertToBigInteger(val)), type);
         if (val is int iv)
             return new SmtTypedTerm(_translator.FormatIntLiteral(iv, 32), type);
         if (val is long lv)
@@ -2396,6 +2359,86 @@ internal sealed partial class CfgSsaLowerer
         return new SmtTypedTerm(CalendarArithmetic.FormatBigInt(num), type);
     }
 
+    /// <summary>A conversion of a lowered operand that is not folded, user-defined or of a null literal.</summary>
+    private SmtTypedTerm LowerConversionTail(IConversionOperation conv, SmtTypedTerm inner, ITypeSymbol target, bool inCoalesce, string gamma, bool emitObligations)
+    {
+        var convChecked = IsConversionChecked(conv, _compilation);
+        if (TryLowerBclConversion(conv, inner, target, convChecked, inCoalesce && conv.IsImplicit, gamma, emitObligations, out var bclConverted))
+            return bclConverted;
+        if (TryLowerBclNullableConversion(conv, inner, target, convChecked, inCoalesce && conv.IsImplicit, gamma, emitObligations, out var nullableConverted))
+            return nullableConverted;
+
+        if (!SymbolEqualityComparer.Default.Equals(inner.Type, target) &&
+            !_types.TryGetNullableInfo(inner.Type, out _, out _, out _) &&
+            !_types.TryGetNullableInfo(target, out _, out _, out _) &&
+            TryLowerIntegralOrEnumConversion(inner, target, convChecked, gamma, conv.Syntax.GetLocation(), out var directConverted))
+        {
+            return directConverted;
+        }
+
+        if (TryLowerIntegralToFloat(inner, target, out var intToFloat))
+            return intToFloat;
+        // (decimal)d throws for NaN, an infinity and a value beyond decimal.MaxValue (#149), and rounds; (double)m rounds.
+        if (TryLowerFloatDecimalConversion(inner, target, conv.Syntax.ToString(), gamma, conv.Syntax.GetLocation(), emitObligations, out var floatDecimal))
+            return floatDecimal;
+        if (inCoalesce && conv.IsImplicit)
+            return ConvertNullableValue(inner, target);
+        if (TryWidenIntToBitVec(inner, target, out var widened))
+            return widened;
+        var plainConverted = _translator.ConvertTo(inner, target);
+        if (target.SpecialType == SpecialType.System_Decimal && inner.Type.TypeKind != TypeKind.Enum)
+            RecordConvertedIntegerShape(plainConverted.Term, inner.Type);
+        return plainConverted;
+    }
+
+    /// <summary>A built-in unary operator (<c>-</c>, <c>+</c>, <c>~</c>, <c>!</c>) on a lowered operand.</summary>
+    private SmtTypedTerm LowerBuiltInUnary(IUnaryOperation un, SmtTypedTerm uOp, string gamma, bool emitObligations)
+    {
+        if (un.OperatorKind is UnaryOperatorKind.Minus or UnaryOperatorKind.Plus &&
+            TryLowerBclUnaryOperator(un.OperatorKind, uOp, un, gamma, emitObligations, out var decimalUnary))
+            return decimalUnary;
+        if (un.OperatorKind == UnaryOperatorKind.BitwiseNegation)
+            return LowerBitwiseComplement(uOp, un.Type ?? uOp.Type);
+        if (un.OperatorKind == UnaryOperatorKind.Not)
+            return new SmtTypedTerm($"(not {uOp.Term})", _compilation.GetSpecialType(SpecialType.System_Boolean));
+        if (un.OperatorKind == UnaryOperatorKind.Minus)
+        {
+            if (TryLowerBclCalendarUnaryMinus(uOp, un, gamma, out var timeSpanNegation))
+            {
+                return timeSpanNegation;
+            }
+            uOp = _translator.UnwrapRefinedIfApplicable(uOp);
+            var sort = _types.GetSort(uOp.Type);
+            if (SmtFloat.IsFloatSort(sort))
+                return new SmtTypedTerm($"(fp.neg {uOp.Term})", uOp.Type);
+            if (_types.UseBitVec && sort is "(_ BitVec 32)" or "(_ BitVec 64)")
+            {
+                if (ChecksThrowingOperations(emitObligations) && MustNotOverflow(un.Syntax, un.IsChecked))
+                {
+                    var minVal = sort == "(_ BitVec 32)" ? "(_ bv2147483648 32)" : "(_ bv9223372036854775808 64)";
+                    EmitSafetyObligation("Overflow", $"Unary negation overflow check on '{un.Syntax}'", un.Syntax.GetLocation(), gamma, $"(not (= {uOp.Term} {minVal}))");
+                }
+                return new SmtTypedTerm($"(bvneg {uOp.Term})", uOp.Type);
+            }
+            if (sort == "Int" && TryGetIntegralRange(un.Type ?? uOp.Type, out var negRange))
+            {
+                var negated = $"(- {uOp.Term})";
+                if (!MustNotOverflow(un.Syntax, un.IsChecked))
+                    return new SmtTypedTerm(WrapIntoRange(negated, negRange), un.Type ?? uOp.Type);
+                if (ChecksThrowingOperations(emitObligations))
+                    EmitIntOverflowObligation("Negate", negated, negRange, gamma, un.Syntax.GetLocation(), uOp.Term);
+            }
+            if (sort == "Real")
+                PropagateDecimalShape(uOp.Term, $"(- {uOp.Term})");
+            return new SmtTypedTerm($"(- {uOp.Term})", uOp.Type);
+        }
+        if (un.OperatorKind == UnaryOperatorKind.Plus)
+            return uOp;
+        if (!emitObligations)
+            throw new ContractLoweringException($"Unsupported unary operator '{un.OperatorKind}' in specification.");
+        return uOp;
+    }
+
     private SmtTypedTerm LowerBinaryOperator(
         BinaryOperatorKind kind,
         SmtTypedTerm left,
@@ -2406,6 +2449,12 @@ internal sealed partial class CfgSsaLowerer
         bool emitObligations = true,
         bool checkOverflow = true)
     {
+        // nint and nuint: the operator at each width of the process (#194).
+        if (_nativeBits is null && InvolvesNativeInteger(left.Type, right.Type, resultType))
+        {
+            return AtEachNativeWidth(gamma, g => LowerBinaryOperator(kind, left, right, resultType, g, loc, emitObligations, checkOverflow));
+        }
+
         if (TryLowerBclCalendarBinaryOperator(kind, left, right, resultType, gamma, loc, out var calRes))
         {
             return calRes;
@@ -5113,6 +5162,7 @@ internal sealed partial class CfgSsaLowerer
 
     private void EmitSafetyObligation(string kind, string description, Location location, string gamma, string goalTerm, string? reason = null)
     {
+        description = NativeWidthNote(description);
         if (_inQuantifierDepth > 0 && _quantifierObligations is not null)
         {
             _quantifierObligations.Add(gamma == "true" ? goalTerm : $"(=> {gamma} {goalTerm})");
@@ -5260,7 +5310,28 @@ internal sealed partial class CfgSsaLowerer
         return "(or " + string.Join(" ", values.Select(v => $"(= {term} {CalendarArithmetic.FormatBigInt(v)})")) + ")";
     }
 
-    private static bool TryGetIntegralBounds(
+    /// <summary>
+    /// The bounds of an integer type (an enum by its underlying type). For <c>nint</c> and <c>nuint</c> they are those of
+    /// the width of the operation being lowered (#194, <see cref="AtEachNativeWidth"/>).
+    /// </summary>
+    private bool TryGetIntegralBounds(
+        ITypeSymbol type,
+        out BigInteger min,
+        out BigInteger max,
+        out int bitWidth,
+        out bool isSigned)
+    {
+        var effective = type is INamedTypeSymbol { TypeKind: TypeKind.Enum, EnumUnderlyingType: { } u } ? u : type;
+        if (IsNativeInteger(effective))
+        {
+            return TryGetNativeBounds(effective, out min, out max, out bitWidth, out isSigned);
+        }
+
+        return TryGetFixedIntegralBounds(effective, out min, out max, out bitWidth, out isSigned);
+    }
+
+    /// <summary>The bounds of an integer type whose width does not depend on the process (not <c>nint</c> or <c>nuint</c>).</summary>
+    private static bool TryGetFixedIntegralBounds(
         ITypeSymbol type,
         out BigInteger min,
         out BigInteger max,
@@ -5304,6 +5375,8 @@ internal sealed partial class CfgSsaLowerer
         uint v => new BigInteger(v),
         long v => new BigInteger(v),
         ulong v => new BigInteger(v),
+        IntPtr v => new BigInteger((long)v),
+        UIntPtr v => new BigInteger((ulong)v),
         _ => new BigInteger(Convert.ToInt64(value, CultureInfo.InvariantCulture))
     };
 
@@ -5924,6 +5997,18 @@ internal sealed partial class CfgSsaLowerer
         // Inside a quantifier the term can mention the bound variable, which a top-level assertion cannot.
         if (_inQuantifierDepth > 0) return false;
 
+        if (IsNativeInteger(value.Type))
+        {
+            // nint and nuint: the range of the width the process has (#194).
+            if (!_rangeAssumed.Contains(value.Term) && _rangeAssumed.Add(gamma == "true" ? value.Term : $"{gamma}\u0001{value.Term}"))
+            {
+                _termBounds[value.Term] = NativeHullBounds(value.Type);
+                var nativeRange = NativeRangeFormula(value.Type, value.Term);
+                AddAssertion(gamma == "true" ? nativeRange : $"(=> {gamma} {nativeRange})", "TypeRange", $"{value.Type.Name} range", loc);
+            }
+            return true;
+        }
+
         if (value.Type.TypeKind == TypeKind.Enum || _types.GetSort(value.Type) != "Int" ||
             !TryGetIntegralBounds(value.Type, out var min, out var max, out _, out _))
         {
@@ -5957,7 +6042,20 @@ internal sealed partial class CfgSsaLowerer
     /// <summary>The value range of a C# integer type whose arithmetic can overflow (<c>int</c>, <c>uint</c>, <c>long</c>, <c>ulong</c>).</summary>
     internal readonly record struct IntegralRange(string Min, string Max, string Modulus);
 
-    internal static bool TryGetIntegralRange(ITypeSymbol? type, out IntegralRange range)
+    /// <summary>As <see cref="TryGetFixedIntegralRange"/>, and for <c>nint</c> and <c>nuint</c> at the width of the operation being lowered (#194).</summary>
+    private bool TryGetIntegralRange(ITypeSymbol? type, out IntegralRange range)
+    {
+        if (IsNativeInteger(type) && TryGetNativeBounds(type!, out var min, out var max, out var bits, out _))
+        {
+            range = new IntegralRange(CalendarArithmetic.FormatBigInt(min), CalendarArithmetic.FormatBigInt(max),
+                CalendarArithmetic.FormatBigInt(BigInteger.One << bits));
+            return true;
+        }
+
+        return TryGetFixedIntegralRange(type, out range);
+    }
+
+    internal static bool TryGetFixedIntegralRange(ITypeSymbol? type, out IntegralRange range)
     {
         range = type?.SpecialType switch
         {

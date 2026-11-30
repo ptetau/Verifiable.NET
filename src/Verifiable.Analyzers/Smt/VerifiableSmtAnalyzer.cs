@@ -958,7 +958,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
 
                 // Integer arithmetic that must not overflow (the default) carries an overflow obligation.
                 if (op is IBinaryOperation { OperatorKind: BinaryOperatorKind.Add or BinaryOperatorKind.Subtract or BinaryOperatorKind.Multiply } arith &&
-                    CfgSsaLowerer.TryGetIntegralRange(arith.Type, out _) && CfgSsaLowerer.RequiresNoOverflow(method))
+                    (CfgSsaLowerer.TryGetFixedIntegralRange(arith.Type, out _) || CfgSsaLowerer.IsNativeInteger(arith.Type)) && CfgSsaLowerer.RequiresNoOverflow(method))
                 {
                     return true;
                 }
@@ -1094,11 +1094,17 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
         if (bindings.Count == 0)
         {
             foreach (var kv in model.Where(k =>
-                !k.Key.StartsWith("ssa_", StringComparison.Ordinal) &&
+                !k.Key.StartsWith("ssa_", StringComparison.Ordinal) && k.Key != CfgSsaLowerer.NativeIs64 &&
                 !k.Key.StartsWith(SmtCounterexampleAnalyzer.EvalKeyPrefix, StringComparison.Ordinal)).Take(4))
             {
                 bindings.Add($"{kv.Key} = {kv.Value}");
             }
+        }
+
+        // An AnyCPU assembly runs in a 32-bit or a 64-bit process; a counterexample about nint holds in one of them (#194).
+        if (model.TryGetValue(CfgSsaLowerer.NativeIs64, out var is64) && is64 is "true" or "false")
+        {
+            bindings.Add($"in a {(is64 == "true" ? "64" : "32")}-bit process");
         }
 
         if (!string.IsNullOrWhiteSpace(evaluatedResult) &&

@@ -29,7 +29,7 @@ public sealed record TvRefutation(string Method, string Kind, string? Reason, st
 /// The differential oracle. It runs a generated method on the CLR to get the real answer, then asks the analyzer to
 /// verify the same method with the inputs pinned by <c>Spec.Requires</c>, and compares the two.
 /// </summary>
-internal static class TvOracle
+internal static partial class TvOracle
 {
     private static int _setAside;
 
@@ -174,7 +174,7 @@ internal static class TvOracle
     /// <summary>The verification source: one method per case, inputs pinned, result claimed and denied.</summary>
     public static string BuildVerificationSource(TvProgram program, IReadOnlyList<Case> cases)
     {
-        var t = program.Type;
+        var t = program.RenderType;
         var sb = new StringBuilder();
         sb.AppendLine("using System;");
         sb.AppendLine("using Verifiable.Contracts;");
@@ -195,19 +195,21 @@ internal static class TvOracle
         for (var i = 0; i < cases.Count; i++)
         {
             var c = cases[i];
-            sb.Append("    ").AppendLine(program.Signature($"M{i}"));
+            sb.Append("    ").AppendLine(program.Signature($"M{i}", t));
             sb.AppendLine("    {");
             sb.Append("        Spec.Requires(").Append(c.Input.RenderPin(program)).AppendLine(", \"pinned inputs\");");
             if (CompareValue(program, c))
             {
-                var lit = TvSyntax.Literal(c.Unchecked.Value!.Value, t);
-                sb.Append("        Spec.Ensures<").Append(TvSyntax.TypeName(t)).Append(">(r => r == ").Append(lit)
+                // A nint result is compared as a long: the literal (nint)v of a 64-bit value would itself wrap in a 32-bit process.
+                var lit = program.Native == TvNative.None ? TvSyntax.Literal(c.Unchecked.Value!.Value, t) : TvSyntax.Literal(c.Unchecked.Value!.Value, TvType.Long);
+                var r = program.Native == TvNative.None ? "r" : "(long)r";
+                sb.Append("        Spec.Ensures<").Append(TvSyntax.TypeName(t)).Append(">(r => ").Append(r).Append(" == ").Append(lit)
                     .Append(", \"").Append(PinnedResult).AppendLine("\");");
-                sb.Append("        Spec.Ensures<").Append(TvSyntax.TypeName(t)).Append(">(r => r != ").Append(lit)
+                sb.Append("        Spec.Ensures<").Append(TvSyntax.TypeName(t)).Append(">(r => ").Append(r).Append(" != ").Append(lit)
                     .Append(", \"").Append(WrongResult).AppendLine("\");");
             }
 
-            sb.Append(program.RenderBody("        "));
+            sb.Append(program.RenderBody("        ", t));
             sb.AppendLine("    }");
         }
 
@@ -232,9 +234,14 @@ internal static class TvOracle
         Analyze(source, new VerifiableSmtAnalyzer());
 
     public static (List<TvRefutation> Refutations, List<string> Problems) Analyze(
-        string source, params Microsoft.CodeAnalysis.Diagnostics.DiagnosticAnalyzer[] analyzers)
+        string source, params Microsoft.CodeAnalysis.Diagnostics.DiagnosticAnalyzer[] analyzers) =>
+        Analyze(source, Platform.AnyCpu, analyzers);
+
+    /// <summary>As <see cref="Analyze(string)"/>, for an assembly built for <paramref name="platform"/> (it pins the width of <c>nint</c>).</summary>
+    public static (List<TvRefutation> Refutations, List<string> Problems) Analyze(
+        string source, Platform platform, params Microsoft.CodeAnalysis.Diagnostics.DiagnosticAnalyzer[] analyzers)
     {
-        var diags = AnalyzerTestHarness.AnalyzeWithOptionsAsync(source, AgentProps, analyzers)
+        var diags = AnalyzerTestHarness.AnalyzeOnPlatformAsync(source, platform, AgentProps, analyzers)
             .GetAwaiter().GetResult();
         var refutations = new List<TvRefutation>();
         var problems = new List<string>();
@@ -304,9 +311,15 @@ internal static class TvOracle
             return null;
         }
 
+        if (program.Native == TvNative.AnyCpu)
+        {
+            return CheckAtBothWidths(program, inputs, cases);
+        }
+
         var source = BuildVerificationSource(program, cases);
         if (program.RecordTypes.Length > 0) Report("start " + program);
-        var (refutations, problems) = Analyze(source);
+
+        var (refutations, problems) = Analyze(source, program.Platform, new VerifiableSmtAnalyzer());
 
         // Lifted arithmetic on int? (n + m) is refused with VER101 ("Unsupported lifted operator"), a gap in what the
         // analyzer accepts and not a wrong verdict. A program the generator marked as using it is set aside, which is

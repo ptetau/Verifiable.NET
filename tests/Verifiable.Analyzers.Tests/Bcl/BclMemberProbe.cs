@@ -43,7 +43,7 @@ internal static class BclMemberProbe
     [
         "System.Object", "System.ValueType", "System.Enum", "System.String", "System.Char", "System.Boolean",
         "System.Byte", "System.SByte", "System.Int16", "System.UInt16", "System.Int32", "System.UInt32", "System.Int64", "System.UInt64",
-        "System.Int128", "System.UInt128", "System.Half", "System.Single", "System.Double", "System.Decimal",
+        "System.Int128", "System.UInt128", "System.IntPtr", "System.UIntPtr", "System.Half", "System.Single", "System.Double", "System.Decimal",
         "System.Math", "System.MathF", "System.Guid", "System.DateOnly", "System.TimeOnly", "System.DateTime",
         "System.DateTimeOffset", "System.TimeSpan", "System.Nullable", "System.Nullable`1",
         "System.ValueTuple", "System.ValueTuple`1", "System.ValueTuple`2", "System.ValueTuple`3",
@@ -340,6 +340,13 @@ internal static class BclMemberProbe
             return null;
         }
 
+        // The operators and conversions IntPtr and UIntPtr declare are never called from C#: on nint and nuint the
+        // language's own operators win (`a + 1` is an `add`, `(int)a` a `conv.i4`), so a probe would test those (#194).
+        if (member is IMethodSymbol { MethodKind: MethodKind.UserDefinedOperator or MethodKind.Conversion, ContainingType.SpecialType: SpecialType.System_IntPtr or SpecialType.System_UIntPtr })
+        {
+            return null;
+        }
+
         var isExtension = member is IMethodSymbol { IsExtensionMethod: true };
         var hasReceiver = !member.IsStatic || isExtension;
         var decls = new List<string>();
@@ -513,6 +520,8 @@ internal static class BclMemberProbe
     {
         SpecialType.System_Int32 => "1",
         SpecialType.System_Int64 => "1L",
+        SpecialType.System_IntPtr => "(nint)1",
+        SpecialType.System_UIntPtr => "(nuint)1",
         SpecialType.System_UInt32 => "1u",
         SpecialType.System_UInt64 => "1ul",
         SpecialType.System_Int16 => "(short)1",

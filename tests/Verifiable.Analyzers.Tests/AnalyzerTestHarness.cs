@@ -80,13 +80,31 @@ internal static class AnalyzerTestHarness
         AnalyzeWithLanguageVersionAsync(source, LanguageVersion.Preview, extraReferences, buildProperties, extraGenerators, analyzers);
 
     /// <summary>As <see cref="AnalyzeWithReferencesAsync"/>, for code written in an older C# (C# 12 binds <c>f(a, b)</c> to a <c>params T[]</c> overload).</summary>
-    public static async Task<ImmutableArray<Diagnostic>> AnalyzeWithLanguageVersionAsync(
+    public static Task<ImmutableArray<Diagnostic>> AnalyzeWithLanguageVersionAsync(
         string source,
         LanguageVersion languageVersion,
         IEnumerable<MetadataReference>? extraReferences,
         IReadOnlyDictionary<string, string>? buildProperties,
         IEnumerable<ISourceGenerator>? extraGenerators,
-        params DiagnosticAnalyzer[] analyzers)
+        params DiagnosticAnalyzer[] analyzers) =>
+        AnalyzeCoreAsync(source, languageVersion, Platform.AnyCpu, extraReferences, buildProperties, extraGenerators, analyzers);
+
+    /// <summary>As <see cref="AnalyzeWithOptionsAsync"/>, for an assembly built for one platform (<c>PlatformTarget</c>): it pins the width of <c>nint</c> (#194).</summary>
+    public static Task<ImmutableArray<Diagnostic>> AnalyzeOnPlatformAsync(
+        string source,
+        Platform platform,
+        IReadOnlyDictionary<string, string>? buildProperties,
+        params DiagnosticAnalyzer[] analyzers) =>
+        AnalyzeCoreAsync(source, LanguageVersion.Preview, platform, null, buildProperties, null, analyzers);
+
+    private static async Task<ImmutableArray<Diagnostic>> AnalyzeCoreAsync(
+        string source,
+        LanguageVersion languageVersion,
+        Platform platform,
+        IEnumerable<MetadataReference>? extraReferences,
+        IReadOnlyDictionary<string, string>? buildProperties,
+        IEnumerable<ISourceGenerator>? extraGenerators,
+        DiagnosticAnalyzer[] analyzers)
     {
         var parseOptions = new CSharpParseOptions(languageVersion);
         var syntaxTree = CSharpSyntaxTree.ParseText(source, parseOptions, path: "TestInput.cs");
@@ -96,7 +114,7 @@ internal static class AnalyzerTestHarness
             "AnalyzerTestAssembly",
             [syntaxTree],
             refs,
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable, platform: platform));
 
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
             generators: CreateDefaultGenerators(extraGenerators),

@@ -42,6 +42,12 @@ internal static class InputGens
                 (Gen.UInt64().Between(0, 20), 6),
                 (Gen.Element(new[] { ulong.MaxValue, ulong.MaxValue - 1, (ulong)long.MaxValue, (ulong)long.MaxValue + 1, (ulong)uint.MaxValue + 1 }), 2),
                 (Gen.UInt64(), 2)).Select(v => (object?)v),
+            // nint and nuint (#194): the range of this process (64-bit on every CI runner), with the 32-bit edges among the edges.
+            SpecialType.System_IntPtr => Integers(nint.MinValue, nint.MaxValue).Select(v => (object?)(nint)v),
+            SpecialType.System_UIntPtr => Gen.Choose(
+                (Gen.UInt64().Between(0, 20), 6),
+                (Gen.Element(new[] { (ulong)nuint.MaxValue, (ulong)nuint.MaxValue - 1, uint.MaxValue, (ulong)uint.MaxValue + 1, (ulong)int.MaxValue + 1 }), 2),
+                (Gen.UInt64().Between(0, nuint.MaxValue), 2)).Select(v => (object?)(nuint)v),
             SpecialType.System_Char => Gen.Choose(
                 (Gen.Element(Chars), 6),
                 (Gen.Int32().Between(0, char.MaxValue).Select(i => (char)i), 4)).Select(c => (object?)c),
