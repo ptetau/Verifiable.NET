@@ -113,6 +113,7 @@ internal sealed class ContractExpressionTranslator
         var doubleType = _compilation.GetSpecialType(SpecialType.System_Double);
         var dayOfWeekType = _compilation.GetTypeByMetadataName("System.DayOfWeek") ?? (ITypeSymbol)intType;
         var timeSpanType = _compilation.GetTypeByMetadataName("System.TimeSpan") ?? (ITypeSymbol)longType;
+        var dateTimeType = _compilation.GetTypeByMetadataName("System.DateTime");
 
         switch (kind)
         {
@@ -121,6 +122,15 @@ internal sealed class ContractExpressionTranslator
                     return new SmtTypedTerm(IntToTargetInt(receiver.Term, intType), intType);
                 if (memberName == "DayOfWeek")
                     return new SmtTypedTerm($"(mod (+ {receiver.Term} 1) 7)", dayOfWeekType);
+                if (DateComponent(receiver.Term, memberName) is { } dateOnlyPart)
+                    return new SmtTypedTerm(IntToTargetInt(dateOnlyPart, intType), intType);
+                break;
+
+            case CalendarTypeKind.TimeOnly:
+                if (memberName == "Ticks")
+                    return new SmtTypedTerm(IntToTargetInt(receiver.Term, longType), longType);
+                if (TimeComponent(receiver.Term, memberName) is { } timeOnlyPart)
+                    return new SmtTypedTerm(IntToTargetInt(timeOnlyPart, intType), intType);
                 break;
 
             case CalendarTypeKind.DateTime:
@@ -132,6 +142,8 @@ internal sealed class ContractExpressionTranslator
                     return new SmtTypedTerm($"(mod {receiver.Term} {CalendarArithmetic.TicksPerDay})", timeSpanType);
                 if (memberName == "DayOfWeek")
                     return new SmtTypedTerm($"(mod (+ (div {receiver.Term} {CalendarArithmetic.TicksPerDay}) 1) 7)", dayOfWeekType);
+                if ((DateComponent($"(div {receiver.Term} {CalendarArithmetic.TicksPerDay})", memberName) ?? TimeComponent($"(mod {receiver.Term} {CalendarArithmetic.TicksPerDay})", memberName)) is { } dateTimePart)
+                    return new SmtTypedTerm(IntToTargetInt(dateTimePart, intType), intType);
                 break;
 
             case CalendarTypeKind.DateTimeOffset:
@@ -143,6 +155,16 @@ internal sealed class ContractExpressionTranslator
                     return new SmtTypedTerm(IntToTargetInt($"(+ (dto_utc_ticks {receiver.Term}) (dto_offset_ticks {receiver.Term}))", longType), longType);
                 if (memberName == "DayOfWeek")
                     return new SmtTypedTerm($"(mod (+ (div (+ (dto_utc_ticks {receiver.Term}) (dto_offset_ticks {receiver.Term})) {CalendarArithmetic.TicksPerDay}) 1) 7)", dayOfWeekType);
+                {
+                    // The clock time (UTC plus the offset) is what DateTime, Year, Hour... of a DateTimeOffset read; UtcDateTime is the UTC one.
+                    var local = $"(+ (dto_utc_ticks {receiver.Term}) (dto_offset_ticks {receiver.Term}))";
+                    if (memberName == "UtcDateTime" && dateTimeType is not null)
+                        return new SmtTypedTerm($"(dto_utc_ticks {receiver.Term})", dateTimeType);
+                    if (memberName == "DateTime" && dateTimeType is not null)
+                        return new SmtTypedTerm(local, dateTimeType);
+                    if ((DateComponent($"(div {local} {CalendarArithmetic.TicksPerDay})", memberName) ?? TimeComponent($"(mod {local} {CalendarArithmetic.TicksPerDay})", memberName)) is { } offsetPart)
+                        return new SmtTypedTerm(IntToTargetInt(offsetPart, intType), intType);
+                }
                 break;
 
             case CalendarTypeKind.TimeSpan:
@@ -168,11 +190,72 @@ internal sealed class ContractExpressionTranslator
                     return new SmtTypedTerm(TicksOver(receiver.Term, CalendarArithmetic.TicksPerSecond), doubleType);
                 if (memberName == "TotalMilliseconds")
                     return new SmtTypedTerm(TotalMilliseconds(receiver.Term), doubleType);
+                if (memberName == "Microseconds")
+                    return new SmtTypedTerm(IntToTargetInt(SmtTruncRem(SmtTruncDiv(receiver.Term, CalendarArithmetic.TicksPerMicrosecond), 1000), intType), intType);
+                if (memberName == "Nanoseconds")
+                    return new SmtTypedTerm(IntToTargetInt($"(* {SmtTruncRem(receiver.Term, CalendarArithmetic.TicksPerMicrosecond)} 100)", intType), intType);
+                if (memberName == "TotalMicroseconds")
+                    return new SmtTypedTerm(TicksOver(receiver.Term, CalendarArithmetic.TicksPerMicrosecond), doubleType);
+                if (memberName == "TotalNanoseconds")
+                    return new SmtTypedTerm($"(fp.mul {SmtFloat.Rne} ({SmtFloat.ToFp(SmtFloat.Double)} {SmtFloat.Rne} (to_real {receiver.Term})) {SmtFloat.Literal(100.0)})", doubleType);
                 break;
         }
 
         return null;
     }
+
+    /// <summary>
+    /// <c>Year</c>, <c>Month</c>, <c>Day</c> and <c>DayOfYear</c> of the day number <paramref name="dayNumber"/> (proleptic Gregorian,
+    /// <see cref="CalendarArithmetic.GregorianFunctions"/>), as an SMT Int; null for any other member.
+    /// </summary>
+    private string? DateComponent(string dayNumber, string memberName)
+    {
+        if (memberName is not ("Year" or "Month" or "Day" or "DayOfYear"))
+        {
+            return null;
+        }
+
+        _types.EnsureGregorianFunctions();
+        if (DateDecomposer?.Invoke(dayNumber) == true)
+        {
+            return memberName switch
+            {
+                "Year" => $"(ver-cal-y {dayNumber})",
+                "Month" => $"(ver-cal-m {dayNumber})",
+                "Day" => $"(ver-cal-d {dayNumber})",
+                _ => $"(+ (- {dayNumber} (ver-cal-days-before-year (ver-cal-y {dayNumber}))) 1)",
+            };
+        }
+
+        return memberName switch
+        {
+            "Year" => $"(ver-cal-year {dayNumber})",
+            "Month" => $"(ver-cal-month {dayNumber})",
+            "Day" => $"(ver-cal-day {dayNumber})",
+            _ => $"(+ (ver-cal-day-of-year0 {dayNumber}) 1)",
+        };
+    }
+
+    /// <summary>
+    /// Set by the lowerer: ties the date functions <c>ver-cal-y</c>, <c>-m</c>, <c>-d</c> to a day number (an assertion), and
+    /// returns false where it cannot (inside a quantifier, or a term with a bound name), where the macros are used instead.
+    /// </summary>
+    public Func<string, bool>? DateDecomposer { get; set; }
+
+    /// <summary>
+    /// <c>Hour</c>, <c>Minute</c>, <c>Second</c>, <c>Millisecond</c>, <c>Microsecond</c> and <c>Nanosecond</c> of a time of day in
+    /// ticks (0 to one day less a tick), as an SMT Int; null for any other member.
+    /// </summary>
+    private static string? TimeComponent(string ticksOfDay, string memberName) => memberName switch
+    {
+        "Hour" => $"(div {ticksOfDay} {CalendarArithmetic.TicksPerHour})",
+        "Minute" => $"(mod (div {ticksOfDay} {CalendarArithmetic.TicksPerMinute}) 60)",
+        "Second" => $"(mod (div {ticksOfDay} {CalendarArithmetic.TicksPerSecond}) 60)",
+        "Millisecond" => $"(mod (div {ticksOfDay} {CalendarArithmetic.TicksPerMillisecond}) 1000)",
+        "Microsecond" => $"(mod (div {ticksOfDay} {CalendarArithmetic.TicksPerMicrosecond}) 1000)",
+        "Nanosecond" => $"(* (mod {ticksOfDay} {CalendarArithmetic.TicksPerMicrosecond}) 100)",
+        _ => null,
+    };
 
     /// <summary><c>TimeSpan.TotalDays</c> and the like: <c>(double)ticks / TicksPerUnit</c>, each step rounded.</summary>
     private static string TicksOver(string ticks, long ticksPerUnit) =>

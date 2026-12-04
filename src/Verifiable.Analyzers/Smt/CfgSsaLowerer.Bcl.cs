@@ -198,6 +198,7 @@ internal static class BclRegistry
             CalendarTypeKind.DateTime => "System.DateTime",
             CalendarTypeKind.DateTimeOffset => "System.DateTimeOffset",
             CalendarTypeKind.TimeSpan => "System.TimeSpan",
+            CalendarTypeKind.TimeOnly => "System.TimeOnly",
             _ => isDouble ? "System.Double" : null,
         };
         var l = Operand(left, leftIsDouble);

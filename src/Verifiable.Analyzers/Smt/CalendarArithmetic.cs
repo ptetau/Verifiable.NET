@@ -11,7 +11,8 @@ internal enum CalendarTypeKind
     DateOnly,
     DateTime,
     DateTimeOffset,
-    TimeSpan
+    TimeSpan,
+    TimeOnly
 }
 
 internal static class CalendarArithmetic
@@ -31,7 +32,18 @@ internal static class CalendarArithmetic
     public const long UnixEpochSeconds = 62_135_596_800L;
     public const long UnixEpochMilliseconds = 62_135_596_800_000L;
 
+    public const long TicksPerMicrosecond = 10L;
+    public const long TimeOnlyMaxTicks = TicksPerDay - 1;          // 23:59:59.9999999
+
     public const long MaxOffsetTicks = 14L * TicksPerHour; // +/- 14:00
+    public const long UnixSecondsMin = -62_135_596_800L;            // DateTimeOffset.FromUnixTimeSeconds bounds
+    public const long UnixSecondsMax = 253_402_300_799L;
+    public const long UnixMillisecondsMin = -62_135_596_800_000L;
+    public const long UnixMillisecondsMax = 253_402_300_799_999L;
+
+    /// <summary>The bounds of the .NET 9 multi-part <c>TimeSpan.FromX(...)</c> overloads, in microseconds (<c>long.MaxValue / 10</c>).</summary>
+    public const long TimeSpanMaxMicroseconds = long.MaxValue / TicksPerMicrosecond;
+    public const long TimeSpanMinMicroseconds = long.MinValue / TicksPerMicrosecond;
     public const long TimeSpanMinTicks = long.MinValue;
     public const long TimeSpanMaxTicks = long.MaxValue;
 
@@ -54,6 +66,7 @@ internal static class CalendarArithmetic
             "System.DateTime" => CalendarTypeKind.DateTime,
             "System.DateTimeOffset" => CalendarTypeKind.DateTimeOffset,
             "System.TimeSpan" => CalendarTypeKind.TimeSpan,
+            "System.TimeOnly" => CalendarTypeKind.TimeOnly,
             _ => CalendarTypeKind.None
         };
     }
@@ -98,6 +111,53 @@ internal static class CalendarArithmetic
         Classify(method.ContainingType) != CalendarTypeKind.None &&
         !VerifiableSymbolHelpers.IsNondeterministicMember(method, out _) &&
         Bcl.BclTrust.IsFrameworkMember(method) && Bcl.BclTrust.IsListed(method, Bcl.BclUse.Code);
+
+    /// <summary>
+    /// The proleptic Gregorian calendar over day numbers (days since 0001-01-01, as <c>DateOnly.DayNumber</c>), as SMT macros.
+    /// <c>ver-cal-year</c> is the algorithm of .NET's <c>DateTime.GetDate</c> (400-, 100-, 4- and 1-year cycles); the month and
+    /// day come from the day of the year. Every function is exact integer arithmetic with division by constants. The
+    /// translation-validation suite (<c>TranslationValidationCalendarProperties</c>) checks them against the CLR.
+    /// </summary>
+    public static readonly string[] GregorianFunctions =
+    [
+        "(define-fun ver-cal-leap ((y Int)) Bool (and (= (mod y 4) 0) (or (not (= (mod y 100) 0)) (= (mod y 400) 0))))",
+        "(define-fun ver-cal-leap01 ((y Int)) Int (ite (ver-cal-leap y) 1 0))",
+        // Days from 0001-01-01 to January 1 of year y (y >= 1).
+        "(define-fun ver-cal-days-before-year ((y Int)) Int (+ (* 365 (- y 1)) (div (- y 1) 4) (- (div (- y 1) 100)) (div (- y 1) 400)))",
+        // Days of the year before month m (1..12); l is 1 in a leap year.
+        "(define-fun ver-cal-days-before-month ((m Int) (l Int)) Int (ite (<= m 1) 0 (ite (= m 2) 31 (+ l (ite (= m 3) 59 (ite (= m 4) 90 (ite (= m 5) 120 (ite (= m 6) 151 (ite (= m 7) 181 (ite (= m 8) 212 (ite (= m 9) 243 (ite (= m 10) 273 (ite (= m 11) 304 334)))))))))))))",
+        "(define-fun ver-cal-days-in-month ((y Int) (m Int)) Int (ite (= m 2) (ite (ver-cal-leap y) 29 28) (ite (or (= m 4) (= m 6) (= m 9) (= m 11)) 30 31)))",
+        "(define-fun ver-cal-day-number ((y Int) (m Int) (d Int)) Int (+ (ver-cal-days-before-year y) (ver-cal-days-before-month m (ver-cal-leap01 y)) (- d 1)))",
+        "(define-fun ver-cal-year ((n Int)) Int (let ((r400 (mod n 146097))) (let ((y100 (ite (= (div r400 36524) 4) 3 (div r400 36524)))) (let ((r100 (- r400 (* 36524 y100)))) (let ((r4 (mod r100 1461))) (let ((y1 (ite (= (div r4 365) 4) 3 (div r4 365)))) (+ (* 400 (div n 146097)) (* 100 y100) (* 4 (div r100 1461)) y1 1)))))))",
+        // The month (1..12) of the 0-based day of the year doy; l is 1 in a leap year.
+        "(define-fun ver-cal-month-of ((doy Int) (l Int)) Int (ite (< doy 31) 1 (ite (< doy (+ 59 l)) 2 (ite (< doy (+ 90 l)) 3 (ite (< doy (+ 120 l)) 4 (ite (< doy (+ 151 l)) 5 (ite (< doy (+ 181 l)) 6 (ite (< doy (+ 212 l)) 7 (ite (< doy (+ 243 l)) 8 (ite (< doy (+ 273 l)) 9 (ite (< doy (+ 304 l)) 10 (ite (< doy (+ 334 l)) 11 12))))))))))))",
+        "(define-fun ver-cal-day-of-year0 ((n Int)) Int (- n (ver-cal-days-before-year (ver-cal-year n))))",
+        "(define-fun ver-cal-month ((n Int)) Int (let ((y (ver-cal-year n))) (ver-cal-month-of (- n (ver-cal-days-before-year y)) (ver-cal-leap01 y))))",
+        "(define-fun ver-cal-day ((n Int)) Int (let ((y (ver-cal-year n))) (let ((doy (- n (ver-cal-days-before-year y))) (l (ver-cal-leap01 y))) (+ (- doy (ver-cal-days-before-month (ver-cal-month-of doy l) l)) 1))))",
+        // AddMonths(k) on day n: the month index 12 * year + (month - 1) + k, split back with floor division (as .NET does
+        // for a negative index too), and the day clamped to the length of the new month. The year must be 1..9999.
+        "(define-fun ver-cal-add-months-index ((n Int) (k Int)) Int (+ (* 12 (ver-cal-year n)) (- (ver-cal-month n) 1) k))",
+        "(define-fun ver-cal-add-months-year ((n Int) (k Int)) Int (div (ver-cal-add-months-index n k) 12))",
+        "(define-fun ver-cal-add-months ((n Int) (k Int)) Int (let ((i (ver-cal-add-months-index n k)) (d (ver-cal-day n))) (let ((y (div i 12)) (m (+ (mod i 12) 1))) (let ((dim (ver-cal-days-in-month y m))) (ver-cal-day-number y m (ite (< dim d) dim d))))))",
+        // AddYears(k) on day n: the same month, February 29 becomes 28 in a common year.
+        "(define-fun ver-cal-add-years ((n Int) (k Int)) Int (let ((y (+ (ver-cal-year n) k)) (m (ver-cal-month n)) (d (ver-cal-day n))) (let ((dim (ver-cal-days-in-month y m))) (ver-cal-day-number y m (ite (< dim d) dim d)))))",
+        // The year, month and day of a day number as functions the lowerer ties to each day number it reads them of
+        // (DateDecompositionAxiom): Z3 decides those ties far more easily than the division chain of ver-cal-year. Inside a
+        // quantifier the macros above are used instead.
+        "(declare-fun ver-cal-y (Int) Int)",
+        "(declare-fun ver-cal-m (Int) Int)",
+        "(declare-fun ver-cal-d (Int) Int)",
+    ];
+
+    /// <summary>
+    /// The tie of <c>ver-cal-y</c>, <c>ver-cal-m</c> and <c>ver-cal-d</c> to the day number <paramref name="n"/>: for a day number
+    /// in the DateOnly range they are the unique valid date whose day number is n (the bracket by the start of the year and the
+    /// next one makes the year's uniqueness easy for the solver). Outside the range they are unconstrained.
+    /// </summary>
+    public static string DateDecompositionAxiom(string n) =>
+        $"(=> (and (<= 0 {n}) (<= {n} {DateOnlyMaxDayNumber})) (and (<= 1 (ver-cal-y {n})) (<= (ver-cal-y {n}) 9999) (<= 1 (ver-cal-m {n})) (<= (ver-cal-m {n}) 12) " +
+        $"(<= 1 (ver-cal-d {n})) (<= (ver-cal-d {n}) (ver-cal-days-in-month (ver-cal-y {n}) (ver-cal-m {n}))) (= {n} (ver-cal-day-number (ver-cal-y {n}) (ver-cal-m {n}) (ver-cal-d {n}))) " +
+        $"(<= (ver-cal-days-before-year (ver-cal-y {n})) {n}) (< {n} (ver-cal-days-before-year (+ (ver-cal-y {n}) 1)))))";
 
     public static bool TryComputeDayNumber(int year, int month, int day, out int dayNumber)
     {

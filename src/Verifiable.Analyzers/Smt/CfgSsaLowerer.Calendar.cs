@@ -231,6 +231,11 @@ internal sealed partial class CfgSsaLowerer
                 if (memberName == "TicksPerSecond") { result = new SmtTypedTerm(_translator.FormatLongLiteral(CalendarArithmetic.TicksPerSecond), memberType); return true; }
                 if (memberName == "TicksPerMillisecond") { result = new SmtTypedTerm(_translator.FormatLongLiteral(CalendarArithmetic.TicksPerMillisecond), memberType); return true; }
                 break;
+
+            case CalendarTypeKind.TimeOnly:
+                if (memberName == "MinValue") { result = new SmtTypedTerm("0", memberType); return true; }
+                if (memberName == "MaxValue") { result = new SmtTypedTerm(CalendarArithmetic.TimeOnlyMaxTicks.ToString(CultureInfo.InvariantCulture), memberType); return true; }
+                break;
         }
 
         return false;
@@ -250,6 +255,10 @@ internal sealed partial class CfgSsaLowerer
         if (kind == CalendarTypeKind.None) return false;
 
         var loc = objCreate.Syntax.GetLocation();
+        string IntArgument(int ordinal) =>
+            _translator.IntTermForIndex(LowerExpression(ArgumentFor(objCreate.Arguments, ordinal).Value, gamma, env, emitObligations, inlineDepth));
+        bool AllIntParameters(int count) =>
+            objCreate.Arguments.Length == count && objCreate.Arguments.All(a => a.Parameter?.Type.SpecialType == SpecialType.System_Int32);
 
         switch (kind)
         {
@@ -262,16 +271,40 @@ internal sealed partial class CfgSsaLowerer
                 if (objCreate.Arguments.Length == 3 &&
                     TryGetConstantInt(ArgumentFor(objCreate.Arguments, 0).Value, out var y) &&
                     TryGetConstantInt(ArgumentFor(objCreate.Arguments, 1).Value, out var m) &&
-                    TryGetConstantInt(ArgumentFor(objCreate.Arguments, 2).Value, out var d))
+                    TryGetConstantInt(ArgumentFor(objCreate.Arguments, 2).Value, out var d) &&
+                    CalendarArithmetic.TryComputeDayNumber(y, m, d, out var dayNum))
                 {
-                    if (!CalendarArithmetic.TryComputeDayNumber(y, m, d, out var dayNum))
-                    {
-                        throw new ContractLoweringException($"Invalid DateOnly({y}, {m}, {d}) literal.");
-                    }
                     result = new SmtTypedTerm(dayNum.ToString(CultureInfo.InvariantCulture), targetType!);
                     return true;
                 }
-                throw new ContractLoweringException($"Only constant DateOnly(year, month, day) or DateOnly.FromDayNumber(...) is supported in '{objCreate.Syntax}'.");
+                if (AllIntParameters(3))
+                {
+                    // new DateOnly(year, month, day) with values only known at run time: each must be in range (ArgumentOutOfRangeException).
+                    result = new SmtTypedTerm(LowerDateArguments(IntArgument(0), IntArgument(1), IntArgument(2), "DateOnly", objCreate.Syntax, loc, gamma), targetType!);
+                    return true;
+                }
+                throw new ContractLoweringException($"Unsupported DateOnly constructor '{objCreate.Syntax}'.");
+
+            case CalendarTypeKind.TimeOnly:
+                if (objCreate.Arguments.Length == 0)
+                {
+                    result = new SmtTypedTerm("0", targetType!);
+                    return true;
+                }
+                if (objCreate.Arguments.Length == 1 && ArgumentFor(objCreate.Arguments, 0).Parameter?.Type.SpecialType == SpecialType.System_Int64)
+                {
+                    var ticks = IntArgument(0);
+                    EmitTimeOnlyRangeObligation(ticks, $"TimeOnly ticks out of range (0 to TimeOnly.MaxValue.Ticks) in '{objCreate.Syntax}'", loc, gamma);
+                    result = new SmtTypedTerm(ticks, targetType!);
+                    return true;
+                }
+                if (objCreate.Arguments.Length is >= 2 and <= 5 && AllIntParameters(objCreate.Arguments.Length))
+                {
+                    var parts = Enumerable.Range(0, objCreate.Arguments.Length).Select(IntArgument).ToArray();
+                    result = new SmtTypedTerm(LowerTimeArguments(parts, "TimeOnly", objCreate.Syntax, loc, gamma), targetType!);
+                    return true;
+                }
+                throw new ContractLoweringException($"Unsupported TimeOnly constructor '{objCreate.Syntax}'.");
 
             case CalendarTypeKind.DateTime:
                 if (objCreate.Arguments.Length == 0)
@@ -286,29 +319,15 @@ internal sealed partial class CfgSsaLowerer
                     result = new SmtTypedTerm(ticks, targetType!);
                     return true;
                 }
-                if (objCreate.Arguments.Length is 3 or 6 &&
-                    TryGetConstantInt(ArgumentFor(objCreate.Arguments, 0).Value, out var dy) &&
-                    TryGetConstantInt(ArgumentFor(objCreate.Arguments, 1).Value, out var dm) &&
-                    TryGetConstantInt(ArgumentFor(objCreate.Arguments, 2).Value, out var dd))
+                if (objCreate.Arguments.Length is 3 or 6 or 7 && AllIntParameters(objCreate.Arguments.Length))
                 {
-                    int hh = 0, mm = 0, ss = 0;
-                    if (objCreate.Arguments.Length == 6 &&
-                        (!TryGetConstantInt(ArgumentFor(objCreate.Arguments, 3).Value, out hh) ||
-                         !TryGetConstantInt(ArgumentFor(objCreate.Arguments, 4).Value, out mm) ||
-                         !TryGetConstantInt(ArgumentFor(objCreate.Arguments, 5).Value, out ss)))
-                    {
-                        throw new ContractLoweringException($"DateTime(y, m, d, h, min, s) requires constant arguments in '{objCreate.Syntax}'.");
-                    }
-                    if (!CalendarArithmetic.TryComputeDayNumber(dy, dm, dd, out var dtDay) ||
-                        hh < 0 || hh > 23 || mm < 0 || mm > 59 || ss < 0 || ss > 59)
-                    {
-                        throw new ContractLoweringException($"Invalid DateTime literal '{objCreate.Syntax}'.");
-                    }
-                    var totalTicks = (long)dtDay * CalendarArithmetic.TicksPerDay +
-                                     hh * CalendarArithmetic.TicksPerHour +
-                                     mm * CalendarArithmetic.TicksPerMinute +
-                                     ss * CalendarArithmetic.TicksPerSecond;
-                    result = new SmtTypedTerm(totalTicks.ToString(CultureInfo.InvariantCulture), targetType!);
+                    // new DateTime(year, month, day[, hour, minute, second[, millisecond]]): constants fold, other values get
+                    // the range obligations of each part (ArgumentOutOfRangeException). A second of 60 is refused too: .NET
+                    // accepts it only on a Windows machine with leap seconds turned on, so the model requires 0..59.
+                    var args = Enumerable.Range(0, objCreate.Arguments.Length).Select(IntArgument).ToArray();
+                    var dayNumber = LowerDateArguments(args[0], args[1], args[2], "DateTime", objCreate.Syntax, loc, gamma);
+                    var timeOfDay = args.Length == 3 ? "0" : LowerTimeArguments(args.Skip(3).ToArray(), "DateTime", objCreate.Syntax, loc, gamma);
+                    result = new SmtTypedTerm(FoldIfConstant($"(+ (* {dayNumber} {CalendarArithmetic.TicksPerDay}) {timeOfDay})"), targetType!);
                     return true;
                 }
                 throw new ContractLoweringException($"Unsupported DateTime constructor '{objCreate.Syntax}'.");
@@ -353,6 +372,31 @@ internal sealed partial class CfgSsaLowerer
                 if (objCreate.Arguments.Length == 0)
                 {
                     result = new SmtTypedTerm("(mk-VerDateTimeOffset 0 0)", targetType!);
+                    return true;
+                }
+                if (objCreate.Arguments.Length == 2 &&
+                    ArgumentFor(objCreate.Arguments, 0).Parameter?.Type.SpecialType == SpecialType.System_Int64 &&
+                    CalendarArithmetic.Classify(ArgumentFor(objCreate.Arguments, 1).Parameter?.Type) == CalendarTypeKind.TimeSpan)
+                {
+                    // new DateTimeOffset(ticks, offset): ticks is the clock time.
+                    var clock = IntArgument(0);
+                    var offset = LowerExpression(ArgumentFor(objCreate.Arguments, 1).Value, gamma, env, emitObligations, inlineDepth).Term;
+                    EmitDateTimeRangeObligation(clock, $"DateTimeOffset clock ticks out of range in '{objCreate.Syntax}'", loc, gamma);
+                    result = new SmtTypedTerm(LowerOffsetDateTime(clock, offset, "DateTimeOffset", objCreate.Syntax, loc, gamma), targetType!);
+                    return true;
+                }
+                if (objCreate.Arguments.Length == 7 &&
+                    objCreate.Arguments.Take(6).All(a => a.Parameter?.Type.SpecialType == SpecialType.System_Int32) &&
+                    CalendarArithmetic.Classify(ArgumentFor(objCreate.Arguments, 6).Parameter?.Type) == CalendarTypeKind.TimeSpan)
+                {
+                    // new DateTimeOffset(year, month, day, hour, minute, second, offset): the clock time is the DateTime of
+                    // the six parts (with its obligations); the offset and the UTC time are checked as for (ticks, offset).
+                    var args = Enumerable.Range(0, 6).Select(IntArgument).ToArray();
+                    var dayNumber = LowerDateArguments(args[0], args[1], args[2], "DateTimeOffset", objCreate.Syntax, loc, gamma);
+                    var timeOfDay = LowerTimeArguments(args.Skip(3).ToArray(), "DateTimeOffset", objCreate.Syntax, loc, gamma);
+                    var offset = LowerExpression(ArgumentFor(objCreate.Arguments, 6).Value, gamma, env, emitObligations, inlineDepth).Term;
+                    var clock = FoldIfConstant($"(+ (* {dayNumber} {CalendarArithmetic.TicksPerDay}) {timeOfDay})");
+                    result = new SmtTypedTerm(LowerOffsetDateTime(clock, offset, "DateTimeOffset", objCreate.Syntax, loc, gamma), targetType!);
                     return true;
                 }
                 throw new ContractLoweringException($"Unsupported DateTimeOffset constructor '{objCreate.Syntax}'.");
@@ -465,9 +509,57 @@ internal sealed partial class CfgSsaLowerer
                     result = new SmtTypedTerm(next, method.ReturnType);
                     return true;
                 }
+                if (method.Name is "AddMonths" or "AddYears" && recvTerm is not null && argValues.Count == 1 && IsInt32Parameter(method, 0))
+                {
+                    result = new SmtTypedTerm(LowerAddMonthsOrYears(recvTerm.Term, _translator.IntTermForIndex(argValues[0]), method.Name, "DateOnly", inv.Syntax, loc, gamma), method.ReturnType);
+                    return true;
+                }
+                if (method.Name == "FromDateTime" && method.IsStatic && argValues.Count == 1 && CalendarArithmetic.Classify(method.Parameters[0].Type) == CalendarTypeKind.DateTime)
+                {
+                    result = new SmtTypedTerm($"(div {argValues[0].Term} {CalendarArithmetic.TicksPerDay})", method.ReturnType);
+                    return true;
+                }
+                if (method.Name == "ToDateTime" && recvTerm is not null && argValues.Count == 1 && CalendarArithmetic.Classify(method.Parameters[0].Type) == CalendarTypeKind.TimeOnly)
+                {
+                    // The DateTime is of kind Unspecified; the model of DateTime has no kind, and nothing it models reads one.
+                    result = new SmtTypedTerm($"(+ (* {recvTerm.Term} {CalendarArithmetic.TicksPerDay}) {argValues[0].Term})", method.ReturnType);
+                    return true;
+                }
+                break;
+
+            case CalendarTypeKind.TimeOnly:
+                if (TryLowerTimeOnlyInvocation(inv, recvTerm, argValues, gamma, env, emitObligations, inlineDepth, loc, out result))
+                {
+                    return true;
+                }
                 break;
 
             case CalendarTypeKind.DateTime:
+                if (method.Name is "AddMonths" or "AddYears" && recvTerm is not null && argValues.Count == 1 && IsInt32Parameter(method, 0))
+                {
+                    var day = $"(div {recvTerm.Term} {CalendarArithmetic.TicksPerDay})";
+                    var newDay = LowerAddMonthsOrYears(day, _translator.IntTermForIndex(argValues[0]), method.Name, "DateTime", inv.Syntax, loc, gamma);
+                    result = new SmtTypedTerm($"(+ (* {newDay} {CalendarArithmetic.TicksPerDay}) (mod {recvTerm.Term} {CalendarArithmetic.TicksPerDay}))", method.ReturnType);
+                    return true;
+                }
+                if (method.IsStatic && method.Name == "IsLeapYear" && argValues.Count == 1 && IsInt32Parameter(method, 0))
+                {
+                    var year = _translator.IntTermForIndex(argValues[0]);
+                    _types.EnsureGregorianFunctions();
+                    EmitSafetyObligation("Precondition", $"DateTime.IsLeapYear year must be 1..9999 in '{inv.Syntax}'", loc, gamma, $"(and (<= 1 {year}) (<= {year} 9999))");
+                    result = new SmtTypedTerm($"(ver-cal-leap {year})", boolType);
+                    return true;
+                }
+                if (method.IsStatic && method.Name == "DaysInMonth" && argValues.Count == 2 && IsInt32Parameter(method, 0) && IsInt32Parameter(method, 1))
+                {
+                    var year = _translator.IntTermForIndex(argValues[0]);
+                    var month = _translator.IntTermForIndex(argValues[1]);
+                    _types.EnsureGregorianFunctions();
+                    EmitSafetyObligation("Precondition", $"DateTime.DaysInMonth month must be 1..12 in '{inv.Syntax}'", loc, gamma, $"(and (<= 1 {month}) (<= {month} 12))");
+                    EmitSafetyObligation("Precondition", $"DateTime.DaysInMonth year must be 1..9999 in '{inv.Syntax}'", loc, gamma, $"(and (<= 1 {year}) (<= {year} 9999))");
+                    result = _translator.ConvertTo(new SmtTypedTerm($"(ver-cal-days-in-month {year} {month})", intType), intType);
+                    return true;
+                }
                 if (recvTerm is not null && argValues.Count == 1)
                 {
                     string? deltaTicks = method.Name switch
@@ -500,6 +592,42 @@ internal sealed partial class CfgSsaLowerer
                 break;
 
             case CalendarTypeKind.DateTimeOffset:
+                if (method.IsStatic && method.Name is "FromUnixTimeSeconds" or "FromUnixTimeMilliseconds" && argValues.Count == 1 &&
+                    method.Parameters[0].Type.SpecialType == SpecialType.System_Int64)
+                {
+                    var seconds = method.Name == "FromUnixTimeSeconds";
+                    var count = _translator.IntTermForIndex(argValues[0]);
+                    var (min, max) = seconds
+                        ? (CalendarArithmetic.UnixSecondsMin, CalendarArithmetic.UnixSecondsMax)
+                        : (CalendarArithmetic.UnixMillisecondsMin, CalendarArithmetic.UnixMillisecondsMax);
+                    EmitSafetyObligation("Overflow", $"DateTimeOffset.{method.Name} argument out of range in '{inv.Syntax}'", loc, gamma,
+                        $"(and (>= {count} {CalendarArithmetic.FormatLongInt(min)}) (<= {count} {max}))");
+                    var unit = seconds ? CalendarArithmetic.TicksPerSecond : CalendarArithmetic.TicksPerMillisecond;
+                    result = new SmtTypedTerm($"(mk-VerDateTimeOffset (+ (* {count} {unit}) {CalendarArithmetic.UnixEpochTicks}) 0)", method.ReturnType);
+                    return true;
+                }
+                if (recvTerm is not null && method.Name is "AddMonths" or "AddYears" && argValues.Count == 1 && IsInt32Parameter(method, 0))
+                {
+                    // The clock time gets the months or years (as DateTime.AddMonths), then the UTC time must stay in range.
+                    var off = $"(dto_offset_ticks {recvTerm.Term})";
+                    var clock = $"(+ (dto_utc_ticks {recvTerm.Term}) {off})";
+                    var day = $"(div {clock} {CalendarArithmetic.TicksPerDay})";
+                    var newDay = LowerAddMonthsOrYears(day, _translator.IntTermForIndex(argValues[0]), method.Name, "DateTimeOffset", inv.Syntax, loc, gamma);
+                    var newUtc = $"(- (+ (* {newDay} {CalendarArithmetic.TicksPerDay}) (mod {clock} {CalendarArithmetic.TicksPerDay})) {off})";
+                    EmitDateTimeRangeObligation(newUtc, $"DateTimeOffset.{method.Name} UTC time out of range in '{inv.Syntax}'", loc, gamma);
+                    result = new SmtTypedTerm($"(mk-VerDateTimeOffset {newUtc} {off})", method.ReturnType);
+                    return true;
+                }
+                if (recvTerm is not null && method.Name == "ToOffset" && argValues.Count == 1 && CalendarArithmetic.Classify(method.Parameters[0].Type) == CalendarTypeKind.TimeSpan)
+                {
+                    // new DateTimeOffset((UtcDateTime + offset).Ticks, offset): the clock time must be a DateTime, and the offset valid.
+                    var utc = $"(dto_utc_ticks {recvTerm.Term})";
+                    var offset = argValues[0].Term;
+                    EmitDateTimeRangeObligation($"(+ {utc} {offset})", $"DateTimeOffset.ToOffset clock time out of range in '{inv.Syntax}'", loc, gamma);
+                    EmitOffsetObligations(offset, "DateTimeOffset.ToOffset", inv.Syntax, loc, gamma);
+                    result = new SmtTypedTerm($"(mk-VerDateTimeOffset {utc} {offset})", method.ReturnType);
+                    return true;
+                }
                 if (recvTerm is not null)
                 {
                     if (method.Name == "ToUnixTimeSeconds" && argValues.Count == 0)
@@ -554,6 +682,7 @@ internal sealed partial class CfgSsaLowerer
                     string? ticksTerm = method.Name switch
                     {
                         "FromTicks" => _translator.IntTermForIndex(argValues[0]),
+                        "FromMicroseconds" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerMicrosecond, TimeSpanFrom, gamma, env, emitObligations, inlineDepth),
                         "FromDays" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerDay, TimeSpanFrom, gamma, env, emitObligations, inlineDepth),
                         "FromHours" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerHour, TimeSpanFrom, gamma, env, emitObligations, inlineDepth),
                         "FromMinutes" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerMinute, TimeSpanFrom, gamma, env, emitObligations, inlineDepth),
@@ -570,8 +699,25 @@ internal sealed partial class CfgSsaLowerer
                     }
                 }
 
+                if (method.IsStatic && method.Name is "FromDays" or "FromHours" or "FromMinutes" or "FromSeconds" or "FromMilliseconds" &&
+                    method.Parameters.Length >= 2 && method.Parameters.All(p => p.Type.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64))
+                {
+                    result = LowerMultiPartTimeSpan(inv, method, argValues, loc, gamma);
+                    return true;
+                }
+
                 if (recvTerm is not null)
                 {
+                    if (method.Name is "Multiply" or "Divide" && argValues.Count == 1 && IsDoubleTerm(argValues[0]))
+                    {
+                        result = LowerTimeSpanScale(recvTerm.Term, argValues[0].Term, method.Name == "Divide", method.ReturnType, gamma, loc);
+                        return true;
+                    }
+                    if (method.Name == "Divide" && argValues.Count == 1 && CalendarArithmetic.Classify(argValues[0].Type) == CalendarTypeKind.TimeSpan)
+                    {
+                        result = LowerTimeSpanQuotient(recvTerm.Term, argValues[0].Term, method.ReturnType);
+                        return true;
+                    }
                     if (method.Name == "Add" && argValues.Count == 1)
                     {
                         var sum = $"(+ {recvTerm.Term} {argValues[0].Term})";
@@ -611,6 +757,241 @@ internal sealed partial class CfgSsaLowerer
         }
 
         return false;
+    }
+
+    private static bool IsInt32Parameter(IMethodSymbol method, int ordinal) =>
+        method.Parameters.Length > ordinal && method.Parameters[ordinal].Type.SpecialType == SpecialType.System_Int32;
+
+    /// <summary>
+    /// <c>AddMonths(k)</c> or <c>AddYears(k)</c> of the day number <paramref name="day"/> (DateOnly, or the date of a DateTime or a
+    /// DateTimeOffset's clock time): the new day number, with the obligation that the new year is 1..9999 (ArgumentOutOfRangeException;
+    /// it also covers .NET's first check, |months| &lt;= 120000 and |years| &lt;= 10000, which cannot pass the year check anyway).
+    /// The day is clamped to the length of the new month: January 31 plus one month is February 28 or 29.
+    /// </summary>
+    private string LowerAddMonthsOrYears(string day, string count, string methodName, string typeName, SyntaxNode syntax, Location loc, string gamma)
+    {
+        _types.EnsureGregorianFunctions();
+        if (!DecomposeDayNumber(day))
+        {
+            // Inside a quantifier: the macros, exact but hard for the solver.
+            var macroYear = methodName == "AddMonths" ? $"(ver-cal-add-months-year {day} {count})" : $"(+ (ver-cal-year {day}) {count})";
+            EmitSafetyObligation("Overflow", $"{typeName}.{methodName} result year out of range (1..9999) in '{syntax}'", loc, gamma,
+                $"(and (<= 1 {macroYear}) (<= {macroYear} 9999))");
+            return methodName == "AddMonths" ? $"(ver-cal-add-months {day} {count})" : $"(ver-cal-add-years {day} {count})";
+        }
+
+        string newYear, newMonth;
+        if (methodName == "AddMonths")
+        {
+            var index = $"(+ (* 12 (ver-cal-y {day})) (- (ver-cal-m {day}) 1) {count})";
+            newYear = $"(div {index} 12)";
+            newMonth = $"(+ (mod {index} 12) 1)";
+        }
+        else
+        {
+            newYear = $"(+ (ver-cal-y {day}) {count})";
+            newMonth = $"(ver-cal-m {day})";
+        }
+
+        EmitSafetyObligation("Overflow", $"{typeName}.{methodName} result year out of range (1..9999) in '{syntax}'", loc, gamma,
+            $"(and (<= 1 {newYear}) (<= {newYear} 9999))");
+        var length = $"(ver-cal-days-in-month {newYear} {newMonth})";
+        var newDay = $"(ite (< {length} (ver-cal-d {day})) {length} (ver-cal-d {day}))";
+        var result = $"(ver-cal-day-number {newYear} {newMonth} {newDay})";
+        StateDateParts(result, newYear, newMonth, newDay, $"(and (<= 1 {newYear}) (<= {newYear} 9999))");
+        return result;
+    }
+
+    /// <summary>
+    /// Ties <c>ver-cal-y</c>, <c>ver-cal-m</c> and <c>ver-cal-d</c> to the day number <paramref name="n"/> (an assertion, once per
+    /// term; see <see cref="CalendarArithmetic.DateDecompositionAxiom"/>). False inside a quantifier or for a term with a bound
+    /// name, where no assertion can mention it: the caller uses the macros then.
+    /// </summary>
+    private bool DecomposeDayNumber(string n)
+    {
+        if (_inQuantifierDepth > 0 || _inSpecQuantifierDepth > 0 || _assertionBinders.Count > 0 || BoundNameToken.IsMatch(n))
+        {
+            return false;
+        }
+
+        _types.EnsureGregorianFunctions();
+        if (_statedFacts.Add("ver-cal-parts " + n))
+        {
+            AddAssertion(CalendarArithmetic.DateDecompositionAxiom(n), "CalendarAxiom", "Gregorian date of a day number", Location.None);
+        }
+
+        return true;
+    }
+
+    /// <summary>The year, month and day of a day number built from them (a constructor, AddMonths, AddYears), stated where the parts form a valid date.</summary>
+    private void StateDateParts(string n, string year, string month, string day, string valid)
+    {
+        if (!DecomposeDayNumber(n))
+        {
+            return;
+        }
+
+        var fact = $"(=> {valid} (and (= (ver-cal-y {n}) {year}) (= (ver-cal-m {n}) {month}) (= (ver-cal-d {n}) {day})))";
+        if (_statedFacts.Add(fact))
+        {
+            AddAssertion(fact, "CalendarAxiom", "Gregorian date of a constructed day number", Location.None);
+        }
+    }
+
+    /// <summary>
+    /// The members of <c>TimeOnly</c>, held as its ticks (0 to one day less a tick). <c>Add</c>, <c>AddHours</c> and
+    /// <c>AddMinutes</c> wrap around midnight; <c>IsBetween</c> includes the start, excludes the end and wraps when the start is
+    /// after the end.
+    /// </summary>
+    private bool TryLowerTimeOnlyInvocation(
+        IInvocationOperation inv,
+        SmtTypedTerm? recvTerm,
+        IReadOnlyList<SmtTypedTerm> argValues,
+        string gamma,
+        BlockEnv env,
+        bool emitObligations,
+        int inlineDepth,
+        Location loc,
+        out SmtTypedTerm result)
+    {
+        result = default!;
+        var method = inv.TargetMethod;
+        var boolType = _compilation.GetSpecialType(SpecialType.System_Boolean);
+        var day = CalendarArithmetic.TicksPerDay;
+
+        if (method.IsStatic)
+        {
+            if (method.Name == "FromTimeSpan" && argValues.Count == 1 && CalendarArithmetic.Classify(method.Parameters[0].Type) == CalendarTypeKind.TimeSpan)
+            {
+                EmitTimeOnlyRangeObligation(argValues[0].Term, $"TimeOnly.FromTimeSpan argument out of range (0 to one day less a tick) in '{inv.Syntax}'", loc, gamma);
+                result = new SmtTypedTerm(argValues[0].Term, method.ReturnType);
+                return true;
+            }
+
+            if (method.Name == "FromDateTime" && argValues.Count == 1 && CalendarArithmetic.Classify(method.Parameters[0].Type) == CalendarTypeKind.DateTime)
+            {
+                result = new SmtTypedTerm($"(mod {argValues[0].Term} {day})", method.ReturnType);
+                return true;
+            }
+
+            return false;
+        }
+
+        if (recvTerm is null)
+        {
+            return false;
+        }
+
+        var t = recvTerm.Term;
+        if (method.Name == "ToTimeSpan" && argValues.Count == 0)
+        {
+            result = new SmtTypedTerm(t, method.ReturnType);
+            return true;
+        }
+
+        if (method.Name == "Add" && argValues.Count == 1 && CalendarArithmetic.Classify(method.Parameters[0].Type) == CalendarTypeKind.TimeSpan)
+        {
+            result = new SmtTypedTerm($"(mod (+ {t} {argValues[0].Term}) {day})", method.ReturnType);
+            return true;
+        }
+
+        if (method.Name is "AddHours" or "AddMinutes" && argValues.Count == 1 && method.Parameters[0].Type.SpecialType == SpecialType.System_Double)
+        {
+            var ticksPerUnit = method.Name == "AddHours" ? CalendarArithmetic.TicksPerHour : CalendarArithmetic.TicksPerMinute;
+            result = new SmtTypedTerm(LowerTimeOnlyAddUnits(t, GetOrderedArgOp(inv, 0), ticksPerUnit, method.Name, gamma, env, emitObligations, inlineDepth), method.ReturnType);
+            return true;
+        }
+
+        if (method.Name == "IsBetween" && argValues.Count == 2)
+        {
+            var start = argValues[0].Term;
+            var end = argValues[1].Term;
+            result = new SmtTypedTerm($"(ite (<= {start} {end}) (and (<= {start} {t}) (< {t} {end})) (or (<= {start} {t}) (< {t} {end})))", boolType);
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// <c>TimeOnly.AddHours(n)</c> and <c>AddMinutes(n)</c>: .NET adds <c>(long)(n * TicksPerUnit)</c> ticks, wrapping around
+    /// midnight. For an integral count the product is exact while |n * TicksPerUnit| &lt;= 2^53, and then so is the model; past
+    /// that the double product rounds, and past the range of a long the conversion differs between runtimes (.NET 8 on x64
+    /// gives long.MinValue, .NET 9 and later saturate), so the model only knows the result is some time of day (an uninterpreted
+    /// function of the time and the count, which is the same within one run). A constant count is computed as .NET does.
+    /// </summary>
+    private string LowerTimeOnlyAddUnits(string time, IOperation argOp, long ticksPerUnit, string methodName, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
+    {
+        var day = CalendarArithmetic.TicksPerDay;
+        if (argOp.ConstantValue.HasValue && argOp.ConstantValue.Value is double d)
+        {
+            if (!CalendarArithmetic.TryConstantTicks(d, ticksPerUnit, dateTimeAdd: false, out var ticks))
+            {
+                throw new ContractLoweringException($"TimeOnly.{methodName}({d.ToString("R", CultureInfo.InvariantCulture)}) is outside the range the calendar model covers: the result differs between runtimes.");
+            }
+
+            return $"(mod (+ {time} {CalendarArithmetic.FormatLongInt(ticks)}) {day})";
+        }
+
+        var inner = argOp;
+        while (inner is IConversionOperation conv && conv.Type?.SpecialType == SpecialType.System_Double && IsExactIntegralType(conv.Operand.Type))
+        {
+            inner = conv.Operand;
+        }
+
+        if (!IsExactIntegralType(inner.Type))
+        {
+            throw new ContractLoweringException(
+                $"TimeOnly.{methodName} offset '{argOp.Syntax}' must be an integral value or exact finite constant (symbolic double offsets can be NaN/Infinity).");
+        }
+
+        var n = _translator.IntTermForIndex(LowerExpression(inner, gamma, env, emitObligations, inlineDepth));
+        var exactLimit = (1L << 53) / ticksPerUnit;
+        var inexact = $"ver-timeonly-{methodName.ToLowerInvariant()}-inexact";
+        if (_declaredCalendarFunctions.Add(inexact))
+        {
+            _decls.Add($"(declare-fun {inexact} (Int Int) Int)");
+        }
+
+        return $"(ite (and (<= (- {exactLimit}) {n}) (<= {n} {exactLimit})) (mod (+ {time} (* {n} {ticksPerUnit})) {day}) (mod ({inexact} {time} {n}) {day}))";
+    }
+
+    private readonly HashSet<string> _declaredCalendarFunctions = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The .NET 9 overloads <c>TimeSpan.FromDays(days, hours, minutes, seconds, milliseconds, microseconds)</c>, <c>FromHours(hours, ...)</c>,
+    /// <c>FromMinutes</c>, <c>FromSeconds</c> and <c>FromMilliseconds(milliseconds, microseconds)</c>: .NET sums the parts as microseconds
+    /// in 128 bits and throws ArgumentOutOfRangeException unless the sum is within +-(long.MaxValue / 10); the ticks are ten times it.
+    /// </summary>
+    private SmtTypedTerm LowerMultiPartTimeSpan(IInvocationOperation inv, IMethodSymbol method, IReadOnlyList<SmtTypedTerm> argValues, Location loc, string gamma)
+    {
+        long[] microsecondsPer = [86_400_000_000L, 3_600_000_000L, 60_000_000L, 1_000_000L, 1_000L, 1L];
+        var first = method.Name switch
+        {
+            "FromDays" => 0,
+            "FromHours" => 1,
+            "FromMinutes" => 2,
+            "FromSeconds" => 3,
+            _ => 4,
+        };
+
+        if (first + argValues.Count > microsecondsPer.Length)
+        {
+            throw new ContractLoweringException($"Unsupported overload '{method.ToDisplayString()}'.");
+        }
+
+        var parts = argValues.Select((a, i) => $"(* {_translator.IntTermForIndex(a)} {microsecondsPer[first + i]})");
+        var total = $"(+ {string.Join(" ", parts)})";
+        EmitSafetyObligation("Overflow", $"TimeSpan.{method.Name} total out of range in '{inv.Syntax}'", loc, gamma,
+            $"(and (>= {total} {CalendarArithmetic.FormatLongInt(CalendarArithmetic.TimeSpanMinMicroseconds)}) (<= {total} {CalendarArithmetic.TimeSpanMaxMicroseconds}))");
+        return new SmtTypedTerm($"(* {total} {CalendarArithmetic.TicksPerMicrosecond})", method.ReturnType);
+    }
+
+    /// <summary><c>t1 / t2</c> and <c>t1.Divide(t2)</c> of two TimeSpans: <c>t1.Ticks / (double)t2.Ticks</c>, a double (a zero divisor gives infinity or NaN).</summary>
+    private SmtTypedTerm LowerTimeSpanQuotient(string dividend, string divisor, ITypeSymbol resultType)
+    {
+        var toDouble = SmtFloat.ToFp(SmtFloat.Double);
+        return new SmtTypedTerm($"(fp.div {SmtFloat.Rne} ({toDouble} {SmtFloat.Rne} (to_real {dividend})) ({toDouble} {SmtFloat.Rne} (to_real {divisor})))", resultType);
     }
 
     private bool TryLowerCalendarBinaryOperator(
@@ -700,6 +1081,20 @@ internal sealed partial class CfgSsaLowerer
         if (lk == CalendarTypeKind.None && rk == CalendarTypeKind.TimeSpan && IsDoubleTerm(left) && kind == BinaryOperatorKind.Multiply)
         {
             result = LowerTimeSpanScale(right.Term, left.Term, divide: false, resultType, gamma, loc);
+            return true;
+        }
+
+        // TimeOnly - TimeOnly: the time from right to left, going forward: always 0 to one day less a tick.
+        if (lk == CalendarTypeKind.TimeOnly && rk == CalendarTypeKind.TimeOnly && kind == BinaryOperatorKind.Subtract)
+        {
+            result = new SmtTypedTerm($"(mod (- {left.Term} {right.Term}) {CalendarArithmetic.TicksPerDay})", resultType);
+            return true;
+        }
+
+        // TimeSpan / TimeSpan: a double.
+        if (lk == CalendarTypeKind.TimeSpan && rk == CalendarTypeKind.TimeSpan && kind == BinaryOperatorKind.Divide)
+        {
+            result = LowerTimeSpanQuotient(left.Term, right.Term, resultType);
             return true;
         }
 
@@ -815,6 +1210,127 @@ internal sealed partial class CfgSsaLowerer
             loc,
             gamma,
             $"(and (>= {ticksTerm} {CalendarArithmetic.DateTimeMinTicks}) (<= {ticksTerm} {CalendarArithmetic.DateTimeMaxTicks}))");
+    }
+
+    private void EmitTimeOnlyRangeObligation(string ticksTerm, string desc, Location loc, string gamma) =>
+        EmitSafetyObligation("Overflow", desc, loc, gamma, $"(and (>= {ticksTerm} 0) (<= {ticksTerm} {CalendarArithmetic.TimeOnlyMaxTicks}))");
+
+    /// <summary>An SMT integer literal (<c>42</c> or <c>(- 42)</c>) as its value, or false for any other term.</summary>
+    private static bool TryParseIntLiteral(string term, out BigInteger value)
+    {
+        value = default;
+        var t = term.Trim();
+        var negative = false;
+        if (t.StartsWith("(- ", StringComparison.Ordinal) && t.EndsWith(")", StringComparison.Ordinal))
+        {
+            negative = true;
+            t = t.Substring(3, t.Length - 4).Trim();
+        }
+
+        if (t.Length == 0 || !t.All(char.IsDigit) || !BigInteger.TryParse(t, NumberStyles.None, CultureInfo.InvariantCulture, out value))
+        {
+            return false;
+        }
+
+        if (negative) value = -value;
+        return true;
+    }
+
+    private static string FormatInt(BigInteger value) => CalendarArithmetic.FormatBigInt(value);
+
+    /// <summary>A sum of products of integer literals (<c>(+ (* a b) c)</c>), folded to one literal; any other term is kept.</summary>
+    private static string FoldIfConstant(string term)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(term, @"^\(\+ \(\* (?<a>\S+) (?<b>\S+)\) (?<c>\S+)\)$");
+        return m.Success && TryParseIntLiteral(m.Groups["a"].Value, out var a) && TryParseIntLiteral(m.Groups["b"].Value, out var b) &&
+               TryParseIntLiteral(m.Groups["c"].Value, out var c)
+            ? FormatInt(a * b + c)
+            : term;
+    }
+
+    /// <summary>
+    /// The day number of <c>new DateOnly(y, m, d)</c> (and of the date of <c>new DateTime(y, m, d, ...)</c>): a literal for a
+    /// valid constant date; otherwise the Gregorian day number, with the obligations that the year is 1..9999, the month 1..12
+    /// and the day within the month (each throws ArgumentOutOfRangeException).
+    /// </summary>
+    private string LowerDateArguments(string year, string month, string day, string typeName, SyntaxNode syntax, Location loc, string gamma)
+    {
+        if (TryParseIntLiteral(year, out var cy) && TryParseIntLiteral(month, out var cm) && TryParseIntLiteral(day, out var cd) &&
+            cy >= 1 && cy <= 9999 && cm >= 1 && cm <= 12 && cd >= 1 && cd <= 31 &&
+            CalendarArithmetic.TryComputeDayNumber((int)cy, (int)cm, (int)cd, out var dayNumber))
+        {
+            return dayNumber.ToString(CultureInfo.InvariantCulture);
+        }
+
+        _types.EnsureGregorianFunctions();
+        var validYear = $"(and (<= 1 {year}) (<= {year} 9999))";
+        var validMonth = $"(and (<= 1 {month}) (<= {month} 12))";
+        var validDay = $"(and (<= 1 {day}) (<= {day} (ver-cal-days-in-month {year} {month})))";
+        EmitSafetyObligation("Precondition", $"{typeName} year must be 1..9999 in '{syntax}'", loc, gamma, validYear);
+        EmitSafetyObligation("Precondition", $"{typeName} month must be 1..12 in '{syntax}'", loc, gamma, validMonth);
+        EmitSafetyObligation("Precondition", $"{typeName} day must be within the month in '{syntax}'", loc, gamma, validDay);
+        var dayNumberTerm = $"(ver-cal-day-number {year} {month} {day})";
+        StateDateParts(dayNumberTerm, year, month, day, $"(and {validYear} {validMonth} {validDay})");
+        return dayNumberTerm;
+    }
+
+    private static readonly (string Name, long TicksPerUnit, int Limit)[] TimeParts =
+    [
+        ("hour", CalendarArithmetic.TicksPerHour, 24),
+        ("minute", CalendarArithmetic.TicksPerMinute, 60),
+        ("second", CalendarArithmetic.TicksPerSecond, 60),
+        ("millisecond", CalendarArithmetic.TicksPerMillisecond, 1000),
+        ("microsecond", CalendarArithmetic.TicksPerMicrosecond, 1000),
+    ];
+
+    /// <summary>
+    /// The ticks of the time of day <c>(hour, minute[, second[, millisecond[, microsecond]]])</c> of a <c>TimeOnly</c>, <c>DateTime</c>
+    /// or <c>DateTimeOffset</c> constructor, with the obligation that each part is in its range (ArgumentOutOfRangeException).
+    /// </summary>
+    private string LowerTimeArguments(string[] parts, string typeName, SyntaxNode syntax, Location loc, string gamma)
+    {
+        var terms = new List<string>();
+        BigInteger constant = 0;
+        var allConstant = true;
+        for (var i = 0; i < parts.Length; i++)
+        {
+            var (name, ticksPerUnit, limit) = TimeParts[i];
+            var part = parts[i];
+            if (TryParseIntLiteral(part, out var c) && c >= 0 && c < limit)
+            {
+                constant += c * ticksPerUnit;
+            }
+            else
+            {
+                allConstant = false;
+                EmitSafetyObligation("Precondition", $"{typeName} {name} must be 0..{limit - 1} in '{syntax}'", loc, gamma, $"(and (<= 0 {part}) (< {part} {limit}))");
+            }
+
+            terms.Add($"(* {part} {ticksPerUnit})");
+        }
+
+        return allConstant ? FormatInt(constant) : $"(+ {string.Join(" ", terms)})";
+    }
+
+    /// <summary>
+    /// A <c>DateTimeOffset</c> built from a clock time in ticks and an offset (a TimeSpan in ticks): the offset must be whole
+    /// minutes (ArgumentException) and within +-14 hours (ArgumentOutOfRangeException), and the UTC time, clock minus offset,
+    /// within the DateTime range (ArgumentOutOfRangeException). The clock's own range is the caller's to check.
+    /// </summary>
+    private string LowerOffsetDateTime(string clock, string offset, string what, SyntaxNode syntax, Location loc, string gamma)
+    {
+        EmitOffsetObligations(offset, what, syntax, loc, gamma);
+        var utc = $"(- {clock} {offset})";
+        EmitDateTimeRangeObligation(utc, $"{what} UTC time (clock time minus offset) out of range in '{syntax}'", loc, gamma);
+        return $"(mk-VerDateTimeOffset {utc} {offset})";
+    }
+
+    private void EmitOffsetObligations(string offset, string what, SyntaxNode syntax, Location loc, string gamma)
+    {
+        EmitSafetyObligation("Precondition", $"{what} offset must be a whole number of minutes in '{syntax}'", loc, gamma,
+            $"(= (mod {offset} {CalendarArithmetic.TicksPerMinute}) 0)");
+        EmitSafetyObligation("Precondition", $"{what} offset must be within -14:00..+14:00 in '{syntax}'", loc, gamma,
+            $"(and (>= {offset} {CalendarArithmetic.FormatLongInt(-CalendarArithmetic.MaxOffsetTicks)}) (<= {offset} {CalendarArithmetic.MaxOffsetTicks}))");
     }
 
     private void EmitTimeSpanRangeObligation(string ticksTerm, string desc, Location loc, string gamma)
