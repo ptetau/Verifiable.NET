@@ -16,7 +16,7 @@ This file is generated from the manifest (`src/Verifiable.Analyzers/Bcl/BclManif
 VERIFIABLE_UPDATE_SNAPSHOTS=1 dotnet test tests/Verifiable.Analyzers.Tests -c Release --filter FullyQualifiedName~BclDocsTests
 ```
 
-The manifest lists 839 members.
+The manifest lists 861 members.
 
 ## System
 
@@ -1115,16 +1115,27 @@ The manifest lists 839 members.
 
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
+| `Clear()` <!-- M:System.Collections.Immutable.ImmutableQueue`1.Clear --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `Dequeue()` <!-- M:System.Collections.Immutable.ImmutableQueue`1.Dequeue --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`NullReferenceException`: the receiver must not be null | none |
 | `Empty` <!-- P:System.Collections.Immutable.ImmutableQueue`1.Empty --> | code and specifications | nothing | none |
-| `IsEmpty` <!-- P:System.Collections.Immutable.ImmutableQueue`1.IsEmpty --> | code only | nothing | none |
+| `Enqueue(T)` <!-- M:System.Collections.Immutable.ImmutableQueue`1.Enqueue(`0) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `IsEmpty` <!-- P:System.Collections.Immutable.ImmutableQueue`1.IsEmpty --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `Peek()` <!-- M:System.Collections.Immutable.ImmutableQueue`1.Peek --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`NullReferenceException`: the receiver must not be null | none |
 
 ### ImmutableSortedDictionary<T1, T2>
 
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
-| `Count` <!-- P:System.Collections.Immutable.ImmutableSortedDictionary`2.Count --> | code only | nothing | none |
+| `Add(T1, T2)` <!-- M:System.Collections.Immutable.ImmutableSortedDictionary`2.Add(`0,`1) --> | code and specifications | `ArgumentException`: the key must not already be in the dictionary<br>`NullReferenceException`: the receiver must not be null | none |
+| `Clear()` <!-- M:System.Collections.Immutable.ImmutableSortedDictionary`2.Clear --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `ContainsKey(T1)` <!-- M:System.Collections.Immutable.ImmutableSortedDictionary`2.ContainsKey(`0) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `Count` <!-- P:System.Collections.Immutable.ImmutableSortedDictionary`2.Count --> | code and specifications | nothing | none |
 | `Empty` <!-- F:System.Collections.Immutable.ImmutableSortedDictionary`2.Empty --> | code and specifications | nothing | none |
-| `IsEmpty` <!-- P:System.Collections.Immutable.ImmutableSortedDictionary`2.IsEmpty --> | code only | nothing | none |
+| `IsEmpty` <!-- P:System.Collections.Immutable.ImmutableSortedDictionary`2.IsEmpty --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `Remove(T1)` <!-- M:System.Collections.Immutable.ImmutableSortedDictionary`2.Remove(`0) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `SetItem(T1, T2)` <!-- M:System.Collections.Immutable.ImmutableSortedDictionary`2.SetItem(`0,`1) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `TryGetValue(T1, out T2)` <!-- M:System.Collections.Immutable.ImmutableSortedDictionary`2.TryGetValue(`0,`1@) --> | code only | `NullReferenceException`: the receiver must not be null | The out argument must be a local variable or discard |
+| `this[T1]` <!-- P:System.Collections.Immutable.ImmutableSortedDictionary`2.Item(`0) --> | code and specifications | `KeyNotFoundException`: the key must be in the dictionary | none |
 
 ### ImmutableSortedDictionary<T1, T2>.Builder
 
@@ -1136,9 +1147,16 @@ The manifest lists 839 members.
 
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
-| `Count` <!-- P:System.Collections.Immutable.ImmutableSortedSet`1.Count --> | code only | nothing | none |
+| `Add(T)` <!-- M:System.Collections.Immutable.ImmutableSortedSet`1.Add(`0) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `Clear()` <!-- M:System.Collections.Immutable.ImmutableSortedSet`1.Clear --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `Contains(T)` <!-- M:System.Collections.Immutable.ImmutableSortedSet`1.Contains(`0) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `Count` <!-- P:System.Collections.Immutable.ImmutableSortedSet`1.Count --> | code and specifications | nothing | none |
 | `Empty` <!-- F:System.Collections.Immutable.ImmutableSortedSet`1.Empty --> | code and specifications | nothing | none |
-| `IsEmpty` <!-- P:System.Collections.Immutable.ImmutableSortedSet`1.IsEmpty --> | code only | nothing | none |
+| `IsEmpty` <!-- P:System.Collections.Immutable.ImmutableSortedSet`1.IsEmpty --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `Max` <!-- P:System.Collections.Immutable.ImmutableSortedSet`1.Max --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `Min` <!-- P:System.Collections.Immutable.ImmutableSortedSet`1.Min --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `Remove(T)` <!-- M:System.Collections.Immutable.ImmutableSortedSet`1.Remove(`0) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `TryGetValue(T, out T)` <!-- M:System.Collections.Immutable.ImmutableSortedSet`1.TryGetValue(`0,`0@) --> | code only | `NullReferenceException`: the receiver must not be null | The out argument must be a local variable or discard |
 
 ### ImmutableSortedSet<T>.Builder
 
@@ -1150,8 +1168,12 @@ The manifest lists 839 members.
 
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
+| `Clear()` <!-- M:System.Collections.Immutable.ImmutableStack`1.Clear --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
 | `Empty` <!-- P:System.Collections.Immutable.ImmutableStack`1.Empty --> | code and specifications | nothing | none |
-| `IsEmpty` <!-- P:System.Collections.Immutable.ImmutableStack`1.IsEmpty --> | code only | nothing | none |
+| `IsEmpty` <!-- P:System.Collections.Immutable.ImmutableStack`1.IsEmpty --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `Peek()` <!-- M:System.Collections.Immutable.ImmutableStack`1.Peek --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`NullReferenceException`: the receiver must not be null | none |
+| `Pop()` <!-- M:System.Collections.Immutable.ImmutableStack`1.Pop --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`NullReferenceException`: the receiver must not be null | none |
+| `Push(T)` <!-- M:System.Collections.Immutable.ImmutableStack`1.Push(`0) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
 
 ## System.Linq
 

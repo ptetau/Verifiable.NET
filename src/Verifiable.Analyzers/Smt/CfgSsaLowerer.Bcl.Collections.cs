@@ -136,7 +136,7 @@ internal sealed partial class CfgSsaLowerer
     {
         result = default!;
         if (BclRegistry.TryResolve(inv.TargetMethod, out var entry, out var handler) &&
-            entry.Model is BclModel.ImmutableDictionaryOperation or BclModel.ImmutableSetOperation or BclModel.ImmutableSequenceUpdate)
+            entry.Model is BclModel.ImmutableDictionaryOperation or BclModel.ImmutableSetOperation or BclModel.ImmutableSequenceUpdate or BclModel.ImmutableStackQueue)
         {
             var site = new BclSite
             {
@@ -212,6 +212,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         if (method.Name != "get_Count") ThrowIfKeyEqualityUnmodeled(kType!, $"'{inv.Syntax}'");
+        ThrowIfOrderUnmodeled(recvTerm.Type, kType!, $"'{inv.Syntax}'");
         if (method.Name == "ContainsKey" && argValues.Count == 1)
         {
             var k = _translator.ConvertTo(argValues[0], kType!);
@@ -423,6 +424,16 @@ internal sealed partial class CfgSsaLowerer
         result = default!;
         if (site.Invocation is not { } inv)
         {
+            if (site.Member is IPropertySymbol { Name: "Min" or "Max" } extreme &&
+                _types.TryGetSetInfo(site.Receiver!.Type, out _, out var sortedId, out var sortedElem))
+            {
+                // #202: the least or greatest member of an ImmutableSortedSet, or default(T) when it is empty.
+                var what = $"'{extreme.Name}' of '{site.Receiver.Type.ToDisplayString()}'";
+                ThrowIfOrderUnmodeled(site.Receiver.Type, sortedElem!, what);
+                result = SortedSetExtreme(site.Receiver, sortedId, sortedElem!, extreme.Name == "Max", what, site.Location);
+                return true;
+            }
+
             return site.Member is IPropertySymbol prop &&
                    (TryReadEmptiness(site.Receiver!, prop.Name, out result) || TryReadModelledMember(site.Receiver!, prop.Name, site.Gamma, out result));
         }
@@ -436,6 +447,16 @@ internal sealed partial class CfgSsaLowerer
         }
 
         if (method.Name != "get_Count") ThrowIfKeyEqualityUnmodeled(setElemType!, $"'{inv.Syntax}'");
+        ThrowIfOrderUnmodeled(recvTerm.Type, setElemType!, $"'{inv.Syntax}'");
+        if (method.Name == "TryGetValue" && argValues.Count == 2 && method.Parameters[1].RefKind == RefKind.Out && IsSortedCollection(recvTerm.Type))
+        {
+            // #202: ImmutableSortedSet.TryGetValue(v, out actual): whether v is a member; actual is v either way (for an exact order the
+            // member equal to v is v).
+            var v = _translator.ConvertTo(argValues[0], setElemType!);
+            BindOutArgument(inv, 1, BindSsaValue("sortedTryGet", v), site.Env);
+            result = new SmtTypedTerm($"(select (set_has_{setId} {recvTerm.Term}) {v.Term})", _compilation.GetSpecialType(SpecialType.System_Boolean));
+            return true;
+        }
         if (method.Name == "Contains" && argValues.Count == 1)
         {
             var v = _translator.ConvertTo(argValues[0], setElemType!);
@@ -499,6 +520,7 @@ internal sealed partial class CfgSsaLowerer
         if (_types.TryGetDictionaryInfo(recv.Type, out _, out var dictId, out var kType, out var vType))
         {
             ThrowIfKeyEqualityUnmodeled(kType!, $"The indexer '{syntax}'");
+            ThrowIfOrderUnmodeled(recv.Type, kType!, $"The indexer '{syntax}'");
             var kConv = _translator.ConvertTo(arg, kType!);
             EmitDictionaryKeyNonNullObligation(kConv, $"Dictionary key must be non-null for indexer '{syntax}'", loc, gamma, emitObligations);
             if (ChecksThrowingOperations(emitObligations))

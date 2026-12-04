@@ -104,6 +104,7 @@ internal static class BclRegistry
         [BclModel.ImmutableSetOperation] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerImmutableSetMember(s, out r),
         [BclModel.ImmutableSequenceOperation] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerImmutableSequenceOperationMember(s, out r),
         [BclModel.ImmutableSetAlgebra] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerImmutableSetAlgebraMember(s, out r),
+        [BclModel.ImmutableStackQueue] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerImmutableStackQueueMember(s, out r),
         [BclModel.LinqQuery] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerLinqQueryMember(s, out r),
     };
 
@@ -1247,7 +1248,7 @@ internal sealed partial class CfgSsaLowerer
         result = default!;
         if (!BclRegistry.TryResolve(prop, out var entry, out var handler) ||
             entry.Model is not (BclModel.StringLength or BclModel.CalendarProperty or BclModel.ImmutableSequenceProperty or BclModel.ImmutableDictionaryOperation or
-                BclModel.ImmutableSetOperation or BclModel.NullableOperation or BclModel.Opaque))
+                BclModel.ImmutableSetOperation or BclModel.ImmutableStackQueue or BclModel.NullableOperation or BclModel.Opaque))
         {
             return false;
         }

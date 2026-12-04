@@ -162,6 +162,8 @@ internal enum BclModel
     ImmutableSequenceOperation,
     /// <summary><c>Union</c>, <c>Intersect</c>, <c>Except</c>, <c>SymmetricExcept</c> and the set comparisons of <c>ImmutableHashSet</c>, and <c>SetItems</c>, <c>RemoveRange</c> of <c>ImmutableDictionary</c> (<c>LowerImmutableSetAlgebraMember</c>, <c>Smt/CfgSsaLowerer.SetAlgebra.cs</c>).</summary>
     ImmutableSetAlgebra,
+    /// <summary><c>Push</c>, <c>Pop</c>, <c>Peek</c>, <c>Enqueue</c>, <c>Dequeue</c>, <c>Clear</c>, <c>IsEmpty</c> of <c>ImmutableStack</c> and <c>ImmutableQueue</c> (<c>LowerImmutableStackQueueMember</c>, <c>Smt/CfgSsaLowerer.StackQueueSorted.cs</c>).</summary>
+    ImmutableStackQueue,
 
     // ---- LINQ
     /// <summary><c>Any</c>, <c>All</c>, <c>Count</c>, <c>Select</c>, <c>Where</c> over immutable sequences (<c>TryLowerLinqInvocation</c>, <c>Smt/CfgSsaLowerer.ImmutableQueries.cs</c>).</summary>

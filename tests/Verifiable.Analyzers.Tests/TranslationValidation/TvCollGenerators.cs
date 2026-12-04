@@ -245,7 +245,16 @@ internal static class TvCollGenerators
             (from c in CollOf(TvCollKind.Dict, s, depth)
              from k in Idx(s)
              from n in Gen.Int32().Between(0, 999999)
-             select (TvExpr)new TvDictTryGet(c, k, $"t{n}"), 2)
+             select (TvExpr)new TvDictTryGet(c, k, $"t{n}"), 2),
+            (from queue in Gen.Boolean()
+             from n in Gen.Int32().Between(0, 3)
+             from pushes in Gen.Choose((Leaf(s).Select(e => (TvExpr?)e), 3), (Gen.Constant((TvExpr?)null), 2)).ListOf().WithCount(n)
+             from readEmpty in Gen.Boolean()
+             select (TvExpr)new TvStackQueue(queue, pushes.ToImmutableArray(), readEmpty), 1),
+            (from n in Gen.Int32().Between(0, 3)
+             from steps in (from add in Gen.Choose((Gen.Constant(true), 3), (Gen.Constant(false), 1)) from item in Leaf(s) select (add, item)).ListOf().WithCount(n)
+             from terminal in Gen.Element(new[] { "Min", "Max", "Count" })
+             select (TvExpr)new TvSortedSet(steps.ToImmutableArray(), terminal), 1)
         };
         if (depth > 0)
         {

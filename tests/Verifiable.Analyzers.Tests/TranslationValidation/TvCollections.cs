@@ -124,6 +124,37 @@ public sealed record TvDictTryGet(TvColl Source, TvExpr Key, string Name) : TvEx
     public override string Render(TvType t) => $"({Source.Render()}.TryGetValue({Key.Render(t)}, out var {Name}) ? {Name} : (-9))";
 }
 
+/// <summary>
+/// A stack or a queue built from <c>Empty</c> by <c>Push</c>/<c>Pop</c> (<c>Enqueue</c>/<c>Dequeue</c>), then read: <c>Peek()</c>, or
+/// <c>IsEmpty</c> as 1 or 0 (#202). A pop of an empty one throws.
+/// </summary>
+public sealed record TvStackQueue(bool Queue, ImmutableArray<TvExpr?> Pushes, bool ReadEmpty) : TvExpr
+{
+    public override string Render(TvType t)
+    {
+        var sb = new StringBuilder(Queue ? "ImmutableQueue<int>.Empty" : "ImmutableStack<int>.Empty");
+        foreach (var p in Pushes)
+        {
+            sb.Append(p is null ? (Queue ? ".Dequeue()" : ".Pop()") : $".{(Queue ? "Enqueue" : "Push")}({p.Render(t)})");
+        }
+
+        return ReadEmpty ? $"({sb}.IsEmpty ? 1 : 0)" : $"{sb}.Peek()";
+    }
+
+    public bool Equals(TvStackQueue? other) => other is not null && Queue == other.Queue && ReadEmpty == other.ReadEmpty && Pushes.SequenceEqual(other.Pushes);
+    public override int GetHashCode() => HashCode.Combine(Queue, ReadEmpty, Pushes.Length);
+}
+
+/// <summary>An <c>ImmutableSortedSet&lt;int&gt;</c> built from <c>Empty</c> by <c>Add</c> and <c>Remove</c>, then <c>Min</c>, <c>Max</c> or <c>Count</c> (#202).</summary>
+public sealed record TvSortedSet(ImmutableArray<(bool Add, TvExpr Item)> Steps, string Terminal) : TvExpr
+{
+    public override string Render(TvType t) =>
+        "ImmutableSortedSet<int>.Empty" + string.Concat(Steps.Select(s => $".{(s.Add ? "Add" : "Remove")}({s.Item.Render(t)})")) + "." + Terminal;
+
+    public bool Equals(TvSortedSet? other) => other is not null && Terminal == other.Terminal && Steps.SequenceEqual(other.Steps);
+    public override int GetHashCode() => HashCode.Combine(Terminal, Steps.Length);
+}
+
 /// <summary><c>c.IndexOf(a)</c> or <c>c.LastIndexOf(a)</c> on an array or a list (#202).</summary>
 public sealed record TvCollSearch(TvColl Source, string Op, TvExpr Item) : TvExpr
 {

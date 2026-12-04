@@ -172,6 +172,49 @@ internal static partial class BclManifest
         E("M:System.Collections.Immutable.ImmutableHashSet`1.SetEquals(System.Collections.Generic.IEnumerable{`0})", BclModel.ImmutableSetAlgebra, gate: BclTrust.CollectionArgumentGate, throws: [
             T(Ane, Pre, "ImmutableHashSet<int>? o = null; _ = ImmutableHashSet<int>.Empty.SetEquals(o);"),
             T(Nre, Pre, "ImmutableHashSet<int>? h = null; _ = h.SetEquals(ImmutableHashSet<int>.Empty);")]),
+
+        // #202, part 3: stacks and queues, and the sorted collections (keys of an integer type, char, bool or an enum only: VER101 for
+        // any other, whose Comparer<T>.Default the model does not hold, a string's being culture-sensitive).
+        E("P:System.Collections.Immutable.ImmutableStack`1.IsEmpty", BclModel.ImmutableStackQueue, throws: [T(Nre, Pre, "ImmutableStack<int>? s = null; _ = s.IsEmpty;")]),
+        E("M:System.Collections.Immutable.ImmutableStack`1.Push(`0)", BclModel.ImmutableStackQueue, throws: [T(Nre, Pre, "ImmutableStack<int>? s = null; _ = s.Push(1);")]),
+        E("M:System.Collections.Immutable.ImmutableStack`1.Pop", BclModel.ImmutableStackQueue, throws: [
+            T(Ioe, Bounds, "_ = ImmutableStack<int>.Empty.Pop();"),
+            T(Nre, Pre, "ImmutableStack<int>? s = null; _ = s.Pop();")]),
+        E("M:System.Collections.Immutable.ImmutableStack`1.Peek", BclModel.ImmutableStackQueue, throws: [
+            T(Ioe, Bounds, "_ = ImmutableStack<int>.Empty.Peek();"),
+            T(Nre, Pre, "ImmutableStack<int>? s = null; _ = s.Peek();")]),
+        E("M:System.Collections.Immutable.ImmutableStack`1.Clear", BclModel.ImmutableStackQueue, throws: [T(Nre, Pre, "ImmutableStack<int>? s = null; _ = s.Clear();")]),
+        E("P:System.Collections.Immutable.ImmutableQueue`1.IsEmpty", BclModel.ImmutableStackQueue, throws: [T(Nre, Pre, "ImmutableQueue<int>? q = null; _ = q.IsEmpty;")]),
+        E("M:System.Collections.Immutable.ImmutableQueue`1.Enqueue(`0)", BclModel.ImmutableStackQueue, throws: [T(Nre, Pre, "ImmutableQueue<int>? q = null; _ = q.Enqueue(1);")]),
+        E("M:System.Collections.Immutable.ImmutableQueue`1.Dequeue", BclModel.ImmutableStackQueue, throws: [
+            T(Ioe, Bounds, "_ = ImmutableQueue<int>.Empty.Dequeue();"),
+            T(Nre, Pre, "ImmutableQueue<int>? q = null; _ = q.Dequeue();")]),
+        E("M:System.Collections.Immutable.ImmutableQueue`1.Peek", BclModel.ImmutableStackQueue, throws: [
+            T(Ioe, Bounds, "_ = ImmutableQueue<int>.Empty.Peek();"),
+            T(Nre, Pre, "ImmutableQueue<int>? q = null; _ = q.Peek();")]),
+        E("M:System.Collections.Immutable.ImmutableQueue`1.Clear", BclModel.ImmutableStackQueue, throws: [T(Nre, Pre, "ImmutableQueue<int>? q = null; _ = q.Clear();")]),
+        E("P:System.Collections.Immutable.ImmutableSortedSet`1.Count", BclModel.ImmutableSetOperation),
+        E("P:System.Collections.Immutable.ImmutableSortedSet`1.IsEmpty", BclModel.ImmutableSetOperation, throws: [T(Nre, Pre, "ImmutableSortedSet<int>? s = null; _ = s.IsEmpty;")]),
+        E("P:System.Collections.Immutable.ImmutableSortedSet`1.Min", BclModel.ImmutableSetOperation, throws: [T(Nre, Pre, "ImmutableSortedSet<int>? s = null; _ = s.Min;")]),
+        E("P:System.Collections.Immutable.ImmutableSortedSet`1.Max", BclModel.ImmutableSetOperation, throws: [T(Nre, Pre, "ImmutableSortedSet<int>? s = null; _ = s.Max;")]),
+        E("M:System.Collections.Immutable.ImmutableSortedSet`1.Contains(`0)", BclModel.ImmutableSetOperation, throws: [T(Nre, Pre, "ImmutableSortedSet<int>? s = null; _ = s.Contains(1);")]),
+        E("M:System.Collections.Immutable.ImmutableSortedSet`1.Add(`0)", BclModel.ImmutableSetOperation, throws: [T(Nre, Pre, "ImmutableSortedSet<int>? s = null; _ = s.Add(1);")]),
+        E("M:System.Collections.Immutable.ImmutableSortedSet`1.Remove(`0)", BclModel.ImmutableSetOperation, throws: [T(Nre, Pre, "ImmutableSortedSet<int>? s = null; _ = s.Remove(1);")]),
+        E("M:System.Collections.Immutable.ImmutableSortedSet`1.Clear", BclModel.ImmutableSetOperation, throws: [T(Nre, Pre, "ImmutableSortedSet<int>? s = null; _ = s.Clear();")]),
+        E("M:System.Collections.Immutable.ImmutableSortedSet`1.TryGetValue(`0,`0@)", BclModel.ImmutableSetOperation, BclUse.Code, gate: BclTrust.OutLocalGate, throws: [
+            T(Nre, Pre, "ImmutableSortedSet<int>? s = null; _ = s.TryGetValue(1, out var v);")]),
+        E("P:System.Collections.Immutable.ImmutableSortedDictionary`2.Count", BclModel.ImmutableDictionaryOperation),
+        E("P:System.Collections.Immutable.ImmutableSortedDictionary`2.IsEmpty", BclModel.ImmutableDictionaryOperation, throws: [T(Nre, Pre, "ImmutableSortedDictionary<int, int>? d = null; _ = d.IsEmpty;")]),
+        E("P:System.Collections.Immutable.ImmutableSortedDictionary`2.Item(`0)", BclModel.ImmutableIndexer, throws: [T(Knf, Bounds, "var d = ImmutableSortedDictionary<int, int>.Empty; _ = d[1];")]),
+        E("M:System.Collections.Immutable.ImmutableSortedDictionary`2.ContainsKey(`0)", BclModel.ImmutableDictionaryOperation, throws: [T(Nre, Pre, "ImmutableSortedDictionary<int, int>? d = null; _ = d.ContainsKey(1);")]),
+        E("M:System.Collections.Immutable.ImmutableSortedDictionary`2.Add(`0,`1)", BclModel.ImmutableDictionaryOperation, throws: [
+            T(Ae, Bounds, "var d = ImmutableSortedDictionary<int, int>.Empty.Add(1, 1); _ = d.Add(1, 2);"),
+            T(Nre, Pre, "ImmutableSortedDictionary<int, int>? d = null; _ = d.Add(1, 1);")]),
+        E("M:System.Collections.Immutable.ImmutableSortedDictionary`2.SetItem(`0,`1)", BclModel.ImmutableDictionaryOperation, throws: [T(Nre, Pre, "ImmutableSortedDictionary<int, int>? d = null; _ = d.SetItem(1, 1);")]),
+        E("M:System.Collections.Immutable.ImmutableSortedDictionary`2.Remove(`0)", BclModel.ImmutableDictionaryOperation, throws: [T(Nre, Pre, "ImmutableSortedDictionary<int, int>? d = null; _ = d.Remove(1);")]),
+        E("M:System.Collections.Immutable.ImmutableSortedDictionary`2.Clear", BclModel.ImmutableDictionaryOperation, throws: [T(Nre, Pre, "ImmutableSortedDictionary<int, int>? d = null; _ = d.Clear();")]),
+        E("M:System.Collections.Immutable.ImmutableSortedDictionary`2.TryGetValue(`0,`1@)", BclModel.ImmutableDictionaryOperation, BclUse.Code, gate: BclTrust.OutLocalGate, throws: [
+            T(Nre, Pre, "ImmutableSortedDictionary<int, int>? d = null; _ = d.TryGetValue(1, out var v);")]),
     ]);
 
     // LINQ over immutable sequences

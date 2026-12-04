@@ -4507,6 +4507,10 @@ internal sealed partial class CfgSsaLowerer
                 }
             }
         }
+        else if (_types.TryGetStackQueueInfo(value.Type, out _, out var sqId, out _, out _))
+        {
+            AddAssertion($"(>= (sq_count_{sqId} {value.Term}) 0)", "CollectionAxiom", $"{value.Type.Name} size >= 0", loc);
+        }
         else if (_types.TryGetSetInfo(value.Type, out _, out var setId, out var setElem))
         {
             var eSort = _types.GetSort(setElem!);

@@ -25,14 +25,8 @@ internal static partial class BclManifest
         E("P:System.Collections.Immutable.ImmutableHashSet`1.Builder.Count", BclModel.Opaque, BclUse.Code),
         E("P:System.Collections.Immutable.ImmutableList`1.Builder.Count", BclModel.Opaque, BclUse.Code),
         E("P:System.Collections.Immutable.ImmutableList`1.Enumerator.Current", BclModel.Opaque, BclUse.Code),
-        E("P:System.Collections.Immutable.ImmutableQueue`1.IsEmpty", BclModel.Opaque, BclUse.Code),
         E("P:System.Collections.Immutable.ImmutableSortedDictionary`2.Builder.Count", BclModel.Opaque, BclUse.Code),
-        E("P:System.Collections.Immutable.ImmutableSortedDictionary`2.Count", BclModel.Opaque, BclUse.Code),
-        E("P:System.Collections.Immutable.ImmutableSortedDictionary`2.IsEmpty", BclModel.Opaque, BclUse.Code),
         E("P:System.Collections.Immutable.ImmutableSortedSet`1.Builder.Count", BclModel.Opaque, BclUse.Code),
-        E("P:System.Collections.Immutable.ImmutableSortedSet`1.Count", BclModel.Opaque, BclUse.Code),
-        E("P:System.Collections.Immutable.ImmutableSortedSet`1.IsEmpty", BclModel.Opaque, BclUse.Code),
-        E("P:System.Collections.Immutable.ImmutableStack`1.IsEmpty", BclModel.Opaque, BclUse.Code),
         E("P:System.Linq.IGrouping`2.Key", BclModel.Opaque, BclUse.Code),
     ]);
 

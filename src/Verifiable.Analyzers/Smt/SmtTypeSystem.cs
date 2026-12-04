@@ -40,6 +40,7 @@ internal sealed class SmtTypeSystem
     private readonly Dictionary<ITypeSymbol, (string SortName, ITypeSymbol ElemType, bool IsImmutableArray)> _seqTypes = new(SymbolEqualityComparer.Default);
     private readonly Dictionary<ITypeSymbol, (string SortName, ITypeSymbol ElemType)> _setTypes = new(SymbolEqualityComparer.Default);
     private readonly Dictionary<ITypeSymbol, (string SortName, ITypeSymbol InnerType)> _optTypes = new(SymbolEqualityComparer.Default);
+    private readonly Dictionary<ITypeSymbol, (string SortName, ITypeSymbol ElemType, bool IsQueue)> _stackQueueTypes = new(SymbolEqualityComparer.Default);
     private readonly HashSet<ITypeSymbol> _inProgress = new(SymbolEqualityComparer.Default);
     private readonly HashSet<string> _defaultInProgress = new(StringComparer.Ordinal);
     private readonly List<string> _declarations = new();
@@ -136,7 +137,7 @@ internal sealed class SmtTypeSystem
         if (type is INamedTypeSymbol colNamed && colNamed.IsGenericType)
         {
             var orig = colNamed.OriginalDefinition.ToDisplayString();
-            if (orig == "System.Collections.Immutable.ImmutableDictionary<TKey, TValue>")
+            if (orig is "System.Collections.Immutable.ImmutableDictionary<TKey, TValue>" or "System.Collections.Immutable.ImmutableSortedDictionary<TKey, TValue>")
             {
                 var k = colNamed.TypeArguments[0];
                 var v = colNamed.TypeArguments[1];
@@ -182,7 +183,9 @@ internal sealed class SmtTypeSystem
                 return seqSort;
             }
 
-            if (orig == "System.Collections.Immutable.ImmutableHashSet<T>")
+            // An ImmutableSortedSet<T> is a set too (#202); its members that compare items are modelled only where Comparer<T>.Default
+            // is exact (the integer types), see CfgSsaLowerer.ThrowIfOrderUnmodeled.
+            if (orig is "System.Collections.Immutable.ImmutableHashSet<T>" or "System.Collections.Immutable.ImmutableSortedSet<T>")
             {
                 var elem = colNamed.TypeArguments[0];
                 var eSort = GetSort(elem);
@@ -193,6 +196,21 @@ internal sealed class SmtTypeSystem
                 _declarations.Add($"(declare-datatype {setSort} ((mk-{setSort} (set_has_{id} (Array {eSort} Bool)) (set_count_{id} Int) (set_id_{id} Int))))");
                 return setSort;
             }
+        }
+
+        // An ImmutableStack<T> or ImmutableQueue<T> (#202): its items and their number. A stack's top is the last item, a queue's
+        // front the first. It has no identity: == on it is refused (StructuralModel).
+        if (type is INamedTypeSymbol sqNamed && sqNamed.IsGenericType &&
+            sqNamed.OriginalDefinition.ToDisplayString() is "System.Collections.Immutable.ImmutableStack<T>" or "System.Collections.Immutable.ImmutableQueue<T>")
+        {
+            var elem = sqNamed.TypeArguments[0];
+            var eSort = GetSort(elem);
+            var id = ++_typeCounter;
+            var sqSort = $"Sq_{id}";
+            Cache(type, sqSort);
+            _stackQueueTypes[type] = (sqSort, elem, sqNamed.Name == "ImmutableQueue");
+            _declarations.Add($"(declare-datatype {sqSort} ((mk-{sqSort} (sq_elems_{id} (Array Int {eSort})) (sq_count_{id} Int))))");
+            return sqSort;
         }
 
         // A delegate is opaque code: its Method/Target fields lead back to delegate types, so it is never unfolded.
@@ -343,6 +361,26 @@ internal sealed class SmtTypeSystem
         return false;
     }
 
+    /// <summary>An <c>ImmutableStack&lt;T&gt;</c> or <c>ImmutableQueue&lt;T&gt;</c> (#202).</summary>
+    public bool TryGetStackQueueInfo(ITypeSymbol type, out string sortName, out int id, out ITypeSymbol? elemType, out bool isQueue)
+    {
+        var sort = GetSort(type);
+        if (_stackQueueTypes.TryGetValue(type, out var entry))
+        {
+            sortName = entry.SortName;
+            id = int.Parse(sortName.Substring("Sq_".Length));
+            elemType = entry.ElemType;
+            isQueue = entry.IsQueue;
+            return true;
+        }
+
+        sortName = sort;
+        id = 0;
+        elemType = null;
+        isQueue = false;
+        return false;
+    }
+
     public bool TryGetNullableInfo(ITypeSymbol type, out string sortName, out int id, out ITypeSymbol? innerType)
     {
         var sort = GetSort(type);
@@ -434,6 +472,11 @@ internal sealed class SmtTypeSystem
         {
             var eSort = GetSort(setElem!);
             return $"(mk-{setSort} ((as const (Array {eSort} Bool)) false) 0 {EmptyIdentity})";
+        }
+
+        if (TryGetStackQueueInfo(type, out var sqSort, out _, out var sqElem, out _))
+        {
+            return $"(mk-{sqSort} ((as const (Array Int {GetSort(sqElem!)})) {GetDefaultTerm(sqElem!)}) 0)";
         }
 
         if (_compositesBySort.TryGetValue(sort, out var comp))
