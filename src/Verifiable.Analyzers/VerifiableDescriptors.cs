@@ -501,7 +501,7 @@ internal static class VerifiableDescriptors
             "VER006_CultureSensitiveParse" => (
                 $"Call `{subject}` is culture-sensitive or may throw on invalid input, so it cannot be called inside a `[Verifiable]` cage.",
                 "Locale-dependent parsing behaves differently across machines and throws exceptions on malformed strings.",
-                "Validate and parse untrusted strings at an `[InboundPort]` boundary (or with `TryParse(..., CultureInfo.InvariantCulture)` in an `[Unverifiable]` shell) before passing typed values into verified code."),
+                "Verified code may call the integer `TryParse(s, CultureInfo.InvariantCulture, out var v)` (optionally with `NumberStyles.Integer`) and `bool.TryParse(s, out var v)`. Parse anything else at an `[InboundPort]` boundary or in an `[Unverifiable]` shell before passing typed values into verified code."),
             "VER006_Reflection" => (
                 $"Reflection call `{subject}` crosses out of the verified closed world.",
                 "Reflection inspects and invokes arbitrary runtime metadata that Z3 cannot reason about statically.",

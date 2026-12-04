@@ -43,6 +43,11 @@ internal static class TypeRefHelper
                 case '\r': sb.Append("\\r"); break;
                 case '\n': sb.Append("\\n"); break;
                 case '\t': sb.Append("\\t"); break;
+                // Other control chars, and U+0085, U+2028 and U+2029, which C# reads as line breaks: a raw one in a literal is
+                // "Newline in constant" in the generated source (#201: a contract that pins "true\u0085").
+                case var c when c < ' ' || c == '\u007F' || c == '\u0085' || c == '\u2028' || c == '\u2029':
+                    sb.Append("\\u").Append(((int)c).ToString("X4", System.Globalization.CultureInfo.InvariantCulture));
+                    break;
                 default: sb.Append(ch); break;
             }
         }

@@ -54,5 +54,120 @@ internal static partial class BclManifest
         E("M:System.String.Join(System.Char,System.String[])", BclModel.StringIntrinsic, gate: "the items must be written out at the call (f(a, b), f(new[] { a, b }) or f([a, b]))", throws: [
             T(Ane, Gated, "string[] v = null!; _ = string.Join(',', v);")]),
         E("M:System.String.Join(System.Char,System.ReadOnlySpan{System.String})", BclModel.StringIntrinsic, gate: "the items must be written out at the call (f(a, b), f(new[] { a, b }) or f([a, b]))"),
+        // Ordinal string operations (#201)
+        E("F:System.String.Empty", BclModel.StringEmpty),
+        E("P:System.String.Chars(System.Int32)", BclModel.StringIndexer, throws: [
+            T(Nre, Pre, "string s = null!; _ = s[0];"),
+            T(Ioor, Bounds, "string s = \"ab\"; _ = s[2];")]),
+        E("M:System.String.Substring(System.Int32)", BclModel.StringIntrinsic, throws: [
+            T(Nre, Pre, "string s = null!; _ = s.Substring(0);"),
+            T(Aoore, Bounds, "_ = \"ab\".Substring(3);")]),
+        E("M:System.String.Substring(System.Int32,System.Int32)", BclModel.StringIntrinsic, throws: [
+            T(Nre, Pre, "string s = null!; _ = s.Substring(0, 0);"),
+            T(Aoore, Bounds, "_ = \"ab\".Substring(1, 2);")]),
+        E("M:System.String.IndexOf(System.Char)", BclModel.StringIntrinsic, throws: [T(Nre, Pre, "string s = null!; _ = s.IndexOf('a');")]),
+        E("M:System.String.IndexOf(System.Char,System.Int32)", BclModel.StringIntrinsic, throws: [
+            T(Nre, Pre, "string s = null!; _ = s.IndexOf('a', 0);"),
+            T(Aoore, Bounds, "_ = \"ab\".IndexOf('a', 3);")]),
+        E("M:System.String.IndexOf(System.Char,System.Int32,System.Int32)", BclModel.StringIntrinsic, throws: [
+            T(Nre, Pre, "string s = null!; _ = s.IndexOf('a', 0, 0);"),
+            T(Aoore, Bounds, "_ = \"ab\".IndexOf('a', 1, 2);")]),
+        E("M:System.String.IndexOf(System.Char,System.StringComparison)", BclModel.StringIntrinsic, gate: BclTrust.OrdinalGate, throws: [T(Nre, Pre, "string s = null!; _ = s.IndexOf('a', StringComparison.Ordinal);")]),
+        E("M:System.String.IndexOf(System.String,System.StringComparison)", BclModel.StringIntrinsic, gate: BclTrust.OrdinalGate, throws: [
+            T(Nre, Pre, "string s = null!; _ = s.IndexOf(\"a\", StringComparison.Ordinal);"),
+            T(Ane, Pre, "string v = null!; _ = \"ab\".IndexOf(v, StringComparison.Ordinal);")]),
+        E("M:System.String.IndexOf(System.String,System.Int32,System.StringComparison)", BclModel.StringIntrinsic, gate: BclTrust.OrdinalGate, throws: [
+            T(Nre, Pre, "string s = null!; _ = s.IndexOf(\"a\", 0, StringComparison.Ordinal);"),
+            T(Ane, Pre, "string v = null!; _ = \"ab\".IndexOf(v, 0, StringComparison.Ordinal);"),
+            T(Aoore, Bounds, "_ = \"ab\".IndexOf(\"a\", 3, StringComparison.Ordinal);")]),
+        E("M:System.String.IndexOf(System.String,System.Int32,System.Int32,System.StringComparison)", BclModel.StringIntrinsic, gate: BclTrust.OrdinalGate, throws: [
+            T(Nre, Pre, "string s = null!; _ = s.IndexOf(\"a\", 0, 0, StringComparison.Ordinal);"),
+            T(Ane, Pre, "string v = null!; _ = \"ab\".IndexOf(v, 0, 0, StringComparison.Ordinal);"),
+            T(Aoore, Bounds, "_ = \"ab\".IndexOf(\"a\", 1, 2, StringComparison.Ordinal);")]),
+        E("M:System.String.LastIndexOf(System.Char)", BclModel.StringIntrinsic, throws: [T(Nre, Pre, "string s = null!; _ = s.LastIndexOf('a');")]),
+        E("M:System.String.LastIndexOf(System.String,System.StringComparison)", BclModel.StringIntrinsic, gate: BclTrust.OrdinalGate, throws: [
+            T(Nre, Pre, "string s = null!; _ = s.LastIndexOf(\"a\", StringComparison.Ordinal);"),
+            T(Ane, Pre, "string v = null!; _ = \"ab\".LastIndexOf(v, StringComparison.Ordinal);")]),
+        E("M:System.String.Equals(System.String,System.StringComparison)", BclModel.StringIntrinsic, gate: BclTrust.OrdinalGate, throws: [T(Nre, Pre, "string s = null!; _ = s.Equals(\"a\", StringComparison.Ordinal);")]),
+        E("M:System.String.Equals(System.String,System.String)", BclModel.StringIntrinsic),
+        E("M:System.String.Equals(System.String,System.String,System.StringComparison)", BclModel.StringIntrinsic, gate: BclTrust.OrdinalGate),
+        E("M:System.String.CompareOrdinal(System.String,System.String)", BclModel.StringIntrinsic),
+        E("M:System.String.Compare(System.String,System.String,System.StringComparison)", BclModel.StringIntrinsic, gate: BclTrust.OrdinalGate),
+        E("M:System.String.Replace(System.Char,System.Char)", BclModel.StringIntrinsic, throws: [T(Nre, Pre, "string s = null!; _ = s.Replace('a', 'b');")]),
+        E("M:System.String.Replace(System.String,System.String)", BclModel.StringIntrinsic, throws: [
+            T(Nre, Pre, "string s = null!; _ = s.Replace(\"a\", \"b\");"),
+            T(Ane, Pre, "string v = null!; _ = \"ab\".Replace(v, \"b\");"),
+            T(Ae, Pre, "_ = \"ab\".Replace(\"\", \"b\");")]),
+        E("M:System.String.Replace(System.String,System.String,System.StringComparison)", BclModel.StringIntrinsic, gate: BclTrust.OrdinalGate, throws: [
+            T(Nre, Pre, "string s = null!; _ = s.Replace(\"a\", \"b\", StringComparison.Ordinal);"),
+            T(Ane, Pre, "string v = null!; _ = \"ab\".Replace(v, \"b\", StringComparison.Ordinal);"),
+            T(Ae, Pre, "_ = \"ab\".Replace(\"\", \"b\", StringComparison.Ordinal);")]),
+        E("M:System.String.Trim(System.Char)", BclModel.StringIntrinsic, throws: [T(Nre, Pre, "string s = null!; _ = s.Trim('a');")]),
+        E("M:System.String.TrimStart", BclModel.StringIntrinsic, throws: [T(Nre, Pre, "string s = null!; _ = s.TrimStart();")]),
+        E("M:System.String.TrimStart(System.Char)", BclModel.StringIntrinsic, throws: [T(Nre, Pre, "string s = null!; _ = s.TrimStart('a');")]),
+        E("M:System.String.TrimEnd", BclModel.StringIntrinsic, throws: [T(Nre, Pre, "string s = null!; _ = s.TrimEnd();")]),
+        E("M:System.String.TrimEnd(System.Char)", BclModel.StringIntrinsic, throws: [T(Nre, Pre, "string s = null!; _ = s.TrimEnd('a');")]),
+        E("M:System.String.PadLeft(System.Int32)", BclModel.StringIntrinsic, throws: [
+            T(Nre, Pre, "string s = null!; _ = s.PadLeft(1);"),
+            T(Aoore, Pre, "_ = \"ab\".PadLeft(-1);")]),
+        E("M:System.String.PadLeft(System.Int32,System.Char)", BclModel.StringIntrinsic, throws: [
+            T(Nre, Pre, "string s = null!; _ = s.PadLeft(1, '*');"),
+            T(Aoore, Pre, "_ = \"ab\".PadLeft(-1, '*');")]),
+        E("M:System.String.PadRight(System.Int32)", BclModel.StringIntrinsic, throws: [
+            T(Nre, Pre, "string s = null!; _ = s.PadRight(1);"),
+            T(Aoore, Pre, "_ = \"ab\".PadRight(-1);")]),
+        E("M:System.String.PadRight(System.Int32,System.Char)", BclModel.StringIntrinsic, throws: [
+            T(Nre, Pre, "string s = null!; _ = s.PadRight(1, '*');"),
+            T(Aoore, Pre, "_ = \"ab\".PadRight(-1, '*');")]),
+        E("M:System.String.Concat(System.String,System.String)", BclModel.StringIntrinsic),
+        E("M:System.String.Concat(System.String,System.String,System.String)", BclModel.StringIntrinsic),
+        E("M:System.String.Concat(System.String,System.String,System.String,System.String)", BclModel.StringIntrinsic),
+        E("M:System.String.Concat(System.String[])", BclModel.StringIntrinsic, gate: BclTrust.WrittenOutGate, throws: [
+            T(Ane, Gated, "string[] v = null!; _ = string.Concat(v);")]),
+        E("M:System.String.Concat(System.ReadOnlySpan{System.String})", BclModel.StringIntrinsic, gate: BclTrust.WrittenOutGate),
+        E("M:System.String.ToUpperInvariant", BclModel.StringIntrinsic, throws: [T(Nre, Pre, "string s = null!; _ = s.ToUpperInvariant();")]),
+        E("M:System.String.ToLowerInvariant", BclModel.StringIntrinsic, throws: [T(Nre, Pre, "string s = null!; _ = s.ToLowerInvariant();")]),
+    ]);
+
+    // Characters: ASCII classification, IsBetween, invariant casing (#201)
+    private static BclEntry[] AreaChars() => Area("Characters",
+    [
+        E("M:System.Char.IsAscii(System.Char)", BclModel.CharIntrinsic),
+        E("M:System.Char.IsAsciiDigit(System.Char)", BclModel.CharIntrinsic),
+        E("M:System.Char.IsAsciiHexDigit(System.Char)", BclModel.CharIntrinsic),
+        E("M:System.Char.IsAsciiHexDigitLower(System.Char)", BclModel.CharIntrinsic),
+        E("M:System.Char.IsAsciiHexDigitUpper(System.Char)", BclModel.CharIntrinsic),
+        E("M:System.Char.IsAsciiLetter(System.Char)", BclModel.CharIntrinsic),
+        E("M:System.Char.IsAsciiLetterLower(System.Char)", BclModel.CharIntrinsic),
+        E("M:System.Char.IsAsciiLetterOrDigit(System.Char)", BclModel.CharIntrinsic),
+        E("M:System.Char.IsAsciiLetterUpper(System.Char)", BclModel.CharIntrinsic),
+        E("M:System.Char.IsBetween(System.Char,System.Char,System.Char)", BclModel.CharIntrinsic),
+        E("M:System.Char.IsDigit(System.Char)", BclModel.CharIntrinsic),
+        E("M:System.Char.IsLetter(System.Char)", BclModel.CharIntrinsic),
+        E("M:System.Char.IsWhiteSpace(System.Char)", BclModel.CharIntrinsic),
+        E("M:System.Char.ToLowerInvariant(System.Char)", BclModel.CharIntrinsic),
+        E("M:System.Char.ToUpperInvariant(System.Char)", BclModel.CharIntrinsic),
+    ]);
+
+    // Invariant parsing: total TryParse with the invariant culture and an out local (#201)
+    private static BclEntry[] AreaParsing() => Area("Invariant parsing",
+    [
+        E("M:System.Boolean.TryParse(System.String,System.Boolean@)", BclModel.InvariantParse, BclUse.Code, gate: BclTrust.OutLocalGate),
+        E("M:System.Byte.TryParse(System.String,System.IFormatProvider,System.Byte@)", BclModel.InvariantParse, BclUse.Code, gate: BclTrust.InvariantParseGate),
+        E("M:System.Byte.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.Byte@)", BclModel.InvariantParse, BclUse.Code, gate: BclTrust.InvariantParseGate),
+        E("M:System.Int16.TryParse(System.String,System.IFormatProvider,System.Int16@)", BclModel.InvariantParse, BclUse.Code, gate: BclTrust.InvariantParseGate),
+        E("M:System.Int16.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.Int16@)", BclModel.InvariantParse, BclUse.Code, gate: BclTrust.InvariantParseGate),
+        E("M:System.Int32.TryParse(System.String,System.IFormatProvider,System.Int32@)", BclModel.InvariantParse, BclUse.Code, gate: BclTrust.InvariantParseGate),
+        E("M:System.Int32.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.Int32@)", BclModel.InvariantParse, BclUse.Code, gate: BclTrust.InvariantParseGate),
+        E("M:System.Int64.TryParse(System.String,System.IFormatProvider,System.Int64@)", BclModel.InvariantParse, BclUse.Code, gate: BclTrust.InvariantParseGate),
+        E("M:System.Int64.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.Int64@)", BclModel.InvariantParse, BclUse.Code, gate: BclTrust.InvariantParseGate),
+        E("M:System.SByte.TryParse(System.String,System.IFormatProvider,System.SByte@)", BclModel.InvariantParse, BclUse.Code, gate: BclTrust.InvariantParseGate),
+        E("M:System.SByte.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.SByte@)", BclModel.InvariantParse, BclUse.Code, gate: BclTrust.InvariantParseGate),
+        E("M:System.UInt16.TryParse(System.String,System.IFormatProvider,System.UInt16@)", BclModel.InvariantParse, BclUse.Code, gate: BclTrust.InvariantParseGate),
+        E("M:System.UInt16.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.UInt16@)", BclModel.InvariantParse, BclUse.Code, gate: BclTrust.InvariantParseGate),
+        E("M:System.UInt32.TryParse(System.String,System.IFormatProvider,System.UInt32@)", BclModel.InvariantParse, BclUse.Code, gate: BclTrust.InvariantParseGate),
+        E("M:System.UInt32.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.UInt32@)", BclModel.InvariantParse, BclUse.Code, gate: BclTrust.InvariantParseGate),
+        E("M:System.UInt64.TryParse(System.String,System.IFormatProvider,System.UInt64@)", BclModel.InvariantParse, BclUse.Code, gate: BclTrust.InvariantParseGate),
+        E("M:System.UInt64.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.UInt64@)", BclModel.InvariantParse, BclUse.Code, gate: BclTrust.InvariantParseGate),
     ]);
 }

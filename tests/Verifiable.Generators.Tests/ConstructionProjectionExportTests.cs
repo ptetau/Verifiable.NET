@@ -252,6 +252,7 @@ public class ConstructionProjectionExportTests
             [Verifiable] public sealed class Formatted { public Formatted(int a) { X = string.Format("{0}", a); } public string X { get; } }
             [Verifiable] public sealed class Rounded { public Rounded(decimal d, int n) { X = Math.Round(d, n); } public decimal X { get; } }
             [Verifiable] public sealed class Digit { public Digit(char c) { X = char.IsDigit(c); } public bool X { get; } }
+            [Verifiable] public sealed class Truth { public Truth(string s) { X = bool.TryParse(s, out var b) && b; } public bool X { get; } }
             """);
 
         Assert.Contains("Max", Projection(metadata, "M:Lib.Larger.#ctor(System.Int32,System.Int32)")["X"]);
@@ -261,7 +262,9 @@ public class ConstructionProjectionExportTests
         Assert.Empty(Projection(metadata, "M:Lib.Formatted.#ctor(System.Int32)"));
         // The digits argument of Math.Round(decimal, int) must be a constant (the manifest's argument gate).
         Assert.Empty(Projection(metadata, "M:Lib.Rounded.#ctor(System.Decimal,System.Int32)"));
-        // char.IsDigit is trusted in code only (a fresh value), not in a specification, where a projection is read.
-        Assert.Empty(Projection(metadata, "M:Lib.Digit.#ctor(System.Char)"));
+        // char.IsDigit is modelled in code and in specifications since #201 (exact on ASCII), so it is projected.
+        Assert.Contains("IsDigit", Projection(metadata, "M:Lib.Digit.#ctor(System.Char)")["X"]);
+        // bool.TryParse binds an out local, so it is trusted in code only, not in a specification, where a projection is read.
+        Assert.Empty(Projection(metadata, "M:Lib.Truth.#ctor(System.String)"));
     }
 }

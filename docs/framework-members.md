@@ -16,7 +16,7 @@ This file is generated from the manifest (`src/Verifiable.Analyzers/Bcl/BclManif
 VERIFIABLE_UPDATE_SNAPSHOTS=1 dotnet test tests/Verifiable.Analyzers.Tests -c Release --filter FullyQualifiedName~BclDocsTests
 ```
 
-The manifest lists 798 members.
+The manifest lists 960 members.
 
 ## System
 
@@ -27,6 +27,7 @@ The manifest lists 798 members.
 | `Equals(bool)` <!-- M:System.Boolean.Equals(System.Boolean) --> | code and specifications | nothing | none |
 | `FalseString` <!-- F:System.Boolean.FalseString --> | code only | nothing | none |
 | `TrueString` <!-- F:System.Boolean.TrueString --> | code only | nothing | none |
+| `TryParse(string, out bool)` <!-- M:System.Boolean.TryParse(System.String,System.Boolean@) --> | code only | nothing | The out argument must be a local variable or discard |
 | `new Boolean()` <!-- M:System.Boolean.#ctor --> | code and specifications | nothing | none |
 
 ### Byte
@@ -34,6 +35,8 @@ The manifest lists 798 members.
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
 | `Equals(byte)` <!-- M:System.Byte.Equals(System.Byte) --> | code and specifications | nothing | none |
+| `TryParse(string, IFormatProvider, out byte)` <!-- M:System.Byte.TryParse(System.String,System.IFormatProvider,System.Byte@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer, and the out argument a local variable or discard |
+| `TryParse(string, NumberStyles, IFormatProvider, out byte)` <!-- M:System.Byte.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.Byte@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer, and the out argument a local variable or discard |
 | `new Byte()` <!-- M:System.Byte.#ctor --> | code and specifications | nothing | none |
 
 ### Char
@@ -41,10 +44,22 @@ The manifest lists 798 members.
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
 | `Equals(char)` <!-- M:System.Char.Equals(System.Char) --> | code and specifications | nothing | none |
-| `IsDigit(char)` <!-- M:System.Char.IsDigit(System.Char) --> | code only | nothing | none |
-| `IsLetter(char)` <!-- M:System.Char.IsLetter(System.Char) --> | code only | nothing | none |
-| `IsWhiteSpace(char)` <!-- M:System.Char.IsWhiteSpace(System.Char) --> | code only | nothing | none |
+| `IsAscii(char)` <!-- M:System.Char.IsAscii(System.Char) --> | code and specifications | nothing | none |
+| `IsAsciiDigit(char)` <!-- M:System.Char.IsAsciiDigit(System.Char) --> | code and specifications | nothing | none |
+| `IsAsciiHexDigit(char)` <!-- M:System.Char.IsAsciiHexDigit(System.Char) --> | code and specifications | nothing | none |
+| `IsAsciiHexDigitLower(char)` <!-- M:System.Char.IsAsciiHexDigitLower(System.Char) --> | code and specifications | nothing | none |
+| `IsAsciiHexDigitUpper(char)` <!-- M:System.Char.IsAsciiHexDigitUpper(System.Char) --> | code and specifications | nothing | none |
+| `IsAsciiLetter(char)` <!-- M:System.Char.IsAsciiLetter(System.Char) --> | code and specifications | nothing | none |
+| `IsAsciiLetterLower(char)` <!-- M:System.Char.IsAsciiLetterLower(System.Char) --> | code and specifications | nothing | none |
+| `IsAsciiLetterOrDigit(char)` <!-- M:System.Char.IsAsciiLetterOrDigit(System.Char) --> | code and specifications | nothing | none |
+| `IsAsciiLetterUpper(char)` <!-- M:System.Char.IsAsciiLetterUpper(System.Char) --> | code and specifications | nothing | none |
+| `IsBetween(char, char, char)` <!-- M:System.Char.IsBetween(System.Char,System.Char,System.Char) --> | code and specifications | nothing | none |
+| `IsDigit(char)` <!-- M:System.Char.IsDigit(System.Char) --> | code and specifications | nothing | none |
+| `IsLetter(char)` <!-- M:System.Char.IsLetter(System.Char) --> | code and specifications | nothing | none |
+| `IsWhiteSpace(char)` <!-- M:System.Char.IsWhiteSpace(System.Char) --> | code and specifications | nothing | none |
+| `ToLowerInvariant(char)` <!-- M:System.Char.ToLowerInvariant(System.Char) --> | code and specifications | nothing | none |
 | `ToString()` <!-- M:System.Char.ToString --> | code and specifications | nothing | none |
+| `ToUpperInvariant(char)` <!-- M:System.Char.ToUpperInvariant(System.Char) --> | code and specifications | nothing | none |
 | `new Char()` <!-- M:System.Char.#ctor --> | code and specifications | nothing | none |
 
 ### DateOnly
@@ -408,6 +423,8 @@ The manifest lists 798 members.
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
 | `Equals(short)` <!-- M:System.Int16.Equals(System.Int16) --> | code and specifications | nothing | none |
+| `TryParse(string, IFormatProvider, out short)` <!-- M:System.Int16.TryParse(System.String,System.IFormatProvider,System.Int16@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer, and the out argument a local variable or discard |
+| `TryParse(string, NumberStyles, IFormatProvider, out short)` <!-- M:System.Int16.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.Int16@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer, and the out argument a local variable or discard |
 | `new Int16()` <!-- M:System.Int16.#ctor --> | code and specifications | nothing | none |
 
 ### Int32
@@ -415,12 +432,25 @@ The manifest lists 798 members.
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
 | `Abs(int)` <!-- M:System.Int32.Abs(System.Int32) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `BigMul(int, int)` <!-- M:System.Int32.BigMul(System.Int32,System.Int32) --> | code and specifications | nothing | none |
 | `Clamp(int, int, int)` <!-- M:System.Int32.Clamp(System.Int32,System.Int32,System.Int32) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
+| `CopySign(int, int)` <!-- M:System.Int32.CopySign(System.Int32,System.Int32) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
 | `DivRem(int, int)` <!-- M:System.Int32.DivRem(System.Int32,System.Int32) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero<br>`OverflowException`: the result must fit in its type | none |
 | `Equals(int)` <!-- M:System.Int32.Equals(System.Int32) --> | code and specifications | nothing | none |
+| `IsEvenInteger(int)` <!-- M:System.Int32.IsEvenInteger(System.Int32) --> | code and specifications | nothing | none |
+| `IsOddInteger(int)` <!-- M:System.Int32.IsOddInteger(System.Int32) --> | code and specifications | nothing | none |
+| `IsPow2(int)` <!-- M:System.Int32.IsPow2(System.Int32) --> | code and specifications | nothing | none |
+| `LeadingZeroCount(int)` <!-- M:System.Int32.LeadingZeroCount(System.Int32) --> | code and specifications | nothing | none |
+| `Log2(int)` <!-- M:System.Int32.Log2(System.Int32) --> | code and specifications | `SystemException`: the call's requirements must hold | none |
 | `Max(int, int)` <!-- M:System.Int32.Max(System.Int32,System.Int32) --> | code and specifications | nothing | none |
 | `Min(int, int)` <!-- M:System.Int32.Min(System.Int32,System.Int32) --> | code and specifications | nothing | none |
+| `PopCount(int)` <!-- M:System.Int32.PopCount(System.Int32) --> | code and specifications | nothing | none |
+| `RotateLeft(int, int)` <!-- M:System.Int32.RotateLeft(System.Int32,System.Int32) --> | code and specifications | nothing | none |
+| `RotateRight(int, int)` <!-- M:System.Int32.RotateRight(System.Int32,System.Int32) --> | code and specifications | nothing | none |
 | `Sign(int)` <!-- M:System.Int32.Sign(System.Int32) --> | code and specifications | nothing | none |
+| `TrailingZeroCount(int)` <!-- M:System.Int32.TrailingZeroCount(System.Int32) --> | code and specifications | nothing | none |
+| `TryParse(string, IFormatProvider, out int)` <!-- M:System.Int32.TryParse(System.String,System.IFormatProvider,System.Int32@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer, and the out argument a local variable or discard |
+| `TryParse(string, NumberStyles, IFormatProvider, out int)` <!-- M:System.Int32.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.Int32@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer, and the out argument a local variable or discard |
 | `new Int32()` <!-- M:System.Int32.#ctor --> | code and specifications | nothing | none |
 
 ### Int64
@@ -428,23 +458,46 @@ The manifest lists 798 members.
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
 | `Abs(long)` <!-- M:System.Int64.Abs(System.Int64) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `BigMul(long, long)` <!-- M:System.Int64.BigMul(System.Int64,System.Int64) --> | code and specifications | nothing | none |
 | `Clamp(long, long, long)` <!-- M:System.Int64.Clamp(System.Int64,System.Int64,System.Int64) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
+| `CopySign(long, long)` <!-- M:System.Int64.CopySign(System.Int64,System.Int64) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
 | `DivRem(long, long)` <!-- M:System.Int64.DivRem(System.Int64,System.Int64) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero<br>`OverflowException`: the result must fit in its type | none |
 | `Equals(long)` <!-- M:System.Int64.Equals(System.Int64) --> | code and specifications | nothing | none |
+| `IsEvenInteger(long)` <!-- M:System.Int64.IsEvenInteger(System.Int64) --> | code and specifications | nothing | none |
+| `IsOddInteger(long)` <!-- M:System.Int64.IsOddInteger(System.Int64) --> | code and specifications | nothing | none |
+| `IsPow2(long)` <!-- M:System.Int64.IsPow2(System.Int64) --> | code and specifications | nothing | none |
+| `LeadingZeroCount(long)` <!-- M:System.Int64.LeadingZeroCount(System.Int64) --> | code and specifications | nothing | none |
+| `Log2(long)` <!-- M:System.Int64.Log2(System.Int64) --> | code and specifications | `SystemException`: the call's requirements must hold | none |
 | `Max(long, long)` <!-- M:System.Int64.Max(System.Int64,System.Int64) --> | code and specifications | nothing | none |
 | `Min(long, long)` <!-- M:System.Int64.Min(System.Int64,System.Int64) --> | code and specifications | nothing | none |
+| `PopCount(long)` <!-- M:System.Int64.PopCount(System.Int64) --> | code and specifications | nothing | none |
+| `RotateLeft(long, int)` <!-- M:System.Int64.RotateLeft(System.Int64,System.Int32) --> | code and specifications | nothing | none |
+| `RotateRight(long, int)` <!-- M:System.Int64.RotateRight(System.Int64,System.Int32) --> | code and specifications | nothing | none |
 | `Sign(long)` <!-- M:System.Int64.Sign(System.Int64) --> | code and specifications | nothing | none |
+| `TrailingZeroCount(long)` <!-- M:System.Int64.TrailingZeroCount(System.Int64) --> | code and specifications | nothing | none |
+| `TryParse(string, IFormatProvider, out long)` <!-- M:System.Int64.TryParse(System.String,System.IFormatProvider,System.Int64@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer, and the out argument a local variable or discard |
+| `TryParse(string, NumberStyles, IFormatProvider, out long)` <!-- M:System.Int64.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.Int64@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer, and the out argument a local variable or discard |
 | `new Int64()` <!-- M:System.Int64.#ctor --> | code and specifications | nothing | none |
 
 ### IntPtr
 
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
+| `CopySign(nint, nint)` <!-- M:System.IntPtr.CopySign(System.IntPtr,System.IntPtr) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
 | `DivRem(nint, nint)` <!-- M:System.IntPtr.DivRem(System.IntPtr,System.IntPtr) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero<br>`OverflowException`: the result must fit in its type | none |
 | `Equals(nint)` <!-- M:System.IntPtr.Equals(System.IntPtr) --> | code and specifications | nothing | none |
+| `IsEvenInteger(nint)` <!-- M:System.IntPtr.IsEvenInteger(System.IntPtr) --> | code and specifications | nothing | none |
+| `IsOddInteger(nint)` <!-- M:System.IntPtr.IsOddInteger(System.IntPtr) --> | code and specifications | nothing | none |
+| `IsPow2(nint)` <!-- M:System.IntPtr.IsPow2(System.IntPtr) --> | code and specifications | nothing | none |
+| `LeadingZeroCount(nint)` <!-- M:System.IntPtr.LeadingZeroCount(System.IntPtr) --> | code and specifications | nothing | none |
+| `Log2(nint)` <!-- M:System.IntPtr.Log2(System.IntPtr) --> | code and specifications | `SystemException`: the call's requirements must hold | none |
 | `MaxValue` <!-- P:System.IntPtr.MaxValue --> | code and specifications | nothing | none |
 | `MinValue` <!-- P:System.IntPtr.MinValue --> | code and specifications | nothing | none |
+| `PopCount(nint)` <!-- M:System.IntPtr.PopCount(System.IntPtr) --> | code and specifications | nothing | none |
+| `RotateLeft(nint, int)` <!-- M:System.IntPtr.RotateLeft(System.IntPtr,System.Int32) --> | code and specifications | nothing | none |
+| `RotateRight(nint, int)` <!-- M:System.IntPtr.RotateRight(System.IntPtr,System.Int32) --> | code and specifications | nothing | none |
 | `Size` <!-- P:System.IntPtr.Size --> | code and specifications | nothing | none |
+| `TrailingZeroCount(nint)` <!-- M:System.IntPtr.TrailingZeroCount(System.IntPtr) --> | code and specifications | nothing | none |
 
 ### Math
 
@@ -458,6 +511,12 @@ The manifest lists 798 members.
 | `Abs(nint)` <!-- M:System.Math.Abs(System.IntPtr) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
 | `Abs(sbyte)` <!-- M:System.Math.Abs(System.SByte) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
 | `Abs(short)` <!-- M:System.Math.Abs(System.Int16) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `BigMul(int, int)` <!-- M:System.Math.BigMul(System.Int32,System.Int32) --> | code and specifications | nothing | none |
+| `BigMul(long, long)` <!-- M:System.Math.BigMul(System.Int64,System.Int64) --> | code and specifications | nothing | none |
+| `BigMul(long, long, out long)` <!-- M:System.Math.BigMul(System.Int64,System.Int64,System.Int64@) --> | code only | nothing | The out argument must be a local variable or discard |
+| `BigMul(uint, uint)` <!-- M:System.Math.BigMul(System.UInt32,System.UInt32) --> | code and specifications | nothing | none |
+| `BigMul(ulong, ulong)` <!-- M:System.Math.BigMul(System.UInt64,System.UInt64) --> | code and specifications | nothing | none |
+| `BigMul(ulong, ulong, out ulong)` <!-- M:System.Math.BigMul(System.UInt64,System.UInt64,System.UInt64@) --> | code only | nothing | The out argument must be a local variable or discard |
 | `Ceiling(decimal)` <!-- M:System.Math.Ceiling(System.Decimal) --> | code and specifications | nothing | none |
 | `Ceiling(double)` <!-- M:System.Math.Ceiling(System.Double) --> | code and specifications | nothing | none |
 | `Clamp(byte, byte, byte)` <!-- M:System.Math.Clamp(System.Byte,System.Byte,System.Byte) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
@@ -565,6 +624,8 @@ The manifest lists 798 members.
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
 | `Equals(sbyte)` <!-- M:System.SByte.Equals(System.SByte) --> | code and specifications | nothing | none |
+| `TryParse(string, IFormatProvider, out sbyte)` <!-- M:System.SByte.TryParse(System.String,System.IFormatProvider,System.SByte@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer, and the out argument a local variable or discard |
+| `TryParse(string, NumberStyles, IFormatProvider, out sbyte)` <!-- M:System.SByte.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.SByte@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer, and the out argument a local variable or discard |
 | `new SByte()` <!-- M:System.SByte.#ctor --> | code and specifications | nothing | none |
 
 ### Single
@@ -605,14 +666,32 @@ The manifest lists 798 members.
 
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
+| `Chars` <!-- P:System.String.Chars(System.Int32) --> | code and specifications | `NullReferenceException`: the receiver must not be null<br>`IndexOutOfRangeException`: the index must be in range | none |
+| `Compare(string, string, StringComparison)` <!-- M:System.String.Compare(System.String,System.String,System.StringComparison) --> | code and specifications | nothing | The StringComparison argument must be the constant StringComparison.Ordinal |
+| `CompareOrdinal(string, string)` <!-- M:System.String.CompareOrdinal(System.String,System.String) --> | code and specifications | nothing | none |
+| `Concat(ReadOnlySpan<string>)` <!-- M:System.String.Concat(System.ReadOnlySpan{System.String}) --> | code and specifications | nothing | The items must be written out at the call (f(a, b), f(new[] { a, b }) or f([a, b])) |
+| `Concat(string, string)` <!-- M:System.String.Concat(System.String,System.String) --> | code and specifications | nothing | none |
+| `Concat(string, string, string)` <!-- M:System.String.Concat(System.String,System.String,System.String) --> | code and specifications | nothing | none |
+| `Concat(string, string, string, string)` <!-- M:System.String.Concat(System.String,System.String,System.String,System.String) --> | code and specifications | nothing | none |
+| `Concat(string[])` <!-- M:System.String.Concat(System.String[]) --> | code and specifications | `ArgumentNullException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The items must be written out at the call (f(a, b), f(new[] { a, b }) or f([a, b])) |
 | `Contains(char)` <!-- M:System.String.Contains(System.Char) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
 | `Contains(char, StringComparison)` <!-- M:System.String.Contains(System.Char,System.StringComparison) --> | code and specifications | `NullReferenceException`: the receiver must not be null | The StringComparison argument must be the constant StringComparison.Ordinal |
 | `Contains(string)` <!-- M:System.String.Contains(System.String) --> | code and specifications | `NullReferenceException`: the receiver must not be null<br>`ArgumentNullException`: the argument must not be null | none |
 | `Contains(string, StringComparison)` <!-- M:System.String.Contains(System.String,System.StringComparison) --> | code and specifications | `NullReferenceException`: the receiver must not be null<br>`ArgumentNullException`: the argument must not be null | The StringComparison argument must be the constant StringComparison.Ordinal |
-| `Empty` <!-- F:System.String.Empty --> | code only | nothing | none |
+| `Empty` <!-- F:System.String.Empty --> | code and specifications | nothing | none |
 | `EndsWith(char)` <!-- M:System.String.EndsWith(System.Char) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
 | `EndsWith(string, StringComparison)` <!-- M:System.String.EndsWith(System.String,System.StringComparison) --> | code and specifications | `NullReferenceException`: the receiver must not be null<br>`ArgumentNullException`: the argument must not be null | The StringComparison argument must be the constant StringComparison.Ordinal |
 | `Equals(string)` <!-- M:System.String.Equals(System.String) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `Equals(string, StringComparison)` <!-- M:System.String.Equals(System.String,System.StringComparison) --> | code and specifications | `NullReferenceException`: the receiver must not be null | The StringComparison argument must be the constant StringComparison.Ordinal |
+| `Equals(string, string)` <!-- M:System.String.Equals(System.String,System.String) --> | code and specifications | nothing | none |
+| `Equals(string, string, StringComparison)` <!-- M:System.String.Equals(System.String,System.String,System.StringComparison) --> | code and specifications | nothing | The StringComparison argument must be the constant StringComparison.Ordinal |
+| `IndexOf(char)` <!-- M:System.String.IndexOf(System.Char) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `IndexOf(char, StringComparison)` <!-- M:System.String.IndexOf(System.Char,System.StringComparison) --> | code and specifications | `NullReferenceException`: the receiver must not be null | The StringComparison argument must be the constant StringComparison.Ordinal |
+| `IndexOf(char, int)` <!-- M:System.String.IndexOf(System.Char,System.Int32) --> | code and specifications | `NullReferenceException`: the receiver must not be null<br>`ArgumentOutOfRangeException`: the index must be in range | none |
+| `IndexOf(char, int, int)` <!-- M:System.String.IndexOf(System.Char,System.Int32,System.Int32) --> | code and specifications | `NullReferenceException`: the receiver must not be null<br>`ArgumentOutOfRangeException`: the index must be in range | none |
+| `IndexOf(string, StringComparison)` <!-- M:System.String.IndexOf(System.String,System.StringComparison) --> | code and specifications | `NullReferenceException`: the receiver must not be null<br>`ArgumentNullException`: the argument must not be null | The StringComparison argument must be the constant StringComparison.Ordinal |
+| `IndexOf(string, int, StringComparison)` <!-- M:System.String.IndexOf(System.String,System.Int32,System.StringComparison) --> | code and specifications | `NullReferenceException`: the receiver must not be null<br>`ArgumentNullException`: the argument must not be null<br>`ArgumentOutOfRangeException`: the index must be in range | The StringComparison argument must be the constant StringComparison.Ordinal |
+| `IndexOf(string, int, int, StringComparison)` <!-- M:System.String.IndexOf(System.String,System.Int32,System.Int32,System.StringComparison) --> | code and specifications | `NullReferenceException`: the receiver must not be null<br>`ArgumentNullException`: the argument must not be null<br>`ArgumentOutOfRangeException`: the index must be in range | The StringComparison argument must be the constant StringComparison.Ordinal |
 | `IsNullOrEmpty(string)` <!-- M:System.String.IsNullOrEmpty(System.String) --> | code and specifications | nothing | none |
 | `IsNullOrWhiteSpace(string)` <!-- M:System.String.IsNullOrWhiteSpace(System.String) --> | code and specifications | nothing | none |
 | `Join(char, ReadOnlySpan<string>)` <!-- M:System.String.Join(System.Char,System.ReadOnlySpan{System.String}) --> | code and specifications | nothing | The items must be written out at the call (f(a, b), f(new[] { a, b }) or f([a, b])) |
@@ -620,10 +699,28 @@ The manifest lists 798 members.
 | `Join(string, IEnumerable<string>)` <!-- M:System.String.Join(System.String,System.Collections.Generic.IEnumerable{System.String}) --> | code and specifications | `ArgumentNullException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The items must be written out at the call (f(a, b), f(new[] { a, b }) or f([a, b])) |
 | `Join(string, ReadOnlySpan<string>)` <!-- M:System.String.Join(System.String,System.ReadOnlySpan{System.String}) --> | code and specifications | nothing | The items must be written out at the call (f(a, b), f(new[] { a, b }) or f([a, b])) |
 | `Join(string, string[])` <!-- M:System.String.Join(System.String,System.String[]) --> | code and specifications | `ArgumentNullException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The items must be written out at the call (f(a, b), f(new[] { a, b }) or f([a, b])) |
+| `LastIndexOf(char)` <!-- M:System.String.LastIndexOf(System.Char) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `LastIndexOf(string, StringComparison)` <!-- M:System.String.LastIndexOf(System.String,System.StringComparison) --> | code and specifications | `NullReferenceException`: the receiver must not be null<br>`ArgumentNullException`: the argument must not be null | The StringComparison argument must be the constant StringComparison.Ordinal |
 | `Length` <!-- P:System.String.Length --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `PadLeft(int)` <!-- M:System.String.PadLeft(System.Int32) --> | code and specifications | `NullReferenceException`: the receiver must not be null<br>`ArgumentOutOfRangeException`: the call's requirements must hold | none |
+| `PadLeft(int, char)` <!-- M:System.String.PadLeft(System.Int32,System.Char) --> | code and specifications | `NullReferenceException`: the receiver must not be null<br>`ArgumentOutOfRangeException`: the call's requirements must hold | none |
+| `PadRight(int)` <!-- M:System.String.PadRight(System.Int32) --> | code and specifications | `NullReferenceException`: the receiver must not be null<br>`ArgumentOutOfRangeException`: the call's requirements must hold | none |
+| `PadRight(int, char)` <!-- M:System.String.PadRight(System.Int32,System.Char) --> | code and specifications | `NullReferenceException`: the receiver must not be null<br>`ArgumentOutOfRangeException`: the call's requirements must hold | none |
+| `Replace(char, char)` <!-- M:System.String.Replace(System.Char,System.Char) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `Replace(string, string)` <!-- M:System.String.Replace(System.String,System.String) --> | code and specifications | `NullReferenceException`: the receiver must not be null<br>`ArgumentNullException`: the argument must not be null<br>`ArgumentException`: the number must not be NaN | none |
+| `Replace(string, string, StringComparison)` <!-- M:System.String.Replace(System.String,System.String,System.StringComparison) --> | code and specifications | `NullReferenceException`: the receiver must not be null<br>`ArgumentNullException`: the argument must not be null<br>`ArgumentException`: the number must not be NaN | The StringComparison argument must be the constant StringComparison.Ordinal |
 | `StartsWith(char)` <!-- M:System.String.StartsWith(System.Char) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
 | `StartsWith(string, StringComparison)` <!-- M:System.String.StartsWith(System.String,System.StringComparison) --> | code and specifications | `NullReferenceException`: the receiver must not be null<br>`ArgumentNullException`: the argument must not be null | The StringComparison argument must be the constant StringComparison.Ordinal |
+| `Substring(int)` <!-- M:System.String.Substring(System.Int32) --> | code and specifications | `NullReferenceException`: the receiver must not be null<br>`ArgumentOutOfRangeException`: the index must be in range | none |
+| `Substring(int, int)` <!-- M:System.String.Substring(System.Int32,System.Int32) --> | code and specifications | `NullReferenceException`: the receiver must not be null<br>`ArgumentOutOfRangeException`: the index must be in range | none |
+| `ToLowerInvariant()` <!-- M:System.String.ToLowerInvariant --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `ToUpperInvariant()` <!-- M:System.String.ToUpperInvariant --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
 | `Trim()` <!-- M:System.String.Trim --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `Trim(char)` <!-- M:System.String.Trim(System.Char) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `TrimEnd()` <!-- M:System.String.TrimEnd --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `TrimEnd(char)` <!-- M:System.String.TrimEnd(System.Char) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `TrimStart()` <!-- M:System.String.TrimStart --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `TrimStart(char)` <!-- M:System.String.TrimStart(System.Char) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
 | `implicit operator ReadOnlySpan<char>(string)` <!-- M:System.String.op_Implicit(System.String)~System.ReadOnlySpan{System.Char} --> | code and specifications | nothing | none |
 | `operator !=(string, string)` <!-- M:System.String.op_Inequality(System.String,System.String) --> | code and specifications | nothing | none |
 | `operator ==(string, string)` <!-- M:System.String.op_Equality(System.String,System.String) --> | code and specifications | nothing | none |
@@ -786,28 +883,54 @@ The manifest lists 798 members.
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
 | `Equals(ushort)` <!-- M:System.UInt16.Equals(System.UInt16) --> | code and specifications | nothing | none |
+| `TryParse(string, IFormatProvider, out ushort)` <!-- M:System.UInt16.TryParse(System.String,System.IFormatProvider,System.UInt16@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer, and the out argument a local variable or discard |
+| `TryParse(string, NumberStyles, IFormatProvider, out ushort)` <!-- M:System.UInt16.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.UInt16@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer, and the out argument a local variable or discard |
 | `new UInt16()` <!-- M:System.UInt16.#ctor --> | code and specifications | nothing | none |
 
 ### UInt32
 
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
+| `BigMul(uint, uint)` <!-- M:System.UInt32.BigMul(System.UInt32,System.UInt32) --> | code and specifications | nothing | none |
 | `Clamp(uint, uint, uint)` <!-- M:System.UInt32.Clamp(System.UInt32,System.UInt32,System.UInt32) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
 | `Equals(uint)` <!-- M:System.UInt32.Equals(System.UInt32) --> | code and specifications | nothing | none |
+| `IsEvenInteger(uint)` <!-- M:System.UInt32.IsEvenInteger(System.UInt32) --> | code and specifications | nothing | none |
+| `IsOddInteger(uint)` <!-- M:System.UInt32.IsOddInteger(System.UInt32) --> | code and specifications | nothing | none |
+| `IsPow2(uint)` <!-- M:System.UInt32.IsPow2(System.UInt32) --> | code and specifications | nothing | none |
+| `LeadingZeroCount(uint)` <!-- M:System.UInt32.LeadingZeroCount(System.UInt32) --> | code and specifications | nothing | none |
+| `Log2(uint)` <!-- M:System.UInt32.Log2(System.UInt32) --> | code and specifications | nothing | none |
 | `Max(uint, uint)` <!-- M:System.UInt32.Max(System.UInt32,System.UInt32) --> | code and specifications | nothing | none |
 | `Min(uint, uint)` <!-- M:System.UInt32.Min(System.UInt32,System.UInt32) --> | code and specifications | nothing | none |
+| `PopCount(uint)` <!-- M:System.UInt32.PopCount(System.UInt32) --> | code and specifications | nothing | none |
+| `RotateLeft(uint, int)` <!-- M:System.UInt32.RotateLeft(System.UInt32,System.Int32) --> | code and specifications | nothing | none |
+| `RotateRight(uint, int)` <!-- M:System.UInt32.RotateRight(System.UInt32,System.Int32) --> | code and specifications | nothing | none |
 | `Sign(uint)` <!-- M:System.UInt32.Sign(System.UInt32) --> | code and specifications | nothing | none |
+| `TrailingZeroCount(uint)` <!-- M:System.UInt32.TrailingZeroCount(System.UInt32) --> | code and specifications | nothing | none |
+| `TryParse(string, IFormatProvider, out uint)` <!-- M:System.UInt32.TryParse(System.String,System.IFormatProvider,System.UInt32@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer, and the out argument a local variable or discard |
+| `TryParse(string, NumberStyles, IFormatProvider, out uint)` <!-- M:System.UInt32.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.UInt32@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer, and the out argument a local variable or discard |
 | `new UInt32()` <!-- M:System.UInt32.#ctor --> | code and specifications | nothing | none |
 
 ### UInt64
 
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
+| `BigMul(ulong, ulong)` <!-- M:System.UInt64.BigMul(System.UInt64,System.UInt64) --> | code and specifications | nothing | none |
 | `Clamp(ulong, ulong, ulong)` <!-- M:System.UInt64.Clamp(System.UInt64,System.UInt64,System.UInt64) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
 | `Equals(ulong)` <!-- M:System.UInt64.Equals(System.UInt64) --> | code and specifications | nothing | none |
+| `IsEvenInteger(ulong)` <!-- M:System.UInt64.IsEvenInteger(System.UInt64) --> | code and specifications | nothing | none |
+| `IsOddInteger(ulong)` <!-- M:System.UInt64.IsOddInteger(System.UInt64) --> | code and specifications | nothing | none |
+| `IsPow2(ulong)` <!-- M:System.UInt64.IsPow2(System.UInt64) --> | code and specifications | nothing | none |
+| `LeadingZeroCount(ulong)` <!-- M:System.UInt64.LeadingZeroCount(System.UInt64) --> | code and specifications | nothing | none |
+| `Log2(ulong)` <!-- M:System.UInt64.Log2(System.UInt64) --> | code and specifications | nothing | none |
 | `Max(ulong, ulong)` <!-- M:System.UInt64.Max(System.UInt64,System.UInt64) --> | code and specifications | nothing | none |
 | `Min(ulong, ulong)` <!-- M:System.UInt64.Min(System.UInt64,System.UInt64) --> | code and specifications | nothing | none |
+| `PopCount(ulong)` <!-- M:System.UInt64.PopCount(System.UInt64) --> | code and specifications | nothing | none |
+| `RotateLeft(ulong, int)` <!-- M:System.UInt64.RotateLeft(System.UInt64,System.Int32) --> | code and specifications | nothing | none |
+| `RotateRight(ulong, int)` <!-- M:System.UInt64.RotateRight(System.UInt64,System.Int32) --> | code and specifications | nothing | none |
 | `Sign(ulong)` <!-- M:System.UInt64.Sign(System.UInt64) --> | code and specifications | nothing | none |
+| `TrailingZeroCount(ulong)` <!-- M:System.UInt64.TrailingZeroCount(System.UInt64) --> | code and specifications | nothing | none |
+| `TryParse(string, IFormatProvider, out ulong)` <!-- M:System.UInt64.TryParse(System.String,System.IFormatProvider,System.UInt64@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer, and the out argument a local variable or discard |
+| `TryParse(string, NumberStyles, IFormatProvider, out ulong)` <!-- M:System.UInt64.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.UInt64@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer, and the out argument a local variable or discard |
 | `new UInt64()` <!-- M:System.UInt64.#ctor --> | code and specifications | nothing | none |
 
 ### UIntPtr
@@ -816,9 +939,18 @@ The manifest lists 798 members.
 | --- | --- | --- | --- |
 | `DivRem(nuint, nuint)` <!-- M:System.UIntPtr.DivRem(System.UIntPtr,System.UIntPtr) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero | none |
 | `Equals(nuint)` <!-- M:System.UIntPtr.Equals(System.UIntPtr) --> | code and specifications | nothing | none |
+| `IsEvenInteger(nuint)` <!-- M:System.UIntPtr.IsEvenInteger(System.UIntPtr) --> | code and specifications | nothing | none |
+| `IsOddInteger(nuint)` <!-- M:System.UIntPtr.IsOddInteger(System.UIntPtr) --> | code and specifications | nothing | none |
+| `IsPow2(nuint)` <!-- M:System.UIntPtr.IsPow2(System.UIntPtr) --> | code and specifications | nothing | none |
+| `LeadingZeroCount(nuint)` <!-- M:System.UIntPtr.LeadingZeroCount(System.UIntPtr) --> | code and specifications | nothing | none |
+| `Log2(nuint)` <!-- M:System.UIntPtr.Log2(System.UIntPtr) --> | code and specifications | nothing | none |
 | `MaxValue` <!-- P:System.UIntPtr.MaxValue --> | code and specifications | nothing | none |
 | `MinValue` <!-- P:System.UIntPtr.MinValue --> | code and specifications | nothing | none |
+| `PopCount(nuint)` <!-- M:System.UIntPtr.PopCount(System.UIntPtr) --> | code and specifications | nothing | none |
+| `RotateLeft(nuint, int)` <!-- M:System.UIntPtr.RotateLeft(System.UIntPtr,System.Int32) --> | code and specifications | nothing | none |
+| `RotateRight(nuint, int)` <!-- M:System.UIntPtr.RotateRight(System.UIntPtr,System.Int32) --> | code and specifications | nothing | none |
 | `Size` <!-- P:System.UIntPtr.Size --> | code and specifications | nothing | none |
+| `TrailingZeroCount(nuint)` <!-- M:System.UIntPtr.TrailingZeroCount(System.UIntPtr) --> | code and specifications | nothing | none |
 
 ### ValueTuple
 
@@ -1142,6 +1274,43 @@ The manifest lists 798 members.
 | `Any<T>(ImmutableArray<T>, Func<T, bool>)` <!-- M:System.Linq.ImmutableArrayExtensions.Any``1(System.Collections.Immutable.ImmutableArray{``0},System.Func{``0,System.Boolean}) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
 | `Select<T1, T2>(ImmutableArray<T1>, Func<T1, T2>)` <!-- M:System.Linq.ImmutableArrayExtensions.Select``2(System.Collections.Immutable.ImmutableArray{``0},System.Func{``0,``1}) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
 | `Where<T>(ImmutableArray<T>, Func<T, bool>)` <!-- M:System.Linq.ImmutableArrayExtensions.Where``1(System.Collections.Immutable.ImmutableArray{``0},System.Func{``0,System.Boolean}) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
+
+## System.Numerics
+
+### BitOperations
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `IsPow2(int)` <!-- M:System.Numerics.BitOperations.IsPow2(System.Int32) --> | code and specifications | nothing | none |
+| `IsPow2(long)` <!-- M:System.Numerics.BitOperations.IsPow2(System.Int64) --> | code and specifications | nothing | none |
+| `IsPow2(nint)` <!-- M:System.Numerics.BitOperations.IsPow2(System.IntPtr) --> | code and specifications | nothing | none |
+| `IsPow2(nuint)` <!-- M:System.Numerics.BitOperations.IsPow2(System.UIntPtr) --> | code and specifications | nothing | none |
+| `IsPow2(uint)` <!-- M:System.Numerics.BitOperations.IsPow2(System.UInt32) --> | code and specifications | nothing | none |
+| `IsPow2(ulong)` <!-- M:System.Numerics.BitOperations.IsPow2(System.UInt64) --> | code and specifications | nothing | none |
+| `LeadingZeroCount(nuint)` <!-- M:System.Numerics.BitOperations.LeadingZeroCount(System.UIntPtr) --> | code and specifications | nothing | none |
+| `LeadingZeroCount(uint)` <!-- M:System.Numerics.BitOperations.LeadingZeroCount(System.UInt32) --> | code and specifications | nothing | none |
+| `LeadingZeroCount(ulong)` <!-- M:System.Numerics.BitOperations.LeadingZeroCount(System.UInt64) --> | code and specifications | nothing | none |
+| `Log2(nuint)` <!-- M:System.Numerics.BitOperations.Log2(System.UIntPtr) --> | code and specifications | nothing | none |
+| `Log2(uint)` <!-- M:System.Numerics.BitOperations.Log2(System.UInt32) --> | code and specifications | nothing | none |
+| `Log2(ulong)` <!-- M:System.Numerics.BitOperations.Log2(System.UInt64) --> | code and specifications | nothing | none |
+| `PopCount(nuint)` <!-- M:System.Numerics.BitOperations.PopCount(System.UIntPtr) --> | code and specifications | nothing | none |
+| `PopCount(uint)` <!-- M:System.Numerics.BitOperations.PopCount(System.UInt32) --> | code and specifications | nothing | none |
+| `PopCount(ulong)` <!-- M:System.Numerics.BitOperations.PopCount(System.UInt64) --> | code and specifications | nothing | none |
+| `RotateLeft(nuint, int)` <!-- M:System.Numerics.BitOperations.RotateLeft(System.UIntPtr,System.Int32) --> | code and specifications | nothing | none |
+| `RotateLeft(uint, int)` <!-- M:System.Numerics.BitOperations.RotateLeft(System.UInt32,System.Int32) --> | code and specifications | nothing | none |
+| `RotateLeft(ulong, int)` <!-- M:System.Numerics.BitOperations.RotateLeft(System.UInt64,System.Int32) --> | code and specifications | nothing | none |
+| `RotateRight(nuint, int)` <!-- M:System.Numerics.BitOperations.RotateRight(System.UIntPtr,System.Int32) --> | code and specifications | nothing | none |
+| `RotateRight(uint, int)` <!-- M:System.Numerics.BitOperations.RotateRight(System.UInt32,System.Int32) --> | code and specifications | nothing | none |
+| `RotateRight(ulong, int)` <!-- M:System.Numerics.BitOperations.RotateRight(System.UInt64,System.Int32) --> | code and specifications | nothing | none |
+| `RoundUpToPowerOf2(nuint)` <!-- M:System.Numerics.BitOperations.RoundUpToPowerOf2(System.UIntPtr) --> | code and specifications | nothing | none |
+| `RoundUpToPowerOf2(uint)` <!-- M:System.Numerics.BitOperations.RoundUpToPowerOf2(System.UInt32) --> | code and specifications | nothing | none |
+| `RoundUpToPowerOf2(ulong)` <!-- M:System.Numerics.BitOperations.RoundUpToPowerOf2(System.UInt64) --> | code and specifications | nothing | none |
+| `TrailingZeroCount(int)` <!-- M:System.Numerics.BitOperations.TrailingZeroCount(System.Int32) --> | code and specifications | nothing | none |
+| `TrailingZeroCount(long)` <!-- M:System.Numerics.BitOperations.TrailingZeroCount(System.Int64) --> | code and specifications | nothing | none |
+| `TrailingZeroCount(nint)` <!-- M:System.Numerics.BitOperations.TrailingZeroCount(System.IntPtr) --> | code and specifications | nothing | none |
+| `TrailingZeroCount(nuint)` <!-- M:System.Numerics.BitOperations.TrailingZeroCount(System.UIntPtr) --> | code and specifications | nothing | none |
+| `TrailingZeroCount(uint)` <!-- M:System.Numerics.BitOperations.TrailingZeroCount(System.UInt32) --> | code and specifications | nothing | none |
+| `TrailingZeroCount(ulong)` <!-- M:System.Numerics.BitOperations.TrailingZeroCount(System.UInt64) --> | code and specifications | nothing | none |
 
 ## System.Text.RegularExpressions
 

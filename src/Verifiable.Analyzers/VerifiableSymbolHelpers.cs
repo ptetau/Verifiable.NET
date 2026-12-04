@@ -616,9 +616,6 @@ internal static class VerifiableSymbolHelpers
     private static readonly HashSet<string> TotalUnmodelledFrameworkMembers = new(StringComparer.Ordinal)
     {
         "M:System.Object.#ctor",
-        "M:System.Char.IsDigit(System.Char)",
-        "M:System.Char.IsLetter(System.Char)",
-        "M:System.Char.IsWhiteSpace(System.Char)",
     };
 
     /// <summary>

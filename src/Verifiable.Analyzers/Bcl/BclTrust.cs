@@ -33,12 +33,15 @@ internal static class BclTrust
     internal const string BoxedArgumentGate = "the argument must be a value of the same type or of another known type, or null, not one typed object";
     internal const string StructReceiverGate = "the receiver must be a value of a struct type (the lowerer follows its structural equality, or refuses it)";
     internal const string GroupsConsumedGate = "the groups must be consumed at once by Any or All";
+    internal const string InvariantParseGate = "the provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer, and the out argument a local variable or discard";
+    internal const string InvariantCultureDocId = "P:System.Globalization.CultureInfo.InvariantCulture";
 
     /// <summary>Every gate <see cref="GateHolds"/> checks (the tests check that the manifest uses no other).</summary>
     internal static readonly string[] KnownGates =
     [
         OrdinalGate, RegexConstantsGate, RegexReceiverGate, WrittenOutGate, DigitsGate, DateConstantsGate, DateTimeConstantsGate,
         OffsetGate, CountGate, GroupsConsumedGate, DigitsAndModeGate, ModeGate, OutLocalGate, DefaultOperandGate, BoxedArgumentGate, StructReceiverGate,
+        InvariantParseGate,
     ];
 
     private const string GeneratedRegexAttribute = "System.Text.RegularExpressions.GeneratedRegexAttribute";
@@ -161,9 +164,42 @@ internal static class BclTrust
             case GroupsConsumedGate:
                 return site is IInvocationOperation groupBy && IsSourceOfAnyOrAll(groupBy);
 
+            case InvariantParseGate:
+                // TryParse(s, [NumberStyles.Integer,] CultureInfo.InvariantCulture, out x) (#201).
+                return site is IInvocationOperation parse && parse.Arguments.All(a => a.Parameter is null || a.Parameter.Ordinal == 0 ||
+                    (a.Parameter.RefKind == RefKind.Out ? IsLocalOrDiscardOutTarget(a.Value)
+                        : FullName(a.Parameter.Type) == "System.Globalization.NumberStyles" ? IsConstantInt(a.Value, 7)
+                        : FullName(a.Parameter.Type) == "System.IFormatProvider" && IsInvariantCulture(a.Value)));
+
             default:
                 return false;
         }
+    }
+
+    /// <summary>
+    /// <c>CultureInfo.InvariantCulture</c> read as the provider of a <c>TryParse</c> whose gate holds (#201). It is not a member
+    /// the model reads: the parse model checks it is this property and does not lower it, so it is part of the call's gate,
+    /// and the manifest does not list it. Read anywhere else it is refused, as every member the manifest does not list.
+    /// </summary>
+    internal static bool IsParseProviderArgument(IOperation site) =>
+        site is IPropertyReferenceOperation provider && IsInvariantCulture(provider) &&
+        SkipConversionParents(provider) is IArgumentOperation { Parent: IInvocationOperation parseCall } &&
+        BclManifest.Find(parseCall.TargetMethod) is { ArgumentGate: InvariantParseGate } parseEntry && GateHolds(parseEntry, parseCall);
+
+    private static string FullName(ITypeSymbol type) => $"{type.ContainingNamespace?.ToDisplayString()}.{type.Name}";
+
+    private static bool IsInvariantCulture(IOperation value) =>
+        SkipConversions(value) is IPropertyReferenceOperation { Instance: null } p && BclManifest.KeyOf(p.Property) == InvariantCultureDocId;
+
+    private static IOperation? SkipConversionParents(IOperation op)
+    {
+        var cur = op.Parent;
+        while (cur is IConversionOperation)
+        {
+            cur = cur.Parent;
+        }
+
+        return cur;
     }
 
     private static bool IsDefaultValue(IOperation operand)
