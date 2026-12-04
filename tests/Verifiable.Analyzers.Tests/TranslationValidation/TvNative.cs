@@ -34,6 +34,11 @@ internal static partial class TvOracle
         var source = BuildVerificationSource(program, wide);
         var (refutations, problems) = Analyze(source, Platform.AnyCpu, new VerifiableSmtAnalyzer());
 
+        if (problems.Any(p => p.Contains("dotnet/runtime#135814", StringComparison.Ordinal)))
+        {
+            return null;
+        }
+
         var undecided = new HashSet<int>();
         foreach (var problem in problems.ToList())
         {

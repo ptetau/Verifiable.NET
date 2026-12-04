@@ -189,6 +189,16 @@ internal sealed partial class CfgSsaLowerer
 
             case "RotateLeft" or "RotateRight" when args.Count == 2:
             {
+                // The JIT of .NET 8 to 11 folds a rotate of two constants on a 32-bit operand into a constant that is not sign-extended
+                // (dotnet/runtime#135814, fixed only for .NET 12), so a later comparison, division or remainder with it is wrong in optimized
+                // code. long and ulong are not affected (checked); nint and nuint are 32 bits in a 32-bit process.
+                if ((bits == 32 || IsNativeInteger(operandType)) && site.Invocation!.Arguments.Length == 2 &&
+                    site.Invocation.Arguments.All(arg => arg.Value.ConstantValue.HasValue))
+                {
+                    throw new ContractLoweringException(
+                        $"'{site.Invocation.Syntax}': a rotate of two constants is folded wrongly by the .NET 8-11 JIT (dotnet/runtime#135814); write the constant instead.");
+                }
+
                 var offset = _translator.UnwrapRefinedIfApplicable(args[1]);
                 string count;
                 if (TryParseNumeral(offset.Term, out var literal))

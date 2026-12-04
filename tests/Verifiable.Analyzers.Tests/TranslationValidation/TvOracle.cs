@@ -78,9 +78,9 @@ internal static partial class TvOracle
     /// </summary>
     public static (TvOutcome Unchecked, TvOutcome Checked)[]? Execute(TvProgram program, IReadOnlyList<TvInput> inputs)
     {
-        // The JIT of .NET 8 to 11 gets `x / int.RotateLeft(constant, constant)` wrong when it optimizes (it returned -1 for
-        // int.MinValue / int.RotateLeft(-2147483647, -1), which is 2). The oracle needs C#'s meaning, so a program with a bit
-        // utility is run unoptimized.
+        // The JIT of .NET 8 to 11 folds a rotate of two constants wrongly (dotnet/runtime#135814: `x / int.RotateLeft(-2147483647, -1)` gives
+        // -1 instead of 2), and the analyzer refuses such a rotate (VER101). The generated programs can still contain one, and the oracle
+        // needs C#'s meaning, so a program with a bit utility is run unoptimized (and a verification that is refused is set aside).
         var noOpt = TvTree.Contains<TvBitOp>(program) ? "[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoOptimization)] " : "";
         var source = $$"""
             using System;
@@ -326,6 +326,12 @@ internal static partial class TvOracle
         if (program.RecordTypes.Length > 0) Report("start " + program);
 
         var (refutations, problems) = Analyze(source, program.Platform, new VerifiableSmtAnalyzer());
+
+        // A rotate of two constants is refused (VER101, dotnet/runtime#135814): there is no verdict to compare.
+        if (problems.Any(p => p.Contains("dotnet/runtime#135814", StringComparison.Ordinal)))
+        {
+            return null;
+        }
 
         // Lifted arithmetic on int? (n + m) is refused with VER101 ("Unsupported lifted operator"), a gap in what the
         // analyzer accepts and not a wrong verdict. A program the generator marked as using it is set aside, which is
