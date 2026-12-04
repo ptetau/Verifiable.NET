@@ -331,6 +331,56 @@ public static class Spec
         return total;
     }
 
+    /// <summary>
+    /// The sum of <paramref name="term"/> over every integer index <c>k</c> in the half-open range
+    /// <c>[startInclusive, endExclusive)</c>, added one term at a time from <c>+0.0</c>, in increasing order of <c>k</c>:
+    /// the result (and its rounding) is exactly that of <c>var total = 0.0; for (...) total += term(k);</c>. The prover reads
+    /// it step by step (sum to e = sum to e - 1, plus the term at e - 1, rounded to nearest-even). An empty range sums to
+    /// <c>+0.0</c>. Floating-point addition is not associative: a sum over a different order or grouping is a different value.
+    /// </summary>
+    /// <remarks>
+    /// A term of type <see cref="ulong"/> is ambiguous with <see cref="decimal"/> in C# 12 and earlier (the overloads for
+    /// <see cref="double"/> and <see cref="float"/> have a lower priority from C# 13 on): cast it, <c>k =&gt; (decimal)xs[k]</c>
+    /// or <c>(double)xs[k]</c>.
+    /// </remarks>
+    /// <param name="startInclusive">Inclusive lower index bound.</param>
+    /// <param name="endExclusive">Exclusive upper index bound.</param>
+    /// <param name="term">Pure term evaluated once for each index <c>k</c>, in increasing order.</param>
+    /// <returns>The terms added one by one with <see cref="double"/> <c>+</c>, starting from <c>+0.0</c>. Never throws: an overflow is an infinity, NaN propagates.</returns>
+    [PureAxiom]
+    [System.Runtime.CompilerServices.OverloadResolutionPriority(-1)]
+    public static double Sum(int startInclusive, int endExclusive, Func<int, double> term)
+    {
+        var total = 0.0;
+        for (var k = startInclusive; k < endExclusive; k++)
+        {
+            total += term(k);
+        }
+        return total;
+    }
+
+    /// <summary>
+    /// The sum of <paramref name="term"/> over every integer index <c>k</c> in the half-open range
+    /// <c>[startInclusive, endExclusive)</c>, added one term at a time from <c>+0.0f</c>, in increasing order of <c>k</c>
+    /// with <see cref="float"/> <c>+</c> (one rounding to 24 bits per term), exactly as <c>var total = 0f; for (...) total += term(k);</c>.
+    /// An empty range sums to <c>+0.0f</c>. See the <see cref="Sum(int, int, Func{int, double})"/> overload for the C# 12 note on <see cref="ulong"/> terms.
+    /// </summary>
+    /// <param name="startInclusive">Inclusive lower index bound.</param>
+    /// <param name="endExclusive">Exclusive upper index bound.</param>
+    /// <param name="term">Pure term evaluated once for each index <c>k</c>, in increasing order.</param>
+    /// <returns>The terms added one by one with <see cref="float"/> <c>+</c>, starting from <c>+0.0f</c>. Never throws.</returns>
+    [PureAxiom]
+    [System.Runtime.CompilerServices.OverloadResolutionPriority(-1)]
+    public static float Sum(int startInclusive, int endExclusive, Func<int, float> term)
+    {
+        var total = 0f;
+        for (var k = startInclusive; k < endExclusive; k++)
+        {
+            total += term(k);
+        }
+        return total;
+    }
+
     /// <summary>A decimal as its signed coefficient and scale.</summary>
     private static (BigInteger Units, int Scale) Units(decimal value)
     {

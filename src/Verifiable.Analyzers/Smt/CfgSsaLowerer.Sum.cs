@@ -9,7 +9,8 @@ namespace Verifiable.Analyzers.Smt;
 
 /// <summary>
 /// <c>Spec.Sum(start, end, k =&gt; term)</c>. Each distinct term gets a function over exact integers (or reals for
-/// <c>decimal</c>), defined by <c>sum(s, e) = e &lt;= s ? 0 : sum(s, e - 1) + term(e - 1)</c>, where a <c>decimal</c>
+/// <c>decimal</c>; floating-point numbers for <c>double</c> and <c>float</c>, added with <c>fp.add RNE</c> from +0.0 and
+/// never overflowing), defined by <c>sum(s, e) = e &lt;= s ? 0 : sum(s, e - 1) + term(e - 1)</c>, where a <c>decimal</c>
 /// <c>+</c> rounds as it does in code unless every partial sum certainly fits (#163). The function is
 /// uninterpreted and the definition is stated as ground instances at each call (two steps, or all of a short constant
 /// range), not as a quantified axiom: there is nothing for Z3 to unfold on its own, so no trigger loops and no deep
@@ -57,7 +58,8 @@ internal sealed partial class CfgSsaLowerer
         var resultType = inv.TargetMethod.ReturnType;
         var intType = _compilation.GetSpecialType(SpecialType.System_Int32);
         var isDecimal = resultType.SpecialType == SpecialType.System_Decimal;
-        if (resultType.SpecialType is not (SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_Decimal))
+        var isFloat = resultType.SpecialType is SpecialType.System_Double or SpecialType.System_Single;
+        if (resultType.SpecialType is not (SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_Decimal) && !isFloat)
         {
             throw new ContractLoweringException($"Spec.Sum over '{resultType.Name}' is not supported in '{inv.Syntax}'.");
         }
@@ -147,7 +149,8 @@ internal sealed partial class CfgSsaLowerer
             EmitSumFrameLemmas(valueFn, valueSort, converted.Term, idxVar, extra);
         }
 
-        if (ChecksThrowingOperations(emitObligations) && !WidenedTermsAlwaysFit(termBody!, resultType))
+        // A double or float sum cannot overflow: fp.add rounds to infinity, as the loop does, and nothing throws.
+        if (!isFloat && ChecksThrowingOperations(emitObligations) && !WidenedTermsAlwaysFit(termBody!, resultType))
         {
             string fits;
             string what = isDecimal ? "decimal.MinValue..MaxValue" : width == 32 ? "int" : "long";
@@ -297,6 +300,8 @@ internal sealed partial class CfgSsaLowerer
         var previous = bvIndex ? $"(bvsub {SumEndParam} (_ bv1 32))" : $"(- {SumEndParam} 1)";
         var (zero, add) = sort switch
         {
+            // double and float: from +0.0, one fp.add RNE per term in increasing order, as the run-time Spec.Sum adds.
+            _ when SmtFloat.IsFloatSort(sort) => (SmtFloat.PositiveZero(sort), "fp.add RNE"),
             "Real" => ("0.0", "+"),
             "Int" => ("0", "+"),
             // "(_ BitVec n)"

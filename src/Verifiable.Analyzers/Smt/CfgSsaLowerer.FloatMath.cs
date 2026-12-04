@@ -110,7 +110,7 @@ internal sealed partial class CfgSsaLowerer
 
     private string LowerTranscendental(string name, string[] operands, string sort, ITypeSymbol returnType)
     {
-        if (_inQuantifierDepth > 0 || _assertionBinders.Count > 0 || operands.Any(o => BoundNameToken.IsMatch(o)))
+        if (_inQuantifierDepth > 0 || _specSumDepth > 0 || _inSpecQuantifierDepth > 0 || _assertionBinders.Count > 0 || operands.Any(o => BoundNameToken.IsMatch(o)))
         {
             throw new ContractLoweringException(
                 $"'{name}' calls the platform's math library, whose result is not fixed, so it is not modelled inside Spec.ForAll, Spec.Exists, Spec.Sum or a LINQ lambda; compute it in a local first.");
@@ -309,7 +309,7 @@ internal sealed partial class CfgSsaLowerer
         }
         else
         {
-            if (_assertionBinders.Count > 0 || BoundNameToken.IsMatch(y))
+            if (_specSumDepth > 0 || _inSpecQuantifierDepth > 0 || _assertionBinders.Count > 0 || BoundNameToken.IsMatch(y))
                 throw new ContractLoweringException("CopySign with a sign that may be NaN is not modelled inside Spec.ForAll, Spec.Exists, Spec.Sum or a LINQ lambda.");
             var boolType = _compilation.GetSpecialType(SpecialType.System_Boolean);
             var nanSign = BindSsaValue("copySignNan", new SmtTypedTerm("false", boolType), isFreshFreeSymbol: true).Term;
@@ -413,7 +413,7 @@ internal sealed partial class CfgSsaLowerer
         if (digits == 0)
             return $"(fp.roundToIntegral {rounding} {x})";
 
-        if (_inQuantifierDepth > 0 || _assertionBinders.Count > 0 || BoundNameToken.IsMatch(x))
+        if (_inQuantifierDepth > 0 || _specSumDepth > 0 || _inSpecQuantifierDepth > 0 || _assertionBinders.Count > 0 || BoundNameToken.IsMatch(x))
         {
             throw new ContractLoweringException(
                 $"Round with digits differs between .NET versions and is not modelled inside Spec.ForAll, Spec.Exists, Spec.Sum or a LINQ lambda in '{inv.Syntax}'; round in a local first.");
