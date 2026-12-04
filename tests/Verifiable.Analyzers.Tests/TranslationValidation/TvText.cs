@@ -24,7 +24,7 @@ namespace Verifiable.Analyzers.Tests.TranslationValidation;
 /// </summary>
 public sealed record TextProgram(string ResultType, string Expr)
 {
-    public bool Exact => !Regex.IsMatch(Expr, @"Invariant|IsDigit|IsLetter\(");
+    public bool Exact => !Regex.IsMatch(Expr, @"ToUpperInvariant|ToLowerInvariant|IsDigit|IsLetter\(");
 
     public string Signature(string name) => $"public static {ResultType} {name}(string? s, string? t, char c, int i)";
 
