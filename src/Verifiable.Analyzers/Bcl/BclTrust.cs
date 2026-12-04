@@ -33,12 +33,14 @@ internal static class BclTrust
     internal const string BoxedArgumentGate = "the argument must be a value of the same type or of another known type, or null, not one typed object";
     internal const string StructReceiverGate = "the receiver must be a value of a struct type (the lowerer follows its structural equality, or refuses it)";
     internal const string GroupsConsumedGate = "the groups must be consumed at once by Any or All";
+    internal const string CollectionArgumentGate = "a collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue>";
 
     /// <summary>Every gate <see cref="GateHolds"/> checks (the tests check that the manifest uses no other).</summary>
     internal static readonly string[] KnownGates =
     [
         OrdinalGate, RegexConstantsGate, RegexReceiverGate, WrittenOutGate, DigitsGate, DateConstantsGate, DateTimeConstantsGate,
         OffsetGate, CountGate, GroupsConsumedGate, DigitsAndModeGate, ModeGate, OutLocalGate, DefaultOperandGate, BoxedArgumentGate, StructReceiverGate,
+        CollectionArgumentGate,
     ];
 
     private const string GeneratedRegexAttribute = "System.Text.RegularExpressions.GeneratedRegexAttribute";
@@ -161,10 +163,24 @@ internal static class BclTrust
             case GroupsConsumedGate:
                 return site is IInvocationOperation groupBy && IsSourceOfAnyOrAll(groupBy);
 
+            case CollectionArgumentGate:
+                // Every argument taken as an IEnumerable<T>, IImmutableList<T> or IImmutableDictionary<K, V> is one of the immutable
+                // collections the model holds (#202); the lowerer refuses (VER101) a kind the member does not take.
+                return site is IInvocationOperation withCollection &&
+                       withCollection.Arguments.Where(a => a.Parameter is { } p && IsCollectionInterface(p.Type)).All(a => IsModelledCollection(SkipConversions(a.Value).Type));
+
             default:
                 return false;
         }
     }
+
+    private static bool IsCollectionInterface(ITypeSymbol type) =>
+        type.OriginalDefinition.ToDisplayString() is "System.Collections.Generic.IEnumerable<T>" or "System.Collections.Immutable.IImmutableList<T>" or
+            "System.Collections.Immutable.IImmutableDictionary<TKey, TValue>";
+
+    private static bool IsModelledCollection(ITypeSymbol? type) =>
+        type?.OriginalDefinition.ToDisplayString() is "System.Collections.Immutable.ImmutableArray<T>" or "System.Collections.Immutable.ImmutableList<T>" or
+            "System.Collections.Immutable.ImmutableHashSet<T>" or "System.Collections.Immutable.ImmutableDictionary<TKey, TValue>";
 
     private static bool IsDefaultValue(IOperation operand)
     {

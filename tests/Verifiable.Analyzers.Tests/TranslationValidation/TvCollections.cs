@@ -91,6 +91,27 @@ public sealed record TvCollOp(TvCollKind Of, TvColl Source, string Op, Immutable
     public override int GetHashCode() => HashCode.Combine(Of, Source, Op, Args.Length);
 }
 
+/// <summary><c>src.AddRange(items)</c>: an array or a list, with the items of an array or a list (#202).</summary>
+public sealed record TvCollAddRange(TvCollKind Of, TvColl Source, TvColl Items) : TvColl(Of)
+{
+    public override string Render() => $"{Source.Render()}.AddRange({Items.Render()})";
+}
+
+/// <summary><c>src.ToImmutableArray()</c>, <c>src.ToImmutableList()</c>, <c>ImmutableArray.CreateRange(src)</c> or <c>ImmutableList.CreateRange(src)</c> (#202).</summary>
+public sealed record TvCollConvert(TvCollKind Of, TvColl Source, bool ViaCreateRange) : TvColl(Of)
+{
+    public override string Render() =>
+        ViaCreateRange
+            ? $"{TvCollSyntax.Factory(Of)}.CreateRange({Source.Render()})"
+            : $"{Source.Render()}.{(Of == TvCollKind.Array ? "ToImmutableArray" : "ToImmutableList")}()";
+}
+
+/// <summary><c>c.IndexOf(a)</c> or <c>c.LastIndexOf(a)</c> on an array or a list (#202).</summary>
+public sealed record TvCollSearch(TvColl Source, string Op, TvExpr Item) : TvExpr
+{
+    public override string Render(TvType t) => $"{Source.Render()}.{Op}({Item.Render(t)})";
+}
+
 public sealed record TvCollCond(TvCollKind Of, TvBool Condition, TvColl Then, TvColl Else) : TvColl(Of)
 {
     public override string Render() => $"({Condition.Render(TvType.Int)} ? {Then.Render()} : {Else.Render()})";

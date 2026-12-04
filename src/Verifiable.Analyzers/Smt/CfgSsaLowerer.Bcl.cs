@@ -102,6 +102,7 @@ internal static class BclRegistry
         [BclModel.ImmutableIndexer] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerImmutableIndexerMember(s, out r),
         [BclModel.ImmutableDictionaryOperation] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerImmutableDictionaryMember(s, out r),
         [BclModel.ImmutableSetOperation] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerImmutableSetMember(s, out r),
+        [BclModel.ImmutableSequenceOperation] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerImmutableSequenceOperationMember(s, out r),
         [BclModel.LinqQuery] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerLinqQueryMember(s, out r),
     };
 

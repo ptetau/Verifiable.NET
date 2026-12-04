@@ -16,7 +16,7 @@ This file is generated from the manifest (`src/Verifiable.Analyzers/Bcl/BclManif
 VERIFIABLE_UPDATE_SNAPSHOTS=1 dotnet test tests/Verifiable.Analyzers.Tests -c Release --filter FullyQualifiedName~BclDocsTests
 ```
 
-The manifest lists 798 members.
+The manifest lists 820 members.
 
 ## System
 
@@ -959,20 +959,31 @@ The manifest lists 798 members.
 | `Create<T>(T, T, T)` <!-- M:System.Collections.Immutable.ImmutableArray.Create``1(``0,``0,``0) --> | code and specifications | nothing | none |
 | `Create<T>(T, T, T, T)` <!-- M:System.Collections.Immutable.ImmutableArray.Create``1(``0,``0,``0,``0) --> | code and specifications | nothing | none |
 | `Create<T>(T[])` <!-- M:System.Collections.Immutable.ImmutableArray.Create``1(``0[]) --> | code and specifications | nothing | The items must be written out at the call (f(a, b), f(new[] { a, b }) or f([a, b])) |
+| `CreateRange<T>(IEnumerable<T>)` <!-- M:System.Collections.Immutable.ImmutableArray.CreateRange``1(System.Collections.Generic.IEnumerable{``0}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue> |
+| `ToImmutableArray<T>(IEnumerable<T>)` <!-- M:System.Collections.Immutable.ImmutableArray.ToImmutableArray``1(System.Collections.Generic.IEnumerable{``0}) --> | code and specifications | `ArgumentNullException`: the argument must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue> |
 
 ### ImmutableArray<T>
 
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
 | `Add(T)` <!-- M:System.Collections.Immutable.ImmutableArray`1.Add(`0) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
+| `AddRange(IEnumerable<T>)` <!-- M:System.Collections.Immutable.ImmutableArray`1.AddRange(System.Collections.Generic.IEnumerable{`0}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue> |
+| `AddRange(ImmutableArray<T>)` <!-- M:System.Collections.Immutable.ImmutableArray`1.AddRange(System.Collections.Immutable.ImmutableArray{`0}) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one<br>`NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
+| `Clear()` <!-- M:System.Collections.Immutable.ImmutableArray`1.Clear --> | code and specifications | nothing | none |
+| `Contains(T)` <!-- M:System.Collections.Immutable.ImmutableArray`1.Contains(`0) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
 | `Empty` <!-- F:System.Collections.Immutable.ImmutableArray`1.Empty --> | code and specifications | nothing | none |
+| `IndexOf(T)` <!-- M:System.Collections.Immutable.ImmutableArray`1.IndexOf(`0) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
 | `Insert(int, T)` <!-- M:System.Collections.Immutable.ImmutableArray`1.Insert(System.Int32,`0) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one<br>`ArgumentOutOfRangeException`: the index must be in range | none |
 | `IsDefault` <!-- P:System.Collections.Immutable.ImmutableArray`1.IsDefault --> | code and specifications | nothing | none |
 | `IsDefaultOrEmpty` <!-- P:System.Collections.Immutable.ImmutableArray`1.IsDefaultOrEmpty --> | code and specifications | nothing | none |
 | `IsEmpty` <!-- P:System.Collections.Immutable.ImmutableArray`1.IsEmpty --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
+| `LastIndexOf(T)` <!-- M:System.Collections.Immutable.ImmutableArray`1.LastIndexOf(`0) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
 | `Length` <!-- P:System.Collections.Immutable.ImmutableArray`1.Length --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
+| `Remove(T)` <!-- M:System.Collections.Immutable.ImmutableArray`1.Remove(`0) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
 | `RemoveAt(int)` <!-- M:System.Collections.Immutable.ImmutableArray`1.RemoveAt(System.Int32) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one<br>`ArgumentOutOfRangeException`: the index must be in range | none |
+| `RemoveRange(int, int)` <!-- M:System.Collections.Immutable.ImmutableArray`1.RemoveRange(System.Int32,System.Int32) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one<br>`ArgumentOutOfRangeException`: the index must be in range | none |
 | `SetItem(int, T)` <!-- M:System.Collections.Immutable.ImmutableArray`1.SetItem(System.Int32,`0) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one<br>`ArgumentOutOfRangeException`: the index must be in range | none |
+| `Slice(int, int)` <!-- M:System.Collections.Immutable.ImmutableArray`1.Slice(System.Int32,System.Int32) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one<br>`ArgumentOutOfRangeException`: the index must be in range | none |
 | `new ImmutableArray<T>()` <!-- M:System.Collections.Immutable.ImmutableArray`1.#ctor --> | code and specifications | nothing | none |
 | `operator !=(ImmutableArray<T>, ImmutableArray<T>)` <!-- M:System.Collections.Immutable.ImmutableArray`1.op_Inequality(System.Collections.Immutable.ImmutableArray{`0},System.Collections.Immutable.ImmutableArray{`0}) --> | code and specifications | nothing | One operand must be default (the default check) |
 | `operator ==(ImmutableArray<T>, ImmutableArray<T>)` <!-- M:System.Collections.Immutable.ImmutableArray`1.op_Equality(System.Collections.Immutable.ImmutableArray{`0},System.Collections.Immutable.ImmutableArray{`0}) --> | code and specifications | nothing | One operand must be default (the default check) |
@@ -1044,17 +1055,28 @@ The manifest lists 798 members.
 | `Create<T>(ReadOnlySpan<T>)` <!-- M:System.Collections.Immutable.ImmutableList.Create``1(System.ReadOnlySpan{``0}) --> | code and specifications | nothing | The items must be written out at the call (f(a, b), f(new[] { a, b }) or f([a, b])) |
 | `Create<T>(T)` <!-- M:System.Collections.Immutable.ImmutableList.Create``1(``0) --> | code and specifications | nothing | none |
 | `Create<T>(T[])` <!-- M:System.Collections.Immutable.ImmutableList.Create``1(``0[]) --> | code and specifications | `ArgumentNullException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The items must be written out at the call (f(a, b), f(new[] { a, b }) or f([a, b])) |
+| `CreateRange<T>(IEnumerable<T>)` <!-- M:System.Collections.Immutable.ImmutableList.CreateRange``1(System.Collections.Generic.IEnumerable{``0}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue> |
+| `IndexOf<T>(IImmutableList<T>, T)` <!-- M:System.Collections.Immutable.ImmutableList.IndexOf``1(System.Collections.Immutable.IImmutableList{``0},``0) --> | code and specifications | `ArgumentNullException`: the argument must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue> |
+| `LastIndexOf<T>(IImmutableList<T>, T)` <!-- M:System.Collections.Immutable.ImmutableList.LastIndexOf``1(System.Collections.Immutable.IImmutableList{``0},``0) --> | code and specifications | `ArgumentNullException`: the argument must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue> |
+| `ToImmutableList<T>(IEnumerable<T>)` <!-- M:System.Collections.Immutable.ImmutableList.ToImmutableList``1(System.Collections.Generic.IEnumerable{``0}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue> |
 
 ### ImmutableList<T>
 
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
 | `Add(T)` <!-- M:System.Collections.Immutable.ImmutableList`1.Add(`0) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `AddRange(IEnumerable<T>)` <!-- M:System.Collections.Immutable.ImmutableList`1.AddRange(System.Collections.Generic.IEnumerable{`0}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue> |
+| `Clear()` <!-- M:System.Collections.Immutable.ImmutableList`1.Clear --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `Contains(T)` <!-- M:System.Collections.Immutable.ImmutableList`1.Contains(`0) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
 | `Count` <!-- P:System.Collections.Immutable.ImmutableList`1.Count --> | code and specifications | nothing | none |
 | `Empty` <!-- F:System.Collections.Immutable.ImmutableList`1.Empty --> | code and specifications | nothing | none |
+| `GetRange(int, int)` <!-- M:System.Collections.Immutable.ImmutableList`1.GetRange(System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the index must be in range | none |
+| `IndexOf(T)` <!-- M:System.Collections.Immutable.ImmutableList`1.IndexOf(`0) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
 | `Insert(int, T)` <!-- M:System.Collections.Immutable.ImmutableList`1.Insert(System.Int32,`0) --> | code and specifications | `ArgumentOutOfRangeException`: the index must be in range | none |
 | `IsEmpty` <!-- P:System.Collections.Immutable.ImmutableList`1.IsEmpty --> | code and specifications | nothing | none |
+| `Remove(T)` <!-- M:System.Collections.Immutable.ImmutableList`1.Remove(`0) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
 | `RemoveAt(int)` <!-- M:System.Collections.Immutable.ImmutableList`1.RemoveAt(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the index must be in range | none |
+| `RemoveRange(int, int)` <!-- M:System.Collections.Immutable.ImmutableList`1.RemoveRange(System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the index must be in range | none |
 | `SetItem(int, T)` <!-- M:System.Collections.Immutable.ImmutableList`1.SetItem(System.Int32,`0) --> | code and specifications | `ArgumentOutOfRangeException`: the index must be in range | none |
 | `this[int]` <!-- P:System.Collections.Immutable.ImmutableList`1.Item(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the index must be in range | none |
 

@@ -75,6 +75,51 @@ internal static partial class BclManifest
         E("M:System.Collections.Immutable.ImmutableHashSet`1.Contains(`0)", BclModel.ImmutableSetOperation, throws: [T(Nre, Pre, "ImmutableHashSet<int>? h = null; _ = h.Contains(1);")]),
         E("M:System.Collections.Immutable.ImmutableHashSet`1.Remove(`0)", BclModel.ImmutableSetOperation, throws: [T(Nre, Pre, "ImmutableHashSet<int>? h = null; _ = h.Remove(1);")]),
         E("P:System.Collections.Immutable.ImmutableHashSet`1.Count", BclModel.ImmutableSetOperation),
+
+        // #202, part 1: the sequence operations. Items are compared as EqualityComparer<T>.Default compares them.
+        E("M:System.Collections.Immutable.ImmutableArray`1.Contains(`0)", BclModel.ImmutableSequenceOperation, throws: [T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.Contains(1);")]),
+        E("M:System.Collections.Immutable.ImmutableArray`1.IndexOf(`0)", BclModel.ImmutableSequenceOperation, throws: [T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.IndexOf(1);")]),
+        E("M:System.Collections.Immutable.ImmutableArray`1.LastIndexOf(`0)", BclModel.ImmutableSequenceOperation, throws: [T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.LastIndexOf(1);")]),
+        E("M:System.Collections.Immutable.ImmutableArray`1.Remove(`0)", BclModel.ImmutableSequenceOperation, throws: [T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.Remove(1);")]),
+        E("M:System.Collections.Immutable.ImmutableArray`1.RemoveRange(System.Int32,System.Int32)", BclModel.ImmutableSequenceOperation, throws: [
+            T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.RemoveRange(0, 0);"),
+            T(Aoore, Bounds, "var a = ImmutableArray.Create(1, 2); _ = a.RemoveRange(1, 2);")]),
+        E("M:System.Collections.Immutable.ImmutableArray`1.Slice(System.Int32,System.Int32)", BclModel.ImmutableSequenceOperation, throws: [
+            T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.Slice(0, 0);"),
+            T(Aoore, Bounds, "var a = ImmutableArray.Create(1, 2); _ = a.Slice(2, 1);")]),
+        E("M:System.Collections.Immutable.ImmutableArray`1.Clear", BclModel.ImmutableSequenceOperation),
+        E("M:System.Collections.Immutable.ImmutableArray`1.AddRange(System.Collections.Immutable.ImmutableArray{`0})", BclModel.ImmutableSequenceOperation, throws: [
+            T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.AddRange(ImmutableArray.Create(1));"),
+            T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = ImmutableArray.Create(1).AddRange(a);")]),
+        E("M:System.Collections.Immutable.ImmutableArray`1.AddRange(System.Collections.Generic.IEnumerable{`0})", BclModel.ImmutableSequenceOperation, gate: BclTrust.CollectionArgumentGate, throws: [
+            T(Ioe, Bounds, "var a = default(ImmutableArray<int>); _ = ImmutableArray.Create(1).AddRange((IEnumerable<int>)a);"),
+            T(Ane, Pre, "ImmutableList<int>? l = null; _ = ImmutableArray.Create(1).AddRange(l);")]),
+        E("M:System.Collections.Immutable.ImmutableList`1.Contains(`0)", BclModel.ImmutableSequenceOperation, throws: [T(Nre, Pre, "ImmutableList<int>? l = null; _ = l.Contains(1);")]),
+        E("M:System.Collections.Immutable.ImmutableList`1.IndexOf(`0)", BclModel.ImmutableSequenceOperation, throws: [T(Nre, Pre, "ImmutableList<int>? l = null; _ = l.IndexOf(1);")]),
+        E("M:System.Collections.Immutable.ImmutableList.IndexOf``1(System.Collections.Immutable.IImmutableList{``0},``0)", BclModel.ImmutableSequenceOperation, gate: BclTrust.CollectionArgumentGate, throws: [
+            T(Ane, Pre, "ImmutableList<int>? l = null; _ = ImmutableList.IndexOf(l, 1);")]),
+        E("M:System.Collections.Immutable.ImmutableList.LastIndexOf``1(System.Collections.Immutable.IImmutableList{``0},``0)", BclModel.ImmutableSequenceOperation, gate: BclTrust.CollectionArgumentGate, throws: [
+            T(Ane, Pre, "ImmutableList<int>? l = null; _ = l.LastIndexOf(1);")]),
+        E("M:System.Collections.Immutable.ImmutableList`1.Remove(`0)", BclModel.ImmutableSequenceOperation, throws: [T(Nre, Pre, "ImmutableList<int>? l = null; _ = l.Remove(1);")]),
+        E("M:System.Collections.Immutable.ImmutableList`1.RemoveRange(System.Int32,System.Int32)", BclModel.ImmutableSequenceOperation, throws: [
+            T(Aoore, Bounds, "var l = ImmutableList.Create(1, 2); _ = l.RemoveRange(1, 2);")]),
+        E("M:System.Collections.Immutable.ImmutableList`1.GetRange(System.Int32,System.Int32)", BclModel.ImmutableSequenceOperation, throws: [
+            T(Aoore, Bounds, "var l = ImmutableList.Create(1, 2); _ = l.GetRange(2, 1);")]),
+        E("M:System.Collections.Immutable.ImmutableList`1.Clear", BclModel.ImmutableSequenceOperation, throws: [T(Nre, Pre, "ImmutableList<int>? l = null; _ = l.Clear();")]),
+        E("M:System.Collections.Immutable.ImmutableList`1.AddRange(System.Collections.Generic.IEnumerable{`0})", BclModel.ImmutableSequenceOperation, gate: BclTrust.CollectionArgumentGate, throws: [
+            T(Ioe, Bounds, "var a = default(ImmutableArray<int>); _ = ImmutableList.Create(1).AddRange(a);"),
+            T(Ane, Pre, "ImmutableList<int>? l = null; _ = ImmutableList.Create(1).AddRange(l);")]),
+        E("M:System.Collections.Immutable.ImmutableArray.CreateRange``1(System.Collections.Generic.IEnumerable{``0})", BclModel.ImmutableSequenceOperation, gate: BclTrust.CollectionArgumentGate, throws: [
+            T(Ioe, Bounds, "var a = default(ImmutableArray<int>); _ = ImmutableArray.CreateRange(a);"),
+            T(Ane, Pre, "ImmutableList<int>? l = null; _ = ImmutableArray.CreateRange(l);")]),
+        E("M:System.Collections.Immutable.ImmutableList.CreateRange``1(System.Collections.Generic.IEnumerable{``0})", BclModel.ImmutableSequenceOperation, gate: BclTrust.CollectionArgumentGate, throws: [
+            T(Ioe, Bounds, "var a = default(ImmutableArray<int>); _ = ImmutableList.CreateRange(a);"),
+            T(Ane, Pre, "ImmutableList<int>? l = null; _ = ImmutableList.CreateRange(l);")]),
+        E("M:System.Collections.Immutable.ImmutableArray.ToImmutableArray``1(System.Collections.Generic.IEnumerable{``0})", BclModel.ImmutableSequenceOperation, gate: BclTrust.CollectionArgumentGate, throws: [
+            T(Ane, Pre, "ImmutableList<int>? l = null; _ = l.ToImmutableArray();")]),
+        E("M:System.Collections.Immutable.ImmutableList.ToImmutableList``1(System.Collections.Generic.IEnumerable{``0})", BclModel.ImmutableSequenceOperation, gate: BclTrust.CollectionArgumentGate, throws: [
+            T(Ioe, Bounds, "var a = default(ImmutableArray<int>); _ = a.ToImmutableList();"),
+            T(Ane, Pre, "ImmutableList<int>? l = null; _ = l.ToImmutableList();")]),
     ]);
 
     // LINQ over immutable sequences

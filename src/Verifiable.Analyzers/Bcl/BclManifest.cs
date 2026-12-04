@@ -158,6 +158,8 @@ internal enum BclModel
     ImmutableDictionaryOperation,
     /// <summary><c>Contains</c>, <c>Add</c>, <c>Remove</c>, <c>Count</c> of <c>ImmutableHashSet</c> (<c>LowerInvocation</c>, step 5).</summary>
     ImmutableSetOperation,
+    /// <summary><c>Contains</c>, <c>IndexOf</c>, <c>LastIndexOf</c>, <c>AddRange</c>, <c>Remove</c>, <c>RemoveRange</c>, <c>Clear</c>, <c>Slice</c>, <c>GetRange</c> of <c>ImmutableList</c> and <c>ImmutableArray</c>, and <c>CreateRange</c>, <c>ToImmutableArray</c>, <c>ToImmutableList</c> of one (<c>LowerImmutableSequenceOperationMember</c>, <c>Smt/CfgSsaLowerer.SequenceOperations.cs</c>).</summary>
+    ImmutableSequenceOperation,
 
     // ---- LINQ
     /// <summary><c>Any</c>, <c>All</c>, <c>Count</c>, <c>Select</c>, <c>Where</c> over immutable sequences (<c>TryLowerLinqInvocation</c>, <c>Smt/CfgSsaLowerer.ImmutableQueries.cs</c>).</summary>

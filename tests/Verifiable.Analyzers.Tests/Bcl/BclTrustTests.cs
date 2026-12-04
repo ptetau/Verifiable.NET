@@ -199,6 +199,38 @@ public class BclTrustTests
         },
         };
 
+        // #202: a member that takes a whole sequence is modelled when it is an ImmutableArray<T> or ImmutableList<T>.
+        foreach (var (docId, meets, fails) in new[]
+        {
+            ("M:System.Collections.Immutable.ImmutableArray`1.AddRange(System.Collections.Generic.IEnumerable{`0})",
+                """public static ImmutableArray<int> M(ImmutableList<int> b) { Spec.Ensures<ImmutableArray<int>>(r => r.Length == b.Count + 1, "one more"); return ImmutableArray.Create(1).AddRange(b); }""",
+                """public static ImmutableArray<int> M(IEnumerable<int> b) => ImmutableArray.Create(1).AddRange(b);"""),
+            ("M:System.Collections.Immutable.ImmutableList`1.AddRange(System.Collections.Generic.IEnumerable{`0})",
+                """public static ImmutableList<int> M(ImmutableList<int> a, ImmutableList<int> b) { Spec.Ensures<ImmutableList<int>>(r => r.Count == a.Count + b.Count, "both"); return a.AddRange(b); }""",
+                """public static ImmutableList<int> M(ImmutableList<int> a, IEnumerable<int> b) => a.AddRange(b);"""),
+            ("M:System.Collections.Immutable.ImmutableList.IndexOf``1(System.Collections.Immutable.IImmutableList{``0},``0)",
+                """public static int M(ImmutableList<int> a) { Spec.Ensures<int>(r => r >= -1 && r < a.Count, "an index"); return ImmutableList.IndexOf(a, 3); }""",
+                """public static int M(IImmutableList<int> a) => ImmutableList.IndexOf(a, 3);"""),
+            ("M:System.Collections.Immutable.ImmutableList.LastIndexOf``1(System.Collections.Immutable.IImmutableList{``0},``0)",
+                """public static int M(ImmutableList<int> a) { Spec.Ensures<int>(r => r >= -1 && r < a.Count, "an index"); return a.LastIndexOf(3); }""",
+                """public static int M(IImmutableList<int> a) => a.LastIndexOf(3);"""),
+            ("M:System.Collections.Immutable.ImmutableArray.CreateRange``1(System.Collections.Generic.IEnumerable{``0})",
+                """public static ImmutableArray<int> M(ImmutableList<int> a) { Spec.Ensures<ImmutableArray<int>>(r => r.Length == a.Count, "same"); return ImmutableArray.CreateRange(a); }""",
+                """public static ImmutableArray<int> M(IEnumerable<int> a) => ImmutableArray.CreateRange(a);"""),
+            ("M:System.Collections.Immutable.ImmutableList.CreateRange``1(System.Collections.Generic.IEnumerable{``0})",
+                """public static ImmutableList<int> M(ImmutableList<int> a) { Spec.Ensures<ImmutableList<int>>(r => r.Count == a.Count, "same"); return ImmutableList.CreateRange(a); }""",
+                """public static ImmutableList<int> M(IEnumerable<int> a) => ImmutableList.CreateRange(a);"""),
+            ("M:System.Collections.Immutable.ImmutableArray.ToImmutableArray``1(System.Collections.Generic.IEnumerable{``0})",
+                """public static ImmutableArray<int> M(ImmutableList<int> a) { Spec.Ensures<ImmutableArray<int>>(r => r.Length == a.Count, "same"); return a.ToImmutableArray(); }""",
+                """public static ImmutableArray<int> M(IEnumerable<int> a) => a.ToImmutableArray();"""),
+            ("M:System.Collections.Immutable.ImmutableList.ToImmutableList``1(System.Collections.Generic.IEnumerable{``0})",
+                """public static ImmutableList<int> M(ImmutableArray<int> a) { Spec.Requires(!a.IsDefault, "set"); Spec.Ensures<ImmutableList<int>>(r => r.Count == a.Length, "same"); return a.ToImmutableList(); }""",
+                """public static ImmutableList<int> M(IEnumerable<int> a) => a.ToImmutableList();"""),
+        })
+        {
+            data.Add(docId, Verified(meets), Verified(fails), LanguageVersion.Preview);
+        }
+
         // Equals(object) and CompareTo(object) of the calendar types: modelled for a boxed value of the same type or null.
         foreach (var type in new[] { "DateOnly", "DateTime", "DateTimeOffset", "TimeSpan" })
         {

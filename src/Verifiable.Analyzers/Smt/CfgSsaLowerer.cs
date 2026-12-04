@@ -3713,6 +3713,12 @@ internal sealed partial class CfgSsaLowerer
             return createResult;
         }
 
+        // 0e. The sequence operations of ImmutableList / ImmutableArray, which read a sequence argument under its conversion (#202)
+        if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.ImmutableSequenceOperation, out var seqOpResult))
+        {
+            return seqOpResult;
+        }
+
         var recvTerm = inv.Instance is not null ? LowerExpression(inv.Instance, gamma, env, emitObligations, inlineDepth) : null;
         if (recvTerm is not null)
         {
