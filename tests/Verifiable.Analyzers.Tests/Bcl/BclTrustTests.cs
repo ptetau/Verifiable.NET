@@ -277,6 +277,27 @@ public class BclTrustTests
         })
         {
             data.Add(docId, Verified(meets), Verified(fails), LanguageVersion.Preview);
+        // string.Concat of the strings written out (#201).
+        data.Add("M:System.String.Concat(System.String[])",
+            Verified("""public static string M(string a) { Spec.Requires(a != null, "in"); Spec.Ensures<string>(r => r.Length == a.Length + 4, "len"); return string.Concat(a, "b", null, "c", "de"); }"""),
+            Verified("""public static string M(string[] v) => string.Concat(v);"""),
+            LanguageVersion.CSharp12);
+        data.Add("M:System.String.Concat(System.ReadOnlySpan{System.String})",
+            Verified("""public static string M(string a) { Spec.Requires(a != null, "in"); Spec.Ensures<string>(r => r.Length == a.Length + 4, "len"); return string.Concat(a, "b", null, "c", "de"); }"""),
+            Verified("""public static string M(ReadOnlySpan<string> v) => string.Concat(v);"""),
+            LanguageVersion.Preview);
+
+        // TryParse with the invariant culture and an out local (#201): a provider that is not CultureInfo.InvariantCulture is refused.
+        foreach (var (clr, cs) in new[] { ("Byte", "byte"), ("Int16", "short"), ("Int32", "int"), ("Int64", "long"), ("SByte", "sbyte"), ("UInt16", "ushort"), ("UInt32", "uint"), ("UInt64", "ulong") })
+        {
+            data.Add($"M:System.{clr}.TryParse(System.String,System.IFormatProvider,System.{clr}@)",
+                Verified($$"""public static bool M() { Spec.Ensures<bool>(r => r, "parses"); return {{cs}}.TryParse(" +12 ", System.Globalization.CultureInfo.InvariantCulture, out var v) && v == 12; }"""),
+                Verified($$"""public static bool M(string s, IFormatProvider p) => {{cs}}.TryParse(s, p, out var v);"""),
+                LanguageVersion.Preview);
+            data.Add($"M:System.{clr}.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.{clr}@)",
+                Verified($$"""public static bool M() { Spec.Ensures<bool>(r => r, "parses"); return {{cs}}.TryParse("12", System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var v) && v == 12; }"""),
+                Verified($$"""public static bool M(string s) => {{cs}}.TryParse(s, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var v);"""),
+                LanguageVersion.Preview);
         }
 
         // Equals(object) and CompareTo(object) of the calendar types: modelled for a boxed value of the same type or null.
@@ -439,8 +460,8 @@ public class BclTrustTests
 
     [Theory]
     // Code-only entries (a fresh value) in a specification.
-    [InlineData("public static bool M(char c) { Spec.Requires(char.IsDigit(c), \"digit\"); return true; }")]
-    [InlineData("public static bool M(string s) { Spec.Ensures<bool>(r => r == (s == string.Empty), \"empty\"); return s == string.Empty; }")]
+    [InlineData("public static bool M(string s) { Spec.Ensures<bool>(r => r == (s == bool.TrueString), \"true\"); return s == bool.TrueString; }")]
+    [InlineData("public static bool M(string s) { Spec.Requires(bool.TryParse(s, out var b), \"parses\"); return bool.TryParse(s, out var c); }")]
     [InlineData("public static int M(KeyValuePair<int, int> p) { Spec.Ensures<int>(r => r == p.Key, \"key\"); return p.Key; }")]
     public async Task ACodeOnlyEntry_IsRefusedInASpecification(string member)
     {

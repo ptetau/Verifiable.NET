@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -18,7 +19,24 @@ internal enum StringIntrinsicKind
     EndsWithChar,
     JoinStringParams,
     JoinCharParams,
-    CharToString
+    CharToString,
+
+    // Ordinal operations (#201): StringIntrinsics.ClassifyOrdinal, Smt/CfgSsaLowerer.StringOps.cs.
+    Substring,
+    IndexOf,
+    LastIndexOf,
+    EqualsOrdinal,
+    StaticEquals,
+    CompareOrdinal,
+    Replace,
+    TrimChar,
+    TrimStart,
+    TrimEnd,
+    PadLeft,
+    PadRight,
+    Concat,
+    ToUpperInvariant,
+    ToLowerInvariant,
 }
 
 internal static class StringIntrinsics
@@ -55,6 +73,12 @@ internal static class StringIntrinsics
         if (method.ContainingType?.SpecialType != SpecialType.System_String)
         {
             return StringIntrinsicKind.None;
+        }
+
+        var ordinal = ClassifyOrdinal(inv, out error);
+        if (ordinal != StringIntrinsicKind.None || error is not null)
+        {
+            return ordinal;
         }
 
         if (method.IsStatic)
@@ -126,6 +150,78 @@ internal static class StringIntrinsics
 
         return StringIntrinsicKind.None;
     }
+
+    /// <summary>
+    /// The ordinal operations of #201: their overloads by parameter types. A <c>StringComparison</c> argument must be the constant
+    /// <c>Ordinal</c> (the gate); an overload without one is ordinal by definition (the <c>char</c> searches, <c>Replace</c>,
+    /// <c>CompareOrdinal</c>, the static <c>Equals(string, string)</c>). The culture-sensitive overloads (<c>IndexOf(string)</c>,
+    /// <c>Compare(string, string)</c>) are not classified, so they stay refused.
+    /// </summary>
+    private static StringIntrinsicKind ClassifyOrdinal(IInvocationOperation inv, out string? error)
+    {
+        error = null;
+        var method = inv.TargetMethod;
+        var ps = method.Parameters;
+        string Sig() => string.Concat(ps.Select(p => p.Type.SpecialType switch
+        {
+            SpecialType.System_String => "s",
+            SpecialType.System_Char => "c",
+            SpecialType.System_Int32 => "i",
+            _ => p.Type.ToDisplayString() == "System.StringComparison" ? "C" : "?",
+        }));
+        var sig = Sig();
+        StringIntrinsicKind kind;
+        if (method.IsStatic)
+        {
+            kind = (method.Name, sig) switch
+            {
+                ("Equals", "ss" or "ssC") => StringIntrinsicKind.StaticEquals,
+                ("CompareOrdinal", "ss") => StringIntrinsicKind.CompareOrdinal,
+                ("Compare", "ssC") => StringIntrinsicKind.CompareOrdinal,
+                ("Concat", "ss" or "sss" or "ssss") => StringIntrinsicKind.Concat,
+                ("Concat", "?") when IsStringSequence(ps[0].Type) => StringIntrinsicKind.Concat,
+                _ => StringIntrinsicKind.None,
+            };
+        }
+        else
+        {
+            kind = (method.Name, sig) switch
+            {
+                ("Substring", "i" or "ii") => StringIntrinsicKind.Substring,
+                ("IndexOf", "c" or "ci" or "cii" or "cC" or "sC" or "siC" or "siiC") => StringIntrinsicKind.IndexOf,
+                ("LastIndexOf", "c" or "sC") => StringIntrinsicKind.LastIndexOf,
+                ("Equals", "sC") => StringIntrinsicKind.EqualsOrdinal,
+                ("Replace", "cc" or "ss" or "ssC") => StringIntrinsicKind.Replace,
+                ("Trim", "c") => StringIntrinsicKind.TrimChar,
+                ("TrimStart", "" or "c") => StringIntrinsicKind.TrimStart,
+                ("TrimEnd", "" or "c") => StringIntrinsicKind.TrimEnd,
+                ("PadLeft", "i" or "ic") => StringIntrinsicKind.PadLeft,
+                ("PadRight", "i" or "ic") => StringIntrinsicKind.PadRight,
+                ("ToUpperInvariant", "") => StringIntrinsicKind.ToUpperInvariant,
+                ("ToLowerInvariant", "") => StringIntrinsicKind.ToLowerInvariant,
+                _ => StringIntrinsicKind.None,
+            };
+        }
+
+        if (kind != StringIntrinsicKind.None && sig.EndsWith("C", StringComparison.Ordinal))
+        {
+            var compArg = FindArgumentForParameter(inv, ps.Length - 1);
+            if (compArg is null || !IsOrdinalComparison(compArg.Value))
+            {
+                error = $"Only StringComparison.Ordinal is supported for 'string.{method.Name}'.";
+                return StringIntrinsicKind.None;
+            }
+        }
+
+        return kind;
+    }
+
+    /// <summary><c>string[]</c> or <c>ReadOnlySpan&lt;string&gt;</c>: the <c>params</c> overloads of <c>string.Concat</c>.</summary>
+    private static bool IsStringSequence(ITypeSymbol type) =>
+        type is IArrayTypeSymbol { Rank: 1, ElementType.SpecialType: SpecialType.System_String } ||
+        type is INamedTypeSymbol { IsGenericType: true } named && named.TypeArguments.Length == 1 &&
+        named.TypeArguments[0].SpecialType == SpecialType.System_String &&
+        named.OriginalDefinition.ToDisplayString() == "System.ReadOnlySpan<T>";
 
     /// <summary>
     /// <c>c.ToString()</c> on a <c>char</c>: the one-character string holding that UTF-16 code unit. It does not

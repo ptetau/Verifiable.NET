@@ -84,6 +84,14 @@ internal enum BclModel
     StringConversion,
     /// <summary><c>Regex.IsMatch</c> (<c>TryLowerRegexIsMatch</c>, <c>Smt/RegexModel.cs</c>).</summary>
     RegexIsMatch,
+    /// <summary>The indexer <c>s[i]</c> of a string (<c>LowerStringIndexerMember</c>, <c>Smt/CfgSsaLowerer.Strings.cs</c>, #201).</summary>
+    StringIndexer,
+    /// <summary><c>string.Empty</c>: the string <c>""</c> (<c>LowerStringEmptyMember</c>, #201).</summary>
+    StringEmpty,
+    /// <summary>The char classification and invariant casing members (<c>LowerCharIntrinsicMember</c>, <c>Smt/CfgSsaLowerer.Chars.cs</c>, #201).</summary>
+    CharIntrinsic,
+    /// <summary><c>TryParse</c> with the invariant culture and an <c>out</c> local (<c>LowerInvariantParseMember</c>, <c>Smt/CfgSsaLowerer.Parsing.cs</c>, #201).</summary>
+    InvariantParse,
 
     // ---- integers and the numeric helpers shared with decimal
     /// <summary><c>Abs</c> on the integers and on decimal (<c>LowerInvocation</c>, step 8).</summary>
@@ -94,6 +102,10 @@ internal enum BclModel
     NumericClampSign,
     /// <summary><c>Math.DivRem(a, b)</c> (<c>TryLowerDivRem</c>).</summary>
     IntegerDivRem,
+    /// <summary><c>BitOperations</c> (<c>PopCount</c>, <c>LeadingZeroCount</c>, <c>TrailingZeroCount</c>, <c>RotateLeft</c>, <c>RotateRight</c>, <c>Log2</c>, <c>IsPow2</c>, <c>RoundUpToPowerOf2</c>) and the same helpers on <c>int</c>, <c>uint</c>, <c>long</c>, <c>ulong</c>, <c>nint</c>, <c>nuint</c>, with <c>IsEvenInteger</c>, <c>IsOddInteger</c> and <c>CopySign</c> (<c>LowerIntegerBitOperation</c>, <c>Smt/CfgSsaLowerer.BitOperations.cs</c>, #199).</summary>
+    IntegerBitOperation,
+    /// <summary><c>Math.BigMul</c> and the <c>BigMul</c> of <c>int</c>, <c>uint</c>, <c>long</c>, <c>ulong</c>: the exact product, or its halves (<c>LowerIntegerBigMul</c>, #199).</summary>
+    IntegerBigMul,
     /// <summary><c>nint.MaxValue</c>, <c>nint.MinValue</c>, <c>nuint.MaxValue</c>, <c>nuint.MinValue</c> and <c>Size</c>: the process's limits, 32 or 64 bits (<c>LowerNativeIntegerLimit</c>, #194).</summary>
     NativeIntegerLimit,
     /// <summary>The checked explicit conversions of <c>Int128</c>, <c>UInt128</c> and <c>Half</c> (<c>TryLowerIntegralOrEnumConversion</c>, <c>TryLowerRealToIntegral</c>).</summary>

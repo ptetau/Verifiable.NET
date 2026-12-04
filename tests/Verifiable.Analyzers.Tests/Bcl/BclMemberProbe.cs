@@ -44,7 +44,7 @@ internal static class BclMemberProbe
         "System.Object", "System.ValueType", "System.Enum", "System.String", "System.Char", "System.Boolean",
         "System.Byte", "System.SByte", "System.Int16", "System.UInt16", "System.Int32", "System.UInt32", "System.Int64", "System.UInt64",
         "System.Int128", "System.UInt128", "System.IntPtr", "System.UIntPtr", "System.Half", "System.Single", "System.Double", "System.Decimal",
-        "System.Math", "System.MathF", "System.Guid", "System.DateOnly", "System.TimeOnly", "System.DateTime",
+        "System.Math", "System.MathF", "System.Numerics.BitOperations", "System.Guid", "System.DateOnly", "System.TimeOnly", "System.DateTime",
         "System.DateTimeOffset", "System.TimeSpan", "System.Nullable", "System.Nullable`1",
         "System.ValueTuple", "System.ValueTuple`1", "System.ValueTuple`2", "System.ValueTuple`3",
         "System.ValueTuple`4", "System.ValueTuple`5", "System.ValueTuple`6", "System.ValueTuple`7",
@@ -124,6 +124,25 @@ internal static class BclMemberProbe
         }
 
         return results.Values.OrderBy(r => r.DocId, StringComparer.Ordinal).ToList();
+    }
+
+    /// <summary>
+    /// The members a documentation ID names. Roslyn finds an indexer only by the name <c>Item</c>; one renamed with
+    /// <c>[IndexerName]</c> (<c>string</c>'s <c>Chars</c>) is looked up among its type's indexers by its ID.
+    /// </summary>
+    internal static System.Collections.Immutable.ImmutableArray<ISymbol> SymbolsForDocId(string docId, Compilation compilation)
+    {
+        var found = DocumentationCommentId.GetSymbolsForDeclarationId(docId, compilation);
+        if (found.Length > 0 || !docId.StartsWith("P:", StringComparison.Ordinal) || docId.IndexOf('(') is var paren && paren < 0)
+        {
+            return found;
+        }
+
+        var name = docId[..paren];
+        var typeId = "T:" + name[2..name.LastIndexOf('.')];
+        return DocumentationCommentId.GetSymbolsForDeclarationId(typeId, compilation).OfType<INamedTypeSymbol>()
+            .SelectMany(t => t.GetMembers().OfType<IPropertySymbol>().Where(p => p.IsIndexer && p.GetDocumentationCommentId() == docId))
+            .Cast<ISymbol>().ToImmutableArray();
     }
 
     // ---------------------------------------------------------------------------------------------------------------
