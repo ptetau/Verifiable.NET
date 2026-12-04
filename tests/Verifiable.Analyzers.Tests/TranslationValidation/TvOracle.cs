@@ -47,6 +47,8 @@ internal static partial class TvOracle
     private static readonly object ReportLock = new();
 
     /// <summary>With VERIFIABLE_TV_REPORT set to a file path, appends one line per record program (for counting a big run).</summary>
+    internal static void ReportLine(string what) => Report(what);
+
     private static void Report(string what)
     {
         var path = Environment.GetEnvironmentVariable("VERIFIABLE_TV_REPORT");
@@ -58,6 +60,10 @@ internal static partial class TvOracle
             }
         }
     }
+
+    /// <summary>Set by <see cref="Check"/> when it returned without a verdict (the program did not compile, or the analyzer refused it); read by <see cref="TvSetAside"/>.</summary>
+    [ThreadStatic]
+    internal static bool SetAsideByCheck;
 
     public const string PinnedResult = "pinned result";
     public const string WrongResult = "wrong result";
@@ -302,6 +308,7 @@ internal static partial class TvOracle
         var runs = Execute(program, inputs);
         if (runs is null)
         {
+            SetAsideByCheck = true;
             return null;
         }
 
@@ -330,6 +337,7 @@ internal static partial class TvOracle
         // A rotate of two constants is refused (VER101, dotnet/runtime#135814): there is no verdict to compare.
         if (problems.Any(p => p.Contains("dotnet/runtime#135814", StringComparison.Ordinal)))
         {
+            SetAsideByCheck = true;
             return null;
         }
 
@@ -340,6 +348,7 @@ internal static partial class TvOracle
             problems.Any(p => p.StartsWith("VER101", StringComparison.Ordinal) && p.Contains("Unsupported lifted operator", StringComparison.Ordinal)))
         {
             Interlocked.Increment(ref _setAside);
+            SetAsideByCheck = true;
             return null;
         }
 

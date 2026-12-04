@@ -23,20 +23,34 @@ internal static class TvProperty
 
     public static Property Agrees(
         TvType t, TvArith arithmetic, bool strings = false, bool bits = false, bool nullables = false, int inputsPerProgram = 3,
-        TvNative native = TvNative.None, bool numerics = false)
+        TvNative native = TvNative.None, bool numerics = false, [System.Runtime.CompilerServices.CallerMemberName] string? label = null)
     {
+        var budget = numerics ? new TvSetAside(label ?? "?") : null;
+        void CheckCounted((TvProgram program, System.Collections.Generic.IReadOnlyList<TvInput> inputs) c)
+        {
+            if (budget is null)
+            {
+                Check(c);
+                return;
+            }
+
+            TvOracle.SetAsideByCheck = false;
+            Check(c);
+            budget.Record(TvOracle.SetAsideByCheck);
+        }
+
         var one =
             from program in TvGenerators.Program(t, arithmetic, strings, bits, nullables, native != TvNative.None, numerics).Select(p => p with { Native = native })
             from inputs in TvGenerators.Inputs(t, inputsPerProgram, strings, nullables)
             select (program, inputs);
 
         return Scale == 1
-            ? one.ForAll(Check)
+            ? one.ForAll(CheckCounted)
             : one.ListOf().WithCount(Scale).ForAll(cases =>
             {
                 foreach (var c in cases)
                 {
-                    Check(c);
+                    CheckCounted(c);
                 }
             });
     }
@@ -94,6 +108,29 @@ internal static class TvProperty
         if (disagreement is not null)
         {
             throw new TranslationDisagreement(disagreement);
+        }
+    }
+
+    /// <summary>
+    /// How many programs of one property were set aside (no verdict to compare: the program did not compile, or the analyzer refused it).
+    /// Reported to VERIFIABLE_TV_REPORT; with <see cref="Enforce"/> the property fails when more than a tenth were set aside, so a refusal
+    /// cannot silently hollow it out.
+    /// </summary>
+    internal sealed class TvSetAside(string label)
+    {
+        public static bool Enforce = Environment.GetEnvironmentVariable("VERIFIABLE_TV_NOLIMIT") != "1";
+        private int _total, _aside;
+
+        public void Record(bool setAside)
+        {
+            lock (this)
+            {
+                _total++;
+                if (setAside) _aside++;
+                TvOracle.ReportLine($"setaside {label} {_aside}/{_total}");
+                if (Enforce && _total >= 10 && _aside * 10 > _total)
+                    throw new TranslationDisagreement($"{label}: {_aside} of {_total} programs were set aside (no verdict to compare); more than a tenth means the check is hollow.");
+            }
         }
     }
 

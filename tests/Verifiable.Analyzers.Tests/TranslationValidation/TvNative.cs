@@ -21,6 +21,7 @@ internal static partial class TvOracle
         var wideRuns = Execute(wideProgram, inputs);
         if (wideRuns is null)
         {
+            SetAsideByCheck = true;
             return null;
         }
 
@@ -36,6 +37,7 @@ internal static partial class TvOracle
 
         if (problems.Any(p => p.Contains("dotnet/runtime#135814", StringComparison.Ordinal)))
         {
+            SetAsideByCheck = true;
             return null;
         }
 
