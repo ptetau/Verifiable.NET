@@ -23,10 +23,10 @@ internal static class TvProperty
 
     public static Property Agrees(
         TvType t, TvArith arithmetic, bool strings = false, bool bits = false, bool nullables = false, int inputsPerProgram = 3,
-        TvNative native = TvNative.None)
+        TvNative native = TvNative.None, bool numerics = false)
     {
         var one =
-            from program in TvGenerators.Program(t, arithmetic, strings, bits, nullables, native != TvNative.None).Select(p => p with { Native = native })
+            from program in TvGenerators.Program(t, arithmetic, strings, bits, nullables, native != TvNative.None, numerics).Select(p => p with { Native = native })
             from inputs in TvGenerators.Inputs(t, inputsPerProgram, strings, nullables)
             select (program, inputs);
 

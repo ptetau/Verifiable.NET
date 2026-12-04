@@ -78,20 +78,25 @@ internal static partial class TvOracle
     /// </summary>
     public static (TvOutcome Unchecked, TvOutcome Checked)[]? Execute(TvProgram program, IReadOnlyList<TvInput> inputs)
     {
+        // The JIT of .NET 8 to 11 gets `x / int.RotateLeft(constant, constant)` wrong when it optimizes (it returned -1 for
+        // int.MinValue / int.RotateLeft(-2147483647, -1), which is 2). The oracle needs C#'s meaning, so a program with a bit
+        // utility is run unoptimized.
+        var noOpt = TvTree.Contains<TvBitOp>(program) ? "[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoOptimization)] " : "";
         var source = $$"""
             using System;
+            using System.Numerics;
             namespace TvExec;
             {{program.RenderDeclarations("")}}
             public static class U
             {
-                {{program.Signature("M")}}
+                {{noOpt}}{{program.Signature("M")}}
                 {
             {{program.RenderBody("        ")}}
                 }
             }
             public static class C
             {
-                {{program.Signature("M")}}
+                {{noOpt}}{{program.Signature("M")}}
                 {
                     checked
                     {
@@ -177,6 +182,7 @@ internal static partial class TvOracle
         var t = program.RenderType;
         var sb = new StringBuilder();
         sb.AppendLine("using System;");
+        sb.AppendLine("using System.Numerics;");
         sb.AppendLine("using Verifiable.Contracts;");
         sb.AppendLine("namespace TvCheck;");
         sb.Append(program.RenderDeclarations(""));

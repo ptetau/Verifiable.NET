@@ -119,6 +119,45 @@ public sealed record TvMath(string Name, TvExpr A, TvExpr? B) : TvExpr
         B is null ? $"Math.{Name}({A.Render(t)})" : $"Math.{Name}({A.Render(t)}, {B.Render(t)})";
 }
 
+/// <summary>
+/// A bit utility (#199) of the integer type the program computes in: <c>T.PopCount</c>, <c>LeadingZeroCount</c>, <c>TrailingZeroCount</c>,
+/// <c>RotateLeft</c>, <c>RotateRight</c>, <c>Log2</c>, <c>CopySign</c>, <c>IsPow2</c>, <c>IsEvenInteger</c>, <c>IsOddInteger</c>, the
+/// <c>System.Numerics.BitOperations</c> forms (<c>Bo*</c>, on the unsigned type of the same width) and <c>Math.BigMul</c>. The calls that
+/// throw (<c>Log2</c> of a negative value, <c>CopySign(MinValue, n >= 0)</c>) are written behind a guard, so the program returns where the
+/// CLR does; the throws themselves are the manifest's witnesses. A predicate gives 1 or 0.
+/// </summary>
+public sealed record TvBitOp(string Name, TvExpr A, TvExpr? B) : TvExpr
+{
+    public override string Render(TvType t)
+    {
+        var type = TvSyntax.TypeName(t);
+        var unsigned = t == TvType.Int ? "uint" : t == TvType.Long ? "ulong" : "nuint";
+        var a = A.Render(t);
+        var b = B?.Render(t) ?? "0";
+        var count = $"unchecked((int)({b}))";
+        var bits = $"unchecked(({unsigned})({a}))";
+        return Name switch
+        {
+            "PopCount" or "LeadingZeroCount" or "TrailingZeroCount" => $"{type}.{Name}({a})",
+            "Log2" => $"({a} < 0 ? 0 : {type}.Log2({a}))",
+            "RotateLeft" or "RotateRight" => $"{type}.{Name}({a}, {count})",
+            "CopySign" => $"(({a} == {type}.MinValue && {b} >= 0) ? 0 : {type}.CopySign({a}, {b}))",
+            "IsPow2" or "IsEvenInteger" or "IsOddInteger" => $"({type}.{Name}({a}) ? 1 : 0)",
+            "BoPopCount" => $"(({type})BitOperations.PopCount({bits}))",
+            "BoLeadingZeroCount" => $"(({type})BitOperations.LeadingZeroCount({bits}))",
+            "BoTrailingZeroCount" => $"(({type})BitOperations.TrailingZeroCount({bits}))",
+            "BoLog2" => $"(({type})BitOperations.Log2({bits}))",
+            "BoRoundUp" => $"unchecked(({type})BitOperations.RoundUpToPowerOf2({bits}))",
+            "BoRotateLeft" => $"unchecked(({type})BitOperations.RotateLeft({bits}, {count}))",
+            "BoRotateRight" => $"unchecked(({type})BitOperations.RotateRight({bits}, {count}))",
+            "BoIsPow2" => $"(BitOperations.IsPow2({bits}) ? 1 : 0)",
+            "BigMulLow" => t == TvType.Int ? $"unchecked((int)Math.BigMul({a}, {b}))" : $"unchecked((long)Math.BigMul({a}, {b}))",
+            "BigMulHigh" => t == TvType.Int ? $"unchecked((int)(Math.BigMul({a}, {b}) >> 32))" : $"Math.BigMul({a}, {b}, out _)",
+            _ => throw new InvalidOperationException(Name),
+        };
+    }
+}
+
 /// <summary><c>int.DivRem(a, b).Quotient</c> or <c>.Remainder</c> (and the same on <c>long</c>): it throws where <c>/</c> does.</summary>
 public sealed record TvDivRem(TvExpr A, TvExpr B, bool Remainder) : TvExpr
 {
