@@ -47,6 +47,8 @@ internal static partial class TvOracle
     private static readonly object ReportLock = new();
 
     /// <summary>With VERIFIABLE_TV_REPORT set to a file path, appends one line per record program (for counting a big run).</summary>
+    internal static void ReportLine(string what) => Report(what);
+
     private static void Report(string what)
     {
         var path = Environment.GetEnvironmentVariable("VERIFIABLE_TV_REPORT");
@@ -58,6 +60,10 @@ internal static partial class TvOracle
             }
         }
     }
+
+    /// <summary>Set by <see cref="Check"/> when it returned without a verdict (the program did not compile, or the analyzer refused it); read by <see cref="TvSetAside"/>.</summary>
+    [ThreadStatic]
+    internal static bool SetAsideByCheck;
 
     public const string PinnedResult = "pinned result";
     public const string WrongResult = "wrong result";
@@ -78,20 +84,25 @@ internal static partial class TvOracle
     /// </summary>
     public static (TvOutcome Unchecked, TvOutcome Checked)[]? Execute(TvProgram program, IReadOnlyList<TvInput> inputs)
     {
+        // The JIT of .NET 8 to 11 folds a rotate of two constants wrongly (dotnet/runtime#135814: `x / int.RotateLeft(-2147483647, -1)` gives
+        // -1 instead of 2), and the analyzer refuses such a rotate (VER101). The generated programs can still contain one, and the oracle
+        // needs C#'s meaning, so a program with a bit utility is run unoptimized (and a verification that is refused is set aside).
+        var noOpt = TvTree.Contains<TvBitOp>(program) ? "[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoOptimization)] " : "";
         var source = $$"""
             using System;
+            using System.Numerics;
             namespace TvExec;
             {{program.RenderDeclarations("")}}
             public static class U
             {
-                {{program.Signature("M")}}
+                {{noOpt}}{{program.Signature("M")}}
                 {
             {{program.RenderBody("        ")}}
                 }
             }
             public static class C
             {
-                {{program.Signature("M")}}
+                {{noOpt}}{{program.Signature("M")}}
                 {
                     checked
                     {
@@ -177,6 +188,7 @@ internal static partial class TvOracle
         var t = program.RenderType;
         var sb = new StringBuilder();
         sb.AppendLine("using System;");
+        sb.AppendLine("using System.Numerics;");
         sb.AppendLine("using Verifiable.Contracts;");
         sb.AppendLine("namespace TvCheck;");
         sb.Append(program.RenderDeclarations(""));
@@ -296,6 +308,7 @@ internal static partial class TvOracle
         var runs = Execute(program, inputs);
         if (runs is null)
         {
+            SetAsideByCheck = true;
             return null;
         }
 
@@ -321,6 +334,13 @@ internal static partial class TvOracle
 
         var (refutations, problems) = Analyze(source, program.Platform, new VerifiableSmtAnalyzer());
 
+        // A rotate of two constants is refused (VER101, dotnet/runtime#135814): there is no verdict to compare.
+        if (problems.Any(p => p.Contains("dotnet/runtime#135814", StringComparison.Ordinal)))
+        {
+            SetAsideByCheck = true;
+            return null;
+        }
+
         // Lifted arithmetic on int? (n + m) is refused with VER101 ("Unsupported lifted operator"), a gap in what the
         // analyzer accepts and not a wrong verdict. A program the generator marked as using it is set aside, which is
         // what the property says about a construct the analyzer does not support. Any other VER101 stays a problem.
@@ -328,6 +348,7 @@ internal static partial class TvOracle
             problems.Any(p => p.StartsWith("VER101", StringComparison.Ordinal) && p.Contains("Unsupported lifted operator", StringComparison.Ordinal)))
         {
             Interlocked.Increment(ref _setAside);
+            SetAsideByCheck = true;
             return null;
         }
 
