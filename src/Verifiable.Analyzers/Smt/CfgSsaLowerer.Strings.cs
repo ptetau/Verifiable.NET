@@ -145,7 +145,9 @@ internal sealed partial class CfgSsaLowerer
                 $"(and (<= 0 {idx}) (< {idx} (str.len {raw})))");
         }
 
-        result = new SmtTypedTerm($"(str.to_code (str.at {raw} {idx}))", _compilation.GetSpecialType(SpecialType.System_Char));
+        // Out of range (a path where the call throws) the value is 0, not str.at's -1: a char is in 0..65535 on every path, or the
+        // type's range would contradict the path condition and make the proof vacuous.
+        result = new SmtTypedTerm($"(ite (and (<= 0 {idx}) (< {idx} (str.len {raw}))) (str.to_code (str.at {raw} {idx})) 0)", _compilation.GetSpecialType(SpecialType.System_Char));
         return true;
     }
 

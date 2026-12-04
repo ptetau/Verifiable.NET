@@ -96,6 +96,16 @@ public class TextModelTests
         """);
 
     [Fact]
+    public Task LineBreakCharsInAContract_Compile() => Proved("""
+        public static bool M(string s)
+        {
+            Spec.Requires(s == "a\u0085" || s == "\u2028" || s == "\u0001\u2029", "pinned");
+            Spec.Ensures<bool>(r => r == (s != "a\u0085") && char.IsWhiteSpace('\u0085'), "white");
+            return char.IsWhiteSpace(s[s.Length - 1]) && s[0] != 'a';
+        }
+        """);
+
+    [Fact]
     public Task CharClassification_IsUsableInSpecifications() => Proved("""
         public static char Up(char c)
         {
