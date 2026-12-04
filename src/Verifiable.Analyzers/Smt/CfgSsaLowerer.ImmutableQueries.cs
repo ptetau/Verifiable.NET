@@ -175,7 +175,9 @@ internal sealed partial class CfgSsaLowerer
                 }
 
                 // If the base sequence is a concrete known literal sequence, unroll exact count!
-                if (_knownConcreteSequences.TryGetValue(pipe.BaseSeq.Term, out var concreteElems))
+                // (Only while the query keeps the source's indexes: Take, Skip, Concat, ... change them, #202.)
+                if (_knownConcreteSequences.TryGetValue(pipe.BaseSeq.Term, out var concreteElems) &&
+                    pipe.CountTerm == $"(seq_count_{pipe.SeqId} {pipe.BaseSeq.Term})")
                 {
                     if (concreteElems.Count == 0)
                     {
@@ -228,7 +230,7 @@ internal sealed partial class CfgSsaLowerer
                     fullPred = filterCond;
                 }
 
-                var key = $"{pipe.BaseSeq.Term}|{fullPred}";
+                var key = $"{pipe.BaseSeq.Term}|{pipe.CountTerm}|{fullPred}";
                 if (!_memoizedCountTerms.TryGetValue(key, out var cntName))
                 {
                     cntName = $"linq_cnt_{++_ssaCounter}";
@@ -250,11 +252,12 @@ internal sealed partial class CfgSsaLowerer
             case "Where":
             case "Select":
             case "GroupBy":
-                throw new ContractLoweringException(
-                    $"Intermediate LINQ operator '{method.Name}' must be consumed by Any, All, or Count in '{inv.Syntax}'.");
+                ThrowIntermediateLinqOperator(inv);
+                return false;
 
             default:
-                return false;
+                // First, Last, Single, ElementAt, Min, Max, Sum (#202, CfgSsaLowerer.LinqOperators.cs)
+                return TryLowerLinqTerminal(inv, gamma, env, emitObligations, inlineDepth, out result);
         }
     }
 
@@ -351,7 +354,8 @@ internal sealed partial class CfgSsaLowerer
                 return true;
             }
 
-            return false;
+            // Take, Skip, Concat, Append, Prepend, Reverse, Zip, Distinct (#202, CfgSsaLowerer.LinqOperators.cs)
+            return TryExtractExtendedPipeline(inv, gamma, env, emitObligations, inlineDepth, out pipeline);
         }
 
         if (cur.Type is not null && (IsOpenSequenceInterface(cur.Type) || _types.TryGetSequenceInfo(cur.Type, out _, out _, out _, out _)))

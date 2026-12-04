@@ -125,7 +125,7 @@ internal sealed partial class CfgSsaLowerer
 
     private static void ThrowIntermediateLinqOperator(IInvocationOperation inv) =>
         throw new ContractLoweringException(
-            $"Intermediate LINQ operator '{inv.TargetMethod.Name}' must be consumed by Any, All, or Count in '{inv.Syntax}'.");
+            $"Intermediate LINQ operator '{inv.TargetMethod.Name}' must be consumed by Any, All, or Count (or First, Last, Single, ElementAt, Min, Max, Sum, ToImmutableArray, ToImmutableList) in '{inv.Syntax}'.");
 
     /// <summary>
     /// A call of a member of an immutable dictionary, list, array or hash set. A member with a collection model in the manifest goes to its

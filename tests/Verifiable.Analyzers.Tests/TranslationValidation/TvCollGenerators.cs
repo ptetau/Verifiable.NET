@@ -33,7 +33,7 @@ internal static class TvCollGenerators
         "((ImmutableHashSet<int>)[1, 2]).Count",
         "(ImmutableDictionary<int, int>.Empty.ContainsValue(1) ? 1 : 0)",
         "(new BoxA(ImmutableArray<int>.Empty) == new BoxA(ImmutableArray<int>.Empty) ? 1 : 0)",
-        "ImmutableList<int>.Empty.Add(3).Reverse().Count",
+        "ImmutableList<int>.Empty.Add(3).Reverse(0, 1).Count",
         "ImmutableList<int>.Empty.Add(3).Sort().Count",
         "ImmutableHashSet.Create<int>(EqualityComparer<int>.Default, 1).Count",
         "ImmutableDictionary<int, int>.Empty.Add(1, 2).Keys.Count()",
@@ -217,17 +217,34 @@ internal static class TvCollGenerators
              from k in Gen.Choose((Gen.Int32().Between(0, 3).Select(v => (TvExpr)new TvLit(v)), 4), (Gen.Element(new[] { "x", "y" }).Select(v => (TvExpr)new TvVar(v)), 2))
              select new TvLinqStep("Select", op, k), 4));
 
+    /// <summary>A step that moves indexes (#202): it may only come before Where and Distinct.</summary>
+    private static IGen<TvLinqStep> Move(Scope s) =>
+        Gen.Choose(
+            (from k in Leaf(s) select new TvLinqStep("Take", "value", k), 2),
+            (from k in Leaf(s) select new TvLinqStep("Skip", "value", k), 2),
+            (Gen.Constant(new TvLinqStep("Reverse", "none", new TvLit(0))), 1),
+            (from k in Leaf(s) select new TvLinqStep("Append", "value", k), 1),
+            (from k in Leaf(s) select new TvLinqStep("Prepend", "value", k), 1));
+
+    private static readonly string[] IntTerminals =
+        ["Count", "Count", "First", "Last", "Single", "FirstOrDefault", "LastOrDefault", "SingleOrDefault", "ElementAt", "ElementAtOrDefault", "Min", "Max", "Sum"];
+
     private static IGen<TvQuery> Query(Scope s, int depth, bool wantInt) =>
         from kind in Gen.Element(Queryable)
         from src in CollOf(kind, s, Math.Max(depth - 1, 0))
+        from nMoves in Gen.Int32().Between(0, 1)
+        from moves in Move(s).ListOf().WithCount(nMoves)
         from nSteps in Gen.Int32().Between(0, 2)
-        from steps in Gen.Choose((Pred(s), 3), (Map(s), 2)).ListOf().WithCount(nSteps)
+        from steps in Gen.Choose((Pred(s), 3), (Map(s), 2), (Gen.Constant(new TvLinqStep("Distinct", "none", new TvLit(0))), 1)).ListOf().WithCount(nSteps)
+        let filtered = steps.Any(st => st.Name is "Where" or "Distinct")
         from terminal in wantInt
-            ? Gen.Element(new[] { "Count" })
+            ? Gen.Element(IntTerminals.Where(t => !filtered || t is not ("ElementAt" or "ElementAtOrDefault")).ToArray())
             : Gen.Element(new[] { "Any", "All" })
-        from withPred in terminal == "All" ? Gen.Constant(true) : Gen.Boolean()
+        from withPred in terminal == "All" ? Gen.Constant(true) : terminal is "Min" or "Max" or "Sum" or "ElementAt" or "ElementAtOrDefault" ? Gen.Constant(false) : Gen.Boolean()
         from pred in Pred(s)
-        select new TvQuery(src, steps.ToImmutableArray(), terminal, withPred ? pred : null);
+        from index in Idx(s)
+        select new TvQuery(src, moves.Concat(steps).ToImmutableArray(), terminal, withPred ? pred : null,
+            terminal is "ElementAt" or "ElementAtOrDefault" ? index : null);
 
     private static IGen<TvExpr> Int(Scope s, int depth)
     {

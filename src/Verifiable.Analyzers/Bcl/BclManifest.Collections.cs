@@ -106,6 +106,7 @@ internal static partial class BclManifest
         E("M:System.Collections.Immutable.ImmutableList`1.GetRange(System.Int32,System.Int32)", BclModel.ImmutableSequenceOperation, throws: [
             T(Aoore, Bounds, "var l = ImmutableList.Create(1, 2); _ = l.GetRange(2, 1);")]),
         E("M:System.Collections.Immutable.ImmutableList`1.Clear", BclModel.ImmutableSequenceOperation, throws: [T(Nre, Pre, "ImmutableList<int>? l = null; _ = l.Clear();")]),
+        E("M:System.Collections.Immutable.ImmutableList`1.Reverse", BclModel.ImmutableSequenceOperation, throws: [T(Nre, Pre, "ImmutableList<int>? l = null; _ = l.Reverse();")]),
         E("M:System.Collections.Immutable.ImmutableList`1.AddRange(System.Collections.Generic.IEnumerable{`0})", BclModel.ImmutableSequenceOperation, gate: BclTrust.CollectionArgumentGate, throws: [
             T(Ioe, Bounds, "var a = default(ImmutableArray<int>); _ = ImmutableList.Create(1).AddRange(a);"),
             T(Ane, Pre, "ImmutableList<int>? l = null; _ = ImmutableList.Create(1).AddRange(l);")]),
@@ -233,5 +234,156 @@ internal static partial class BclManifest
         E("M:System.Linq.ImmutableArrayExtensions.Any``1(System.Collections.Immutable.ImmutableArray{``0},System.Func{``0,System.Boolean})", BclModel.LinqQuery, throws: [T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.Any(x => x > 0);")]),
         E("M:System.Linq.ImmutableArrayExtensions.Select``2(System.Collections.Immutable.ImmutableArray{``0},System.Func{``0,``1})", BclModel.LinqQuery, throws: [T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.Select(x => x);")]),
         E("M:System.Linq.ImmutableArrayExtensions.Where``1(System.Collections.Immutable.ImmutableArray{``0},System.Func{``0,System.Boolean})", BclModel.LinqQuery, throws: [T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.Where(x => x > 0);")]),
+
+        // #202, part 4: element access, the index-moving steps, Distinct, Min, Max, Sum. The probe's source is a default array.
+        E("M:System.Linq.Enumerable.First``1(System.Collections.Generic.IEnumerable{``0})", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "_ = ImmutableList<int>.Empty.First();"),
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.First();")]),
+        E("M:System.Linq.Enumerable.First``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Boolean})", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "_ = ImmutableList.Create(1).First(x => x > 1);"),
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.First(x => x > 0);")]),
+        E("M:System.Linq.Enumerable.Last``1(System.Collections.Generic.IEnumerable{``0})", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "_ = ImmutableList<int>.Empty.Last();"),
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.Last();")]),
+        E("M:System.Linq.Enumerable.Last``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Boolean})", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "_ = ImmutableList.Create(1).Last(x => x > 1);"),
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.Last(x => x > 0);")]),
+        E("M:System.Linq.Enumerable.Single``1(System.Collections.Generic.IEnumerable{``0})", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "_ = ImmutableList<int>.Empty.Single();"),
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.Single();")]),
+        E("M:System.Linq.Enumerable.Single``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Boolean})", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "_ = ImmutableList.Create(1).Single(x => x > 1);"),
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.Single(x => x > 0);")]),
+        E("M:System.Linq.Enumerable.FirstOrDefault``1(System.Collections.Generic.IEnumerable{``0})", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "var a = default(ImmutableArray<int>); _ = ((IEnumerable<int>)a).FirstOrDefault();"),
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.FirstOrDefault();")]),
+        E("M:System.Linq.Enumerable.FirstOrDefault``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Boolean})", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "var a = default(ImmutableArray<int>); _ = ((IEnumerable<int>)a).FirstOrDefault(x => x > 0);"),
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.FirstOrDefault(x => x > 0);")]),
+        E("M:System.Linq.Enumerable.LastOrDefault``1(System.Collections.Generic.IEnumerable{``0})", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "var a = default(ImmutableArray<int>); _ = ((IEnumerable<int>)a).LastOrDefault();"),
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.LastOrDefault();")]),
+        E("M:System.Linq.Enumerable.LastOrDefault``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Boolean})", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "var a = default(ImmutableArray<int>); _ = ((IEnumerable<int>)a).LastOrDefault(x => x > 0);"),
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.LastOrDefault(x => x > 0);")]),
+        E("M:System.Linq.Enumerable.SingleOrDefault``1(System.Collections.Generic.IEnumerable{``0})", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "_ = ImmutableList.Create(1, 2).SingleOrDefault();"),
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.SingleOrDefault();")]),
+        E("M:System.Linq.Enumerable.SingleOrDefault``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Boolean})", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "_ = ImmutableList.Create(1, 2).SingleOrDefault(x => x > 0);"),
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.SingleOrDefault(x => x > 0);")]),
+        E("M:System.Linq.Enumerable.ElementAt``1(System.Collections.Generic.IEnumerable{``0},System.Int32)", BclModel.LinqQuery, throws: [
+            T(Aoore, Bounds, "_ = ImmutableList.Create(1).ElementAt(1);"),
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.ElementAt(0);")]),
+        E("M:System.Linq.Enumerable.ElementAtOrDefault``1(System.Collections.Generic.IEnumerable{``0},System.Int32)", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "var a = default(ImmutableArray<int>); _ = ((IEnumerable<int>)a).ElementAtOrDefault(0);"),
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.ElementAtOrDefault(0);")]),
+        E("M:System.Linq.Enumerable.Take``1(System.Collections.Generic.IEnumerable{``0},System.Int32)", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "var a = default(ImmutableArray<int>); _ = ((IEnumerable<int>)a).Take(1).Count();"),
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.Take(1).Count();")]),
+        E("M:System.Linq.Enumerable.Skip``1(System.Collections.Generic.IEnumerable{``0},System.Int32)", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "var a = default(ImmutableArray<int>); _ = ((IEnumerable<int>)a).Skip(1).Count();"),
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.Skip(1).Count();")]),
+        E("M:System.Linq.Enumerable.Concat``1(System.Collections.Generic.IEnumerable{``0},System.Collections.Generic.IEnumerable{``0})", BclModel.LinqQuery, gate: BclTrust.CollectionArgumentGate, throws: [
+            T(Ioe, Bounds, "var a = default(ImmutableArray<int>); _ = ImmutableList.Create(1).Concat(a).Count();"),
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.Concat(ImmutableList<int>.Empty).Count();")]),
+        E("M:System.Linq.Enumerable.Append``1(System.Collections.Generic.IEnumerable{``0},``0)", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "var a = default(ImmutableArray<int>); _ = ((IEnumerable<int>)a).Append(1).Count();"),
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.Append(1).Count();")]),
+        E("M:System.Linq.Enumerable.Prepend``1(System.Collections.Generic.IEnumerable{``0},``0)", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "var a = default(ImmutableArray<int>); _ = ((IEnumerable<int>)a).Prepend(1).Count();"),
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.Prepend(1).Count();")]),
+        E("M:System.Linq.Enumerable.Reverse``1(System.Collections.Generic.IEnumerable{``0})", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "var a = default(ImmutableArray<int>); _ = ((IEnumerable<int>)a).Reverse().Count();"),
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = ((IEnumerable<int>)s).Reverse().Count();")]),
+        E("M:System.Linq.Enumerable.Distinct``1(System.Collections.Generic.IEnumerable{``0})", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "var a = default(ImmutableArray<int>); _ = ((IEnumerable<int>)a).Distinct().Count();"),
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.Distinct().Count();")]),
+        E("M:System.Linq.Enumerable.Zip``2(System.Collections.Generic.IEnumerable{``0},System.Collections.Generic.IEnumerable{``1})", BclModel.LinqQuery, gate: BclTrust.CollectionArgumentGate, throws: [
+            T(Ioe, Bounds, "var a = default(ImmutableArray<int>); _ = ((IEnumerable<int>)a).Zip(ImmutableList.Create(1)).Count();"),
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.Zip(ImmutableList<int>.Empty).Count();")]),
+        E("M:System.Linq.Enumerable.Sum(System.Collections.Generic.IEnumerable{System.Int32})", BclModel.LinqQuery, throws: [
+            T(Ovf, Over, "_ = ImmutableList.Create(int.MaxValue, 1).Sum();"),
+            T(Ioe, Bounds, "var a = default(ImmutableArray<int>); _ = a.Sum();"),
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.Sum();")]),
+        E("M:System.Linq.Enumerable.Sum``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Int32})", BclModel.LinqQuery, throws: [
+            T(Ovf, Over, "_ = ImmutableList.Create(int.MaxValue, 1).Sum(x => x);"),
+            T(Ioe, Bounds, "var a = default(ImmutableArray<int>); _ = a.Sum(x => x);"),
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.Sum(x => x);")]),
+        E("M:System.Linq.Enumerable.Min(System.Collections.Generic.IEnumerable{System.Int32})", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "_ = ImmutableList<int>.Empty.Min();"),
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.Min();")]),
+        E("M:System.Linq.Enumerable.Min``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Int32})", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "_ = ImmutableList<int>.Empty.Min(x => x);"),
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.Min(x => x);")]),
+        E("M:System.Linq.Enumerable.Max(System.Collections.Generic.IEnumerable{System.Int32})", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "_ = ImmutableList<int>.Empty.Max();"),
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.Max();")]),
+        E("M:System.Linq.Enumerable.Max``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Int32})", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "_ = ImmutableList<int>.Empty.Max(x => x);"),
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.Max(x => x);")]),
+        E("M:System.Linq.Enumerable.Sum(System.Collections.Generic.IEnumerable{System.Int64})", BclModel.LinqQuery, throws: [
+            T(Ovf, Over, "_ = ImmutableList.Create(long.MaxValue, 1L).Sum();"),
+            T(Ioe, Bounds, "var a = default(ImmutableArray<long>); _ = a.Sum();"),
+            T(Ane, Pre, "ImmutableList<long>? s = null; _ = s.Sum();")]),
+        E("M:System.Linq.Enumerable.Sum``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Int64})", BclModel.LinqQuery, throws: [
+            T(Ovf, Over, "_ = ImmutableList.Create(long.MaxValue, 1L).Sum(x => x);"),
+            T(Ioe, Bounds, "var a = default(ImmutableArray<long>); _ = a.Sum(x => x);"),
+            T(Ane, Pre, "ImmutableList<long>? s = null; _ = s.Sum(x => x);")]),
+        E("M:System.Linq.Enumerable.Min(System.Collections.Generic.IEnumerable{System.Int64})", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "_ = ImmutableList<long>.Empty.Min();"),
+            T(Ane, Pre, "ImmutableList<long>? s = null; _ = s.Min();")]),
+        E("M:System.Linq.Enumerable.Min``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Int64})", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "_ = ImmutableList<long>.Empty.Min(x => x);"),
+            T(Ane, Pre, "ImmutableList<long>? s = null; _ = s.Min(x => x);")]),
+        E("M:System.Linq.Enumerable.Max(System.Collections.Generic.IEnumerable{System.Int64})", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "_ = ImmutableList<long>.Empty.Max();"),
+            T(Ane, Pre, "ImmutableList<long>? s = null; _ = s.Max();")]),
+        E("M:System.Linq.Enumerable.Max``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Int64})", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "_ = ImmutableList<long>.Empty.Max(x => x);"),
+            T(Ane, Pre, "ImmutableList<long>? s = null; _ = s.Max(x => x);")]),
+        E("M:System.Linq.Enumerable.Min``1(System.Collections.Generic.IEnumerable{``0})", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "_ = ImmutableList<char>.Empty.Min();"),
+            T(Ane, Pre, "ImmutableList<char>? s = null; _ = s.Min();")]),
+        E("M:System.Linq.Enumerable.Max``1(System.Collections.Generic.IEnumerable{``0})", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "_ = ImmutableList<char>.Empty.Max();"),
+            T(Ane, Pre, "ImmutableList<char>? s = null; _ = s.Max();")]),
+        E("M:System.Linq.ImmutableArrayExtensions.First``1(System.Collections.Immutable.ImmutableArray{``0})", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "_ = ImmutableArray<int>.Empty.First();"),
+            T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.First();")]),
+        E("M:System.Linq.ImmutableArrayExtensions.First``1(System.Collections.Immutable.ImmutableArray{``0},System.Func{``0,System.Boolean})", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "_ = ImmutableArray.Create(1).First(x => x > 1);"),
+            T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.First(x => x > 0);")]),
+        E("M:System.Linq.ImmutableArrayExtensions.Last``1(System.Collections.Immutable.ImmutableArray{``0})", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "_ = ImmutableArray<int>.Empty.Last();"),
+            T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.Last();")]),
+        E("M:System.Linq.ImmutableArrayExtensions.Last``1(System.Collections.Immutable.ImmutableArray{``0},System.Func{``0,System.Boolean})", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "_ = ImmutableArray.Create(1).Last(x => x > 1);"),
+            T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.Last(x => x > 0);")]),
+        E("M:System.Linq.ImmutableArrayExtensions.Single``1(System.Collections.Immutable.ImmutableArray{``0})", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "_ = ImmutableArray<int>.Empty.Single();"),
+            T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.Single();")]),
+        E("M:System.Linq.ImmutableArrayExtensions.Single``1(System.Collections.Immutable.ImmutableArray{``0},System.Func{``0,System.Boolean})", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "_ = ImmutableArray.Create(1).Single(x => x > 1);"),
+            T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.Single(x => x > 0);")]),
+        E("M:System.Linq.ImmutableArrayExtensions.FirstOrDefault``1(System.Collections.Immutable.ImmutableArray{``0})", BclModel.LinqQuery, throws: [
+            T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.FirstOrDefault();")]),
+        E("M:System.Linq.ImmutableArrayExtensions.FirstOrDefault``1(System.Collections.Immutable.ImmutableArray{``0},System.Func{``0,System.Boolean})", BclModel.LinqQuery, throws: [
+            T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.FirstOrDefault(x => x > 0);")]),
+        E("M:System.Linq.ImmutableArrayExtensions.LastOrDefault``1(System.Collections.Immutable.ImmutableArray{``0})", BclModel.LinqQuery, throws: [
+            T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.LastOrDefault();")]),
+        E("M:System.Linq.ImmutableArrayExtensions.LastOrDefault``1(System.Collections.Immutable.ImmutableArray{``0},System.Func{``0,System.Boolean})", BclModel.LinqQuery, throws: [
+            T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.LastOrDefault(x => x > 0);")]),
+        E("M:System.Linq.ImmutableArrayExtensions.SingleOrDefault``1(System.Collections.Immutable.ImmutableArray{``0})", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "_ = ImmutableArray.Create(1, 2).SingleOrDefault();"),
+            T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.SingleOrDefault();")]),
+        E("M:System.Linq.ImmutableArrayExtensions.SingleOrDefault``1(System.Collections.Immutable.ImmutableArray{``0},System.Func{``0,System.Boolean})", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "_ = ImmutableArray.Create(1, 2).SingleOrDefault(x => x > 0);"),
+            T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.SingleOrDefault(x => x > 0);")]),
+        E("M:System.Linq.ImmutableArrayExtensions.ElementAt``1(System.Collections.Immutable.ImmutableArray{``0},System.Int32)", BclModel.LinqQuery, throws: [
+            T(Ioor, Bounds, "_ = ImmutableArray.Create(1).ElementAt(1);"),
+            T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.ElementAt(0);")]),
+        E("M:System.Linq.ImmutableArrayExtensions.ElementAtOrDefault``1(System.Collections.Immutable.ImmutableArray{``0},System.Int32)", BclModel.LinqQuery, throws: [
+            T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.ElementAtOrDefault(0);")]),
     ]);
 }

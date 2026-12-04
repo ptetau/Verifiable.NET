@@ -183,11 +183,18 @@ public sealed record TvLinqStep(string Name, string Op, TvExpr Operand)
 {
     public string Lambda() => Op == "id" ? "v => v" : $"v => v {Op} {Operand.Render(TvType.Int)}";
 
-    public string Render() => $"{Name}({Lambda()})";
+    /// <summary>A step with a lambda (<c>Where</c>, <c>Select</c>), with a value (<c>Take(k)</c>, <c>Append(a)</c>, #202), or with none (<c>Reverse()</c>).</summary>
+    public string Render() =>
+        Op switch
+        {
+            "value" => $"{Name}({Operand.Render(TvType.Int)})",
+            "none" => $"{Name}()",
+            _ => $"{Name}({Lambda()})"
+        };
 }
 
 /// <summary>A LINQ query over a list, array or set, ending in <c>Count</c>, <c>Any</c> or <c>All</c>, with or without a predicate.</summary>
-public sealed record TvQuery(TvColl Source, ImmutableArray<TvLinqStep> Steps, string Terminal, TvLinqStep? Predicate)
+public sealed record TvQuery(TvColl Source, ImmutableArray<TvLinqStep> Steps, string Terminal, TvLinqStep? Predicate, TvExpr? Index = null)
 {
     public string Render()
     {
@@ -197,12 +204,13 @@ public sealed record TvQuery(TvColl Source, ImmutableArray<TvLinqStep> Steps, st
             sb.Append('.').Append(s.Render());
         }
 
-        sb.Append('.').Append(Terminal).Append('(').Append(Predicate?.Lambda() ?? "").Append(')');
+        sb.Append('.').Append(Terminal).Append('(').Append(Index?.Render(TvType.Int) ?? Predicate?.Lambda() ?? "").Append(')');
         return sb.ToString();
     }
 
     public bool Equals(TvQuery? other) =>
-        other is not null && Source == other.Source && Steps.SequenceEqual(other.Steps) && Terminal == other.Terminal && Predicate == other.Predicate;
+        other is not null && Source == other.Source && Steps.SequenceEqual(other.Steps) && Terminal == other.Terminal && Predicate == other.Predicate &&
+        Index == other.Index;
 
     public override int GetHashCode() => HashCode.Combine(Source, Steps.Length, Terminal);
 }

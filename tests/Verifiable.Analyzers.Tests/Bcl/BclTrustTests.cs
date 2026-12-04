@@ -268,6 +268,12 @@ public class BclTrustTests
             ("M:System.Collections.Immutable.ImmutableHashSet`1.SetEquals(System.Collections.Generic.IEnumerable{`0})",
                 """public static bool M(ImmutableHashSet<int> a, ImmutableHashSet<int> b) { Spec.Ensures<bool>(r => !r || a.Contains(1) == b.Contains(1), "members"); return a.SetEquals(b); }""",
                 """public static bool M(ImmutableHashSet<int> a, IEnumerable<int> b) => a.SetEquals(b);"""),
+            ("M:System.Linq.Enumerable.Concat``1(System.Collections.Generic.IEnumerable{``0},System.Collections.Generic.IEnumerable{``0})",
+                """public static int M(ImmutableList<int> a, ImmutableArray<int> b) { Spec.Requires(!b.IsDefault, "set"); Spec.Ensures<int>(r => r == a.Count + b.Length, "both"); return a.Concat(b).Count(); }""",
+                """public static int M(ImmutableList<int> a, IEnumerable<int> b) => a.Concat(b).Count();"""),
+            ("M:System.Linq.Enumerable.Zip``2(System.Collections.Generic.IEnumerable{``0},System.Collections.Generic.IEnumerable{``1})",
+                """public static int M(ImmutableList<int> a, ImmutableList<int> b) { Spec.Ensures<int>(r => r <= a.Count && r <= b.Count, "the shorter"); return a.Zip(b).Count(); }""",
+                """public static int M(ImmutableList<int> a, IEnumerable<int> b) => a.Zip(b).Count();"""),
         })
         {
             data.Add(docId, Verified(meets), Verified(fails), LanguageVersion.Preview);

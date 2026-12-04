@@ -44,6 +44,13 @@ internal sealed partial class CfgSsaLowerer
         else
         {
             var sourceOp = SkipSequenceConversions(GetOrderedArgOp(inv, 0));
+            if (method.Name is "CreateRange" or "ToImmutableArray" or "ToImmutableList" && method.Parameters.Length == 1 && IsLinqOperatorCall(sourceOp))
+            {
+                // #202, part 4: a LINQ query made into an immutable sequence.
+                result = MaterializeQuery(sourceOp, method.ReturnType, gamma, env, emit, depth, what, loc);
+                return true;
+            }
+
             // ToImmutableArray returns an ImmutableArray source as it is, also a default one (it reads nothing of it).
             seq = LowerSequenceArgument(sourceOp, gamma, env, emit, depth, what, readsItems: method.Name != "ToImmutableArray");
             for (var i = 1; i < method.Parameters.Length; i++) rest.Add(GetOrderedArgOp(inv, i));
@@ -119,6 +126,15 @@ internal sealed partial class CfgSsaLowerer
                     : ($"(lambda (({k} Int)) (select {elems} (+ {k} {start})))", length);
                 result = BindSsaValue("seq" + method.Name, new SmtTypedTerm(
                     _types.BuildSequenceTerm(seqSort, newElems, newCount, isImmArr, identity: isImmArr ? null : NewCollectionIdentity()), seq.Type));
+                return true;
+            }
+
+            case "Reverse" when rest.Count == 0 && !isImmArr:
+            {
+                // ImmutableList<T>.Reverse(): the items in the opposite order (#202, part 4).
+                var k = $"__ver_rev_{++_quantifierCounter}";
+                result = BindSsaValue("seqReverse", new SmtTypedTerm(
+                    _types.BuildSequenceTerm(seqSort, $"(lambda (({k} Int)) (select {elems} (- {count} 1 {k})))", count, isImmArr, identity: NewCollectionIdentity()), seq.Type));
                 return true;
             }
 
@@ -260,5 +276,63 @@ internal sealed partial class CfgSsaLowerer
         return _types.GetSort(plusOne.Type) == "(_ BitVec 32)"
             ? new SmtTypedTerm($"(bvsub {plusOne.Term} (_ bv1 32))", plusOne.Type)
             : new SmtTypedTerm(indexTerm, plusOne.Type);
+    }
+
+    private static bool IsLinqOperatorCall(IOperation op) =>
+        op is IInvocationOperation call &&
+        call.TargetMethod.ContainingType?.OriginalDefinition.ToDisplayString() is "System.Linq.Enumerable" or "System.Linq.ImmutableArrayExtensions";
+
+    /// <summary>
+    /// The items of a query as an <c>ImmutableArray</c> or <c>ImmutableList</c>. Without a filter they are the query's items, in order.
+    /// After <c>Where</c> or <c>Distinct</c> the model keeps what is certain without following the order: the count is the query's
+    /// <c>Count()</c>, every item is an item of the source that passed the filter, and every such item is in the result.
+    /// </summary>
+    private SmtTypedTerm MaterializeQuery(IOperation queryOp, ITypeSymbol resultType, string gamma, BlockEnv env, bool emit, int depth, string what, Location loc)
+    {
+        if (!_types.TryGetSequenceInfo(resultType, out var seqSort, out var seqId, out var elemType, out var isImmArr) ||
+            !TryExtractPipeline(queryOp, gamma, env, emit, depth, out var query) || _types.GetSort(query!.CurrentElemType) != _types.GetSort(elemType!))
+        {
+            throw new ContractLoweringException($"{what} is not modelled: the query must be one the LINQ model follows, of the same item type.");
+        }
+
+        var identity = isImmArr ? null : NewCollectionIdentity();
+        var k = $"__ver_mat_{++_quantifierCounter}";
+        if (!query.HasFilter)
+        {
+            var items = $"(lambda (({k} Int)) {_translator.ConvertTo(query.ElementAt(k), elemType!).Term})";
+            return BindSsaValue("query", new SmtTypedTerm(_types.BuildSequenceTerm(seqSort, items, query.CountTerm, isImmArr, identity: identity), resultType));
+        }
+
+        if (_inQuantifierDepth > 0 || _inSpecQuantifierDepth > 0 || _assertionBinders.Count > 0)
+        {
+            throw new ContractLoweringException($"{what} inside a quantified lambda is not modelled; compute it before the query.");
+        }
+
+        // The count: the same value as the query's Count() (one constant per query, see the LINQ Count).
+        const string canonIdx = "__ver_cnt_i";
+        var inRangeCanon = $"(and (>= {canonIdx} 0) (< {canonIdx} {query.CountTerm}))";
+        var filterCanon = query.FilterAt(canonIdx);
+        var key = $"{query.BaseSeq.Term}|{query.CountTerm}|{filterCanon}";
+        if (!_memoizedCountTerms.TryGetValue(key, out var cnt))
+        {
+            cnt = $"linq_cnt_{++_ssaCounter}";
+            _memoizedCountTerms[key] = cnt;
+            _decls.Add($"(declare-const {cnt} Int)");
+            AddAssertion($"(and (>= {cnt} 0) (<= {cnt} {query.CountTerm}))", "LinqCountAxiom", "Count bounds", loc);
+            AddAssertion($"(= (= {cnt} 0) (forall (({canonIdx} Int)) (=> {inRangeCanon} (not {filterCanon}))))", "LinqCountAxiom", "Count == 0 iff no matching element", loc);
+            AddAssertion($"(= (= {cnt} {query.CountTerm}) (forall (({canonIdx} Int)) (=> {inRangeCanon} {filterCanon})))", "LinqCountAxiom", "Count == Length iff all elements match", loc);
+        }
+
+        var eSort = _types.GetSort(elemType!);
+        var arr = $"ssa_{++_ssaCounter}_queryItems";
+        _decls.Add($"(declare-const {arr} (Array Int {eSort}))");
+        var i = $"__ver_mat_{++_quantifierCounter}";
+        string Match(string idx) => CombineAnd($"(and (>= {idx} 0) (< {idx} {query.CountTerm}))", query.FilterAt(idx));
+        string Item(string idx) => _translator.ConvertTo(query.ElementAt(idx), elemType!).Term;
+        AddAssertion($"(forall (({k} Int)) (=> (and (>= {k} 0) (< {k} {cnt})) (exists (({i} Int)) (and {Match(i)} (= (select {arr} {k}) {Item(i)})))))",
+            "CollectionAxiom", "every item of a filtered query comes from its source", loc);
+        AddAssertion($"(forall (({i} Int)) (=> {Match(i)} (exists (({k} Int)) (and (>= {k} 0) (< {k} {cnt}) (= (select {arr} {k}) {Item(i)})))))",
+            "CollectionAxiom", "every item that passes the filter is in the result", loc);
+        return BindSsaValue("query", new SmtTypedTerm(_types.BuildSequenceTerm(seqSort, arr, cnt, isImmArr, identity: identity), resultType));
     }
 }

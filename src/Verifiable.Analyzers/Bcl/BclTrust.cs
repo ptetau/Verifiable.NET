@@ -33,7 +33,7 @@ internal static class BclTrust
     internal const string BoxedArgumentGate = "the argument must be a value of the same type or of another known type, or null, not one typed object";
     internal const string StructReceiverGate = "the receiver must be a value of a struct type (the lowerer follows its structural equality, or refuses it)";
     internal const string GroupsConsumedGate = "the groups must be consumed at once by Any or All";
-    internal const string CollectionArgumentGate = "a collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue>";
+    internal const string CollectionArgumentGate = "a collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue>, or a LINQ query over one";
 
     /// <summary>Every gate <see cref="GateHolds"/> checks (the tests check that the manifest uses no other).</summary>
     internal static readonly string[] KnownGates =
@@ -167,7 +167,7 @@ internal static class BclTrust
                 // Every argument taken as an IEnumerable<T>, IImmutableList<T> or IImmutableDictionary<K, V> is one of the immutable
                 // collections the model holds (#202); the lowerer refuses (VER101) a kind the member does not take.
                 return site is IInvocationOperation withCollection &&
-                       withCollection.Arguments.Where(a => a.Parameter is { } p && IsCollectionInterface(p.Type)).All(a => IsModelledCollection(SkipConversions(a.Value).Type));
+                       withCollection.Arguments.Where(a => a.Parameter is { } p && IsCollectionInterface(p.Type)).All(a => IsModelledCollectionArgument(SkipConversions(a.Value)));
 
             default:
                 return false;
@@ -177,6 +177,13 @@ internal static class BclTrust
     private static bool IsCollectionInterface(ITypeSymbol type) =>
         type.OriginalDefinition.ToDisplayString() is "System.Collections.Generic.IEnumerable<T>" or "System.Collections.Immutable.IImmutableList<T>" or
             "System.Collections.Immutable.IImmutableDictionary<TKey, TValue>";
+
+    /// <summary>An immutable collection the model holds, or a LINQ query the manifest lists (made into a sequence, #202).</summary>
+    private static bool IsModelledCollectionArgument(IOperation value) =>
+        IsModelledCollection(value.Type) ||
+        value is IInvocationOperation query &&
+        query.TargetMethod.ContainingType?.OriginalDefinition.ToDisplayString() is "System.Linq.Enumerable" or "System.Linq.ImmutableArrayExtensions" &&
+        BclManifest.Find(query.TargetMethod) is not null;
 
     private static bool IsModelledCollection(ITypeSymbol? type) =>
         type?.OriginalDefinition.ToDisplayString() is "System.Collections.Immutable.ImmutableArray<T>" or "System.Collections.Immutable.ImmutableList<T>" or
