@@ -207,7 +207,7 @@ public class CalendarModelTests
         await Proved("public static TimeSpan M(long n) { Spec.Requires(n >= 0 && n <= 15000000000L); return TimeSpan.FromMinutes((double)n); }");
         Assert.Equal(4611686019000000512L, System.TimeSpan.FromMinutes((double)7686143365L).Ticks);
         await Rejected("public static long M(long n) { Spec.Requires(n == 7686143365L); Spec.Ensures<long>(r => r == n * 600000000L); return TimeSpan.FromMinutes((double)n).Ticks; }", "VER102");
-        Assert.Equal(CalendarArithmetic.ExactProductLimit(600_000_000L), (1L << 53) / 1171875);
+        Assert.Equal((1L << 53) / 1171875, CalendarArithmetic.ExactProductLimit(600_000_000L));
         Assert.Equal(256204778L, CalendarArithmetic.ExactProductLimit(36_000_000_000L));
     }
 }
