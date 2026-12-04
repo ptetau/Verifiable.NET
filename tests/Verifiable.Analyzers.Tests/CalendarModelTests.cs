@@ -45,6 +45,36 @@ public class CalendarModelTests
         Assert.True(diags.Any(d => d.Severity == DiagnosticSeverity.Error && (ids.Length == 0 || ids.Contains(d.Id))), Show(diags));
     }
 
+    // ---- Solver cost: a proof of the calendar parts must stay cheap (#200). Each runs under a fifth of the default budget
+    // (VerifiableZ3Rlimit 5,000,000 steps): reading the hour of a DateTime built from (h, m, s) once took over 10 million steps
+    // (division of a sum of multiples of 36000000000), and February 29 with AddYears almost 7 million.
+
+    [Theory]
+    [InlineData("public static int M(int h, int mi, int s) { Spec.Requires(h >= 0 && h < 24 && mi >= 0 && mi < 60 && s >= 0 && s < 60); Spec.Ensures<int>(r => r == h * 3600 + mi * 60 + s); var t = new DateTime(2000, 2, 29, h, mi, s); return t.Hour * 3600 + t.Minute * 60 + t.Second; }", true)]
+    [InlineData("public static int M(int h, int mi, int s) { Spec.Requires(h >= 0 && h < 24 && mi >= 0 && mi < 60 && s >= 0 && s < 60); Spec.Ensures<int>(r => r == h * 3600 + mi * 60 + s); var t = new TimeOnly(h, mi, s); return t.Hour * 3600 + t.Minute * 60 + t.Second; }", true)]
+    [InlineData("public static int M(int y, int m) { Spec.Requires(y >= 1 && y <= 9998 && m >= 1 && m <= 12); Spec.Ensures<int>(r => r == m % 12 + 1); return new DateTime(y, m, 1).AddMonths(1).Month; }", true)]
+    [InlineData("public static int M(int y, int mi) { Spec.Requires(y >= 1 && y <= 9999 && mi >= 0 && mi < 60); Spec.Ensures<int>(r => r == y); return new DateTimeOffset(y, 6, 30, 23, mi, 0, TimeSpan.FromHours(-2)).Year; }", true)]
+    [InlineData("public static bool M(int y, int m, int d) { Spec.Requires(y >= 1 && y <= 9998 && m >= 1 && m <= 12 && d >= 1 && d <= DateTime.DaysInMonth(y, m)); Spec.Ensures<bool>(r => r); var x = new DateOnly(y, m, d); return x.AddYears(1).AddYears(-1) == x; }", false)]
+    [InlineData("public static int M(int y, int m, int d) { Spec.Requires(y >= 1 && y <= 9998 && m >= 1 && m <= 12 && d >= 1 && d <= DateTime.DaysInMonth(y, m)); Spec.Ensures<int>(r => r == d); return new DateOnly(y, m, d).AddMonths(1).Day; }", false)]
+    public async Task CalendarParts_AreDecidedWithinAFifthOfTheBudget(string body, bool proved)
+    {
+        var source = $$"""
+            using System;
+            using Verifiable.Contracts;
+            namespace Sample;
+
+            [Verifiable]
+            public static class C
+            {
+                {{body}}
+            }
+            """;
+        var props = new System.Collections.Generic.Dictionary<string, string> { ["build_property.VerifiableZ3Rlimit"] = "5000000" };
+        var diags = (await AnalyzerTestHarness.AnalyzeOnPlatformAsync(source, Platform.AnyCpu, props, new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer())).ToArray();
+        Assert.DoesNotContain(diags, d => d.Id is "VER103" or "AD0001" or "VER101" or "VER104");
+        Assert.True(proved == diags.All(d => d.Severity != DiagnosticSeverity.Error), Show(diags));
+    }
+
     // ---- TimeOnly
 
     [Theory]

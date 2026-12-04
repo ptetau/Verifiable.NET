@@ -516,7 +516,7 @@ internal sealed partial class CfgSsaLowerer
                 }
                 if (method.Name == "FromDateTime" && method.IsStatic && argValues.Count == 1 && CalendarArithmetic.Classify(method.Parameters[0].Type) == CalendarTypeKind.DateTime)
                 {
-                    result = new SmtTypedTerm($"(div {argValues[0].Term} {CalendarArithmetic.TicksPerDay})", method.ReturnType);
+                    result = new SmtTypedTerm(DayOfTicks(argValues[0].Term), method.ReturnType);
                     return true;
                 }
                 if (method.Name == "ToDateTime" && recvTerm is not null && argValues.Count == 1 && CalendarArithmetic.Classify(method.Parameters[0].Type) == CalendarTypeKind.TimeOnly)
@@ -537,9 +537,9 @@ internal sealed partial class CfgSsaLowerer
             case CalendarTypeKind.DateTime:
                 if (method.Name is "AddMonths" or "AddYears" && recvTerm is not null && argValues.Count == 1 && IsInt32Parameter(method, 0))
                 {
-                    var day = $"(div {recvTerm.Term} {CalendarArithmetic.TicksPerDay})";
+                    var day = DayOfTicks(recvTerm.Term);
                     var newDay = LowerAddMonthsOrYears(day, _translator.IntTermForIndex(argValues[0]), method.Name, "DateTime", inv.Syntax, loc, gamma);
-                    result = new SmtTypedTerm(TicksOf(newDay, $"(mod {recvTerm.Term} {CalendarArithmetic.TicksPerDay})"), method.ReturnType);
+                    result = new SmtTypedTerm(TicksOf(newDay, TimeOfDayOfTicks(recvTerm.Term)), method.ReturnType);
                     return true;
                 }
                 if (method.IsStatic && method.Name == "IsLeapYear" && argValues.Count == 1 && IsInt32Parameter(method, 0))
@@ -610,12 +610,13 @@ internal sealed partial class CfgSsaLowerer
                 {
                     // The clock time gets the months or years (as DateTime.AddMonths), then the UTC time must stay in range.
                     var off = $"(dto_offset_ticks {recvTerm.Term})";
-                    var clock = $"(+ (dto_utc_ticks {recvTerm.Term}) {off})";
-                    var day = $"(div {clock} {CalendarArithmetic.TicksPerDay})";
+                    var clock = _knownClock.TryGetValue(recvTerm.Term, out var knownClock) ? knownClock : $"(+ (dto_utc_ticks {recvTerm.Term}) {off})";
+                    var day = DayOfTicks(clock);
                     var newDay = LowerAddMonthsOrYears(day, _translator.IntTermForIndex(argValues[0]), method.Name, "DateTimeOffset", inv.Syntax, loc, gamma);
-                    var newUtc = $"(- {TicksOf(newDay, $"(mod {clock} {CalendarArithmetic.TicksPerDay})")} {off})";
+                    var newClock = TicksOf(newDay, TimeOfDayOfTicks(clock));
+                    var newUtc = $"(- {newClock} {off})";
                     EmitDateTimeRangeObligation(newUtc, $"DateTimeOffset.{method.Name} UTC time out of range in '{inv.Syntax}'", loc, gamma);
-                    result = new SmtTypedTerm($"(mk-VerDateTimeOffset {newUtc} {off})", method.ReturnType);
+                    result = new SmtTypedTerm(RecordClock($"(mk-VerDateTimeOffset {newUtc} {off})", newClock), method.ReturnType);
                     return true;
                 }
                 if (recvTerm is not null && method.Name == "ToOffset" && argValues.Count == 1 && CalendarArithmetic.Classify(method.Parameters[0].Type) == CalendarTypeKind.TimeSpan)
@@ -823,13 +824,74 @@ internal sealed partial class CfgSsaLowerer
         return true;
     }
 
+    /// <summary>
+    /// The day and time of day each tick-count term was built from (<see cref="TicksOf"/>), and the clock time of each DateTimeOffset
+    /// term built from one (<see cref="LowerOffsetDateTime"/>): a read of its parts uses them directly, so the solver need not split
+    /// the ticks again. Only terms with no bound name are recorded; a term means the same value wherever it appears.
+    /// </summary>
+    private readonly Dictionary<string, (string Day, string TimeOfDay)> _knownTicksSplit = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _knownClock = new(StringComparer.Ordinal);
+
+    /// <summary>The day number of a non-negative tick count: the day it was built from, else <c>ver-ticks-day</c> where it can be tied, else division.</summary>
+    private string DayOfTicks(string ticks) =>
+        _knownTicksSplit.TryGetValue(ticks, out var split) ? split.Day :
+        DecomposeTicks(ticks) ? $"(ver-ticks-day {ticks})" : $"(div {ticks} {CalendarArithmetic.TicksPerDay})";
+
+    /// <summary>The time of day of a non-negative tick count, as <see cref="DayOfTicks"/>.</summary>
+    private string TimeOfDayOfTicks(string ticks) =>
+        _knownTicksSplit.TryGetValue(ticks, out var split) ? split.TimeOfDay :
+        DecomposeTicks(ticks) ? $"(ver-ticks-tod {ticks})" : $"(mod {ticks} {CalendarArithmetic.TicksPerDay})";
+
+    private bool CanStateFactsAbout(string term) =>
+        !(_inQuantifierDepth > 0 || _inSpecQuantifierDepth > 0 || _assertionBinders.Count > 0 || BoundNameToken.IsMatch(term));
+
+    /// <summary>Ties <c>ver-ticks-day</c> and <c>ver-ticks-tod</c> to the tick count <paramref name="t"/> (once per term); false where no assertion can mention it.</summary>
+    private bool DecomposeTicks(string t)
+    {
+        if (!CanStateFactsAbout(t))
+        {
+            return false;
+        }
+
+        _types.EnsureGregorianFunctions();
+        if (_statedFacts.Add("ver-ticks-parts " + t))
+        {
+            AddAssertion(CalendarArithmetic.TicksDecompositionAxiom(t), "CalendarAxiom", "day and time of day of a tick count", Location.None);
+        }
+
+        return true;
+    }
+
+    /// <summary>Ties the <c>ver-time-*</c> parts to the time of day <paramref name="x"/> (once per term); false where no assertion can mention it.</summary>
+    private bool DecomposeTimeOfDay(string x)
+    {
+        if (!CanStateFactsAbout(x))
+        {
+            return false;
+        }
+
+        _types.EnsureGregorianFunctions();
+        if (_statedFacts.Add("ver-time-parts " + x))
+        {
+            AddAssertion(CalendarArithmetic.TimeOfDayDecompositionAxiom(x), "CalendarAxiom", "parts of a time of day", Location.None);
+        }
+
+        return true;
+    }
+
     /// <summary>The year, month and day of a day number built from them (a constructor, AddMonths, AddYears), stated where the parts form a valid date.</summary>
     private void StateDateParts(string n, string year, string month, string day, string valid)
     {
-        if (!DecomposeDayNumber(n))
+        if (!CanStateFactsAbout(n))
         {
             return;
         }
+
+        // The parts are known, so the general tie of the day number (DateDecompositionAxiom) is not stated for it: it would
+        // only add the division chain of a second day number for the solver to work through. Where the parts are not a valid
+        // date (the constructor or AddMonths threw), the parts of the value are unknown, which is sound.
+        _types.EnsureGregorianFunctions();
+        _statedFacts.Add("ver-cal-parts " + n);
 
         var fact = $"(=> {valid} (and (= (ver-cal-y {n}) {year}) (= (ver-cal-m {n}) {month}) (= (ver-cal-d {n}) {day})))";
         if (_statedFacts.Add(fact))
@@ -870,7 +932,7 @@ internal sealed partial class CfgSsaLowerer
 
             if (method.Name == "FromDateTime" && argValues.Count == 1 && CalendarArithmetic.Classify(method.Parameters[0].Type) == CalendarTypeKind.DateTime)
             {
-                result = new SmtTypedTerm($"(mod {argValues[0].Term} {day})", method.ReturnType);
+                result = new SmtTypedTerm(TimeOfDayOfTicks(argValues[0].Term), method.ReturnType);
                 return true;
             }
 
@@ -1272,7 +1334,13 @@ internal sealed partial class CfgSsaLowerer
             return ticks;
         }
 
-        var fact = $"(=> (and (<= 0 {timeOfDay}) (< {timeOfDay} {CalendarArithmetic.TicksPerDay})) (and (= (div {ticks} {CalendarArithmetic.TicksPerDay}) {day}) (= (mod {ticks} {CalendarArithmetic.TicksPerDay}) {timeOfDay})))";
+        _knownTicksSplit[ticks] = (day, timeOfDay);
+        if (!DecomposeTicks(ticks))
+        {
+            return ticks;
+        }
+
+        var fact = $"(=> (and (<= 0 {timeOfDay}) (< {timeOfDay} {CalendarArithmetic.TicksPerDay})) (and (= (ver-ticks-day {ticks}) {day}) (= (ver-ticks-tod {ticks}) {timeOfDay})))";
         if (_statedFacts.Add(fact))
         {
             AddAssertion(fact, "CalendarAxiom", "date and time of a DateTime built from them", Location.None);
@@ -1352,7 +1420,38 @@ internal sealed partial class CfgSsaLowerer
             terms.Add($"(* {part} {ticksPerUnit})");
         }
 
-        return allConstant ? FormatInt(constant) : $"(+ {string.Join(" ", terms)})";
+        if (allConstant)
+        {
+            return FormatInt(constant);
+        }
+
+        var timeOfDay = $"(+ {string.Join(" ", terms)})";
+        StateTimeParts(timeOfDay, parts);
+        return timeOfDay;
+    }
+
+    private static readonly string[] TimeComponentNames = ["Hour", "Minute", "Second", "Millisecond", "Microsecond", "Nanosecond"];
+
+    /// <summary>
+    /// The hour, minute, second... of a time of day built from them (a constructor), stated where each part is in its range:
+    /// reading them back would otherwise make the solver divide a sum of symbolic multiples of large constants, which can
+    /// take it tens of millions of steps. The parts left out are 0 (and so is the nanosecond, below a microsecond).
+    /// </summary>
+    private void StateTimeParts(string timeOfDay, string[] parts)
+    {
+        if (!DecomposeTimeOfDay(timeOfDay))
+        {
+            return;
+        }
+
+        var valid = string.Join(" ", parts.Select((p, i) => $"(<= 0 {p}) (< {p} {TimeParts[i].Limit})"));
+        var equalities = TimeComponentNames.Select((name, i) =>
+            $"(= {ContractExpressionTranslator.TimePartFunction(timeOfDay, name)} {(i < parts.Length ? parts[i] : "0")})");
+        var fact = $"(=> (and {valid}) (and {string.Join(" ", equalities)}))";
+        if (_statedFacts.Add(fact))
+        {
+            AddAssertion(fact, "CalendarAxiom", "parts of a time of day built from them", Location.None);
+        }
     }
 
     /// <summary>
@@ -1365,7 +1464,18 @@ internal sealed partial class CfgSsaLowerer
         EmitOffsetObligations(offset, what, syntax, loc, gamma);
         var utc = $"(- {clock} {offset})";
         EmitDateTimeRangeObligation(utc, $"{what} UTC time (clock time minus offset) out of range in '{syntax}'", loc, gamma);
-        return $"(mk-VerDateTimeOffset {utc} {offset})";
+        return RecordClock($"(mk-VerDateTimeOffset {utc} {offset})", clock);
+    }
+
+    /// <summary>Records that the DateTimeOffset term <paramref name="value"/> has the clock time <paramref name="clock"/> (see <see cref="_knownClock"/>).</summary>
+    private string RecordClock(string value, string clock)
+    {
+        if (CanStateFactsAbout(value))
+        {
+            _knownClock[value] = clock;
+        }
+
+        return value;
     }
 
     private void EmitOffsetObligations(string offset, string what, SyntaxNode syntax, Location loc, string gamma)

@@ -147,7 +147,32 @@ internal static class CalendarArithmetic
         "(declare-fun ver-cal-y (Int) Int)",
         "(declare-fun ver-cal-m (Int) Int)",
         "(declare-fun ver-cal-d (Int) Int)",
+        // A tick count split into the day and the time of day, and a time of day split into its parts, tied the same way
+        // (TicksDecompositionAxiom, TimeOfDayDecompositionAxiom): linear ties, where division by 36000000000 and the like
+        // costs the solver tens of millions of steps.
+        "(declare-fun ver-ticks-day (Int) Int)",
+        "(declare-fun ver-ticks-tod (Int) Int)",
+        "(declare-fun ver-time-h (Int) Int)",
+        "(declare-fun ver-time-mi (Int) Int)",
+        "(declare-fun ver-time-s (Int) Int)",
+        "(declare-fun ver-time-ms (Int) Int)",
+        "(declare-fun ver-time-us (Int) Int)",
+        "(declare-fun ver-time-t (Int) Int)",
     ];
+
+    /// <summary>For a non-negative tick count t: t = day * TicksPerDay + tod with tod in 0..TicksPerDay-1 (the day and time of day are unique).</summary>
+    public static string TicksDecompositionAxiom(string t) =>
+        $"(=> (<= 0 {t}) (and (<= 0 (ver-ticks-tod {t})) (< (ver-ticks-tod {t}) {TicksPerDay}) (= {t} (+ (* (ver-ticks-day {t}) {TicksPerDay}) (ver-ticks-tod {t})))))";
+
+    /// <summary>
+    /// For a time of day x in 0..TicksPerDay-1: x = h * TicksPerHour + mi * TicksPerMinute + s * TicksPerSecond + ms * TicksPerMillisecond
+    /// + us * 10 + t with each part in its range (a mixed-radix number, so the parts are unique).
+    /// </summary>
+    public static string TimeOfDayDecompositionAxiom(string x) =>
+        $"(=> (and (<= 0 {x}) (< {x} {TicksPerDay})) (and (<= 0 (ver-time-h {x})) (< (ver-time-h {x}) 24) (<= 0 (ver-time-mi {x})) (< (ver-time-mi {x}) 60) " +
+        $"(<= 0 (ver-time-s {x})) (< (ver-time-s {x}) 60) (<= 0 (ver-time-ms {x})) (< (ver-time-ms {x}) 1000) (<= 0 (ver-time-us {x})) (< (ver-time-us {x}) 1000) " +
+        $"(<= 0 (ver-time-t {x})) (< (ver-time-t {x}) 10) (= {x} (+ (* (ver-time-h {x}) {TicksPerHour}) (* (ver-time-mi {x}) {TicksPerMinute}) (* (ver-time-s {x}) {TicksPerSecond}) " +
+        $"(* (ver-time-ms {x}) {TicksPerMillisecond}) (* (ver-time-us {x}) {TicksPerMicrosecond}) (ver-time-t {x})))))";
 
     /// <summary>
     /// The tie of <c>ver-cal-y</c>, <c>ver-cal-m</c> and <c>ver-cal-d</c> to the day number <paramref name="n"/>: for a day number

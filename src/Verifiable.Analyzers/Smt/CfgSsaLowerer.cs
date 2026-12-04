@@ -224,6 +224,10 @@ internal sealed partial class CfgSsaLowerer
         _structure = new StructuralModel(compilation, _types);
         _translator = new ContractExpressionTranslator(compilation, _types);
         _translator.DateDecomposer = DecomposeDayNumber;
+        _translator.TicksDecomposer = DecomposeTicks;
+        _translator.TimeOfDayDecomposer = DecomposeTimeOfDay;
+        _translator.KnownTicksSplit = t => _knownTicksSplit.TryGetValue(t, out var split) ? split : null;
+        _translator.KnownClock = o => _knownClock.TryGetValue(o, out var clock) ? clock : null;
     }
 
     public QueryLoweringOutcome LowerWithQuery(

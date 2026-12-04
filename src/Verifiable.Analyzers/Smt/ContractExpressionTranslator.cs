@@ -129,7 +129,7 @@ internal sealed class ContractExpressionTranslator
             case CalendarTypeKind.TimeOnly:
                 if (memberName == "Ticks")
                     return new SmtTypedTerm(IntToTargetInt(receiver.Term, longType), longType);
-                if (TimeComponent(receiver.Term, memberName) is { } timeOnlyPart)
+                if (TimeComponentOf(receiver.Term, memberName) is { } timeOnlyPart)
                     return new SmtTypedTerm(IntToTargetInt(timeOnlyPart, intType), intType);
                 break;
 
@@ -142,7 +142,7 @@ internal sealed class ContractExpressionTranslator
                     return new SmtTypedTerm($"(mod {receiver.Term} {CalendarArithmetic.TicksPerDay})", timeSpanType);
                 if (memberName == "DayOfWeek")
                     return new SmtTypedTerm($"(mod (+ (div {receiver.Term} {CalendarArithmetic.TicksPerDay}) 1) 7)", dayOfWeekType);
-                if ((DateComponent($"(div {receiver.Term} {CalendarArithmetic.TicksPerDay})", memberName) ?? TimeComponent($"(mod {receiver.Term} {CalendarArithmetic.TicksPerDay})", memberName)) is { } dateTimePart)
+                if (DateTimeComponent(receiver.Term, memberName) is { } dateTimePart)
                     return new SmtTypedTerm(IntToTargetInt(dateTimePart, intType), intType);
                 break;
 
@@ -157,12 +157,12 @@ internal sealed class ContractExpressionTranslator
                     return new SmtTypedTerm($"(mod (+ (div (+ (dto_utc_ticks {receiver.Term}) (dto_offset_ticks {receiver.Term})) {CalendarArithmetic.TicksPerDay}) 1) 7)", dayOfWeekType);
                 {
                     // The clock time (UTC plus the offset) is what DateTime, Year, Hour... of a DateTimeOffset read; UtcDateTime is the UTC one.
-                    var local = $"(+ (dto_utc_ticks {receiver.Term}) (dto_offset_ticks {receiver.Term}))";
+                    var local = KnownClock?.Invoke(receiver.Term) ?? $"(+ (dto_utc_ticks {receiver.Term}) (dto_offset_ticks {receiver.Term}))";
                     if (memberName == "UtcDateTime" && dateTimeType is not null)
                         return new SmtTypedTerm($"(dto_utc_ticks {receiver.Term})", dateTimeType);
                     if (memberName == "DateTime" && dateTimeType is not null)
                         return new SmtTypedTerm(local, dateTimeType);
-                    if ((DateComponent($"(div {local} {CalendarArithmetic.TicksPerDay})", memberName) ?? TimeComponent($"(mod {local} {CalendarArithmetic.TicksPerDay})", memberName)) is { } offsetPart)
+                    if (DateTimeComponent(local, memberName) is { } offsetPart)
                         return new SmtTypedTerm(IntToTargetInt(offsetPart, intType), intType);
                 }
                 break;
@@ -246,7 +246,67 @@ internal sealed class ContractExpressionTranslator
     /// <c>Hour</c>, <c>Minute</c>, <c>Second</c>, <c>Millisecond</c>, <c>Microsecond</c> and <c>Nanosecond</c> of a time of day in
     /// ticks (0 to one day less a tick), as an SMT Int; null for any other member.
     /// </summary>
-    private static string? TimeComponent(string ticksOfDay, string memberName) => memberName switch
+    private string? TimeComponentOf(string ticksOfDay, string memberName)
+    {
+        if (TimeComponent(ticksOfDay, memberName) is null)
+        {
+            return null;
+        }
+
+        return TimeOfDayDecomposer?.Invoke(ticksOfDay) == true ? TimePartFunction(ticksOfDay, memberName) : TimeComponent(ticksOfDay, memberName);
+    }
+
+    /// <summary>
+    /// A date or time part of a tick count (a DateTime, or a DateTimeOffset's clock time): split into the day and the time of
+    /// day by <c>ver-ticks-day</c> and <c>ver-ticks-tod</c> where the lowerer can tie them to the ticks, else by division.
+    /// </summary>
+    private string? DateTimeComponent(string ticks, string memberName)
+    {
+        if (memberName is not ("Year" or "Month" or "Day" or "DayOfYear") && TimeComponent(ticks, memberName) is null)
+        {
+            return null;
+        }
+
+        string day, timeOfDay;
+        if (KnownTicksSplit?.Invoke(ticks) is { } known)
+        {
+            (day, timeOfDay) = known;
+        }
+        else
+        {
+            var split = TicksDecomposer?.Invoke(ticks) == true;
+            day = split ? $"(ver-ticks-day {ticks})" : $"(div {ticks} {CalendarArithmetic.TicksPerDay})";
+            timeOfDay = split ? $"(ver-ticks-tod {ticks})" : $"(mod {ticks} {CalendarArithmetic.TicksPerDay})";
+        }
+
+        return DateComponent(day, memberName) ?? TimeComponentOf(timeOfDay, memberName);
+    }
+
+    /// <summary>The part of a time of day as the function the lowerer ties to it (<see cref="CalendarArithmetic.TimeOfDayDecompositionAxiom"/>).</summary>
+    internal static string? TimePartFunction(string ticksOfDay, string memberName) => memberName switch
+    {
+        "Hour" => $"(ver-time-h {ticksOfDay})",
+        "Minute" => $"(ver-time-mi {ticksOfDay})",
+        "Second" => $"(ver-time-s {ticksOfDay})",
+        "Millisecond" => $"(ver-time-ms {ticksOfDay})",
+        "Microsecond" => $"(ver-time-us {ticksOfDay})",
+        "Nanosecond" => $"(* (ver-time-t {ticksOfDay}) 100)",
+        _ => null,
+    };
+
+    /// <summary>Set by the lowerer: the day and time of day a tick-count term was built from (a constructor, AddMonths), if it was.</summary>
+    public Func<string, (string Day, string TimeOfDay)?>? KnownTicksSplit { get; set; }
+
+    /// <summary>Set by the lowerer: the clock-time term a DateTimeOffset term was built from, if it was.</summary>
+    public Func<string, string?>? KnownClock { get; set; }
+
+    /// <summary>Set by the lowerer: ties <c>ver-ticks-day</c> and <c>ver-ticks-tod</c> to a tick count; false where it cannot.</summary>
+    public Func<string, bool>? TicksDecomposer { get; set; }
+
+    /// <summary>Set by the lowerer: ties the <c>ver-time-*</c> parts to a time of day in ticks; false where it cannot.</summary>
+    public Func<string, bool>? TimeOfDayDecomposer { get; set; }
+
+    internal static string? TimeComponent(string ticksOfDay, string memberName) => memberName switch
     {
         "Hour" => $"(div {ticksOfDay} {CalendarArithmetic.TicksPerHour})",
         "Minute" => $"(mod (div {ticksOfDay} {CalendarArithmetic.TicksPerMinute}) 60)",
