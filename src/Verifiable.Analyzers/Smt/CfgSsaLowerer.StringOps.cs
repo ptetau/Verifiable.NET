@@ -95,12 +95,13 @@ internal sealed partial class CfgSsaLowerer
             case StringIntrinsicKind.IndexOf:
             {
                 var raw = Receiver();
-                var needle = IsChar(0) ? CharArg(0) : NonNullText(0, "Value must be non-null");
+                var code = IsChar(0) ? IntArg(0) : null;
+                var needle = code is not null ? $"(str.from_code {code})" : NonNullText(0, "Value must be non-null");
                 var len = $"(str.len {raw})";
                 var ints = ps.Count(p => p.Type.SpecialType == SpecialType.System_Int32);
                 if (ints == 0)
                 {
-                    AddIndexOfLemma(raw, needle, "0", loc);
+                    AddIndexOfLemma(raw, needle, code, "0", loc);
                     result = Int32Result($"(str.indexof {raw} {needle} 0)", -1);
                     return true;
                 }
@@ -109,7 +110,7 @@ internal sealed partial class CfgSsaLowerer
                 if (ints == 1)
                 {
                     Require("CollectionBounds", "Start index within 0..Length", $"(and (<= 0 {start}) (<= {start} {len}))");
-                    AddIndexOfLemma(raw, needle, start, loc);
+                    AddIndexOfLemma(raw, needle, code, start, loc);
                     result = Int32Result($"(str.indexof {raw} {needle} {start})", -1);
                     return true;
                 }
@@ -118,7 +119,7 @@ internal sealed partial class CfgSsaLowerer
                 Require("CollectionBounds", "Search range within the string",
                     $"(and (<= 0 {start}) (<= {start} {len}) (<= 0 {count}) (<= (+ {start} {count}) {len}))");
                 var window = $"(str.substr {raw} {start} {count})";
-                AddIndexOfLemma(window, needle, "0", loc);
+                AddIndexOfLemma(window, needle, code, "0", loc);
                 var found = $"(str.indexof {window} {needle} 0)";
                 result = Int32Result($"(ite (< {found} 0) (- 1) (+ {found} {start}))", -1);
                 return true;
@@ -127,7 +128,8 @@ internal sealed partial class CfgSsaLowerer
             case StringIntrinsicKind.LastIndexOf:
             {
                 var raw = Receiver();
-                var needle = IsChar(0) ? CharArg(0) : NonNullText(0, "Value must be non-null");
+                var code = IsChar(0) ? IntArg(0) : null;
+                var needle = code is not null ? $"(str.from_code {code})" : NonNullText(0, "Value must be non-null");
                 RefuseFreshValueInQuantifier(syntax);
                 var r = FreshStringOpResult("lastidx", "Int", $"{raw}|{needle}", out var isNew);
                 if (isNew)
@@ -136,6 +138,7 @@ internal sealed partial class CfgSsaLowerer
                     var last =
                         $"(ite (str.contains {raw} {needle}) " +
                         $"(and (<= 0 {r}) (<= (+ {r} (str.len {needle})) {len}) (= (str.substr {raw} {r} (str.len {needle})) {needle}) " +
+                        (code is null ? "" : $"(= (str.to_code (str.at {raw} {r})) {code}) ") +
                         $"(not (str.contains (str.substr {raw} (+ {r} 1) {len}) {needle}))) " +
                         $"(= {r} (- 1)))";
                     // LastIndexOf("") is the length (.NET 5 and later; probed on 8 to 11).
@@ -318,13 +321,15 @@ internal sealed partial class CfgSsaLowerer
     /// does not occur from the start on, or it is an index from the start on where the needle occurs. A true fact about the
     /// term, stated where it can be (not under a quantifier).
     /// </summary>
-    private void AddIndexOfLemma(string haystack, string needle, string start, Location loc)
+    private void AddIndexOfLemma(string haystack, string needle, string? charCode, string start, Location loc)
     {
         var k = $"(str.indexof {haystack} {needle} {start})";
         var len = $"(str.len {haystack})";
+        // For a char, also the code unit at the index: Z3 does not connect str.from_code and str.to_code by itself.
+        var atK = charCode is null ? "" : $" (= (str.to_code (str.at {haystack} {k})) {charCode})";
         AddStringLemma(
             $"(=> (and (<= 0 {start}) (<= {start} {len})) (or (and (= {k} (- 1)) (not (str.contains (str.substr {haystack} {start} (- {len} {start})) {needle}))) " +
-            $"(and (<= {start} {k}) (<= (+ {k} (str.len {needle})) {len}) (= (str.substr {haystack} {k} (str.len {needle})) {needle}))))",
+            $"(and (<= {start} {k}) (<= (+ {k} (str.len {needle})) {len}) (= (str.substr {haystack} {k} (str.len {needle})) {needle}){atK})))",
             "string.IndexOf result", loc);
     }
 

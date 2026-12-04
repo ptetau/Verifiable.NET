@@ -310,4 +310,39 @@ public class TextModelTests
             return c != null;
         }
         """);
+
+    [Fact]
+    public Task SearchAndIndexFacts_WithCharParameters_AreProved() => Proved("""
+        #nullable enable
+        public static string Strip(string s)
+        {
+            Spec.Requires(s != null, "Text.");
+            Spec.Ensures<string>(r => r.Length <= s.Length && "//a/".Trim('/') == "a", "Unchanged.");
+            return s.Trim('/');
+        }
+        public static string Join2(string? a, string? b)
+        {
+            Spec.Ensures<string>(r => r != null && r.Length == (a == null ? 0 : a.Length) + (b == null ? 0 : b.Length) && string.Concat(null, "x", null) == "x", "Nulls as empty.");
+            return string.Concat(a, b);
+        }
+        public static int Last(string s, char c)
+        {
+            Spec.Requires(s != null, "Text is given.");
+            Spec.Ensures<int>(r => (r == -1) == !s.Contains(c) && (r == -1 || s[r] == c), "The last one.");
+            return s.LastIndexOf(c);
+        }
+        public static bool Found(string s, char c)
+        {
+            Spec.Requires(s != null, "Text is given.");
+            Spec.Ensures<bool>(r => r, "found where it says.");
+            var k = s.IndexOf(c);
+            return k == -1 || s[k] == c;
+        }
+        public static char At(string s, int i)
+        {
+            Spec.Requires(s != null && i >= 0 && i < s.Length, "A valid index.");
+            Spec.Ensures<char>(r => s.Contains(r) && s.Substring(i, 1) == r.ToString(), "The code unit.");
+            return s[i];
+        }
+        """);
 }
