@@ -94,6 +94,10 @@ internal enum BclModel
     NumericClampSign,
     /// <summary><c>Math.DivRem(a, b)</c> (<c>TryLowerDivRem</c>).</summary>
     IntegerDivRem,
+    /// <summary><c>BitOperations</c> (<c>PopCount</c>, <c>LeadingZeroCount</c>, <c>TrailingZeroCount</c>, <c>RotateLeft</c>, <c>RotateRight</c>, <c>Log2</c>, <c>IsPow2</c>, <c>RoundUpToPowerOf2</c>) and the same helpers on <c>int</c>, <c>uint</c>, <c>long</c>, <c>ulong</c>, <c>nint</c>, <c>nuint</c>, with <c>IsEvenInteger</c>, <c>IsOddInteger</c> and <c>CopySign</c> (<c>LowerIntegerBitOperation</c>, <c>Smt/CfgSsaLowerer.BitOperations.cs</c>, #199).</summary>
+    IntegerBitOperation,
+    /// <summary><c>Math.BigMul</c> and the <c>BigMul</c> of <c>int</c>, <c>uint</c>, <c>long</c>, <c>ulong</c>: the exact product, or its halves (<c>LowerIntegerBigMul</c>, #199).</summary>
+    IntegerBigMul,
     /// <summary><c>nint.MaxValue</c>, <c>nint.MinValue</c>, <c>nuint.MaxValue</c>, <c>nuint.MinValue</c> and <c>Size</c>: the process's limits, 32 or 64 bits (<c>LowerNativeIntegerLimit</c>, #194).</summary>
     NativeIntegerLimit,
     /// <summary>The checked explicit conversions of <c>Int128</c>, <c>UInt128</c> and <c>Half</c> (<c>TryLowerIntegralOrEnumConversion</c>, <c>TryLowerRealToIntegral</c>).</summary>

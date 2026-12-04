@@ -44,7 +44,7 @@ internal static class BclMemberProbe
         "System.Object", "System.ValueType", "System.Enum", "System.String", "System.Char", "System.Boolean",
         "System.Byte", "System.SByte", "System.Int16", "System.UInt16", "System.Int32", "System.UInt32", "System.Int64", "System.UInt64",
         "System.Int128", "System.UInt128", "System.IntPtr", "System.UIntPtr", "System.Half", "System.Single", "System.Double", "System.Decimal",
-        "System.Math", "System.MathF", "System.Guid", "System.DateOnly", "System.TimeOnly", "System.DateTime",
+        "System.Math", "System.MathF", "System.Numerics.BitOperations", "System.Guid", "System.DateOnly", "System.TimeOnly", "System.DateTime",
         "System.DateTimeOffset", "System.TimeSpan", "System.Nullable", "System.Nullable`1",
         "System.ValueTuple", "System.ValueTuple`1", "System.ValueTuple`2", "System.ValueTuple`3",
         "System.ValueTuple`4", "System.ValueTuple`5", "System.ValueTuple`6", "System.ValueTuple`7",

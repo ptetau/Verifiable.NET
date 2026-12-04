@@ -73,6 +73,8 @@ internal static class BclRegistry
         [BclModel.NumericMinMax] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerNumericMinMax(s, out r),
         [BclModel.NumericClampSign] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerNumericClampSign(s, out r),
         [BclModel.IntegerDivRem] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerIntegerDivRem(s, out r),
+        [BclModel.IntegerBitOperation] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerIntegerBitOperation(s, out r),
+        [BclModel.IntegerBigMul] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerIntegerBigMul(s, out r),
         [BclModel.NativeIntegerLimit] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerNativeIntegerLimit(s, out r),
         [BclModel.CheckedConversion] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerBclConversion(s, BclModel.CheckedConversion, out r),
         [BclModel.WideInteger] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerWideIntegerMember(s, out r),
