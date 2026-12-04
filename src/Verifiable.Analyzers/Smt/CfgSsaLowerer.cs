@@ -223,6 +223,11 @@ internal sealed partial class CfgSsaLowerer
         _types = new SmtTypeSystem(UsesBitVectors(method));
         _structure = new StructuralModel(compilation, _types);
         _translator = new ContractExpressionTranslator(compilation, _types);
+        _translator.DateDecomposer = DecomposeDayNumber;
+        _translator.TicksDecomposer = DecomposeTicks;
+        _translator.TimeOfDayDecomposer = DecomposeTimeOfDay;
+        _translator.KnownTicksSplit = t => _knownTicksSplit.TryGetValue(t, out var split) ? split : null;
+        _translator.KnownClock = o => _knownClock.TryGetValue(o, out var clock) ? clock : null;
     }
 
     public QueryLoweringOutcome LowerWithQuery(
@@ -4597,6 +4602,9 @@ internal sealed partial class CfgSsaLowerer
             case CalendarTypeKind.TimeSpan:
                 Emit($"(and (>= {term} {CalendarArithmetic.FormatLongInt(CalendarArithmetic.TimeSpanMinTicks)}) (<= {term} {CalendarArithmetic.FormatLongInt(CalendarArithmetic.TimeSpanMaxTicks)}))",
                     "TimeSpan valid tick range");
+                break;
+            case CalendarTypeKind.TimeOnly:
+                Emit($"(and (>= {term} 0) (<= {term} {CalendarArithmetic.TimeOnlyMaxTicks}))", "TimeOnly valid tick range");
                 break;
             case CalendarTypeKind.DateTimeOffset:
                 var utc = $"(dto_utc_ticks {term})";
