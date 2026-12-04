@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A probe for #199, not part of the solution. It checks the facts the analyzer states about Math and MathF (the
+       transcendental functions, Round with digits, ScaleB, ILogB, CopySign, MaxNumber/MinNumber, BitIncrement/Decrement)
+       against the runtime it runs on. Build it, then run it on each installed runtime:
+       dotnet build -c Release
+       dotnet exec (fx-version 8.0.34, 9.0.23, 10.0.15 or 11.0.0) bin/Release/net8.0/FloatMath.dll 1000000
+       It runs on one machine: it cannot show that another platform's libm agrees (see docs/trusted-core.md). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <RollForward>Major</RollForward>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+</Project>
