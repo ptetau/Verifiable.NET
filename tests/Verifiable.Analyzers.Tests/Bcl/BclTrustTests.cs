@@ -277,6 +277,8 @@ public class BclTrustTests
         })
         {
             data.Add(docId, Verified(meets), Verified(fails), LanguageVersion.Preview);
+        }
+
         // string.Concat of the strings written out (#201).
         data.Add("M:System.String.Concat(System.String[])",
             Verified("""public static string M(string a) { Spec.Requires(a != null, "in"); Spec.Ensures<string>(r => r.Length == a.Length + 4, "len"); return string.Concat(a, "b", null, "c", "de"); }"""),
