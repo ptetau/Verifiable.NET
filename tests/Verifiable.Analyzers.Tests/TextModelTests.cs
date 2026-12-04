@@ -219,6 +219,47 @@ public class TextModelTests
         }
         """);
 
+    [Fact]
+    public async Task IntResults_AreExact_UnderCheckedArithmetic()
+    {
+        var source = """
+            using System;
+            using System.Globalization;
+            using Verifiable.Contracts;
+
+            namespace Sample;
+
+            [Verifiable]
+            [CheckedArithmetic]
+            public static class T
+            {
+                public static int Find(string s, char c)
+                {
+                    Spec.Requires(s != null, "in");
+                    Spec.Ensures<int>(r => r >= -1 && r < s.Length, "an index");
+                    return s.IndexOf(c);
+                }
+
+                public static bool Facts()
+                {
+                    Spec.Ensures<bool>(r => r, "exact");
+                    return "abcabc".IndexOf("c", 3, StringComparison.Ordinal) == 5 && "abc".LastIndexOf('a') == 0
+                        && string.CompareOrdinal("a", "b") < 0 && int.TryParse("-7", CultureInfo.InvariantCulture, out var v) && v == -7
+                        && long.TryParse("9223372036854775807", CultureInfo.InvariantCulture, out var w) && w == long.MaxValue;
+                }
+
+                public static int Parse(string? s)
+                {
+                    Spec.Ensures<int>(r => r >= -1 && r <= 100, "bounded");
+                    return int.TryParse(s, CultureInfo.InvariantCulture, out var v) && v >= 0 && v <= 100 ? v : -1;
+                }
+            }
+            """;
+        var diags = await AnalyzerTestHarness.AnalyzeAsync(source, new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer());
+        var errors = diags.Where(d => d.Id == "AD0001" || d.Severity == DiagnosticSeverity.Error || d.Id == "VER106").ToList();
+        Assert.True(errors.Count == 0, string.Join("\n", errors.Select(d => d.Id + ": " + d.GetMessage())));
+    }
+
     // ---- TryParse ----
 
     [Theory]
