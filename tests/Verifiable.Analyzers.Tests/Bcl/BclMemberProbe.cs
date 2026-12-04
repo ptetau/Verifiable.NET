@@ -126,6 +126,25 @@ internal static class BclMemberProbe
         return results.Values.OrderBy(r => r.DocId, StringComparer.Ordinal).ToList();
     }
 
+    /// <summary>
+    /// The members a documentation ID names. Roslyn finds an indexer only by the name <c>Item</c>; one renamed with
+    /// <c>[IndexerName]</c> (<c>string</c>'s <c>Chars</c>) is looked up among its type's indexers by its ID.
+    /// </summary>
+    internal static System.Collections.Immutable.ImmutableArray<ISymbol> SymbolsForDocId(string docId, Compilation compilation)
+    {
+        var found = DocumentationCommentId.GetSymbolsForDeclarationId(docId, compilation);
+        if (found.Length > 0 || !docId.StartsWith("P:", StringComparison.Ordinal) || docId.IndexOf('(') is var paren && paren < 0)
+        {
+            return found;
+        }
+
+        var name = docId[..paren];
+        var typeId = "T:" + name[2..name.LastIndexOf('.')];
+        return DocumentationCommentId.GetSymbolsForDeclarationId(typeId, compilation).OfType<INamedTypeSymbol>()
+            .SelectMany(t => t.GetMembers().OfType<IPropertySymbol>().Where(p => p.IsIndexer && p.GetDocumentationCommentId() == docId))
+            .Cast<ISymbol>().ToImmutableArray();
+    }
+
     // ---------------------------------------------------------------------------------------------------------------
     // References and types
 

@@ -59,6 +59,24 @@ public class BclManifestTests
         ["M:System.TimeSpan.CompareTo(System.Object)"] = "a boxed value of a known type, or null",
         ["M:System.ValueType.Equals(System.Object)"] = "the receiver is a struct, not ValueType",
         ["M:System.Linq.Enumerable.GroupBy``2(System.Collections.Generic.IEnumerable{``0},System.Func{``0,``1})"] = "the groups consumed by Any or All",
+        ["M:System.String.Concat(System.String[])"] = "items written out",
+        ["M:System.String.Concat(System.ReadOnlySpan{System.String})"] = "items written out",
+        ["M:System.Byte.TryParse(System.String,System.IFormatProvider,System.Byte@)"] = "the provider is CultureInfo.InvariantCulture",
+        ["M:System.Byte.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.Byte@)"] = "the provider is CultureInfo.InvariantCulture and the style NumberStyles.Integer",
+        ["M:System.Int16.TryParse(System.String,System.IFormatProvider,System.Int16@)"] = "the provider is CultureInfo.InvariantCulture",
+        ["M:System.Int16.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.Int16@)"] = "the provider is CultureInfo.InvariantCulture and the style NumberStyles.Integer",
+        ["M:System.Int32.TryParse(System.String,System.IFormatProvider,System.Int32@)"] = "the provider is CultureInfo.InvariantCulture",
+        ["M:System.Int32.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.Int32@)"] = "the provider is CultureInfo.InvariantCulture and the style NumberStyles.Integer",
+        ["M:System.Int64.TryParse(System.String,System.IFormatProvider,System.Int64@)"] = "the provider is CultureInfo.InvariantCulture",
+        ["M:System.Int64.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.Int64@)"] = "the provider is CultureInfo.InvariantCulture and the style NumberStyles.Integer",
+        ["M:System.SByte.TryParse(System.String,System.IFormatProvider,System.SByte@)"] = "the provider is CultureInfo.InvariantCulture",
+        ["M:System.SByte.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.SByte@)"] = "the provider is CultureInfo.InvariantCulture and the style NumberStyles.Integer",
+        ["M:System.UInt16.TryParse(System.String,System.IFormatProvider,System.UInt16@)"] = "the provider is CultureInfo.InvariantCulture",
+        ["M:System.UInt16.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.UInt16@)"] = "the provider is CultureInfo.InvariantCulture and the style NumberStyles.Integer",
+        ["M:System.UInt32.TryParse(System.String,System.IFormatProvider,System.UInt32@)"] = "the provider is CultureInfo.InvariantCulture",
+        ["M:System.UInt32.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.UInt32@)"] = "the provider is CultureInfo.InvariantCulture and the style NumberStyles.Integer",
+        ["M:System.UInt64.TryParse(System.String,System.IFormatProvider,System.UInt64@)"] = "the provider is CultureInfo.InvariantCulture",
+        ["M:System.UInt64.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.UInt64@)"] = "the provider is CultureInfo.InvariantCulture and the style NumberStyles.Integer",
     };
 
     private sealed record SnapshotRow(string DocId, bool Accepted, bool Modelled, bool Opaque);
@@ -92,7 +110,7 @@ public class BclManifestTests
         var problems = new List<string>();
         foreach (var entry in BclManifest.Entries)
         {
-            var found = DocumentationCommentId.GetSymbolsForDeclarationId(entry.DocId, compilation);
+            var found = BclMemberProbe.SymbolsForDocId(entry.DocId, compilation);
             if (found.Length == 1) continue;
             // A struct with no constructor of its own: `new S()` is the all-zero value; the ID names the struct's implicit constructor.
             if (found.Length == 0 && entry.DocId.EndsWith(".#ctor", StringComparison.Ordinal) &&
@@ -115,7 +133,7 @@ public class BclManifestTests
         var compilation = ReferenceCompilation();
         foreach (var entry in BclManifest.Entries)
         {
-            foreach (var symbol in DocumentationCommentId.GetSymbolsForDeclarationId(entry.DocId, compilation))
+            foreach (var symbol in BclMemberProbe.SymbolsForDocId(entry.DocId, compilation))
             {
                 Assert.Equal(entry.DocId, BclManifest.KeyOf(symbol));
                 Assert.Same(entry, BclManifest.Find(symbol));
