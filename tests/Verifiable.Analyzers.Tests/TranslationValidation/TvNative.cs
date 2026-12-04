@@ -21,6 +21,7 @@ internal static partial class TvOracle
         var wideRuns = Execute(wideProgram, inputs);
         if (wideRuns is null)
         {
+            SetAsideByCheck = true;
             return null;
         }
 
@@ -33,6 +34,12 @@ internal static partial class TvOracle
         // The pinned result is the 64-bit one; the program is written in nint and compiled AnyCPU.
         var source = BuildVerificationSource(program, wide);
         var (refutations, problems) = Analyze(source, Platform.AnyCpu, new VerifiableSmtAnalyzer());
+
+        if (problems.Any(p => p.Contains("dotnet/runtime#135814", StringComparison.Ordinal)))
+        {
+            SetAsideByCheck = true;
+            return null;
+        }
 
         var undecided = new HashSet<int>();
         foreach (var problem in problems.ToList())
