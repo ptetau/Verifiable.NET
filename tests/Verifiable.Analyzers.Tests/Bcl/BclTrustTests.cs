@@ -200,7 +200,7 @@ public class BclTrustTests
         };
 
         // Equals(object) and CompareTo(object) of the calendar types: modelled for a boxed value of the same type or null.
-        foreach (var type in new[] { "DateOnly", "DateTime", "DateTimeOffset", "TimeSpan" })
+        foreach (var type in new[] { "DateOnly", "DateTime", "DateTimeOffset", "TimeSpan", "TimeOnly" })
         {
             data.Add($"M:System.{type}.Equals(System.Object)",
                 Verified($$"""public static bool M({{type}} a, {{type}} b) { Spec.Ensures<bool>(r => r == a.Equals(b), "typed"); return a.Equals((object)b); }"""),
@@ -294,7 +294,9 @@ public class BclTrustTests
     [InlineData("public static int M((int, int) t, (int, int) u) => t.CompareTo(u);")]
     [InlineData("public static bool M((int, int) t, object o) => t.Equals(o);")]
     [InlineData("public static int M<TValue>(TValue a, TValue b) where TValue : IComparable<TValue> => a.CompareTo(b);")]
-    [InlineData("public static int M(DateTime d) => d.Year;")]
+    [InlineData("public static DateTime M(DateTimeOffset d) => d.LocalDateTime;")]
+    [InlineData("public static DateTime M(DateTime d) => d.ToLocalTime();")]
+    [InlineData("public static DateTime M(DateTime d) => DateTime.SpecifyKind(d, DateTimeKind.Utc);")]
     [InlineData("public static bool M(DateTime d, object o) => d.Equals(o);")]
     [InlineData("public static int M(IReadOnlyList<int> xs) { Spec.Requires(xs.Count > 0, \"nonempty\"); return xs[0]; }")]
     [InlineData("public static DateTimeOffset M(DateTime d) => d;")]
@@ -318,8 +320,8 @@ public class BclTrustTests
     [InlineData("public static decimal M(decimal d, int n) => Math.Round(d, n);")]
     [InlineData("public static decimal M(decimal d) => decimal.Round(d, 29);")]
     [InlineData("public static decimal M(decimal d, MidpointRounding m) => decimal.Round(d, 2, m);")]
-    [InlineData("public static DateOnly M() => new DateOnly(2023, 2, 29);")]
-    [InlineData("public static DateOnly M(int y) => new DateOnly(y, 1, 1);")]
+    [InlineData("public static TimeOnly M(TimeOnly t, double h) => t.AddHours(h);")]
+    [InlineData("public static TimeSpan M(double us) => TimeSpan.FromMicroseconds(us);")]
     [InlineData("public static DateTime M(DateTime d, double h) => d.AddHours(h);")]
     [InlineData("public static TimeSpan M(double s) => TimeSpan.FromSeconds(s);")]
     public async Task AListedMemberWhoseGateFails_IsRefused(string member)
@@ -331,6 +333,7 @@ public class BclTrustTests
     [Theory]
     [InlineData("public static decimal M(decimal d) => decimal.Round(d, 2, MidpointRounding.AwayFromZero);")]
     [InlineData("public static DateOnly M() => new DateOnly(2024, 2, 29);")]
+    [InlineData("public static DateOnly M(int y) { Spec.Requires(y >= 1 && y <= 9999, \"a year\"); return new DateOnly(y, 1, 1); }")]
     [InlineData("public static DateTime M(DateTime d, int h) { Spec.Requires(d.Ticks < 1000, \"early\"); return d.AddHours(h); }")]
     [InlineData("public static bool M(string s) { Spec.Requires(s != null, \"in\"); return s.StartsWith(\"a\", StringComparison.Ordinal); }")]
     public async Task AListedMemberWhoseGateHolds_IsAccepted(string member)

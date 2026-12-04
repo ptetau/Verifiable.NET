@@ -194,4 +194,20 @@ public class CalendarModelTests
     [InlineData("public static TimeSpan M(TimeSpan t) => t.Divide(0.0);", "VER102")]
     [InlineData("public static TimeSpan M() => TimeSpan.FromMicroseconds(double.NaN);", "VER101")]
     public async Task TimeSpan_IsRejected(string body, params string[] ids) => await Rejected(body, ids);
+
+    /// <summary>
+    /// <c>TimeSpan.FromMinutes(double)</c> of a long (how .NET 8 binds <c>FromMinutes(n)</c>): the double product rounds once
+    /// n * 1171875 (the odd part of 600000000) passes 2^53, so (long)((double)7686143365 * 6e8) is 512 ticks more than the exact
+    /// product. Below the limit the product is exact; above it the model knows only that the result is in range.
+    /// </summary>
+    [Fact]
+    public async Task TimeSpanFromDoubleOfALong_IsExactOnlyBelowTheLimit()
+    {
+        await Proved("public static long M(long n) { Spec.Requires(n >= -1000000000L && n <= 1000000000L); Spec.Ensures<long>(r => r == n * 600000000L); return TimeSpan.FromMinutes((double)n).Ticks; }");
+        await Proved("public static TimeSpan M(long n) { Spec.Requires(n >= 0 && n <= 15000000000L); return TimeSpan.FromMinutes((double)n); }");
+        Assert.Equal(4611686019000000512L, System.TimeSpan.FromMinutes((double)7686143365L).Ticks);
+        await Rejected("public static long M(long n) { Spec.Requires(n == 7686143365L); Spec.Ensures<long>(r => r == n * 600000000L); return TimeSpan.FromMinutes((double)n).Ticks; }", "VER102");
+        Assert.Equal(CalendarArithmetic.ExactProductLimit(600_000_000L), (1L << 53) / 1171875);
+        Assert.Equal(256204778L, CalendarArithmetic.ExactProductLimit(36_000_000_000L));
+    }
 }

@@ -327,7 +327,7 @@ internal sealed partial class CfgSsaLowerer
                     var args = Enumerable.Range(0, objCreate.Arguments.Length).Select(IntArgument).ToArray();
                     var dayNumber = LowerDateArguments(args[0], args[1], args[2], "DateTime", objCreate.Syntax, loc, gamma);
                     var timeOfDay = args.Length == 3 ? "0" : LowerTimeArguments(args.Skip(3).ToArray(), "DateTime", objCreate.Syntax, loc, gamma);
-                    result = new SmtTypedTerm(FoldIfConstant($"(+ (* {dayNumber} {CalendarArithmetic.TicksPerDay}) {timeOfDay})"), targetType!);
+                    result = new SmtTypedTerm(TicksOf(dayNumber, timeOfDay), targetType!);
                     return true;
                 }
                 throw new ContractLoweringException($"Unsupported DateTime constructor '{objCreate.Syntax}'.");
@@ -395,7 +395,7 @@ internal sealed partial class CfgSsaLowerer
                     var dayNumber = LowerDateArguments(args[0], args[1], args[2], "DateTimeOffset", objCreate.Syntax, loc, gamma);
                     var timeOfDay = LowerTimeArguments(args.Skip(3).ToArray(), "DateTimeOffset", objCreate.Syntax, loc, gamma);
                     var offset = LowerExpression(ArgumentFor(objCreate.Arguments, 6).Value, gamma, env, emitObligations, inlineDepth).Term;
-                    var clock = FoldIfConstant($"(+ (* {dayNumber} {CalendarArithmetic.TicksPerDay}) {timeOfDay})");
+                    var clock = TicksOf(dayNumber, timeOfDay);
                     result = new SmtTypedTerm(LowerOffsetDateTime(clock, offset, "DateTimeOffset", objCreate.Syntax, loc, gamma), targetType!);
                     return true;
                 }
@@ -522,7 +522,7 @@ internal sealed partial class CfgSsaLowerer
                 if (method.Name == "ToDateTime" && recvTerm is not null && argValues.Count == 1 && CalendarArithmetic.Classify(method.Parameters[0].Type) == CalendarTypeKind.TimeOnly)
                 {
                     // The DateTime is of kind Unspecified; the model of DateTime has no kind, and nothing it models reads one.
-                    result = new SmtTypedTerm($"(+ (* {recvTerm.Term} {CalendarArithmetic.TicksPerDay}) {argValues[0].Term})", method.ReturnType);
+                    result = new SmtTypedTerm(TicksOf(recvTerm.Term, argValues[0].Term), method.ReturnType);
                     return true;
                 }
                 break;
@@ -539,7 +539,7 @@ internal sealed partial class CfgSsaLowerer
                 {
                     var day = $"(div {recvTerm.Term} {CalendarArithmetic.TicksPerDay})";
                     var newDay = LowerAddMonthsOrYears(day, _translator.IntTermForIndex(argValues[0]), method.Name, "DateTime", inv.Syntax, loc, gamma);
-                    result = new SmtTypedTerm($"(+ (* {newDay} {CalendarArithmetic.TicksPerDay}) (mod {recvTerm.Term} {CalendarArithmetic.TicksPerDay}))", method.ReturnType);
+                    result = new SmtTypedTerm(TicksOf(newDay, $"(mod {recvTerm.Term} {CalendarArithmetic.TicksPerDay})"), method.ReturnType);
                     return true;
                 }
                 if (method.IsStatic && method.Name == "IsLeapYear" && argValues.Count == 1 && IsInt32Parameter(method, 0))
@@ -613,7 +613,7 @@ internal sealed partial class CfgSsaLowerer
                     var clock = $"(+ (dto_utc_ticks {recvTerm.Term}) {off})";
                     var day = $"(div {clock} {CalendarArithmetic.TicksPerDay})";
                     var newDay = LowerAddMonthsOrYears(day, _translator.IntTermForIndex(argValues[0]), method.Name, "DateTimeOffset", inv.Syntax, loc, gamma);
-                    var newUtc = $"(- (+ (* {newDay} {CalendarArithmetic.TicksPerDay}) (mod {clock} {CalendarArithmetic.TicksPerDay})) {off})";
+                    var newUtc = $"(- {TicksOf(newDay, $"(mod {clock} {CalendarArithmetic.TicksPerDay})")} {off})";
                     EmitDateTimeRangeObligation(newUtc, $"DateTimeOffset.{method.Name} UTC time out of range in '{inv.Syntax}'", loc, gamma);
                     result = new SmtTypedTerm($"(mk-VerDateTimeOffset {newUtc} {off})", method.ReturnType);
                     return true;
@@ -915,7 +915,7 @@ internal sealed partial class CfgSsaLowerer
 
     /// <summary>
     /// <c>TimeOnly.AddHours(n)</c> and <c>AddMinutes(n)</c>: .NET adds <c>(long)(n * TicksPerUnit)</c> ticks, wrapping around
-    /// midnight. For an integral count the product is exact while |n * TicksPerUnit| &lt;= 2^53, and then so is the model; past
+    /// midnight. For an integral count the double product is exact up to <see cref="CalendarArithmetic.ExactProductLimit"/>, and then so is the model; past
     /// that the double product rounds, and past the range of a long the conversion differs between runtimes (.NET 8 on x64
     /// gives long.MinValue, .NET 9 and later saturate), so the model only knows the result is some time of day (an uninterpreted
     /// function of the time and the count, which is the same within one run). A constant count is computed as .NET does.
@@ -946,17 +946,15 @@ internal sealed partial class CfgSsaLowerer
         }
 
         var n = _translator.IntTermForIndex(LowerExpression(inner, gamma, env, emitObligations, inlineDepth));
-        var exactLimit = (1L << 53) / ticksPerUnit;
+        var exactLimit = CalendarArithmetic.ExactProductLimit(ticksPerUnit);
         var inexact = $"ver-timeonly-{methodName.ToLowerInvariant()}-inexact";
-        if (_declaredCalendarFunctions.Add(inexact))
+        if (!_decls.Contains($"(declare-fun {inexact} (Int Int) Int)"))
         {
             _decls.Add($"(declare-fun {inexact} (Int Int) Int)");
         }
 
         return $"(ite (and (<= (- {exactLimit}) {n}) (<= {n} {exactLimit})) (mod (+ {time} (* {n} {ticksPerUnit})) {day}) (mod ({inexact} {time} {n}) {day}))";
     }
-
-    private readonly HashSet<string> _declaredCalendarFunctions = new(StringComparer.Ordinal);
 
     /// <summary>
     /// The .NET 9 overloads <c>TimeSpan.FromDays(days, hours, minutes, seconds, milliseconds, microseconds)</c>, <c>FromHours(hours, ...)</c>,
@@ -1161,7 +1159,29 @@ internal sealed partial class CfgSsaLowerer
         if (IsExactIntegralType(inner.Type))
         {
             var intVal = _translator.IntTermForIndex(LowerExpression(inner, gamma, env, emitObligations, inlineDepth));
-            return $"(* {intVal} {ticksPerUnit})";
+            var exact = $"(* {intVal} {ticksPerUnit})";
+            var limit = CalendarArithmetic.ExactProductLimit(ticksPerUnit);
+            if (rule == FractionRule.TimeSpanFrom && !ReferenceEquals(inner, argOp) &&
+                inner.Type?.SpecialType is SpecialType.System_Int64 or SpecialType.System_UInt64 && limit < long.MaxValue / ticksPerUnit)
+            {
+                // TimeSpan.FromX(double) of a long (the .NET 8 binding of FromMinutes, FromSeconds, FromMilliseconds and
+                // FromMicroseconds): .NET multiplies in double, which rounds once |n| passes the limit. The tick count is then
+                // only known to be in range when the exact product is (a rounded product of an in-range value stays within
+                // +-2^63, and 2^63 itself gives TimeSpan.MaxValue); an exact product out of range keeps the range obligation.
+                var inexact = $"ver-timespan-from-inexact-{ticksPerUnit}";
+                if (!_decls.Contains($"(declare-fun {inexact} (Int) Int)"))
+                {
+                    _decls.Add($"(declare-fun {inexact} (Int) Int)");
+                }
+
+                var min = CalendarArithmetic.FormatLongInt(CalendarArithmetic.TimeSpanMinTicks);
+                var max = CalendarArithmetic.FormatLongInt(CalendarArithmetic.TimeSpanMaxTicks);
+                var guess = $"({inexact} {intVal})";
+                var clamped = $"(ite (< {guess} {min}) {min} (ite (> {guess} {max}) {max} {guess}))";
+                return $"(ite (and (<= (- {limit}) {intVal}) (<= {intVal} {limit})) {exact} (ite (and (<= {min} {exact}) (<= {exact} {max})) {clamped} {exact}))";
+            }
+
+            return exact;
         }
 
         // A constant double: .NET turns it into ticks with its own double arithmetic, which is reproduced here exactly
@@ -1237,6 +1257,29 @@ internal sealed partial class CfgSsaLowerer
     }
 
     private static string FormatInt(BigInteger value) => CalendarArithmetic.FormatBigInt(value);
+
+    /// <summary>
+    /// The ticks of a day number and a time of day: <c>day * TicksPerDay + time</c>, folded when both are literals. Where the time
+    /// is in a day, the date and time of the result are those two (stated, so that reading <c>Year</c> or <c>Hour</c> of the
+    /// result meets the parts it was built from without the solver having to divide).
+    /// </summary>
+    private string TicksOf(string day, string timeOfDay)
+    {
+        var ticks = FoldIfConstant($"(+ (* {day} {CalendarArithmetic.TicksPerDay}) {timeOfDay})");
+        if (!ticks.StartsWith("(", StringComparison.Ordinal) ||
+            _inQuantifierDepth > 0 || _inSpecQuantifierDepth > 0 || _assertionBinders.Count > 0 || BoundNameToken.IsMatch(ticks))
+        {
+            return ticks;
+        }
+
+        var fact = $"(=> (and (<= 0 {timeOfDay}) (< {timeOfDay} {CalendarArithmetic.TicksPerDay})) (and (= (div {ticks} {CalendarArithmetic.TicksPerDay}) {day}) (= (mod {ticks} {CalendarArithmetic.TicksPerDay}) {timeOfDay})))";
+        if (_statedFacts.Add(fact))
+        {
+            AddAssertion(fact, "CalendarAxiom", "date and time of a DateTime built from them", Location.None);
+        }
+
+        return ticks;
+    }
 
     /// <summary>A sum of products of integer literals (<c>(+ (* a b) c)</c>), folded to one literal; any other term is kept.</summary>
     private static string FoldIfConstant(string term)

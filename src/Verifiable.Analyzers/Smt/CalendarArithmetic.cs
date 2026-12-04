@@ -159,6 +159,21 @@ internal static class CalendarArithmetic
         $"(<= 1 (ver-cal-d {n})) (<= (ver-cal-d {n}) (ver-cal-days-in-month (ver-cal-y {n}) (ver-cal-m {n}))) (= {n} (ver-cal-day-number (ver-cal-y {n}) (ver-cal-m {n}) (ver-cal-d {n}))) " +
         $"(<= (ver-cal-days-before-year (ver-cal-y {n})) {n}) (< {n} (ver-cal-days-before-year (+ (ver-cal-y {n}) 1)))))";
 
+    /// <summary>
+    /// The largest integer count n for which the double product <c>(double)n * ticksPerUnit</c> is exact and fits in a long: n
+    /// times the odd part of <paramref name="ticksPerUnit"/> must fit in 53 bits (the power of two only moves the exponent).
+    /// </summary>
+    public static long ExactProductLimit(long ticksPerUnit)
+    {
+        var odd = ticksPerUnit;
+        while (odd % 2 == 0)
+        {
+            odd /= 2;
+        }
+
+        return Math.Min((1L << 53) / odd, long.MaxValue / ticksPerUnit);
+    }
+
     public static bool TryComputeDayNumber(int year, int month, int day, out int dayNumber)
     {
         dayNumber = 0;
