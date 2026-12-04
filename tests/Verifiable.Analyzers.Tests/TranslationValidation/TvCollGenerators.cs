@@ -19,7 +19,9 @@ internal static class TvCollGenerators
     private static readonly TvCollKind[] Indexable = [TvCollKind.Array, TvCollKind.List, TvCollKind.Dict];
     private static readonly TvCollKind[] Queryable = [TvCollKind.Array, TvCollKind.List];
     private static readonly TvCollKind[] Searchable = [TvCollKind.Array, TvCollKind.List, TvCollKind.Dict, TvCollKind.Set];
-    private static readonly TvCollKind[] CanBeEmpty = [TvCollKind.Array, TvCollKind.List];
+    private static readonly TvCollKind[] CanBeEmpty = [TvCollKind.Array, TvCollKind.List, TvCollKind.Dict, TvCollKind.Set];
+    private static readonly string[] SetAlgebra = ["Union", "Intersect", "Except", "SymmetricExcept"];
+    private static readonly string[] SetComparisons = ["IsSubsetOf", "IsSupersetOf", "IsProperSubsetOf", "IsProperSupersetOf", "Overlaps", "SetEquals"];
     private static readonly TvCollKind[] BoxKinds = [TvCollKind.List, TvCollKind.Dict, TvCollKind.Set];
     private static readonly string[] CmpOps = ["<", "<=", ">", ">=", "==", "!="];
     private static readonly string[] MapOps = ["+", "-", "*"];
@@ -29,7 +31,7 @@ internal static class TvCollGenerators
     [
         "ImmutableList.Create<int>(1, 2).IndexOf(2, 0, 2, EqualityComparer<int>.Default)",
         "((ImmutableHashSet<int>)[1, 2]).Count",
-        "(ImmutableDictionary<int, int>.Empty.IsEmpty ? 1 : 0)",
+        "(ImmutableDictionary<int, int>.Empty.ContainsValue(1) ? 1 : 0)",
         "(new BoxA(ImmutableArray<int>.Empty) == new BoxA(ImmutableArray<int>.Empty) ? 1 : 0)",
         "ImmutableList<int>.Empty.Add(3).Reverse().Count",
         "ImmutableList<int>.Empty.Add(3).Sort().Count",
@@ -162,8 +164,23 @@ internal static class TvCollGenerators
                      from viaCreateRange in Gen.Boolean()
                      select (TvColl)new TvCollConvert(k, src, viaCreateRange), 2)
                 },
-                TvCollKind.Dict => new[] { (Op("Add", Idx(s), Leaf(s)), 4), (Op("SetItem", Idx(s), Leaf(s)), 3), (Op("Remove", Idx(s)), 2) },
-                _ => new[] { (Op("Add", Leaf(s)), 4), (Op("Remove", Leaf(s)), 3) }
+                TvCollKind.Dict => new[]
+                {
+                    (Op("Add", Idx(s), Leaf(s)), 4), (Op("SetItem", Idx(s), Leaf(s)), 3), (Op("Remove", Idx(s)), 2), (Op("Clear"), 1),
+                    (from src in CollOf(k, s, depth - 1) from other in CollOf(k, s, depth - 1) select (TvColl)new TvCollBulk(k, src, "SetItems", other), 2),
+                    (from src in CollOf(k, s, depth - 1)
+                     from keysKind in Gen.Element(new[] { TvCollKind.Array, TvCollKind.List, TvCollKind.Set })
+                     from keys in CollOf(keysKind, s, depth - 1)
+                     select (TvColl)new TvCollBulk(k, src, "RemoveRange", keys), 2)
+                },
+                _ => new[]
+                {
+                    (Op("Add", Leaf(s)), 4), (Op("Remove", Leaf(s)), 3), (Op("Clear"), 1),
+                    (from src in CollOf(k, s, depth - 1)
+                     from op in Gen.Element(SetAlgebra)
+                     from other in CollOf(k, s, depth - 1)
+                     select (TvColl)new TvCollBulk(k, src, op, other), 3)
+                }
             };
             options.AddRange(ops);
             options.Add((
@@ -224,7 +241,11 @@ internal static class TvCollGenerators
              from c in CollOf(k, s, depth)
              from op in Gen.Element(new[] { "IndexOf", "LastIndexOf" })
              from i in Leaf(s)
-             select (TvExpr)new TvCollSearch(c, op, i), 2)
+             select (TvExpr)new TvCollSearch(c, op, i), 2),
+            (from c in CollOf(TvCollKind.Dict, s, depth)
+             from k in Idx(s)
+             from n in Gen.Int32().Between(0, 999999)
+             select (TvExpr)new TvDictTryGet(c, k, $"t{n}"), 2)
         };
         if (depth > 0)
         {
@@ -261,6 +282,10 @@ internal static class TvCollGenerators
             (from k in Gen.Element(CanBeEmpty) from c in CollOf(k, s, depth) select (TvBool)new TvCollIsEmpty(c), 2),
             (from k in Gen.Element(Searchable) from c in CollOf(k, s, depth) from i in Idx(s) select (TvBool)new TvCollContains(c, i), 3),
             (Query(s, depth, false).Select(q => (TvBool)new TvQueryBool(q)), 3),
+            (from a in CollOf(TvCollKind.Set, s, depth)
+             from op in Gen.Element(SetComparisons)
+             from b in CollOf(TvCollKind.Set, s, depth)
+             select (TvBool)new TvSetCompare(a, op, b), 2),
             // Collections compare by reference. Built apart they are different objects, even when they hold the same items.
             (from k in Gen.Element(BoxKinds)
              from op in Gen.Element(new[] { "==", "!=" })

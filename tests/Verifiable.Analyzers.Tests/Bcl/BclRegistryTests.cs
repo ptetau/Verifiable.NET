@@ -26,7 +26,7 @@ public class BclRegistryTests
         BclModel.CalendarConstruction, BclModel.CalendarStaticMember, BclModel.CalendarProperty, BclModel.CalendarComparison,
         BclModel.CalendarArithmetic, BclModel.CalendarConversion,
         BclModel.ImmutableEmpty, BclModel.ImmutableCreate, BclModel.ImmutableSequenceUpdate, BclModel.ImmutableSequenceProperty,
-        BclModel.ImmutableIndexer, BclModel.ImmutableDictionaryOperation, BclModel.ImmutableSetOperation, BclModel.ImmutableSequenceOperation, BclModel.LinqQuery,
+        BclModel.ImmutableIndexer, BclModel.ImmutableDictionaryOperation, BclModel.ImmutableSetOperation, BclModel.ImmutableSequenceOperation, BclModel.ImmutableSetAlgebra, BclModel.LinqQuery,
         BclModel.Opaque, BclModel.DefaultConstruction, BclModel.CompositeConstruction, BclModel.TupleItem, BclModel.GuidEmpty,
         BclModel.NullableOperation, BclModel.StructEquality, BclModel.StructOrdering,
         BclModel.WideInteger, BclModel.HalfArithmetic, BclModel.HalfConversion,
@@ -41,7 +41,7 @@ public class BclRegistryTests
     private static readonly BclModel[] Collections =
     [
         BclModel.ImmutableEmpty, BclModel.ImmutableCreate, BclModel.ImmutableSequenceUpdate, BclModel.ImmutableSequenceProperty,
-        BclModel.ImmutableIndexer, BclModel.ImmutableDictionaryOperation, BclModel.ImmutableSetOperation, BclModel.ImmutableSequenceOperation, BclModel.LinqQuery,
+        BclModel.ImmutableIndexer, BclModel.ImmutableDictionaryOperation, BclModel.ImmutableSetOperation, BclModel.ImmutableSequenceOperation, BclModel.ImmutableSetAlgebra, BclModel.LinqQuery,
     ];
 
     [Fact]

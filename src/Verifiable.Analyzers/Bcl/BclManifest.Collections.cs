@@ -120,6 +120,58 @@ internal static partial class BclManifest
         E("M:System.Collections.Immutable.ImmutableList.ToImmutableList``1(System.Collections.Generic.IEnumerable{``0})", BclModel.ImmutableSequenceOperation, gate: BclTrust.CollectionArgumentGate, throws: [
             T(Ioe, Bounds, "var a = default(ImmutableArray<int>); _ = a.ToImmutableList();"),
             T(Ane, Pre, "ImmutableList<int>? l = null; _ = l.ToImmutableList();")]),
+
+        // #202, part 2: maps and set algebra (keys compared as the default comparer compares them).
+        E("P:System.Collections.Immutable.ImmutableDictionary`2.IsEmpty", BclModel.ImmutableDictionaryOperation, throws: [T(Nre, Pre, "ImmutableDictionary<int, int>? d = null; _ = d.IsEmpty;")]),
+        E("M:System.Collections.Immutable.ImmutableDictionary`2.Clear", BclModel.ImmutableDictionaryOperation, throws: [T(Nre, Pre, "ImmutableDictionary<int, int>? d = null; _ = d.Clear();")]),
+        E("M:System.Collections.Immutable.ImmutableDictionary`2.TryGetValue(`0,`1@)", BclModel.ImmutableDictionaryOperation, BclUse.Code, gate: BclTrust.OutLocalGate, throws: [
+            T(Ane, Pre, "var d = ImmutableDictionary<string, int>.Empty; _ = d.TryGetValue(null!, out var v);"),
+            T(Nre, Pre, "ImmutableDictionary<int, int>? d = null; _ = d.TryGetValue(1, out var v);")]),
+        E("M:System.Collections.Immutable.ImmutableDictionary.GetValueOrDefault``2(System.Collections.Immutable.IImmutableDictionary{``0,``1},``0)", BclModel.ImmutableDictionaryOperation, gate: BclTrust.CollectionArgumentGate, throws: [
+            T(Ane, Pre, "var d = ImmutableDictionary<string, int>.Empty; _ = d.GetValueOrDefault(null!);"),
+            T(Ane, Pre, "ImmutableDictionary<int, int>? d = null; _ = d.GetValueOrDefault(1);")]),
+        E("M:System.Collections.Immutable.ImmutableDictionary.GetValueOrDefault``2(System.Collections.Immutable.IImmutableDictionary{``0,``1},``0,``1)", BclModel.ImmutableDictionaryOperation, gate: BclTrust.CollectionArgumentGate, throws: [
+            T(Ane, Pre, "var d = ImmutableDictionary<string, int>.Empty; _ = d.GetValueOrDefault(null!, 2);"),
+            T(Ane, Pre, "ImmutableDictionary<int, int>? d = null; _ = d.GetValueOrDefault(1, 2);")]),
+        E("M:System.Collections.Immutable.ImmutableDictionary`2.SetItems(System.Collections.Generic.IEnumerable{System.Collections.Generic.KeyValuePair{`0,`1}})", BclModel.ImmutableSetAlgebra, gate: BclTrust.CollectionArgumentGate, throws: [
+            T(Ane, Pre, "ImmutableDictionary<int, int>? o = null; _ = ImmutableDictionary<int, int>.Empty.SetItems(o);"),
+            T(Nre, Pre, "ImmutableDictionary<int, int>? d = null; _ = d.SetItems(ImmutableDictionary<int, int>.Empty);")]),
+        E("M:System.Collections.Immutable.ImmutableDictionary`2.RemoveRange(System.Collections.Generic.IEnumerable{`0})", BclModel.ImmutableSetAlgebra, gate: BclTrust.CollectionArgumentGate, throws: [
+            T(Ane, Pre, "ImmutableList<int>? o = null; _ = ImmutableDictionary<int, int>.Empty.RemoveRange(o);"),
+            T(Ioe, Bounds, "var a = default(ImmutableArray<int>); _ = ImmutableDictionary<int, int>.Empty.RemoveRange(a);"),
+            T(Nre, Pre, "ImmutableDictionary<int, int>? d = null; _ = d.RemoveRange(ImmutableList<int>.Empty);")]),
+        E("P:System.Collections.Immutable.ImmutableHashSet`1.IsEmpty", BclModel.ImmutableSetOperation, throws: [T(Nre, Pre, "ImmutableHashSet<int>? h = null; _ = h.IsEmpty;")]),
+        E("M:System.Collections.Immutable.ImmutableHashSet`1.Clear", BclModel.ImmutableSetOperation, throws: [T(Nre, Pre, "ImmutableHashSet<int>? h = null; _ = h.Clear();")]),
+        E("M:System.Collections.Immutable.ImmutableHashSet`1.Union(System.Collections.Generic.IEnumerable{`0})", BclModel.ImmutableSetAlgebra, gate: BclTrust.CollectionArgumentGate, throws: [
+            T(Ane, Pre, "ImmutableHashSet<int>? o = null; _ = ImmutableHashSet<int>.Empty.Union(o);"),
+            T(Nre, Pre, "ImmutableHashSet<int>? h = null; _ = h.Union(ImmutableHashSet<int>.Empty);")]),
+        E("M:System.Collections.Immutable.ImmutableHashSet`1.Intersect(System.Collections.Generic.IEnumerable{`0})", BclModel.ImmutableSetAlgebra, gate: BclTrust.CollectionArgumentGate, throws: [
+            T(Ane, Pre, "ImmutableHashSet<int>? o = null; _ = ImmutableHashSet<int>.Empty.Intersect(o);"),
+            T(Nre, Pre, "ImmutableHashSet<int>? h = null; _ = h.Intersect(ImmutableHashSet<int>.Empty);")]),
+        E("M:System.Collections.Immutable.ImmutableHashSet`1.Except(System.Collections.Generic.IEnumerable{`0})", BclModel.ImmutableSetAlgebra, gate: BclTrust.CollectionArgumentGate, throws: [
+            T(Ane, Pre, "ImmutableHashSet<int>? o = null; _ = ImmutableHashSet<int>.Empty.Except(o);"),
+            T(Nre, Pre, "ImmutableHashSet<int>? h = null; _ = h.Except(ImmutableHashSet<int>.Empty);")]),
+        E("M:System.Collections.Immutable.ImmutableHashSet`1.SymmetricExcept(System.Collections.Generic.IEnumerable{`0})", BclModel.ImmutableSetAlgebra, gate: BclTrust.CollectionArgumentGate, throws: [
+            T(Ane, Pre, "ImmutableHashSet<int>? o = null; _ = ImmutableHashSet<int>.Empty.SymmetricExcept(o);"),
+            T(Nre, Pre, "ImmutableHashSet<int>? h = null; _ = h.SymmetricExcept(ImmutableHashSet<int>.Empty);")]),
+        E("M:System.Collections.Immutable.ImmutableHashSet`1.IsSubsetOf(System.Collections.Generic.IEnumerable{`0})", BclModel.ImmutableSetAlgebra, gate: BclTrust.CollectionArgumentGate, throws: [
+            T(Ane, Pre, "ImmutableHashSet<int>? o = null; _ = ImmutableHashSet<int>.Empty.IsSubsetOf(o);"),
+            T(Nre, Pre, "ImmutableHashSet<int>? h = null; _ = h.IsSubsetOf(ImmutableHashSet<int>.Empty);")]),
+        E("M:System.Collections.Immutable.ImmutableHashSet`1.IsSupersetOf(System.Collections.Generic.IEnumerable{`0})", BclModel.ImmutableSetAlgebra, gate: BclTrust.CollectionArgumentGate, throws: [
+            T(Ane, Pre, "ImmutableHashSet<int>? o = null; _ = ImmutableHashSet<int>.Empty.IsSupersetOf(o);"),
+            T(Nre, Pre, "ImmutableHashSet<int>? h = null; _ = h.IsSupersetOf(ImmutableHashSet<int>.Empty);")]),
+        E("M:System.Collections.Immutable.ImmutableHashSet`1.IsProperSubsetOf(System.Collections.Generic.IEnumerable{`0})", BclModel.ImmutableSetAlgebra, gate: BclTrust.CollectionArgumentGate, throws: [
+            T(Ane, Pre, "ImmutableHashSet<int>? o = null; _ = ImmutableHashSet<int>.Empty.IsProperSubsetOf(o);"),
+            T(Nre, Pre, "ImmutableHashSet<int>? h = null; _ = h.IsProperSubsetOf(ImmutableHashSet<int>.Empty);")]),
+        E("M:System.Collections.Immutable.ImmutableHashSet`1.IsProperSupersetOf(System.Collections.Generic.IEnumerable{`0})", BclModel.ImmutableSetAlgebra, gate: BclTrust.CollectionArgumentGate, throws: [
+            T(Ane, Pre, "ImmutableHashSet<int>? o = null; _ = ImmutableHashSet<int>.Empty.IsProperSupersetOf(o);"),
+            T(Nre, Pre, "ImmutableHashSet<int>? h = null; _ = h.IsProperSupersetOf(ImmutableHashSet<int>.Empty);")]),
+        E("M:System.Collections.Immutable.ImmutableHashSet`1.Overlaps(System.Collections.Generic.IEnumerable{`0})", BclModel.ImmutableSetAlgebra, gate: BclTrust.CollectionArgumentGate, throws: [
+            T(Ane, Pre, "ImmutableHashSet<int>? o = null; _ = ImmutableHashSet<int>.Empty.Overlaps(o);"),
+            T(Nre, Pre, "ImmutableHashSet<int>? h = null; _ = h.Overlaps(ImmutableHashSet<int>.Empty);")]),
+        E("M:System.Collections.Immutable.ImmutableHashSet`1.SetEquals(System.Collections.Generic.IEnumerable{`0})", BclModel.ImmutableSetAlgebra, gate: BclTrust.CollectionArgumentGate, throws: [
+            T(Ane, Pre, "ImmutableHashSet<int>? o = null; _ = ImmutableHashSet<int>.Empty.SetEquals(o);"),
+            T(Nre, Pre, "ImmutableHashSet<int>? h = null; _ = h.SetEquals(ImmutableHashSet<int>.Empty);")]),
     ]);
 
     // LINQ over immutable sequences

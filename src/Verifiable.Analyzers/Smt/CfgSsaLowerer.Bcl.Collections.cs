@@ -132,7 +132,7 @@ internal sealed partial class CfgSsaLowerer
     /// handler (false when the handler covers no such call, and the call goes on as it always did); one without keeps the key-equality check
     /// of the old path and the <c>GetValueOrDefault</c> lowering.
     /// </summary>
-    private bool TryLowerBclCollectionInvocation(IInvocationOperation inv, SmtTypedTerm recvTerm, IReadOnlyList<SmtTypedTerm> argValues, string gamma, Location loc, bool emitObligations, out SmtTypedTerm result)
+    private bool TryLowerBclCollectionInvocation(IInvocationOperation inv, SmtTypedTerm recvTerm, IReadOnlyList<SmtTypedTerm> argValues, string gamma, Location loc, bool emitObligations, BlockEnv env, out SmtTypedTerm result)
     {
         result = default!;
         if (BclRegistry.TryResolve(inv.TargetMethod, out var entry, out var handler) &&
@@ -141,6 +141,7 @@ internal sealed partial class CfgSsaLowerer
             var site = new BclSite
             {
                 Entry = entry, Invocation = inv, Receiver = recvTerm, Arguments = argValues, Gamma = gamma, Location = loc, EmitObligations = emitObligations,
+                Env = env,
             };
             return handler(this, site, out result);
         }
@@ -180,18 +181,27 @@ internal sealed partial class CfgSsaLowerer
         return false;
     }
 
-    /// <summary><c>ContainsKey</c>, <c>Add</c>, <c>SetItem</c>, <c>Remove</c> of an <c>ImmutableDictionary</c>, and the read of its <c>Count</c>.</summary>
+    /// <summary>
+    /// <c>ContainsKey</c>, <c>Add</c>, <c>SetItem</c>, <c>Remove</c>, <c>TryGetValue</c>, <c>Clear</c> of an <c>ImmutableDictionary</c>, and the
+    /// reads of its <c>Count</c> and <c>IsEmpty</c>. <c>GetValueOrDefault</c> is lowered by <c>LowerInvocation</c> (step 3a) when its dictionary is
+    /// one; the handler refuses it otherwise (an <c>IImmutableDictionary</c> may be any implementation).
+    /// </summary>
     internal bool LowerImmutableDictionaryMember(BclSite site, out SmtTypedTerm result)
     {
         BclRegistry.Require(site, BclModel.ImmutableDictionaryOperation);
         result = default!;
         if (site.Invocation is not { } inv)
         {
-            return site.Member is IPropertySymbol prop && TryReadModelledMember(site.Receiver!, prop.Name, site.Gamma, out result);
+            return site.Member is IPropertySymbol prop &&
+                   (TryReadEmptiness(site.Receiver!, prop.Name, out result) || TryReadModelledMember(site.Receiver!, prop.Name, site.Gamma, out result));
+        }
+
+        if (site.Receiver is not { } recvTerm)
+        {
+            return false;
         }
 
         var method = inv.TargetMethod;
-        var recvTerm = site.Receiver!;
         var argValues = site.Arguments;
         var loc = site.Location;
         var gamma = site.Gamma;
@@ -246,8 +256,40 @@ internal sealed partial class CfgSsaLowerer
             result = BindSsaValue("dictRem", updated);
             return true;
         }
+        if (method.Name == "TryGetValue" && argValues.Count == 2 && method.Parameters[1].RefKind == RefKind.Out)
+        {
+            // #202: true when the key is there, and the out local gets its value, or default(TValue) when it is not.
+            var k = _translator.ConvertTo(argValues[0], kType!);
+            EmitDictionaryKeyNonNullObligation(k, $"Dictionary key must be non-null for '{inv.Syntax}'", loc, gamma, emitObligations);
+            var has = $"(select (map_has_{dictId} {recvTerm.Term}) {k.Term})";
+            var found = new SmtTypedTerm($"(select (map_data_{dictId} {recvTerm.Term}) {k.Term})", vType!);
+            EmitElementAssumptionsIfTrusted(recvTerm, has, found, loc);
+            var value = new SmtTypedTerm($"(ite {has} {found.Term} {ZeroValue(vType!, $"'{inv.Syntax}'").Term})", vType!);
+            BindOutArgument(inv, 1, BindSsaValue("dictTryGet", value), site.Env);
+            result = new SmtTypedTerm(has, _compilation.GetSpecialType(SpecialType.System_Boolean));
+            return true;
+        }
+        if (method.Name == "Clear" && argValues.Count == 0)
+        {
+            // #202: Clear returns Empty (with the default comparers, which the model assumes).
+            result = new SmtTypedTerm(_types.GetDefaultTerm(recvTerm.Type), recvTerm.Type);
+            return true;
+        }
 
         return false;
+    }
+
+    /// <summary><c>IsEmpty</c> of an <c>ImmutableDictionary</c> or <c>ImmutableHashSet</c> (#202): its count is 0.</summary>
+    private bool TryReadEmptiness(SmtTypedTerm receiver, string memberName, out SmtTypedTerm result)
+    {
+        result = default!;
+        if (memberName != "IsEmpty" || _translator.TryTranslateCollectionSize(receiver, "Count") is not { } count)
+        {
+            return false;
+        }
+
+        result = new SmtTypedTerm($"(= {count} 0)", _compilation.GetSpecialType(SpecialType.System_Boolean));
+        return true;
     }
 
     /// <summary><c>Add</c>, <c>SetItem</c>, <c>RemoveAt</c>, <c>Insert</c> of an <c>ImmutableList</c> or <c>ImmutableArray</c>.</summary>
@@ -374,14 +416,15 @@ internal sealed partial class CfgSsaLowerer
         return TryReadModelledMember(recv, prop.Name, site.Gamma, out result);
     }
 
-    /// <summary><c>Contains</c>, <c>Add</c>, <c>Remove</c> of an <c>ImmutableHashSet</c>, and the read of its <c>Count</c>.</summary>
+    /// <summary><c>Contains</c>, <c>Add</c>, <c>Remove</c>, <c>Clear</c> of an <c>ImmutableHashSet</c>, and the reads of its <c>Count</c> and <c>IsEmpty</c>.</summary>
     internal bool LowerImmutableSetMember(BclSite site, out SmtTypedTerm result)
     {
         BclRegistry.Require(site, BclModel.ImmutableSetOperation);
         result = default!;
         if (site.Invocation is not { } inv)
         {
-            return site.Member is IPropertySymbol prop && TryReadModelledMember(site.Receiver!, prop.Name, site.Gamma, out result);
+            return site.Member is IPropertySymbol prop &&
+                   (TryReadEmptiness(site.Receiver!, prop.Name, out result) || TryReadModelledMember(site.Receiver!, prop.Name, site.Gamma, out result));
         }
 
         var method = inv.TargetMethod;
@@ -415,6 +458,12 @@ internal sealed partial class CfgSsaLowerer
                 $"(mk-{setSort} (store (set_has_{setId} {recvTerm.Term}) {v.Term} false) (ite (select (set_has_{setId} {recvTerm.Term}) {v.Term}) (- (set_count_{setId} {recvTerm.Term}) 1) (set_count_{setId} {recvTerm.Term})) {NewCollectionIdentity()})",
                 recvTerm.Type);
             result = BindSsaValue("setRem", updated);
+            return true;
+        }
+        if (method.Name == "Clear" && argValues.Count == 0)
+        {
+            // #202: Clear returns Empty (with the default comparer, which the model assumes).
+            result = new SmtTypedTerm(_types.GetDefaultTerm(recvTerm.Type), recvTerm.Type);
             return true;
         }
 

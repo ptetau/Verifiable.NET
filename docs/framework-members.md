@@ -16,7 +16,7 @@ This file is generated from the manifest (`src/Verifiable.Analyzers/Bcl/BclManif
 VERIFIABLE_UPDATE_SNAPSHOTS=1 dotnet test tests/Verifiable.Analyzers.Tests -c Release --filter FullyQualifiedName~BclDocsTests
 ```
 
-The manifest lists 820 members.
+The manifest lists 839 members.
 
 ## System
 
@@ -1006,17 +1006,24 @@ The manifest lists 820 members.
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
 | `Create<T1, T2>()` <!-- M:System.Collections.Immutable.ImmutableDictionary.Create``2 --> | code and specifications | nothing | none |
+| `GetValueOrDefault<T1, T2>(IImmutableDictionary<T1, T2>, T1)` <!-- M:System.Collections.Immutable.ImmutableDictionary.GetValueOrDefault``2(System.Collections.Immutable.IImmutableDictionary{``0,``1},``0) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`ArgumentNullException`: the argument must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue> |
+| `GetValueOrDefault<T1, T2>(IImmutableDictionary<T1, T2>, T1, T2)` <!-- M:System.Collections.Immutable.ImmutableDictionary.GetValueOrDefault``2(System.Collections.Immutable.IImmutableDictionary{``0,``1},``0,``1) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`ArgumentNullException`: the argument must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue> |
 
 ### ImmutableDictionary<T1, T2>
 
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
 | `Add(T1, T2)` <!-- M:System.Collections.Immutable.ImmutableDictionary`2.Add(`0,`1) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`ArgumentException`: the key must not already be in the dictionary | none |
+| `Clear()` <!-- M:System.Collections.Immutable.ImmutableDictionary`2.Clear --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
 | `ContainsKey(T1)` <!-- M:System.Collections.Immutable.ImmutableDictionary`2.ContainsKey(`0) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`NullReferenceException`: the receiver must not be null | none |
 | `Count` <!-- P:System.Collections.Immutable.ImmutableDictionary`2.Count --> | code and specifications | nothing | none |
 | `Empty` <!-- F:System.Collections.Immutable.ImmutableDictionary`2.Empty --> | code and specifications | nothing | none |
+| `IsEmpty` <!-- P:System.Collections.Immutable.ImmutableDictionary`2.IsEmpty --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
 | `Remove(T1)` <!-- M:System.Collections.Immutable.ImmutableDictionary`2.Remove(`0) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`NullReferenceException`: the receiver must not be null | none |
+| `RemoveRange(IEnumerable<T1>)` <!-- M:System.Collections.Immutable.ImmutableDictionary`2.RemoveRange(System.Collections.Generic.IEnumerable{`0}) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`InvalidOperationException`: the index or key must be valid<br>`NullReferenceException`: the receiver must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue> |
 | `SetItem(T1, T2)` <!-- M:System.Collections.Immutable.ImmutableDictionary`2.SetItem(`0,`1) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`NullReferenceException`: the receiver must not be null | none |
+| `SetItems(IEnumerable<KeyValuePair<T1, T2>>)` <!-- M:System.Collections.Immutable.ImmutableDictionary`2.SetItems(System.Collections.Generic.IEnumerable{System.Collections.Generic.KeyValuePair{`0,`1}}) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`NullReferenceException`: the receiver must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue> |
+| `TryGetValue(T1, out T2)` <!-- M:System.Collections.Immutable.ImmutableDictionary`2.TryGetValue(`0,`1@) --> | code only | `ArgumentNullException`: the argument must not be null<br>`NullReferenceException`: the receiver must not be null | The out argument must be a local variable or discard |
 | `this[T1]` <!-- P:System.Collections.Immutable.ImmutableDictionary`2.Item(`0) --> | code and specifications | `KeyNotFoundException`: the key must be in the dictionary<br>`ArgumentNullException`: the argument must not be null | none |
 
 ### ImmutableDictionary<T1, T2>.Builder
@@ -1036,10 +1043,22 @@ The manifest lists 820 members.
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
 | `Add(T)` <!-- M:System.Collections.Immutable.ImmutableHashSet`1.Add(`0) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `Clear()` <!-- M:System.Collections.Immutable.ImmutableHashSet`1.Clear --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
 | `Contains(T)` <!-- M:System.Collections.Immutable.ImmutableHashSet`1.Contains(`0) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
 | `Count` <!-- P:System.Collections.Immutable.ImmutableHashSet`1.Count --> | code and specifications | nothing | none |
 | `Empty` <!-- F:System.Collections.Immutable.ImmutableHashSet`1.Empty --> | code and specifications | nothing | none |
+| `Except(IEnumerable<T>)` <!-- M:System.Collections.Immutable.ImmutableHashSet`1.Except(System.Collections.Generic.IEnumerable{`0}) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`NullReferenceException`: the receiver must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue> |
+| `Intersect(IEnumerable<T>)` <!-- M:System.Collections.Immutable.ImmutableHashSet`1.Intersect(System.Collections.Generic.IEnumerable{`0}) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`NullReferenceException`: the receiver must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue> |
+| `IsEmpty` <!-- P:System.Collections.Immutable.ImmutableHashSet`1.IsEmpty --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `IsProperSubsetOf(IEnumerable<T>)` <!-- M:System.Collections.Immutable.ImmutableHashSet`1.IsProperSubsetOf(System.Collections.Generic.IEnumerable{`0}) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`NullReferenceException`: the receiver must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue> |
+| `IsProperSupersetOf(IEnumerable<T>)` <!-- M:System.Collections.Immutable.ImmutableHashSet`1.IsProperSupersetOf(System.Collections.Generic.IEnumerable{`0}) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`NullReferenceException`: the receiver must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue> |
+| `IsSubsetOf(IEnumerable<T>)` <!-- M:System.Collections.Immutable.ImmutableHashSet`1.IsSubsetOf(System.Collections.Generic.IEnumerable{`0}) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`NullReferenceException`: the receiver must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue> |
+| `IsSupersetOf(IEnumerable<T>)` <!-- M:System.Collections.Immutable.ImmutableHashSet`1.IsSupersetOf(System.Collections.Generic.IEnumerable{`0}) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`NullReferenceException`: the receiver must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue> |
+| `Overlaps(IEnumerable<T>)` <!-- M:System.Collections.Immutable.ImmutableHashSet`1.Overlaps(System.Collections.Generic.IEnumerable{`0}) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`NullReferenceException`: the receiver must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue> |
 | `Remove(T)` <!-- M:System.Collections.Immutable.ImmutableHashSet`1.Remove(`0) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `SetEquals(IEnumerable<T>)` <!-- M:System.Collections.Immutable.ImmutableHashSet`1.SetEquals(System.Collections.Generic.IEnumerable{`0}) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`NullReferenceException`: the receiver must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue> |
+| `SymmetricExcept(IEnumerable<T>)` <!-- M:System.Collections.Immutable.ImmutableHashSet`1.SymmetricExcept(System.Collections.Generic.IEnumerable{`0}) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`NullReferenceException`: the receiver must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue> |
+| `Union(IEnumerable<T>)` <!-- M:System.Collections.Immutable.ImmutableHashSet`1.Union(System.Collections.Generic.IEnumerable{`0}) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`NullReferenceException`: the receiver must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue> |
 
 ### ImmutableHashSet<T>.Builder
 
