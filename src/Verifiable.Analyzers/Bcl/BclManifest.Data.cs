@@ -13,6 +13,8 @@ internal static partial class BclManifest
         Area1(),
         Area2(),
         Area3(),
+        AreaChars(),
+        AreaParsing(),
         Area4(),
         Area5(),
         Area6(),

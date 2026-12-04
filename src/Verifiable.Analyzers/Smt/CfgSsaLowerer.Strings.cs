@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Operations;
+using Verifiable.Analyzers.Bcl;
 
 namespace Verifiable.Analyzers.Smt;
 
@@ -111,6 +112,41 @@ internal sealed partial class CfgSsaLowerer
         }
 
         return -1;
+    }
+
+    /// <summary><c>string.Empty</c>: the string <c>""</c>, in code and in specifications (#201).</summary>
+    internal bool LowerStringEmptyMember(BclSite site, out SmtTypedTerm result)
+    {
+        BclRegistry.Require(site, BclModel.StringEmpty);
+        result = new SmtTypedTerm("(str-val \"\")", _compilation.GetSpecialType(SpecialType.System_String));
+        return true;
+    }
+
+    /// <summary>
+    /// <c>s[i]</c> on a string (#201): it throws NullReferenceException on a null string and IndexOutOfRangeException unless
+    /// <c>0 &lt;= i &lt; s.Length</c>; the value is the UTF-16 code unit at <c>i</c>.
+    /// </summary>
+    internal bool LowerStringIndexerMember(BclSite site, out SmtTypedTerm result)
+    {
+        BclRegistry.Require(site, BclModel.StringIndexer);
+        result = default!;
+        if (site.Receiver is not { } receiver || site.Arguments.Count != 1)
+        {
+            return false;
+        }
+
+        var recv = _translator.UnwrapRefinedIfApplicable(receiver);
+        var idx = _translator.IntTermForIndex(ShareTerm("index", site.Arguments[0]));
+        var raw = $"(str-text {recv.Term})";
+        if (ChecksThrowingOperations(site.EmitObligations))
+        {
+            EmitStringNonNullObligation(recv, $"Receiver must be non-null for '{site.Syntax}'", site.Location, site.Gamma);
+            EmitSafetyObligation("CollectionBounds", $"String index within bounds for '{site.Syntax}'", site.Location, site.Gamma,
+                $"(and (<= 0 {idx}) (< {idx} (str.len {raw})))");
+        }
+
+        result = new SmtTypedTerm($"(str.to_code (str.at {raw} {idx}))", _compilation.GetSpecialType(SpecialType.System_Char));
+        return true;
     }
 
     private void EmitStringNonNullObligation(SmtTypedTerm strTerm, string context, Location loc, string gamma)
@@ -285,7 +321,7 @@ internal sealed partial class CfgSsaLowerer
             }
         }
 
-        return false;
+        return TryLowerStringOperation(kind, inv, recvTerm, gamma, env, emitObligations, inlineDepth, out result);
     }
 
     private string LowerCharAsSmtString(IOperation op, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)

@@ -89,6 +89,10 @@ internal static class BclRegistry
         [BclModel.StringEquality] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerStringEqualityMember(s, out r),
         [BclModel.StringConversion] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerStringConversionMember(s, out r),
         [BclModel.RegexIsMatch] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerRegexIsMatchMember(s, out r),
+        [BclModel.StringIndexer] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerStringIndexerMember(s, out r),
+        [BclModel.StringEmpty] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerStringEmptyMember(s, out r),
+        [BclModel.CharIntrinsic] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerCharIntrinsicMember(s, out r),
+        [BclModel.InvariantParse] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerInvariantParseMember(s, out r),
         [BclModel.CalendarConstruction] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerCalendarConstructionMember(s, out r),
         [BclModel.CalendarStaticMember] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerCalendarStaticMemberRead(s, out r),
         [BclModel.CalendarProperty] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerModelledMemberRead(s, BclModel.CalendarProperty, out r),
@@ -1215,7 +1219,7 @@ internal sealed partial class CfgSsaLowerer
         if (BclRegistry.TryResolve(member, out var entry, out var handler))
         {
             var site = new BclSite { Entry = entry, Member = member, ResultType = memberType, Syntax = member.Name, Location = loc, EmitObligations = emitObligations };
-            if (entry.Model is BclModel.ImmutableEmpty or BclModel.GuidEmpty)
+            if (entry.Model is BclModel.ImmutableEmpty or BclModel.GuidEmpty or BclModel.StringEmpty)
             {
                 return handler(this, site, out result);
             }

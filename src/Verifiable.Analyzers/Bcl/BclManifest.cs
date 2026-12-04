@@ -84,6 +84,14 @@ internal enum BclModel
     StringConversion,
     /// <summary><c>Regex.IsMatch</c> (<c>TryLowerRegexIsMatch</c>, <c>Smt/RegexModel.cs</c>).</summary>
     RegexIsMatch,
+    /// <summary>The indexer <c>s[i]</c> of a string (<c>LowerStringIndexerMember</c>, <c>Smt/CfgSsaLowerer.Strings.cs</c>, #201).</summary>
+    StringIndexer,
+    /// <summary><c>string.Empty</c>: the string <c>""</c> (<c>LowerStringEmptyMember</c>, #201).</summary>
+    StringEmpty,
+    /// <summary>The char classification and invariant casing members (<c>LowerCharIntrinsicMember</c>, <c>Smt/CfgSsaLowerer.Chars.cs</c>, #201).</summary>
+    CharIntrinsic,
+    /// <summary><c>TryParse</c> with the invariant culture and an <c>out</c> local (<c>LowerInvariantParseMember</c>, <c>Smt/CfgSsaLowerer.Parsing.cs</c>, #201).</summary>
+    InvariantParse,
 
     // ---- integers and the numeric helpers shared with decimal
     /// <summary><c>Abs</c> on the integers and on decimal (<c>LowerInvocation</c>, step 8).</summary>
