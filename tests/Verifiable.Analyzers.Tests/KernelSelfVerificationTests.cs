@@ -47,6 +47,8 @@ public partial class KernelSelfVerificationTests
         { "VacuityKernel.cs", "if (withGuarantee != SmtStatus.Unsat) return GuaranteeVerdict.Undecided;", "if (withGuarantee != SmtStatus.Unsat) return GuaranteeVerdict.CanHold;", "VacuityKernel.ClassifyGuarantee" },
         { "VacuityKernel.cs", "if (withoutGuarantee == SmtStatus.Sat) return GuaranteeVerdict.Impossible;", "if (withoutGuarantee != SmtStatus.Unsat) return GuaranteeVerdict.Impossible;", "VacuityKernel.ClassifyGuarantee" },
         { "VacuityKernel.cs", "return check != SmtStatus.Sat && check != SmtStatus.Unsat;", "return check == SmtStatus.Unknown;", "VacuityKernel.CheckUndecided" },
+        { "VacuityKernel.cs", "return wholeMethod != SmtStatus.Unsat;", "return wholeMethod == SmtStatus.Sat;", "VacuityKernel.ChecksEachGuarantee" },
+        { "VacuityKernel.cs", "return wholeMethod == SmtStatus.Sat;", "return wholeMethod != SmtStatus.Unsat;", "VacuityKernel.SkipsUnconditionalGuarantee" },
         { "QueryVerdicts.cs", "if (undecided > 0) return QueryVerdict.Inconclusive;", "", "QueryKernel.Aggregate" },
         { "QueryVerdicts.cs", "if (provedReachable == 0 && provedUnreachable > 0) return QueryVerdict.ProvedVacuously;", "", "QueryKernel.Aggregate" },
         { "ObligationLattice.cs", "if (present == ObligationState.SinkParameter) return ObligationState.SinkParameter;\n        return ObligationState.MaybeLive;", "if (present == ObligationState.SinkParameter) return ObligationState.SinkParameter;\n        return ObligationState.Consumed;", "ObligationLattice.JoinWithUntracked" },

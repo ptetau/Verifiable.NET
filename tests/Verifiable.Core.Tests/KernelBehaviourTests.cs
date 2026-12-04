@@ -176,6 +176,8 @@ public class KernelBehaviourTests
         {
             Assert.Equal(status == SmtStatus.Unsat, VacuityKernel.NeedsReachabilityCheck(status));
             Assert.Equal(status is not (SmtStatus.Sat or SmtStatus.Unsat), VacuityKernel.CheckUndecided(status));
+            Assert.Equal(status != SmtStatus.Unsat, VacuityKernel.ChecksEachGuarantee(status));
+            Assert.Equal(status == SmtStatus.Sat, VacuityKernel.SkipsUnconditionalGuarantee(status));
         }
     }
 

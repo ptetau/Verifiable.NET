@@ -307,6 +307,7 @@ internal sealed partial class CfgSsaLowerer
         {
             _errors.RemoveRange(errorMark, _errors.Count - errorMark);
             _assertions.RemoveRange(assertionMark, _assertions.Count - assertionMark);
+            _assertionKinds.RemoveRange(assertionMark, _assertionKinds.Count - assertionMark);
             _decls.RemoveRange(declMark, _decls.Count - declMark);
             _defines.RemoveRange(defineMark, _defines.Count - defineMark);
             _premises.RemoveRange(premiseMark, _premises.Count - premiseMark);
@@ -318,6 +319,7 @@ internal sealed partial class CfgSsaLowerer
                 _deferredSequenceAssumptions.Add((container.Term, _assertions[i]));
             }
             _assertions.RemoveRange(assertionMark, _assertions.Count - assertionMark);
+            _assertionKinds.RemoveRange(assertionMark, _assertionKinds.Count - assertionMark);
             _premises.RemoveRange(premiseMark, _premises.Count - premiseMark);
         }
     }
