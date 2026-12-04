@@ -230,10 +230,11 @@ public class KernelBehaviourTests
             {
                 Assert.True(LatticeLaws.JoinIsCommutative(a, b));
                 Assert.True(LatticeLaws.JoinIsAnUpperBound(a, b));
+                Assert.True(LatticeLaws.JoinKeepsEachQuestionsAnswer(a, b));
                 Assert.Equal(ObligationLattice.JoinCore(a, b), ObligationLattice.Join(a, b));
 
                 var outstandingIn = (ObligationLattice.IsOutstanding(a) || ObligationLattice.IsOutstanding(b)) &&
-                                    a != ObligationState.SinkParameter && b != ObligationState.SinkParameter;
+                                    !ObligationLattice.IsSinkParameter(a) && !ObligationLattice.IsSinkParameter(b);
                 Assert.True(!outstandingIn || ObligationLattice.IsOutstanding(ObligationLattice.Join(a, b)));
 
                 foreach (var c in AllStates)
