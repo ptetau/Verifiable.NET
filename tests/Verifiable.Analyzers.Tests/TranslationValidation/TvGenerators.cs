@@ -31,7 +31,7 @@ internal static class TvGenerators
     private static readonly string[] Words = ["", "a", "b", "ab", "ba", "aab"];
 
     /// <summary>What an expression may use.</summary>
-    private sealed record Scope(TvType T, string[] Vars, bool Strings, bool Bits = false, bool Nullables = false, TvRecord[]? Types = null, TvRecVar[]? Recs = null, bool Native = false);
+    private sealed record Scope(TvType T, string[] Vars, bool Strings, bool Bits = false, bool Nullables = false, TvRecord[]? Types = null, TvRecVar[]? Recs = null, bool Native = false, bool Numerics = false);
 
     /// <summary>Mostly small values, sometimes a value at or next to the edge of the type.</summary>
     public static IGen<long> Value(TvType t)
@@ -62,10 +62,10 @@ internal static class TvGenerators
         Input(t, strings, nullables).ListOf().WithCount(count).Select(l => (IReadOnlyList<TvInput>)l.ToList());
 
     public static IGen<TvProgram> Program(
-        TvType t, TvArith arithmetic, bool strings = false, bool bits = false, bool nullables = false, bool native = false) =>
+        TvType t, TvArith arithmetic, bool strings = false, bool bits = false, bool nullables = false, bool native = false, bool numerics = false) =>
         from count in Gen.Int32().Between(0, 3)
-        from body in Body(new Scope(t, ["x", "y"], strings, bits, nullables, Native: native), count, 0)
-        from result in Expr(new Scope(t, AllVars(body), strings, bits, nullables, Native: native))
+        from body in Body(new Scope(t, ["x", "y"], strings, bits, nullables, Native: native, Numerics: numerics), count, 0)
+        from result in Expr(new Scope(t, AllVars(body), strings, bits, nullables, Native: native, Numerics: numerics))
         select new TvProgram(t, arithmetic, body, result, strings, bits, nullables);
 
     /// <summary>
@@ -324,9 +324,10 @@ internal static class TvGenerators
                     return Gen.Choose((plain, 4), (nullable, 6));
                 }
 
+                var numerics = scope.Numerics ? NumericOps(scope, smaller) : null;
                 if (!scope.Bits)
                 {
-                    return plain;
+                    return numerics is null ? plain : Gen.Choose((plain, 5), (numerics, 7));
                 }
 
                 var bits = Gen.Choose(
@@ -342,9 +343,31 @@ internal static class TvGenerators
                     (from narrow in Gen.Element(scope.T == TvType.Int ? IntNarrow : LongNarrow)
                      from e in smaller
                      select (TvExpr)new TvCast(narrow, e), 3));
-                return Gen.Choose((plain, 6), (bits, 5));
+                return numerics is null ? Gen.Choose((plain, 6), (bits, 5)) : Gen.Choose((plain, 4), (bits, 3), (numerics, 7));
             },
             maxDepth: 3);
+
+    private static readonly string[] UnaryBitUtilities =
+        ["PopCount", "LeadingZeroCount", "TrailingZeroCount", "Log2", "IsPow2", "IsEvenInteger", "IsOddInteger", "BoPopCount", "BoLeadingZeroCount",
+         "BoTrailingZeroCount", "BoLog2", "BoRoundUp", "BoIsPow2"];
+
+    private static readonly string[] BinaryBitUtilities = ["RotateLeft", "RotateRight", "CopySign", "BoRotateLeft", "BoRotateRight"];
+
+    /// <summary>The bit utilities of #199 (<see cref="TvBitOp"/>): <c>BigMul</c> is left out for <c>nint</c>, which has no such overload in every runtime.</summary>
+    private static IGen<TvExpr> NumericOps(Scope scope, IGen<TvExpr> smaller)
+    {
+        var unary = from name in Gen.Element(UnaryBitUtilities) from a in smaller select (TvExpr)new TvBitOp(name, a, null);
+        // A rotate of two constants is refused (dotnet/runtime#135814), so the rotated value always depends on a variable: x ^ value.
+        var binary = from name in Gen.Element(BinaryBitUtilities) from a in smaller from b in smaller
+                     select (TvExpr)new TvBitOp(name, name.EndsWith("RotateLeft", StringComparison.Ordinal) || name.EndsWith("RotateRight", StringComparison.Ordinal) ? new TvBin("^", new TvVar("x"), a) : a, b);
+        if (scope.Native)
+        {
+            return Gen.Choose((unary, 5), (binary, 5));
+        }
+
+        var bigMul = from name in Gen.Element(new[] { "BigMulLow", "BigMulHigh" }) from a in smaller from b in smaller select (TvExpr)new TvBitOp(name, a, b);
+        return Gen.Choose((unary, 5), (binary, 5), (bigMul, 2));
+    }
 
     private static readonly string[] Unwraps = ["Value", "Cast", "GetValueOrDefault"];
     private static readonly string[] NVars = ["n", "m"];

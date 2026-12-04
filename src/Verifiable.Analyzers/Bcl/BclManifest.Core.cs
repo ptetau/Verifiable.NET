@@ -9,11 +9,7 @@ internal static partial class BclManifest
     [
         E("F:System.Boolean.FalseString", BclModel.Opaque, BclUse.Code),
         E("F:System.Boolean.TrueString", BclModel.Opaque, BclUse.Code),
-        E("F:System.String.Empty", BclModel.Opaque, BclUse.Code),
         E("F:System.Text.RegularExpressions.Regex.InfiniteMatchTimeout", BclModel.Opaque, BclUse.Code),
-        E("M:System.Char.IsDigit(System.Char)", BclModel.Opaque, BclUse.Code),
-        E("M:System.Char.IsLetter(System.Char)", BclModel.Opaque, BclUse.Code),
-        E("M:System.Char.IsWhiteSpace(System.Char)", BclModel.Opaque, BclUse.Code),
         E("P:System.Collections.Generic.IReadOnlyCollection`1.Count", BclModel.Opaque, BclUse.Code),
         E("P:System.Collections.Generic.KeyValuePair`2.Key", BclModel.Opaque, BclUse.Code),
         E("P:System.Collections.Generic.KeyValuePair`2.Value", BclModel.Opaque, BclUse.Code),

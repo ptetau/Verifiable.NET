@@ -19,10 +19,11 @@ public class BclRegistryTests
 {
     private static readonly BclModel[] Moved =
     [
-        BclModel.NumericAbs, BclModel.NumericMinMax, BclModel.NumericClampSign, BclModel.IntegerDivRem, BclModel.NativeIntegerLimit, BclModel.CheckedConversion,
+        BclModel.NumericAbs, BclModel.NumericMinMax, BclModel.NumericClampSign, BclModel.IntegerDivRem, BclModel.IntegerBitOperation, BclModel.IntegerBigMul, BclModel.NativeIntegerLimit, BclModel.CheckedConversion,
         BclModel.FloatIntrinsic, BclModel.FloatOperator, BclModel.DecimalArithmetic, BclModel.DecimalOperator, BclModel.DecimalRounding,
         BclModel.DecimalConversion,
         BclModel.StringIntrinsic, BclModel.StringLength, BclModel.StringEquality, BclModel.StringConversion, BclModel.RegexIsMatch,
+        BclModel.StringIndexer, BclModel.StringEmpty, BclModel.CharIntrinsic, BclModel.InvariantParse,
         BclModel.CalendarConstruction, BclModel.CalendarStaticMember, BclModel.CalendarProperty, BclModel.CalendarComparison,
         BclModel.CalendarArithmetic, BclModel.CalendarConversion,
         BclModel.ImmutableEmpty, BclModel.ImmutableCreate, BclModel.ImmutableSequenceUpdate, BclModel.ImmutableSequenceProperty,
@@ -72,7 +73,7 @@ public class BclRegistryTests
         foreach (var entry in BclManifest.Entries.Where(e => Moved.Contains(e.Model)))
         {
             count++;
-            var symbols = DocumentationCommentId.GetSymbolsForDeclarationId(entry.DocId, compilation);
+            var symbols = BclMemberProbe.SymbolsForDocId(entry.DocId, compilation);
             if (symbols.Length == 0 && entry.DocId.EndsWith(".#ctor", StringComparison.Ordinal) &&
                 DocumentationCommentId.GetSymbolsForDeclarationId("T:" + entry.DocId[2..^6], compilation) is [INamedTypeSymbol { IsValueType: true } structType] &&
                 BclManifest.KeyOfDefaultConstruction(structType) == entry.DocId)
@@ -281,8 +282,9 @@ public class BclRegistryTests
             options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         foreach (var (id, model) in new[]
         {
-            ("M:System.Char.IsDigit(System.Char)", BclModel.Opaque),
-            ("F:System.String.Empty", BclModel.Opaque),
+            ("M:System.Char.IsDigit(System.Char)", BclModel.CharIntrinsic),
+            ("F:System.String.Empty", BclModel.StringEmpty),
+            ("F:System.Boolean.TrueString", BclModel.Opaque),
             ("P:System.Collections.Generic.KeyValuePair`2.Key", BclModel.Opaque),
             ("M:System.ValueTuple`2.#ctor(`0,`1)", BclModel.CompositeConstruction),
             ("F:System.ValueTuple`2.Item1", BclModel.TupleItem),
