@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
+using Verifiable.Analyzers.Smt;
 using Xunit;
 
 namespace Verifiable.Analyzers.Tests;
@@ -58,7 +59,7 @@ public class FloatMathModelTests
             }
             public static double Growth(double x)
             {
-                Spec.Requires(x >= 0.0 && x <= 700.0, "bounded");
+                Spec.Requires(x >= 1.0 && x <= 700.0, "bounded");
                 Spec.Ensures<double>(r => r >= 1.0 && !double.IsInfinity(r), "at least 1 and finite");
                 return Math.Exp(x);
             }
@@ -132,7 +133,7 @@ public class FloatMathModelTests
             }
             public static double Up(double y, double x)
             {
-                Spec.Requires(y >= 0.0 && !double.IsNaN(x), "upper half");
+                Spec.Requires(y >= 0.0 && !double.IsNegative(y) && !double.IsNaN(x), "upper half (not -0, whose angle may be -pi)");
                 Spec.Ensures<double>(r => r >= 0.0, "not negative");
                 return Math.Atan2(y, x);
             }

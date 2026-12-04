@@ -426,12 +426,13 @@ internal sealed partial class CfgSsaLowerer
         var half = mode is 0 or 1;
         var den = BigInteger.Pow(10, digits) * (half ? 2 : 1) * (BigInteger.One << (precision - 1));
         var num = (BigInteger.One << (precision - 1)) + 1;
-        var unit = $"(/ {num.ToString(CultureInfo.InvariantCulture)}.0 {den.ToString(CultureInfo.InvariantCulture)}.0)";
-        var relative = $"(/ 1.0 {(BigInteger.One << (precision - 2)).ToString(CultureInfo.InvariantCulture)}.0)";
-        var xr = SmtFloat.ToReal(x);
-        var rr = SmtFloat.ToReal(r);
-        var size = $"(ite (>= {xr} 0.0) {xr} (- {xr}))";
-        var diff = $"(- {rr} {xr})";
+        // The bound M = u (1 + 2^(1-p)) + 2^(2-p) |x| is stated in the float sort itself, not over the reals (Z3 is slow on
+        // fp.to_real): M is rounded up at each step, and the difference is rounded to nearest. Rounding is monotone, so
+        // |r - x| <= M implies |RNE(r - x)| <= RNE(M) <= RU(M) <= the bound below: the fact is implied by the real one.
+        var (e, sb) = SmtFloat.Widths(sort);
+        var unit = $"((_ to_fp {e} {sb}) RTP (/ {num.ToString(CultureInfo.InvariantCulture)}.0 {den.ToString(CultureInfo.InvariantCulture)}.0))";
+        var relative = FLit(Math.Pow(2, 2 - precision), sort);
+        var bound = $"(fp.add RTP {unit} (fp.mul RTP {relative} (fp.abs {x})))";
         var finite = $"(not (or (fp.isNaN {x}) (fp.isInfinite {x})))";
         var facts = new[]
         {
@@ -439,7 +440,9 @@ internal sealed partial class CfgSsaLowerer
             $"(=> {finite} (not (or (fp.isNaN {r}) (fp.isInfinite {r}))))",
             $"(=> (fp.gt {x} {zero}) (fp.geq {r} {zero}))",
             $"(=> (fp.lt {x} {zero}) (fp.leq {r} {zero}))",
-            $"(=> {finite} (and (<= {diff} (+ {unit} (* {relative} {size}))) (<= (- {diff}) (+ {unit} (* {relative} {size})))))",
+            $"(=> {finite} (fp.leq (fp.abs (fp.sub RNE {r} {x})) {bound}))",
+            // The same bound for x - r (RNE is symmetric, so this is true); stated so that a contract on either difference is quick to prove.
+            $"(=> {finite} (fp.leq (fp.abs (fp.sub RNE {x} {r})) {bound}))",
         };
         AddAssertion($"(and {string.Join(" ", facts)})", "FloatMathFact", $"Round({x}, {digits}) within its bound", Location.None);
         return r;
