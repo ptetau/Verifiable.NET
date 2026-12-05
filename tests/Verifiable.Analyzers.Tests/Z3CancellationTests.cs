@@ -14,6 +14,12 @@ using Xunit;
 
 namespace Verifiable.Analyzers.Tests;
 
+// These tests compare Z3SolverRunner.GetStats() before and after a call, and clear the shared memory caches. The counters
+// are process-wide, so a test running in parallel that starts a solver changes them; run this class on its own.
+[CollectionDefinition(nameof(Z3CancellationTests), DisableParallelization = true)]
+public sealed class Z3SolverStatsCollection;
+
+[Collection(nameof(Z3CancellationTests))]
 public class Z3CancellationTests
 {
     [Fact]
