@@ -92,6 +92,8 @@ internal enum BclModel
     CharIntrinsic,
     /// <summary><c>TryParse</c> with the invariant culture and an <c>out</c> local (<c>LowerInvariantParseMember</c>, <c>Smt/CfgSsaLowerer.Parsing.cs</c>, #201).</summary>
     InvariantParse,
+    /// <summary>Culture-invariant <c>ToString</c> formatting (<c>LowerInvariantFormatMember</c>, <c>Smt/CfgSsaLowerer.Formatting.cs</c>, #227).</summary>
+    InvariantFormat,
 
     // ---- integers and the numeric helpers shared with decimal
     /// <summary><c>Abs</c> on the integers and on decimal (<c>LowerInvocation</c>, step 8).</summary>

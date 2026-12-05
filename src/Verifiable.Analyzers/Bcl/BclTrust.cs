@@ -38,7 +38,12 @@ internal static class BclTrust
     internal const string StructReceiverGate = "the receiver must be a value of a struct type (the lowerer follows its structural equality, or refuses it)";
     internal const string GroupsConsumedGate = "the groups must be consumed at once by Any or All";
     internal const string CollectionArgumentGate = "a collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue>, or a LINQ query over one";
-    internal const string InvariantParseGate = "the provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer, and the out argument a local variable or discard";
+    internal const string InvariantParseGate = "the provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer (or NumberStyles.Number for decimal), a DateTimeStyles/TimeSpanStyles None, and the out argument a local variable or discard";
+    internal const string InvariantUniversalDateTimeParseGate = "the provider must be CultureInfo.InvariantCulture, the style DateTimeStyles.NoCurrentDateDefault | DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, and the out argument a local variable or discard";
+    internal const string InvariantTryParseExactGate = "the format must be a supported constant specifier, the provider CultureInfo.InvariantCulture, the style None, and the out argument a local variable or discard";
+    internal const string GuidExactGate = "the format must be a constant \"D\", \"N\", \"B\", \"P\" or \"X\", and the out argument a local variable or discard";
+    internal const string InvariantFormatGate = "the provider must be CultureInfo.InvariantCulture and any format specifier must be a constant supported by the model";
+    internal const string ConstantFormatGate = "the format specifier must be a constant \"D\", \"N\", \"B\" or \"P\"";
     internal const string InvariantCultureDocId = "P:System.Globalization.CultureInfo.InvariantCulture";
 
     /// <summary>Every gate <see cref="GateHolds"/> checks (the tests check that the manifest uses no other).</summary>
@@ -48,7 +53,7 @@ internal static class BclTrust
         OffsetGate, CountGate, GroupsConsumedGate, DigitsAndModeGate, ModeGate,
         DoubleDigitsGate, SingleDigitsGate, DoubleDigitsAndModeGate, SingleDigitsAndModeGate, OutLocalGate, DefaultOperandGate, BoxedArgumentGate, StructReceiverGate,
         CollectionArgumentGate,
-        InvariantParseGate,
+        InvariantParseGate, InvariantUniversalDateTimeParseGate, InvariantTryParseExactGate, GuidExactGate, InvariantFormatGate, ConstantFormatGate,
     ];
 
     private const string GeneratedRegexAttribute = "System.Text.RegularExpressions.GeneratedRegexAttribute";
@@ -190,15 +195,99 @@ internal static class BclTrust
                 return site is IInvocationOperation withCollection &&
                        withCollection.Arguments.Where(a => a.Parameter is { } p && IsCollectionInterface(p.Type)).All(a => IsModelledCollectionArgument(SkipConversions(a.Value)));
             case InvariantParseGate:
-                // TryParse(s, [NumberStyles.Integer,] CultureInfo.InvariantCulture, out x) (#201).
-                return site is IInvocationOperation parse && parse.Arguments.All(a => a.Parameter is null || a.Parameter.Ordinal == 0 ||
+            {
+                // TryParse(s, [NumberStyles|DateTimeStyles|TimeSpanStyles,] CultureInfo.InvariantCulture, out x) (#201, #227).
+                if (site is not IInvocationOperation parse) return false;
+                var allowDecimalNumberStyle = parse.TargetMethod.Parameters.LastOrDefault()?.Type.SpecialType == SpecialType.System_Decimal;
+                return parse.Arguments.All(a => a.Parameter is null || a.Parameter.Ordinal == 0 ||
                     (a.Parameter.RefKind == RefKind.Out ? IsLocalOrDiscardOutTarget(a.Value)
-                        : FullName(a.Parameter.Type) == "System.Globalization.NumberStyles" ? IsConstantInt(a.Value, 7)
+                        : FullName(a.Parameter.Type) == "System.Globalization.NumberStyles" ? TryGetConstantInt(a.Value, out var ns) && (ns == 7 || (allowDecimalNumberStyle && ns == 111))
+                        : FullName(a.Parameter.Type) is "System.Globalization.DateTimeStyles" or "System.Globalization.TimeSpanStyles" ? IsConstantInt(a.Value, 0)
                         : FullName(a.Parameter.Type) == "System.IFormatProvider" && IsInvariantCulture(a.Value)));
+            }
+
+            case InvariantUniversalDateTimeParseGate:
+                // DateTime/DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.NoCurrentDateDefault | AdjustToUniversal | AssumeUniversal, out x) (#227).
+                return site is IInvocationOperation univParse && univParse.Arguments.All(a => a.Parameter is null || a.Parameter.Ordinal == 0 ||
+                    (a.Parameter.RefKind == RefKind.Out ? IsLocalOrDiscardOutTarget(a.Value)
+                        : FullName(a.Parameter.Type) == "System.Globalization.DateTimeStyles" ? IsConstantInt(a.Value, 88)
+                        : FullName(a.Parameter.Type) == "System.IFormatProvider" && IsInvariantCulture(a.Value)));
+
+            case InvariantTryParseExactGate:
+            {
+                if (site is not IInvocationOperation exactParse) return false;
+                var targetType = exactParse.TargetMethod.Parameters.LastOrDefault()?.Type;
+                return targetType is not null && exactParse.Arguments.All(a => a.Parameter is null || a.Parameter.Ordinal == 0 ||
+                    (a.Parameter.RefKind == RefKind.Out ? IsLocalOrDiscardOutTarget(a.Value)
+                        : a.Parameter.Type.SpecialType == SpecialType.System_String ? TryGetConstantString(a.Value, out var fmt) && IsSupportedParseExactFormat(targetType, fmt)
+                        : FullName(a.Parameter.Type) is "System.Globalization.DateTimeStyles" or "System.Globalization.TimeSpanStyles" ? IsConstantInt(a.Value, 0)
+                        : FullName(a.Parameter.Type) == "System.IFormatProvider" && IsInvariantCulture(a.Value)));
+            }
+
+            case GuidExactGate:
+                return site is IInvocationOperation guidExact && guidExact.Arguments.All(a => a.Parameter is null || a.Parameter.Ordinal == 0 ||
+                    (a.Parameter.RefKind == RefKind.Out ? IsLocalOrDiscardOutTarget(a.Value)
+                        : a.Parameter.Type.SpecialType == SpecialType.System_String && TryGetConstantString(a.Value, out var fmt) && fmt is "D" or "N" or "B" or "P" or "X"));
+
+            case InvariantFormatGate:
+            {
+                if (site is not IInvocationOperation fmtCall) return false;
+                var receiverType = fmtCall.TargetMethod.ContainingType;
+                return receiverType is not null && fmtCall.Arguments.All(a => a.Parameter is not null &&
+                    (a.Parameter.Type.SpecialType == SpecialType.System_String
+                        ? TryGetConstantString(a.Value, out var fmt) && IsSupportedFormatSpecifier(receiverType, fmt)
+                        : FullName(a.Parameter.Type) == "System.IFormatProvider" && IsInvariantCulture(a.Value)));
+            }
+
+            case ConstantFormatGate:
+                return site is IInvocationOperation constFmt && constFmt.Arguments.All(a => a.Parameter is not null &&
+                    a.Parameter.Type.SpecialType == SpecialType.System_String &&
+                    TryGetConstantString(a.Value, out var fmt) && fmt is "D" or "N" or "B" or "P");
 
             default:
                 return false;
         }
+    }
+
+    internal static bool IsSupportedParseExactFormat(ITypeSymbol targetType, string fmt) => FullName(targetType) switch
+    {
+        "System.DateOnly" => fmt is "O" or "o" or "yyyy-MM-dd" or "MM/dd/yyyy" or "d",
+        "System.TimeOnly" => fmt is "O" or "o" or "HH:mm:ss" or "HH:mm" or "HH:mm:ss.fffffff" or "T" or "t",
+        "System.DateTime" => fmt is "yyyy-MM-dd" or "s" or "yyyy-MM-ddTHH:mm:ss" or "yyyy-MM-dd HH:mm:ss" or "yyyy-MM-ddTHH:mm:ss.fffffff",
+        "System.DateTimeOffset" => fmt is "O" or "o" or "yyyy-MM-ddTHH:mm:sszzz" or "yyyy-MM-ddTHH:mm:ss.fffffffzzz" or "yyyy-MM-ddTHH:mm:ssK",
+        "System.TimeSpan" => fmt is "c" or "g" or "G",
+        _ => false,
+    };
+
+    internal static bool IsSupportedFormatSpecifier(ITypeSymbol receiverType, string fmt)
+    {
+        if (receiverType.SpecialType == SpecialType.System_Decimal)
+        {
+            return fmt is "F0" or "F1" or "F2" or "F3" or "F4" or "F5" or "F6" or "F7" or "F8";
+        }
+
+        return FullName(receiverType) switch
+        {
+            "System.DateOnly" => fmt is "O" or "yyyy-MM-dd",
+            "System.TimeOnly" => fmt is "HH:mm:ss" or "HH:mm" or "O",
+            "System.DateTime" => fmt is "s" or "yyyy-MM-dd" or "HH:mm:ss" or "yyyy-MM-ddTHH:mm:ss" or "yyyy-MM-dd HH:mm:ss",
+            "System.DateTimeOffset" => fmt is "O" or "s" or "yyyy-MM-dd" or "HH:mm:ss" or "yyyy-MM-ddTHH:mm:ss",
+            "System.TimeSpan" => fmt is "c" or "g",
+            _ => false,
+        };
+    }
+
+    private static bool TryGetConstantString(IOperation op, out string value)
+    {
+        value = string.Empty;
+        var constant = op.ConstantValue.HasValue ? op.ConstantValue : SkipConversions(op).ConstantValue;
+        if (constant is { HasValue: true, Value: string s })
+        {
+            value = s;
+            return true;
+        }
+
+        return false;
     }
 
     private static bool IsCollectionInterface(ITypeSymbol type) =>
@@ -216,14 +305,16 @@ internal static class BclTrust
         type?.OriginalDefinition.ToDisplayString() is "System.Collections.Immutable.ImmutableArray<T>" or "System.Collections.Immutable.ImmutableList<T>" or
             "System.Collections.Immutable.ImmutableHashSet<T>" or "System.Collections.Immutable.ImmutableDictionary<TKey, TValue>";
     /// <summary>
-    /// <c>CultureInfo.InvariantCulture</c> read as the provider of a <c>TryParse</c> whose gate holds (#201). It is not a member
-    /// the model reads: the parse model checks it is this property and does not lower it, so it is part of the call's gate,
-    /// and the manifest does not list it. Read anywhere else it is refused, as every member the manifest does not list.
+    /// <c>CultureInfo.InvariantCulture</c> read as the provider of a <c>TryParse</c>, <c>TryParseExact</c>, or <c>ToString</c>
+    /// whose gate holds (#201, #227). It is not a member the model reads: the parse/format model checks it is this property
+    /// and does not lower it, so it is part of the call's gate, and the manifest does not list it. Read anywhere else it is
+    /// refused, as every member the manifest does not list.
     /// </summary>
     internal static bool IsParseProviderArgument(IOperation site) =>
         site is IPropertyReferenceOperation provider && IsInvariantCulture(provider) &&
         SkipConversionParents(provider) is IArgumentOperation { Parent: IInvocationOperation parseCall } &&
-        BclManifest.Find(parseCall.TargetMethod) is { ArgumentGate: InvariantParseGate } parseEntry && GateHolds(parseEntry, parseCall);
+        BclManifest.Find(parseCall.TargetMethod) is { ArgumentGate: InvariantParseGate or InvariantUniversalDateTimeParseGate or InvariantTryParseExactGate or InvariantFormatGate } parseEntry &&
+        GateHolds(parseEntry, parseCall);
 
     private static string FullName(ITypeSymbol type) => $"{type.ContainingNamespace?.ToDisplayString()}.{type.Name}";
 

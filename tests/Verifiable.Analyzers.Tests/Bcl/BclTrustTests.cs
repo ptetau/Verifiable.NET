@@ -316,6 +316,144 @@ public class BclTrustTests
                 LanguageVersion.Preview);
         }
 
+        // Business parsing (#227)
+        data.Add("M:System.Decimal.TryParse(System.String,System.IFormatProvider,System.Decimal@)",
+            Verified("""public static bool M() { Spec.Ensures<bool>(r => r, "parses"); return decimal.TryParse("12.34", System.Globalization.CultureInfo.InvariantCulture, out var v) && v == 12.34m; }"""),
+            Verified("""public static bool M(string s, IFormatProvider p) => decimal.TryParse(s, p, out var _);"""),
+            LanguageVersion.Preview);
+        data.Add("M:System.Decimal.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.Decimal@)",
+            Verified("""public static bool M() { Spec.Ensures<bool>(r => r, "parses"); return decimal.TryParse("1,234.50", System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var v) && v == 1234.50m; }"""),
+            Verified("""public static bool M(string s) => decimal.TryParse(s, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var _);"""),
+            LanguageVersion.Preview);
+        data.Add("M:System.DateOnly.TryParse(System.String,System.IFormatProvider,System.DateOnly@)",
+            Verified("""public static bool M() { Spec.Ensures<bool>(r => r, "parses"); return DateOnly.TryParse("2024-01-05", System.Globalization.CultureInfo.InvariantCulture, out var v) && v.Year == 2024; }"""),
+            Verified("""public static bool M(string s, IFormatProvider p) => DateOnly.TryParse(s, p, out var _);"""),
+            LanguageVersion.Preview);
+        data.Add("M:System.DateOnly.TryParse(System.String,System.IFormatProvider,System.Globalization.DateTimeStyles,System.DateOnly@)",
+            Verified("""public static bool M() { Spec.Ensures<bool>(r => r, "parses"); return DateOnly.TryParse("2024-01-05", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var v) && v.Day == 5; }"""),
+            Verified("""public static bool M(string s) => DateOnly.TryParse(s, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AllowWhiteSpaces, out var _);"""),
+            LanguageVersion.Preview);
+        data.Add("M:System.DateOnly.TryParseExact(System.String,System.String,System.IFormatProvider,System.Globalization.DateTimeStyles,System.DateOnly@)",
+            Verified("""public static bool M() { Spec.Ensures<bool>(r => r, "parses"); return DateOnly.TryParseExact("2024-01-05", "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var v) && v.Month == 1; }"""),
+            Verified("""public static bool M(string s, string fmt) => DateOnly.TryParseExact(s, fmt, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var _);"""),
+            LanguageVersion.Preview);
+        data.Add("M:System.TimeOnly.TryParse(System.String,System.IFormatProvider,System.TimeOnly@)",
+            Verified("""public static bool M() { Spec.Ensures<bool>(r => r, "parses"); return TimeOnly.TryParse("09:05:03", System.Globalization.CultureInfo.InvariantCulture, out var v) && v.Hour == 9; }"""),
+            Verified("""public static bool M(string s, IFormatProvider p) => TimeOnly.TryParse(s, p, out var _);"""),
+            LanguageVersion.Preview);
+        data.Add("M:System.TimeOnly.TryParse(System.String,System.IFormatProvider,System.Globalization.DateTimeStyles,System.TimeOnly@)",
+            Verified("""public static bool M() { Spec.Ensures<bool>(r => r, "parses"); return TimeOnly.TryParse("09:05", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var v) && v.Minute == 5; }"""),
+            Verified("""public static bool M(string s) => TimeOnly.TryParse(s, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AllowWhiteSpaces, out var _);"""),
+            LanguageVersion.Preview);
+        data.Add("M:System.TimeOnly.TryParseExact(System.String,System.String,System.IFormatProvider,System.Globalization.DateTimeStyles,System.TimeOnly@)",
+            Verified("""public static bool M() { Spec.Ensures<bool>(r => r, "parses"); return TimeOnly.TryParseExact("09:05:03", "HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var v) && v.Second == 3; }"""),
+            Verified("""public static bool M(string s, string fmt) => TimeOnly.TryParseExact(s, fmt, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var _);"""),
+            LanguageVersion.Preview);
+        data.Add("M:System.DateTime.TryParse(System.String,System.IFormatProvider,System.Globalization.DateTimeStyles,System.DateTime@)",
+            Verified("""public static bool M() { Spec.Ensures<bool>(r => r, "parses"); return DateTime.TryParse("2024-01-05", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.NoCurrentDateDefault | System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var v) && v.Year == 2024; }"""),
+            Verified("""public static bool M(string s) => DateTime.TryParse(s, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var _);"""),
+            LanguageVersion.Preview);
+        data.Add("M:System.DateTime.TryParseExact(System.String,System.String,System.IFormatProvider,System.Globalization.DateTimeStyles,System.DateTime@)",
+            Verified("""public static bool M() { Spec.Ensures<bool>(r => r, "parses"); return DateTime.TryParseExact("2024-01-05T09:05:03", "s", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var v) && v.Hour == 9; }"""),
+            Verified("""public static bool M(string s, string fmt) => DateTime.TryParseExact(s, fmt, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var _);"""),
+            LanguageVersion.Preview);
+        data.Add("M:System.DateTimeOffset.TryParse(System.String,System.IFormatProvider,System.Globalization.DateTimeStyles,System.DateTimeOffset@)",
+            Verified("""public static bool M(string? s) { Spec.Ensures<bool>(r => !r || DateTimeOffset.MinValue <= DateTimeOffset.MaxValue, "total"); return DateTimeOffset.TryParse(s, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.NoCurrentDateDefault | System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var _); }"""),
+            Verified("""public static bool M(string s) => DateTimeOffset.TryParse(s, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var _);"""),
+            LanguageVersion.Preview);
+        data.Add("M:System.DateTimeOffset.TryParseExact(System.String,System.String,System.IFormatProvider,System.Globalization.DateTimeStyles,System.DateTimeOffset@)",
+            Verified("""public static bool M() { Spec.Ensures<bool>(r => r, "parses"); return DateTimeOffset.TryParseExact("2024-01-05T09:05:03.0000000+02:00", "O", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var v) && v.Offset == TimeSpan.FromHours(2); }"""),
+            Verified("""public static bool M(string s, string fmt) => DateTimeOffset.TryParseExact(s, fmt, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var _);"""),
+            LanguageVersion.Preview);
+        data.Add("M:System.TimeSpan.TryParse(System.String,System.IFormatProvider,System.TimeSpan@)",
+            Verified("""public static bool M() { Spec.Ensures<bool>(r => r, "parses"); return TimeSpan.TryParse("01:02:03", System.Globalization.CultureInfo.InvariantCulture, out var v) && v.Minutes == 2; }"""),
+            Verified("""public static bool M(string s, IFormatProvider p) => TimeSpan.TryParse(s, p, out var _);"""),
+            LanguageVersion.Preview);
+        data.Add("M:System.TimeSpan.TryParseExact(System.String,System.String,System.IFormatProvider,System.TimeSpan@)",
+            Verified("""public static bool M() { Spec.Ensures<bool>(r => r, "parses"); return TimeSpan.TryParseExact("01:02:03", "c", System.Globalization.CultureInfo.InvariantCulture, out var v) && v.Seconds == 3; }"""),
+            Verified("""public static bool M(string s, string fmt) => TimeSpan.TryParseExact(s, fmt, System.Globalization.CultureInfo.InvariantCulture, out var _);"""),
+            LanguageVersion.Preview);
+        data.Add("M:System.TimeSpan.TryParseExact(System.String,System.String,System.IFormatProvider,System.Globalization.TimeSpanStyles,System.TimeSpan@)",
+            Verified("""public static bool M() { Spec.Ensures<bool>(r => r, "parses"); return TimeSpan.TryParseExact("01:02:03", "g", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.TimeSpanStyles.None, out var v) && v.Hours == 1; }"""),
+            Verified("""public static bool M(string s, string fmt) => TimeSpan.TryParseExact(s, fmt, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.TimeSpanStyles.AssumeNegative, out var _);"""),
+            LanguageVersion.Preview);
+        data.Add("M:System.Guid.TryParse(System.String,System.IFormatProvider,System.Guid@)",
+            Verified("""public static bool M() { Spec.Ensures<bool>(r => r, "parses"); return Guid.TryParse("00000000-0000-0000-0000-000000000000", System.Globalization.CultureInfo.InvariantCulture, out var v) && v == Guid.Empty; }"""),
+            Verified("""public static bool M(string s, IFormatProvider p) => Guid.TryParse(s, p, out var _);"""),
+            LanguageVersion.Preview);
+        data.Add("M:System.Guid.TryParseExact(System.String,System.String,System.Guid@)",
+            Verified("""public static bool M() { Spec.Ensures<bool>(r => r, "parses"); return Guid.TryParseExact("00000000000000000000000000000000", "N", out var v) && v == Guid.Empty; }"""),
+            Verified("""public static bool M(string s, string fmt) => Guid.TryParseExact(s, fmt, out var _);"""),
+            LanguageVersion.Preview);
+
+        // Invariant formatting (#227)
+        data.Add("M:System.Boolean.ToString(System.IFormatProvider)",
+            Verified("""public static bool M() { Spec.Ensures<bool>(r => r, "true"); return true.ToString(System.Globalization.CultureInfo.InvariantCulture) == "True"; }"""),
+            Verified("""public static string M(bool b, IFormatProvider p) => b.ToString(p);"""),
+            LanguageVersion.Preview);
+        foreach (var (clr, literal, expected) in new[]
+        {
+            ("Byte", "(byte)42", "\"42\""),
+            ("SByte", "(sbyte)-7", "\"-7\""),
+            ("Int16", "(short)-12", "\"-12\""),
+            ("UInt16", "(ushort)12", "\"12\""),
+            ("Int32", "-42", "\"-42\""),
+            ("UInt32", "42u", "\"42\""),
+            ("Int64", "-42L", "\"-42\""),
+            ("UInt64", "42UL", "\"42\""),
+            ("IntPtr", "(nint)(-9)", "\"-9\""),
+            ("UIntPtr", "(nuint)9", "\"9\""),
+            ("Int128", "(Int128)(-5)", "\"-5\""),
+            ("UInt128", "(UInt128)5", "\"5\""),
+        })
+        {
+            data.Add($"M:System.{clr}.ToString(System.IFormatProvider)",
+                Verified($$"""public static bool M() { Spec.Ensures<bool>(r => r, "fmt"); var x = {{literal}}; return x.ToString(System.Globalization.CultureInfo.InvariantCulture) == {{expected}}; }"""),
+                Verified($$"""public static string M({{clr}} x, IFormatProvider p) => x.ToString(p);"""),
+                LanguageVersion.Preview);
+        }
+
+        data.Add("M:System.Decimal.ToString(System.IFormatProvider)",
+            Verified("""public static bool M(decimal d) { Spec.Ensures<bool>(r => r, "nonempty"); return d.ToString(System.Globalization.CultureInfo.InvariantCulture).Length > 0; }"""),
+            Verified("""public static string M(decimal d, IFormatProvider p) => d.ToString(p);"""),
+            LanguageVersion.Preview);
+        data.Add("M:System.Decimal.ToString(System.String,System.IFormatProvider)",
+            Verified("""public static bool M(decimal d) { Spec.Ensures<bool>(r => r, "len"); return d.ToString("F2", System.Globalization.CultureInfo.InvariantCulture).Length >= 4; }"""),
+            Verified("""public static string M(decimal d, string fmt) => d.ToString(fmt, System.Globalization.CultureInfo.InvariantCulture);"""),
+            LanguageVersion.Preview);
+        data.Add("M:System.DateOnly.ToString(System.IFormatProvider)",
+            Verified("""public static bool M(DateOnly d) { Spec.Ensures<bool>(r => r, "len"); return d.ToString(System.Globalization.CultureInfo.InvariantCulture).Length == 10; }"""),
+            Verified("""public static string M(DateOnly d, IFormatProvider p) => d.ToString(p);"""),
+            LanguageVersion.Preview);
+        data.Add("M:System.DateOnly.ToString(System.String,System.IFormatProvider)",
+            Verified("""public static bool M(DateOnly d) { Spec.Ensures<bool>(r => r, "len"); return d.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture).Length == 10; }"""),
+            Verified("""public static string M(DateOnly d) => d.ToString("D", System.Globalization.CultureInfo.InvariantCulture);"""),
+            LanguageVersion.Preview);
+        data.Add("M:System.TimeOnly.ToString(System.IFormatProvider)",
+            Verified("""public static bool M(TimeOnly t) { Spec.Ensures<bool>(r => r, "len"); return t.ToString(System.Globalization.CultureInfo.InvariantCulture).Length == 5; }"""),
+            Verified("""public static string M(TimeOnly t, IFormatProvider p) => t.ToString(p);"""),
+            LanguageVersion.Preview);
+        data.Add("M:System.TimeOnly.ToString(System.String,System.IFormatProvider)",
+            Verified("""public static bool M(TimeOnly t) { Spec.Ensures<bool>(r => r, "len"); return t.ToString("HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture).Length == 8; }"""),
+            Verified("""public static string M(TimeOnly t) => t.ToString("T", System.Globalization.CultureInfo.InvariantCulture);"""),
+            LanguageVersion.Preview);
+        data.Add("M:System.DateTime.ToString(System.String,System.IFormatProvider)",
+            Verified("""public static bool M(DateTime d) { Spec.Ensures<bool>(r => r, "len"); return d.ToString("s", System.Globalization.CultureInfo.InvariantCulture).Length == 19; }"""),
+            Verified("""public static string M(DateTime d) => d.ToString("O", System.Globalization.CultureInfo.InvariantCulture);"""),
+            LanguageVersion.Preview);
+        data.Add("M:System.DateTimeOffset.ToString(System.String,System.IFormatProvider)",
+            Verified("""public static bool M(DateTimeOffset d) { Spec.Ensures<bool>(r => r, "len"); return d.ToString("O", System.Globalization.CultureInfo.InvariantCulture).Length == 33; }"""),
+            Verified("""public static string M(DateTimeOffset d) => d.ToString("R", System.Globalization.CultureInfo.InvariantCulture);"""),
+            LanguageVersion.Preview);
+        data.Add("M:System.TimeSpan.ToString(System.String,System.IFormatProvider)",
+            Verified("""public static bool M(TimeSpan ts) { Spec.Ensures<bool>(r => r, "len"); return ts.ToString("c", System.Globalization.CultureInfo.InvariantCulture).Length >= 8; }"""),
+            Verified("""public static string M(TimeSpan ts, string fmt) => ts.ToString(fmt, System.Globalization.CultureInfo.InvariantCulture);"""),
+            LanguageVersion.Preview);
+        data.Add("M:System.Guid.ToString(System.String)",
+            Verified("""public static bool M(Guid g) { Spec.Ensures<bool>(r => r, "len"); return g.ToString("N").Length == 32; }"""),
+            Verified("""public static string M(Guid g, string fmt) => g.ToString(fmt);"""),
+            LanguageVersion.Preview);
+
         return data;
     }
 

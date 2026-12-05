@@ -95,6 +95,7 @@ internal static class BclRegistry
         [BclModel.StringEmpty] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerStringEmptyMember(s, out r),
         [BclModel.CharIntrinsic] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerCharIntrinsicMember(s, out r),
         [BclModel.InvariantParse] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerInvariantParseMember(s, out r),
+        [BclModel.InvariantFormat] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerInvariantFormatMember(s, out r),
         [BclModel.CalendarConstruction] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerCalendarConstructionMember(s, out r),
         [BclModel.CalendarStaticMember] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerCalendarStaticMemberRead(s, out r),
         [BclModel.CalendarProperty] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerModelledMemberRead(s, BclModel.CalendarProperty, out r),
