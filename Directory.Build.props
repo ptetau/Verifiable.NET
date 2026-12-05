@@ -20,6 +20,8 @@
     <CompilerVisibleProperty Include="VerifiableRequireOneAnswer" />
     <CompilerVisibleProperty Include="VerifiableZ3Rlimit" />
     <CompilerVisibleProperty Include="VerifiableCacheDir" />
+    <CompilerVisibleProperty Include="DesignTimeBuild" />
+    <CompilerVisibleProperty Include="VerifiableIdeLiveProving" />
   </ItemGroup>
 
   <Import Project="$(MSBuildThisFileDirectory)src\Verifiable.Z3\build\Verifiable.Z3.props"

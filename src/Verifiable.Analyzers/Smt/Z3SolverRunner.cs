@@ -21,7 +21,8 @@ internal sealed record SmtQueryResult(
     IReadOnlyDictionary<string, string> Model,
     string? ErrorMessage,
     long RlimitCount = 0,
-    string? ReasonUnknown = null);
+    string? ReasonUnknown = null,
+    bool CacheMiss = false);
 
 internal sealed record SmtDetailedResult(
     SmtStatus Status,
@@ -30,7 +31,8 @@ internal sealed record SmtDetailedResult(
     IReadOnlyList<string> UnsatCore,
     string? ErrorMessage,
     long RlimitCount = 0,
-    string? ReasonUnknown = null);
+    string? ReasonUnknown = null,
+    bool CacheMiss = false);
 
 internal sealed record SolverCallContext(
     string Symbol,
@@ -216,10 +218,12 @@ internal static class Z3SolverRunner
         string z3Path,
         string smtScriptBody,
         int timeoutMs,
-        IReadOnlyList<(string Key, string SmtExpr)>? satEvalExprs = null)
+        IReadOnlyList<(string Key, string SmtExpr)>? satEvalExprs = null,
+        CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var pool = PoolFor(z3Path);
-        return pool.RunQuery(smtScriptBody, ComputeSha256(smtScriptBody), timeoutMs, satEvalExprs);
+        return pool.RunQuery(smtScriptBody, ComputeSha256(smtScriptBody), timeoutMs, satEvalExprs, cancellationToken: cancellationToken);
     }
 
     /// <summary>
@@ -260,12 +264,18 @@ internal static class Z3SolverRunner
         int timeoutMs = DefaultTimeoutMs,
         IReadOnlyList<(string Key, string SmtExpr)>? satEvalExprs = null,
         int? rlimit = null,
-        string? cacheDirectory = null)
+        string? cacheDirectory = null,
+        CancellationToken cancellationToken = default,
+        bool cacheOnly = false)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var z3Path = DiscoverZ3Path(msbuildZ3Path, sourceFilePath);
         if (z3Path is null)
         {
-            return new SmtQueryResult(SmtStatus.SolverUnavailable, string.Empty, new Dictionary<string, string>(), "Z3 binary not found.");
+            return cacheOnly
+                ? new SmtQueryResult(SmtStatus.Unknown, string.Empty, new Dictionary<string, string>(), null, CacheMiss: true)
+                : new SmtQueryResult(SmtStatus.SolverUnavailable, string.Empty, new Dictionary<string, string>(), "Z3 binary not found.");
         }
 
         var (effectiveRlimit, effectiveTimeoutMs) = ResolveBudget(smtScriptBody, timeoutMs, rlimit);
@@ -281,6 +291,8 @@ internal static class Z3SolverRunner
             return cached;
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
+
         if (TryLoadDiskCache(hash, cacheDirectory, out var diskCached))
         {
             Interlocked.Increment(ref _diskHits);
@@ -289,9 +301,16 @@ internal static class Z3SolverRunner
             return diskCached!;
         }
 
+        if (cacheOnly)
+        {
+            return new SmtQueryResult(SmtStatus.Unknown, hash, new Dictionary<string, string>(), null, CacheMiss: true);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+
         Interlocked.Increment(ref _solverRuns);
         var pool = PoolFor(z3Path);
-        var result = pool.RunQuery(smtScriptBody, hash, effectiveTimeoutMs, satEvalExprs, effectiveRlimit);
+        var result = pool.RunQuery(smtScriptBody, hash, effectiveTimeoutMs, satEvalExprs, effectiveRlimit, cancellationToken);
         RecordProfile(result, "solver");
 
         if (ProofKernel.IsCacheable(result.Status))
@@ -365,17 +384,23 @@ internal static class Z3SolverRunner
         string? sourceFilePath = null,
         int timeoutMs = 5000,
         IReadOnlyList<(string Key, string SmtExpr)>? satEvalExprs = null,
-        int? rlimit = null)
+        int? rlimit = null,
+        CancellationToken cancellationToken = default,
+        bool cacheOnly = false)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var z3Path = DiscoverZ3Path(msbuildZ3Path, sourceFilePath);
         if (z3Path is null)
         {
-            return new SmtDetailedResult(
-                SmtStatus.SolverUnavailable,
-                string.Empty,
-                new Dictionary<string, string>(),
-                Array.Empty<string>(),
-                "Z3 binary not found.");
+            return cacheOnly
+                ? new SmtDetailedResult(SmtStatus.Unknown, string.Empty, new Dictionary<string, string>(), Array.Empty<string>(), null, CacheMiss: true)
+                : new SmtDetailedResult(
+                    SmtStatus.SolverUnavailable,
+                    string.Empty,
+                    new Dictionary<string, string>(),
+                    Array.Empty<string>(),
+                    "Z3 binary not found.");
         }
 
         var effectiveRlimit = rlimit ?? (timeoutMs == 5000 ? DefaultRlimit : 0);
@@ -388,8 +413,15 @@ internal static class Z3SolverRunner
             return cached;
         }
 
+        if (cacheOnly)
+        {
+            return new SmtDetailedResult(SmtStatus.Unknown, hash, new Dictionary<string, string>(), Array.Empty<string>(), null, CacheMiss: true);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+
         var pool = PoolFor(z3Path);
-        var result = pool.RunDetailedQuery(smtScriptBody, hash, effectiveTimeoutMs, produceUnsatCore: true, satEvalExprs, effectiveRlimit);
+        var result = pool.RunDetailedQuery(smtScriptBody, hash, effectiveTimeoutMs, produceUnsatCore: true, satEvalExprs, effectiveRlimit, cancellationToken);
 
         if (ProofKernel.IsCacheable(result.Status))
         {
@@ -847,9 +879,10 @@ internal static class Z3SolverRunner
             string hash,
             int timeoutMs,
             IReadOnlyList<(string Key, string SmtExpr)>? satEvalExprs = null,
-            int rlimit = 0)
+            int rlimit = 0,
+            CancellationToken cancellationToken = default)
         {
-            var detailed = RunDetailedQuery(scriptBody, hash, timeoutMs, produceUnsatCore: false, satEvalExprs, rlimit);
+            var detailed = RunDetailedQuery(scriptBody, hash, timeoutMs, produceUnsatCore: false, satEvalExprs, rlimit, cancellationToken);
             return new SmtQueryResult(
                 detailed.Status,
                 detailed.QueryHash,
@@ -870,12 +903,14 @@ internal static class Z3SolverRunner
             int timeoutMs,
             bool produceUnsatCore,
             IReadOnlyList<(string Key, string SmtExpr)>? satEvalExprs = null,
-            int rlimit = 0)
+            int rlimit = 0,
+            CancellationToken cancellationToken = default)
         {
-            var result = RunDetailedQueryOnce(scriptBody, hash, timeoutMs, produceUnsatCore, satEvalExprs, rlimit);
+            var result = RunDetailedQueryOnce(scriptBody, hash, timeoutMs, produceUnsatCore, satEvalExprs, rlimit, cancellationToken);
             if (IsStall(result))
             {
-                result = RunDetailedQueryOnce(scriptBody, hash, timeoutMs, produceUnsatCore, satEvalExprs, rlimit);
+                cancellationToken.ThrowIfCancellationRequested();
+                result = RunDetailedQueryOnce(scriptBody, hash, timeoutMs, produceUnsatCore, satEvalExprs, rlimit, cancellationToken);
             }
 
             return result;
@@ -892,20 +927,27 @@ internal static class Z3SolverRunner
             int timeoutMs,
             bool produceUnsatCore,
             IReadOnlyList<(string Key, string SmtExpr)>? satEvalExprs,
-            int rlimit)
+            int rlimit,
+            CancellationToken cancellationToken)
         {
-            _semaphore.Wait();
+            _semaphore.Wait(cancellationToken);
             Z3Worker? worker = null;
             var recycle = false;
             try
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 if (!_workers.TryTake(out worker) || !worker.IsAlive)
                 {
                     worker?.Dispose();
                     worker = Z3Worker.Start(_z3Path);
                 }
 
-                return worker.ExecuteDetailed(scriptBody, hash, timeoutMs, rlimit, produceUnsatCore, satEvalExprs, out recycle);
+                return worker.ExecuteDetailed(scriptBody, hash, timeoutMs, rlimit, produceUnsatCore, satEvalExprs, out recycle, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                recycle = true;
+                throw;
             }
             catch (Exception ex)
             {
@@ -1000,9 +1042,11 @@ internal static class Z3SolverRunner
             int rlimit,
             bool produceUnsatCore,
             IReadOnlyList<(string Key, string SmtExpr)>? satEvalExprs,
-            out bool shouldRecycle)
+            out bool shouldRecycle,
+            CancellationToken cancellationToken = default)
         {
             shouldRecycle = false;
+            cancellationToken.ThrowIfCancellationRequested();
             var collectStats = ActiveProfile.Value is not null;
 
             // Each sentinel carries a fresh nonce. A model value can never equal it, because nothing Z3 was
@@ -1034,6 +1078,7 @@ internal static class Z3SolverRunner
 
             bool TryReadDiagnostics(bool includeReasonUnknown, out string? reason, out long rlimitSteps, out bool infoTimedOut)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 reason = null;
                 rlimitSteps = 0;
                 if (includeReasonUnknown)
@@ -1044,7 +1089,7 @@ internal static class Z3SolverRunner
                 _stdin.WriteLine($"(echo \"{infoSentinel}\")");
                 _stdin.Flush();
 
-                var infoOut = ReadUntilSentinel(infoSentinel, hardWaitMs, out infoTimedOut);
+                var infoOut = ReadUntilSentinel(infoSentinel, hardWaitMs, out infoTimedOut, cancellationToken);
                 if (infoTimedOut) return false;
 
                 if (includeReasonUnknown)
@@ -1060,7 +1105,7 @@ internal static class Z3SolverRunner
             _stdin.WriteLine($"(echo \"{doneSentinel}\")");
             _stdin.Flush();
 
-            var checkOutput = ReadUntilSentinel(doneSentinel, hardWaitMs, out var timedOut);
+            var checkOutput = ReadUntilSentinel(doneSentinel, hardWaitMs, out var timedOut, cancellationToken);
             if (timedOut)
             {
                 shouldRecycle = true;
@@ -1083,12 +1128,13 @@ internal static class Z3SolverRunner
 
             if (status == SmtStatus.Unknown && !produceUnsatCore && MixesIntsAndBitVectors(scriptBody))
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 WriteScript(rlimit > 0 ? 0 : RetryTimeoutMs(timeoutMs), RetryRlimit(rlimit), bvSolver: 2);
                 _stdin.WriteLine("(check-sat)");
                 _stdin.WriteLine($"(echo \"{doneSentinel}\")");
                 _stdin.Flush();
 
-                var bvOutput = ReadUntilSentinel(doneSentinel, hardWaitMs, out var bvTimedOut);
+                var bvOutput = ReadUntilSentinel(doneSentinel, hardWaitMs, out var bvTimedOut, cancellationToken);
                 if (bvTimedOut)
                 {
                     shouldRecycle = true;
@@ -1116,12 +1162,13 @@ internal static class Z3SolverRunner
 
             if (status == SmtStatus.Unknown && !produceUnsatCore)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 WriteScript(scriptRlimit: RetryRlimit(rlimit));
                 _stdin.WriteLine(RetryCheckSat(timeoutMs, rlimit));
                 _stdin.WriteLine($"(echo \"{doneSentinel}\")");
                 _stdin.Flush();
 
-                var retryOutput = ReadUntilSentinel(doneSentinel, hardWaitMs, out var retryTimedOut);
+                var retryOutput = ReadUntilSentinel(doneSentinel, hardWaitMs, out var retryTimedOut, cancellationToken);
                 if (retryTimedOut)
                 {
                     shouldRecycle = true;
@@ -1160,11 +1207,12 @@ internal static class Z3SolverRunner
                     return new SmtDetailedResult(SmtStatus.Unsat, hash, new Dictionary<string, string>(), Array.Empty<string>(), null, totalRlimit);
                 }
 
+                cancellationToken.ThrowIfCancellationRequested();
                 _stdin.WriteLine("(get-unsat-core)");
                 _stdin.WriteLine($"(echo \"{coreSentinel}\")");
                 _stdin.Flush();
 
-                var coreOutput = ReadUntilSentinel(coreSentinel, hardWaitMs, out var coreTimedOut);
+                var coreOutput = ReadUntilSentinel(coreSentinel, hardWaitMs, out var coreTimedOut, cancellationToken);
                 if (coreTimedOut)
                 {
                     shouldRecycle = true;
@@ -1183,11 +1231,12 @@ internal static class Z3SolverRunner
                 return new SmtDetailedResult(status, hash, new Dictionary<string, string>(), Array.Empty<string>(), unknownMsg, totalRlimit, unknownReason);
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             _stdin.WriteLine("(get-model)");
             _stdin.WriteLine($"(echo \"{modelSentinel}\")");
             _stdin.Flush();
 
-            var modelOutput = ReadUntilSentinel(modelSentinel, hardWaitMs, out var modelTimedOut);
+            var modelOutput = ReadUntilSentinel(modelSentinel, hardWaitMs, out var modelTimedOut, cancellationToken);
             if (modelTimedOut)
             {
                 shouldRecycle = true;
@@ -1198,6 +1247,7 @@ internal static class Z3SolverRunner
 
             if (satEvalExprs is { Count: > 0 })
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var exprList = new StringBuilder();
                 exprList.Append("(get-value (");
                 for (var i = 0; i < satEvalExprs.Count; i++)
@@ -1211,7 +1261,7 @@ internal static class Z3SolverRunner
                 _stdin.WriteLine($"(echo \"{evalSentinel}\")");
                 _stdin.Flush();
 
-                var evalOutput = ReadUntilSentinel(evalSentinel, hardWaitMs, out var evalTimedOut);
+                var evalOutput = ReadUntilSentinel(evalSentinel, hardWaitMs, out var evalTimedOut, cancellationToken);
                 if (evalTimedOut)
                 {
                     shouldRecycle = true;
@@ -1357,7 +1407,22 @@ internal static class Z3SolverRunner
             return list;
         }
 
-        private string ReadUntilSentinel(string sentinel, int timeoutMs, out bool timedOut)
+        private void KillProcessQuietly()
+        {
+            try
+            {
+                if (!_process.HasExited)
+                {
+                    _process.Kill();
+                }
+            }
+            catch
+            {
+                // Ignore kill races
+            }
+        }
+
+        private string ReadUntilSentinel(string sentinel, int timeoutMs, out bool timedOut, CancellationToken cancellationToken = default)
         {
             var sb = new StringBuilder();
             var readTask = Task.Run(() =>
@@ -1380,20 +1445,22 @@ internal static class Z3SolverRunner
                 }
             });
 
-            if (!readTask.Wait(timeoutMs))
+            using var cancelReg = cancellationToken.Register(KillProcessQuietly);
+            bool completed;
+            try
+            {
+                completed = readTask.Wait(timeoutMs, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                KillProcessQuietly();
+                throw;
+            }
+
+            if (!completed)
             {
                 timedOut = true;
-                try
-                {
-                    if (!_process.HasExited)
-                    {
-                        _process.Kill();
-                    }
-                }
-                catch
-                {
-                    // Ignore kill races
-                }
+                KillProcessQuietly();
                 return sb.ToString();
             }
 

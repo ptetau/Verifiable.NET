@@ -38,7 +38,8 @@ internal sealed record OneAnswerOutcome(
     string? Result1,
     string? Result2,
     IReadOnlyList<string> Clauses,
-    Location Location);
+    Location Location,
+    bool CacheMiss = false);
 
 /// <summary>
 /// Requirement R5: does a method's contract fix one answer? A probe method is added next to the method: the
@@ -77,9 +78,13 @@ internal static class OneAnswerCheck
         string? z3Path,
         int timeoutMs,
         bool closedEnums = false,
-        bool nonDefaultImmutableArrays = false)
+        bool nonDefaultImmutableArrays = false,
+        string? cacheDirectory = null,
+        System.Threading.CancellationToken cancellationToken = default,
+        bool cacheOnly = false)
     {
-        var decl = (MethodDeclarationSyntax)method.DeclaringSyntaxReferences.First().GetSyntax();
+        cancellationToken.ThrowIfCancellationRequested();
+        var decl = (MethodDeclarationSyntax)method.DeclaringSyntaxReferences.First().GetSyntax(cancellationToken);
         var location = decl.Identifier.GetLocation();
         var symbol = $"{method.ContainingType?.Name}.{method.Name}";
         var anyReason = AnyValidReason(method);
@@ -100,8 +105,9 @@ internal static class OneAnswerCheck
             string? reason = null,
             IReadOnlyList<KeyValuePair<string, string>>? input = null,
             string? r1 = null,
-            string? r2 = null) =>
-            new(symbol, s, reason, input ?? Array.Empty<KeyValuePair<string, string>>(), r1, r2, clauses, location);
+            string? r2 = null,
+            bool cacheMiss = false) =>
+            new(symbol, s, reason, input ?? Array.Empty<KeyValuePair<string, string>>(), r1, r2, clauses, location, cacheMiss);
 
         if (ensures.Count == 0)
         {
@@ -148,10 +154,10 @@ internal static class OneAnswerCheck
         }
 
         var oldTree = decl.SyntaxTree;
-        var newRoot = oldTree.GetRoot().ReplaceNode(typeDecl, typeDecl.AddMembers(probe));
+        var newRoot = oldTree.GetRoot(cancellationToken).ReplaceNode(typeDecl, typeDecl.AddMembers(probe));
         var newTree = oldTree.WithRootAndOptions(newRoot, oldTree.Options);
         var probed = compilation.ReplaceSyntaxTree(oldTree, newTree);
-        var probeDecl = newTree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>()
+        var probeDecl = newTree.GetRoot(cancellationToken).DescendantNodes().OfType<MethodDeclarationSyntax>()
             .FirstOrDefault(m => m.Identifier.ValueText == probeName && m.ParameterList.Parameters.Count == decl.ParameterList.Parameters.Count + 2);
         if (probeDecl is null)
         {
@@ -159,15 +165,15 @@ internal static class OneAnswerCheck
         }
 
         var model = probed.GetSemanticModel(newTree);
-        var compileError = model.GetDiagnostics(probeDecl.Span).FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error && !d.IsWarningAsError);
+        var compileError = model.GetDiagnostics(probeDecl.Span, cancellationToken).FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error && !d.IsWarningAsError);
         if (compileError is not null)
         {
             return Result(OneAnswerStatus.Inconclusive,
                 $"Two results of type `{returnType}` cannot be compared with `==` ({compileError.Id}: {compileError.GetMessage()}).");
         }
 
-        var probeSymbol = model.GetDeclaredSymbol(probeDecl);
-        var op = model.GetOperation(probeDecl);
+        var probeSymbol = model.GetDeclaredSymbol(probeDecl, cancellationToken);
+        var op = model.GetOperation(probeDecl, cancellationToken);
         var cfg = op switch
         {
             Microsoft.CodeAnalysis.Operations.IMethodBodyOperation mbo => ControlFlowGraph.Create(mbo),
@@ -205,7 +211,11 @@ internal static class OneAnswerCheck
         }
 
         var script = VerifiableSmtAnalyzer.BuildQueryScript(ob);
-        var res = Z3SolverRunner.Execute(script, z3Path, oldTree.FilePath, timeoutMs);
+        var res = Z3SolverRunner.Execute(script, z3Path, oldTree.FilePath, timeoutMs, cacheDirectory: cacheDirectory, cancellationToken: cancellationToken, cacheOnly: cacheOnly);
+        if (res.CacheMiss)
+        {
+            return Result(OneAnswerStatus.Inconclusive, null, cacheMiss: true);
+        }
         switch (ProofKernel.Decide(res.Status))
         {
             case ObligationVerdict.Proved:

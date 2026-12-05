@@ -35,24 +35,24 @@ public sealed class VerifiableNullabilitySuppressor : DiagnosticSuppressor
     /// <inheritdoc />
     public override void ReportSuppressions(SuppressionAnalysisContext context)
     {
-        string? msbuildZ3Path = null;
-        context.Options.AnalyzerConfigOptionsProvider.GlobalOptions.TryGetValue(
-            "build_property.VerifiableZ3Path",
-            out msbuildZ3Path);
+        var globalOptions = context.Options.AnalyzerConfigOptionsProvider.GlobalOptions;
+        globalOptions.TryGetValue("build_property.VerifiableZ3Path", out string? msbuildZ3Path);
+        globalOptions.TryGetValue("build_property.VerifiableCacheDir", out string? msbuildCacheDir);
+        globalOptions.TryGetValue("build_property.DesignTimeBuild", out var designTimeVal);
+        globalOptions.TryGetValue("build_property.VerifiableIdeLiveProving", out var ideLiveProvingVal);
+        var cacheOnly =
+            (designTimeVal == "1" || string.Equals(designTimeVal, "true", System.StringComparison.OrdinalIgnoreCase)) &&
+            string.Equals(ideLiveProvingVal, "cache-only", System.StringComparison.OrdinalIgnoreCase);
 
         var closedEnums = false;
-        if (context.Options.AnalyzerConfigOptionsProvider.GlobalOptions.TryGetValue(
-                "build_property.VerifiableClosedEnums",
-                out var closedEnumsVal) &&
+        if (globalOptions.TryGetValue("build_property.VerifiableClosedEnums", out var closedEnumsVal) &&
             (closedEnumsVal == "1" || string.Equals(closedEnumsVal, "true", System.StringComparison.OrdinalIgnoreCase)))
         {
             closedEnums = true;
         }
 
         var globalNonDefaultImmArr = false;
-        if (context.Options.AnalyzerConfigOptionsProvider.GlobalOptions.TryGetValue(
-                "build_property.VerifiableNonDefaultImmutableArrays",
-                out var nonDefaultVal) &&
+        if (globalOptions.TryGetValue("build_property.VerifiableNonDefaultImmutableArrays", out var nonDefaultVal) &&
             (nonDefaultVal == "1" || string.Equals(nonDefaultVal, "true", System.StringComparison.OrdinalIgnoreCase)))
         {
             globalNonDefaultImmArr = true;
@@ -60,6 +60,7 @@ public sealed class VerifiableNullabilitySuppressor : DiagnosticSuppressor
 
         foreach (var diagnostic in context.ReportedDiagnostics)
         {
+            context.CancellationToken.ThrowIfCancellationRequested();
             var descriptor = diagnostic.Id switch
             {
                 "CS8602" => DereferenceProvedNonNull,
@@ -125,7 +126,14 @@ public sealed class VerifiableNullabilitySuppressor : DiagnosticSuppressor
             // The non-null goal is proved under the method's premises: a loop invariant, a callee's guarantee, the
             // preconditions. They justify it only if the analyzer's own proof of the method holds: every obligation
             // (the invariant on entry, the callee's precondition) proved, and premises that are not contradictory (#150).
-            if (VerifiableSmtAnalyzer.ProvesWithoutVacuity(lowerer, outcome.Obligations, msbuildZ3Path, loc.SourceTree.FilePath))
+            if (VerifiableSmtAnalyzer.ProvesWithoutVacuity(
+                    lowerer,
+                    outcome.Obligations,
+                    msbuildZ3Path,
+                    loc.SourceTree.FilePath,
+                    msbuildCacheDir,
+                    context.CancellationToken,
+                    cacheOnly))
             {
                 context.ReportSuppression(Suppression.Create(descriptor, diagnostic));
             }
