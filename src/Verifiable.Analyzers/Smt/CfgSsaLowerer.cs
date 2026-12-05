@@ -215,13 +215,15 @@ internal sealed partial class CfgSsaLowerer
         IMethodSymbol method,
         bool trackProofPremises = false,
         bool closedEnums = false,
-        bool nonDefaultImmutableArrays = false)
+        bool nonDefaultImmutableArrays = false,
+        bool extensionalCollectionEquality = false)
     {
         _compilation = compilation;
         _method = method;
         _trackProofPremises = trackProofPremises;
         _closedEnums = closedEnums;
         _nonDefaultImmutableArrays = nonDefaultImmutableArrays;
+        _extensionalCollectionEquality = extensionalCollectionEquality;
         _requireNoOverflow = RequiresNoOverflow(method);
         _types = new SmtTypeSystem(UsesBitVectors(method));
         _structure = new StructuralModel(compilation, _types);

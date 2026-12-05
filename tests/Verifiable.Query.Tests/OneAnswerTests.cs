@@ -304,6 +304,72 @@ public sealed class OneAnswerTests
     }
 
     [Fact]
+    public void ImmutableCollectionResults_AreComparedByTheirItems()
+    {
+        // #202: a result that is an immutable collection is the same answer when it holds the same items, whatever its identity.
+        var source = """
+            using System.Collections.Immutable;
+            using Verifiable.Contracts;
+            [Verifiable]
+            public static class Lists
+            {
+                public static ImmutableList<int> Pair(int a)
+                {
+                    Spec.Ensures<ImmutableList<int>>(r => r.Count == 2 && r[0] == a && r[1] == a, "Twice a.");
+                    return ImmutableList.Create(a, a);
+                }
+
+                public static ImmutableList<int> LoosePair(int a)
+                {
+                    Spec.Ensures<ImmutableList<int>>(r => r.Count == 2 && r[0] == a, "Starts with a.");
+                    return ImmutableList.Create(a, a);
+                }
+
+                public static ImmutableArray<int> One(int a)
+                {
+                    Spec.Ensures<ImmutableArray<int>>(r => !r.IsDefault && r.Length == 1 && r[0] == a, "Just a.");
+                    return ImmutableArray.Create(a);
+                }
+
+                public static ImmutableArray<int> AnyLength(int a)
+                {
+                    Spec.Ensures<ImmutableArray<int>>(r => !r.IsDefault && r.Length >= 1, "Something.");
+                    return ImmutableArray.Create(a);
+                }
+
+                public static ImmutableHashSet<int> NoMembers()
+                {
+                    Spec.Ensures<ImmutableHashSet<int>>(r => r.Count == 0, "Empty.");
+                    return ImmutableHashSet<int>.Empty;
+                }
+
+                public static ImmutableDictionary<int, int> NoEntries()
+                {
+                    Spec.Ensures<ImmutableDictionary<int, int>>(r => r.IsEmpty, "Empty.");
+                    return ImmutableDictionary<int, int>.Empty;
+                }
+
+                public static ImmutableHashSet<int> SomeMembers(int a)
+                {
+                    Spec.Ensures<ImmutableHashSet<int>>(r => r.Contains(a), "Has a.");
+                    return ImmutableHashSet<int>.Empty.Add(a);
+                }
+            }
+            """;
+        var (_, root) = Run(source);
+        Assert.Equal("fixed", Status(root, "Lists.Pair"));
+        Assert.Equal("open", Status(root, "Lists.LoosePair"));
+        Assert.Equal("fixed", Status(root, "Lists.One"));
+        Assert.Equal("open", Status(root, "Lists.AnyLength"));
+        Assert.Equal("fixed", Status(root, "Lists.NoMembers"));
+        Assert.Equal("fixed", Status(root, "Lists.NoEntries"));
+        // A map or set that differs is not reported open: the model does not tie a set's Count to its members.
+        var some = Of(root, "Lists.SomeMembers");
+        Assert.Equal("inconclusive", some.GetProperty("status").GetString());
+        Assert.Contains("Count", some.GetProperty("reason").GetString());
+    }
+
+    [Fact]
     public void ASolverTimeoutIsInconclusive()
     {
         var source = """

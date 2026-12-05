@@ -134,7 +134,9 @@ public class FrameworkMemberModelTests
         // These overloads are trusted by name, but have no model: the call used to be a fresh value with no check that it
         // does not throw (an index outside the string, more than 15 digits).
         var diags = await AnalyzeSmtOnly(Body("", member));
-        Assert.True(diags.Any(d => d.Id == "VER101" && d.GetMessage().Contains("framework member the prover does not model")), Show(diags));
+        // Round(x, d) is modelled since #199 for a constant d in 0..15 (a gate), so a variable d says so instead.
+        Assert.True(diags.Any(d => d.Id == "VER101" &&
+            (d.GetMessage().Contains("framework member the prover does not model") || d.GetMessage().Contains("models only for certain arguments"))), Show(diags));
     }
 
     [Fact]

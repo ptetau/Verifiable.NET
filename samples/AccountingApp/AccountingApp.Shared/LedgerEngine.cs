@@ -561,12 +561,13 @@ public static class LedgerEngine
     public static ImmutableList<JournalLine> FlipEntryLines(ImmutableList<JournalLine> lines)
     {
         Spec.Ensures<ImmutableList<JournalLine>>(result => result.Count == lines.Count, "Flipping debit/credit sides preserves the exact number of lines.");
+        Spec.Ensures<ImmutableList<JournalLine>>(result => Spec.ForAll(0, lines.Count, k => result[k].AccountId == lines[k].AccountId && result[k].Amount == lines[k].Amount && result[k].Side == (lines[k].Side == EntrySide.Debit ? EntrySide.Credit : EntrySide.Debit)), "Every line keeps its account and amount and takes the opposite side.");
 
         var flipped = ImmutableList<JournalLine>.Empty;
         var i = 0;
         while (i < lines.Count)
         {
-            Spec.LoopInvariant(i >= 0 && i <= lines.Count && flipped.Count == i, "Flipped output length matches loop index i within bounds.");
+            Spec.LoopInvariant(i >= 0 && i <= lines.Count && flipped.Count == i && Spec.ForAll(0, i, k => flipped[k].AccountId == lines[k].AccountId && flipped[k].Amount == lines[k].Amount && flipped[k].Side == (lines[k].Side == EntrySide.Debit ? EntrySide.Credit : EntrySide.Debit)), "Flipped output length matches loop index i within bounds, and each flipped line so far keeps its account and amount and has the opposite side.");
             Spec.Decreases(lines.Count - i, "Remaining lines shrink by one on each iteration.");
 
             var line = lines[i];

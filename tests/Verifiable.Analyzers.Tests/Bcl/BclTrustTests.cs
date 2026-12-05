@@ -405,7 +405,7 @@ public class BclTrustTests
     [InlineData("public static DateTimeOffset M(DateTime d) => d;")]
     [InlineData("public static string M(Index i) => i.ToString();")]
     [InlineData("public static System.Numerics.BigInteger M(System.Numerics.BigInteger a) => a + a;")]
-    [InlineData("public static double M(double x) => Math.Round(x, 2);")]
+    [InlineData("public static double M(double x) => Math.Round(x, 16);")]
     [InlineData("public static bool M(string s) { Spec.Requires(s != null, \"in\"); return s.StartsWith(\"a\"); }")]
     [InlineData("public static bool M(bool b) => b == BitConverter.IsLittleEndian;")]
     [InlineData("public static int M(ImmutableArray<int> a) { var e = a.GetEnumerator(); return e.MoveNext() ? 1 : 0; }")]

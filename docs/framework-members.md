@@ -16,7 +16,7 @@ This file is generated from the manifest (`src/Verifiable.Analyzers/Bcl/BclManif
 VERIFIABLE_UPDATE_SNAPSHOTS=1 dotnet test tests/Verifiable.Analyzers.Tests -c Release --filter FullyQualifiedName~BclDocsTests
 ```
 
-The manifest lists 1185 members.
+The manifest lists 1252 members.
 
 ## System
 
@@ -267,12 +267,25 @@ The manifest lists 1185 members.
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
 | `Abs(double)` <!-- M:System.Double.Abs(System.Double) --> | code and specifications | nothing | none |
+| `Acos(double)` <!-- M:System.Double.Acos(System.Double) --> | code and specifications | nothing | none |
+| `Asin(double)` <!-- M:System.Double.Asin(System.Double) --> | code and specifications | nothing | none |
+| `Atan(double)` <!-- M:System.Double.Atan(System.Double) --> | code and specifications | nothing | none |
+| `Atan2(double, double)` <!-- M:System.Double.Atan2(System.Double,System.Double) --> | code and specifications | nothing | none |
+| `BitDecrement(double)` <!-- M:System.Double.BitDecrement(System.Double) --> | code and specifications | nothing | none |
+| `BitIncrement(double)` <!-- M:System.Double.BitIncrement(System.Double) --> | code and specifications | nothing | none |
+| `Cbrt(double)` <!-- M:System.Double.Cbrt(System.Double) --> | code and specifications | nothing | none |
 | `Ceiling(double)` <!-- M:System.Double.Ceiling(System.Double) --> | code and specifications | nothing | none |
 | `Clamp(double, double, double)` <!-- M:System.Double.Clamp(System.Double,System.Double,System.Double) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
 | `CompareTo(double)` <!-- M:System.Double.CompareTo(System.Double) --> | code and specifications | nothing | none |
+| `CopySign(double, double)` <!-- M:System.Double.CopySign(System.Double,System.Double) --> | code and specifications | nothing | none |
+| `Cos(double)` <!-- M:System.Double.Cos(System.Double) --> | code and specifications | nothing | none |
+| `Cosh(double)` <!-- M:System.Double.Cosh(System.Double) --> | code and specifications | nothing | none |
 | `Equals(double)` <!-- M:System.Double.Equals(System.Double) --> | code and specifications | nothing | none |
+| `Exp(double)` <!-- M:System.Double.Exp(System.Double) --> | code and specifications | nothing | none |
 | `Floor(double)` <!-- M:System.Double.Floor(System.Double) --> | code and specifications | nothing | none |
 | `FusedMultiplyAdd(double, double, double)` <!-- M:System.Double.FusedMultiplyAdd(System.Double,System.Double,System.Double) --> | code and specifications | nothing | none |
+| `Hypot(double, double)` <!-- M:System.Double.Hypot(System.Double,System.Double) --> | code and specifications | nothing | none |
+| `ILogB(double)` <!-- M:System.Double.ILogB(System.Double) --> | code and specifications | nothing | none |
 | `IsFinite(double)` <!-- M:System.Double.IsFinite(System.Double) --> | code and specifications | nothing | none |
 | `IsInfinity(double)` <!-- M:System.Double.IsInfinity(System.Double) --> | code and specifications | nothing | none |
 | `IsNaN(double)` <!-- M:System.Double.IsNaN(System.Double) --> | code and specifications | nothing | none |
@@ -281,12 +294,25 @@ The manifest lists 1185 members.
 | `IsNormal(double)` <!-- M:System.Double.IsNormal(System.Double) --> | code and specifications | nothing | none |
 | `IsPositiveInfinity(double)` <!-- M:System.Double.IsPositiveInfinity(System.Double) --> | code and specifications | nothing | none |
 | `IsSubnormal(double)` <!-- M:System.Double.IsSubnormal(System.Double) --> | code and specifications | nothing | none |
+| `Log(double)` <!-- M:System.Double.Log(System.Double) --> | code and specifications | nothing | none |
+| `Log10(double)` <!-- M:System.Double.Log10(System.Double) --> | code and specifications | nothing | none |
+| `Log2(double)` <!-- M:System.Double.Log2(System.Double) --> | code and specifications | nothing | none |
 | `Max(double, double)` <!-- M:System.Double.Max(System.Double,System.Double) --> | code and specifications | nothing | none |
+| `MaxNumber(double, double)` <!-- M:System.Double.MaxNumber(System.Double,System.Double) --> | code and specifications | nothing | none |
 | `Min(double, double)` <!-- M:System.Double.Min(System.Double,System.Double) --> | code and specifications | nothing | none |
+| `MinNumber(double, double)` <!-- M:System.Double.MinNumber(System.Double,System.Double) --> | code and specifications | nothing | none |
+| `Pow(double, double)` <!-- M:System.Double.Pow(System.Double,System.Double) --> | code and specifications | nothing | none |
 | `Round(double)` <!-- M:System.Double.Round(System.Double) --> | code and specifications | nothing | none |
 | `Round(double, MidpointRounding)` <!-- M:System.Double.Round(System.Double,System.MidpointRounding) --> | code and specifications | `ArgumentException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The MidpointRounding mode must be a constant |
+| `Round(double, int)` <!-- M:System.Double.Round(System.Double,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The digits argument must be a constant in 0..15 |
+| `Round(double, int, MidpointRounding)` <!-- M:System.Double.Round(System.Double,System.Int32,System.MidpointRounding) --> | code and specifications | `ArgumentOutOfRangeException`: refused otherwise: the analyzer accepts only arguments that cannot throw this<br>`ArgumentException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The digits (0..15) and the MidpointRounding mode must be constants |
+| `ScaleB(double, int)` <!-- M:System.Double.ScaleB(System.Double,System.Int32) --> | code and specifications | nothing | none |
 | `Sign(double)` <!-- M:System.Double.Sign(System.Double) --> | code and specifications | `ArithmeticException`: the number must not be NaN | none |
+| `Sin(double)` <!-- M:System.Double.Sin(System.Double) --> | code and specifications | nothing | none |
+| `Sinh(double)` <!-- M:System.Double.Sinh(System.Double) --> | code and specifications | nothing | none |
 | `Sqrt(double)` <!-- M:System.Double.Sqrt(System.Double) --> | code and specifications | nothing | none |
+| `Tan(double)` <!-- M:System.Double.Tan(System.Double) --> | code and specifications | nothing | none |
+| `Tanh(double)` <!-- M:System.Double.Tanh(System.Double) --> | code and specifications | nothing | none |
 | `Truncate(double)` <!-- M:System.Double.Truncate(System.Double) --> | code and specifications | nothing | none |
 | `new Double()` <!-- M:System.Double.#ctor --> | code and specifications | nothing | none |
 | `operator !=(double, double)` <!-- M:System.Double.op_Inequality(System.Double,System.Double) --> | code and specifications | nothing | none |
@@ -380,20 +406,6 @@ The manifest lists 1185 members.
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
 | `Equals(T)` <!-- M:System.IEquatable`1.Equals(`0) --> | code and specifications | nothing | none |
-
-### Index
-
-| Member | Where | Can throw | Condition |
-| --- | --- | --- | --- |
-| `End` <!-- P:System.Index.End --> | code and specifications | nothing | none |
-| `Equals(Index)` <!-- M:System.Index.Equals(System.Index) --> | code and specifications | nothing | none |
-| `FromEnd(int)` <!-- M:System.Index.FromEnd(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the call's requirements must hold | none |
-| `FromStart(int)` <!-- M:System.Index.FromStart(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the call's requirements must hold | none |
-| `GetOffset(int)` <!-- M:System.Index.GetOffset(System.Int32) --> | code and specifications | nothing | none |
-| `IsFromEnd` <!-- P:System.Index.IsFromEnd --> | code and specifications | nothing | none |
-| `Start` <!-- P:System.Index.Start --> | code and specifications | nothing | none |
-| `Value` <!-- P:System.Index.Value --> | code and specifications | nothing | none |
-| `implicit operator Index(int)` <!-- M:System.Index.op_Implicit(System.Int32)~System.Index --> | code and specifications | `ArgumentOutOfRangeException`: the call's requirements must hold | none |
 
 ### Int128
 
@@ -567,12 +579,19 @@ The manifest lists 1185 members.
 | `Abs(nint)` <!-- M:System.Math.Abs(System.IntPtr) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
 | `Abs(sbyte)` <!-- M:System.Math.Abs(System.SByte) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
 | `Abs(short)` <!-- M:System.Math.Abs(System.Int16) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `Acos(double)` <!-- M:System.Math.Acos(System.Double) --> | code and specifications | nothing | none |
+| `Asin(double)` <!-- M:System.Math.Asin(System.Double) --> | code and specifications | nothing | none |
+| `Atan(double)` <!-- M:System.Math.Atan(System.Double) --> | code and specifications | nothing | none |
+| `Atan2(double, double)` <!-- M:System.Math.Atan2(System.Double,System.Double) --> | code and specifications | nothing | none |
 | `BigMul(int, int)` <!-- M:System.Math.BigMul(System.Int32,System.Int32) --> | code and specifications | nothing | none |
 | `BigMul(long, long)` <!-- M:System.Math.BigMul(System.Int64,System.Int64) --> | code and specifications | nothing | none |
 | `BigMul(long, long, out long)` <!-- M:System.Math.BigMul(System.Int64,System.Int64,System.Int64@) --> | code only | nothing | The out argument must be a local variable or discard |
 | `BigMul(uint, uint)` <!-- M:System.Math.BigMul(System.UInt32,System.UInt32) --> | code and specifications | nothing | none |
 | `BigMul(ulong, ulong)` <!-- M:System.Math.BigMul(System.UInt64,System.UInt64) --> | code and specifications | nothing | none |
 | `BigMul(ulong, ulong, out ulong)` <!-- M:System.Math.BigMul(System.UInt64,System.UInt64,System.UInt64@) --> | code only | nothing | The out argument must be a local variable or discard |
+| `BitDecrement(double)` <!-- M:System.Math.BitDecrement(System.Double) --> | code and specifications | nothing | none |
+| `BitIncrement(double)` <!-- M:System.Math.BitIncrement(System.Double) --> | code and specifications | nothing | none |
+| `Cbrt(double)` <!-- M:System.Math.Cbrt(System.Double) --> | code and specifications | nothing | none |
 | `Ceiling(decimal)` <!-- M:System.Math.Ceiling(System.Decimal) --> | code and specifications | nothing | none |
 | `Ceiling(double)` <!-- M:System.Math.Ceiling(System.Double) --> | code and specifications | nothing | none |
 | `Clamp(byte, byte, byte)` <!-- M:System.Math.Clamp(System.Byte,System.Byte,System.Byte) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
@@ -588,6 +607,9 @@ The manifest lists 1185 members.
 | `Clamp(uint, uint, uint)` <!-- M:System.Math.Clamp(System.UInt32,System.UInt32,System.UInt32) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
 | `Clamp(ulong, ulong, ulong)` <!-- M:System.Math.Clamp(System.UInt64,System.UInt64,System.UInt64) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
 | `Clamp(ushort, ushort, ushort)` <!-- M:System.Math.Clamp(System.UInt16,System.UInt16,System.UInt16) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
+| `CopySign(double, double)` <!-- M:System.Math.CopySign(System.Double,System.Double) --> | code and specifications | nothing | none |
+| `Cos(double)` <!-- M:System.Math.Cos(System.Double) --> | code and specifications | nothing | none |
+| `Cosh(double)` <!-- M:System.Math.Cosh(System.Double) --> | code and specifications | nothing | none |
 | `DivRem(byte, byte)` <!-- M:System.Math.DivRem(System.Byte,System.Byte) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero | none |
 | `DivRem(int, int)` <!-- M:System.Math.DivRem(System.Int32,System.Int32) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero<br>`OverflowException`: the result must fit in its type | none |
 | `DivRem(int, int, out int)` <!-- M:System.Math.DivRem(System.Int32,System.Int32,System.Int32@) --> | code only | `DivideByZeroException`: the divisor must not be zero<br>`OverflowException`: the result must fit in its type | The out argument must be a local variable or discard |
@@ -600,9 +622,14 @@ The manifest lists 1185 members.
 | `DivRem(uint, uint)` <!-- M:System.Math.DivRem(System.UInt32,System.UInt32) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero | none |
 | `DivRem(ulong, ulong)` <!-- M:System.Math.DivRem(System.UInt64,System.UInt64) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero | none |
 | `DivRem(ushort, ushort)` <!-- M:System.Math.DivRem(System.UInt16,System.UInt16) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero | none |
+| `Exp(double)` <!-- M:System.Math.Exp(System.Double) --> | code and specifications | nothing | none |
 | `Floor(decimal)` <!-- M:System.Math.Floor(System.Decimal) --> | code and specifications | nothing | none |
 | `Floor(double)` <!-- M:System.Math.Floor(System.Double) --> | code and specifications | nothing | none |
 | `FusedMultiplyAdd(double, double, double)` <!-- M:System.Math.FusedMultiplyAdd(System.Double,System.Double,System.Double) --> | code and specifications | nothing | none |
+| `ILogB(double)` <!-- M:System.Math.ILogB(System.Double) --> | code and specifications | nothing | none |
+| `Log(double)` <!-- M:System.Math.Log(System.Double) --> | code and specifications | nothing | none |
+| `Log10(double)` <!-- M:System.Math.Log10(System.Double) --> | code and specifications | nothing | none |
+| `Log2(double)` <!-- M:System.Math.Log2(System.Double) --> | code and specifications | nothing | none |
 | `Max(byte, byte)` <!-- M:System.Math.Max(System.Byte,System.Byte) --> | code and specifications | nothing | none |
 | `Max(decimal, decimal)` <!-- M:System.Math.Max(System.Decimal,System.Decimal) --> | code and specifications | nothing | none |
 | `Max(double, double)` <!-- M:System.Math.Max(System.Double,System.Double) --> | code and specifications | nothing | none |
@@ -629,12 +656,16 @@ The manifest lists 1185 members.
 | `Min(uint, uint)` <!-- M:System.Math.Min(System.UInt32,System.UInt32) --> | code and specifications | nothing | none |
 | `Min(ulong, ulong)` <!-- M:System.Math.Min(System.UInt64,System.UInt64) --> | code and specifications | nothing | none |
 | `Min(ushort, ushort)` <!-- M:System.Math.Min(System.UInt16,System.UInt16) --> | code and specifications | nothing | none |
+| `Pow(double, double)` <!-- M:System.Math.Pow(System.Double,System.Double) --> | code and specifications | nothing | none |
 | `Round(decimal)` <!-- M:System.Math.Round(System.Decimal) --> | code and specifications | nothing | none |
 | `Round(decimal, MidpointRounding)` <!-- M:System.Math.Round(System.Decimal,System.MidpointRounding) --> | code and specifications | `ArgumentException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The digits (0..28) and the MidpointRounding mode must be constants |
 | `Round(decimal, int)` <!-- M:System.Math.Round(System.Decimal,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The digits argument must be a constant in 0..28 |
 | `Round(decimal, int, MidpointRounding)` <!-- M:System.Math.Round(System.Decimal,System.Int32,System.MidpointRounding) --> | code and specifications | `ArgumentOutOfRangeException`: refused otherwise: the analyzer accepts only arguments that cannot throw this<br>`ArgumentException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The digits (0..28) and the MidpointRounding mode must be constants |
 | `Round(double)` <!-- M:System.Math.Round(System.Double) --> | code and specifications | nothing | none |
 | `Round(double, MidpointRounding)` <!-- M:System.Math.Round(System.Double,System.MidpointRounding) --> | code and specifications | `ArgumentException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The MidpointRounding mode must be a constant |
+| `Round(double, int)` <!-- M:System.Math.Round(System.Double,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The digits argument must be a constant in 0..15 |
+| `Round(double, int, MidpointRounding)` <!-- M:System.Math.Round(System.Double,System.Int32,System.MidpointRounding) --> | code and specifications | `ArgumentOutOfRangeException`: refused otherwise: the analyzer accepts only arguments that cannot throw this<br>`ArgumentException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The digits (0..15) and the MidpointRounding mode must be constants |
+| `ScaleB(double, int)` <!-- M:System.Math.ScaleB(System.Double,System.Int32) --> | code and specifications | nothing | none |
 | `Sign(decimal)` <!-- M:System.Math.Sign(System.Decimal) --> | code and specifications | nothing | none |
 | `Sign(double)` <!-- M:System.Math.Sign(System.Double) --> | code and specifications | `ArithmeticException`: the number must not be NaN | none |
 | `Sign(float)` <!-- M:System.Math.Sign(System.Single) --> | code and specifications | `ArithmeticException`: the number must not be NaN | none |
@@ -643,7 +674,11 @@ The manifest lists 1185 members.
 | `Sign(nint)` <!-- M:System.Math.Sign(System.IntPtr) --> | code and specifications | nothing | none |
 | `Sign(sbyte)` <!-- M:System.Math.Sign(System.SByte) --> | code and specifications | nothing | none |
 | `Sign(short)` <!-- M:System.Math.Sign(System.Int16) --> | code and specifications | nothing | none |
+| `Sin(double)` <!-- M:System.Math.Sin(System.Double) --> | code and specifications | nothing | none |
+| `Sinh(double)` <!-- M:System.Math.Sinh(System.Double) --> | code and specifications | nothing | none |
 | `Sqrt(double)` <!-- M:System.Math.Sqrt(System.Double) --> | code and specifications | nothing | none |
+| `Tan(double)` <!-- M:System.Math.Tan(System.Double) --> | code and specifications | nothing | none |
+| `Tanh(double)` <!-- M:System.Math.Tanh(System.Double) --> | code and specifications | nothing | none |
 | `Truncate(decimal)` <!-- M:System.Math.Truncate(System.Decimal) --> | code and specifications | nothing | none |
 | `Truncate(double)` <!-- M:System.Math.Truncate(System.Double) --> | code and specifications | nothing | none |
 
@@ -652,27 +687,39 @@ The manifest lists 1185 members.
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
 | `Abs(float)` <!-- M:System.MathF.Abs(System.Single) --> | code and specifications | nothing | none |
+| `Acos(float)` <!-- M:System.MathF.Acos(System.Single) --> | code and specifications | nothing | none |
+| `Asin(float)` <!-- M:System.MathF.Asin(System.Single) --> | code and specifications | nothing | none |
+| `Atan(float)` <!-- M:System.MathF.Atan(System.Single) --> | code and specifications | nothing | none |
+| `Atan2(float, float)` <!-- M:System.MathF.Atan2(System.Single,System.Single) --> | code and specifications | nothing | none |
+| `BitDecrement(float)` <!-- M:System.MathF.BitDecrement(System.Single) --> | code and specifications | nothing | none |
+| `BitIncrement(float)` <!-- M:System.MathF.BitIncrement(System.Single) --> | code and specifications | nothing | none |
+| `Cbrt(float)` <!-- M:System.MathF.Cbrt(System.Single) --> | code and specifications | nothing | none |
 | `Ceiling(float)` <!-- M:System.MathF.Ceiling(System.Single) --> | code and specifications | nothing | none |
+| `CopySign(float, float)` <!-- M:System.MathF.CopySign(System.Single,System.Single) --> | code and specifications | nothing | none |
+| `Cos(float)` <!-- M:System.MathF.Cos(System.Single) --> | code and specifications | nothing | none |
+| `Cosh(float)` <!-- M:System.MathF.Cosh(System.Single) --> | code and specifications | nothing | none |
+| `Exp(float)` <!-- M:System.MathF.Exp(System.Single) --> | code and specifications | nothing | none |
 | `Floor(float)` <!-- M:System.MathF.Floor(System.Single) --> | code and specifications | nothing | none |
 | `FusedMultiplyAdd(float, float, float)` <!-- M:System.MathF.FusedMultiplyAdd(System.Single,System.Single,System.Single) --> | code and specifications | nothing | none |
+| `ILogB(float)` <!-- M:System.MathF.ILogB(System.Single) --> | code and specifications | nothing | none |
+| `Log(float)` <!-- M:System.MathF.Log(System.Single) --> | code and specifications | nothing | none |
+| `Log10(float)` <!-- M:System.MathF.Log10(System.Single) --> | code and specifications | nothing | none |
+| `Log2(float)` <!-- M:System.MathF.Log2(System.Single) --> | code and specifications | nothing | none |
 | `Max(float, float)` <!-- M:System.MathF.Max(System.Single,System.Single) --> | code and specifications | nothing | none |
 | `Min(float, float)` <!-- M:System.MathF.Min(System.Single,System.Single) --> | code and specifications | nothing | none |
+| `Pow(float, float)` <!-- M:System.MathF.Pow(System.Single,System.Single) --> | code and specifications | nothing | none |
 | `Round(float)` <!-- M:System.MathF.Round(System.Single) --> | code and specifications | nothing | none |
 | `Round(float, MidpointRounding)` <!-- M:System.MathF.Round(System.Single,System.MidpointRounding) --> | code and specifications | `ArgumentException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The MidpointRounding mode must be a constant |
+| `Round(float, int)` <!-- M:System.MathF.Round(System.Single,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The digits argument must be a constant in 0..6 |
+| `Round(float, int, MidpointRounding)` <!-- M:System.MathF.Round(System.Single,System.Int32,System.MidpointRounding) --> | code and specifications | `ArgumentOutOfRangeException`: refused otherwise: the analyzer accepts only arguments that cannot throw this<br>`ArgumentException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The digits (0..6) and the MidpointRounding mode must be constants |
+| `ScaleB(float, int)` <!-- M:System.MathF.ScaleB(System.Single,System.Int32) --> | code and specifications | nothing | none |
 | `Sign(float)` <!-- M:System.MathF.Sign(System.Single) --> | code and specifications | `ArithmeticException`: the number must not be NaN | none |
+| `Sin(float)` <!-- M:System.MathF.Sin(System.Single) --> | code and specifications | nothing | none |
+| `Sinh(float)` <!-- M:System.MathF.Sinh(System.Single) --> | code and specifications | nothing | none |
 | `Sqrt(float)` <!-- M:System.MathF.Sqrt(System.Single) --> | code and specifications | nothing | none |
+| `Tan(float)` <!-- M:System.MathF.Tan(System.Single) --> | code and specifications | nothing | none |
+| `Tanh(float)` <!-- M:System.MathF.Tanh(System.Single) --> | code and specifications | nothing | none |
 | `Truncate(float)` <!-- M:System.MathF.Truncate(System.Single) --> | code and specifications | nothing | none |
-
-### MemoryExtensions
-
-| Member | Where | Can throw | Condition |
-| --- | --- | --- | --- |
-| `AsMemory(string)` <!-- M:System.MemoryExtensions.AsMemory(System.String) --> | code and specifications | nothing | none |
-| `AsMemory(string, int)` <!-- M:System.MemoryExtensions.AsMemory(System.String,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the index must be in range | none |
-| `AsMemory(string, int, int)` <!-- M:System.MemoryExtensions.AsMemory(System.String,System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the index must be in range | none |
-| `AsSpan(string)` <!-- M:System.MemoryExtensions.AsSpan(System.String) --> | code and specifications | nothing | none |
-| `AsSpan(string, int)` <!-- M:System.MemoryExtensions.AsSpan(System.String,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the index must be in range | none |
-| `AsSpan(string, int, int)` <!-- M:System.MemoryExtensions.AsSpan(System.String,System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the index must be in range | none |
 
 ### Nullable<T>
 
@@ -685,35 +732,6 @@ The manifest lists 1185 members.
 | `implicit operator T?(T)` <!-- M:System.Nullable`1.op_Implicit(`0)~System.Nullable{`0} --> | code and specifications | nothing | none |
 | `new Nullable<T>()` <!-- M:System.Nullable`1.#ctor --> | code and specifications | nothing | none |
 | `new Nullable<T>(T)` <!-- M:System.Nullable`1.#ctor(`0) --> | code and specifications | nothing | none |
-
-### Range
-
-| Member | Where | Can throw | Condition |
-| --- | --- | --- | --- |
-| `All` <!-- P:System.Range.All --> | code and specifications | nothing | none |
-| `End` <!-- P:System.Range.End --> | code and specifications | nothing | none |
-| `Equals(Range)` <!-- M:System.Range.Equals(System.Range) --> | code and specifications | nothing | none |
-| `Start` <!-- P:System.Range.Start --> | code and specifications | nothing | none |
-
-### ReadOnlyMemory<T>
-
-| Member | Where | Can throw | Condition |
-| --- | --- | --- | --- |
-| `IsEmpty` <!-- P:System.ReadOnlyMemory`1.IsEmpty --> | code and specifications | nothing | none |
-| `Length` <!-- P:System.ReadOnlyMemory`1.Length --> | code and specifications | nothing | none |
-| `Slice(int)` <!-- M:System.ReadOnlyMemory`1.Slice(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the index must be in range | none |
-| `Slice(int, int)` <!-- M:System.ReadOnlyMemory`1.Slice(System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the index must be in range | none |
-| `Span` <!-- P:System.ReadOnlyMemory`1.Span --> | code and specifications | nothing | none |
-
-### ReadOnlySpan<T>
-
-| Member | Where | Can throw | Condition |
-| --- | --- | --- | --- |
-| `IsEmpty` <!-- P:System.ReadOnlySpan`1.IsEmpty --> | code and specifications | nothing | none |
-| `Length` <!-- P:System.ReadOnlySpan`1.Length --> | code and specifications | nothing | none |
-| `Slice(int)` <!-- M:System.ReadOnlySpan`1.Slice(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the index must be in range | none |
-| `Slice(int, int)` <!-- M:System.ReadOnlySpan`1.Slice(System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the index must be in range | none |
-| `this[int]` <!-- P:System.ReadOnlySpan`1.Item(System.Int32) --> | code and specifications | `IndexOutOfRangeException`: the index must be in range | none |
 
 ### SByte
 
@@ -729,12 +747,25 @@ The manifest lists 1185 members.
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
 | `Abs(float)` <!-- M:System.Single.Abs(System.Single) --> | code and specifications | nothing | none |
+| `Acos(float)` <!-- M:System.Single.Acos(System.Single) --> | code and specifications | nothing | none |
+| `Asin(float)` <!-- M:System.Single.Asin(System.Single) --> | code and specifications | nothing | none |
+| `Atan(float)` <!-- M:System.Single.Atan(System.Single) --> | code and specifications | nothing | none |
+| `Atan2(float, float)` <!-- M:System.Single.Atan2(System.Single,System.Single) --> | code and specifications | nothing | none |
+| `BitDecrement(float)` <!-- M:System.Single.BitDecrement(System.Single) --> | code and specifications | nothing | none |
+| `BitIncrement(float)` <!-- M:System.Single.BitIncrement(System.Single) --> | code and specifications | nothing | none |
+| `Cbrt(float)` <!-- M:System.Single.Cbrt(System.Single) --> | code and specifications | nothing | none |
 | `Ceiling(float)` <!-- M:System.Single.Ceiling(System.Single) --> | code and specifications | nothing | none |
 | `Clamp(float, float, float)` <!-- M:System.Single.Clamp(System.Single,System.Single,System.Single) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
 | `CompareTo(float)` <!-- M:System.Single.CompareTo(System.Single) --> | code and specifications | nothing | none |
+| `CopySign(float, float)` <!-- M:System.Single.CopySign(System.Single,System.Single) --> | code and specifications | nothing | none |
+| `Cos(float)` <!-- M:System.Single.Cos(System.Single) --> | code and specifications | nothing | none |
+| `Cosh(float)` <!-- M:System.Single.Cosh(System.Single) --> | code and specifications | nothing | none |
 | `Equals(float)` <!-- M:System.Single.Equals(System.Single) --> | code and specifications | nothing | none |
+| `Exp(float)` <!-- M:System.Single.Exp(System.Single) --> | code and specifications | nothing | none |
 | `Floor(float)` <!-- M:System.Single.Floor(System.Single) --> | code and specifications | nothing | none |
 | `FusedMultiplyAdd(float, float, float)` <!-- M:System.Single.FusedMultiplyAdd(System.Single,System.Single,System.Single) --> | code and specifications | nothing | none |
+| `Hypot(float, float)` <!-- M:System.Single.Hypot(System.Single,System.Single) --> | code and specifications | nothing | none |
+| `ILogB(float)` <!-- M:System.Single.ILogB(System.Single) --> | code and specifications | nothing | none |
 | `IsFinite(float)` <!-- M:System.Single.IsFinite(System.Single) --> | code and specifications | nothing | none |
 | `IsInfinity(float)` <!-- M:System.Single.IsInfinity(System.Single) --> | code and specifications | nothing | none |
 | `IsNaN(float)` <!-- M:System.Single.IsNaN(System.Single) --> | code and specifications | nothing | none |
@@ -743,12 +774,25 @@ The manifest lists 1185 members.
 | `IsNormal(float)` <!-- M:System.Single.IsNormal(System.Single) --> | code and specifications | nothing | none |
 | `IsPositiveInfinity(float)` <!-- M:System.Single.IsPositiveInfinity(System.Single) --> | code and specifications | nothing | none |
 | `IsSubnormal(float)` <!-- M:System.Single.IsSubnormal(System.Single) --> | code and specifications | nothing | none |
+| `Log(float)` <!-- M:System.Single.Log(System.Single) --> | code and specifications | nothing | none |
+| `Log10(float)` <!-- M:System.Single.Log10(System.Single) --> | code and specifications | nothing | none |
+| `Log2(float)` <!-- M:System.Single.Log2(System.Single) --> | code and specifications | nothing | none |
 | `Max(float, float)` <!-- M:System.Single.Max(System.Single,System.Single) --> | code and specifications | nothing | none |
+| `MaxNumber(float, float)` <!-- M:System.Single.MaxNumber(System.Single,System.Single) --> | code and specifications | nothing | none |
 | `Min(float, float)` <!-- M:System.Single.Min(System.Single,System.Single) --> | code and specifications | nothing | none |
+| `MinNumber(float, float)` <!-- M:System.Single.MinNumber(System.Single,System.Single) --> | code and specifications | nothing | none |
+| `Pow(float, float)` <!-- M:System.Single.Pow(System.Single,System.Single) --> | code and specifications | nothing | none |
 | `Round(float)` <!-- M:System.Single.Round(System.Single) --> | code and specifications | nothing | none |
 | `Round(float, MidpointRounding)` <!-- M:System.Single.Round(System.Single,System.MidpointRounding) --> | code and specifications | `ArgumentException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The MidpointRounding mode must be a constant |
+| `Round(float, int)` <!-- M:System.Single.Round(System.Single,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The digits argument must be a constant in 0..6 |
+| `Round(float, int, MidpointRounding)` <!-- M:System.Single.Round(System.Single,System.Int32,System.MidpointRounding) --> | code and specifications | `ArgumentOutOfRangeException`: refused otherwise: the analyzer accepts only arguments that cannot throw this<br>`ArgumentException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The digits (0..6) and the MidpointRounding mode must be constants |
+| `ScaleB(float, int)` <!-- M:System.Single.ScaleB(System.Single,System.Int32) --> | code and specifications | nothing | none |
 | `Sign(float)` <!-- M:System.Single.Sign(System.Single) --> | code and specifications | `ArithmeticException`: the number must not be NaN | none |
+| `Sin(float)` <!-- M:System.Single.Sin(System.Single) --> | code and specifications | nothing | none |
+| `Sinh(float)` <!-- M:System.Single.Sinh(System.Single) --> | code and specifications | nothing | none |
 | `Sqrt(float)` <!-- M:System.Single.Sqrt(System.Single) --> | code and specifications | nothing | none |
+| `Tan(float)` <!-- M:System.Single.Tan(System.Single) --> | code and specifications | nothing | none |
+| `Tanh(float)` <!-- M:System.Single.Tanh(System.Single) --> | code and specifications | nothing | none |
 | `Truncate(float)` <!-- M:System.Single.Truncate(System.Single) --> | code and specifications | nothing | none |
 | `new Single()` <!-- M:System.Single.#ctor --> | code and specifications | nothing | none |
 | `operator !=(float, float)` <!-- M:System.Single.op_Inequality(System.Single,System.Single) --> | code and specifications | nothing | none |
@@ -1235,8 +1279,6 @@ The manifest lists 1185 members.
 | `Add(T)` <!-- M:System.Collections.Immutable.ImmutableArray`1.Add(`0) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
 | `AddRange(IEnumerable<T>)` <!-- M:System.Collections.Immutable.ImmutableArray`1.AddRange(System.Collections.Generic.IEnumerable{`0}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue>, or a LINQ query over one |
 | `AddRange(ImmutableArray<T>)` <!-- M:System.Collections.Immutable.ImmutableArray`1.AddRange(System.Collections.Immutable.ImmutableArray{`0}) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one<br>`NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
-| `AsMemory()` <!-- M:System.Collections.Immutable.ImmutableArray`1.AsMemory --> | code and specifications | nothing | none |
-| `AsSpan()` <!-- M:System.Collections.Immutable.ImmutableArray`1.AsSpan --> | code and specifications | nothing | none |
 | `Clear()` <!-- M:System.Collections.Immutable.ImmutableArray`1.Clear --> | code and specifications | nothing | none |
 | `Contains(T)` <!-- M:System.Collections.Immutable.ImmutableArray`1.Contains(`0) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
 | `Empty` <!-- F:System.Collections.Immutable.ImmutableArray`1.Empty --> | code and specifications | nothing | none |

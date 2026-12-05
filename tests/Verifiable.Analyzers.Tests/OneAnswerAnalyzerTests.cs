@@ -99,6 +99,34 @@ public sealed class OneAnswerAnalyzerTests
         Assert.Contains("Rates.Opaque", d.GetMessage());
     }
 
+    [Fact]
+    public async Task OptionOn_ACollectionResultIsComparedByItsItems()
+    {
+        // #202: two lists with the same items are one answer; a list whose second item is free is two.
+        const string lists = """
+            using System.Collections.Immutable;
+            using Verifiable.Contracts;
+            [Verifiable] public static class Lists
+            {
+                public static ImmutableList<int> Pair(int a)
+                {
+                    Spec.Ensures<ImmutableList<int>>(r => r.Count == 2 && r[0] == a && r[1] == a, "Twice a.");
+                    return ImmutableList.Create(a, a);
+                }
+
+                public static ImmutableArray<int> Loose(int a)
+                {
+                    Spec.Ensures<ImmutableArray<int>>(r => !r.IsDefault && r.Length == 2 && r[0] == a, "Starts with a.");
+                    return ImmutableArray.Create(a, a);
+                }
+            }
+            """;
+        var diagnostics = await RunAsync(lists, "true");
+        var open = Assert.Single(diagnostics, d => d.Id == "VER410");
+        Assert.Contains("Lists.Loose", open.GetMessage());
+        Assert.DoesNotContain(diagnostics, d => d.Id is "VER410" or "VER411" && d.GetMessage().Contains("Lists.Pair"));
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("false")]
