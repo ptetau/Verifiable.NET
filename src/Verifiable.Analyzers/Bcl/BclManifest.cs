@@ -142,6 +142,8 @@ internal enum BclModel
     StructEquality,
     /// <summary><c>&lt;</c>, <c>&lt;=</c>, <c>&gt;</c>, <c>&gt;=</c> of <c>Guid</c> and <c>TimeOnly</c> (<c>LowerBinaryOperator</c>).</summary>
     StructOrdering,
+    /// <summary><c>EqualityComparer&lt;T&gt;.Default.Equals(a, b)</c> where the <c>Equals</c> of <c>T</c> (resolved in expanded generic code) is modelled (<c>LowerDefaultEqualityMember</c>, <c>Smt/CfgSsaLowerer.GenericEquality.cs</c>, #228).</summary>
+    DefaultEquality,
 
     // ---- calendar types
     /// <summary>The constructors of <c>DateOnly</c>, <c>DateTime</c>, <c>DateTimeOffset</c> and <c>TimeSpan</c> (<c>TryLowerCalendarObjectCreation</c>).</summary>
