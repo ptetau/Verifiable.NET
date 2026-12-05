@@ -403,7 +403,9 @@ internal static class BclMemberProbe
                 invoke.Parameters.All(q => q.RefKind == RefKind.None) && p.RefKind == RefKind.None)
             {
                 var ps = string.Join(", ", invoke.Parameters.Select(_ => "_"));
-                return invoke.ReturnsVoid ? $"static ({ps}) => {{ }}" : $"static ({ps}) => default";
+                // Cast to the parameter's delegate type, so the call binds to this overload and not to a better one (#202:
+                // Sum(x => default) would otherwise bind to Sum(Func<T, int>) for every Sum(Func<T, ...>)).
+                return invoke.ReturnsVoid ? $"({Show(del)})(static ({ps}) => {{ }})" : $"({Show(del)})(static ({ps}) => default)";
             }
 
             if (constants && p.RefKind == RefKind.None && Literal(p.Type) is { } lit)

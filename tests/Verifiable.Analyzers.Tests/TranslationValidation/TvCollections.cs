@@ -91,6 +91,76 @@ public sealed record TvCollOp(TvCollKind Of, TvColl Source, string Op, Immutable
     public override int GetHashCode() => HashCode.Combine(Of, Source, Op, Args.Length);
 }
 
+/// <summary><c>src.AddRange(items)</c>: an array or a list, with the items of an array or a list (#202).</summary>
+public sealed record TvCollAddRange(TvCollKind Of, TvColl Source, TvColl Items) : TvColl(Of)
+{
+    public override string Render() => $"{Source.Render()}.AddRange({Items.Render()})";
+}
+
+/// <summary><c>src.ToImmutableArray()</c>, <c>src.ToImmutableList()</c>, <c>ImmutableArray.CreateRange(src)</c> or <c>ImmutableList.CreateRange(src)</c> (#202).</summary>
+public sealed record TvCollConvert(TvCollKind Of, TvColl Source, bool ViaCreateRange) : TvColl(Of)
+{
+    public override string Render() =>
+        ViaCreateRange
+            ? $"{TvCollSyntax.Factory(Of)}.CreateRange({Source.Render()})"
+            : $"{Source.Render()}.{(Of == TvCollKind.Array ? "ToImmutableArray" : "ToImmutableList")}()";
+}
+
+/// <summary><c>a.Union(b)</c> and the rest of the set algebra on two sets, or <c>d.SetItems(e)</c> on two dictionaries (#202).</summary>
+public sealed record TvCollBulk(TvCollKind Of, TvColl Source, string Op, TvColl Other) : TvColl(Of)
+{
+    public override string Render() => $"{Source.Render()}.{Op}({Other.Render()})";
+}
+
+/// <summary><c>a.IsSubsetOf(b)</c> and the other set comparisons on two sets (#202).</summary>
+public sealed record TvSetCompare(TvColl Source, string Op, TvColl Other) : TvBool
+{
+    public override string Render(TvType t) => $"{Source.Render()}.{Op}({Other.Render()})";
+}
+
+/// <summary><c>(d.TryGetValue(k, out var v) ? v : -9)</c> (#202).</summary>
+public sealed record TvDictTryGet(TvColl Source, TvExpr Key, string Name) : TvExpr
+{
+    public override string Render(TvType t) => $"({Source.Render()}.TryGetValue({Key.Render(t)}, out var {Name}) ? {Name} : (-9))";
+}
+
+/// <summary>
+/// A stack or a queue built from <c>Empty</c> by <c>Push</c>/<c>Pop</c> (<c>Enqueue</c>/<c>Dequeue</c>), then read: <c>Peek()</c>, or
+/// <c>IsEmpty</c> as 1 or 0 (#202). A pop of an empty one throws.
+/// </summary>
+public sealed record TvStackQueue(bool Queue, ImmutableArray<TvExpr?> Pushes, bool ReadEmpty) : TvExpr
+{
+    public override string Render(TvType t)
+    {
+        var sb = new StringBuilder(Queue ? "ImmutableQueue<int>.Empty" : "ImmutableStack<int>.Empty");
+        foreach (var p in Pushes)
+        {
+            sb.Append(p is null ? (Queue ? ".Dequeue()" : ".Pop()") : $".{(Queue ? "Enqueue" : "Push")}({p.Render(t)})");
+        }
+
+        return ReadEmpty ? $"({sb}.IsEmpty ? 1 : 0)" : $"{sb}.Peek()";
+    }
+
+    public bool Equals(TvStackQueue? other) => other is not null && Queue == other.Queue && ReadEmpty == other.ReadEmpty && Pushes.SequenceEqual(other.Pushes);
+    public override int GetHashCode() => HashCode.Combine(Queue, ReadEmpty, Pushes.Length);
+}
+
+/// <summary>An <c>ImmutableSortedSet&lt;int&gt;</c> built from <c>Empty</c> by <c>Add</c> and <c>Remove</c>, then <c>Min</c>, <c>Max</c> or <c>Count</c> (#202).</summary>
+public sealed record TvSortedSet(ImmutableArray<(bool Add, TvExpr Item)> Steps, string Terminal) : TvExpr
+{
+    public override string Render(TvType t) =>
+        "ImmutableSortedSet<int>.Empty" + string.Concat(Steps.Select(s => $".{(s.Add ? "Add" : "Remove")}({s.Item.Render(t)})")) + "." + Terminal;
+
+    public bool Equals(TvSortedSet? other) => other is not null && Terminal == other.Terminal && Steps.SequenceEqual(other.Steps);
+    public override int GetHashCode() => HashCode.Combine(Terminal, Steps.Length);
+}
+
+/// <summary><c>c.IndexOf(a)</c> or <c>c.LastIndexOf(a)</c> on an array or a list (#202).</summary>
+public sealed record TvCollSearch(TvColl Source, string Op, TvExpr Item) : TvExpr
+{
+    public override string Render(TvType t) => $"{Source.Render()}.{Op}({Item.Render(t)})";
+}
+
 public sealed record TvCollCond(TvCollKind Of, TvBool Condition, TvColl Then, TvColl Else) : TvColl(Of)
 {
     public override string Render() => $"({Condition.Render(TvType.Int)} ? {Then.Render()} : {Else.Render()})";
@@ -113,11 +183,18 @@ public sealed record TvLinqStep(string Name, string Op, TvExpr Operand)
 {
     public string Lambda() => Op == "id" ? "v => v" : $"v => v {Op} {Operand.Render(TvType.Int)}";
 
-    public string Render() => $"{Name}({Lambda()})";
+    /// <summary>A step with a lambda (<c>Where</c>, <c>Select</c>), with a value (<c>Take(k)</c>, <c>Append(a)</c>, #202), or with none (<c>Reverse()</c>).</summary>
+    public string Render() =>
+        Op switch
+        {
+            "value" => $"{Name}({Operand.Render(TvType.Int)})",
+            "none" => $"{Name}()",
+            _ => $"{Name}({Lambda()})"
+        };
 }
 
 /// <summary>A LINQ query over a list, array or set, ending in <c>Count</c>, <c>Any</c> or <c>All</c>, with or without a predicate.</summary>
-public sealed record TvQuery(TvColl Source, ImmutableArray<TvLinqStep> Steps, string Terminal, TvLinqStep? Predicate)
+public sealed record TvQuery(TvColl Source, ImmutableArray<TvLinqStep> Steps, string Terminal, TvLinqStep? Predicate, TvExpr? Index = null)
 {
     public string Render()
     {
@@ -127,12 +204,13 @@ public sealed record TvQuery(TvColl Source, ImmutableArray<TvLinqStep> Steps, st
             sb.Append('.').Append(s.Render());
         }
 
-        sb.Append('.').Append(Terminal).Append('(').Append(Predicate?.Lambda() ?? "").Append(')');
+        sb.Append('.').Append(Terminal).Append('(').Append(Index?.Render(TvType.Int) ?? Predicate?.Lambda() ?? "").Append(')');
         return sb.ToString();
     }
 
     public bool Equals(TvQuery? other) =>
-        other is not null && Source == other.Source && Steps.SequenceEqual(other.Steps) && Terminal == other.Terminal && Predicate == other.Predicate;
+        other is not null && Source == other.Source && Steps.SequenceEqual(other.Steps) && Terminal == other.Terminal && Predicate == other.Predicate &&
+        Index == other.Index;
 
     public override int GetHashCode() => HashCode.Combine(Source, Steps.Length, Terminal);
 }
@@ -273,8 +351,24 @@ public sealed record TvCollArg(TvCollShape Shape, ImmutableArray<int> Keys, Immu
             });
         }
 
+        // The count of a set or dictionary does not tell the model which other keys are absent, so the keys a program can
+        // look up (small values) are pinned absent too (#202: TryGetValue and the set algebra read them).
+        if (p.Kind is TvCollKind.Set or TvCollKind.Dict)
+        {
+            for (var k = AbsentFrom; k <= AbsentTo; k++)
+            {
+                if (!Keys.Contains(k))
+                {
+                    parts.Add($"!{p.Name}.{(p.Kind == TvCollKind.Set ? "Contains" : "ContainsKey")}({Lit(k)})");
+                }
+            }
+        }
+
         return string.Join(" && ", parts);
     }
+
+    private const int AbsentFrom = -6;
+    private const int AbsentTo = 12;
 
     private static string Lit(int v) => v < 0 ? $"({v.ToString(CultureInfo.InvariantCulture)})" : v.ToString(CultureInfo.InvariantCulture);
 

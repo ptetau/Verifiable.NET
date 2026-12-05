@@ -33,6 +33,7 @@ internal static class BclTrust
     internal const string BoxedArgumentGate = "the argument must be a value of the same type or of another known type, or null, not one typed object";
     internal const string StructReceiverGate = "the receiver must be a value of a struct type (the lowerer follows its structural equality, or refuses it)";
     internal const string GroupsConsumedGate = "the groups must be consumed at once by Any or All";
+    internal const string CollectionArgumentGate = "a collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue>, or a LINQ query over one";
     internal const string InvariantParseGate = "the provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer, and the out argument a local variable or discard";
     internal const string InvariantCultureDocId = "P:System.Globalization.CultureInfo.InvariantCulture";
 
@@ -41,6 +42,7 @@ internal static class BclTrust
     [
         OrdinalGate, RegexConstantsGate, RegexReceiverGate, WrittenOutGate, DigitsGate, DateConstantsGate, DateTimeConstantsGate,
         OffsetGate, CountGate, GroupsConsumedGate, DigitsAndModeGate, ModeGate, OutLocalGate, DefaultOperandGate, BoxedArgumentGate, StructReceiverGate,
+        CollectionArgumentGate,
         InvariantParseGate,
     ];
 
@@ -164,6 +166,11 @@ internal static class BclTrust
             case GroupsConsumedGate:
                 return site is IInvocationOperation groupBy && IsSourceOfAnyOrAll(groupBy);
 
+            case CollectionArgumentGate:
+                // Every argument taken as an IEnumerable<T>, IImmutableList<T> or IImmutableDictionary<K, V> is one of the immutable
+                // collections the model holds (#202); the lowerer refuses (VER101) a kind the member does not take.
+                return site is IInvocationOperation withCollection &&
+                       withCollection.Arguments.Where(a => a.Parameter is { } p && IsCollectionInterface(p.Type)).All(a => IsModelledCollectionArgument(SkipConversions(a.Value)));
             case InvariantParseGate:
                 // TryParse(s, [NumberStyles.Integer,] CultureInfo.InvariantCulture, out x) (#201).
                 return site is IInvocationOperation parse && parse.Arguments.All(a => a.Parameter is null || a.Parameter.Ordinal == 0 ||
@@ -176,6 +183,20 @@ internal static class BclTrust
         }
     }
 
+    private static bool IsCollectionInterface(ITypeSymbol type) =>
+        type.OriginalDefinition.ToDisplayString() is "System.Collections.Generic.IEnumerable<T>" or "System.Collections.Immutable.IImmutableList<T>" or
+            "System.Collections.Immutable.IImmutableDictionary<TKey, TValue>";
+
+    /// <summary>An immutable collection the model holds, or a LINQ query the manifest lists (made into a sequence, #202).</summary>
+    private static bool IsModelledCollectionArgument(IOperation value) =>
+        IsModelledCollection(value.Type) ||
+        value is IInvocationOperation query &&
+        query.TargetMethod.ContainingType?.OriginalDefinition.ToDisplayString() is "System.Linq.Enumerable" or "System.Linq.ImmutableArrayExtensions" &&
+        BclManifest.Find(query.TargetMethod) is not null;
+
+    private static bool IsModelledCollection(ITypeSymbol? type) =>
+        type?.OriginalDefinition.ToDisplayString() is "System.Collections.Immutable.ImmutableArray<T>" or "System.Collections.Immutable.ImmutableList<T>" or
+            "System.Collections.Immutable.ImmutableHashSet<T>" or "System.Collections.Immutable.ImmutableDictionary<TKey, TValue>";
     /// <summary>
     /// <c>CultureInfo.InvariantCulture</c> read as the provider of a <c>TryParse</c> whose gate holds (#201). It is not a member
     /// the model reads: the parse model checks it is this property and does not lower it, so it is part of the call's gate,
