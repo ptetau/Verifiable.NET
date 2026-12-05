@@ -64,6 +64,10 @@ internal static class RuleCatalog
             "Some values stand for work that must happen exactly once, such as a command that must reach the database. Dropping or reusing one loses or repeats that work.",
             "Consume every [MustConsume] value exactly once on every path, or pass it to a method marked [ConsumesObligation].",
             null, null),
+        ["VER008"] = new(
+            "Unverified code that calls verified preconditions directly or constructs [Invariant] records bypasses compile-time checks, so invalid external input can corrupt domain state.",
+            "Route external calls through a generated [InboundPort] wrapper (`*Port`) or validate payloads with `*Gate.TryMarshal(...)`.",
+            null, null),
         ["VER101"] = new(
             "A contract the prover cannot translate would be silently ignored, so it is reported instead.",
             "Rewrite the contract with supported pure expressions, move a misplaced Spec.Requires to the top of the method, or split it into helpers.",
