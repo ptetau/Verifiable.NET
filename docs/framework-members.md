@@ -16,7 +16,7 @@ This file is generated from the manifest (`src/Verifiable.Analyzers/Bcl/BclManif
 VERIFIABLE_UPDATE_SNAPSHOTS=1 dotnet test tests/Verifiable.Analyzers.Tests -c Release --filter FullyQualifiedName~BclDocsTests
 ```
 
-The manifest lists 1252 members.
+The manifest lists 1283 members.
 
 ## System
 
@@ -407,6 +407,20 @@ The manifest lists 1252 members.
 | --- | --- | --- | --- |
 | `Equals(T)` <!-- M:System.IEquatable`1.Equals(`0) --> | code and specifications | nothing | none |
 
+### Index
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `End` <!-- P:System.Index.End --> | code and specifications | nothing | none |
+| `Equals(Index)` <!-- M:System.Index.Equals(System.Index) --> | code and specifications | nothing | none |
+| `FromEnd(int)` <!-- M:System.Index.FromEnd(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the call's requirements must hold | none |
+| `FromStart(int)` <!-- M:System.Index.FromStart(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the call's requirements must hold | none |
+| `GetOffset(int)` <!-- M:System.Index.GetOffset(System.Int32) --> | code and specifications | nothing | none |
+| `IsFromEnd` <!-- P:System.Index.IsFromEnd --> | code and specifications | nothing | none |
+| `Start` <!-- P:System.Index.Start --> | code and specifications | nothing | none |
+| `Value` <!-- P:System.Index.Value --> | code and specifications | nothing | none |
+| `implicit operator Index(int)` <!-- M:System.Index.op_Implicit(System.Int32)~System.Index --> | code and specifications | `ArgumentOutOfRangeException`: the call's requirements must hold | none |
+
 ### Int128
 
 | Member | Where | Can throw | Condition |
@@ -721,6 +735,17 @@ The manifest lists 1252 members.
 | `Tanh(float)` <!-- M:System.MathF.Tanh(System.Single) --> | code and specifications | nothing | none |
 | `Truncate(float)` <!-- M:System.MathF.Truncate(System.Single) --> | code and specifications | nothing | none |
 
+### MemoryExtensions
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `AsMemory(string)` <!-- M:System.MemoryExtensions.AsMemory(System.String) --> | code and specifications | nothing | none |
+| `AsMemory(string, int)` <!-- M:System.MemoryExtensions.AsMemory(System.String,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the index must be in range | none |
+| `AsMemory(string, int, int)` <!-- M:System.MemoryExtensions.AsMemory(System.String,System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the index must be in range | none |
+| `AsSpan(string)` <!-- M:System.MemoryExtensions.AsSpan(System.String) --> | code and specifications | nothing | none |
+| `AsSpan(string, int)` <!-- M:System.MemoryExtensions.AsSpan(System.String,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the index must be in range | none |
+| `AsSpan(string, int, int)` <!-- M:System.MemoryExtensions.AsSpan(System.String,System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the index must be in range | none |
+
 ### Nullable<T>
 
 | Member | Where | Can throw | Condition |
@@ -732,6 +757,35 @@ The manifest lists 1252 members.
 | `implicit operator T?(T)` <!-- M:System.Nullable`1.op_Implicit(`0)~System.Nullable{`0} --> | code and specifications | nothing | none |
 | `new Nullable<T>()` <!-- M:System.Nullable`1.#ctor --> | code and specifications | nothing | none |
 | `new Nullable<T>(T)` <!-- M:System.Nullable`1.#ctor(`0) --> | code and specifications | nothing | none |
+
+### Range
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `All` <!-- P:System.Range.All --> | code and specifications | nothing | none |
+| `End` <!-- P:System.Range.End --> | code and specifications | nothing | none |
+| `Equals(Range)` <!-- M:System.Range.Equals(System.Range) --> | code and specifications | nothing | none |
+| `Start` <!-- P:System.Range.Start --> | code and specifications | nothing | none |
+
+### ReadOnlyMemory<T>
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `IsEmpty` <!-- P:System.ReadOnlyMemory`1.IsEmpty --> | code and specifications | nothing | none |
+| `Length` <!-- P:System.ReadOnlyMemory`1.Length --> | code and specifications | nothing | none |
+| `Slice(int)` <!-- M:System.ReadOnlyMemory`1.Slice(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the index must be in range | none |
+| `Slice(int, int)` <!-- M:System.ReadOnlyMemory`1.Slice(System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the index must be in range | none |
+| `Span` <!-- P:System.ReadOnlyMemory`1.Span --> | code and specifications | nothing | none |
+
+### ReadOnlySpan<T>
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `IsEmpty` <!-- P:System.ReadOnlySpan`1.IsEmpty --> | code and specifications | nothing | none |
+| `Length` <!-- P:System.ReadOnlySpan`1.Length --> | code and specifications | nothing | none |
+| `Slice(int)` <!-- M:System.ReadOnlySpan`1.Slice(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the index must be in range | none |
+| `Slice(int, int)` <!-- M:System.ReadOnlySpan`1.Slice(System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the index must be in range | none |
+| `this[int]` <!-- P:System.ReadOnlySpan`1.Item(System.Int32) --> | code and specifications | `IndexOutOfRangeException`: the index must be in range | none |
 
 ### SByte
 
@@ -1279,6 +1333,8 @@ The manifest lists 1252 members.
 | `Add(T)` <!-- M:System.Collections.Immutable.ImmutableArray`1.Add(`0) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
 | `AddRange(IEnumerable<T>)` <!-- M:System.Collections.Immutable.ImmutableArray`1.AddRange(System.Collections.Generic.IEnumerable{`0}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue>, or a LINQ query over one |
 | `AddRange(ImmutableArray<T>)` <!-- M:System.Collections.Immutable.ImmutableArray`1.AddRange(System.Collections.Immutable.ImmutableArray{`0}) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one<br>`NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
+| `AsMemory()` <!-- M:System.Collections.Immutable.ImmutableArray`1.AsMemory --> | code and specifications | nothing | none |
+| `AsSpan()` <!-- M:System.Collections.Immutable.ImmutableArray`1.AsSpan --> | code and specifications | nothing | none |
 | `Clear()` <!-- M:System.Collections.Immutable.ImmutableArray`1.Clear --> | code and specifications | nothing | none |
 | `Contains(T)` <!-- M:System.Collections.Immutable.ImmutableArray`1.Contains(`0) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
 | `Empty` <!-- F:System.Collections.Immutable.ImmutableArray`1.Empty --> | code and specifications | nothing | none |
