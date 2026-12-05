@@ -212,6 +212,26 @@ internal static class VerifiableSymbolHelpers
         }
     }
 
+    /// <summary>
+    /// A <c>[Ghost]</c> lemma (#203): a static void method of a <c>[Verifiable]</c> type, proved where it is declared, whose
+    /// postconditions a call assumes once its preconditions hold. Called from code it must also be
+    /// <c>[Conditional("VERIFIABLE_SPEC")]</c> (<paramref name="strippedAtRunTime"/>), so the compiler removes the call.
+    /// </summary>
+    public static bool IsGhostLemma(IMethodSymbol method, bool strippedAtRunTime)
+    {
+        method = method.ReducedFrom ?? method;
+        if (method is not { MethodKind: MethodKind.Ordinary, IsStatic: true, ReturnsVoid: true, IsGenericMethod: false } ||
+            !HasAttribute(method, GhostAttr) || GetScope(method) != VerificationScope.Verifiable ||
+            method.Parameters.Any(p => p.RefKind != RefKind.None))
+        {
+            return false;
+        }
+
+        return !strippedAtRunTime || method.GetAttributes().Any(a =>
+            a.AttributeClass?.ToDisplayString() == "System.Diagnostics.ConditionalAttribute" &&
+            a.ConstructorArguments.Length == 1 && a.ConstructorArguments[0].Value is "VERIFIABLE_SPEC");
+    }
+
     public static VerificationScope GetScope(ISymbol symbol)
     {
         for (var cur = symbol; cur is not null; cur = cur.ContainingSymbol)

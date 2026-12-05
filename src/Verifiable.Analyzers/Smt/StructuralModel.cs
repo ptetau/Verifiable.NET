@@ -104,7 +104,7 @@ internal sealed class StructuralVerdict
     /// <summary>A property subpattern: read from a stored field of a modelled composite.</summary>
     public OperationVerdict PropertyMatch => _propertyMatch ??= _model.ComputePropertyMatch(Type);
 
-    /// <summary>A positional pattern <c>x is (a, b)</c>: modelled only on tuples; a record's <c>Deconstruct</c> is not run by a pattern (B3 may change that).</summary>
+    /// <summary>A positional pattern <c>x is (a, b)</c>: a tuple's items, or a record's own compiler-written <c>Deconstruct</c> (as <see cref="Deconstruct"/>).</summary>
     public OperationVerdict PositionalMatch => _positionalMatch ??= _model.ComputePositionalMatch(Type);
 
     /// <summary><c>x is T</c> where the subject has the static type <see cref="Type"/> itself.</summary>
@@ -180,6 +180,10 @@ internal sealed class StructuralModel
     public string? EqualityReason(ITypeSymbol type, bool viaOperator)
     {
         type = UnwrapNullable(type);
+        if (type is ITypeParameterSymbol typeParameter)
+        {
+            return TypeParameterEqualityReason(typeParameter);
+        }
         if (EqualityNeedsNoRules(type) || type is not INamedTypeSymbol named)
         {
             return null;
@@ -190,7 +194,7 @@ internal sealed class StructuralModel
 
     private static bool EqualityNeedsNoRules(ITypeSymbol type) =>
         type.SpecialType != SpecialType.None ||
-        type.TypeKind is TypeKind.Enum or TypeKind.TypeParameter or TypeKind.Array or TypeKind.Dynamic or TypeKind.Pointer or
+        type.TypeKind is TypeKind.Enum or TypeKind.Array or TypeKind.Dynamic or TypeKind.Pointer or
             TypeKind.FunctionPointer or TypeKind.Error ||
         CalendarArithmetic.Classify(type) != CalendarTypeKind.None;
 
@@ -199,6 +203,15 @@ internal sealed class StructuralModel
         var reason = ComputeEqualityReason(type, viaOperator, null, out var runsVerifiedUserCode);
         return reason is null ? OperationVerdict.Modelled : OperationVerdict.Refused(reason, conditional: runsVerifiedUserCode);
     }
+
+    /// <summary>
+    /// The refusal for equality on a value of a type parameter (#203): C# compares it with the <c>Equals</c> of whatever
+    /// type argument it has (by reference, by a hand-written <c>Equals</c> that may not even be reflexive), which generic
+    /// code cannot know, so a field, a tuple element or an item of a type parameter is never compared by the model.
+    /// </summary>
+    internal static string TypeParameterEqualityReason(ITypeParameterSymbol typeParameter) =>
+        $"'{typeParameter.Name}' is a type parameter, so its values are compared by the Equals of the type argument, which is not known here; " +
+        "compare in non-generic code, or compare the fields of a concrete type";
 
     /// <summary>The refusal for a type whose values C# compares by reference, which the model does not hold.</summary>
     internal static string ByReferenceReason(ITypeSymbol type) =>
@@ -211,6 +224,10 @@ internal sealed class StructuralModel
     {
         runsVerifiedUserCode = false;
         type = UnwrapNullable(type);
+        if (type is ITypeParameterSymbol typeParameter)
+        {
+            return TypeParameterEqualityReason(typeParameter);
+        }
         if (EqualityNeedsNoRules(type) || type is not INamedTypeSymbol named)
         {
             return null;
@@ -534,7 +551,7 @@ internal sealed class StructuralModel
 
     // ----- Patterns and deconstruction -------------------------------------------------------------------------------
 
-    /// <summary>The refusal text for a positional pattern on anything but a tuple (the lowerer prefixes the pattern).</summary>
+    /// <summary>The refusal text for a positional pattern on something with no <c>Deconstruct</c> and no tuple (the lowerer prefixes the pattern).</summary>
     internal const string PositionalTupleOnlyReason = "only tuple patterns are supported.";
 
     /// <summary>
@@ -606,10 +623,15 @@ internal sealed class StructuralModel
             ? OperationVerdict.Refused($"Member of '{type.Name}' cannot be read in a property pattern: its type is unknown.")
             : OperationVerdict.Modelled;
 
+    /// <summary>
+    /// A positional pattern <c>x is (a, b)</c>: a tuple's items, or what the record's compiler-written <c>Deconstruct</c>
+    /// gives (#203), behind the same gate as deconstruction. Which <c>Deconstruct</c> the compiler bound is the call site's
+    /// to check, as for <c>var (a, b) = x</c>.
+    /// </summary>
     internal OperationVerdict ComputePositionalMatch(INamedTypeSymbol type) =>
-        type.IsTupleType && _types.TryGetComposite(type, out _)
-            ? OperationVerdict.Modelled
-            : OperationVerdict.Refused(PositionalTupleOnlyReason);
+        type.IsTupleType
+            ? (_types.TryGetComposite(type, out _) ? OperationVerdict.Modelled : OperationVerdict.Refused(PositionalTupleOnlyReason))
+            : Classify(type).Deconstruct;
 
     /// <summary>
     /// <c>x is T</c> where the subject has the static type <paramref name="type"/>. A value of the subject's own type is

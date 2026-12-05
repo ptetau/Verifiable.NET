@@ -710,9 +710,19 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
                         ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER006_Reflection"),
                         $"System.Reflection call '{inv.TargetMethod.Name}'"));
                 }
-                else if (VerifiableSymbolHelpers.HasAttribute(inv.TargetMethod, VerifiableSymbolHelpers.GhostAttr)
-                    ? !IsSpecificationUse(inv, context.OwningSymbol)
-                    : !IsTrustedInvocation(inv, IsSpecificationUse(inv, context.OwningSymbol)))
+                else if (VerifiableSymbolHelpers.HasAttribute(inv.TargetMethod, VerifiableSymbolHelpers.GhostAttr) &&
+                         !IsSpecificationUse(inv, context.OwningSymbol) && !VerifiableSymbolHelpers.IsGhostLemma(inv.TargetMethod, strippedAtRunTime: true))
+                {
+                    // A [Ghost] member in code: only a lemma, whose call the compiler removes, may be called there (#203).
+                    context.ReportDiagnostic(VerifiableDescriptors.CreateScoped(
+                        VerifiableDescriptors.UnverifiedCallOrDynamic,
+                        op.Syntax.GetLocation(),
+                        isCandidate,
+                        ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER006_GhostCall"),
+                        $"{inv.TargetMethod.ContainingType?.Name}.{inv.TargetMethod.Name}(...)"));
+                }
+                else if (!VerifiableSymbolHelpers.HasAttribute(inv.TargetMethod, VerifiableSymbolHelpers.GhostAttr) &&
+                         !IsTrustedInvocation(inv, IsSpecificationUse(inv, context.OwningSymbol)))
                 {
                     var calleeDisplay = $"{inv.TargetMethod.ContainingType?.Name}.{inv.TargetMethod.Name}(...)";
                     var isCultureParse = IsCultureSensitiveParseMethod(inv.TargetMethod);

@@ -176,12 +176,18 @@ public class CrossAssemblyUnexportedContractTests
     }
 
     [Fact]
-    public async Task GenericMethodPrecondition_IsRefused_ConstructorPreconditionIsChecked()
+    public async Task GenericMethodAndConstructorPreconditions_AreChecked()
     {
+        // The preconditions of generic methods are exported since #203, and checked like any other.
         var generic = await AnalyzeAsync("""
                 public static int Use() => Lib.Api.Generic(1, 0);
             """);
-        AssertRefused(generic, "Api.Generic(...)", "generic");
+        Assert.DoesNotContain(generic, d => d.Id is "AD0001" or "VER104" or "VER006");
+        Assert.Contains(generic, d => d.Id == "VER102" && d.GetMessage().Contains("x must be positive."));
+        var met = await AnalyzeAsync("""
+                public static string Use() => Lib.Api.Generic("a", 1);
+            """);
+        Assert.Empty(met.Where(d => d.Id is "AD0001" or "VER104" || d.Severity == DiagnosticSeverity.Error));
 
         // Constructor preconditions were marked and refused here until #104; they are exported and checked now.
         var ctor = await AnalyzeAsync("""
@@ -229,9 +235,9 @@ public class CrossAssemblyUnexportedContractTests
         Assert.Contains(pre, d => d.GetMessage().Contains("Missing") && d.GetMessage().Contains("cannot be written out"));
         Assert.Contains(pre, d => d.GetMessage().Contains("Cap.For(asOf)"));
         Assert.Contains(pre, d => d.GetMessage().Contains("Spec.RequiresWhen(strict, Ok(x)"));
-        Assert.Contains(pre, d => d.GetMessage().Contains("Api.Generic<T>(T, int)") && d.GetMessage().Contains("generic"));
-        Assert.DoesNotContain(pre, d => d.GetMessage().Contains("IsPositive") || d.GetMessage().Contains("Box.Box(int)"));
-        Assert.Equal(5, pre.Count);
+        Assert.DoesNotContain(pre, d => d.GetMessage().Contains("IsPositive") || d.GetMessage().Contains("Box.Box(int)") ||
+                                        d.GetMessage().Contains("Api.Generic<T>(T, int)"));
+        Assert.Equal(4, pre.Count);
 
         var post = Assert.Single(diags, d => d.Id == "VER212");
         Assert.Equal(DiagnosticSeverity.Info, post.Severity);

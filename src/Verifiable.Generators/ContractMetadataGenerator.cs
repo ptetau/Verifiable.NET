@@ -102,7 +102,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
     internal const string NotExportedValueExpression = "global::Verifiable.Contracts.NotExported";
 
     private const string ShapeFix =
-        "Call it only from this assembly, or call it through a public, non-generic [Verifiable] method with ordinary " +
+        "Call it only from this assembly, or call it through a public [Verifiable] method with ordinary " +
         "parameters whose preconditions say the same thing.";
 
     /// <inheritdoc />
@@ -340,19 +340,39 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
     private static string? UnsupportedShape(IMethodSymbol method) =>
         method.MethodKind switch
         {
-            MethodKind.Constructor when method.ContainingType is { IsGenericType: true } =>
-                "the contracts of constructors of generic types are not exported",
+            MethodKind.Constructor when SharesTypeParameterName(method) =>
+                "a type parameter of the type shares its name with one of a containing type, so its contracts cannot be written apart",
             MethodKind.Constructor when method.Parameters.Any(p => p.RefKind != RefKind.None) =>
                 "the contracts of constructors with ref, in or out parameters are not exported",
             MethodKind.Constructor => null,
-            MethodKind.UserDefinedOperator or MethodKind.Conversion => "the contracts of operators are not exported",
-            MethodKind.Ordinary when method.IsGenericMethod || method.ContainingType is { IsGenericType: true } =>
-                "the contracts of generic methods, and of methods of generic types, are not exported",
-            MethodKind.Ordinary when method.ReturnsByRef || method.ReturnsByRefReadonly || method.Parameters.Any(p => p.RefKind != RefKind.None) =>
+            // #203: generic methods, members of generic types and operators are exported; the importing analyzer
+            // compiles each contract as a stub generic over the same type parameters.
+            MethodKind.Ordinary or MethodKind.UserDefinedOperator or MethodKind.Conversion
+                when method.ReturnsByRef || method.ReturnsByRefReadonly || method.Parameters.Any(p => p.RefKind != RefKind.None) =>
                 "the contracts of methods with ref, in or out parameters or a ref return are not exported",
-            MethodKind.Ordinary => null,
+            MethodKind.Ordinary or MethodKind.UserDefinedOperator or MethodKind.Conversion when SharesTypeParameterName(method) =>
+                "a type parameter of the method has the name of one of its containing type, so its contracts cannot be written apart",
+            MethodKind.Ordinary or MethodKind.UserDefinedOperator or MethodKind.Conversion => null,
             _ => "the contracts of this kind of member are not exported"
         };
+
+    /// <summary>True when two of the type parameters in scope of <paramref name="method"/> (its own and its containing types') share a name.</summary>
+    private static bool SharesTypeParameterName(IMethodSymbol method)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var tp in method.TypeParameters)
+        {
+            if (!names.Add(tp.Name)) return true;
+        }
+        for (var t = method.ContainingType; t is not null; t = t.ContainingType)
+        {
+            foreach (var tp in t.TypeParameters)
+            {
+                if (!names.Add(tp.Name)) return true;
+            }
+        }
+        return false;
+    }
 
     private static bool IsSpecCall(SemanticModel model, InvocationExpressionSyntax inv, out IMethodSymbol target)
     {
@@ -439,7 +459,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
         // A member none of whose contracts can be exported. Callers in other assemblies must still be held to its
         // preconditions, so each one gets a fail-closed marker (#101).
         var unsupported = UnsupportedShape(method);
-        if (unsupported is not null || decl is not (MethodDeclarationSyntax or ConstructorDeclarationSyntax))
+        if (unsupported is not null || decl is not (MethodDeclarationSyntax or ConstructorDeclarationSyntax or OperatorDeclarationSyntax or ConversionOperatorDeclarationSyntax))
         {
             if (!isVerifiable && !isGhost && !isPureAxiom)
             {
@@ -473,6 +493,8 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
         var problemsBuilder = ImmutableArray.CreateBuilder<ExportProblem>();
         var order = 0;
         var isConstructor = method.MethodKind == MethodKind.Constructor;
+        // A [Ghost] lemma's postconditions are what calling it is for (#203): a static void method, so they mention no result.
+        var isLemma = isGhost && isVerifiable && method is { IsStatic: true, ReturnsVoid: true, MethodKind: MethodKind.Ordinary };
 
         if (!isVerifiable && !isGhost && !isPureAxiom)
         {
@@ -566,7 +588,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
                             TreeImplies(model, arg0, arg1!)));
                     }
                 }
-                else if (target.Name is "Ensures" or "EnsuresWhen" && (!method.ReturnsVoid || isConstructor))
+                else if (target.Name is "Ensures" or "EnsuresWhen" && (!method.ReturnsVoid || isConstructor || isLemma))
                 {
                     // A constructor's postconditions are about the object it built: `this` and the result (#116).
                     var predArg = isWhen ? arg1! : arg0;
@@ -627,7 +649,8 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
         // 4. Definitional / single-return body for pure helpers & [Ghost] methods. An axiom's body is not its meaning.
         if (!isPureAxiom &&
             !method.ReturnsVoid &&
-            decl is MethodDeclarationSyntax md &&
+            decl is MethodDeclarationSyntax or OperatorDeclarationSyntax or ConversionOperatorDeclarationSyntax &&
+            decl is BaseMethodDeclarationSyntax md &&
             ((!method.IsVirtual && !method.IsOverride) || method.IsSealed || method.ContainingType.IsSealed) &&
             TryGetSingleReturnExpression(md, model, allowLeadingSpecs: true, out var bodyExpr) &&
             bodyExpr is not null &&
@@ -746,7 +769,6 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
         if (prop.IsStatic ||
             pd is not PropertyDeclarationSyntax property ||
             prop.IsIndexer ||
-            prop.ContainingType.IsGenericType ||
             prop.GetMethod is not { } getMethod ||
             !IsAccessibilityExportable(getMethod.DeclaredAccessibility, allowInternal) ||
             prop.GetDocumentationCommentId() is not { Length: > 0 } memberId)
@@ -838,8 +860,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
         INamedTypeSymbol type,
         bool allowInternal)
     {
-        if (type.IsGenericType ||
-            !IsExternallyExportable(type, allowInternal) ||
+        if (!IsExternallyExportable(type, allowInternal) ||
             type.GetDocumentationCommentId() is not { Length: > 0 } typeId)
         {
             return ExtractResult.Empty;
@@ -995,7 +1016,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
     }
 
     private static bool TryGetSingleReturnExpression(
-        MethodDeclarationSyntax md,
+        BaseMethodDeclarationSyntax md,
         SemanticModel model,
         bool allowLeadingSpecs,
         out ExpressionSyntax? expr)

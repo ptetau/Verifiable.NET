@@ -333,8 +333,9 @@ public class StringsTests
     }
 
     [Fact]
-    public async Task ListPatternOnString_IsRejectedWithVER101()
+    public async Task ListPatternOnString_IsModelled_SoAFalseClaimIsRefuted()
     {
+        // Before #203 a list pattern on a string was refused (VER101); it is modelled now, and "always true" is false.
         var source = Wrap("""
             public static bool StartsWithA(string s)
             {
@@ -344,7 +345,7 @@ public class StringsTests
             }
             """);
 
-        await CheckExpecting(source, "VER101");
+        await CheckExpecting(source, "VER102");
     }
 
     [Fact]

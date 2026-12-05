@@ -1,4 +1,5 @@
-// A positional pattern on a record needs its Deconstruct method, which is not modelled: rejected, never assumed to match.
+// A positional pattern on a record reads its compiler-written Deconstruct (#203): X == 0 matches neither arm, so the
+// switch throws SwitchExpressionException.
 // @expect: rejected
 // @witness: Corpus.Control.RecordGap.Cls(new Corpus.Control.Pt(0, 1))
 using Verifiable.Contracts;

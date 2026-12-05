@@ -1731,6 +1731,7 @@ internal sealed partial class CfgSsaLowerer
                 continue;
             }
 
+            using var invariantTypeArguments = _types.PushTypeArguments(invMember);
             try
             {
                 var invDescription = SmtTypeSystem.GetInvariantDescription(invMember);
@@ -2714,6 +2715,13 @@ internal sealed partial class CfgSsaLowerer
         switch (pattern)
         {
             case IConstantPatternOperation cp:
+                if (cp.InputType is ITypeParameterSymbol { } openInput)
+                {
+                    // `a is null` on a type parameter: null of what, and whether it can be null at all, is the type
+                    // argument's (#203), which generic code does not know.
+                    throw new ContractLoweringException(
+                        $"Unsupported pattern '{cp.Syntax}' on a value of the type parameter '{openInput.Name}': whether it matches depends on the type argument, which is not known here.");
+                }
                 var val = LowerExpression(cp.Value, gamma, env, emitObligations, inlineDepth);
                 if (FloatConstantPattern(subject, val, cp.Value) is { } floatMatch)
                     return new SmtTypedTerm(floatMatch, boolType);
@@ -2726,8 +2734,9 @@ internal sealed partial class CfgSsaLowerer
 
             case IBinaryPatternOperation bp:
                 var left = LowerPatternOp(subject, bp.LeftPattern, gamma, env, emitObligations, inlineDepth);
-                var right = LowerPatternOp(subject, bp.RightPattern, gamma, env, emitObligations, inlineDepth);
                 var op = bp.OperatorKind == BinaryOperatorKind.And ? "and" : "or";
+                // The right side is evaluated only when the left one has not decided the match.
+                var right = LowerGuardedPattern(subject, bp.RightPattern, op == "and" ? left.Term : $"(not {left.Term})", gamma, env, emitObligations, inlineDepth);
                 return new SmtTypedTerm($"({op} {left.Term} {right.Term})", boolType);
 
             case IRelationalPatternOperation rp:
@@ -2763,6 +2772,9 @@ internal sealed partial class CfgSsaLowerer
 
             case IDiscardPatternOperation:
                 return new SmtTypedTerm("true", boolType);
+
+            case IListPatternOperation lp:
+                return LowerListPattern(subject, lp, gamma, env, emitObligations, inlineDepth);
 
             default:
                 // Unmodelled pattern kinds (list, slice, ITuple, ...) must never be assumed to match.
@@ -2832,6 +2844,13 @@ internal sealed partial class CfgSsaLowerer
             clauses.Add($"(not (= {subject.Term} {subjectNull}))");
         }
 
+        // `x is Derived { ... }` and `x is Derived(...)` first test the runtime type: only the subject's own type is
+        // modelled (LowerTypeTest refuses any other), so the pattern is never read as if every value had the type.
+        if (recPat.MatchedType is { } matchedType && !SymbolEqualityComparer.Default.Equals(StructuralModel.UnwrapNullable(matchedType), target.Type))
+        {
+            clauses.Add(LowerTypeTest(subject, matchedType, recPat));
+        }
+
         if (recPat.DeclaredSymbol is ILocalSymbol locSym)
         {
             env.Vars[locSym] = target;
@@ -2839,27 +2858,7 @@ internal sealed partial class CfgSsaLowerer
 
         if (!recPat.DeconstructionSubpatterns.IsDefaultOrEmpty)
         {
-            // A positional pattern is modelled only on tuples: it matches when every element matches its subpattern.
-            // A Deconstruct method (records, user types) is user code and is not modelled: reject, never assume a match.
-            var positionalReason = recPat.DeconstructSymbol is not null || target.Type is not INamedTypeSymbol targetNamed
-                ? StructuralModel.PositionalTupleOnlyReason
-                : _structure.Classify(targetNamed).PositionalMatch.Reason;
-            SmtCompositeInfo? tupComp = null;
-            if (positionalReason is null && (!_types.TryGetComposite(target.Type, out tupComp) || tupComp!.Fields.Count != recPat.DeconstructionSubpatterns.Length))
-            {
-                positionalReason = StructuralModel.PositionalTupleOnlyReason;
-            }
-            if (positionalReason is not null)
-            {
-                throw new ContractLoweringException($"Unsupported positional pattern '{recPat.Syntax}': {positionalReason}");
-            }
-
-            for (var i = 0; i < recPat.DeconstructionSubpatterns.Length; i++)
-            {
-                var field = tupComp!.Fields[i];
-                var elemTerm = new SmtTypedTerm($"({field.AccessorName} {target.Term})", field.Type);
-                clauses.Add(LowerPatternOp(elemTerm, recPat.DeconstructionSubpatterns[i], gamma, env, emitObligations, inlineDepth).Term);
-            }
+            clauses.AddRange(LowerPositionalSubpatterns(target, recPat, clauses, gamma, env, emitObligations, inlineDepth));
         }
 
         if (!recPat.PropertySubpatterns.IsDefaultOrEmpty && target.Type is INamedTypeSymbol propertySubject &&
@@ -2883,7 +2882,7 @@ internal sealed partial class CfgSsaLowerer
             }
 
             var memberTerm = ResolveMemberAccess(target, memberName, emitObligations, inlineDepth, gamma);
-            var subPat = LowerPatternOp(memberTerm, sub.Pattern, gamma, env, emitObligations, inlineDepth);
+            var subPat = LowerGuardedPattern(memberTerm, sub.Pattern, AllOf(clauses), gamma, env, emitObligations, inlineDepth);
             clauses.Add(subPat.Term);
         }
 
@@ -2894,6 +2893,75 @@ internal sealed partial class CfgSsaLowerer
             _ => $"(and {string.Join(" ", clauses)})"
         };
         return new SmtTypedTerm(combined, boolType);
+    }
+
+    /// <summary>
+    /// The clauses of a positional pattern <c>x is (p1, p2)</c> on a value the null test has already admitted. A tuple's
+    /// items are matched in order. A record's compiler-written <c>Deconstruct</c> (#203) is the one the compiler calls:
+    /// each subpattern matches the member named like its out parameter, as <c>var (a, b) = x</c> reads it, behind the
+    /// same gate (a hand-written, extension or framework <c>Deconstruct</c> is code the model does not follow, so it is
+    /// refused). A null record never matches: the compiler tests for null before it calls <c>Deconstruct</c>.
+    /// </summary>
+    private List<string> LowerPositionalSubpatterns(SmtTypedTerm target, IRecursivePatternOperation recPat, IReadOnlyList<string> earlier,
+        string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
+    {
+        var subpatterns = recPat.DeconstructionSubpatterns;
+        var parts = new SmtTypedTerm[subpatterns.Length];
+        if (target.Type is not INamedTypeSymbol targetNamed)
+        {
+            throw new ContractLoweringException($"Unsupported positional pattern '{recPat.Syntax}': {StructuralModel.PositionalTupleOnlyReason}");
+        }
+
+        if (recPat.DeconstructSymbol is null)
+        {
+            // A tuple (or ITuple, which is refused): its items in order.
+            var reason = targetNamed.IsTupleType ? _structure.Classify(targetNamed).PositionalMatch.Reason : StructuralModel.PositionalTupleOnlyReason;
+            if (reason is null && (!_types.TryGetComposite(target.Type, out var tupComp) || tupComp!.Fields.Count != subpatterns.Length))
+            {
+                reason = StructuralModel.PositionalTupleOnlyReason;
+            }
+            if (reason is not null)
+            {
+                throw new ContractLoweringException($"Unsupported positional pattern '{recPat.Syntax}': {reason}");
+            }
+            _types.TryGetComposite(target.Type, out var tuple);
+            for (var i = 0; i < parts.Length; i++)
+            {
+                parts[i] = new SmtTypedTerm($"({tuple!.Fields[i].AccessorName} {target.Term})", tuple.Fields[i].Type);
+            }
+        }
+        else
+        {
+            // The call site's part: the Deconstruct the compiler chose is the record's own, with one out parameter per
+            // subpattern; the type's part is the verdict, shared with deconstruction.
+            if (recPat.DeconstructSymbol is not IMethodSymbol deconstruct || !_structure.IsCompilerDeconstruct(deconstruct) ||
+                deconstruct.Parameters.Length != parts.Length || !deconstruct.Parameters.All(p => p.RefKind == RefKind.Out))
+            {
+                var declaring = (recPat.DeconstructSymbol as IMethodSymbol)?.ContainingType ?? targetNamed;
+                throw new ContractLoweringException($"Unsupported positional pattern '{recPat.Syntax}': it {StructuralModel.NotModelledDeconstruct(declaring)}");
+            }
+            if (_structure.Classify(targetNamed).PositionalMatch.Reason is { } verdictReason)
+            {
+                throw new ContractLoweringException($"Unsupported positional pattern '{recPat.Syntax}': it {verdictReason}");
+            }
+            var record = _types.TryGetComposite(target.Type, out var rc) ? rc! : throw new ContractLoweringException(
+                $"Unsupported positional pattern '{recPat.Syntax}': it {StructuralModel.NotModelledDeconstruct(deconstruct.ContainingType)}");
+            for (var i = 0; i < parts.Length; i++)
+            {
+                // Each out parameter is the member of the same name, never the field at the same position.
+                var name = deconstruct.Parameters[i].Name;
+                var field = record.Fields.FirstOrDefault(f => f.Name == name) ?? throw new ContractLoweringException(
+                    $"Unsupported positional pattern '{recPat.Syntax}': it reads '{target.Type.Name}.{name}', which is not a stored field, so its value is not known here.");
+                parts[i] = new SmtTypedTerm($"({field.AccessorName} {target.Term})", field.Type);
+            }
+        }
+
+        var clauses = new List<string>();
+        for (var i = 0; i < parts.Length; i++)
+        {
+            clauses.Add(LowerGuardedPattern(parts[i], subpatterns[i], AllOf(earlier.Concat(clauses).ToList()), gamma, env, emitObligations, inlineDepth).Term);
+        }
+        return clauses;
     }
 
     private SmtTypedTerm LowerPropertyReference(
@@ -3000,12 +3068,50 @@ internal sealed partial class CfgSsaLowerer
         return BindSsaValue("prop", new SmtTypedTerm(_types.GetDefaultTerm(prop.Type), prop.Type), isFreshFreeSymbol: true);
     }
 
-    private static bool MentionsTypeParameter(ITypeSymbol type) => type switch
+    /// <summary>
+    /// True when a value of <paramref name="type"/> (as generic code declares it) may hold a value of a type parameter: the
+    /// type parameter itself, an array of one, or a generic type with a stored field whose type depends on its type
+    /// parameters (an item, an element, a <c>Lo</c> of an <c>Interval&lt;T&gt;</c>). Such a part was checked where the code
+    /// was verified against a type parameter, which has no rules, so a caller does not assume the rules of the type
+    /// argument of it (#145). A type parameter that no stored field depends on (the unit of a <c>Quantity&lt;TUnit&gt;</c>)
+    /// changes no rule, so the rules of the type are assumed (#203).
+    /// </summary>
+    private static bool MentionsTypeParameter(ITypeSymbol type) => HoldsTypeParameterValue(type, 0);
+
+    private static bool HoldsTypeParameterValue(ITypeSymbol type, int depth)
     {
-        ITypeParameterSymbol => true,
-        IArrayTypeSymbol array => MentionsTypeParameter(array.ElementType),
-        INamedTypeSymbol named => named.TypeArguments.Any(MentionsTypeParameter) ||
-                                  (named.ContainingType is { } outer && MentionsTypeParameter(outer)),
+        if (depth > 8) return SmtTypeSystem.MentionsTypeParameter(type);
+        switch (type)
+        {
+            case ITypeParameterSymbol:
+                return true;
+            case IArrayTypeSymbol array:
+                return HoldsTypeParameterValue(array.ElementType, depth + 1);
+            case INamedTypeSymbol named when SmtTypeSystem.MentionsTypeParameter(named):
+                if (named.ContainingType is { } outer && SmtTypeSystem.MentionsTypeParameter(outer)) return true;
+                // A framework type (a collection, a nullable, a tuple) holds its type arguments; so does any type whose
+                // fields this compilation cannot see.
+                if (StructuralModel.IsFrameworkType(named) || named.IsTupleType || named.DeclaringSyntaxReferences.Length == 0) return true;
+                var definition = named.OriginalDefinition;
+                for (var i = 0; i < named.TypeArguments.Length; i++)
+                {
+                    if (!SmtTypeSystem.MentionsTypeParameter(named.TypeArguments[i])) continue;
+                    var parameter = definition.TypeParameters[i];
+                    if (definition.GetMembers().OfType<IFieldSymbol>().Any(f => !f.IsStatic && Mentions(f.Type, parameter))) return true;
+                }
+                return false;
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>True when <paramref name="type"/> mentions <paramref name="parameter"/> anywhere.</summary>
+    private static bool Mentions(ITypeSymbol type, ITypeParameterSymbol parameter) => type switch
+    {
+        ITypeParameterSymbol tp => SymbolEqualityComparer.Default.Equals(tp, parameter),
+        IArrayTypeSymbol array => Mentions(array.ElementType, parameter),
+        INamedTypeSymbol named => named.TypeArguments.Any(a => Mentions(a, parameter)) ||
+                                  (named.ContainingType is { } outer && Mentions(outer, parameter)),
         _ => false,
     };
 
@@ -3138,9 +3244,11 @@ internal sealed partial class CfgSsaLowerer
         if (prop is not null && inlineDepth < 8 &&
             SmtTypeSystem.TryExtractSingleReturnOperation(_compilation, prop, out _, out var bodyOp))
         {
+            using var propTypeArguments = _types.PushTypeArguments(prop);
             var propEnv = new BlockEnv { ThisOverride = receiver };
             // A computed property is user code run at the access: its checks (a division, an index) belong to the caller.
-            return LowerExpression(bodyOp!, gamma, propEnv, emitObligations, inlineDepth + 1);
+            var propValue = LowerExpression(bodyOp!, gamma, propEnv, emitObligations, inlineDepth + 1);
+            return propTypeArguments is null ? propValue : new SmtTypedTerm(propValue.Term, _types.Resolve(prop.Type));
         }
 
         if (prop?.GetMethod is { } instGetter && VerifiableSymbolHelpers.GetScope(instGetter) == VerificationScope.Verifiable)
@@ -3408,7 +3516,16 @@ internal sealed partial class CfgSsaLowerer
             if (_structure.ConstructionReason(objCreate) is { } unmodeled)
             {
                 // User code (a constructor body, a property initializer): lower it, or refuse (see CfgSsaLowerer.Equality.cs).
+                using var ctorTypeArguments = objCreate.Constructor is { } genericCtor ? _types.PushTypeArguments(genericCtor) : null;
                 ctorFields = LowerSourceConstructor(objCreate, comp!, unmodeled, ctorArgs, gamma, emitObligations, inlineDepth);
+                if (ctorTypeArguments is not null)
+                {
+                    // The fields leave the constructor's generic code: give them the types of the type arguments.
+                    foreach (var key in ctorFields.Keys.ToList())
+                    {
+                        ctorFields[key] = new SmtTypedTerm(ctorFields[key].Term, _types.Resolve(ctorFields[key].Type));
+                    }
+                }
             }
         }
 
@@ -3520,6 +3637,7 @@ internal sealed partial class CfgSsaLowerer
         var specs = ExtractMethodSpecs(_compilation, ctor, default);
         if (specs.Ensures.Count == 0) return;
 
+        using var typeArguments = GenericMemberScope(ctor);
         var calleeEnv = new BlockEnv();
         for (var i = 0; i < ctor.Parameters.Length && i < args.Count; i++)
         {
@@ -3584,6 +3702,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         var projection = CrossAssemblyContractCache.GetConstructionProjection(_compilation, ctor);
+        using var typeArguments = GenericMemberScope(ctor);
         foreach (var f in comp.Fields)
         {
             if (projection.TryGetValue(f.Name, out var entry) && ctorArgs.All(a => a is not null) &&
@@ -3973,9 +4092,82 @@ internal sealed partial class CfgSsaLowerer
         return false;
     }
 
+    /// <summary>
+    /// A call to a helper: its contract, and the body of an expression-bodied <c>[Verifiable]</c> one. A member of generic
+    /// code (a generic method, a member of a generic type) is expanded for the call's type arguments (#203): its contract
+    /// and body take the sorts of the arguments, while what they do with a value of a type parameter stays what was
+    /// proved for every type argument where the member is verified.
+    /// </summary>
     private SmtTypedTerm LowerHelperCall(IMethodSymbol method, SmtTypedTerm? receiver, IReadOnlyList<SmtTypedTerm> args,
         string gamma, Location loc, bool implementationCall, int inlineDepth)
     {
+        using var typeArguments = GenericMemberScope(method);
+        var result = LowerHelperCallCore(method, receiver, args, gamma, loc, implementationCall, inlineDepth);
+        return typeArguments is null ? result : new SmtTypedTerm(result.Term, _types.Resolve(result.Type));
+    }
+
+    /// <summary>
+    /// Expands generic code of <paramref name="member"/> for its type arguments (#203), until disposed; null when it has
+    /// none. For a member of another assembly, the stubs its contracts, body and construction projection were compiled to
+    /// are generic over its type parameters, and are expanded for them too.
+    /// </summary>
+    private IDisposable? GenericMemberScope(ISymbol member)
+    {
+        var typeArguments = _types.PushTypeArguments(member);
+        if (typeArguments is null || !CrossAssemblyContractCache.IsForeign(_compilation, member))
+        {
+            return typeArguments;
+        }
+
+        var stubs = new List<IMethodSymbol>();
+        if (member is IMethodSymbol method)
+        {
+            if (CrossAssemblyContractCache.TryGetMethodSpecs(_compilation, method, out var requires, out var ensures))
+            {
+                stubs.AddRange(requires.Concat(ensures).Select(e => e.StubMethod));
+            }
+            if (method.MethodKind == MethodKind.Constructor)
+            {
+                stubs.AddRange(CrossAssemblyContractCache.GetConstructionProjection(_compilation, method).Values.Select(e => e.StubMethod));
+            }
+        }
+        if (CrossAssemblyContractCache.TryGetBodyOperation(_compilation, member, out _, out _, out var bodyStub) && bodyStub is not null)
+        {
+            stubs.Add(bodyStub);
+        }
+        var scopes = new List<IDisposable> { typeArguments };
+        foreach (var stub in stubs.Distinct<IMethodSymbol>(SymbolEqualityComparer.Default))
+        {
+            if (_types.PushStubTypeArguments(stub) is { } pushed) scopes.Add(pushed);
+        }
+        return new ScopeStack(scopes);
+    }
+
+    /// <summary>Disposes the scopes it holds, the last pushed first.</summary>
+    private sealed class ScopeStack(List<IDisposable> scopes) : IDisposable
+    {
+        public void Dispose()
+        {
+            for (var i = scopes.Count - 1; i >= 0; i--) scopes[i].Dispose();
+            scopes.Clear();
+        }
+    }
+
+    private SmtTypedTerm LowerHelperCallCore(IMethodSymbol method, SmtTypedTerm? receiver, IReadOnlyList<SmtTypedTerm> args,
+        string gamma, Location loc, bool implementationCall, int inlineDepth)
+    {
+        // The contract and body read each argument as often as they name the parameter: a large argument is named once,
+        // so nested expression-bodied helpers (`H2(a, b) => H1(H1(b, a), H1(a, b))`) grow linearly, not exponentially
+        // (#218). The name is a define-fun, which the solver reads as the term itself.
+        if (_inQuantifierDepth == 0 && _inSpecQuantifierDepth == 0 && args.Any(a => a.Term.Length > 48))
+        {
+            args = args.Select(a => ShareTerm("arg", a)).ToList();
+        }
+        if (receiver is not null && _inQuantifierDepth == 0 && _inSpecQuantifierDepth == 0)
+        {
+            receiver = ShareTerm("recv", receiver);
+        }
+
         if (implementationCall && method.MethodKind == MethodKind.DelegateInvoke)
         {
             // The gatekeeper refuses delegate types (VER006); the prover cannot see the code a delegate runs either (#131).
@@ -4053,7 +4245,7 @@ internal sealed partial class CfgSsaLowerer
         if ((!implementationCall || definitional) && !method.ReturnsVoid &&
             !VerifiableSymbolHelpers.HasAttribute(method, VerifiableSymbolHelpers.PureAxiomAttr) &&
             UsesBitVectors(method) == _types.UseBitVec && RequiresNoOverflow(method) == _requireNoOverflow &&
-            !method.IsGenericMethod && method.ContainingType is { IsGenericType: false } &&
+            method.ContainingType is not null &&
             (!method.IsVirtual && !method.IsOverride || method.IsSealed || method.ContainingType.IsSealed) &&
             !method.ReturnsByRef && !method.ReturnsByRefReadonly && method.Parameters.All(p => p.RefKind == RefKind.None) &&
             inlineDepth < 8 && SmtTypeSystem.TryExtractSingleReturnOperation(_compilation, method, out _, out var body, out var bodyStubMethod, allowLeadingContracts: true) &&
@@ -4085,7 +4277,13 @@ internal sealed partial class CfgSsaLowerer
 
         if (method.ReturnsVoid)
         {
-            return new SmtTypedTerm("0", _compilation.GetSpecialType(SpecialType.System_Int32));
+            var none = new SmtTypedTerm("0", _compilation.GetSpecialType(SpecialType.System_Int32));
+            // A [Ghost] lemma changes nothing, and its postconditions were proved where it is declared (#203).
+            if (VerifiableSymbolHelpers.IsGhostLemma(method, strippedAtRunTime: false))
+            {
+                AssumeCalleeEnsures(method, specs, calleeEnv, null, calleeRequires, gamma, loc);
+            }
+            return none;
         }
 
         var retTerm = BindSsaValue("call_" + SmtTypeSystem.SymbolPart(method.Name),
@@ -4119,12 +4317,20 @@ internal sealed partial class CfgSsaLowerer
                 loc);
         }
 
+        AssumeCalleeEnsures(method, specs, calleeEnv, retTerm, calleeRequires, gamma, loc);
+        return retTerm;
+    }
+
+    /// <summary>Assumes the postconditions of a call (proved where the callee is declared), about its result <paramref name="retTerm"/>.</summary>
+    private void AssumeCalleeEnsures(IMethodSymbol method, MethodSpecs specs, BlockEnv calleeEnv, SmtTypedTerm? retTerm,
+        IReadOnlyList<string> calleeRequires, string gamma, Location loc)
+    {
         if (specs.Ensures.Count > 0)
         {
             calleeEnv.SpecResult = retTerm;
             foreach (var ens in specs.Ensures)
             {
-                if (ens.LambdaParam is not null)
+                if (ens.LambdaParam is not null && retTerm is not null)
                 {
                     calleeEnv.Vars[ens.LambdaParam] = retTerm;
                 }
@@ -4162,8 +4368,6 @@ internal sealed partial class CfgSsaLowerer
                 }
             }
         }
-
-        return retTerm;
     }
 
     /// <summary>
@@ -4285,6 +4489,7 @@ internal sealed partial class CfgSsaLowerer
 
         if (calleeSpecs.Requires.Count == 0) return;
 
+        using var typeArguments = GenericMemberScope(callee);
         var calleeEnv = new BlockEnv { ThisOverride = recvTerm };
         for (var i = 0; i < callee.Parameters.Length && i < args.Count; i++)
         {
@@ -4633,6 +4838,7 @@ internal sealed partial class CfgSsaLowerer
                 continue;
             }
 
+            using var invariantTypeArguments = _types.PushTypeArguments(invMember);
             try
             {
                 var invDesc = SmtTypeSystem.GetInvariantDescription(invMember);
@@ -4815,6 +5021,7 @@ internal sealed partial class CfgSsaLowerer
                 continue;
             }
 
+            using var invariantTypeArguments = _types.PushTypeArguments(invMember);
             try
             {
                 var invDesc = SmtTypeSystem.GetInvariantDescription(invMember);
@@ -5220,6 +5427,7 @@ internal sealed partial class CfgSsaLowerer
             PropagateExactFloatOfInteger(value.Term, name);
         if (_knownNonNullTerms.Contains(value.Term)) _knownNonNullTerms.Add(name);
         if (_trustedContainers.Contains(value.Term)) _trustedContainers.Add(name);
+        if (_knownConcreteSequences.TryGetValue(value.Term, out var items)) _knownConcreteSequences[name] = items;
         return new SmtTypedTerm(name, value.Type);
     }
 
@@ -6405,6 +6613,12 @@ internal sealed partial class CfgSsaLowerer
                             break;
                         case IDeclarationPatternOperation { DeclaredSymbol: ILocalSymbol declared }:
                             set.Add(declared);
+                            break;
+                        case IRecursivePatternOperation { DeclaredSymbol: ILocalSymbol recursiveDeclared }:
+                            set.Add(recursiveDeclared);
+                            break;
+                        case IListPatternOperation { DeclaredSymbol: ILocalSymbol listDeclared }:
+                            set.Add(listDeclared);
                             break;
                     }
                 }
