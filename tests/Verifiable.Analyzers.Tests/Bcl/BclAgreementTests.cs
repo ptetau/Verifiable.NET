@@ -236,7 +236,6 @@ public class BclAgreementTests
     {
         ["M:System.TimeSpan.#ctor(System.Int64)"] = ("Overflow", "TimeSpan is a count of ticks in a long: the constructor never throws, the model checks the calendar range"),
         ["M:System.TimeSpan.FromTicks(System.Int64)"] = ("Overflow", "TimeSpan is a count of ticks in a long: FromTicks never throws, the model checks the calendar range"),
-        ["M:System.TimeSpan.op_Division(System.TimeSpan,System.TimeSpan)"] = ("DivisionByZero", "the quotient is a double (t1.Ticks / (double)t2.Ticks), so a zero divisor gives infinity or NaN, not an exception; the model requires a non-zero divisor"),
         ["M:System.Linq.Enumerable.All``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Boolean})"] = ("CollectionBounds", EnumerableReason),
         ["M:System.Linq.Enumerable.Any``1(System.Collections.Generic.IEnumerable{``0})"] = ("CollectionBounds", EnumerableReason),
         ["M:System.Linq.Enumerable.Any``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Boolean})"] = ("CollectionBounds", EnumerableReason),

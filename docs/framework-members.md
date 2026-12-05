@@ -16,7 +16,7 @@ This file is generated from the manifest (`src/Verifiable.Analyzers/Bcl/BclManif
 VERIFIABLE_UPDATE_SNAPSHOTS=1 dotnet test tests/Verifiable.Analyzers.Tests -c Release --filter FullyQualifiedName~BclDocsTests
 ```
 
-The manifest lists 1074 members.
+The manifest lists 1040 members.
 
 ## System
 
@@ -67,17 +67,25 @@ The manifest lists 1074 members.
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
 | `AddDays(int)` <!-- M:System.DateOnly.AddDays(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `AddMonths(int)` <!-- M:System.DateOnly.AddMonths(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `AddYears(int)` <!-- M:System.DateOnly.AddYears(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `CompareTo(DateOnly)` <!-- M:System.DateOnly.CompareTo(System.DateOnly) --> | code and specifications | nothing | none |
 | `CompareTo(object)` <!-- M:System.DateOnly.CompareTo(System.Object) --> | code and specifications | `ArgumentException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The argument must be a value of the same type or of another known type, or null, not one typed object |
+| `Day` <!-- P:System.DateOnly.Day --> | code and specifications | nothing | none |
 | `DayNumber` <!-- P:System.DateOnly.DayNumber --> | code and specifications | nothing | none |
 | `DayOfWeek` <!-- P:System.DateOnly.DayOfWeek --> | code and specifications | nothing | none |
+| `DayOfYear` <!-- P:System.DateOnly.DayOfYear --> | code and specifications | nothing | none |
 | `Equals(DateOnly)` <!-- M:System.DateOnly.Equals(System.DateOnly) --> | code and specifications | nothing | none |
 | `Equals(object)` <!-- M:System.DateOnly.Equals(System.Object) --> | code and specifications | nothing | The argument must be a value of the same type or of another known type, or null, not one typed object |
+| `FromDateTime(DateTime)` <!-- M:System.DateOnly.FromDateTime(System.DateTime) --> | code and specifications | nothing | none |
 | `FromDayNumber(int)` <!-- M:System.DateOnly.FromDayNumber(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `MaxValue` <!-- P:System.DateOnly.MaxValue --> | code and specifications | nothing | none |
 | `MinValue` <!-- P:System.DateOnly.MinValue --> | code and specifications | nothing | none |
+| `Month` <!-- P:System.DateOnly.Month --> | code and specifications | nothing | none |
+| `ToDateTime(TimeOnly)` <!-- M:System.DateOnly.ToDateTime(System.TimeOnly) --> | code and specifications | nothing | none |
+| `Year` <!-- P:System.DateOnly.Year --> | code and specifications | nothing | none |
 | `new DateOnly()` <!-- M:System.DateOnly.#ctor --> | code and specifications | nothing | none |
-| `new DateOnly(int, int, int)` <!-- M:System.DateOnly.#ctor(System.Int32,System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The year, month and day must be constants that form a valid date |
+| `new DateOnly(int, int, int)` <!-- M:System.DateOnly.#ctor(System.Int32,System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the call's requirements must hold | none |
 | `operator !=(DateOnly, DateOnly)` <!-- M:System.DateOnly.op_Inequality(System.DateOnly,System.DateOnly) --> | code and specifications | nothing | none |
 | `operator <(DateOnly, DateOnly)` <!-- M:System.DateOnly.op_LessThan(System.DateOnly,System.DateOnly) --> | code and specifications | nothing | none |
 | `operator <=(DateOnly, DateOnly)` <!-- M:System.DateOnly.op_LessThanOrEqual(System.DateOnly,System.DateOnly) --> | code and specifications | nothing | none |
@@ -94,24 +102,39 @@ The manifest lists 1074 members.
 | `AddHours(double)` <!-- M:System.DateTime.AddHours(System.Double) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | The offset must be an integral value or an exact finite constant |
 | `AddMilliseconds(double)` <!-- M:System.DateTime.AddMilliseconds(System.Double) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | The offset must be an integral value or an exact finite constant |
 | `AddMinutes(double)` <!-- M:System.DateTime.AddMinutes(System.Double) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | The offset must be an integral value or an exact finite constant |
+| `AddMonths(int)` <!-- M:System.DateTime.AddMonths(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `AddSeconds(double)` <!-- M:System.DateTime.AddSeconds(System.Double) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | The offset must be an integral value or an exact finite constant |
 | `AddTicks(long)` <!-- M:System.DateTime.AddTicks(System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `AddYears(int)` <!-- M:System.DateTime.AddYears(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `CompareTo(DateTime)` <!-- M:System.DateTime.CompareTo(System.DateTime) --> | code and specifications | nothing | none |
 | `CompareTo(object)` <!-- M:System.DateTime.CompareTo(System.Object) --> | code and specifications | `ArgumentException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The argument must be a value of the same type or of another known type, or null, not one typed object |
 | `Date` <!-- P:System.DateTime.Date --> | code and specifications | nothing | none |
+| `Day` <!-- P:System.DateTime.Day --> | code and specifications | nothing | none |
 | `DayOfWeek` <!-- P:System.DateTime.DayOfWeek --> | code and specifications | nothing | none |
+| `DayOfYear` <!-- P:System.DateTime.DayOfYear --> | code and specifications | nothing | none |
+| `DaysInMonth(int, int)` <!-- M:System.DateTime.DaysInMonth(System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the call's requirements must hold | none |
 | `Equals(DateTime)` <!-- M:System.DateTime.Equals(System.DateTime) --> | code and specifications | nothing | none |
 | `Equals(object)` <!-- M:System.DateTime.Equals(System.Object) --> | code and specifications | nothing | The argument must be a value of the same type or of another known type, or null, not one typed object |
+| `Hour` <!-- P:System.DateTime.Hour --> | code and specifications | nothing | none |
+| `IsLeapYear(int)` <!-- M:System.DateTime.IsLeapYear(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the call's requirements must hold | none |
 | `MaxValue` <!-- F:System.DateTime.MaxValue --> | code and specifications | nothing | none |
+| `Microsecond` <!-- P:System.DateTime.Microsecond --> | code and specifications | nothing | none |
+| `Millisecond` <!-- P:System.DateTime.Millisecond --> | code and specifications | nothing | none |
 | `MinValue` <!-- F:System.DateTime.MinValue --> | code and specifications | nothing | none |
+| `Minute` <!-- P:System.DateTime.Minute --> | code and specifications | nothing | none |
+| `Month` <!-- P:System.DateTime.Month --> | code and specifications | nothing | none |
+| `Nanosecond` <!-- P:System.DateTime.Nanosecond --> | code and specifications | nothing | none |
+| `Second` <!-- P:System.DateTime.Second --> | code and specifications | nothing | none |
 | `Subtract(DateTime)` <!-- M:System.DateTime.Subtract(System.DateTime) --> | code and specifications | nothing | none |
 | `Subtract(TimeSpan)` <!-- M:System.DateTime.Subtract(System.TimeSpan) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `Ticks` <!-- P:System.DateTime.Ticks --> | code and specifications | nothing | none |
 | `TimeOfDay` <!-- P:System.DateTime.TimeOfDay --> | code and specifications | nothing | none |
 | `UnixEpoch` <!-- F:System.DateTime.UnixEpoch --> | code and specifications | nothing | none |
+| `Year` <!-- P:System.DateTime.Year --> | code and specifications | nothing | none |
 | `new DateTime()` <!-- M:System.DateTime.#ctor --> | code and specifications | nothing | none |
-| `new DateTime(int, int, int)` <!-- M:System.DateTime.#ctor(System.Int32,System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The year, month and day must be constants that form a valid date |
-| `new DateTime(int, int, int, int, int, int)` <!-- M:System.DateTime.#ctor(System.Int32,System.Int32,System.Int32,System.Int32,System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | All six arguments must be constants that form a valid date and time |
+| `new DateTime(int, int, int)` <!-- M:System.DateTime.#ctor(System.Int32,System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the call's requirements must hold | none |
+| `new DateTime(int, int, int, int, int, int)` <!-- M:System.DateTime.#ctor(System.Int32,System.Int32,System.Int32,System.Int32,System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the call's requirements must hold | none |
+| `new DateTime(int, int, int, int, int, int, int)` <!-- M:System.DateTime.#ctor(System.Int32,System.Int32,System.Int32,System.Int32,System.Int32,System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the call's requirements must hold | none |
 | `new DateTime(long)` <!-- M:System.DateTime.#ctor(System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `operator !=(DateTime, DateTime)` <!-- M:System.DateTime.op_Inequality(System.DateTime,System.DateTime) --> | code and specifications | nothing | none |
 | `operator +(DateTime, TimeSpan)` <!-- M:System.DateTime.op_Addition(System.DateTime,System.TimeSpan) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
@@ -132,23 +155,42 @@ The manifest lists 1074 members.
 | `AddHours(double)` <!-- M:System.DateTimeOffset.AddHours(System.Double) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | The offset must be an integral value or an exact finite constant |
 | `AddMilliseconds(double)` <!-- M:System.DateTimeOffset.AddMilliseconds(System.Double) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | The offset must be an integral value or an exact finite constant |
 | `AddMinutes(double)` <!-- M:System.DateTimeOffset.AddMinutes(System.Double) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | The offset must be an integral value or an exact finite constant |
+| `AddMonths(int)` <!-- M:System.DateTimeOffset.AddMonths(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `AddSeconds(double)` <!-- M:System.DateTimeOffset.AddSeconds(System.Double) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | The offset must be an integral value or an exact finite constant |
 | `AddTicks(long)` <!-- M:System.DateTimeOffset.AddTicks(System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `AddYears(int)` <!-- M:System.DateTimeOffset.AddYears(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `CompareTo(DateTimeOffset)` <!-- M:System.DateTimeOffset.CompareTo(System.DateTimeOffset) --> | code and specifications | nothing | none |
+| `DateTime` <!-- P:System.DateTimeOffset.DateTime --> | code and specifications | nothing | none |
+| `Day` <!-- P:System.DateTimeOffset.Day --> | code and specifications | nothing | none |
 | `DayOfWeek` <!-- P:System.DateTimeOffset.DayOfWeek --> | code and specifications | nothing | none |
+| `DayOfYear` <!-- P:System.DateTimeOffset.DayOfYear --> | code and specifications | nothing | none |
 | `Equals(DateTimeOffset)` <!-- M:System.DateTimeOffset.Equals(System.DateTimeOffset) --> | code and specifications | nothing | none |
 | `Equals(object)` <!-- M:System.DateTimeOffset.Equals(System.Object) --> | code and specifications | nothing | The argument must be a value of the same type or of another known type, or null, not one typed object |
+| `FromUnixTimeMilliseconds(long)` <!-- M:System.DateTimeOffset.FromUnixTimeMilliseconds(System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `FromUnixTimeSeconds(long)` <!-- M:System.DateTimeOffset.FromUnixTimeSeconds(System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `Hour` <!-- P:System.DateTimeOffset.Hour --> | code and specifications | nothing | none |
 | `MaxValue` <!-- F:System.DateTimeOffset.MaxValue --> | code and specifications | nothing | none |
+| `Microsecond` <!-- P:System.DateTimeOffset.Microsecond --> | code and specifications | nothing | none |
+| `Millisecond` <!-- P:System.DateTimeOffset.Millisecond --> | code and specifications | nothing | none |
 | `MinValue` <!-- F:System.DateTimeOffset.MinValue --> | code and specifications | nothing | none |
+| `Minute` <!-- P:System.DateTimeOffset.Minute --> | code and specifications | nothing | none |
+| `Month` <!-- P:System.DateTimeOffset.Month --> | code and specifications | nothing | none |
+| `Nanosecond` <!-- P:System.DateTimeOffset.Nanosecond --> | code and specifications | nothing | none |
 | `Offset` <!-- P:System.DateTimeOffset.Offset --> | code and specifications | nothing | none |
+| `Second` <!-- P:System.DateTimeOffset.Second --> | code and specifications | nothing | none |
 | `Subtract(DateTimeOffset)` <!-- M:System.DateTimeOffset.Subtract(System.DateTimeOffset) --> | code and specifications | nothing | none |
 | `Subtract(TimeSpan)` <!-- M:System.DateTimeOffset.Subtract(System.TimeSpan) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `Ticks` <!-- P:System.DateTimeOffset.Ticks --> | code and specifications | nothing | none |
+| `ToOffset(TimeSpan)` <!-- M:System.DateTimeOffset.ToOffset(System.TimeSpan) --> | code and specifications | `ArgumentException`: the offset must be a whole number of minutes<br>`ArgumentOutOfRangeException`: the call's requirements must hold<br>`ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `ToUnixTimeMilliseconds()` <!-- M:System.DateTimeOffset.ToUnixTimeMilliseconds --> | code and specifications | nothing | none |
 | `ToUnixTimeSeconds()` <!-- M:System.DateTimeOffset.ToUnixTimeSeconds --> | code and specifications | nothing | none |
 | `UnixEpoch` <!-- F:System.DateTimeOffset.UnixEpoch --> | code and specifications | nothing | none |
+| `UtcDateTime` <!-- P:System.DateTimeOffset.UtcDateTime --> | code and specifications | nothing | none |
 | `UtcTicks` <!-- P:System.DateTimeOffset.UtcTicks --> | code and specifications | nothing | none |
+| `Year` <!-- P:System.DateTimeOffset.Year --> | code and specifications | nothing | none |
 | `new DateTimeOffset()` <!-- M:System.DateTimeOffset.#ctor --> | code and specifications | nothing | none |
+| `new DateTimeOffset(int, int, int, int, int, int, TimeSpan)` <!-- M:System.DateTimeOffset.#ctor(System.Int32,System.Int32,System.Int32,System.Int32,System.Int32,System.Int32,System.TimeSpan) --> | code and specifications | `ArgumentOutOfRangeException`: the call's requirements must hold<br>`ArgumentException`: the offset must be a whole number of minutes<br>`ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `new DateTimeOffset(long, TimeSpan)` <!-- M:System.DateTimeOffset.#ctor(System.Int64,System.TimeSpan) --> | code and specifications | `ArgumentException`: the offset must be a whole number of minutes<br>`ArgumentOutOfRangeException`: the call's requirements must hold<br>`ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `operator !=(DateTimeOffset, DateTimeOffset)` <!-- M:System.DateTimeOffset.op_Inequality(System.DateTimeOffset,System.DateTimeOffset) --> | code and specifications | nothing | none |
 | `operator +(DateTimeOffset, TimeSpan)` <!-- M:System.DateTimeOffset.op_Addition(System.DateTimeOffset,System.TimeSpan) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `operator -(DateTimeOffset, DateTimeOffset)` <!-- M:System.DateTimeOffset.op_Subtraction(System.DateTimeOffset,System.DateTimeOffset) --> | code and specifications | nothing | none |
@@ -729,8 +771,32 @@ The manifest lists 1074 members.
 
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
+| `Add(TimeSpan)` <!-- M:System.TimeOnly.Add(System.TimeSpan) --> | code and specifications | nothing | none |
+| `AddHours(double)` <!-- M:System.TimeOnly.AddHours(System.Double) --> | code and specifications | nothing | The offset must be an integral value or an exact finite constant |
+| `AddMinutes(double)` <!-- M:System.TimeOnly.AddMinutes(System.Double) --> | code and specifications | nothing | The offset must be an integral value or an exact finite constant |
+| `CompareTo(TimeOnly)` <!-- M:System.TimeOnly.CompareTo(System.TimeOnly) --> | code and specifications | nothing | none |
+| `CompareTo(object)` <!-- M:System.TimeOnly.CompareTo(System.Object) --> | code and specifications | `ArgumentException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The argument must be a value of the same type or of another known type, or null, not one typed object |
 | `Equals(TimeOnly)` <!-- M:System.TimeOnly.Equals(System.TimeOnly) --> | code and specifications | nothing | none |
+| `Equals(object)` <!-- M:System.TimeOnly.Equals(System.Object) --> | code and specifications | nothing | The argument must be a value of the same type or of another known type, or null, not one typed object |
+| `FromDateTime(DateTime)` <!-- M:System.TimeOnly.FromDateTime(System.DateTime) --> | code and specifications | nothing | none |
+| `FromTimeSpan(TimeSpan)` <!-- M:System.TimeOnly.FromTimeSpan(System.TimeSpan) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `Hour` <!-- P:System.TimeOnly.Hour --> | code and specifications | nothing | none |
+| `IsBetween(TimeOnly, TimeOnly)` <!-- M:System.TimeOnly.IsBetween(System.TimeOnly,System.TimeOnly) --> | code and specifications | nothing | none |
+| `MaxValue` <!-- P:System.TimeOnly.MaxValue --> | code and specifications | nothing | none |
+| `Microsecond` <!-- P:System.TimeOnly.Microsecond --> | code and specifications | nothing | none |
+| `Millisecond` <!-- P:System.TimeOnly.Millisecond --> | code and specifications | nothing | none |
+| `MinValue` <!-- P:System.TimeOnly.MinValue --> | code and specifications | nothing | none |
+| `Minute` <!-- P:System.TimeOnly.Minute --> | code and specifications | nothing | none |
+| `Nanosecond` <!-- P:System.TimeOnly.Nanosecond --> | code and specifications | nothing | none |
+| `Second` <!-- P:System.TimeOnly.Second --> | code and specifications | nothing | none |
+| `Ticks` <!-- P:System.TimeOnly.Ticks --> | code and specifications | nothing | none |
+| `ToTimeSpan()` <!-- M:System.TimeOnly.ToTimeSpan --> | code and specifications | nothing | none |
 | `new TimeOnly()` <!-- M:System.TimeOnly.#ctor --> | code and specifications | nothing | none |
+| `new TimeOnly(int, int)` <!-- M:System.TimeOnly.#ctor(System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the call's requirements must hold | none |
+| `new TimeOnly(int, int, int)` <!-- M:System.TimeOnly.#ctor(System.Int32,System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the call's requirements must hold | none |
+| `new TimeOnly(int, int, int, int)` <!-- M:System.TimeOnly.#ctor(System.Int32,System.Int32,System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the call's requirements must hold | none |
+| `new TimeOnly(int, int, int, int, int)` <!-- M:System.TimeOnly.#ctor(System.Int32,System.Int32,System.Int32,System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the call's requirements must hold | none |
+| `new TimeOnly(long)` <!-- M:System.TimeOnly.#ctor(System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `operator !=(TimeOnly, TimeOnly)` <!-- M:System.TimeOnly.op_Inequality(System.TimeOnly,System.TimeOnly) --> | code and specifications | nothing | none |
 | `operator -(TimeOnly, TimeOnly)` <!-- M:System.TimeOnly.op_Subtraction(System.TimeOnly,System.TimeOnly) --> | code and specifications | nothing | none |
 | `operator <(TimeOnly, TimeOnly)` <!-- M:System.TimeOnly.op_LessThan(System.TimeOnly,System.TimeOnly) --> | code and specifications | nothing | none |
@@ -747,33 +813,47 @@ The manifest lists 1074 members.
 | `CompareTo(TimeSpan)` <!-- M:System.TimeSpan.CompareTo(System.TimeSpan) --> | code and specifications | nothing | none |
 | `CompareTo(object)` <!-- M:System.TimeSpan.CompareTo(System.Object) --> | code and specifications | `ArgumentException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The argument must be a value of the same type or of another known type, or null, not one typed object |
 | `Days` <!-- P:System.TimeSpan.Days --> | code and specifications | nothing | none |
+| `Divide(TimeSpan)` <!-- M:System.TimeSpan.Divide(System.TimeSpan) --> | code and specifications | nothing | none |
+| `Divide(double)` <!-- M:System.TimeSpan.Divide(System.Double) --> | code and specifications | `OverflowException`: the result must fit in its type<br>`ArgumentException`: the number must not be NaN | none |
 | `Duration()` <!-- M:System.TimeSpan.Duration --> | code and specifications | `OverflowException`: the result must fit in its type | none |
 | `Equals(TimeSpan)` <!-- M:System.TimeSpan.Equals(System.TimeSpan) --> | code and specifications | nothing | none |
 | `Equals(object)` <!-- M:System.TimeSpan.Equals(System.Object) --> | code and specifications | nothing | The argument must be a value of the same type or of another known type, or null, not one typed object |
 | `FromDays(double)` <!-- M:System.TimeSpan.FromDays(System.Double) --> | code and specifications | `OverflowException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The count must be an integral value or an exact finite constant |
 | `FromDays(int)` <!-- M:System.TimeSpan.FromDays(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `FromDays(int, int, long, long, long, long)` <!-- M:System.TimeSpan.FromDays(System.Int32,System.Int32,System.Int64,System.Int64,System.Int64,System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `FromHours(double)` <!-- M:System.TimeSpan.FromHours(System.Double) --> | code and specifications | `OverflowException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The count must be an integral value or an exact finite constant |
 | `FromHours(int)` <!-- M:System.TimeSpan.FromHours(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `FromHours(int, long, long, long, long)` <!-- M:System.TimeSpan.FromHours(System.Int32,System.Int64,System.Int64,System.Int64,System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `FromMicroseconds(double)` <!-- M:System.TimeSpan.FromMicroseconds(System.Double) --> | code and specifications | `OverflowException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The count must be an integral value or an exact finite constant |
+| `FromMicroseconds(long)` <!-- M:System.TimeSpan.FromMicroseconds(System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `FromMilliseconds(double)` <!-- M:System.TimeSpan.FromMilliseconds(System.Double) --> | code and specifications | `OverflowException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The count must be an integral value or an exact finite constant |
 | `FromMilliseconds(long)` <!-- M:System.TimeSpan.FromMilliseconds(System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `FromMilliseconds(long, long)` <!-- M:System.TimeSpan.FromMilliseconds(System.Int64,System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `FromMinutes(double)` <!-- M:System.TimeSpan.FromMinutes(System.Double) --> | code and specifications | `OverflowException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The count must be an integral value or an exact finite constant |
 | `FromMinutes(long)` <!-- M:System.TimeSpan.FromMinutes(System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `FromMinutes(long, long, long, long)` <!-- M:System.TimeSpan.FromMinutes(System.Int64,System.Int64,System.Int64,System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `FromSeconds(double)` <!-- M:System.TimeSpan.FromSeconds(System.Double) --> | code and specifications | `OverflowException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The count must be an integral value or an exact finite constant |
 | `FromSeconds(long)` <!-- M:System.TimeSpan.FromSeconds(System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `FromSeconds(long, long, long)` <!-- M:System.TimeSpan.FromSeconds(System.Int64,System.Int64,System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `FromTicks(long)` <!-- M:System.TimeSpan.FromTicks(System.Int64) --> | code and specifications | nothing | none |
 | `Hours` <!-- P:System.TimeSpan.Hours --> | code and specifications | nothing | none |
 | `MaxValue` <!-- F:System.TimeSpan.MaxValue --> | code and specifications | nothing | none |
+| `Microseconds` <!-- P:System.TimeSpan.Microseconds --> | code and specifications | nothing | none |
 | `Milliseconds` <!-- P:System.TimeSpan.Milliseconds --> | code and specifications | nothing | none |
 | `MinValue` <!-- F:System.TimeSpan.MinValue --> | code and specifications | nothing | none |
 | `Minutes` <!-- P:System.TimeSpan.Minutes --> | code and specifications | nothing | none |
+| `Multiply(double)` <!-- M:System.TimeSpan.Multiply(System.Double) --> | code and specifications | `OverflowException`: the result must fit in its type<br>`ArgumentException`: the number must not be NaN | none |
+| `Nanoseconds` <!-- P:System.TimeSpan.Nanoseconds --> | code and specifications | nothing | none |
 | `Negate()` <!-- M:System.TimeSpan.Negate --> | code and specifications | `OverflowException`: the result must fit in its type | none |
 | `Seconds` <!-- P:System.TimeSpan.Seconds --> | code and specifications | nothing | none |
 | `Subtract(TimeSpan)` <!-- M:System.TimeSpan.Subtract(System.TimeSpan) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
 | `Ticks` <!-- P:System.TimeSpan.Ticks --> | code and specifications | nothing | none |
 | `TotalDays` <!-- P:System.TimeSpan.TotalDays --> | code and specifications | nothing | none |
 | `TotalHours` <!-- P:System.TimeSpan.TotalHours --> | code and specifications | nothing | none |
+| `TotalMicroseconds` <!-- P:System.TimeSpan.TotalMicroseconds --> | code and specifications | nothing | none |
 | `TotalMilliseconds` <!-- P:System.TimeSpan.TotalMilliseconds --> | code and specifications | nothing | none |
 | `TotalMinutes` <!-- P:System.TimeSpan.TotalMinutes --> | code and specifications | nothing | none |
+| `TotalNanoseconds` <!-- P:System.TimeSpan.TotalNanoseconds --> | code and specifications | nothing | none |
 | `TotalSeconds` <!-- P:System.TimeSpan.TotalSeconds --> | code and specifications | nothing | none |
 | `Zero` <!-- F:System.TimeSpan.Zero --> | code and specifications | nothing | none |
 | `new TimeSpan()` <!-- M:System.TimeSpan.#ctor --> | code and specifications | nothing | none |
@@ -1091,31 +1171,20 @@ The manifest lists 1074 members.
 | `Create<T>(T, T, T)` <!-- M:System.Collections.Immutable.ImmutableArray.Create``1(``0,``0,``0) --> | code and specifications | nothing | none |
 | `Create<T>(T, T, T, T)` <!-- M:System.Collections.Immutable.ImmutableArray.Create``1(``0,``0,``0,``0) --> | code and specifications | nothing | none |
 | `Create<T>(T[])` <!-- M:System.Collections.Immutable.ImmutableArray.Create``1(``0[]) --> | code and specifications | nothing | The items must be written out at the call (f(a, b), f(new[] { a, b }) or f([a, b])) |
-| `CreateRange<T>(IEnumerable<T>)` <!-- M:System.Collections.Immutable.ImmutableArray.CreateRange``1(System.Collections.Generic.IEnumerable{``0}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue>, or a LINQ query over one |
-| `ToImmutableArray<T>(IEnumerable<T>)` <!-- M:System.Collections.Immutable.ImmutableArray.ToImmutableArray``1(System.Collections.Generic.IEnumerable{``0}) --> | code and specifications | `ArgumentNullException`: the argument must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue>, or a LINQ query over one |
 
 ### ImmutableArray<T>
 
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
 | `Add(T)` <!-- M:System.Collections.Immutable.ImmutableArray`1.Add(`0) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
-| `AddRange(IEnumerable<T>)` <!-- M:System.Collections.Immutable.ImmutableArray`1.AddRange(System.Collections.Generic.IEnumerable{`0}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue>, or a LINQ query over one |
-| `AddRange(ImmutableArray<T>)` <!-- M:System.Collections.Immutable.ImmutableArray`1.AddRange(System.Collections.Immutable.ImmutableArray{`0}) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one<br>`NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
-| `Clear()` <!-- M:System.Collections.Immutable.ImmutableArray`1.Clear --> | code and specifications | nothing | none |
-| `Contains(T)` <!-- M:System.Collections.Immutable.ImmutableArray`1.Contains(`0) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
 | `Empty` <!-- F:System.Collections.Immutable.ImmutableArray`1.Empty --> | code and specifications | nothing | none |
-| `IndexOf(T)` <!-- M:System.Collections.Immutable.ImmutableArray`1.IndexOf(`0) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
 | `Insert(int, T)` <!-- M:System.Collections.Immutable.ImmutableArray`1.Insert(System.Int32,`0) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one<br>`ArgumentOutOfRangeException`: the index must be in range | none |
 | `IsDefault` <!-- P:System.Collections.Immutable.ImmutableArray`1.IsDefault --> | code and specifications | nothing | none |
 | `IsDefaultOrEmpty` <!-- P:System.Collections.Immutable.ImmutableArray`1.IsDefaultOrEmpty --> | code and specifications | nothing | none |
 | `IsEmpty` <!-- P:System.Collections.Immutable.ImmutableArray`1.IsEmpty --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
-| `LastIndexOf(T)` <!-- M:System.Collections.Immutable.ImmutableArray`1.LastIndexOf(`0) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
 | `Length` <!-- P:System.Collections.Immutable.ImmutableArray`1.Length --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
-| `Remove(T)` <!-- M:System.Collections.Immutable.ImmutableArray`1.Remove(`0) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
 | `RemoveAt(int)` <!-- M:System.Collections.Immutable.ImmutableArray`1.RemoveAt(System.Int32) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one<br>`ArgumentOutOfRangeException`: the index must be in range | none |
-| `RemoveRange(int, int)` <!-- M:System.Collections.Immutable.ImmutableArray`1.RemoveRange(System.Int32,System.Int32) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one<br>`ArgumentOutOfRangeException`: the index must be in range | none |
 | `SetItem(int, T)` <!-- M:System.Collections.Immutable.ImmutableArray`1.SetItem(System.Int32,`0) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one<br>`ArgumentOutOfRangeException`: the index must be in range | none |
-| `Slice(int, int)` <!-- M:System.Collections.Immutable.ImmutableArray`1.Slice(System.Int32,System.Int32) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one<br>`ArgumentOutOfRangeException`: the index must be in range | none |
 | `new ImmutableArray<T>()` <!-- M:System.Collections.Immutable.ImmutableArray`1.#ctor --> | code and specifications | nothing | none |
 | `operator !=(ImmutableArray<T>, ImmutableArray<T>)` <!-- M:System.Collections.Immutable.ImmutableArray`1.op_Inequality(System.Collections.Immutable.ImmutableArray{`0},System.Collections.Immutable.ImmutableArray{`0}) --> | code and specifications | nothing | One operand must be default (the default check) |
 | `operator ==(ImmutableArray<T>, ImmutableArray<T>)` <!-- M:System.Collections.Immutable.ImmutableArray`1.op_Equality(System.Collections.Immutable.ImmutableArray{`0},System.Collections.Immutable.ImmutableArray{`0}) --> | code and specifications | nothing | One operand must be default (the default check) |
@@ -1138,24 +1207,17 @@ The manifest lists 1074 members.
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
 | `Create<T1, T2>()` <!-- M:System.Collections.Immutable.ImmutableDictionary.Create``2 --> | code and specifications | nothing | none |
-| `GetValueOrDefault<T1, T2>(IImmutableDictionary<T1, T2>, T1)` <!-- M:System.Collections.Immutable.ImmutableDictionary.GetValueOrDefault``2(System.Collections.Immutable.IImmutableDictionary{``0,``1},``0) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`ArgumentNullException`: the argument must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue>, or a LINQ query over one |
-| `GetValueOrDefault<T1, T2>(IImmutableDictionary<T1, T2>, T1, T2)` <!-- M:System.Collections.Immutable.ImmutableDictionary.GetValueOrDefault``2(System.Collections.Immutable.IImmutableDictionary{``0,``1},``0,``1) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`ArgumentNullException`: the argument must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue>, or a LINQ query over one |
 
 ### ImmutableDictionary<T1, T2>
 
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
 | `Add(T1, T2)` <!-- M:System.Collections.Immutable.ImmutableDictionary`2.Add(`0,`1) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`ArgumentException`: the key must not already be in the dictionary | none |
-| `Clear()` <!-- M:System.Collections.Immutable.ImmutableDictionary`2.Clear --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
 | `ContainsKey(T1)` <!-- M:System.Collections.Immutable.ImmutableDictionary`2.ContainsKey(`0) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`NullReferenceException`: the receiver must not be null | none |
 | `Count` <!-- P:System.Collections.Immutable.ImmutableDictionary`2.Count --> | code and specifications | nothing | none |
 | `Empty` <!-- F:System.Collections.Immutable.ImmutableDictionary`2.Empty --> | code and specifications | nothing | none |
-| `IsEmpty` <!-- P:System.Collections.Immutable.ImmutableDictionary`2.IsEmpty --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
 | `Remove(T1)` <!-- M:System.Collections.Immutable.ImmutableDictionary`2.Remove(`0) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`NullReferenceException`: the receiver must not be null | none |
-| `RemoveRange(IEnumerable<T1>)` <!-- M:System.Collections.Immutable.ImmutableDictionary`2.RemoveRange(System.Collections.Generic.IEnumerable{`0}) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`InvalidOperationException`: the index or key must be valid<br>`NullReferenceException`: the receiver must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue>, or a LINQ query over one |
 | `SetItem(T1, T2)` <!-- M:System.Collections.Immutable.ImmutableDictionary`2.SetItem(`0,`1) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`NullReferenceException`: the receiver must not be null | none |
-| `SetItems(IEnumerable<KeyValuePair<T1, T2>>)` <!-- M:System.Collections.Immutable.ImmutableDictionary`2.SetItems(System.Collections.Generic.IEnumerable{System.Collections.Generic.KeyValuePair{`0,`1}}) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`NullReferenceException`: the receiver must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue>, or a LINQ query over one |
-| `TryGetValue(T1, out T2)` <!-- M:System.Collections.Immutable.ImmutableDictionary`2.TryGetValue(`0,`1@) --> | code only | `ArgumentNullException`: the argument must not be null<br>`NullReferenceException`: the receiver must not be null | The out argument must be a local variable or discard |
 | `this[T1]` <!-- P:System.Collections.Immutable.ImmutableDictionary`2.Item(`0) --> | code and specifications | `KeyNotFoundException`: the key must be in the dictionary<br>`ArgumentNullException`: the argument must not be null | none |
 
 ### ImmutableDictionary<T1, T2>.Builder
@@ -1175,22 +1237,10 @@ The manifest lists 1074 members.
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
 | `Add(T)` <!-- M:System.Collections.Immutable.ImmutableHashSet`1.Add(`0) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
-| `Clear()` <!-- M:System.Collections.Immutable.ImmutableHashSet`1.Clear --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
 | `Contains(T)` <!-- M:System.Collections.Immutable.ImmutableHashSet`1.Contains(`0) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
 | `Count` <!-- P:System.Collections.Immutable.ImmutableHashSet`1.Count --> | code and specifications | nothing | none |
 | `Empty` <!-- F:System.Collections.Immutable.ImmutableHashSet`1.Empty --> | code and specifications | nothing | none |
-| `Except(IEnumerable<T>)` <!-- M:System.Collections.Immutable.ImmutableHashSet`1.Except(System.Collections.Generic.IEnumerable{`0}) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`NullReferenceException`: the receiver must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue>, or a LINQ query over one |
-| `Intersect(IEnumerable<T>)` <!-- M:System.Collections.Immutable.ImmutableHashSet`1.Intersect(System.Collections.Generic.IEnumerable{`0}) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`NullReferenceException`: the receiver must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue>, or a LINQ query over one |
-| `IsEmpty` <!-- P:System.Collections.Immutable.ImmutableHashSet`1.IsEmpty --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
-| `IsProperSubsetOf(IEnumerable<T>)` <!-- M:System.Collections.Immutable.ImmutableHashSet`1.IsProperSubsetOf(System.Collections.Generic.IEnumerable{`0}) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`NullReferenceException`: the receiver must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue>, or a LINQ query over one |
-| `IsProperSupersetOf(IEnumerable<T>)` <!-- M:System.Collections.Immutable.ImmutableHashSet`1.IsProperSupersetOf(System.Collections.Generic.IEnumerable{`0}) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`NullReferenceException`: the receiver must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue>, or a LINQ query over one |
-| `IsSubsetOf(IEnumerable<T>)` <!-- M:System.Collections.Immutable.ImmutableHashSet`1.IsSubsetOf(System.Collections.Generic.IEnumerable{`0}) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`NullReferenceException`: the receiver must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue>, or a LINQ query over one |
-| `IsSupersetOf(IEnumerable<T>)` <!-- M:System.Collections.Immutable.ImmutableHashSet`1.IsSupersetOf(System.Collections.Generic.IEnumerable{`0}) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`NullReferenceException`: the receiver must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue>, or a LINQ query over one |
-| `Overlaps(IEnumerable<T>)` <!-- M:System.Collections.Immutable.ImmutableHashSet`1.Overlaps(System.Collections.Generic.IEnumerable{`0}) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`NullReferenceException`: the receiver must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue>, or a LINQ query over one |
 | `Remove(T)` <!-- M:System.Collections.Immutable.ImmutableHashSet`1.Remove(`0) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
-| `SetEquals(IEnumerable<T>)` <!-- M:System.Collections.Immutable.ImmutableHashSet`1.SetEquals(System.Collections.Generic.IEnumerable{`0}) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`NullReferenceException`: the receiver must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue>, or a LINQ query over one |
-| `SymmetricExcept(IEnumerable<T>)` <!-- M:System.Collections.Immutable.ImmutableHashSet`1.SymmetricExcept(System.Collections.Generic.IEnumerable{`0}) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`NullReferenceException`: the receiver must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue>, or a LINQ query over one |
-| `Union(IEnumerable<T>)` <!-- M:System.Collections.Immutable.ImmutableHashSet`1.Union(System.Collections.Generic.IEnumerable{`0}) --> | code and specifications | `ArgumentNullException`: the argument must not be null<br>`NullReferenceException`: the receiver must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue>, or a LINQ query over one |
 
 ### ImmutableHashSet<T>.Builder
 
@@ -1206,29 +1256,17 @@ The manifest lists 1074 members.
 | `Create<T>(ReadOnlySpan<T>)` <!-- M:System.Collections.Immutable.ImmutableList.Create``1(System.ReadOnlySpan{``0}) --> | code and specifications | nothing | The items must be written out at the call (f(a, b), f(new[] { a, b }) or f([a, b])) |
 | `Create<T>(T)` <!-- M:System.Collections.Immutable.ImmutableList.Create``1(``0) --> | code and specifications | nothing | none |
 | `Create<T>(T[])` <!-- M:System.Collections.Immutable.ImmutableList.Create``1(``0[]) --> | code and specifications | `ArgumentNullException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The items must be written out at the call (f(a, b), f(new[] { a, b }) or f([a, b])) |
-| `CreateRange<T>(IEnumerable<T>)` <!-- M:System.Collections.Immutable.ImmutableList.CreateRange``1(System.Collections.Generic.IEnumerable{``0}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue>, or a LINQ query over one |
-| `IndexOf<T>(IImmutableList<T>, T)` <!-- M:System.Collections.Immutable.ImmutableList.IndexOf``1(System.Collections.Immutable.IImmutableList{``0},``0) --> | code and specifications | `ArgumentNullException`: the argument must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue>, or a LINQ query over one |
-| `LastIndexOf<T>(IImmutableList<T>, T)` <!-- M:System.Collections.Immutable.ImmutableList.LastIndexOf``1(System.Collections.Immutable.IImmutableList{``0},``0) --> | code and specifications | `ArgumentNullException`: the argument must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue>, or a LINQ query over one |
-| `ToImmutableList<T>(IEnumerable<T>)` <!-- M:System.Collections.Immutable.ImmutableList.ToImmutableList``1(System.Collections.Generic.IEnumerable{``0}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue>, or a LINQ query over one |
 
 ### ImmutableList<T>
 
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
 | `Add(T)` <!-- M:System.Collections.Immutable.ImmutableList`1.Add(`0) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
-| `AddRange(IEnumerable<T>)` <!-- M:System.Collections.Immutable.ImmutableList`1.AddRange(System.Collections.Generic.IEnumerable{`0}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue>, or a LINQ query over one |
-| `Clear()` <!-- M:System.Collections.Immutable.ImmutableList`1.Clear --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
-| `Contains(T)` <!-- M:System.Collections.Immutable.ImmutableList`1.Contains(`0) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
 | `Count` <!-- P:System.Collections.Immutable.ImmutableList`1.Count --> | code and specifications | nothing | none |
 | `Empty` <!-- F:System.Collections.Immutable.ImmutableList`1.Empty --> | code and specifications | nothing | none |
-| `GetRange(int, int)` <!-- M:System.Collections.Immutable.ImmutableList`1.GetRange(System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the index must be in range | none |
-| `IndexOf(T)` <!-- M:System.Collections.Immutable.ImmutableList`1.IndexOf(`0) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
 | `Insert(int, T)` <!-- M:System.Collections.Immutable.ImmutableList`1.Insert(System.Int32,`0) --> | code and specifications | `ArgumentOutOfRangeException`: the index must be in range | none |
 | `IsEmpty` <!-- P:System.Collections.Immutable.ImmutableList`1.IsEmpty --> | code and specifications | nothing | none |
-| `Remove(T)` <!-- M:System.Collections.Immutable.ImmutableList`1.Remove(`0) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
 | `RemoveAt(int)` <!-- M:System.Collections.Immutable.ImmutableList`1.RemoveAt(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the index must be in range | none |
-| `RemoveRange(int, int)` <!-- M:System.Collections.Immutable.ImmutableList`1.RemoveRange(System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the index must be in range | none |
-| `Reverse()` <!-- M:System.Collections.Immutable.ImmutableList`1.Reverse --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
 | `SetItem(int, T)` <!-- M:System.Collections.Immutable.ImmutableList`1.SetItem(System.Int32,`0) --> | code and specifications | `ArgumentOutOfRangeException`: the index must be in range | none |
 | `this[int]` <!-- P:System.Collections.Immutable.ImmutableList`1.Item(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the index must be in range | none |
 
@@ -1248,27 +1286,16 @@ The manifest lists 1074 members.
 
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
-| `Clear()` <!-- M:System.Collections.Immutable.ImmutableQueue`1.Clear --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
-| `Dequeue()` <!-- M:System.Collections.Immutable.ImmutableQueue`1.Dequeue --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`NullReferenceException`: the receiver must not be null | none |
 | `Empty` <!-- P:System.Collections.Immutable.ImmutableQueue`1.Empty --> | code and specifications | nothing | none |
-| `Enqueue(T)` <!-- M:System.Collections.Immutable.ImmutableQueue`1.Enqueue(`0) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
-| `IsEmpty` <!-- P:System.Collections.Immutable.ImmutableQueue`1.IsEmpty --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
-| `Peek()` <!-- M:System.Collections.Immutable.ImmutableQueue`1.Peek --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`NullReferenceException`: the receiver must not be null | none |
+| `IsEmpty` <!-- P:System.Collections.Immutable.ImmutableQueue`1.IsEmpty --> | code only | nothing | none |
 
 ### ImmutableSortedDictionary<T1, T2>
 
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
-| `Add(T1, T2)` <!-- M:System.Collections.Immutable.ImmutableSortedDictionary`2.Add(`0,`1) --> | code and specifications | `ArgumentException`: the key must not already be in the dictionary<br>`NullReferenceException`: the receiver must not be null | none |
-| `Clear()` <!-- M:System.Collections.Immutable.ImmutableSortedDictionary`2.Clear --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
-| `ContainsKey(T1)` <!-- M:System.Collections.Immutable.ImmutableSortedDictionary`2.ContainsKey(`0) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
-| `Count` <!-- P:System.Collections.Immutable.ImmutableSortedDictionary`2.Count --> | code and specifications | nothing | none |
+| `Count` <!-- P:System.Collections.Immutable.ImmutableSortedDictionary`2.Count --> | code only | nothing | none |
 | `Empty` <!-- F:System.Collections.Immutable.ImmutableSortedDictionary`2.Empty --> | code and specifications | nothing | none |
-| `IsEmpty` <!-- P:System.Collections.Immutable.ImmutableSortedDictionary`2.IsEmpty --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
-| `Remove(T1)` <!-- M:System.Collections.Immutable.ImmutableSortedDictionary`2.Remove(`0) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
-| `SetItem(T1, T2)` <!-- M:System.Collections.Immutable.ImmutableSortedDictionary`2.SetItem(`0,`1) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
-| `TryGetValue(T1, out T2)` <!-- M:System.Collections.Immutable.ImmutableSortedDictionary`2.TryGetValue(`0,`1@) --> | code only | `NullReferenceException`: the receiver must not be null | The out argument must be a local variable or discard |
-| `this[T1]` <!-- P:System.Collections.Immutable.ImmutableSortedDictionary`2.Item(`0) --> | code and specifications | `KeyNotFoundException`: the key must be in the dictionary | none |
+| `IsEmpty` <!-- P:System.Collections.Immutable.ImmutableSortedDictionary`2.IsEmpty --> | code only | nothing | none |
 
 ### ImmutableSortedDictionary<T1, T2>.Builder
 
@@ -1280,16 +1307,9 @@ The manifest lists 1074 members.
 
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
-| `Add(T)` <!-- M:System.Collections.Immutable.ImmutableSortedSet`1.Add(`0) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
-| `Clear()` <!-- M:System.Collections.Immutable.ImmutableSortedSet`1.Clear --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
-| `Contains(T)` <!-- M:System.Collections.Immutable.ImmutableSortedSet`1.Contains(`0) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
-| `Count` <!-- P:System.Collections.Immutable.ImmutableSortedSet`1.Count --> | code and specifications | nothing | none |
+| `Count` <!-- P:System.Collections.Immutable.ImmutableSortedSet`1.Count --> | code only | nothing | none |
 | `Empty` <!-- F:System.Collections.Immutable.ImmutableSortedSet`1.Empty --> | code and specifications | nothing | none |
-| `IsEmpty` <!-- P:System.Collections.Immutable.ImmutableSortedSet`1.IsEmpty --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
-| `Max` <!-- P:System.Collections.Immutable.ImmutableSortedSet`1.Max --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
-| `Min` <!-- P:System.Collections.Immutable.ImmutableSortedSet`1.Min --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
-| `Remove(T)` <!-- M:System.Collections.Immutable.ImmutableSortedSet`1.Remove(`0) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
-| `TryGetValue(T, out T)` <!-- M:System.Collections.Immutable.ImmutableSortedSet`1.TryGetValue(`0,`0@) --> | code only | `NullReferenceException`: the receiver must not be null | The out argument must be a local variable or discard |
+| `IsEmpty` <!-- P:System.Collections.Immutable.ImmutableSortedSet`1.IsEmpty --> | code only | nothing | none |
 
 ### ImmutableSortedSet<T>.Builder
 
@@ -1301,12 +1321,8 @@ The manifest lists 1074 members.
 
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
-| `Clear()` <!-- M:System.Collections.Immutable.ImmutableStack`1.Clear --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
 | `Empty` <!-- P:System.Collections.Immutable.ImmutableStack`1.Empty --> | code and specifications | nothing | none |
-| `IsEmpty` <!-- P:System.Collections.Immutable.ImmutableStack`1.IsEmpty --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
-| `Peek()` <!-- M:System.Collections.Immutable.ImmutableStack`1.Peek --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`NullReferenceException`: the receiver must not be null | none |
-| `Pop()` <!-- M:System.Collections.Immutable.ImmutableStack`1.Pop --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`NullReferenceException`: the receiver must not be null | none |
-| `Push(T)` <!-- M:System.Collections.Immutable.ImmutableStack`1.Push(`0) --> | code and specifications | `NullReferenceException`: the receiver must not be null | none |
+| `IsEmpty` <!-- P:System.Collections.Immutable.ImmutableStack`1.IsEmpty --> | code only | nothing | none |
 
 ## System.Linq
 
@@ -1317,47 +1333,11 @@ The manifest lists 1074 members.
 | `All<T>(IEnumerable<T>, Func<T, bool>)` <!-- M:System.Linq.Enumerable.All``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Boolean}) --> | code and specifications | `ArgumentNullException`: the argument must not be null | none |
 | `Any<T>(IEnumerable<T>)` <!-- M:System.Linq.Enumerable.Any``1(System.Collections.Generic.IEnumerable{``0}) --> | code and specifications | `ArgumentNullException`: the argument must not be null | none |
 | `Any<T>(IEnumerable<T>, Func<T, bool>)` <!-- M:System.Linq.Enumerable.Any``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Boolean}) --> | code and specifications | `ArgumentNullException`: the argument must not be null | none |
-| `Append<T>(IEnumerable<T>, T)` <!-- M:System.Linq.Enumerable.Append``1(System.Collections.Generic.IEnumerable{``0},``0) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | none |
-| `Concat<T>(IEnumerable<T>, IEnumerable<T>)` <!-- M:System.Linq.Enumerable.Concat``1(System.Collections.Generic.IEnumerable{``0},System.Collections.Generic.IEnumerable{``0}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue>, or a LINQ query over one |
 | `Count<T>(IEnumerable<T>)` <!-- M:System.Linq.Enumerable.Count``1(System.Collections.Generic.IEnumerable{``0}) --> | code and specifications | `ArgumentNullException`: the argument must not be null | none |
 | `Count<T>(IEnumerable<T>, Func<T, bool>)` <!-- M:System.Linq.Enumerable.Count``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Boolean}) --> | code and specifications | `ArgumentNullException`: the argument must not be null | none |
-| `Distinct<T>(IEnumerable<T>)` <!-- M:System.Linq.Enumerable.Distinct``1(System.Collections.Generic.IEnumerable{``0}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | none |
-| `ElementAt<T>(IEnumerable<T>, int)` <!-- M:System.Linq.Enumerable.ElementAt``1(System.Collections.Generic.IEnumerable{``0},System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the index must be in range<br>`ArgumentNullException`: the argument must not be null | none |
-| `ElementAtOrDefault<T>(IEnumerable<T>, int)` <!-- M:System.Linq.Enumerable.ElementAtOrDefault``1(System.Collections.Generic.IEnumerable{``0},System.Int32) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | none |
-| `First<T>(IEnumerable<T>)` <!-- M:System.Linq.Enumerable.First``1(System.Collections.Generic.IEnumerable{``0}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | none |
-| `First<T>(IEnumerable<T>, Func<T, bool>)` <!-- M:System.Linq.Enumerable.First``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Boolean}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | none |
-| `FirstOrDefault<T>(IEnumerable<T>)` <!-- M:System.Linq.Enumerable.FirstOrDefault``1(System.Collections.Generic.IEnumerable{``0}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | none |
-| `FirstOrDefault<T>(IEnumerable<T>, Func<T, bool>)` <!-- M:System.Linq.Enumerable.FirstOrDefault``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Boolean}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | none |
 | `GroupBy<T1, T2>(IEnumerable<T1>, Func<T1, T2>)` <!-- M:System.Linq.Enumerable.GroupBy``2(System.Collections.Generic.IEnumerable{``0},System.Func{``0,``1}) --> | code and specifications | `ArgumentNullException`: the argument must not be null | The groups must be consumed at once by Any or All |
-| `Last<T>(IEnumerable<T>)` <!-- M:System.Linq.Enumerable.Last``1(System.Collections.Generic.IEnumerable{``0}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | none |
-| `Last<T>(IEnumerable<T>, Func<T, bool>)` <!-- M:System.Linq.Enumerable.Last``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Boolean}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | none |
-| `LastOrDefault<T>(IEnumerable<T>)` <!-- M:System.Linq.Enumerable.LastOrDefault``1(System.Collections.Generic.IEnumerable{``0}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | none |
-| `LastOrDefault<T>(IEnumerable<T>, Func<T, bool>)` <!-- M:System.Linq.Enumerable.LastOrDefault``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Boolean}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | none |
-| `Max(IEnumerable<int>)` <!-- M:System.Linq.Enumerable.Max(System.Collections.Generic.IEnumerable{System.Int32}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | none |
-| `Max(IEnumerable<long>)` <!-- M:System.Linq.Enumerable.Max(System.Collections.Generic.IEnumerable{System.Int64}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | none |
-| `Max<T>(IEnumerable<T>)` <!-- M:System.Linq.Enumerable.Max``1(System.Collections.Generic.IEnumerable{``0}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | none |
-| `Max<T>(IEnumerable<T>, Func<T, int>)` <!-- M:System.Linq.Enumerable.Max``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Int32}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | none |
-| `Max<T>(IEnumerable<T>, Func<T, long>)` <!-- M:System.Linq.Enumerable.Max``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Int64}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | none |
-| `Min(IEnumerable<int>)` <!-- M:System.Linq.Enumerable.Min(System.Collections.Generic.IEnumerable{System.Int32}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | none |
-| `Min(IEnumerable<long>)` <!-- M:System.Linq.Enumerable.Min(System.Collections.Generic.IEnumerable{System.Int64}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | none |
-| `Min<T>(IEnumerable<T>)` <!-- M:System.Linq.Enumerable.Min``1(System.Collections.Generic.IEnumerable{``0}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | none |
-| `Min<T>(IEnumerable<T>, Func<T, int>)` <!-- M:System.Linq.Enumerable.Min``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Int32}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | none |
-| `Min<T>(IEnumerable<T>, Func<T, long>)` <!-- M:System.Linq.Enumerable.Min``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Int64}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | none |
-| `Prepend<T>(IEnumerable<T>, T)` <!-- M:System.Linq.Enumerable.Prepend``1(System.Collections.Generic.IEnumerable{``0},``0) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | none |
-| `Reverse<T>(IEnumerable<T>)` <!-- M:System.Linq.Enumerable.Reverse``1(System.Collections.Generic.IEnumerable{``0}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | none |
 | `Select<T1, T2>(IEnumerable<T1>, Func<T1, T2>)` <!-- M:System.Linq.Enumerable.Select``2(System.Collections.Generic.IEnumerable{``0},System.Func{``0,``1}) --> | code and specifications | `ArgumentNullException`: the argument must not be null | none |
-| `Single<T>(IEnumerable<T>)` <!-- M:System.Linq.Enumerable.Single``1(System.Collections.Generic.IEnumerable{``0}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | none |
-| `Single<T>(IEnumerable<T>, Func<T, bool>)` <!-- M:System.Linq.Enumerable.Single``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Boolean}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | none |
-| `SingleOrDefault<T>(IEnumerable<T>)` <!-- M:System.Linq.Enumerable.SingleOrDefault``1(System.Collections.Generic.IEnumerable{``0}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | none |
-| `SingleOrDefault<T>(IEnumerable<T>, Func<T, bool>)` <!-- M:System.Linq.Enumerable.SingleOrDefault``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Boolean}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | none |
-| `Skip<T>(IEnumerable<T>, int)` <!-- M:System.Linq.Enumerable.Skip``1(System.Collections.Generic.IEnumerable{``0},System.Int32) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | none |
-| `Sum(IEnumerable<int>)` <!-- M:System.Linq.Enumerable.Sum(System.Collections.Generic.IEnumerable{System.Int32}) --> | code and specifications | `OverflowException`: the result must fit in its type<br>`InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | none |
-| `Sum(IEnumerable<long>)` <!-- M:System.Linq.Enumerable.Sum(System.Collections.Generic.IEnumerable{System.Int64}) --> | code and specifications | `OverflowException`: the result must fit in its type<br>`InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | none |
-| `Sum<T>(IEnumerable<T>, Func<T, int>)` <!-- M:System.Linq.Enumerable.Sum``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Int32}) --> | code and specifications | `OverflowException`: the result must fit in its type<br>`InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | none |
-| `Sum<T>(IEnumerable<T>, Func<T, long>)` <!-- M:System.Linq.Enumerable.Sum``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Int64}) --> | code and specifications | `OverflowException`: the result must fit in its type<br>`InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | none |
-| `Take<T>(IEnumerable<T>, int)` <!-- M:System.Linq.Enumerable.Take``1(System.Collections.Generic.IEnumerable{``0},System.Int32) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | none |
 | `Where<T>(IEnumerable<T>, Func<T, bool>)` <!-- M:System.Linq.Enumerable.Where``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Boolean}) --> | code and specifications | `ArgumentNullException`: the argument must not be null | none |
-| `Zip<T1, T2>(IEnumerable<T1>, IEnumerable<T2>)` <!-- M:System.Linq.Enumerable.Zip``2(System.Collections.Generic.IEnumerable{``0},System.Collections.Generic.IEnumerable{``1}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`ArgumentNullException`: the argument must not be null | A collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue>, or a LINQ query over one |
 
 ### IGrouping<T1, T2>
 
@@ -1372,21 +1352,7 @@ The manifest lists 1074 members.
 | `All<T>(ImmutableArray<T>, Func<T, bool>)` <!-- M:System.Linq.ImmutableArrayExtensions.All``1(System.Collections.Immutable.ImmutableArray{``0},System.Func{``0,System.Boolean}) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
 | `Any<T>(ImmutableArray<T>)` <!-- M:System.Linq.ImmutableArrayExtensions.Any``1(System.Collections.Immutable.ImmutableArray{``0}) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
 | `Any<T>(ImmutableArray<T>, Func<T, bool>)` <!-- M:System.Linq.ImmutableArrayExtensions.Any``1(System.Collections.Immutable.ImmutableArray{``0},System.Func{``0,System.Boolean}) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
-| `ElementAt<T>(ImmutableArray<T>, int)` <!-- M:System.Linq.ImmutableArrayExtensions.ElementAt``1(System.Collections.Immutable.ImmutableArray{``0},System.Int32) --> | code and specifications | `IndexOutOfRangeException`: the index must be in range<br>`NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
-| `ElementAtOrDefault<T>(ImmutableArray<T>, int)` <!-- M:System.Linq.ImmutableArrayExtensions.ElementAtOrDefault``1(System.Collections.Immutable.ImmutableArray{``0},System.Int32) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
-| `First<T>(ImmutableArray<T>)` <!-- M:System.Linq.ImmutableArrayExtensions.First``1(System.Collections.Immutable.ImmutableArray{``0}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
-| `First<T>(ImmutableArray<T>, Func<T, bool>)` <!-- M:System.Linq.ImmutableArrayExtensions.First``1(System.Collections.Immutable.ImmutableArray{``0},System.Func{``0,System.Boolean}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
-| `FirstOrDefault<T>(ImmutableArray<T>)` <!-- M:System.Linq.ImmutableArrayExtensions.FirstOrDefault``1(System.Collections.Immutable.ImmutableArray{``0}) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
-| `FirstOrDefault<T>(ImmutableArray<T>, Func<T, bool>)` <!-- M:System.Linq.ImmutableArrayExtensions.FirstOrDefault``1(System.Collections.Immutable.ImmutableArray{``0},System.Func{``0,System.Boolean}) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
-| `Last<T>(ImmutableArray<T>)` <!-- M:System.Linq.ImmutableArrayExtensions.Last``1(System.Collections.Immutable.ImmutableArray{``0}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
-| `Last<T>(ImmutableArray<T>, Func<T, bool>)` <!-- M:System.Linq.ImmutableArrayExtensions.Last``1(System.Collections.Immutable.ImmutableArray{``0},System.Func{``0,System.Boolean}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
-| `LastOrDefault<T>(ImmutableArray<T>)` <!-- M:System.Linq.ImmutableArrayExtensions.LastOrDefault``1(System.Collections.Immutable.ImmutableArray{``0}) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
-| `LastOrDefault<T>(ImmutableArray<T>, Func<T, bool>)` <!-- M:System.Linq.ImmutableArrayExtensions.LastOrDefault``1(System.Collections.Immutable.ImmutableArray{``0},System.Func{``0,System.Boolean}) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
 | `Select<T1, T2>(ImmutableArray<T1>, Func<T1, T2>)` <!-- M:System.Linq.ImmutableArrayExtensions.Select``2(System.Collections.Immutable.ImmutableArray{``0},System.Func{``0,``1}) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
-| `Single<T>(ImmutableArray<T>)` <!-- M:System.Linq.ImmutableArrayExtensions.Single``1(System.Collections.Immutable.ImmutableArray{``0}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
-| `Single<T>(ImmutableArray<T>, Func<T, bool>)` <!-- M:System.Linq.ImmutableArrayExtensions.Single``1(System.Collections.Immutable.ImmutableArray{``0},System.Func{``0,System.Boolean}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
-| `SingleOrDefault<T>(ImmutableArray<T>)` <!-- M:System.Linq.ImmutableArrayExtensions.SingleOrDefault``1(System.Collections.Immutable.ImmutableArray{``0}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
-| `SingleOrDefault<T>(ImmutableArray<T>, Func<T, bool>)` <!-- M:System.Linq.ImmutableArrayExtensions.SingleOrDefault``1(System.Collections.Immutable.ImmutableArray{``0},System.Func{``0,System.Boolean}) --> | code and specifications | `InvalidOperationException`: the index or key must be valid<br>`NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
 | `Where<T>(ImmutableArray<T>, Func<T, bool>)` <!-- M:System.Linq.ImmutableArrayExtensions.Where``1(System.Collections.Immutable.ImmutableArray{``0},System.Func{``0,System.Boolean}) --> | code and specifications | `NullReferenceException`: the immutable array must not be the default (uninitialized) one | none |
 
 ## System.Numerics

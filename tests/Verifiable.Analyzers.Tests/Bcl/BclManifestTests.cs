@@ -57,6 +57,8 @@ public class BclManifestTests
         ["M:System.DateTimeOffset.Equals(System.Object)"] = "a boxed value of a known type, or null",
         ["M:System.TimeSpan.Equals(System.Object)"] = "a boxed value of a known type, or null",
         ["M:System.TimeSpan.CompareTo(System.Object)"] = "a boxed value of a known type, or null",
+        ["M:System.TimeOnly.Equals(System.Object)"] = "a boxed value of a known type, or null",
+        ["M:System.TimeOnly.CompareTo(System.Object)"] = "a boxed value of a known type, or null",
         ["M:System.ValueType.Equals(System.Object)"] = "the receiver is a struct, not ValueType",
         ["M:System.Linq.Enumerable.GroupBy``2(System.Collections.Generic.IEnumerable{``0},System.Func{``0,``1})"] = "the groups consumed by Any or All",
         ["M:System.Collections.Immutable.ImmutableArray`1.AddRange(System.Collections.Generic.IEnumerable{`0})"] = "an immutable collection argument",

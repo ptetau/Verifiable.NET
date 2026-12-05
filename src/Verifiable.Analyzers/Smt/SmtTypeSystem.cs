@@ -45,6 +45,7 @@ internal sealed class SmtTypeSystem
     private readonly HashSet<string> _defaultInProgress = new(StringComparer.Ordinal);
     private readonly List<string> _declarations = new();
     private bool _declaredDateTimeOffset;
+    private bool _declaredGregorian;
     private int _typeCounter;
 
     public SmtTypeSystem(bool useBitVec)
@@ -54,6 +55,17 @@ internal sealed class SmtTypeSystem
     }
 
     public IReadOnlyList<string> Declarations => _declarations;
+
+    /// <summary>
+    /// Declares, once, the proleptic Gregorian calendar functions over day numbers (<see cref="CalendarArithmetic.GregorianFunctions"/>):
+    /// macros Z3 expands as it reads them, so a term that uses them is plain linear integer arithmetic.
+    /// </summary>
+    public void EnsureGregorianFunctions()
+    {
+        if (_declaredGregorian) return;
+        _declaredGregorian = true;
+        _declarations.AddRange(CalendarArithmetic.GregorianFunctions);
+    }
 
     public string GetSort(ITypeSymbol type)
     {
@@ -107,7 +119,7 @@ internal sealed class SmtTypeSystem
         if (fullDisplay == "System.Guid")
             return Cache(type, "Int");
 
-        if (fullDisplay is "System.DateOnly" or "System.DateTime" or "System.TimeSpan")
+        if (fullDisplay is "System.DateOnly" or "System.DateTime" or "System.TimeSpan" or "System.TimeOnly")
             return Cache(type, "Int");
 
         if (fullDisplay == "System.DateTimeOffset")
