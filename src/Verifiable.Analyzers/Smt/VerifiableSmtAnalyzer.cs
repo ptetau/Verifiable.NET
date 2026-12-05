@@ -72,6 +72,12 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
             globalOptions.TryGetValue("build_property.VerifiableZ3TimeoutMs", out var msbuildTimeout);
             globalOptions.TryGetValue("build_property.VerifiableZ3Rlimit", out var msbuildRlimit);
             globalOptions.TryGetValue("build_property.VerifiableCacheDir", out var msbuildCacheDir);
+            globalOptions.TryGetValue("build_property.DesignTimeBuild", out var msbuildDesignTimeBuild);
+            globalOptions.TryGetValue("build_property.VerifiableIdeLiveProving", out var msbuildIdeLiveProving);
+            var isDesignTimeBuild =
+                msbuildDesignTimeBuild == "1" || string.Equals(msbuildDesignTimeBuild, "true", StringComparison.OrdinalIgnoreCase);
+            var cacheOnly = isDesignTimeBuild &&
+                string.Equals(msbuildIdeLiveProving, "cache-only", StringComparison.OrdinalIgnoreCase);
             var scope = _queryScope ?? ParseScope(msbuildScope);
             var obligationTimeoutMs = int.TryParse(msbuildTimeout, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var parsedTimeout) &&
                                       parsedTimeout >= 1 && parsedTimeout <= 600_000
@@ -100,7 +106,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
                 msbuildAllowMissingZ3 == "1" || string.Equals(msbuildAllowMissingZ3, "true", StringComparison.OrdinalIgnoreCase);
 
             var reportedUnavailable = 0;
-            var typeChecks = new TypeRuleChecks(compilationCtx.Compilation, scope, closedEnums, globalNonDefaultImmArr, msbuildZ3Path);
+            var typeChecks = new TypeRuleChecks(compilationCtx.Compilation, scope, closedEnums, globalNonDefaultImmArr, msbuildZ3Path, msbuildCacheDir, cacheOnly);
 
             // A type whose own rules admit no value: every proof that assumes one passes for nothing (#79).
             compilationCtx.RegisterSymbolAction(
@@ -109,6 +115,8 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
 
             compilationCtx.RegisterOperationBlockAction(opCtx =>
             {
+                opCtx.CancellationToken.ThrowIfCancellationRequested();
+
                 // An instance field or property initializer runs as part of construction, so it is checked like a
                 // constructor body: in the primary constructor, whose parameters it may read, or another one (#108).
                 // A static one runs as part of the type's static constructor, so it is checked there (#116).
@@ -143,7 +151,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
 
                 if (!initializer && requireOneAnswer && OneAnswerCheck.IsCandidate(method))
                 {
-                    ReportOneAnswer(opCtx, method, msbuildZ3Path, closedEnums, globalNonDefaultImmArr);
+                    ReportOneAnswer(opCtx, method, msbuildZ3Path, closedEnums, globalNonDefaultImmArr, msbuildCacheDir, cacheOnly);
                 }
 
                 if (!initializer && (method.IsOverride || method.ContainingType?.AllInterfaces.Length > 0) &&
@@ -168,7 +176,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
                 // for being possible to meet, before anyone tries to fill the hole (#79).
                 if (HoleCatalog.ContainsHole(opCtx.OperationBlocks))
                 {
-                    CheckEntryOnly(opCtx, method, closedEnums, nonDefaultImmArr, msbuildZ3Path, sourceTree?.FilePath, typeChecks);
+                    CheckEntryOnly(opCtx, method, closedEnums, nonDefaultImmArr, msbuildZ3Path, sourceTree?.FilePath, typeChecks, msbuildCacheDir, cacheOnly);
                     return;
                 }
 
@@ -216,7 +224,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
                 if (selection == MethodCheck.NothingToProve)
                 {
                     // Nothing is proved, but preconditions no input can meet still mean the method can never be called (#79).
-                    new VacuityCheck(opCtx, method, closedEnums, nonDefaultImmArr, msbuildZ3Path, sourceTree?.FilePath, typeChecks)
+                    new VacuityCheck(opCtx, method, closedEnums, nonDefaultImmArr, msbuildZ3Path, sourceTree?.FilePath, typeChecks, msbuildCacheDir, cacheOnly)
                         .CheckEntry(lowerer);
                     return;
                 }
@@ -230,9 +238,11 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
 
                 var reportedFailures = new HashSet<(int Start, int Length, string Kind, string Contract)>();
                 var longestRefutedPreamble = -1;
+                var hadCacheMiss = false;
 
                 foreach (var ob in allObligations)
                 {
+                    opCtx.CancellationToken.ThrowIfCancellationRequested();
                     var script = BuildQueryScript(ob);
                     var satEvals = SmtCounterexampleAnalyzer.BuildSatEvalExprs(ob.ResultSmtTerm, ob.GoalClauses);
                     var span = ob.Location.GetMappedLineSpan();
@@ -248,12 +258,17 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
                     try
                     {
                         result = obligationTimeoutMs is int customTimeout
-                            ? Z3SolverRunner.Execute(script, msbuildZ3Path, sourceTree?.FilePath, timeoutMs: customTimeout, satEvalExprs: satEvals, rlimit: obligationRlimit, cacheDirectory: msbuildCacheDir)
-                            : Z3SolverRunner.Execute(script, msbuildZ3Path, sourceTree?.FilePath, satEvalExprs: satEvals, rlimit: obligationRlimit, cacheDirectory: msbuildCacheDir);
+                            ? Z3SolverRunner.Execute(script, msbuildZ3Path, sourceTree?.FilePath, timeoutMs: customTimeout, satEvalExprs: satEvals, rlimit: obligationRlimit, cacheDirectory: msbuildCacheDir, cancellationToken: opCtx.CancellationToken, cacheOnly: cacheOnly)
+                            : Z3SolverRunner.Execute(script, msbuildZ3Path, sourceTree?.FilePath, satEvalExprs: satEvals, rlimit: obligationRlimit, cacheDirectory: msbuildCacheDir, cancellationToken: opCtx.CancellationToken, cacheOnly: cacheOnly);
                     }
                     finally
                     {
                         Z3SolverRunner.CurrentCallContext.Value = prevContext;
+                    }
+                    if (result.CacheMiss)
+                    {
+                        hadCacheMiss = true;
+                        continue;
                     }
                     var verdict = ProofKernel.Decide(result.Status);
 
@@ -372,32 +387,35 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
                 // Vacuity: if the premises themselves contradict, every goal above was "proved" without meaning
                 // anything. Assertions only accumulate, so the longest preamble contains every premise of the method.
                 // A refuted goal shows its own premises are satisfiable, which settles it only if it saw all of them.
-                if (allObligations.Count > 0)
+                if (allObligations.Count > 0 && !hadCacheMiss)
                 {
-                    var vacuity = new VacuityCheck(opCtx, method, closedEnums, nonDefaultImmArr, msbuildZ3Path, sourceTree?.FilePath, typeChecks);
+                    var vacuity = new VacuityCheck(opCtx, method, closedEnums, nonDefaultImmArr, msbuildZ3Path, sourceTree?.FilePath, typeChecks, msbuildCacheDir, cacheOnly);
                     var allPremises = allObligations.OrderByDescending(o => o.ScriptPreamble.Length).First().ScriptPreamble;
-                    var premises = longestRefutedPreamble < allPremises.Length
-                        ? vacuity.Run(allPremises)
-                        : SmtStatus.Sat;
+                    var (premises, premisesCacheMiss) = longestRefutedPreamble < allPremises.Length
+                        ? vacuity.RunCore(allPremises)
+                        : (SmtStatus.Sat, false);
 
-                    if (ProofKernel.PremisesContradict(premises))
+                    if (!premisesCacheMiss)
                     {
-                        // A parameter type with no valid value is reported once, at the type, not at every method using it.
-                        if (!vacuity.CoveredByTypeReport) vacuity.ReportContradictoryPremises();
-                    }
-                    else if (VacuityKernel.CheckUndecided(premises))
-                    {
-                        vacuity.Undecided.Add("whether the method's assumptions can all hold at once");
-                    }
+                        if (ProofKernel.PremisesContradict(premises))
+                        {
+                            // A parameter type with no valid value is reported once, at the type, not at every method using it.
+                            if (!vacuity.CoveredByTypeReport) vacuity.ReportContradictoryPremises();
+                        }
+                        else if (VacuityKernel.CheckUndecided(premises))
+                        {
+                            vacuity.Undecided.Add("whether the method's assumptions can all hold at once");
+                        }
 
-                    // Even when the premises hold as a whole (or Z3 could not decide that), a callee guarantee may
-                    // still be impossible on one path.
-                    if (VacuityKernel.ChecksEachGuarantee(premises))
-                    {
-                        vacuity.CheckCalleeGuarantees(lowerer, premises);
-                    }
+                        // Even when the premises hold as a whole (or Z3 could not decide that), a callee guarantee may
+                        // still be impossible on one path.
+                        if (VacuityKernel.ChecksEachGuarantee(premises))
+                        {
+                            vacuity.CheckCalleeGuarantees(lowerer, premises);
+                        }
 
-                    vacuity.ReportUndecided();
+                        vacuity.ReportUndecided();
+                    }
                 }
             });
         });
@@ -449,7 +467,9 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
         bool nonDefaultImmArr,
         string? z3Path,
         string? sourceFilePath,
-        TypeRuleChecks typeChecks)
+        TypeRuleChecks typeChecks,
+        string? cacheDirectory = null,
+        bool cacheOnly = false)
     {
         var body = opCtx.OperationBlocks.FirstOrDefault(IsLoweredBlock);
         if (body is null) return;
@@ -468,7 +488,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        new VacuityCheck(opCtx, method, closedEnums, nonDefaultImmArr, z3Path, sourceFilePath, typeChecks).CheckEntry(lowerer);
+        new VacuityCheck(opCtx, method, closedEnums, nonDefaultImmArr, z3Path, sourceFilePath, typeChecks, cacheDirectory, cacheOnly).CheckEntry(lowerer);
     }
 
     /// <summary>
@@ -480,9 +500,12 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
         IMethodSymbol method,
         string? z3Path,
         bool closedEnums,
-        bool nonDefaultImmArr)
+        bool nonDefaultImmArr,
+        string? cacheDirectory = null,
+        bool cacheOnly = false)
     {
-        var outcome = OneAnswerCheck.Check(opCtx.Compilation, method, z3Path, OneAnswerTimeoutMs, closedEnums, nonDefaultImmArr);
+        var outcome = OneAnswerCheck.Check(opCtx.Compilation, method, z3Path, OneAnswerTimeoutMs, closedEnums, nonDefaultImmArr, cacheDirectory, opCtx.CancellationToken, cacheOnly);
+        if (outcome.CacheMiss) return;
         var location = method.Locations.FirstOrDefault() ?? Location.None;
         switch (outcome.Status)
         {
@@ -547,7 +570,9 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
         bool nonDefaultImmArr,
         string? msbuildZ3Path,
         string? sourceFilePath,
-        TypeRuleChecks? typeChecks = null)
+        TypeRuleChecks? typeChecks = null,
+        string? cacheDirectory = null,
+        bool cacheOnly = false)
     {
         private CfgSsaLowerer? _tracking;
         private List<ProofObligation>? _trackedObligations;
@@ -558,13 +583,17 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
         public List<string> Undecided { get; } = new();
 
         /// <summary>Runs one premise check with the short timeout. Undecided scripts are remembered and not retried.</summary>
-        public SmtStatus Run(string script) => RunPremiseCheck(script, msbuildZ3Path, sourceFilePath);
+        public (SmtStatus Status, bool CacheMiss) RunCore(string script) =>
+            RunPremiseCheckCore(script, msbuildZ3Path, sourceFilePath, cacheDirectory, opCtx.CancellationToken, cacheOnly);
+
+        /// <summary>Runs one premise check with the short timeout. Undecided scripts are remembered and not retried.</summary>
+        public SmtStatus Run(string script) => RunCore(script).Status;
 
         /// <summary>
         /// Whether a type whose rules admit no value already reports this method's contradiction (at the type), so the
         /// method is not reported again.
         /// </summary>
-        public bool CoveredByTypeReport => typeChecks is not null && typeChecks.CoversMethod(method);
+        public bool CoveredByTypeReport => typeChecks is not null && typeChecks.CoversMethod(method, opCtx.CancellationToken);
 
         /// <summary>
         /// Checks that the method can be called at all: its preconditions together with the rules of its receiver's and
@@ -576,8 +605,8 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
             // Only rules someone wrote can clash; the built-in facts about int ranges, strings and collections cannot.
             if (lowerer.EntryUserRuleCount == 0) return;
 
-            var status = Run(lowerer.PremisePrefix(lowerer.EntryAssertionCount));
-            if (status == SmtStatus.SolverUnavailable) return;
+            var (status, cacheMiss) = RunCore(lowerer.PremisePrefix(lowerer.EntryAssertionCount));
+            if (cacheMiss || status == SmtStatus.SolverUnavailable) return;
             if (ProofKernel.PremisesContradict(status))
             {
                 if (!CoveredByTypeReport) ReportContradictoryPremises(entryOnly: true);
@@ -602,7 +631,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
                 {
                     ReportImpossibleGuarantee(i, g);
                 }
-                else if (verdict == GuaranteeVerdict.Undecided)
+                else if (verdict == GuaranteeVerdict.Undecided && !cacheOnly)
                 {
                     Undecided.Add($"whether `{g.Label}` can hold at the call on line {g.CallLocation.GetLineSpan().StartLinePosition.Line + 1}");
                 }
@@ -735,7 +764,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
 
         /// <summary>Names the assumptions in the unsat core of a script of named premises.</summary>
         private List<string> ExplainConflict(string namedScript) =>
-            VerifiableSmtAnalyzer.ExplainConflict(namedScript, _tracking!.Premises, msbuildZ3Path, sourceFilePath);
+            VerifiableSmtAnalyzer.ExplainConflict(namedScript, _tracking!.Premises, msbuildZ3Path, sourceFilePath, opCtx.CancellationToken, cacheOnly);
     }
 
     /// <summary>
@@ -777,40 +806,82 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
         CfgSsaLowerer lowerer,
         IReadOnlyList<ProofObligation> obligations,
         string? msbuildZ3Path,
-        string? sourceFilePath)
+        string? sourceFilePath,
+        string? cacheDirectory = null,
+        CancellationToken cancellationToken = default,
+        bool cacheOnly = false)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (obligations.Count == 0) return false;
 
         foreach (var ob in obligations)
         {
-            var result = Z3SolverRunner.Execute(BuildQueryScript(ob), msbuildZ3Path, sourceFilePath);
-            if (ProofKernel.Decide(result.Status) != ObligationVerdict.Proved) return false;
+            cancellationToken.ThrowIfCancellationRequested();
+            var result = Z3SolverRunner.Execute(BuildQueryScript(ob), msbuildZ3Path, sourceFilePath, cacheDirectory: cacheDirectory, cancellationToken: cancellationToken, cacheOnly: cacheOnly);
+            if (result.CacheMiss || ProofKernel.Decide(result.Status) != ObligationVerdict.Proved) return false;
         }
 
         // Assertions only accumulate, so the longest preamble holds every premise of the method.
         var allPremises = obligations.OrderByDescending(o => o.ScriptPreamble.Length).First().ScriptPreamble;
-        var premises = RunPremiseCheck(allPremises, msbuildZ3Path, sourceFilePath);
-        if (premises != SmtStatus.Sat) return false;
+        var (premises, premisesCacheMiss) = RunPremiseCheckCore(allPremises, msbuildZ3Path, sourceFilePath, cacheDirectory, cancellationToken, cacheOnly);
+        if (premisesCacheMiss || premises != SmtStatus.Sat) return false;
 
-        return ClassifyCalleeGuarantees(lowerer, script => RunPremiseCheck(script, msbuildZ3Path, sourceFilePath), premises)
-            .All(c => c.Verdict is GuaranteeVerdict.CanHold or GuaranteeVerdict.Unreachable);
+        foreach (var g in ClassifyCalleeGuarantees(
+                     lowerer,
+                     script =>
+                     {
+                         var (s, _) = RunPremiseCheckCore(script, msbuildZ3Path, sourceFilePath, cacheDirectory, cancellationToken, cacheOnly);
+                         return s;
+                     },
+                     premises))
+        {
+            if (g.Verdict is not (GuaranteeVerdict.CanHold or GuaranteeVerdict.Unreachable))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
-    /// <summary>Runs one premise check with the short timeout. Undecided scripts are remembered and not retried.</summary>
-    internal static SmtStatus RunPremiseCheck(string script, string? msbuildZ3Path, string? sourceFilePath)
+    /// <summary>Runs one premise check with the short timeout. Undecided scripts are remembered and not retried (unless skipped in cache-only mode).</summary>
+    internal static (SmtStatus Status, bool CacheMiss) RunPremiseCheckCore(
+        string script,
+        string? msbuildZ3Path,
+        string? sourceFilePath,
+        string? cacheDirectory = null,
+        CancellationToken cancellationToken = default,
+        bool cacheOnly = false)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var key = Z3SolverRunner.ComputeSha256(script);
-        if (UndecidedPremiseChecks.ContainsKey(key)) return SmtStatus.Unknown;
+        if (UndecidedPremiseChecks.ContainsKey(key)) return (SmtStatus.Unknown, false);
 
         // The option sets a work budget only; it adds no assertion, so it cannot change sat or unsat.
-        var status = Z3SolverRunner.Execute(script, msbuildZ3Path, sourceFilePath, timeoutMs: PremiseCheckTimeoutMs, rlimit: PremiseCheckResourceLimit).Status;
+        var result = Z3SolverRunner.Execute(script, msbuildZ3Path, sourceFilePath, timeoutMs: PremiseCheckTimeoutMs, rlimit: PremiseCheckResourceLimit, cacheDirectory: cacheDirectory, cancellationToken: cancellationToken, cacheOnly: cacheOnly);
+        if (result.CacheMiss)
+        {
+            return (SmtStatus.Unknown, true);
+        }
+
+        var status = result.Status;
         if (status != SmtStatus.SolverUnavailable && VacuityKernel.CheckUndecided(status))
         {
             UndecidedPremiseChecks.TryAdd(key, 0);
         }
 
-        return status;
+        return (status, false);
     }
+
+    /// <summary>Runs one premise check with the short timeout. Undecided scripts are remembered and not retried.</summary>
+    internal static SmtStatus RunPremiseCheck(
+        string script,
+        string? msbuildZ3Path,
+        string? sourceFilePath,
+        string? cacheDirectory = null,
+        CancellationToken cancellationToken = default,
+        bool cacheOnly = false) =>
+        RunPremiseCheckCore(script, msbuildZ3Path, sourceFilePath, cacheDirectory, cancellationToken, cacheOnly).Status;
 
     /// <summary>
     /// Names the assumptions in the unsat core of a script of named premises, one line each: the kind of rule, the rule,
@@ -820,11 +891,13 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
         string namedScript,
         IReadOnlyList<NamedPremise> premises,
         string? msbuildZ3Path,
-        string? sourceFilePath)
+        string? sourceFilePath,
+        CancellationToken cancellationToken = default,
+        bool cacheOnly = false)
     {
         var lines = new List<string>();
-        var core = Z3SolverRunner.ExecuteWithUnsatCore(namedScript, msbuildZ3Path, sourceFilePath);
-        if (core.Status != SmtStatus.Unsat) return lines;
+        var core = Z3SolverRunner.ExecuteWithUnsatCore(namedScript, msbuildZ3Path, sourceFilePath, cancellationToken: cancellationToken, cacheOnly: cacheOnly);
+        if (core.CacheMiss || core.Status != SmtStatus.Unsat) return lines;
 
         var byId = premises.ToDictionary(p => p.Id, StringComparer.Ordinal);
         foreach (var id in core.UnsatCore)

@@ -20,6 +20,8 @@
     <CompilerVisibleProperty Include="VerifiableRequireOneAnswer" />
     <CompilerVisibleProperty Include="VerifiableZ3Rlimit" />
     <CompilerVisibleProperty Include="VerifiableCacheDir" />
+    <CompilerVisibleProperty Include="DesignTimeBuild" />
+    <CompilerVisibleProperty Include="VerifiableIdeLiveProving" />
     <CompilerVisibleProperty Include="VerifiableEnforceInboundBoundary" />
   </ItemGroup>
 

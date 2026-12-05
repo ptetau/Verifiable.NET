@@ -10,6 +10,7 @@ Sound by default: `int`/`uint`/`long`/`ulong`/`Int128`/`UInt128`/`decimal` overf
 - `GALAXYCHECK_AGENT=1` — deterministic GalaxyCheck seed `0`, suppresses passing output, caps failure output to 40 lines, emits `<galaxycheck-failure>{...}</galaxycheck-failure>`.
 - `GALAXYCHECK_SEED=n` — explicit property seed override.
 - `VERIFIABLE_Z3_PATH` — optional explicit path to `z3` / `z3.exe` (also auto-discovered from `.tools/z3/`, `~/.verifiable/z3/`, and `PATH`).
+- `<VerifiableIdeLiveProving>cache-only</VerifiableIdeLiveProving>` — optional MSBuild property; when `DesignTimeBuild=true`, IDE live analysis serves proofs from cache only without spawning Z3 (ignored during full builds).
 
 Run all checks:
 - Windows: `.\scripts\verify.ps1` (install Z3: `powershell -ExecutionPolicy Bypass -File scripts/install-z3.ps1`)

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Verifiable.Core;
@@ -9,7 +10,7 @@ using Verifiable.Core;
 namespace Verifiable.Analyzers.Smt;
 
 /// <summary>What Z3 said about a type's rules: can some value satisfy them all, and if not, which rules clash.</summary>
-internal sealed record TypeRuleOutcome(SmtStatus Status, IReadOnlyList<string> Conflict);
+internal sealed record TypeRuleOutcome(SmtStatus Status, IReadOnlyList<string> Conflict, bool CacheMiss = false);
 
 /// <summary>
 /// Checks, once per type and compilation, that some value satisfies all the rules a type declares (<c>IsValid</c> of a
@@ -27,15 +28,26 @@ internal sealed class TypeRuleChecks
     private readonly bool _closedEnums;
     private readonly bool _nonDefaultImmutableArrays;
     private readonly string? _z3Path;
-    private readonly ConcurrentDictionary<ITypeSymbol, Lazy<TypeRuleOutcome?>> _outcomes = new(SymbolEqualityComparer.Default);
+    private readonly string? _cacheDirectory;
+    private readonly bool _cacheOnly;
+    private readonly ConcurrentDictionary<ITypeSymbol, TypeRuleOutcome?> _outcomes = new(SymbolEqualityComparer.Default);
 
-    public TypeRuleChecks(Compilation compilation, IReadOnlyList<string>? scope, bool closedEnums, bool nonDefaultImmutableArrays, string? z3Path)
+    public TypeRuleChecks(
+        Compilation compilation,
+        IReadOnlyList<string>? scope,
+        bool closedEnums,
+        bool nonDefaultImmutableArrays,
+        string? z3Path,
+        string? cacheDirectory = null,
+        bool cacheOnly = false)
     {
         _compilation = compilation;
         _scope = scope;
         _closedEnums = closedEnums;
         _nonDefaultImmutableArrays = nonDefaultImmutableArrays;
         _z3Path = z3Path;
+        _cacheDirectory = cacheDirectory;
+        _cacheOnly = cacheOnly;
     }
 
     /// <summary>
@@ -59,8 +71,20 @@ internal sealed class TypeRuleChecks
     }
 
     /// <summary>The outcome of the type's check, or <see langword="null"/> when it is not checked.</summary>
-    public TypeRuleOutcome? Outcome(INamedTypeSymbol type) =>
-        IsChecked(type) ? _outcomes.GetOrAdd(type, t => new Lazy<TypeRuleOutcome?>(() => Compute((INamedTypeSymbol)t))).Value : null;
+    public TypeRuleOutcome? Outcome(INamedTypeSymbol type, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!IsChecked(type)) return null;
+        if (_outcomes.TryGetValue(type, out var cached)) return cached;
+
+        var computed = Compute(type, cancellationToken);
+        if (computed is { CacheMiss: true })
+        {
+            return computed;
+        }
+
+        return _outcomes.GetOrAdd(type, computed);
+    }
 
     /// <summary>
     /// Whether the method's contradiction is already reported at a type: its receiver's or a parameter's type, or a field
@@ -68,17 +92,18 @@ internal sealed class TypeRuleChecks
     /// the files of <c>[Verifiable]</c> code, so a report at any other type could be switched off unseen, and the
     /// methods that rely on it are then reported as well.
     /// </summary>
-    public bool CoversMethod(IMethodSymbol method)
+    public bool CoversMethod(IMethodSymbol method, CancellationToken cancellationToken = default)
     {
         var visited = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
-        if (!method.IsStatic && method.ContainingType is { } receiver && Covers(receiver, 0, visited)) return true;
-        return method.Parameters.Any(p => Covers(p.Type, 0, visited));
+        if (!method.IsStatic && method.ContainingType is { } receiver && Covers(receiver, 0, visited, cancellationToken)) return true;
+        return method.Parameters.Any(p => Covers(p.Type, 0, visited, cancellationToken));
     }
 
     /// <summary>Reports <c>VER105</c> / <c>VER106</c> at a type whose rules admit no value (or that Z3 cannot decide).</summary>
     public void Report(SymbolAnalysisContext ctx)
     {
-        if (ctx.Symbol is not INamedTypeSymbol type || Outcome(type) is not { } outcome) return;
+        if (ctx.Symbol is not INamedTypeSymbol type || Outcome(type, ctx.CancellationToken) is not { } outcome) return;
+        if (outcome.CacheMiss) return;
 
         var location = type.Locations.FirstOrDefault(IsAuthorSource) ?? Location.None;
         var display = type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
@@ -89,7 +114,7 @@ internal sealed class TypeRuleChecks
             // suppression audit (VER107) does not watch, so it could be switched off unseen (#146).
             if (FieldTypes(type).Any(f => f is INamedTypeSymbol nf && !SymbolEqualityComparer.Default.Equals(nf, type) &&
                                           VerifiableSymbolHelpers.GetScope(nf) == VerificationScope.Verifiable &&
-                                          Outcome(nf) is { Status: SmtStatus.Unsat }))
+                                          Outcome(nf, ctx.CancellationToken) is { CacheMiss: false, Status: SmtStatus.Unsat }))
             {
                 return;
             }
@@ -119,8 +144,9 @@ internal sealed class TypeRuleChecks
         }
     }
 
-    private bool Covers(ITypeSymbol type, int depth, HashSet<ITypeSymbol> visited)
+    private bool Covers(ITypeSymbol type, int depth, HashSet<ITypeSymbol> visited, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (type is INamedTypeSymbol { IsGenericType: true } nullable &&
             nullable.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
         {
@@ -129,16 +155,17 @@ internal sealed class TypeRuleChecks
 
         if (depth > MaxFieldDepth || type is not INamedTypeSymbol named || !visited.Add(named)) return false;
         if (VerifiableSymbolHelpers.GetScope(named) == VerificationScope.Verifiable &&
-            Outcome(named) is { Status: SmtStatus.Unsat })
+            Outcome(named, cancellationToken) is { CacheMiss: false, Status: SmtStatus.Unsat })
         {
             return true;
         }
 
-        return FieldTypes(named).Any(f => Covers(f, depth + 1, visited));
+        return FieldTypes(named).Any(f => Covers(f, depth + 1, visited, cancellationToken));
     }
 
-    private TypeRuleOutcome? Compute(INamedTypeSymbol type)
+    private TypeRuleOutcome? Compute(INamedTypeSymbol type, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var anchor = type.GetMembers().OfType<IMethodSymbol>()
                          .FirstOrDefault(m => m.MethodKind is MethodKind.Ordinary or MethodKind.PropertyGet) ??
                      type.InstanceConstructors.FirstOrDefault();
@@ -154,12 +181,13 @@ internal sealed class TypeRuleChecks
             // A rule that cannot be translated is reported where it is used (VER101); nothing is said about it here.
             if (userRules == 0 || lowerer.Errors.Count > 0) return null;
 
-            var status = VerifiableSmtAnalyzer.RunPremiseCheck(script, _z3Path, sourceFile);
+            var (status, cacheMiss) = VerifiableSmtAnalyzer.RunPremiseCheckCore(script, _z3Path, sourceFile, _cacheDirectory, cancellationToken, _cacheOnly);
+            if (cacheMiss) return new TypeRuleOutcome(SmtStatus.Unknown, Array.Empty<string>(), CacheMiss: true);
             if (status != SmtStatus.Unsat) return new TypeRuleOutcome(status, Array.Empty<string>());
 
             var tracking = new CfgSsaLowerer(_compilation, anchor, trackProofPremises: true, closedEnums: _closedEnums, nonDefaultImmutableArrays: _nonDefaultImmutableArrays);
             var named = tracking.TypeRulePremises(type, location, out _);
-            return new TypeRuleOutcome(status, VerifiableSmtAnalyzer.ExplainConflict(named, tracking.Premises, _z3Path, sourceFile));
+            return new TypeRuleOutcome(status, VerifiableSmtAnalyzer.ExplainConflict(named, tracking.Premises, _z3Path, sourceFile, cancellationToken, _cacheOnly));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
