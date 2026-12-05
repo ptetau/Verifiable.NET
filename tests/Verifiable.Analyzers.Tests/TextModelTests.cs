@@ -344,8 +344,9 @@ public class TextModelTests
     [InlineData("int.TryParse(s, NumberStyles.Any, CultureInfo.InvariantCulture, out var v)")]
     [InlineData("int.TryParse(s, NumberStyles.Integer, null, out var v)")]
     [InlineData("double.TryParse(s, CultureInfo.InvariantCulture, out var v)")]
-    [InlineData("decimal.TryParse(s, CultureInfo.InvariantCulture, out var v)")]
-    [InlineData("Guid.TryParse(s, out var v)")]
+    // The invariant decimal and Guid forms are modelled since #227 (BusinessParsingAndFormattingTests); the culture-sensitive ones stay refused.
+    [InlineData("decimal.TryParse(s, out var v)")]
+    [InlineData("decimal.TryParse(s, CultureInfo.CurrentCulture, out var v)")]
     public Task OtherTryParseOverloads_AreRefused(string call) => Refused($$"""
         public static bool M(string s)
         {
