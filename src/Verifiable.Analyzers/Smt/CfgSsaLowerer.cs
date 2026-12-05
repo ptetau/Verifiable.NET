@@ -754,7 +754,10 @@ internal sealed partial class CfgSsaLowerer
                     case "Ensures" when inv.TargetMethod.TypeArguments.Length == 1 && inv.Arguments.Length is 2 or 3:
                     {
                         var declaredType = inv.TargetMethod.TypeArguments[0];
-                        if (!SymbolEqualityComparer.Default.Equals(declaredType, ResultType(method)))
+                        // The contract is written against the declaration: a generic method's Spec.Ensures<Box<T>> is checked
+                        // against the declaration's result, not an instantiation's Box<int> (#228).
+                        if (!SymbolEqualityComparer.Default.Equals(declaredType, ResultType(method)) &&
+                            !SymbolEqualityComparer.Default.Equals(declaredType, ResultType(method.OriginalDefinition)))
                         {
                             specs.Errors.Add((text, loc,
                                 $"Spec.Ensures<{declaredType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}> type argument does not match method return type '{ResultType(method).ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}'."));
@@ -778,7 +781,10 @@ internal sealed partial class CfgSsaLowerer
                     case "EnsuresWhen" when inv.TargetMethod.TypeArguments.Length == 1 && inv.Arguments.Length is 3 or 4:
                     {
                         var declaredType = inv.TargetMethod.TypeArguments[0];
-                        if (!SymbolEqualityComparer.Default.Equals(declaredType, ResultType(method)))
+                        // The contract is written against the declaration: a generic method's Spec.EnsuresWhen<Box<T>> is checked
+                        // against the declaration's result, not an instantiation's Box<int> (#228).
+                        if (!SymbolEqualityComparer.Default.Equals(declaredType, ResultType(method)) &&
+                            !SymbolEqualityComparer.Default.Equals(declaredType, ResultType(method.OriginalDefinition)))
                         {
                             specs.Errors.Add((text, loc,
                                 $"Spec.EnsuresWhen<{declaredType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}> type argument does not match method return type '{ResultType(method).ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}'."));
