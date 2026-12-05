@@ -131,6 +131,18 @@ public class ImmutableSequenceOperationTests
     }
 
     [Fact]
+    public async Task SetAndDictionaryKeys_OfATypeParameter_AreRefused()
+    {
+        // #202: a key of type T could be a class compared by reference, a double or a DateTimeOffset, whose equality the map's SMT keys do not hold.
+        AssertRejected(await RunAsync("""
+            public static bool F<T>(ImmutableHashSet<T> xs, T b) => xs.Contains(b);
+            """), "type parameter");
+        AssertRejected(await RunAsync("""
+            public static bool F<T>(ImmutableDictionary<T, int> xs, T b) => xs.ContainsKey(b);
+            """), "type parameter");
+    }
+
+    [Fact]
     public async Task Contains_OnATypeParameter_IsRefused()
     {
         AssertRejected(await RunAsync("""
