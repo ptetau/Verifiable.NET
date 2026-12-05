@@ -1,0 +1,582 @@
+# Diagnostics reference
+
+Every Verifiable diagnostic, with what it means and the usual fix.
+
+`verifiable-query explain VER102` prints the same rule with a worked before-and-after example.
+
+- [How to read a message](#how-to-read-a-message)
+- [Summary table](#summary-table)
+- [Gatekeeper: `VER001`–`VER008`](#gatekeeper-ver001ver008)
+- [Proofs: `VER101`–`VER107`](#proofs-ver101ver107)
+- [Migrations: `VER112`–`VER114`](#migrations-ver112ver114)
+- [Generators: `VER201`–`VER212`](#generators-ver201ver212)
+- [Contract quality: `VER301`, `VER302`](#contract-quality-ver301-ver302)
+- [Traceability: `VER401`–`VER411`](#traceability-ver401ver411)
+
+## How to read a message
+
+```text
+-- PROOF FAILED ------------------------------------------------- Acc.cs
+
+Z3 found inputs that break a postcondition in `Account.Withdraw`.
+
+   |
+11 |         return balance - amount;
+   |                ^^^^^^^^^^^^^^^^
+
+The postcondition that failed is declared here (Acc.cs:10):
+
+   |
+10 |         Spec.Ensures<int>(r => r >= 0, "The balance never goes negative.");
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Why this rule exists:
+    The balance never goes negative.
+
+Contract:
+    Postcondition: Spec.Ensures<int>(r => r >= 0, "The balance never goes negative.")
+
+Counterexample:
+    balance = 0
+    amount = 1
+    result = -1
+
+Why the check failed for `r >= 0`:
+    Left  (r):  -1
+    Right (0): 0
+    Expected `-1 >= 0`, which is false.
+
+Fix: Strengthen Spec.Requires(...) preconditions or correct the return value
+to satisfy Spec.Ensures(...). Off-by-one boundary: `-1` misses `0` by exactly
+1. Check for an off-by-one condition or missing bound.
+```
+
+This is the output of `verifiable-query check`. The parts are always the same:
+
+| Part | What it tells you |
+| --- | --- |
+| Summary line (in `dotnet build`) | One line with the rule ID. For `VER102` it has the obligation, the method and the counterexample. This is what MSBuild shows on the console. |
+| Banner (`-- PROOF FAILED ---- File.cs`) | The check and the file. |
+| Code excerpt | The exact code, with `^` carets. Multi-line spans use `\|>` gutter markers. |
+| Second excerpt | Shown when two places matter: the failing `Spec.Ensures`, `[Invariant]` or callee `Spec.Requires` (`VER102`); where a `[MustConsume]` token was first bound or consumed (`VER007`); an unverified callee in your source (`VER006`). |
+| `Why this rule exists` | Your `because` or description text. For gatekeeper rules, a reason that fits the context. |
+| `Contract`, `Counterexample` | The contract that failed and concrete input values, with the `result`. |
+| `Why the check failed` | Which clause broke, with the evaluated left and right values, and a hint for off-by-one misses. |
+| `Fix:` | A concrete next step. |
+
+**Seeing the full message.** MSBuild cuts each diagnostic to one console line. To see everything:
+
+- run `verifiable-query check --project MyProject.csproj` (colour with `--color auto|always|never`; `NO_COLOR` is honoured), or
+- build with `-p:ErrorLog=proof.sarif%2Cversion=2.1` and read `runs[].results[].message.text`, or pass the log to `verifiable-query check --sarif proof.sarif`.
+
+`verifiable-query check` and `verifiable-query build` also rewrite ordinary C# compiler errors (`CS*`) in the same layout.
+
+**Typo suggestions.** The CLI and the `[TypeAlias<T>]` generator (`VER202`) add "Did you mean ...?" for near-miss names.
+
+**For agents.** With `VERIFIABLE_AGENT=1`, `VER102` also ends with one line of JSON inside `<verifiable-counterexample>...</verifiable-counterexample>`. See the [agent guide](../agents.md).
+
+`VER112`–`VER114`, `VER204`–`VER209` and `VER401`–`VER408` have plain one-paragraph messages with no banner. `VER408` starts with `HOLE:`.
+
+## Summary table
+
+| ID | Severity | Banner or short name | In one line |
+| --- | --- | --- | --- |
+| [`VER001`](#ver001) | error | `MUTABLE STATE` | Mutable state or aliasing in verified code. |
+| [`VER002`](#ver002) | error | `MUTABLE COLLECTION` | A mutable collection in verified code. |
+| [`VER003`](#ver003) | error | `UNCHECKED INITIALIZATION` | `default` or `new T()` skipped a type's rule. |
+| [`VER004`](#ver004) | error | `AMBIENT AUTHORITY` | Clock, random numbers, environment, shared state. |
+| [`VER005`](#ver005) | error | `DISALLOWED CONTROL FLOW` | `throw`, `try`, `async`, unannotated loop, local function. |
+| [`VER006`](#ver006) | error | `UNVERIFIED CALL` | A call the prover cannot see into. |
+| [`VER007`](#ver007) | error | `UNCONSUMED OBLIGATION` and others | A `[MustConsume]` token dropped or used twice. |
+| [`VER008`](#ver008) | error (opt-in) | `UNCHECKED BOUNDARY CALL` | The shell bypassed a port or gate. |
+| [`VER101`](#ver101) | error or warning | `UNSUPPORTED CONTRACT`, `METHOD NOT CHECKED`, `OVERRIDE OF A CONTRACTED METHOD` | Code or a contract the prover cannot model. |
+| [`VER102`](#ver102) | error | `PROOF FAILED` | Z3 found a counterexample. |
+| [`VER103`](#ver103) | error | `SOLVER COULD NOT DECIDE` | Z3 ran out of budget. |
+| [`VER104`](#ver104) | error | `Z3 SOLVER NOT FOUND` | No Z3, so nothing was proved. |
+| [`VER105`](#ver105) | error | `CONTRADICTORY PREMISES` | Assumptions that can never hold. |
+| [`VER106`](#ver106) | warning | `VACUITY CHECK UNDECIDED` | Could not tell whether the assumptions can hold. |
+| [`VER107`](#ver107) | error | `PROOF CHECK WEAKENED` | A setting suppresses or lowers a check. |
+| [`VER112`](#ver112) | error | Migration cannot be proved total | A `[Migration]` has the wrong shape. |
+| [`VER113`](#ver113) | error | Migration drops a field without naming it | An old field is neither read nor in `Drops`. |
+| [`VER114`](#ver114) | error | Migration `Drops` list is wrong | A `Drops` entry is read or does not exist. |
+| [`VER201`](#ver201) | error | `INVALID CONSTRAINED TYPE` | Wrong modifiers on a `[TypeAlias<T>]` type. |
+| [`VER202`](#ver202) | error | `MISSING ISVALID PREDICATE` | No `IsValid` on a constrained type. |
+| [`VER203`](#ver203) | error | `INVALID MAPTO PROJECTION` | A malformed `[MapTo]`. |
+| [`VER204`](#ver204) | error | Value table gap | A day with no row. |
+| [`VER205`](#ver205) | error | Value table overlap | A day with two rows. |
+| [`VER206`](#ver206) | error | Invalid value table | The table cannot be read. |
+| [`VER207`](#ver207) | error | Invalid dated rule | `[EffectiveFrom]` versions cannot be dispatched. |
+| [`VER208`](#ver208) | error | Invalid effects declaration | A malformed `[Effects]` interface. |
+| [`VER209`](#ver209) | error | Type derives from a closed effects union | A hand-written case of a generated union. |
+| [`VER211`](#ver211) | warning | `PRECONDITION NOT EXPORTED`, `TYPE RULE NOT EXPORTED`, `PROPERTY NOT EXPORTED` | Other assemblies will be refused. |
+| [`VER212`](#ver212) | info | `POSTCONDITION NOT EXPORTED`, `TYPE RULE NOT EXPORTED` | Other assemblies cannot rely on it. |
+| [`VER301`](#ver301) | info | `COMPLEX CONTRACT` | Too many `&&` clauses in one contract. |
+| [`VER302`](#ver302) | info | `MISSING CONTRACT EXPLANATION` | No `because` text. |
+| [`VER401`](#ver401) | error | Unknown clause | A clause ID that is not in the manifest. |
+| [`VER402`](#ver402) | error | Uncovered clause | A manifest clause with no proved construct. |
+| [`VER403`](#ver403) | warning | Missing clause ID | A contract with no clause. |
+| [`VER404`](#ver404) | error | Invalid clause | An unusable ID or a malformed manifest. |
+| [`VER405`](#ver405) | error | Locked contract changed | A contract differs from the lock. |
+| [`VER406`](#ver406) | error | Locked member missing | A locked member is gone. |
+| [`VER407`](#ver407) | error | Invalid contract lock | A malformed or old-format lock. |
+| [`VER408`](#ver408) | error | `HOLE` | A body not written yet. |
+| [`VER410`](#ver410) | error (opt-in) | `CONTRACT ALLOWS MORE THAN ONE RESULT` | Two results meet the contract. |
+| [`VER411`](#ver411) | warning (opt-in) | `COULD NOT TELL IF THE CONTRACT FIXES ONE RESULT` | The one-answer check was undecided. |
+
+In `[VerifiableCandidate]` code, `VER001`–`VER006` are warnings. See [Adopting step by step](../guides/scope-and-adoption.md#adopting-step-by-step-verifiablecandidate).
+
+## Gatekeeper: `VER001`–`VER008`
+
+These rules keep verified code deterministic and visible to the prover. They do not need Z3.
+
+### VER001
+
+**`MUTABLE STATE`. Error.**
+
+Reported for, in verified code:
+
+- a class that is not a record, or a struct that is not `readonly`;
+- a settable property;
+- `ref` or `ref readonly` locals, `ref` / `out` parameters, a `ref` return (method or property);
+- unsafe code: `unsafe` members and blocks, pointers, `&x`, function pointers (`delegate*`);
+- a field-like `event` (a hidden mutable delegate field).
+
+**Fix:** use a `readonly record struct`, or a `record` with `init`-only members and `with` for changes. A code fix does this.
+
+### VER002
+
+**`MUTABLE COLLECTION`. Error.**
+
+Reported for `List<T>`, `Dictionary<K, V>`, `T[]`, `HashSet<T>`, the interfaces with mutators (`IList<T>`, `ICollection<T>`, `IDictionary<K, V>`, `ISet<T>`), the `System.Collections.Concurrent` collections, `Span<T>`, `Memory<T>` and `StringBuilder`.
+
+`IReadOnlyList<T>` and `ReadOnlySpan<T>` pass this check. But the prover does not read an `IReadOnlyList<T>` it only knows through the interface (`VER101`).
+
+**Fix:** use `ImmutableList<T>`, `ImmutableArray<T>`, `ImmutableDictionary<K, V>` or `ImmutableHashSet<T>`. A code fix does this. See [Collections](../guides/collections.md).
+
+### VER003
+
+**`UNCHECKED INITIALIZATION`. Error.**
+
+`default(T)` or `new T()` skipped the rule of a `[TypeAlias<T>]`, `[Refined<T>]` or `[Invariant]` type.
+
+**Fix:** build the value with `T.From(...)`, `T.TryFrom(...)` or an `[InboundPort]`. See [Domain types](../guides/domain-types.md).
+
+### VER004
+
+**`AMBIENT AUTHORITY`. Error.**
+
+Reported for:
+
+- `DateTime.Now` / `UtcNow`, `Guid.NewGuid()`, `Random`, `Stopwatch`, `Environment.*`;
+- mutable static state;
+- a value of a type that holds state shared between threads or set up on first use: `Lazy<T>`, `ThreadLocal<T>`, `AsyncLocal<T>`, and the other `System.Threading` and `System.Threading.Channels` types.
+
+**Fix:** pass the value in as a parameter, read in the calling shell. A code fix can hoist eligible reads; see its limits in [Adopting step by step](../guides/scope-and-adoption.md#adopting-step-by-step-verifiablecandidate).
+
+### VER005
+
+**`DISALLOWED CONTROL FLOW`. Error.**
+
+Reported for:
+
+- a `while`, `do` or `foreach` loop with no `Spec.LoopInvariant` or `Spec.Decreases`;
+- an `async` or `Task`-returning method, or `await`;
+- `throw`, `try` / `catch`;
+- `lock`, `goto`;
+- a local function (its body is not analysed).
+
+**Fix:**
+
+- annotate loops with `Spec.LoopInvariant` and `Spec.Decreases` ([Loops and recursion](../guides/loops-and-recursion.md));
+- return `Result<T, TError>` instead of throwing (a code fix converts `throw` statements);
+- use a `static` method instead of a local function;
+- keep `async` and I/O in the shell;
+- for a body not written yet, use [`Spec.Hole`](../guides/spec-traceability.md#holes-bodies-not-written-yet) instead of throwing.
+
+### VER006
+
+**`UNVERIFIED CALL`. Error.**
+
+Verified code called something the prover cannot see into:
+
+| Case | Notes |
+| --- | --- |
+| An unverified method, reflection, `dynamic`, a delegate | |
+| A framework member with no model | The allowed list is in [Framework members](../framework-members.md). |
+| A member of another assembly whose precondition could not be exported | The message gives the reason. See [Cross-assembly contracts](../guides/cross-assembly.md#contracts-that-cannot-be-exported). |
+| A member of code a tool marked `[GeneratedCode]` that is not itself `[Verifiable]` | See [Generated code](../guides/scope-and-adoption.md#generated-code). |
+| A user-defined operator or conversion (`+`, `==`, `implicit` / `explicit operator`) | It is a call too. It is allowed when its type is `[Verifiable]` (here or in its own assembly), when the compiler wrote it (a record's `==`), or when it is the framework's (`decimal`, `DateTime`, ...). |
+| String concatenation with a value that is not a string (`"#" + x`, `s += x`) | It calls `x.ToString()`, which is checked as if written out. A `char` or a `[Verifiable]` type's `ToString` is fine. An unverified one, `object`'s virtual one, or a number's (formatted with the current culture) is refused. |
+| Reading a static field or property of a type that is not `[Verifiable]` | The read runs the type's static constructor and initializers first. It is refused when that code does more than compute a value from constants and verified calls. |
+| An `extern` method (`[DllImport]`, `InternalCall`) declared in verified scope, and every call to one | It runs native code there is nothing to prove about. `[PureAxiom]` trusts it on purpose. |
+| A delegate type (`Func<>`, `Action<>`, any `delegate`) as a parameter, field, property, return type or local | A delegate holds code the prover cannot see. |
+
+**Fix:**
+
+- mark the callee `[Verifiable]` and give it contracts, or call a verified method instead;
+- move the call to the shell around the pure core (the "sandwich split" code fix);
+- pass data instead of delegates, or `switch` over an enum;
+- mark a deterministic helper you choose to trust [`[PureAxiom]`](../guides/scope-and-adoption.md#trusting-a-method-on-purpose-pureaxiom);
+- for a callee in another assembly, make the helpers its precondition uses public there, or write the condition inline.
+
+### VER007
+
+**`UNCONSUMED OBLIGATION`, `DROPPED OBLIGATION`, `OBLIGATION ALREADY CONSUMED`, `OBLIGATION OVERWRITTEN`, `UNTRACKED OBLIGATION`, `BORROWED OBLIGATION`. Error.**
+
+A `[MustConsume]` token was dropped, overwritten, discarded or consumed twice; passed to a method that is not `[ConsumesObligation]`; or stored in an array, tuple, `Nullable<T>`, field or collection.
+
+This rule works in any code, with or without `[Verifiable]`.
+
+**Fix:** on every path, pass the token to a `[ConsumesObligation]` method, return it, or call `Obligation.Discard(token, "why")`. See [Obligations](../guides/obligations.md).
+
+### VER008
+
+**`UNCHECKED BOUNDARY CALL`. Error. Opt-in with `<VerifiableEnforceInboundBoundary>true</VerifiableEnforceInboundBoundary>`.**
+
+Unverified code called an `[InboundPort]` method or a `Spec.Requires`-guarded `[Verifiable]` method directly, or constructed or mutated an `[Invariant]` type outside the generated `*Port` / `*Gate` wrappers.
+
+**Fix:** route the call through `<Type>Port.<Method>`, or validate with `<Type>Gate.TryMarshal(...)`. A code fix rewrites direct port calls. See [Boundaries](../guides/inbound-ports.md#enforce-the-boundary-ver008).
+
+## Proofs: `VER101`–`VER107`
+
+### VER101
+
+**`UNSUPPORTED CONTRACT`, `METHOD NOT CHECKED`, `OVERRIDE OF A CONTRACTED METHOD`. Error; a warning in one case.**
+
+The prover could not turn a contract or some code into a formula. It refuses rather than guess. Common causes:
+
+| Cause | Fix |
+| --- | --- |
+| A `while`, `do` or `for` loop with no `Spec.Decreases` | Add a termination measure. |
+| A recursive method with no `Spec.Decreases` | Add one at the top of the method. |
+| `Spec.LoopInvariant` outside a loop, or below another loop-body statement | Move it to the top of the loop body. |
+| A `Spec.Requires` / `Spec.RequiresWhen` that is not in the [leading contract block](../guides/contracts.md#where-contracts-go) (inside a branch, loop, lambda or local function, or after an ordinary statement) | It is not a precondition. Move it to the top, use `Spec.RequiresWhen(condition, requirement, because)`, or use an `if` guard in callers. |
+| `Spec.Ensures<T>` with the wrong return type | Match the method's return type. |
+| A language feature or framework member with no model | See the guides for [what is supported](../README.md#guides), or move the code to a helper outside verification. |
+| Equality, `is null` or virtual calls on a value of a type parameter | See [Generics](../guides/generics.md). |
+| A read through a getter with preconditions, or an assignment through an accessor with a body | Put the check on a constructor or method. |
+
+**Severity.**
+
+- An **error** when the method has contracts or obligations.
+- A **warning** when lowering stopped in a `[Verifiable]` method that has no contracts and no obligation was found. The warning is there so the method does not look proved. Mark it `[Unverifiable]` if it needs no proof.
+- Always an **error** for a loop or recursive call with no `Spec.Decreases`, and for a switch expression that may miss a case. Callers are proved as if the call returns.
+
+A method that was fully modelled and has nothing to prove is passed over in silence.
+
+### VER102
+
+**`PROOF FAILED`. Error.**
+
+Z3 found inputs for which a contract or safety check fails. The message gives the counterexample and your `because` text.
+
+The **obligation kind** says what failed:
+
+| Kind | Meaning | Usual fix |
+| --- | --- | --- |
+| `Postcondition` | A `Spec.Ensures` does not hold on some path. | Fix the body, or add the missing `Spec.Requires`. |
+| `Precondition` | A call does not meet the callee's `Spec.Requires`. | Guard the call, or require more of your own caller. |
+| `TypeInvariant` | A value made here breaks its type's `IsValid` or `[Invariant]`. | Check before building, or use `TryFrom`. |
+| `Overflow` | Arithmetic may overflow. | Bound the inputs. See [Integer overflow](../guides/numbers.md#integer-overflow). |
+| `DivisionByZero` | A divisor may be zero. | Require or check a non-zero divisor. |
+| `CollectionBounds` | An index may be out of range, or a collection may be empty. | Require or check the index or `Count`. |
+| `NonNullCheck` | A value may be `null` where it is dereferenced. | Require or check non-null. |
+| `LoopInvariantEntry` | The invariant is false before the first iteration. | Weaken the invariant, or add a precondition. |
+| `LoopInvariantStep` | One iteration does not keep the invariant. | Strengthen the invariant with the fact the step needs. |
+| `LoopDecreasesEntry`, `LoopDecreasesStep` | The measure may be negative, or does not go down. | Pick a measure that falls on every iteration. |
+| `RecursionDecreases` | A recursive call does not make the measure smaller. | Fix the measure or the call. |
+| `SwitchExpressionException` | A switch expression may match no arm. | Add a default arm, or turn on [closed enums](language.md#enums). |
+
+More help: [Troubleshooting](../troubleshooting.md#a-proof-fails-ver102).
+
+### VER103
+
+**`SOLVER COULD NOT DECIDE`. Error.**
+
+Z3 returned `unknown` or ran out of its budget. The contract may be true, but it was not proved, so the build fails. The message names the method, the obligation kind, the contract and its line.
+
+**Fix:**
+
+- split the obligation: move part of the logic to a helper with its own contract;
+- add loop invariants or a [lemma](../guides/totals-and-lemmas.md#lemmas);
+- avoid non-linear arithmetic (a product of two variables) and heavy `double` arithmetic where you can;
+- raise the budget ([Solver budget](msbuild.md#solver-budget)).
+
+More help: [Troubleshooting](../troubleshooting.md#the-solver-cannot-decide-ver103).
+
+### VER104
+
+**`Z3 SOLVER NOT FOUND`. Error.**
+
+Z3 is missing, so no proof was checked. Unchecked code must not pass as verified.
+
+**Fix:** reference `Verifiable.NET` (which includes `Verifiable.Z3`), run `verifiable-query tools install z3`, or set `VERIFIABLE_Z3_PATH`. To build without proofs on purpose, set `<VerifiableAllowMissingZ3>true</VerifiableAllowMissingZ3>`; it is then a warning. See [CI](../guides/ci.md#getting-z3-onto-the-machine).
+
+### VER105
+
+**`CONTRADICTORY PREMISES`. Error.**
+
+A proof rests on assumptions that can never all hold. Z3 would "prove" any contract there, so the proof would mean nothing.
+
+Reported:
+
+- **At a method**, when no input satisfies all its assumptions (`Spec.Requires`, `[Invariant]`, `[TypeAlias<T>]`, callee guarantees, ...). The message lists the ones that clash, with their clause IDs. This includes a method with nothing else to prove (only `Spec.Requires`, a `void` method) and one whose body is a `Spec.Hole`: preconditions that the parameter types' rules exclude mean the method can never be called.
+- **At a type**, when no value satisfies all its own rules (`IsValid`, its `[Invariant]` members, and the rules of its fields' types), even if no method uses it.
+  - A method that takes such a type is not reported again when the type is `[Verifiable]` (every `[TypeAlias<T>]` type is).
+  - A type that holds a field whose type admits no value is not reported again only when that field type is `[Verifiable]`. Otherwise it reports too, since a report at an unverified type could be suppressed unseen.
+- **At a call**, when the callee's `Spec.Ensures` (or `[PureAxiom]`) cannot hold there although the call is reachable. Every goal after it on that path would be vacuous. The guarantee is checked against everything assumed on its path, including facts the prover states later in the method. It is checked even when the whole-method check is undecided (`VER106`).
+
+Not reported: dead branches and unreachable calls.
+
+Only the `Spec.Requires` calls in the leading contract block are entry preconditions. One inside a branch is `VER101` and is not assumed.
+
+**Fix:** correct the conflicting rule the message names.
+
+### VER106
+
+**`VACUITY CHECK UNDECIDED`. Warning.**
+
+Z3 could not decide, within its fixed work budget, whether a method's assumptions (or a callee guarantee at one of its calls) can hold. Its proofs may be vacuous. Reported once per method, or at a type when Z3 cannot decide whether any value satisfies its rules.
+
+**Fix:** simplify the contracts the method relies on (non-linear arithmetic, quantifiers), or split it into helpers with their own contracts.
+
+### VER107
+
+**`PROOF CHECK WEAKENED`. Error; a warning with `<VerifiableAllowWeakenedProofs>true</VerifiableAllowWeakenedProofs>`.**
+
+A setting lowers a proof check (`VER101`–`VER106`) or any other Verifiable error below an error, so unproved code would build.
+
+- **Watched IDs:** every diagnostic whose default severity is error. That covers the gatekeeper rules, migrations, the clause and lock errors, holes, `VER410`, and the generator and effects errors. The list is read from the descriptors, so new error IDs are covered.
+- **Not watched:** warnings by design (the warning form of `VER101`, `VER211`, `VER403`, `VER411`) and suggestions (`VER212`, `VER301`, `VER302`). Those are yours to tune.
+- **Settings that count:** `<NoWarn>` / `-nowarn`; a ruleset; `dotnet_diagnostic.<ID>.severity`, or a category or all-analyzer severity, in `.editorconfig` / `.globalconfig`; `#pragma warning disable`; `[SuppressMessage]` / `[assembly: SuppressMessage]`; and a non-empty `<VerifiableScope>`.
+- **Not reported:** the scope of `verifiable-query check --target` / `--clause`; `VER104` as a warning under `VerifiableAllowMissingZ3`; `<WarningsNotAsErrors>`.
+
+Reported once per setting: at the pragma or attribute, or with no location for project-wide settings. The message names the setting and how to undo it. Only checked in projects with `[Verifiable]` code and, for file-level settings, in files that declare it.
+
+**Fix:** remove the setting. Use `[Unverifiable]` to leave code out of verification on purpose.
+
+Limits are listed in [CI: Weakened checks](../guides/ci.md#weakened-checks-ver107).
+
+## Migrations: `VER112`–`VER114`
+
+See [Proved migrations](../guides/changing-rules.md#proved-migrations-migration).
+
+### VER112
+
+**Migration cannot be proved total. Error.**
+
+A `[Migration]` must be static, in `[Verifiable]` code, return the new type itself (not nullable, not `Result`), and assume nothing but the old types' rules. A `Spec.Requires`, `Spec.RequiresWhen` or `[NonDefault]` parameter is refused: old values outside it would have no proved mapping.
+
+**Fix:** handle every old value in the mapping.
+
+### VER113
+
+**Migration drops a field without naming it. Error.**
+
+A stored field of an old type is neither read nor listed in `Drops`. Reads inside contracts or `nameof` do not count. Passing the whole old value to a helper counts only the fields that helper reads (a non-virtual method with a body in the same project). Any other use of the whole value counts as reading none.
+
+**Fix:** map the field, or name it: `[Migration(Drops = new[] { "Notes" })]`.
+
+### VER114
+
+**Migration `Drops` list is wrong. Error.**
+
+A `Drops` entry names a field that does not exist, or that the mapping reads.
+
+**Fix:** remove the entry, or fix its name (`parameter.Field` when the migration merges several types).
+
+## Generators: `VER201`–`VER212`
+
+### VER201
+
+**`INVALID CONSTRAINED TYPE`. Error.**
+
+A type with `[TypeAlias<T>]` or `[Refined<T>]` is not a `readonly partial record struct`.
+
+**Fix:** declare it as `public readonly partial record struct Name { public static bool IsValid(T value) => ...; }`.
+
+### VER202
+
+**`MISSING ISVALID PREDICATE`. Error.**
+
+A constrained type has no `public static bool IsValid(T value)`.
+
+**Fix:** add it, returning the rule as a pure expression.
+
+### VER203
+
+**`INVALID MAPTO PROJECTION`. Error.**
+
+A `[MapTo]` declaration is malformed, has no matching source member for a target field or parameter, or would need narrowing or validation.
+
+**Fix:** give each target member a matching source member. For `[TypeAlias<T>]` targets use an `[InboundPort]`. See [Domain types](../guides/domain-types.md).
+
+### VER204
+
+**Value table gap. Error.**
+
+A `[ValueTable]` leaves a day with no value: a row's `To` is more than one day before the next row's start. The message names the dates.
+
+**Fix:** make each `To` the day before the next start, or leave `To` out.
+
+### VER205
+
+**Value table overlap. Error.**
+
+Two rows cover the same day: a row's `To` is on or after the next row's start, or two rows start on the same date.
+
+**Fix:** shorten one range.
+
+### VER206
+
+**Invalid value table. Error.**
+
+The table cannot be read: it is not on a non-nested `static partial class`; a date is not `yyyy-MM-dd`; a `To` is before its start; the rows give different value types; a value does not fit the type; or the type is not `int`, `long`, `decimal`, `double`, `bool` or `string`.
+
+**Fix:** correct the row. Use `[ValueTable<decimal>]` for `decimal`.
+
+### VER207
+
+**Invalid dated rule. Error.**
+
+The `[EffectiveFrom]` versions of a rule cannot be dispatched: no `Rule = "Name"`; not in a `static partial class`; a date that is not `yyyy-MM-dd`; two versions on the same date; versions with different signatures; generic versions; `ref` / `in` / `out` parameters; or a version contract that reads a local variable.
+
+**Fix:** give each version a distinct date and the same signature, set `Rule = "Name"`, and put them in a static partial class.
+
+### VER208
+
+**Invalid effects declaration. Error.**
+
+An `[Effects]` interface is not a non-nested partial interface, or an effect is not a `void`, `Task` or `ValueTask` non-generic instance method, without `ref` / `out`, with at most one optional trailing `CancellationToken`, a distinct name and no body.
+
+**Fix:** correct the declaration. See [Effects](../guides/inbound-ports.md#effects-for-the-outer-shell-effects).
+
+### VER209
+
+**Type derives from a closed effects union. Error.**
+
+A type in the project derives from a generated effects union. The shell's `Handle` would not know it, and the union's copy constructor throws for it.
+
+**Fix:** add an effect to the `[Effects]` interface instead. The generator makes its case.
+
+### VER211
+
+**`PRECONDITION NOT EXPORTED`, `TYPE RULE NOT EXPORTED`, `PROPERTY NOT EXPORTED`. Warning.**
+
+A precondition of a member other assemblies can call, a type rule of a type they can construct, or a computed property's value cannot be written into the contract metadata. The calls, constructions or reads from other assemblies that need it are refused with `VER006` either way.
+
+**Fix:** make every helper the contract uses public (or internal with `[InternalsVisibleTo]`), or write the condition inline. For a property accessor, or a method with `ref` / `in` / `out` parameters, put the precondition on a plain public `[Verifiable]` method. See [Cross-assembly contracts](../guides/cross-assembly.md#contracts-that-cannot-be-exported).
+
+### VER212
+
+**`POSTCONDITION NOT EXPORTED`, `TYPE RULE NOT EXPORTED`. Info.**
+
+A postcondition, or a rule of a type other assemblies cannot construct, cannot be exported. Callers in other assemblies cannot rely on it. Nothing else changes.
+
+**Fix:** as for `VER211`, if other assemblies need the fact.
+
+## Contract quality: `VER301`, `VER302`
+
+Both are suggestions. Their severity can be set in `.editorconfig`.
+
+### VER301
+
+**`COMPLEX CONTRACT`. Info.**
+
+A `Spec.Requires` or `Spec.Ensures` packs more than 3 top-level `&&` clauses, or uses nested ternaries. Set the limit with `<VerifiableMaxSpecClauses>` or `verifiable.max_spec_clauses` in `.editorconfig`.
+
+**Fix:** split it into several `Spec` calls. A code fix does this. Each call then gets its own `because` text and its own failure report.
+
+### VER302
+
+**`MISSING CONTRACT EXPLANATION`. Info.**
+
+A `Spec.Requires` or `Spec.Ensures` in `[Verifiable]` code has no `because` text, or a blank one.
+
+**Fix:** add a plain-English `because` argument.
+
+## Traceability: `VER401`–`VER411`
+
+See [Spec traceability](../guides/spec-traceability.md).
+
+### VER401
+
+**Unknown clause. Error.** Only with a manifest.
+
+A contract or type names a clause ID that is not in `verifiable.clauses.json`.
+
+**Fix:** correct the ID, or add the clause to the manifest.
+
+### VER402
+
+**Uncovered clause. Error.** Only with a manifest.
+
+A clause in the manifest has no proved contract, type alias, refinement, invariant or `[Clause]` in this project. Reported at the clause's entry in the manifest.
+
+**Fix:** add `clause: "C..."` to the contract or type that implements it, put `[Clause("C...")]` on the record that carries it, or remove the clause from the manifest.
+
+### VER403
+
+**Missing clause ID. Warning.** Only with a manifest.
+
+A `Requires`, `Ensures` or constrained type in `[Verifiable]` scope has no clause ID. One warning per construct. `Spec.LoopInvariant`, `Spec.Decreases` and `Spec.Technical` contracts are not reported.
+
+**Fix:** add the clause ID. If no spec sentence asks for the contract, mark it `clause: Spec.Technical`.
+
+### VER404
+
+**Invalid clause. Error.** Reported even without a manifest.
+
+- A `clause` is not a constant string, or is empty or contains whitespace.
+- `Spec.Hole(Spec.Technical)` or `[Clause(Spec.Technical)]`.
+- The manifest is malformed: bad JSON, or an empty, whitespace or duplicate ID.
+
+**Fix:** use a literal or `const` for the ID. Write the manifest as `{"clauses":[{"id":"C1","text":"..."}]}`.
+
+### VER405
+
+**Locked contract changed. Error.**
+
+A member listed in `verifiable.lock.json` has a contract whose hash differs from the lock. The change may be in its leading `Spec.*` block, parameters, return type or constraint attributes; in an attribute that changes whether or how it is checked; or in a helper body, constant, enum or type rule the contract reaches. The message names the member and clause and shows both hashes.
+
+**Fix:** if the change is intended, review it and refresh the lock with `verifiable-query lock <project>`. Otherwise restore the contract. `verifiable-query lock --check` lists every changed member.
+
+### VER406
+
+**Locked member missing. Error.**
+
+A lock entry names a member that no longer exists (renamed, moved or deleted). Reported at the entry in the lock file.
+
+**Fix:** restore the member, or refresh the lock once the removal is approved.
+
+### VER407
+
+**Invalid contract lock. Error.**
+
+`verifiable.lock.json` is malformed (bad JSON, wrong or missing `version`, a duplicate symbol, a bad hash), is a format 1 or 2 lock, or is one of several lock files (reported at each; none is used).
+
+**Fix:** regenerate it with `verifiable-query lock <project>`. For an older format, review the locked contracts first and rewrite the whole file, without `--symbols`. Do not edit hashes by hand.
+
+### VER408
+
+**`HOLE`. Error, in Debug and Release.**
+
+A `Spec.Hole` marks a body that is not written yet. One error per hole, at the call, naming the method and the clause. The method is never proved.
+
+**Fix:** write the body so it meets the contracts, then remove the `Spec.Hole` call. `verifiable-query holes` lists each hole.
+
+### VER410
+
+**`CONTRACT ALLOWS MORE THAN ONE RESULT`. Error. Only with `<VerifiableRequireOneAnswer>true</VerifiableRequireOneAnswer>`.**
+
+For a `[Verifiable]` method with a `Spec.Ensures`, Z3 found an input where two different results both meet the contract. A body that passes the proof may not be the one intended. The message gives the input and the two results.
+
+**Fix:** strengthen the `Spec.Ensures` until one result is possible, or mark the method `[AnyValidResult("why")]` when several answers are really acceptable.
+
+### VER411
+
+**`COULD NOT TELL IF THE CONTRACT FIXES ONE RESULT`. Warning. Only with `VerifiableRequireOneAnswer`.**
+
+Z3 could not decide, the result type cannot be compared, or the result holds a collection so the difference found may not be real.
+
+**Fix:** simplify the contract or split the method, or state the result more exactly (for a collection, give its length and elements).

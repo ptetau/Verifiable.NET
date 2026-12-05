@@ -1,0 +1,375 @@
+# How C# is modelled
+
+This page says how the prover reads each C# construct: what it models exactly, what it treats as unknown, and what it refuses. Refusing is deliberate. The prover never guesses at code it cannot model soundly.
+
+Two diagnostics do the refusing:
+
+| Diagnostic | Who reports it | Meaning |
+| --- | --- | --- |
+| `VER006` | The gatekeeper | The code calls or uses something that is not verified or not modelled. |
+| `VER101` | The prover | The code or contract cannot be turned into a formula. |
+
+Contents:
+
+- [Constructors](#constructors)
+- [Static initializers](#static-initializers)
+- [Defaults](#defaults)
+- [Null and dereferences](#null-and-dereferences)
+- [Equality](#equality)
+- [`with` on records](#with-on-records)
+- [Virtual and interface members](#virtual-and-interface-members)
+- [Patterns and deconstruction](#patterns-and-deconstruction)
+- [`using` and `Dispose`](#using-and-dispose)
+- [Writes through references and inside expressions](#writes-through-references-and-inside-expressions)
+- [Named arguments](#named-arguments)
+- [Enums](#enums)
+- [Framework constructors and members](#framework-constructors-and-members)
+- [Nullable warnings the prover removes](#nullable-warnings-the-prover-removes)
+
+For numbers, strings, collections and dates see the [guides](../README.md#guides).
+
+## Constructors
+
+### What a constructor runs is checked
+
+- A `: base(...)` or `: this(...)` call, and a primary constructor's base call (`record D(int N) : Base(N)`), are calls. Their arguments must meet the called constructor's preconditions. The premises are the constructor's own `Spec.Requires` and its parameters' types.
+- Instance field and property initializers are checked the same way, in the primary constructor when there is one (they may read its parameters).
+- Inside a constructor, the object being built is **not** assumed to keep its type's `[Invariant]` or `IsValid` rules. They are checked where the object is made.
+- The fields a base or chained constructor stored are not known in the body, unless that constructor's `Spec.Ensures` says what they hold. Write a check on the parameters instead (`Spec.Requires(x > 0, ...)` rather than relying on `X` after `: base(x)`), or put a postcondition on the called constructor.
+
+### A constructor's postconditions are proved
+
+- `Spec.Ensures(X == x, ...)` and `Spec.EnsuresWhen(guard, ...)` in a constructor are about the object it built. They must hold wherever the body ends (its closing brace or a `return;`), with `this` as the constructor left it and the parameters as they came in.
+- `Spec.Ensures<T>(r => ...)` works when `T` is the type being built (`r` is the new object). Any other `T` is `VER101`.
+- A field is known after the body only when the body stores it. A field set by a field initializer, by a base or chained constructor without a matching postcondition, inside a loop, through a `ref`/`out` argument, or through a property with an accessor body is not known. A postcondition about it fails.
+- Once proved, the postconditions hold at `new T(...)` and after `: this(...)` or `: base(...)`.
+  - They do not hold with an object initializer, which changes the object afterwards.
+  - A base constructor's postcondition that reads a virtual member is not assumed after `: base(...)`, as the derived type may override the member.
+- They are exported to other assemblies like a method's. One that cannot be exported is reported with `VER212` and dropped.
+
+### What is known after `new`
+
+| Constructor | What the prover knows |
+| --- | --- |
+| A positional record | Each argument is stored in the property named like its parameter. |
+| A derived positional record | The same, when its base call passes parameters straight through to the base parameters of the same name (`record Leaf(int A, int B) : Base(A)`). Any other base call (`: Base(B)`, `: Base(5)`) is `VER101`. |
+| A constructor with a body (class, struct or record) | Followed only when its body is plain `Member = expression` assignments from its parameters, after its `Spec` contracts. |
+
+A constructor with a body is refused with `VER101` when:
+
+- it branches;
+- it calls `: this(...)` or `: base(...)`;
+- it assigns a property whose `set`/`init` accessor is hand-written (`set => field = Math.Max(0, value)`);
+- the parameterless base constructor it calls implicitly runs code of its own.
+
+For constructors of types in other assemblies, see [Cross-assembly contracts](../guides/cross-assembly.md#constructing-types-from-other-assemblies).
+
+**Object initializers.** `new State { A = dto.A, B = dto.B }` sets stored properties. Assigning a property that is not a stored field (an `init` or `set` with a body) is `VER101`, as the model does not follow accessor code. Building and initializing an external mutable DTO in one `new TargetDto { ... }` expression is supported for field-level postconditions. Mutating it afterwards is `VER001`.
+
+**Property accessors with preconditions.** These are not checked. A read through a getter with preconditions, and an assignment (also in an object or `with` initializer) through an `init`/`set` accessor with preconditions, are `VER101`. Put such a check on a constructor or method.
+
+## Static initializers
+
+A static field or property initializer (`static readonly int K = Inv(0);`) runs in the type's static constructor. It is checked there like the body of a written static constructor: its calls must meet their callees' preconditions, and its division and overflow are checked.
+
+The **value** of a `static readonly` field or a static auto-property (`static T P { get; }`) is not assumed where it is read, in methods or in another initializer.
+
+- It is only known to have its type.
+- It is not known to keep its type's `IsValid` or `[Invariant]` rules. Its initializer (or `default` when it has none) is not checked against them.
+
+So `static readonly int D = 100 / Z;` is refuted even when `Z` is initialized with `1`. Test the value first (`Z > 0 ? 100 / Z : 0`), or use a `const`.
+
+Reading a static field or property of a type that is **not** `[Verifiable]` runs its static constructor and static initializers first. The read is refused (`VER006`) when that code does more than compute a value from constants and verified calls (it calls unverified code, reads the clock, throws, and so on).
+
+## Defaults
+
+A reference left at its default is null. It is not an empty collection or a default object.
+
+- `default(S)`, `new S()` or a construction that leaves a field of `S` unset gives that field its default.
+- A reference-type field that is not declared nullable (`ImmutableList<int> Items`) would then be null, and reading it throws. Such a value is refused with `VER101` unless an initializer or constructor sets the field.
+- A nullable field (`ImmutableList<int>? Items`) is null and must be checked before it is read.
+- An `ImmutableArray<T>` field is default (`IsDefault`).
+- `new S()` on a struct with no parameterless constructor is all zeros. It runs no code.
+- `default(T)` or `new T()` of a `[TypeAlias<T>]` type skips `IsValid` and is `VER003`.
+
+## Null and dereferences
+
+- **`null` is a case of its own.** It is never one of the objects. Building `new Flag(true)` says nothing about which flags a non-null `Flag?` can hold, and a record with no fields is still not null.
+- `default` of a class type, and a class-typed field of a default struct, is `null`.
+- A property pattern (`x is { ... }`) and a type pattern never match `null`.
+- **A dereference needs a proof.** Reading a property or field of `x`, calling a method on it, or `x with { ... }` throws when `x` is null. So `x` must be proved non-null under the path condition (`VER102` `NonNullCheck` otherwise). The same holds for strings.
+- **`x!` only silences the compiler.** `Flag f = r!; f.Value` still needs `r` checked. A local declared nullable (`ImmutableList<int>? l`) may still be null where it is read as `l!`, so `l!.Count`, and passing `l!` to a member that throws for null, need `l` proved non-null.
+- **Non-nullable types are trusted on the way in.** Values that come in with a non-nullable type are taken to be non-null, as the annotations say: parameters and `this`, their fields, call results, collection elements, and static fields and auto-properties.
+- **Loops.** A local the loop assigns keeps a non-nullable class type only if it is non-null on entry and after each iteration. That is checked like a loop invariant (for a `var` local, when it holds a new object on entry).
+- **Not caught:** a `null!` passed across a method boundary into a non-nullable parameter or field. The compiler's nullable warnings cover that.
+- **Strings.** A string's annotations are trusted nowhere in pattern matching: a `switch` of list patterns on a string that may be null needs a `null` arm.
+
+```csharp
+public sealed record Flag(bool Value);
+
+[Verifiable]
+public static class Flags
+{
+    public static bool Read(Flag? flag)
+    {
+        return flag!.Value;   // VER102 NonNullCheck: `!` does not prove anything
+    }
+}
+```
+
+## Equality
+
+### Records
+
+| Type | `==`, `!=`, `Equals` |
+| --- | --- |
+| `record struct` | Compares the fields. |
+| Sealed `record` class | Compares the fields. |
+| Record class that is not sealed (also `abstract`) | `VER101`. The value may be a derived record, declared here or in another assembly. The compiler's `Equals` also compares the runtime type (`EqualityContract`) and the derived record's fields, which the model does not hold. Seal the record, or compare the fields. |
+
+- This also applies when such a record is an element of a compared tuple or a field of a compared record.
+- Comparing with `null` (`x == null`, `x != null`) never reaches `Equals` and stays modelled.
+- `Equals(object)` with an argument of the record's own type is the typed comparison. With `null` it is false.
+- For records of other assemblies see [Cross-assembly contracts](../guides/cross-assembly.md#equality-with-and-deconstruction-across-assemblies).
+
+### Primitives
+
+The instance `Equals(T)` of `bool`, `byte`, `sbyte`, `char`, `short`, `ushort`, `int`, `uint`, `long`, `ulong`, `decimal`, `string` and `TimeOnly` is `==`.
+
+- A `decimal` compares the value, so `1.0m` equals `1.00m`.
+- A `string` compares ordinally, gives `false` for a null argument, and needs a non-null receiver like every other string member.
+- `Equals(object)` stays on its own rules.
+
+### Structs and classes
+
+- A plain struct's default `Equals` (`ValueType.Equals`) compares the fields, each with its own `Equals`. It is modelled so, also as `Equals(object)` with a value of the same struct.
+- A struct with a `double`, `float` or `Half` field, or one holding a class, cannot be compared (`VER101`).
+- A class compares by reference, which the model does not hold. `==`, `!=` and `Equals` on one are `VER101` (the message names the class). `x == null` and `x != null` test the reference and are modelled.
+- Object identity is not modelled. `ReferenceEquals` is `VER006`.
+
+### Tuples
+
+Tuple `==` and `!=` compare element by element with each element's own `==`, nested tuples included. So `(d, 1) == (d, 1)` is false when `d` is NaN, and `(0.0, 1) == (-0.0, 1)` is true.
+
+### Hand-written `Equals` and `==`
+
+Such a method is user code. The same rule holds on every route to it.
+
+| Route | Result |
+| --- | --- |
+| Called directly (`x.Equals(y)`, `x == y` with your own operator, `x == y` on a record struct, whose `==` is its `Equals`) | Run when it is verified (its type is `[Verifiable]`). `VER101` when it is not. |
+| Reached any other way: as a field of a compared record or struct, as a tuple element, as a collection key, through `==` on a record class (which compares references before it calls `Equals`) | `VER101`. |
+
+### Immutable collections
+
+Immutable collections compare by reference. See [Collections](../guides/collections.md#equality-and-identity).
+
+## `with` on records
+
+`x with { P = v }` copies every field of `x` except the ones named. It is modelled on a `record struct` and on a sealed `record` class. The same rules hold for a `with` inside a contract.
+
+It is refused with `VER101` when the result may not be a plain copy:
+
+- a record class that is not sealed (a derived record's copy constructor may copy more or change fields);
+- a record with a hand-written copy constructor (its own or a base record's);
+- a possibly-null receiver (`T?`);
+- it sets a member that is not a stored field, or whose `set`/`init` accessor is hand-written (`init => field = Math.Max(0, value)`, or one that stores to another field). The accessor may not store the value as written. An object initializer has the same rule.
+
+The result of `with` on a record class is a new object.
+
+```csharp
+public sealed record Account(int Id, int Balance);
+
+[Verifiable]
+public static class Accounts
+{
+    public static Account Deposit(Account account, int amount)
+    {
+        Spec.Requires(amount > 0 && amount <= 1_000_000, "Deposits are positive and bounded.");
+        Spec.Requires(account.Balance >= 0 && account.Balance <= 1_000_000_000, "Balances are bounded.");
+        Spec.Ensures<Account>(r => r.Id == account.Id && r.Balance == account.Balance + amount,
+            "Only the balance changes.");
+
+        return account with { Balance = account.Balance + amount };
+    }
+}
+```
+
+## Virtual and interface members
+
+A virtual, abstract or interface member is followed (its body inlined, or the exact override's contract used) only when the receiver's type is a **sealed class or a struct**, seen through any cast. Then the override or interface implementation that type has is the one used.
+
+Otherwise:
+
+- a virtual method call is `VER101`;
+- a virtual property read is a fresh value nothing is known about. Two reads are not assumed equal.
+
+Also:
+
+- A type parameter is never an exact type, even with `where T : struct, IFoo`. Any struct may implement `IFoo` its own way.
+- A `[Verifiable]` method that implements an interface method with `Spec.Requires`/`Spec.Ensures` (a default interface method with a contract) is `VER101`, as an override of a contracted method is.
+- A property of another assembly that is virtual or abstract is not a stored field. See [Cross-assembly contracts](../guides/cross-assembly.md#properties-of-types-from-other-assemblies).
+
+## Patterns and deconstruction
+
+| Pattern | Modelled on |
+| --- | --- |
+| Positional patterns | Tuples (`(a, b) switch { (> 0, _) => ... }`, `(a, b) is (> 0, _)`) and records through their own compiler-written `Deconstruct` (`p is (0, > 0)`). |
+| List patterns (`[]`, `[var x]`, `[var first, .. var mid, var last]`) | `ImmutableArray<T>`, `ImmutableList<T>`, `ReadOnlySpan<T>` and `string`. |
+| Property patterns, relational patterns, `and`/`or`/`not` | The subject's own type. |
+
+**Positional patterns on records**
+
+- The compiler-written `Deconstruct` gives the members named like the primary-constructor parameters, in that order.
+- A null record class matches no positional pattern.
+- A hand-written, extension or framework `Deconstruct` is `VER101`.
+
+**List patterns**
+
+- The pattern reads the length, then each item (those after a slice counted from the end). The slice is `Slice(start, length)` (`Substring` for a string), read as those members are.
+- Reading the length of a default `ImmutableArray` throws `NullReferenceException`. So a list pattern on one must be proved not default, except `[..]` alone, which reads nothing and matches every array.
+- A null `ImmutableList` or string matches no list pattern, not even `[..]`.
+- A list is tested for null where the compiler's nullable analysis says it may be null, and trusted where it says it is not. A string is always tested.
+- A default span is empty.
+
+**Switch expressions.** A missing case of any kind is reported (`SwitchExpressionException`).
+
+**Not modelled (`VER101`).** A pattern that tests a type other than the subject's own (`b is Derived { A: 1 }`), list patterns on a `Span<T>` or another list type, and other pattern kinds.
+
+**Deconstruction** (`var (a, b) = value;`)
+
+- Modelled for a tuple and for a record's own `Deconstruct`. It gives the members named like the primary-constructor parameters, in that order, and throws for a null record.
+- Any other `Deconstruct` is `VER101`: hand-written, an extension method, or a framework one such as `DateOnly.Deconstruct`.
+- For a record of another assembly, see [Cross-assembly contracts](../guides/cross-assembly.md#equality-with-and-deconstruction-across-assemblies).
+
+```csharp
+[Verifiable]
+public static class Shapes
+{
+    public static int Describe(ImmutableArray<int> xs)
+    {
+        Spec.Requires(!xs.IsDefault, "The array is initialized.");
+        Spec.Ensures<int>(r => r >= 0 && r <= 2, "One of three shapes.");
+
+        return xs switch
+        {
+            [] => 0,
+            [_] => 1,
+            [_, ..] => 2,
+        };
+    }
+}
+```
+
+## `using` and `Dispose`
+
+A `using` statement or declaration calls the resource's `Dispose` wherever its scope is left: at its end, at a `return` (after the returned value is computed, before the postconditions are checked), and at a `break` or `continue`.
+
+- That call is checked like any other. `Dispose`'s preconditions must hold there, and its postconditions are assumed after it.
+- The resource must be a struct or a sealed class whose `Dispose` is `[Verifiable]` (or `[PureAxiom]`). Anything else is `VER101`, since a `Dispose` the prover cannot see would run unchecked.
+- A `foreach` over a modelled sequence disposes its framework enumerator, which changes nothing the prover tracks.
+- Only normal exits are followed. Verified code cannot throw (`throw` is `VER005`, and every operation that could throw is a proof obligation), so the `Dispose` an exception would run is reached only after a check that already failed.
+
+## Writes through references and inside expressions
+
+- `ref` and `ref readonly` locals are `VER001`. A write to what one refers to would change what it reads.
+- A write through a `ref` conditional (`(flag ? ref x : ref y) = 42`, also `++`, `+=` and nested conditionals) changes exactly the variable the condition picks. One that may refer to something other than a local or parameter is `VER101`.
+- A variable passed as an `out` or `ref` argument to a `[PureAxiom]` method holds an unknown value of its type after the call, since no contract says what the callee stored there. Modelled framework members with an `out` parameter (`Math.DivRem(a, b, out rem)`, `TryParse`, `TryGetValue`) bind the local as their model says. The `out` argument must be a local or `_`.
+- **A write inside `?:`, `&&`, `||` or `??` happens only on its path.** Where the prover follows a constructor's body at `new` (`A = flag ? (x = 10) : 0; B = x;`), an assignment or `++` inside one arm of `?:`, or on the right of `&&`, `||` or `??`, changes the variable only when that operand runs.
+
+## Named arguments
+
+Arguments are evaluated in the order they are written and then bound to their parameters by name. This holds for every call: methods, constructors (including a constructor body the prover follows) and the framework calls it models.
+
+- `new DateOnly(year: 2024, day: 1, month: 2)` is 1 February.
+- `ImmutableArray.Create(item2: "B", item1: "A")` is `["A", "B"]`.
+
+Where a modelled framework call reads its arguments by parameter, named arguments written out of order of which one assigns a variable (`new TimeSpan(seconds: s++, hours: 0, minutes: s)`) are `VER101`. Assign the value to a local first.
+
+## Enums
+
+- Every `enum` input carries the range of its underlying type (`0..255` for a `byte`-backed enum).
+- Checked and unchecked casts are modelled, including nullable targets and exact enum-to-`decimal` conversions.
+- Enum arithmetic follows the underlying type. See [Numbers](../guides/numbers.md#integer-overflow).
+- **Enums are open by default.** This matches C#: any value of the underlying type can be cast to the enum.
+- **Closed enums.** With closed enums, a non-`[Flags]` enum only takes its declared members. A newly added member then surfaces every `switch` that misses it as `VER102`. Turn it on for the project with `<VerifiableClosedEnums>true</VerifiableClosedEnums>`, or per enum with `[Verifiable] public enum OrderStatus { ... }`.
+
+```csharp
+[Verifiable]
+public enum OrderStatus { Open, Paid, Shipped }
+
+[Verifiable]
+public static class Orders
+{
+    public static int Rank(OrderStatus status)
+    {
+        Spec.Ensures<int>(r => r >= 0 && r <= 2, "One rank per status.");
+        return status switch
+        {
+            OrderStatus.Open => 0,
+            OrderStatus.Paid => 1,
+            OrderStatus.Shipped => 2,
+        };
+    }
+}
+```
+
+Without `[Verifiable]` on the enum (and without `VerifiableClosedEnums`), the same `switch` is a `VER102` `SwitchExpressionException`: `(OrderStatus)7` matches no arm.
+
+## Framework constructors and members
+
+One list decides which .NET members verified code may use: the manifest in `src/Verifiable.Analyzers/Bcl/`. It is printed as [Framework members](../framework-members.md). A test generates that page from the manifest, so it is always up to date.
+
+- A framework member (declared in a `System.*` or `Microsoft.*` namespace of a referenced assembly) that is **not listed is refused** with `VER006`, whatever its type or namespace. The prover refuses it too (`VER101`).
+- For each member the page says where it may be used (code, specifications or both), what it can throw and what you must then prove, and what its arguments must look like.
+- **Specifications.** A member the prover keeps as an unknown value (`bool.TrueString`, `KeyValuePair.Key` and `Value`, `IReadOnlyCollection<T>.Count`, `IGrouping.Key`, the `Count` of an immutable builder) may be used in code but not in a `Spec.*` contract (`VER006`). There its value would be unknown.
+- **Constant arguments.** Where the model needs constants, the gatekeeper asks for them (`VER006`): a constant `StringComparison.Ordinal`, a constant regex pattern and options, constant digits (0..28) and `MidpointRounding` for `decimal`/`Math.Round` of a `decimal`, an integral or finite constant count for `AddDays(double)`, `TimeSpan.FromHours(double)` and the like, the items written out for `string.Join` and `ImmutableList`/`ImmutableArray.Create`, and a `[GeneratedRegex]` or static readonly field as the receiver of `regex.IsMatch(s)`.
+- **Fields.** A framework field is read only when it is a constant (an enum member, `int.MaxValue`), a tuple's element (`t.Item1`, `t.Name`) or listed (`string.Empty`, `Guid.Empty`, `DateTime.MinValue`, `ImmutableArray<T>.Empty`).
+- **Delegates.** Calling a delegate is refused. Delegate types (`Func<>`, `Action<>`, any `delegate`) are also refused as a parameter, field, property, return type or local (`VER006`): a delegate holds code the prover cannot see.
+
+### Framework constructors
+
+`new T(...)` of a framework type is allowed only where the manifest lists it:
+
+| Constructor | Notes |
+| --- | --- |
+| A struct's `new S()` with no constructor of its own | Every field zero, as `default(S)`. For the structs listed: the numeric types, `bool`, `char`, `Guid`, `TimeOnly`, the calendar types, `ValueTuple`, `KeyValuePair`, `ImmutableArray<T>`. |
+| `new T?(v)` and `new T?()` | |
+| `new ValueTuple<...>(a, b, ...)` | Up to seven items. |
+| `new KeyValuePair<K, V>(k, v)` | Cannot throw. Its `Key` and `Value` are unknown values. |
+| The calendar constructors | See [Dates and times](../guides/dates-and-times.md). |
+
+Any other one (`new string('a', n)`, `new Guid(s)`, `new decimal(n)`, `new Version(...)`, `new object()`) is `VER006`.
+
+The exception of a `throw` is not judged here: the `throw` itself is `VER005`.
+
+### Members with no model
+
+A call to a framework member the prover has no model for is refused, instead of being an unknown value with no check that it does not throw. So `char.IsDigit(s, i)` (throws for an index outside `s`) is refused.
+
+Examples of members that are not listed, and what to use instead:
+
+| Refused | Use instead |
+| --- | --- |
+| `Equals(object)` of `Guid` and `ValueTuple`; of the calendar types when the argument is typed `object` | The typed `Equals` or `==`. A boxed value of a known type, or `null`, is fine for the calendar types. |
+| `ValueTuple.Create`, a tuple's `ToString`, `GetHashCode` and `CompareTo` | Tuple literals and element-wise comparison. |
+| `KeyValuePair.Create`, `Deconstruct` and `ToString` | `new KeyValuePair<K, V>(k, v)`. |
+| `IComparable<T>.CompareTo`; `IReadOnlyList<T>[i]` | The concrete type. |
+| The `IImmutableList`, `IImmutableDictionary` and `IImmutableSet` interface methods | The concrete type. |
+| `GetEnumerator` and `MoveNext` called by hand | `foreach`. |
+| `==` on `ImmutableArray` | Compare lengths and items. |
+| `Select` and `Where` with an index | The forms without an index. |
+| `GroupBy` other than `xs.GroupBy(k).Any(...)` / `.All(...)` | Those two forms. |
+| `string.StartsWith(string)` and `EndsWith(string)` | Pass `StringComparison.Ordinal`. |
+| The operators of framework types that have no model, such as `BigInteger` | `int`, `long`, `Int128` or `decimal`. See [Numbers](../guides/numbers.md). |
+
+When in doubt, search [Framework members](../framework-members.md) for the member. The `VER006` message names the member that was refused.
+
+## Nullable warnings the prover removes
+
+Inside `[Verifiable]` methods, the analyzer suppresses the C# nullable warnings `CS8602` and `CS8604` when Z3 proves the expression is non-null (a string, a `Nullable<T>`, or a class or record).
+
+It hides a warning only when the analyzer's whole proof of the method holds:
+
+- every obligation of the method is proved (so a loop invariant the non-null fact comes from must hold on entry and be preserved, and a callee whose guarantee it uses must have its precondition met);
+- the premises are not contradictory.
