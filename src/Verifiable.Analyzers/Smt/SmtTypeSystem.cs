@@ -45,6 +45,8 @@ internal sealed class SmtTypeSystem
     private readonly HashSet<string> _defaultInProgress = new(StringComparer.Ordinal);
     private readonly List<string> _declarations = new();
     private bool _declaredDateTimeOffset;
+    private bool _declaredRange;
+    private readonly HashSet<ITypeSymbol> _spanTypes = new(SymbolEqualityComparer.Default);
     private bool _declaredGregorian;
     private int _typeCounter;
 
@@ -95,6 +97,26 @@ internal sealed class SmtTypeSystem
 
         if (type.SpecialType == SpecialType.System_String)
             return Cache(type, "VerStr");
+
+        // ReadOnlySpan<char> and ReadOnlyMemory<char> are strings that are never null (#203): a default span is empty, and so is the
+        // span of a null string. Their other element types are sequences (below).
+        if (IsCharSpanOrMemory(type))
+            return Cache(type, "VerStr");
+
+        // System.Index is one Int: a value from the start is itself (0 and up), and a value from the end, ^n, is ~n (-1 and below),
+        // as the struct stores it. default(Index) is 0, the start. System.Range is its two indexes.
+        if (type.OriginalDefinition.ToDisplayString() == "System.Index")
+            return Cache(type, "Int");
+
+        if (type.OriginalDefinition.ToDisplayString() == "System.Range")
+        {
+            if (!_declaredRange)
+            {
+                _declaredRange = true;
+                _declarations.Add("(declare-datatype VerRange ((mk-VerRange (rng_start Int) (rng_end Int))))");
+            }
+            return Cache(type, "VerRange");
+        }
 
         if (type.SpecialType == SpecialType.System_Int32)
             return Cache(type, UseBitVec ? "(_ BitVec 32)" : "Int");
@@ -170,6 +192,22 @@ internal sealed class SmtTypeSystem
             if (orig is "System.Collections.Immutable.IImmutableList<T>" or "System.Collections.Generic.IReadOnlyList<T>")
             {
                 return Cache(type, "Int");
+            }
+
+            // A ReadOnlySpan<T> or ReadOnlyMemory<T> (not of char) is a sequence with no identity to speak of: its length and its items.
+            // Span<T> is banned, so nothing aliases it or changes it (#203). It has the shape of an ImmutableList's sort, whose identity
+            // is never compared: == on a span or a memory is refused (StructuralModel).
+            if (orig is "System.ReadOnlySpan<T>" or "System.ReadOnlyMemory<T>")
+            {
+                var elem = colNamed.TypeArguments[0];
+                var eSort = GetSort(elem);
+                var id = ++_typeCounter;
+                var seqSort = $"Seq_{id}";
+                Cache(type, seqSort);
+                _seqTypes[type] = (seqSort, elem, false);
+                _spanTypes.Add(type);
+                _declarations.Add($"(declare-datatype {seqSort} ((mk-{seqSort} (seq_elems_{id} (Array Int {eSort})) (seq_count_{id} Int) (seq_id_{id} Int))))");
+                return seqSort;
             }
 
             if (orig is "System.Collections.Immutable.ImmutableList<T>"
@@ -334,6 +372,21 @@ internal sealed class SmtTypeSystem
         return false;
     }
 
+    /// <summary><c>ReadOnlySpan&lt;char&gt;</c> or <c>ReadOnlyMemory&lt;char&gt;</c>: modelled as a string that is never null.</summary>
+    public static bool IsCharSpanOrMemory(ITypeSymbol type) =>
+        type is INamedTypeSymbol { IsGenericType: true, TypeArguments.Length: 1 } named &&
+        named.TypeArguments[0].SpecialType == SpecialType.System_Char &&
+        named.OriginalDefinition.ToDisplayString() is "System.ReadOnlySpan<T>" or "System.ReadOnlyMemory<T>";
+
+    /// <summary>A <c>ReadOnlySpan&lt;T&gt;</c> or <c>ReadOnlyMemory&lt;T&gt;</c>, of char or not.</summary>
+    public static bool IsSpanOrMemory(ITypeSymbol type) =>
+        type is INamedTypeSymbol { IsGenericType: true, TypeArguments.Length: 1 } named &&
+        named.OriginalDefinition.ToDisplayString() is "System.ReadOnlySpan<T>" or "System.ReadOnlyMemory<T>";
+
+    public static bool IsIndexType(ITypeSymbol? type) => type?.OriginalDefinition.ToDisplayString() == "System.Index";
+
+    public static bool IsRangeType(ITypeSymbol? type) => type?.OriginalDefinition.ToDisplayString() == "System.Range";
+
     public bool TryGetSequenceInfo(ITypeSymbol type, out string sortName, out int id, out ITypeSymbol? elemType) =>
         TryGetSequenceInfo(type, out sortName, out id, out elemType, out _);
 
@@ -444,6 +497,8 @@ internal sealed class SmtTypeSystem
     public string GetDefaultTerm(ITypeSymbol type)
     {
         var sort = GetSort(type);
+        // default(ReadOnlySpan<char>) is the empty span, not a null string.
+        if (IsCharSpanOrMemory(type)) return "(str-val \"\")";
         switch (sort)
         {
             case "Bool": return "false";
@@ -456,6 +511,7 @@ internal sealed class SmtTypeSystem
             case "(_ BitVec 64)": return "(_ bv0 64)";
             case "VerStr": return "str-null";
             case "VerDateTimeOffset": return "(mk-VerDateTimeOffset 0 0)";
+            case "VerRange": return "(mk-VerRange 0 0)";
         }
 
         if (TryGetNullableInfo(type, out _, out var optId, out _))

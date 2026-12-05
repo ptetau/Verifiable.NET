@@ -21,6 +21,7 @@ internal static partial class BclManifest
         Area7(),
         Area8(),
         Area9(),
+        AreaSpans(),
         Area10(),
         Area11(),
         AreaHalf(),

@@ -2270,6 +2270,12 @@ internal sealed partial class CfgSsaLowerer
             case ICollectionExpressionOperation colExpr:
                 return LowerCollectionExpression(colExpr, gamma, env, emitObligations, inlineDepth);
 
+            case IImplicitIndexerReferenceOperation implicitIndexer:
+                return LowerImplicitIndexer(implicitIndexer, gamma, env, emitObligations, inlineDepth);
+
+            case IRangeOperation rangeOp:
+                return LowerRangeOperation(rangeOp, gamma, env, emitObligations, inlineDepth);
+
             default:
                 if (!emitObligations || op.Type is not null)
                 {
@@ -2462,6 +2468,8 @@ internal sealed partial class CfgSsaLowerer
         if (un.OperatorKind is UnaryOperatorKind.Minus or UnaryOperatorKind.Plus &&
             TryLowerBclUnaryOperator(un.OperatorKind, uOp, un, gamma, emitObligations, out var decimalUnary))
             return decimalUnary;
+        if (un.OperatorKind == UnaryOperatorKind.Hat)
+            return LowerHat(un, uOp, gamma, emitObligations);
         if (un.OperatorKind == UnaryOperatorKind.BitwiseNegation)
             return LowerBitwiseComplement(uOp, un.Type ?? uOp.Type);
         if (un.OperatorKind == UnaryOperatorKind.Not)
@@ -4469,6 +4477,32 @@ internal sealed partial class CfgSsaLowerer
         if (IsAnnotatedNonNullReference(value.Type) && _withoutTypeRules == 0 && _withoutNonNullAnnotations == 0)
         {
             AssumeNotNull(value, loc);
+        }
+
+        if (SmtTypeSystem.IsCharSpanOrMemory(value.Type))
+        {
+            // A span or memory of chars is a string that is never null (the span of a null string is empty), of at most Array.MaxLength
+            // chars (#203); its characters are UTF-16 code units as a string's are.
+            AddAssertion($"(not (= {value.Term} str-null))", "SpanAxiom", $"{value.Type.Name} is never null", loc);
+            AddAssertion($"(<= (str.len (str-text {value.Term})) 2147483591)", "SpanAxiom", $"{value.Type.Name}.Length is at most Array.MaxLength", loc);
+            if (CompilationUsesRegex())
+            {
+                AddAssertion(RegexModel.BmpStringAssumption(value.Term), "StringAxiom", "string characters are UTF-16 code units", loc);
+            }
+            return;
+        }
+
+        if (SmtTypeSystem.IsIndexType(value.Type))
+        {
+            AddAssertion($"(and (<= (- 2147483648) {value.Term}) (<= {value.Term} 2147483647))", "IndexRange", "System.Index holds an int", loc);
+            return;
+        }
+
+        if (SmtTypeSystem.IsRangeType(value.Type))
+        {
+            AddAssertion($"(and (<= (- 2147483648) (rng_start {value.Term})) (<= (rng_start {value.Term}) 2147483647) (<= (- 2147483648) (rng_end {value.Term})) (<= (rng_end {value.Term}) 2147483647))",
+                "IndexRange", "System.Range holds two ints", loc);
+            return;
         }
 
         if (value.Type.SpecialType == SpecialType.System_String)

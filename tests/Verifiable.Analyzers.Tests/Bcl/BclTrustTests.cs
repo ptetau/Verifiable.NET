@@ -403,7 +403,7 @@ public class BclTrustTests
     [InlineData("public static bool M(DateTime d, object o) => d.Equals(o);")]
     [InlineData("public static int M(IReadOnlyList<int> xs) { Spec.Requires(xs.Count > 0, \"nonempty\"); return xs[0]; }")]
     [InlineData("public static DateTimeOffset M(DateTime d) => d;")]
-    [InlineData("public static Index M() => 3;")]
+    [InlineData("public static string M(Index i) => i.ToString();")]
     [InlineData("public static System.Numerics.BigInteger M(System.Numerics.BigInteger a) => a + a;")]
     [InlineData("public static double M(double x) => Math.Round(x, 16);")]
     [InlineData("public static bool M(string s) { Spec.Requires(s != null, \"in\"); return s.StartsWith(\"a\"); }")]

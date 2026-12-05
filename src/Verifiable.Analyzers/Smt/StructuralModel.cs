@@ -217,6 +217,12 @@ internal sealed class StructuralModel
         }
 
         var original = named.OriginalDefinition.ToDisplayString();
+        if (original is "System.ReadOnlySpan<T>" or "System.ReadOnlyMemory<T>")
+        {
+            // Equality on a span compares where it starts in memory and how long it is, and on a memory the object, offset and length:
+            // the model holds neither (#203). Compare the lengths and the items.
+            return $"'{named.Name}' compares where the items are held, not the items; compare the lengths and the items";
+        }
         if (original == "System.Collections.Immutable.ImmutableArray<T>")
         {
             return "ImmutableArray equality compares the underlying array references, not the elements; compare with SequenceEqual or lengths";

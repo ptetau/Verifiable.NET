@@ -177,6 +177,12 @@ internal enum BclModel
     /// <summary><c>Push</c>, <c>Pop</c>, <c>Peek</c>, <c>Enqueue</c>, <c>Dequeue</c>, <c>Clear</c>, <c>IsEmpty</c> of <c>ImmutableStack</c> and <c>ImmutableQueue</c> (<c>LowerImmutableStackQueueMember</c>, <c>Smt/CfgSsaLowerer.StackQueueSorted.cs</c>).</summary>
     ImmutableStackQueue,
 
+    // ---- spans, memory, Index and Range (#203)
+    /// <summary><c>Length</c>, <c>IsEmpty</c>, the indexer, <c>Slice</c>, <c>Span</c> and <c>ToString</c> of <c>ReadOnlySpan&lt;T&gt;</c> and <c>ReadOnlyMemory&lt;T&gt;</c>, <c>ImmutableArray&lt;T&gt;.AsSpan()</c> and <c>AsMemory()</c>, and <c>string.AsSpan</c> and <c>AsMemory</c> (<c>LowerSpanMember</c>, <c>Smt/CfgSsaLowerer.Spans.cs</c>).</summary>
+    SpanMember,
+    /// <summary>The members of <c>System.Index</c> and <c>System.Range</c>: the implicit conversion from <c>int</c>, <c>Value</c>, <c>IsFromEnd</c>, <c>GetOffset</c>, <c>FromStart</c>, <c>FromEnd</c>, <c>Start</c>, <c>End</c> and <c>Range.All</c> (<c>LowerIndexRangeMember</c>, <c>Smt/CfgSsaLowerer.Spans.cs</c>).</summary>
+    IndexRangeMember,
+
     // ---- LINQ
     /// <summary><c>Any</c>, <c>All</c>, <c>Count</c>, <c>Select</c>, <c>Where</c> over immutable sequences (<c>TryLowerLinqInvocation</c>, <c>Smt/CfgSsaLowerer.ImmutableQueries.cs</c>).</summary>
     LinqQuery,
