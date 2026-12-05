@@ -50,7 +50,6 @@ public sealed partial class ContractMetadataGenerator
     {
         var compilation = model.Compilation;
         if (type.TypeKind is not (TypeKind.Class or TypeKind.Struct) ||
-            type.IsGenericType ||
             type.IsStatic ||
             !IsExternallyExportable(type, allowInternal) ||
             !IsInVerifiableScope(type) ||

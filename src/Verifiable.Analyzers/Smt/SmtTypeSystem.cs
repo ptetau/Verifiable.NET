@@ -57,6 +57,158 @@ internal sealed class SmtTypeSystem
     public IReadOnlyList<string> Declarations => _declarations;
 
     /// <summary>
+    /// The type arguments of the generic code being expanded at a call site (#203), innermost last. A body, contract or
+    /// rule of a generic member is written against its type parameters; expanded for a constructed member it must use the
+    /// sorts of the type arguments, so that its terms meet the caller's (monomorphization). Only sorts are substituted:
+    /// what the code does with a value of a type parameter is decided by the type parameter, as where the generic code is
+    /// verified, so nothing is assumed of a type argument there that the generic code did not prove for every one.
+    /// </summary>
+    private readonly List<Dictionary<ITypeParameterSymbol, ITypeSymbol>> _substitutions = new();
+
+    /// <summary>True while generic code is expanded for type arguments (see <see cref="PushTypeArguments"/>).</summary>
+    public bool HasTypeArguments => _substitutions.Count > 0;
+
+    /// <summary>
+    /// Expands the code of <paramref name="member"/> for its type arguments (those of a constructed generic method and of
+    /// its constructed containing types) until the result is disposed. Type arguments that mention type parameters of
+    /// code already being expanded are resolved through it first. Null when <paramref name="member"/> has none.
+    /// </summary>
+    public IDisposable? PushTypeArguments(ISymbol member)
+    {
+        var map = new Dictionary<ITypeParameterSymbol, ITypeSymbol>(SymbolEqualityComparer.Default);
+        if (member is IMethodSymbol { IsGenericMethod: true } method)
+        {
+            for (var i = 0; i < method.TypeParameters.Length && i < method.TypeArguments.Length; i++)
+            {
+                AddArgument(map, method.OriginalDefinition.TypeParameters[i], method.TypeArguments[i]);
+            }
+        }
+        for (var t = member as INamedTypeSymbol ?? member.ContainingType; t is not null; t = t.ContainingType)
+        {
+            for (var i = 0; i < t.TypeArguments.Length && i < t.OriginalDefinition.TypeParameters.Length; i++)
+            {
+                AddArgument(map, t.OriginalDefinition.TypeParameters[i], t.TypeArguments[i]);
+            }
+        }
+        if (map.Count == 0)
+        {
+            return null;
+        }
+        _substitutions.Add(map);
+        return new PopSubstitution(this);
+    }
+
+    /// <summary>
+    /// Expands a contract stub of another assembly (#203) for the type arguments of the member it stands for, which must
+    /// be the innermost expansion: each type parameter of the stub is the member's of the same name.
+    /// </summary>
+    public IDisposable? PushStubTypeArguments(IMethodSymbol stub)
+    {
+        if (!stub.IsGenericMethod || _substitutions.Count == 0)
+        {
+            return null;
+        }
+        var map = new Dictionary<ITypeParameterSymbol, ITypeSymbol>(SymbolEqualityComparer.Default);
+        foreach (var tp in stub.TypeParameters)
+        {
+            map[tp] = ResolveCore(tp, 0);
+        }
+        _substitutions.Add(map);
+        return new PopSubstitution(this);
+    }
+
+    private void AddArgument(Dictionary<ITypeParameterSymbol, ITypeSymbol> map, ITypeParameterSymbol parameter, ITypeSymbol argument)
+    {
+        // A parameter that stays itself (generic code calling generic code with its own type parameter) is kept too: a
+        // contract stub of another assembly finds its type parameter by name in the innermost expansion (see ResolveCore).
+        map[parameter] = Resolve(argument);
+    }
+
+    private sealed class PopSubstitution(SmtTypeSystem owner) : IDisposable
+    {
+        private bool _done;
+
+        public void Dispose()
+        {
+            if (_done) return;
+            _done = true;
+            owner._substitutions.RemoveAt(owner._substitutions.Count - 1);
+        }
+    }
+
+    /// <summary>
+    /// <paramref name="type"/> with the type parameters of the generic code being expanded replaced by their type arguments
+    /// (the type itself when nothing is expanded, or it mentions none of them).
+    /// </summary>
+    public ITypeSymbol Resolve(ITypeSymbol type)
+    {
+        if (_substitutions.Count == 0)
+        {
+            return type;
+        }
+        return ResolveCore(type, 0);
+    }
+
+    private ITypeSymbol ResolveCore(ITypeSymbol type, int depth)
+    {
+        if (depth > 16)
+        {
+            return type;
+        }
+        switch (type)
+        {
+            case ITypeParameterSymbol tp:
+                for (var i = _substitutions.Count - 1; i >= 0; i--)
+                {
+                    if (_substitutions[i].TryGetValue(tp, out var argument))
+                    {
+                        return argument;
+                    }
+                }
+                // A contract stub of another assembly declares the type parameters of the member it stands for under their
+                // names (CrossAssemblyContractCache.TryStubTypeParameters): it is expanded within that member's expansion.
+                if (tp.DeclaringMethod?.ContainingType?.Name.StartsWith(CrossAssemblyContractCache.StubClassPrefix, StringComparison.Ordinal) == true)
+                {
+                    for (var i = _substitutions.Count - 1; i >= 0; i--)
+                    {
+                        foreach (var pair in _substitutions[i])
+                        {
+                            if (pair.Key.Name == tp.Name)
+                            {
+                                return pair.Value;
+                            }
+                        }
+                    }
+                }
+                return type;
+            case INamedTypeSymbol { IsGenericType: true } named when MentionsTypeParameter(named):
+                var arguments = named.TypeArguments.Select(a => ResolveCore(a, depth + 1)).ToArray();
+                if (named.ContainingType is { } outer && MentionsTypeParameter(outer))
+                {
+                    var resolvedOuter = (INamedTypeSymbol)ResolveCore(outer, depth + 1);
+                    var nested = resolvedOuter.GetTypeMembers(named.Name, named.Arity).FirstOrDefault();
+                    return nested is null ? type : nested.Construct(arguments);
+                }
+                return named.OriginalDefinition.Construct(arguments);
+            case INamedTypeSymbol { ContainingType: { } container } nestedType when MentionsTypeParameter(container):
+                var resolvedContainer = (INamedTypeSymbol)ResolveCore(container, depth + 1);
+                return resolvedContainer.GetTypeMembers(nestedType.Name, nestedType.Arity).FirstOrDefault() ?? type;
+            default:
+                return type;
+        }
+    }
+
+    /// <summary>True when <paramref name="type"/> is or contains a type parameter.</summary>
+    public static bool MentionsTypeParameter(ITypeSymbol type) => type switch
+    {
+        ITypeParameterSymbol => true,
+        IArrayTypeSymbol array => MentionsTypeParameter(array.ElementType),
+        INamedTypeSymbol named => named.TypeArguments.Any(MentionsTypeParameter) ||
+                                  (named.ContainingType is { } outer && MentionsTypeParameter(outer)),
+        _ => false,
+    };
+
+    /// <summary>
     /// Declares, once, the proleptic Gregorian calendar functions over day numbers (<see cref="CalendarArithmetic.GregorianFunctions"/>):
     /// macros Z3 expands as it reads them, so a term that uses them is plain linear integer arithmetic.
     /// </summary>
@@ -69,6 +221,7 @@ internal sealed class SmtTypeSystem
 
     public string GetSort(ITypeSymbol type)
     {
+        type = Resolve(type);
         if (_sortCache.TryGetValue(type, out var existing))
         {
             return existing;
@@ -282,6 +435,7 @@ internal sealed class SmtTypeSystem
 
     public bool TryGetComposite(ITypeSymbol type, out SmtCompositeInfo? info)
     {
+        type = Resolve(type);
         var sort = GetSort(type);
         return _compositesBySort.TryGetValue(sort, out info);
     }
@@ -291,7 +445,7 @@ internal sealed class SmtTypeSystem
 
     /// <summary>True when a value of <paramref name="type"/> holds a <c>double</c> or <c>float</c> (itself, a nullable, or a field).</summary>
     public bool ContainsFloatingPoint(ITypeSymbol type) =>
-        ContainsFloatingPoint(type, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
+        ContainsFloatingPoint(Resolve(type), new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
 
     private bool ContainsFloatingPoint(ITypeSymbol type, HashSet<ITypeSymbol> seen)
     {
@@ -305,6 +459,7 @@ internal sealed class SmtTypeSystem
     /// <summary>The term for <c>null</c> of a modelled reference type (a composite): its null constructor.</summary>
     public bool TryGetNullTerm(ITypeSymbol type, out string nullTerm)
     {
+        type = Resolve(type);
         if (type.IsReferenceType && TryGetComposite(type, out var info) && info!.NullConstructorName is { } name)
         {
             nullTerm = name;
@@ -317,6 +472,7 @@ internal sealed class SmtTypeSystem
 
     public bool TryGetDictionaryInfo(ITypeSymbol type, out string sortName, out int id, out ITypeSymbol? keyType, out ITypeSymbol? valType)
     {
+        type = Resolve(type);
         var sort = GetSort(type);
         if (_dictTypes.TryGetValue(type, out var entry))
         {
@@ -339,6 +495,7 @@ internal sealed class SmtTypeSystem
 
     public bool TryGetSequenceInfo(ITypeSymbol type, out string sortName, out int id, out ITypeSymbol? elemType, out bool isImmutableArray)
     {
+        type = Resolve(type);
         var sort = GetSort(type);
         if (_seqTypes.TryGetValue(type, out var entry))
         {
@@ -358,6 +515,7 @@ internal sealed class SmtTypeSystem
 
     public bool TryGetSetInfo(ITypeSymbol type, out string sortName, out int id, out ITypeSymbol? elemType)
     {
+        type = Resolve(type);
         var sort = GetSort(type);
         if (_setTypes.TryGetValue(type, out var entry))
         {
@@ -376,6 +534,7 @@ internal sealed class SmtTypeSystem
     /// <summary>An <c>ImmutableStack&lt;T&gt;</c> or <c>ImmutableQueue&lt;T&gt;</c> (#202).</summary>
     public bool TryGetStackQueueInfo(ITypeSymbol type, out string sortName, out int id, out ITypeSymbol? elemType, out bool isQueue)
     {
+        type = Resolve(type);
         var sort = GetSort(type);
         if (_stackQueueTypes.TryGetValue(type, out var entry))
         {
@@ -395,6 +554,7 @@ internal sealed class SmtTypeSystem
 
     public bool TryGetNullableInfo(ITypeSymbol type, out string sortName, out int id, out ITypeSymbol? innerType)
     {
+        type = Resolve(type);
         var sort = GetSort(type);
         if (_optTypes.TryGetValue(type, out var entry))
         {
@@ -443,6 +603,7 @@ internal sealed class SmtTypeSystem
 
     public string GetDefaultTerm(ITypeSymbol type)
     {
+        type = Resolve(type);
         var sort = GetSort(type);
         switch (sort)
         {

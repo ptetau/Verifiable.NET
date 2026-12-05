@@ -180,6 +180,10 @@ internal sealed class StructuralModel
     public string? EqualityReason(ITypeSymbol type, bool viaOperator)
     {
         type = UnwrapNullable(type);
+        if (type is ITypeParameterSymbol typeParameter)
+        {
+            return TypeParameterEqualityReason(typeParameter);
+        }
         if (EqualityNeedsNoRules(type) || type is not INamedTypeSymbol named)
         {
             return null;
@@ -190,7 +194,7 @@ internal sealed class StructuralModel
 
     private static bool EqualityNeedsNoRules(ITypeSymbol type) =>
         type.SpecialType != SpecialType.None ||
-        type.TypeKind is TypeKind.Enum or TypeKind.TypeParameter or TypeKind.Array or TypeKind.Dynamic or TypeKind.Pointer or
+        type.TypeKind is TypeKind.Enum or TypeKind.Array or TypeKind.Dynamic or TypeKind.Pointer or
             TypeKind.FunctionPointer or TypeKind.Error ||
         CalendarArithmetic.Classify(type) != CalendarTypeKind.None;
 
@@ -199,6 +203,15 @@ internal sealed class StructuralModel
         var reason = ComputeEqualityReason(type, viaOperator, null, out var runsVerifiedUserCode);
         return reason is null ? OperationVerdict.Modelled : OperationVerdict.Refused(reason, conditional: runsVerifiedUserCode);
     }
+
+    /// <summary>
+    /// The refusal for equality on a value of a type parameter (#203): C# compares it with the <c>Equals</c> of whatever
+    /// type argument it has (by reference, by a hand-written <c>Equals</c> that may not even be reflexive), which generic
+    /// code cannot know, so a field, a tuple element or an item of a type parameter is never compared by the model.
+    /// </summary>
+    internal static string TypeParameterEqualityReason(ITypeParameterSymbol typeParameter) =>
+        $"'{typeParameter.Name}' is a type parameter, so its values are compared by the Equals of the type argument, which is not known here; " +
+        "compare in non-generic code, or compare the fields of a concrete type";
 
     /// <summary>The refusal for a type whose values C# compares by reference, which the model does not hold.</summary>
     internal static string ByReferenceReason(ITypeSymbol type) =>
@@ -211,6 +224,10 @@ internal sealed class StructuralModel
     {
         runsVerifiedUserCode = false;
         type = UnwrapNullable(type);
+        if (type is ITypeParameterSymbol typeParameter)
+        {
+            return TypeParameterEqualityReason(typeParameter);
+        }
         if (EqualityNeedsNoRules(type) || type is not INamedTypeSymbol named)
         {
             return null;

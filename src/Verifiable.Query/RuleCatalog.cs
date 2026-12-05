@@ -148,7 +148,7 @@ internal static class RuleCatalog
             null, null),
         ["VER211"] = new(
             "Callers in other assemblies are proved against the contract metadata. A precondition, a type rule (IsValid, [Invariant]) or a computed property's value that cannot be written there (it uses a private helper, for example) cannot bind them, so their calls, constructions of the type, or reads are refused (VER006) rather than proved against a weaker contract.",
-            "Make every helper the contract uses public (or internal, with [InternalsVisibleTo] for the calling assembly), or write the condition inline with public members. For a generic method or a property accessor, put the precondition on a plain public [Verifiable] method instead.",
+            "Make every helper the contract uses public (or internal, with [InternalsVisibleTo] for the calling assembly), or write the condition inline with public members. For a property accessor, or a method with ref, in or out parameters, put the precondition on a plain public [Verifiable] method instead.",
             "[Verifiable]\npublic static class Api\n{\n    public static int F(int x)\n    {\n        Spec.Requires(Ok(x), \"x is positive.\");\n        return 100 / x;\n    }\n\n    private static bool Ok(int x) => x > 0;\n}",
             "[Verifiable]\npublic static class Api\n{\n    public static int F(int x)\n    {\n        Spec.Requires(Ok(x), \"x is positive.\");\n        return 100 / x;\n    }\n\n    public static bool Ok(int x) => x > 0;\n}"),
         ["VER212"] = new(

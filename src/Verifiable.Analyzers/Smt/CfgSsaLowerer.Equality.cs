@@ -87,6 +87,19 @@ internal sealed partial class CfgSsaLowerer
                 $"Equality on '{byReference.Name}' cannot be modeled: {_structure.Classify(byReference).EquateViaOperator.Reason ?? StructuralModel.ByReferenceReason(byReference)}.");
         }
 
+        if (type is INamedTypeSymbol { IsRecord: true, TypeKind: TypeKind.Class } nullComparedRecord &&
+            IsNullLiteralOperand(bin.LeftOperand) != IsNullLiteralOperand(bin.RightOperand) &&
+            _types.TryGetNullTerm(nullComparedRecord, out var recordNull))
+        {
+            // A record class's synthesized == tests references first, and its Equals is false for null: `r == null` asks
+            // whether r is null, whatever its fields are (#203: a field of a type parameter, whose equality is unknown,
+            // plays no part).
+            var compared = IsNullLiteralOperand(bin.LeftOperand) ? rhs : lhs;
+            var nullTest = $"(= {compared.Term} {recordNull})";
+            result = new SmtTypedTerm(negate ? $"(not {nullTest})" : nullTest, boolType);
+            return true;
+        }
+
         if (type is INamedTypeSymbol unsealedRecord && UnsealedRecordEqualityReason(unsealedRecord) is not null &&
             (IsNullLiteralOperand(bin.LeftOperand) || IsNullLiteralOperand(bin.RightOperand)))
         {

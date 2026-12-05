@@ -163,7 +163,7 @@ public class ContractMetadataExportTests
     }
 
     [Fact]
-    public void GenericPreconditions_AreMarked_ConstructorPreconditionsAreExported()
+    public void GenericAndConstructorPreconditions_AreExported()
     {
         var (metadata, diags) = Run("""
             using Verifiable.Contracts;
@@ -193,13 +193,33 @@ public class ContractMetadataExportTests
                     return x;
                 }
             }
+
+            [Verifiable]
+            public readonly record struct Qty<TUnit>(decimal Value)
+            {
+                public static Qty<TUnit> operator +(Qty<TUnit> a, Qty<TUnit> b)
+                {
+                    Spec.Requires(a.Value <= 100m && b.Value <= 100m, "Small.");
+                    return new Qty<TUnit>(a.Value + b.Value);
+                }
+
+                public Qty<TUnit> Scale(decimal k)
+                {
+                    Spec.Requires(k >= 0m && k <= 10m, "A small factor.");
+                    return new Qty<TUnit>(Value * k);
+                }
+            }
             """);
 
         // Constructor preconditions are exported since #104 (callers in other assemblies check them).
         Assert.Contains("VerifiableContractMetadata(\"M:Lib.Box.#ctor(System.Int32)\", \"Requires\", \"size > 0\", \"A box has a size.\"", metadata);
-        Assert.Contains("VerifiableContractMetadata(\"M:Lib.Box.Pick``1(``0,System.Int32)\", \"Requires\", \"false\"", metadata);
+        // Generic methods, members of generic types and operators are exported since #203: the importer compiles each
+        // contract as a stub generic over the same type parameters.
+        Assert.Contains("VerifiableContractMetadata(\"M:Lib.Box.Pick``1(``0,System.Int32)\", \"Requires\", \"x > 0\", \"x is positive.\"", metadata);
+        Assert.Contains("VerifiableContractMetadata(\"M:Lib.Qty`1.op_Addition(Lib.Qty{`0},Lib.Qty{`0})\", \"Requires\"", metadata);
+        Assert.Contains("VerifiableContractMetadata(\"M:Lib.Qty`1.Scale(System.Decimal)\", \"Requires\"", metadata);
         Assert.DoesNotContain("Hidden", metadata);
-        Assert.Equal(1, diags.Count(x => x.Id == "VER211"));
+        Assert.Equal(0, diags.Count(x => x.Id == "VER211"));
     }
 
     [Fact]

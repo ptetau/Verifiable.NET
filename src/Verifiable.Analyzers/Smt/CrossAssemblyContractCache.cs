@@ -834,8 +834,9 @@ internal sealed class CrossAssemblyContractCache
     private static bool TryAppendConstructStub(StringBuilder sb, string stubName, IMethodSymbol ctor, string field, string expression)
     {
         if (SyntaxFactory.ParseExpression(expression).ContainsDiagnostics ||
-            ctor.ContainingType is not { IsGenericType: false } type ||
-            ctor.Parameters.Any(p => p.RefKind != RefKind.None))
+            ctor.ContainingType is not { } type ||
+            ctor.Parameters.Any(p => p.RefKind != RefKind.None) ||
+            !TryStubTypeParameters(ctor, out var typeParameters, out var constraints))
         {
             return false;
         }
@@ -860,9 +861,12 @@ internal sealed class CrossAssemblyContractCache
             .Append(fieldType.ToDisplayString(StubTypeFormat))
             .Append(' ')
             .Append(stubName)
+            .Append(typeParameters)
             .Append('(')
             .Append(string.Join(", ", ctor.Parameters.Select(p => $"{p.Type.ToDisplayString(StubTypeFormat)} {EscapeIdentifier(p.Name)}")))
-            .Append(") => (")
+            .Append(')')
+            .Append(constraints)
+            .Append(" => (")
             .Append(expression)
             .AppendLine(");");
         return true;
@@ -882,7 +886,7 @@ internal sealed class CrossAssemblyContractCache
 
         if (member is IMethodSymbol method)
         {
-            if (method.IsGenericMethod || method.ContainingType is null || method.ContainingType.IsGenericType)
+            if (method.ContainingType is null || !TryStubTypeParameters(method, out var typeParameters, out var constraints))
             {
                 return false;
             }
@@ -928,9 +932,12 @@ internal sealed class CrossAssemblyContractCache
                 .Append(returnType)
                 .Append(' ')
                 .Append(stubName)
+                .Append(typeParameters)
                 .Append('(')
                 .Append(string.Join(", ", parameters))
-                .Append(") => (")
+                .Append(')')
+                .Append(constraints)
+                .Append(" => (")
                 .Append(expression)
                 .AppendLine(");");
             return true;
@@ -938,7 +945,8 @@ internal sealed class CrossAssemblyContractCache
 
         if (member is IPropertySymbol prop)
         {
-            if (prop.IsStatic || prop.IsIndexer || prop.ContainingType is null || prop.ContainingType.IsGenericType)
+            if (prop.IsStatic || prop.IsIndexer || prop.ContainingType is null ||
+                !TryStubTypeParameters(prop, out var propTypeParameters, out var propConstraints))
             {
                 return false;
             }
@@ -951,11 +959,14 @@ internal sealed class CrossAssemblyContractCache
                 .Append(returnType)
                 .Append(' ')
                 .Append(stubName)
+                .Append(propTypeParameters)
                 .Append('(')
                 .Append(prop.ContainingType.ToDisplayString(StubTypeFormat))
                 .Append(' ')
                 .Append(ThisPlaceholder)
-                .Append(") => (")
+                .Append(')')
+                .Append(propConstraints)
+                .Append(" => (")
                 .Append(expression)
                 .AppendLine(");");
             return true;
@@ -963,6 +974,54 @@ internal sealed class CrossAssemblyContractCache
 
         return false;
     }
+
+    /// <summary>
+    /// The type parameters a stub of <paramref name="member"/> declares (#203): those of its containing types, outermost
+    /// first, then its own, with the same names (the exported contract names them) and constraints, so that the contract
+    /// compiles as it did in the library. The analyzer reads a stub's type parameter as the member's of the same name
+    /// (see <see cref="SmtTypeSystem.Resolve"/>). False when two of them share a name.
+    /// </summary>
+    private static bool TryStubTypeParameters(ISymbol member, out string typeParameters, out string constraints)
+    {
+        var all = new List<ITypeParameterSymbol>();
+        var containers = new List<INamedTypeSymbol>();
+        for (var t = member.ContainingType; t is not null; t = t.ContainingType) containers.Insert(0, t);
+        foreach (var t in containers) all.AddRange(t.OriginalDefinition.TypeParameters);
+        if (member is IMethodSymbol method) all.AddRange(method.OriginalDefinition.TypeParameters);
+
+        typeParameters = string.Empty;
+        constraints = string.Empty;
+        if (all.Count == 0)
+        {
+            return true;
+        }
+        if (all.Select(tp => tp.Name).Distinct(StringComparer.Ordinal).Count() != all.Count)
+        {
+            return false;
+        }
+
+        typeParameters = "<" + string.Join(", ", all.Select(tp => EscapeIdentifier(tp.Name))) + ">";
+        var clauses = new StringBuilder();
+        foreach (var tp in all)
+        {
+            var parts = new List<string>();
+            if (tp.HasUnmanagedTypeConstraint) parts.Add("unmanaged");
+            else if (tp.HasValueTypeConstraint) parts.Add("struct");
+            else if (tp.HasReferenceTypeConstraint) parts.Add("class");
+            else if (tp.HasNotNullConstraint) parts.Add("notnull");
+            parts.AddRange(tp.ConstraintTypes.Select(c => c.ToDisplayString(StubTypeFormat)));
+            if (tp.HasConstructorConstraint && !tp.HasValueTypeConstraint && !tp.HasUnmanagedTypeConstraint) parts.Add("new()");
+            if (parts.Count > 0)
+            {
+                clauses.Append(" where ").Append(EscapeIdentifier(tp.Name)).Append(" : ").Append(string.Join(", ", parts));
+            }
+        }
+        constraints = clauses.ToString();
+        return true;
+    }
+
+    /// <summary>The prefix of the name of the class that holds the contract stubs of another assembly.</summary>
+    internal const string StubClassPrefix = "__VerifiableCrossAssemblyStubs_";
 
     private static string EscapeIdentifier(string name) =>
         SyntaxFacts.GetKeywordKind(name) != SyntaxKind.None ? "@" + name : name;
