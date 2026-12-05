@@ -256,7 +256,7 @@ public class CalendarArithmeticTests
     [Theory]
     [InlineData("r.Equals((object)DateTimeOffset.MinValue)", "VER102")] // false: a DateTimeOffset is never equal to a DateTime
     [InlineData("r.CompareTo((object)5) == 0", "VER101")]               // throws ArgumentException at run time
-    [InlineData("TimeSpan.FromSeconds(long.MaxValue, 0).Ticks == 0", "VER101")]
+    [InlineData("TimeSpan.FromSeconds(long.MaxValue, 0).Ticks == 0", "VER102")]  // throws ArgumentOutOfRangeException: the range obligation fails (#200)
     public async Task CalendarObjectAndMultiArgumentOverloads_AreModeledOrRejected(string expression, string expectedId)
     {
         var source = $$"""

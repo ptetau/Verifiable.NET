@@ -16,7 +16,7 @@ This file is generated from the manifest (`src/Verifiable.Analyzers/Bcl/BclManif
 VERIFIABLE_UPDATE_SNAPSHOTS=1 dotnet test tests/Verifiable.Analyzers.Tests -c Release --filter FullyQualifiedName~BclDocsTests
 ```
 
-The manifest lists 960 members.
+The manifest lists 1040 members.
 
 ## System
 
@@ -67,17 +67,25 @@ The manifest lists 960 members.
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
 | `AddDays(int)` <!-- M:System.DateOnly.AddDays(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `AddMonths(int)` <!-- M:System.DateOnly.AddMonths(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `AddYears(int)` <!-- M:System.DateOnly.AddYears(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `CompareTo(DateOnly)` <!-- M:System.DateOnly.CompareTo(System.DateOnly) --> | code and specifications | nothing | none |
 | `CompareTo(object)` <!-- M:System.DateOnly.CompareTo(System.Object) --> | code and specifications | `ArgumentException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The argument must be a value of the same type or of another known type, or null, not one typed object |
+| `Day` <!-- P:System.DateOnly.Day --> | code and specifications | nothing | none |
 | `DayNumber` <!-- P:System.DateOnly.DayNumber --> | code and specifications | nothing | none |
 | `DayOfWeek` <!-- P:System.DateOnly.DayOfWeek --> | code and specifications | nothing | none |
+| `DayOfYear` <!-- P:System.DateOnly.DayOfYear --> | code and specifications | nothing | none |
 | `Equals(DateOnly)` <!-- M:System.DateOnly.Equals(System.DateOnly) --> | code and specifications | nothing | none |
 | `Equals(object)` <!-- M:System.DateOnly.Equals(System.Object) --> | code and specifications | nothing | The argument must be a value of the same type or of another known type, or null, not one typed object |
+| `FromDateTime(DateTime)` <!-- M:System.DateOnly.FromDateTime(System.DateTime) --> | code and specifications | nothing | none |
 | `FromDayNumber(int)` <!-- M:System.DateOnly.FromDayNumber(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `MaxValue` <!-- P:System.DateOnly.MaxValue --> | code and specifications | nothing | none |
 | `MinValue` <!-- P:System.DateOnly.MinValue --> | code and specifications | nothing | none |
+| `Month` <!-- P:System.DateOnly.Month --> | code and specifications | nothing | none |
+| `ToDateTime(TimeOnly)` <!-- M:System.DateOnly.ToDateTime(System.TimeOnly) --> | code and specifications | nothing | none |
+| `Year` <!-- P:System.DateOnly.Year --> | code and specifications | nothing | none |
 | `new DateOnly()` <!-- M:System.DateOnly.#ctor --> | code and specifications | nothing | none |
-| `new DateOnly(int, int, int)` <!-- M:System.DateOnly.#ctor(System.Int32,System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The year, month and day must be constants that form a valid date |
+| `new DateOnly(int, int, int)` <!-- M:System.DateOnly.#ctor(System.Int32,System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the call's requirements must hold | none |
 | `operator !=(DateOnly, DateOnly)` <!-- M:System.DateOnly.op_Inequality(System.DateOnly,System.DateOnly) --> | code and specifications | nothing | none |
 | `operator <(DateOnly, DateOnly)` <!-- M:System.DateOnly.op_LessThan(System.DateOnly,System.DateOnly) --> | code and specifications | nothing | none |
 | `operator <=(DateOnly, DateOnly)` <!-- M:System.DateOnly.op_LessThanOrEqual(System.DateOnly,System.DateOnly) --> | code and specifications | nothing | none |
@@ -94,24 +102,39 @@ The manifest lists 960 members.
 | `AddHours(double)` <!-- M:System.DateTime.AddHours(System.Double) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | The offset must be an integral value or an exact finite constant |
 | `AddMilliseconds(double)` <!-- M:System.DateTime.AddMilliseconds(System.Double) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | The offset must be an integral value or an exact finite constant |
 | `AddMinutes(double)` <!-- M:System.DateTime.AddMinutes(System.Double) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | The offset must be an integral value or an exact finite constant |
+| `AddMonths(int)` <!-- M:System.DateTime.AddMonths(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `AddSeconds(double)` <!-- M:System.DateTime.AddSeconds(System.Double) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | The offset must be an integral value or an exact finite constant |
 | `AddTicks(long)` <!-- M:System.DateTime.AddTicks(System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `AddYears(int)` <!-- M:System.DateTime.AddYears(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `CompareTo(DateTime)` <!-- M:System.DateTime.CompareTo(System.DateTime) --> | code and specifications | nothing | none |
 | `CompareTo(object)` <!-- M:System.DateTime.CompareTo(System.Object) --> | code and specifications | `ArgumentException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The argument must be a value of the same type or of another known type, or null, not one typed object |
 | `Date` <!-- P:System.DateTime.Date --> | code and specifications | nothing | none |
+| `Day` <!-- P:System.DateTime.Day --> | code and specifications | nothing | none |
 | `DayOfWeek` <!-- P:System.DateTime.DayOfWeek --> | code and specifications | nothing | none |
+| `DayOfYear` <!-- P:System.DateTime.DayOfYear --> | code and specifications | nothing | none |
+| `DaysInMonth(int, int)` <!-- M:System.DateTime.DaysInMonth(System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the call's requirements must hold | none |
 | `Equals(DateTime)` <!-- M:System.DateTime.Equals(System.DateTime) --> | code and specifications | nothing | none |
 | `Equals(object)` <!-- M:System.DateTime.Equals(System.Object) --> | code and specifications | nothing | The argument must be a value of the same type or of another known type, or null, not one typed object |
+| `Hour` <!-- P:System.DateTime.Hour --> | code and specifications | nothing | none |
+| `IsLeapYear(int)` <!-- M:System.DateTime.IsLeapYear(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the call's requirements must hold | none |
 | `MaxValue` <!-- F:System.DateTime.MaxValue --> | code and specifications | nothing | none |
+| `Microsecond` <!-- P:System.DateTime.Microsecond --> | code and specifications | nothing | none |
+| `Millisecond` <!-- P:System.DateTime.Millisecond --> | code and specifications | nothing | none |
 | `MinValue` <!-- F:System.DateTime.MinValue --> | code and specifications | nothing | none |
+| `Minute` <!-- P:System.DateTime.Minute --> | code and specifications | nothing | none |
+| `Month` <!-- P:System.DateTime.Month --> | code and specifications | nothing | none |
+| `Nanosecond` <!-- P:System.DateTime.Nanosecond --> | code and specifications | nothing | none |
+| `Second` <!-- P:System.DateTime.Second --> | code and specifications | nothing | none |
 | `Subtract(DateTime)` <!-- M:System.DateTime.Subtract(System.DateTime) --> | code and specifications | nothing | none |
 | `Subtract(TimeSpan)` <!-- M:System.DateTime.Subtract(System.TimeSpan) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `Ticks` <!-- P:System.DateTime.Ticks --> | code and specifications | nothing | none |
 | `TimeOfDay` <!-- P:System.DateTime.TimeOfDay --> | code and specifications | nothing | none |
 | `UnixEpoch` <!-- F:System.DateTime.UnixEpoch --> | code and specifications | nothing | none |
+| `Year` <!-- P:System.DateTime.Year --> | code and specifications | nothing | none |
 | `new DateTime()` <!-- M:System.DateTime.#ctor --> | code and specifications | nothing | none |
-| `new DateTime(int, int, int)` <!-- M:System.DateTime.#ctor(System.Int32,System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The year, month and day must be constants that form a valid date |
-| `new DateTime(int, int, int, int, int, int)` <!-- M:System.DateTime.#ctor(System.Int32,System.Int32,System.Int32,System.Int32,System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | All six arguments must be constants that form a valid date and time |
+| `new DateTime(int, int, int)` <!-- M:System.DateTime.#ctor(System.Int32,System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the call's requirements must hold | none |
+| `new DateTime(int, int, int, int, int, int)` <!-- M:System.DateTime.#ctor(System.Int32,System.Int32,System.Int32,System.Int32,System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the call's requirements must hold | none |
+| `new DateTime(int, int, int, int, int, int, int)` <!-- M:System.DateTime.#ctor(System.Int32,System.Int32,System.Int32,System.Int32,System.Int32,System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the call's requirements must hold | none |
 | `new DateTime(long)` <!-- M:System.DateTime.#ctor(System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `operator !=(DateTime, DateTime)` <!-- M:System.DateTime.op_Inequality(System.DateTime,System.DateTime) --> | code and specifications | nothing | none |
 | `operator +(DateTime, TimeSpan)` <!-- M:System.DateTime.op_Addition(System.DateTime,System.TimeSpan) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
@@ -132,23 +155,42 @@ The manifest lists 960 members.
 | `AddHours(double)` <!-- M:System.DateTimeOffset.AddHours(System.Double) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | The offset must be an integral value or an exact finite constant |
 | `AddMilliseconds(double)` <!-- M:System.DateTimeOffset.AddMilliseconds(System.Double) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | The offset must be an integral value or an exact finite constant |
 | `AddMinutes(double)` <!-- M:System.DateTimeOffset.AddMinutes(System.Double) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | The offset must be an integral value or an exact finite constant |
+| `AddMonths(int)` <!-- M:System.DateTimeOffset.AddMonths(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `AddSeconds(double)` <!-- M:System.DateTimeOffset.AddSeconds(System.Double) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | The offset must be an integral value or an exact finite constant |
 | `AddTicks(long)` <!-- M:System.DateTimeOffset.AddTicks(System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `AddYears(int)` <!-- M:System.DateTimeOffset.AddYears(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `CompareTo(DateTimeOffset)` <!-- M:System.DateTimeOffset.CompareTo(System.DateTimeOffset) --> | code and specifications | nothing | none |
+| `DateTime` <!-- P:System.DateTimeOffset.DateTime --> | code and specifications | nothing | none |
+| `Day` <!-- P:System.DateTimeOffset.Day --> | code and specifications | nothing | none |
 | `DayOfWeek` <!-- P:System.DateTimeOffset.DayOfWeek --> | code and specifications | nothing | none |
+| `DayOfYear` <!-- P:System.DateTimeOffset.DayOfYear --> | code and specifications | nothing | none |
 | `Equals(DateTimeOffset)` <!-- M:System.DateTimeOffset.Equals(System.DateTimeOffset) --> | code and specifications | nothing | none |
 | `Equals(object)` <!-- M:System.DateTimeOffset.Equals(System.Object) --> | code and specifications | nothing | The argument must be a value of the same type or of another known type, or null, not one typed object |
+| `FromUnixTimeMilliseconds(long)` <!-- M:System.DateTimeOffset.FromUnixTimeMilliseconds(System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `FromUnixTimeSeconds(long)` <!-- M:System.DateTimeOffset.FromUnixTimeSeconds(System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `Hour` <!-- P:System.DateTimeOffset.Hour --> | code and specifications | nothing | none |
 | `MaxValue` <!-- F:System.DateTimeOffset.MaxValue --> | code and specifications | nothing | none |
+| `Microsecond` <!-- P:System.DateTimeOffset.Microsecond --> | code and specifications | nothing | none |
+| `Millisecond` <!-- P:System.DateTimeOffset.Millisecond --> | code and specifications | nothing | none |
 | `MinValue` <!-- F:System.DateTimeOffset.MinValue --> | code and specifications | nothing | none |
+| `Minute` <!-- P:System.DateTimeOffset.Minute --> | code and specifications | nothing | none |
+| `Month` <!-- P:System.DateTimeOffset.Month --> | code and specifications | nothing | none |
+| `Nanosecond` <!-- P:System.DateTimeOffset.Nanosecond --> | code and specifications | nothing | none |
 | `Offset` <!-- P:System.DateTimeOffset.Offset --> | code and specifications | nothing | none |
+| `Second` <!-- P:System.DateTimeOffset.Second --> | code and specifications | nothing | none |
 | `Subtract(DateTimeOffset)` <!-- M:System.DateTimeOffset.Subtract(System.DateTimeOffset) --> | code and specifications | nothing | none |
 | `Subtract(TimeSpan)` <!-- M:System.DateTimeOffset.Subtract(System.TimeSpan) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `Ticks` <!-- P:System.DateTimeOffset.Ticks --> | code and specifications | nothing | none |
+| `ToOffset(TimeSpan)` <!-- M:System.DateTimeOffset.ToOffset(System.TimeSpan) --> | code and specifications | `ArgumentException`: the offset must be a whole number of minutes<br>`ArgumentOutOfRangeException`: the call's requirements must hold<br>`ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `ToUnixTimeMilliseconds()` <!-- M:System.DateTimeOffset.ToUnixTimeMilliseconds --> | code and specifications | nothing | none |
 | `ToUnixTimeSeconds()` <!-- M:System.DateTimeOffset.ToUnixTimeSeconds --> | code and specifications | nothing | none |
 | `UnixEpoch` <!-- F:System.DateTimeOffset.UnixEpoch --> | code and specifications | nothing | none |
+| `UtcDateTime` <!-- P:System.DateTimeOffset.UtcDateTime --> | code and specifications | nothing | none |
 | `UtcTicks` <!-- P:System.DateTimeOffset.UtcTicks --> | code and specifications | nothing | none |
+| `Year` <!-- P:System.DateTimeOffset.Year --> | code and specifications | nothing | none |
 | `new DateTimeOffset()` <!-- M:System.DateTimeOffset.#ctor --> | code and specifications | nothing | none |
+| `new DateTimeOffset(int, int, int, int, int, int, TimeSpan)` <!-- M:System.DateTimeOffset.#ctor(System.Int32,System.Int32,System.Int32,System.Int32,System.Int32,System.Int32,System.TimeSpan) --> | code and specifications | `ArgumentOutOfRangeException`: the call's requirements must hold<br>`ArgumentException`: the offset must be a whole number of minutes<br>`ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `new DateTimeOffset(long, TimeSpan)` <!-- M:System.DateTimeOffset.#ctor(System.Int64,System.TimeSpan) --> | code and specifications | `ArgumentException`: the offset must be a whole number of minutes<br>`ArgumentOutOfRangeException`: the call's requirements must hold<br>`ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `operator !=(DateTimeOffset, DateTimeOffset)` <!-- M:System.DateTimeOffset.op_Inequality(System.DateTimeOffset,System.DateTimeOffset) --> | code and specifications | nothing | none |
 | `operator +(DateTimeOffset, TimeSpan)` <!-- M:System.DateTimeOffset.op_Addition(System.DateTimeOffset,System.TimeSpan) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `operator -(DateTimeOffset, DateTimeOffset)` <!-- M:System.DateTimeOffset.op_Subtraction(System.DateTimeOffset,System.DateTimeOffset) --> | code and specifications | nothing | none |
@@ -729,8 +771,32 @@ The manifest lists 960 members.
 
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
+| `Add(TimeSpan)` <!-- M:System.TimeOnly.Add(System.TimeSpan) --> | code and specifications | nothing | none |
+| `AddHours(double)` <!-- M:System.TimeOnly.AddHours(System.Double) --> | code and specifications | nothing | The offset must be an integral value or an exact finite constant |
+| `AddMinutes(double)` <!-- M:System.TimeOnly.AddMinutes(System.Double) --> | code and specifications | nothing | The offset must be an integral value or an exact finite constant |
+| `CompareTo(TimeOnly)` <!-- M:System.TimeOnly.CompareTo(System.TimeOnly) --> | code and specifications | nothing | none |
+| `CompareTo(object)` <!-- M:System.TimeOnly.CompareTo(System.Object) --> | code and specifications | `ArgumentException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The argument must be a value of the same type or of another known type, or null, not one typed object |
 | `Equals(TimeOnly)` <!-- M:System.TimeOnly.Equals(System.TimeOnly) --> | code and specifications | nothing | none |
+| `Equals(object)` <!-- M:System.TimeOnly.Equals(System.Object) --> | code and specifications | nothing | The argument must be a value of the same type or of another known type, or null, not one typed object |
+| `FromDateTime(DateTime)` <!-- M:System.TimeOnly.FromDateTime(System.DateTime) --> | code and specifications | nothing | none |
+| `FromTimeSpan(TimeSpan)` <!-- M:System.TimeOnly.FromTimeSpan(System.TimeSpan) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `Hour` <!-- P:System.TimeOnly.Hour --> | code and specifications | nothing | none |
+| `IsBetween(TimeOnly, TimeOnly)` <!-- M:System.TimeOnly.IsBetween(System.TimeOnly,System.TimeOnly) --> | code and specifications | nothing | none |
+| `MaxValue` <!-- P:System.TimeOnly.MaxValue --> | code and specifications | nothing | none |
+| `Microsecond` <!-- P:System.TimeOnly.Microsecond --> | code and specifications | nothing | none |
+| `Millisecond` <!-- P:System.TimeOnly.Millisecond --> | code and specifications | nothing | none |
+| `MinValue` <!-- P:System.TimeOnly.MinValue --> | code and specifications | nothing | none |
+| `Minute` <!-- P:System.TimeOnly.Minute --> | code and specifications | nothing | none |
+| `Nanosecond` <!-- P:System.TimeOnly.Nanosecond --> | code and specifications | nothing | none |
+| `Second` <!-- P:System.TimeOnly.Second --> | code and specifications | nothing | none |
+| `Ticks` <!-- P:System.TimeOnly.Ticks --> | code and specifications | nothing | none |
+| `ToTimeSpan()` <!-- M:System.TimeOnly.ToTimeSpan --> | code and specifications | nothing | none |
 | `new TimeOnly()` <!-- M:System.TimeOnly.#ctor --> | code and specifications | nothing | none |
+| `new TimeOnly(int, int)` <!-- M:System.TimeOnly.#ctor(System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the call's requirements must hold | none |
+| `new TimeOnly(int, int, int)` <!-- M:System.TimeOnly.#ctor(System.Int32,System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the call's requirements must hold | none |
+| `new TimeOnly(int, int, int, int)` <!-- M:System.TimeOnly.#ctor(System.Int32,System.Int32,System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the call's requirements must hold | none |
+| `new TimeOnly(int, int, int, int, int)` <!-- M:System.TimeOnly.#ctor(System.Int32,System.Int32,System.Int32,System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the call's requirements must hold | none |
+| `new TimeOnly(long)` <!-- M:System.TimeOnly.#ctor(System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `operator !=(TimeOnly, TimeOnly)` <!-- M:System.TimeOnly.op_Inequality(System.TimeOnly,System.TimeOnly) --> | code and specifications | nothing | none |
 | `operator -(TimeOnly, TimeOnly)` <!-- M:System.TimeOnly.op_Subtraction(System.TimeOnly,System.TimeOnly) --> | code and specifications | nothing | none |
 | `operator <(TimeOnly, TimeOnly)` <!-- M:System.TimeOnly.op_LessThan(System.TimeOnly,System.TimeOnly) --> | code and specifications | nothing | none |
@@ -747,33 +813,47 @@ The manifest lists 960 members.
 | `CompareTo(TimeSpan)` <!-- M:System.TimeSpan.CompareTo(System.TimeSpan) --> | code and specifications | nothing | none |
 | `CompareTo(object)` <!-- M:System.TimeSpan.CompareTo(System.Object) --> | code and specifications | `ArgumentException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The argument must be a value of the same type or of another known type, or null, not one typed object |
 | `Days` <!-- P:System.TimeSpan.Days --> | code and specifications | nothing | none |
+| `Divide(TimeSpan)` <!-- M:System.TimeSpan.Divide(System.TimeSpan) --> | code and specifications | nothing | none |
+| `Divide(double)` <!-- M:System.TimeSpan.Divide(System.Double) --> | code and specifications | `OverflowException`: the result must fit in its type<br>`ArgumentException`: the number must not be NaN | none |
 | `Duration()` <!-- M:System.TimeSpan.Duration --> | code and specifications | `OverflowException`: the result must fit in its type | none |
 | `Equals(TimeSpan)` <!-- M:System.TimeSpan.Equals(System.TimeSpan) --> | code and specifications | nothing | none |
 | `Equals(object)` <!-- M:System.TimeSpan.Equals(System.Object) --> | code and specifications | nothing | The argument must be a value of the same type or of another known type, or null, not one typed object |
 | `FromDays(double)` <!-- M:System.TimeSpan.FromDays(System.Double) --> | code and specifications | `OverflowException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The count must be an integral value or an exact finite constant |
 | `FromDays(int)` <!-- M:System.TimeSpan.FromDays(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `FromDays(int, int, long, long, long, long)` <!-- M:System.TimeSpan.FromDays(System.Int32,System.Int32,System.Int64,System.Int64,System.Int64,System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `FromHours(double)` <!-- M:System.TimeSpan.FromHours(System.Double) --> | code and specifications | `OverflowException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The count must be an integral value or an exact finite constant |
 | `FromHours(int)` <!-- M:System.TimeSpan.FromHours(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `FromHours(int, long, long, long, long)` <!-- M:System.TimeSpan.FromHours(System.Int32,System.Int64,System.Int64,System.Int64,System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `FromMicroseconds(double)` <!-- M:System.TimeSpan.FromMicroseconds(System.Double) --> | code and specifications | `OverflowException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The count must be an integral value or an exact finite constant |
+| `FromMicroseconds(long)` <!-- M:System.TimeSpan.FromMicroseconds(System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `FromMilliseconds(double)` <!-- M:System.TimeSpan.FromMilliseconds(System.Double) --> | code and specifications | `OverflowException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The count must be an integral value or an exact finite constant |
 | `FromMilliseconds(long)` <!-- M:System.TimeSpan.FromMilliseconds(System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `FromMilliseconds(long, long)` <!-- M:System.TimeSpan.FromMilliseconds(System.Int64,System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `FromMinutes(double)` <!-- M:System.TimeSpan.FromMinutes(System.Double) --> | code and specifications | `OverflowException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The count must be an integral value or an exact finite constant |
 | `FromMinutes(long)` <!-- M:System.TimeSpan.FromMinutes(System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `FromMinutes(long, long, long, long)` <!-- M:System.TimeSpan.FromMinutes(System.Int64,System.Int64,System.Int64,System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `FromSeconds(double)` <!-- M:System.TimeSpan.FromSeconds(System.Double) --> | code and specifications | `OverflowException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The count must be an integral value or an exact finite constant |
 | `FromSeconds(long)` <!-- M:System.TimeSpan.FromSeconds(System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `FromSeconds(long, long, long)` <!-- M:System.TimeSpan.FromSeconds(System.Int64,System.Int64,System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `FromTicks(long)` <!-- M:System.TimeSpan.FromTicks(System.Int64) --> | code and specifications | nothing | none |
 | `Hours` <!-- P:System.TimeSpan.Hours --> | code and specifications | nothing | none |
 | `MaxValue` <!-- F:System.TimeSpan.MaxValue --> | code and specifications | nothing | none |
+| `Microseconds` <!-- P:System.TimeSpan.Microseconds --> | code and specifications | nothing | none |
 | `Milliseconds` <!-- P:System.TimeSpan.Milliseconds --> | code and specifications | nothing | none |
 | `MinValue` <!-- F:System.TimeSpan.MinValue --> | code and specifications | nothing | none |
 | `Minutes` <!-- P:System.TimeSpan.Minutes --> | code and specifications | nothing | none |
+| `Multiply(double)` <!-- M:System.TimeSpan.Multiply(System.Double) --> | code and specifications | `OverflowException`: the result must fit in its type<br>`ArgumentException`: the number must not be NaN | none |
+| `Nanoseconds` <!-- P:System.TimeSpan.Nanoseconds --> | code and specifications | nothing | none |
 | `Negate()` <!-- M:System.TimeSpan.Negate --> | code and specifications | `OverflowException`: the result must fit in its type | none |
 | `Seconds` <!-- P:System.TimeSpan.Seconds --> | code and specifications | nothing | none |
 | `Subtract(TimeSpan)` <!-- M:System.TimeSpan.Subtract(System.TimeSpan) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
 | `Ticks` <!-- P:System.TimeSpan.Ticks --> | code and specifications | nothing | none |
 | `TotalDays` <!-- P:System.TimeSpan.TotalDays --> | code and specifications | nothing | none |
 | `TotalHours` <!-- P:System.TimeSpan.TotalHours --> | code and specifications | nothing | none |
+| `TotalMicroseconds` <!-- P:System.TimeSpan.TotalMicroseconds --> | code and specifications | nothing | none |
 | `TotalMilliseconds` <!-- P:System.TimeSpan.TotalMilliseconds --> | code and specifications | nothing | none |
 | `TotalMinutes` <!-- P:System.TimeSpan.TotalMinutes --> | code and specifications | nothing | none |
+| `TotalNanoseconds` <!-- P:System.TimeSpan.TotalNanoseconds --> | code and specifications | nothing | none |
 | `TotalSeconds` <!-- P:System.TimeSpan.TotalSeconds --> | code and specifications | nothing | none |
 | `Zero` <!-- F:System.TimeSpan.Zero --> | code and specifications | nothing | none |
 | `new TimeSpan()` <!-- M:System.TimeSpan.#ctor --> | code and specifications | nothing | none |
