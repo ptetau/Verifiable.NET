@@ -38,7 +38,7 @@ public class InboundPortGeneratorTests
         driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out var genDiags);
 
         var generated = string.Concat(driver.GetRunResult().Results.SelectMany(r => r.GeneratedSources).Select(s => s.SourceText.ToString()));
-        var allDiags = genDiags.AddRange(output.GetDiagnostics().Where(d => d.Severity >= DiagnosticSeverity.Warning));
+        var allDiags = genDiags.AddRange(output.GetDiagnostics().Where(d => d.Severity >= DiagnosticSeverity.Warning && d.Id != "CS1701"));
         return (output, allDiags, generated);
     }
 
