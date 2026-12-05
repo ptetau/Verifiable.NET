@@ -7,7 +7,7 @@ namespace Verifiable.Core.Tests;
 
 /// <summary>
 /// Z3-free checks of the <c>VER007</c> transfer rules (<see cref="LinearTransfer"/>) and their lemmas
-/// (<see cref="TransferLaws"/>), exhaustive over the four token states.
+/// (<see cref="TransferLaws"/>), exhaustive over the six token states.
 /// </summary>
 public class LinearTransferBehaviourTests
 {
@@ -17,10 +17,23 @@ public class LinearTransferBehaviourTests
     private const ObligationState L = ObligationState.Live;
     private const ObligationState M = ObligationState.MaybeLive;
     private const ObligationState S = ObligationState.SinkParameter;
+    private const ObligationState MC = ObligationState.MaybeConsumed;
+    private const ObligationState SC = ObligationState.SinkParameterPassedOn;
 
-    /// <summary>The lattice order written out by hand: Consumed and Live at the bottom, then MaybeLive, then SinkParameter.</summary>
-    private static bool Below(ObligationState a, ObligationState b) =>
-        a == b || b == S || (b == M && a != S);
+    /// <summary>
+    /// The lattice order written out by hand, as the product of two orders: how live (Consumed and Live, then
+    /// MaybeLive, then a sink parameter) and whether it may already have been consumed (no, then yes).
+    /// </summary>
+    private static bool Below(ObligationState a, ObligationState b)
+    {
+        // How live: Consumed and Live at the bottom (neither below the other), then MaybeLive, then a sink parameter.
+        static int Kind(ObligationState s) => s is S or SC ? 3 : s is M or MC ? 2 : s is L ? 1 : 0;
+        static bool Consumed(ObligationState s) => s is C or MC or SC;
+        var ka = Kind(a);
+        var kb = Kind(b);
+        var livenessBelow = ka == kb || kb == 3 || (kb == 2 && ka != 3);
+        return livenessBelow && (!Consumed(a) || Consumed(b));
+    }
 
     [Fact]
     public void Order_IsTheOneTheJoinDefines()
@@ -43,7 +56,9 @@ public class LinearTransferBehaviourTests
             (C, C, TransferEvent.DoubleConsume, C, TransferEvent.Ok, TransferEvent.Ok, TransferEvent.UseAfterConsume, TransferEvent.Ok),
             (L, C, TransferEvent.Ok, C, TransferEvent.DiscardedLive, TransferEvent.LeakOnOverwrite, TransferEvent.Ok, TransferEvent.Leak),
             (M, C, TransferEvent.Ok, C, TransferEvent.DiscardedLive, TransferEvent.LeakOnOverwrite, TransferEvent.Ok, TransferEvent.PartialLeak),
-            (S, S, TransferEvent.Ok, S, TransferEvent.Ok, TransferEvent.Ok, TransferEvent.Ok, TransferEvent.Ok),
+            (S, SC, TransferEvent.Ok, SC, TransferEvent.Ok, TransferEvent.Ok, TransferEvent.Ok, TransferEvent.Ok),
+            (MC, C, TransferEvent.MaybeDoubleConsume, C, TransferEvent.DiscardedLive, TransferEvent.LeakOnOverwrite, TransferEvent.Ok, TransferEvent.PartialLeak),
+            (SC, SC, TransferEvent.MaybeDoubleConsume, SC, TransferEvent.Ok, TransferEvent.Ok, TransferEvent.Ok, TransferEvent.Ok),
         ];
 
         Assert.Equal(AllStates, table.Select(row => row.State));
@@ -87,10 +102,12 @@ public class LinearTransferBehaviourTests
     [Fact]
     public void Lemmas_HoldForEveryState()
     {
-        Assert.True(TransferLaws.DoubleConsumeIsOnlySeenOnEveryPath());
         foreach (var a in AllStates)
         {
             Assert.True(TransferLaws.RankIsBounded(a));
+            Assert.True(TransferLaws.SecondConsumptionIsAlwaysReported(a));
+            Assert.True(TransferLaws.ANewTokenIsNotConsumed(a));
+            Assert.True(TransferLaws.UntrackedPathHidesNoConsumption(a));
             foreach (var b in AllStates)
             {
                 Assert.True(TransferLaws.ConsumeIsMonotone(a, b));
@@ -102,22 +119,30 @@ public class LinearTransferBehaviourTests
                 Assert.True(TransferLaws.ExitReportSurvivesMerging(a, b));
                 Assert.True(TransferLaws.OverwriteReportSurvivesMerging(a, b));
                 Assert.True(TransferLaws.JoinThatChangesAStateRaisesItsRank(a, b));
+                Assert.True(TransferLaws.ConsumeReportSurvivesMerging(a, b));
+                Assert.True(TransferLaws.JoinWithUntrackedIsMonotone(a, b));
+                Assert.True(TransferLaws.JoinWithUntrackedCommutesWithJoin(a, b));
             }
         }
     }
 
     /// <summary>
     /// The worklist bound also needs merging with a path where the token is untracked to either leave a state
-    /// alone or raise it. <see cref="ObligationLattice.JoinWithUntracked"/> is not a single expression, so Z3
-    /// sees only its contract; this checks the rest here. It behaves exactly like merging with a consumed token.
+    /// alone or raise it, and the merge order not to matter when one path is untracked.
     /// </summary>
     [Fact]
-    public void JoinWithUntracked_IsAJoinWithConsumed()
+    public void JoinWithUntracked_RaisesOrKeepsAndCommutesWithJoin()
     {
         foreach (var a in AllStates)
         {
-            Assert.Equal(ObligationLattice.JoinCore(a, C), ObligationLattice.JoinWithUntracked(a));
-            Assert.True(Below(a, ObligationLattice.JoinWithUntracked(a)));
+            var u = ObligationLattice.JoinWithUntracked(a);
+            Assert.Equal(ObligationLattice.JoinWithUntrackedCore(a), u);
+            Assert.True(Below(a, u));
+            Assert.Equal(a == L ? M : a, u);
+            foreach (var b in AllStates)
+            {
+                Assert.Equal(ObligationLattice.JoinWithUntracked(ObligationLattice.JoinCore(a, b)), ObligationLattice.JoinCore(u, b));
+            }
         }
     }
 }

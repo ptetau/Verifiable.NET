@@ -66,6 +66,7 @@ internal static class CommandCatalog
         new("clauses", "Map spec clause IDs to the contracts, types and [Clause] records that carry them (R1), and report gaps. Contracts marked `Spec.Technical` are listed separately as technical.", "clauses", ["--project", "--manifest", "--out"]),
         new("holes", "List every Spec.Hole: the work list of unwritten bodies (R4). Refuted while any remain.", "holes", ["--project", "--file", "--manifest", "--out"]),
         new("lock", "Write verifiable.lock.json, or with --check report contracts that changed since it was written (R3).", "lock", ["--project", "--file", "--out", "--symbols", "--check"]),
+        new("attest", "Verify with every check forced on, whatever the build's own settings, and write a deterministic attestation; refuted on any suppression, hole, lock change, uncovered clause or unproved obligation.", "attest", ["--project", "--out", "--z3", "--rlimit"]),
         new("one-answer", "Report whether each procedure's contract fixes one answer (R5).", "one-answer", ["--project", "--file", "--out", "--symbol", "--timeout", "--z3"]),
         new("export", "Every contract, type rule and invariant as JSON expression trees (R2).", "export", ["--project", "--file", "--out", "--limit", "--offset", "--cursor"]),
         new("impact", "Compare two contract exports and list the proofs each change breaks.", "impact", ["--old", "--new", "--project", "--file", "--z3", "--format"]),

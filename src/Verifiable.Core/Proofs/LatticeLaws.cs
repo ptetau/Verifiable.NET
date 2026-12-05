@@ -7,7 +7,7 @@ namespace Verifiable.Core.Proofs;
 /// <remarks>
 /// These lemmas are only compiled into <c>Verifiable.Core</c>; they are proofs, not shipped code.
 /// Together they show the join is a semilattice, which is what makes the VER007 worklist analysis
-/// order-independent and guarantees it terminates (the lattice has height 2).
+/// order-independent and guarantees it terminates (the lattice has height 3).
 /// </remarks>
 internal static class LatticeLaws
 {
@@ -35,5 +35,13 @@ internal static class LatticeLaws
         Spec.Ensures<bool>(r => r, "Merging again with an input that is already included changes nothing, so the result is above both inputs.");
         var j = ObligationLattice.JoinCore(a, b);
         return ObligationLattice.JoinCore(a, j) == j && ObligationLattice.JoinCore(b, j) == j;
+    }
+
+    internal static bool JoinKeepsEachQuestionsAnswer(ObligationState a, ObligationState b)
+    {
+        Spec.Ensures<bool>(r => r, "A merge answers \"may it already have been consumed\" and \"is it a sink parameter\" with the \"or\" of the two paths' answers.");
+        var j = ObligationLattice.JoinCore(a, b);
+        return ObligationLattice.ConsumedOnSomePath(j) == (ObligationLattice.ConsumedOnSomePath(a) || ObligationLattice.ConsumedOnSomePath(b)) &&
+               ObligationLattice.IsSinkParameter(j) == (ObligationLattice.IsSinkParameter(a) || ObligationLattice.IsSinkParameter(b));
     }
 }

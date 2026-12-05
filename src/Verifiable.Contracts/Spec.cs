@@ -41,16 +41,24 @@ public static class Spec
     /// Declares a method precondition that callers inside <c>[Verifiable]</c> scopes must satisfy under their dominant path condition,
     /// and that <c>[InboundPort]</c> wrappers enforce at runtime.
     /// </summary>
+    /// <remarks>
+    /// The compiler removes every call unless the build defines <c>VERIFIABLE_RUNTIME_CHECKS</c>, which
+    /// <c>&lt;VerifiableRuntimeBoundaryChecks&gt;true&lt;/VerifiableRuntimeBoundaryChecks&gt;</c> does. Then the
+    /// condition is evaluated where the method starts, and <see cref="PreconditionViolationException"/> is thrown when it is false.
+    /// </remarks>
     /// <param name="condition">A pure C# boolean expression over method parameters and visible state.</param>
     /// <param name="because">Optional human-readable explanation of the spirit of this requirement.</param>
     /// <param name="clause">Optional ID of the spec clause this contract came from (for example <c>"C2"</c>). It must be a constant string. It never changes a proof; the build uses it to report which clauses have code.</param>
+    /// <exception cref="PreconditionViolationException">When the call is compiled in and <paramref name="condition"/> is false.</exception>
     [Conditional("VERIFIABLE_SPEC")]
+    [Conditional("VERIFIABLE_RUNTIME_CHECKS")]
     [PureAxiom]
     public static void Requires(bool condition, string? because = null, string? clause = null)
     {
-        _ = condition;
-        _ = because;
-        _ = clause;
+        if (!condition)
+        {
+            throw new PreconditionViolationException(because, clause);
+        }
     }
 
     /// <summary>
@@ -132,14 +140,16 @@ public static class Spec
     /// <param name="requirement">A pure C# boolean expression that must hold when <paramref name="condition"/> is true.</param>
     /// <param name="because">Optional human-readable explanation of the spirit of this requirement.</param>
     /// <param name="clause">Optional ID of the spec clause this contract came from (for example <c>"C2"</c>). It must be a constant string. It never changes a proof; the build uses it to report which clauses have code.</param>
+    /// <exception cref="PreconditionViolationException">When the call is compiled in (see <see cref="Requires"/>), <paramref name="condition"/> is true and <paramref name="requirement"/> is false.</exception>
     [Conditional("VERIFIABLE_SPEC")]
+    [Conditional("VERIFIABLE_RUNTIME_CHECKS")]
     [PureAxiom]
     public static void RequiresWhen(bool condition, bool requirement, string? because = null, string? clause = null)
     {
-        _ = condition;
-        _ = requirement;
-        _ = because;
-        _ = clause;
+        if (condition && !requirement)
+        {
+            throw new PreconditionViolationException(because, clause);
+        }
     }
 
     /// <summary>

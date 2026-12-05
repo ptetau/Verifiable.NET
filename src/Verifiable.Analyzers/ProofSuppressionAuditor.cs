@@ -244,7 +244,7 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
         return true;
     }
 
-    private static ConfiguredSeverity ToConfigured(ReportDiagnostic report) => report switch
+    internal static ConfiguredSeverity ToConfigured(ReportDiagnostic report) => report switch
     {
         ReportDiagnostic.Error => ConfiguredSeverity.Error,
         ReportDiagnostic.Warn => ConfiguredSeverity.Warning,
