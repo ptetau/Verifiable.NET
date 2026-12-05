@@ -22,6 +22,7 @@
     <CompilerVisibleProperty Include="VerifiableCacheDir" />
     <CompilerVisibleProperty Include="DesignTimeBuild" />
     <CompilerVisibleProperty Include="VerifiableIdeLiveProving" />
+    <CompilerVisibleProperty Include="VerifiableEnforceInboundBoundary" />
   </ItemGroup>
 
   <Import Project="$(MSBuildThisFileDirectory)src\Verifiable.Z3\build\Verifiable.Z3.props"

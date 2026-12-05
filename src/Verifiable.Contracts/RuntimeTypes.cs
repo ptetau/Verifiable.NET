@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.Immutable;
 
 namespace Verifiable.Contracts;
@@ -11,6 +12,19 @@ namespace Verifiable.Contracts;
 /// <param name="Message">Human- and agent-readable failure message.</param>
 [Verifiable]
 public readonly record struct ContractViolation(string Field, string Predicate, string Message);
+
+/// <summary>
+/// RFC 7807 ValidationProblemDetails-compatible payload produced by <see cref="MarshalResult{T}.ToValidationProblem"/>.
+/// </summary>
+/// <param name="Type">URI reference identifying the problem type.</param>
+/// <param name="Title">Short human-readable summary of the problem type.</param>
+/// <param name="Status">HTTP status code (typically <c>400</c>).</param>
+/// <param name="Errors">Validation error messages keyed by field path.</param>
+public sealed record ValidationProblemPayload(
+    string Type,
+    string Title,
+    int Status,
+    IReadOnlyDictionary<string, string[]> Errors);
 
 /// <summary>
 /// Represents the result of marshaling untrusted raw I/O data across an inbound port boundary.
@@ -56,6 +70,49 @@ public readonly record struct MarshalResult<T>
         new(false, default!, violations.IsDefaultOrEmpty
             ? ImmutableArray.Create(new ContractViolation(string.Empty, "false", "Validation failed."))
             : violations);
+
+    /// <summary>
+    /// Groups <see cref="Violations"/> by field name into a dictionary compatible with ASP.NET Core
+    /// <c>Results.ValidationProblem</c>. Empty field names map to <c>"$"</c>.
+    /// </summary>
+    [Unverifiable]
+    public IReadOnlyDictionary<string, string[]> ToValidationErrors()
+    {
+        var grouped = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var violation in Violations)
+        {
+            var key = string.IsNullOrEmpty(violation.Field) ? "$" : violation.Field;
+            if (!grouped.TryGetValue(key, out var list))
+            {
+                list = new List<string>();
+                grouped[key] = list;
+            }
+
+            if (!list.Contains(violation.Message))
+            {
+                list.Add(violation.Message);
+            }
+        }
+
+        var result = new Dictionary<string, string[]>(grouped.Count, StringComparer.Ordinal);
+        foreach (var pair in grouped)
+        {
+            result[pair.Key] = pair.Value.ToArray();
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Converts <see cref="Violations"/> into an RFC 7807 <see cref="ValidationProblemPayload"/> suitable for
+    /// direct <c>System.Text.Json</c> serialization on <c>400 Bad Request</c> responses.
+    /// </summary>
+    [Unverifiable]
+    public ValidationProblemPayload ToValidationProblem(
+        string title = "One or more validation errors occurred.",
+        int status = 400,
+        string type = "https://tools.ietf.org/html/rfc9110#section-15.5.1") =>
+        new(type, title, status, ToValidationErrors());
 }
 
 /// <summary>

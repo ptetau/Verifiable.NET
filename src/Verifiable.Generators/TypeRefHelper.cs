@@ -275,6 +275,9 @@ internal static class TypeRefHelper
     public static bool HasGhostAttribute(ISymbol symbol) =>
         symbol.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == GhostAttributeMetadataName);
 
+    public static bool HasNonDefaultAttribute(ISymbol symbol) =>
+        symbol.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == NonDefaultAttributeMetadataName);
+
     public static bool IsImmutableCollection(
         ITypeSymbol type,
         out string kind,
@@ -289,11 +292,17 @@ internal static class TypeRefHelper
                 case "System.Collections.Immutable.ImmutableList<T>":
                 case "System.Collections.Immutable.ImmutableArray<T>":
                 case "System.Collections.Immutable.ImmutableHashSet<T>":
+                case "System.Collections.Immutable.ImmutableSortedSet<T>":
+                case "System.Collections.Immutable.ImmutableStack<T>":
+                case "System.Collections.Immutable.ImmutableQueue<T>":
+                case "System.Collections.Immutable.IImmutableList<T>":
+                case "System.Collections.Generic.IReadOnlyList<T>":
                     kind = named.Name;
                     elemOrKeyType = named.TypeArguments[0];
                     valueType = null;
                     return true;
                 case "System.Collections.Immutable.ImmutableDictionary<TKey, TValue>":
+                case "System.Collections.Immutable.ImmutableSortedDictionary<TKey, TValue>":
                     kind = named.Name;
                     elemOrKeyType = named.TypeArguments[0];
                     valueType = named.TypeArguments[1];
@@ -304,6 +313,50 @@ internal static class TypeRefHelper
         kind = string.Empty;
         elemOrKeyType = null;
         valueType = null;
+        return false;
+    }
+
+    public static bool IsReadOnlyMemory(ITypeSymbol type, out ITypeSymbol? elementType)
+    {
+        if (type is INamedTypeSymbol { IsGenericType: true } named &&
+            named.OriginalDefinition.ToDisplayString() == "System.ReadOnlyMemory<T>")
+        {
+            elementType = named.TypeArguments[0];
+            return true;
+        }
+
+        elementType = null;
+        return false;
+    }
+
+    public static bool TryGetClosedUnionCases(
+        INamedTypeSymbol type,
+        out System.Collections.Immutable.ImmutableArray<INamedTypeSymbol> cases)
+    {
+        if (type.IsRecord && type.IsAbstract && !type.IsGenericType)
+        {
+            var builder = System.Collections.Immutable.ImmutableArray.CreateBuilder<INamedTypeSymbol>();
+            foreach (var nested in type.GetTypeMembers())
+            {
+                if (nested.IsRecord &&
+                    nested.IsSealed &&
+                    !nested.IsAbstract &&
+                    !nested.IsGenericType &&
+                    SymbolEqualityComparer.Default.Equals(nested.BaseType, type) &&
+                    nested.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal)
+                {
+                    builder.Add(nested);
+                }
+            }
+
+            if (builder.Count > 0)
+            {
+                cases = builder.ToImmutable();
+                return true;
+            }
+        }
+
+        cases = System.Collections.Immutable.ImmutableArray<INamedTypeSymbol>.Empty;
         return false;
     }
 
@@ -325,7 +378,12 @@ internal static class TypeRefHelper
             or "System.DateTimeOffset"
             or "System.DateOnly"
             or "System.TimeOnly"
-            or "System.TimeSpan";
+            or "System.TimeSpan"
+            or "System.Half"
+            or "System.Int128"
+            or "System.UInt128"
+            or "System.Index"
+            or "System.Range";
     }
 
     public static IReadOnlyList<string> CollectUsings(SyntaxTree? tree)

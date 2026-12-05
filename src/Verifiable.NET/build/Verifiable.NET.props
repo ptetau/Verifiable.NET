@@ -15,6 +15,7 @@
     <CompilerVisibleProperty Include="VerifiableRuntimeBoundaryChecks" />
     <CompilerVisibleProperty Include="DesignTimeBuild" />
     <CompilerVisibleProperty Include="VerifiableIdeLiveProving" />
+    <CompilerVisibleProperty Include="VerifiableEnforceInboundBoundary" />
   </ItemGroup>
 
   <!--
