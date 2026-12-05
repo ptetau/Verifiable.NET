@@ -182,7 +182,9 @@ internal static class OneAnswerCheck
         ProofOutcomeView lowered;
         try
         {
-            var lowerer = new CfgSsaLowerer(probed, probeSymbol, closedEnums: closedEnums, nonDefaultImmutableArrays: nonDefaultImmutableArrays);
+            // A result that is an immutable collection is compared by its items, not by reference (#202).
+            var lowerer = new CfgSsaLowerer(probed, probeSymbol, closedEnums: closedEnums, nonDefaultImmutableArrays: nonDefaultImmutableArrays,
+                extensionalCollectionEquality: true);
             var outcome = lowerer.Lower(cfg, System.Collections.Immutable.ImmutableArray.Create(op));
             lowered = new ProofOutcomeView(outcome.Obligations, outcome.Errors.Select(e => $"{e.Contract}: {e.Error}").ToList());
         }
@@ -224,6 +226,18 @@ internal static class OneAnswerCheck
                 {
                     return Result(OneAnswerStatus.OpenAllowed, anyReason, input, v1, v2);
                 }
+                if (IsSequenceOfPlainItems(method.ReturnType))
+                {
+                    // An ImmutableArray, ImmutableList, ImmutableStack or ImmutableQueue is its count and its items at the indexes
+                    // below it, all of which the model ties to a real collection: two results with different items are two answers.
+                    return Result(OneAnswerStatus.Open, null, input, v1, v2);
+                }
+                if (IsMapOrSet(method.ReturnType))
+                {
+                    return Result(OneAnswerStatus.Inconclusive,
+                        "The two results differ, but the model of a dictionary or set does not tie its Count to its keys, so the two may not both exist; check the witness by hand.",
+                        input, v1, v2);
+                }
                 if (HoldsCollection(method.ReturnType, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default)))
                 {
                     // The solver's model of a collection carries state nobody can observe (what an array holds for a
@@ -250,6 +264,21 @@ internal static class OneAnswerCheck
         named.OriginalDefinition.ToDisplayString() == "Verifiable.Contracts.Result<T, TError>"
             ? $"{R1}.IsSuccess == {R2}.IsSuccess && ({R1}.IsSuccess ? {R1}.Value == {R2}.Value : {R1}.Error == {R2}.Error)"
             : $"{R1} == {R2}";
+
+    private static string? ImmutableDefinition(ITypeSymbol type) =>
+        type is INamedTypeSymbol { IsGenericType: true } named && named.OriginalDefinition.ContainingNamespace?.ToDisplayString() == "System.Collections.Immutable"
+            ? named.OriginalDefinition.ToDisplayString()
+            : null;
+
+    /// <summary>An immutable sequence (array, list, stack, queue) whose items hold no collection, so the model's items are all of it (#202).</summary>
+    private static bool IsSequenceOfPlainItems(ITypeSymbol type) =>
+        ImmutableDefinition(type) is "System.Collections.Immutable.ImmutableArray<T>" or "System.Collections.Immutable.ImmutableList<T>" or
+            "System.Collections.Immutable.ImmutableStack<T>" or "System.Collections.Immutable.ImmutableQueue<T>" &&
+        !HoldsCollection(((INamedTypeSymbol)type).TypeArguments[0], new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
+
+    private static bool IsMapOrSet(ITypeSymbol type) =>
+        ImmutableDefinition(type) is "System.Collections.Immutable.ImmutableDictionary<TKey, TValue>" or "System.Collections.Immutable.ImmutableHashSet<T>" or
+            "System.Collections.Immutable.ImmutableSortedDictionary<TKey, TValue>" or "System.Collections.Immutable.ImmutableSortedSet<T>";
 
     /// <summary>Whether a value of <paramref name="type"/> contains an immutable collection, through records, tuples and type arguments.</summary>
     private static bool HoldsCollection(ITypeSymbol type, HashSet<ITypeSymbol> seen)
