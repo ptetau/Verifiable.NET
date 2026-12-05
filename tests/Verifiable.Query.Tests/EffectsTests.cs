@@ -163,8 +163,103 @@ public sealed class EffectsTests
         Assert.Contains(outside.GetDiagnostics(), d => d.Id is "CS0115" or "CS0534" && d.Severity == DiagnosticSeverity.Error);
     }
 
+    [Fact]
+    public async Task AsyncEffectsUnderAssemblyVerifiable_ProveCleanly_AndDispatchAsynchronously()
+    {
+        const string asyncSource = """
+            using System.Collections.Generic;
+            using System.Collections.Immutable;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Verifiable.Contracts;
+
+            [assembly: Verifiable]
+
+            [Effects]
+            public partial interface IAsyncBookingEffects
+            {
+                Task SendConfirmationAsync(string email, int bookingId, CancellationToken cancellationToken = default);
+                ValueTask ChargeCardAsync(int bookingId, decimal amount, CancellationToken ct);
+                void Audit(string message);
+                Task PingAsync(CancellationToken ct);
+            }
+
+            public static class AsyncBookings
+            {
+                public static ImmutableList<AsyncBookingEffect> Confirm(int bookingId, string email, decimal amount)
+                {
+                    Spec.Requires(bookingId > 0 && amount >= 0m && amount <= 100000m, "A valid booking.");
+                    return ImmutableList.Create(
+                        AsyncBookingEffects.ChargeCardAsync(bookingId, amount),
+                        AsyncBookingEffects.SendConfirmationAsync(email, bookingId),
+                        AsyncBookingEffects.Audit("ok"),
+                        AsyncBookingEffects.PingAsync());
+                }
+            }
+
+            [Unverifiable]
+            public sealed class AsyncShell : IAsyncBookingEffects
+            {
+                public List<string> Log { get; } = new();
+
+                public async Task SendConfirmationAsync(string email, int bookingId, CancellationToken cancellationToken = default)
+                {
+                    await Task.Yield();
+                    Log.Add($"mail {email} #{bookingId}");
+                }
+
+                public ValueTask ChargeCardAsync(int bookingId, decimal amount, CancellationToken ct)
+                {
+                    Log.Add($"charge #{bookingId} {amount}");
+                    return ValueTask.CompletedTask;
+                }
+
+                public void Audit(string message) => Log.Add($"audit {message}");
+
+                public Task PingAsync(CancellationToken ct)
+                {
+                    Log.Add("ping");
+                    return Task.CompletedTask;
+                }
+            }
+            """;
+
+        var (code, diags) = Check(asyncSource);
+        Assert.True(code == 0, string.Join("\n", diags.Select(d => d.GetRawText())));
+
+        var loaded = WorkspaceLoader.Load(null, new[] { Write(asyncSource) }, null);
+        var (assembly, error) = DataCheck.Load(loaded.Compilation!);
+        Assert.Null(error);
+
+        var effects = assembly!.GetType("AsyncBookings")!.GetMethod("Confirm")!.Invoke(null, [7, "a@b.c", 120m])!;
+        var shell = Activator.CreateInstance(assembly.GetType("AsyncShell")!)!;
+        var vt = (System.Threading.Tasks.ValueTask)assembly.GetType("AsyncBookingEffectDispatch")!
+            .GetMethod("HandleAllAsync")!
+            .Invoke(null, [shell, effects, default(System.Threading.CancellationToken)])!;
+        await vt;
+
+        var log = ((IEnumerable)shell.GetType().GetProperty("Log")!.GetValue(shell)!).Cast<string>().ToArray();
+        Assert.Equal(new[] { "charge #7 120", "mail a@b.c #7", "audit ok", "ping" }, log);
+
+        // Manual subtype of an async effects union is still blocked by VER209.
+        var rogue = """
+
+            public sealed record RogueAsync : AsyncBookingEffect
+            {
+                public RogueAsync() : base(AsyncBookingEffects.PingAsync()) { }
+                private protected override void OnlyTheGeneratedCasesMayDeriveFromThisUnion() { }
+            }
+            """;
+        (code, diags) = Check(asyncSource + rogue);
+        Assert.Equal(1, code);
+        Assert.Contains(diags, d => d.GetProperty("rule").GetString() == "VER209");
+    }
+
     [Theory]
     [InlineData("    void ChargeCard(int bookingId, decimal amount);", "    int ChargeCard(int bookingId, decimal amount);", "must return void")]
+    [InlineData("    void ChargeCard(int bookingId, decimal amount);", "    System.Threading.Tasks.Task<int> ChargeCard(int bookingId, decimal amount);", "must return void, Task, or ValueTask")]
+    [InlineData("    void ChargeCard(int bookingId, decimal amount);", "    System.Threading.Tasks.ValueTask<string> ChargeCard(int bookingId, decimal amount);", "must return void, Task, or ValueTask")]
+    [InlineData("    void ChargeCard(int bookingId, decimal amount);", "    System.Threading.Tasks.Task ChargeCard(System.Threading.CancellationToken ct, int bookingId);", "only as its final parameter")]
     [InlineData("public partial interface IBookingEffects", "public interface IBookingEffects", "must be partial")]
     [InlineData("    void ChargeCard(int bookingId, decimal amount);", "    void ChargeCard(int bookingId, decimal amount);\n    void ChargeCard(int bookingId);", "declared more than once")]
     [InlineData("    void ChargeCard(int bookingId, decimal amount);", "    void ChargeCard(int bookingId, decimal amount) { }", "must not have a body")]

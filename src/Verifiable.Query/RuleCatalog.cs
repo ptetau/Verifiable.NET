@@ -140,7 +140,7 @@ internal static class RuleCatalog
             null, null),
         ["VER208"] = new(
             "Effects are requests the domain hands to the shell. Each needs a name of its own and plain inputs, and the domain must not wait on a result, or it would be doing I/O itself. Every shell must handle every effect: a default body would let an old shell compile and the effect would silently do nothing.",
-            "Declare the effects as void, non-generic instance methods without a body, with distinct names, on a non-nested partial interface marked [Effects].",
+            "Declare the effects as void, Task, or ValueTask non-generic instance methods without a body (with at most one optional trailing CancellationToken), with distinct names, on a non-nested partial interface marked [Effects].",
             null, null),
         ["VER209"] = new(
             "The effects union is closed, so the shell's Handle covers every case. A type that derives from it would compile but fail when handled.",

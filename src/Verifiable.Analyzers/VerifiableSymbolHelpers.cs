@@ -24,6 +24,7 @@ internal static class VerifiableSymbolHelpers
     public const string MustConsumeAttr = "Verifiable.Contracts.MustConsumeAttribute";
     public const string ConsumesObligationAttr = "Verifiable.Contracts.ConsumesObligationAttribute";
     public const string InboundPortAttr = "Verifiable.Contracts.InboundPortAttribute";
+    public const string EffectsAttr = "Verifiable.Contracts.EffectsAttribute";
     public const string GhostAttr = "Verifiable.Contracts.GhostAttribute";
     public const string PureAxiomAttr = "Verifiable.Contracts.PureAxiomAttribute";
     public const string CheckedArithmeticAttr = "Verifiable.Contracts.CheckedArithmeticAttribute";
@@ -241,7 +242,7 @@ internal static class VerifiableSymbolHelpers
                 break;
             }
 
-            if (HasAttribute(cur, UnverifiableAttr))
+            if (HasAttribute(cur, UnverifiableAttr) || HasAttribute(cur, EffectsAttr))
             {
                 return VerificationScope.None;
             }
