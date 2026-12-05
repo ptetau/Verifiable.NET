@@ -357,10 +357,6 @@ public class BclTrustTests
             Verified("""public static bool M() { Spec.Ensures<bool>(r => r, "parses"); return DateTime.TryParseExact("2024-01-05T09:05:03", "s", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var v) && v.Hour == 9; }"""),
             Verified("""public static bool M(string s, string fmt) => DateTime.TryParseExact(s, fmt, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var _);"""),
             LanguageVersion.Preview);
-        data.Add("M:System.DateTimeOffset.TryParse(System.String,System.IFormatProvider,System.Globalization.DateTimeStyles,System.DateTimeOffset@)",
-            Verified("""public static bool M(string? s) { Spec.Ensures<bool>(r => !r || DateTimeOffset.MinValue <= DateTimeOffset.MaxValue, "total"); return DateTimeOffset.TryParse(s, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.NoCurrentDateDefault | System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var _); }"""),
-            Verified("""public static bool M(string s) => DateTimeOffset.TryParse(s, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var _);"""),
-            LanguageVersion.Preview);
         data.Add("M:System.DateTimeOffset.TryParseExact(System.String,System.String,System.IFormatProvider,System.Globalization.DateTimeStyles,System.DateTimeOffset@)",
             Verified("""public static bool M() { Spec.Ensures<bool>(r => r, "parses"); return DateTimeOffset.TryParseExact("2024-01-05T09:05:03.0000000+02:00", "O", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var v) && v.Offset == TimeSpan.FromHours(2); }"""),
             Verified("""public static bool M(string s, string fmt) => DateTimeOffset.TryParseExact(s, fmt, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var _);"""),

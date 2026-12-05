@@ -113,7 +113,6 @@ public class BclManifestTests
         ["M:System.TimeOnly.TryParseExact(System.String,System.String,System.IFormatProvider,System.Globalization.DateTimeStyles,System.TimeOnly@)"] = "supported exact format, CultureInfo.InvariantCulture, and DateTimeStyles.None",
         ["M:System.DateTime.TryParse(System.String,System.IFormatProvider,System.Globalization.DateTimeStyles,System.DateTime@)"] = "CultureInfo.InvariantCulture and universal no-current-date styles",
         ["M:System.DateTime.TryParseExact(System.String,System.String,System.IFormatProvider,System.Globalization.DateTimeStyles,System.DateTime@)"] = "supported exact format, CultureInfo.InvariantCulture, and DateTimeStyles.None",
-        ["M:System.DateTimeOffset.TryParse(System.String,System.IFormatProvider,System.Globalization.DateTimeStyles,System.DateTimeOffset@)"] = "CultureInfo.InvariantCulture and universal no-current-date styles",
         ["M:System.DateTimeOffset.TryParseExact(System.String,System.String,System.IFormatProvider,System.Globalization.DateTimeStyles,System.DateTimeOffset@)"] = "supported exact format, CultureInfo.InvariantCulture, and DateTimeStyles.None",
         ["M:System.TimeSpan.TryParse(System.String,System.IFormatProvider,System.TimeSpan@)"] = "the provider is CultureInfo.InvariantCulture",
         ["M:System.TimeSpan.TryParseExact(System.String,System.String,System.IFormatProvider,System.TimeSpan@)"] = "supported exact format and CultureInfo.InvariantCulture",

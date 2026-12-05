@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Numerics;
 using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
@@ -13,7 +14,7 @@ namespace Verifiable.Analyzers.Smt;
 // - Integers (8..128 bits, signed/unsigned, nint/nuint) with CultureInfo.InvariantCulture: exact (str.from_int ...), guarding negative values because SMT-LIB str.from_int returns "" for negatives.
 // - decimal.ToString(CultureInfo.InvariantCulture) without fixed precision: fresh non-null, non-empty string on symbolic values (because 1.0m == 1.00m in Real while their "G" strings differ!).
 // - decimal.ToString("F0".."F8", CultureInfo.InvariantCulture): deterministic function of Real with exact lower bound on length.
-// - DateOnly, TimeOnly, DateTime (Kind-independent formats only), DateTimeOffset, TimeSpan, Guid: exact literal folding when constant, deterministic uninterpreted function + length guarantees when symbolic.
+// - DateOnly, TimeOnly, DateTime (Kind-independent formats only), DateTimeOffset, TimeSpan, Guid: a constant is formatted by InvariantText's own code (not the analyzer host's), a symbolic value by a deterministic uninterpreted function with length guarantees.
 
 internal sealed partial class CfgSsaLowerer
 {
@@ -110,7 +111,7 @@ internal sealed partial class CfgSsaLowerer
                 // Only fold when Roslyn preserves the exact C# decimal constant (preserving its scale bits).
                 if (rawConstant is { HasValue: true, Value: decimal exactDec })
                 {
-                    result = new SmtTypedTerm($"(str-val {ContractExpressionTranslator.EscapeSmtString(exactDec.ToString(CultureInfo.InvariantCulture))})", strType);
+                    result = new SmtTypedTerm($"(str-val {ContractExpressionTranslator.EscapeSmtString(InvariantText.FormatDecimalGeneral(exactDec))})", strType);
                     return true;
                 }
 
@@ -126,19 +127,19 @@ internal sealed partial class CfgSsaLowerer
                 return true;
             }
 
+            var digits = int.Parse(formatSpec.Substring(1), CultureInfo.InvariantCulture);
             if (rawConstant is { HasValue: true, Value: decimal fixedDec })
             {
-                result = new SmtTypedTerm($"(str-val {ContractExpressionTranslator.EscapeSmtString(fixedDec.ToString(formatSpec, CultureInfo.InvariantCulture))})", strType);
+                result = new SmtTypedTerm($"(str-val {ContractExpressionTranslator.EscapeSmtString(InvariantText.FormatDecimalFixed(fixedDec, digits))})", strType);
                 return true;
             }
 
             if (TryParseDecimalLiteralTerm(recv.Term, out var realDec))
             {
-                result = new SmtTypedTerm($"(str-val {ContractExpressionTranslator.EscapeSmtString(realDec.ToString(formatSpec, CultureInfo.InvariantCulture))})", strType);
+                result = new SmtTypedTerm($"(str-val {ContractExpressionTranslator.EscapeSmtString(InvariantText.FormatDecimalFixed(realDec, digits))})", strType);
                 return true;
             }
 
-            var digits = int.Parse(formatSpec.Substring(1), CultureInfo.InvariantCulture);
             var minLen = digits == 0 ? 1 : digits + 2;
             var decFn = EnsureFormatFunction($"ver-fmt-dec-{formatSpec}", "Real");
             var callTerm = $"({decFn} {recv.Term})";
@@ -153,7 +154,7 @@ internal sealed partial class CfgSsaLowerer
             var len = fmt == "N" ? 32 : fmt == "D" ? 36 : 38;
             if (TryParseIntLiteral(recv.Term, out var gVal) && gVal >= 0 && gVal <= MaxGuidBigInt)
             {
-                var text = BigIntToGuid(gVal).ToString(fmt);
+                var text = InvariantText.FormatGuid(gVal, fmt[0]);
                 result = new SmtTypedTerm($"(str-val {ContractExpressionTranslator.EscapeSmtString(text)})", strType);
                 return true;
             }
@@ -175,10 +176,7 @@ internal sealed partial class CfgSsaLowerer
                     dayNum >= CalendarArithmetic.DateOnlyMinDayNumber &&
                     dayNum <= CalendarArithmetic.DateOnlyMaxDayNumber)
                 {
-                    var dt = new DateTime((long)dayNum * CalendarArithmetic.TicksPerDay, DateTimeKind.Unspecified);
-                    var text = tag == "iso"
-                        ? dt.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
-                        : dt.ToString("d", CultureInfo.InvariantCulture);
+                    var text = InvariantText.FormatDateOnly((long)dayNum, tag == "iso");
                     result = new SmtTypedTerm($"(str-val {ContractExpressionTranslator.EscapeSmtString(text)})", strType);
                     return true;
                 }
@@ -192,18 +190,17 @@ internal sealed partial class CfgSsaLowerer
 
             case CalendarTypeKind.TimeOnly:
             {
-                var (tag, len, clrFmt) = formatSpec switch
+                var (tag, len) = formatSpec switch
                 {
-                    "O" => ("O", 16, "HH:mm:ss.fffffff"),
-                    "HH:mm:ss" => ("hms", 8, "HH:mm:ss"),
-                    _ => ("hm", 5, "HH:mm"),
+                    "O" => ("O", 16),
+                    "HH:mm:ss" => ("hms", 8),
+                    _ => ("hm", 5),
                 };
                 if (TryParseIntLiteral(recv.Term, out var ticks) &&
                     ticks >= 0 &&
                     ticks <= CalendarArithmetic.TimeOnlyMaxTicks)
                 {
-                    var dt = new DateTime((long)ticks, DateTimeKind.Unspecified);
-                    var text = dt.ToString(clrFmt, CultureInfo.InvariantCulture);
+                    var text = InvariantText.FormatTimeOnly((long)ticks, formatSpec);
                     result = new SmtTypedTerm($"(str-val {ContractExpressionTranslator.EscapeSmtString(text)})", strType);
                     return true;
                 }
@@ -233,7 +230,7 @@ internal sealed partial class CfgSsaLowerer
                     ticks >= CalendarArithmetic.DateTimeMinTicks &&
                     ticks <= CalendarArithmetic.DateTimeMaxTicks)
                 {
-                    var text = new DateTime((long)ticks, DateTimeKind.Unspecified).ToString(formatSpec, CultureInfo.InvariantCulture);
+                    var text = InvariantText.FormatDateTime((long)ticks, formatSpec)!;
                     result = new SmtTypedTerm($"(str-val {ContractExpressionTranslator.EscapeSmtString(text)})", strType);
                     return true;
                 }
@@ -267,8 +264,7 @@ internal sealed partial class CfgSsaLowerer
                     off >= -CalendarArithmetic.MaxOffsetTicks && off <= CalendarArithmetic.MaxOffsetTicks &&
                     utc + off >= CalendarArithmetic.DateTimeMinTicks && utc + off <= CalendarArithmetic.DateTimeMaxTicks)
                 {
-                    var dto = new DateTimeOffset((long)(utc + off), new TimeSpan((long)off));
-                    var text = dto.ToString(formatSpec, CultureInfo.InvariantCulture);
+                    var text = InvariantText.FormatDateTimeOffset((long)utc, (long)off, formatSpec)!;
                     result = new SmtTypedTerm($"(str-val {ContractExpressionTranslator.EscapeSmtString(text)})", strType);
                     return true;
                 }
@@ -288,7 +284,7 @@ internal sealed partial class CfgSsaLowerer
                     ticks >= CalendarArithmetic.TimeSpanMinTicks &&
                     ticks <= CalendarArithmetic.TimeSpanMaxTicks)
                 {
-                    var text = new TimeSpan((long)ticks).ToString(fmt, CultureInfo.InvariantCulture);
+                    var text = InvariantText.FormatTimeSpan((long)ticks, fmt)!;
                     result = new SmtTypedTerm($"(str-val {ContractExpressionTranslator.EscapeSmtString(text)})", strType);
                     return true;
                 }
@@ -329,6 +325,11 @@ internal sealed partial class CfgSsaLowerer
         }
     }
 
+    /// <summary>
+    /// A decimal constant term as <see cref="ContractExpressionTranslator.FormatDecimalLiteral"/> writes it (<c>m.0</c> or
+    /// <c>(/ m 10^s)</c>, maybe negated) whose value a decimal holds exactly: |m| below 2^96 and s at most 28. Any other
+    /// rational (a quotient the model leaves exact, say) is not a decimal the runtime would format, so it is not folded.
+    /// </summary>
     private static bool TryParseDecimalLiteralTerm(string term, out decimal value)
     {
         value = 0m;
@@ -340,29 +341,39 @@ internal sealed partial class CfgSsaLowerer
             t = t.Substring(3, t.Length - 4).Trim();
         }
 
+        string numText;
+        var scale = 0;
         if (t.StartsWith("(/ ", StringComparison.Ordinal) && t.EndsWith(")", StringComparison.Ordinal))
         {
             var inner = t.Substring(3, t.Length - 4).Trim();
             var sp = inner.IndexOf(' ');
-            if (sp > 0 &&
-                decimal.TryParse(inner.Substring(0, sp), NumberStyles.Integer, CultureInfo.InvariantCulture, out var num) &&
-                decimal.TryParse(inner.Substring(sp + 1), NumberStyles.Integer, CultureInfo.InvariantCulture, out var den) &&
-                den != 0m)
+            if (sp <= 0)
             {
-                value = num / den;
-                if (negative) value = -value;
-                return true;
+                return false;
             }
 
+            numText = inner.Substring(0, sp);
+            var den = inner.Substring(sp + 1);
+            if (den.Length is < 2 or > 29 || den[0] != '1' || den.Substring(1).Trim('0').Length != 0)
+            {
+                return false;
+            }
+
+            scale = den.Length - 1;
+        }
+        else
+        {
+            numText = t.EndsWith(".0", StringComparison.Ordinal) ? t.Substring(0, t.Length - 2) : t;
+        }
+
+        if (numText.Length == 0 || !numText.All(c => c is >= '0' and <= '9') ||
+            !BigInteger.TryParse(numText, NumberStyles.None, CultureInfo.InvariantCulture, out var mantissa) || mantissa >= BigInteger.One << 96)
+        {
             return false;
         }
 
-        if (decimal.TryParse(t, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out value))
-        {
-            if (negative) value = -value;
-            return true;
-        }
-
-        return false;
+        var mask = (BigInteger)uint.MaxValue;
+        value = new decimal((int)(uint)(mantissa & mask), (int)(uint)((mantissa >> 32) & mask), (int)(uint)((mantissa >> 64) & mask), negative, (byte)scale);
+        return true;
     }
 }

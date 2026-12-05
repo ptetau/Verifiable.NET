@@ -190,7 +190,6 @@ internal static partial class BclManifest
         E("M:System.TimeOnly.TryParseExact(System.String,System.String,System.IFormatProvider,System.Globalization.DateTimeStyles,System.TimeOnly@)", BclModel.InvariantParse, BclUse.Code, gate: BclTrust.InvariantTryParseExactGate),
         E("M:System.DateTime.TryParse(System.String,System.IFormatProvider,System.Globalization.DateTimeStyles,System.DateTime@)", BclModel.InvariantParse, BclUse.Code, gate: BclTrust.InvariantUniversalDateTimeParseGate),
         E("M:System.DateTime.TryParseExact(System.String,System.String,System.IFormatProvider,System.Globalization.DateTimeStyles,System.DateTime@)", BclModel.InvariantParse, BclUse.Code, gate: BclTrust.InvariantTryParseExactGate),
-        E("M:System.DateTimeOffset.TryParse(System.String,System.IFormatProvider,System.Globalization.DateTimeStyles,System.DateTimeOffset@)", BclModel.InvariantParse, BclUse.Code, gate: BclTrust.InvariantUniversalDateTimeParseGate),
         E("M:System.DateTimeOffset.TryParseExact(System.String,System.String,System.IFormatProvider,System.Globalization.DateTimeStyles,System.DateTimeOffset@)", BclModel.InvariantParse, BclUse.Code, gate: BclTrust.InvariantTryParseExactGate),
         E("M:System.TimeSpan.TryParse(System.String,System.IFormatProvider,System.TimeSpan@)", BclModel.InvariantParse, BclUse.Code, gate: BclTrust.InvariantParseGate),
         E("M:System.TimeSpan.TryParseExact(System.String,System.String,System.IFormatProvider,System.TimeSpan@)", BclModel.InvariantParse, BclUse.Code, gate: BclTrust.InvariantTryParseExactGate),

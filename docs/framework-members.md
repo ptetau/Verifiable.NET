@@ -16,7 +16,7 @@ This file is generated from the manifest (`src/Verifiable.Analyzers/Bcl/BclManif
 VERIFIABLE_UPDATE_SNAPSHOTS=1 dotnet test tests/Verifiable.Analyzers.Tests -c Release --filter FullyQualifiedName~BclDocsTests
 ```
 
-The manifest lists 1327 members.
+The manifest lists 1326 members.
 
 ## System
 
@@ -196,7 +196,6 @@ The manifest lists 1327 members.
 | `ToString(string, IFormatProvider)` <!-- M:System.DateTimeOffset.ToString(System.String,System.IFormatProvider) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture and any format specifier must be a constant supported by the model |
 | `ToUnixTimeMilliseconds()` <!-- M:System.DateTimeOffset.ToUnixTimeMilliseconds --> | code and specifications | nothing | none |
 | `ToUnixTimeSeconds()` <!-- M:System.DateTimeOffset.ToUnixTimeSeconds --> | code and specifications | nothing | none |
-| `TryParse(string, IFormatProvider, DateTimeStyles, out DateTimeOffset)` <!-- M:System.DateTimeOffset.TryParse(System.String,System.IFormatProvider,System.Globalization.DateTimeStyles,System.DateTimeOffset@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, the style DateTimeStyles.NoCurrentDateDefault \| DateTimeStyles.AdjustToUniversal \| DateTimeStyles.AssumeUniversal, and the out argument a local variable or discard |
 | `TryParseExact(string, string, IFormatProvider, DateTimeStyles, out DateTimeOffset)` <!-- M:System.DateTimeOffset.TryParseExact(System.String,System.String,System.IFormatProvider,System.Globalization.DateTimeStyles,System.DateTimeOffset@) --> | code only | nothing | The format must be a supported constant specifier, the provider CultureInfo.InvariantCulture, the style None, and the out argument a local variable or discard |
 | `UnixEpoch` <!-- F:System.DateTimeOffset.UnixEpoch --> | code and specifications | nothing | none |
 | `UtcDateTime` <!-- P:System.DateTimeOffset.UtcDateTime --> | code and specifications | nothing | none |

@@ -273,6 +273,83 @@ public class BusinessParsingAndFormattingTests
         }
     }
 
+    // Soundness review of #234: each claim below is false on some runtime, time zone or year, so none may be proved.
+    [Theory]
+    // .NET 11 reads hour 24 as midnight of the next day; .NET 8 to 10 reject it.
+    [InlineData("DateTime.TryParseExact(\"2024-01-05T24:00:00\", \"s\", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)")]
+    [InlineData("!DateTime.TryParseExact(\"2024-01-05T24:00:00\", \"s\", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)")]
+    [InlineData("TimeOnly.TryParse(\"24:00\", CultureInfo.InvariantCulture, out _)")]
+    [InlineData("!TimeOnly.TryParse(\"24:00\", CultureInfo.InvariantCulture, out _)")]
+    [InlineData("!TimeOnly.TryParseExact(\"24:00\", \"HH:mm\", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)")]
+    [InlineData("!DateOnly.TryParse(\"2024-01-05T24:00:00\", CultureInfo.InvariantCulture, out _)")]
+    [InlineData("!DateTime.TryParse(\"2024-01-05T24:00:00\", CultureInfo.InvariantCulture, DateTimeStyles.NoCurrentDateDefault | DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out _)")]
+    // A date without a year takes the current year: 29 February parses only in a leap year.
+    [InlineData("!DateOnly.TryParse(\"02/29\", CultureInfo.InvariantCulture, out _)")]
+    [InlineData("!DateOnly.TryParse(\"Feb 29\", CultureInfo.InvariantCulture, out _)")]
+    [InlineData("!DateTime.TryParse(\"Feb 29\", CultureInfo.InvariantCulture, DateTimeStyles.NoCurrentDateDefault | DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out _)")]
+    // "O" and "K" without an offset in the text take the local time zone's offset.
+    [InlineData("DateTimeOffset.TryParseExact(\"2024-01-05T09:05:03.0000000\", \"O\", CultureInfo.InvariantCulture, DateTimeStyles.None, out var v) && v.Offset == TimeSpan.Zero")]
+    [InlineData("DateTimeOffset.TryParseExact(\"2024-01-05T09:05:03\", \"yyyy-MM-ddTHH:mm:ssK\", CultureInfo.InvariantCulture, DateTimeStyles.None, out var v) && v.Offset == TimeSpan.Zero")]
+    public async Task ConstantParse_RuntimeClockOrZoneDependentText_IsNotFolded(string claim)
+    {
+        var source = Wrap($$"""
+                public static bool Claim()
+                {
+                    Spec.Ensures<bool>(r => r);
+                    return {{claim}};
+                }
+            """);
+
+        await CheckExpecting(source, "VER102");
+    }
+
+    // Culture-, clock- and zone-dependent forms stay refused: no provider (current culture), CurrentCulture, a null provider,
+    // a style that reads the local zone or today's date, decimal "G", and formats with a culture part, Kind or an offset.
+    [Theory]
+    [InlineData("decimal.TryParse(s, out var v)")]
+    [InlineData("decimal.TryParse(s, CultureInfo.CurrentCulture, out var v)")]
+    [InlineData("decimal.TryParse(s, null, out var v)")]
+    [InlineData("decimal.TryParse(s, NumberStyles.Any, CultureInfo.InvariantCulture, out var v)")]
+    [InlineData("DateTime.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var v)")]
+    [InlineData("DateTime.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out var v)")]
+    [InlineData("DateTime.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.None, out var v)")]
+    [InlineData("DateTime.TryParseExact(s, \"MMM dd yyyy\", CultureInfo.InvariantCulture, DateTimeStyles.None, out var v)")]
+    [InlineData("DateTime.TryParseExact(s, \"yyyy-MM-dd hh:mm tt\", CultureInfo.InvariantCulture, DateTimeStyles.None, out var v)")]
+    [InlineData("DateTime.TryParseExact(s, \"s\", CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var v)")]
+    [InlineData("DateOnly.TryParse(s, out var v)")]
+    [InlineData("TimeSpan.TryParse(s, out var v)")]
+    [InlineData("s == 1m.ToString(\"G\", CultureInfo.InvariantCulture)")]
+    [InlineData("s == 1m.ToString()")]
+    [InlineData("s == 1.ToString()")]
+    [InlineData("s == DateTime.MinValue.ToString(\"o\", CultureInfo.InvariantCulture)")]
+    [InlineData("s == DateTime.MinValue.ToString(\"%K\", CultureInfo.InvariantCulture)")]
+    [InlineData("s == DateTime.MinValue.ToString(\"MM/dd/yyyy\", CultureInfo.InvariantCulture)")]
+    [InlineData("s == DateTime.MinValue.ToString(\"MMMM\", CultureInfo.InvariantCulture)")]
+    [InlineData("s == DateTime.MinValue.ToString(\"s\", CultureInfo.CurrentCulture)")]
+    [InlineData("s == Guid.Empty.ToString(\"X\")")]
+    [InlineData("s == TimeSpan.Zero.ToString(\"G\", CultureInfo.InvariantCulture)")]
+    public async Task CultureClockOrZoneDependentForms_AreRefused(string expression)
+    {
+        var source = Wrap($$"""
+                public static bool Use(string s) => {{expression}};
+            """);
+
+        await CheckExpecting(source, "VER006");
+    }
+
+    // DateTimeOffset.TryParse throws ArgumentException for DateTimeStyles.NoCurrentDateDefault on .NET 8 to 11, and with any
+    // other style a text without a date or offset reads the clock or the local time zone: it stays refused.
+    [Fact]
+    public async Task DateTimeOffsetTryParse_IsRefused()
+    {
+        var source = Wrap("""
+                public static bool Parse(string s) =>
+                    DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.NoCurrentDateDefault | DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out _);
+            """);
+
+        await CheckExpecting(source, "VER006");
+    }
+
     private static async Task CheckClean(string source)
     {
         var diags = await AnalyzerTestHarness.AnalyzeAsync(source, new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer());

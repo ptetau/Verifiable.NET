@@ -207,7 +207,10 @@ internal static class BclTrust
             }
 
             case InvariantUniversalDateTimeParseGate:
-                // DateTime/DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.NoCurrentDateDefault | AdjustToUniversal | AssumeUniversal, out x) (#227).
+                // DateTime.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.NoCurrentDateDefault | AdjustToUniversal | AssumeUniversal, out x) (#227):
+                // no text is read in the local time zone, and a text that reads the clock (a date without a year) is not folded,
+                // so the model states only the range. DateTimeOffset.TryParse is not listed: it throws ArgumentException for
+                // NoCurrentDateDefault, and under any other style a text without a date or an offset reads the clock or the zone.
                 return site is IInvocationOperation univParse && univParse.Arguments.All(a => a.Parameter is null || a.Parameter.Ordinal == 0 ||
                     (a.Parameter.RefKind == RefKind.Out ? IsLocalOrDiscardOutTarget(a.Value)
                         : FullName(a.Parameter.Type) == "System.Globalization.DateTimeStyles" ? IsConstantInt(a.Value, 88)
