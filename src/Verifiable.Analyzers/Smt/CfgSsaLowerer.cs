@@ -2300,6 +2300,11 @@ internal sealed partial class CfgSsaLowerer
         {
             EmitSafetyObligation("Precondition", context, loc, gamma, $"(not (= {key.Term} opt-none-{optId}))");
         }
+        else if (_types.TryGetNullTerm(key.Type, out var nullKey))
+        {
+            // A record class key may be null too (#202).
+            EmitSafetyObligation("Precondition", context, loc, gamma, $"(not (= {key.Term} {nullKey}))");
+        }
     }
 
     private SmtTypedTerm ConvertNullableValue(SmtTypedTerm value, ITypeSymbol target)
@@ -3200,8 +3205,11 @@ internal sealed partial class CfgSsaLowerer
             IInvocationOperation call => call.TargetMethod.ReturnNullableAnnotation == NullableAnnotation.Annotated ||
                                          call.Type?.NullableAnnotation == NullableAnnotation.Annotated,
             IParameterReferenceOperation pr => pr.Parameter.NullableAnnotation == NullableAnnotation.Annotated,
+            // A local's type is its flow state, which `l!` turns to not-null; a local declared nullable may still hold null there (#202).
             ILocalReferenceOperation lr => lr.Type?.NullableAnnotation == NullableAnnotation.Annotated ||
-                                           lr.Syntax.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression),
+                                           lr.Syntax.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression) ||
+                                           (lr.Syntax.Parent?.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression) == true &&
+                                            lr.Local.Type.NullableAnnotation == NullableAnnotation.Annotated),
             IFieldReferenceOperation fr => fr.Field.NullableAnnotation == NullableAnnotation.Annotated,
             IPropertyReferenceOperation pp => pp.Property.NullableAnnotation == NullableAnnotation.Annotated,
             _ => op.Type?.NullableAnnotation == NullableAnnotation.Annotated
@@ -3748,6 +3756,18 @@ internal sealed partial class CfgSsaLowerer
             return createResult;
         }
 
+        // 0e. The sequence operations of ImmutableList / ImmutableArray, which read a sequence argument under its conversion (#202)
+        if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.ImmutableSequenceOperation, out var seqOpResult))
+        {
+            return seqOpResult;
+        }
+
+        // 0f. The set algebra of ImmutableHashSet and the bulk updates of ImmutableDictionary, which read a collection argument (#202)
+        if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.ImmutableSetAlgebra, out var setAlgebraResult))
+        {
+            return setAlgebraResult;
+        }
+
         var recvTerm = inv.Instance is not null ? LowerExpression(inv.Instance, gamma, env, emitObligations, inlineDepth) : null;
         if (recvTerm is not null)
         {
@@ -3861,7 +3881,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         // 3. Members of an immutable dictionary, list, array or hash set (Smt/CfgSsaLowerer.Bcl.Collections.cs); the null receiver was checked above
-        if (recvTerm is not null && TryLowerBclCollectionInvocation(inv, recvTerm, argValues, gamma, loc, emitObligations, out var collectionResult))
+        if (recvTerm is not null && TryLowerBclCollectionInvocation(inv, recvTerm, argValues, gamma, loc, emitObligations, env, out var collectionResult))
         {
             return collectionResult;
         }
@@ -4521,6 +4541,10 @@ internal sealed partial class CfgSsaLowerer
                         "NonDefault", $"{value.Type.Name} is non-default", loc);
                 }
             }
+        }
+        else if (_types.TryGetStackQueueInfo(value.Type, out _, out var sqId, out _, out _))
+        {
+            AddAssertion($"(>= (sq_count_{sqId} {value.Term}) 0)", "CollectionAxiom", $"{value.Type.Name} size >= 0", loc);
         }
         else if (_types.TryGetSetInfo(value.Type, out _, out var setId, out var setElem))
         {
