@@ -358,6 +358,20 @@ internal sealed class ContractExpressionTranslator
 
     public SmtTypedTerm ConvertTo(SmtTypedTerm value, ITypeSymbol targetType)
     {
+        // A span or a memory is converted only from a string (to ReadOnlySpan<char>: a null string gives the empty span) or as itself (#203).
+        // A conversion from an array or an ArraySegment, or to an object or an interface, is not modelled.
+        if ((SmtTypeSystem.IsSpanOrMemory(targetType) || SmtTypeSystem.IsSpanOrMemory(value.Type)) &&
+            !SymbolEqualityComparer.Default.Equals(value.Type, targetType))
+        {
+            if (value.Type.SpecialType == SpecialType.System_String && SmtTypeSystem.IsCharSpanOrMemory(targetType) &&
+                targetType.OriginalDefinition.ToDisplayString() == "System.ReadOnlySpan<T>")
+            {
+                return new SmtTypedTerm($"(ite (= {value.Term} str-null) (str-val \"\") {value.Term})", targetType);
+            }
+
+            throw new ContractLoweringException($"The conversion of '{value.Type.ToDisplayString()}' to '{targetType.ToDisplayString()}' is not modelled; a ReadOnlySpan<char> is made from a string, and a span or memory from ImmutableArray<T>.AsSpan() or AsMemory().");
+        }
+
         var srcSort = _types.GetSort(value.Type);
         var dstSort = _types.GetSort(targetType);
         if (srcSort == dstSort)

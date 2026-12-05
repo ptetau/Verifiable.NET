@@ -31,6 +31,7 @@ public class BclRegistryTests
         BclModel.Opaque, BclModel.DefaultConstruction, BclModel.CompositeConstruction, BclModel.TupleItem, BclModel.GuidEmpty,
         BclModel.NullableOperation, BclModel.StructEquality, BclModel.StructOrdering,
         BclModel.WideInteger, BclModel.HalfArithmetic, BclModel.HalfConversion,
+        BclModel.SpanMember, BclModel.IndexRangeMember,
     ];
 
     private static readonly BclModel[] LastGroup =

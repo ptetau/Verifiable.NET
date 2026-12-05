@@ -7,8 +7,8 @@ using Xunit;
 namespace Verifiable.Analyzers.Tests;
 
 /// <summary>
-/// Positional patterns on a record's compiler-written <c>Deconstruct</c>, and list patterns on <c>ImmutableArray&lt;T&gt;</c>
-/// and <c>ImmutableList&lt;T&gt;</c> (#203). Each is modelled as the compiler runs it, or refused.
+/// Positional patterns on a record's compiler-written <c>Deconstruct</c>, and list patterns on <c>ImmutableArray&lt;T&gt;</c>,
+/// <c>ImmutableList&lt;T&gt;</c>, <c>ReadOnlySpan&lt;T&gt;</c> and string (#203). Each is modelled as the compiler runs it, or refused.
 /// </summary>
 public class PatternMatchingTests
 {
@@ -291,6 +291,97 @@ public class PatternMatchingTests
             }
             """);
         AssertProved(diags);
+    }
+
+    [Fact]
+    public async Task ListPatternSwitch_OnASpan_IsExact()
+    {
+        // A span cannot be captured by a lambda, so the postconditions use Spec.Result.
+        var diags = await Analyze("", """
+            public static int M(ReadOnlySpan<int> xs)
+            {
+                Spec.Ensures(Spec.Result<int>() == (xs.Length == 0 ? 0 : xs.Length == 1 ? xs[0] : xs[xs.Length - 1]));
+                return xs switch { [] => 0, [var a] => a, [_, .., var z] => z };
+            }
+            """);
+        AssertProved(diags);
+    }
+
+    [Theory]
+    [InlineData("xs[1]", true)]
+    [InlineData("xs[2]", false)]
+    public async Task ListPattern_SliceOfASpan_HoldsTheMiddleItems(string expected, bool holds)
+    {
+        var diags = await Analyze("", $$"""
+            public static int M(ReadOnlySpan<int> xs)
+            {
+                Spec.Requires(xs.Length >= 3);
+                Spec.Ensures(Spec.Result<int>() == {{expected}});
+                return xs is [_, .. var mid, _] ? mid[0] : -1;
+            }
+            """);
+        if (holds) AssertProved(diags);
+        else AssertRefuted(diags, "Postcondition");
+    }
+
+    [Fact]
+    public async Task ListPatternSwitch_OnASpan_MissingCase_IsRefuted()
+    {
+        var diags = await Analyze("", """
+            public static int M(ReadOnlySpan<int> xs)
+            {
+            #pragma warning disable CS8509
+                return xs switch { [] => 0, [var a] => a };
+            #pragma warning restore CS8509
+            }
+            """);
+        AssertRefuted(diags, "SwitchExpressionException");
+    }
+
+    [Fact]
+    public async Task ListPattern_OnAString_ReadsItsChars_AndItsSubstring()
+    {
+        var diags = await Analyze("", """
+            public static bool Ends(string s)
+            {
+                Spec.Ensures<bool>(r => r == (s != null && s.Length >= 2 && s[0] == 'a' && s[s.Length - 1] == 'z'));
+                return s is ['a', .., 'z'];
+            }
+            public static string Middle(string s)
+            {
+                Spec.Requires(s != null && s.Length >= 2);
+                Spec.Ensures<string>(r => r == s.Substring(1, s.Length - 2));
+                return s is [_, .. var m, _] ? m : "";
+            }
+            public static int First(ReadOnlySpan<char> cs)
+            {
+                Spec.Ensures(Spec.Result<int>() == (cs.Length > 0 && cs[0] == 'x' ? 1 : 0));
+                return cs is ['x', ..] ? 1 : 0;
+            }
+            """);
+        AssertProved(diags);
+    }
+
+    [Fact]
+    public async Task ListPattern_OnAString_NeverMatchesNull_WhateverItsAnnotation()
+    {
+        // A string's annotation is trusted nowhere, and the compiler tests for null first: a null string matches no
+        // list pattern, not even [..], so this switch throws for null.
+        var diags = await Analyze("", """
+            public static bool All(string s)
+            {
+                Spec.Ensures<bool>(r => r == (s != null));
+                return s is [..];
+            }
+            public static int M(string s)
+            {
+            #pragma warning disable CS8655
+                return s switch { [] => 0, [_, ..] => 1 };
+            #pragma warning restore CS8655
+            }
+            """);
+        Assert.DoesNotContain(diags, d => d.Severity == DiagnosticSeverity.Error && d.GetMessage().Contains("of X.All"));
+        AssertRefuted(diags, "SwitchExpressionException of X.M");
     }
 
     [Fact]

@@ -386,4 +386,45 @@ internal static partial class BclManifest
         E("M:System.Linq.ImmutableArrayExtensions.ElementAtOrDefault``1(System.Collections.Immutable.ImmutableArray{``0},System.Int32)", BclModel.LinqQuery, throws: [
             T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.ElementAtOrDefault(0);")]),
     ]);
+
+    // ReadOnlySpan<T>, ReadOnlyMemory<T>, System.Index and System.Range (#203). A span is a pure immutable sequence: Span<T> is banned (VER002), so
+    // nothing aliases it or changes it. A span or memory of char is a string that is never null. The same facts hold on .NET 8 to 11.
+    private static BclEntry[] AreaSpans() => Area("Spans, Index and Range",
+    [
+        E("P:System.ReadOnlySpan`1.Length", BclModel.SpanMember),
+        E("P:System.ReadOnlySpan`1.IsEmpty", BclModel.SpanMember),
+        E("P:System.ReadOnlySpan`1.Item(System.Int32)", BclModel.SpanMember, throws: [
+            T(Ioor, Bounds, "ReadOnlySpan<int> s = default; _ = s[0];")]),
+        E("M:System.ReadOnlySpan`1.Slice(System.Int32)", BclModel.SpanMember, throws: [
+            T(Aoore, Bounds, "ReadOnlySpan<int> s = default; _ = s.Slice(1);")]),
+        E("M:System.ReadOnlySpan`1.Slice(System.Int32,System.Int32)", BclModel.SpanMember, throws: [
+            T(Aoore, Bounds, "ReadOnlySpan<int> s = default; _ = s.Slice(0, 1);")]),
+        E("P:System.ReadOnlyMemory`1.Length", BclModel.SpanMember),
+        E("P:System.ReadOnlyMemory`1.IsEmpty", BclModel.SpanMember),
+        E("P:System.ReadOnlyMemory`1.Span", BclModel.SpanMember),
+        E("M:System.ReadOnlyMemory`1.Slice(System.Int32)", BclModel.SpanMember, throws: [
+            T(Aoore, Bounds, "ReadOnlyMemory<int> m = default; _ = m.Slice(1);")]),
+        E("M:System.ReadOnlyMemory`1.Slice(System.Int32,System.Int32)", BclModel.SpanMember, throws: [
+            T(Aoore, Bounds, "ReadOnlyMemory<int> m = default; _ = m.Slice(0, 1);")]),
+        E("M:System.Collections.Immutable.ImmutableArray`1.AsSpan", BclModel.SpanMember),
+        E("M:System.Collections.Immutable.ImmutableArray`1.AsMemory", BclModel.SpanMember),
+
+        E("M:System.Index.op_Implicit(System.Int32)~System.Index", BclModel.IndexRangeMember, throws: [
+            T(Aoore, Pre, "int k = -1; Index i = k; _ = i;")]),
+        E("M:System.Index.FromStart(System.Int32)", BclModel.IndexRangeMember, throws: [
+            T(Aoore, Pre, "int k = -1; _ = Index.FromStart(k);")]),
+        E("M:System.Index.FromEnd(System.Int32)", BclModel.IndexRangeMember, throws: [
+            T(Aoore, Pre, "int k = -1; _ = Index.FromEnd(k);")]),
+        E("P:System.Index.Start", BclModel.IndexRangeMember),
+        E("P:System.Index.End", BclModel.IndexRangeMember),
+        E("P:System.Index.IsFromEnd", BclModel.IndexRangeMember),
+        E("P:System.Index.Value", BclModel.IndexRangeMember),
+        E("M:System.Index.GetOffset(System.Int32)", BclModel.IndexRangeMember),
+        E("P:System.Range.Start", BclModel.IndexRangeMember),
+        E("P:System.Range.End", BclModel.IndexRangeMember),
+        E("P:System.Range.All", BclModel.IndexRangeMember),
+        // Both compare their ints: an Index its value (^n is ~n), a Range its two Index values.
+        E("M:System.Index.Equals(System.Index)", BclModel.StructEquality),
+        E("M:System.Range.Equals(System.Range)", BclModel.StructEquality),
+    ]);
 }

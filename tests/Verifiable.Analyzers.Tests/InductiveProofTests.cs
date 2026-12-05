@@ -36,6 +36,10 @@ public class InductiveProofTests
 
     private static void AssertProved(List<Diagnostic> errors) => Assert.True(errors.Count == 0, Show(errors));
 
+    /// <summary>Refuted, or undecided: double sums of unknown terms can be too much for Z3 within the step budget.</summary>
+    private static void AssertNotProved(List<Diagnostic> errors, string text) =>
+        Assert.True(errors.Any(d => d.Id is "VER102" or "VER103" && d.GetMessage().Contains(text)), Show(errors));
+
     private static void AssertReported(List<Diagnostic> errors, string id, string text) =>
         Assert.True(errors.Any(d => d.Id == id && d.GetMessage().Contains(text)), Show(errors));
 
@@ -421,6 +425,42 @@ public class InductiveProofTests
             }
             """);
         AssertReported(errors, "VER102", "Postcondition of L.Split");
+    }
+
+    // Constant ranges are unfolded completely, so each sum below is its exact sequence of rounded additions; the split
+    // law or the countdown step, if it were stated for these sums, would make the false claims below provable.
+    [Theory]
+    [InlineData("double")]
+    [InlineData("float")]
+    public async Task SplitLaw_IsNotStatedForFloatingPointSums(string type)
+    {
+        // False on every runtime: Sum(0, 3) of [1e16, 1, 1] is 1e16 (each 1 is rounded away), but
+        // Sum(0, 1) + Sum(1, 3) is 1e16 + 2; for float, the same with 2^24.
+        var errors = await AnalyzeAsync($$"""
+            public static {{type}} Split(ImmutableArray<{{type}}> xs)
+            {
+                Spec.Requires(!xs.IsDefault && xs.Length == 3);
+                Spec.Ensures<{{type}}>(r => r == Spec.Sum(0, 3, i => xs[i]));
+                return Spec.Sum(0, 1, i => xs[i]) + Spec.Sum(1, 3, i => xs[i]);
+            }
+            """);
+        AssertNotProved(errors, "L.Split");
+    }
+
+    [Theory]
+    [InlineData("double")]
+    [InlineData("float")]
+    public async Task CountdownStep_IsNotStatedForFloatingPointSums(string type)
+    {
+        var errors = await AnalyzeAsync($$"""
+            public static {{type}} First(ImmutableArray<{{type}}> xs)
+            {
+                Spec.Requires(!xs.IsDefault && xs.Length == 3);
+                Spec.Ensures<{{type}}>(r => r == Spec.Sum(0, 3, i => xs[i]));
+                return xs[0] + Spec.Sum(1, 3, i => xs[i]);
+            }
+            """);
+        AssertNotProved(errors, "L.First");
     }
 
     private const string CountDown = """

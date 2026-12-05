@@ -28,6 +28,10 @@ internal static class BclTrust
     internal const string CountGate = "the count must be an integral value or an exact finite constant";
     internal const string DigitsAndModeGate = "the digits (0..28) and the MidpointRounding mode must be constants";
     internal const string ModeGate = "the MidpointRounding mode must be a constant";
+    internal const string DoubleDigitsGate = "the digits argument must be a constant in 0..15";
+    internal const string SingleDigitsGate = "the digits argument must be a constant in 0..6";
+    internal const string DoubleDigitsAndModeGate = "the digits (0..15) and the MidpointRounding mode must be constants";
+    internal const string SingleDigitsAndModeGate = "the digits (0..6) and the MidpointRounding mode must be constants";
     internal const string OutLocalGate = "the out argument must be a local variable or discard";
     internal const string DefaultOperandGate = "one operand must be default (the default check)";
     internal const string BoxedArgumentGate = "the argument must be a value of the same type or of another known type, or null, not one typed object";
@@ -41,7 +45,8 @@ internal static class BclTrust
     internal static readonly string[] KnownGates =
     [
         OrdinalGate, RegexConstantsGate, RegexReceiverGate, WrittenOutGate, DigitsGate, DateConstantsGate, DateTimeConstantsGate,
-        OffsetGate, CountGate, GroupsConsumedGate, DigitsAndModeGate, ModeGate, OutLocalGate, DefaultOperandGate, BoxedArgumentGate, StructReceiverGate,
+        OffsetGate, CountGate, GroupsConsumedGate, DigitsAndModeGate, ModeGate,
+        DoubleDigitsGate, SingleDigitsGate, DoubleDigitsAndModeGate, SingleDigitsAndModeGate, OutLocalGate, DefaultOperandGate, BoxedArgumentGate, StructReceiverGate,
         CollectionArgumentGate,
         InvariantParseGate,
     ];
@@ -132,6 +137,19 @@ internal static class BclTrust
                        rounding.Arguments.Where(a => a.Parameter is { Ordinal: > 0 }).All(a =>
                            TryGetConstantInt(a.Value, out var v) &&
                            (a.Parameter!.Type.SpecialType == SpecialType.System_Int32 ? v is >= 0 and <= 28 : v is >= 0 and <= 4));
+
+            case DoubleDigitsGate:
+            case SingleDigitsGate:
+            case DoubleDigitsAndModeGate:
+            case SingleDigitsAndModeGate:
+            {
+                // Math.Round(double, digits[, mode]): .NET 8 to 10 throw for digits above 15 (6 for float), every runtime below 0.
+                var maxDigits = entry.ArgumentGate is DoubleDigitsGate or DoubleDigitsAndModeGate ? 15 : 6;
+                return site is IInvocationOperation floatRounding &&
+                       floatRounding.Arguments.Where(a => a.Parameter is { Ordinal: > 0 }).All(a =>
+                           TryGetConstantInt(a.Value, out var v) &&
+                           (a.Parameter!.Type.SpecialType == SpecialType.System_Int32 ? v >= 0 && v <= maxDigits : v is >= 0 and <= 4));
+            }
 
             case DateConstantsGate:
             case DateTimeConstantsGate:

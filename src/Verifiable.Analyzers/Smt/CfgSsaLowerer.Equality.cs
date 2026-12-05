@@ -38,6 +38,13 @@ internal sealed partial class CfgSsaLowerer
         var op = bin.OperatorMethod;
         var boolType = _compilation.GetSpecialType(SpecialType.System_Boolean);
 
+        if (_extensionalCollectionEquality && TryExtensionalCollectionEquality(lhs, rhs, UnwrapOperandType(bin.LeftOperand), UnwrapOperandType(bin.RightOperand), out var sameItems))
+        {
+            // The one-answer probe compares two results of a collection type by their items (#202, OneAnswerCheck).
+            result = new SmtTypedTerm(negate ? $"(not {sameItems})" : sameItems, boolType);
+            return true;
+        }
+
         if (op is not null && IsUserDeclaredOperator(op))
         {
             if (VerifiableSymbolHelpers.IsConstrainedStruct(op.ContainingType))

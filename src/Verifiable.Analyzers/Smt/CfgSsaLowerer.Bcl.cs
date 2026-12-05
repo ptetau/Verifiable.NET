@@ -112,6 +112,8 @@ internal static class BclRegistry
         [BclModel.ImmutableSetAlgebra] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerImmutableSetAlgebraMember(s, out r),
         [BclModel.ImmutableStackQueue] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerImmutableStackQueueMember(s, out r),
         [BclModel.LinqQuery] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerLinqQueryMember(s, out r),
+        [BclModel.SpanMember] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerSpanMember(s, out r),
+        [BclModel.IndexRangeMember] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerIndexRangeMember(s, out r),
     };
 
     /// <summary>The models this registry serves.</summary>
@@ -705,7 +707,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         if (entry.Model is not (BclModel.DecimalConversion or BclModel.CheckedConversion or BclModel.CalendarConversion or BclModel.StringConversion or
-            BclModel.HalfConversion))
+            BclModel.HalfConversion or BclModel.IndexRangeMember))
         {
             return false;
         }
@@ -716,7 +718,7 @@ internal sealed partial class CfgSsaLowerer
             EmitObligations = emitObligations, Syntax = conv.Syntax.ToString(),
         };
         // A Half conversion the handler cannot lower (a lifted one, say) is refused, not left to the generic tail.
-        return entry.Model == BclModel.HalfConversion ? RunBclHandler(handler, site, out result) : handler(this, site, out result);
+        return entry.Model is BclModel.HalfConversion or BclModel.IndexRangeMember ? RunBclHandler(handler, site, out result) : handler(this, site, out result);
     }
 
     /// <summary>
@@ -1230,7 +1232,7 @@ internal sealed partial class CfgSsaLowerer
                 return handler(this, site, out result);
             }
 
-            if (entry.Model is not (BclModel.CalendarStaticMember or BclModel.Opaque or BclModel.NativeIntegerLimit or BclModel.WideInteger))
+            if (entry.Model is not (BclModel.CalendarStaticMember or BclModel.Opaque or BclModel.NativeIntegerLimit or BclModel.WideInteger or BclModel.IndexRangeMember))
             {
                 return false;
             }
@@ -1255,7 +1257,8 @@ internal sealed partial class CfgSsaLowerer
         result = default!;
         if (!BclRegistry.TryResolve(prop, out var entry, out var handler) ||
             entry.Model is not (BclModel.StringLength or BclModel.CalendarProperty or BclModel.ImmutableSequenceProperty or BclModel.ImmutableDictionaryOperation or
-                BclModel.ImmutableSetOperation or BclModel.ImmutableStackQueue or BclModel.NullableOperation or BclModel.Opaque))
+                BclModel.ImmutableSetOperation or BclModel.ImmutableStackQueue or BclModel.NullableOperation or BclModel.Opaque or BclModel.SpanMember or
+                BclModel.IndexRangeMember))
         {
             return false;
         }
