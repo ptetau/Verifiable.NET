@@ -200,8 +200,8 @@ internal sealed partial class CfgSsaLowerer
                 facts.Add(Imp($"(not {In(x, -1, 1)})", Nan(r)));
                 facts.Add(Imp(In(x, -1, 1), In(r, -halfPiBound, halfPiBound)));
                 facts.Add(Imp(Zero(x), $"(= {r} {x})"));
-                facts.Add(Imp(Pos(x), $"(fp.geq {r} {zero})"));
-                facts.Add(Imp(Neg(x), $"(fp.leq {r} {zero})"));
+                facts.Add(Imp($"(and {Pos(x)} {In(x, -1, 1)})", $"(fp.geq {r} {zero})"));
+                facts.Add(Imp($"(and {Neg(x)} {In(x, -1, 1)})", $"(fp.leq {r} {zero})"));
                 break;
             case "Acos":
                 facts.Add(Imp($"(not {In(x, -1, 1)})", Nan(r)));
@@ -343,20 +343,25 @@ internal sealed partial class CfgSsaLowerer
     /// <summary>
     /// <c>ScaleB(x, n)</c>: <c>x * 2^n</c>, rounded once (to nearest, ties to even, subnormals and overflow included). Beyond
     /// ±2200 (±300 for float) every finite non-zero <c>x</c> overflows or rounds to zero, so <c>n</c> is clamped there; the
-    /// product is exact in a sort with a wider exponent, and rounding it to <paramref name="sort"/> is the one rounding.
+    /// scaled value is exact in a sort with a wider exponent (the exponent field moves by <c>n</c>), and rounding it to
+    /// <paramref name="sort"/> is the one rounding.
     /// </summary>
     private static string LowerScaleB(string x, string n, string sort)
     {
         var single = sort == SmtFloat.Single;
         var (e, s) = SmtFloat.Widths(sort);
         var (wideE, limit) = single ? (10, 300) : (13, 2200);
-        var bias = (1 << (wideE - 1)) - 1;
         string Bv(int v) => $"(_ bv{(uint)v} 32)";
         var clamped = $"(ite (bvsgt {n} {Bv(limit)}) {Bv(limit)} (ite (bvslt {n} {Bv(-limit)}) {Bv(-limit)} {n}))";
-        var exponent = $"((_ extract {wideE - 1} 0) (bvadd {clamped} {Bv(bias)}))";
-        var power = $"(fp #b0 {exponent} (_ bv0 {s - 1}))";
         var wide = $"((_ to_fp {wideE} {s}) RNE {x})";
-        return $"((_ to_fp {e} {s}) RNE (fp.mul RNE {wide} {power}))";
+        // x * 2^c in the wide sort is x with c added to its exponent field: the wide exponent range holds every double
+        // (float) subnormal as a normal number, and the clamped c keeps the field in range, so no rounding or carry happens.
+        // (Added to the bit pattern instead of multiplying, which Z3 bit-blasts as a 53 by 53 bit multiplier.)
+        var width = wideE + s;
+        var shifted = $"(bvshl ((_ sign_extend {width - 32}) {clamped}) (_ bv{s - 1} {width}))";
+        var scaled = $"((_ to_fp {wideE} {s}) (bvadd (fp.to_ieee_bv {wide}) {shifted}))";
+        var unchanged = $"(or (fp.isNaN {x}) (fp.isInfinite {x}) (fp.isZero {x}))";
+        return $"((_ to_fp {e} {s}) RNE (ite {unchanged} {wide} {scaled}))";
     }
 
     /// <summary>
@@ -420,6 +425,18 @@ internal sealed partial class CfgSsaLowerer
         }
 
         var r = BindSsaValue("roundDigits", new SmtTypedTerm(SmtFloat.PositiveZero(sort), returnType), isFreshFreeSymbol: true).Term;
+        var facts = RoundDigitsFacts(x, r, sort, digits, mode);
+        AddAssertion($"(and {string.Join(" ", facts)})", "FloatMathFact", $"Round({x}, {digits}) within its bound", Location.None);
+        return r;
+    }
+
+    /// <summary>
+    /// What every runtime's <c>Round(x, digits, mode)</c> result <paramref name="r"/> satisfies, for digits above 0 (see
+    /// <see cref="LowerRoundDigits"/>). FloatMathPlatformFactsTests checks them against the runtime it runs on.
+    /// </summary>
+    internal static List<string> RoundDigitsFacts(string x, string r, string sort, int digits, int mode)
+    {
+        var single = sort == SmtFloat.Single;
         var zero = SmtFloat.PositiveZero(sort);
         var precision = single ? 24 : 53;
         // u (1 + 2^(1-p)) = num / den, with u = 10^-d or 10^-d / 2.
@@ -434,7 +451,7 @@ internal sealed partial class CfgSsaLowerer
         var relative = FLit(Math.Pow(2, 2 - precision), sort);
         var bound = $"(fp.add RTP {unit} (fp.mul RTP {relative} (fp.abs {x})))";
         var finite = $"(not (or (fp.isNaN {x}) (fp.isInfinite {x})))";
-        var facts = new[]
+        return new List<string>
         {
             $"(=> (or (fp.isNaN {x}) (fp.isInfinite {x}) (fp.isZero {x})) (= {r} {x}))",
             $"(=> {finite} (not (or (fp.isNaN {r}) (fp.isInfinite {r}))))",
@@ -444,7 +461,5 @@ internal sealed partial class CfgSsaLowerer
             // The same bound for x - r (RNE is symmetric, so this is true); stated so that a contract on either difference is quick to prove.
             $"(=> {finite} (fp.leq (fp.abs (fp.sub RNE {x} {r})) {bound}))",
         };
-        AddAssertion($"(and {string.Join(" ", facts)})", "FloatMathFact", $"Round({x}, {digits}) within its bound", Location.None);
-        return r;
     }
 }
