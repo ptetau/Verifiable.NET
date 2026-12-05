@@ -102,6 +102,50 @@ internal static class TvProperty
             });
     }
 
+    /// <summary>The check over flow programs (see <see cref="TvFlowGenerators"/>): helper calls, loops with exact invariants, and enums. Fails when more than a tenth of the programs are set aside.</summary>
+    public static Property AgreesOnFlow(
+        TvFlowKind kind, TvType t, TvArith arithmetic, int inputsPerProgram = 3, [System.Runtime.CompilerServices.CallerMemberName] string? label = null)
+    {
+        var budget = new TvSetAside(label ?? "?");
+        void CheckCounted((TvFlowProgram program, System.Collections.Generic.IReadOnlyList<TvInput> inputs) c)
+        {
+            TvOracle.SetAsideByCheck = false;
+            var disagreement = TvFlowOracle.Check(c.program, c.inputs);
+            if (disagreement is not null)
+            {
+                throw new TranslationDisagreement(disagreement);
+            }
+
+            budget.Record(TvOracle.SetAsideByCheck);
+        }
+
+        var one = kind switch
+        {
+            TvFlowKind.Calls =>
+                from program in TvFlowGenerators.CallProgram(t, arithmetic)
+                from inputs in TvGenerators.Inputs(t, inputsPerProgram)
+                select (program, inputs),
+            TvFlowKind.Loops =>
+                from program in TvFlowGenerators.LoopProgram(t, arithmetic)
+                from inputs in TvFlowGenerators.LoopInputs(t, inputsPerProgram)
+                select (program, inputs),
+            _ =>
+                from program in TvFlowGenerators.EnumProgram(arithmetic)
+                from inputs in TvFlowGenerators.EnumInputs(inputsPerProgram)
+                select (program, inputs),
+        };
+
+        return Scale == 1
+            ? one.ForAll(CheckCounted)
+            : one.ListOf().WithCount(Scale).ForAll(cases =>
+            {
+                foreach (var c in cases)
+                {
+                    CheckCounted(c);
+                }
+            });
+    }
+
     private static void Check((TvProgram program, System.Collections.Generic.IReadOnlyList<TvInput> inputs) c)
     {
         var disagreement = TvOracle.Check(c.program, c.inputs);
