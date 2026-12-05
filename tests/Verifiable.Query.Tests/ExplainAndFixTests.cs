@@ -130,6 +130,54 @@ public sealed class ExplainAndFixTests
     }
 
     [Fact]
+    public void Explain_ListsTheTerminationAndOverflowCodeFixes()
+    {
+        var names = RuleCatalog.CodeFixProviders().Select(p => p.GetType().Name).ToList();
+        Assert.Contains("AddDecreasesCodeFixProvider", names);
+        Assert.Contains("AddOverflowPreconditionCodeFixProvider", names);
+
+        var (code, root) = Json("explain");
+        Assert.Equal(0, code);
+        var rules = root.GetProperty("rules").EnumerateArray().ToList();
+        string[] FixesOf(string id) => rules.Single(r => r.GetProperty("id").GetString() == id)
+            .GetProperty("codeFixes").EnumerateArray().Select(f => f.GetString()!).ToArray();
+        Assert.Contains("AddDecreasesCodeFixProvider", FixesOf("VER101"));
+        Assert.Contains("AddOverflowPreconditionCodeFixProvider", FixesOf("VER102"));
+    }
+
+    [Fact]
+    public void Fix_AddsTheMissingDecreasesToALoop()
+    {
+        var file = Temp("Counter.cs", """
+            using Verifiable.Contracts;
+
+            [Verifiable]
+            public static class Counter
+            {
+                public static int Count(int n)
+                {
+                    Spec.Requires(n >= 0 && n <= 1000, "Small.");
+                    Spec.Ensures<int>(r => r == n, "Counts up to n.");
+                    var c = 0;
+                    for (var i = 0; i < n; i++)
+                    {
+                        Spec.LoopInvariant(i >= 0 && i <= n && c == i, "c tracks i.");
+                        c++;
+                    }
+                    return c;
+                }
+            }
+            """);
+        var (code, root) = Json("fix", "--file", file, "--rule", "VER101", "--apply");
+
+        Assert.Equal(0, code);
+        Assert.True(root.GetProperty("applied").GetBoolean());
+        var fix = Assert.Single(root.GetProperty("fixes").EnumerateArray());
+        Assert.Equal("VER101", fix.GetProperty("rule").GetString());
+        Assert.Contains("Spec.Decreases(n - i,", File.ReadAllText(file));
+    }
+
+    [Fact]
     public void Fix_ReturnsTheCodeFixAsAnExactTextEdit()
     {
         var file = Temp("Orders.cs", """
