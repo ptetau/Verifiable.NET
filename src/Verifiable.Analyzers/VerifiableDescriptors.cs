@@ -69,6 +69,14 @@ internal static class VerifiableDescriptors
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 
+    public static readonly DiagnosticDescriptor UncheckedBoundaryCall = new(
+        id: "VER008",
+        title: "Unverified code bypasses inbound port or invariant boundary",
+        messageFormat: "{0}",
+        category: GatekeeperCategory,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
     public static readonly DiagnosticDescriptor InvalidContractExpression = new(
         id: "VER101",
         title: "Invalid or unsupported contract specification",
@@ -322,8 +330,48 @@ internal static class VerifiableDescriptors
             "VER005" => FormatVer005(location, subject, fixKind),
             "VER006" => FormatVer006(location, subject, fixKind, relatedLocation, relatedHeading,
                 args.Length > 1 ? args[1]?.ToString() : null),
+            "VER008" => FormatVer008(location, subject, fixKind, relatedLocation, relatedHeading,
+                args.Length > 1 ? args[1]?.ToString() : null),
             _ => args.Length == 1 ? subject : string.Join(" ", args)
         };
+    }
+
+    private static string FormatVer008(
+        Location location,
+        string subject,
+        string? fixKind,
+        Location? relatedLocation,
+        string? relatedHeading,
+        string? secondary)
+    {
+        var (intro, spirit, fix) = fixKind switch
+        {
+            "VER008_UsePort" => (
+                $"Unverified code calls `[InboundPort]` method `{subject}` directly instead of its generated boundary port `{secondary}`.",
+                "Calling an `[InboundPort]` method directly skips the generated DTO validation, `[TypeAlias<T>]` checks, `[Invariant]` gates, and leading `Spec.Requires` checks.",
+                $"Call `{secondary}` instead to marshal and validate untrusted inputs at the boundary."),
+            "VER008_RequiresBypass" => (
+                $"Unverified code calls verified method `{subject}` directly, bypassing its `Spec.Requires` preconditions.",
+                "Compile-time `Spec.Requires` contracts are only proved at verified call sites; unverified callers can violate them at run time unless marshaled at a boundary port.",
+                "Expose this entry point with `[InboundPort]` and call the generated `*Port` wrapper, or invoke it from a `[Verifiable]` caller that satisfies its preconditions."),
+            "VER008_InvariantBypass" => (
+                $"Unverified code directly constructs or mutates `{subject}`, which declares `[Invariant]` rules.",
+                "Records with `[Invariant]` attributes rely on verified construction or `[InboundPort]` gates; constructing or modifying them in unverified code does not enforce their invariants.",
+                $"Use `{secondary}.TryMarshal(...)` or call a `[Verifiable]` factory / `[InboundPort]` instead."),
+            _ => (
+                $"Unverified code crosses into verified domain `{subject}` without an inbound boundary gate.",
+                "Boundary gates ensure unverified inputs satisfy all domain preconditions and invariants before entering verified code.",
+                "Route external inputs through a generated `[InboundPort]` wrapper or `*Gate.TryMarshal(...)`.")
+        };
+
+        return ElmDiagnosticFormatter.Format(
+            "UNCHECKED BOUNDARY CALL",
+            location,
+            intro,
+            spirit: spirit,
+            fixHint: fix,
+            relatedLocation: relatedLocation,
+            relatedHeading: relatedHeading);
     }
 
     private static string FormatVer001(Location location, string subject, string? fixKind)
