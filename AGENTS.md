@@ -54,9 +54,9 @@ Run pure .NET Core formal queries without modifying source files (`verifiable-qu
 - `ask --project <p> --target <Type.Method|Type> --assert <expr> [--assume <expr>] [--because <text>]`
 - `check-invariant --project <p> --type <TypeName> --expr <lambda> [--assume <expr>]`
 - `list --project <p>` (or `--file` / `--stdin`)
-- `check --project <p> [--target Type.Method]` proves just what you are working on; `pack --project <p> --target Type.Method` gives the context for one method; `holes <p>` lists unwritten bodies; `explain VER102` explains a rule; `fix --project <p>` returns code fixes as text edits. `describe --format json` lists every command, and `docs/manual.md` section 9 is the full command reference (`docs/agents.md` §4 describes the agent workflow).
+- `check --project <p> [--target Type.Method]` proves just what you are working on; `pack --project <p> --target Type.Method` gives the context for one method; `holes <p>` lists unwritten bodies; `explain VER102` explains a rule; `fix --project <p>` returns code fixes as text edits. `describe --format json` lists every command, and `docs/reference/cli.md` is the full command reference (`docs/agents.md` describes the agent workflow).
 
-Exit codes are the same on every command (`0`=proved, `1`=refuted, `2`=undecided, `3`=input error, `4`=tool missing), and JSON `status` gives the same word. JSON follows the versioned schemas in `docs/schemas`, pages with `--limit`/`--cursor`, and is byte-identical for the same input (see `docs/agents.md` §4). With `--format json`, pure JSON is emitted; with `--format elm` + `VERIFIABLE_AGENT=1`, Elm output includes a single-line `<verifiable-query-result>{...}</verifiable-query-result>` (or `<verifiable-symbols>{...}</verifiable-symbols>` for `list`).
+Exit codes are the same on every command (`0`=proved, `1`=refuted, `2`=undecided, `3`=input error, `4`=tool missing), and JSON `status` gives the same word. JSON follows the versioned schemas in `docs/schemas`, pages with `--limit`/`--cursor`, and is byte-identical for the same input (see `docs/agents.md`). With `--format json`, pure JSON is emitted; with `--format elm` + `VERIFIABLE_AGENT=1`, Elm output includes a single-line `<verifiable-query-result>{...}</verifiable-query-result>` (or `<verifiable-symbols>{...}</verifiable-symbols>` for `list`).
 
 ## 4. Incremental Migration Workflow (`[VerifiableCandidate]`)
 
@@ -77,7 +77,9 @@ Rules that trip agents up:
 
 ## 5. Documentation & Compact Reference
 
-- User guide: `README.md`
-- Reference manual: `docs/manual.md`
+- Overview: `README.md`
+- Documentation index: `docs/README.md` (guides in `docs/guides/`, reference in `docs/reference/`)
+- Diagnostics: `docs/reference/diagnostics.md`; troubleshooting: `docs/troubleshooting.md`
+- Documentation examples are checked through the analyzer. When you change one, run it through `verifiable-query check --file` first. `docs/framework-members.md` is generated; do not edit it by hand.
 - Trusted core (what decides "proved", and how it is proved): `docs/trusted-core.md`. Any change that can alter a verdict goes in `src/Verifiable.Core` with a `Spec.Ensures` and a matching break in `KernelSelfVerificationTests`.
 - Compact agent reference: `llms.txt` at the repository root (also packed at `\` inside every `Verifiable.*` NuGet package).
