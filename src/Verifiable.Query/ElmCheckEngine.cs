@@ -30,7 +30,9 @@ internal static class ElmCheckEngine
         IReadOnlyList<Diagnostic>? generatorDiagnostics = null,
         IReadOnlyList<string>? additionalFiles = null,
         int? rlimit = null,
-        bool profile = false)
+        bool profile = false,
+        IReadOnlyDictionary<string, string>? buildProperties = null,
+        List<Diagnostic>? suppressedSink = null)
     {
         var fromGenerators = (generatorDiagnostics ?? Array.Empty<Diagnostic>())
             .Where(d => includeWarnings || d.Severity == DiagnosticSeverity.Error)
@@ -47,7 +49,7 @@ internal static class ElmCheckEngine
                     DiagnosticFacts.From(d.Properties, normalized, null));
             })
             .ToList();
-        var report = CheckCompilationCore(compilation, compilationErrors, z3Path, includeWarnings, scope, timeoutMs, additionalFiles, rlimit, profile);
+        var report = CheckCompilationCore(compilation, compilationErrors, z3Path, includeWarnings, scope, timeoutMs, additionalFiles, rlimit, profile, buildProperties, suppressedSink);
         if (fromGenerators.Count == 0) return report;
         return report with
         {
@@ -66,7 +68,9 @@ internal static class ElmCheckEngine
         int? timeoutMs,
         IReadOnlyList<string>? additionalFiles = null,
         int? rlimit = null,
-        bool profile = false)
+        bool profile = false,
+        IReadOnlyDictionary<string, string>? buildProperties = null,
+        List<Diagnostic>? suppressedSink = null)
     {
         if (compilationErrors.Count > 0)
         {
@@ -102,7 +106,7 @@ internal static class ElmCheckEngine
             new EffectsUnionAnalyzer(),
             new VerifiableNullabilitySuppressor());
 
-        var configProvider = new DictAnalyzerConfigOptionsProvider(z3Path, timeoutMs, rlimit);
+        var configProvider = new DictAnalyzerConfigOptionsProvider(z3Path, timeoutMs, rlimit, buildProperties);
         // The files `dotnet build` passes as AdditionalFiles: the clause manifest and the contract lock.
         var additional = (additionalFiles ?? Array.Empty<string>())
             .Where(File.Exists)
@@ -146,6 +150,7 @@ internal static class ElmCheckEngine
                 {
                     suppressedCount++;
                 }
+                suppressedSink?.Add(d);
                 continue;
             }
 
@@ -526,17 +531,26 @@ internal static class ElmCheckEngine
         return names;
     }
 
-    private sealed class DictAnalyzerConfigOptionsProvider(string? z3Path, int? timeoutMs = null, int? rlimit = null) : AnalyzerConfigOptionsProvider
+    private sealed class DictAnalyzerConfigOptionsProvider(
+        string? z3Path, int? timeoutMs = null, int? rlimit = null, IReadOnlyDictionary<string, string>? buildProperties = null) : AnalyzerConfigOptionsProvider
     {
-        private readonly AnalyzerConfigOptions _global = new DictOptions(z3Path, timeoutMs, rlimit);
+        private readonly AnalyzerConfigOptions _global = new DictOptions(z3Path, timeoutMs, rlimit, buildProperties);
         public override AnalyzerConfigOptions GlobalOptions => _global;
         public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) => _global;
         public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => _global;
 
-        private sealed class DictOptions(string? z3Path, int? timeoutMs, int? rlimit) : AnalyzerConfigOptions
+        private sealed class DictOptions(string? z3Path, int? timeoutMs, int? rlimit, IReadOnlyDictionary<string, string>? buildProperties) : AnalyzerConfigOptions
         {
             public override bool TryGetValue(string key, out string value)
             {
+                // Project build properties (attest passes the project's own Verifiable* settings), then the options of this run.
+                if (buildProperties is not null &&
+                    key.StartsWith("build_property.", StringComparison.Ordinal) &&
+                    buildProperties.TryGetValue(key.Substring("build_property.".Length), out var projectValue))
+                {
+                    value = projectValue;
+                    return true;
+                }
                 if (key == "build_property.VerifiableZ3Path" && !string.IsNullOrWhiteSpace(z3Path))
                 {
                     value = z3Path!;

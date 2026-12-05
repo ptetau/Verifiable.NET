@@ -145,6 +145,7 @@ public class BclDocsTests
             ("OverflowException", BclObligationKind.Overflow) => "the result must fit in its type",
             ("ArgumentOutOfRangeException", BclObligationKind.Overflow) => "the result must stay inside the valid range of the type",
             ("ArgumentException", BclObligationKind.Precondition) when memberName == "Clamp" => "the minimum must not be greater than the maximum",
+            ("ArgumentException", BclObligationKind.Precondition) when docId.StartsWith("M:System.DateTimeOffset.", StringComparison.Ordinal) => "the offset must be a whole number of minutes",
             ("ArgumentException", BclObligationKind.Precondition) => "the number must not be NaN",
             ("ArithmeticException", BclObligationKind.Precondition) => "the number must not be NaN",
             ("InvalidOperationException", BclObligationKind.Precondition) => "the nullable value must have a value",

@@ -389,10 +389,12 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
                     {
                         vacuity.Undecided.Add("whether the method's assumptions can all hold at once");
                     }
-                    else
+
+                    // Even when the premises hold as a whole (or Z3 could not decide that), a callee guarantee may
+                    // still be impossible on one path.
+                    if (VacuityKernel.ChecksEachGuarantee(premises))
                     {
-                        // The premises can hold as a whole, but a callee guarantee may still be impossible on one path.
-                        vacuity.CheckCalleeGuarantees(lowerer);
+                        vacuity.CheckCalleeGuarantees(lowerer, premises);
                     }
 
                     vacuity.ReportUndecided();
@@ -589,12 +591,12 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
         }
 
         /// <summary>
-        /// Checks each callee guarantee against the assumptions made before it. Called only when the method's
-        /// premises as a whole can hold.
+        /// Checks each callee guarantee against the premises on its path. Called unless the method's premises as a whole
+        /// are known to contradict; <paramref name="wholeMethod"/> is the answer of that check.
         /// </summary>
-        public void CheckCalleeGuarantees(CfgSsaLowerer lowerer)
+        public void CheckCalleeGuarantees(CfgSsaLowerer lowerer, SmtStatus wholeMethod)
         {
-            foreach (var (i, g, verdict) in ClassifyCalleeGuarantees(lowerer, Run))
+            foreach (var (i, g, verdict) in ClassifyCalleeGuarantees(lowerer, Run, wholeMethod))
             {
                 if (verdict == GuaranteeVerdict.Impossible)
                 {
@@ -653,7 +655,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
             if (_tracking!.CalleeGuarantees.Count > index)
             {
                 var tracked = _tracking.CalleeGuarantees[index];
-                var named = _tracking.PremisePrefix(tracked.AssertionsBefore) +
+                var named = _tracking.GuaranteePremises(tracked) +
                             $"\n(assert (! {tracked.Context} :named vacuity_call_context))" +
                             $"\n(assert (! {tracked.Guarantee} :named vacuity_guarantee))\n";
                 lines.AddRange(ExplainConflict(named));
@@ -737,11 +739,12 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>
-    /// The verdict on each callee guarantee that a later goal can rely on, checked against the assumptions made before
-    /// it. Only meaningful once the method's premises as a whole are known to hold.
+    /// The verdict on each callee guarantee that a later goal can rely on, checked against the premises on its path
+    /// (<see cref="CfgSsaLowerer.GuaranteePremises"/>: the assumptions made before it, and the facts stated after it).
+    /// <paramref name="wholeMethod"/> is the answer of the check of the method's premises as a whole.
     /// </summary>
     private static IEnumerable<(int Index, CalleeGuarantee Guarantee, GuaranteeVerdict Verdict)> ClassifyCalleeGuarantees(
-        CfgSsaLowerer lowerer, Func<string, SmtStatus> run)
+        CfgSsaLowerer lowerer, Func<string, SmtStatus> run, SmtStatus wholeMethod)
     {
         var guarantees = lowerer.CalleeGuarantees;
         for (var i = 0; i < guarantees.Count; i++)
@@ -751,10 +754,10 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
             // Only goals emitted after the guarantee can rely on it.
             if (g.ObligationsBefore >= lowerer.ObligationCount) continue;
 
-            // An unconditional guarantee is part of the premise set that was just shown to hold.
-            if (g.Context == "true") continue;
+            // An unconditional guarantee is part of the premise set, so it can hold when that set was shown to hold.
+            if (g.Context == "true" && VacuityKernel.SkipsUnconditionalGuarantee(wholeMethod)) continue;
 
-            var prefix = lowerer.PremisePrefix(g.AssertionsBefore);
+            var prefix = lowerer.GuaranteePremises(g);
             var withGuarantee = run(VacuityKernel.GuaranteeQuery(prefix, g.Context, g.Guarantee));
             var withoutGuarantee = VacuityKernel.NeedsReachabilityCheck(withGuarantee)
                 ? run(VacuityKernel.ReachabilityQuery(prefix, g.Context))
@@ -789,7 +792,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
         var premises = RunPremiseCheck(allPremises, msbuildZ3Path, sourceFilePath);
         if (premises != SmtStatus.Sat) return false;
 
-        return ClassifyCalleeGuarantees(lowerer, script => RunPremiseCheck(script, msbuildZ3Path, sourceFilePath))
+        return ClassifyCalleeGuarantees(lowerer, script => RunPremiseCheck(script, msbuildZ3Path, sourceFilePath), premises)
             .All(c => c.Verdict is GuaranteeVerdict.CanHold or GuaranteeVerdict.Unreachable);
     }
 

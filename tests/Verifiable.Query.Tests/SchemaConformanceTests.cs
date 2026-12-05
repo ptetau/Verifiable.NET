@@ -91,6 +91,8 @@ public sealed class SchemaConformanceTests
         yield return ["pack", new[] { "pack", "--file", "{file}", "--target", "Pricing.Discount", "--max-tokens", "1", "--format", "json" }];
         yield return ["tools", new[] { "tools", "status", "--z3", "{file}.missing", "--format", "json" }];
         yield return ["tools", new[] { "tools", "frob", "--format", "json" }];
+        yield return ["attest", new[] { "attest", "{dir}" }];
+        yield return ["attest", new[] { "attest", "/no/such/dir" }];
     }
 
     [Theory]
@@ -145,6 +147,7 @@ public sealed class SchemaConformanceTests
     [InlineData("impact")]
     [InlineData("explain")]
     [InlineData("describe")]
+    [InlineData("attest")]
     public void Schemas_AreVersionedAndClosed(string name)
     {
         var schema = Schema(name);

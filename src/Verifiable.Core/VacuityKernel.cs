@@ -101,6 +101,33 @@ internal static class VacuityKernel
     }
 
     /// <summary>
+    /// Whether each callee guarantee is still checked at its call, given the answer of the check of the method's
+    /// premises as a whole. It is, unless that check showed the premises contradict (then the whole method is reported):
+    /// an undecided whole-method check (<c>VER106</c>) must not hide a guarantee that is impossible on one path.
+    /// </summary>
+    internal static bool ChecksEachGuarantee(SmtStatus wholeMethod)
+    {
+        Spec.Ensures<bool>(
+            r => r == (wholeMethod != SmtStatus.Unsat),
+            "The guarantees are checked one by one whenever the method's premises are not already shown to contradict, an undecided whole-method check included.");
+
+        return wholeMethod != SmtStatus.Unsat;
+    }
+
+    /// <summary>
+    /// Whether a guarantee with no condition (assumed on every path) can be left out of the per-call checks. Only when
+    /// the whole-method check showed every premise can hold at once, since such a guarantee is one of them.
+    /// </summary>
+    internal static bool SkipsUnconditionalGuarantee(SmtStatus wholeMethod)
+    {
+        Spec.Ensures<bool>(
+            r => r == (wholeMethod == SmtStatus.Sat),
+            "A guarantee assumed on every path is skipped only when Z3 showed that all premises, it among them, can hold at once.");
+
+        return wholeMethod == SmtStatus.Sat;
+    }
+
+    /// <summary>
     /// Whether a premise check left the question open. Then the proofs it guards may be vacuous, and the
     /// analyzer says so (<c>VER106</c>) instead of staying silent.
     /// </summary>
