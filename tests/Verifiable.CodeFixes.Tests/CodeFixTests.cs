@@ -21,11 +21,17 @@ namespace Verifiable.CodeFixes.Tests;
 public class CodeFixTests
 {
     private static async Task<(string UpdatedCode, ImmutableArray<Diagnostic> RemainingDiagnostics, ImmutableArray<Diagnostic> CompilerDiagnostics)>
-        ApplyCodeFixAsync(string source, string targetDiagnosticId, CodeFixProvider provider, int actionIndex = 0, DiagnosticAnalyzer? analyzer = null)
+        ApplyCodeFixAsync(
+            string source,
+            string targetDiagnosticId,
+            CodeFixProvider provider,
+            int actionIndex = 0,
+            DiagnosticAnalyzer? analyzer = null,
+            IReadOnlyDictionary<string, string>? buildProperties = null)
     {
         analyzer ??= new VerifiableGatekeeperAnalyzer();
         using var workspace = new AdhocWorkspace();
-        var (doc, actions) = await GetCodeActionsAsync(workspace, source, targetDiagnosticId, provider, analyzer: analyzer);
+        var (doc, actions) = await GetCodeActionsAsync(workspace, source, targetDiagnosticId, provider, analyzer: analyzer, buildProperties: buildProperties);
         Assert.NotEmpty(actions);
 
         var ops = await actions[actionIndex].GetOperationsAsync(CancellationToken.None);
@@ -35,13 +41,22 @@ public class CodeFixTests
 
         var comp2 = (await newDoc.Project.GetCompilationAsync())!;
         var compilerDiags = comp2.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToImmutableArray();
-        var analyzerDiags = await comp2.WithAnalyzers([analyzer]).GetAnalyzerDiagnosticsAsync();
+        var analyzerOptions = buildProperties is null
+            ? null
+            : new AnalyzerOptions(ImmutableArray<AdditionalText>.Empty, new TestConfigOptionsProvider(buildProperties));
+        var analyzerDiags = await comp2.WithAnalyzers([analyzer], analyzerOptions).GetAnalyzerDiagnosticsAsync();
 
         return (updatedText, analyzerDiags, compilerDiags);
     }
 
-    private static async Task<(Document, List<CodeAction>)> GetCodeActionsAsync(AdhocWorkspace workspace,
-        string source, string targetDiagnosticId, CodeFixProvider provider, string? otherSource = null, DiagnosticAnalyzer? analyzer = null)
+    private static async Task<(Document, List<CodeAction>)> GetCodeActionsAsync(
+        AdhocWorkspace workspace,
+        string source,
+        string targetDiagnosticId,
+        CodeFixProvider provider,
+        string? otherSource = null,
+        DiagnosticAnalyzer? analyzer = null,
+        IReadOnlyDictionary<string, string>? buildProperties = null)
     {
         analyzer ??= new VerifiableGatekeeperAnalyzer();
         var refs = AppDomain.CurrentDomain.GetAssemblies()
@@ -67,7 +82,10 @@ public class CodeFixTests
         var doc = workspace.AddDocument(proj.Id, "Probe.cs", SourceText.From(source));
 
         var comp1 = (await doc.Project.GetCompilationAsync())!;
-        var withAnalyzers1 = comp1.WithAnalyzers([analyzer]);
+        var analyzerOptions = buildProperties is null
+            ? null
+            : new AnalyzerOptions(ImmutableArray<AdditionalText>.Empty, new TestConfigOptionsProvider(buildProperties));
+        var withAnalyzers1 = comp1.WithAnalyzers([analyzer], analyzerOptions);
         var diags1 = await withAnalyzers1.GetAllDiagnosticsAsync();
         var targetDiag = diags1.First(d => d.Id == targetDiagnosticId);
 
@@ -80,6 +98,29 @@ public class CodeFixTests
 
         await provider.RegisterCodeFixesAsync(ctx);
         return (doc, actions);
+    }
+
+    private sealed class TestConfigOptionsProvider(IReadOnlyDictionary<string, string> props) : AnalyzerConfigOptionsProvider
+    {
+        private readonly TestConfigOptions _global = new(props);
+        public override AnalyzerConfigOptions GlobalOptions => _global;
+        public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) => _global;
+        public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => TestConfigOptions.Empty;
+
+        private sealed class TestConfigOptions(IReadOnlyDictionary<string, string> props) : AnalyzerConfigOptions
+        {
+            public static readonly TestConfigOptions Empty = new(new Dictionary<string, string>());
+            public override bool TryGetValue(string key, out string value)
+            {
+                if (props.TryGetValue(key, out var found))
+                {
+                    value = found;
+                    return true;
+                }
+                value = string.Empty;
+                return false;
+            }
+        }
     }
 
     [Fact]
@@ -397,5 +438,48 @@ public class CodeFixTests
         Assert.Contains("Spec.EnsuresWhen<Output>(active, r => r.B > 0, \"Active outputs stay positive.\");", ensUpdated);
         Assert.Contains("Spec.EnsuresWhen<Output>(active, r => r.C > 0, \"Active outputs stay positive.\");", ensUpdated);
         Assert.Contains("Spec.EnsuresWhen<Output>(active, r => r.D > 0, \"Active outputs stay positive.\");", ensUpdated);
+    }
+
+    [Fact]
+    public async Task ScaffoldInboundPort_RewritesDirectInboundPortCallToPortWrapper()
+    {
+        const string source = """
+            using Verifiable.Contracts;
+
+            namespace BoundaryDemo;
+
+            [Verifiable]
+            public static class Ledger
+            {
+                [InboundPort]
+                public static int Open(int amount) => amount;
+            }
+
+            public static class LedgerPort
+            {
+                public static int Open(int amount) => amount;
+            }
+
+            public static class Shell
+            {
+                public static int CallDirect() => Ledger.Open(10);
+            }
+            """;
+
+        var buildProps = new Dictionary<string, string>
+        {
+            ["build_property.VerifiableEnforceInboundBoundary"] = "true"
+        };
+
+        var (updated, remaining, compileErrors) = await ApplyCodeFixAsync(
+            source,
+            "VER008",
+            new ScaffoldInboundPortCodeFixProvider(),
+            analyzer: new InboundBoundaryAnalyzer(),
+            buildProperties: buildProps);
+
+        Assert.Empty(compileErrors);
+        Assert.DoesNotContain(remaining, d => d.Id == "VER008");
+        Assert.Contains("LedgerPort.Open(10)", updated);
     }
 }

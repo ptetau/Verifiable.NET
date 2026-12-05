@@ -26,7 +26,7 @@ internal sealed record FixInfo(string Rule, string? Symbol, string File, int Lin
 /// </summary>
 internal static class FixCommand
 {
-    private static DiagnosticAnalyzer[] Analyzers() => [new VerifiableGatekeeperAnalyzer(), new SpecQualityAnalyzer()];
+    private static DiagnosticAnalyzer[] Analyzers() => [new VerifiableGatekeeperAnalyzer(), new SpecQualityAnalyzer(), new InboundBoundaryAnalyzer()];
 
     private static (AdhocWorkspace Workspace, Project Project, Dictionary<string, DocumentId> Docs) Build(CSharpCompilation compilation)
     {
