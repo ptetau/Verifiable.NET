@@ -44,6 +44,30 @@ public class TranslationValidationFloatProperties
 }
 
 /// <summary>
+/// The members of #199 for <c>double</c> and <c>float</c>: <c>Exp</c>, <c>Log</c>, <c>Log2</c>, <c>Log10</c>, <c>Pow</c>, <c>Cbrt</c>,
+/// <c>Hypot</c>, the trigonometric and hyperbolic functions, <c>Atan2</c> and <c>Round(x, digits[, mode])</c> are fresh values
+/// with facts every platform agrees on: the analyzer cannot prove the CLR's result, but must not prove it impossible.
+/// <c>CopySign</c>, <c>ScaleB</c>, <c>ILogB</c>, <c>MaxNumber</c>, <c>MinNumber</c>, <c>BitIncrement</c> and <c>BitDecrement</c> are exact:
+/// the analyzer must prove the CLR's result and refute any other. See <see cref="TvFloatOracle.Check"/>.
+/// </summary>
+public class TranslationValidationFloatMathProperties
+{
+    private const int Iterations = 12;
+
+    [Property(Iterations = Iterations, Seed = 7231, ShrinkLimit = 60)]
+    public Property DoubleMath_AnalyzerAgreesWithClr() => TvFloatProperty.Agrees("double", TvArith.Default, math: true);
+
+    [Property(Iterations = Iterations, Seed = 7232, ShrinkLimit = 60)]
+    public Property FloatMath_AnalyzerAgreesWithClr() => TvFloatProperty.Agrees("float", TvArith.Default, math: true);
+
+    [Property(Iterations = Iterations, Seed = 7233, ShrinkLimit = 60)]
+    public Property CheckedArithmeticDoubleMath_AnalyzerAgreesWithClr() => TvFloatProperty.Agrees("double", TvArith.Checked, math: true);
+
+    [Property(Iterations = Iterations, Seed = 7234, ShrinkLimit = 60)]
+    public Property UncheckedArithmeticFloatMath_AnalyzerAgreesWithClr() => TvFloatProperty.Agrees("float", TvArith.Unchecked, math: true);
+}
+
+/// <summary>
 /// The same for <c>System.Half</c> (#194): generated methods over NaN, the infinities, the zeros, 65504, the subnormals and
 /// ties, with <c>+ - * /</c>, unary <c>-</c> and <c>+</c>, <c>++</c>, <c>--</c>, <c>+=</c>, the comparisons, <c>Equals</c>,
 /// <c>CompareTo</c>, conversions from double, float, int and long (the overflow to infinity at 65520, the ties next to the

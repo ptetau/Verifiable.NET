@@ -140,18 +140,18 @@ internal static class TvFloatGenerators
     public static IGen<IReadOnlyList<FInput>> Inputs(int count) =>
         Input().ListOf().WithCount(count).Select(l => (IReadOnlyList<FInput>)l.ToList());
 
-    public static IGen<FProgram> Program(string t, TvArith arithmetic) =>
+    public static IGen<FProgram> Program(string t, TvArith arithmetic, bool math = false) =>
         from res in Gen.Choose(
             (Gen.Constant(FRes.Same), 5), (Gen.Constant(FRes.Bool), 3), (Gen.Constant(FRes.Int), 4), (Gen.Constant(FRes.Other), 2))
         from count in Gen.Int32().Between(0, 2)
-        from body in Body(t, res, count, ["x", "y"])
-        from result in ResultExpr(t, res, VarsOf(body))
+        from body in Body(t, res, count, ["x", "y"], math)
+        from result in ResultExpr(t, res, VarsOf(body), math)
         select new FProgram(t, arithmetic, body, res, result);
 
     private static string[] VarsOf(ImmutableArray<string> body) =>
         new[] { "x", "y" }.Concat(Enumerable.Range(0, body.Count(s => !s.StartsWith("if", StringComparison.Ordinal))).Select(n => $"v{n}")).ToArray();
 
-    private static IGen<ImmutableArray<string>> Body(string t, FRes res, int remaining, string[] vars)
+    private static IGen<ImmutableArray<string>> Body(string t, FRes res, int remaining, string[] vars, bool math)
     {
         if (remaining == 0)
         {
@@ -160,39 +160,49 @@ internal static class TvFloatGenerators
 
         var name = $"v{vars.Length - 2}";
         var decl =
-            from init in Expr(t, vars)
-            from rest in Body(t, res, remaining - 1, [.. vars, name])
+            from init in Expr(t, vars, math)
+            from rest in Body(t, res, remaining - 1, [.. vars, name], math)
             select rest.Insert(0, $"{t} {name} = {init};");
         var ifReturn =
-            from c in BoolExpr(t, vars, Expr(t, vars), 1)
-            from v in ResultExpr(t, res, vars)
-            from rest in Body(t, res, remaining - 1, vars)
+            from c in BoolExpr(t, vars, Expr(t, vars, math), 1)
+            from v in ResultExpr(t, res, vars, math)
+            from rest in Body(t, res, remaining - 1, vars, math)
             select rest.Insert(0, $"if ({c}) {{ return {v}; }}");
         return Gen.Choose((decl, 3), (ifReturn, 1));
     }
 
-    private static IGen<string> ResultExpr(string t, FRes res, string[] vars) =>
+    private static IGen<string> ResultExpr(string t, FRes res, string[] vars, bool math) =>
         res switch
         {
-            FRes.Same => Expr(t, vars),
-            FRes.Bool => BoolExpr(t, vars, Expr(t, vars), 1),
-            FRes.Int => IntExpr(t, vars),
-            _ => Expr(t, vars).Select(e => $"(({(t == "double" ? "float" : "double")})({e}))")
+            FRes.Same => Expr(t, vars, math),
+            FRes.Bool => BoolExpr(t, vars, Expr(t, vars, math), 1),
+            FRes.Int => IntExpr(t, vars, math),
+            _ => Expr(t, vars, math).Select(e => $"(({(t == "double" ? "float" : "double")})({e}))")
         };
 
-    private static IGen<string> IntExpr(string t, string[] vars)
+    private static IGen<string> IntExpr(string t, string[] vars, bool math)
     {
+        var mathClass = t == "double" ? "Math" : "MathF";
         var cast =
             from kind in Gen.Element(new[] { "checked", "unchecked" })
-            from e in Gen.Choose((Expr(t, vars), 2), (Gen.Element(vars), 2), (Gen.Element(vars).Select(v => $"({v} * 1e4)"), 1))
+            from e in Gen.Choose((Expr(t, vars, math), 2), (Gen.Element(vars), 2), (Gen.Element(vars).Select(v => $"({v} * 1e4)"), 1))
             select $"{kind}((int)({e}))";
-        return Gen.Choose(
+        var ints = new List<(IGen<string>, int)>
+        {
             (cast, 6),
             (Gen.Constant("i"), 1),
-            (from c in BoolExpr(t, vars, Expr(t, vars), 0)
+            (from c in BoolExpr(t, vars, Expr(t, vars, math), 0)
              from a in cast
              from e in cast
-             select $"({c} ? {a} : {e})", 2));
+             select $"({c} ? {a} : {e})", 2),
+        };
+        if (math)
+        {
+            // ILogB is exact: the exponent, int.MaxValue for NaN and the infinities, int.MinValue for zero.
+            ints.Add((from e in Expr(t, vars, math) select $"{mathClass}.ILogB({e})", 6));
+        }
+
+        return Gen.Choose(ints.ToArray());
     }
 
     private static string[] Literals(string t) =>
@@ -200,10 +210,8 @@ internal static class TvFloatGenerators
             ? ["double.NaN", "double.PositiveInfinity", "double.NegativeInfinity", "(-0.0)", "0.0", "1e308", "(-1e308)", "double.Epsilon", "0.1", "(1.0 / 3.0)", "1.0", "2.0", "(-3.0)", "0.5", "2.5", "(-2.5)", "1e300"]
             : ["float.NaN", "float.PositiveInfinity", "float.NegativeInfinity", "(-0.0f)", "0.0f", "3e38f", "(-3e38f)", "float.Epsilon", "0.1f", "(1f / 3f)", "1f", "2f", "(-3f)", "0.5f", "2.5f", "(-2.5f)", "16777216f"];
 
-    private static IGen<string> Expr(string t, string[] vars)
+    private static IGen<string> Expr(string t, string[] vars, bool math = false)
     {
-        var math = t == "double" ? "Math" : "MathF";
-        var other = t == "double" ? "float" : "double";
         var leaf = Gen.Choose(
             (Gen.Element(vars), 6),
             (Gen.Element(Literals(t)), 5),
@@ -211,7 +219,41 @@ internal static class TvFloatGenerators
             (Gen.Constant($"(({t})(i / 2))"), 1));
         return Gen.Recursive(
             leaf,
-            smaller => Gen.Choose(
+            smaller => Gen.Choose(BaseAlternatives(t, vars, smaller).Concat(Alternatives(t, smaller, math)).ToArray()),
+            maxDepth: 2);
+    }
+
+    /// <summary>The members #199 adds: fresh-valued (libm, Round with digits) and exact (CopySign, ScaleB, MaxNumber, MinNumber, BitIncrement, BitDecrement).</summary>
+    private static IEnumerable<(IGen<string>, int)> Alternatives(string t, IGen<string> smaller, bool math)
+    {
+        if (!math)
+        {
+            yield break;
+        }
+
+        var cls = t == "double" ? "Math" : "MathF";
+        yield return (from f in Gen.Element(FreshUnary) from a in smaller select $"{cls}.{f}({a})", 8);
+        yield return (from f in Gen.Element(FreshBinary) from a in smaller from b in smaller select $"{cls}.{f}({a}, {b})", 3);
+        yield return (from a in smaller from b in smaller select $"{t}.Hypot({a}, {b})", 1);
+        yield return (from a in smaller from d in Gen.Element(new[] { 1, 2, 3 }) select $"{cls}.Round({a}, {d})", 2);
+        yield return (from a in smaller from d in Gen.Element(new[] { 1, 2 }) from m in Gen.Element(RoundModes) select $"{cls}.Round({a}, {d}, MidpointRounding.{m})", 1);
+        yield return (from a in smaller from b in smaller select $"{cls}.CopySign({a}, {b})", 4);
+        yield return (from a in smaller select $"{cls}.ScaleB({a}, i)", 3);
+        yield return (from f in Gen.Element(new[] { "MaxNumber", "MinNumber" }) from a in smaller from b in smaller select $"{t}.{f}({a}, {b})", 3);
+        yield return (from f in Gen.Element(new[] { "BitIncrement", "BitDecrement" }) from a in smaller select $"{cls}.{f}({a})", 3);
+    }
+
+    private static readonly string[] FreshUnary = ["Exp", "Log", "Log2", "Log10", "Cbrt", "Sin", "Cos", "Tan", "Asin", "Acos", "Atan", "Sinh", "Cosh", "Tanh"];
+    private static readonly string[] FreshBinary = ["Pow", "Atan2"];
+    private static readonly string[] RoundModes = ["ToEven", "AwayFromZero", "ToZero", "ToNegativeInfinity", "ToPositiveInfinity"];
+
+    /// <summary>The members before #199.</summary>
+    private static IEnumerable<(IGen<string>, int)> BaseAlternatives(string t, string[] vars, IGen<string> smaller)
+    {
+        var math = t == "double" ? "Math" : "MathF";
+        var other = t == "double" ? "float" : "double";
+        return new (IGen<string>, int)[]
+        {
                 (from op in Gen.Element(Arith)
                  from l in smaller
                  from r in smaller
@@ -234,8 +276,8 @@ internal static class TvFloatGenerators
                  from l in smaller
                  from r in smaller
                  select t == "double" ? $"((double)(float)(({l}) {op} ({r})))" : $"((float)(({other})({l}) {op} ({other})({r})))", 1),
-                (smaller.Select(e => t == "double" ? $"((double)(float)Math.Sqrt({e}))" : $"((float)Math.Sqrt((double)({e})))"), 1)),
-            maxDepth: 2);
+                (smaller.Select(e => t == "double" ? $"((double)(float)Math.Sqrt({e}))" : $"((float)Math.Sqrt((double)({e})))"), 1),
+        };
     }
 
     private static IGen<string> BoolExpr(string t, string[] vars, IGen<string> operand, int depth)
@@ -384,6 +426,15 @@ internal static class TvFloatOracle
             _ => throw new InvalidOperationException()
         };
 
+    /// <summary>
+    /// Members whose result is a fresh value with facts (Sqrt of a variable, the libm functions, Round with digits): the
+    /// exact result cannot be proved, only that the CLR's result is possible. The exact members (CopySign, ScaleB, ILogB,
+    /// MaxNumber, MinNumber, BitIncrement, BitDecrement, Round with no digits) are proved exactly.
+    /// </summary>
+    private static readonly Regex FreshValued = new(
+        @"Sqrt|\.(Exp|Log|Log2|Log10|Cbrt|Sin|Cos|Tan|Asin|Acos|Atan|Atan2|Sinh|Cosh|Tanh|Pow|Hypot)\(|\.Round\(.*, [123][,)]",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
     private static readonly Regex UndecidedMethod = new(@"^VER103: Z3 returned Unknown for V\.M(?<i>\d+):", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private sealed record Case(FInput Input, FOutcome Run, FOutcome Probe)
@@ -501,7 +552,7 @@ internal static class TvFloatOracle
                 {
                     // Sqrt of a value that is not a constant is abstracted to what IEEE guarantees, so the exact result cannot be
                     // proved: that is a completeness gap, not a wrong verdict. Refuting the other results is still required.
-                    if (pinnedRefuted && !program.ToString().Contains("Sqrt", StringComparison.Ordinal))
+                    if (pinnedRefuted && !FreshValued.IsMatch(program.ToString()))
                         errors.Add($"{where}: the analyzer refuted the result the CLR returned.");
                     if (!wrongRefuted) errors.Add($"{where}: the analyzer did not refute any other result, but the CLR returned {c.Run}.");
                 }
@@ -519,10 +570,10 @@ internal static class TvFloatOracle
 
 internal static class TvFloatProperty
 {
-    public static Property Agrees(string t, TvArith arithmetic, int inputsPerProgram = 3)
+    public static Property Agrees(string t, TvArith arithmetic, int inputsPerProgram = 3, bool math = false)
     {
         var one =
-            from program in TvFloatGenerators.Program(t, arithmetic)
+            from program in TvFloatGenerators.Program(t, arithmetic, math)
             from inputs in TvFloatGenerators.Inputs(inputsPerProgram)
             select (program, inputs);
 

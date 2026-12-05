@@ -818,6 +818,7 @@ internal sealed partial class CfgSsaLowerer
             }
         }
 
+        term ??= TryLowerFloatMathMember(inv, method.Name, args, x, sort, returnType);
         if (term is null)
             return false;
         result = new SmtTypedTerm(term, returnType);
