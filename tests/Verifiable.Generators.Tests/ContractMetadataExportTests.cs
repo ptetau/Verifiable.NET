@@ -223,6 +223,40 @@ public class ContractMetadataExportTests
     }
 
     [Fact]
+    public void GhostLemmaPostconditions_AreExported_OtherVoidPostconditionsAreNot()
+    {
+        var (metadata, diags) = Run("""
+            using System.Diagnostics;
+            using Verifiable.Contracts;
+
+            namespace Lib;
+
+            [Verifiable]
+            public static class Facts
+            {
+                [Ghost, Conditional("VERIFIABLE_SPEC")]
+                public static void Positive(int n)
+                {
+                    Spec.Requires(n > 0, "n is positive.");
+                    Spec.Ensures(n * 2 > n, "Doubling grows it.");
+                }
+
+                public static void Check(int n)
+                {
+                    Spec.Requires(n > 0, "n is positive.");
+                    Spec.Ensures(n >= 1, "Not about a result.");
+                }
+            }
+            """);
+
+        // A [Ghost] lemma is called for its postconditions (#203); they mention no result.
+        Assert.Contains("VerifiableContractMetadata(\"M:Lib.Facts.Positive(System.Int32)\", \"Ensures\", \"n * 2 > n\", \"Doubling grows it.\"", metadata);
+        Assert.Contains("VerifiableContractMetadata(\"M:Lib.Facts.Check(System.Int32)\", \"Requires\"", metadata);
+        Assert.DoesNotContain("Not about a result.", metadata);
+        Assert.Empty(diags.Where(d => d.Severity == DiagnosticSeverity.Error));
+    }
+
+    [Fact]
     public void EachUnexportedPrecondition_GetsItsOwnMarker()
     {
         var (metadata, diags) = Run("""

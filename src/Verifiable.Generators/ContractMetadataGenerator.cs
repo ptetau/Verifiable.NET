@@ -493,6 +493,8 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
         var problemsBuilder = ImmutableArray.CreateBuilder<ExportProblem>();
         var order = 0;
         var isConstructor = method.MethodKind == MethodKind.Constructor;
+        // A [Ghost] lemma's postconditions are what calling it is for (#203): a static void method, so they mention no result.
+        var isLemma = isGhost && isVerifiable && method is { IsStatic: true, ReturnsVoid: true, MethodKind: MethodKind.Ordinary };
 
         if (!isVerifiable && !isGhost && !isPureAxiom)
         {
@@ -586,7 +588,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
                             TreeImplies(model, arg0, arg1!)));
                     }
                 }
-                else if (target.Name is "Ensures" or "EnsuresWhen" && (!method.ReturnsVoid || isConstructor))
+                else if (target.Name is "Ensures" or "EnsuresWhen" && (!method.ReturnsVoid || isConstructor || isLemma))
                 {
                     // A constructor's postconditions are about the object it built: `this` and the result (#116).
                     var predArg = isWhen ? arg1! : arg0;

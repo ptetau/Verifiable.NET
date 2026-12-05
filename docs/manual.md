@@ -289,6 +289,13 @@ public static long Balance(ImmutableArray<long> entries)
 
 **How it is proved.** Each distinct term gets its own function in Z3, defined by `sum(s, e) = 0` when `e <= s`, and otherwise `sum(s, e - 1) + term(e - 1)`. The definition is not a quantified axiom. At each place a sum is used, the analyzer states two steps of it (for `e` and for `e - 1`), or every step when both bounds are constants at most 64 apart. Z3 never unfolds a sum on its own, so there are no trigger loops and proofs stay fast. (Z3's recursive functions, `define-fun-rec`, were tried first. With a bounded length they unfolded sums hundreds of levels deep before finding one-step proofs, and the queries ran out of time.) One step is what a loop needs: from `total == Spec.Sum(0, i, ...)` it follows that `total + term(i) == Spec.Sum(0, i + 1, ...)`. An empty range is `0`, a range of one term is that term, and a short constant range is computed completely. A wrong total gives a `VER102` counterexample.
 
+**Laws of exact sums (#203).** When the sum adds exactly (`int` and `long` sums, and `decimal` sums whose terms can never make a partial sum round, such as `(decimal)xs[k]` of `int` items), the analyzer also states two facts that hold by induction:
+
+- the step at the start of the range, `sum(s, e) = term(s) + sum(s + 1, e)` when `s < e`, which a loop that counts down needs (`total == Spec.Sum(j, n, ...)` with `j--; total += term(j)`);
+- the split law, `a <= b <= c` implies `sum(a, c) == sum(a, b) + sum(b, c)`, for each two sums of the same term used in the method that share an end point (one ends where the other starts, or both start or both end at the same place).
+
+They are not stated for a `decimal` sum that may round: `decimal` `+` rounds each step, so it is not associative. On every runtime, `Spec.Sum(0, 3, ...)` of `[1e28, 0.5, 0.5]` is `1e28` (each `0.5` is rounded away), but `Spec.Sum(0, 1, ...) + Spec.Sum(1, 3, ...)` is `1e28 + 1`. For the same reason they will not be stated for floating-point sums. The `+` in `Spec.Sum(0, k, ...) + Spec.Sum(k, n, ...)` is ordinary C# arithmetic, checked for overflow like any other: to show it fits, bound the two sums, for example with a lemma ([Lemmas](#lemmas-ghost)).
+
 **Updated sequences.** When a method sums a sequence and also its update (`entries.Add(x)` in a ledger's `Post`), a frame lemma links the two sums: over any range they are equal unless the two sequences differ at some index in it. Then the sum over the new entries below the old length is the old sum, and one step adds the new entry:
 
 ```csharp
@@ -305,7 +312,7 @@ public static Ledger Post(Ledger ledger, long amount)
 
 The lemma is used for terms that read the sequence only at the index (`xs[k]`, `xs[k].Amount`).
 
-**What does not prove.** Facts that need induction over a range of unknown length are out of reach: `Spec.Sum(0, n, k => 1) == n`, `Spec.Sum(0, n, k => xs[k]) <= 100 * n`, splitting `[a, c)` into `[a, b)` and `[b, c)`, or taking the *first* term off. They fail with `VER102`, and the counterexample may hold only for the steps the analyzer stated, not for the real sum: read it as "not proved". Prove such a fact with a loop whose range grows at its end (`i` counts up from `start`, the invariant is about `Spec.Sum(start, i, ...)`), and keep the bounds you need in the invariant, as in the example. A loop that counts down, with an invariant about `Spec.Sum(i, end, ...)`, does not prove. Terms with multiplication of unknowns (`k => (long)k * k`) are nonlinear and often undecided (`VER103`).
+**What does not prove.** Other facts that need induction over a range of unknown length are out of reach on their own: `Spec.Sum(0, n, k => 1) == n`, `Spec.Sum(0, n, k => xs[k]) <= 100 * n`, and the split or first step of a `decimal` sum that may round. They fail with `VER102`, and the counterexample may hold only for the steps the analyzer stated, not for the real sum: read it as "not proved". Prove such a fact with a `[Ghost]` lemma ([Lemmas](#lemmas-ghost)), or with a loop whose invariant keeps the bounds you need, as in the example. Terms with multiplication of unknowns (`k => (long)k * k`) are nonlinear and often undecided (`VER103`).
 
 **Overflow.** At run time `Spec.Sum` returns the exact sum and throws `OverflowException` when that sum does not fit the result type. The partial sums never overflow on the way (`int` terms add up in a `long`, `long` terms in an `Int128`), so the order of the terms does not matter. The prover reads the sum as an exact integer (for `decimal`, see below) and checks, wherever `Spec.Sum` is evaluated, that it is within the range of the result type. That check is made in every arithmetic mode, also under `[UncheckedArithmetic]`, because `Spec.Sum` itself always checks, as `decimal` arithmetic does. If it fails, it is a `VER102` `Overflow`. Its result is never assumed to be in range, since that would make its own check pass by assumption. The term's own arithmetic is checked like the body of `Spec.ForAll`, for every `k` in the range.
 
@@ -318,6 +325,33 @@ The lemma is used for terms that read the sequence only at the index (`xs[k]`, `
 - The term is a single-expression lambda.
 - `Spec.Sum` may be nested in `Spec.ForAll`, `Spec.Exists` and another `Spec.Sum` (for prefix sums: `Spec.ForAll(0, n, j => prefix[j] == Spec.Sum(0, j, k => xs[k]))`), but not inside the lambda of a LINQ query such as `xs.All(...)` (`VER101`). A sum nested in another sum's term gets no unfolding steps, so facts about it rarely prove.
 - Under `[CheckedArithmetic]` (bit-vectors) the sum's value is a bit-vector and its overflow check uses a separate exact sum, twice as wide. Loops prove with widened terms (`k => (long)(k % 2)` in a `long` sum), which need no check; the check of a same-type sum (`int` terms of an `int` sum) does not prove there, because nothing links the running total to the exact sum. Use the integer model (the default) for those.
+
+### Lemmas (`[Ghost]`)
+
+A lemma is a fact proved once and used where it is needed: a `static void` method of a `[Verifiable]` type, marked `[Ghost, Conditional("VERIFIABLE_SPEC")]`, whose fact is its `Spec.Ensures` (#203). It is proved where it is declared, like any method. A recursive call to itself is the induction step, so a recursive lemma needs a `Spec.Decreases` (see [Recursion](#recursion)): without it the call would assume what it proves. Verified code calls it as a statement; the call must meet its preconditions (`VER102` otherwise), and after it the lemma's postconditions are assumed, on that path only. `[Conditional("VERIFIABLE_SPEC")]` makes the compiler remove each call, so a lemma costs nothing at run time.
+
+```csharp
+[Ghost, Conditional("VERIFIABLE_SPEC")]
+public static void Bounded(ImmutableArray<int> xs, int s, int e)
+{
+    Spec.Requires(!xs.IsDefault && 0 <= s && s <= e && e <= xs.Length && xs.All(x => x >= 0 && x <= 100), "Small items.");
+    Spec.Decreases(e - s, "The range gets shorter.");
+    Spec.Ensures(Spec.Sum(s, e, i => (long)xs[i]) >= 0 && Spec.Sum(s, e, i => (long)xs[i]) <= 100L * (e - s), "At most 100 a term.");
+    if (s < e) Bounded(xs, s, e - 1);   // the induction step
+}
+
+public static long Halves(ImmutableArray<int> xs, int k)
+{
+    Spec.Requires(!xs.IsDefault && 0 <= k && k <= xs.Length && xs.All(x => x >= 0 && x <= 100), "k inside.");
+    Spec.Ensures<long>(r => r == Spec.Sum(0, xs.Length, i => (long)xs[i]), "The total.");
+    Bounded(xs, 0, k);                  // so the + below cannot overflow
+    Bounded(xs, k, xs.Length);
+    return Spec.Sum(0, k, i => (long)xs[i]) + Spec.Sum(k, xs.Length, i => (long)xs[i]);   // the split law
+}
+```
+
+- Any other call of a `[Ghost]` member from code is `VER006`: a `[Ghost]` function (one that returns a value) only inside a contract, and a lemma without `[Conditional("VERIFIABLE_SPEC")]` not at all, since it would run proof-only code. A lemma may call other lemmas, and is checked for termination like any recursive method; a lemma whose preconditions can never hold is `VER105`.
+- A lemma outside a `[Verifiable]` type is not proved, so it is not a lemma: calling it is `VER006`. A lemma of another assembly built with `Verifiable.Generators` exports its preconditions and postconditions, and is used the same way.
 
 ---
 
@@ -343,7 +377,7 @@ public static class Orders
 }
 ```
 
-`Adapt` calls `Project` with `includeExtras: true`; the default is **not** a precondition on `Project`. Explicit callers can still pass `false`. The verifier can expand a supported, statically resolved helper with an expression body or a single return after leading `Spec.Requires` or `Spec.Ensures` statements. A generic helper, or a member of a generic type, is expanded for the type arguments of the call (#203): each instantiation gets its own SMT sorts (`Interval<int>` and `Interval<string>` are different datatypes), while what the code does with a value of a type parameter stays what was proved for every type argument. So equality on a value of a type parameter (`==` or `Equals` on a record with a `T` field, `Contains` on an `ImmutableArray<T>`) and `is null` on one are refused with VER101 (a `T` may be a class whose `Equals` is anything, even false for itself), and generic math (`T.Zero`, `a + b` with `INumber<T>`) is refused (VER006); calls through an unsealed virtual member stay refused. Each argument of an expanded helper is named once (a `define-fun`), so nested helpers (`H2(a, b) => H1(H1(b, a), H1(a, b))`) grow linearly instead of exponentially (#218). Recursive definitions are not expanded. Use `[Ghost]` for a helper intended only for specifications. A call inside a specification must still satisfy the helper's preconditions.
+`Adapt` calls `Project` with `includeExtras: true`; the default is **not** a precondition on `Project`. Explicit callers can still pass `false`. The verifier can expand a supported, statically resolved helper with an expression body or a single return after leading `Spec.Requires` or `Spec.Ensures` statements. A generic helper, or a member of a generic type, is expanded for the type arguments of the call (#203): each instantiation gets its own SMT sorts (`Interval<int>` and `Interval<string>` are different datatypes), while what the code does with a value of a type parameter stays what was proved for every type argument. So equality on a value of a type parameter (`==` or `Equals` on a record with a `T` field, `Contains` on an `ImmutableArray<T>`) and `is null` on one are refused with VER101 (a `T` may be a class whose `Equals` is anything, even false for itself), and generic math (`T.Zero`, `a + b` with `INumber<T>`) is refused (VER006); calls through an unsealed virtual member stay refused. Each argument of an expanded helper is named once (a `define-fun`), so nested helpers (`H2(a, b) => H1(H1(b, a), H1(a, b))`) grow linearly instead of exponentially (#218). Recursive definitions are not expanded. Use `[Ghost]` for a helper intended only for specifications (a `[Ghost]` `static void` method is a lemma, see [Lemmas](#lemmas-ghost)). A call inside a specification must still satisfy the helper's preconditions.
 
 Nullable expressions work in both the implementation and the contract. For `decimal? value`, `value >= 10m` is false when `value` is null, and `value ?? 0m` returns zero in that case. For a struct instance method, use a boolean postcondition such as `Spec.Ensures(Spec.Result<bool>() == (Left != 0 || Right != 0));` to avoid capturing `this` in a lambda.
 

@@ -29,8 +29,13 @@ internal sealed partial class CfgSsaLowerer
     /// <summary>The sum function made for each distinct term, by its definition.</summary>
     private readonly Dictionary<string, SumFunctionInfo> _sumFunctions = new(StringComparer.Ordinal);
 
-    /// <summary>A sum function: its declaration, its one-step definition over the parameter names, and its extra parameters.</summary>
-    private sealed record SumFunctionInfo(string Name, string Declaration, string Unfolding, string[] ParamNames, bool BvIndex);
+    /// <summary>
+    /// A sum function: its declaration, its one-step definition over the parameter names, and its extra parameters. When
+    /// it adds exactly (not a decimal sum that may round), <see cref="Countdown"/> is the step at the start of the range
+    /// (<c>f(s, e) = e &lt;= s ? 0 : term(s) + f(s + 1, e)</c>) and <see cref="Add"/> its addition, for the laws of #203.
+    /// </summary>
+    private sealed record SumFunctionInfo(string Name, string Declaration, string Unfolding, string[] ParamNames, bool BvIndex,
+        string Add, string? Countdown);
 
     /// <summary>
     /// Sum functions by the shape of their term with the sequences it reads taken out, each with those sequences. Two
@@ -140,6 +145,12 @@ internal sealed partial class CfgSsaLowerer
             EmitSumUnfolding(fn, startArg, endArg, args, loc);
             EmitSumCongruence(fn, startArg, endArg, args, loc);
             EmitSumCongruence(fn, startArg, previousEnd, args, loc);
+            // int, long and decimal sums that never round add exactly (#203); a sum that may round gets neither law.
+            if (!roundedDecimal)
+            {
+                EmitSumCountdown(fn, startArg, endArg, args, loc);
+                EmitSumSplitLaw(fn, startArg, endArg, args, loc);
+            }
         }
 
         if (!bv)
@@ -303,6 +314,8 @@ internal sealed partial class CfgSsaLowerer
             _ => ($"(_ bv0 {sort.Substring(10, sort.Length - 11)})", "bvadd"),
         };
         var termAtLast = $"(let (({idxVar} {previous})) {termAtIndex})";
+        var next = bvIndex ? $"(bvadd {SumStartParam} (_ bv1 32))" : $"(+ {SumStartParam} 1)";
+        var termAtFirst = $"(let (({idxVar} {SumStartParam})) {termAtIndex})";
         var paramDecls = string.Concat(extra.Select(p => $" ({p.Name} {p.Sort})"));
         var paramNames = string.Concat(extra.Select(p => " " + p.Name));
 
@@ -330,7 +343,12 @@ internal sealed partial class CfgSsaLowerer
                     $"(= ({name} {SumStartParam} {SumEndParam}{paramNames}) " +
                     $"(ite {empty} {zero} ({add} {prefix} {termAtLast})))";
             }
-            fn = new SumFunctionInfo(name, declaration, unfolding, extra.Select(p => p.Name).ToArray(), bvIndex);
+            // Exact addition (integers, bit-vectors that wrap, decimal terms that never round) is associative, so the sum
+            // can be unfolded from its start too. A decimal + that rounds is not: no countdown step (and no split law).
+            var countdown = roundedDecimal ? null :
+                $"(= ({name} {SumStartParam} {SumEndParam}{paramNames}) " +
+                $"(ite {empty} {zero} ({add} {termAtFirst} ({name} {next} {SumEndParam}{paramNames}))))";
+            fn = new SumFunctionInfo(name, declaration, unfolding, extra.Select(p => p.Name).ToArray(), bvIndex, add, countdown);
             _sumFunctions[key] = fn;
         }
 
@@ -390,6 +408,103 @@ internal sealed partial class CfgSsaLowerer
     }
 
     private const int MaxUnfoldedConstantRange = 64;
+
+    /// <summary>
+    /// The step at the start of the range for this call (#203): <c>f(s, e) = e &lt;= s ? 0 : term(s) + f(s + 1, e)</c>, the
+    /// fact a loop that counts down (<c>total == Spec.Sum(i, n, ...)</c> with <c>i--</c>) needs. It is true of an exact sum
+    /// by induction on the range (addition is associative), so it is a premise like the unfolding at the end.
+    /// </summary>
+    private void EmitSumCountdown(string function, string start, string end, string args, Location loc)
+    {
+        var fn = _sumFunctions.Values.First(f => f.Name == function);
+        if (fn.Countdown is null || _assertionBinders.Count > 0 ||
+            BoundNameToken.IsMatch(start) || BoundNameToken.IsMatch(end) || BoundNameToken.IsMatch(args))
+        {
+            return;
+        }
+
+        var argList = args.Length == 0 ? Array.Empty<string>() : args.Substring(1).Split(' ');
+        var bindings = string.Concat(fn.ParamNames.Select((p, i) => $" ({p} {argList[i]})"));
+        var instance = $"(let (({SumStartParam} {start}) ({SumEndParam} {end}){bindings}) {fn.Countdown})";
+        if (_emittedSumUnfoldings.Add(instance))
+        {
+            AddAssertion(instance, "SumUnfolding", "Spec.Sum, one step from the start of its range", loc);
+            if (_sumTermReads.TryGetValue(function, out var reads))
+            {
+                EmitSumTermElementRules(reads, start, loc);
+            }
+        }
+    }
+
+    /// <summary>The ground calls of each exactly-adding sum function, for the split law.</summary>
+    private readonly Dictionary<string, List<(string Start, string End, string Args)>> _sumSplitCalls = new(StringComparer.Ordinal);
+
+    /// <summary>At most this many earlier calls of one function are related to a new one by the split law.</summary>
+    private const int MaxSplitPartners = 12;
+
+    /// <summary>
+    /// The split law, <c>a &lt;= b &lt;= c</c> implies <c>f(a, c) == f(a, b) + f(b, c)</c>, for this call and each earlier
+    /// call of the same function (#203). It is true of an exact sum (int and long sums are exact integers, sums that wrap
+    /// are exact modulo 2^n, and a decimal sum that never rounds is an exact rational), by induction on <c>c - b</c>. It
+    /// is not stated for a decimal sum that may round, nor for floating-point sums: their addition is not associative.
+    /// Two calls fit together when they share an end point (one ends where the other starts, or both start or both
+    /// end at the same place); each case names at most one new sum, so the instances stay few and ground.
+    /// </summary>
+    private void EmitSumSplitLaw(string function, string start, string end, string args, Location loc)
+    {
+        var fn = _sumFunctions.Values.First(f => f.Name == function);
+        if (fn.Countdown is null || _inQuantifierDepth > 0 || _assertionBinders.Count > 0 ||
+            BoundNameToken.IsMatch(start) || BoundNameToken.IsMatch(end) || BoundNameToken.IsMatch(args))
+        {
+            return;
+        }
+
+        if (!_sumSplitCalls.TryGetValue(function, out var calls))
+        {
+            calls = new List<(string, string, string)>();
+            _sumSplitCalls[function] = calls;
+        }
+
+        if (calls.Any(c => c.Start == start && c.End == end && c.Args == args)) return;
+        string F(string s, string e) => $"({function} {s} {e}{args})";
+        string Le(string a, string b) => fn.BvIndex ? $"(bvsle {a} {b})" : $"(<= {a} {b})";
+        string Law(string a, string b, string c) => $"(= {F(a, c)} ({fn.Add} {F(a, b)} {F(b, c)}))";
+        foreach (var (s2, e2, _) in calls.Where(c => c.Args == args).Reverse().Take(MaxSplitPartners))
+        {
+            var cases = new[]
+            {
+                // [start, end) then [s2, e2): the whole [start, e2).
+                ($"(= {end} {s2})", Le(start, end), Le(s2, e2), Law(start, end, e2)),
+                ($"(= {e2} {start})", Le(s2, e2), Le(start, end), Law(s2, start, end)),
+                // The same start: the longer is the shorter and the rest.
+                ($"(= {start} {s2})", Le(start, end), Le(end, e2), Law(s2, end, e2)),
+                ($"(= {start} {s2})", Le(s2, e2), Le(e2, end), Law(start, e2, end)),
+                // The same end: the longer is the rest and the shorter.
+                ($"(= {end} {e2})", Le(s2, start), Le(start, end), Law(s2, start, e2)),
+                ($"(= {end} {e2})", Le(start, s2), Le(s2, e2), Law(start, s2, end)),
+            };
+            foreach (var (meet, first, second, law) in cases)
+            {
+                if (IsFalseEquality(meet)) continue;
+                var instance = $"(=> (and {meet} {first} {second}) {law})";
+                if (_emittedSumUnfoldings.Add(instance))
+                {
+                    AddAssertion(instance, "SumUnfolding", "Spec.Sum over a range split in two", loc);
+                }
+            }
+        }
+
+        calls.Add((start, end, args));
+    }
+
+    /// <summary>An equality of two different integer literals, which cannot hold.</summary>
+    private static bool IsFalseEquality(string equality)
+    {
+        var m = Regex.Match(equality, @"^\(= (\S+) (\S+)\)$", RegexOptions.CultureInvariant);
+        return m.Success && m.Groups[1].Value != m.Groups[2].Value &&
+               long.TryParse(m.Groups[1].Value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out _) &&
+               long.TryParse(m.Groups[2].Value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out _);
+    }
 
     /// <summary>
     /// The element reads made while the term of each Spec.Sum being lowered is lowered (see

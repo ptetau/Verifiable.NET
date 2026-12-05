@@ -4267,7 +4267,13 @@ internal sealed partial class CfgSsaLowerer
 
         if (method.ReturnsVoid)
         {
-            return new SmtTypedTerm("0", _compilation.GetSpecialType(SpecialType.System_Int32));
+            var none = new SmtTypedTerm("0", _compilation.GetSpecialType(SpecialType.System_Int32));
+            // A [Ghost] lemma changes nothing, and its postconditions were proved where it is declared (#203).
+            if (VerifiableSymbolHelpers.IsGhostLemma(method, strippedAtRunTime: false))
+            {
+                AssumeCalleeEnsures(method, specs, calleeEnv, null, calleeRequires, gamma, loc);
+            }
+            return none;
         }
 
         var retTerm = BindSsaValue("call_" + SmtTypeSystem.SymbolPart(method.Name),
@@ -4301,12 +4307,20 @@ internal sealed partial class CfgSsaLowerer
                 loc);
         }
 
+        AssumeCalleeEnsures(method, specs, calleeEnv, retTerm, calleeRequires, gamma, loc);
+        return retTerm;
+    }
+
+    /// <summary>Assumes the postconditions of a call (proved where the callee is declared), about its result <paramref name="retTerm"/>.</summary>
+    private void AssumeCalleeEnsures(IMethodSymbol method, MethodSpecs specs, BlockEnv calleeEnv, SmtTypedTerm? retTerm,
+        IReadOnlyList<string> calleeRequires, string gamma, Location loc)
+    {
         if (specs.Ensures.Count > 0)
         {
             calleeEnv.SpecResult = retTerm;
             foreach (var ens in specs.Ensures)
             {
-                if (ens.LambdaParam is not null)
+                if (ens.LambdaParam is not null && retTerm is not null)
                 {
                     calleeEnv.Vars[ens.LambdaParam] = retTerm;
                 }
@@ -4344,8 +4358,6 @@ internal sealed partial class CfgSsaLowerer
                 }
             }
         }
-
-        return retTerm;
     }
 
     /// <summary>

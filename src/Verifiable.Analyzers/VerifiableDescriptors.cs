@@ -526,6 +526,10 @@ internal static class VerifiableDescriptors
                 $"The numeric type `{subject}` cannot be used in a `[Verifiable]` cage: the prover has no model of it.",
                 "`BigInteger` is a library struct whose operators would otherwise be read as plain integer arithmetic, so a proof about it could be wrong.",
                 "Use `int`, `long`, `uint`, `ulong`, `nint`, `nuint`, `Int128`, `UInt128` or `decimal` in verified code, and convert at an `[Unverifiable]` boundary."),
+            "VER006_GhostCall" => (
+                $"`{subject}` is a `[Ghost]` member, so verified code may use it only inside a contract, or call it as a lemma.",
+                "A `[Ghost]` member exists for proofs. A lemma call is removed from the compiled code, so it costs nothing and cannot fail at run time; any other call would run proof-only code.",
+                "Use it inside `Spec.Requires`, `Spec.Ensures` or `Spec.LoopInvariant`, or make it a lemma: a `static void` method of a `[Verifiable]` type marked `[Ghost, Conditional(\"VERIFIABLE_SPEC\")]`, whose fact is its `Spec.Ensures`."),
             "VER006_Delegate" => (
                 "Invoking an opaque delegate crosses out of the verified closed world.",
                 "Z3 cannot know what arbitrary side effects or return values an unanalyzed delegate might produce.",

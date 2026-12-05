@@ -902,7 +902,9 @@ internal sealed class CrossAssemblyContractCache
 
             // A constructor's postconditions are about the object it built, which is also its result (#116).
             var isConstructor = method.MethodKind == MethodKind.Constructor;
-            if (kind == "Ensures" && method.ReturnsVoid && !isConstructor)
+            // A [Ghost] lemma's postconditions mention no result (#203).
+            var isLemma = method.ReturnsVoid && VerifiableSymbolHelpers.IsGhostLemma(method, strippedAtRunTime: false);
+            if (kind == "Ensures" && method.ReturnsVoid && !isConstructor && !isLemma)
             {
                 return false;
             }
@@ -923,7 +925,7 @@ internal sealed class CrossAssemblyContractCache
                 parameters.Add($"{p.Type.ToDisplayString(StubTypeFormat)} {EscapeIdentifier(p.Name)}");
             }
 
-            if (kind == "Ensures")
+            if (kind == "Ensures" && !isLemma)
             {
                 parameters.Add($"{(isConstructor ? method.ContainingType : method.ReturnType).ToDisplayString(StubTypeFormat)} {ResultPlaceholder}");
             }

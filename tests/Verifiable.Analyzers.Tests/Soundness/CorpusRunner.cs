@@ -585,6 +585,24 @@ internal static class CorpusRunner
             return visited;
         }
 
+        /// <summary>
+        /// Drops <c>[Conditional("VERIFIABLE_SPEC")]</c> from the program's own methods, so a call to a <c>[Ghost]</c> lemma
+        /// stays in the run (#203): a run that relies on a lemma then enters it, and is set aside when the analyzer rejected
+        /// the lemma, as for any other callee; and the lemma's preconditions are checked at the call.
+        /// </summary>
+        public override SyntaxNode? VisitAttributeList(AttributeListSyntax node)
+        {
+            var visited = (AttributeListSyntax)base.VisitAttributeList(node)!;
+            var kept = visited.Attributes.Where(a => !IsSpecConditional(a)).ToList();
+            if (kept.Count == visited.Attributes.Count) return visited;
+            return kept.Count == 0 ? null : visited.WithAttributes(SeparatedList(kept));
+        }
+
+        private static bool IsSpecConditional(AttributeSyntax attribute) =>
+            attribute.Name.ToString().Replace(" ", "") is "Conditional" or "ConditionalAttribute" or "System.Diagnostics.Conditional"
+                or "System.Diagnostics.ConditionalAttribute" or "global::System.Diagnostics.Conditional" &&
+            attribute.ArgumentList?.Arguments is [{ Expression: LiteralExpressionSyntax { Token.ValueText: "VERIFIABLE_SPEC" } }];
+
         private static bool IsSpecResult(InvocationExpressionSyntax inv) =>
             inv.Expression is MemberAccessExpressionSyntax { Name: GenericNameSyntax { Identifier.Text: "Result" } } access &&
             access.Expression.ToString().Replace(" ", "") is "Spec" or "Verifiable.Contracts.Spec" or "global::Verifiable.Contracts.Spec";

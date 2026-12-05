@@ -12,7 +12,7 @@ Small C# programs written to catch the analyzer out. `SoundnessCorpusTests` runs
 
 The analyzers run in a long-lived child process (`dotnet Verifiable.Analyzers.Tests.dll --corpus-worker`, see `AnalysisWorkerClient`), not in the test host. A stack overflow, a hang (120 s limit) or runaway memory (6 GB working set) kills only that process: the program is reported as `Fatal` with its name, and the next program gets a fresh worker, so the other results of the run survive. On Linux the worker gets a 256 MB stack (`ulimit -s`), so deep but finite recursion in an analyzer succeeds instead of failing; macOS caps `ulimit -s` at 64 MB and Windows keeps the default stack, so such a program is reported as `Fatal` there. Each analysis costs a JSON round trip but no process start after the first.
 
-At run time, postconditions see each parameter's value on entry, as the analyzer does. Recursion deeper than 2,000 calls counts as broken (it may never return), so runaway recursion fails one test instead of crashing the test run.
+At run time, postconditions see each parameter's value on entry, as the analyzer does. The program's own `[Conditional("VERIFIABLE_SPEC")]` attributes are dropped, so calls to `[Ghost]` lemmas run: a run that relies on a rejected lemma is set aside like any other run through a rejected method. Recursion deeper than 2,000 calls counts as broken (it may never return), so runaway recursion fails one test instead of crashing the test run.
 
 ## Directives
 
