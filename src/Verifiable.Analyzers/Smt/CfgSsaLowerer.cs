@@ -2716,8 +2716,9 @@ internal sealed partial class CfgSsaLowerer
 
             case IBinaryPatternOperation bp:
                 var left = LowerPatternOp(subject, bp.LeftPattern, gamma, env, emitObligations, inlineDepth);
-                var right = LowerPatternOp(subject, bp.RightPattern, gamma, env, emitObligations, inlineDepth);
                 var op = bp.OperatorKind == BinaryOperatorKind.And ? "and" : "or";
+                // The right side is evaluated only when the left one has not decided the match.
+                var right = LowerGuardedPattern(subject, bp.RightPattern, op == "and" ? left.Term : $"(not {left.Term})", gamma, env, emitObligations, inlineDepth);
                 return new SmtTypedTerm($"({op} {left.Term} {right.Term})", boolType);
 
             case IRelationalPatternOperation rp:
@@ -2753,6 +2754,9 @@ internal sealed partial class CfgSsaLowerer
 
             case IDiscardPatternOperation:
                 return new SmtTypedTerm("true", boolType);
+
+            case IListPatternOperation lp:
+                return LowerListPattern(subject, lp, gamma, env, emitObligations, inlineDepth);
 
             default:
                 // Unmodelled pattern kinds (list, slice, ITuple, ...) must never be assumed to match.
@@ -2822,6 +2826,13 @@ internal sealed partial class CfgSsaLowerer
             clauses.Add($"(not (= {subject.Term} {subjectNull}))");
         }
 
+        // `x is Derived { ... }` and `x is Derived(...)` first test the runtime type: only the subject's own type is
+        // modelled (LowerTypeTest refuses any other), so the pattern is never read as if every value had the type.
+        if (recPat.MatchedType is { } matchedType && !SymbolEqualityComparer.Default.Equals(StructuralModel.UnwrapNullable(matchedType), target.Type))
+        {
+            clauses.Add(LowerTypeTest(subject, matchedType, recPat));
+        }
+
         if (recPat.DeclaredSymbol is ILocalSymbol locSym)
         {
             env.Vars[locSym] = target;
@@ -2829,27 +2840,7 @@ internal sealed partial class CfgSsaLowerer
 
         if (!recPat.DeconstructionSubpatterns.IsDefaultOrEmpty)
         {
-            // A positional pattern is modelled only on tuples: it matches when every element matches its subpattern.
-            // A Deconstruct method (records, user types) is user code and is not modelled: reject, never assume a match.
-            var positionalReason = recPat.DeconstructSymbol is not null || target.Type is not INamedTypeSymbol targetNamed
-                ? StructuralModel.PositionalTupleOnlyReason
-                : _structure.Classify(targetNamed).PositionalMatch.Reason;
-            SmtCompositeInfo? tupComp = null;
-            if (positionalReason is null && (!_types.TryGetComposite(target.Type, out tupComp) || tupComp!.Fields.Count != recPat.DeconstructionSubpatterns.Length))
-            {
-                positionalReason = StructuralModel.PositionalTupleOnlyReason;
-            }
-            if (positionalReason is not null)
-            {
-                throw new ContractLoweringException($"Unsupported positional pattern '{recPat.Syntax}': {positionalReason}");
-            }
-
-            for (var i = 0; i < recPat.DeconstructionSubpatterns.Length; i++)
-            {
-                var field = tupComp!.Fields[i];
-                var elemTerm = new SmtTypedTerm($"({field.AccessorName} {target.Term})", field.Type);
-                clauses.Add(LowerPatternOp(elemTerm, recPat.DeconstructionSubpatterns[i], gamma, env, emitObligations, inlineDepth).Term);
-            }
+            clauses.AddRange(LowerPositionalSubpatterns(target, recPat, clauses, gamma, env, emitObligations, inlineDepth));
         }
 
         if (!recPat.PropertySubpatterns.IsDefaultOrEmpty && target.Type is INamedTypeSymbol propertySubject &&
@@ -2873,7 +2864,7 @@ internal sealed partial class CfgSsaLowerer
             }
 
             var memberTerm = ResolveMemberAccess(target, memberName, emitObligations, inlineDepth, gamma);
-            var subPat = LowerPatternOp(memberTerm, sub.Pattern, gamma, env, emitObligations, inlineDepth);
+            var subPat = LowerGuardedPattern(memberTerm, sub.Pattern, AllOf(clauses), gamma, env, emitObligations, inlineDepth);
             clauses.Add(subPat.Term);
         }
 
@@ -2884,6 +2875,75 @@ internal sealed partial class CfgSsaLowerer
             _ => $"(and {string.Join(" ", clauses)})"
         };
         return new SmtTypedTerm(combined, boolType);
+    }
+
+    /// <summary>
+    /// The clauses of a positional pattern <c>x is (p1, p2)</c> on a value the null test has already admitted. A tuple's
+    /// items are matched in order. A record's compiler-written <c>Deconstruct</c> (#203) is the one the compiler calls:
+    /// each subpattern matches the member named like its out parameter, as <c>var (a, b) = x</c> reads it, behind the
+    /// same gate (a hand-written, extension or framework <c>Deconstruct</c> is code the model does not follow, so it is
+    /// refused). A null record never matches: the compiler tests for null before it calls <c>Deconstruct</c>.
+    /// </summary>
+    private List<string> LowerPositionalSubpatterns(SmtTypedTerm target, IRecursivePatternOperation recPat, IReadOnlyList<string> earlier,
+        string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
+    {
+        var subpatterns = recPat.DeconstructionSubpatterns;
+        var parts = new SmtTypedTerm[subpatterns.Length];
+        if (target.Type is not INamedTypeSymbol targetNamed)
+        {
+            throw new ContractLoweringException($"Unsupported positional pattern '{recPat.Syntax}': {StructuralModel.PositionalTupleOnlyReason}");
+        }
+
+        if (recPat.DeconstructSymbol is null)
+        {
+            // A tuple (or ITuple, which is refused): its items in order.
+            var reason = targetNamed.IsTupleType ? _structure.Classify(targetNamed).PositionalMatch.Reason : StructuralModel.PositionalTupleOnlyReason;
+            if (reason is null && (!_types.TryGetComposite(target.Type, out var tupComp) || tupComp!.Fields.Count != subpatterns.Length))
+            {
+                reason = StructuralModel.PositionalTupleOnlyReason;
+            }
+            if (reason is not null)
+            {
+                throw new ContractLoweringException($"Unsupported positional pattern '{recPat.Syntax}': {reason}");
+            }
+            _types.TryGetComposite(target.Type, out var tuple);
+            for (var i = 0; i < parts.Length; i++)
+            {
+                parts[i] = new SmtTypedTerm($"({tuple!.Fields[i].AccessorName} {target.Term})", tuple.Fields[i].Type);
+            }
+        }
+        else
+        {
+            // The call site's part: the Deconstruct the compiler chose is the record's own, with one out parameter per
+            // subpattern; the type's part is the verdict, shared with deconstruction.
+            if (recPat.DeconstructSymbol is not IMethodSymbol deconstruct || !_structure.IsCompilerDeconstruct(deconstruct) ||
+                deconstruct.Parameters.Length != parts.Length || !deconstruct.Parameters.All(p => p.RefKind == RefKind.Out))
+            {
+                var declaring = (recPat.DeconstructSymbol as IMethodSymbol)?.ContainingType ?? targetNamed;
+                throw new ContractLoweringException($"Unsupported positional pattern '{recPat.Syntax}': it {StructuralModel.NotModelledDeconstruct(declaring)}");
+            }
+            if (_structure.Classify(targetNamed).PositionalMatch.Reason is { } verdictReason)
+            {
+                throw new ContractLoweringException($"Unsupported positional pattern '{recPat.Syntax}': it {verdictReason}");
+            }
+            var record = _types.TryGetComposite(target.Type, out var rc) ? rc! : throw new ContractLoweringException(
+                $"Unsupported positional pattern '{recPat.Syntax}': it {StructuralModel.NotModelledDeconstruct(deconstruct.ContainingType)}");
+            for (var i = 0; i < parts.Length; i++)
+            {
+                // Each out parameter is the member of the same name, never the field at the same position.
+                var name = deconstruct.Parameters[i].Name;
+                var field = record.Fields.FirstOrDefault(f => f.Name == name) ?? throw new ContractLoweringException(
+                    $"Unsupported positional pattern '{recPat.Syntax}': it reads '{target.Type.Name}.{name}', which is not a stored field, so its value is not known here.");
+                parts[i] = new SmtTypedTerm($"({field.AccessorName} {target.Term})", field.Type);
+            }
+        }
+
+        var clauses = new List<string>();
+        for (var i = 0; i < parts.Length; i++)
+        {
+            clauses.Add(LowerGuardedPattern(parts[i], subpatterns[i], AllOf(earlier.Concat(clauses).ToList()), gamma, env, emitObligations, inlineDepth).Term);
+        }
+        return clauses;
     }
 
     private SmtTypedTerm LowerPropertyReference(
@@ -6369,6 +6429,12 @@ internal sealed partial class CfgSsaLowerer
                             break;
                         case IDeclarationPatternOperation { DeclaredSymbol: ILocalSymbol declared }:
                             set.Add(declared);
+                            break;
+                        case IRecursivePatternOperation { DeclaredSymbol: ILocalSymbol recursiveDeclared }:
+                            set.Add(recursiveDeclared);
+                            break;
+                        case IListPatternOperation { DeclaredSymbol: ILocalSymbol listDeclared }:
+                            set.Add(listDeclared);
                             break;
                     }
                 }

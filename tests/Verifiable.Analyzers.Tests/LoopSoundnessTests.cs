@@ -896,7 +896,7 @@ public class LoopSoundnessTests
     }
 
     [Fact]
-    public async Task PositionalPatternOnARecord_IsRejectedNotAssumedToMatch()
+    public async Task PositionalPatternOnARecord_MissingCaseIsRefuted()
     {
         var result = await AnalyzeAsync("""
             public readonly record struct Pt(int X, int Y);
@@ -913,7 +913,8 @@ public class LoopSoundnessTests
             #pragma warning restore CS8509
             }
             """);
-        AssertRefuted(result, "VER101");
+        // #203: the record's own Deconstruct is modelled, so X == 0 is found to match neither arm.
+        Assert.True(result.Any(d => d.Id == "VER102" && Msg(d).Contains("SwitchExpressionException")), string.Join("\n", result.Select(d => $"{d.Id}: {Msg(d)}")));
     }
 
     // ---- foreach over a sequence hands out its items ----

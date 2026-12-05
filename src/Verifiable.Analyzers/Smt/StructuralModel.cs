@@ -104,7 +104,7 @@ internal sealed class StructuralVerdict
     /// <summary>A property subpattern: read from a stored field of a modelled composite.</summary>
     public OperationVerdict PropertyMatch => _propertyMatch ??= _model.ComputePropertyMatch(Type);
 
-    /// <summary>A positional pattern <c>x is (a, b)</c>: modelled only on tuples; a record's <c>Deconstruct</c> is not run by a pattern (B3 may change that).</summary>
+    /// <summary>A positional pattern <c>x is (a, b)</c>: a tuple's items, or a record's own compiler-written <c>Deconstruct</c> (as <see cref="Deconstruct"/>).</summary>
     public OperationVerdict PositionalMatch => _positionalMatch ??= _model.ComputePositionalMatch(Type);
 
     /// <summary><c>x is T</c> where the subject has the static type <see cref="Type"/> itself.</summary>
@@ -528,7 +528,7 @@ internal sealed class StructuralModel
 
     // ----- Patterns and deconstruction -------------------------------------------------------------------------------
 
-    /// <summary>The refusal text for a positional pattern on anything but a tuple (the lowerer prefixes the pattern).</summary>
+    /// <summary>The refusal text for a positional pattern on something with no <c>Deconstruct</c> and no tuple (the lowerer prefixes the pattern).</summary>
     internal const string PositionalTupleOnlyReason = "only tuple patterns are supported.";
 
     /// <summary>
@@ -600,10 +600,15 @@ internal sealed class StructuralModel
             ? OperationVerdict.Refused($"Member of '{type.Name}' cannot be read in a property pattern: its type is unknown.")
             : OperationVerdict.Modelled;
 
+    /// <summary>
+    /// A positional pattern <c>x is (a, b)</c>: a tuple's items, or what the record's compiler-written <c>Deconstruct</c>
+    /// gives (#203), behind the same gate as deconstruction. Which <c>Deconstruct</c> the compiler bound is the call site's
+    /// to check, as for <c>var (a, b) = x</c>.
+    /// </summary>
     internal OperationVerdict ComputePositionalMatch(INamedTypeSymbol type) =>
-        type.IsTupleType && _types.TryGetComposite(type, out _)
-            ? OperationVerdict.Modelled
-            : OperationVerdict.Refused(PositionalTupleOnlyReason);
+        type.IsTupleType
+            ? (_types.TryGetComposite(type, out _) ? OperationVerdict.Modelled : OperationVerdict.Refused(PositionalTupleOnlyReason))
+            : Classify(type).Deconstruct;
 
     /// <summary>
     /// <c>x is T</c> where the subject has the static type <paramref name="type"/>. A value of the subject's own type is

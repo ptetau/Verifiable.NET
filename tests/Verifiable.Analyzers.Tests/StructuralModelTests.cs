@@ -49,12 +49,10 @@ public class StructuralModelTests
         string Member = "A")
     {
         /// <summary>
-        /// The cell for <paramref name="op"/>. A positional pattern is modelled on tuples only, so on every shape that can be
-        /// written as one (it has a <c>Deconstruct</c>) it is refused, and on every other shape it does not compile.
+        /// The cell for <paramref name="op"/>. A positional pattern calls the same <c>Deconstruct</c> as
+        /// <c>var (p, q) = x</c> (#203), so it is modelled, refused or not compiled exactly where deconstruction is.
         /// </summary>
-        public Cell Cell(Op op) => op == Op.PositionalMatch
-            ? (Expected[(int)Op.Deconstruct].E2E == NotApplicable ? No : Refused("only tuple patterns are supported"))
-            : Expected[(int)op];
+        public Cell Cell(Op op) => op == Op.PositionalMatch ? Expected[(int)Op.Deconstruct] : Expected[(int)op];
     }
 
     private static Cell Yes => new(Ok);
@@ -408,7 +406,7 @@ public class StructuralModelTests
     }
 
     [Fact]
-    public void Classify_ReportsPositionalPatternsAsTupleOnly()
+    public void Classify_ReportsPositionalPatternsAsDeconstruction()
     {
         var compilation = Compile(Shapes[0], Program(Shapes[0], Op.Construct));
         var model = new StructuralModel(compilation, new SmtTypeSystem(useBitVec: false));
@@ -420,7 +418,8 @@ public class StructuralModelTests
 
         var record = compilation.GetTypeByMetadataName("Sample.R")!;
         model.Types.GetSort(record);
-        Assert.Contains("only tuple patterns", model.Classify(record).PositionalMatch.Reason);
+        Assert.True(model.Classify(record).PositionalMatch.IsModelled);
+        Assert.Equal(model.Classify(record).Deconstruct, model.Classify(record).PositionalMatch);
     }
 
     [Fact]
@@ -441,8 +440,9 @@ public class StructuralModelTests
     }
 
     [Fact]
-    public async Task PositionalPatternOnARecord_IsRefused()
+    public async Task PositionalPatternOnARecord_ReadsItsDeconstruct()
     {
+        // #203: the pattern calls the record's own Deconstruct, so it is modelled as `var (p, q) = r` is.
         var diags = await AnalyzerTestHarness.AnalyzeAsync("""
             using Verifiable.Contracts;
             namespace Sample;
@@ -450,10 +450,10 @@ public class StructuralModelTests
             [Verifiable]
             public static class X
             {
-                public static bool M(R r) { Spec.Requires(r != null); return r is (1, _); }
+                public static bool M(R r) { Spec.Requires(r != null); Spec.Ensures<bool>(b => b == (r.A == 1)); return r is (1, _); }
             }
             """, new VerifiableSmtAnalyzer());
-        Assert.Contains(diags, d => d.Id == "VER101" && d.GetMessage().Contains("only tuple patterns are supported"));
+        Assert.DoesNotContain(diags, d => d.Id.StartsWith("VER", StringComparison.Ordinal) && d.Severity == DiagnosticSeverity.Error);
     }
 
     private static readonly string LibDeconstruct = """
@@ -499,6 +499,26 @@ public class StructuralModelTests
             public static int First(H h) { Spec.Requires(h != null); var (p, q) = h; return p; }
             """);
         Assert.Contains(diags, d => d.Id == "VER101" && d.GetMessage().Contains(OwnDeconstruct));
+        var pattern = await AnalyzeWithLibDeconstruct("""
+            public static bool First(H h) { Spec.Requires(h != null); return h is (1, _); }
+            """);
+        Assert.Contains(pattern, d => d.Id == "VER101" && d.GetMessage().Contains(OwnDeconstruct));
+    }
+
+    [Fact]
+    public async Task ForeignRecordPositionalPattern_ReadsEachPartByName()
+    {
+        // #203: R(int B, int A) of a [Verifiable] library: the pattern's first part is B.
+        var proved = await AnalyzeWithLibDeconstruct("""
+            public static bool First(R r) { Spec.Requires(r != null); Spec.Ensures<bool>(x => x == (r.B == 1)); return r is (1, _); }
+            public static bool Second(S s) { Spec.Ensures<bool>(x => x == (s.B > 0)); return s is (_, > 0); }
+            """);
+        Assert.DoesNotContain(proved, d => d.Id.StartsWith("VER", StringComparison.Ordinal) && d.Severity == DiagnosticSeverity.Error);
+
+        var wrong = await AnalyzeWithLibDeconstruct("""
+            public static bool First(R r) { Spec.Requires(r != null); Spec.Ensures<bool>(x => x == (r.A == 1)); return r is (1, _); }
+            """);
+        Assert.Contains(wrong, d => d.Id == "VER102");
     }
 
     [Fact]
