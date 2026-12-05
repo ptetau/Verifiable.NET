@@ -18,8 +18,10 @@ internal static class TvCollGenerators
     private static readonly TvCollKind[] AllKinds = [TvCollKind.Array, TvCollKind.List, TvCollKind.Dict, TvCollKind.Set];
     private static readonly TvCollKind[] Indexable = [TvCollKind.Array, TvCollKind.List, TvCollKind.Dict];
     private static readonly TvCollKind[] Queryable = [TvCollKind.Array, TvCollKind.List];
-    private static readonly TvCollKind[] Searchable = [TvCollKind.Dict, TvCollKind.Set];
-    private static readonly TvCollKind[] CanBeEmpty = [TvCollKind.Array, TvCollKind.List];
+    private static readonly TvCollKind[] Searchable = [TvCollKind.Array, TvCollKind.List, TvCollKind.Dict, TvCollKind.Set];
+    private static readonly TvCollKind[] CanBeEmpty = [TvCollKind.Array, TvCollKind.List, TvCollKind.Dict, TvCollKind.Set];
+    private static readonly string[] SetAlgebra = ["Union", "Intersect", "Except", "SymmetricExcept"];
+    private static readonly string[] SetComparisons = ["IsSubsetOf", "IsSupersetOf", "IsProperSubsetOf", "IsProperSupersetOf", "Overlaps", "SetEquals"];
     private static readonly TvCollKind[] BoxKinds = [TvCollKind.List, TvCollKind.Dict, TvCollKind.Set];
     private static readonly string[] CmpOps = ["<", "<=", ">", ">=", "==", "!="];
     private static readonly string[] MapOps = ["+", "-", "*"];
@@ -27,18 +29,20 @@ internal static class TvCollGenerators
     /// <summary>A refusal the analyzer must keep: a member it does not model, or a comparer.</summary>
     private static readonly string[] Refused =
     [
-        "ImmutableList.Create<int>(1, 2).IndexOf(2)",
+        "ImmutableList.Create<int>(1, 2).IndexOf(2, 0, 2, EqualityComparer<int>.Default)",
         "((ImmutableHashSet<int>)[1, 2]).Count",
-        "(ImmutableDictionary<int, int>.Empty.IsEmpty ? 1 : 0)",
+        "(ImmutableDictionary<int, int>.Empty.ContainsValue(1) ? 1 : 0)",
         "(new BoxA(ImmutableArray<int>.Empty) == new BoxA(ImmutableArray<int>.Empty) ? 1 : 0)",
-        "ImmutableList<int>.Empty.Add(3).Reverse().Count",
+        "ImmutableList<int>.Empty.Add(3).Reverse(0, 1).Count",
         "ImmutableList<int>.Empty.Add(3).Sort().Count",
         "ImmutableHashSet.Create<int>(EqualityComparer<int>.Default, 1).Count",
         "ImmutableDictionary<int, int>.Empty.Add(1, 2).Keys.Count()",
         "ImmutableArray.Create<int>(3, 1).Sort().Length",
-        "(ImmutableList.Create<int>(1, 2).Contains(2) ? 1 : 0)",
-        "ImmutableList.Create<int>(1, 2).Remove(2).Count",
-        "(ImmutableArray.Create<int>(1).Contains(1) ? 1 : 0)",
+        "(ImmutableList.Create<int>(1, 2).BinarySearch(2) >= 0 ? 1 : 0)",
+        "ImmutableList.Create<int>(1, 2).Remove(2, EqualityComparer<int>.Default).Count",
+        "(ImmutableArray.Create<int>(1).Contains(1, EqualityComparer<int>.Default) ? 1 : 0)",
+        "ImmutableArray.Create<int>(1, 2).RemoveRange(ImmutableArray.Create<int>(2)).Length",
+        "ImmutableList.Create<int>(1, 2).InsertRange(0, ImmutableList.Create<int>(3)).Count",
         "ImmutableHashSet<int>.Empty.Add(1).Count(v => v > 0)",
     ];
 
@@ -147,10 +151,36 @@ internal static class TvCollGenerators
                 TvCollKind.Array or TvCollKind.List => new[]
                 {
                     (Op("Add", Leaf(s)), 3), (Op("SetItem", Idx(s), Leaf(s)), 3), (Op("RemoveAt", Idx(s)), 3),
-                    (Op("Insert", Idx(s), Leaf(s)), 3)
+                    (Op("Insert", Idx(s), Leaf(s)), 3),
+                    // #202: removal, ranges, Clear, concatenation and the conversions between the two kinds.
+                    (Op("Remove", Leaf(s)), 2), (Op("RemoveRange", Idx(s), Idx(s)), 2),
+                    (Op(k == TvCollKind.Array ? "Slice" : "GetRange", Idx(s), Idx(s)), 2), (Op("Clear"), 1),
+                    (from src in CollOf(k, s, depth - 1)
+                     from itemsKind in Gen.Element(Queryable)
+                     from items in CollOf(itemsKind, s, depth - 1)
+                     select (TvColl)new TvCollAddRange(k, src, items), 2),
+                    (from srcKind in Gen.Element(Queryable)
+                     from src in CollOf(srcKind, s, depth - 1)
+                     from viaCreateRange in Gen.Boolean()
+                     select (TvColl)new TvCollConvert(k, src, viaCreateRange), 2)
                 },
-                TvCollKind.Dict => new[] { (Op("Add", Idx(s), Leaf(s)), 4), (Op("SetItem", Idx(s), Leaf(s)), 3), (Op("Remove", Idx(s)), 2) },
-                _ => new[] { (Op("Add", Leaf(s)), 4), (Op("Remove", Leaf(s)), 3) }
+                TvCollKind.Dict => new[]
+                {
+                    (Op("Add", Idx(s), Leaf(s)), 4), (Op("SetItem", Idx(s), Leaf(s)), 3), (Op("Remove", Idx(s)), 2), (Op("Clear"), 1),
+                    (from src in CollOf(k, s, depth - 1) from other in CollOf(k, s, depth - 1) select (TvColl)new TvCollBulk(k, src, "SetItems", other), 2),
+                    (from src in CollOf(k, s, depth - 1)
+                     from keysKind in Gen.Element(new[] { TvCollKind.Array, TvCollKind.List, TvCollKind.Set })
+                     from keys in CollOf(keysKind, s, depth - 1)
+                     select (TvColl)new TvCollBulk(k, src, "RemoveRange", keys), 2)
+                },
+                _ => new[]
+                {
+                    (Op("Add", Leaf(s)), 4), (Op("Remove", Leaf(s)), 3), (Op("Clear"), 1),
+                    (from src in CollOf(k, s, depth - 1)
+                     from op in Gen.Element(SetAlgebra)
+                     from other in CollOf(k, s, depth - 1)
+                     select (TvColl)new TvCollBulk(k, src, op, other), 3)
+                }
             };
             options.AddRange(ops);
             options.Add((
@@ -187,17 +217,34 @@ internal static class TvCollGenerators
              from k in Gen.Choose((Gen.Int32().Between(0, 3).Select(v => (TvExpr)new TvLit(v)), 4), (Gen.Element(new[] { "x", "y" }).Select(v => (TvExpr)new TvVar(v)), 2))
              select new TvLinqStep("Select", op, k), 4));
 
+    /// <summary>A step that moves indexes (#202): it may only come before Where and Distinct.</summary>
+    private static IGen<TvLinqStep> Move(Scope s) =>
+        Gen.Choose(
+            (from k in Leaf(s) select new TvLinqStep("Take", "value", k), 2),
+            (from k in Leaf(s) select new TvLinqStep("Skip", "value", k), 2),
+            (Gen.Constant(new TvLinqStep("Reverse", "none", new TvLit(0))), 1),
+            (from k in Leaf(s) select new TvLinqStep("Append", "value", k), 1),
+            (from k in Leaf(s) select new TvLinqStep("Prepend", "value", k), 1));
+
+    private static readonly string[] IntTerminals =
+        ["Count", "Count", "First", "Last", "Single", "FirstOrDefault", "LastOrDefault", "SingleOrDefault", "ElementAt", "ElementAtOrDefault", "Min", "Max", "Sum"];
+
     private static IGen<TvQuery> Query(Scope s, int depth, bool wantInt) =>
         from kind in Gen.Element(Queryable)
         from src in CollOf(kind, s, Math.Max(depth - 1, 0))
+        from nMoves in Gen.Int32().Between(0, 1)
+        from moves in Move(s).ListOf().WithCount(nMoves)
         from nSteps in Gen.Int32().Between(0, 2)
-        from steps in Gen.Choose((Pred(s), 3), (Map(s), 2)).ListOf().WithCount(nSteps)
+        from steps in Gen.Choose((Pred(s), 3), (Map(s), 2), (Gen.Constant(new TvLinqStep("Distinct", "none", new TvLit(0))), 1)).ListOf().WithCount(nSteps)
+        let filtered = steps.Any(st => st.Name is "Where" or "Distinct")
         from terminal in wantInt
-            ? Gen.Element(new[] { "Count" })
+            ? Gen.Element(IntTerminals.Where(t => !filtered || t is not ("ElementAt" or "ElementAtOrDefault")).ToArray())
             : Gen.Element(new[] { "Any", "All" })
-        from withPred in terminal == "All" ? Gen.Constant(true) : Gen.Boolean()
+        from withPred in terminal == "All" ? Gen.Constant(true) : terminal is "Min" or "Max" or "Sum" or "ElementAt" or "ElementAtOrDefault" ? Gen.Constant(false) : Gen.Boolean()
         from pred in Pred(s)
-        select new TvQuery(src, steps.ToImmutableArray(), terminal, withPred ? pred : null);
+        from index in Idx(s)
+        select new TvQuery(src, moves.Concat(steps).ToImmutableArray(), terminal, withPred ? pred : null,
+            terminal is "ElementAt" or "ElementAtOrDefault" ? index : null);
 
     private static IGen<TvExpr> Int(Scope s, int depth)
     {
@@ -206,7 +253,25 @@ internal static class TvCollGenerators
             (Leaf(s), 4),
             (from k in Gen.Element(AllKinds) from c in CollOf(k, s, depth) select (TvExpr)new TvCollSize(c), 3),
             (from k in Gen.Element(Indexable) from c in CollOf(k, s, depth) from i in Idx(s) select (TvExpr)new TvCollIndex(c, i), 4),
-            (Query(s, depth, true).Select(q => (TvExpr)new TvQueryInt(q)), 3)
+            (Query(s, depth, true).Select(q => (TvExpr)new TvQueryInt(q)), 3),
+            (from k in Gen.Element(Queryable)
+             from c in CollOf(k, s, depth)
+             from op in Gen.Element(new[] { "IndexOf", "LastIndexOf" })
+             from i in Leaf(s)
+             select (TvExpr)new TvCollSearch(c, op, i), 2),
+            (from c in CollOf(TvCollKind.Dict, s, depth)
+             from k in Idx(s)
+             from n in Gen.Int32().Between(0, 999999)
+             select (TvExpr)new TvDictTryGet(c, k, $"t{n}"), 2),
+            (from queue in Gen.Boolean()
+             from n in Gen.Int32().Between(0, 3)
+             from pushes in Gen.Choose((Leaf(s).Select(e => (TvExpr?)e), 3), (Gen.Constant((TvExpr?)null), 2)).ListOf().WithCount(n)
+             from readEmpty in Gen.Boolean()
+             select (TvExpr)new TvStackQueue(queue, pushes.ToImmutableArray(), readEmpty), 1),
+            (from n in Gen.Int32().Between(0, 3)
+             from steps in (from add in Gen.Choose((Gen.Constant(true), 3), (Gen.Constant(false), 1)) from item in Leaf(s) select (add, item)).ListOf().WithCount(n)
+             from terminal in Gen.Element(new[] { "Min", "Max", "Count" })
+             select (TvExpr)new TvSortedSet(steps.ToImmutableArray(), terminal), 1)
         };
         if (depth > 0)
         {
@@ -243,6 +308,10 @@ internal static class TvCollGenerators
             (from k in Gen.Element(CanBeEmpty) from c in CollOf(k, s, depth) select (TvBool)new TvCollIsEmpty(c), 2),
             (from k in Gen.Element(Searchable) from c in CollOf(k, s, depth) from i in Idx(s) select (TvBool)new TvCollContains(c, i), 3),
             (Query(s, depth, false).Select(q => (TvBool)new TvQueryBool(q)), 3),
+            (from a in CollOf(TvCollKind.Set, s, depth)
+             from op in Gen.Element(SetComparisons)
+             from b in CollOf(TvCollKind.Set, s, depth)
+             select (TvBool)new TvSetCompare(a, op, b), 2),
             // Collections compare by reference. Built apart they are different objects, even when they hold the same items.
             (from k in Gen.Element(BoxKinds)
              from op in Gen.Element(new[] { "==", "!=" })

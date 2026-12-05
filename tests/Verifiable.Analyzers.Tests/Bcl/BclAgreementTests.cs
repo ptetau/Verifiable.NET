@@ -175,7 +175,9 @@ public class BclAgreementTests
         Assert.True(problems.Count == 0, string.Join("\n", problems));
         // Not vacuous.
         Assert.True(modelled >= 400, $"only {modelled} modelled entries");
-        Assert.True(opaque >= 20, $"only {opaque} opaque entries");
+        // #201 and #202 turned opaque members into modelled ones, so the floor is lower than it was; it only guards against an
+        // empty check.
+        Assert.True(opaque >= 10, $"only {opaque} opaque entries");
     }
 
     [Fact]
