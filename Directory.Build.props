@@ -10,7 +10,7 @@
     <Deterministic>true</Deterministic>
     <Authors>Verifiable.NET Contributors</Authors>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <RepositoryUrl>https://github.com/ptetau/csharpest</RepositoryUrl>
+    <RepositoryUrl>https://github.com/ptetau/Verifiable.NET</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <VersionPrefix>0.5.0</VersionPrefix>
   </PropertyGroup>
