@@ -16,7 +16,7 @@ This file is generated from the manifest (`src/Verifiable.Analyzers/Bcl/BclManif
 VERIFIABLE_UPDATE_SNAPSHOTS=1 dotnet test tests/Verifiable.Analyzers.Tests -c Release --filter FullyQualifiedName~BclDocsTests
 ```
 
-The manifest lists 1283 members.
+The manifest lists 1326 members.
 
 ## System
 
@@ -26,6 +26,8 @@ The manifest lists 1283 members.
 | --- | --- | --- | --- |
 | `Equals(bool)` <!-- M:System.Boolean.Equals(System.Boolean) --> | code and specifications | nothing | none |
 | `FalseString` <!-- F:System.Boolean.FalseString --> | code only | nothing | none |
+| `ToString()` <!-- M:System.Boolean.ToString --> | code and specifications | nothing | none |
+| `ToString(IFormatProvider)` <!-- M:System.Boolean.ToString(System.IFormatProvider) --> | code and specifications | nothing | The provider must be CultureInfo.InvariantCulture and any format specifier must be a constant supported by the model |
 | `TrueString` <!-- F:System.Boolean.TrueString --> | code only | nothing | none |
 | `TryParse(string, out bool)` <!-- M:System.Boolean.TryParse(System.String,System.Boolean@) --> | code only | nothing | The out argument must be a local variable or discard |
 | `new Boolean()` <!-- M:System.Boolean.#ctor --> | code and specifications | nothing | none |
@@ -35,8 +37,9 @@ The manifest lists 1283 members.
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
 | `Equals(byte)` <!-- M:System.Byte.Equals(System.Byte) --> | code and specifications | nothing | none |
-| `TryParse(string, IFormatProvider, out byte)` <!-- M:System.Byte.TryParse(System.String,System.IFormatProvider,System.Byte@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer, and the out argument a local variable or discard |
-| `TryParse(string, NumberStyles, IFormatProvider, out byte)` <!-- M:System.Byte.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.Byte@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer, and the out argument a local variable or discard |
+| `ToString(IFormatProvider)` <!-- M:System.Byte.ToString(System.IFormatProvider) --> | code and specifications | nothing | The provider must be CultureInfo.InvariantCulture and any format specifier must be a constant supported by the model |
+| `TryParse(string, IFormatProvider, out byte)` <!-- M:System.Byte.TryParse(System.String,System.IFormatProvider,System.Byte@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer (or NumberStyles.Number for decimal), a DateTimeStyles/TimeSpanStyles None, and the out argument a local variable or discard |
+| `TryParse(string, NumberStyles, IFormatProvider, out byte)` <!-- M:System.Byte.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.Byte@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer (or NumberStyles.Number for decimal), a DateTimeStyles/TimeSpanStyles None, and the out argument a local variable or discard |
 | `new Byte()` <!-- M:System.Byte.#ctor --> | code and specifications | nothing | none |
 
 ### Char
@@ -83,6 +86,11 @@ The manifest lists 1283 members.
 | `MinValue` <!-- P:System.DateOnly.MinValue --> | code and specifications | nothing | none |
 | `Month` <!-- P:System.DateOnly.Month --> | code and specifications | nothing | none |
 | `ToDateTime(TimeOnly)` <!-- M:System.DateOnly.ToDateTime(System.TimeOnly) --> | code and specifications | nothing | none |
+| `ToString(IFormatProvider)` <!-- M:System.DateOnly.ToString(System.IFormatProvider) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture and any format specifier must be a constant supported by the model |
+| `ToString(string, IFormatProvider)` <!-- M:System.DateOnly.ToString(System.String,System.IFormatProvider) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture and any format specifier must be a constant supported by the model |
+| `TryParse(string, IFormatProvider, DateTimeStyles, out DateOnly)` <!-- M:System.DateOnly.TryParse(System.String,System.IFormatProvider,System.Globalization.DateTimeStyles,System.DateOnly@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer (or NumberStyles.Number for decimal), a DateTimeStyles/TimeSpanStyles None, and the out argument a local variable or discard |
+| `TryParse(string, IFormatProvider, out DateOnly)` <!-- M:System.DateOnly.TryParse(System.String,System.IFormatProvider,System.DateOnly@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer (or NumberStyles.Number for decimal), a DateTimeStyles/TimeSpanStyles None, and the out argument a local variable or discard |
+| `TryParseExact(string, string, IFormatProvider, DateTimeStyles, out DateOnly)` <!-- M:System.DateOnly.TryParseExact(System.String,System.String,System.IFormatProvider,System.Globalization.DateTimeStyles,System.DateOnly@) --> | code only | nothing | The format must be a supported constant specifier, the provider CultureInfo.InvariantCulture, the style None, and the out argument a local variable or discard |
 | `Year` <!-- P:System.DateOnly.Year --> | code and specifications | nothing | none |
 | `new DateOnly()` <!-- M:System.DateOnly.#ctor --> | code and specifications | nothing | none |
 | `new DateOnly(int, int, int)` <!-- M:System.DateOnly.#ctor(System.Int32,System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the call's requirements must hold | none |
@@ -129,6 +137,9 @@ The manifest lists 1283 members.
 | `Subtract(TimeSpan)` <!-- M:System.DateTime.Subtract(System.TimeSpan) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `Ticks` <!-- P:System.DateTime.Ticks --> | code and specifications | nothing | none |
 | `TimeOfDay` <!-- P:System.DateTime.TimeOfDay --> | code and specifications | nothing | none |
+| `ToString(string, IFormatProvider)` <!-- M:System.DateTime.ToString(System.String,System.IFormatProvider) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture and any format specifier must be a constant supported by the model |
+| `TryParse(string, IFormatProvider, DateTimeStyles, out DateTime)` <!-- M:System.DateTime.TryParse(System.String,System.IFormatProvider,System.Globalization.DateTimeStyles,System.DateTime@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, the style DateTimeStyles.NoCurrentDateDefault \| DateTimeStyles.AdjustToUniversal \| DateTimeStyles.AssumeUniversal, and the out argument a local variable or discard |
+| `TryParseExact(string, string, IFormatProvider, DateTimeStyles, out DateTime)` <!-- M:System.DateTime.TryParseExact(System.String,System.String,System.IFormatProvider,System.Globalization.DateTimeStyles,System.DateTime@) --> | code only | nothing | The format must be a supported constant specifier, the provider CultureInfo.InvariantCulture, the style None, and the out argument a local variable or discard |
 | `UnixEpoch` <!-- F:System.DateTime.UnixEpoch --> | code and specifications | nothing | none |
 | `Year` <!-- P:System.DateTime.Year --> | code and specifications | nothing | none |
 | `new DateTime()` <!-- M:System.DateTime.#ctor --> | code and specifications | nothing | none |
@@ -182,8 +193,10 @@ The manifest lists 1283 members.
 | `Subtract(TimeSpan)` <!-- M:System.DateTimeOffset.Subtract(System.TimeSpan) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `Ticks` <!-- P:System.DateTimeOffset.Ticks --> | code and specifications | nothing | none |
 | `ToOffset(TimeSpan)` <!-- M:System.DateTimeOffset.ToOffset(System.TimeSpan) --> | code and specifications | `ArgumentException`: the offset must be a whole number of minutes<br>`ArgumentOutOfRangeException`: the call's requirements must hold<br>`ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `ToString(string, IFormatProvider)` <!-- M:System.DateTimeOffset.ToString(System.String,System.IFormatProvider) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture and any format specifier must be a constant supported by the model |
 | `ToUnixTimeMilliseconds()` <!-- M:System.DateTimeOffset.ToUnixTimeMilliseconds --> | code and specifications | nothing | none |
 | `ToUnixTimeSeconds()` <!-- M:System.DateTimeOffset.ToUnixTimeSeconds --> | code and specifications | nothing | none |
+| `TryParseExact(string, string, IFormatProvider, DateTimeStyles, out DateTimeOffset)` <!-- M:System.DateTimeOffset.TryParseExact(System.String,System.String,System.IFormatProvider,System.Globalization.DateTimeStyles,System.DateTimeOffset@) --> | code only | nothing | The format must be a supported constant specifier, the provider CultureInfo.InvariantCulture, the style None, and the out argument a local variable or discard |
 | `UnixEpoch` <!-- F:System.DateTimeOffset.UnixEpoch --> | code and specifications | nothing | none |
 | `UtcDateTime` <!-- P:System.DateTimeOffset.UtcDateTime --> | code and specifications | nothing | none |
 | `UtcTicks` <!-- P:System.DateTimeOffset.UtcTicks --> | code and specifications | nothing | none |
@@ -222,7 +235,11 @@ The manifest lists 1283 members.
 | `Round(decimal, int, MidpointRounding)` <!-- M:System.Decimal.Round(System.Decimal,System.Int32,System.MidpointRounding) --> | code and specifications | `ArgumentOutOfRangeException`: refused otherwise: the analyzer accepts only arguments that cannot throw this<br>`ArgumentException`: refused otherwise: the analyzer accepts only arguments that cannot throw this | The digits (0..28) and the MidpointRounding mode must be constants |
 | `Sign(decimal)` <!-- M:System.Decimal.Sign(System.Decimal) --> | code and specifications | nothing | none |
 | `Subtract(decimal, decimal)` <!-- M:System.Decimal.Subtract(System.Decimal,System.Decimal) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
+| `ToString(IFormatProvider)` <!-- M:System.Decimal.ToString(System.IFormatProvider) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture and any format specifier must be a constant supported by the model |
+| `ToString(string, IFormatProvider)` <!-- M:System.Decimal.ToString(System.String,System.IFormatProvider) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture and any format specifier must be a constant supported by the model |
 | `Truncate(decimal)` <!-- M:System.Decimal.Truncate(System.Decimal) --> | code and specifications | nothing | none |
+| `TryParse(string, IFormatProvider, out decimal)` <!-- M:System.Decimal.TryParse(System.String,System.IFormatProvider,System.Decimal@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer (or NumberStyles.Number for decimal), a DateTimeStyles/TimeSpanStyles None, and the out argument a local variable or discard |
+| `TryParse(string, NumberStyles, IFormatProvider, out decimal)` <!-- M:System.Decimal.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.Decimal@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer (or NumberStyles.Number for decimal), a DateTimeStyles/TimeSpanStyles None, and the out argument a local variable or discard |
 | `explicit operator byte(decimal)` <!-- M:System.Decimal.op_Explicit(System.Decimal)~System.Byte --> | code and specifications | `OverflowException`: the result must fit in its type | none |
 | `explicit operator char(decimal)` <!-- M:System.Decimal.op_Explicit(System.Decimal)~System.Char --> | code and specifications | `OverflowException`: the result must fit in its type | none |
 | `explicit operator decimal(double)` <!-- M:System.Decimal.op_Explicit(System.Double)~System.Decimal --> | code and specifications | `OverflowException`: the result must fit in its type | none |
@@ -328,6 +345,11 @@ The manifest lists 1283 members.
 | --- | --- | --- | --- |
 | `Empty` <!-- F:System.Guid.Empty --> | code and specifications | nothing | none |
 | `Equals(Guid)` <!-- M:System.Guid.Equals(System.Guid) --> | code and specifications | nothing | none |
+| `ToString()` <!-- M:System.Guid.ToString --> | code only | nothing | none |
+| `ToString(string)` <!-- M:System.Guid.ToString(System.String) --> | code only | nothing | The format specifier must be a constant "D", "N", "B" or "P" |
+| `TryParse(string, IFormatProvider, out Guid)` <!-- M:System.Guid.TryParse(System.String,System.IFormatProvider,System.Guid@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer (or NumberStyles.Number for decimal), a DateTimeStyles/TimeSpanStyles None, and the out argument a local variable or discard |
+| `TryParse(string, out Guid)` <!-- M:System.Guid.TryParse(System.String,System.Guid@) --> | code only | nothing | The out argument must be a local variable or discard |
+| `TryParseExact(string, string, out Guid)` <!-- M:System.Guid.TryParseExact(System.String,System.String,System.Guid@) --> | code only | nothing | The format must be a constant "D", "N", "B", "P" or "X", and the out argument a local variable or discard |
 | `new Guid()` <!-- M:System.Guid.#ctor --> | code and specifications | nothing | none |
 | `operator !=(Guid, Guid)` <!-- M:System.Guid.op_Inequality(System.Guid,System.Guid) --> | code and specifications | nothing | none |
 | `operator <(Guid, Guid)` <!-- M:System.Guid.op_LessThan(System.Guid,System.Guid) --> | code and specifications | nothing | none |
@@ -430,6 +452,7 @@ The manifest lists 1283 members.
 | `MinValue` <!-- P:System.Int128.MinValue --> | code and specifications | nothing | none |
 | `NegativeOne` <!-- P:System.Int128.NegativeOne --> | code and specifications | nothing | none |
 | `One` <!-- P:System.Int128.One --> | code and specifications | nothing | none |
+| `ToString(IFormatProvider)` <!-- M:System.Int128.ToString(System.IFormatProvider) --> | code and specifications | nothing | The provider must be CultureInfo.InvariantCulture and any format specifier must be a constant supported by the model |
 | `Zero` <!-- P:System.Int128.Zero --> | code and specifications | nothing | none |
 | `checked explicit operator Int128(double)` <!-- M:System.Int128.op_CheckedExplicit(System.Double)~System.Int128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
 | `checked explicit operator Int128(float)` <!-- M:System.Int128.op_CheckedExplicit(System.Single)~System.Int128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
@@ -505,8 +528,9 @@ The manifest lists 1283 members.
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
 | `Equals(short)` <!-- M:System.Int16.Equals(System.Int16) --> | code and specifications | nothing | none |
-| `TryParse(string, IFormatProvider, out short)` <!-- M:System.Int16.TryParse(System.String,System.IFormatProvider,System.Int16@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer, and the out argument a local variable or discard |
-| `TryParse(string, NumberStyles, IFormatProvider, out short)` <!-- M:System.Int16.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.Int16@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer, and the out argument a local variable or discard |
+| `ToString(IFormatProvider)` <!-- M:System.Int16.ToString(System.IFormatProvider) --> | code and specifications | nothing | The provider must be CultureInfo.InvariantCulture and any format specifier must be a constant supported by the model |
+| `TryParse(string, IFormatProvider, out short)` <!-- M:System.Int16.TryParse(System.String,System.IFormatProvider,System.Int16@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer (or NumberStyles.Number for decimal), a DateTimeStyles/TimeSpanStyles None, and the out argument a local variable or discard |
+| `TryParse(string, NumberStyles, IFormatProvider, out short)` <!-- M:System.Int16.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.Int16@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer (or NumberStyles.Number for decimal), a DateTimeStyles/TimeSpanStyles None, and the out argument a local variable or discard |
 | `new Int16()` <!-- M:System.Int16.#ctor --> | code and specifications | nothing | none |
 
 ### Int32
@@ -530,9 +554,10 @@ The manifest lists 1283 members.
 | `RotateLeft(int, int)` <!-- M:System.Int32.RotateLeft(System.Int32,System.Int32) --> | code and specifications | nothing | none |
 | `RotateRight(int, int)` <!-- M:System.Int32.RotateRight(System.Int32,System.Int32) --> | code and specifications | nothing | none |
 | `Sign(int)` <!-- M:System.Int32.Sign(System.Int32) --> | code and specifications | nothing | none |
+| `ToString(IFormatProvider)` <!-- M:System.Int32.ToString(System.IFormatProvider) --> | code and specifications | nothing | The provider must be CultureInfo.InvariantCulture and any format specifier must be a constant supported by the model |
 | `TrailingZeroCount(int)` <!-- M:System.Int32.TrailingZeroCount(System.Int32) --> | code and specifications | nothing | none |
-| `TryParse(string, IFormatProvider, out int)` <!-- M:System.Int32.TryParse(System.String,System.IFormatProvider,System.Int32@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer, and the out argument a local variable or discard |
-| `TryParse(string, NumberStyles, IFormatProvider, out int)` <!-- M:System.Int32.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.Int32@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer, and the out argument a local variable or discard |
+| `TryParse(string, IFormatProvider, out int)` <!-- M:System.Int32.TryParse(System.String,System.IFormatProvider,System.Int32@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer (or NumberStyles.Number for decimal), a DateTimeStyles/TimeSpanStyles None, and the out argument a local variable or discard |
+| `TryParse(string, NumberStyles, IFormatProvider, out int)` <!-- M:System.Int32.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.Int32@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer (or NumberStyles.Number for decimal), a DateTimeStyles/TimeSpanStyles None, and the out argument a local variable or discard |
 | `new Int32()` <!-- M:System.Int32.#ctor --> | code and specifications | nothing | none |
 
 ### Int64
@@ -556,9 +581,10 @@ The manifest lists 1283 members.
 | `RotateLeft(long, int)` <!-- M:System.Int64.RotateLeft(System.Int64,System.Int32) --> | code and specifications | nothing | none |
 | `RotateRight(long, int)` <!-- M:System.Int64.RotateRight(System.Int64,System.Int32) --> | code and specifications | nothing | none |
 | `Sign(long)` <!-- M:System.Int64.Sign(System.Int64) --> | code and specifications | nothing | none |
+| `ToString(IFormatProvider)` <!-- M:System.Int64.ToString(System.IFormatProvider) --> | code and specifications | nothing | The provider must be CultureInfo.InvariantCulture and any format specifier must be a constant supported by the model |
 | `TrailingZeroCount(long)` <!-- M:System.Int64.TrailingZeroCount(System.Int64) --> | code and specifications | nothing | none |
-| `TryParse(string, IFormatProvider, out long)` <!-- M:System.Int64.TryParse(System.String,System.IFormatProvider,System.Int64@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer, and the out argument a local variable or discard |
-| `TryParse(string, NumberStyles, IFormatProvider, out long)` <!-- M:System.Int64.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.Int64@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer, and the out argument a local variable or discard |
+| `TryParse(string, IFormatProvider, out long)` <!-- M:System.Int64.TryParse(System.String,System.IFormatProvider,System.Int64@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer (or NumberStyles.Number for decimal), a DateTimeStyles/TimeSpanStyles None, and the out argument a local variable or discard |
+| `TryParse(string, NumberStyles, IFormatProvider, out long)` <!-- M:System.Int64.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.Int64@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer (or NumberStyles.Number for decimal), a DateTimeStyles/TimeSpanStyles None, and the out argument a local variable or discard |
 | `new Int64()` <!-- M:System.Int64.#ctor --> | code and specifications | nothing | none |
 
 ### IntPtr
@@ -579,6 +605,7 @@ The manifest lists 1283 members.
 | `RotateLeft(nint, int)` <!-- M:System.IntPtr.RotateLeft(System.IntPtr,System.Int32) --> | code and specifications | nothing | none |
 | `RotateRight(nint, int)` <!-- M:System.IntPtr.RotateRight(System.IntPtr,System.Int32) --> | code and specifications | nothing | none |
 | `Size` <!-- P:System.IntPtr.Size --> | code and specifications | nothing | none |
+| `ToString(IFormatProvider)` <!-- M:System.IntPtr.ToString(System.IFormatProvider) --> | code and specifications | nothing | The provider must be CultureInfo.InvariantCulture and any format specifier must be a constant supported by the model |
 | `TrailingZeroCount(nint)` <!-- M:System.IntPtr.TrailingZeroCount(System.IntPtr) --> | code and specifications | nothing | none |
 
 ### Math
@@ -792,8 +819,9 @@ The manifest lists 1283 members.
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
 | `Equals(sbyte)` <!-- M:System.SByte.Equals(System.SByte) --> | code and specifications | nothing | none |
-| `TryParse(string, IFormatProvider, out sbyte)` <!-- M:System.SByte.TryParse(System.String,System.IFormatProvider,System.SByte@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer, and the out argument a local variable or discard |
-| `TryParse(string, NumberStyles, IFormatProvider, out sbyte)` <!-- M:System.SByte.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.SByte@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer, and the out argument a local variable or discard |
+| `ToString(IFormatProvider)` <!-- M:System.SByte.ToString(System.IFormatProvider) --> | code and specifications | nothing | The provider must be CultureInfo.InvariantCulture and any format specifier must be a constant supported by the model |
+| `TryParse(string, IFormatProvider, out sbyte)` <!-- M:System.SByte.TryParse(System.String,System.IFormatProvider,System.SByte@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer (or NumberStyles.Number for decimal), a DateTimeStyles/TimeSpanStyles None, and the out argument a local variable or discard |
+| `TryParse(string, NumberStyles, IFormatProvider, out sbyte)` <!-- M:System.SByte.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.SByte@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer (or NumberStyles.Number for decimal), a DateTimeStyles/TimeSpanStyles None, and the out argument a local variable or discard |
 | `new SByte()` <!-- M:System.SByte.#ctor --> | code and specifications | nothing | none |
 
 ### Single
@@ -942,7 +970,12 @@ The manifest lists 1283 members.
 | `Nanosecond` <!-- P:System.TimeOnly.Nanosecond --> | code and specifications | nothing | none |
 | `Second` <!-- P:System.TimeOnly.Second --> | code and specifications | nothing | none |
 | `Ticks` <!-- P:System.TimeOnly.Ticks --> | code and specifications | nothing | none |
+| `ToString(IFormatProvider)` <!-- M:System.TimeOnly.ToString(System.IFormatProvider) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture and any format specifier must be a constant supported by the model |
+| `ToString(string, IFormatProvider)` <!-- M:System.TimeOnly.ToString(System.String,System.IFormatProvider) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture and any format specifier must be a constant supported by the model |
 | `ToTimeSpan()` <!-- M:System.TimeOnly.ToTimeSpan --> | code and specifications | nothing | none |
+| `TryParse(string, IFormatProvider, DateTimeStyles, out TimeOnly)` <!-- M:System.TimeOnly.TryParse(System.String,System.IFormatProvider,System.Globalization.DateTimeStyles,System.TimeOnly@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer (or NumberStyles.Number for decimal), a DateTimeStyles/TimeSpanStyles None, and the out argument a local variable or discard |
+| `TryParse(string, IFormatProvider, out TimeOnly)` <!-- M:System.TimeOnly.TryParse(System.String,System.IFormatProvider,System.TimeOnly@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer (or NumberStyles.Number for decimal), a DateTimeStyles/TimeSpanStyles None, and the out argument a local variable or discard |
+| `TryParseExact(string, string, IFormatProvider, DateTimeStyles, out TimeOnly)` <!-- M:System.TimeOnly.TryParseExact(System.String,System.String,System.IFormatProvider,System.Globalization.DateTimeStyles,System.TimeOnly@) --> | code only | nothing | The format must be a supported constant specifier, the provider CultureInfo.InvariantCulture, the style None, and the out argument a local variable or discard |
 | `new TimeOnly()` <!-- M:System.TimeOnly.#ctor --> | code and specifications | nothing | none |
 | `new TimeOnly(int, int)` <!-- M:System.TimeOnly.#ctor(System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the call's requirements must hold | none |
 | `new TimeOnly(int, int, int)` <!-- M:System.TimeOnly.#ctor(System.Int32,System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the call's requirements must hold | none |
@@ -1000,6 +1033,8 @@ The manifest lists 1283 members.
 | `Seconds` <!-- P:System.TimeSpan.Seconds --> | code and specifications | nothing | none |
 | `Subtract(TimeSpan)` <!-- M:System.TimeSpan.Subtract(System.TimeSpan) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
 | `Ticks` <!-- P:System.TimeSpan.Ticks --> | code and specifications | nothing | none |
+| `ToString()` <!-- M:System.TimeSpan.ToString --> | code only | nothing | none |
+| `ToString(string, IFormatProvider)` <!-- M:System.TimeSpan.ToString(System.String,System.IFormatProvider) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture and any format specifier must be a constant supported by the model |
 | `TotalDays` <!-- P:System.TimeSpan.TotalDays --> | code and specifications | nothing | none |
 | `TotalHours` <!-- P:System.TimeSpan.TotalHours --> | code and specifications | nothing | none |
 | `TotalMicroseconds` <!-- P:System.TimeSpan.TotalMicroseconds --> | code and specifications | nothing | none |
@@ -1007,6 +1042,9 @@ The manifest lists 1283 members.
 | `TotalMinutes` <!-- P:System.TimeSpan.TotalMinutes --> | code and specifications | nothing | none |
 | `TotalNanoseconds` <!-- P:System.TimeSpan.TotalNanoseconds --> | code and specifications | nothing | none |
 | `TotalSeconds` <!-- P:System.TimeSpan.TotalSeconds --> | code and specifications | nothing | none |
+| `TryParse(string, IFormatProvider, out TimeSpan)` <!-- M:System.TimeSpan.TryParse(System.String,System.IFormatProvider,System.TimeSpan@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer (or NumberStyles.Number for decimal), a DateTimeStyles/TimeSpanStyles None, and the out argument a local variable or discard |
+| `TryParseExact(string, string, IFormatProvider, TimeSpanStyles, out TimeSpan)` <!-- M:System.TimeSpan.TryParseExact(System.String,System.String,System.IFormatProvider,System.Globalization.TimeSpanStyles,System.TimeSpan@) --> | code only | nothing | The format must be a supported constant specifier, the provider CultureInfo.InvariantCulture, the style None, and the out argument a local variable or discard |
+| `TryParseExact(string, string, IFormatProvider, out TimeSpan)` <!-- M:System.TimeSpan.TryParseExact(System.String,System.String,System.IFormatProvider,System.TimeSpan@) --> | code only | nothing | The format must be a supported constant specifier, the provider CultureInfo.InvariantCulture, the style None, and the out argument a local variable or discard |
 | `Zero` <!-- F:System.TimeSpan.Zero --> | code and specifications | nothing | none |
 | `new TimeSpan()` <!-- M:System.TimeSpan.#ctor --> | code and specifications | nothing | none |
 | `new TimeSpan(int, int, int)` <!-- M:System.TimeSpan.#ctor(System.Int32,System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
@@ -1035,6 +1073,7 @@ The manifest lists 1283 members.
 | `MaxValue` <!-- P:System.UInt128.MaxValue --> | code and specifications | nothing | none |
 | `MinValue` <!-- P:System.UInt128.MinValue --> | code and specifications | nothing | none |
 | `One` <!-- P:System.UInt128.One --> | code and specifications | nothing | none |
+| `ToString(IFormatProvider)` <!-- M:System.UInt128.ToString(System.IFormatProvider) --> | code and specifications | nothing | The provider must be CultureInfo.InvariantCulture and any format specifier must be a constant supported by the model |
 | `Zero` <!-- P:System.UInt128.Zero --> | code and specifications | nothing | none |
 | `checked explicit operator Int128(UInt128)` <!-- M:System.UInt128.op_CheckedExplicit(System.UInt128)~System.Int128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
 | `checked explicit operator UInt128(double)` <!-- M:System.UInt128.op_CheckedExplicit(System.Double)~System.UInt128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
@@ -1115,8 +1154,9 @@ The manifest lists 1283 members.
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
 | `Equals(ushort)` <!-- M:System.UInt16.Equals(System.UInt16) --> | code and specifications | nothing | none |
-| `TryParse(string, IFormatProvider, out ushort)` <!-- M:System.UInt16.TryParse(System.String,System.IFormatProvider,System.UInt16@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer, and the out argument a local variable or discard |
-| `TryParse(string, NumberStyles, IFormatProvider, out ushort)` <!-- M:System.UInt16.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.UInt16@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer, and the out argument a local variable or discard |
+| `ToString(IFormatProvider)` <!-- M:System.UInt16.ToString(System.IFormatProvider) --> | code and specifications | nothing | The provider must be CultureInfo.InvariantCulture and any format specifier must be a constant supported by the model |
+| `TryParse(string, IFormatProvider, out ushort)` <!-- M:System.UInt16.TryParse(System.String,System.IFormatProvider,System.UInt16@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer (or NumberStyles.Number for decimal), a DateTimeStyles/TimeSpanStyles None, and the out argument a local variable or discard |
+| `TryParse(string, NumberStyles, IFormatProvider, out ushort)` <!-- M:System.UInt16.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.UInt16@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer (or NumberStyles.Number for decimal), a DateTimeStyles/TimeSpanStyles None, and the out argument a local variable or discard |
 | `new UInt16()` <!-- M:System.UInt16.#ctor --> | code and specifications | nothing | none |
 
 ### UInt32
@@ -1137,9 +1177,10 @@ The manifest lists 1283 members.
 | `RotateLeft(uint, int)` <!-- M:System.UInt32.RotateLeft(System.UInt32,System.Int32) --> | code and specifications | nothing | none |
 | `RotateRight(uint, int)` <!-- M:System.UInt32.RotateRight(System.UInt32,System.Int32) --> | code and specifications | nothing | none |
 | `Sign(uint)` <!-- M:System.UInt32.Sign(System.UInt32) --> | code and specifications | nothing | none |
+| `ToString(IFormatProvider)` <!-- M:System.UInt32.ToString(System.IFormatProvider) --> | code and specifications | nothing | The provider must be CultureInfo.InvariantCulture and any format specifier must be a constant supported by the model |
 | `TrailingZeroCount(uint)` <!-- M:System.UInt32.TrailingZeroCount(System.UInt32) --> | code and specifications | nothing | none |
-| `TryParse(string, IFormatProvider, out uint)` <!-- M:System.UInt32.TryParse(System.String,System.IFormatProvider,System.UInt32@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer, and the out argument a local variable or discard |
-| `TryParse(string, NumberStyles, IFormatProvider, out uint)` <!-- M:System.UInt32.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.UInt32@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer, and the out argument a local variable or discard |
+| `TryParse(string, IFormatProvider, out uint)` <!-- M:System.UInt32.TryParse(System.String,System.IFormatProvider,System.UInt32@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer (or NumberStyles.Number for decimal), a DateTimeStyles/TimeSpanStyles None, and the out argument a local variable or discard |
+| `TryParse(string, NumberStyles, IFormatProvider, out uint)` <!-- M:System.UInt32.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.UInt32@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer (or NumberStyles.Number for decimal), a DateTimeStyles/TimeSpanStyles None, and the out argument a local variable or discard |
 | `new UInt32()` <!-- M:System.UInt32.#ctor --> | code and specifications | nothing | none |
 
 ### UInt64
@@ -1160,9 +1201,10 @@ The manifest lists 1283 members.
 | `RotateLeft(ulong, int)` <!-- M:System.UInt64.RotateLeft(System.UInt64,System.Int32) --> | code and specifications | nothing | none |
 | `RotateRight(ulong, int)` <!-- M:System.UInt64.RotateRight(System.UInt64,System.Int32) --> | code and specifications | nothing | none |
 | `Sign(ulong)` <!-- M:System.UInt64.Sign(System.UInt64) --> | code and specifications | nothing | none |
+| `ToString(IFormatProvider)` <!-- M:System.UInt64.ToString(System.IFormatProvider) --> | code and specifications | nothing | The provider must be CultureInfo.InvariantCulture and any format specifier must be a constant supported by the model |
 | `TrailingZeroCount(ulong)` <!-- M:System.UInt64.TrailingZeroCount(System.UInt64) --> | code and specifications | nothing | none |
-| `TryParse(string, IFormatProvider, out ulong)` <!-- M:System.UInt64.TryParse(System.String,System.IFormatProvider,System.UInt64@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer, and the out argument a local variable or discard |
-| `TryParse(string, NumberStyles, IFormatProvider, out ulong)` <!-- M:System.UInt64.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.UInt64@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer, and the out argument a local variable or discard |
+| `TryParse(string, IFormatProvider, out ulong)` <!-- M:System.UInt64.TryParse(System.String,System.IFormatProvider,System.UInt64@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer (or NumberStyles.Number for decimal), a DateTimeStyles/TimeSpanStyles None, and the out argument a local variable or discard |
+| `TryParse(string, NumberStyles, IFormatProvider, out ulong)` <!-- M:System.UInt64.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.UInt64@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer (or NumberStyles.Number for decimal), a DateTimeStyles/TimeSpanStyles None, and the out argument a local variable or discard |
 | `new UInt64()` <!-- M:System.UInt64.#ctor --> | code and specifications | nothing | none |
 
 ### UIntPtr
@@ -1182,6 +1224,7 @@ The manifest lists 1283 members.
 | `RotateLeft(nuint, int)` <!-- M:System.UIntPtr.RotateLeft(System.UIntPtr,System.Int32) --> | code and specifications | nothing | none |
 | `RotateRight(nuint, int)` <!-- M:System.UIntPtr.RotateRight(System.UIntPtr,System.Int32) --> | code and specifications | nothing | none |
 | `Size` <!-- P:System.UIntPtr.Size --> | code and specifications | nothing | none |
+| `ToString(IFormatProvider)` <!-- M:System.UIntPtr.ToString(System.IFormatProvider) --> | code and specifications | nothing | The provider must be CultureInfo.InvariantCulture and any format specifier must be a constant supported by the model |
 | `TrailingZeroCount(nuint)` <!-- M:System.UIntPtr.TrailingZeroCount(System.UIntPtr) --> | code and specifications | nothing | none |
 
 ### ValueTuple

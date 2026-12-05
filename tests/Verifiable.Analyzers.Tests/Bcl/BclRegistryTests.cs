@@ -23,7 +23,7 @@ public class BclRegistryTests
         BclModel.FloatIntrinsic, BclModel.FloatOperator, BclModel.DecimalArithmetic, BclModel.DecimalOperator, BclModel.DecimalRounding,
         BclModel.DecimalConversion,
         BclModel.StringIntrinsic, BclModel.StringLength, BclModel.StringEquality, BclModel.StringConversion, BclModel.RegexIsMatch,
-        BclModel.StringIndexer, BclModel.StringEmpty, BclModel.CharIntrinsic, BclModel.InvariantParse,
+        BclModel.StringIndexer, BclModel.StringEmpty, BclModel.CharIntrinsic, BclModel.InvariantParse, BclModel.InvariantFormat,
         BclModel.CalendarConstruction, BclModel.CalendarStaticMember, BclModel.CalendarProperty, BclModel.CalendarComparison,
         BclModel.CalendarArithmetic, BclModel.CalendarConversion,
         BclModel.ImmutableEmpty, BclModel.ImmutableCreate, BclModel.ImmutableSequenceUpdate, BclModel.ImmutableSequenceProperty,

@@ -3873,10 +3873,16 @@ internal sealed partial class CfgSsaLowerer
             return strResult;
         }
 
-        // 0c'. TryParse with the invariant culture (#201): only the text is lowered, the provider is checked by the gate
+        // 0c'. TryParse with the invariant culture (#201, #227): only the text is lowered, the provider is checked by the gate
         if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.InvariantParse, out var parseResult))
         {
             return parseResult;
+        }
+
+        // 0c''. Formatting with the invariant culture or constant format (#227): provider is checked by the gate
+        if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.InvariantFormat, out var formatResult))
+        {
+            return formatResult;
         }
 
         // 0d. ImmutableList.Create / ImmutableArray.Create with the items written out

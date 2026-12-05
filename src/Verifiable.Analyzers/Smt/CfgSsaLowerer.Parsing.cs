@@ -1,3 +1,5 @@
+using System;
+using System.Globalization;
 using System.Numerics;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Operations;
@@ -5,16 +7,12 @@ using Verifiable.Analyzers.Bcl;
 
 namespace Verifiable.Analyzers.Smt;
 
-// TryParse with the invariant culture and an out local (#201). Each is a total function: it never throws, returns whether the
-// text parsed, and binds the out local to the value, or to 0 (false) when it did not parse. The grammar is exact, as probed on
-// .NET 8 to 11 for every code unit in each position:
-// - The integers with NumberStyles.Integer (the default of TryParse(string, IFormatProvider, out T)): optional white space
-//   (U+0009..U+000D and U+0020 only, not Unicode spaces), an optional sign '+' or '-' (the invariant culture's), one or more
-//   ASCII digits, optional white space, then any number of NUL chars (the runtime ignores trailing '\0'). The value must fit the
-//   type; "-0" parses as 0, also for the unsigned types. Leading zeros are allowed in any number.
-// - bool.TryParse: "true" or "false" in any ASCII case, with any mix of char.IsWhiteSpace chars and NUL around it.
-// The value of a digit string is Z3's str.to_int, which is exact. Decimal, double, float, DateOnly, TimeOnly and Guid stay
-// refused: their grammars (exponents, "NaN", "Infinity", rounding of long digit strings, date formats) are not modelled.
+// TryParse and TryParseExact with the invariant culture and an out local (#201, #227). Each is a total function: it never
+// throws, returns whether the text parsed, and binds the out local to the parsed value or to default(T) when it did not parse.
+// - bool and integral types (byte, sbyte, short, ushort, int, uint, long, ulong) use exact regex + str.to_int models.
+// - decimal, DateOnly, TimeOnly, DateTime, DateTimeOffset, TimeSpan, and Guid: a constant text in a narrow form is folded by
+//   InvariantText's own parser (never the analyzer host's, whose runtime may not be the program's); any other text gets only
+//   what .NET 8 to 11 agree on: success needs a non-empty text, failure gives default, and the value is in range.
 
 internal sealed partial class CfgSsaLowerer
 {
@@ -23,11 +21,20 @@ internal sealed partial class CfgSsaLowerer
     private const string ParseDigits = "(re.+ (re.range \"0\" \"9\"))";
     private const string ParseNuls = "(re.* (str.to_re \"\\u{0}\"))";
 
+    private static readonly BigInteger MaxGuidBigInt = (BigInteger.One << 128) - 1;
+
     internal bool LowerInvariantParseMember(BclSite site, out SmtTypedTerm result)
     {
         BclRegistry.Require(site, BclModel.InvariantParse);
         result = default!;
-        if (site.Invocation is not { } inv || inv.TargetMethod.Name != "TryParse" || site.Env is null)
+        if (site.Invocation is not { } inv ||
+            (inv.TargetMethod.Name is not ("TryParse" or "TryParseExact")) ||
+            site.Env is null)
+        {
+            return false;
+        }
+
+        if (!BclTrust.GateHolds(site.Entry!, inv))
         {
             return false;
         }
@@ -45,8 +52,11 @@ internal sealed partial class CfgSsaLowerer
         var constant = SkipConversionOperations(textOp).ConstantValue;
         if (constant.HasValue && (constant.Value is null || constant.Value is string))
         {
-            // A constant text: the grammar is run here (it is the same on every runtime), and the result is a constant.
-            return LowerConstantParse(inv, outOrdinal, outType, constant.Value as string, site.Env, out result);
+            // A constant text: if the grammar is deterministic and identical across runtimes, fold to a constant.
+            if (TryLowerConstantParse(inv, outOrdinal, outType, constant.Value as string, site.Env, out result))
+            {
+                return true;
+            }
         }
 
         var text = ShareTerm("parse_in", _translator.UnwrapRefinedIfApplicable(LowerExpression(textOp, site.Gamma, site.Env, site.EmitObligations, site.InlineDepth)));
@@ -76,43 +86,143 @@ internal sealed partial class CfgSsaLowerer
             return true;
         }
 
-        if (!TryGetIntegralBounds(outType, out var min, out var max, out var bits, out _) || outType.TypeKind == TypeKind.Enum)
+        if (TryGetIntegralBounds(outType, out var min, out var max, out var bits, out _) && outType.TypeKind != TypeKind.Enum)
+        {
+            var lead = $"parse_lead_{id}";
+            var sign = $"parse_sign_{id}";
+            var digits = $"parse_digits_{id}";
+            var trail = $"parse_trail_{id}";
+            foreach (var name in new[] { lead, sign, digits, trail })
+            {
+                _decls.Add($"(declare-const {name} String)");
+            }
+
+            var white = $"(re.* {ParseWhite})";
+            var grammar = $"(re.++ {white} {ParseSign} {ParseDigits} {white} {ParseNuls})";
+            var match = BindSsaValue("parse_match", new SmtTypedTerm($"(and {notNull} (str.in_re {raw} {grammar}))", boolType));
+            AddAssertion(
+                $"(=> {match.Term} (and (= {raw} (str.++ {lead} {sign} {digits} {trail})) (str.in_re {lead} {white}) (str.in_re {sign} {ParseSign}) " +
+                $"(str.in_re {digits} {ParseDigits}) (str.in_re {trail} (re.++ {white} {ParseNuls}))))",
+                "StringAxiom", $"{outType.Name}.TryParse specification", site.Location);
+            var value = $"(ite (= {sign} \"-\") (- (str.to_int {digits})) (str.to_int {digits}))";
+            var minText = CalendarArithmetic.FormatBigInt(min);
+            var maxText = CalendarArithmetic.FormatBigInt(max);
+            var parsedOk = BindSsaValue("parsed_ok", new SmtTypedTerm($"(and {match.Term} (<= {minText} {value}) (<= {value} {maxText}))", boolType));
+            var parsed = $"(ite {parsedOk.Term} {value} 0)";
+            var sort = _types.GetSort(outType);
+            var typed = sort is "(_ BitVec 32)" or "(_ BitVec 64)" ? ToBitVec(parsed, bits, min, max) : parsed;
+            BindOutArgument(inv, outOrdinal, BindSsaValue("parsed", new SmtTypedTerm(typed, outType)), site.Env);
+            result = parsedOk;
+            return true;
+        }
+
+        return LowerSymbolicBusinessParse(inv, outOrdinal, outType, text, id, site.Location, site.Env, out result);
+    }
+
+    private bool LowerSymbolicBusinessParse(
+        IInvocationOperation inv,
+        int outOrdinal,
+        ITypeSymbol outType,
+        SmtTypedTerm text,
+        int id,
+        Location loc,
+        BlockEnv env,
+        out SmtTypedTerm result)
+    {
+        result = default!;
+        if (!TryGetDefaultParseTerm(outType, out var defaultTerm, out var isDecimal, out var isGuid))
         {
             return false;
         }
 
-        var lead = $"parse_lead_{id}";
-        var sign = $"parse_sign_{id}";
-        var digits = $"parse_digits_{id}";
-        var trail = $"parse_trail_{id}";
-        foreach (var name in new[] { lead, sign, digits, trail })
+        var boolType = _compilation.GetSpecialType(SpecialType.System_Boolean);
+        var okName = $"parse_ok_{id}";
+        var valName = $"parse_val_{id}";
+        var sort = _types.GetSort(outType);
+        _decls.Add($"(declare-const {okName} Bool)");
+        _decls.Add($"(declare-const {valName} {sort})");
+
+        var okTerm = new SmtTypedTerm(okName, boolType);
+        var valTerm = new SmtTypedTerm(valName, outType);
+
+        if (isDecimal)
         {
-            _decls.Add($"(declare-const {name} String)");
+            var decMax = ContractExpressionTranslator.FormatDecimalLiteral(decimal.MaxValue);
+            AddAssertion($"(and (<= (- {decMax}) {valName}) (<= {valName} {decMax}))", "DecimalRange", "parsed decimal range", loc);
+        }
+        else if (isGuid)
+        {
+            AddAssertion($"(and (<= 0 {valName}) (<= {valName} {CalendarArithmetic.FormatBigInt(MaxGuidBigInt)}))", "GuidRange", "parsed Guid range", loc);
+        }
+        else
+        {
+            EmitTypeAssumptionsCore(valTerm, loc);
         }
 
-        var white = $"(re.* {ParseWhite})";
-        var grammar = $"(re.++ {white} {ParseSign} {ParseDigits} {white} {ParseNuls})";
-        var match = BindSsaValue("parse_match", new SmtTypedTerm($"(and {notNull} (str.in_re {raw} {grammar}))", boolType));
         AddAssertion(
-            $"(=> {match.Term} (and (= {raw} (str.++ {lead} {sign} {digits} {trail})) (str.in_re {lead} {white}) (str.in_re {sign} {ParseSign}) " +
-            $"(str.in_re {digits} {ParseDigits}) (str.in_re {trail} (re.++ {white} {ParseNuls}))))",
-            "StringAxiom", $"{outType.Name}.TryParse specification", site.Location);
-        var value = $"(ite (= {sign} \"-\") (- (str.to_int {digits})) (str.to_int {digits}))";
-        var minText = CalendarArithmetic.FormatBigInt(min);
-        var maxText = CalendarArithmetic.FormatBigInt(max);
-        var parsedOk = BindSsaValue("parsed_ok", new SmtTypedTerm($"(and {match.Term} (<= {minText} {value}) (<= {value} {maxText}))", boolType));
-        var parsed = $"(ite {parsedOk.Term} {value} 0)";
-        var sort = _types.GetSort(outType);
-        var typed = sort is "(_ BitVec 32)" or "(_ BitVec 64)" ? ToBitVec(parsed, bits, min, max) : parsed;
-        BindOutArgument(inv, outOrdinal, BindSsaValue("parsed", new SmtTypedTerm(typed, outType)), site.Env);
-        result = parsedOk;
+            $"(=> {okName} (and (not (= {text.Term} str-null)) (> (str.len (str-text {text.Term})) 0)))",
+            "ParseAxiom", $"{outType.Name}.{inv.TargetMethod.Name} non-empty input requirement", loc);
+        AddAssertion(
+            $"(=> (not {okName}) (= {valName} {defaultTerm}))",
+            "ParseAxiom", $"{outType.Name}.{inv.TargetMethod.Name} failure sets default", loc);
+
+        BindOutArgument(inv, outOrdinal, valTerm, env);
+        result = okTerm;
         return true;
     }
 
-    private bool LowerConstantParse(IInvocationOperation inv, int outOrdinal, ITypeSymbol outType, string? text, BlockEnv env, out SmtTypedTerm result)
+    private static bool TryGetDefaultParseTerm(ITypeSymbol outType, out string defaultTerm, out bool isDecimal, out bool isGuid)
+    {
+        defaultTerm = "0";
+        isDecimal = false;
+        isGuid = false;
+
+        if (outType.SpecialType == SpecialType.System_Decimal)
+        {
+            defaultTerm = "0.0";
+            isDecimal = true;
+            return true;
+        }
+
+        var cal = CalendarArithmetic.Classify(outType);
+        if (cal == CalendarTypeKind.DateTimeOffset)
+        {
+            defaultTerm = "(mk-VerDateTimeOffset 0 0)";
+            return true;
+        }
+
+        if (cal != CalendarTypeKind.None)
+        {
+            defaultTerm = "0";
+            return true;
+        }
+
+        if (outType.OriginalDefinition.ToDisplayString() == "System.Guid")
+        {
+            defaultTerm = "0";
+            isGuid = true;
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// A TryParse on a constant text: folded to its result only when <see cref="InvariantText"/> knows it on every runtime
+    /// (never by asking the analyzer host's own parser, which may be another runtime than the program's). Otherwise false,
+    /// and the caller uses the symbolic model.
+    /// </summary>
+    private bool TryLowerConstantParse(
+        IInvocationOperation inv,
+        int outOrdinal,
+        ITypeSymbol outType,
+        string? text,
+        BlockEnv env,
+        out SmtTypedTerm result)
     {
         result = default!;
         var boolType = _compilation.GetSpecialType(SpecialType.System_Boolean);
+
         if (outType.SpecialType == SpecialType.System_Boolean)
         {
             var parsed = text is null ? null : ParseInvariantBool(text);
@@ -121,17 +231,119 @@ internal sealed partial class CfgSsaLowerer
             return true;
         }
 
-        if (!TryGetIntegralBounds(outType, out var min, out var max, out var bits, out _) || outType.TypeKind == TypeKind.Enum)
+        if (TryGetIntegralBounds(outType, out var min, out var max, out var bits, out _) && outType.TypeKind != TypeKind.Enum)
+        {
+            var ok = text is not null && TryParseInvariantInteger(text, out var value) && value >= min && value <= max;
+            var numeral = ok ? CalendarArithmetic.FormatBigInt(value) : "0";
+            var sort = _types.GetSort(outType);
+            BindOutArgument(inv, outOrdinal, new SmtTypedTerm(sort is "(_ BitVec 32)" or "(_ BitVec 64)" ? ToBitVec(numeral, bits, min, max) : numeral, outType), env);
+            result = new SmtTypedTerm(ok ? "true" : "false", boolType);
+            return true;
+        }
+
+        var isExact = inv.TargetMethod.Name == "TryParseExact";
+        string? exactFmt = null;
+        if (isExact && !TryGetConstantStringArg(inv, 1, out exactFmt))
         {
             return false;
         }
 
-        var ok = text is not null && TryParseInvariantInteger(text, out var value) && value >= min && value <= max;
-        var numeral = ok ? CalendarArithmetic.FormatBigInt(value) : "0";
-        var sort = _types.GetSort(outType);
-        BindOutArgument(inv, outOrdinal, new SmtTypedTerm(sort is "(_ BitVec 32)" or "(_ BitVec 64)" ? ToBitVec(numeral, bits, min, max) : numeral, outType), env);
-        result = new SmtTypedTerm(ok ? "true" : "false", boolType);
+        var isGuid = outType.OriginalDefinition.ToDisplayString() == "System.Guid";
+        var cal = CalendarArithmetic.Classify(outType);
+        if (outType.SpecialType != SpecialType.System_Decimal && !isGuid && cal == CalendarTypeKind.None)
+        {
+            return false;
+        }
+
+        InvariantText.ParseFold fold;
+        string valueTerm;
+        if (text is null)
+        {
+            fold = InvariantText.ParseFold.Fails;
+            valueTerm = string.Empty;
+        }
+        else if (outType.SpecialType == SpecialType.System_Decimal)
+        {
+            // The gate admits only NumberStyles.Number (the default) and NumberStyles.Integer.
+            var allowPoint = true;
+            foreach (var arg in inv.Arguments)
+            {
+                if (arg.Parameter?.Type.ToDisplayString() == "System.Globalization.NumberStyles")
+                {
+                    if (!TryGetConstantInt(arg.Value, out var styleInt) || styleInt is not ((int)NumberStyles.Number or (int)NumberStyles.Integer))
+                    {
+                        return false;
+                    }
+
+                    allowPoint = styleInt == (int)NumberStyles.Number;
+                }
+            }
+
+            fold = InvariantText.FoldDecimal(text, allowPoint, out var decValue);
+            valueTerm = ContractExpressionTranslator.FormatDecimalLiteral(decValue);
+            if (fold == InvariantText.ParseFold.Parses)
+            {
+                RecordDecimalLiteralShape(valueTerm, decValue);
+            }
+        }
+        else if (isGuid)
+        {
+            fold = InvariantText.FoldGuid(text, exactFmt, out var gInt);
+            valueTerm = CalendarArithmetic.FormatBigInt(gInt);
+        }
+        else
+        {
+            switch (cal)
+            {
+                case CalendarTypeKind.DateOnly:
+                    fold = InvariantText.FoldDateOnly(text, exactFmt, out var dayNum);
+                    valueTerm = dayNum.ToString(CultureInfo.InvariantCulture);
+                    break;
+                case CalendarTypeKind.TimeOnly:
+                    fold = InvariantText.FoldTimeOnly(text, exactFmt, out var todTicks);
+                    valueTerm = CalendarArithmetic.FormatLongInt(todTicks);
+                    break;
+                case CalendarTypeKind.DateTime:
+                    fold = InvariantText.FoldDateTime(text, exactFmt, out var dtTicks);
+                    valueTerm = CalendarArithmetic.FormatLongInt(dtTicks);
+                    break;
+                case CalendarTypeKind.DateTimeOffset when exactFmt is not null:
+                    fold = InvariantText.FoldDateTimeOffset(text, exactFmt, out var utc, out var off);
+                    valueTerm = $"(mk-VerDateTimeOffset {CalendarArithmetic.FormatLongInt(utc)} {CalendarArithmetic.FormatLongInt(off)})";
+                    break;
+                case CalendarTypeKind.TimeSpan:
+                    fold = InvariantText.FoldTimeSpan(text, exactFmt, out var tsTicks);
+                    valueTerm = CalendarArithmetic.FormatLongInt(tsTicks);
+                    break;
+                default:
+                    return false;
+            }
+        }
+
+        if (fold == InvariantText.ParseFold.Unknown || !TryGetDefaultParseTerm(outType, out var defaultTerm, out _, out _))
+        {
+            return false;
+        }
+
+        var parses = fold == InvariantText.ParseFold.Parses;
+        BindOutArgument(inv, outOrdinal, new SmtTypedTerm(parses ? valueTerm : defaultTerm, outType), env);
+        result = new SmtTypedTerm(parses ? "true" : "false", boolType);
         return true;
+    }
+
+    private static bool TryGetConstantStringArg(IInvocationOperation inv, int ordinal, out string value)
+    {
+        value = string.Empty;
+        if (ordinal >= inv.Arguments.Length) return false;
+        var op = GetOrderedArgOp(inv, ordinal);
+        var constant = SkipConversionOperations(op).ConstantValue;
+        if (constant is { HasValue: true, Value: string s })
+        {
+            value = s;
+            return true;
+        }
+
+        return false;
     }
 
     private static IOperation SkipConversionOperations(IOperation op)
