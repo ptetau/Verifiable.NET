@@ -1,0 +1,418 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ptetau/Verifiable.NET/docs/schemas/attest.v1.schema.json",
+  "title": "verifiable-query attest result (#205): a deterministic attestation of what was verified, and with what, in the R12 envelope",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "command",
+    "status",
+    "exitCode"
+  ],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "description": "verifiable-query/attest@1"
+    },
+    "command": {
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "proved",
+        "refuted",
+        "undecided",
+        "input_error",
+        "tool_missing"
+      ],
+      "description": "proved only when every project was verified cleanly: no finding. refuted on any suppression, hole, lock change, uncovered clause or refuted proof; undecided when the only findings are undecided proofs; input_error when the sources do not compile or the target cannot be read; tool_missing when Z3 is missing."
+    },
+    "exitCode": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4
+    },
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "message"
+      ],
+      "properties": {
+        "message": {
+          "type": "string"
+        }
+      },
+      "description": "Only when the target cannot be read; nothing else follows."
+    },
+    "target": {
+      "type": "string",
+      "description": "The file or folder name of the project, solution or directory attested. Every other path is relative to its folder, with / separators."
+    },
+    "tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version",
+        "assemblies"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "assemblies": {
+          "type": "array",
+          "description": "The Verifiable.NET assemblies that ran, sorted by name.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "version",
+              "sha256"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "solver": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version",
+        "sha256"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "SHA-256 of the Z3 executable, followed by the hashes of any libz3 it loads; null when Z3 was not found."
+        }
+      }
+    },
+    "projects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "project",
+          "sources",
+          "buildProperties",
+          "verifiedMethods",
+          "pureAxioms",
+          "unverifiable",
+          "clauses",
+          "lock"
+        ],
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "sources": {
+            "type": "array",
+            "description": "Every source file compiled (referenced projects included), with the SHA-256 of its bytes, sorted by path.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "path",
+                "sha256"
+              ],
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "sha256": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "buildProperties": {
+            "type": "array",
+            "description": "The project's own settings that change how code is checked (VerifiableClosedEnums, ...), used for this run.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "value"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "verifiedMethods": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "symbol",
+                "file",
+                "line"
+              ],
+              "properties": {
+                "symbol": {
+                  "type": "string"
+                },
+                "file": {
+                  "type": "string"
+                },
+                "line": {
+                  "type": "integer"
+                }
+              }
+            },
+            "description": "Every method, constructor and operator declared in source in [Verifiable] scope (not [PureAxiom]), by documentation ID, sorted."
+          },
+          "pureAxioms": {
+            "type": "array",
+            "description": "Every [PureAxiom]: trusted, not proved.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "symbol",
+                "file",
+                "line"
+              ],
+              "properties": {
+                "symbol": {
+                  "type": "string"
+                },
+                "file": {
+                  "type": "string"
+                },
+                "line": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "unverifiable": {
+            "type": "array",
+            "description": "Every [Unverifiable] type or member: the boundaries left out of verification.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "symbol",
+                "file",
+                "line"
+              ],
+              "properties": {
+                "symbol": {
+                  "type": "string"
+                },
+                "file": {
+                  "type": "string"
+                },
+                "line": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "clauses": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "required": [
+              "manifest",
+              "sha256",
+              "clauses",
+              "uncovered"
+            ],
+            "properties": {
+              "manifest": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              },
+              "clauses": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "constructs"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "constructs": {
+                      "type": "integer",
+                      "description": "How many checked contracts, type rules and [Clause] records carry the clause."
+                    }
+                  }
+                }
+              },
+              "uncovered": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Clause coverage against verifiable.clauses.json; null when the project has no manifest."
+          },
+          "lock": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "required": [
+              "file",
+              "sha256",
+              "entries"
+            ],
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              },
+              "entries": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "symbol",
+                    "hash"
+                  ],
+                  "properties": {
+                    "symbol": {
+                      "type": "string"
+                    },
+                    "hash": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "The contract lock (verifiable.lock.json) and its hashes, which the check compared with the source; null when the project has none."
+          }
+        }
+      }
+    },
+    "skippedProjects": {
+      "type": "array",
+      "description": "Projects of a solution that were not attested (test projects), with the reason.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "project",
+          "reason"
+        ],
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "description": "Every reason the attestation is not clean, sorted. Empty exactly when status is proved.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "id",
+          "project",
+          "file",
+          "line",
+          "message"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "suppression",
+              "hole",
+              "lockMismatch",
+              "uncoveredClause",
+              "proofFailure",
+              "undecided",
+              "compileError",
+              "solverMissing",
+              "error"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "description": "The diagnostic ID (VER102, CS0103, ...) or the setting (NoWarn, RunAnalyzers, ...)."
+          },
+          "project": {
+            "type": "string"
+          },
+          "file": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "line": {
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "subjectDigest": {
+      "type": "string",
+      "description": "sha256: over the tool and solver hashes and each project's sources, checking properties, clause coverage and lock, in a fixed order. The same inputs verified by the same tools give the same digest."
+    }
+  }
+}

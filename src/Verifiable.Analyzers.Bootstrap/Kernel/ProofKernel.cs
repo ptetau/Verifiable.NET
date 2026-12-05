@@ -137,6 +137,13 @@ internal static class ProofKernel
             r => (r == SmtStatus.Sat) == (line == SolverLine.Sat),
             "A status of sat comes only from a `sat` line.");
 
+        Spec.Ensures<SmtStatus>(
+            r => (r == SmtStatus.Unknown) == (line == SolverLine.Unknown),
+            "A status of unknown comes only from an `unknown` line.");
+        Spec.Ensures<SmtStatus>(
+            r => Spec.Implies(line != SolverLine.Unsat && line != SolverLine.Sat && line != SolverLine.Unknown, r == SmtStatus.Error),
+            "Exact table: any other input, an `(error ...)` line or an out-of-range value, gives Error, never a proof.");
+
         if (line == SolverLine.Unsat) return SmtStatus.Unsat;
         if (line == SolverLine.Sat) return SmtStatus.Sat;
         if (line == SolverLine.Unknown) return SmtStatus.Unknown;
@@ -160,6 +167,18 @@ internal static class ProofKernel
                     Spec.ForAll(0, i, j => lines[j] != "sat" && lines[j] != "unknown" &&
                                            !lines[j].StartsWith("(error", System.StringComparison.Ordinal)))),
             "Unsat is only reported when Z3 printed exactly `unsat` and nothing before it was a different verdict or an error.");
+
+        Spec.Ensures<SmtStatus>(
+            r => Spec.Exists(0, lines.Length, k =>
+                    Spec.ForAll(0, k, j => lines[j] != "sat" && lines[j] != "unknown" && lines[j] != "unsat" &&
+                                            !lines[j].StartsWith("(error", System.StringComparison.Ordinal)) &&
+                    ((lines[k] == "unsat" && r == SmtStatus.Unsat) ||
+                     (lines[k] == "sat" && r == SmtStatus.Sat) ||
+                     (lines[k] == "unknown" && r == SmtStatus.Unknown) ||
+                     (lines[k].StartsWith("(error", System.StringComparison.Ordinal) && r == SmtStatus.Error))) ||
+                 (Spec.ForAll(0, lines.Length, j => lines[j] != "sat" && lines[j] != "unknown" && lines[j] != "unsat" &&
+                                            !lines[j].StartsWith("(error", System.StringComparison.Ordinal)) && r == SmtStatus.Error),
+            "Exact table: the first verdict-carrying line decides: `unsat` gives Unsat, `sat` gives Sat, `unknown` gives Unknown, an `(error ...)` line gives Error; with no verdict line at all the answer is Error.");
 
         var i = 0;
         while (i < lines.Length)

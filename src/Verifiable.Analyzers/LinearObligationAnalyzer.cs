@@ -7,23 +7,10 @@ using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 using Verifiable.Core;
-using TokenBuilder = System.Collections.Immutable.ImmutableDictionary<Microsoft.CodeAnalysis.ISymbol, Verifiable.Analyzers.TokenState>.Builder;
-using TokenMap = System.Collections.Immutable.ImmutableDictionary<Microsoft.CodeAnalysis.ISymbol, Verifiable.Analyzers.TokenState>;
+using TokenBuilder = System.Collections.Immutable.ImmutableDictionary<Microsoft.CodeAnalysis.ISymbol, Verifiable.Core.ObligationState>.Builder;
+using TokenMap = System.Collections.Immutable.ImmutableDictionary<Microsoft.CodeAnalysis.ISymbol, Verifiable.Core.ObligationState>;
 
 namespace Verifiable.Analyzers;
-
-/// <summary>
-/// What <c>VER007</c> knows about one token at one point: the proved kernel state, plus whether the token
-/// may already have been consumed on some path that reaches the point.
-/// </summary>
-/// <remarks>
-/// The kernel state (<see cref="ObligationState"/>) only says whether the token is still outstanding, and it
-/// cannot tell "consumed on one path" apart from "never created on that path". The extra flag is the
-/// analyzer's own, not proved: it is set by every consumption, cleared when the variable is given a new
-/// token, and merged with "or". A second consumption while it is set is reported as a possible double
-/// consumption (a consume after a partial branch, in a loop, or of a sink method's own parameter).
-/// </remarks>
-internal readonly record struct TokenState(ObligationState Kernel, bool MaybeConsumed);
 
 /// <summary>
 /// Path-sensitive CFG dataflow analyzer enforcing linear obligation tokens (<c>[MustConsume]</c> / <c>[ConsumesObligation]</c>)
@@ -59,19 +46,19 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
     /// <summary>A local function's effect on the tokens it captures: their state after it returns.</summary>
     private sealed class LocalSummary
     {
-        public static readonly LocalSummary Empty = new(new Dictionary<ISymbol, TokenState>(SymbolEqualityComparer.Default));
+        public static readonly LocalSummary Empty = new(new Dictionary<ISymbol, ObligationState>(SymbolEqualityComparer.Default));
 
         /// <summary>Stands for a local function whose summary is still being worked out: it is being called recursively.</summary>
-        public static readonly LocalSummary Recursive = new(new Dictionary<ISymbol, TokenState>(SymbolEqualityComparer.Default), incomplete: true);
+        public static readonly LocalSummary Recursive = new(new Dictionary<ISymbol, ObligationState>(SymbolEqualityComparer.Default), incomplete: true);
 
-        public LocalSummary(Dictionary<ISymbol, TokenState> exit, HashSet<ISymbol>? reassigned = null, bool incomplete = false)
+        public LocalSummary(Dictionary<ISymbol, ObligationState> exit, HashSet<ISymbol>? reassigned = null, bool incomplete = false)
         {
             Exit = exit;
             Reassigned = reassigned ?? new HashSet<ISymbol>(SymbolEqualityComparer.Default);
             Incomplete = incomplete;
         }
 
-        public Dictionary<ISymbol, TokenState> Exit { get; }
+        public Dictionary<ISymbol, ObligationState> Exit { get; }
 
         /// <summary>The captured tokens the local function gives a new token to (after consuming the old one).</summary>
         public HashSet<ISymbol> Reassigned { get; }
@@ -454,7 +441,7 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
 
     private static TokenMap Join(TokenMap a, TokenMap b)
     {
-        var result = ImmutableDictionary.CreateBuilder<ISymbol, TokenState>(SymbolEqualityComparer.Default);
+        var result = ImmutableDictionary.CreateBuilder<ISymbol, ObligationState>(SymbolEqualityComparer.Default);
         var keys = new HashSet<ISymbol>(a.Keys, SymbolEqualityComparer.Default);
         keys.UnionWith(b.Keys);
 
@@ -464,12 +451,9 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
             var hasB = b.TryGetValue(key, out var stB);
 
             // The per-token merge rule is the proved kernel lattice (src/Verifiable.Core/ObligationLattice.cs).
-            // The "may already be consumed" flag is merged with "or".
             result[key] = hasA && hasB
-                ? new TokenState(ObligationLattice.Join(stA.Kernel, stB.Kernel), stA.MaybeConsumed || stB.MaybeConsumed)
-                : new TokenState(
-                    ObligationLattice.JoinWithUntracked((hasA ? stA : stB).Kernel),
-                    (hasA ? stA : stB).MaybeConsumed);
+                ? ObligationLattice.Join(stA, stB)
+                : ObligationLattice.JoinWithUntracked(hasA ? stA : stB);
         }
 
         return result.ToImmutable();
@@ -545,7 +529,7 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
             }
 
             var isSinkMethod = VerifiableSymbolHelpers.HasAttribute(methodSymbol, VerifiableSymbolHelpers.ConsumesObligationAttr);
-            var entryState = ImmutableDictionary.CreateBuilder<ISymbol, TokenState>(SymbolEqualityComparer.Default);
+            var entryState = ImmutableDictionary.CreateBuilder<ISymbol, ObligationState>(SymbolEqualityComparer.Default);
             var ownSymbols = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
             if (methodSymbol is IMethodSymbol ms)
             {
@@ -562,7 +546,7 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
                     // An out parameter holds no token on entry: the caller gets whatever the method assigns to it.
                     if (IsToken(p.Type) && p.RefKind != RefKind.Out)
                     {
-                        entryState[p] = new TokenState(LinearTransfer.Entry(isSinkMethod), false);
+                        entryState[p] = LinearTransfer.Entry(isSinkMethod);
                     }
                 }
             }
@@ -582,7 +566,7 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
                 {
                     // The local function does not own the token: the state it leaves behind becomes its summary,
                     // and a token it leaves untouched is not a leak.
-                    entryState[captured] = new TokenState(ObligationState.Live, false);
+                    entryState[captured] = ObligationState.Live;
                 }
 
                 if (isAnonymous)
@@ -601,9 +585,9 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
             // Phase 1: Fixed-point dataflow convergence.
             // This always finishes, so it has no fixed cap (a cap could stop a large method early and silently
             // drop its diagnostics). An incoming state only rises (LatticeLaws.JoinIsAnUpperBound), and each token
-            // in it appears once and then rises at most twice (TransferLaws.JoinThatChangesAStateRaisesItsRank and
-            // RankIsBounded), and its "may be consumed" flag rises at most once. So a node (a block, run for one
-            // way of reaching it) is queued at most 1 + 4 * tokens times. Going past that bound means this
+            // in it appears once and then rises at most three times (TransferLaws.JoinThatChangesAStateRaisesItsRank
+            // and RankIsBounded). So a node (a block, run for one way of reaching it) is queued at most
+            // 1 + 4 * tokens times. Going past that bound means this
             // argument is wrong, which is reported as an analyzer failure rather than a silent pass.
             var trackedTokens = new HashSet<ISymbol>(entryState.Keys, SymbolEqualityComparer.Default);
             long visits = 0;
@@ -672,10 +656,10 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
                 return null;
             }
 
-            var exit = new Dictionary<ISymbol, TokenState>(SymbolEqualityComparer.Default);
+            var exit = new Dictionary<ISymbol, ObligationState>(SymbolEqualityComparer.Default);
             foreach (var captured in capturedTokens)
             {
-                TokenState? merged = null;
+                ObligationState? merged = null;
                 foreach (var st in completionStates)
                 {
                     if (!st.TryGetValue(captured, out var one))
@@ -685,7 +669,7 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
 
                     merged = merged is null
                         ? one
-                        : new TokenState(ObligationLattice.Join(merged.Value.Kernel, one.Kernel), merged.Value.MaybeConsumed || one.MaybeConsumed);
+                        : ObligationLattice.Join(merged.Value, one);
                 }
 
                 if (merged is { } m)
@@ -1081,7 +1065,7 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
                     continue;
                 }
 
-                var exitEvent = LinearTransfer.ExitEvent(kv.Value.Kernel);
+                var exitEvent = LinearTransfer.ExitEvent(kv.Value);
                 if (exitEvent != TransferEvent.Ok)
                 {
                     var isPartialBranch = exitEvent == TransferEvent.PartialLeak;
@@ -1359,7 +1343,7 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
                         continue;
                     }
 
-                    if (LinearTransfer.DiscardEvent(curSt.Kernel) == TransferEvent.DiscardedLive)
+                    if (LinearTransfer.DiscardEvent(curSt) == TransferEvent.DiscardedLive)
                     {
                         var originLoc = movedSym.Locations.FirstOrDefault();
                         Report(
@@ -1373,7 +1357,7 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
                             $"Pass `{movedSym.Name}` to a `[ConsumesObligation]` method, or document intentional cancellation with `Obligation.Discard({movedSym.Name}, \"reason\")`.");
                     }
 
-                    state[movedSym] = new TokenState(LinearTransfer.Discard(curSt.Kernel), true);
+                    state[movedSym] = LinearTransfer.Discard(curSt);
                 }
             }
             else
@@ -1521,7 +1505,7 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
             }
 
             var hadState = state.TryGetValue(targetSym, out var existing);
-            if (hadState && LinearTransfer.OverwriteEvent(existing.Kernel) == TransferEvent.LeakOnOverwrite)
+            if (hadState && LinearTransfer.OverwriteEvent(existing) == TransferEvent.LeakOnOverwrite)
             {
                 var prevLoc = targetSym.Locations.FirstOrDefault();
                 Report(
@@ -1536,7 +1520,7 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
             }
 
             // A variable with no state yet simply starts holding a live token. A new token has not been consumed.
-            state[targetSym] = new TokenState(hadState ? LinearTransfer.Overwrite(existing.Kernel) : ObligationState.Live, false);
+            state[targetSym] = hadState ? LinearTransfer.Overwrite(existing) : ObligationState.Live;
         }
 
         // -------------------------------------------------------------------------------------------
@@ -1625,16 +1609,17 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
                 return;
             }
 
-            var definite = LinearTransfer.ConsumeEvent(cur.Kernel) == TransferEvent.DoubleConsume;
-            var possible = !definite && cur.MaybeConsumed;
+            var consumeEvent = LinearTransfer.ConsumeEvent(cur);
+            var definite = consumeEvent == TransferEvent.DoubleConsume;
+            var possible = consumeEvent == TransferEvent.MaybeDoubleConsume;
 
-            var consumed = LinearTransfer.Consume(cur.Kernel);
+            var consumed = LinearTransfer.Consume(cur);
             if (!analysis.ConsumedSites.ContainsKey(sym))
             {
                 analysis.ConsumedSites[sym] = site;
             }
 
-            state[sym] = new TokenState(weak ? ObligationLattice.Join(cur.Kernel, consumed) : consumed, true);
+            state[sym] = weak ? ObligationLattice.Join(cur, consumed) : consumed;
 
             if (!definite && !possible)
             {
@@ -1897,7 +1882,7 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
                     foreach (var sym in resolved.Symbols)
                     {
                         if (state.TryGetValue(sym, out var cur) &&
-                            LinearTransfer.ReadEvent(cur.Kernel) == TransferEvent.UseAfterConsume)
+                            LinearTransfer.ReadEvent(cur) == TransferEvent.UseAfterConsume)
                         {
                             analysis.ConsumedSites.TryGetValue(sym, out var priorLoc);
                             Report(
@@ -2332,14 +2317,14 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
                     continue;
                 }
 
-                if (st.Kernel == ObligationState.Live && !st.MaybeConsumed)
+                if (st == ObligationState.Live)
                 {
                     continue; // the local function leaves this token alone
                 }
 
                 ConsumeSymbol(
                     kv.Key,
-                    weak: st.Kernel != ObligationState.Consumed,
+                    weak: st != ObligationState.Consumed,
                     inv.Syntax.GetLocation(),
                     ConsumeContext.Argument,
                     reportUninitialized: false);

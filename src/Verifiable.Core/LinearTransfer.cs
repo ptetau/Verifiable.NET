@@ -25,7 +25,13 @@ internal enum TransferEvent
     Leak = 5,
 
     /// <summary>The method can exit here while the token is live on some, but not all, paths to this exit.</summary>
-    PartialLeak = 6
+    PartialLeak = 6,
+
+    /// <summary>
+    /// The token was consumed while it may already have been consumed on some path that reaches here: after a
+    /// branch that consumed it on one side, on a later pass of a loop, or a sink method's own parameter passed on twice.
+    /// </summary>
+    MaybeDoubleConsume = 7
 }
 
 /// <summary>
@@ -66,13 +72,13 @@ internal static class LinearTransfer
     internal static ObligationState Consume(ObligationState state)
     {
         Spec.Ensures<ObligationState>(
-            r => Spec.Implies(state != ObligationState.SinkParameter, r == ObligationState.Consumed),
+            r => Spec.Implies(!ObligationLattice.IsSinkParameter(state), r == ObligationState.Consumed),
             "After a token is consumed it counts as consumed on every path, whatever it was before.");
         Spec.Ensures<ObligationState>(
-            r => Spec.Implies(state == ObligationState.SinkParameter, r == ObligationState.SinkParameter),
-            "A sink method's own parameter stays a sink parameter when it is passed on, so it is never reported.");
+            r => Spec.Implies(ObligationLattice.IsSinkParameter(state), r == ObligationState.SinkParameterPassedOn),
+            "A sink method's own parameter stays a sink parameter when it is passed on, so it is never reported as leaked, but it is marked as passed on.");
 
-        return state == ObligationState.SinkParameter ? ObligationState.SinkParameter : ObligationState.Consumed;
+        return ObligationLattice.IsSinkParameter(state) ? ObligationState.SinkParameterPassedOn : ObligationState.Consumed;
     }
 
     /// <summary>What consuming the token reports.</summary>
@@ -80,12 +86,17 @@ internal static class LinearTransfer
     {
         Spec.Ensures<TransferEvent>(
             r => (r == TransferEvent.DoubleConsume) == (state == ObligationState.Consumed),
-            "Consuming a token is a double consumption exactly when it was already consumed on every path; a sink parameter is never reported.");
+            "Consuming a token is a double consumption exactly when it was already consumed on every path.");
         Spec.Ensures<TransferEvent>(
-            r => r == TransferEvent.Ok || r == TransferEvent.DoubleConsume,
-            "Consuming a token can only report a double consumption.");
+            r => (r == TransferEvent.MaybeDoubleConsume) == (ObligationLattice.ConsumedOnSomePath(state) && state != ObligationState.Consumed),
+            "Consuming a token is a possible double consumption exactly when it may already have been consumed on some path, but not on all.");
+        Spec.Ensures<TransferEvent>(
+            r => (r == TransferEvent.Ok) == !ObligationLattice.ConsumedOnSomePath(state),
+            "Consuming a token is fine exactly when no path reaching here has consumed it yet.");
 
-        return state == ObligationState.Consumed ? TransferEvent.DoubleConsume : TransferEvent.Ok;
+        return state == ObligationState.Consumed
+            ? TransferEvent.DoubleConsume
+            : (ObligationLattice.ConsumedOnSomePath(state) ? TransferEvent.MaybeDoubleConsume : TransferEvent.Ok);
     }
 
     /// <summary>What reading a token (without consuming it) reports. Reading does not change the state.</summary>
@@ -105,13 +116,13 @@ internal static class LinearTransfer
     internal static ObligationState Discard(ObligationState state)
     {
         Spec.Ensures<ObligationState>(
-            r => Spec.Implies(state != ObligationState.SinkParameter, r == ObligationState.Consumed),
+            r => Spec.Implies(!ObligationLattice.IsSinkParameter(state), r == ObligationState.Consumed),
             "A discarded token is gone, so it is reported once here and not again when the method exits.");
         Spec.Ensures<ObligationState>(
-            r => Spec.Implies(state == ObligationState.SinkParameter, r == ObligationState.SinkParameter),
-            "Discarding a sink method's own parameter leaves it a sink parameter.");
+            r => Spec.Implies(ObligationLattice.IsSinkParameter(state), r == ObligationState.SinkParameterPassedOn),
+            "Discarding a sink method's own parameter leaves it a sink parameter, marked as passed on.");
 
-        return state == ObligationState.SinkParameter ? ObligationState.SinkParameter : ObligationState.Consumed;
+        return ObligationLattice.IsSinkParameter(state) ? ObligationState.SinkParameterPassedOn : ObligationState.Consumed;
     }
 
     /// <summary>What <c>_ = token</c> reports.</summary>
@@ -132,7 +143,7 @@ internal static class LinearTransfer
     {
         Spec.Ensures<ObligationState>(
             r => r == ObligationState.Live,
-            "A variable that has just been given a new token holds a live token, even if it was a sink parameter before.");
+            "A variable that has just been given a new token holds a live token that no path has consumed, even if it was a sink parameter before.");
 
         return ObligationState.Live;
     }
@@ -157,7 +168,7 @@ internal static class LinearTransfer
             r => (r == TransferEvent.Leak) == (state == ObligationState.Live),
             "Exiting while the token is live on every path to this exit is a leak.");
         Spec.Ensures<TransferEvent>(
-            r => (r == TransferEvent.PartialLeak) == (state == ObligationState.MaybeLive),
+            r => (r == TransferEvent.PartialLeak) == (state == ObligationState.MaybeLive || state == ObligationState.MaybeConsumed),
             "Exiting while the token is live on only some paths is reported as a partial-branch leak.");
         Spec.Ensures<TransferEvent>(
             r => (r == TransferEvent.Ok) == !ObligationLattice.IsOutstanding(state),
@@ -165,6 +176,6 @@ internal static class LinearTransfer
 
         return state == ObligationState.Live
             ? TransferEvent.Leak
-            : (state == ObligationState.MaybeLive ? TransferEvent.PartialLeak : TransferEvent.Ok);
+            : (ObligationLattice.IsOutstanding(state) ? TransferEvent.PartialLeak : TransferEvent.Ok);
     }
 }
