@@ -34,6 +34,7 @@ public static class Program
           verifiable-query lock <project-or-dir> [--out <file>] [--symbols <pattern>] [--check]
           verifiable-query export <project-or-dir> [--out <file>] [--limit <n>] [--offset <n> | --cursor <c>]
           verifiable-query holes <project-or-dir> [--manifest <path>] [--out <file>]
+          verifiable-query attest <project-or-sln> [--out <file>] [--z3 <path>] [--rlimit <n>]
 
         Commands:
           ask               Prove or refute a boolean C# claim on a method or all methods in a type/project.
@@ -55,6 +56,9 @@ public static class Program
           lock              Write or refresh verifiable.lock.json (a hash of each member's contract); `--check` reports differences (schema verifiable-query/lock@1).
           export            Print every contract, type rule and invariant as JSON expression trees (schema verifiable-query/export@1).
           holes             Print every Spec.Hole (schema verifiable-query/holes@1) (signature, contracts, clause text): the work list of unwritten bodies. Exit 1 if there are any.
+          attest            Verify with every check forced on (whatever the build's RunAnalyzers, NoWarn or suppressors say) and write a
+                            deterministic attestation (schema verifiable-query/attest@1). Exit non-zero on any suppression, hole, lock
+                            change, uncovered clause, refuted or undecided proof.
 
         Options:
           --project <path>  Path to a .csproj file or directory containing C# sources.
@@ -82,7 +86,7 @@ public static class Program
           --stats           With `check`, add timing and proof-cache counts (not byte-stable).
           --z3 <path>       Explicit path to z3 / z3.exe executable.
           --manifest <path> Clause manifest for `clauses` and `holes` (default: verifiable.clauses.json in the project directory, if present).
-          --out <file>      Write the `clauses`, `holes` or `export` JSON to a file instead of standard output. For `lock`: the lock file
+          --out <file>      Write the `clauses`, `holes`, `export` or `attest` JSON to a file instead of standard output. For `lock`: the lock file
                             (default: verifiable.lock.json in the project directory), written, or read with `--check`.
           --symbols <pat>   `lock`: only members whose documentation ID or display name matches (`*` is a wildcard; repeatable).
           --check           `lock`: compare the source with the lock and print a JSON report; exit 1 on any difference.
@@ -443,7 +447,7 @@ public static class Program
                     }
                     break;
                 default:
-                    if (command is "build" or "clauses" or "holes" or "lock" or "one-answer" or "export" && !flag.StartsWith("-", StringComparison.Ordinal) && positionalBuildTarget is null)
+                    if (command is "build" or "clauses" or "holes" or "lock" or "one-answer" or "export" or "attest" && !flag.StartsWith("-", StringComparison.Ordinal) && positionalBuildTarget is null)
                     {
                         positionalBuildTarget = flag;
                         break;
@@ -480,6 +484,11 @@ public static class Program
         if (command == "holes")
         {
             return WithJsonErrors(command, format, stdout, stderr, err => RunClauses(project ?? positionalBuildTarget, files, manifestPath, outPath, stdout, err, holes: true));
+        }
+
+        if (command == "attest")
+        {
+            return RunAttest(project ?? positionalBuildTarget, outPath, z3Path, rlimit, stdout, stderr);
         }
 
         if (command == "lock")
@@ -1006,6 +1015,32 @@ public static class Program
             stderr.Write(message + "\n");
         }
         return exit;
+    }
+
+    /// <summary><c>attest</c>: the attestation goes to <c>--out</c> or standard output; each problem is also listed on standard error.</summary>
+    private static int RunAttest(string? target, string? outPath, string? z3Path, int? rlimit, TextWriter stdout, TextWriter stderr)
+    {
+        if (string.IsNullOrWhiteSpace(target))
+        {
+            target = Directory.GetCurrentDirectory();
+        }
+
+        var result = AttestCommand.Run(target!, z3Path, rlimit);
+        if (outPath is not null)
+        {
+            File.WriteAllText(outPath, result.Json + "\n");
+        }
+        else
+        {
+            stdout.WriteLine(result.Json);
+        }
+
+        foreach (var problem in result.Problems)
+        {
+            stderr.WriteLine(problem);
+        }
+
+        return result.ExitCode;
     }
 
     private static int RunLock(

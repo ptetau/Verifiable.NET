@@ -12,7 +12,20 @@
     <CompilerVisibleProperty Include="VerifiableZ3TimeoutMs" />
     <CompilerVisibleProperty Include="VerifiableZ3Rlimit" />
     <CompilerVisibleProperty Include="VerifiableCacheDir" />
+    <CompilerVisibleProperty Include="VerifiableRuntimeBoundaryChecks" />
   </ItemGroup>
+
+  <!--
+    VerifiableRuntimeBoundaryChecks (off by default): compile the Spec.Requires and Spec.RequiresWhen calls in, so each
+    precondition is checked where the method starts and a violation throws PreconditionViolationException. Off, the
+    compiler removes the calls as before ([Conditional]), so the output is unchanged.
+  -->
+  <Target Name="_VerifiableRuntimeBoundaryChecks" BeforeTargets="CoreCompile"
+          Condition="'$(VerifiableRuntimeBoundaryChecks)' == 'true' or '$(VerifiableRuntimeBoundaryChecks)' == '1'">
+    <PropertyGroup>
+      <DefineConstants>$(DefineConstants);VERIFIABLE_RUNTIME_CHECKS</DefineConstants>
+    </PropertyGroup>
+  </Target>
 
   <!-- With VerifiableAllowMissingZ3, VER104 is a warning; keep it one under TreatWarningsAsErrors / -warnaserror. -->
   <Target Name="_VerifiableAllowMissingZ3" BeforeTargets="CoreCompile"

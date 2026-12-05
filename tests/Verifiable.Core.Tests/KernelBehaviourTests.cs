@@ -176,6 +176,8 @@ public class KernelBehaviourTests
         {
             Assert.Equal(status == SmtStatus.Unsat, VacuityKernel.NeedsReachabilityCheck(status));
             Assert.Equal(status is not (SmtStatus.Sat or SmtStatus.Unsat), VacuityKernel.CheckUndecided(status));
+            Assert.Equal(status != SmtStatus.Unsat, VacuityKernel.ChecksEachGuarantee(status));
+            Assert.Equal(status == SmtStatus.Sat, VacuityKernel.SkipsUnconditionalGuarantee(status));
         }
     }
 
@@ -228,10 +230,11 @@ public class KernelBehaviourTests
             {
                 Assert.True(LatticeLaws.JoinIsCommutative(a, b));
                 Assert.True(LatticeLaws.JoinIsAnUpperBound(a, b));
+                Assert.True(LatticeLaws.JoinKeepsEachQuestionsAnswer(a, b));
                 Assert.Equal(ObligationLattice.JoinCore(a, b), ObligationLattice.Join(a, b));
 
                 var outstandingIn = (ObligationLattice.IsOutstanding(a) || ObligationLattice.IsOutstanding(b)) &&
-                                    a != ObligationState.SinkParameter && b != ObligationState.SinkParameter;
+                                    !ObligationLattice.IsSinkParameter(a) && !ObligationLattice.IsSinkParameter(b);
                 Assert.True(!outstandingIn || ObligationLattice.IsOutstanding(ObligationLattice.Join(a, b)));
 
                 foreach (var c in AllStates)

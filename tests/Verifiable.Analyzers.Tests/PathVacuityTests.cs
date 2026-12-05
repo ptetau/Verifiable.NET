@@ -322,4 +322,78 @@ public class PathVacuityTests
             "VER106 should name the undecided check, but said: " + message);
         Assert.DoesNotContain(diags, d => d.Id is "VER105" or "VER102" or "VER103");
     }
+
+    /// <summary>
+    /// A decimal compared later in the method adds a fact about every rounded result made before it: no rounding
+    /// crosses a decimal (#205). The guarantee claims <c>4m / 3m == 1m</c>, which the facts known at the call allow (the
+    /// quotient is only known to lie between 1 and 2); the later comparison with <c>1.2m</c> shows it cannot hold. The
+    /// method's premises hold as a whole (on the other branch), so before #205 nothing was reported.
+    /// </summary>
+    [Fact]
+    public async Task GuaranteeThatClashesOnlyWithALaterFact_OnItsPath_IsRejectedAtTheCall()
+    {
+        const string source = """
+            public static class Dec
+            {
+                [PureAxiom]
+                public static decimal Third(decimal x)
+                {
+                    Spec.Ensures<decimal>(r => x == 4m && r == x / 3m && r == 1m, "Wrong on purpose: 4m / 3m is not 1m.");
+                    return 1m;
+                }
+            }
+
+            [Verifiable]
+            public static class Calc
+            {
+                public static int M(decimal x, int a)
+                {
+                    Spec.Ensures<int>(r => r == 42 || a <= 0, "Nonsense that only an impossible guarantee could prove.");
+                    if (a > 0)
+                    {
+                        var t = Dec.Third(x);
+                        if (t < 1.2m) return 41;
+                        return 42;
+                    }
+                    return 0;
+                }
+            }
+            """;
+        var diags = await AnalyzeAsync(source);
+
+        var vacuous = Assert.Single(diags, d => d.Id == "VER105");
+        Assert.Equal(LineContaining(source, "var t = Dec.Third(x);"), LineOf(vacuous));
+        Assert.Contains("Dec.Third", vacuous.GetMessage());
+        Assert.DoesNotContain(diags, d => d.Id is "VER102" or "VER106");
+    }
+
+    /// <summary>
+    /// Before #205 an undecided whole-method check skipped the per-call checks, so an impossible guarantee on one path
+    /// was hidden behind the VER106 warning. Both are reported now.
+    /// </summary>
+    [Fact]
+    public async Task ImpossibleGuarantee_IsRejected_EvenWhenTheWholeMethodCheckIsUndecided()
+    {
+        const string source = """
+            [Verifiable]
+            public static class Cubes
+            {
+                public static int M(int x, int y, int z, int a)
+                {
+                    Spec.Ensures<int>(r => r == 42 || a <= 0, "Nonsense for positive inputs.");
+                    if (a > 0) return Ax.Weird(a);
+                    return Ax.Hard(x, y, z);
+                }
+            }
+            """;
+        var diags = await AnalyzeAsync(source);
+
+        // Whether all assumptions can hold at once needs the sum of cubes on the other branch, which Z3 cannot settle.
+        var undecided = Assert.Single(diags, d => d.Id == "VER106");
+        Assert.Contains("Cubes.M", undecided.GetMessage());
+        var vacuous = Assert.Single(diags, d => d.Id == "VER105");
+        Assert.Equal(LineContaining(source, "if (a > 0) return Ax.Weird(a)"), LineOf(vacuous));
+        Assert.Contains("Ax.Weird", vacuous.GetMessage());
+        Assert.DoesNotContain(diags, d => d.Id == "VER102");
+    }
 }

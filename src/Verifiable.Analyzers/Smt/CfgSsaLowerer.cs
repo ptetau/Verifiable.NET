@@ -114,6 +114,9 @@ internal sealed partial class CfgSsaLowerer
     private readonly HashSet<string> _declaredNullRefs = new(StringComparer.Ordinal);
     private readonly Dictionary<IFieldSymbol, SmtTypedTerm> _staticReadonlyFields = new(SymbolEqualityComparer.Default);
     private readonly List<string> _assertions = new();
+
+    /// <summary>The kind of each assertion in <see cref="_assertions"/> (<c>CalleeEnsures</c>, <c>DecimalRounding</c>, ...), kept in step with it.</summary>
+    private readonly List<string> _assertionKinds = new();
     private readonly List<ProofObligation> _obligations = new();
     private readonly List<NamedPremise> _premises = new();
     private readonly List<CalleeGuarantee> _calleeGuarantees = new();
@@ -339,6 +342,27 @@ internal sealed partial class CfgSsaLowerer
     /// <summary>All declarations, then the first <paramref name="assertionCount"/> assertions.</summary>
     internal string PremisePrefix(int assertionCount) =>
         string.Join("\n", _types.Declarations.Concat(_decls).Concat(_defines).Concat(_assertions.Take(assertionCount)));
+
+    /// <summary>
+    /// The premises a callee guarantee is checked against (#205): every assertion made before it, and every assertion
+    /// made after it except the guarantees of calls (this one included). The later ones are the translation's own facts
+    /// (decimal rounding, strings, collections, calendars, type ranges, the definitions of later values) and the rules
+    /// assumed of later values. Each of them holds wherever the method runs, each under its own path, so a guarantee that
+    /// clashes with one of them on its path makes every later goal on that path vacuous, although the method's premises
+    /// hold as a whole. A later guarantee is left out: it is checked on its own, with this one among its earlier assertions,
+    /// so a clash between the two is reported at the guarantee that comes second.
+    /// </summary>
+    internal string GuaranteePremises(CalleeGuarantee guarantee)
+    {
+        var prefix = PremisePrefix(guarantee.AssertionsBefore);
+        var later = new List<string>();
+        for (var i = guarantee.AssertionsBefore; i < _assertions.Count; i++)
+        {
+            if (_assertionKinds[i] != "CalleeEnsures") later.Add(_assertions[i]);
+        }
+
+        return later.Count == 0 ? prefix : prefix + "\n" + string.Join("\n", later);
+    }
 
     /// <summary>Test seam: when set on the current async flow, lowering throws an unexpected exception.</summary>
     internal static readonly System.Threading.AsyncLocal<bool> SimulateInternalFailure = new();
@@ -5720,6 +5744,7 @@ internal sealed partial class CfgSsaLowerer
             smtFormula = $"(forall ({string.Join(" ", _assertionBinders.Select(b => $"({b} {(_binderSorts.TryGetValue(b, out var bs) ? bs : "Int")})"))}) (! {smtFormula} :pattern ({_assertionPatterns[_assertionPatterns.Count - 1]})))";
         }
 
+        _assertionKinds.Add(kind);
         if (!_trackProofPremises)
         {
             _assertions.Add($"(assert {smtFormula})");
