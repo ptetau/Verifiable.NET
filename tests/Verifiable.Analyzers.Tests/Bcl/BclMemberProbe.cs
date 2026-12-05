@@ -54,7 +54,8 @@ internal static class BclMemberProbe
         "System.Collections.Generic.IReadOnlyList`1", "System.Collections.Generic.IReadOnlyCollection`1",
         "System.Collections.Generic.IEnumerable`1", "System.Collections.Generic.IEnumerator`1",
         "System.Linq.Enumerable", "System.Linq.IGrouping`2", "System.Linq.ImmutableArrayExtensions",
-        "System.Text.RegularExpressions.Regex"
+        "System.Text.RegularExpressions.Regex",
+        "System.ReadOnlySpan`1", "System.ReadOnlyMemory`1", "System.MemoryExtensions", "System.Index", "System.Range"
     ];
 
     private const string ImmutableNamespace = "System.Collections.Immutable";

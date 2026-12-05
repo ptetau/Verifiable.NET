@@ -32,6 +32,17 @@ internal static partial class BclManifest
         E("M:System.String.op_Equality(System.String,System.String)", BclModel.StringEquality),
         E("M:System.String.op_Inequality(System.String,System.String)", BclModel.StringEquality),
         E("M:System.String.op_Implicit(System.String)~System.ReadOnlySpan{System.Char}", BclModel.StringConversion),
+        // #203: the span and the memory of a string. A null string gives the empty one; start and length are checked as for Substring.
+        E("M:System.MemoryExtensions.AsSpan(System.String)", BclModel.SpanMember),
+        E("M:System.MemoryExtensions.AsSpan(System.String,System.Int32)", BclModel.SpanMember, throws: [
+            T(Aoore, Bounds, "_ = \"ab\".AsSpan(3);")]),
+        E("M:System.MemoryExtensions.AsSpan(System.String,System.Int32,System.Int32)", BclModel.SpanMember, throws: [
+            T(Aoore, Bounds, "_ = \"ab\".AsSpan(1, 2);")]),
+        E("M:System.MemoryExtensions.AsMemory(System.String)", BclModel.SpanMember),
+        E("M:System.MemoryExtensions.AsMemory(System.String,System.Int32)", BclModel.SpanMember, throws: [
+            T(Aoore, Bounds, "_ = \"ab\".AsMemory(3);")]),
+        E("M:System.MemoryExtensions.AsMemory(System.String,System.Int32,System.Int32)", BclModel.SpanMember, throws: [
+            T(Aoore, Bounds, "_ = \"ab\".AsMemory(1, 2);")]),
         E("M:System.Text.RegularExpressions.Regex.IsMatch(System.String,System.String)", BclModel.RegexIsMatch, gate: "the pattern (and options) must be constants the regex model supports", throws: [
             T(Ane, Pre, "string s = null!; _ = Regex.IsMatch(s, \"a\");"),
             T(Ae, Gated, "_ = Regex.IsMatch(\"a\", \"(\");")]),

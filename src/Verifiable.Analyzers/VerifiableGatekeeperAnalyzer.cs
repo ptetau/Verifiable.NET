@@ -1129,6 +1129,22 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
     /// </summary>
     private static void ReportUntrustedOperator(OperationBlockAnalysisContext context, IOperation op, bool isCandidate)
     {
+        // The conversions the language gives a span (an array to a ReadOnlySpan<T>, say) are not calls, but they hand over an array that the
+        // model does not follow; only a string to ReadOnlySpan<char> and a span as itself are modelled (#203).
+        if (op is IConversionOperation { Conversion.IsUserDefined: false, OperatorMethod: null, Type: { } spanTarget, Operand.Type: { } spanSource } &&
+            Smt.SmtTypeSystem.IsSpanOrMemory(spanTarget) && !SymbolEqualityComparer.Default.Equals(spanSource, spanTarget) &&
+            !(spanSource.SpecialType == SpecialType.System_String && Smt.SmtTypeSystem.IsCharSpanOrMemory(spanTarget) &&
+              spanTarget.OriginalDefinition.ToDisplayString() == "System.ReadOnlySpan<T>"))
+        {
+            context.ReportDiagnostic(VerifiableDescriptors.CreateScoped(
+                VerifiableDescriptors.UnverifiedCallOrDynamic,
+                op.Syntax.GetLocation(),
+                isCandidate,
+                ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER006_UnverifiedCall"),
+                $"{spanTarget.OriginalDefinition.Name}.op_Implicit(...)"));
+            return;
+        }
+
         var method = op switch
         {
             IBinaryOperation bin => bin.OperatorMethod,

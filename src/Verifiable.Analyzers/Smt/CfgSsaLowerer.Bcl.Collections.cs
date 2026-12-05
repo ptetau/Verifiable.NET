@@ -495,7 +495,7 @@ internal sealed partial class CfgSsaLowerer
     private bool TryLowerBclIndexer(IPropertyReferenceOperation propRef, SmtTypedTerm recv, SmtTypedTerm arg, string gamma, bool emitObligations, out SmtTypedTerm result)
     {
         result = default!;
-        if (!BclRegistry.TryResolve(propRef.Property, out var entry, out var handler) || entry.Model is not (BclModel.ImmutableIndexer or BclModel.StringIndexer))
+        if (!BclRegistry.TryResolve(propRef.Property, out var entry, out var handler) || entry.Model is not (BclModel.ImmutableIndexer or BclModel.StringIndexer or BclModel.SpanMember))
         {
             return false;
         }
