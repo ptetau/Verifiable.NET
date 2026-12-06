@@ -587,7 +587,8 @@ internal sealed partial class CfgSsaLowerer
         var bodyGamma = CheckMethodRequires(ctor, specs, calleeEnv, gamma, objCreate.Syntax.GetLocation()).Aggregate(gamma, CombineAnd);
 
         var model = _compilation.GetSemanticModel(decl.SyntaxTree);
-        var assigned = new Dictionary<string, SmtTypedTerm>(StringComparer.OrdinalIgnoreCase);
+        // Keyed by slot accessor, as LowerStoredConstruction reads it: two slots may share a member name (#249).
+        var assigned = new Dictionary<string, SmtTypedTerm>(StringComparer.Ordinal);
         foreach (var statement in statements)
         {
             var op = model.GetOperation(statement);
@@ -595,8 +596,9 @@ internal sealed partial class CfgSsaLowerer
             {
                 continue;
             }
+            // `X = v` and `base.X = v` store into the slot of the member the compiler bound (#249), never one named like it.
             if (op is not ISimpleAssignmentOperation { Target: IMemberReferenceOperation { Instance: IInstanceReferenceOperation } target } assign ||
-                !comp.Fields.Any(f => f.Name == target.Member.Name) ||
+                InitializerProjection.AssignedSlot(comp, objCreate.Type!, target.Member, out _) is not { } field ||
                 assign.Value.DescendantsAndSelf().Any(d => d is IInstanceReferenceOperation))
             {
                 throw new ContractLoweringException(refusal);
@@ -607,14 +609,13 @@ internal sealed partial class CfgSsaLowerer
             {
                 throw new ContractLoweringException(StructuralModel.HandWrittenAccessorInConstructorReason(target.Member, objCreate.Type!));
             }
-            var field = comp.Fields.First(f => f.Name == target.Member.Name);
-            assigned[field.Name] = _translator.ConvertTo(LowerExpression(assign.Value, bodyGamma, calleeEnv, emitObligations, inlineDepth + 1), field.Type);
+            assigned[field.AccessorName] = _translator.ConvertTo(LowerExpression(assign.Value, bodyGamma, calleeEnv, emitObligations, inlineDepth + 1), field.Type);
         }
 
         foreach (var field in comp.Fields)
         {
-            if (!assigned.ContainsKey(field.Name) &&
-                InitializerProjection.HasNonDefaultMemberInitializer((INamedTypeSymbol)objCreate.Type!, field.Name))
+            if (!assigned.ContainsKey(field.AccessorName) &&
+                InitializerProjection.HasNonDefaultMemberInitializer((INamedTypeSymbol)objCreate.Type!, field))
             {
                 throw new ContractLoweringException(refusal);
             }

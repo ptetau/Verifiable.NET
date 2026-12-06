@@ -69,6 +69,7 @@ public sealed partial class ContractMetadataGenerator
 
         var builder = ImmutableArray.CreateBuilder<ExportedEntry>();
         var visible = VisibleStoredMembers(type, compilation, allowInternal);
+        var shared = SharedStoredNames(type, compilation, allowInternal);
 
         if (!type.IsAbstract)
         {
@@ -85,7 +86,9 @@ public sealed partial class ContractMetadataGenerator
 
                 foreach (var member in visible)
                 {
-                    if (map.TryGetValue(member.Name, out var value) && value is not null)
+                    // A projection names a member by its name alone: a name that two stored members of the hierarchy share
+                    // (one hides or overrides the other) is left out, and a caller takes the member as unknown (#249).
+                    if (!shared.Contains(member.Name) && map.TryGetValue(member.Name, out var value) && value is not null)
                     {
                         builder.Add(new ExportedEntry(ctorId, ConstructKind, value, null, 0, CSharpTree(member.Type, value), null, member.Name));
                     }
@@ -159,6 +162,28 @@ public sealed partial class ContractMetadataGenerator
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// The names that more than one stored member of <paramref name="type"/>'s hierarchy has (a member hidden with
+    /// <c>new</c>, an overridden auto-property, two private fields of one name), visible or not (#249).
+    /// </summary>
+    private static HashSet<string> SharedStoredNames(INamedTypeSymbol type, Compilation compilation, bool allowInternal)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var shared = new HashSet<string>(StringComparer.Ordinal);
+        for (var cur = type; cur is not null && cur.SpecialType is not (SpecialType.System_Object or SpecialType.System_ValueType); cur = cur.BaseType)
+        {
+            var names = SymbolEqualityComparer.Default.Equals(cur.ContainingAssembly, compilation.Assembly)
+                ? Analyze(cur, compilation, allowInternal).Members.Select(m => m.Name)
+                : cur.GetMembers().Where(m => !m.IsStatic && m is IFieldSymbol or IPropertySymbol).Select(m => m.Name);
+            foreach (var name in names)
+            {
+                if (!seen.Add(name)) shared.Add(name);
+            }
+        }
+
+        return shared;
     }
 
     /// <summary>The stored members <paramref name="type"/> itself declares.</summary>

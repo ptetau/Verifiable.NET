@@ -203,19 +203,28 @@ internal static class InitializerProjection
             return false;
         }
 
-        // Validate every initializer assignment targets a direct stored auto-property or field on the new instance.
-        var assignedMembers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // Validate every initializer assignment targets a direct stored auto-property or field on the new instance. The
+        // slots assigned are kept by accessor: two slots may share a member name (#249).
+        var assignedMembers = new HashSet<string>(StringComparer.Ordinal);
         foreach (var arg in obj.Arguments)
         {
             if (arg.Parameter is not null)
             {
                 if (!isPrimaryCtor)
                 {
-                    assignedMembers.Add(arg.Parameter.Name);
+                    if (composite.IsSharedName(arg.Parameter.Name))
+                    {
+                        reason = composite.SharedNameReason(arg.Parameter.Name, $"The constructor parameter '{arg.Parameter.Name}' of '{targetType.Name}'");
+                        return false;
+                    }
+                    if (composite.SlotOfParameter(arg.Parameter.Name, $"The constructor parameter '{arg.Parameter.Name}' of '{targetType.Name}'") is { } positional)
+                    {
+                        assignedMembers.Add(positional.AccessorName);
+                    }
                 }
-                else if (capturedNames!.Contains(arg.Parameter.Name))
+                else if (capturedNames!.Contains(arg.Parameter.Name) && composite.SlotOf(arg.Parameter) is { } captured)
                 {
-                    assignedMembers.Add(CapturedFieldPrefix + arg.Parameter.Name);
+                    assignedMembers.Add(captured.AccessorName);
                 }
             }
         }
@@ -232,13 +241,14 @@ internal static class InitializerProjection
                     return false;
                 }
 
-                if (!IsPureStoredAssignableMember(mr.Member, composite))
+                if (!IsPureStoredAssignableMember(mr.Member, composite) ||
+                    AssignedSlot(composite, targetType, mr.Member, out _) is not { } slot)
                 {
                     reason = $"Initializer target '{mr.Member.Name}' on '{targetType.Name}' is not a pure stored auto-property or field.";
                     return false;
                 }
 
-                assignedMembers.Add(mr.Member.Name);
+                assignedMembers.Add(slot.AccessorName);
             }
         }
 
@@ -250,7 +260,7 @@ internal static class InitializerProjection
         // Ensure no omitted stored field has an unmodeled non-trivial member initializer.
         foreach (var field in composite.Fields)
         {
-            if (!assignedMembers.Contains(field.Name) && HasNonDefaultMemberInitializer(targetType, field.Name))
+            if (!assignedMembers.Contains(field.AccessorName) && HasNonDefaultMemberInitializer(targetType, field))
             {
                 reason = $"Omitted member '{field.Name}' on '{targetType.Name}' has a custom member initializer that is not explicitly assigned.";
                 return false;
@@ -395,10 +405,12 @@ internal static class InitializerProjection
     /// </summary>
     internal static bool IsPureStoredAssignableMember(ISymbol member, SmtCompositeInfo composite)
     {
-        if (!composite.Fields.Any(f => f.Name == member.Name))
+        // The member whose storage the assignment writes, found from the bound symbol (#249), not by name.
+        if (AssignedSlot(composite, composite.Symbol, member, out var stored) is null)
         {
             return false;
         }
+        member = stored;
 
         if (member is IFieldSymbol)
         {
@@ -433,6 +445,70 @@ internal static class InitializerProjection
 
         return false;
     }
+
+    /// <summary>
+    /// The slot of <paramref name="composite"/> that assigning <paramref name="member"/> (the member the compiler bound) on an
+    /// object of type <paramref name="type"/> stores into, or null when the assignment stores in no slot (a computed
+    /// property, or a member of another type). It is found by symbol, never by name: a type can store two members of one
+    /// name (#249). For a virtual property the setter that runs on <paramref name="type"/> decides: an override with an
+    /// <c>init</c> of its own stores in its own backing field, and one that overrides the getter alone leaves the base
+    /// property's setter, which stores in the base's. <paramref name="stored"/> is the property or field that is stored.
+    /// </summary>
+    internal static SmtFieldInfo? AssignedSlot(SmtCompositeInfo composite, ITypeSymbol type, ISymbol member, out ISymbol stored)
+    {
+        stored = member;
+        if (member is IPropertySymbol { IsStatic: false } property &&
+            !property.IsSealed && (property.IsVirtual || property.IsAbstract || property.IsOverride))
+        {
+            // An override of the getter alone has no setter of its own: the setter is the overridden property's.
+            IMethodSymbol? setter = null;
+            for (var p = property; p is not null && setter is null; p = p.OverriddenProperty)
+            {
+                setter = p.SetMethod;
+            }
+            if (setter is null ||
+                CfgSsaLowerer.ExactImplementation(type, setter) is not { AssociatedSymbol: IPropertySymbol implementation })
+            {
+                return null;
+            }
+            stored = implementation;
+        }
+
+        return composite.SlotOf(stored);
+    }
+
+    /// <summary>
+    /// True when the declaration of <paramref name="member"/> (a field or a property) has an initializer that is not the
+    /// default value: a construction that does not assign the member stores that value, which the projection does not model.
+    /// </summary>
+    internal static bool HasNonDefaultMemberInitializer(ISymbol member)
+    {
+        foreach (var synRef in member.OriginalDefinition.DeclaringSyntaxReferences)
+        {
+            var syn = synRef.GetSyntax();
+            if (syn is PropertyDeclarationSyntax { Initializer: { } pi })
+            {
+                return !IsTrivialDefaultInitializer(pi.Value);
+            }
+
+            if (syn is VariableDeclaratorSyntax { Initializer: { } vi })
+            {
+                return !IsTrivialDefaultInitializer(vi.Value);
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// <see cref="HasNonDefaultMemberInitializer(ISymbol)"/> for the slot <paramref name="field"/> of a value of
+    /// <paramref name="type"/>: its own member's initializer, or for a slot the model made up, the initializer of a member of
+    /// that name.
+    /// </summary>
+    internal static bool HasNonDefaultMemberInitializer(INamedTypeSymbol type, SmtFieldInfo field) =>
+        field.Member is { } member
+            ? HasNonDefaultMemberInitializer(member)
+            : HasNonDefaultMemberInitializer(type, field.Name);
 
     internal static bool HasNonDefaultMemberInitializer(INamedTypeSymbol type, string memberName)
     {

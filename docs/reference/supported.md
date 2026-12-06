@@ -39,7 +39,7 @@ For every `[Verifiable]` method, for **every** input that meets its precondition
 | Strings | Length, indexing, ordinal search and comparison, common transforms, regular expressions, invariant-culture parsing and formatting | [Strings](../guides/strings.md) |
 | Collections | `ImmutableArray`, `ImmutableList`, `ImmutableDictionary`, `ImmutableHashSet`, stacks, queues, sorted collections, a set of LINQ operators, read-only spans | [Collections](../guides/collections.md) |
 | Dates and times | `DateOnly`, `TimeOnly`, `DateTime`, `DateTimeOffset`, `TimeSpan` as pure values | [Dates and times](../guides/dates-and-times.md) |
-| Language | `if`, `switch`, patterns, `with`, constructors, static methods, annotated loops, recursion with a measure, generics, a derived record or class passed as its base class | [Language reference](language.md), [Generics](../guides/generics.md), [Base classes](language.md#a-derived-class-used-as-its-base-class) |
+| Language | `if`, `switch`, patterns, `with`, constructors, static methods, annotated loops, recursion with a measure, generics, a derived record or class passed as its base class, members hidden with `new` | [Language reference](language.md), [Generics](../guides/generics.md), [Base classes](language.md#a-derived-class-used-as-its-base-class), [Members of the same name](language.md#members-of-the-same-name) |
 | Other assemblies | Verified libraries export their contracts | [Cross-assembly contracts](../guides/cross-assembly.md) |
 
 The exact list of .NET members is [Framework members](../framework-members.md). **A member that is not listed there is refused.**
@@ -59,6 +59,7 @@ The exact list of .NET members is [Framework members](../framework-members.md). 
 | Loops and recursion with no termination measure | `VER101` | `Spec.Decreases`. |
 | Virtual calls on a value of a type parameter; equality on one in a method other assemblies can call, or for a type argument whose equality is not modelled | `VER101` | `EqualityComparer<T>.Default` in an internal helper, or compare in non-generic code. See [Generics](../guides/generics.md). |
 | `with`, `==` or deconstruction on types whose compiler-written code cannot be confirmed | `VER101` | Sealed records; compare or read the fields. |
+| Deconstruction, or a positional constructor parameter, that names a member two stored members of the type share (one hides or overrides the other) | `VER101` | Give the members different names. Reading, initializers and `with` are modelled. See [members of the same name](language.md#members-of-the-same-name). |
 | A cast that tests the runtime type (`(Square)s`, `s as Square`, `(Square)(object)s`, `(Square)(IMark)s`, unboxing `(int)o`, also inside a collection builder or LINQ call, or a helper), a type test for another class, or using a derived class as its base when a member hides a base field | `VER101` | Take the derived type where the value is made; read the base fields. See [base classes](language.md#a-derived-class-used-as-its-base-class). |
 | A call into another assembly whose precondition could not be exported | `VER006` | Make the helper public in the library. |
 

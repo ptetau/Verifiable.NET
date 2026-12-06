@@ -18,6 +18,7 @@ Contents:
 - [Equality](#equality)
 - [`with` on records](#with-on-records)
 - [Virtual and interface members](#virtual-and-interface-members)
+- [Members of the same name](#members-of-the-same-name)
 - [A derived class used as its base class](#a-derived-class-used-as-its-base-class)
 - [Patterns and deconstruction](#patterns-and-deconstruction)
 - [`using` and `Dispose`](#using-and-dispose)
@@ -211,6 +212,42 @@ Also:
 - A `[Verifiable]` method that implements an interface method with `Spec.Requires`/`Spec.Ensures` (a default interface method with a contract) is `VER101`, as an override of a contracted method is.
 - A property of another assembly that is virtual or abstract is not a stored field. See [Cross-assembly contracts](../guides/cross-assembly.md#properties-of-types-from-other-assemblies).
 
+## Members of the same name
+
+C# binds a member statically, to the member the compiler chose. A method of a base type reads the base type's member, also on a derived object that hides it with `new`, and generic code reads the member of its constraint, whatever the type argument declares. The prover reads the member the compiler bound, never one looked up again by its name on the receiver's type (#249):
+
+```csharp
+[Verifiable] public record Shape(int Size) { public int Area => Size; }
+[Verifiable] public sealed record Square(int Size) : Shape(Size) { public new int Area => 0; }
+[Verifiable] public record Box { public int Size { get; init; } public int BaseSize() => Size; }
+[Verifiable] public sealed record Crate : Box { public new int Size { get; init; } }
+
+[Verifiable]
+public static class Hiding
+{
+    private static int AreaOf<T>(T x) where T : Shape => x.Area;   // Shape.Area, for every T
+
+    public static bool Facts()
+    {
+        Spec.Ensures<bool>(r => r, "What C# does.");
+        var c = new Crate { Size = 5 };                              // sets Crate.Size; Box.Size stays 0
+        return AreaOf(new Square(3)) == 3 && c.Size == 5 && c.BaseSize() == 0;
+    }
+}
+```
+
+- Each stored member has storage of its own in the model, also when a member of a base type has its name: a field or auto-property hidden with `new`, an overridden auto-property (two backing fields), and a private field named like a private field of a base type.
+- An object initializer, `with`, and `X = v` or `base.X = v` in a constructor store into the member they name. `base.X` reads the base type's member.
+- A virtual property is read from the override that the receiver's exact type runs (see [Virtual and interface members](#virtual-and-interface-members)). An override of the getter alone keeps the base property's setter, which stores into the base's backing field.
+- `==`, `Equals` and `with` compare and copy every stored field, hidden ones too, as the compiler's `Equals` and copy constructor do.
+
+**Refused (`VER101`)**, where the code names a member only by its name and two stored members of the type share it:
+
+- deconstruction (`var (a, b) = x`, or a positional pattern `x is (1, 2)`): the compiler's `Deconstruct` reads one of them;
+- a positional constructor parameter of that name.
+
+A constructor of a type from another assembly sets such a member to an unknown value: the exported construction projection names a member only by its name, so the library leaves it out, and a caller does not use it.
+
 ## A derived class used as its base class
 
 A derived record or class can be passed, assigned or returned where its base class is expected (#243):
@@ -247,7 +284,7 @@ A value of the base class is modelled as `null` or the fields the base class sto
 **Refused (`VER101`):**
 
 - A cast that tests the runtime type: a cast or `as` to a derived class (`(Square)s`, `s as Square`), also through `object` or an interface (`(Square)(object)s`, `(Square)(IMark)s`, `(object)s as Square`), and unboxing (`(int)o`). `(Square)s` throws `InvalidCastException` for a plain `Shape`, and `as` gives `null`. Take a `Square` where the value is made. Casting back what was converted up in the same expression is modelled: `(Square)(object)square`, `(int)(object)i`. The same holds for an explicit tuple conversion with such an element (`((Square, int))pair` from an `(object, int)`), and wherever the cast is written: passed to a collection builder or a LINQ operator (`((IEnumerable<long>)(object)arr).Count()`), or inside a helper. Such a cast can throw, so a method that holds one is an error even when it has no contracts.
-- Using a derived class as its base class when a class between them declares a member named like a field of the base class (`public new int Size { get; init; }`, or an override of a virtual auto-property). The two would be different storage, and the model keeps one field per name.
+- Using a derived class as its base class when a class between them declares a member named like a field of the base class (`public new int Size { get; init; }`, or an override of a virtual auto-property). The two are different storage (see [Members of the same name](#members-of-the-same-name)); a conversion of such a value is not modelled.
 - Anything typed `dynamic`: a call, a member, a conversion to or from `dynamic` (`(decimal)(dynamic)x`, `Square q = (dynamic)s`). The runtime binder decides what it does, and may convert, round or throw. This is also `VER006`.
 - A conversion to `object` or to an interface is not an upcast: it keeps the value's own model, so an interface call on a sealed value and a cast back in the same expression still see the value. A value converted to `object` or to an interface and then used where the prover needs the model of `object` or of the interface (for example `o is not null` in a callee that takes `object`) is `VER103`.
 

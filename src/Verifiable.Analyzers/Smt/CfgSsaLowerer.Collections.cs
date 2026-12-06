@@ -150,21 +150,29 @@ internal sealed partial class CfgSsaLowerer
         return ZeroTerm(field.Type, what, seen ?? new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
     }
 
-    /// <summary>The members an object initializer written at <paramref name="objCreate"/> assigns, by name.</summary>
-    private static HashSet<string> InitializerMemberNames(IObjectCreationOperation objCreate)
+    /// <summary>
+    /// The slots (by accessor) that an object initializer written at <paramref name="objCreate"/> assigns: those of the
+    /// members the compiler bound, not those named like them (#249). A member the semantic model does not bind is matched
+    /// by name, unless two slots share that name.
+    /// </summary>
+    private HashSet<string> InitializerSlots(IObjectCreationOperation objCreate, SmtCompositeInfo comp, ITypeSymbol type)
     {
-        var names = new HashSet<string>(StringComparer.Ordinal);
+        var slots = new HashSet<string>(StringComparer.Ordinal);
         if (objCreate.Syntax is Microsoft.CodeAnalysis.CSharp.Syntax.BaseObjectCreationExpressionSyntax { Initializer: { } init })
         {
+            var model = _compilation.ContainsSyntaxTree(init.SyntaxTree) ? _compilation.GetSemanticModel(init.SyntaxTree) : null;
             foreach (var e in init.Expressions)
             {
                 if (e is Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax { Left: Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax id })
                 {
-                    names.Add(id.Identifier.ValueText);
+                    var slot = model?.GetSymbolInfo(id).Symbol is { } member
+                        ? InitializerProjection.AssignedSlot(comp, type, member, out _)
+                        : comp.SlotNamed(id.Identifier.ValueText, $"The initializer of '{type.Name}'");
+                    if (slot is not null) slots.Add(slot.AccessorName);
                 }
             }
         }
-        return names;
+        return slots;
     }
 
     /// <summary>

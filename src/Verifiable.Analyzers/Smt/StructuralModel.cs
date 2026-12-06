@@ -381,7 +381,7 @@ internal sealed class StructuralModel
 
         var marked = CrossAssemblyContractCache.GetEqualityFields(_compilation, named);
         if (marked is not null && _types.TryGetComposite(named, out var comp) && comp is not null &&
-            comp.Fields.Count == marked.Count && comp.Fields.All(f => marked.Contains(f.Name)))
+            !comp.HasSharedNames && comp.Fields.Count == marked.Count && comp.Fields.All(f => marked.Contains(f.Name)))
         {
             return null;
         }
@@ -445,13 +445,13 @@ internal sealed class StructuralModel
 
     /// <summary>Why <c>with</c> cannot assign <paramref name="member"/> of <paramref name="owner"/> because it is not a stored field.</summary>
     public static string? NotStoredFieldReason(ISymbol member, SmtCompositeInfo comp, ITypeSymbol owner) =>
-        comp.Fields.Any(f => f.Name == member.Name)
+        InitializerProjection.AssignedSlot(comp, owner, member, out _) is not null
             ? null
             : $"'with' assigning '{owner.Name}.{member.Name}' is not modelled: it is not a stored field, so its accessor's effect is not known. Construct the new value instead.";
 
     /// <summary>Why an initializer's assignment to <paramref name="member"/> is dropped by a model that holds stored fields only, or null.</summary>
     public static string? NotStoredFieldAssignmentReason(ISymbol member, SmtCompositeInfo comp, ITypeSymbol owner) =>
-        comp.Fields.Any(f => f.Name == member.Name)
+        InitializerProjection.AssignedSlot(comp, owner, member, out _) is not null
             ? null
             : $"Assigning '{owner.Name}.{member.Name}' is not modelled: it is not a stored field, so its accessor's effect is not known. Assign the field it stores, or use a constructor.";
 
@@ -595,6 +595,11 @@ internal sealed class StructuralModel
                 if (comp.Fields.All(f => f.Name != p.Name))
                 {
                     return OperationVerdict.Refused($"reads '{type.Name}.{p.Name}', which is not a stored field, so its value is not known here.");
+                }
+                if (comp.IsSharedName(p.Name))
+                {
+                    // The compiler's Deconstruct reads the member of that name it binds; the model knows the slot only by name (#249).
+                    return OperationVerdict.Refused($"reads '{type.Name}.{p.Name}', and '{type.Name}' stores two members of that name (one hides or overrides the other), so which one is read is not known here.");
                 }
             }
         }

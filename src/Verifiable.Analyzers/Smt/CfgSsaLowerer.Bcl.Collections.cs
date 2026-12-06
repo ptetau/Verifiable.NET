@@ -193,7 +193,7 @@ internal sealed partial class CfgSsaLowerer
         if (site.Invocation is not { } inv)
         {
             return site.Member is IPropertySymbol prop &&
-                   (TryReadEmptiness(site.Receiver!, prop.Name, out result) || TryReadModelledMember(site.Receiver!, prop.Name, site.Gamma, out result));
+                   (TryReadEmptiness(site.Receiver!, prop.Name, out result) || TryReadModelledMember(site.Receiver!, prop.Name, site.Gamma, out result, prop));
         }
 
         if (site.Receiver is not { } recvTerm)
@@ -414,7 +414,7 @@ internal sealed partial class CfgSsaLowerer
             EmitImmutableArrayNonDefaultObligation(recv, $"ImmutableArray must not be default for '.{prop.Name}'", site.Location, site.Gamma);
         }
 
-        return TryReadModelledMember(recv, prop.Name, site.Gamma, out result);
+        return TryReadModelledMember(recv, prop.Name, site.Gamma, out result, prop);
     }
 
     /// <summary><c>Contains</c>, <c>Add</c>, <c>Remove</c>, <c>Clear</c> of an <c>ImmutableHashSet</c>, and the reads of its <c>Count</c> and <c>IsEmpty</c>.</summary>
@@ -435,7 +435,7 @@ internal sealed partial class CfgSsaLowerer
             }
 
             return site.Member is IPropertySymbol prop &&
-                   (TryReadEmptiness(site.Receiver!, prop.Name, out result) || TryReadModelledMember(site.Receiver!, prop.Name, site.Gamma, out result));
+                   (TryReadEmptiness(site.Receiver!, prop.Name, out result) || TryReadModelledMember(site.Receiver!, prop.Name, site.Gamma, out result, prop));
         }
 
         var method = inv.TargetMethod;
