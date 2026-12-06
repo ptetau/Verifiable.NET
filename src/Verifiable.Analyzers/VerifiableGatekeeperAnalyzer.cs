@@ -427,8 +427,28 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
             {
                 ReportUnmodelledNumeric(context.ReportDiagnostic, unmodelled.Type, unmodelled.Syntax.GetLocation(), isCandidate);
             }
+
+            // A conversion to or from `dynamic`, or arithmetic on it, is bound at run time like a dynamic call: the binder
+            // may round, convert or throw where the model would read the value unchanged (#243 review). One report per
+            // body, and none where a dynamic call in it is already reported.
+            if (!block.DescendantsAndSelf().Any(IsDynamicDispatch) &&
+                block.DescendantsAndSelf().FirstOrDefault(UsesDynamic) is { } dynamicUse)
+            {
+                context.ReportDiagnostic(VerifiableDescriptors.CreateScoped(
+                    VerifiableDescriptors.UnverifiedCallOrDynamic,
+                    dynamicUse.Syntax.GetLocation(),
+                    isCandidate,
+                    ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER006_Dynamic"),
+                    "a 'dynamic' value"));
+            }
         }
     }
+
+    private static bool IsDynamicDispatch(IOperation op) =>
+        op is IDynamicInvocationOperation or IDynamicMemberReferenceOperation or IDynamicIndexerAccessOperation or IDynamicObjectCreationOperation;
+
+    private static bool UsesDynamic(IOperation op) =>
+        op.Type?.TypeKind == TypeKind.Dynamic || op is IConversionOperation { Operand.Type.TypeKind: TypeKind.Dynamic };
 
     /// <summary>
     /// The prover has no model of this numeric type (#149): <c>BigInteger</c> is a library struct whose operators it would

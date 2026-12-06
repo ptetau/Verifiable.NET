@@ -106,11 +106,12 @@ public class TypeCycleTests
     public void DelegateProgramsDoNotCrashTheSmtAnalyzer()
     {
         // The delegate field's initializer is checked in the static constructor now (#116). A method group conversion
-        // is not modelled, so it is reported as not checked (a VER101 warning; the gatekeeper rejects the field with
-        // VER006 anyway). Calling the delegate is refused too (#131: it was an unchecked fresh value). Neither is a crash;
-        // any other VER101 still is.
+        // is not modelled, so it is reported as not checked (a VER101 error, since a static constructor runs before any
+        // use of the type; the gatekeeper rejects the field with VER006 anyway). Calling the delegate is refused too
+        // (#131: it was an unchecked fresh value). Neither is a crash; any other VER101 still is.
         static bool Expected(string d) =>
             d.StartsWith("VER101: ViaDelegate..cctor was not checked", StringComparison.Ordinal) ||
+            (d.StartsWith("VER101: Unsupported contract in ViaDelegate..cctor", StringComparison.Ordinal) && d.Contains("Code that calls this method", StringComparison.Ordinal)) ||
             (d.StartsWith("VER101", StringComparison.Ordinal) && d.Contains("Calling the delegate 'Func<int, int>' runs code the prover cannot see"));
         AssertNoCrash(Run(ViaDelegate, gatekeeper: false, smt: true).Where(d => !Expected(d)).ToList());
         AssertNoCrash(Run(LambdaParam, gatekeeper: false, smt: true).Where(d => !Expected(d)).ToList());

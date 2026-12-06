@@ -259,8 +259,9 @@ The prover could not turn a contract or some code into a formula. It refuses rat
 **Severity.**
 
 - An **error** when the method has contracts or obligations.
-- A **warning** when lowering stopped in a `[Verifiable]` method that has no contracts and no obligation was found. The warning is there so the method does not look proved. Mark it `[Unverifiable]` if it needs no proof.
-- Always an **error** for a loop or recursive call with no `Spec.Decreases`, and for a switch expression that may miss a case. Callers are proved as if the call returns.
+- A **warning** when lowering stopped in a `[Verifiable]` method that has no contracts, no obligation was found, and no code in the project may call it (its name is written nowhere, and it is a plain method, not a constructor, accessor or operator). The warning is there so the method does not look proved. Mark it `[Unverifiable]` if it needs no proof.
+- An **error** when other code may call such a method: callers are proved as if each call returns normally with a value of the declared type, and a method that was not checked has not earned that (`private static Square Down(object o) => (Square)o;` throws, `s is Square q ? q : null!` gives `null`).
+- Always an **error** for a loop or recursive call with no `Spec.Decreases`, for a switch expression that may miss a case, for a cast that tests the runtime type and for `dynamic`. Callers are proved as if the call returns.
 
 A method that was fully modelled and has nothing to prove is passed over in silence.
 
