@@ -42,6 +42,15 @@ message says how to install it). Logs and reports go to `artifacts/quality/`.
 - NuGet audit runs on restore, direct and transitive. Its warnings are not errors, so a new advisory cannot break a release
   build; `vulnerable.sh` blocks PRs instead.
 
+## Semgrep anti-gaming rules
+
+Rules and their tests are in `semgrep/` (`semgrep --test build/quality/semgrep`). By default `semgrep.sh` reports only
+findings that are new since the merge base with `main`, so the 67 findings that existed when the gate started (most in
+analyzer code that runs `Process` and file-system calls) do not fail it; `semgrep.sh --all` lists them. Text inside C#
+string literals is never reported, so test fixtures that hold `#pragma warning disable VER102` are fine. The break-it
+corpus (`tests/Verifiable.Analyzers.Tests/Soundness/Corpus/`) is data and is not scanned (`.semgrepignore`).
+Known gap: Semgrep 1.188 cannot parse 12 analyzer test files that use the newest C# syntax, and skips them.
+
 ## Rules for agents
 
 - Fix the code, not the gate. Do not raise a count in `baseline.json`, lower a severity in `.editorconfig`, edit a canary,

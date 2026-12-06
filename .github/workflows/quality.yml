@@ -78,8 +78,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install Z3
-        run: bash scripts/install-z3.sh
+      - name: Install Z3 and Semgrep
+        run: |
+          bash scripts/install-z3.sh
+          pip install -r build/quality/requirements.txt
       - name: Self-test
         run: build/quality/selftest.sh
       - name: Upload the logs
@@ -159,6 +161,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Install Semgrep
+        run: pip install -r build/quality/requirements.txt
       - name: Semgrep
         run: build/quality/semgrep.sh
       - name: Upload SARIF

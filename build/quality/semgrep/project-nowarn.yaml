@@ -1,0 +1,13 @@
+rules:
+  - id: verifiable.new-nowarn
+    languages: [generic]
+    severity: ERROR
+    message: >-
+      New <NoWarn> in an MSBuild file. Fix the warnings instead. A NoWarn that covers a Verifiable rule is VER107.
+    paths:
+      include:
+        - "*.csproj"
+        - "*.props"
+        - "*.targets"
+        - "*.nowarn-test"
+    pattern-regex: <NoWarn\b[^>]*>

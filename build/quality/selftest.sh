@@ -39,6 +39,11 @@ fi
 if want ratchet; then
   expect_fail ratchet "$Q/ratchet.sh" --project "$C/ratchet/Canary.csproj" --baseline "$C/ratchet/baseline.json"
 fi
+if want semgrep; then
+  expect_fail semgrep "$Q/semgrep.sh" "$C/semgrep/Gaming.cs" "$C/semgrep/Gaming.csproj"
+  expect_pass semgrep-fixtures "$Q/semgrep.sh" "$C/semgrep/clean"
+  expect_pass semgrep-rule-tests semgrep --test --metrics=off --disable-version-check "$Q/semgrep"
+fi
 # Later gates add their canaries here.
 
 [ "$failures" -eq 0 ] || fail "$failures gate(s) did not behave on their canary"
