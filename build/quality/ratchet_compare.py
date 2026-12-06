@@ -3,7 +3,9 @@
   compare <baseline.json> <counts.json> <findings.json>   exit 1 if any rule's count is above its baseline
   globalconfig <baseline.json>                            print ratchet.globalconfig: every rule in the baseline at suggestion
 """
-import json, sys
+import json, os, sys
+
+LIMIT = 50
 
 
 def load(path):
@@ -22,10 +24,17 @@ def compare(baseline_path, counts_path, findings_path):
         print("| Rule | Baseline | Now |\n| --- | --- | --- |")
         for r in worse:
             print(f"| {r} | {base.get(r, 0)} | {now[r]} |")
-        print("\nFindings of the rules that went up (all of them, old and new; the new ones are in the files you changed):\n")
-        for x in findings:
-            if x["rule"] in worse:
-                print(f"- `{x['file']}:{x['line']}:{x['column']}` {x['rule']}: {x['message']}")
+        changed = set(filter(None, os.environ.get("QUALITY_CHANGED", "").split("\n")))
+        hits = [x for x in findings if x["rule"] in worse]
+        mine = [x for x in hits if x["file"] in changed]
+        if mine:
+            print("\nFindings of those rules in the files this branch changed (the new ones are among these):\n")
+            shown = mine
+        else:
+            print(f"\nFindings of those rules (first {LIMIT} of {len(hits)}; no changed file holds one):\n")
+            shown = hits[:LIMIT]
+        for x in shown:
+            print(f"- `{x['file']}:{x['line']}:{x['column']}` {x['rule']}: {x['message']}")
     else:
         print(f"No rule went up. {sum(now.values())} findings in {len(now)} rules.")
     if better:

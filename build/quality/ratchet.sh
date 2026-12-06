@@ -52,7 +52,7 @@ if [ "$UPDATE" -eq 1 ]; then
 fi
 
 build_and_count
-python3 "$QUALITY_DIR/ratchet_compare.py" compare "$BASELINE" "$OUT_DIR/counts.json" "$OUT_DIR/findings.json" | tee "$OUT_DIR/ratchet.md" | summary
+QUALITY_CHANGED="$(changed_files || true)" python3 "$QUALITY_DIR/ratchet_compare.py" compare "$BASELINE" "$OUT_DIR/counts.json" "$OUT_DIR/findings.json" | tee "$OUT_DIR/ratchet.md" | summary
 code=${PIPESTATUS[0]}
 [ "$code" -eq 0 ] || fail "finding counts went up (see above). Fix the new findings; do not edit the baseline."
 say "passed"
