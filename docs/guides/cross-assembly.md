@@ -80,8 +80,7 @@ A precondition cannot be exported when:
 - it uses a private constant whose value cannot be written out (such as `double.NaN`);
 - it uses a member another source generator writes (a `[ValueTable]` class's `For`, for example: generators do not see each other's output);
 - it is a constructor's precondition that reads the object being built;
-- the member has `ref` / `in` / `out` parameters or a `ref` return (their contracts are not exported at all);
-- a type parameter of the member has the same name as a type parameter of a containing type.
+- the member has `ref` / `in` / `out` parameters or a `ref` return (their contracts are not exported at all).
 
 The same refusal applies when an exported precondition does not compile in the calling project, because it names something the caller cannot see.
 

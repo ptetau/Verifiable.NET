@@ -25,18 +25,50 @@ public static class Intervals
 - Each instantiation gets its own model. `Interval<int>` and `Interval<string>` are different datatypes.
 - What the code does with a value of a type parameter stays what was proved for every type argument.
 - Generic records, structs and tuples carry the type rules of their arguments: the fields of a `Box<PosInt>` or a `(PosInt, int)` are assumed and checked like any other value. See [where type rules are assumed](contracts.md#where-type-rules-are-assumed-and-checked).
+- A block-bodied generic helper is used through its contract at a call, exactly as a non-generic one is. Only an expression body, or a single `return` after its `Spec.Requires`, is expanded.
+- A generic `[Ghost]` lemma is proved once for every type argument and assumed at each call, for the call's type arguments. See [Lemmas](totals-and-lemmas.md#lemmas).
+
+### `is null` on a value of a type parameter
+
+`a is null`, `a is not null` and `a ?? b` on a value of `T` are modelled.
+
+- Expanded at a call, they mean what they mean for the type argument: never null for `int` or a record struct, null exactly when it is for `string`, `int?` or a record class.
+- Proved for every `T`, the test is a fact nothing is known about, except that it is false under `where T : struct` or `where T : unmanaged`. So `IsNull<T>(a)` with `Spec.Ensures<bool>(r => !r)` is refuted (`IsNull<string>(null)` is true), and nothing is assumed of `default(T)`.
+- Other constant patterns on `T` (`a is 0`) are still `VER101`.
+
+### Equality through `EqualityComparer<T>.Default` and `IEquatable<T>`
+
+`EqualityComparer<T>.Default.Equals(a, b)`, and `a.Equals(b)` through `where T : IEquatable<T>`, run the `Equals` of the type argument:
+
+```csharp
+internal static bool Same<T>(T a, T b) => EqualityComparer<T>.Default.Equals(a, b);
+
+public static bool NaNs(double x)
+{
+    Spec.Ensures<bool>(r => r, "Equals says NaN equals NaN.");
+    return Same(x, x);
+}
+```
+
+- **Expanded at a call** with a type argument whose equality is modelled, it is that type's `Equals`: the integers, `bool`, `char` and enums by value, `decimal` by value whatever the scale (`1.0m` equals `1.00m`), strings ordinally, `Nullable<T>` and null equal to null, sealed records and record structs field by field. For `double`, `float` and `Half` it is `Equals`, not `==`: NaN equals NaN and `-0.0` equals `0.0`. These facts were measured on .NET 8, 9, 10 and 11.
+- **Proved for every `T`**, it is a relation nothing is known about, not even that `a` equals itself.
+- **`IEquatable<T>.Equals` needs its receiver not null.** On a null string or record it throws `NullReferenceException`, so `a.Equals(b)` on `T` must show `a is not null` (`VER102` otherwise).
+- **Every verified call is checked**, through any chain of generic helpers: a generic method that compares values of `T` may only be given a type argument whose equality is modelled, or a type parameter of its caller. A class compared by reference, an unsealed record (the value may be a derived record), a type with a hand-written `Equals`, or an `ImmutableArray` is `VER101` at the call.
+- **A generic method other assemblies can call may not compare a `T`** (`VER101`): they may give it any type argument. Make it `internal` or `private` (without `[InternalsVisibleTo]`), or compare in non-generic code.
 
 ## What is refused
 
 | Code | Diagnostic | Why |
 | --- | --- | --- |
-| Equality on a value of a type parameter: `==` or `Equals` on a record with a `T` field, `Contains` on an `ImmutableArray<T>` | `VER101` | A `T` may be a class whose `Equals` is anything, even false for itself. |
-| `is null` on a value of a type parameter | `VER101` | Whether it matches depends on the type argument. |
+| `==` or `Equals` on a record with a `T` field, while `T` is open | `VER101` | A `T` may be a class whose `Equals` is anything, even false for itself. Use `EqualityComparer<T>.Default` in an internal helper (above). |
+| `EqualityComparer<T>.Default.Equals` or `IEquatable<T>.Equals` on `T` in a method other assemblies can call, or given a type argument whose equality is not modelled | `VER101` | See [equality](#equality-through-equalitycomparertdefault-and-iequatablet). |
+| Any other `EqualityComparer<T>` than `Default` | `VER006` | It may be a custom comparer. |
+| A constant pattern other than `null` on a value of a type parameter | `VER101` | Whether it matches depends on the type argument. |
 | Generic math: `T.Zero`, `a + b` with `INumber<T>` | `VER006` | The operator is an interface call with no model. |
 | A call through an unsealed virtual or interface member on `T` | `VER101` | A type parameter is never an exact type, even with `where T : struct, IFoo`: any struct may implement `IFoo` its own way. |
 | Collection items of a type parameter in `Contains`, `IndexOf`, `Remove` and similar | `VER101` | The same reason as equality. |
 
-Compare in non-generic code, where the type is known.
+Otherwise compare in non-generic code, where the type is known.
 
 ## Results of generic methods
 
@@ -53,7 +85,7 @@ This applies only where a value of `T` can be stored. A generic type none of who
 
 Operators, conversions, generic methods and the members, constructors and type rules of generic types are exported to other assemblies. The calling analyzer compiles each contract as a stub generic over the same type parameters (with their constraints) and expands it for the call's type arguments.
 
-One limit: a member one of whose type parameters has the name of a containing type's type parameter is not exported.
+Type parameters are matched by position, not by name, so a member whose type parameter has the name of a containing type's (`Box<T>.Count<T>`, `Outer<T>.Inner<T>`), or a caller whose type parameters share or swap the library's names, is exported and expanded correctly.
 
 See [Cross-assembly contracts](cross-assembly.md).
 
