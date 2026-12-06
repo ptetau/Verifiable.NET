@@ -240,7 +240,7 @@ public class TypeRuleSymmetryTests
     private static string ContainerProgram(string kind, string requires)
     {
         var c = ContainerFor(kind);
-        var needsKey = kind == "dictionary"
+        var needsKey = string.Equals(kind, "dictionary", StringComparison.Ordinal)
             ? "Spec.Requires(c.KeyComparer == EqualityComparer<int>.Default, \"The default comparer (#267).\"); Spec.Requires(c.ContainsKey(1), \"Key 1 exists.\");"
             : "";
         return Wrap($$"""

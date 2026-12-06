@@ -26,9 +26,9 @@ internal sealed partial class CfgSsaLowerer
     private string? KeyComparerIsDefault(SmtTypedTerm collection)
     {
         if (_types.TryGetSetInfo(collection.Type, out _, out var setId, out _))
-            return $"(set_dflt_{setId} {collection.Term})";
+            return FormattableString.Invariant($"(set_dflt_{setId} {collection.Term})");
         if (_types.TryGetDictionaryInfo(collection.Type, out _, out var dictId, out _, out _))
-            return $"(map_kdflt_{dictId} {collection.Term})";
+            return FormattableString.Invariant($"(map_kdflt_{dictId} {collection.Term})");
         return null;
     }
 
@@ -36,9 +36,9 @@ internal sealed partial class CfgSsaLowerer
     private string ComparerFields(SmtTypedTerm collection)
     {
         if (_types.TryGetSetInfo(collection.Type, out _, out var setId, out _))
-            return $"(set_dflt_{setId} {collection.Term})";
+            return FormattableString.Invariant($"(set_dflt_{setId} {collection.Term})");
         if (_types.TryGetDictionaryInfo(collection.Type, out _, out var dictId, out _, out _))
-            return $"(map_kdflt_{dictId} {collection.Term}) (map_vdflt_{dictId} {collection.Term})";
+            return FormattableString.Invariant($"(map_kdflt_{dictId} {collection.Term}) (map_vdflt_{dictId} {collection.Term})");
         throw new InvalidOperationException($"'{collection.Type}' is not a hashed or sorted collection.");
     }
 
@@ -59,7 +59,7 @@ internal sealed partial class CfgSsaLowerer
         var needs = ComparerCheckText(collection.Type, valueComparer: false);
         if (values && _types.TryGetDictionaryInfo(collection.Type, out _, out var dictId, out _, out _))
         {
-            goal = $"(and {keyFlag} (map_vdflt_{dictId} {collection.Term}))";
+            goal = FormattableString.Invariant($"(and {keyFlag} (map_vdflt_{dictId} {collection.Term}))");
             needs += " and " + ComparerCheckText(collection.Type, valueComparer: true);
         }
 
@@ -95,10 +95,10 @@ internal sealed partial class CfgSsaLowerer
         var collection = LowerExpression(instance, gamma, env, emitObligations, inlineDepth);
         CheckReceiverNotNull(collection, instance, comparerRead.Syntax, "Property access", gamma, emitObligations);
         string? flag = null;
-        if (comparerRead.Property.Name == "ValueComparer")
+        if (string.Equals(comparerRead.Property.Name, "ValueComparer", StringComparison.Ordinal))
         {
             if (_types.TryGetDictionaryInfo(collection.Type, out _, out var dictId, out _, out _))
-                flag = $"(map_vdflt_{dictId} {collection.Term})";
+                flag = FormattableString.Invariant($"(map_vdflt_{dictId} {collection.Term})");
         }
         else
         {
@@ -128,10 +128,10 @@ internal sealed partial class CfgSsaLowerer
         if (reason is null)
         {
             var equal = EqualityTerm(oldValue, newValue, valueType);
-            return equal == $"(= {oldValue} {newValue})" ? newValue : $"(ite (and {present} {equal}) {oldValue} {newValue})";
+            return string.Equals(equal, $"(= {oldValue} {newValue})", StringComparison.Ordinal) ? newValue : $"(ite (and {present} {equal}) {oldValue} {newValue})";
         }
 
-        if (InitializerProjection.UsesReferenceEquality(valueType) && reason == StructuralModel.ByReferenceReason(valueType))
+        if (InitializerProjection.UsesReferenceEquality(valueType) && string.Equals(reason, StructuralModel.ByReferenceReason(valueType), StringComparison.Ordinal))
         {
             return newValue;
         }
@@ -148,16 +148,16 @@ internal sealed partial class CfgSsaLowerer
         string count, emptied;
         if (_types.TryGetSetInfo(collection.Type, out var setSort, out var setId, out var elem))
         {
-            var dflt = $"(set_dflt_{setId} {collection.Term})";
-            count = $"(set_count_{setId} {collection.Term})";
+            var dflt = FormattableString.Invariant($"(set_dflt_{setId} {collection.Term})");
+            count = FormattableString.Invariant($"(set_count_{setId} {collection.Term})");
             emptied = $"(mk-{setSort} ((as const (Array {_types.GetSort(elem!)} Bool)) false) 0 (ite {dflt} {SmtTypeSystem.EmptyIdentity} {NewCollectionIdentity()}) {dflt})";
         }
         else if (_types.TryGetDictionaryInfo(collection.Type, out var mapSort, out var dictId, out var kType, out var vType))
         {
             var kSort = _types.GetSort(kType!);
-            var keys = $"(map_kdflt_{dictId} {collection.Term})";
-            var values = $"(map_vdflt_{dictId} {collection.Term})";
-            count = $"(map_count_{dictId} {collection.Term})";
+            var keys = FormattableString.Invariant($"(map_kdflt_{dictId} {collection.Term})");
+            var values = FormattableString.Invariant($"(map_vdflt_{dictId} {collection.Term})");
+            count = FormattableString.Invariant($"(map_count_{dictId} {collection.Term})");
             emptied = $"(mk-{mapSort} ((as const (Array {kSort} {_types.GetSort(vType!)})) {_types.GetDefaultTerm(vType!)}) ((as const (Array {kSort} Bool)) false) 0 " +
                       $"(ite (and {keys} {values}) {SmtTypeSystem.EmptyIdentity} {NewCollectionIdentity()}) {keys} {values})";
         }
@@ -177,7 +177,7 @@ internal sealed partial class CfgSsaLowerer
             throw new ContractLoweringException("Updating an immutable dictionary inside a quantified LINQ predicate is not supported.");
         }
 
-        var name = $"ssa_{++_ssaCounter}_{prefix}";
+        var name = FormattableString.Invariant($"ssa_{++_ssaCounter}_{prefix}");
         _decls.Add($"(declare-const {name} Bool)");
         return name;
     }
