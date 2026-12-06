@@ -60,6 +60,13 @@ Known gap: Semgrep 1.188 cannot parse 12 analyzer test files that use the newest
   Known gap: DevSkim reports provider token formats and weak crypto, not generic passwords in strings.
 - `vulnerable.sh` lists vulnerable packages, direct and transitive, and fails on any.
 
+## Hotspots
+
+`hotspots.sh` runs Code Maat 1.0.4 (downloaded to `.tools/code-maat/`, SHA-256 checked) over the history of `src`,
+`tests` and `samples`, and ranks C# files by commits x lines. It also lists files that change together. It never fails:
+without Java, full history or the jar it prints a warning and exits 0. When it started, the top hotspot was
+`CfgSsaLowerer.cs` (85 commits, 6,886 lines), about ten times the next file.
+
 ## Rules for agents
 
 - Fix the code, not the gate. Do not raise a count in `baseline.json`, lower a severity in `.editorconfig`, edit a canary,
