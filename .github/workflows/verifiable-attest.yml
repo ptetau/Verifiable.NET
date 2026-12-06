@@ -1,0 +1,134 @@
+# Reusable workflow: verify a project with `verifiable-query attest` and keep the attestation.
+#
+# Call it from another workflow (see docs/guides/ci.md#a-ready-made-attestation-workflow):
+#
+#   jobs:
+#     attest:
+#       uses: ptetau/Verifiable.NET/.github/workflows/verifiable-attest.yml@main
+#       with:
+#         project: src/MyApp.Domain
+#       secrets:
+#         cache-key: ${{ secrets.VERIFIABLE_CACHE_KEY }}
+#
+# It installs the Verifiable.Query tool and the pinned Z3, restores and saves the proof cache, runs `attest`, and uploads
+# the attestation JSON as a workflow artifact. The job fails when attest exits non-zero (1 finding, 2 undecided,
+# 3 does not compile, 4 Z3 missing), and the attestation is uploaded either way.
+name: Verifiable attest
+
+on:
+  workflow_call:
+    inputs:
+      project:
+        description: "The project, solution (.sln or .slnf) or folder to attest, relative to the repository root."
+        type: string
+        required: true
+      cache-key:
+        description: "Prefix of the actions/cache key for the proof cache. Change it to start a fresh cache."
+        type: string
+        required: false
+        default: verifiable-proofs
+      rlimit:
+        description: "Z3 resource limit per proof (--rlimit). 0 keeps the default budget."
+        type: number
+        required: false
+        default: 0
+      runs-on:
+        description: "The runner label. The Z3 install step supports Linux and macOS runners."
+        type: string
+        required: false
+        default: ubuntu-latest
+      dotnet-version:
+        description: "The .NET SDK that runs the Verifiable.Query tool."
+        type: string
+        required: false
+        default: 10.0.x
+      tool-version:
+        description: "The Verifiable.Query tool version. Empty installs the latest release."
+        type: string
+        required: false
+        default: ""
+      artifact-name:
+        description: "Name of the uploaded attestation artifact."
+        type: string
+        required: false
+        default: verifiable-attestation
+    secrets:
+      cache-key:
+        description: "VERIFIABLE_CACHE_KEY: a secret of at least 16 characters that signs cache entries, so a restored cache stays valid on another runner. Without it the cache is not shared between runners."
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  attest:
+    name: attest ${{ inputs.project }}
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 40
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+      DOTNET_NOLOGO: true
+      VERIFIABLE_CACHE_DIR: ${{ github.workspace }}/.verifiable-cache
+      VERIFIABLE_CACHE_KEY: ${{ secrets.cache-key }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ inputs.dotnet-version }}
+
+      - name: Install the Verifiable.Query tool
+        shell: bash
+        env:
+          TOOL_VERSION: ${{ inputs.tool-version }}
+        run: |
+          if [ -n "$TOOL_VERSION" ]; then
+            dotnet tool install -g Verifiable.Query --version "$TOOL_VERSION"
+          else
+            dotnet tool install -g Verifiable.Query
+          fi
+          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+
+      # `tools install` downloads the pinned Z3 and checks its SHA-256, as scripts/install-z3.sh does in this repository.
+      - name: Install Z3
+        shell: bash
+        run: |
+          export PATH="$PATH:$HOME/.dotnet/tools"
+          verifiable-query tools install
+          verifiable-query tools status
+
+      - name: Restore the proof cache
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .verifiable-cache
+          key: ${{ inputs.cache-key }}-${{ github.sha }}
+          restore-keys: ${{ inputs.cache-key }}-
+
+      - name: Attest
+        shell: bash
+        env:
+          PROJECT: ${{ inputs.project }}
+          RLIMIT: ${{ inputs.rlimit }}
+        run: |
+          export PATH="$PATH:$HOME/.dotnet/tools"
+          mkdir -p attestation
+          args=(attest "$PROJECT" --out attestation/attestation.json)
+          if [ "${RLIMIT:-0}" != "0" ]; then args+=(--rlimit "$RLIMIT"); fi
+          verifiable-query "${args[@]}"
+
+      # Saved even when attest failed: the proofs that were decided are worth keeping.
+      - name: Save the proof cache
+        if: always() && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .verifiable-cache
+          key: ${{ inputs.cache-key }}-${{ github.sha }}
+
+      - name: Upload the attestation
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: attestation/attestation.json
+          if-no-files-found: warn
