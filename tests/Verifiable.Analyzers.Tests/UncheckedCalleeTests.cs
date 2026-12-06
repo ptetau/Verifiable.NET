@@ -452,6 +452,58 @@ public class UncheckedCalleeTests
         Assert.Contains("M:L.Pt.GetHashCode", recorded);
     }
 
+    private const string SetLibrary = """
+        using System.Collections.Generic;
+        using System.Collections.Immutable;
+        using Verifiable.Contracts;
+        namespace L;
+        [Verifiable] public static class Sets
+        {
+            // A block body: an expression body is exported and read by the caller, which then knows the comparer.
+            public static ImmutableHashSet<int> Make() { var s = ImmutableHashSet<int>.Empty; return s.Add(1); }
+            public static ImmutableHashSet<int> Inline() => ImmutableHashSet<int>.Empty.Add(1);
+            public static ImmutableHashSet<int> MakeDefault()
+            {
+                Spec.Ensures<ImmutableHashSet<int>>(r => r.KeyComparer == EqualityComparer<int>.Default, "The default comparer.");
+                return ImmutableHashSet<int>.Empty.Add(1);
+            }
+        }
+        """;
+
+    /// <summary>
+    /// #267 with #250: a set from a checked library method is relied on as a value of its type, and its comparer is
+    /// unknown unless the method's postcondition states it (or its exported expression body shows it). A lookup on it
+    /// needs the default comparer, so it is refused for <c>Make</c> and proved for <c>MakeDefault</c> and <c>Inline</c>;
+    /// a library whose build is not checked is refused for all three.
+    /// </summary>
+    [Theory]
+    [InlineData("metadata", "checked")]
+    [InlineData("source", "checked")]
+    [InlineData("metadata", "no-analyzers")]
+    public async Task CrossAssembly_SetFromALibrary_HasAComparerOnlyFromItsContract(string setup, string build)
+    {
+        var diags = await Analyze("""
+            using Verifiable.Contracts;
+            using L;
+            [Verifiable] public static class App
+            {
+                public static bool Unknown() => Sets.Make().Contains(1);
+                public static bool Stated() => Sets.MakeDefault().Contains(1);
+                public static bool Inlined() => Sets.Inline().Contains(1);
+            }
+            """, LibraryReference(setup, SetLibrary, build));
+        AssertNotProved(diags, "App.Unknown");
+        if (build == "checked")
+        {
+            Assert.DoesNotContain(diags, d => d.Severity == DiagnosticSeverity.Error &&
+                (d.GetMessage().Contains("App.Stated", StringComparison.Ordinal) || d.GetMessage().Contains("App.Inlined", StringComparison.Ordinal)));
+        }
+        else
+        {
+            AssertNotProved(diags, "App.Stated", "App.Inlined");
+        }
+    }
+
     private const string PartialLibrary = """
         using Verifiable.Contracts;
         namespace L;
