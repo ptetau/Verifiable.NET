@@ -1572,6 +1572,7 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private void VerifyVoidExit(string gamma, BlockEnv env)
     {
+        if (_checkVoidExit && _queryAssertOp is null) VerifyNonNullExit(null, gamma, VoidExitLocation(), env);
         if (!_checkVoidExit || _queryAssertOp is not null || _currentSpecs.Ensures.Count == 0) return;
 
         var loc = VoidExitLocation();
@@ -1655,6 +1656,7 @@ internal sealed partial class CfgSsaLowerer
     private void VerifyReturnSpecsAndInvariants(SmtTypedTerm retTerm, string gamma, Location retLoc, BlockEnv postEnv)
     {
         VerifyEnsures(retTerm, gamma, retLoc, postEnv, _entryThis);
+        VerifyNonNullExit(retTerm, gamma, retLoc, postEnv);
 
         if (VerifiableSymbolHelpers.IsNonDefaultReturn(_method, _nonDefaultImmutableArrays) &&
             _types.TryGetSequenceInfo(retTerm.Type, out _, out var retSeqId, out _, out var retIsImmArr) &&
@@ -1672,6 +1674,116 @@ internal sealed partial class CfgSsaLowerer
 
         EmitReturnInvariantObligations(retTerm, gamma, retLoc);
     }
+
+    /// <summary>
+    /// A goal that what the method gives back is not null where its type says so: the returned value when the return
+    /// type is a non-nullable reference type, and each <c>out</c> or <c>ref</c> parameter of one (#250). Every caller
+    /// assumes it (<see cref="EmitTypeAssumptions"/>), so nothing must rely on it unproved: a `null!`, a nullable
+    /// local returned with only a warning, or <c>default</c> would otherwise reach a caller that is proved not to throw.
+    /// </summary>
+    private void VerifyNonNullExit(SmtTypedTerm? retTerm, string gamma, Location loc, BlockEnv env)
+    {
+        if (_method.IsAsync || _method.ReturnsByRef || _method.ReturnsByRefReadonly || BuildsThis)
+        {
+            return;
+        }
+
+        if (retTerm is not null && IsAnnotatedNonNullReference(_method.ReturnType) &&
+            _types.TryGetNullTerm(retTerm.Type, out var retNull))
+        {
+            AddObligation(
+                "Postcondition",
+                $"non-null return of '{_method.Name}'",
+                loc,
+                gamma,
+                $"(not (= {retTerm.Term} {retNull}))",
+                $"The return type '{_method.ReturnType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}' is not nullable, and every caller relies on that. Return a value that is not null on every path, or make the return type nullable.",
+                resultSmtTerm: retTerm.Term);
+        }
+        else if (retTerm is not null && IsUnmodelledNonNullReference(_method.ReturnType) && MayGiveNull(loc))
+        {
+            AddObligation(
+                "Postcondition",
+                $"non-null return of '{_method.Name}'",
+                loc,
+                gamma,
+                $"(not (= {retTerm.Term} {GetOrDeclareNullRefTerm(retTerm.Type)}))",
+                $"The return type '{_method.ReturnType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}' is not nullable, and every caller relies on that. Return a value that is not null on every path, or make the return type nullable.",
+                resultSmtTerm: retTerm.Term);
+        }
+
+        foreach (var parameter in _method.Parameters)
+        {
+            if (parameter.RefKind is RefKind.Out or RefKind.Ref && IsUnmodelledNonNullReference(parameter.Type) &&
+                env.Vars.TryGetValue(parameter, out var collection) && MethodMayGiveNull())
+            {
+                AddObligation(
+                    "Postcondition",
+                    $"non-null {(parameter.RefKind == RefKind.Out ? "out" : "ref")} parameter '{parameter.Name}' of '{_method.Name}'",
+                    loc,
+                    gamma,
+                    $"(not (= {collection.Term} {GetOrDeclareNullRefTerm(collection.Type)}))",
+                    $"The type of '{parameter.Name}' is not nullable, and every caller relies on that. Set it to a value that is not null on every path, or make its type nullable.");
+            }
+
+            if (parameter.RefKind is RefKind.Out or RefKind.Ref && IsAnnotatedNonNullReference(parameter.Type) &&
+                env.Vars.TryGetValue(parameter, out var value) && _types.TryGetNullTerm(value.Type, out var outNull))
+            {
+                AddObligation(
+                    "Postcondition",
+                    $"non-null {(parameter.RefKind == RefKind.Out ? "out" : "ref")} parameter '{parameter.Name}' of '{_method.Name}'",
+                    loc,
+                    gamma,
+                    $"(not (= {value.Term} {outNull}))",
+                    $"The type of '{parameter.Name}' is not nullable, and every caller relies on that. Set it to a value that is not null on every path, or make its type nullable.");
+            }
+        }
+    }
+
+    /// <summary>
+    /// A non-nullable reference type with no null case of its own in the model (a collection, an array; not a string,
+    /// whose null callers check): its null is an unconstrained constant (<see cref="GetOrDeclareNullRefTerm"/>), which
+    /// a value built in the method (an empty list) could be taken to equal. So the goal that such a value is not null
+    /// is set only where the code can give null (<see cref="MayGiveNull"/>), as C#'s own null-state analysis decides.
+    /// </summary>
+    private static bool IsUnmodelledNonNullReference(ITypeSymbol type) =>
+        type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.NotAnnotated &&
+        type.SpecialType != SpecialType.System_String && type is not ITypeParameterSymbol;
+
+    /// <summary>
+    /// Whether the returned expression at <paramref name="loc"/> can be null although its type says it is not: C#'s
+    /// null-state analysis says it may be null (a warning only), or it silences that analysis (<c>!</c>) or holds a
+    /// <c>null</c> or <c>default</c> (#250).
+    /// </summary>
+    private bool MayGiveNull(Location loc)
+    {
+        if (loc.SourceTree is not { } tree || !_compilation.ContainsSyntaxTree(tree))
+        {
+            return true;
+        }
+
+        var node = tree.GetRoot().FindNode(loc.SourceSpan, getInnermostNodeForTie: true);
+        if (node.DescendantNodesAndSelf().Any(IsNullSource))
+        {
+            return true;
+        }
+
+        return node is ExpressionSyntax expression &&
+               _compilation.GetSemanticModel(tree).GetTypeInfo(expression).Nullability.FlowState == NullableFlowState.MaybeNull;
+    }
+
+    /// <summary>Whether the method's code holds anything that can give null where a type says it cannot (<see cref="MayGiveNull"/>), for its <c>out</c> and <c>ref</c> parameters.</summary>
+    private bool MethodMayGiveNull() =>
+        _method.DeclaringSyntaxReferences.Any(r => r.GetSyntax().DescendantNodes().Any(IsNullSource) ||
+            r.GetSyntax().DescendantNodes().OfType<AssignmentExpressionSyntax>().Any(a =>
+                _compilation.ContainsSyntaxTree(a.SyntaxTree) &&
+                _compilation.GetSemanticModel(a.SyntaxTree).GetTypeInfo(a.Right).Nullability.FlowState == NullableFlowState.MaybeNull));
+
+    /// <summary>A <c>!</c>, or a <c>null</c> or <c>default</c> that is a value (not one that a test compares with: <c>x is null</c>, <c>x == null</c>).</summary>
+    private static bool IsNullSource(SyntaxNode node) =>
+        node.IsKind(SyntaxKind.SuppressNullableWarningExpression) ||
+        node.Kind() is SyntaxKind.NullLiteralExpression or SyntaxKind.DefaultLiteralExpression or SyntaxKind.DefaultExpression &&
+        node.Parent?.Kind() is not (SyntaxKind.ConstantPattern or SyntaxKind.EqualsExpression or SyntaxKind.NotEqualsExpression);
 
     private void EmitReturnInvariantObligations(SmtTypedTerm retTerm, string gamma, Location retLoc)
     {
@@ -3168,6 +3280,9 @@ internal sealed partial class CfgSsaLowerer
             return currentItem;
         }
 
+        // A getter of another assembly runs its code there: relied on only when that assembly recorded it as checked (#250).
+        RequireCheckedCode(prop.GetMethod);
+
         if (prop.IsIndexer && propRef.Instance is not null && propRef.Arguments.Length == 1)
         {
             var recv = LowerExpression(propRef.Instance, gamma, env, emitObligations, inlineDepth);
@@ -3396,6 +3511,8 @@ internal sealed partial class CfgSsaLowerer
             {
                 return new SmtTypedTerm(_types.GetDefaultTerm(field.Type), field.Type);
             }
+            // Reading it runs the type's static constructor first (#250).
+            RequireCheckedStaticInitialization(field.ContainingType);
             return LowerOpaqueStaticField(field, fieldRef.Syntax.GetLocation(), emitObligations);
         }
 
@@ -3457,15 +3574,25 @@ internal sealed partial class CfgSsaLowerer
         var memberName = member.Name;
 
         // A virtual or abstract property (a stored auto-property too) may be overridden: what is read is known only when
-        // the receiver's type is a sealed class or a struct (#150). Otherwise each read is a fresh value of its type that
-        // nothing is known about, as for a computed property of another assembly; its body and contract are not used.
+        // the receiver's type is a sealed class or a struct (#150), or for `base.X`. Otherwise the getter that runs is not
+        // known, and may be code nobody checked (in a type derived in another assembly) that throws or breaks the
+        // property's type, so the read is refused like a virtual call (#250).
         if (member is IPropertySymbol { IsStatic: false } bound && IsOverridable(bound))
         {
             var runsOn = baseType ?? (IsExactType(receiver.Type) ? receiver.Type : null);
             if (runsOn is null)
             {
-                return BindSsaValue("virt_" + SmtTypeSystem.SymbolPart(bound.Name),
-                    new SmtTypedTerm(_types.GetDefaultTerm(bound.Type), bound.Type), isFreshFreeSymbol: true);
+                // A framework interface's or class's property is the manifest's to trust (#131): its read is a fresh
+                // value of its type that nothing is known about, its body and contract unused.
+                if (Verifiable.Shared.CheckedCodeRules.IsFramework(bound))
+                {
+                    return BindSsaValue("virt_" + SmtTypeSystem.SymbolPart(bound.Name),
+                        new SmtTypedTerm(_types.GetDefaultTerm(bound.Type), bound.Type), isFreshFreeSymbol: true);
+                }
+
+                var shown = receiver.Type is ITypeParameterSymbol tp ? $"type parameter '{tp.Name}'" : $"unsealed type '{receiver.Type.Name}'";
+                throw new ContractLoweringException(
+                    $"Virtual property read of '{bound.ContainingType?.Name}.{bound.Name}' on {shown} cannot be verified: a non-[Verifiable] subclass or implementation may override it. Seal the type or the property.");
             }
 
             // The getter that runs: an override may replace the getter alone (`override int X => 7` over an auto-property).
@@ -3483,6 +3610,8 @@ internal sealed partial class CfgSsaLowerer
         }
 
         var prop = member as IPropertySymbol;
+        // The getter that runs, of another assembly, is relied on only when that assembly recorded it as checked (#250).
+        RequireCheckedCode(prop?.GetMethod);
         if (prop is not null && inlineDepth < 8 &&
             SmtTypeSystem.TryExtractSingleReturnOperation(_compilation, prop, out _, out var bodyOp))
         {
@@ -3583,6 +3712,8 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private void RefuseAccessorPrecondition(IMemberReferenceOperation target)
     {
+        // A set or init accessor of another assembly runs its code there (#250).
+        if (target.Member is IPropertySymbol { SetMethod: { } anySetter }) RequireCheckedCode(anySetter);
         if (target.Member is IPropertySymbol { SetMethod: { } setter } prop && AccessorHasSpecRequires(_compilation, setter))
         {
             throw new ContractLoweringException(
@@ -3711,6 +3842,10 @@ internal sealed partial class CfgSsaLowerer
         {
             return calObj;
         }
+
+        // A constructor of another assembly runs its code there (field initializers too): relied on only when that
+        // assembly recorded it as checked (#250).
+        RequireCheckedCode(objCreate.Constructor);
 
         if (!VerifiableSymbolHelpers.IsModelledFrameworkConstruction(objCreate.Type!, objCreate.Constructor))
         {
@@ -4446,6 +4581,10 @@ internal sealed partial class CfgSsaLowerer
     private SmtTypedTerm LowerHelperCallCore(IMethodSymbol method, SmtTypedTerm? receiver, IReadOnlyList<SmtTypedTerm> args,
         string gamma, Location loc, bool implementationCall, int inlineDepth)
     {
+        // Code of another assembly is relied on only when that assembly recorded it as checked (#250). A call in a
+        // contract does not run (contracts are compiled out): its meaning is the callee's body, lowered below, or none.
+        if (implementationCall) RequireCheckedCode(method);
+
         // The contract and body read each argument as often as they name the parameter: a large argument is named once,
         // so nested expression-bodied helpers (`H2(a, b) => H1(H1(b, a), H1(a, b))`) grow linearly, not exponentially
         // (#218). The name is a define-fun, which the solver reads as the term itself.
@@ -4548,7 +4687,7 @@ internal sealed partial class CfgSsaLowerer
 
             try
             {
-                // The helper's own check refuses this, and it is an error there (VerifiableSmtAnalyzer.HasKnownObligationSource).
+                // The helper's own check refuses this, and a method that is not checked is an error there (#250).
                 if (FindRuntimeTypeDependence(body!, _compilation) is { } runtimeTypeReason) throw new ContractLoweringException(runtimeTypeReason);
                 definition = _translator.ConvertTo(LowerExpression(body!, gamma, calleeEnv, emitObligations: false, inlineDepth + 1), method.ReturnType);
             }

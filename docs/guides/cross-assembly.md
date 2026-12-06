@@ -3,6 +3,7 @@
 A verified library carries its contracts with it. A project that references the library proves its own calls against them.
 
 - [How it works](#how-it-works)
+- [Code the library checked](#code-the-library-checked)
 - [What is exported](#what-is-exported)
 - [Contracts that cannot be exported](#contracts-that-cannot-be-exported)
 - [Type rules that cannot be exported](#type-rules-that-cannot-be-exported)
@@ -24,8 +25,50 @@ The export and import are tested against the CLR: a differential suite generates
 
 A library built **without** `Verifiable.Generators` has no exported contracts. Verified code cannot rely on it:
 
-- a call into it is refused (`VER006`);
+- a call into it is refused (`VER006`, and `VER101` by the prover);
+- a construction of one of its types, a read of any of its properties, and a use of a static member are refused (`VER101`): see [Code the library checked](#code-the-library-checked);
 - a helper whose body cannot be seen is not expanded inside a contract (`VER101`).
+
+## Code the library checked
+
+A caller is proved as if each call returns normally with a value of its declared type. That is only true of code that was checked, so the prover relies on code of another assembly only when that assembly's metadata records it as checked (#250).
+
+The generator writes a `Checked` entry for each method, accessor, operator and constructor whose code its own build checks:
+
+- `[Verifiable]` code, not `[Unverifiable]`, abstract, extern or `[PureAxiom]`, which the analyzer checks (a method it cannot check is a `VER101` error);
+- a member the compiler wrote, when every member it calls is checked or trusted: a record's `ToString` (its `PrintMembers` reads each public property and calls each value's `ToString`), `GetHashCode` and `Equals` (each field's own `GetHashCode` or `Equals`, and the base record's), `==`, `!=`, `Deconstruct` and clone. A call that depends on the runtime type of a value (a field of an unsealed class, an interface or a type parameter; `==` on an unsealed record) cannot be named, so such a member gets no entry;
+- a constructor only when every field and property initializer it runs is `[Verifiable]`, and every constructor of its base type is checked too (a constructor always runs one of them, `: base(...)` or the implicit `base()`), and so on up the chain.
+
+Each type gets one entry for its static initialization (its static constructor and static field initializers), when that code is `[Verifiable]` or there is none. A `[MapTo]` projection gets an entry only when every member it runs is checked or trusted: the target's constructor and static initialization, each source getter it reads, each target setter it sets. The generated members of a `[TypeAlias<T>]` or `[Refined<T>]` type get theirs from the generator that writes them, when the type's `IsValid` is checked and `T` is a .NET type; the members you write in its own part are recorded like any other.
+
+A `CompilerWritten` entry marks each member the compiler wrote (an auto-property's or positional record property's accessor, a record's synthesized members), decided from the source. A caller uses it to treat the member as the language defines it (a stored property, a record's equality), never `[CompilerGenerated]`, which anyone can write.
+
+The `Checked` entries count only in an assembly that also carries a `CheckedBuild` entry. `VerifiedBuildGenerator`, which ships in the Verifiable analyzers' own assembly, writes it only for a build that checks everything at full strength. So it is missing when:
+
+- the Verifiable analyzers' assembly is not in the build (removed from `@(Analyzer)`, or a library built before this version);
+- `<RunAnalyzers>false</RunAnalyzers>`, `<RunAnalyzersDuringBuild>false</RunAnalyzersDuringBuild>`, or a design-time build (where `VerifiableIdeLiveProving=cache-only` skips proof);
+- `<VerifiableAllowWeakenedProofs>true</VerifiableAllowWeakenedProofs>`, `<VerifiableAllowMissingZ3>true</VerifiableAllowMissingZ3>` or `<VerifiableScope>`;
+- any Verifiable diagnostic is lowered or switched off for code that is `[Verifiable]`: `<NoWarn>`, a ruleset, an `.editorconfig` or `.globalconfig` severity (also by category or in bulk), a `#pragma warning disable` or a `[SuppressMessage]`. This is the audit `VER107` runs, decided again by the generator, so switching `VER107` off does not hide it;
+- the assembly has a `[ModuleInitializer]` that is not `[Verifiable]`: it runs before any code of the assembly that a caller calls.
+
+In the calling assembly, each use of the library's code needs the entry:
+
+| Use | Needs the entry of |
+| --- | --- |
+| A call, or an operator or conversion the compiler calls | The method, and the type's static initialization for a static method |
+| `new T(...)`, also with an object initializer | The constructor, and the static initialization of the type and of each of its base types |
+| A property read, or an assignment through an accessor | The accessor |
+| A static field or property | The type's static initialization |
+
+A missing entry is a `VER101` at that use, naming the member. A call inside a contract needs none: contracts are compiled out, so it means only the callee's exported body.
+
+Never needed: members of .NET (decided by the assembly's name and signing key, not by namespace; the [framework manifest](../trusted-core.md#what-is-still-trusted-not-proved) decides them), members of the `Verifiable.Contracts` assembly (by identity), `[PureAxiom]` members, a struct's implicit parameterless constructor (it is not in metadata: it zeroes the struct), enums and delegates.
+
+So a caller is refused when the library:
+
+- is not `[Verifiable]` (its code was never checked);
+- was built without the Verifiable analyzers, with any check weakened, or before this version (rebuild it);
+- has a member that is `[Unverifiable]` (also a hand-written `[CompilerGenerated]` one), a constructor whose initializers or base constructors are not checked, or a record member that calls code that was not checked.
 
 ## What is exported
 
@@ -137,7 +180,9 @@ A property read from another assembly is treated as a **stored field** only when
 - an auto-property (`{ get; init; }`, `{ get; set; }`);
 - a positional record property.
 
-These are recognised by `[CompilerGenerated]` on the getter and setter. The attribute is trusted: writing it by hand on an accessor misleads the prover.
+A partial property is neither, even when its declaring part (`partial int X { get; }`) looks like an auto-property: its accessors are written in the implementing part.
+
+These are recognised by the library's `CompilerWritten` entries (see [Code the library checked](#code-the-library-checked)), which its build writes for accessors the compiler wrote. `[CompilerGenerated]` is not used, since anyone can write it. Reading one also needs its getter's `Checked` entry, so a property of a library built before #250, or without the analyzers, is refused (`VER101`).
 
 Everything else runs code the model cannot see:
 
@@ -149,7 +194,7 @@ Everything else runs code the model cannot see:
 
 - Read such a property once into a local to reason about one value.
 - Assigning such a property, in an object initializer too, is `VER101` when the type has stored fields.
-- This holds for every library type, `[Verifiable]` or not.
+- A getter the library did not record as checked (a library that is not `[Verifiable]`) is refused (`VER101`) before any of this: it may throw. See [Code the library checked](#code-the-library-checked).
 - Framework members with their own models keep them: `string.Length`, collection `Count` / `Length`, `Nullable<T>.Value`, the calendar types.
 
 ## Constructing types from other assemblies
@@ -173,7 +218,7 @@ In the calling assembly:
 | --- | --- |
 | A member with an exported value | It takes that value. The value's checks (overflow, division) apply at the `new`. |
 | A member with no exported value | A fresh unknown value, new for each construction. |
-| Every member of a type from a library that is not `[Verifiable]`, or was built with a generator too old to export constructions | A fresh unknown value, new for each construction. |
+| A type from a library that is not `[Verifiable]`, or was built without the analyzers or before #250 | `VER101`: its constructor was not recorded as checked, and may throw. See [Code the library checked](#code-the-library-checked). |
 | Object-initializer assignments to stored properties (`new T { X = 3 }`) | They still set the property. |
 | `new S()` on a struct with no parameterless constructor | All zeros. It runs no code. |
 | Framework types with their own models (strings, collections, the calendar types), `[TypeAlias]` / `[Refined]` types, `Verifiable.Contracts` types | Unchanged. |
@@ -206,7 +251,8 @@ A library's contracts are read in the arithmetic mode they were written in. See 
 The format is built so that a version mismatch is never more permissive.
 
 - **An older analyzer reading new metadata.** A precondition marker is an ordinary `Requires` entry whose expression is `false`. An analyzer that does not know the marker cannot prove any call against it (it reports `VER102`). It ignores entries it does not know and keeps its old behaviour.
-- **This analyzer reading an older library.** Metadata with no markers is read as before. A library with no construction entries has its constructions treated as unknown.
+- **This analyzer reading an older library.** A library built before #250, or before the review of #254 (no `CheckedBuild` entry), has no `Checked` entries this analyzer believes, so no code of it is relied on: its calls, constructions, hand-written getters and static members are refused (`VER101`). Rebuild it with this version. Its contracts and markers are read as before otherwise.
+- **An older analyzer reading new metadata.** It does not know `Checked` entries and skips them, keeping its old behaviour.
 - **`[UncheckedArithmetic]` code from a library built before the `Arithmetic` property existed.** The entry is ambiguous (that library may have been built with overflow checks on), so it fails closed: its precondition refuses calls with `VER006`, its postcondition is not assumed, and its type rule refuses constructions. Rebuild the library to use it.
 
 ## The metadata, in detail
@@ -217,5 +263,6 @@ You do not need this to use the feature. It helps when reading a library's attri
 - A type rule marker is an `IsValid` or `Invariant` entry keyed on the type (`T:...`) with `NotExported`. An older analyzer skips it.
 - A property marker is a `Body` entry whose expression compiles nowhere, with `NotExported`. An older analyzer does not mistake the property for a stored field because of it.
 - Constructions are `Construct` entries; `Equality`, `Copy` and `Deconstruct` are markers on the type.
+- Code the library checked is a `Checked` entry with the expression `true`, keyed on the member (`M:...`), or on the type (`T:...`) for its static initialization.
 
 To read a project's contracts as JSON, use [`verifiable-query export`](../reference/cli.md#export).

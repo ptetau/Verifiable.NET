@@ -23,6 +23,11 @@
     <CompilerVisibleProperty Include="DesignTimeBuild" />
     <CompilerVisibleProperty Include="VerifiableIdeLiveProving" />
     <CompilerVisibleProperty Include="VerifiableEnforceInboundBoundary" />
+    <!-- VerifiedBuildGenerator tells other assemblies their code was checked only when the analyzers run (#250); see Verifiable.NET.props. -->
+    <CompilerVisibleProperty Include="RunAnalyzers" />
+    <CompilerVisibleProperty Include="_SkipAnalyzers" />
+    <CompilerVisibleProperty Include="RunAnalyzersDuringBuild" />
+    <CompilerVisibleProperty Include="VerifiableAllowWeakenedProofs" />
   </ItemGroup>
 
   <Import Project="$(MSBuildThisFileDirectory)src\Verifiable.Z3\build\Verifiable.Z3.props"

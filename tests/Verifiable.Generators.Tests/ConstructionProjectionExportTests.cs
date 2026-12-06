@@ -55,6 +55,43 @@ public class ConstructionProjectionExportTests
             .FirstOrDefault(m => m.Groups["kind"].Value == kind && m.Groups["id"].Value == typeId)?.Groups["field"].Value;
 
     [Fact]
+    public void PartialProperty_IsNotAStoredMember()
+    {
+        // The declaring part of a partial property has accessors without bodies, like an auto-property, but the
+        // implementing part computes it: it is not a member a constructor sets, nor one Equals or `with` copies (#254).
+        var metadata = Run("""
+            using Verifiable.Contracts;
+            namespace Lib;
+            [Verifiable] public sealed partial class Pc
+            {
+                private readonly int _x;
+                public Pc(int x) { _x = x; }
+                public partial int X { get; }
+                public partial int X { get => _x + 1; }
+            }
+            [Verifiable] public sealed partial record Pr(int A)
+            {
+                public partial int B { get; }
+                public partial int B { get => A * 2; }
+            }
+            [Verifiable] public sealed partial record Pf(int A)
+            {
+                public partial int C { get; set; }
+                public partial int C { get => field; set => field = value + 1; }
+            }
+            """);
+
+        Assert.DoesNotContain("X", Projection(metadata, "M:Lib.Pc.#ctor(System.Int32)").Keys);
+        var pr = Projection(metadata, "M:Lib.Pr.#ctor(System.Int32)");
+        Assert.Equal(["A"], pr.Keys);
+        Assert.Equal("A", Marker(metadata, "Equality", "T:Lib.Pr"));
+        // A `field` in the implementing part is state other assemblies cannot model: Equals compares it, so there is no
+        // equality marker. (`with` still copies every field, the hidden one too.)
+        Assert.Null(Marker(metadata, "Equality", "T:Lib.Pf"));
+        Assert.Equal("A", Marker(metadata, "Copy", "T:Lib.Pf"));
+    }
+
+    [Fact]
     public void PositionalRecord_SetsEachPropertyFromItsParameter()
     {
         var metadata = Run("""
@@ -180,7 +217,9 @@ public class ConstructionProjectionExportTests
             [Verifiable] public sealed record Hidden { internal Hidden(int x) { X = x; } public Hidden() { } public int X { get; init; } }
             """) ?? string.Empty;
 
-        Assert.DoesNotContain("Lib.Plain", metadata);
+        // A type that is not [Verifiable] has no construction projection or markers. (Its members the compiler wrote, and
+        // its trivial accessors, still get Checked and CompilerWritten entries, #250.)
+        Assert.DoesNotContain(Entry.Matches(metadata), m => m.Groups["id"].Value.Contains("Lib.Plain"));
         Assert.Empty(Projection(metadata, "M:Lib.Hidden.#ctor(System.Int32)"));
         Assert.Equal("default(int)", Projection(metadata, "M:Lib.Hidden.#ctor")["X"]);
     }

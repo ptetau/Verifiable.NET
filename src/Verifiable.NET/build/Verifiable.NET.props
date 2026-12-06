@@ -3,6 +3,13 @@
     <CompilerVisibleProperty Include="VerifiableZ3Path" />
     <CompilerVisibleProperty Include="VerifiableAllowMissingZ3" />
     <CompilerVisibleProperty Include="VerifiableAllowWeakenedProofs" />
+    <!--
+      Read by VerifiedBuildGenerator (#250): it tells other assemblies this build's code was checked only when the
+      analyzers run, which these say.
+    -->
+    <CompilerVisibleProperty Include="RunAnalyzers" />
+    <CompilerVisibleProperty Include="RunAnalyzersDuringBuild" />
+    <CompilerVisibleProperty Include="_SkipAnalyzers" />
     <CompilerVisibleProperty Include="VerifiableRequireOneAnswer" />
     <CompilerVisibleProperty Include="VerifiableAgent" />
     <CompilerVisibleProperty Include="VerifiableClosedEnums" />

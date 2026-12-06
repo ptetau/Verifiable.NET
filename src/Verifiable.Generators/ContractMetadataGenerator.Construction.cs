@@ -226,6 +226,13 @@ public sealed partial class ContractMetadataGenerator
                         hidden |= !isVisible;
                         members.Add(new StoredMember(p, p.Type, isVisible, null, true));
                     }
+                    else if (IsPartialProperty(p))
+                    {
+                        // A partial property's declaring part (`partial int X { get; }`) looks like an auto-property, but
+                        // its accessors are written in the implementing part: not a stored member. One whose
+                        // implementation keeps a `field` holds state other assemblies cannot read.
+                        hidden |= PartialPartUsesFieldKeyword(p);
+                    }
                     else if (syntax is PropertyDeclarationSyntax pd && IsAutoProperty(p, pd))
                     {
                         hidden |= !isVisible;
@@ -253,10 +260,29 @@ public sealed partial class ContractMetadataGenerator
     }
 
     private static bool IsAutoProperty(IPropertySymbol prop, PropertyDeclarationSyntax pd) =>
-        !prop.IsAbstract && !prop.IsExtern &&
+        !prop.IsAbstract && !prop.IsExtern && !IsPartialProperty(prop) &&
         pd.ExpressionBody is null &&
         pd.AccessorList is { Accessors.Count: > 0 } accessors &&
         accessors.Accessors.All(a => a.Body is null && a.ExpressionBody is null);
+
+    /// <summary>
+    /// Whether <paramref name="prop"/> is a partial property (C# 13), decided from the <c>partial</c> modifier on any of its
+    /// declarations: Roslyn 4.10, which the generators build against, has no <c>PartialImplementationPart</c> for
+    /// properties. Its declaring part has accessors with no bodies, like an auto-property, but they are written in the
+    /// implementing part.
+    /// </summary>
+    private static bool IsPartialProperty(IPropertySymbol prop) =>
+        prop.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is PropertyDeclarationSyntax pd &&
+                                                pd.Modifiers.Any(m => m.IsKind(SyntaxKind.PartialKeyword)));
+
+    /// <summary>
+    /// Whether a part of the partial property <paramref name="prop"/> uses <c>field</c>. The parts are found among the
+    /// type's declarations by name, as Roslyn 4.10 cannot link them.
+    /// </summary>
+    private static bool PartialPartUsesFieldKeyword(IPropertySymbol prop) =>
+        prop.ContainingType.DeclaringSyntaxReferences
+            .SelectMany(r => r.GetSyntax() is TypeDeclarationSyntax t ? t.Members.OfType<PropertyDeclarationSyntax>() : Enumerable.Empty<PropertyDeclarationSyntax>())
+            .Any(pd => pd.Identifier.ValueText == prop.Name && pd.Modifiers.Any(m => m.IsKind(SyntaxKind.PartialKeyword)) && UsesFieldKeyword(pd));
 
     private static bool UsesFieldKeyword(PropertyDeclarationSyntax pd) =>
         pd.DescendantTokens().Any(t => t.ValueText == "field");

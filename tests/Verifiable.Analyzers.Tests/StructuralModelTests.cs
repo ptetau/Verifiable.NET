@@ -139,8 +139,10 @@ public class StructuralModelTests
             Row(Yes, Refused("field 'A': 'C' is compared by reference"), No, Yes, No, Yes, Yes),
             Member: "B"),
 
+        // The library is not [Verifiable], so its build does not record the constructor as checked and nothing may rely on
+        // it (#250): it may throw. The verdict is on the record's shape, which is the compiler's.
         new("ForeignRecord", "", "R", "new R(a, b)",
-            Row(Yes,
+            Row(Differs("does not record it as checked", Ok, "the constructor is code of an assembly that does not record it as checked (#250); the verdict is on the type's shape"),
                 Refused(OtherAssembly), Refused(OtherAssembly), Refused(OtherAssembly), Refused(OwnDeconstruct), Yes, Yes),
             Library: "LibPlain"),
 

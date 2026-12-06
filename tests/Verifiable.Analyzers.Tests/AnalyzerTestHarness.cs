@@ -35,23 +35,80 @@ internal static class AnalyzerTestHarness
     public static MetadataReference CompileLibraryReference(
         string source,
         string assemblyName = "ReferencedLibrary",
-        IEnumerable<MetadataReference>? extraReferences = null)
+        IEnumerable<MetadataReference>? extraReferences = null) =>
+        Emit(LibraryCompilation(source, assemblyName, null, null, extraReferences, null), assemblyName);
+
+    /// <summary>
+    /// What the build of a library tells its generators by default: nothing that weakens a check, so
+    /// <c>VerifiedBuildGenerator</c> writes its <c>CheckedBuild</c> entry and other assemblies believe its <c>Checked</c>
+    /// entries (#250).
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, string> CheckedBuild = new Dictionary<string, string>();
+
+    /// <summary>The build properties a generator driver gives the generators; <see cref="CheckedBuild"/> by default.</summary>
+    public static AnalyzerConfigOptionsProvider GeneratorOptions(IReadOnlyDictionary<string, string>? buildProperties = null) =>
+        new DictionaryConfigOptionsProvider(buildProperties ?? CheckedBuild);
+
+    /// <summary>
+    /// The library as a source reference (a <see cref="CompilationReference"/>, as the IDE references another project),
+    /// after the default generators ran on it, with <paramref name="buildProperties"/> given to them.
+    /// </summary>
+    public static MetadataReference CompileLibrarySourceReference(
+        string source,
+        string assemblyName = "ReferencedLibrary",
+        IReadOnlyDictionary<string, string>? buildProperties = null,
+        IEnumerable<ISourceGenerator>? generators = null,
+        Func<CSharpCompilationOptions, CSharpCompilationOptions>? configure = null) =>
+        LibraryCompilation(source, assemblyName, buildProperties, generators, null, configure).ToMetadataReference();
+
+    /// <summary>
+    /// As <see cref="CompileLibraryReference(string, string, IEnumerable{MetadataReference}?)"/>, with
+    /// <paramref name="buildProperties"/> (in place of <see cref="CheckedBuild"/>) given to the generators and,
+    /// when <paramref name="generators"/> is set, only those.
+    /// </summary>
+    public static MetadataReference CompileLibraryReference(
+        string source,
+        string assemblyName,
+        IReadOnlyDictionary<string, string>? buildProperties,
+        IEnumerable<ISourceGenerator>? generators,
+        Func<CSharpCompilationOptions, CSharpCompilationOptions>? configure = null,
+        IEnumerable<MetadataReference>? extraReferences = null) =>
+        Emit(LibraryCompilation(source, assemblyName, buildProperties, generators, extraReferences, configure), assemblyName);
+
+    private static MetadataReference Emit(Compilation compilation, string assemblyName)
+    {
+        using var ms = new System.IO.MemoryStream();
+        var emitResult = compilation.Emit(ms);
+        if (!emitResult.Success)
+        {
+            throw new InvalidOperationException($"Failed to emit library {assemblyName}: " +
+                string.Join(Environment.NewLine, emitResult.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)));
+        }
+
+        return MetadataReference.CreateFromImage(ms.ToArray());
+    }
+
+    internal static Compilation LibraryCompilation(
+        string source,
+        string assemblyName,
+        IReadOnlyDictionary<string, string>? buildProperties,
+        IEnumerable<ISourceGenerator>? generators,
+        IEnumerable<MetadataReference>? extraReferences,
+        Func<CSharpCompilationOptions, CSharpCompilationOptions>? configure = null)
     {
         var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
         var syntaxTree = CSharpSyntaxTree.ParseText(source, parseOptions, path: $"{assemblyName}.cs");
-        var refs = CollectDefaultReferences(extraReferences);
-
+        var options = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable);
         var compilation = CSharpCompilation.Create(
             assemblyName,
             [syntaxTree],
-            refs,
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
-
+            CollectDefaultReferences(extraReferences),
+            configure is null ? options : configure(options));
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
-            generators: CreateDefaultGenerators(null),
-            parseOptions: parseOptions);
-        driver.RunGeneratorsAndUpdateCompilation(compilation, out var updatedCompilation, out var genDiagnostics);
-
+            generators ?? CreateLibraryGenerators(),
+            parseOptions: parseOptions,
+            optionsProvider: new DictionaryConfigOptionsProvider(buildProperties ?? CheckedBuild));
+        driver.RunGeneratorsAndUpdateCompilation(compilation, out var updated, out var genDiagnostics);
         var genErrors = genDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
         if (genErrors.Count > 0)
         {
@@ -59,16 +116,7 @@ internal static class AnalyzerTestHarness
                 string.Join(Environment.NewLine, genErrors.Select(d => d.ToString())));
         }
 
-        using var ms = new System.IO.MemoryStream();
-        var emitResult = updatedCompilation.Emit(ms);
-        if (!emitResult.Success)
-        {
-            throw new InvalidOperationException($"Failed to emit library {assemblyName}: " +
-                string.Join(Environment.NewLine, emitResult.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)));
-        }
-
-        ms.Position = 0;
-        return MetadataReference.CreateFromImage(ms.ToArray());
+        return updated;
     }
 
     public static Task<ImmutableArray<Diagnostic>> AnalyzeWithReferencesAsync(
@@ -324,6 +372,13 @@ internal static class AnalyzerTestHarness
 
         return refs;
     }
+
+    /// <summary>
+    /// The generators a library's build runs: the default ones and <see cref="VerifiedBuildGenerator"/>, which ships with
+    /// the analyzers and tells other assemblies the build checked its code (#250).
+    /// </summary>
+    internal static List<ISourceGenerator> CreateLibraryGenerators() =>
+        CreateDefaultGenerators([new VerifiedBuildGenerator().AsSourceGenerator()]);
 
     internal static List<ISourceGenerator> CreateDefaultGenerators(IEnumerable<ISourceGenerator>? extraGenerators)
     {

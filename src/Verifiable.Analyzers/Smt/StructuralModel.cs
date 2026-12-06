@@ -724,7 +724,11 @@ internal sealed class StructuralModel
         return IsUserDeclared(op) && !IsFrameworkType(op.ContainingType);
     }
 
-    /// <summary>True when a person wrote this member: it is not compiler-synthesized, in this compilation or in metadata.</summary>
+    /// <summary>
+    /// True when a person wrote this member: it is not compiler-synthesized, in this compilation or in metadata. A member
+    /// read from metadata is the compiler's only when its assembly records it so (#250): <c>[CompilerGenerated]</c>, which
+    /// anyone can write, does not count, and a member of .NET is never the compiler's to model.
+    /// </summary>
     internal static bool IsUserDeclared(IMethodSymbol method)
     {
         if (method.IsImplicitlyDeclared)
@@ -732,7 +736,7 @@ internal sealed class StructuralModel
             return false;
         }
         return method.DeclaringSyntaxReferences.Length > 0 ||
-               !method.GetAttributes().Any(a => a.AttributeClass?.Name == "CompilerGeneratedAttribute");
+               !Verifiable.Shared.CheckedCodeRules.IsRecordedCompilerWritten(method);
     }
 
     internal static bool IsFrameworkType(ITypeSymbol type)

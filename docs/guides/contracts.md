@@ -210,7 +210,7 @@ public static class Orders
 | Recursive helpers | Not expanded. Use a contract, or a [lemma](totals-and-lemmas.md#lemmas). |
 | Preconditions | A call inside a contract must still meet the helper's preconditions. |
 | Generic helpers | Expanded for the type arguments of the call. See [Generics](generics.md). |
-| Virtual members | A call through an unsealed virtual member is refused. See [virtual members](../reference/language.md#virtual-and-interface-members). |
+| Virtual members | A call through an unsealed virtual member, or a read of an unsealed virtual property, is refused. See [virtual members](../reference/language.md#virtual-and-interface-members). |
 | Specification-only helpers | Mark them `[Ghost]`. A `[Ghost]` function that returns a value may be called only inside a contract. A `[Ghost]` `static void` method is a [lemma](totals-and-lemmas.md#lemmas). |
 | Cost | Each argument of an expanded helper is named once, so nested helpers such as `H2(a, b) => H1(H1(b, a), H1(a, b))` grow linearly, not exponentially. |
 
@@ -254,6 +254,7 @@ The prover checks every operation that can throw. You do not write a contract to
 | `NonNullCheck` | A string, a nullable or a class value could be null where it is dereferenced. |
 | `SwitchExpressionException` | A `switch` expression could miss a case. |
 | `Precondition` | A call might not meet the callee's `Spec.Requires`. |
+| `Postcondition` (non-null return) | A method whose return type, or an `out` or `ref` parameter, is a non-nullable reference type could leave it null (#250). Callers, here and in other assemblies, rely on the declared type. For a collection or an array it is asked where the code can give null: a `!`, a `null` or `default` value, or a value C# warns may be null. |
 | `TypeInvariant` | A value handed on might not meet its type's rules. |
 | Framework exceptions | A modelled framework member could throw, for example `Substring` with a bad range. [Framework members](../framework-members.md) lists what each member asks. |
 
@@ -274,7 +275,7 @@ public static class Average
 **Methods with no contract.**
 
 - A method the prover translated completely, with nothing to prove, is passed over in silence.
-- A method the prover could not translate gets `VER101`. It is an error when the method has contracts or obligations, or when other code may call it: callers are proved as if the call returns normally with a value of its declared type, which a method nobody checked has not earned. It is a warning (`METHOD NOT CHECKED`) only when none of these hold, so the method does not look proved. Mark it `[Unverifiable]` if it needs no proof.
+- A method the prover could not translate gets `VER101`, always an error (#250): callers, here or in another assembly, are proved as if the call returns normally with a value of its declared type, which a method nobody checked has not earned. That holds even if nothing seems to call it, since the compiler adds calls the source never names (an interpolated string handler's `AppendFormatted`, for example). Without contracts it is reported as `METHOD NOT CHECKED`. Rewrite it with supported code, or mark it `[Unverifiable]` if it needs no proof.
 - A loop or recursion without `Spec.Decreases`, and a `switch` expression that may miss a case, are errors even in a method without contracts, because callers are proved as if the call returns.
 
 ## Calling another verified method

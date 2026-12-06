@@ -747,7 +747,8 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
                     var calleeDisplay = $"{inv.TargetMethod.ContainingType?.Name}.{inv.TargetMethod.Name}(...)";
                     var isCultureParse = IsCultureSensitiveParseMethod(inv.TargetMethod);
                     var fixKind = isCultureParse ? "VER006_CultureSensitiveParse" : "VER006_UnverifiedCall";
-                    var calleeLoc = !isCultureParse ? inv.TargetMethod.Locations.FirstOrDefault(l => l.IsInSource) : null;
+                    // A location in another compilation (a project reference) cannot be reported here (AD0001).
+                    var calleeLoc = !isCultureParse ? inv.TargetMethod.Locations.FirstOrDefault(l => l.IsInSource && context.Compilation.ContainsSyntaxTree(l.SourceTree)) : null;
                     var calleeHeading = calleeLoc is not null
                         ? $"Callee `{inv.TargetMethod.ContainingType?.Name}.{inv.TargetMethod.Name}` is declared here (not `[Verifiable]`):"
                         : null;
@@ -1191,7 +1192,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
         }
 
         var display = $"{method.ContainingType?.Name}.{method.Name}(...)";
-        var calleeLoc = method.Locations.FirstOrDefault(l => l.IsInSource);
+        var calleeLoc = method.Locations.FirstOrDefault(l => l.IsInSource && context.Compilation.ContainsSyntaxTree(l.SourceTree));
         context.ReportDiagnostic(VerifiableDescriptors.CreateScopedWithContext(
             VerifiableDescriptors.UnverifiedCallOrDynamic,
             op.Syntax.GetLocation(),
@@ -1247,7 +1248,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
             }
 
             var display = $"{formattedType.Name}.ToString(...)";
-            var calleeLoc = toString?.Locations.FirstOrDefault(l => l.IsInSource);
+            var calleeLoc = toString?.Locations.FirstOrDefault(l => l.IsInSource && context.Compilation.ContainsSyntaxTree(l.SourceTree));
             context.ReportDiagnostic(VerifiableDescriptors.CreateScopedWithContext(
                 VerifiableDescriptors.UnverifiedCallOrDynamic,
                 formatted.Syntax.GetLocation(),

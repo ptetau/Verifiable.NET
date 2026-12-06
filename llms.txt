@@ -78,7 +78,7 @@ Rules:
 - A verified caller knows only a callee's contract, not its body, unless the callee is a single-expression helper used inside a contract.
 - A contract with more than 3 top-level `&&` clauses is `VER301` (info). Split it.
 
-Checked without a contract (each is `VER102` when it can fail): integer and `decimal` overflow, division by zero, index out of range, empty-collection reads, null dereference, a `switch` expression that matches no arm, a callee's precondition, a type's rule on every value built.
+Checked without a contract (each is `VER102` when it can fail): integer and `decimal` overflow, division by zero, index out of range, empty-collection reads, null dereference, a `switch` expression that matches no arm, a callee's precondition, a type's rule on every value built, a non-nullable reference return or `out`/`ref` parameter left null.
 
 ## Domain types
 
@@ -131,7 +131,7 @@ Only modelled .NET members may be called. The full list is `docs/framework-membe
 | Clause IDs, `[Clause]`, `Spec.Technical` | Trace contracts to spec sentences listed in `verifiable.clauses.json` (`VER401`–`VER404`). | `docs/guides/spec-traceability.md` |
 | Contract lock | `verifiable.lock.json` (format 3) pins contract hashes; a change is `VER405`. Do not edit a locked contract or the lock file to make a proof pass. | `docs/guides/spec-traceability.md` |
 | One-answer check | `[AnyValidResult("why")]`, `<VerifiableRequireOneAnswer>` (`VER410`, `VER411`). | `docs/guides/spec-traceability.md` |
-| Cross-assembly | A verified library exports its contracts; callers in other assemblies are proved against them. A precondition that cannot be exported is `VER211` in the library and `VER006` in the caller. | `docs/guides/cross-assembly.md` |
+| Cross-assembly | A verified library exports its contracts; callers in other assemblies are proved against them. A precondition that cannot be exported is `VER211` in the library and `VER006` in the caller. A caller uses a library's code only when the library's build checked it with every Verifiable check at full strength (its `Checked` and `CheckedBuild` metadata); otherwise `VER101`. | `docs/guides/cross-assembly.md` |
 
 ## Diagnostics
 
@@ -142,7 +142,7 @@ Severity is error unless noted. Full text: `docs/reference/diagnostics.md` or `v
 | `VER001`–`VER006` | Purity rules (table above) | As above |
 | `VER007` | A `[MustConsume]` token dropped, overwritten, stored or consumed twice | Consume it once on every path, return it, or `Obligation.Discard` |
 | `VER008` | Opt-in: shell code bypassed a generated port or gate | Call `<Type>Port.<Method>` |
-| `VER101` | Code or contract cannot be modelled (a warning only for a contract-free method that could not be modelled) | Rewrite with supported code; add `Spec.Decreases`; move `Spec.Requires` to the top |
+| `VER101` | Code or contract cannot be modelled, a virtual call or virtual property read on a type that is not sealed, or code of another assembly that its metadata does not record as checked by a full-strength build (always an error) | Rewrite with supported code; add `Spec.Decreases`; move `Spec.Requires` to the top |
 | `VER102` | Proof failed, with a counterexample. Kinds: `Postcondition`, `Precondition`, `TypeInvariant`, `Overflow`, `DivisionByZero`, `CollectionBounds`, `NonNullCheck`, `LoopInvariantEntry`, `LoopInvariantStep`, `LoopDecreasesEntry`, `LoopDecreasesStep`, `RecursionDecreases`, `SwitchExpressionException` | Fix the body, or add the missing precondition or invariant |
 | `VER103` | Solver could not decide | Split the method, add invariants or a lemma, tighten bounds |
 | `VER104` | Z3 not found | `verifiable-query tools install`, or set `VERIFIABLE_Z3_PATH` |
