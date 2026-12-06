@@ -106,6 +106,7 @@ Verified code works on immutable values.
 | `readonly record struct`, or a `sealed record` | A class that is not a record, a struct that is not `readonly` | `VER001`. Mutable state lets other code change what a proof relied on. |
 | `init`-only or get-only properties | Settable properties, mutable fields | `VER001`. |
 | `sealed` on record classes | Unsealed record classes | `==` and `with` on an unsealed record class are `VER101`. A derived record may add fields or change the copy. |
+| A sealed derived record passed as its base record (`Twice(square)` for `Twice(Shape s)`) | `(Square)shape`, `shape is Square` | The callee's contract is proved for the base fields the derived record holds. Casting back down and type tests need the runtime type, which the model does not hold: `VER101`. See [base classes](../reference/language.md#a-derived-class-used-as-its-base-class). |
 | `with` expressions for changes | Mutation | See [`with` on records](../reference/language.md#with-on-records). |
 
 More detail on [equality](../reference/language.md#equality), [`with`](../reference/language.md#with-on-records), [constructors](../reference/language.md#constructors) and [null](../reference/language.md#null-and-dereferences) is in the language reference.

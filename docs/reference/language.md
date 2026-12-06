@@ -18,6 +18,7 @@ Contents:
 - [Equality](#equality)
 - [`with` on records](#with-on-records)
 - [Virtual and interface members](#virtual-and-interface-members)
+- [A derived class used as its base class](#a-derived-class-used-as-its-base-class)
 - [Patterns and deconstruction](#patterns-and-deconstruction)
 - [`using` and `Dispose`](#using-and-dispose)
 - [Writes through references and inside expressions](#writes-through-references-and-inside-expressions)
@@ -209,6 +210,45 @@ Also:
 - A type parameter is never an exact type, even with `where T : struct, IFoo`. Any struct may implement `IFoo` its own way.
 - A `[Verifiable]` method that implements an interface method with `Spec.Requires`/`Spec.Ensures` (a default interface method with a contract) is `VER101`, as an override of a contracted method is.
 - A property of another assembly that is virtual or abstract is not a stored field. See [Cross-assembly contracts](../guides/cross-assembly.md#properties-of-types-from-other-assemblies).
+
+## A derived class used as its base class
+
+A derived record or class can be passed, assigned or returned where its base class is expected (#243):
+
+```csharp
+public record Shape(int Size);
+public sealed record Square(int Size) : Shape(Size);
+
+[Verifiable]
+public static class Shapes
+{
+    public static int Twice(Shape s)
+    {
+        Spec.Requires(s is not null && s.Size >= 0 && s.Size <= 1000, "A small shape.");
+        Spec.Ensures<int>(r => r >= 0, "Not negative.");
+        return s.Size * 2;
+    }
+
+    public static int Check(Square sq)
+    {
+        Spec.Requires(sq is not null && sq.Size >= 0 && sq.Size <= 1000, "A small square.");
+        Spec.Ensures<int>(r => r >= 0, "Not negative.");
+        return Twice(sq);   // proved: Twice's contract holds for the square's Size
+    }
+}
+```
+
+A value of the base class is modelled as `null` or the fields the base class stores, whatever class it really is. Seen as its base class, a derived value keeps `null` as `null` and keeps the base class's fields, with the values the derived object holds. Nothing else about it is known through the base type:
+
+- `==`, `Equals` and `with` on a record class that is not sealed are `VER101` (see [Equality](#records)), so a `Square` seen as a `Shape` is never proved equal to a `Shape` with the same `Size`. At run time they differ: a record's `Equals` compares the runtime type (`EqualityContract`).
+- A type test for a class other than the static type (`s is Square`, `s switch { Square => ... }`) is `VER101`.
+- A virtual call through the base type runs the derived override only when the cast is written on the sealed value itself (`((Shape)sq).Area()`). See [Virtual and interface members](#virtual-and-interface-members).
+
+**Refused (`VER101`):**
+
+- A cast to a derived class (`(Square)s`, `s as Square`). It depends on the runtime type, and `(Square)s` throws `InvalidCastException` for a plain `Shape`. Take a `Square` where the value is made.
+- Using a derived class as its base class when a class between them declares a member named like a field of the base class (`public new int Size { get; init; }`, or an override of a virtual auto-property). The two would be different storage, and the model keeps one field per name.
+- A conversion to `object` or to an interface is not modelled this way yet. Reading such a value ends in `VER103` (undecided), never in a proof.
 
 ## Patterns and deconstruction
 

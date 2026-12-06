@@ -39,7 +39,7 @@ For every `[Verifiable]` method, for **every** input that meets its precondition
 | Strings | Length, indexing, ordinal search and comparison, common transforms, regular expressions, invariant-culture parsing and formatting | [Strings](../guides/strings.md) |
 | Collections | `ImmutableArray`, `ImmutableList`, `ImmutableDictionary`, `ImmutableHashSet`, stacks, queues, sorted collections, a set of LINQ operators, read-only spans | [Collections](../guides/collections.md) |
 | Dates and times | `DateOnly`, `TimeOnly`, `DateTime`, `DateTimeOffset`, `TimeSpan` as pure values | [Dates and times](../guides/dates-and-times.md) |
-| Language | `if`, `switch`, patterns, `with`, constructors, static methods, annotated loops, recursion with a measure, generics | [Language reference](language.md), [Generics](../guides/generics.md) |
+| Language | `if`, `switch`, patterns, `with`, constructors, static methods, annotated loops, recursion with a measure, generics, a derived record or class passed as its base class | [Language reference](language.md), [Generics](../guides/generics.md), [Base classes](language.md#a-derived-class-used-as-its-base-class) |
 | Other assemblies | Verified libraries export their contracts | [Cross-assembly contracts](../guides/cross-assembly.md) |
 
 The exact list of .NET members is [Framework members](../framework-members.md). **A member that is not listed there is refused.**
@@ -59,6 +59,7 @@ The exact list of .NET members is [Framework members](../framework-members.md). 
 | Loops and recursion with no termination measure | `VER101` | `Spec.Decreases`. |
 | Virtual calls on a value of a type parameter; equality on one in a method other assemblies can call, or for a type argument whose equality is not modelled | `VER101` | `EqualityComparer<T>.Default` in an internal helper, or compare in non-generic code. See [Generics](../guides/generics.md). |
 | `with`, `==` or deconstruction on types whose compiler-written code cannot be confirmed | `VER101` | Sealed records; compare or read the fields. |
+| A cast to a derived class (`(Square)s`, `s as Square`), a type test for another class, or using a derived class as its base when a member hides a base field | `VER101` | Take the derived type where the value is made; read the base fields. See [base classes](language.md#a-derived-class-used-as-its-base-class). |
 | A call into another assembly whose precondition could not be exported | `VER006` | Make the helper public in the library. |
 
 Each guide lists the refusals in its area. The gatekeeper rules are in [Scope and adoption](../guides/scope-and-adoption.md#what-verified-code-may-not-do).

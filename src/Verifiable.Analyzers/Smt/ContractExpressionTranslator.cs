@@ -379,6 +379,21 @@ internal sealed class ContractExpressionTranslator
             return new SmtTypedTerm(value.Term, targetType);
         }
 
+        // A class seen as one of its base classes (#243): null stays null, and an object keeps the base class's fields.
+        if (_types.IsProperBaseClass(value.Type, targetType))
+        {
+            return new SmtTypedTerm(_types.Upcast(value.Term, value.Type, targetType), targetType);
+        }
+
+        // A cast to a derived class tests the runtime type and throws when it is something else; the model of a value of
+        // the base class holds neither the runtime type nor the fields a derived class adds.
+        if (_types.IsProperBaseClass(targetType, value.Type))
+        {
+            throw new ContractLoweringException(
+                $"The conversion of '{value.Type.Name}' to its derived class '{targetType.Name}' is not modelled: it depends on the runtime type of the value, " +
+                $"which the model of a '{value.Type.Name}' does not hold. Take a '{targetType.Name}' where the value is made.");
+        }
+
         // A string seen through an interface or object (IEquatable<string>, object) is still the same VerStr
         // value, so keep its type: the null state and the string operations must not be lost.
         if (value.Type.SpecialType == SpecialType.System_String &&

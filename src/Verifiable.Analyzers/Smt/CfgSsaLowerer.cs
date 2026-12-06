@@ -3159,13 +3159,15 @@ internal sealed partial class CfgSsaLowerer
         if (IsNonNullElementRead(instance))
             return; // An element of a non-nullable element type is assumed non-null where it is read (see EmitOnDemandElementAssumptions).
 
-        // A reference or boxing conversion keeps the operand's term (see ConvertTo), so its null case is the operand's.
+        // A reference or boxing conversion keeps the operand's term (see ConvertTo), so its null case is the operand's;
+        // an upcast to a base class makes a term of the base class, whose null is the operand's null.
         var valueType = recv.Type;
         for (var op = instance;
              op is IConversionOperation { Conversion.IsUserDefined: false, Type.IsReferenceType: true } conv && conv.Operand.Type is { } operandType;
              op = conv.Operand)
         {
-            if (_types.GetSort(operandType) == _types.GetSort(valueType)) break;
+            // An upcast to a base class maps null to null (#243): the value's own null case is the one to test.
+            if (_types.GetSort(operandType) == _types.GetSort(valueType) || _types.IsProperBaseClass(operandType, valueType)) break;
             valueType = operandType;
         }
         if (valueType.IsValueType && valueType.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T)
@@ -4094,7 +4096,18 @@ internal sealed partial class CfgSsaLowerer
             if (ExactImplementation(exactType, method) is { } impl && !SymbolEqualityComparer.Default.Equals(impl, method))
             {
                 method = impl;
-                if (recvTerm is not null && exactSeen) recvTerm = new SmtTypedTerm(recvTerm.Term, exactType);
+                if (recvTerm is not null && exactSeen)
+                {
+                    // An upcast to a base class kept only the base class's fields (#243); the override runs on the object itself.
+                    var exactSort = _types.GetSort(exactType);
+                    var exactTerm = recvTerm.Term;
+                    if (_types.GetSort(recvTerm.Type) != exactSort && !_types.TryUndoUpcast(recvTerm.Term, exactSort, out exactTerm))
+                    {
+                        throw new ContractLoweringException(
+                            $"Virtual call to '{method.ContainingType?.Name}.{method.Name}' through a conversion of '{exactType.Name}' is not modelled here; call it on the '{exactType.Name}' itself.");
+                    }
+                    recvTerm = new SmtTypedTerm(exactTerm, exactType);
+                }
             }
         }
 
@@ -4634,7 +4647,8 @@ internal sealed partial class CfgSsaLowerer
 
     /// <summary>
     /// The receiver's type when no other implementation can run: a sealed class or a struct, looked for through reference
-    /// and boxing conversions (which keep the operand's term). <paramref name="throughConversion"/> is true when it was
+    /// and boxing conversions (which keep the operand's term, or for an upcast to a base class its fields: see
+    /// <see cref="SmtTypeSystem.TryUndoUpcast"/>). <paramref name="throughConversion"/> is true when it was
     /// found under a conversion. Null when the type that runs is not known.
     /// </summary>
     private ITypeSymbol? ExactReceiverType(IOperation instance, out bool throughConversion)
