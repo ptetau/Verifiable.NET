@@ -326,13 +326,112 @@ internal static class BclTrust
 
     /// <summary>
     /// <c>EqualityComparer&lt;T&gt;.Default</c> read as the receiver of its <c>Equals(a, b)</c> (#228). Like the parse provider,
-    /// it is part of that call's gate, not a value the model reads, and the manifest does not list it.
+    /// it is part of that call's gate, not a value the model reads, and the manifest does not list it. It also covers the two reads
+    /// of a default-comparer check (#267, see <see cref="TryMatchComparerDefaultCheck(IBinaryOperation, out IPropertyReferenceOperation)"/>),
+    /// which the lowerer models as one fact about the collection.
     /// </summary>
     internal static bool IsDefaultComparerReceiver(IOperation site) =>
-        site is IPropertyReferenceOperation { Parent: IInvocationOperation equalsCall } comparer &&
-        ReferenceEquals(equalsCall.Instance, comparer) &&
-        BclManifest.Find(equalsCall.TargetMethod) is { ArgumentGate: DefaultComparerGate } entry &&
-        GateHolds(entry, equalsCall);
+        (site is IPropertyReferenceOperation { Parent: IInvocationOperation equalsCall } comparer &&
+         ReferenceEquals(equalsCall.Instance, comparer) &&
+         BclManifest.Find(equalsCall.TargetMethod) is { ArgumentGate: DefaultComparerGate } entry &&
+         GateHolds(entry, equalsCall)) ||
+        (site is IPropertyReferenceOperation read && SkipReferenceConversionParents(read) is IBinaryOperation check &&
+         TryMatchComparerDefaultCheck(check, out var comparerRead, out var defaultRead) &&
+         (ReferenceEquals(read, comparerRead) || ReferenceEquals(read, defaultRead)));
+
+    /// <summary>
+    /// A default-comparer check (#267): <c>c.KeyComparer == EqualityComparer&lt;K&gt;.Default</c> for an <c>ImmutableHashSet&lt;K&gt;</c> or
+    /// <c>ImmutableDictionary&lt;K, V&gt;</c>, <c>c.KeyComparer == Comparer&lt;K&gt;.Default</c> for an <c>ImmutableSortedSet&lt;K&gt;</c> or
+    /// <c>ImmutableSortedDictionary&lt;K, V&gt;</c>, or <c>d.ValueComparer == EqualityComparer&lt;V&gt;.Default</c> for either dictionary; either
+    /// operand order, <c>==</c> or <c>!=</c>, compared as references. <paramref name="comparerRead"/> is the <c>KeyComparer</c> or
+    /// <c>ValueComparer</c> read.
+    /// </summary>
+    internal static bool TryMatchComparerDefaultCheck(IBinaryOperation check, out IPropertyReferenceOperation comparerRead) =>
+        TryMatchComparerDefaultCheck(check, out comparerRead, out _);
+
+    private static bool TryMatchComparerDefaultCheck(IBinaryOperation check, out IPropertyReferenceOperation comparerRead, out IPropertyReferenceOperation defaultRead)
+    {
+        comparerRead = null!;
+        defaultRead = null!;
+        if (check.OperatorKind is not (BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals) || check.OperatorMethod is not null || check.IsLifted)
+        {
+            return false;
+        }
+
+        if (SkipReferenceConversions(check.LeftOperand) is not IPropertyReferenceOperation left ||
+            SkipReferenceConversions(check.RightOperand) is not IPropertyReferenceOperation right)
+        {
+            return false;
+        }
+
+        if (left.Instance is null && right.Instance is not null)
+        {
+            (left, right) = (right, left);
+        }
+
+        if (left.Instance is null || right.Instance is not null ||
+            left.Property.ContainingType is not { TypeArguments.Length: > 0 } collection ||
+            right.Property is not { IsStatic: true, Name: "Default" } || right.Property.ContainingType is not { TypeArguments.Length: 1 } comparerClass)
+        {
+            return false;
+        }
+
+        var collectionKind = collection.OriginalDefinition.ToDisplayString();
+        var sorted = collectionKind is "System.Collections.Immutable.ImmutableSortedSet<T>" or "System.Collections.Immutable.ImmutableSortedDictionary<TKey, TValue>";
+        var dictionary = collectionKind is "System.Collections.Immutable.ImmutableDictionary<TKey, TValue>" or "System.Collections.Immutable.ImmutableSortedDictionary<TKey, TValue>";
+        if (!sorted && !dictionary && collectionKind != "System.Collections.Immutable.ImmutableHashSet<T>")
+        {
+            return false;
+        }
+
+        ITypeSymbol compared;
+        string expectedComparer;
+        switch (left.Property.Name)
+        {
+            case "KeyComparer":
+                compared = collection.TypeArguments[0];
+                expectedComparer = sorted ? "System.Collections.Generic.Comparer<T>" : "System.Collections.Generic.EqualityComparer<T>";
+                break;
+            case "ValueComparer" when dictionary:
+                compared = collection.TypeArguments[1];
+                expectedComparer = "System.Collections.Generic.EqualityComparer<T>";
+                break;
+            default:
+                return false;
+        }
+
+        if (comparerClass.OriginalDefinition.ToDisplayString() != expectedComparer ||
+            !SymbolEqualityComparer.Default.Equals(comparerClass.TypeArguments[0], compared))
+        {
+            return false;
+        }
+
+        comparerRead = left;
+        defaultRead = right;
+        return true;
+    }
+
+    /// <summary>Steps over the reference conversions (to <c>object</c>, to an interface) of an operand compared by reference.</summary>
+    private static IOperation SkipReferenceConversions(IOperation op)
+    {
+        while (op is IConversionOperation { Conversion.IsUserDefined: false } conv && (conv.Conversion.IsReference || conv.Conversion.IsIdentity))
+        {
+            op = conv.Operand;
+        }
+
+        return op;
+    }
+
+    private static IOperation? SkipReferenceConversionParents(IOperation op)
+    {
+        var cur = op.Parent;
+        while (cur is IConversionOperation { Conversion.IsUserDefined: false } conv && (conv.Conversion.IsReference || conv.Conversion.IsIdentity))
+        {
+            cur = cur.Parent;
+        }
+
+        return cur;
+    }
 
     private static string FullName(ITypeSymbol type) => $"{type.ContainingNamespace?.ToDisplayString()}.{type.Name}";
 

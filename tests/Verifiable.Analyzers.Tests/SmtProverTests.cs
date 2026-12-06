@@ -200,6 +200,7 @@ public class SmtProverTests
     public async Task ImmutableDictionaryAndRecordWith_ProveTodoBoardInvariants()
     {
         const string source = """
+            using System.Collections.Generic;
             using System.Collections.Immutable;
             using Verifiable.Contracts;
 
@@ -226,6 +227,9 @@ public class SmtProverTests
                     && ActiveCount >= 0
                     && Items.Count == ActiveCount
                     && Items.Count == NextId - 1;
+
+                [Invariant]
+                public bool UsesDefaultComparer() => Items.KeyComparer == EqualityComparer<ItemId>.Default;
             }
 
             [Verifiable]

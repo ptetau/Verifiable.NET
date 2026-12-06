@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using Verifiable.Contracts;
 
@@ -418,11 +419,15 @@ public static class LedgerEngine
         ImmutableList<JournalLine> lines,
         CurrencyCode expectedCurrency)
     {
+        Spec.Requires(accounts.KeyComparer == EqualityComparer<AccountId>.Default && accounts.ValueComparer == EqualityComparer<Account>.Default,
+            "Accounts are keyed and compared with the default comparers.");
         var cur = accounts;
         var i = 0;
         while (i < lines.Count)
         {
             Spec.LoopInvariant(i >= 0 && i <= lines.Count, "Loop index stays within the journal lines collection.");
+            Spec.LoopInvariant(cur.KeyComparer == EqualityComparer<AccountId>.Default && cur.ValueComparer == EqualityComparer<Account>.Default,
+                "The updated accounts keep the default comparers.");
             Spec.Decreases(lines.Count - i, "Remaining lines shrink by one on each iteration.");
 
             var line = lines[i];

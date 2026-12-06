@@ -449,7 +449,10 @@ internal sealed class SmtTypeSystem
                 _dictTypes[type] = (mapSort, k, v);
                 // map_id is the object's identity (#131): == and a record's Equals compare an immutable collection by
                 // reference, so two dictionaries with the same entries built apart are different values.
-                _declarations.Add($"(declare-datatype {mapSort} ((mk-{mapSort} (map_data_{id} (Array {kSort} {vSort})) (map_has_{id} (Array {kSort} Bool)) (map_count_{id} Int) (map_id_{id} Int))))");
+                // map_kdflt / map_vdflt: the dictionary compares keys / values with the default comparer (#267). The caller picks a
+                // dictionary's comparers, so only one built in verified code from Empty is known to use the defaults; the lookups and
+                // updates the model gives the default comparer's meaning ask for these (CfgSsaLowerer.Comparers.cs).
+                _declarations.Add($"(declare-datatype {mapSort} ((mk-{mapSort} (map_data_{id} (Array {kSort} {vSort})) (map_has_{id} (Array {kSort} Bool)) (map_count_{id} Int) (map_id_{id} Int) (map_kdflt_{id} Bool) (map_vdflt_{id} Bool))))");
                 return mapSort;
             }
 
@@ -509,7 +512,8 @@ internal sealed class SmtTypeSystem
                 var setSort = $"Set_{id}";
                 Cache(type, setSort);
                 _setTypes[type] = (setSort, elem);
-                _declarations.Add($"(declare-datatype {setSort} ((mk-{setSort} (set_has_{id} (Array {eSort} Bool)) (set_count_{id} Int) (set_id_{id} Int))))");
+                // set_dflt: the set compares (orders) its items with the default comparer (#267), as map_kdflt is for a dictionary.
+                _declarations.Add($"(declare-datatype {setSort} ((mk-{setSort} (set_has_{id} (Array {eSort} Bool)) (set_count_{id} Int) (set_id_{id} Int) (set_dflt_{id} Bool))))");
                 return setSort;
             }
         }
@@ -930,7 +934,8 @@ internal sealed class SmtTypeSystem
             var kSort = GetSort(kType!);
             var vSort = GetSort(vType!);
             var defV = GetDefaultTerm(vType!);
-            return $"(mk-{mapSort} ((as const (Array {kSort} {vSort})) {defV}) ((as const (Array {kSort} Bool)) false) 0 {EmptyIdentity})";
+            // Empty (and Create()) uses the default comparers.
+            return $"(mk-{mapSort} ((as const (Array {kSort} {vSort})) {defV}) ((as const (Array {kSort} Bool)) false) 0 {EmptyIdentity} true true)";
         }
 
         if (TryGetSequenceInfo(type, out var seqSort, out _, out var elemType, out var isImmArr))
@@ -945,7 +950,7 @@ internal sealed class SmtTypeSystem
         if (TryGetSetInfo(type, out var setSort, out _, out var setElem))
         {
             var eSort = GetSort(setElem!);
-            return $"(mk-{setSort} ((as const (Array {eSort} Bool)) false) 0 {EmptyIdentity})";
+            return $"(mk-{setSort} ((as const (Array {eSort} Bool)) false) 0 {EmptyIdentity} true)";
         }
 
         if (TryGetStackQueueInfo(type, out var sqSort, out _, out var sqElem, out _))

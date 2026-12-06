@@ -234,6 +234,7 @@ public class BclAgreementTests
     /// </summary>
     internal static readonly Dictionary<string, (string Kinds, string Reason)> ConservativeObligations = new(StringComparer.Ordinal)
     {
+        ["P:System.Collections.Immutable.ImmutableSortedDictionary`2.Item(`0)"] = ("Precondition", "a lookup needs the key comparer to be the default (#267): the CLR does not throw for a custom comparer, the model refuses a lookup whose comparer it does not know"),
         ["M:System.TimeSpan.#ctor(System.Int64)"] = ("Overflow", "TimeSpan is a count of ticks in a long: the constructor never throws, the model checks the calendar range"),
         ["M:System.TimeSpan.FromTicks(System.Int64)"] = ("Overflow", "TimeSpan is a count of ticks in a long: FromTicks never throws, the model checks the calendar range"),
         ["M:System.Linq.Enumerable.All``1(System.Collections.Generic.IEnumerable{``0},System.Func{``0,System.Boolean})"] = ("CollectionBounds", EnumerableReason),

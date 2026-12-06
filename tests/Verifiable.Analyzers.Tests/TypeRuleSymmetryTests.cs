@@ -26,6 +26,7 @@ public class TypeRuleSymmetryTests
     private static string Show(Diagnostic[] d) => string.Join("\n", d.Select(x => x.ToString()));
 
     private static string Wrap(string body) => $$"""
+        using System.Collections.Generic;
         using System.Collections.Immutable;
         using Verifiable.Contracts;
 
@@ -239,7 +240,9 @@ public class TypeRuleSymmetryTests
     private static string ContainerProgram(string kind, string requires)
     {
         var c = ContainerFor(kind);
-        var needsKey = kind == "dictionary" ? "Spec.Requires(c.ContainsKey(1), \"Key 1 exists.\");" : "";
+        var needsKey = kind == "dictionary"
+            ? "Spec.Requires(c.KeyComparer == EqualityComparer<int>.Default, \"The default comparer (#267).\"); Spec.Requires(c.ContainsKey(1), \"Key 1 exists.\");"
+            : "";
         return Wrap($$"""
             {{c.Declarations}}
 
@@ -406,7 +409,7 @@ public class TypeRuleSymmetryTests
     [Theory]
     [InlineData("ImmutableList<Account> xs", "xs[0].Balance", "xs.Count > 0")]
     [InlineData("ImmutableList<ImmutableList<Account>> xss", "xss[0][0].Balance", "xss.Count > 0 && xss[0].Count > 0")]
-    [InlineData("ImmutableDictionary<int, Account> d", "d[1].Balance", "d.ContainsKey(1)")]
+    [InlineData("ImmutableDictionary<int, Account> d", "d[1].Balance", "d.KeyComparer == EqualityComparer<int>.Default && d.ContainsKey(1)")]
     [InlineData("Account a", "ImmutableList<Account>.Empty.Add(a)[0].Balance", "true")]
     public async Task ElementOfACollectionFromOutside_OrOfCheckedItems_IsValid(string parameter, string read, string requires)
     {

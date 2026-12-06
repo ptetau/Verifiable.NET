@@ -49,6 +49,9 @@ internal sealed partial class CfgSsaLowerer
                 throw new ContractLoweringException($"{what} is not modelled: the other set must be an ImmutableHashSet<{elemType!.ToDisplayString()}>.");
             }
 
+            // #267: the receiver compares items with its comparer, and the other set's members are what it holds under its own.
+            RequireDefaultComparers(recv, what, site.Location, gamma, emit);
+            RequireDefaultComparers(arg, what, argOp.Syntax.GetLocation(), gamma, emit);
             result = LowerSetAlgebra(inv.TargetMethod.Name, recv, setSort, setId, elemType!, $"(set_has_{otherId} {arg.Term})", $"(set_count_{otherId} {arg.Term})", what);
             return true;
         }
@@ -56,6 +59,8 @@ internal sealed partial class CfgSsaLowerer
         if (_types.TryGetDictionaryInfo(recv.Type, out var mapSort, out var dictId, out var kType, out _))
         {
             ThrowIfKeyEqualityUnmodeled(kType!, what, collection: recv.Type);
+            // #267: the keys are compared with the receiver's comparer, and SetItems compares old values with new ones.
+            RequireDefaultComparers(recv, what, site.Location, gamma, emit, values: inv.TargetMethod.Name == "SetItems");
             result = LowerDictionaryBulkUpdate(inv.TargetMethod.Name, recv, mapSort, dictId, kType!, arg, argOp, gamma, emit, what);
             return true;
         }
@@ -79,7 +84,7 @@ internal sealed partial class CfgSsaLowerer
         var boolType = _compilation.GetSpecialType(SpecialType.System_Boolean);
 
         SmtTypedTerm Built(string prefix, string body, string newCount) =>
-            BindSsaValue(prefix, new SmtTypedTerm($"(mk-{setSort} (lambda (({x} {eSort})) {body}) {newCount} {NewCollectionIdentity()})", recv.Type));
+            BindSsaValue(prefix, new SmtTypedTerm($"(mk-{setSort} (lambda (({x} {eSort})) {body}) {newCount} {NewCollectionIdentity()} {ComparerFields(recv)})", recv.Type));
 
         switch (member)
         {
@@ -137,12 +142,21 @@ internal sealed partial class CfgSsaLowerer
                 throw new ContractLoweringException($"{what} is not modelled: the items must be an ImmutableDictionary of the same key and value types.");
             }
 
+            // #267: the items are the other dictionary's entries as it holds them under its own key comparer.
+            RequireDefaultComparers(arg, what, argOp.Syntax.GetLocation(), gamma, emit);
             var otherHas = $"(map_has_{otherId} {arg.Term})";
             var otherCount = $"(map_count_{otherId} {arg.Term})";
-            var newData = $"(lambda (({k} {kSort})) (ite {In(otherHas)} (select (map_data_{otherId} {arg.Term}) {k}) {In(data)}))";
+            // A key that is there with a value equal to the new one keeps the old value, as SetItem does.
+            var keep = $"ssa_{++_ssaCounter}_keep";
+            var kept = SetItemValue(In(has), In(data), $"(select (map_data_{otherId} {arg.Term}) {k})", vType!, () =>
+            {
+                _decls.Add($"(declare-const {keep} (Array {kSort} Bool))");
+                return In(keep);
+            });
+            var newData = $"(lambda (({k} {kSort})) (ite {In(otherHas)} {kept} {In(data)}))";
             var newHas = $"(lambda (({k} {kSort})) (or {In(has)} {In(otherHas)}))";
             var newCount = $"(ite {All($"(=> {In(otherHas)} {In(has)})")} {count} (ite {All($"(not (and {In(has)} {In(otherHas)}))")} (+ {count} {otherCount}) {FreshCount("setItems", what)}))";
-            return BindSsaValue("dictSetItems", new SmtTypedTerm($"(mk-{mapSort} {newData} {newHas} {newCount} {NewCollectionIdentity()})", recv.Type));
+            return BindSsaValue("dictSetItems", new SmtTypedTerm($"(mk-{mapSort} {newData} {newHas} {newCount} {NewCollectionIdentity()} {ComparerFields(recv)})", recv.Type));
         }
 
         if (member == "RemoveRange")
@@ -150,6 +164,8 @@ internal sealed partial class CfgSsaLowerer
             string removed;
             if (_types.TryGetSetInfo(arg.Type, out _, out var setId, out var setElem) && _types.GetSort(setElem!) == kSort)
             {
+                // #267: the keys are the members of the set as it holds them under its own comparer.
+                RequireDefaultComparers(arg, what, argOp.Syntax.GetLocation(), gamma, emit);
                 removed = $"(select (set_has_{setId} {arg.Term}) {k})";
             }
             else if (_types.TryGetSequenceInfo(arg.Type, out _, out var seqId, out var seqElem, out _) && _types.GetSort(seqElem!) == kSort)
@@ -188,7 +204,7 @@ internal sealed partial class CfgSsaLowerer
                 newCount = $"(ite {All($"(=> {In(has)} (not {removed}))")} {count} (ite {All($"(=> {In(has)} {removed})")} 0 {FreshCount("removeRange", what)}))";
             }
 
-            return BindSsaValue("dictRemoveRange", new SmtTypedTerm($"(mk-{mapSort} {data} {newHas} {newCount} {NewCollectionIdentity()})", recv.Type));
+            return BindSsaValue("dictRemoveRange", new SmtTypedTerm($"(mk-{mapSort} {data} {newHas} {newCount} {NewCollectionIdentity()} {ComparerFields(recv)})", recv.Type));
         }
 
         throw new ContractLoweringException($"{what} is not modelled.");

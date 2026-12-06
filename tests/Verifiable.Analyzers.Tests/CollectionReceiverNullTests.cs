@@ -18,6 +18,7 @@ public class CollectionReceiverNullTests
     {
         var source = $$"""
             using System;
+            using System.Collections.Generic;
             using System.Collections.Immutable;
             using System.Linq;
             using Verifiable.Contracts;
@@ -52,23 +53,24 @@ public class CollectionReceiverNullTests
         Assert.True(diags.Any(d => d.Id == "VER102" && d.GetMessage().Contains("Receiver must be non-null")), Show(diags));
     }
 
+    // A lookup in a dictionary or set that came in also needs its comparer to be the default one (#267), checked here at run time too.
     [Theory]
-    [InlineData("ImmutableList<int>?", "l.Add(1)")]
-    [InlineData("ImmutableDictionary<int, int>?", "l.ContainsKey(1)")]
-    [InlineData("ImmutableHashSet<int>?", "l.Contains(1)")]
-    public async Task ARuntimeCheckOfTheReceiver_Satisfies_TheObligation(string type, string call)
+    [InlineData("ImmutableList<int>?", "l.Add(1)", "")]
+    [InlineData("ImmutableDictionary<int, int>?", "l.ContainsKey(1)", " || l.KeyComparer != EqualityComparer<int>.Default")]
+    [InlineData("ImmutableHashSet<int>?", "l.Contains(1)", " || l.KeyComparer != EqualityComparer<int>.Default")]
+    public async Task ARuntimeCheckOfTheReceiver_Satisfies_TheObligation(string type, string call, string comparerCheck)
     {
-        var diags = await Analyze($"public static void M({type} l) {{ if (l is null) return; var r = {call}; }}");
+        var diags = await Analyze($"public static void M({type} l) {{ if (l is null{comparerCheck}) return; var r = {call}; }}");
         Assert.True(diags.All(d => d.Severity != DiagnosticSeverity.Error), Show(diags));
     }
 
     [Theory]
-    [InlineData("ImmutableList<int> l", "l.Add(1)")]
-    [InlineData("ImmutableDictionary<int, int> l", "l.ContainsKey(1)")]
-    [InlineData("ImmutableHashSet<int> l", "l.Contains(1)")]
-    public async Task ANonNullableCollection_NeedsNoCheck(string parameter, string call)
+    [InlineData("ImmutableList<int> l", "l.Add(1)", "")]
+    [InlineData("ImmutableDictionary<int, int> l", "l.ContainsKey(1)", "Spec.Requires(l.KeyComparer == EqualityComparer<int>.Default, \"default comparer\"); ")]
+    [InlineData("ImmutableHashSet<int> l", "l.Contains(1)", "Spec.Requires(l.KeyComparer == EqualityComparer<int>.Default, \"default comparer\"); ")]
+    public async Task ANonNullableCollection_NeedsNoCheck(string parameter, string call, string comparer)
     {
-        var diags = await Analyze($"public static void M({parameter}) {{ var r = {call}; }}");
+        var diags = await Analyze($"public static void M({parameter}) {{ {comparer}var r = {call}; }}");
         Assert.True(diags.All(d => d.Severity != DiagnosticSeverity.Error), Show(diags));
     }
 
