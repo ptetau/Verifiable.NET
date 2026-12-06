@@ -129,9 +129,10 @@ jobs:
         with:
           path: ~/.verifiable/z3
           key: z3-linux-${{ hashFiles('scripts/install-z3.sh') }}
-      - name: Install Z3
+      - name: Install Z3 and tools
         run: |
-          command -v unzip >/dev/null 2>&1 || (apt-get update && apt-get install -y --no-install-recommends unzip)
+          # The SDK image lacks unzip (Z3 archive) and python3 (the gate scripts' report helpers).
+          apt-get update && apt-get install -y --no-install-recommends unzip python3
           bash scripts/install-z3.sh
       - name: Ratchet
         run: build/quality/ratchet.sh
@@ -235,9 +236,10 @@ jobs:
         with:
           path: ~/.verifiable/z3
           key: z3-linux-${{ hashFiles('scripts/install-z3.sh') }}
-      - name: Install Z3
+      - name: Install Z3 and tools
         run: |
-          command -v unzip >/dev/null 2>&1 || (apt-get update && apt-get install -y --no-install-recommends unzip)
+          # The SDK image lacks unzip (Z3 archive) and python3 (the gate scripts' report helpers).
+          apt-get update && apt-get install -y --no-install-recommends unzip python3
           bash scripts/install-z3.sh
       - name: Mutation
         run: build/quality/mutation.sh
