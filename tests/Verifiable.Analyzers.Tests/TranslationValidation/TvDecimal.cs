@@ -71,12 +71,28 @@ internal static class TvDecimalGenerators
     private static readonly DRange[] Amounts =
     [
         new(0m, 1_000_000m, 2), new(0m, 100m, 2), new(-1000m, 1000m, 2), new(0.01m, 50m, 2), new(0m, 10m, null), new(0m, 1_000_000m, null),
+        new(-1m, 1000m, null), new(-1000m, 1m, null),
+    ];
+
+    /// <summary>
+    /// Amounts whose bounds are not symmetric about zero and carry no grid (so a subtraction of them rounds). The bounds
+    /// of <c>-a</c> are those of <c>a</c> mirrored, and only an asymmetric range tells the two apart: the review of #242
+    /// found <c>-a</c> given <c>a</c>'s own bounds, which proved false claims about <c>-a * b</c> and about
+    /// <c>Math.Abs(a)</c> after a rounded <c>x - a</c>.
+    /// </summary>
+    private static readonly DRange[] SignedAmounts =
+    [
+        new(-1m, 1000m, null), new(-1000m, 1m, null), new(0m, 1m, null), new(-5m, 100_000m, null), new(-100_000m, 5m, 2),
+        new(-1m, 10_000_000_000_000_000_000_000_000_000m, null),
     ];
 
     private static readonly DRange[] Rates =
     [
         new(0m, 1m, null), new(0m, 0.5m, null), new(1m, 2m, null), new(-1m, 1m, null), new(0.01m, 100m, null), new(0m, 1m, 4), new(1m, 1000m, 2),
     ];
+
+    /// <summary>Rates with a positive width, so that the bounds of a product with them are informative.</summary>
+    private static readonly DRange[] SignedRates = [new(1m, 2m, null), new(0.01m, 100m, null), new(0m, 1m, null), new(-3m, -1m, null), new(-1m, 1m, null)];
 
     private static readonly (int Lo, int Hi)[] Counts = [(1, 12), (0, 1000), (-5, 5), (1, 1), (1, 100)];
 
@@ -92,6 +108,32 @@ internal static class TvDecimalGenerators
         from body in Body(a, b, n, count, ["a", "b", "((decimal)n)"])
         from result in Expr(a, b, n, VarsOf(body))
         select new DProgram(a, b, n.Lo, n.Hi, body, result);
+
+    /// <summary>
+    /// Formulas built around a negation (#242 review): <c>-x * y</c>, a name bound to <c>-x</c>, and a rounded
+    /// subtraction <c>y - x</c> followed by a use of <c>x</c> (inside <c>Math.Abs</c>, or negated again), over
+    /// asymmetric ranges. A wrong interval for <c>-x</c> shows as a proved bound some run breaks, or a missed overflow.
+    /// </summary>
+    public static IGen<DProgram> SignedProgram() =>
+        from a in Gen.Element(SignedAmounts)
+        from b in Gen.Element(SignedRates)
+        from n in Gen.Element(Counts)
+        from template in Gen.Int32().Between(0, 5)
+        from x in Gen.Element(new[] { "a", "a", "b" })
+        from y in Gen.Element(new[] { "b", "b", "((decimal)n)", "a" })
+        from wrap in Gen.Element(new[] { "{0}", "{0}", "decimal.Round({0}, 2)", "Math.Max({0}, (-1m))", "({0} + 0.5m)" })
+        let parts = SignedTemplate(template, x, y != x ? y : x == "a" ? "b" : "a")
+        select new DProgram(a, b, n.Lo, n.Hi, parts.Body, string.Format(System.Globalization.CultureInfo.InvariantCulture, wrap, parts.Result));
+
+    private static (ImmutableArray<string> Body, string Result) SignedTemplate(int template, string x, string y) => template switch
+    {
+        0 => (ImmutableArray<string>.Empty, $"((-{x}) * {y})"),
+        1 => (ImmutableArray.Create($"decimal v0 = {y} - {x};"), $"(Math.Abs({x}) * {y})"),
+        2 => (ImmutableArray.Create($"decimal v0 = -{x};"), $"(v0 * {y})"),
+        3 => (ImmutableArray.Create($"decimal v0 = {y} - {x};"), $"(v0 + (-{x}) * {y})"),
+        4 => (ImmutableArray.Create($"decimal v0 = {y} - {x};"), $"((-{x}) * 100m)"),
+        _ => (ImmutableArray<string>.Empty, $"(Math.Abs(-{x}) * {y})"),
+    };
 
     private static string[] VarsOf(ImmutableArray<string> body) =>
         new[] { "a", "b", "((decimal)n)" }.Concat(Enumerable.Range(0, body.Length).Select(k => $"v{k}")).ToArray();
@@ -130,6 +172,7 @@ internal static class TvDecimalGenerators
                 (from f in Gen.Element(new[] { "Truncate", "Floor", "Ceiling" }) from e in smaller select $"decimal.{f}({e})", 2),
                 (from f in Gen.Element(new[] { "Min", "Max" }) from l in smaller from r in smaller select $"Math.{f}({l}, {r})", 2),
                 (from e in smaller select $"Math.Abs({e})", 1),
+                (from e in smaller select $"(-{e})", 1),
                 (from e in smaller from lo in Gen.Element(new[] { "0m", "0.5m", "(-1m)" }) from hi in Gen.Element(new[] { "10m", "100m", "1000.25m" })
                  select $"Math.Clamp({e}, {lo}, {hi})", 2),
                 (from l in smaller from r in smaller from op in Gen.Element(new[] { "<", "<=", ">", ">=" }) from t in smaller from e in smaller
@@ -367,9 +410,14 @@ internal static class TvDecimalOracle
 
 internal static class TvDecimalProperty
 {
-    public static Property Agrees()
+    public static Property Agrees() => Agrees(TvDecimalGenerators.Program());
+
+    /// <summary>The same check over the formulas built around a negation (see <see cref="TvDecimalGenerators.SignedProgram"/>).</summary>
+    public static Property AgreesWithNegation() => Agrees(TvDecimalGenerators.SignedProgram());
+
+    private static Property Agrees(IGen<DProgram> programs)
     {
-        var one = from program in TvDecimalGenerators.Program() from seed in Gen.Int32() select (program, seed);
+        var one = from program in programs from seed in Gen.Int32() select (program, seed);
         return TvProperty.Scale == 1
             ? one.ForAll(Check)
             : one.ListOf().WithCount(TvProperty.Scale).ForAll(cases =>
