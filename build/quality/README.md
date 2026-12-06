@@ -51,6 +51,15 @@ string literals is never reported, so test fixtures that hold `#pragma warning d
 corpus (`tests/Verifiable.Analyzers.Tests/Soundness/Corpus/`) is data and is not scanned (`.semgrepignore`).
 Known gap: Semgrep 1.188 cannot parse 12 analyzer test files that use the newest C# syntax, and skips them.
 
+## Security gates
+
+- `devskim.sh` runs DevSkim 1.0.103 (pinned in `.config/dotnet-tools.json`) on `src` and `samples`, with DevSkim's
+  `// DevSkim: ignore` comments disabled. It fails on an error-level finding that is not in `devskim-allowed.json`, the
+  reviewed list of 12 false positives that existed when the gate started (2^128 in the SMT lowering, the SHA-256 digests
+  that pin Z3, `System.Random` named in a list of banned APIs). Entries match on rule, file and matched text, not line.
+  Known gap: DevSkim reports provider token formats and weak crypto, not generic passwords in strings.
+- `vulnerable.sh` lists vulnerable packages, direct and transitive, and fails on any.
+
 ## Rules for agents
 
 - Fix the code, not the gate. Do not raise a count in `baseline.json`, lower a severity in `.editorconfig`, edit a canary,

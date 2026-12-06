@@ -44,6 +44,12 @@ if want semgrep; then
   expect_pass semgrep-fixtures "$Q/semgrep.sh" "$C/semgrep/clean"
   expect_pass semgrep-rule-tests semgrep --test --metrics=off --disable-version-check "$Q/semgrep"
 fi
+if want devskim; then
+  expect_fail devskim "$Q/devskim.sh" "$C/devskim"
+fi
+if want vulnerable; then
+  expect_fail vulnerable "$Q/vulnerable.sh" "$C/vulnerable/Vulnerable.csproj"
+fi
 # Later gates add their canaries here.
 
 [ "$failures" -eq 0 ] || fail "$failures gate(s) did not behave on their canary"

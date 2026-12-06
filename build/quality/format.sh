@@ -10,7 +10,7 @@ if [ $# -gt 0 ]; then
   rel=(); for f in "$@"; do rel+=("$(realpath --relative-to="$REPO_ROOT" "$f")"); done
   dotnet format whitespace . --folder "${mode[@]}" --include "${rel[@]}" || fail "formatting differs from .editorconfig. Fix: build/quality/format.sh --fix"
 else
-  dotnet format whitespace . --folder "${mode[@]}" --exclude external build/quality/canaries \
+  dotnet format whitespace . --folder "${mode[@]}" --exclude external build/quality/canaries build/quality/semgrep \
     || fail "formatting differs from .editorconfig. Fix: build/quality/format.sh --fix"
 fi
 say "passed"
