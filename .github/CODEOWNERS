@@ -1,0 +1,11 @@
+# Gate configuration: what the quality gates check. A change here also needs the label quality-gate-change
+# (build/quality/guard.sh). Keep this list in step with GUARDED in that script.
+/.editorconfig                  @ptetau
+**/.editorconfig                @ptetau
+/Directory.Build.props          @ptetau
+/build/quality/                 @ptetau
+/.config/dotnet-tools.json      @ptetau
+**/stryker-config.json          @ptetau
+/.github/workflows/quality.yml  @ptetau
+/.github/CODEOWNERS             @ptetau
+/.semgrepignore                 @ptetau

@@ -1,0 +1,246 @@
+# Quality gates. Each job calls one script in build/quality/; the script holds the gate's logic and gives the same exit code
+# locally (build/quality/all.sh) and here. See build/quality/README.md.
+#
+# A gate is advisory while its job has `continue-on-error: true`: it reports, but does not block a merge. Making a gate
+# blocking is a one-line change to this file (a gate-configuration change, so it needs the label quality-gate-change).
+#
+# This workflow is separate from ci.yml on purpose: release.yml reuses ci.yml, so nothing here can block a release.
+name: Quality
+
+on:
+  pull_request:
+    branches: [main]
+    # labeled/unlabeled: adding the label quality-gate-change re-runs the guard.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: quality-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+  DOTNET_NOLOGO: true
+  VERIFIABLE_AGENT: "1"
+  GALAXYCHECK_AGENT: "1"
+  QUALITY_BASE: ${{ github.event.pull_request.base.sha || 'HEAD~1' }}
+
+jobs:
+  # ---- Blocking ------------------------------------------------------------------------------------------------------
+
+  guard:
+    name: guard (gate configuration needs a label)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Guard
+        env:
+          QUALITY_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: build/quality/guard.sh
+
+  format:
+    name: format
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - name: Format
+        run: build/quality/format.sh
+
+  selftest:
+    name: selftest (every gate rejects its canary)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+            11.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Z3
+        run: bash scripts/install-z3.sh
+      - name: Self-test
+        run: build/quality/selftest.sh
+      - name: Upload the logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quality-selftest-logs
+          path: artifacts/quality/
+          if-no-files-found: ignore
+
+  vulnerable:
+    name: vulnerable packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - name: Vulnerable packages
+        run: build/quality/vulnerable.sh
+
+  # ---- Advisory (continue-on-error) -----------------------------------------------------------------------------------
+
+  ratchet:
+    name: analyzers (count ratchet) + complexity
+    runs-on: ubuntu-latest
+    container:
+      image: mcr.microsoft.com/dotnet/sdk:11.0
+    timeout-minutes: 30
+    continue-on-error: true
+    env:
+      DOTNET_ROLL_FORWARD: Major
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+      - name: Mark the checkout safe for git
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Cache Z3
+        uses: actions/cache@v4
+        with:
+          path: ~/.verifiable/z3
+          key: z3-linux-${{ hashFiles('scripts/install-z3.sh') }}
+      - name: Install Z3
+        run: |
+          command -v unzip >/dev/null 2>&1 || (apt-get update && apt-get install -y --no-install-recommends unzip)
+          bash scripts/install-z3.sh
+      - name: Ratchet
+        run: build/quality/ratchet.sh
+      - name: Complexity
+        if: always()
+        run: build/quality/complexity.sh
+      - name: Upload the reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quality-analyzers
+          path: artifacts/quality/
+          if-no-files-found: ignore
+
+  semgrep:
+    name: semgrep (anti-gaming rules)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Semgrep
+        run: build/quality/semgrep.sh
+      - name: Upload SARIF
+        if: always() && hashFiles('artifacts/quality/semgrep.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: artifacts/quality/semgrep.sarif
+          category: semgrep
+
+  devskim:
+    name: devskim (security patterns)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            11.0.x
+      - name: DevSkim
+        run: build/quality/devskim.sh
+      - name: Upload SARIF
+        if: always() && hashFiles('artifacts/quality/devskim.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: artifacts/quality/devskim.sarif
+          category: devskim
+
+  hotspots:
+    name: hotspots (advisory, never blocks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Hotspots
+        run: build/quality/hotspots.sh
+
+  mutation:
+    name: mutation (Stryker, diff-scoped)
+    if: github.event_name == 'pull_request'
+    needs: [format, guard]
+    runs-on: ubuntu-latest
+    container:
+      image: mcr.microsoft.com/dotnet/sdk:11.0
+    timeout-minutes: 30
+    continue-on-error: true
+    env:
+      DOTNET_ROLL_FORWARD: Major
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+      - name: Mark the checkout safe for git
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Cache Z3
+        uses: actions/cache@v4
+        with:
+          path: ~/.verifiable/z3
+          key: z3-linux-${{ hashFiles('scripts/install-z3.sh') }}
+      - name: Install Z3
+        run: |
+          command -v unzip >/dev/null 2>&1 || (apt-get update && apt-get install -y --no-install-recommends unzip)
+          bash scripts/install-z3.sh
+      - name: Mutation
+        run: build/quality/mutation.sh
+      - name: Upload the reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quality-mutation
+          path: artifacts/quality/mutation/
+          if-no-files-found: ignore
