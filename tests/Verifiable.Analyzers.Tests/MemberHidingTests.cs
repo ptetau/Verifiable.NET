@@ -284,9 +284,10 @@ public class MemberHidingTests
     }
 
     [Fact]
-    public async Task DeconstructingASharedName_IsRefused()
+    public async Task Deconstructing_ReadsTheHidingStoredMember()
     {
-        // The compiler's Deconstruct reads QD.Size, the hiding property; the model knows the parameter only by its name.
+        // The compiler's Deconstruct reads QD.Size, the hiding property (#251 review: found by symbol, no longer refused as
+        // a shared name). `new QD(5, 1)` deconstructs to (5, 1), so First's claim is false and Second's is true.
         var diags = await Run("""
             using Verifiable.Contracts;
             [Verifiable] public record QB(int Size, int Y);
@@ -300,9 +301,63 @@ public class MemberHidingTests
                     var (s, _) = d;
                     return s;
                 }
+
+                public static int Second(QD d)
+                {
+                    Spec.Requires(d is not null, "d");
+                    Spec.Ensures<int>(r => r == d.Size, "t");
+                    var (s, _) = d;
+                    return s;
+                }
             }
             """);
-        AssertRefused(diags, "First", "two members of that name");
+        AssertRefuted(diags, "First");
+        Assert.DoesNotContain(diags, d => d.Severity == DiagnosticSeverity.Error && Msg(d).Contains("P.Second", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task DeconstructingAComputedHidingMember_IsRefused()
+    {
+        // #251 review (already on main): the compiler's Deconstruct reads D.X, a computed property (9) that hides the
+        // stored B.X (5). The pattern and the deconstruction read the slot named X; at run time both return False.
+        var diags = await Run("""
+            using Verifiable.Contracts;
+            [Verifiable] public record B(int X, int Y) { public int BX() => X; }
+            [Verifiable] public sealed record D(int X, int Y) : B(X, Y) { public new int X => 9; }
+            [Verifiable] public static class T
+            {
+                public static bool Pat(D d) { Spec.Requires(d != null, "nn"); Spec.Ensures<bool>(r => r, "t"); return d is D(var a, _) && a == d.BX(); }
+                public static bool Dec(D d) { Spec.Requires(d != null, "nn"); Spec.Ensures<bool>(r => r, "t"); var (a, b) = d; return a == d.BX(); }
+            }
+            """);
+        AssertRefused(diags, "Pat", "not a stored field");
+        AssertRefused(diags, "Dec", "not a stored field");
+    }
+
+    [Fact]
+    public async Task BaseAssignmentInAConstructor_StoresTheBasesField()
+    {
+        // #251 review: `base.X = v` calls B's init without dispatch, so it sets B's backing field and D's override keeps 0.
+        // At run time Derived and Base both return False.
+        var diags = await Run("""
+            using Verifiable.Contracts;
+            [Verifiable] public record B { public virtual int X { get; init; } }
+            [Verifiable] public sealed record D : B
+            {
+                public override int X { get; init; }
+                public D(int v) { base.X = v; }
+                public int BaseX() => base.X;
+            }
+            [Verifiable] public static class T
+            {
+                public static bool Derived() { Spec.Ensures<bool>(r => r, "t"); return new D(5).X == 5; }
+                public static bool Base() { Spec.Ensures<bool>(r => r, "t"); return new D(5).BaseX() == 0; }
+                public static bool Right() { Spec.Ensures<bool>(r => r, "t"); var d = new D(5); return d.X == 0 && d.BaseX() == 5; }
+            }
+            """);
+        AssertRefuted(diags, "Derived");
+        AssertRefuted(diags, "Base");
+        Assert.DoesNotContain(diags, d => d.Severity == DiagnosticSeverity.Error && Msg(d).Contains("T.Right", StringComparison.Ordinal));
     }
 
     // ----- Controls: what C# does is still proved ----------------------------------------------------------------------

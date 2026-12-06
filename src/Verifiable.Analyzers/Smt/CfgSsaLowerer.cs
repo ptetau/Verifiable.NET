@@ -1231,6 +1231,25 @@ internal sealed partial class CfgSsaLowerer
     }
 
     /// <summary>A primary-constructor parameter read from a member of its type is the stored field of the receiver.</summary>
+    /// <summary>
+    /// A parameter the current scope has no value for. Only a parameter of the method being checked has one of its own,
+    /// its entry constant <c>p_&lt;name&gt;</c>: any other (a parameter of an inlined body, an extension block's receiver
+    /// parameter, a lambda's) would become that constant by its name alone and stand for the caller's parameter of that
+    /// name, so it is refused (#251 review).
+    /// </summary>
+    private SmtTypedTerm EntryParameter(IParameterSymbol parameter)
+    {
+        if (_method is not null &&
+            SymbolEqualityComparer.Default.Equals(parameter.ContainingSymbol?.OriginalDefinition, _method.OriginalDefinition))
+        {
+            return new SmtTypedTerm("p_" + SmtTypeSystem.SymbolPart(parameter.Name), parameter.Type);
+        }
+
+        throw new ContractLoweringException(parameter.ContainingSymbol is INamedTypeSymbol
+            ? $"The receiver parameter '{parameter.Name}' of an extension block is not modelled, so its members' code cannot be followed: write a static method that takes '{parameter.Name}' as a parameter."
+            : $"The parameter '{parameter.Name}' of '{parameter.ContainingSymbol?.Name}' has no value where it is read here, so its code cannot be followed.");
+    }
+
     private SmtTypedTerm? TryReadCapturedPrimaryParameter(IParameterSymbol parameter, BlockEnv env)
     {
         if (parameter.ContainingSymbol is not IMethodSymbol ctor || !InitializerProjection.IsPrimaryNonRecordConstructor(ctor))
@@ -2020,7 +2039,7 @@ internal sealed partial class CfgSsaLowerer
                 if (pr.Parameter.Name == CrossAssemblyContractCache.ThisPlaceholder && env.ThisOverride is not null) return env.ThisOverride;
                 if (pr.Parameter.Name == CrossAssemblyContractCache.ResultPlaceholder && env.SpecResult is not null) return env.SpecResult;
                 if (TryReadCapturedPrimaryParameter(pr.Parameter, env) is { } capturedRead) return capturedRead;
-                return new SmtTypedTerm("p_" + SmtTypeSystem.SymbolPart(pr.Parameter.Name), pr.Parameter.Type);
+                return EntryParameter(pr.Parameter);
 
             case IInstanceReferenceOperation inst when inst.ReferenceKind == InstanceReferenceKind.ContainingTypeInstance:
                 if (env.ThisOverride is not null) return env.ThisOverride;
@@ -3114,10 +3133,10 @@ internal sealed partial class CfgSsaLowerer
                 $"Unsupported positional pattern '{recPat.Syntax}': it {StructuralModel.NotModelledDeconstruct(deconstruct.ContainingType)}");
             for (var i = 0; i < parts.Length; i++)
             {
-                // Each out parameter is the member of the same name, never the field at the same position.
-                var name = deconstruct.Parameters[i].Name;
-                var field = record.SlotNamed(name, $"The positional pattern '{recPat.Syntax}'") ?? throw new ContractLoweringException(
-                    $"Unsupported positional pattern '{recPat.Syntax}': it reads '{target.Type.Name}.{name}', which is not a stored field, so its value is not known here.");
+                // Each out parameter is the positional member the compiler's Deconstruct reads, found by symbol (#249),
+                // never the field at the same position or a slot named like it.
+                var field = StructuralModel.DeconstructedSlot(record, deconstruct, deconstruct.Parameters[i], target.Type, out var why) ??
+                    throw new ContractLoweringException($"Unsupported positional pattern '{recPat.Syntax}': it {why}");
                 parts[i] = new SmtTypedTerm($"({field.AccessorName} {target.Term})", field.Type);
             }
         }
@@ -3417,7 +3436,7 @@ internal sealed partial class CfgSsaLowerer
     /// For <c>base.X</c>, the base type, whose implementation of <c>X</c> runs without virtual dispatch; null for any other
     /// receiver. Roslyn types the <c>base</c> reference as the base type.
     /// </summary>
-    private static ITypeSymbol? BaseAccessType(IOperation? instance) =>
+    internal static ITypeSymbol? BaseAccessType(IOperation? instance) =>
         instance is IInstanceReferenceOperation { Syntax: BaseExpressionSyntax, Type: { } baseType } ? baseType : null;
 
     /// <summary>
@@ -4856,11 +4875,11 @@ internal sealed partial class CfgSsaLowerer
     private int _withoutNonNullAnnotations;
 
     /// <summary>Can a derived type or an implementation replace this member? (Interface members are virtual or abstract.)</summary>
-    private static bool IsOverridable(ISymbol member) =>
+    internal static bool IsOverridable(ISymbol member) =>
         !member.IsStatic && !member.IsSealed &&
         (member.IsVirtual || member.IsAbstract || member.IsOverride || member.ContainingType?.TypeKind == TypeKind.Interface);
 
-    private static bool IsExactType(ITypeSymbol? type) =>
+    internal static bool IsExactType(ITypeSymbol? type) =>
         type is not null and not ITypeParameterSymbol && type.TypeKind != TypeKind.Interface && (type.IsSealed || type.IsValueType);
 
     /// <summary>
@@ -5505,9 +5524,10 @@ internal sealed partial class CfgSsaLowerer
             {
                 RefuseAccessorPrecondition(thisMember);
                 var self = env.ThisOverride ?? _entryThis;
-                // The slot of the member the compiler bound (`X = v` or `base.X = v`), never one named like it (#249).
+                // The slot of the member the compiler bound, never one named like it (#249): for a virtual property, the
+                // slot of the setter that runs, which for `base.X = v` is the base type's, not the override's (#251 review).
                 if (self is null || !_types.TryGetComposite(self.Type, out var selfComp) || selfComp!.Fields.Count == 0 ||
-                    InitializerProjection.AssignedSlot(selfComp, self.Type, thisMember.Member, out _) is not { } selfSlot)
+                    InitializerProjection.AssignedSlot(selfComp, self.Type, thisMember.Member, out _, BaseAccessType(thisMember.Instance)) is not { } selfSlot)
                 {
                     // A member that is not a stored field runs accessor code the model does not follow, so nothing is
                     // known about the object afterwards.
@@ -5576,13 +5596,13 @@ internal sealed partial class CfgSsaLowerer
         }
     }
 
-    private static SmtTypedTerm? GetReceiverTerm(IOperation instance, BlockEnv env) => instance switch
+    private SmtTypedTerm? GetReceiverTerm(IOperation instance, BlockEnv env) => instance switch
     {
         ILocalReferenceOperation lr => env.Vars.TryGetValue(lr.Local, out var v) ? v : null,
         IParameterReferenceOperation pr =>
             env.Vars.TryGetValue(pr.Parameter, out var v) ? v :
             pr.Parameter.Name == CrossAssemblyContractCache.ThisPlaceholder && env.ThisOverride is not null ? env.ThisOverride :
-            new SmtTypedTerm("p_" + SmtTypeSystem.SymbolPart(pr.Parameter.Name), pr.Parameter.Type),
+            EntryParameter(pr.Parameter),
         IFlowCaptureReferenceOperation cr => env.Captures.TryGetValue(cr.Id, out var v) ? v : null,
         _ => null
     };
@@ -5654,11 +5674,10 @@ internal sealed partial class CfgSsaLowerer
             CheckReceiverNotNull(rhs, valueOp, syntax, "Deconstruction", gamma, emitObligations);
             for (var i = 0; i < parts.Length; i++)
             {
-                // Each out parameter is the member of the same name, never the field at the same position.
-                var name = deconstruct.Parameters[i].Name;
-                var field = recordComp.SlotNamed(name, $"The deconstruction '{syntax}'") ??
-                    throw new ContractLoweringException(
-                        $"Deconstruction '{syntax}' reads '{rhs.Type.Name}.{name}', which is not a stored field, so its value is not known here.");
+                // Each out parameter is the positional member the compiler's Deconstruct reads, found by symbol (#249),
+                // never the field at the same position or a slot named like it.
+                var field = StructuralModel.DeconstructedSlot(recordComp, deconstruct, deconstruct.Parameters[i], rhs.Type, out var why) ??
+                    throw new ContractLoweringException($"Deconstruction '{syntax}' {why}");
                 parts[i] = new SmtTypedTerm($"({field.AccessorName} {rhs.Term})", field.Type);
             }
         }

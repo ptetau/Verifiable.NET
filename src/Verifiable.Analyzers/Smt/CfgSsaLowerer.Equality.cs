@@ -596,16 +596,18 @@ internal sealed partial class CfgSsaLowerer
             {
                 continue;
             }
-            // `X = v` and `base.X = v` store into the slot of the member the compiler bound (#249), never one named like it.
+            // A store goes into the slot of the member the compiler bound, never one named like it (#249). For a virtual
+            // property that is the slot of the setter that runs: on the object's type for `X = v`, which may be an
+            // override's backing field, and on the base type for `base.X = v`, which is not dispatched (#251 review).
             if (op is not ISimpleAssignmentOperation { Target: IMemberReferenceOperation { Instance: IInstanceReferenceOperation } target } assign ||
-                InitializerProjection.AssignedSlot(comp, objCreate.Type!, target.Member, out _) is not { } field ||
+                InitializerProjection.AssignedSlot(comp, objCreate.Type!, target.Member, out _, BaseAccessType(target.Instance)) is not { } field ||
                 assign.Value.DescendantsAndSelf().Any(d => d is IInstanceReferenceOperation))
             {
                 throw new ContractLoweringException(refusal);
             }
             // Assigning a property runs its `set`/`init` accessor: a hand-written one (`set => field = Math.Max(0, value)`)
             // may store something else, so only a field or an auto-property is a plain store.
-            if (!InitializerProjection.IsPureStoredAssignableMember(target.Member, comp))
+            if (!InitializerProjection.IsPureStoredAssignableMember(target.Member, comp, BaseAccessType(target.Instance)))
             {
                 throw new ContractLoweringException(StructuralModel.HandWrittenAccessorInConstructorReason(target.Member, objCreate.Type!));
             }

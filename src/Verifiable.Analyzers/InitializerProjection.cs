@@ -136,7 +136,12 @@ internal static class InitializerProjection
         var isPureDefaultCtor = !isForeign && IsPureDefaultParameterlessConstructor(ctor, compilation);
         var isPrimaryCtor = false;
         HashSet<string>? capturedNames = null;
-        if (!isForeign && !isPositionalRecordCtor && !isPureDefaultCtor && IsPrimaryNonRecordConstructor(ctor))
+        // A primary constructor of a class with a base class other than object also runs the base constructor with the
+        // arguments of `: Base(...)`, which may store them (a captured parameter of the base's own primary constructor, a
+        // property set in its body), and the projection does not follow it: before the review of #251, `new D(1)` of
+        // `class D(int x) : B(x + 1)` left the base's state as its default.
+        if (!isForeign && !isPositionalRecordCtor && !isPureDefaultCtor && IsPrimaryNonRecordConstructor(ctor) &&
+            targetType.BaseType?.SpecialType is null or SpecialType.System_Object or SpecialType.System_ValueType)
         {
             var (captured, anyMutated) = AnalyzePrimaryConstructor(targetType);
             if (!anyMutated &&
@@ -403,10 +408,11 @@ internal static class InitializerProjection
     /// property whose accessors are the compiler's (no hand-written <c>get</c>, <c>set</c> or <c>init</c> body, which may
     /// store elsewhere or change the value, as <c>init =&gt; field = Math.Max(0, value)</c> does).
     /// </summary>
-    internal static bool IsPureStoredAssignableMember(ISymbol member, SmtCompositeInfo composite)
+    internal static bool IsPureStoredAssignableMember(ISymbol member, SmtCompositeInfo composite, ITypeSymbol? baseAccess = null)
     {
-        // The member whose storage the assignment writes, found from the bound symbol (#249), not by name.
-        if (AssignedSlot(composite, composite.Symbol, member, out var stored) is null)
+        // The member whose storage the assignment writes, found from the bound symbol (#249), not by name; for
+        // `base.X = v`, the base type's (see AssignedSlot).
+        if (AssignedSlot(composite, composite.Symbol, member, out var stored, baseAccess) is null)
         {
             return false;
         }
@@ -453,8 +459,10 @@ internal static class InitializerProjection
     /// name (#249). For a virtual property the setter that runs on <paramref name="type"/> decides: an override with an
     /// <c>init</c> of its own stores in its own backing field, and one that overrides the getter alone leaves the base
     /// property's setter, which stores in the base's. <paramref name="stored"/> is the property or field that is stored.
+    /// For <c>base.X = v</c>, <paramref name="baseAccess"/> is the base type: the call is not virtual, so the setter that
+    /// runs is the base type's, not the one the object's own type overrides it with.
     /// </summary>
-    internal static SmtFieldInfo? AssignedSlot(SmtCompositeInfo composite, ITypeSymbol type, ISymbol member, out ISymbol stored)
+    internal static SmtFieldInfo? AssignedSlot(SmtCompositeInfo composite, ITypeSymbol type, ISymbol member, out ISymbol stored, ITypeSymbol? baseAccess = null)
     {
         stored = member;
         if (member is IPropertySymbol { IsStatic: false } property &&
@@ -467,7 +475,7 @@ internal static class InitializerProjection
                 setter = p.SetMethod;
             }
             if (setter is null ||
-                CfgSsaLowerer.ExactImplementation(type, setter) is not { AssociatedSymbol: IPropertySymbol implementation })
+                CfgSsaLowerer.ExactImplementation(baseAccess ?? type, setter) is not { AssociatedSymbol: IPropertySymbol implementation })
             {
                 return null;
             }

@@ -21,6 +21,7 @@ Contents:
 - [Members of the same name](#members-of-the-same-name)
 - [A derived class used as its base class](#a-derived-class-used-as-its-base-class)
 - [Patterns and deconstruction](#patterns-and-deconstruction)
+- [Extension blocks](#extension-blocks)
 - [`using` and `Dispose`](#using-and-dispose)
 - [Writes through references and inside expressions](#writes-through-references-and-inside-expressions)
 - [Named arguments](#named-arguments)
@@ -56,6 +57,7 @@ For numbers, strings, collections and dates see the [guides](../README.md#guides
 | A positional record | Each argument is stored in the property named like its parameter. |
 | A derived positional record | The same, when its base call passes parameters straight through to the base parameters of the same name (`record Leaf(int A, int B) : Base(A)`). Any other base call (`: Base(B)`, `: Base(5)`) is `VER101`. |
 | A constructor with a body (class, struct or record) | Followed only when its body is plain `Member = expression` assignments from its parameters, after its `Spec` contracts. |
+| A primary constructor of a class or struct | Each parameter a member reads is stored. A class whose primary constructor calls a base constructor (`class D(int x) : B(x + 1)`) is `VER101`: the base constructor stores state of its own, which is not followed. |
 
 A constructor with a body is refused with `VER101` when:
 
@@ -237,14 +239,16 @@ public static class Hiding
 ```
 
 - Each stored member has storage of its own in the model, also when a member of a base type has its name: a field or auto-property hidden with `new`, an overridden auto-property (two backing fields), and a private field named like a private field of a base type.
-- An object initializer, `with`, and `X = v` or `base.X = v` in a constructor store into the member they name. `base.X` reads the base type's member.
+- An object initializer, `with`, and `X = v` in a constructor store into the member they name. `base.X` reads, and `base.X = v` stores into, the base type's member: the call is not virtual, so for an overridden auto-property it is the base's backing field, not the override's.
 - A virtual property is read from the override that the receiver's exact type runs (see [Virtual and interface members](#virtual-and-interface-members)). An override of the getter alone keeps the base property's setter, which stores into the base's backing field.
 - `==`, `Equals` and `with` compare and copy every stored field, hidden ones too, as the compiler's `Equals` and copy constructor do.
 
-**Refused (`VER101`)**, where the code names a member only by its name and two stored members of the type share it:
+- Deconstruction (`var (a, b) = x`) and a positional pattern (`x is (1, 2)`) read what the compiler's `Deconstruct` reads: the record's own member of each name, or the nearest inherited one. That may be a member that hides a base's member of the same name.
 
-- deconstruction (`var (a, b) = x`, or a positional pattern `x is (1, 2)`): the compiler's `Deconstruct` reads one of them;
-- a positional constructor parameter of that name.
+**Refused (`VER101`):**
+
+- deconstruction, or a positional pattern, when the member the compiler's `Deconstruct` reads is computed (`public new int X => 9;` over a positional `X`): the value is not stored;
+- a constructor parameter that is not a positional record parameter, when two stored members of the type share its name: which one it sets is not known.
 
 A constructor of a type from another assembly sets such a member to an unknown value: the exported construction projection names a member only by its name, so the library leaves it out, and a caller does not use it.
 
@@ -338,6 +342,10 @@ public static class Shapes
     }
 }
 ```
+
+## Extension blocks
+
+A member of a C# 14 extension block (`extension(S s) { ... }`) that reads the block's receiver parameter `s` is `VER101`, at the member and where it is used, which then gets an unknown value of its type: the receiver parameter is not modelled. Write a static method that takes the value as a parameter. Before the review of #251, the receiver parameter was read as the caller's parameter of the same name, which proved false claims. A parameter is only ever read as a value of the code that has it; one read where it has no value is refused.
 
 ## `using` and `Dispose`
 

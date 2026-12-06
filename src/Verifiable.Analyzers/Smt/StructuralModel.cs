@@ -592,18 +592,55 @@ internal sealed class StructuralModel
         {
             foreach (var p in d.Parameters)
             {
-                if (comp.Fields.All(f => f.Name != p.Name))
+                if (DeconstructedSlot(comp, d, p, type, out var why) is null)
                 {
-                    return OperationVerdict.Refused($"reads '{type.Name}.{p.Name}', which is not a stored field, so its value is not known here.");
-                }
-                if (comp.IsSharedName(p.Name))
-                {
-                    // The compiler's Deconstruct reads the member of that name it binds; the model knows the slot only by name (#249).
-                    return OperationVerdict.Refused($"reads '{type.Name}.{p.Name}', and '{type.Name}' stores two members of that name (one hides or overrides the other), so which one is read is not known here.");
+                    return OperationVerdict.Refused(why!);
                 }
             }
         }
         return OperationVerdict.Modelled;
+    }
+
+    /// <summary>
+    /// The slot the compiler-written <paramref name="deconstruct"/> reads for its out parameter <paramref name="parameter"/>
+    /// on a value of <paramref name="receiverType"/>, or null with <paramref name="reason"/>. The compiler's Deconstruct
+    /// reads the record's positional member of that name, which is the record's own member of the name, or the nearest
+    /// inherited one, as the compiler binds a positional parameter to an existing member; it may be a computed property
+    /// that hides a stored one of the same name (#251 review), which is not read from any slot. The member is found once,
+    /// from the type that declares the Deconstruct, and its slot by symbol (#249), never the slot named like it. A
+    /// virtual member runs the implementation of the value's exact type, so it is refused when that type is not known.
+    /// </summary>
+    internal static SmtFieldInfo? DeconstructedSlot(
+        SmtCompositeInfo comp, IMethodSymbol deconstruct, IParameterSymbol parameter, ITypeSymbol receiverType, out string? reason)
+    {
+        reason = null;
+        var name = parameter.Name;
+        ISymbol? member = null;
+        for (var t = deconstruct.ContainingType; t is not null && member is null; t = t.BaseType)
+        {
+            var own = SymbolEqualityComparer.Default.Equals(t, deconstruct.ContainingType);
+            member = t.GetMembers(name).FirstOrDefault(m =>
+                !m.IsStatic && (own || m.DeclaredAccessibility != Accessibility.Private) &&
+                m is IFieldSymbol or IPropertySymbol { IsIndexer: false });
+        }
+
+        if (member is IPropertySymbol property && CfgSsaLowerer.IsOverridable(property))
+        {
+            if (!CfgSsaLowerer.IsExactType(receiverType) || property.GetMethod is not { } getter ||
+                CfgSsaLowerer.ExactImplementation(receiverType, getter) is not { AssociatedSymbol: IPropertySymbol implementation })
+            {
+                reason = $"reads '{receiverType.Name}.{name}', which is virtual, and which implementation runs is not known here.";
+                return null;
+            }
+            member = implementation;
+        }
+
+        if (member is null || comp.SlotOf(member) is not { } slot)
+        {
+            reason = $"reads '{receiverType.Name}.{name}', which is not a stored field, so its value is not known here.";
+            return null;
+        }
+        return slot;
     }
 
     /// <summary>
