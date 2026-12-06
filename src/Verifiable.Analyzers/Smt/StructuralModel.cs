@@ -381,7 +381,7 @@ internal sealed class StructuralModel
 
         var marked = CrossAssemblyContractCache.GetEqualityFields(_compilation, named);
         if (marked is not null && _types.TryGetComposite(named, out var comp) && comp is not null &&
-            comp.Fields.Count == marked.Count && comp.Fields.All(f => marked.Contains(f.Name)))
+            !comp.HasSharedNames && comp.Fields.Count == marked.Count && comp.Fields.All(f => marked.Contains(f.Name)))
         {
             return null;
         }
@@ -445,13 +445,13 @@ internal sealed class StructuralModel
 
     /// <summary>Why <c>with</c> cannot assign <paramref name="member"/> of <paramref name="owner"/> because it is not a stored field.</summary>
     public static string? NotStoredFieldReason(ISymbol member, SmtCompositeInfo comp, ITypeSymbol owner) =>
-        comp.Fields.Any(f => f.Name == member.Name)
+        InitializerProjection.AssignedSlot(comp, owner, member, out _) is not null
             ? null
             : $"'with' assigning '{owner.Name}.{member.Name}' is not modelled: it is not a stored field, so its accessor's effect is not known. Construct the new value instead.";
 
     /// <summary>Why an initializer's assignment to <paramref name="member"/> is dropped by a model that holds stored fields only, or null.</summary>
     public static string? NotStoredFieldAssignmentReason(ISymbol member, SmtCompositeInfo comp, ITypeSymbol owner) =>
-        comp.Fields.Any(f => f.Name == member.Name)
+        InitializerProjection.AssignedSlot(comp, owner, member, out _) is not null
             ? null
             : $"Assigning '{owner.Name}.{member.Name}' is not modelled: it is not a stored field, so its accessor's effect is not known. Assign the field it stores, or use a constructor.";
 
@@ -592,13 +592,81 @@ internal sealed class StructuralModel
         {
             foreach (var p in d.Parameters)
             {
-                if (comp.Fields.All(f => f.Name != p.Name))
+                if (DeconstructedSlot(_compilation, comp, d, p, type, out var why) is null)
                 {
-                    return OperationVerdict.Refused($"reads '{type.Name}.{p.Name}', which is not a stored field, so its value is not known here.");
+                    return OperationVerdict.Refused(why!);
                 }
             }
         }
         return OperationVerdict.Modelled;
+    }
+
+    /// <summary>
+    /// The slot the compiler-written <paramref name="deconstruct"/> reads for its out parameter <paramref name="parameter"/>
+    /// on a value of <paramref name="receiverType"/>, or null with <paramref name="reason"/>. The compiler's Deconstruct
+    /// reads the record's positional member of that name, which is the record's own member of the name, or the nearest
+    /// inherited one, as the compiler binds a positional parameter to an existing member; it may be a computed property
+    /// that hides a stored one of the same name (#251 review), which is not read from any slot. The member is found once,
+    /// from the type that declares the Deconstruct, and its slot by symbol (#249), never the slot named like it. A
+    /// virtual member runs the implementation of the value's exact type, so it is refused when that type is not known.
+    /// </summary>
+    internal static SmtFieldInfo? DeconstructedSlot(
+        Compilation compilation, SmtCompositeInfo comp, IMethodSymbol deconstruct, IParameterSymbol parameter, ITypeSymbol receiverType,
+        out string? reason)
+    {
+        reason = null;
+        var name = parameter.Name;
+        var record = deconstruct.ContainingType;
+        ISymbol? member = null;
+        for (var t = record; t is not null && member is null; t = t.BaseType)
+        {
+            foreach (var m in t.GetMembers(name))
+            {
+                if (m.IsStatic)
+                {
+                    continue;
+                }
+                // The compiler binds the positional member as a lookup in the record does: a member it cannot access there
+                // is passed over, and one it can is the member, also a private one of a type the record is nested in
+                // (#251 re-review: the model skipped every private inherited member). Accessibility is the compiler's own
+                // rule; a member passed over for any reason but plain privacy (internal or private protected across
+                // assemblies) is refused rather than reasoned about.
+                if (!SymbolEqualityComparer.Default.Equals(t, record) && !compilation.IsSymbolAccessibleWithin(m, record))
+                {
+                    if (m.DeclaredAccessibility != Accessibility.Private)
+                    {
+                        reason = $"reads '{receiverType.Name}.{name}', and which member of that name it reads is not known here.";
+                        return null;
+                    }
+                    continue;
+                }
+                if (m is not (IFieldSymbol or IPropertySymbol { IsIndexer: false }))
+                {
+                    reason = $"reads '{receiverType.Name}.{name}', which is not a stored field, so its value is not known here.";
+                    return null;
+                }
+                member = m;
+                break;
+            }
+        }
+
+        if (member is IPropertySymbol property && CfgSsaLowerer.IsOverridable(property))
+        {
+            if (!CfgSsaLowerer.IsExactType(receiverType) || property.GetMethod is not { } getter ||
+                CfgSsaLowerer.ExactImplementation(receiverType, getter) is not { AssociatedSymbol: IPropertySymbol implementation })
+            {
+                reason = $"reads '{receiverType.Name}.{name}', which is virtual, and which implementation runs is not known here.";
+                return null;
+            }
+            member = implementation;
+        }
+
+        if (member is null || comp.SlotOf(member) is not { } slot)
+        {
+            reason = $"reads '{receiverType.Name}.{name}', which is not a stored field, so its value is not known here.";
+            return null;
+        }
+        return slot;
     }
 
     /// <summary>
