@@ -1,0 +1,26 @@
+# Analyzer rules that the quality gates switch on, beyond the defaults of AnalysisLevel=latest-recommended,
+# SonarAnalyzer.CSharp and Meziantou.Analyzer. Gate configuration: a change needs the label quality-gate-change.
+# ratchet.globalconfig (generated, higher global_level) lowers the rules that had findings when the gates started.
+# Thresholds are SonarAnalyzer defaults: S3776 cognitive complexity 15, S107 seven parameters, S134 nesting depth 3.
+is_global = true
+global_level = 100
+
+# Size and shape
+dotnet_diagnostic.S3776.severity = warning
+dotnet_diagnostic.S107.severity = warning
+dotnet_diagnostic.S134.severity = warning
+dotnet_diagnostic.S1067.severity = warning
+dotnet_diagnostic.S138.severity = warning
+
+# Duplicate blocks
+dotnet_diagnostic.S4144.severity = warning
+dotnet_diagnostic.S1871.severity = warning
+dotnet_diagnostic.S1862.severity = warning
+
+# Empty catch and swallowed exceptions
+dotnet_diagnostic.S108.severity = warning
+dotnet_diagnostic.S2486.severity = warning
+
+# Big-O (ComplexityAnalysis.Analyzers, gate builds only). BIG1006: a method whose proven estimate is worse than O(n^2).
+# BIG1001-BIG1005 (costly work inside loops, exponential recursion) are on by default.
+complexity_analyzers.maximum_complexity = quadratic

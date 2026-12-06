@@ -351,7 +351,15 @@ void CheckIntegral(string type, double x, BigInteger min, BigInteger max, Func<o
 
 static BigInteger ToBig(object o) => o switch
 {
-    byte v => v, sbyte v => v, short v => v, ushort v => v, char v => v, int v => v, uint v => v, long v => v, ulong v => v,
+    byte v => v,
+    sbyte v => v,
+    short v => v,
+    ushort v => v,
+    char v => v,
+    int v => v,
+    uint v => v,
+    long v => v,
+    ulong v => v,
     _ => throw new InvalidOperationException(),
 };
 

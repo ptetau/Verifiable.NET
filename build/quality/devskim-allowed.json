@@ -1,0 +1,77 @@
+{
+  "comment": "Reviewed DevSkim false positives. Gate configuration: adding an entry needs the label quality-gate-change and a reason.",
+  "allowed": [
+    {
+      "rule": "DS173237",
+      "file": "src/Verifiable.Analyzers/Smt/CfgSsaLowerer.cs",
+      "match": "\"170141183460469231731687303715884105727\"",
+      "reason": "2^128, a numeric bound in the SMT lowering, not a key."
+    },
+    {
+      "rule": "DS173237",
+      "file": "src/Verifiable.Analyzers/Smt/CfgSsaLowerer.cs",
+      "match": "\"340282366920938463463374607431768211455\"",
+      "reason": "2^128, a numeric bound in the SMT lowering, not a key."
+    },
+    {
+      "rule": "DS173237",
+      "file": "src/Verifiable.Analyzers/Smt/CfgSsaLowerer.cs",
+      "match": "\"340282366920938463463374607431768211456\"",
+      "reason": "2^128, a numeric bound in the SMT lowering, not a key."
+    },
+    {
+      "rule": "DS197836",
+      "file": "src/Verifiable.Analyzers/Smt/Z3SolverRunner.cs",
+      "match": "Sha256(smtScriptBody), time",
+      "reason": "Calls a SHA-256 helper to key the proof cache; DevSkim matches the word Sha."
+    },
+    {
+      "rule": "DS148264",
+      "file": "src/Verifiable.Analyzers/VerifiableGatekeeperAnalyzer.cs",
+      "match": "System.Random",
+      "reason": "Names System.Random in the list of nondeterministic APIs that the analyzer rejects; it does not call it."
+    },
+    {
+      "rule": "DS148264",
+      "file": "src/Verifiable.Analyzers/VerifiableSymbolHelpers.cs",
+      "match": "System.Random",
+      "reason": "Names System.Random in the list of nondeterministic APIs that the analyzer rejects; it does not call it."
+    },
+    {
+      "rule": "DS173237",
+      "file": "src/Verifiable.Query/NativeTools.cs",
+      "match": "\"4e48624a6895b49606b3cf91ca4fbcc069fb2973b9706532170a144baa3fd798\"",
+      "reason": "SHA-256 digests that pin the Z3 downloads, not secrets."
+    },
+    {
+      "rule": "DS173237",
+      "file": "src/Verifiable.Query/NativeTools.cs",
+      "match": "\"6957e6c75266d7ca8fa77030e86e83d78624567dcdf34cc11f4192fdc6f93c6b\"",
+      "reason": "SHA-256 digests that pin the Z3 downloads, not secrets."
+    },
+    {
+      "rule": "DS173237",
+      "file": "src/Verifiable.Query/NativeTools.cs",
+      "match": "\"ace69787d5a21762154b103abe68178188f38e02362fb0f82d346621af90f8e7\"",
+      "reason": "SHA-256 digests that pin the Z3 downloads, not secrets."
+    },
+    {
+      "rule": "DS173237",
+      "file": "src/Verifiable.Query/NativeTools.cs",
+      "match": "\"af442c9a8ac995ae0be789e33e60a5670d5e3895fd4f19d333b242b1b8afff24\"",
+      "reason": "SHA-256 digests that pin the Z3 downloads, not secrets."
+    },
+    {
+      "rule": "DS173237",
+      "file": "src/Verifiable.Query/NativeTools.cs",
+      "match": "\"d4586e12af2609499e07d615ac578256125b19f396f0d6ca358fe7b22988bcec\"",
+      "reason": "SHA-256 digests that pin the Z3 downloads, not secrets."
+    },
+    {
+      "rule": "DS173237",
+      "file": "src/Verifiable.Query/NativeTools.cs",
+      "match": "\"d56f60b06f432f33de5810f7f1a384a339131f361e2d54d08ea83eea14326880\"",
+      "reason": "SHA-256 digests that pin the Z3 downloads, not secrets."
+    }
+  ]
+}

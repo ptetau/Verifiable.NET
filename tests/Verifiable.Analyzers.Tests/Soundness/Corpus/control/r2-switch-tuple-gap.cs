@@ -14,8 +14,8 @@ public static class TupleGap
 #pragma warning disable CS8509
         return (a, b) switch
         {
-            (> 0, > 0) => 1,
-            (< 0, _) => 2,
+            ( > 0, > 0) => 1,
+            ( < 0, _) => 2,
             (_, < 0) => 3,
         };
 #pragma warning restore CS8509

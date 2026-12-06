@@ -249,7 +249,7 @@ public class BclRegistryTests
         }
     }
 
-        [Fact]
+    [Fact]
     public void TheParamsArrayCreateOverloads_ResolveToTheirEntry()
     {
         // The params array overloads of Create have an entry since A3 (gate: the items are written out at the call); GroupBy too.

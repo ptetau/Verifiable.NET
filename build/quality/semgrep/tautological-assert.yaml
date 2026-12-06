@@ -1,0 +1,14 @@
+rules:
+  - id: verifiable.tautological-assert
+    languages: [csharp]
+    severity: ERROR
+    message: >-
+      This assertion can never fail, so the test checks nothing. Assert on the result of the code under test.
+    pattern-either:
+      - pattern: Assert.True(true, ...)
+      - pattern: Assert.False(false, ...)
+      - pattern: Assert.Equal($X, $X, ...)
+      - pattern: Assert.StrictEqual($X, $X)
+      - pattern: Assert.Same($X, $X)
+      - pattern: Assert.NotNull("...")
+      - pattern: Assert.True(!false, ...)

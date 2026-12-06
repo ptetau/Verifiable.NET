@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "isRoot": true,
+  "tools": {
+    "microsoft.cst.devskim.cli": {
+      "version": "1.0.103",
+      "commands": [
+        "devskim"
+      ],
+      "rollForward": false
+    },
+    "dotnet-stryker": {
+      "version": "5.2.0",
+      "commands": [
+        "dotnet-stryker"
+      ],
+      "rollForward": false
+    },
+    "complexityanalysis.tool": {
+      "version": "1.0.2",
+      "commands": [
+        "complexity-analysis"
+      ],
+      "rollForward": false
+    },
+    "complexityanalysis.mcp": {
+      "version": "1.0.2",
+      "commands": [
+        "complexity-mcp"
+      ],
+      "rollForward": false
+    }
+  }
+}

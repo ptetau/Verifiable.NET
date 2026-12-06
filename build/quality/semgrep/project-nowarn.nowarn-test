@@ -1,0 +1,8 @@
+<Project>
+  <PropertyGroup>
+    <!-- ruleid: verifiable.new-nowarn -->
+    <NoWarn>$(NoWarn);CA1000</NoWarn>
+    <!-- ok: verifiable.new-nowarn -->
+    <WarningsAsErrors>CA2000</WarningsAsErrors>
+  </PropertyGroup>
+</Project>

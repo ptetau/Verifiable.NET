@@ -1,0 +1,11 @@
+# Paths Semgrep never scans (this file replaces Semgrep's defaults, which would skip tests/).
+# Gate configuration: a change needs the label quality-gate-change.
+.git/
+external/
+artifacts/
+**/bin/
+**/obj/
+build/quality/semgrep/
+build/quality/canaries/
+# The break-it corpus: deliberately wrong programs that the analyzer tests feed to the analyzer. Data, not code.
+tests/Verifiable.Analyzers.Tests/Soundness/Corpus/

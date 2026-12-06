@@ -157,16 +157,16 @@ public class KernelBehaviourTests
     public void ClassifyGuarantee_MatchesReference()
     {
         foreach (var withGuarantee in AllStatuses)
-        foreach (var withoutGuarantee in AllStatuses)
-        {
-            var expected =
-                withGuarantee == SmtStatus.Sat ? GuaranteeVerdict.CanHold :
-                withGuarantee != SmtStatus.Unsat ? GuaranteeVerdict.Undecided :
-                withoutGuarantee == SmtStatus.Sat ? GuaranteeVerdict.Impossible :
-                withoutGuarantee == SmtStatus.Unsat ? GuaranteeVerdict.Unreachable :
-                GuaranteeVerdict.Undecided;
-            Assert.Equal(expected, VacuityKernel.ClassifyGuarantee(withGuarantee, withoutGuarantee));
-        }
+            foreach (var withoutGuarantee in AllStatuses)
+            {
+                var expected =
+                    withGuarantee == SmtStatus.Sat ? GuaranteeVerdict.CanHold :
+                    withGuarantee != SmtStatus.Unsat ? GuaranteeVerdict.Undecided :
+                    withoutGuarantee == SmtStatus.Sat ? GuaranteeVerdict.Impossible :
+                    withoutGuarantee == SmtStatus.Unsat ? GuaranteeVerdict.Unreachable :
+                    GuaranteeVerdict.Undecided;
+                Assert.Equal(expected, VacuityKernel.ClassifyGuarantee(withGuarantee, withoutGuarantee));
+            }
     }
 
     [Fact]
@@ -202,18 +202,18 @@ public class KernelBehaviourTests
     public void Aggregate_MatchesSpecificationOnSmallCounts()
     {
         for (var refuted = 0; refuted < 3; refuted++)
-        for (var undecided = 0; undecided < 3; undecided++)
-        for (var reachable = 0; reachable < 3; reachable++)
-        for (var unreachable = 0; unreachable < 3; unreachable++)
-        {
-            var verdict = QueryKernel.Aggregate(refuted, undecided, reachable, unreachable);
-            var expected =
-                refuted > 0 ? QueryVerdict.Refuted :
-                undecided > 0 ? QueryVerdict.Inconclusive :
-                reachable == 0 && unreachable > 0 ? QueryVerdict.ProvedVacuously :
-                QueryVerdict.Proved;
-            Assert.Equal(expected, verdict);
-        }
+            for (var undecided = 0; undecided < 3; undecided++)
+                for (var reachable = 0; reachable < 3; reachable++)
+                    for (var unreachable = 0; unreachable < 3; unreachable++)
+                    {
+                        var verdict = QueryKernel.Aggregate(refuted, undecided, reachable, unreachable);
+                        var expected =
+                            refuted > 0 ? QueryVerdict.Refuted :
+                            undecided > 0 ? QueryVerdict.Inconclusive :
+                            reachable == 0 && unreachable > 0 ? QueryVerdict.ProvedVacuously :
+                            QueryVerdict.Proved;
+                        Assert.Equal(expected, verdict);
+                    }
     }
 
     [Fact]

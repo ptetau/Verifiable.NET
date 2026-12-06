@@ -1,0 +1,7 @@
+<Project>
+  <!-- Quality gates: with -p:QualitySarif=true each compilation writes a SARIF log that build/quality/ratchet.sh counts.
+       In a .targets file because $(TargetFramework) is not yet set when Directory.Build.props is read. -->
+  <PropertyGroup Condition="'$(QualitySarif)' == 'true' and '$(QualitySarifDir)' != ''">
+    <ErrorLog>$(QualitySarifDir)/$(MSBuildProjectName)-$(TargetFramework).sarif,version=2.1</ErrorLog>
+  </PropertyGroup>
+</Project>
