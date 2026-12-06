@@ -98,6 +98,9 @@ public class CrossAssemblyComputedPropertyTests
     /// <summary>A VER101 because the code used is in an assembly that does not record it as checked (#250).</summary>
     private static bool IsUncheckedRefusal(Diagnostic d) => d.Id == "VER101" && d.GetMessage().Contains("does not record it as checked");
 
+    /// <summary>A VER101 because a virtual property is read where an override nobody checked may run (#250).</summary>
+    private static bool IsVirtualReadRefusal(Diagnostic d) => d.Id == "VER101" && d.GetMessage().Contains("Virtual property read of");
+
     private static void AssertRefusedUnchecked(ImmutableArray<Diagnostic> diags, string member)
     {
         Assert.DoesNotContain(diags, d => d.Id is "AD0001" or "VER104");
@@ -183,9 +186,10 @@ public class CrossAssemblyComputedPropertyTests
         // library is not [Verifiable], so it exports no construction projection and the value is unknown, #114.)
         AssertProved(await ProveAsync("t.Value != 3 || t.Value * 3 == 9", "T t"));
         AssertProved(await ProveAsync("p.Y != 2 || p.Y + p.Y == 4", "Pt p"));
-        // Auto's constructor is not recorded as checked (#250): a constructor may throw, and from metadata nothing tells a
-        // hand-written one from the compiler's.
-        AssertRefusedUnchecked(await ProveAsync("new Auto { X = 3 }.X == 3"), "Auto.Auto()");
+        // Auto's constructor is the one the compiler wrote, with no initializers, so it runs no code: the library's build
+        // records it as checked (#250), though the library is not [Verifiable]. Its build decides that from the source,
+        // which a caller reading metadata cannot.
+        AssertProved(await ProveAsync("new Auto { X = 3 }.X == 3"));
         AssertProved(await ProveAsync("a.X != 3 || a.X + a.X == 6", "Auto a"));
     }
 
@@ -237,9 +241,12 @@ public class CrossAssemblyComputedPropertyTests
     [Fact]
     public async Task VirtualProperties_MayBeOverriddenElsewhere()
     {
-        AssertNotProved(await ProveAsync("b.Virt == b.Value", "Base b"));
+        // A read of a virtual property of an unsealed type runs whichever override the object has, which may be code
+        // nobody checked: it is refused like a virtual call (#250).
+        // (A computed getter of a library that is not [Verifiable] is refused by the gatekeeper first.)
+        Assert.Contains(await ProveAsync("b.Virt == b.Value", "Base b"), d => IsVirtualReadRefusal(d) || d.Id == "VER006");
         // A virtual auto-property is not a field either: a derived record may compute it.
-        AssertNotProved(await ProveAsync("b.Slot == b.Slot", "Base b"));
+        Assert.Contains(await ProveAsync("b.Slot == b.Slot", "Base b"), IsVirtualReadRefusal);
     }
 
     [Fact]

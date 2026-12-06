@@ -255,7 +255,8 @@ internal static class RefinedStructEmitter
             symbol.GetMembers("IsValid").All(ContractMetadataGenerator.IsVerifiedScope) &&
             ContractMetadataGenerator.ForGeneratedSource(compilation, sb.ToString(), spc.CancellationToken, checkedOnly: true) is { } metadata)
         {
-            spc.AddSource(hintName.Replace(".g.cs", ".Checked.g.cs"), Verifiable.Shared.GeneratorOutputMarker.Stamp(metadata));
+            // The hint keeps the generator's own suffix, so the analyzer recognises the file as Verifiable's output.
+            spc.AddSource(hintName.Substring(0, hintName.Length - hintSuffix.Length) + ".Checked" + hintSuffix, Verifiable.Shared.GeneratorOutputMarker.Stamp(metadata));
         }
     }
 

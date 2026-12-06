@@ -805,7 +805,7 @@ internal static class TvXOracle
             AnalyzerTestHarness.DefaultReferenceSnapshot.Value,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable, optimizationLevel: OptimizationLevel.Release));
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
-            generators: AnalyzerTestHarness.CreateDefaultGenerators(null), parseOptions: parseOptions, optionsProvider: AnalyzerTestHarness.GeneratorOptions());
+            generators: AnalyzerTestHarness.CreateLibraryGenerators(), parseOptions: parseOptions, optionsProvider: AnalyzerTestHarness.GeneratorOptions());
         driver.RunGeneratorsAndUpdateCompilation(compilation, out var updated, out var genDiagnostics);
         using var ms = new MemoryStream();
         if (genDiagnostics.Any(d => d.Severity == DiagnosticSeverity.Error) || !updated.Emit(ms).Success)

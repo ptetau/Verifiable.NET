@@ -309,7 +309,7 @@ public class ContractMetadataExportTests
         // The marker is keyed on the type, which older analyzers skip, so they read the metadata as before.
         Assert.Contains("VerifiableContractMetadata(\"T:Lib.Qty\", \"IsValid\", \"false\"", metadata);
         Assert.Contains("NotExported = \"the rule `Qty.IsValid(int)` (\\\"Quantities are positive.\\\") cannot be exported: it uses `Qty.Check(int)`, which is private\"", metadata);
-        Assert.DoesNotContain("M:Lib.Qty.IsValid", metadata);
+        Assert.DoesNotContain("M:Lib.Qty.IsValid(System.Int32)\", \"IsValid\"", metadata);
         Assert.Contains("VerifiableContractMetadata(\"M:Lib.Pos.IsValid(System.Int32)\", \"IsValid\", \"value > 0\"", metadata);
 
         var d = Assert.Single(diags, x => x.Id == "VER211");
@@ -478,10 +478,12 @@ public class ContractMetadataExportTests
             }
             """);
 
-        var wrap = metadata.Split('\n').Where(l => l.Contains("M:Lib.Api.WrapAdd")).ToList();
+        // (The Checked entries say only that the member was checked, so they carry no mode.)
+        static bool IsContract(string line) => !line.Contains("\"Checked\", \"true\"") && !line.Contains("\"CompilerWritten\", \"true\"");
+        var wrap = metadata.Split('\n').Where(l => l.Contains("M:Lib.Api.WrapAdd") && IsContract(l)).ToList();
         Assert.NotEmpty(wrap);
         Assert.All(wrap, l => Assert.Contains("Arithmetic = \"Unchecked\"", l));
-        var add = metadata.Split('\n').Where(l => l.Contains("M:Lib.Api.Add")).ToList();
+        var add = metadata.Split('\n').Where(l => l.Contains("M:Lib.Api.Add") && IsContract(l)).ToList();
         Assert.NotEmpty(add);
         Assert.All(add, l => Assert.DoesNotContain("Arithmetic", l));
     }

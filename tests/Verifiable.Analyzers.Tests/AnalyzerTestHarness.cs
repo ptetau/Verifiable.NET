@@ -36,7 +36,7 @@ internal static class AnalyzerTestHarness
         string source,
         string assemblyName = "ReferencedLibrary",
         IEnumerable<MetadataReference>? extraReferences = null) =>
-        Emit(LibraryCompilation(source, assemblyName, null, null, extraReferences), assemblyName);
+        Emit(LibraryCompilation(source, assemblyName, null, null, extraReferences, null), assemblyName);
 
     /// <summary>
     /// What the build of a library tells its generators by default: nothing that weakens a check, so
@@ -56,8 +56,10 @@ internal static class AnalyzerTestHarness
     public static MetadataReference CompileLibrarySourceReference(
         string source,
         string assemblyName = "ReferencedLibrary",
-        IReadOnlyDictionary<string, string>? buildProperties = null) =>
-        LibraryCompilation(source, assemblyName, buildProperties, null, null).ToMetadataReference();
+        IReadOnlyDictionary<string, string>? buildProperties = null,
+        IEnumerable<ISourceGenerator>? generators = null,
+        Func<CSharpCompilationOptions, CSharpCompilationOptions>? configure = null) =>
+        LibraryCompilation(source, assemblyName, buildProperties, generators, null, configure).ToMetadataReference();
 
     /// <summary>
     /// As <see cref="CompileLibraryReference(string, string, IEnumerable{MetadataReference}?)"/>, with
@@ -68,8 +70,10 @@ internal static class AnalyzerTestHarness
         string source,
         string assemblyName,
         IReadOnlyDictionary<string, string>? buildProperties,
-        IEnumerable<ISourceGenerator>? generators) =>
-        Emit(LibraryCompilation(source, assemblyName, buildProperties, generators, null), assemblyName);
+        IEnumerable<ISourceGenerator>? generators,
+        Func<CSharpCompilationOptions, CSharpCompilationOptions>? configure = null,
+        IEnumerable<MetadataReference>? extraReferences = null) =>
+        Emit(LibraryCompilation(source, assemblyName, buildProperties, generators, extraReferences, configure), assemblyName);
 
     private static MetadataReference Emit(Compilation compilation, string assemblyName)
     {
@@ -84,20 +88,22 @@ internal static class AnalyzerTestHarness
         return MetadataReference.CreateFromImage(ms.ToArray());
     }
 
-    private static Compilation LibraryCompilation(
+    internal static Compilation LibraryCompilation(
         string source,
         string assemblyName,
         IReadOnlyDictionary<string, string>? buildProperties,
         IEnumerable<ISourceGenerator>? generators,
-        IEnumerable<MetadataReference>? extraReferences)
+        IEnumerable<MetadataReference>? extraReferences,
+        Func<CSharpCompilationOptions, CSharpCompilationOptions>? configure = null)
     {
         var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
         var syntaxTree = CSharpSyntaxTree.ParseText(source, parseOptions, path: $"{assemblyName}.cs");
+        var options = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable);
         var compilation = CSharpCompilation.Create(
             assemblyName,
             [syntaxTree],
             CollectDefaultReferences(extraReferences),
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+            configure is null ? options : configure(options));
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
             generators ?? CreateLibraryGenerators(),
             parseOptions: parseOptions,

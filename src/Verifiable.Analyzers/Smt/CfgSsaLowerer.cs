@@ -1700,9 +1700,32 @@ internal sealed partial class CfgSsaLowerer
                 $"The return type '{_method.ReturnType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}' is not nullable, and every caller relies on that. Return a value that is not null on every path, or make the return type nullable.",
                 resultSmtTerm: retTerm.Term);
         }
+        else if (retTerm is not null && IsUnmodelledNonNullReference(_method.ReturnType) && MayGiveNull(loc))
+        {
+            AddObligation(
+                "Postcondition",
+                $"non-null return of '{_method.Name}'",
+                loc,
+                gamma,
+                $"(not (= {retTerm.Term} {GetOrDeclareNullRefTerm(retTerm.Type)}))",
+                $"The return type '{_method.ReturnType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}' is not nullable, and every caller relies on that. Return a value that is not null on every path, or make the return type nullable.",
+                resultSmtTerm: retTerm.Term);
+        }
 
         foreach (var parameter in _method.Parameters)
         {
+            if (parameter.RefKind is RefKind.Out or RefKind.Ref && IsUnmodelledNonNullReference(parameter.Type) &&
+                env.Vars.TryGetValue(parameter, out var collection) && MethodMayGiveNull())
+            {
+                AddObligation(
+                    "Postcondition",
+                    $"non-null {(parameter.RefKind == RefKind.Out ? "out" : "ref")} parameter '{parameter.Name}' of '{_method.Name}'",
+                    loc,
+                    gamma,
+                    $"(not (= {collection.Term} {GetOrDeclareNullRefTerm(collection.Type)}))",
+                    $"The type of '{parameter.Name}' is not nullable, and every caller relies on that. Set it to a value that is not null on every path, or make its type nullable.");
+            }
+
             if (parameter.RefKind is RefKind.Out or RefKind.Ref && IsAnnotatedNonNullReference(parameter.Type) &&
                 env.Vars.TryGetValue(parameter, out var value) && _types.TryGetNullTerm(value.Type, out var outNull))
             {
@@ -1716,6 +1739,51 @@ internal sealed partial class CfgSsaLowerer
             }
         }
     }
+
+    /// <summary>
+    /// A non-nullable reference type with no null case of its own in the model (a collection, an array; not a string,
+    /// whose null callers check): its null is an unconstrained constant (<see cref="GetOrDeclareNullRefTerm"/>), which
+    /// a value built in the method (an empty list) could be taken to equal. So the goal that such a value is not null
+    /// is set only where the code can give null (<see cref="MayGiveNull"/>), as C#'s own null-state analysis decides.
+    /// </summary>
+    private static bool IsUnmodelledNonNullReference(ITypeSymbol type) =>
+        type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.NotAnnotated &&
+        type.SpecialType != SpecialType.System_String && type is not ITypeParameterSymbol;
+
+    /// <summary>
+    /// Whether the returned expression at <paramref name="loc"/> can be null although its type says it is not: C#'s
+    /// null-state analysis says it may be null (a warning only), or it silences that analysis (<c>!</c>) or holds a
+    /// <c>null</c> or <c>default</c> (#250).
+    /// </summary>
+    private bool MayGiveNull(Location loc)
+    {
+        if (loc.SourceTree is not { } tree || !_compilation.ContainsSyntaxTree(tree))
+        {
+            return true;
+        }
+
+        var node = tree.GetRoot().FindNode(loc.SourceSpan, getInnermostNodeForTie: true);
+        if (node.DescendantNodesAndSelf().Any(IsNullSource))
+        {
+            return true;
+        }
+
+        return node is ExpressionSyntax expression &&
+               _compilation.GetSemanticModel(tree).GetTypeInfo(expression).Nullability.FlowState == NullableFlowState.MaybeNull;
+    }
+
+    /// <summary>Whether the method's code holds anything that can give null where a type says it cannot (<see cref="MayGiveNull"/>), for its <c>out</c> and <c>ref</c> parameters.</summary>
+    private bool MethodMayGiveNull() =>
+        _method.DeclaringSyntaxReferences.Any(r => r.GetSyntax().DescendantNodes().Any(IsNullSource) ||
+            r.GetSyntax().DescendantNodes().OfType<AssignmentExpressionSyntax>().Any(a =>
+                _compilation.ContainsSyntaxTree(a.SyntaxTree) &&
+                _compilation.GetSemanticModel(a.SyntaxTree).GetTypeInfo(a.Right).Nullability.FlowState == NullableFlowState.MaybeNull));
+
+    /// <summary>A <c>!</c>, or a <c>null</c> or <c>default</c> that is a value (not one that a test compares with: <c>x is null</c>, <c>x == null</c>).</summary>
+    private static bool IsNullSource(SyntaxNode node) =>
+        node.IsKind(SyntaxKind.SuppressNullableWarningExpression) ||
+        node.Kind() is SyntaxKind.NullLiteralExpression or SyntaxKind.DefaultLiteralExpression or SyntaxKind.DefaultExpression &&
+        node.Parent?.Kind() is not (SyntaxKind.ConstantPattern or SyntaxKind.EqualsExpression or SyntaxKind.NotEqualsExpression);
 
     private void EmitReturnInvariantObligations(SmtTypedTerm retTerm, string gamma, Location retLoc)
     {

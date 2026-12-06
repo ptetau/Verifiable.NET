@@ -206,7 +206,7 @@ A virtual, abstract or interface member is followed (its body inlined, or the ex
 Otherwise:
 
 - a virtual method call is `VER101`;
-- a virtual property read is a fresh value nothing is known about. Two reads are not assumed equal.
+- a virtual property read is `VER101` too (#250): the getter that runs may be an override nobody checked, which could throw or return a value its type does not allow. Seal the type or the property, or read it through `base`. A virtual property of a .NET type is a fresh value nothing is known about; two reads are not assumed equal.
 
 Also:
 
