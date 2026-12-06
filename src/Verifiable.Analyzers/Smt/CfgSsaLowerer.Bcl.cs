@@ -619,7 +619,7 @@ internal sealed partial class CfgSsaLowerer
             }
 
             var u = _translator.UnwrapRefinedIfApplicable(operand);
-            PropagateDecimalShape(u.Term, $"(- {u.Term})");
+            PropagateDecimalNegation(u.Term, $"(- {u.Term})");
             result = new SmtTypedTerm($"(- {u.Term})", u.Type);
             return true;
         }

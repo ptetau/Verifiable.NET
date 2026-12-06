@@ -526,4 +526,79 @@ public class DecimalMoneyFormulaTests
         var other = Assert.Single(diags, d => d.Id == "VER103" && d.GetMessage().Contains("Formulas.NonLinear", System.StringComparison.Ordinal));
         Assert.DoesNotContain("decimal arithmetic", other.Properties["Fix"] ?? "", System.StringComparison.Ordinal);
     }
+
+    // Review of #242: the bounds of a negation were recorded as the operand's own bounds, not mirrored, so -b with b in
+    // [0, 1] was taken to be 0 and -b with b in [-1, 1000] to lie in [-1, 1]. Each of these was proved before the fix;
+    // the inputs in the comments make each claim false at run time (checked on .NET 8, 10 and 11).
+
+    [Fact]
+    public async Task NegatedOperand_OverflowIsChecked()
+    {
+        // b = 1e28: -b * 100m throws OverflowException.
+        await AssertNotProvedAsync("""
+            public static decimal NegOverflow(decimal b)
+            {
+                Spec.Requires(b >= -1m && b <= 10000000000000000000000000000m, "b");
+                return -b * 100m;
+            }
+            """, "NegOverflow");
+    }
+
+    [Fact]
+    public async Task NegatedOperand_LowerBoundIsMirrored()
+    {
+        // b = 1000, c = 2: the result is -2000.
+        await AssertNotProvedAsync("""
+            public static decimal NegPost(decimal b, decimal c)
+            {
+                Spec.Requires(b >= -1m && b <= 1000m && c >= 1m && c <= 2m, "p");
+                Spec.Ensures<decimal>(r => r >= -3m, "at least minus three");
+                return -b * c;
+            }
+            """, "at least minus three");
+    }
+
+    [Fact]
+    public async Task NegatedOperand_IsNotZero()
+    {
+        // b = 1, c = 2: the result is -2.
+        await AssertNotProvedAsync("""
+            public static decimal NegZero(decimal b, decimal c)
+            {
+                Spec.Requires(b >= 0m && b <= 1m && c >= 1m && c <= 2m, "p");
+                Spec.Ensures<decimal>(r => r == 0m, "zero");
+                return -b * c;
+            }
+            """, "zero");
+    }
+
+    [Fact]
+    public async Task SubtractionAddend_DoesNotBoundALaterAbs()
+    {
+        // No unary minus in the source: a - b records the term (- b), which Math.Abs(b) reuses. a = 0, b = -1000, c = 2:
+        // the result is 2000.
+        await AssertNotProvedAsync("""
+            public static decimal SubAbs(decimal a, decimal b, decimal c)
+            {
+                Spec.Requires(a >= 0m && a <= 1m && b >= -1000m && b <= 1m && c >= 1m && c <= 2m, "p");
+                Spec.Ensures<decimal>(r => r <= 5m, "at most five");
+                var d = a - b;
+                return Math.Abs(b) * c;
+            }
+            """, "at most five");
+    }
+
+    [Fact]
+    public async Task NegatedOperand_TrueBoundsStillProve()
+    {
+        // The mirrored interval is still used: -b * c with b in [-1, 1000] and c in [1, 2] lies in [-2000, 2].
+        await AssertProvedAsync("""
+            public static decimal NegBounds(decimal b, decimal c)
+            {
+                Spec.Requires(b >= -1m && b <= 1000m && c >= 1m && c <= 2m, "p");
+                Spec.Ensures<decimal>(r => r >= -2000m && r <= 2m, "in range");
+                return -b * c;
+            }
+            """);
+    }
 }

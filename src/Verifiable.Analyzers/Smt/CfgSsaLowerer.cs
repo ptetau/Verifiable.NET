@@ -2503,7 +2503,7 @@ internal sealed partial class CfgSsaLowerer
                     EmitIntOverflowObligation("Negate", negated, negRange, gamma, un.Syntax.GetLocation(), uOp.Term);
             }
             if (sort == "Real")
-                PropagateDecimalShape(uOp.Term, $"(- {uOp.Term})");
+                PropagateDecimalNegation(uOp.Term, $"(- {uOp.Term})");
             return new SmtTypedTerm($"(- {uOp.Term})", uOp.Type);
         }
         if (un.OperatorKind == UnaryOperatorKind.Plus)

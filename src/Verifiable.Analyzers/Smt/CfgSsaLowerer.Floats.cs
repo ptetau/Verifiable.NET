@@ -116,7 +116,8 @@ internal sealed partial class CfgSsaLowerer
             }
             // a - b never crosses a or -b; a + b never crosses a or b.
             var addend = kind == BinaryOperatorKind.Add ? r : $"(- {r})";
-            PropagateDecimalShape(r, addend);
+            if (kind == BinaryOperatorKind.Add) PropagateDecimalShape(r, addend);
+            else PropagateDecimalNegation(r, addend);
             return WithResultInterval(kind, l, r, DecimalRounded("ver-dec-add", sum, new[] { l, addend }, loc), sum);
         }
 
@@ -594,13 +595,26 @@ internal sealed partial class CfgSsaLowerer
         return true;
     }
 
-    /// <summary>Records that <paramref name="derived"/> holds the same decimal as <paramref name="source"/> (an SSA name bound to it, a negation).</summary>
+    /// <summary>Records that <paramref name="derived"/> holds the same decimal as <paramref name="source"/> (an SSA name bound to it).</summary>
     private void PropagateDecimalShape(string source, string derived)
     {
         if (TryGetDecimalShape(source, out var scale, out var bound))
             _decimalShapes[derived] = (scale, bound);
         if (TryGetDecimalInterval(source, out var lo, out var hi))
             RecordDecimalInterval(derived, lo, hi);
+    }
+
+    /// <summary>
+    /// Records that <paramref name="negated"/> is <c>-<paramref name="source"/></c>: the same shape (scale and magnitude
+    /// bound are symmetric), and the source's interval mirrored, <c>[-hi, -lo]</c>. Copying the interval unmirrored, as
+    /// for a name, gave <c>-b</c> the bounds of <c>b</c> and proved false claims (review of #242).
+    /// </summary>
+    private void PropagateDecimalNegation(string source, string negated)
+    {
+        if (TryGetDecimalShape(source, out var scale, out var bound))
+            _decimalShapes[negated] = (scale, bound);
+        if (TryGetDecimalInterval(source, out var lo, out var hi))
+            RecordDecimalInterval(negated, -hi, -lo);
     }
 
     /// <summary>
