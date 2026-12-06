@@ -97,18 +97,43 @@ internal static class AnalyzerTestHarness
         params DiagnosticAnalyzer[] analyzers) =>
         AnalyzeCoreAsync(source, LanguageVersion.Preview, platform, null, buildProperties, null, analyzers);
 
-    private static async Task<ImmutableArray<Diagnostic>> AnalyzeCoreAsync(
+    /// <summary>
+    /// The default references, collected once. A suite that compiles thousands of programs (the cross-assembly translation validation, #229)
+    /// uses it instead of <see cref="CollectDefaultReferences"/>, which reads every loaded assembly again on each call; that churn pushed the
+    /// Linux test host past the runner's memory. Only for programs that need nothing beyond the BCL and Verifiable.Contracts.
+    /// </summary>
+    internal static readonly Lazy<ImmutableArray<MetadataReference>> DefaultReferenceSnapshot = new(() => [.. CollectDefaultReferences(null)]);
+
+    /// <summary>As <see cref="AnalyzeWithReferencesAsync"/>, over <see cref="DefaultReferenceSnapshot"/> plus <paramref name="extraReferences"/>.</summary>
+    public static Task<ImmutableArray<Diagnostic>> AnalyzeWithSnapshotReferencesAsync(
+        string source,
+        IEnumerable<MetadataReference> extraReferences,
+        IReadOnlyDictionary<string, string>? buildProperties,
+        params DiagnosticAnalyzer[] analyzers) =>
+        AnalyzeCompilationAsync(
+            source, LanguageVersion.Preview, Platform.AnyCpu, [.. DefaultReferenceSnapshot.Value, .. extraReferences], buildProperties, null, analyzers);
+
+    private static Task<ImmutableArray<Diagnostic>> AnalyzeCoreAsync(
         string source,
         LanguageVersion languageVersion,
         Platform platform,
         IEnumerable<MetadataReference>? extraReferences,
         IReadOnlyDictionary<string, string>? buildProperties,
         IEnumerable<ISourceGenerator>? extraGenerators,
+        DiagnosticAnalyzer[] analyzers) =>
+        AnalyzeCompilationAsync(source, languageVersion, platform, CollectDefaultReferences(extraReferences), buildProperties, extraGenerators, analyzers);
+
+    private static async Task<ImmutableArray<Diagnostic>> AnalyzeCompilationAsync(
+        string source,
+        LanguageVersion languageVersion,
+        Platform platform,
+        IEnumerable<MetadataReference> refs,
+        IReadOnlyDictionary<string, string>? buildProperties,
+        IEnumerable<ISourceGenerator>? extraGenerators,
         DiagnosticAnalyzer[] analyzers)
     {
         var parseOptions = new CSharpParseOptions(languageVersion);
         var syntaxTree = CSharpSyntaxTree.ParseText(source, parseOptions, path: "TestInput.cs");
-        var refs = CollectDefaultReferences(extraReferences);
 
         var compilation = CSharpCompilation.Create(
             "AnalyzerTestAssembly",

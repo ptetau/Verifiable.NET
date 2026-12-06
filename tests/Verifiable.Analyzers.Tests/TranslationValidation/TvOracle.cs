@@ -261,7 +261,7 @@ internal static partial class TvOracle
     /// <summary>As <see cref="Analyze(string)"/>, for a caller compiled against other assemblies (the cross-assembly suite, #229).</summary>
     public static (List<TvRefutation> Refutations, List<string> Problems) AnalyzeWithReferences(
         string source, IEnumerable<MetadataReference> references, params Microsoft.CodeAnalysis.Diagnostics.DiagnosticAnalyzer[] analyzers) =>
-        Read(AnalyzerTestHarness.AnalyzeWithReferencesAsync(source, references, AgentProps, null, analyzers).GetAwaiter().GetResult());
+        Read(AnalyzerTestHarness.AnalyzeWithSnapshotReferencesAsync(source, references, AgentProps, analyzers).GetAwaiter().GetResult());
 
     private static (List<TvRefutation> Refutations, List<string> Problems) Read(ImmutableArray<Diagnostic> diags)
     {

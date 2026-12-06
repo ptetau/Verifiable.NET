@@ -802,7 +802,7 @@ internal static class TvXOracle
         var compilation = CSharpCompilation.Create(
             "TvLib",
             [CSharpSyntaxTree.ParseText(source, parseOptions, path: "TvLib.cs")],
-            AnalyzerTestHarness.CollectDefaultReferences(null),
+            AnalyzerTestHarness.DefaultReferenceSnapshot.Value,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable, optimizationLevel: OptimizationLevel.Release));
         GeneratorDriver driver = CSharpGeneratorDriver.Create(generators: AnalyzerTestHarness.CreateDefaultGenerators(null), parseOptions: parseOptions);
         driver.RunGeneratorsAndUpdateCompilation(compilation, out var updated, out var genDiagnostics);
