@@ -23,6 +23,25 @@ message says how to install it). Logs and reports go to `artifacts/quality/`.
 | hotspots | `hotspots.sh` | Churn x size and co-change report | advisory, never blocks |
 | mutation | `mutation.sh` | Stryker mutation score of changed files in `Verifiable.Core` >= 75 | advisory |
 
+## Analyzers and the ratchet
+
+- Packs: the .NET SDK analyzers (`AnalysisLevel=latest-recommended`, code style enforced in the build), Meziantou.Analyzer,
+  and SonarAnalyzer.CSharp. Sonar roughly doubles a clean build, so it runs only with `-p:QualityGate=true`
+  (`ratchet.sh`, `all.sh` and CI set it). Measured clean build: 22 s before the packs, 26.5 s with SDK + Meziantou,
+  40 s with Sonar as well.
+- `rules.globalconfig` switches on rules beyond the defaults: S3776 (cognitive complexity over 15), S107 (more than 7
+  parameters), S134 (nesting deeper than 3), S1067, S138, duplicate blocks (S4144, S1871, S1862), empty or swallowing
+  catch blocks (S108, S2486). `tests/.editorconfig` turns off naming and layout rules that do not suit tests.
+- In `src` and `tests` every warning is an error. Rules that had findings when the gates started are lowered to
+  `suggestion` by the generated `ratchet.globalconfig`, so a new kind of finding fails the build at once, and an old kind
+  can only shrink: `ratchet.sh` fails when any rule's count rises above `baseline.json`.
+- Baseline when the gates started: 9,941 findings in 127 rules (S3776: 333 methods, S134: 150, S107: 58).
+- After fixing findings, `ratchet.sh --update` lowers the counts and regenerates `ratchet.globalconfig` (a rule at 0 leaves
+  it and becomes an error). Never fix findings in verdict code (`src/Verifiable.Core` and the code that decides "proved")
+  without the rule in `docs/trusted-core.md`.
+- NuGet audit runs on restore, direct and transitive. Its warnings are not errors, so a new advisory cannot break a release
+  build; `vulnerable.sh` blocks PRs instead.
+
 ## Rules for agents
 
 - Fix the code, not the gate. Do not raise a count in `baseline.json`, lower a severity in `.editorconfig`, edit a canary,

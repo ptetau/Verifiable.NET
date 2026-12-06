@@ -36,6 +36,9 @@ if want guard; then
   expect_pass guard-label env QUALITY_CHANGED_FILES="build/quality/baseline.json" QUALITY_LABELS="docs,quality-gate-change" "$Q/guard.sh"
   expect_pass guard-other env QUALITY_CHANGED_FILES="src/Verifiable.Query/Program.cs" QUALITY_LABELS="" "$Q/guard.sh"
 fi
+if want ratchet; then
+  expect_fail ratchet "$Q/ratchet.sh" --project "$C/ratchet/Canary.csproj" --baseline "$C/ratchet/baseline.json"
+fi
 # Later gates add their canaries here.
 
 [ "$failures" -eq 0 ] || fail "$failures gate(s) did not behave on their canary"
