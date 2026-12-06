@@ -23,7 +23,9 @@ public class TranslationValidationDecimalProperties
 
     /// <summary>
     /// Formulas around a negation over asymmetric ranges: <c>-a * b</c>, a name for <c>-a</c>, a rounded <c>b - a</c>
-    /// followed by <c>Math.Abs(a)</c> or <c>-a</c> (review of #242, where <c>-a</c> was given <c>a</c>'s own bounds).
+    /// followed by <c>Math.Abs(a)</c> or <c>-a</c> (review of #242, where <c>-a</c> was given <c>a</c>'s own bounds), and a
+    /// conversion that may throw on one branch with <c>n</c> unbounded on the other (where the conversion's range bounded
+    /// <c>n</c> on every path).
     /// </summary>
     [Property(Iterations = Iterations, Seed = 2283, ShrinkLimit = 60)]
     public Property NegationFormula_AnalyzerAgreesWithClr() => TvDecimalProperty.AgreesWithNegation();

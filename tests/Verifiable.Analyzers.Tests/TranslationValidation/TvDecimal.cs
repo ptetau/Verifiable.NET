@@ -86,10 +86,25 @@ internal static class TvDecimalGenerators
         new(-1m, 10_000_000_000_000_000_000_000_000_000m, null),
     ];
 
+    /// <summary>
+    /// Wide asymmetric amounts for the overflow template: <c>-a * 100m</c> overflows at the far end, and is only seen to
+    /// fit when <c>-a</c> is given bounds narrower than its own (the overflow check is skipped for a result that fits).
+    /// </summary>
+    private static readonly DRange[] WideSignedAmounts =
+    [
+        new(-1m, 10_000_000_000_000_000_000_000_000_000m, null), new(-10_000_000_000_000_000_000_000_000_000m, 1m, null),
+    ];
+
     private static readonly DRange[] Rates =
     [
         new(0m, 1m, null), new(0m, 0.5m, null), new(1m, 2m, null), new(-1m, 1m, null), new(0.01m, 100m, null), new(0m, 1m, 4), new(1m, 1000m, 2),
     ];
+
+    /// <summary>
+    /// Counts for <see cref="TvDecimalGenerators.SignedProgram"/>: some reach far beyond <c>short</c>, so a bound that only
+    /// holds where a narrowing did not throw is visibly wrong on the other branch.
+    /// </summary>
+    private static readonly (int Lo, int Hi)[] SignedCounts = [(-5, 5), (1, 100_000), (1_000_000_000, 1_000_000_005), (-1_000_000_005, -1_000_000_000)];
 
     /// <summary>Rates with a positive width, so that the bounds of a product with them are informative.</summary>
     private static readonly DRange[] SignedRates = [new(1m, 2m, null), new(0.01m, 100m, null), new(0m, 1m, null), new(-3m, -1m, null), new(-1m, 1m, null)];
@@ -113,13 +128,16 @@ internal static class TvDecimalGenerators
     /// Formulas built around a negation (#242 review): <c>-x * y</c>, a name bound to <c>-x</c>, and a rounded
     /// subtraction <c>y - x</c> followed by a use of <c>x</c> (inside <c>Math.Abs</c>, or negated again), over
     /// asymmetric ranges. A wrong interval for <c>-x</c> shows as a proved bound some run breaks, or a missed overflow.
+    /// Also a conversion that may throw (<c>checked((short)n)</c>, <c>(decimal)</c> of an <c>Int128</c>) times <c>b</c> on one
+    /// branch of a <c>?:</c>, with <c>n</c> unbounded by it on the other: a bound true only where the conversion did not
+    /// throw must not reach the other branch.
     /// </summary>
     public static IGen<DProgram> SignedProgram() =>
-        from a in Gen.Element(SignedAmounts)
+        from template in Gen.Int32().Between(0, 7)
+        from a in Gen.Element(template == 4 ? WideSignedAmounts : SignedAmounts)
         from b in Gen.Element(SignedRates)
-        from n in Gen.Element(Counts)
-        from template in Gen.Int32().Between(0, 5)
-        from x in Gen.Element(new[] { "a", "a", "b" })
+        from n in Gen.Element(SignedCounts)
+        from x in Gen.Element(template == 4 ? new[] { "a" } : new[] { "a", "a", "b" })
         from y in Gen.Element(new[] { "b", "b", "((decimal)n)", "a" })
         from wrap in Gen.Element(new[] { "{0}", "{0}", "decimal.Round({0}, 2)", "Math.Max({0}, (-1m))", "({0} + 0.5m)" })
         let parts = SignedTemplate(template, x, y != x ? y : x == "a" ? "b" : "a")
@@ -132,7 +150,11 @@ internal static class TvDecimalGenerators
         2 => (ImmutableArray.Create($"decimal v0 = -{x};"), $"(v0 * {y})"),
         3 => (ImmutableArray.Create($"decimal v0 = {y} - {x};"), $"(v0 + (-{x}) * {y})"),
         4 => (ImmutableArray.Create($"decimal v0 = {y} - {x};"), $"((-{x}) * 100m)"),
-        _ => (ImmutableArray<string>.Empty, $"(Math.Abs(-{x}) * {y})"),
+        5 => (ImmutableArray<string>.Empty, $"(Math.Abs(-{x}) * {y})"),
+        // A conversion that throws outside a range, on one branch only: its range bounds the converted value there, never
+        // n on the other branch (review of #242: such a bound, stated on every path, proved n small everywhere).
+        6 => (ImmutableArray.Create("decimal v0 = n >= -1000 && n <= 1000 ? (decimal)checked((short)n) * b : 0m;"), "(v0 + (decimal)n)"),
+        _ => (ImmutableArray.Create("decimal v0 = n >= -1000 && n <= 1000 ? (decimal)((Int128)n * n * n * n) * b : 0m;"), "(v0 + (decimal)n)"),
     };
 
     private static string[] VarsOf(ImmutableArray<string> body) =>
