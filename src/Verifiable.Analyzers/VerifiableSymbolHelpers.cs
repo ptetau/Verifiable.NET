@@ -491,6 +491,66 @@ internal static class VerifiableSymbolHelpers
         type is IPointerTypeSymbol or IFunctionPointerTypeSymbol ||
         type is IArrayTypeSymbol { ElementType: var element } && IsUnsafeType(element);
 
+    /// <summary>
+    /// True when <paramref name="member"/> (a property, indexer, event, method or constructor, or an accessor of one) is
+    /// declared <c>partial</c> (#252). A use binds to the defining declaration, which has no body: <c>int X { get; init; }</c>
+    /// looks like an auto-property, while the implementing declaration (<c>get =&gt; 7; init { }</c>) is the code that
+    /// runs. Whatever is decided from the shape of the declaration (stored or computed, assignable by storing the value)
+    /// must not be decided from the defining part. Decided from the syntax, because the Roslyn this analyzer is built
+    /// against predates partial properties (<c>IPropertySymbol.PartialImplementationPart</c>).
+    /// </summary>
+    public static bool IsPartialMember(ISymbol member)
+    {
+        if (member is IMethodSymbol { AssociatedSymbol: { } owner })
+        {
+            member = owner;
+        }
+
+        if (member is IMethodSymbol { IsPartialDefinition: true } or IMethodSymbol { PartialDefinitionPart: not null })
+        {
+            return true;
+        }
+
+        foreach (var reference in member.OriginalDefinition.DeclaringSyntaxReferences)
+        {
+            if (reference.GetSyntax() is MemberDeclarationSyntax declaration &&
+                declaration.Modifiers.Any(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PartialKeyword))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The implementing declaration of a partial method that <paramref name="method"/> (a call's target, which binds to
+    /// the defining declaration) stands for, or null when it is not a partial definition with an implementation. Its
+    /// body, contract and parameters are the ones that run and are proved; the defining part has none.
+    /// </summary>
+    public static IMethodSymbol? PartialImplementation(IMethodSymbol method)
+    {
+        var impl = method.PartialImplementationPart ?? method.OriginalDefinition.PartialImplementationPart;
+        return impl is null || SymbolEqualityComparer.Default.Equals(impl, method) ? null : impl;
+    }
+
+    /// <summary>
+    /// True for a call target that is a partial method with no implementing declaration: the compiler removes every call
+    /// of it, the evaluation of its arguments included (<c>Log(i++)</c> leaves <c>i</c> as it was).
+    /// </summary>
+    public static bool IsUnimplementedPartialMethod(IMethodSymbol method) =>
+        method.MethodKind == MethodKind.Ordinary &&
+        method.OriginalDefinition is { IsPartialDefinition: true, PartialImplementationPart: null };
+
+    /// <summary>
+    /// The declarations of <paramref name="method"/>'s code: its own, and for a partial definition the implementing
+    /// declaration's too, which holds the body and the contract.
+    /// </summary>
+    public static IEnumerable<SyntaxReference> CodeSyntaxReferences(IMethodSymbol method) =>
+        PartialImplementation(method) is { } impl
+            ? method.DeclaringSyntaxReferences.Concat(impl.DeclaringSyntaxReferences)
+            : method.DeclaringSyntaxReferences;
+
     public const string GeneratedRegexAttr = "System.Text.RegularExpressions.GeneratedRegexAttribute";
 
     public static bool TryGetGeneratedRegexAttribute(ISymbol symbol, out string pattern, out int options)
@@ -820,9 +880,15 @@ internal static class VerifiableSymbolHelpers
             return true;
         }
 
-        // Source-visible auto-properties and positional record parameters have no user-written getter body.
+        // Source-visible auto-properties and positional record parameters have no user-written getter body. A partial
+        // property's defining part looks like an auto-property, but its implementing part is the getter that runs (#252).
         if (!getter.DeclaringSyntaxReferences.IsDefaultOrEmpty)
         {
+            if (IsPartialMember(prop))
+            {
+                return false;
+            }
+
             foreach (var synRef in getter.DeclaringSyntaxReferences)
             {
                 var syn = synRef.GetSyntax();

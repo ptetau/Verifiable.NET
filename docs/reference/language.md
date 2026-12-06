@@ -68,6 +68,13 @@ A constructor with a body is refused with `VER101` when:
 
 For constructors of types in other assemblies, see [Cross-assembly contracts](../guides/cross-assembly.md#constructing-types-from-other-assemblies).
 
+**Partial members (#252).** A use of a partial member binds to its defining declaration, which has no body, so nothing is decided from it:
+
+- A partial property or indexer is computed, whatever its defining part looks like (`partial int X { get; init; }` is not an auto-property: its implementing part's accessors run). Assigning it in an object initializer or `with` is `VER101`, and equality on its type is `VER101` (its implementation may store in a `field`).
+- A call of a partial method uses its implementing declaration's body, contract and recursion measure. A generic partial method called with type arguments is `VER101`.
+- A call of a partial method with no implementation is `VER101`. The compiler removes the call, with the evaluation of its arguments (`Log(i++)` does not increment `i`).
+- `new` with a partial constructor is `VER101`.
+
 **Object initializers.** `new State { A = dto.A, B = dto.B }` sets stored properties. Assigning a property that is not a stored field (an `init` or `set` with a body) is `VER101`, as the model does not follow accessor code. Building and initializing an external mutable DTO in one `new TargetDto { ... }` expression is supported for field-level postconditions. Mutating it afterwards is `VER001`.
 
 **Property accessors with preconditions.** These are not checked. A read through a getter with preconditions, and an assignment (also in an object or `with` initializer) through an `init`/`set` accessor with preconditions, are `VER101`. Put such a check on a constructor or method.
@@ -132,6 +139,8 @@ public static class Flags
 | Record class that is not sealed (also `abstract`) | `VER101`. The value may be a derived record, declared here or in another assembly. The compiler's `Equals` also compares the runtime type (`EqualityContract`) and the derived record's fields, which the model does not hold. Seal the record, or compare the fields. |
 
 - This also applies when such a record is an element of a compared tuple or a field of a compared record.
+- A sealed record derived from a record that declares its own `Equals(B?)` or `EqualityContract`, anywhere up the chain, is `VER101` (#253). The compiler's `Equals(D?)` calls `base.Equals((B?)other)` for the base's part, and the model would compare the base's fields instead. Compare the fields, or let the base use the compiler's `Equals`.
+- A type with storage the model does not hold is `VER101` (#252): a property whose accessors are hand-written over the `field` keyword (`int X { get => field; init; }`), a partial property, or a `[Ghost]` member. The compiler's `Equals` compares every instance field, these included.
 - Comparing with `null` (`x == null`, `x != null`) never reaches `Equals` and stays modelled.
 - `Equals(object)` with an argument of the record's own type is the typed comparison. With `null` it is false.
 - For records of other assemblies see [Cross-assembly contracts](../guides/cross-assembly.md#equality-with-and-deconstruction-across-assemblies).
@@ -162,7 +171,9 @@ Such a method is user code. The same rule holds on every route to it.
 | Route | Result |
 | --- | --- |
 | Called directly (`x.Equals(y)`, `x == y` with your own operator, `x == y` on a record struct, whose `==` is its `Equals`) | Run when it is verified (its type is `[Verifiable]`). `VER101` when it is not. |
-| Reached any other way: as a field of a compared record or struct, as a tuple element, as a collection key, through `==` on a record class (which compares references before it calls `Equals`) | `VER101`. |
+| Reached any other way: as a field of a compared record or struct, as a tuple element, as a collection key, through `==` on a record class (which compares references before it calls `Equals`), through the compiler's `Equals` of a derived record | `VER101`. |
+
+A hashed set or dictionary key (and a `GroupBy` key) is found by its hash code first. A key whose type, base records or fields (at any depth) declare a `GetHashCode` that is not verified (`[Unverifiable]`, for example one that hashes the object's identity) is `VER101`: two keys the model holds equal may hash apart. The compiler's `GetHashCode` and a verified one agree with `Equals`.
 
 ### Immutable collections
 

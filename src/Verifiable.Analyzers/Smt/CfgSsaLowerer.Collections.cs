@@ -202,6 +202,10 @@ internal sealed partial class CfgSsaLowerer
         {
             return reason;
         }
+        if (_structure.HashCodeReason(t) is { } hashReason)
+        {
+            return hashReason;
+        }
         // A GroupBy compares keys with the formula EqualityTerm builds (by instant for a DateTimeOffset); a dictionary or
         // set indexes an SMT array by the key's term, which would hold one instant at two offsets as two keys.
         if (!groupBy && ContainsDateTimeOffset(t, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default)))

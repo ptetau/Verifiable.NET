@@ -317,6 +317,11 @@ internal sealed class StructuralModel
             return foreignReason;
         }
 
+        if (BaseRecordEqualityReason(named) is { } baseReason)
+        {
+            return baseReason;
+        }
+
         if (!named.IsRecord && !named.IsValueType)
         {
             return ByReferenceReason(named);
@@ -339,6 +344,11 @@ internal sealed class StructuralModel
         if (UnsealedRecordEqualityReason(named) is { } unsealedReason)
         {
             return unsealedReason;
+        }
+
+        if (UnmodelledStorageReason(named) is { } storageReason)
+        {
+            return storageReason;
         }
 
         if (_types.TryGetComposite(named, out var comp) && comp is not null)
@@ -389,6 +399,136 @@ internal sealed class StructuralModel
         return $"'{named.Name}' is declared in another assembly, and its Equals is not known to compare exactly the fields visible here " +
                "(the compiler's also compares private fields, and one written by hand may do anything); compare the fields instead, " +
                "or make the type a sealed record in a [Verifiable] library";
+    }
+
+    /// <summary>
+    /// Why equality on a record class is not structural equality because of a record it derives from (#253), or null. The
+    /// compiler's <c>Equals(D?)</c> calls <c>base.Equals((B?)other)</c> and compares only the fields <c>D</c> declares
+    /// itself, so a base record anywhere up the chain that declares its own <c>Equals(B?)</c> decides what the base's part
+    /// of the comparison is (it may ignore <c>B</c>'s fields, or anything else), and the model's field-by-field comparison
+    /// is wrong. A base record that declares its own <c>EqualityContract</c> is refused too: the compiler's equality reads it.
+    /// </summary>
+    internal static string? BaseRecordEqualityReason(INamedTypeSymbol named)
+    {
+        if (!named.IsRecord || named.TypeKind != TypeKind.Class)
+        {
+            return null;
+        }
+
+        for (var b = named.BaseType; b is { IsRecord: true }; b = b.BaseType)
+        {
+            if (UserEqualsMethods(b).Count > 0)
+            {
+                return $"its base record '{b.Name}' declares its own Equals, which the compiler's Equals of '{named.Name}' calls for the fields of '{b.Name}', " +
+                       "and the model compares those fields instead; compare the fields instead, or make the base record use the compiler's Equals";
+            }
+
+            if (DeclaresEqualityContract(b))
+            {
+                return $"its base record '{b.Name}' declares its own EqualityContract, which the compiler's Equals reads and the model does not; compare the fields instead";
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>True when <paramref name="record"/> declares its own <c>EqualityContract</c> (not the compiler's).</summary>
+    private static bool DeclaresEqualityContract(INamedTypeSymbol record) =>
+        record.GetMembers("EqualityContract").OfType<IPropertySymbol>().Any(p => !p.IsImplicitlyDeclared && p.DeclaringSyntaxReferences.Length > 0);
+
+    /// <summary>
+    /// Why the model's fields of <paramref name="named"/> are not all the state that C#'s equality compares, or null when
+    /// they are (#252). The compiler's <c>Equals</c> of a record, and <c>ValueType.Equals</c>, compare every instance
+    /// field the type and its bases declare, backing fields included. A field the model holds no slot for would be left
+    /// out of the comparison, so two values that differ in it would be proved equal: the storage of a property whose
+    /// getter is hand-written over the <c>field</c> keyword (<c>get =&gt; field; init;</c>), of a partial property's
+    /// implementation, or of a <c>[Ghost]</c> member, which exists at run time.
+    /// </summary>
+    private string? UnmodelledStorageReason(INamedTypeSymbol named)
+    {
+        if (!_types.TryGetComposite(named, out var comp) || comp is null)
+        {
+            return null;
+        }
+
+        for (INamedTypeSymbol? cur = named;
+             cur is not null && cur.SpecialType != SpecialType.System_Object && cur.SpecialType != SpecialType.System_ValueType;
+             cur = cur.BaseType)
+        {
+            if (cur.DeclaringSyntaxReferences.IsDefaultOrEmpty)
+            {
+                // A type of another assembly: ForeignEqualityReason decides.
+                continue;
+            }
+
+            foreach (var field in cur.GetMembers().OfType<IFieldSymbol>())
+            {
+                if (field.IsStatic || field.IsConst || comp.SlotOf(field) is not null)
+                {
+                    continue;
+                }
+
+                var shown = field.AssociatedSymbol is { } owner ? $"the storage of '{owner.Name}'" : $"the field '{field.Name}'";
+                return $"'{cur.Name}' has {shown}, which equality compares but the model does not hold " +
+                       "(a property whose accessors are hand-written over the 'field' keyword, a partial property, or a [Ghost] member); " +
+                       "compare the fields instead, or make it an auto-property";
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Why the hash code of a key of type <paramref name="type"/> (of a hashed set or dictionary, or a <c>GroupBy</c>) may
+    /// not agree with the equality the model holds, or null when it does (#253). A hashed collection finds a key by its
+    /// hash code first: two keys the model holds equal are one key only when their hash codes are equal too. The
+    /// compiler's <c>GetHashCode</c> and a verified one (a function of the fields) agree with the compiler's
+    /// <c>Equals</c>; a <c>GetHashCode</c> that is not verified (<c>[Unverifiable]</c>, or a library's) may hash the
+    /// object's identity. It is looked for on the type, its bases and every field of it, at any depth.
+    /// </summary>
+    internal string? HashCodeReason(ITypeSymbol type) => HashCodeReason(type, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
+
+    private string? HashCodeReason(ITypeSymbol type, HashSet<ITypeSymbol> seen)
+    {
+        type = UnwrapNullable(type);
+        if (type is not INamedTypeSymbol named || !seen.Add(named) || IsFrameworkType(named) && !named.IsTupleType ||
+            named.TypeKind == TypeKind.Enum || VerifiableSymbolHelpers.IsConstrainedStruct(named))
+        {
+            return null;
+        }
+
+        if (named.IsTupleType)
+        {
+            return named.TupleElements.Select(e => HashCodeReason(e.Type, seen)).FirstOrDefault(r => r is not null);
+        }
+
+        // The framework's own GetHashCode (a base such as System.Enum, or a framework type) is the one its Equals agrees with.
+        for (INamedTypeSymbol? cur = named;
+             cur is not null && !IsFrameworkType(cur);
+             cur = cur.BaseType)
+        {
+            foreach (var hash in cur.GetMembers("GetHashCode").OfType<IMethodSymbol>())
+            {
+                if (hash is { IsStatic: false, Parameters.Length: 0 } && IsUserDeclared(hash) && !VerifiableSymbolHelpers.IsTrustedPureMethod(hash))
+                {
+                    return $"'{cur.Name}' declares its own GetHashCode, which is not [Verifiable], so it may not agree with Equals (a hashed set or dictionary " +
+                           "finds a key by its hash code first); mark it [Verifiable], or key by the fields";
+                }
+            }
+        }
+
+        if (_types.TryGetComposite(named, out var comp) && comp is not null)
+        {
+            foreach (var field in comp.Fields)
+            {
+                if (HashCodeReason(field.Type, seen) is { } fieldReason)
+                {
+                    return $"field '{field.Name}': {fieldReason}";
+                }
+            }
+        }
+
+        return null;
     }
 
     /// <summary>

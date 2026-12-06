@@ -604,7 +604,8 @@ internal sealed partial class CfgSsaLowerer
 
     public static bool MethodHasSpecRequires(Compilation compilation, IMethodSymbol method)
     {
-        foreach (var synRef in method.DeclaringSyntaxReferences)
+        // A partial method's contract is in its implementing declaration (#252).
+        foreach (var synRef in VerifiableSymbolHelpers.CodeSyntaxReferences(method))
         {
             // A constructor too: its preconditions are checked where `: base(...)` or `: this(...)` calls it.
             if (synRef.GetSyntax() is BaseMethodDeclarationSyntax md &&
@@ -645,6 +646,21 @@ internal sealed partial class CfgSsaLowerer
         IMethodSymbol method,
         ImmutableArray<IOperation> existingBlocks)
     {
+        if (existingBlocks.IsDefaultOrEmpty && VerifiableSymbolHelpers.PartialImplementation(method) is { } partialImpl)
+        {
+            // A call binds to a partial method's defining declaration, which has no body; the contract is written in the
+            // implementing declaration, against its parameters (#252: before, a caller assumed no precondition at all).
+            var implSpecs = ExtractMethodSpecs(compilation, partialImpl, default);
+            var bound = new MethodSpecs();
+            bound.MethodDecreases.AddRange(implSpecs.MethodDecreases);
+            bound.AnnotationCalls.UnionWith(implSpecs.AnnotationCalls);
+            bound.Requires.AddRange(implSpecs.Requires.Select(r => r.StubMethod is null ? r with { StubMethod = partialImpl } : r));
+            bound.Ensures.AddRange(implSpecs.Ensures.Select(e => e.StubMethod is null ? e with { StubMethod = partialImpl } : e));
+            bound.Loops.AddRange(implSpecs.Loops);
+            bound.Errors.AddRange(implSpecs.Errors);
+            return bound;
+        }
+
         var specs = new MethodSpecs();
         var roots = new List<IOperation>();
 
@@ -3309,6 +3325,8 @@ internal sealed partial class CfgSsaLowerer
     private static IFieldSymbol? StaticAutoPropertyBackingField(IPropertySymbol prop)
     {
         if (!prop.IsStatic || prop.GetMethod is null || prop.ContainingType is null) return null;
+        // A partial property's defining part (`static partial int P { get; }`) is not its getter (#252).
+        if (VerifiableSymbolHelpers.IsPartialMember(prop)) return null;
         if (prop.GetMethod.DeclaringSyntaxReferences.Length == 0 ||
             prop.GetMethod.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is not AccessorDeclarationSyntax { Body: null, ExpressionBody: null }))
         {
@@ -4378,9 +4396,39 @@ internal sealed partial class CfgSsaLowerer
     private SmtTypedTerm LowerHelperCall(IMethodSymbol method, SmtTypedTerm? receiver, IReadOnlyList<SmtTypedTerm> args,
         string gamma, Location loc, bool implementationCall, int inlineDepth)
     {
+        method = PartialCallTarget(method);
         using var typeArguments = GenericMemberScope(method);
         var result = LowerHelperCallCore(method, receiver, args, gamma, loc, implementationCall, inlineDepth);
         return typeArguments is null ? result : new SmtTypedTerm(result.Term, _types.Resolve(result.Type));
+    }
+
+    /// <summary>
+    /// The method a call of <paramref name="method"/> runs (#252). A call binds to a partial method's defining declaration,
+    /// which has no body; the implementing declaration's body, contract (and its parameters, which the contract names)
+    /// and recursion are what run, so the call is lowered as a call of it. A partial method with no implementation is
+    /// refused: the compiler removes the call, the evaluation of its arguments included, which the model does not do.
+    /// A generic partial method is refused too: its implementing part cannot be instantiated here.
+    /// </summary>
+    private static IMethodSymbol PartialCallTarget(IMethodSymbol method)
+    {
+        if (VerifiableSymbolHelpers.IsUnimplementedPartialMethod(method))
+        {
+            throw new ContractLoweringException(
+                $"'{method.ContainingType?.Name}.{method.Name}' is a partial method with no implementation, so the compiler removes this call and the evaluation of its arguments with it. Remove the call, or implement the method.");
+        }
+
+        if (VerifiableSymbolHelpers.PartialImplementation(method) is not { } impl)
+        {
+            return method;
+        }
+
+        if (!SymbolEqualityComparer.Default.Equals(method, method.OriginalDefinition))
+        {
+            throw new ContractLoweringException(
+                $"'{method.ContainingType?.Name}.{method.Name}' is a generic partial method, whose implementing declaration is not followed here. Make it an ordinary method.");
+        }
+
+        return impl;
     }
 
     /// <summary>
