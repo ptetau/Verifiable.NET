@@ -439,8 +439,8 @@ public class MemberHidingTests
         // proved.
         var viaBase = Assert.Single(diags, d => d.Severity == DiagnosticSeverity.Error);
         Assert.Equal("VER101", viaBase.Id);
-        Assert.Contains("VB.ViaBase", Msg(viaBase));
-        Assert.Contains("Virtual property read of 'VB.X'", Msg(viaBase));
+        Assert.Contains("VB.ViaBase", Msg(viaBase), StringComparison.Ordinal);
+        Assert.Contains("Virtual property read of 'VB.X'", Msg(viaBase), StringComparison.Ordinal);
         AssertProved(diags.Where(d => !ReferenceEquals(d, viaBase)).ToArray());
     }
 

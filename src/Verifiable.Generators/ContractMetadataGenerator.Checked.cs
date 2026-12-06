@@ -41,10 +41,7 @@ public sealed partial class ContractMetadataGenerator
     /// </summary>
     internal static ImmutableArray<ExportedEntry> CheckedEntries(INamedTypeSymbol type, bool allowInternal, SyntaxTree? onlyIn = null)
     {
-        // A nested type that is not visible is still reachable through a value of it (an interface call on it, once it
-        // is known to be sealed), so only the type that holds it must be visible.
-        if (!IsExternallyExportable(type, allowInternal) &&
-            !(type.ContainingType is { } outer && IsAccessibilityExportable(outer.DeclaredAccessibility, allowInternal) && IsExternallyExportable(outer, allowInternal)))
+        if (!IsReachableType(type, allowInternal))
         {
             return ImmutableArray<ExportedEntry>.Empty;
         }
@@ -69,40 +66,65 @@ public sealed partial class ContractMetadataGenerator
             (onlyIn is null || type.DeclaringSyntaxReferences.All(r => r.SyntaxTree == onlyIn)) &&
             type.GetDocumentationCommentId() is { Length: > 0 } typeId)
         {
-            builder.Add(new ExportedEntry(typeId, CheckedKind, "true", null, 0, CheckedTree));
+            builder.Add(new ExportedEntry(typeId, CheckedKind, "true", Description: null, 0, CheckedTree));
         }
 
         foreach (var method in type.GetMembers().OfType<IMethodSymbol>())
         {
-            // Other assemblies reach a member they can see, an explicit interface implementation (through the interface)
-            // and the static constructor (it runs before the type is first used).
-            if (!IsAccessibilityExportable(method.DeclaredAccessibility, allowInternal) &&
-                method.MethodKind is not (MethodKind.StaticConstructor or MethodKind.ExplicitInterfaceImplementation) ||
-                onlyIn is not null && !method.DeclaringSyntaxReferences.Any(r => r.SyntaxTree == onlyIn) &&
-                    !(method.IsImplicitlyDeclared && type.DeclaringSyntaxReferences.Any(r => r.SyntaxTree == onlyIn)) ||
-                // A [Refined<T>] or [TypeAlias<T>] type is completed by another generator, whose part this one does not
-                // see: what the compiler writes for it is decided with that part (RefinedStructEmitter).
-                onlyIn is null && method.IsImplicitlyDeclared && TypeRefHelper.TryGetConstrainedUnderlyingType(type, out _, out _) ||
-                method.GetDocumentationCommentId() is not { Length: > 0 } id)
+            if (IsRecordedMember(method, type, allowInternal, onlyIn) && method.GetDocumentationCommentId() is { Length: > 0 } id)
             {
-                continue;
-            }
-
-            // What the compiler wrote has the language's meaning (a stored property, a record's equality), which the
-            // caller's model of the type relies on; whether it runs only checked code is the Checked entry's to say.
-            var trivial = CheckedCodeRules.IsTrivialCompilerWritten(method);
-            if (trivial || method.IsImplicitlyDeclared)
-            {
-                builder.Add(new ExportedEntry(id, CompilerWrittenKind, "true", null, 0, CheckedTree));
-            }
-
-            if (trivial || IsCheckedByThisBuild(method, context))
-            {
-                builder.Add(new ExportedEntry(id, CheckedKind, "true", null, 0, CheckedTree));
+                AddMemberEntries(builder, method, id, context);
             }
         }
 
         return builder.ToImmutable();
+    }
+
+    /// <summary>
+    /// Whether other assemblies reach <paramref name="type"/>'s members. A nested type that is not visible is still
+    /// reachable through a value of it (an interface call on it, once it is known to be sealed), so only the type that
+    /// holds it must be visible.
+    /// </summary>
+    private static bool IsReachableType(INamedTypeSymbol type, bool allowInternal) =>
+        IsExternallyExportable(type, allowInternal) ||
+        type.ContainingType is { } outer && IsAccessibilityExportable(outer.DeclaredAccessibility, allowInternal) && IsExternallyExportable(outer, allowInternal);
+
+    /// <summary>Whether <see cref="CheckedEntries"/> records <paramref name="method"/> of <paramref name="type"/>.</summary>
+    private static bool IsRecordedMember(IMethodSymbol method, INamedTypeSymbol type, bool allowInternal, SyntaxTree? onlyIn)
+    {
+        // Other assemblies reach a member they can see, an explicit interface implementation (through the interface)
+        // and the static constructor (it runs before the type is first used).
+        if (!IsAccessibilityExportable(method.DeclaredAccessibility, allowInternal) &&
+            method.MethodKind is not (MethodKind.StaticConstructor or MethodKind.ExplicitInterfaceImplementation))
+        {
+            return false;
+        }
+
+        if (onlyIn is not null)
+        {
+            return method.DeclaringSyntaxReferences.Any(r => r.SyntaxTree == onlyIn) ||
+                method.IsImplicitlyDeclared && type.DeclaringSyntaxReferences.Any(r => r.SyntaxTree == onlyIn);
+        }
+
+        // A [Refined<T>] or [TypeAlias<T>] type is completed by another generator, whose part this one does not
+        // see: what the compiler writes for it is decided with that part (RefinedStructEmitter).
+        return !method.IsImplicitlyDeclared || !TypeRefHelper.TryGetConstrainedUnderlyingType(type, out _, out _);
+    }
+
+    private static void AddMemberEntries(ImmutableArray<ExportedEntry>.Builder builder, IMethodSymbol method, string id, CheckContext context)
+    {
+        // What the compiler wrote has the language's meaning (a stored property, a record's equality), which the
+        // caller's model of the type relies on; whether it runs only checked code is the Checked entry's to say.
+        var trivial = CheckedCodeRules.IsTrivialCompilerWritten(method);
+        if (trivial || method.IsImplicitlyDeclared)
+        {
+            builder.Add(new ExportedEntry(id, CompilerWrittenKind, "true", Description: null, 0, CheckedTree));
+        }
+
+        if (trivial || IsCheckedByThisBuild(method, context))
+        {
+            builder.Add(new ExportedEntry(id, CheckedKind, "true", Description: null, 0, CheckedTree));
+        }
     }
 
     /// <summary>What one <see cref="CheckedEntries"/> call has worked out: the entries other assemblies carry, and the members it is deciding.</summary>
@@ -258,63 +280,70 @@ public sealed partial class ContractMetadataGenerator
             return true;
         }
 
-        if (context.HasHandWrittenMetadata || context.IsPosingAsGenerated(method))
+        if (context.HasHandWrittenMetadata || context.IsPosingAsGenerated(method) || HasNoCheckedBody(method))
         {
             return false;
         }
 
-        if (method.IsAbstract || method.IsExtern || method.GetDllImportData() is not null ||
-            method.IsPartialDefinition && method.PartialImplementationPart is null ||
-            HasAttribute(method, TypeRefHelper.GeneratedRegexAttributeMetadataName))
-        {
-            return false;
-        }
-
-        if (method.IsImplicitlyDeclared)
-        {
-            if (!CheckedCodeRules.TryGetSynthesizedCallees(method, out var callees, out _) ||
-                !callees.All(c => IsCheckedOrTrusted(c, context)))
-            {
-                return false;
-            }
-        }
-        else if (method.MethodKind is not (MethodKind.Ordinary or MethodKind.Constructor or MethodKind.StaticConstructor or
-                     MethodKind.PropertyGet or MethodKind.PropertySet or MethodKind.UserDefinedOperator or MethodKind.Conversion or
-                     MethodKind.ExplicitInterfaceImplementation) ||
-                 HasAttribute(method, TypeRefHelper.PureAxiomAttributeMetadataName) ||
-                 !IsVerifiedScope(method))
-        {
-            return false;
-        }
-
-        if (method.MethodKind is MethodKind.Constructor)
-        {
-            // The instance field and property initializers run, which the analyzer checks only where they are
-            // [Verifiable] themselves.
-            if (!InitializersChecked(method.ContainingType, isStatic: false))
-            {
-                return false;
-            }
-
-            // A constructor written in source runs one constructor of the base type (its `: base(...)`, or the
-            // parameterless one when it has none), and that one runs its own base type's: all must be checked. One
-            // that starts with `: this(...)` runs another constructor of its own type first.
-            if (!method.IsImplicitlyDeclared && method.ContainingType.BaseType is { } baseType &&
-                baseType.SpecialType is not (SpecialType.System_Object or SpecialType.System_ValueType) &&
-                !baseType.InstanceConstructors.All(c => IsCheckedOrTrusted(c, context)))
-            {
-                return false;
-            }
-
-            if (method.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is ConstructorDeclarationSyntax { Initializer.ThisOrBaseKeyword.Text: "this" }) &&
-                !method.ContainingType.InstanceConstructors.All(c => IsCheckedOrTrusted(c, context)))
-            {
-                return false;
-            }
-        }
-
-        return true;
+        var bodyChecked = method.IsImplicitlyDeclared ? SynthesizedCalleesChecked(method, context) : IsCheckedSourceMember(method);
+        return bodyChecked && (method.MethodKind is not MethodKind.Constructor || ConstructionChecked(method, context));
     }
+
+    /// <summary>A member with no body the analyzer checks: abstract, extern, a P/Invoke, a partial method without its implementation, a <c>[GeneratedRegex]</c>.</summary>
+    private static bool HasNoCheckedBody(IMethodSymbol method)
+    {
+        if (method.IsAbstract || method.IsExtern || method.GetDllImportData() is not null)
+        {
+            return true;
+        }
+
+        return method.IsPartialDefinition && method.PartialImplementationPart is null ||
+            HasAttribute(method, TypeRefHelper.GeneratedRegexAttributeMetadataName);
+    }
+
+    /// <summary>A member the compiler wrote: every member its body calls is checked or trusted.</summary>
+    private static bool SynthesizedCalleesChecked(IMethodSymbol method, CheckContext context) =>
+        CheckedCodeRules.TryGetSynthesizedCallees(method, out var callees, out _) &&
+        callees.All(c => IsCheckedOrTrusted(c, context));
+
+    /// <summary>The kinds of member written in source that the analyzer checks.</summary>
+    private static readonly ImmutableHashSet<MethodKind> CheckedSourceKinds = ImmutableHashSet.Create(
+        MethodKind.Ordinary, MethodKind.Constructor, MethodKind.StaticConstructor, MethodKind.PropertyGet, MethodKind.PropertySet,
+        MethodKind.UserDefinedOperator, MethodKind.Conversion, MethodKind.ExplicitInterfaceImplementation);
+
+    /// <summary>A member written in source: of a kind the analyzer checks, <c>[Verifiable]</c>, and not a <c>[PureAxiom]</c> (assumed, not checked).</summary>
+    private static bool IsCheckedSourceMember(IMethodSymbol method) =>
+        CheckedSourceKinds.Contains(method.MethodKind) &&
+        !HasAttribute(method, TypeRefHelper.PureAxiomAttributeMetadataName) &&
+        IsVerifiedScope(method);
+
+    /// <summary>What a constructor runs besides its own body: the instance initializers and other constructors.</summary>
+    private static bool ConstructionChecked(IMethodSymbol method, CheckContext context)
+    {
+        // The instance field and property initializers run, which the analyzer checks only where they are
+        // [Verifiable] themselves.
+        if (!InitializersChecked(method.ContainingType, isStatic: false))
+        {
+            return false;
+        }
+
+        // A constructor written in source runs one constructor of the base type (its `: base(...)`, or the
+        // parameterless one when it has none), and that one runs its own base type's: all must be checked. One
+        // that starts with `: this(...)` runs another constructor of its own type first.
+        if (!method.IsImplicitlyDeclared && !BaseConstructorsChecked(method.ContainingType, context))
+        {
+            return false;
+        }
+
+        return !method.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is ConstructorDeclarationSyntax { Initializer.ThisOrBaseKeyword.Text: "this" }) ||
+            method.ContainingType.InstanceConstructors.All(c => IsCheckedOrTrusted(c, context));
+    }
+
+    /// <summary>Whether every constructor of the base type of <paramref name="type"/> (other than <c>object</c>'s or <c>ValueType</c>'s) is checked or trusted.</summary>
+    private static bool BaseConstructorsChecked(INamedTypeSymbol type, CheckContext context) =>
+        type.BaseType is not { } baseType ||
+        baseType.SpecialType is SpecialType.System_Object or SpecialType.System_ValueType ||
+        baseType.InstanceConstructors.All(c => IsCheckedOrTrusted(c, context));
 
     /// <summary>Whether every static (or instance) field or property initializer of <paramref name="type"/> is code the analyzer checks (a constant runs no code).</summary>
     private static bool InitializersChecked(INamedTypeSymbol type, bool isStatic) =>
@@ -332,39 +361,55 @@ public sealed partial class ContractMetadataGenerator
     /// </summary>
     internal static bool IsVerifiedScope(ISymbol symbol)
     {
-        for (var cur = symbol; cur is not null; cur = cur.ContainingSymbol)
+        for (var cur = symbol; cur is not null and not INamespaceSymbol and not IModuleSymbol; cur = cur.ContainingSymbol)
         {
-            if (cur is INamespaceSymbol or IModuleSymbol)
+            if (ScopeDecidedBy(cur) is { } decided)
             {
-                break;
-            }
-
-            if (HasAttribute(cur, TypeRefHelper.UnverifiableAttributeMetadataName) || HasAttribute(cur, EffectsAttributeMetadataName))
-            {
-                return false;
-            }
-
-            if (HasAttribute(cur, TypeRefHelper.VerifiableAttributeMetadataName) ||
-                cur is INamedTypeSymbol named && TypeRefHelper.TryGetConstrainedUnderlyingType(named, out _, out _))
-            {
-                return true;
-            }
-
-            if (HasAttribute(cur, VerifiableCandidateAttributeMetadataName) || cur is IAssemblySymbol)
-            {
-                return false;
+                return decided;
             }
         }
 
+        return !IsInGeneratedCode(symbol) && symbol.ContainingAssembly is { } asm && HasAttribute(asm, TypeRefHelper.VerifiableAttributeMetadataName);
+    }
+
+    /// <summary>
+    /// The scope the attributes of <paramref name="symbol"/> itself decide: out for <c>[Unverifiable]</c>,
+    /// <c>[Effects]</c> or <c>[VerifiableCandidate]</c>, in for <c>[Verifiable]</c> or a <c>[Refined&lt;T&gt;]</c> or
+    /// <c>[TypeAlias&lt;T&gt;]</c> type, and out for an assembly with none of them. Null when they decide nothing.
+    /// </summary>
+    private static bool? ScopeDecidedBy(ISymbol symbol)
+    {
+        if (HasAttribute(symbol, TypeRefHelper.UnverifiableAttributeMetadataName) || HasAttribute(symbol, EffectsAttributeMetadataName))
+        {
+            return false;
+        }
+
+        if (HasAttribute(symbol, TypeRefHelper.VerifiableAttributeMetadataName) ||
+            symbol is INamedTypeSymbol named && TypeRefHelper.TryGetConstrainedUnderlyingType(named, out _, out _))
+        {
+            return true;
+        }
+
+        if (HasAttribute(symbol, VerifiableCandidateAttributeMetadataName) || symbol is IAssemblySymbol)
+        {
+            return false;
+        }
+
+        return null;
+    }
+
+    /// <summary>Whether <paramref name="symbol"/> or a type that holds it is marked <c>[GeneratedCode]</c>.</summary>
+    private static bool IsInGeneratedCode(ISymbol symbol)
+    {
         for (var cur = symbol; cur is not null and not INamespaceSymbol and not IModuleSymbol and not IAssemblySymbol; cur = cur.ContainingSymbol)
         {
             if (HasAttribute(cur, GeneratedCodeAttributeMetadataName))
             {
-                return false;
+                return true;
             }
         }
 
-        return symbol.ContainingAssembly is { } asm && HasAttribute(asm, TypeRefHelper.VerifiableAttributeMetadataName);
+        return false;
     }
 
     private const string EffectsAttributeMetadataName = "Verifiable.Contracts.EffectsAttribute";

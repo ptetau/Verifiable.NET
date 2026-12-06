@@ -217,7 +217,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
     /// reads that file; the generator that writes it calls this to export its members' contracts in the same format,
     /// so callers in other assemblies prove against them (#99). Null when there is nothing to export.
     /// </summary>
-    internal static string? ForGeneratedSource(Compilation compilation, string generatedSource, System.Threading.CancellationToken cancellationToken = default, bool checkedOnly = false)
+    internal static string? ForGeneratedSource(Compilation compilation, string generatedSource, bool checkedOnly = false, System.Threading.CancellationToken cancellationToken = default)
     {
         if (compilation.GetTypeByMetadataName(TypeRefHelper.ContractMetadataAttributeMetadataName) is null)
         {
@@ -259,6 +259,9 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
             : result with { Entries = result.Entries.Select(e => WithArithmeticMode(model.Compilation, e)).ToImmutableArray() };
     }
 
+    /// <summary>The kinds of the entries that say which members the build checked (#250).</summary>
+    private static bool IsCheckedCodeKind(string kind) => kind is CheckedKind or CompilerWrittenKind;
+
     /// <summary>
     /// Records the arithmetic mode <paramref name="entry"/>'s expression was written in, when it is not the default
     /// (arithmetic must not overflow), so other assemblies read it the same way (#149): <c>"Unchecked"</c> in
@@ -267,7 +270,8 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
     /// </summary>
     private static ExportedEntry WithArithmeticMode(Compilation compilation, ExportedEntry entry)
     {
-        if (entry.Kind is "Equality" or "Copy" or "Deconstruct" or CheckedKind or CompilerWrittenKind)
+        // A marker entry (a model's shape, or which members the build checked) holds no arithmetic.
+        if (entry.Kind is "Equality" or "Copy" or "Deconstruct" || IsCheckedCodeKind(entry.Kind))
         {
             return entry;
         }
@@ -359,7 +363,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
     private static bool IsSpecCall(SemanticModel model, InvocationExpressionSyntax inv, out IMethodSymbol target)
     {
         if (model.GetSymbolInfo(inv).Symbol is IMethodSymbol m &&
-            Verifiable.Shared.CheckedCodeRules.ContractsName(m.ContainingType) == "Verifiable.Contracts.Spec")
+            string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(m.ContainingType), "Verifiable.Contracts.Spec", StringComparison.Ordinal))
         {
             target = m;
             return true;
@@ -1026,7 +1030,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
                     if (body.Statements[i] is not ExpressionStatementSyntax exprStmt ||
                         exprStmt.Expression is not InvocationExpressionSyntax inv ||
                         model.GetSymbolInfo(inv).Symbol is not IMethodSymbol target ||
-                        Verifiable.Shared.CheckedCodeRules.ContractsName(target.ContainingType) != "Verifiable.Contracts.Spec" ||
+                        !string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(target.ContainingType), "Verifiable.Contracts.Spec", StringComparison.Ordinal) ||
                         target.Name is not ("Requires" or "RequiresWhen" or "Ensures" or "EnsuresWhen"))
                     {
                         expr = null;
@@ -1082,24 +1086,15 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
     /// elsewhere makes nothing <c>[Verifiable]</c>, so nothing is recorded as checked for it.
     /// </summary>
     private static bool HasAttribute(ISymbol symbol, string metadataFullName) =>
-        symbol.GetAttributes().Any(a => a.AttributeClass is { } c && c.ToDisplayString() == metadataFullName &&
+        symbol.GetAttributes().Any(a => a.AttributeClass is { } c && string.Equals(c.ToDisplayString(), metadataFullName, StringComparison.Ordinal) &&
             (!metadataFullName.StartsWith("Verifiable.Contracts.", StringComparison.Ordinal) || CheckedCodeRules.IsContracts(c)));
 
     private static bool TryGetInvariantDescription(ISymbol symbol, out string? description)
     {
-        foreach (var attr in symbol.GetAttributes())
-        {
-            if (Verifiable.Shared.CheckedCodeRules.ContractsName(attr.AttributeClass) == TypeRefHelper.InvariantAttributeMetadataName)
-            {
-                description = attr.ConstructorArguments.Length >= 1
-                    ? attr.ConstructorArguments[0].Value as string
-                    : null;
-                return true;
-            }
-        }
-
-        description = null;
-        return false;
+        var attr = symbol.GetAttributes().FirstOrDefault(a =>
+            string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(a.AttributeClass), TypeRefHelper.InvariantAttributeMetadataName, StringComparison.Ordinal));
+        description = attr is { ConstructorArguments.Length: >= 1 } ? attr.ConstructorArguments[0].Value as string : null;
+        return attr is not null;
     }
 
     private static bool IsInVerifiableScope(ISymbol symbol)

@@ -116,7 +116,7 @@ internal static class BclTrust
         {
             case OrdinalGate:
                 return site is IInvocationOperation ordinal &&
-                       ordinal.Arguments.All(a => Verifiable.Shared.CheckedCodeRules.FrameworkName(a.Parameter?.Type) != "System.StringComparison" || IsConstantInt(a.Value, 4));
+                       ordinal.Arguments.All(a => !string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(a.Parameter?.Type), "System.StringComparison", StringComparison.Ordinal) || IsConstantInt(a.Value, 4));
 
             case RegexConstantsGate:
                 // IsMatch(input, pattern[, options]): the pattern and the options are constants.
@@ -197,7 +197,7 @@ internal static class BclTrust
 
             case DefaultComparerGate:
                 return site is IInvocationOperation { Instance: IPropertyReferenceOperation { Property: { IsStatic: true, Name: "Default" } comparer } } &&
-                       Verifiable.Shared.CheckedCodeRules.FrameworkName(comparer.ContainingType?.OriginalDefinition) == "System.Collections.Generic.EqualityComparer<T>";
+                       string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(comparer.ContainingType?.OriginalDefinition), "System.Collections.Generic.EqualityComparer<T>", StringComparison.Ordinal);
 
             case CollectionArgumentGate:
                 // Every argument taken as an IEnumerable<T>, IImmutableList<T> or IImmutableDictionary<K, V> is one of the immutable
@@ -476,7 +476,7 @@ internal static class BclTrust
         }
 
         return cur is IArgumentOperation { Parameter.Ordinal: 0, Parent: IInvocationOperation consumer } &&
-               Verifiable.Shared.CheckedCodeRules.FrameworkName(consumer.TargetMethod.ContainingType?.OriginalDefinition) == "System.Linq.Enumerable" &&
+               string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(consumer.TargetMethod.ContainingType?.OriginalDefinition), "System.Linq.Enumerable", StringComparison.Ordinal) &&
                consumer.TargetMethod.Name is "Any" or "All";
     }
 

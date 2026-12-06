@@ -230,7 +230,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
 
                 foreach (var err in allErrors)
                 {
-                    opCtx.ReportDiagnostic(allObligations.Count == 0 && !HasContracts(method, opCtx.OperationBlocks)
+                    opCtx.ReportDiagnostic(allObligations.Count == 0 && !HasContracts(opCtx.OperationBlocks)
                         ? UncheckedMethodError(method, err)
                         : UnsupportedContractError(method, err));
                 }
@@ -1000,10 +1000,10 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
     internal const string NotCheckedWhy =
         "Every caller of a [Verifiable] method, in this assembly or another, is proved as if the call returns normally with a value of its declared type. A method that was not checked has not earned that, and a call can be reached in ways no search of the source finds, so a method that was not checked fails the build.";
 
-    /// <summary>Whether <paramref name="method"/> states a contract (a <c>Spec</c> call in its own code).</summary>
-    private static bool HasContracts(IMethodSymbol method, ImmutableArray<IOperation> blocks) =>
+    /// <summary>Whether the method of <paramref name="blocks"/> states a contract (a <c>Spec</c> call in its own code).</summary>
+    private static bool HasContracts(ImmutableArray<IOperation> blocks) =>
         blocks.Any(b => b.DescendantsAndSelf().Any(op =>
-            op is IInvocationOperation inv && Verifiable.Shared.CheckedCodeRules.ContractsName(inv.TargetMethod.ContainingType) == VerifiableSymbolHelpers.SpecTypeName));
+            op is IInvocationOperation inv && string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(inv.TargetMethod.ContainingType), VerifiableSymbolHelpers.SpecTypeName, StringComparison.Ordinal)));
 
     private static string FormatCounterexampleSummary(
         ProofObligation ob,

@@ -167,7 +167,7 @@ internal static class StringIntrinsics
             SpecialType.System_String => "s",
             SpecialType.System_Char => "c",
             SpecialType.System_Int32 => "i",
-            _ => Verifiable.Shared.CheckedCodeRules.FrameworkName(p.Type) == "System.StringComparison" ? "C" : "?",
+            _ => string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(p.Type), "System.StringComparison", StringComparison.Ordinal) ? "C" : "?",
         }));
         var sig = Sig();
         StringIntrinsicKind kind;
@@ -221,7 +221,7 @@ internal static class StringIntrinsics
         type is IArrayTypeSymbol { Rank: 1, ElementType.SpecialType: SpecialType.System_String } ||
         type is INamedTypeSymbol { IsGenericType: true } named && named.TypeArguments.Length == 1 &&
         named.TypeArguments[0].SpecialType == SpecialType.System_String &&
-        Verifiable.Shared.CheckedCodeRules.FrameworkName(named.OriginalDefinition) == "System.ReadOnlySpan<T>";
+        string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(named.OriginalDefinition), "System.ReadOnlySpan<T>", StringComparison.Ordinal);
 
     /// <summary>
     /// <c>c.ToString()</c> on a <c>char</c>: the one-character string holding that UTF-16 code unit. It does not
@@ -272,7 +272,7 @@ internal static class StringIntrinsics
         }
 
         if (method.Parameters.Length == 2 &&
-            Verifiable.Shared.CheckedCodeRules.FrameworkName(method.Parameters[1].Type) == "System.StringComparison")
+            string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(method.Parameters[1].Type), "System.StringComparison", StringComparison.Ordinal))
         {
             if (method.Parameters[0].Type.SpecialType == SpecialType.System_String)
             {

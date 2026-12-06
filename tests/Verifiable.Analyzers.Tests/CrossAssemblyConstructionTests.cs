@@ -163,12 +163,12 @@ public class CrossAssemblyConstructionTests
 
     [Fact]
     public async Task ObjectInitializers_StillSetStoredProperties() =>
-        AssertProved(await ProveAsync(true, "new I { X = 3 }.X == 3"));
+        AssertProved(await ProveAsync(verifiable: true, "new I { X = 3 }.X == 3"));
 
     [Fact]
     public async Task NonVerifiableLibrary_Construction_IsRefused() =>
         // Its constructor (which runs `X = 5` here, and could run anything) was not checked by its build (#250).
-        AssertRefused(await ProveAsync(false, "new I { X = 3 }.X == 3"), "does not record it as checked");
+        AssertRefused(await ProveAsync(verifiable: false, "new I { X = 3 }.X == 3"), "does not record it as checked");
 
     [Theory]
     [InlineData(false)]
@@ -333,11 +333,11 @@ public class CrossAssemblyConstructionTests
             }
             """,
             [PartialLibrary.Value],
-            null,
-            null,
+            buildProperties: null,
+            extraGenerators: null,
             new VerifiableGatekeeperAnalyzer(),
             new VerifiableSmtAnalyzer());
-        if (claim.Contains("with"))
+        if (claim.Contains("with", StringComparison.Ordinal))
         {
             // A true claim, as a control: the record's other members are still modelled.
             AssertProved(diags);

@@ -938,7 +938,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
             VerifiableSymbolHelpers.HasAttribute(owningSymbol, VerifiableSymbolHelpers.InvariantAttr))
             return true;
         for (var parent = op.Parent; parent is not null; parent = parent.Parent)
-            if (parent is IInvocationOperation inv && Verifiable.Shared.CheckedCodeRules.ContractsName(inv.TargetMethod.ContainingType) == VerifiableSymbolHelpers.SpecTypeName)
+            if (parent is IInvocationOperation inv && string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(inv.TargetMethod.ContainingType), VerifiableSymbolHelpers.SpecTypeName, StringComparison.Ordinal))
                 return true;
         return false;
     }
@@ -1173,7 +1173,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
         if (op is IConversionOperation { Conversion.IsUserDefined: false, OperatorMethod: null, Type: { } spanTarget, Operand.Type: { } spanSource } &&
             Smt.SmtTypeSystem.IsSpanOrMemory(spanTarget) && !SymbolEqualityComparer.Default.Equals(spanSource, spanTarget) &&
             !(spanSource.SpecialType == SpecialType.System_String && Smt.SmtTypeSystem.IsCharSpanOrMemory(spanTarget) &&
-              Verifiable.Shared.CheckedCodeRules.FrameworkName(spanTarget) == "System.ReadOnlySpan<T>"))
+              string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(spanTarget), "System.ReadOnlySpan<T>", StringComparison.Ordinal)))
         {
             context.ReportDiagnostic(VerifiableDescriptors.CreateScoped(
                 VerifiableDescriptors.UnverifiedCallOrDynamic,

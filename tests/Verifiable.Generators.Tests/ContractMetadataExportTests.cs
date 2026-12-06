@@ -307,10 +307,10 @@ public class ContractMetadataExportTests
             """);
 
         // The marker is keyed on the type, which older analyzers skip, so they read the metadata as before.
-        Assert.Contains("VerifiableContractMetadata(\"T:Lib.Qty\", \"IsValid\", \"false\"", metadata);
-        Assert.Contains("NotExported = \"the rule `Qty.IsValid(int)` (\\\"Quantities are positive.\\\") cannot be exported: it uses `Qty.Check(int)`, which is private\"", metadata);
-        Assert.DoesNotContain("M:Lib.Qty.IsValid(System.Int32)\", \"IsValid\"", metadata);
-        Assert.Contains("VerifiableContractMetadata(\"M:Lib.Pos.IsValid(System.Int32)\", \"IsValid\", \"value > 0\"", metadata);
+        Assert.Contains("VerifiableContractMetadata(\"T:Lib.Qty\", \"IsValid\", \"false\"", metadata, StringComparison.Ordinal);
+        Assert.Contains("NotExported = \"the rule `Qty.IsValid(int)` (\\\"Quantities are positive.\\\") cannot be exported: it uses `Qty.Check(int)`, which is private\"", metadata, StringComparison.Ordinal);
+        Assert.DoesNotContain("M:Lib.Qty.IsValid(System.Int32)\", \"IsValid\"", metadata, StringComparison.Ordinal);
+        Assert.Contains("VerifiableContractMetadata(\"M:Lib.Pos.IsValid(System.Int32)\", \"IsValid\", \"value > 0\"", metadata, StringComparison.Ordinal);
 
         var d = Assert.Single(diags, x => x.Id == "VER211");
         Assert.Equal(DiagnosticSeverity.Warning, d.Severity);
@@ -479,11 +479,11 @@ public class ContractMetadataExportTests
             """);
 
         // (The Checked entries say only that the member was checked, so they carry no mode.)
-        static bool IsContract(string line) => !line.Contains("\"Checked\", \"true\"") && !line.Contains("\"CompilerWritten\", \"true\"");
-        var wrap = metadata.Split('\n').Where(l => l.Contains("M:Lib.Api.WrapAdd") && IsContract(l)).ToList();
+        static bool IsContract(string line) => !line.Contains("\"Checked\", \"true\"", StringComparison.Ordinal) && !line.Contains("\"CompilerWritten\", \"true\"", StringComparison.Ordinal);
+        var wrap = metadata.Split('\n').Where(l => l.Contains("M:Lib.Api.WrapAdd", StringComparison.Ordinal) && IsContract(l)).ToList();
         Assert.NotEmpty(wrap);
-        Assert.All(wrap, l => Assert.Contains("Arithmetic = \"Unchecked\"", l));
-        var add = metadata.Split('\n').Where(l => l.Contains("M:Lib.Api.Add") && IsContract(l)).ToList();
+        Assert.All(wrap, l => Assert.Contains("Arithmetic = \"Unchecked\"", l, StringComparison.Ordinal));
+        var add = metadata.Split('\n').Where(l => l.Contains("M:Lib.Api.Add", StringComparison.Ordinal) && IsContract(l)).ToList();
         Assert.NotEmpty(add);
         Assert.All(add, l => Assert.DoesNotContain("Arithmetic", l));
     }

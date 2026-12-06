@@ -93,8 +93,7 @@ internal static class StaticInitialization
     /// <c>Regex.IsMatch(string)</c>). It is not a construction verified code may make (VER006 there): only static
     /// initialization may run it, and only when the regex model can then read its constants.
     /// </summary>
-    private static bool IsConstantRegex(IObjectCreationOperation creation) =>
-        Verifiable.Shared.CheckedCodeRules.FrameworkName(creation.Type?.OriginalDefinition) == "System.Text.RegularExpressions.Regex" &&
+    private static bool IsConstantRegex(IObjectCreationOperation creation) => string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(creation.Type?.OriginalDefinition), "System.Text.RegularExpressions.Regex", StringComparison.Ordinal) &&
         creation.Arguments.Length is 1 or 2 && creation.Arguments.All(a => a.Value.ConstantValue.HasValue) &&
         creation.Arguments[0].Value.ConstantValue.Value is string;
 }

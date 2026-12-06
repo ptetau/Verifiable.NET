@@ -152,8 +152,8 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
                     : DiagnosticSeverity.Error;
 
                 var audit = new Audit(
-                    endCtx.Compilation, endCtx.Options.AnalyzerConfigOptionsProvider, endCtx.CancellationToken, endCtx.ReportDiagnostic,
-                    verifiableTrees.Keys.ToImmutableHashSet(), pragmas.ToList(), attributes.ToList(), severity);
+                    endCtx.Compilation, endCtx.Options.AnalyzerConfigOptionsProvider, endCtx.ReportDiagnostic,
+                    new Collected(verifiableTrees.Keys.ToImmutableHashSet(), pragmas.ToList(), attributes.ToList()), severity, endCtx.CancellationToken);
                 audit.Run();
             });
         });
@@ -183,8 +183,8 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
 
         var found = false;
         var audit = new Audit(
-            compilation, options, ct, _ => found = true,
-            verifiableTrees.Keys.ToImmutableHashSet(), pragmas.ToList(), attributes.ToList(), DiagnosticSeverity.Error);
+            compilation, options, _ => found = true,
+            new Collected(verifiableTrees.Keys.ToImmutableHashSet(), pragmas.ToList(), attributes.ToList()), DiagnosticSeverity.Error, ct);
         audit.Run();
         return found;
     }
@@ -368,6 +368,10 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
         string Intro,
         string Fix);
 
+    /// <summary>What the audit looks at: the trees with Verifiable code, and the pragmas and attributes found in them.</summary>
+    private readonly record struct Collected(
+        ImmutableHashSet<SyntaxTree> VerifiableTrees, List<PragmaFinding> Pragmas, List<AttributeFinding> Attributes);
+
     private sealed class Audit
     {
         private readonly Compilation _compilation;
@@ -385,21 +389,19 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
         public Audit(
             Compilation compilation,
             AnalyzerConfigOptionsProvider options,
-            System.Threading.CancellationToken cancellationToken,
             Action<Diagnostic> report,
-            ImmutableHashSet<SyntaxTree> verifiableTrees,
-            List<PragmaFinding> pragmas,
-            List<AttributeFinding> attributes,
-            DiagnosticSeverity severity)
+            Collected collected,
+            DiagnosticSeverity severity,
+            System.Threading.CancellationToken cancellationToken)
         {
             _compilation = compilation;
             _options = options;
             _cancellationToken = cancellationToken;
             _report = report;
             _severity = severity;
-            _verifiableTrees = verifiableTrees;
-            _pragmas = pragmas;
-            _attributes = attributes;
+            _verifiableTrees = collected.VerifiableTrees;
+            _pragmas = collected.Pragmas;
+            _attributes = collected.Attributes;
             _treeOptions = compilation.Options.SyntaxTreeOptionsProvider;
             options.GlobalOptions.TryGetValue(
                 "build_property.VerifiableAllowMissingZ3", out var allow);

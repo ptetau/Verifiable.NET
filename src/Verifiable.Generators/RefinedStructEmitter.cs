@@ -253,7 +253,7 @@ internal static class RefinedStructEmitter
         if (compilation is not null &&
             Verifiable.Shared.CheckedCodeRules.IsFramework(underlyingType) &&
             symbol.GetMembers("IsValid").All(ContractMetadataGenerator.IsVerifiedScope) &&
-            ContractMetadataGenerator.ForGeneratedSource(compilation, sb.ToString(), spc.CancellationToken, checkedOnly: true) is { } metadata)
+            ContractMetadataGenerator.ForGeneratedSource(compilation, sb.ToString(), checkedOnly: true, spc.CancellationToken) is { } metadata)
         {
             // The hint keeps the generator's own suffix, so the analyzer recognises the file as Verifiable's output.
             spc.AddSource(hintName.Substring(0, hintName.Length - hintSuffix.Length) + ".Checked" + hintSuffix, Verifiable.Shared.GeneratorOutputMarker.Stamp(metadata));
@@ -288,7 +288,7 @@ internal static class RefinedStructEmitter
             SpecialType.System_Decimal or
             SpecialType.System_Single or
             SpecialType.System_Double ||
-        Verifiable.Shared.CheckedCodeRules.FrameworkName(type) == "System.Guid";
+        string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(type), "System.Guid", StringComparison.Ordinal);
 
     private static void EmitJsonConverter(
         StringBuilder sb,

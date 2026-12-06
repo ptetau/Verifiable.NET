@@ -81,9 +81,9 @@ public class ConstructionProjectionExportTests
             }
             """);
 
-        Assert.DoesNotContain("X", Projection(metadata, "M:Lib.Pc.#ctor(System.Int32)").Keys);
+        Assert.DoesNotContain("X", Projection(metadata, "M:Lib.Pc.#ctor(System.Int32)").Keys, StringComparer.Ordinal);
         var pr = Projection(metadata, "M:Lib.Pr.#ctor(System.Int32)");
-        Assert.Equal(["A"], pr.Keys);
+        Assert.Equal(["A"], pr.Keys, StringComparer.Ordinal);
         Assert.Equal("A", Marker(metadata, "Equality", "T:Lib.Pr"));
         // A `field` in the implementing part is state other assemblies cannot model: Equals compares it, so there is no
         // equality marker. (`with` still copies every field, the hidden one too.)
@@ -219,7 +219,7 @@ public class ConstructionProjectionExportTests
 
         // A type that is not [Verifiable] has no construction projection or markers. (Its members the compiler wrote, and
         // its trivial accessors, still get Checked and CompilerWritten entries, #250.)
-        Assert.DoesNotContain(Entry.Matches(metadata), m => m.Groups["id"].Value.Contains("Lib.Plain"));
+        Assert.DoesNotContain(Entry.Matches(metadata), m => m.Groups["id"].Value.Contains("Lib.Plain", StringComparison.Ordinal));
         Assert.Empty(Projection(metadata, "M:Lib.Hidden.#ctor(System.Int32)"));
         Assert.Equal("default(int)", Projection(metadata, "M:Lib.Hidden.#ctor")["X"]);
     }

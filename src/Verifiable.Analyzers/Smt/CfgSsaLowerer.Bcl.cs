@@ -387,9 +387,9 @@ internal sealed partial class CfgSsaLowerer
 
         var containing = method.ContainingType;
         var site = new BclSite { Invocation = inv, Arguments = argValues, Gamma = gamma, Location = loc, EmitObligations = emitObligations };
-        if (method.IsStatic && method.Name == "DivRem" &&
-            (Verifiable.Shared.CheckedCodeRules.FrameworkName(containing) == "System.Math" || containing?.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64) &&
-            TryLowerDivRem(inv, argValues, gamma, loc, emitObligations, null, out result))
+        if (method.IsStatic && string.Equals(method.Name, "DivRem", StringComparison.Ordinal) &&
+            (string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(containing), "System.Math", StringComparison.Ordinal) || containing?.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64) &&
+            TryLowerDivRem(inv, argValues, gamma, loc, emitObligations, env: null, out result))
         {
             return true;
         }
@@ -401,7 +401,7 @@ internal sealed partial class CfgSsaLowerer
 
         if (containing?.SpecialType is SpecialType.System_Decimal or SpecialType.System_Int32 or SpecialType.System_Int64 or
                 SpecialType.System_UInt32 or SpecialType.System_UInt64 ||
-            Verifiable.Shared.CheckedCodeRules.FrameworkName(containing) == "System.Math")
+            string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(containing), "System.Math", StringComparison.Ordinal))
         {
             return TryLowerMathWidthIntrinsic(method, argValues, gamma, loc, emitObligations, out result) ||
                    LowerNumericAbsCore(site, out result) || LowerNumericMinMaxCore(site, out result);

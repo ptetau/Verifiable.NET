@@ -138,7 +138,7 @@ public class StringsTests
             """;
 
         var diags = await AnalyzerTestHarness.AnalyzeAsync(source, new VerifiableGatekeeperAnalyzer());
-        Assert.Contains(diags, d => d.Id == "VER006");
+        Assert.Contains(diags, d => string.Equals(d.Id, "VER006", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -349,7 +349,7 @@ public class StringsTests
             """);
 
         var diags = await AnalyzerTestHarness.AnalyzeAsync(source, new VerifiableGatekeeperAnalyzer());
-        Assert.Contains(diags, d => d.Id == "VER006");
+        Assert.Contains(diags, d => string.Equals(d.Id, "VER006", StringComparison.Ordinal));
     }
 
     [Fact]

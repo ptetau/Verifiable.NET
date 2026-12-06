@@ -207,10 +207,10 @@ public class CallSoundnessTests
                 public static bool Twice(VBase b) { Spec.Ensures<bool>(r => r, "Same."); return b.Read == b.Read; }
             }
             """);
-        Assert.DoesNotContain(diags, d => d.Id == "VER102");
+        Assert.DoesNotContain(diags, d => string.Equals(d.Id, "VER102", StringComparison.Ordinal));
         foreach (var method in new[] { "C.Read", "C.Twice" })
         {
-            Assert.Contains(diags, d => d.Id == "VER101" && Msg(d).Contains(method, System.StringComparison.Ordinal) &&
+            Assert.Contains(diags, d => string.Equals(d.Id, "VER101", StringComparison.Ordinal) && Msg(d).Contains(method, System.StringComparison.Ordinal) &&
                                         Msg(d).Contains("Virtual property read of 'VBase.Read'", System.StringComparison.Ordinal));
         }
     }

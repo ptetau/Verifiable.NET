@@ -197,7 +197,7 @@ internal sealed partial class CfgSsaLowerer
             return true;
         }
 
-        if (Verifiable.Shared.CheckedCodeRules.FrameworkName(outType.OriginalDefinition) == "System.Guid")
+        if (string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(outType.OriginalDefinition), "System.Guid", StringComparison.Ordinal))
         {
             defaultTerm = "0";
             isGuid = true;
@@ -248,7 +248,7 @@ internal sealed partial class CfgSsaLowerer
             return false;
         }
 
-        var isGuid = Verifiable.Shared.CheckedCodeRules.FrameworkName(outType.OriginalDefinition) == "System.Guid";
+        var isGuid = string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(outType.OriginalDefinition), "System.Guid", StringComparison.Ordinal);
         var cal = CalendarArithmetic.Classify(outType);
         if (outType.SpecialType != SpecialType.System_Decimal && !isGuid && cal == CalendarTypeKind.None)
         {
@@ -266,17 +266,15 @@ internal sealed partial class CfgSsaLowerer
         {
             // The gate admits only NumberStyles.Number (the default) and NumberStyles.Integer.
             var allowPoint = true;
-            foreach (var arg in inv.Arguments)
+            foreach (var arg in inv.Arguments.Where(a =>
+                         string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(a.Parameter?.Type), "System.Globalization.NumberStyles", StringComparison.Ordinal)))
             {
-                if (Verifiable.Shared.CheckedCodeRules.FrameworkName(arg.Parameter?.Type) == "System.Globalization.NumberStyles")
+                if (!TryGetConstantInt(arg.Value, out var styleInt) || styleInt is not ((int)NumberStyles.Number or (int)NumberStyles.Integer))
                 {
-                    if (!TryGetConstantInt(arg.Value, out var styleInt) || styleInt is not ((int)NumberStyles.Number or (int)NumberStyles.Integer))
-                    {
-                        return false;
-                    }
-
-                    allowPoint = styleInt == (int)NumberStyles.Number;
+                    return false;
                 }
+
+                allowPoint = styleInt == (int)NumberStyles.Number;
             }
 
             fold = InvariantText.FoldDecimal(text, allowPoint, out var decValue);

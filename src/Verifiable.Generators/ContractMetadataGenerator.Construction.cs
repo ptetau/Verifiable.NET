@@ -279,7 +279,7 @@ public sealed partial class ContractMetadataGenerator
     private static bool PartialPartUsesFieldKeyword(IPropertySymbol prop) =>
         prop.ContainingType.DeclaringSyntaxReferences
             .SelectMany(r => r.GetSyntax() is TypeDeclarationSyntax t ? t.Members.OfType<PropertyDeclarationSyntax>() : Enumerable.Empty<PropertyDeclarationSyntax>())
-            .Any(pd => pd.Identifier.ValueText == prop.Name && pd.Modifiers.Any(m => m.IsKind(SyntaxKind.PartialKeyword)) && UsesFieldKeyword(pd));
+            .Any(pd => string.Equals(pd.Identifier.ValueText, prop.Name, StringComparison.Ordinal) && pd.Modifiers.Any(m => m.IsKind(SyntaxKind.PartialKeyword)) && UsesFieldKeyword(pd));
 
     private static bool UsesFieldKeyword(PropertyDeclarationSyntax pd) =>
         pd.DescendantTokens().Any(t => t.ValueText == "field");
@@ -622,7 +622,7 @@ public sealed partial class ContractMetadataGenerator
             return true;
         }
 
-        if (Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(callee.ContainingType) == "Verifiable.Contracts.Spec")
+        if (string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(callee.ContainingType), "Verifiable.Contracts.Spec", StringComparison.Ordinal))
         {
             return true;
         }

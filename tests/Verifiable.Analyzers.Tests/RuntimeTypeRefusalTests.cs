@@ -26,7 +26,8 @@ public class RuntimeTypeRefusalTests
         (await AnalyzerTestHarness.AnalyzeAsync(source, new VerifiableSmtAnalyzer(), new VerifiableGatekeeperAnalyzer())).ToArray();
 
     // The explanation is wrapped at 80 columns; a phrase may span a line break.
-    private static string Msg(Diagnostic d) => System.Text.RegularExpressions.Regex.Replace(d.GetMessage(), @"\s+", " ");
+    private static string Msg(Diagnostic d) =>
+        string.Join(' ', d.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
     private static string Show(Diagnostic[] diags) =>
         string.Join("\n", diags.Where(d => d.Id.StartsWith("VER", StringComparison.Ordinal)).Select(d => $"{d.Id} {d.Severity}: {Msg(d)}"));

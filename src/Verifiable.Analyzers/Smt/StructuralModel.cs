@@ -220,9 +220,9 @@ internal sealed class StructuralModel
     /// <summary>
     /// Why a value of <paramref name="type"/>, compared with <c>Equals</c> (or hashed with <c>GetHashCode</c>), may run
     /// code that was never checked, or null when it cannot (#250). The call is virtual: it runs the members of the value's
-    /// runtime type, and for <c>object</c>, <c>ValueType</c>, <c>Enum</c>, <c>dynamic</c>, an interface or a class that
+    /// runtime type, and for <see langword="object"/>, <c>ValueType</c>, <c>Enum</c>, <see langword="dynamic"/>, an interface or a class that
     /// is not sealed that may be any type of any assembly, whatever the static type says. A sealed class whose base class
-    /// (not <c>object</c>, and not .NET's) declares its own <c>Equals</c> runs that one. A record class that is not
+    /// (not <see langword="object"/>, and not .NET's) declares its own <c>Equals</c> runs that one. A record class that is not
     /// sealed is refused by <see cref="UnsealedRecordEqualityReason"/>.
     /// </summary>
     internal static string? RuntimeTypeEqualsReason(ITypeSymbol type)
@@ -662,7 +662,7 @@ internal sealed class StructuralModel
 
         foreach (var iface in type.AllInterfaces)
         {
-            if (Verifiable.Shared.CheckedCodeRules.FrameworkName(iface.OriginalDefinition) != "System.IEquatable<T>")
+            if (!string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(iface.OriginalDefinition), "System.IEquatable<T>", StringComparison.Ordinal))
             {
                 continue;
             }
@@ -682,8 +682,7 @@ internal sealed class StructuralModel
         return found;
     }
 
-    private static bool IsEquatableEquals(IMethodSymbol m) =>
-        m.Name == "Equals" && Verifiable.Shared.CheckedCodeRules.FrameworkName(m.ContainingType?.OriginalDefinition) == "System.IEquatable<T>";
+    private static bool IsEquatableEquals(IMethodSymbol m) => string.Equals(m.Name, "Equals", StringComparison.Ordinal) && string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(m.ContainingType?.OriginalDefinition), "System.IEquatable<T>", StringComparison.Ordinal);
 
     /// <summary>
     /// Why the equality of <paramref name="named"/> runs an <c>IEquatable&lt;T&gt;.Equals</c> written by hand that is not the

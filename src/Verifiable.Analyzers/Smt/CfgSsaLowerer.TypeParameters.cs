@@ -234,7 +234,7 @@ internal sealed partial class CfgSsaLowerer
                     switch (op)
                     {
                         case IInvocationOperation { TargetMethod: { Name: "Equals", ContainingType: { TypeArguments.Length: 1 } comparer } }
-                            when Verifiable.Shared.CheckedCodeRules.FrameworkName(comparer.OriginalDefinition) == "System.Collections.Generic.EqualityComparer<T>":
+                            when string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(comparer.OriginalDefinition), "System.Collections.Generic.EqualityComparer<T>", StringComparison.Ordinal):
                             AddMentioned(comparer.TypeArguments[0], direct);
                             break;
                         case IInvocationOperation { TargetMethod.Name: "Equals", Instance.Type: ITypeParameterSymbol receiver }:

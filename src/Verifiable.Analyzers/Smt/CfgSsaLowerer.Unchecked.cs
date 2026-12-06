@@ -141,12 +141,7 @@ internal sealed partial class CfgSsaLowerer
     private static string? UncheckedCodeReason(Compilation compilation, IMethodSymbol member, HashSet<IMethodSymbol> visiting)
     {
         var method = (member.ReducedFrom ?? member).OriginalDefinition;
-        if (method.ContainingType is not { } type ||
-            method.MethodKind is MethodKind.BuiltinOperator or MethodKind.DelegateInvoke ||
-            CheckedCodeRules.IsFramework(method) ||
-            CheckedCodeRules.IsContractsAssembly(compilation, method.ContainingAssembly) ||
-            type.TypeKind is TypeKind.Enum or TypeKind.Delegate ||
-            VerifiableSymbolHelpers.HasAttribute(method, VerifiableSymbolHelpers.PureAxiomAttr))
+        if (method.ContainingType is not { } type || NeedsNoCheck(compilation, method, type))
         {
             return null;
         }
@@ -171,6 +166,22 @@ internal sealed partial class CfgSsaLowerer
     }
 
     /// <summary>
+    /// A member that has no code (a built-in operator, a delegate's Invoke, a member of an enum or a delegate), or that is
+    /// relied on without a check: of .NET or of <c>Verifiable.Contracts</c> (by assembly identity), or a <c>[PureAxiom]</c>.
+    /// </summary>
+    private static bool NeedsNoCheck(Compilation compilation, IMethodSymbol method, INamedTypeSymbol type)
+    {
+        if (method.MethodKind is MethodKind.BuiltinOperator or MethodKind.DelegateInvoke || type.TypeKind is TypeKind.Enum or TypeKind.Delegate)
+        {
+            return true;
+        }
+
+        return CheckedCodeRules.IsFramework(method) ||
+            CheckedCodeRules.IsContractsAssembly(compilation, method.ContainingAssembly) ||
+            VerifiableSymbolHelpers.HasAttribute(method, VerifiableSymbolHelpers.PureAxiomAttr);
+    }
+
+    /// <summary>
     /// For a member of this compilation that the compiler wrote and that runs code (a record's <c>ToString</c>,
     /// <c>PrintMembers</c>, <c>GetHashCode</c>, <c>Equals</c>, <c>Deconstruct</c>, clone): why it cannot be relied on, when a
     /// member it calls cannot be, or when what it calls cannot be named. Null for any other member: one written in source
@@ -192,25 +203,7 @@ internal sealed partial class CfgSsaLowerer
 
         foreach (var callee in callees)
         {
-            var calleeMethod = callee.OriginalDefinition;
-            string? reason;
-            if (CrossAssemblyContractCache.IsForeign(compilation, calleeMethod) ||
-                calleeMethod.IsImplicitlyDeclared ||
-                CheckedCodeRules.IsFramework(calleeMethod) ||
-                VerifiableSymbolHelpers.HasAttribute(calleeMethod, VerifiableSymbolHelpers.PureAxiomAttr))
-            {
-                reason = UncheckedCodeReason(compilation, calleeMethod, visiting);
-            }
-            else
-            {
-                reason = CheckedCodeRules.IsTrivialCompilerWritten(calleeMethod) ||
-                         !calleeMethod.IsAbstract && VerifiableSymbolHelpers.GetScope(calleeMethod) == VerificationScope.Verifiable &&
-                         !VerifiableSymbolHelpers.IsExemptGeneratedCode(calleeMethod)
-                    ? null
-                    : $"'{calleeMethod.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)}' is not [Verifiable] code, so it was not checked";
-            }
-
-            if (reason is not null)
+            if (CalleeReason(compilation, callee.OriginalDefinition, visiting) is { } reason)
             {
                 return $"{shown} calls {callee.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)}, which cannot be relied on (#250): {reason}";
             }
@@ -218,4 +211,27 @@ internal sealed partial class CfgSsaLowerer
 
         return null;
     }
+
+    /// <summary>
+    /// Why <paramref name="callee"/>, called by a member the compiler wrote, cannot be relied on, or null when it can. A
+    /// member written in source in this compilation is relied on when it is checked here: <c>[Verifiable]</c> with code.
+    /// </summary>
+    private static string? CalleeReason(Compilation compilation, IMethodSymbol callee, HashSet<IMethodSymbol> visiting)
+    {
+        if (CrossAssemblyContractCache.IsForeign(compilation, callee) ||
+            callee.IsImplicitlyDeclared ||
+            CheckedCodeRules.IsFramework(callee) ||
+            VerifiableSymbolHelpers.HasAttribute(callee, VerifiableSymbolHelpers.PureAxiomAttr))
+        {
+            return UncheckedCodeReason(compilation, callee, visiting);
+        }
+
+        return IsCheckedHere(callee)
+            ? null
+            : $"'{callee.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)}' is not [Verifiable] code, so it was not checked";
+    }
+
+    private static bool IsCheckedHere(IMethodSymbol method) =>
+        CheckedCodeRules.IsTrivialCompilerWritten(method) ||
+        !method.IsAbstract && VerifiableSymbolHelpers.GetScope(method) == VerificationScope.Verifiable && !VerifiableSymbolHelpers.IsExemptGeneratedCode(method);
 }

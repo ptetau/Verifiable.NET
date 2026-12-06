@@ -743,7 +743,7 @@ internal sealed partial class CfgSsaLowerer
             }
 
             if (op is IInvocationOperation inv &&
-                Verifiable.Shared.CheckedCodeRules.ContractsName(inv.TargetMethod.ContainingType) == VerifiableSymbolHelpers.SpecTypeName)
+                string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(inv.TargetMethod.ContainingType), VerifiableSymbolHelpers.SpecTypeName, StringComparison.Ordinal))
             {
                 var loc = inv.Syntax.GetLocation();
                 var text = inv.Syntax.ToString();
@@ -1595,7 +1595,7 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private void VerifyVoidExit(string gamma, BlockEnv env)
     {
-        if (_checkVoidExit && _queryAssertOp is null) VerifyNonNullExit(null, gamma, VoidExitLocation(), env);
+        if (_checkVoidExit && _queryAssertOp is null) VerifyNonNullExit(retTerm: null, gamma, VoidExitLocation(), env);
         if (!_checkVoidExit || _queryAssertOp is not null || _currentSpecs.Ensures.Count == 0) return;
 
         var loc = VoidExitLocation();
@@ -1700,9 +1700,9 @@ internal sealed partial class CfgSsaLowerer
 
     /// <summary>
     /// A goal that what the method gives back is not null where its type says so: the returned value when the return
-    /// type is a non-nullable reference type, and each <c>out</c> or <c>ref</c> parameter of one (#250). Every caller
+    /// type is a non-nullable reference type, and each <see langword="out"/> or <see langword="ref"/> parameter of one (#250). Every caller
     /// assumes it (<see cref="EmitTypeAssumptions"/>), so nothing must rely on it unproved: a `null!`, a nullable
-    /// local returned with only a warning, or <c>default</c> would otherwise reach a caller that is proved not to throw.
+    /// local returned with only a warning, or <see langword="default"/> would otherwise reach a caller that is proved not to throw.
     /// </summary>
     private void VerifyNonNullExit(SmtTypedTerm? retTerm, string gamma, Location loc, BlockEnv env)
     {
@@ -1711,55 +1711,57 @@ internal sealed partial class CfgSsaLowerer
             return;
         }
 
-        if (retTerm is not null && IsAnnotatedNonNullReference(_method.ReturnType) &&
-            _types.TryGetNullTerm(retTerm.Type, out var retNull))
+        if (retTerm is not null)
         {
-            AddObligation(
-                "Postcondition",
-                $"non-null return of '{_method.Name}'",
-                loc,
-                gamma,
-                $"(not (= {retTerm.Term} {retNull}))",
-                $"The return type '{_method.ReturnType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}' is not nullable, and every caller relies on that. Return a value that is not null on every path, or make the return type nullable.",
-                resultSmtTerm: retTerm.Term);
-        }
-        else if (retTerm is not null && IsUnmodelledNonNullReference(_method.ReturnType) && MayGiveNull(loc))
-        {
-            AddObligation(
-                "Postcondition",
-                $"non-null return of '{_method.Name}'",
-                loc,
-                gamma,
-                $"(not (= {retTerm.Term} {GetOrDeclareNullRefTerm(retTerm.Type)}))",
-                $"The return type '{_method.ReturnType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}' is not nullable, and every caller relies on that. Return a value that is not null on every path, or make the return type nullable.",
-                resultSmtTerm: retTerm.Term);
+            VerifyNonNullReturn(retTerm, gamma, loc);
         }
 
-        foreach (var parameter in _method.Parameters)
+        foreach (var parameter in _method.Parameters.Where(p => p.RefKind is RefKind.Out or RefKind.Ref))
         {
-            if (parameter.RefKind is RefKind.Out or RefKind.Ref && IsUnmodelledNonNullReference(parameter.Type) &&
-                env.Vars.TryGetValue(parameter, out var collection) && MethodMayGiveNull())
-            {
-                AddObligation(
-                    "Postcondition",
-                    $"non-null {(parameter.RefKind == RefKind.Out ? "out" : "ref")} parameter '{parameter.Name}' of '{_method.Name}'",
-                    loc,
-                    gamma,
-                    $"(not (= {collection.Term} {GetOrDeclareNullRefTerm(collection.Type)}))",
-                    $"The type of '{parameter.Name}' is not nullable, and every caller relies on that. Set it to a value that is not null on every path, or make its type nullable.");
-            }
+            VerifyNonNullParameter(parameter, gamma, loc, env);
+        }
+    }
 
-            if (parameter.RefKind is RefKind.Out or RefKind.Ref && IsAnnotatedNonNullReference(parameter.Type) &&
-                env.Vars.TryGetValue(parameter, out var value) && _types.TryGetNullTerm(value.Type, out var outNull))
-            {
-                AddObligation(
-                    "Postcondition",
-                    $"non-null {(parameter.RefKind == RefKind.Out ? "out" : "ref")} parameter '{parameter.Name}' of '{_method.Name}'",
-                    loc,
-                    gamma,
-                    $"(not (= {value.Term} {outNull}))",
-                    $"The type of '{parameter.Name}' is not nullable, and every caller relies on that. Set it to a value that is not null on every path, or make its type nullable.");
-            }
+    /// <summary>The goal of <see cref="VerifyNonNullExit"/> for the returned value <paramref name="retTerm"/>.</summary>
+    private void VerifyNonNullReturn(SmtTypedTerm retTerm, string gamma, Location loc)
+    {
+        string nullTerm;
+        if (IsAnnotatedNonNullReference(_method.ReturnType) && _types.TryGetNullTerm(retTerm.Type, out var retNull))
+        {
+            nullTerm = retNull;
+        }
+        else if (IsUnmodelledNonNullReference(_method.ReturnType) && MayGiveNull(loc))
+        {
+            nullTerm = GetOrDeclareNullRefTerm(retTerm.Type);
+        }
+        else
+        {
+            return;
+        }
+
+        AddObligation(
+            "Postcondition",
+            $"non-null return of '{_method.Name}'",
+            loc,
+            gamma,
+            $"(not (= {retTerm.Term} {nullTerm}))",
+            $"The return type '{_method.ReturnType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}' is not nullable, and every caller relies on that. Return a value that is not null on every path, or make the return type nullable.",
+            resultSmtTerm: retTerm.Term);
+    }
+
+    /// <summary>The goals of <see cref="VerifyNonNullExit"/> for the <see langword="out"/> or <see langword="ref"/> parameter <paramref name="parameter"/>.</summary>
+    private void VerifyNonNullParameter(IParameterSymbol parameter, string gamma, Location loc, BlockEnv env)
+    {
+        var name = $"non-null {(parameter.RefKind == RefKind.Out ? "out" : "ref")} parameter '{parameter.Name}' of '{_method.Name}'";
+        var message = $"The type of '{parameter.Name}' is not nullable, and every caller relies on that. Set it to a value that is not null on every path, or make its type nullable.";
+        if (IsUnmodelledNonNullReference(parameter.Type) && env.Vars.TryGetValue(parameter, out var collection) && MethodMayGiveNull())
+        {
+            AddObligation("Postcondition", name, loc, gamma, $"(not (= {collection.Term} {GetOrDeclareNullRefTerm(collection.Type)}))", message);
+        }
+
+        if (IsAnnotatedNonNullReference(parameter.Type) && env.Vars.TryGetValue(parameter, out var value) && _types.TryGetNullTerm(value.Type, out var outNull))
+        {
+            AddObligation("Postcondition", name, loc, gamma, $"(not (= {value.Term} {outNull}))", message);
         }
     }
 
@@ -1776,7 +1778,7 @@ internal sealed partial class CfgSsaLowerer
     /// <summary>
     /// Whether the returned expression at <paramref name="loc"/> can be null although its type says it is not: C#'s
     /// null-state analysis says it may be null (a warning only), or it silences that analysis (<c>!</c>) or holds a
-    /// <c>null</c> or <c>default</c> (#250).
+    /// <see langword="null"/> or <see langword="default"/> (#250).
     /// </summary>
     private bool MayGiveNull(Location loc)
     {
@@ -1795,14 +1797,14 @@ internal sealed partial class CfgSsaLowerer
                _compilation.GetSemanticModel(tree).GetTypeInfo(expression).Nullability.FlowState == NullableFlowState.MaybeNull;
     }
 
-    /// <summary>Whether the method's code holds anything that can give null where a type says it cannot (<see cref="MayGiveNull"/>), for its <c>out</c> and <c>ref</c> parameters.</summary>
+    /// <summary>Whether the method's code holds anything that can give null where a type says it cannot (<see cref="MayGiveNull"/>), for its <see langword="out"/> and <see langword="ref"/> parameters.</summary>
     private bool MethodMayGiveNull() =>
         _method.DeclaringSyntaxReferences.Any(r => r.GetSyntax().DescendantNodes().Any(IsNullSource) ||
             r.GetSyntax().DescendantNodes().OfType<AssignmentExpressionSyntax>().Any(a =>
                 _compilation.ContainsSyntaxTree(a.SyntaxTree) &&
                 _compilation.GetSemanticModel(a.SyntaxTree).GetTypeInfo(a.Right).Nullability.FlowState == NullableFlowState.MaybeNull));
 
-    /// <summary>A <c>!</c>, or a <c>null</c> or <c>default</c> that is a value (not one that a test compares with: <c>x is null</c>, <c>x == null</c>).</summary>
+    /// <summary>A <c>!</c>, or a <see langword="null"/> or <see langword="default"/> that is a value (not one that a test compares with: <c>x is null</c>, <c>x == null</c>).</summary>
     private static bool IsNullSource(SyntaxNode node) =>
         node.IsKind(SyntaxKind.SuppressNullableWarningExpression) ||
         node.Kind() is SyntaxKind.NullLiteralExpression or SyntaxKind.DefaultLiteralExpression or SyntaxKind.DefaultExpression &&
@@ -1811,7 +1813,7 @@ internal sealed partial class CfgSsaLowerer
     private void EmitReturnInvariantObligations(SmtTypedTerm retTerm, string gamma, Location retLoc)
     {
         if (retTerm.Type is INamedTypeSymbol named &&
-            Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(named) == "Verifiable.Contracts.Result<T, TError>" &&
+            string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(named), "Verifiable.Contracts.Result<T, TError>", StringComparison.Ordinal) &&
             _types.TryGetComposite(named, out var resComp))
         {
             var isSuccessField = resComp!.Fields.First(f => f.Name == "IsSuccess");
@@ -3542,7 +3544,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 return FormatConstantScalarValue(field.ConstantValue, field.Type);
             }
-            if (Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(field.ContainingType) == "Verifiable.Contracts.Unit" && field.Name == "Value")
+            if (string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(field.ContainingType), "Verifiable.Contracts.Unit", StringComparison.Ordinal) && string.Equals(field.Name, "Value", StringComparison.Ordinal))
             {
                 return new SmtTypedTerm(_types.GetDefaultTerm(field.Type), field.Type);
             }
@@ -4232,7 +4234,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         // 0. Spec.* intrinsics
-        if (Verifiable.Shared.CheckedCodeRules.ContractsName(containing) == VerifiableSymbolHelpers.SpecTypeName)
+        if (string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(containing), VerifiableSymbolHelpers.SpecTypeName, StringComparison.Ordinal))
         {
             if (SpecArgumentStateChange(OriginalOperation(inv)) is { } specEffect)
             {
@@ -4419,7 +4421,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         // 2. Result<T, TError>.Ok(v) / Fail(e)
-        if (containing is not null && Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(containing) == "Verifiable.Contracts.Result<T, TError>" &&
+        if (containing is not null && string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(containing), "Verifiable.Contracts.Result<T, TError>", StringComparison.Ordinal) &&
             _types.TryGetComposite(containing, out var resComp))
         {
             var tArg = containing.TypeArguments[0];
@@ -5065,7 +5067,7 @@ internal sealed partial class CfgSsaLowerer
                 {
                     return true;
                 }
-                return Verifiable.Shared.CheckedCodeRules.ContractsName(inv.TargetMethod.ContainingType) == VerifiableSymbolHelpers.SpecTypeName && inv.TargetMethod.Name is "ForAll" or "Exists" or "Sum";
+                return string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(inv.TargetMethod.ContainingType), VerifiableSymbolHelpers.SpecTypeName, StringComparison.Ordinal) && inv.TargetMethod.Name is "ForAll" or "Exists" or "Sum";
             }
             if (cur is not (IDelegateCreationOperation or IConversionOperation))
             {
@@ -5403,7 +5405,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         if (value.Type is INamedTypeSymbol resNamed &&
-            Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(resNamed) == "Verifiable.Contracts.Result<T, TError>" &&
+            string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(resNamed), "Verifiable.Contracts.Result<T, TError>", StringComparison.Ordinal) &&
             _types.TryGetComposite(resNamed, out var resComp))
         {
             var isSuccess = $"({resComp!.Fields.First(f => f.Name == "IsSuccess").AccessorName} {value.Term})";
@@ -6352,8 +6354,8 @@ internal sealed partial class CfgSsaLowerer
     {
         result = default!;
         var method = inv.TargetMethod;
-        if (Verifiable.Shared.CheckedCodeRules.FrameworkName(method.ContainingType?.OriginalDefinition) != "System.Text.RegularExpressions.Regex" ||
-            method.Name != "IsMatch")
+        if (!string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(method.ContainingType?.OriginalDefinition), "System.Text.RegularExpressions.Regex", StringComparison.Ordinal) ||
+            !string.Equals(method.Name, "IsMatch", StringComparison.Ordinal))
         {
             return false;
         }
@@ -6467,7 +6469,7 @@ internal sealed partial class CfgSsaLowerer
                 var model = _compilation.GetSemanticModel(syn.SyntaxTree);
                 if (syn is VariableDeclaratorSyntax { Initializer.Value: { } initExpr } &&
                     model.GetOperation(initExpr) is IObjectCreationOperation obj &&
-                    Verifiable.Shared.CheckedCodeRules.FrameworkName(obj.Type?.OriginalDefinition) == "System.Text.RegularExpressions.Regex" &&
+                    string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(obj.Type?.OriginalDefinition), "System.Text.RegularExpressions.Regex", StringComparison.Ordinal) &&
                     obj.Arguments.Length is 1 or 2)
                 {
                     var pat = ExtractConstantStringArg(ArgumentFor(obj.Arguments, 0).Value);

@@ -135,8 +135,8 @@ internal sealed class ContractExpressionCanonicalizer : CSharpSyntaxRewriter
         }
 
         // Rewrite Spec.Result<T>() -> __verifiable_result
-        if (Verifiable.Shared.CheckedCodeRules.ContractsName(symbol.ContainingType) == "Verifiable.Contracts.Spec" &&
-            symbol.Name == "Result")
+        if (string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(symbol.ContainingType), "Verifiable.Contracts.Spec", StringComparison.Ordinal) &&
+            string.Equals(symbol.Name, "Result", StringComparison.Ordinal))
         {
             return SyntaxFactory.IdentifierName(ResultPlaceholder).WithTriviaFrom(node);
         }
@@ -145,7 +145,7 @@ internal sealed class ContractExpressionCanonicalizer : CSharpSyntaxRewriter
         // into static global::System.Text.RegularExpressions.Regex.IsMatch(input, pattern, options)
         if (symbol.Name == "IsMatch" &&
             !symbol.IsStatic &&
-            Verifiable.Shared.CheckedCodeRules.FrameworkName(symbol.ContainingType) == "System.Text.RegularExpressions.Regex" &&
+            string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(symbol.ContainingType), "System.Text.RegularExpressions.Regex", StringComparison.Ordinal) &&
             node.Expression is MemberAccessExpressionSyntax regexMa &&
             TryExtractRegexConstant(regexMa.Expression, out var regexPattern, out var regexOptions) &&
             node.ArgumentList.Arguments.Count == 1)

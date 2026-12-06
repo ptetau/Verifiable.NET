@@ -272,12 +272,12 @@ internal static class OneAnswerCheck
     /// </summary>
     private static string Same(ITypeSymbol returnType) =>
         returnType is INamedTypeSymbol named &&
-        Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(named) == "Verifiable.Contracts.Result<T, TError>"
+        string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(named), "Verifiable.Contracts.Result<T, TError>", StringComparison.Ordinal)
             ? $"{R1}.IsSuccess == {R2}.IsSuccess && ({R1}.IsSuccess ? {R1}.Value == {R2}.Value : {R1}.Error == {R2}.Error)"
             : $"{R1} == {R2}";
 
     private static string? ImmutableDefinition(ITypeSymbol type) =>
-        type is INamedTypeSymbol { IsGenericType: true } named && Verifiable.Shared.CheckedCodeRules.FrameworkNamespace(named) == "System.Collections.Immutable"
+        type is INamedTypeSymbol { IsGenericType: true } named && string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkNamespace(named), "System.Collections.Immutable", StringComparison.Ordinal)
             ? named.OriginalDefinition.ToDisplayString()
             : null;
 

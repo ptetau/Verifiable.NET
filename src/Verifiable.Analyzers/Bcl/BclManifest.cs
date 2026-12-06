@@ -368,9 +368,16 @@ internal static partial class BclManifest
     /// The key of <c>new S()</c> of a struct that has no parameterless constructor symbol (<c>IObjectCreationOperation.Constructor</c>
     /// is null): the same ID a declared constructor would have, <c>M:System.DateOnly.#ctor</c>.
     /// </summary>
-    internal static string? KeyOfDefaultConstruction(INamedTypeSymbol type) =>
-        !Verifiable.Shared.CheckedCodeRules.IsFramework(type) ? null :
-        type.OriginalDefinition.GetDocumentationCommentId() is { Length: > 2 } id ? "M:" + id.Substring(2) + ".#ctor" : null;
+    internal static string? KeyOfDefaultConstruction(INamedTypeSymbol type)
+    {
+        // Only .NET's structs are in the manifest (#250).
+        if (!Verifiable.Shared.CheckedCodeRules.IsFramework(type))
+        {
+            return null;
+        }
+
+        return type.OriginalDefinition.GetDocumentationCommentId() is { Length: > 2 } id ? "M:" + id.Substring(2) + ".#ctor" : null;
+    }
 
     private static BclEntry[] BuildEntries() => Areas().SelectMany(a => a).ToArray();
 

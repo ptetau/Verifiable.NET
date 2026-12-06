@@ -223,23 +223,9 @@ public sealed class MapToGenerator : IIncrementalGenerator
             var nsPrefix = string.IsNullOrEmpty(targetNs) ? string.Empty : targetNs + ".";
             var paramDocId = FormatDocIdType(item.SourceType);
             var memberId = $"M:{nsPrefix}{mappingsClassName}.{methodName}({paramDocId})";
-            sb.Append("[assembly: global::Verifiable.Contracts.VerifiableContractMetadata(")
-                .Append(TypeRefHelper.EscapeStringLiteral(memberId))
-                .Append(", \"Body\", ")
-                .Append(TypeRefHelper.EscapeStringLiteral(projectionExpr!))
-                .AppendLine(")]");
-            AppendRequiresMetadata(sb, memberId, sourceRequires);
-            if (RunsOnlyCheckedCode(item.Compilation, item.TargetType, touched))
-            {
-                AppendCheckedMetadata(sb, memberId);
-            }
-
-            // The mappings class is all generated (unless the project declares a part of it), so its static
-            // initialization runs no code but this.
-            if (item.Compilation.GetTypeByMetadataName(nsPrefix + mappingsClassName) is null)
-            {
-                AppendCheckedMetadata(sb, $"T:{nsPrefix}{mappingsClassName}");
-            }
+            AppendTypeMappingMetadata(
+                sb, item.Compilation, nsPrefix + mappingsClassName, memberId, projectionExpr!, sourceRequires,
+                RunsOnlyCheckedCode(item.Compilation, item.TargetType, touched));
         }
 
         sb.AppendLine();
@@ -412,7 +398,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
         out string? errorReason,
         out string? fixHint)
     {
-        touched = new List<IMethodSymbol>();
+        touched = [];
         projectionExpr = null;
         sourceRequires = new List<string>();
         errorReason = null;
@@ -607,6 +593,32 @@ public sealed class MapToGenerator : IIncrementalGenerator
     private const string NonDefaultRequiresBecause =
         "A [NonDefault] target member cannot receive default(ImmutableArray).";
 
+    /// <summary>
+    /// The metadata of the extension method <paramref name="memberId"/> of the mappings class <paramref name="mappingsClass"/>:
+    /// its body, its preconditions, and its <c>Checked</c> entry when <paramref name="runsOnlyCheckedCode"/>.
+    /// </summary>
+    private static void AppendTypeMappingMetadata(
+        StringBuilder sb, Compilation compilation, string mappingsClass, string memberId, string projectionExpr, List<string> sourceRequires, bool runsOnlyCheckedCode)
+    {
+        sb.Append("[assembly: global::Verifiable.Contracts.VerifiableContractMetadata(")
+            .Append(TypeRefHelper.EscapeStringLiteral(memberId))
+            .Append(", \"Body\", ")
+            .Append(TypeRefHelper.EscapeStringLiteral(projectionExpr))
+            .AppendLine(")]");
+        AppendRequiresMetadata(sb, memberId, sourceRequires);
+        if (runsOnlyCheckedCode)
+        {
+            AppendCheckedMetadata(sb, memberId);
+        }
+
+        // The mappings class is all generated (unless the project declares a part of it), so its static
+        // initialization runs no code but this.
+        if (compilation.GetTypeByMetadataName(mappingsClass) is null)
+        {
+            AppendCheckedMetadata(sb, $"T:{mappingsClass}");
+        }
+    }
+
     private static void AppendRequiresMetadata(StringBuilder sb, string memberId, List<string> sourceRequires)
     {
         foreach (var req in sourceRequires)
@@ -642,7 +654,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
         var context = new ContractMetadataGenerator.CheckContext(compilation.Assembly);
         return !context.HasHandWrittenMetadata &&
             ContractMetadataGenerator.IsStaticInitializationChecked(targetType, context) &&
-            touched.All(m => ContractMetadataGenerator.IsCheckedOrTrusted(m, context));
+            touched.TrueForAll(m => ContractMetadataGenerator.IsCheckedOrTrusted(m, context));
     }
 
     /// <summary>Notes the members reading <paramref name="source"/> as a <paramref name="targetType"/> runs: its getter and a user-defined conversion.</summary>
@@ -716,7 +728,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
                     _ => null
                 };
                 if (memberType is INamedTypeSymbol { IsGenericType: true } named &&
-                    Verifiable.Shared.CheckedCodeRules.FrameworkName(named) == "System.Collections.Immutable.ImmutableArray<T>" &&
+                    string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(named), "System.Collections.Immutable.ImmutableArray<T>", StringComparison.Ordinal) &&
                     HasNonDefaultAttribute(member))
                 {
                     return true;
@@ -731,7 +743,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
                     if (string.Equals(p.Name, memberName, StringComparison.OrdinalIgnoreCase) &&
                         HasNonDefaultAttribute(p) &&
                         p.Type is INamedTypeSymbol { IsGenericType: true } pt &&
-                        Verifiable.Shared.CheckedCodeRules.FrameworkName(pt) == "System.Collections.Immutable.ImmutableArray<T>")
+                        string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(pt), "System.Collections.Immutable.ImmutableArray<T>", StringComparison.Ordinal))
                     {
                         return true;
                     }
@@ -743,7 +755,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
     }
 
     private static bool HasNonDefaultAttribute(ISymbol symbol) =>
-        symbol.GetAttributes().Any(a => Verifiable.Shared.CheckedCodeRules.ContractsName(a.AttributeClass) == TypeRefHelper.NonDefaultAttributeMetadataName);
+        symbol.GetAttributes().Any(a => string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(a.AttributeClass), TypeRefHelper.NonDefaultAttributeMetadataName, StringComparison.Ordinal));
 
     private static Dictionary<string, SourceMember> CollectReadableSourceMembers(
         INamedTypeSymbol sourceType,

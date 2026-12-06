@@ -371,10 +371,10 @@ internal sealed class SmtTypeSystem
 
         // System.Index is one Int: a value from the start is itself (0 and up), and a value from the end, ^n, is ~n (-1 and below),
         // as the struct stores it. default(Index) is 0, the start. System.Range is its two indexes.
-        if (Verifiable.Shared.CheckedCodeRules.FrameworkName(type.OriginalDefinition) == "System.Index")
+        if (string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(type.OriginalDefinition), "System.Index", StringComparison.Ordinal))
             return Cache(type, "Int");
 
-        if (Verifiable.Shared.CheckedCodeRules.FrameworkName(type.OriginalDefinition) == "System.Range")
+        if (string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(type.OriginalDefinition), "System.Range", StringComparison.Ordinal))
         {
             if (!_declaredRange)
             {
@@ -789,9 +789,9 @@ internal sealed class SmtTypeSystem
         type is INamedTypeSymbol { IsGenericType: true, TypeArguments.Length: 1 } named &&
         Verifiable.Shared.CheckedCodeRules.FrameworkName(named.OriginalDefinition) is "System.ReadOnlySpan<T>" or "System.ReadOnlyMemory<T>";
 
-    public static bool IsIndexType(ITypeSymbol? type) => Verifiable.Shared.CheckedCodeRules.FrameworkName(type?.OriginalDefinition) == "System.Index";
+    public static bool IsIndexType(ITypeSymbol? type) => string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(type?.OriginalDefinition), "System.Index", StringComparison.Ordinal);
 
-    public static bool IsRangeType(ITypeSymbol? type) => Verifiable.Shared.CheckedCodeRules.FrameworkName(type?.OriginalDefinition) == "System.Range";
+    public static bool IsRangeType(ITypeSymbol? type) => string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(type?.OriginalDefinition), "System.Range", StringComparison.Ordinal);
 
     public bool TryGetSequenceInfo(ITypeSymbol type, out string sortName, out int id, out ITypeSymbol? elemType) =>
         TryGetSequenceInfo(type, out sortName, out id, out elemType, out _);
@@ -1048,17 +1048,9 @@ internal sealed class SmtTypeSystem
 
     public static string? GetInvariantDescription(ISymbol symbol)
     {
-        foreach (var attr in symbol.GetAttributes())
-        {
-            if (Verifiable.Shared.CheckedCodeRules.ContractsName(attr.AttributeClass) == VerifiableSymbolHelpers.InvariantAttr)
-            {
-                return attr.ConstructorArguments.Length >= 1
-                    ? attr.ConstructorArguments[0].Value as string
-                    : null;
-            }
-        }
-
-        return null;
+        var attr = symbol.GetAttributes().FirstOrDefault(a =>
+            string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(a.AttributeClass), VerifiableSymbolHelpers.InvariantAttr, StringComparison.Ordinal));
+        return attr is { ConstructorArguments.Length: >= 1 } ? attr.ConstructorArguments[0].Value as string : null;
     }
 
     public static IReadOnlyList<ISymbol> GetInvariantMembers(ITypeSymbol type)
@@ -1162,7 +1154,7 @@ internal sealed class SmtTypeSystem
 
         if (type is INamedTypeSymbol named)
         {
-            if (Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(named) == "Verifiable.Contracts.Result<T, TError>" &&
+            if (string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(named), "Verifiable.Contracts.Result<T, TError>", StringComparison.Ordinal) &&
                 named.TypeArguments.Length == 2)
             {
                 return HasAnyNonDefaultImmutableArray(named.TypeArguments[0], globalNonDefault, visited);

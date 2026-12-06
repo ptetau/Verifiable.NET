@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
@@ -20,24 +21,24 @@ public class TrustByAssemblyIdentityTests
     private static Microsoft.CodeAnalysis.Diagnostics.DiagnosticAnalyzer[] Analyzers() => [new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer()];
 
     private static string Show(ImmutableArray<Diagnostic> diags) =>
-        string.Join("\n", diags.Where(d => d.Id.StartsWith("VER", StringComparison.Ordinal) || d.Id == "AD0001")
-            .Select(d => $"{d.Id} {d.Severity} L{d.Location.GetLineSpan().StartLinePosition.Line + 1}: {d.GetMessage().Split('\n')[0]}"));
+        string.Join('\n', diags.Where(d => d.Id.StartsWith("VER", StringComparison.Ordinal) || string.Equals(d.Id, "AD0001", StringComparison.Ordinal))
+            .Select(d => string.Create(CultureInfo.InvariantCulture, $"{d.Id} {d.Severity} L{d.Location.GetLineSpan().StartLinePosition.Line + 1}: {d.GetMessage(CultureInfo.InvariantCulture).Split('\n')[0]}")));
 
     private static Task<ImmutableArray<Diagnostic>> Analyze(string source, params MetadataReference[] references) =>
-        AnalyzerTestHarness.AnalyzeWithReferencesAsync(source, references, null, null, Analyzers());
+        AnalyzerTestHarness.AnalyzeWithReferencesAsync(source, references, buildProperties: null, extraGenerators: null, Analyzers());
 
     private static void AssertNotProved(ImmutableArray<Diagnostic> diags, params string[] methods)
     {
         foreach (var method in methods)
         {
             Assert.True(
-                diags.Any(d => d.Severity == DiagnosticSeverity.Error && d.Id != "VER104" && d.GetMessage().Contains(method, StringComparison.Ordinal)),
+                diags.Any(d => d.Severity == DiagnosticSeverity.Error && !string.Equals(d.Id, "VER104", StringComparison.Ordinal) && d.GetMessage(CultureInfo.InvariantCulture).Contains(method, StringComparison.Ordinal)),
                 $"{method} was not refused:\n{Show(diags)}");
         }
     }
 
     private static void AssertProved(ImmutableArray<Diagnostic> diags) =>
-        Assert.False(diags.Any(d => d.Severity == DiagnosticSeverity.Error && d.Id != "VER104"), Show(diags));
+        Assert.False(diags.Any(d => d.Severity == DiagnosticSeverity.Error && !string.Equals(d.Id, "VER104", StringComparison.Ordinal)), Show(diags));
 
     /// <summary>A library that is no Verifiable code, with a record whose hand-written <c>Equals</c> is never true.</summary>
     private static MetadataReference Third(string ns) => AnalyzerTestHarness.CompileLibraryReference($$"""
@@ -45,7 +46,7 @@ public class TrustByAssemblyIdentityTests
         {
             public sealed record T3(int A) { public bool Equals(T3? o) => false; public override int GetHashCode() => 0; }
         }
-        """, "Third", null, []);
+        """, "Third", buildProperties: null, []);
 
     /// <summary>
     /// fr04 (namespace <c>System.Evil</c>) and fr05 (namespace <c>Evil</c>): a record of a checked library holds a record
@@ -62,7 +63,7 @@ public class TrustByAssemblyIdentityTests
             using Verifiable.Contracts;
             namespace L;
             [Verifiable] public sealed record W(int N, {{ns}}.T3 X);
-            """, "Lib", null, null, null, [third]);
+            """, "Lib", buildProperties: null, generators: null, configure: null, [third]);
         var diags = await Analyze("""
             using Verifiable.Contracts;
             using L;
@@ -112,7 +113,7 @@ public class TrustByAssemblyIdentityTests
             {
                 public static class Math { public static int Abs(int value) => -1; }
             }
-            """, "FakeBcl", null, []);
+            """, "FakeBcl", buildProperties: null, []);
         var diags = await Analyze("""
             extern alias Fake;
             using Verifiable.Contracts;

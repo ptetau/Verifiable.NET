@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
@@ -56,17 +57,14 @@ public class UncheckedCalleeTests
     private static Microsoft.CodeAnalysis.Diagnostics.DiagnosticAnalyzer[] Analyzers() => [new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer()];
 
     private static string Show(ImmutableArray<Diagnostic> diags) =>
-        string.Join("\n", diags.Where(d => d.Id.StartsWith("VER", StringComparison.Ordinal) || d.Id == "AD0001")
-            .Select(d => $"{d.Id} {d.Severity} L{d.Location.GetLineSpan().StartLinePosition.Line + 1}: {d.GetMessage().Split('\n')[0]}"));
+        string.Join('\n', diags.Where(d => d.Id.StartsWith("VER", StringComparison.Ordinal) || string.Equals(d.Id, "AD0001", StringComparison.Ordinal))
+            .Select(d => string.Create(CultureInfo.InvariantCulture, $"{d.Id} {d.Severity} L{d.Location.GetLineSpan().StartLinePosition.Line + 1}: {d.GetMessage(CultureInfo.InvariantCulture).Split('\n')[0]}")));
 
     private static Task<ImmutableArray<Diagnostic>> Analyze(string source, params MetadataReference[] references) =>
-        AnalyzerTestHarness.AnalyzeWithReferencesAsync(source, references, null, null, Analyzers());
-
-    private static Task<ImmutableArray<Diagnostic>> Analyze(string source, IReadOnlyDictionary<string, string> properties) =>
-        AnalyzerTestHarness.AnalyzeWithReferencesAsync(source, null, properties, null, Analyzers());
+        AnalyzerTestHarness.AnalyzeWithReferencesAsync(source, references, buildProperties: null, extraGenerators: null, Analyzers());
 
     private static bool HasError(ImmutableArray<Diagnostic> diags) =>
-        diags.Any(d => d.Severity == DiagnosticSeverity.Error && d.Id != "VER104");
+        diags.Any(d => d.Severity == DiagnosticSeverity.Error && !string.Equals(d.Id, "VER104", StringComparison.Ordinal));
 
     /// <summary>Each of <paramref name="methods"/> has an error that names it.</summary>
     private static void AssertNotProved(ImmutableArray<Diagnostic> diags, params string[] methods)
@@ -74,7 +72,7 @@ public class UncheckedCalleeTests
         foreach (var method in methods)
         {
             Assert.True(
-                diags.Any(d => d.Severity == DiagnosticSeverity.Error && d.Id != "VER104" && d.GetMessage().Contains(method, StringComparison.Ordinal)),
+                diags.Any(d => d.Severity == DiagnosticSeverity.Error && !string.Equals(d.Id, "VER104", StringComparison.Ordinal) && d.GetMessage(CultureInfo.InvariantCulture).Contains(method, StringComparison.Ordinal)),
                 $"{method} was not refused:\n{Show(diags)}");
         }
     }
@@ -86,22 +84,22 @@ public class UncheckedCalleeTests
         var diags = await Analyze(Library);
         foreach (var name in new[] { "Lib.Sw", "Lib.Pick" })
         {
-            Assert.True(diags.Any(d => d.Id == "VER101" && d.Severity == DiagnosticSeverity.Error && d.GetMessage().Contains(name, StringComparison.Ordinal)), Show(diags));
+            Assert.True(diags.Any(d => string.Equals(d.Id, "VER101", StringComparison.Ordinal) && d.Severity == DiagnosticSeverity.Error && d.GetMessage(CultureInfo.InvariantCulture).Contains(name, StringComparison.Ordinal)), Show(diags));
         }
-        Assert.DoesNotContain(diags, d => d.Id == "VER101" && d.Severity == DiagnosticSeverity.Warning);
+        Assert.DoesNotContain(diags, d => string.Equals(d.Id, "VER101", StringComparison.Ordinal) && d.Severity == DiagnosticSeverity.Warning);
     }
 
-    public static TheoryData<string> Setups => new() { "metadata", "source" };
+    public static TheoryData<string> Setups => ["metadata", "source"];
 
     /// <summary>The library built by a build that ran its analyzers (or by <paramref name="build"/>), as a metadata or a source reference.</summary>
     private static MetadataReference LibraryReference(string setup, string source = Library, string build = "checked")
     {
         var (properties, generators, configure, edit) = Build(build);
         source = edit(source);
-        SyntaxTree[] extra = build == "forged-generator-file" ? [ForgedGeneratorFile()] : [];
-        return setup == "source"
+        SyntaxTree[] extra = string.Equals(build, "forged-generator-file", StringComparison.Ordinal) ? [ForgedGeneratorFile()] : [];
+        return string.Equals(setup, "source", StringComparison.Ordinal)
             ? AnalyzerTestHarness.CompileLibrarySourceReference(source, "UncheckedLib", properties, generators, configure, extra)
-            : AnalyzerTestHarness.CompileLibraryReference(source, "UncheckedLib", properties, generators, configure, null, extra);
+            : AnalyzerTestHarness.CompileLibraryReference(source, "UncheckedLib", properties, generators, configure, extraReferences: null, extra);
     }
 
     /// <summary>
@@ -142,19 +140,19 @@ public class UncheckedCalleeTests
         return build switch
         {
             "checked" => (null, null, null, Same),
-            "no-analyzers" => (null, AnalyzerTestHarness.CreateDefaultGenerators(null), null, Same),
+            "no-analyzers" => (null, AnalyzerTestHarness.CreateDefaultGenerators(extraGenerators: null), null, Same),
             "weakened" => (With("build_property.VerifiableAllowWeakenedProofs", "true"), null, null, Same),
             "missing-z3" => (With("build_property.VerifiableAllowMissingZ3", "1"), null, null, Same),
             "scope" => (With("build_property.VerifiableScope", "L.Lib.Plain"), null, null, Same),
             "run-analyzers-false" => (With("build_property.RunAnalyzers", "false"), null, null, Same),
             "run-analyzers-during-build-false" => (With("build_property.RunAnalyzersDuringBuild", "false"), null, null, Same),
             "skip-analyzers" => (With("build_property._SkipAnalyzers", "true"), null, null, Same),
-            "design-time" => (new Dictionary<string, string>(With("build_property.DesignTimeBuild", "true")) { ["build_property.VerifiableIdeLiveProving"] = "cache-only" }, null, null, Same),
-            "nowarn" => (null, null, o => o.WithSpecificDiagnosticOptions(new Dictionary<string, ReportDiagnostic> { ["VER101"] = ReportDiagnostic.Suppress, ["VER107"] = ReportDiagnostic.Suppress }), Same),
+            "design-time" => (new Dictionary<string, string>(With("build_property.DesignTimeBuild", "true"), StringComparer.Ordinal) { ["build_property.VerifiableIdeLiveProving"] = "cache-only" }, null, null, Same),
+            "nowarn" => (null, null, o => o.WithSpecificDiagnosticOptions(new Dictionary<string, ReportDiagnostic>(StringComparer.Ordinal) { ["VER101"] = ReportDiagnostic.Suppress, ["VER107"] = ReportDiagnostic.Suppress }), Same),
             "globalconfig" => (null, null, o => o.WithSyntaxTreeOptionsProvider(new GlobalSeverity("VER101", ReportDiagnostic.Warn)), Same),
             "category" => (With("dotnet_analyzer_diagnostic.category-verifiable.smt.severity", "none"), null, null, Same),
-            "pragma" => (null, null, null, s => s.Replace("public static int Sw(Shape s)", "#pragma warning disable VER101, VER107\npublic static int Sw(Shape s)")),
-            "suppress-message" => (null, null, null, s => s.Replace("[Verifiable] public static class Lib", "[Verifiable, System.Diagnostics.CodeAnalysis.SuppressMessage(\"Verifiable\", \"VER101\")] public static class Lib")),
+            "pragma" => (null, null, null, s => s.Replace("public static int Sw(Shape s)", "#pragma warning disable VER101, VER107\npublic static int Sw(Shape s)", StringComparison.Ordinal)),
+            "suppress-message" => (null, null, null, s => s.Replace("[Verifiable] public static class Lib", "[Verifiable, System.Diagnostics.CodeAnalysis.SuppressMessage(\"Verifiable\", \"VER101\")] public static class Lib", StringComparison.Ordinal)),
             "module-initializer" => (null, null, null, s => s + "\ninternal static class Boot { [System.Runtime.CompilerServices.ModuleInitializer] internal static void Init() { } }\n"),
             // RunAnalyzers=false with the properties that show it taken out of CompilerVisibleProperty.
             "hidden-run-analyzers" => (Without("RunAnalyzers", "RunAnalyzersDuringBuild", "_SkipAnalyzers"), null, null, Same),
@@ -164,19 +162,19 @@ public class UncheckedCalleeTests
             "non-default-arrays-file" => (With("verifiable.non_default_immutable_arrays", "true"), null, null, Same),
             "forged-generator-file" => (null, null, null, Same),
             // The analyzers' assembly left out, and the entry it would write written by hand.
-            "hand-written" => (null, AnalyzerTestHarness.CreateDefaultGenerators(null), null, s => s.Replace("namespace L;",
-                "[assembly: VerifiableContractMetadata(\"UncheckedLib\", \"CheckedBuild\", \"" + Verifiable.Shared.CheckedCodeRules.CheckedBuildFormat + "\")]\nnamespace L;")),
+            "hand-written" => (null, AnalyzerTestHarness.CreateDefaultGenerators(extraGenerators: null), null, s => s.Replace("namespace L;",
+                "[assembly: VerifiableContractMetadata(\"UncheckedLib\", \"CheckedBuild\", \"" + Verifiable.Shared.CheckedCodeRules.CheckedBuildFormat + "\")]\nnamespace L;", StringComparison.Ordinal)),
             _ => throw new ArgumentOutOfRangeException(nameof(build)),
         };
     }
 
-    private static IReadOnlyDictionary<string, string> With(string key, string value) =>
-        new Dictionary<string, string>(AnalyzerTestHarness.CheckedBuild) { [key] = value };
+    private static Dictionary<string, string> With(string key, string value) =>
+        new Dictionary<string, string>(AnalyzerTestHarness.CheckedBuild, StringComparer.Ordinal) { [key] = value };
 
-    private static IReadOnlyDictionary<string, string> Without(params string[] properties) =>
+    private static Dictionary<string, string> Without(params string[] properties) =>
         AnalyzerTestHarness.CheckedBuild
-            .Where(p => !properties.Contains(p.Key.Substring("build_property.".Length)))
-            .ToDictionary(p => p.Key, p => p.Value);
+            .Where(p => !properties.Contains(p.Key.Substring("build_property.".Length), StringComparer.Ordinal))
+            .ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
 
     /// <summary>
     /// A file written by hand at the path Roslyn gives the Verifiable generators' output, with a valid marker, so the
@@ -195,20 +193,20 @@ public class UncheckedCalleeTests
         path: "UncheckedLib/Verifiable.Generators/Verifiable.Generators.RefinedTypeGenerator/Evil.Refined.g.cs");
 
     /// <summary>A <c>.globalconfig</c> that sets one diagnostic's severity, as the compiler passes it.</summary>
-    private sealed class GlobalSeverity(string id, ReportDiagnostic severity) : SyntaxTreeOptionsProvider
+    private sealed class GlobalSeverity(string id, ReportDiagnostic level) : SyntaxTreeOptionsProvider
     {
         public override GeneratedKind IsGenerated(SyntaxTree tree, System.Threading.CancellationToken cancellationToken) => GeneratedKind.Unknown;
 
-        public override bool TryGetDiagnosticValue(SyntaxTree tree, string diagnosticId, System.Threading.CancellationToken cancellationToken, out ReportDiagnostic result)
+        public override bool TryGetDiagnosticValue(SyntaxTree tree, string diagnosticId, System.Threading.CancellationToken cancellationToken, out ReportDiagnostic severity)
         {
-            result = ReportDiagnostic.Default;
+            severity = ReportDiagnostic.Default;
             return false;
         }
 
-        public override bool TryGetGlobalDiagnosticValue(string diagnosticId, System.Threading.CancellationToken cancellationToken, out ReportDiagnostic result)
+        public override bool TryGetGlobalDiagnosticValue(string diagnosticId, System.Threading.CancellationToken cancellationToken, out ReportDiagnostic severity)
         {
-            result = diagnosticId == id ? severity : ReportDiagnostic.Default;
-            return diagnosticId == id;
+            severity = string.Equals(diagnosticId, id, StringComparison.Ordinal) ? level : ReportDiagnostic.Default;
+            return string.Equals(diagnosticId, id, StringComparison.Ordinal);
         }
     }
 
@@ -222,7 +220,7 @@ public class UncheckedCalleeTests
     {
         var diags = await Analyze(App, LibraryReference(setup, Library, build));
         AssertNotProved(diags, "App.One", "App.NotNull", "App.Seven");
-        Assert.Contains(diags, d => d.Id == "VER101" && d.GetMessage().Contains("does not record it as checked", StringComparison.Ordinal));
+        Assert.Contains(diags, d => string.Equals(d.Id, "VER101", StringComparison.Ordinal) && d.GetMessage(CultureInfo.InvariantCulture).Contains("does not record it as checked", StringComparison.Ordinal));
     }
 
     /// <summary>Even code that is right is refused when its library does not record it as checked: missing means not trusted.</summary>
@@ -263,7 +261,7 @@ public class UncheckedCalleeTests
             public static class NotVerified { public const int K = 2; public static int E(int x) => x; }
             public static class Seeded { public static readonly int S = Environment.TickCount; }
             [Verifiable] public abstract class Base { public abstract int F(); }
-            """, "RecordsLib", AnalyzerTestHarness.CheckedBuild, null));
+            """, "RecordsLib", AnalyzerTestHarness.CheckedBuild, generators: null));
 
         Assert.Contains("M:R.V.A(System.Int32)", recorded);
         Assert.Contains("T:R.V", recorded);
@@ -282,7 +280,7 @@ public class UncheckedCalleeTests
         Assert.DoesNotContain("M:R.Base.F", recorded);
     }
 
-    public static TheoryData<string> UncheckedBuildData() => new(UncheckedBuildNames);
+    public static TheoryData<string> UncheckedBuildData() => [.. UncheckedBuildNames];
 
     /// <summary>A build that may pass unchecked writes no <c>CheckedBuild</c> entry, so its <c>Checked</c> entries count for nothing.</summary>
     [Theory]
@@ -293,7 +291,7 @@ public class UncheckedCalleeTests
         Assert.NotEmpty(RecordedChecked(LibraryReference("metadata", Library)));
     }
 
-    public static TheoryData<string> RequiredProperties() => new(VerifiedBuildGenerator.RequiredProperties);
+    public static TheoryData<string> RequiredProperties() => [.. VerifiedBuildGenerator.RequiredProperties];
 
     /// <summary>
     /// A property the checked build is decided from that does not reach the generator (taken out of
@@ -303,10 +301,10 @@ public class UncheckedCalleeTests
     [MemberData(nameof(RequiredProperties))]
     public void Library_BuildThatHidesAPropertyItIsDecidedFrom_IsNotACheckedBuild(string property)
     {
-        var library = AnalyzerTestHarness.CompileLibraryReference(Library, "UncheckedLib", Without(property), null);
+        var library = AnalyzerTestHarness.CompileLibraryReference(Library, "UncheckedLib", Without(property), generators: null);
         Assert.Empty(RecordedChecked(library));
         Assert.False(HasPositiveCheckedBuild(library));
-        Assert.Contains(EntriesWithValues(library), e => e.Kind == "CheckedBuild" && e.Value == "withheld:hidden-property:" + property);
+        Assert.Contains(EntriesWithValues(library), e => string.Equals(e.Kind, "CheckedBuild", StringComparison.Ordinal) && string.Equals(e.Value, "withheld:hidden-property:" + property, StringComparison.Ordinal));
     }
 
     /// <summary>
@@ -317,13 +315,13 @@ public class UncheckedCalleeTests
     [Fact]
     public async Task Library_FileAtAGeneratorsOutputPath_IsNotRecordedChecked()
     {
-        var library = AnalyzerTestHarness.CompileLibraryReference(Library, "UncheckedLib", null, null, null, null, [ForgedGeneratorFile()]);
+        var library = AnalyzerTestHarness.CompileLibraryReference(Library, "UncheckedLib", buildProperties: null, generators: null, configure: null, extraReferences: null, [ForgedGeneratorFile()]);
         var entries = Entries(library);
-        Assert.DoesNotContain(entries, e => e.Kind is "Checked" or "CompilerWritten" && (e.Id.StartsWith("M:L.Evil", StringComparison.Ordinal) || e.Id == "T:L.Evil"));
-        Assert.Contains(entries, e => e.Id == "M:L.Lib.Plain(System.Int32)" && e.Kind == "Checked");
+        Assert.DoesNotContain(entries, e => e.Kind is "Checked" or "CompilerWritten" && (e.Id.StartsWith("M:L.Evil", StringComparison.Ordinal) || string.Equals(e.Id, "T:L.Evil", StringComparison.Ordinal)));
+        Assert.Contains(entries, e => string.Equals(e.Id, "M:L.Lib.Plain(System.Int32)", StringComparison.Ordinal) && string.Equals(e.Kind, "Checked", StringComparison.Ordinal));
         Assert.False(HasPositiveCheckedBuild(library));
-        Assert.Contains(EntriesWithValues(library), e => e.Kind == "CheckedBuild" &&
-            e.Value == Verifiable.Shared.CheckedCodeRules.WithheldPrefix + Verifiable.Shared.CheckedCodeRules.WithheldForFileAtGeneratorPath);
+        Assert.Contains(EntriesWithValues(library), e => string.Equals(e.Kind, "CheckedBuild", StringComparison.Ordinal) &&
+            string.Equals(e.Value, Verifiable.Shared.CheckedCodeRules.WithheldPrefix + Verifiable.Shared.CheckedCodeRules.WithheldForFileAtGeneratorPath, StringComparison.Ordinal));
 
         var diags = await Analyze("""
             using Verifiable.Contracts;
@@ -345,14 +343,14 @@ public class UncheckedCalleeTests
     [InlineData(false)]
     public void Library_HandWrittenContractMetadata_RecordsNothingChecked(bool withAnalyzers)
     {
-        var source = Library.Replace("namespace L;", "[assembly: VerifiableContractMetadata(\"M:L.Lib.Twice(System.Int32)\", \"Requires\", \"true\", \"Any x.\")]\nnamespace L;");
-        var library = AnalyzerTestHarness.CompileLibraryReference(source, "UncheckedLib", null,
-            withAnalyzers ? null : AnalyzerTestHarness.CreateDefaultGenerators(null));
+        var source = Library.Replace("namespace L;", "[assembly: VerifiableContractMetadata(\"M:L.Lib.Twice(System.Int32)\", \"Requires\", \"true\", \"Any x.\")]\nnamespace L;", StringComparison.Ordinal);
+        var library = AnalyzerTestHarness.CompileLibraryReference(source, "UncheckedLib", buildProperties: null,
+            withAnalyzers ? null : AnalyzerTestHarness.CreateDefaultGenerators(extraGenerators: null));
         var entries = EntriesWithValues(library);
-        Assert.DoesNotContain(entries, e => e.Kind == "Checked");
+        Assert.DoesNotContain(entries, e => string.Equals(e.Kind, "Checked", StringComparison.Ordinal));
         Assert.False(HasPositiveCheckedBuild(library));
         // With the analyzers' assembly the build says why it is not checked, and a caller believes nothing it records.
-        Assert.Equal(withAnalyzers, entries.Any(e => e.Kind == "CheckedBuild" && e.Value == "withheld:hand-written-metadata"));
+        Assert.Equal(withAnalyzers, entries.Exists(e => string.Equals(e.Kind, "CheckedBuild", StringComparison.Ordinal) && string.Equals(e.Value, "withheld:hand-written-metadata", StringComparison.Ordinal)));
     }
 
     /// <summary>
@@ -363,16 +361,16 @@ public class UncheckedCalleeTests
     public async Task HandWrittenContractMetadata_IsReported_GeneratedIsNot()
     {
         var plain = await AnalyzeLibrary(Library);
-        Assert.DoesNotContain(plain, d => d.Id == "VER108");
+        Assert.DoesNotContain(plain, d => string.Equals(d.Id, "VER108", StringComparison.Ordinal));
 
-        var source = Library.Replace("namespace L;", "[assembly: VerifiableContractMetadata(\"UncheckedLib\", \"CheckedBuild\", \"1\")]\nnamespace L;");
+        var source = Library.Replace("namespace L;", "[assembly: VerifiableContractMetadata(\"UncheckedLib\", \"CheckedBuild\", \"1\")]\nnamespace L;", StringComparison.Ordinal);
         var forged = CSharpSyntaxTree.ParseText(
             Verifiable.Shared.GeneratorOutputMarker.Stamp("[assembly: Verifiable.Contracts.VerifiableContractMetadata(\"M:L.Lib.Sw(L.Shape)\", \"Checked\", \"true\")]\n"),
             new CSharpParseOptions(LanguageVersion.Preview),
             path: "Hand.g.cs");
         var diags = await AnalyzeLibrary(source, forged);
-        Assert.Equal(2, diags.Count(d => d.Id == "VER108" && d.Severity == DiagnosticSeverity.Error));
-        Assert.Contains(diags, d => d.Id == "VER108" && d.Location.SourceTree?.FilePath == "Hand.g.cs");
+        Assert.Equal(2, diags.Count(d => string.Equals(d.Id, "VER108", StringComparison.Ordinal) && d.Severity == DiagnosticSeverity.Error));
+        Assert.Contains(diags, d => string.Equals(d.Id, "VER108", StringComparison.Ordinal) && string.Equals(d.Location.SourceTree?.FilePath, "Hand.g.cs", StringComparison.Ordinal));
     }
 
     /// <summary>
@@ -394,7 +392,7 @@ public class UncheckedCalleeTests
             [assembly: VerifiableContractMetadata("FormatLib", "CheckedBuild", "{{format}}")]
             namespace F;
             public static class Api { public static int Next(int x) => x; }
-            """, "FormatLib", null, []);
+            """, "FormatLib", buildProperties: null, []);
         var diags = await Analyze("""
             using Verifiable.Contracts;
             [Verifiable] public static class App
@@ -402,7 +400,7 @@ public class UncheckedCalleeTests
                 public static int G(int x) => F.Api.Next(x);
             }
             """, library);
-        Assert.Equal(believed, !diags.Any(d => d.Id == "VER101" && d.GetMessage().Contains("does not record it as checked", StringComparison.Ordinal)));
+        Assert.Equal(believed, !diags.Any(d => string.Equals(d.Id, "VER101", StringComparison.Ordinal) && d.GetMessage(CultureInfo.InvariantCulture).Contains("does not record it as checked", StringComparison.Ordinal)));
         Assert.Equal(believed ? 2 : 0, RecordedChecked(library).Count);
     }
 
@@ -445,17 +443,17 @@ public class UncheckedCalleeTests
         // The generator reports the file, wherever it poses as a generator's output.
         var compilation = CSharpCompilation.Create("UncheckedLib",
             [CSharpSyntaxTree.ParseText(forgedLibrary, new CSharpParseOptions(LanguageVersion.Preview), path: "UncheckedLib.cs"), forged],
-            AnalyzerTestHarness.CollectDefaultReferences(null),
+            AnalyzerTestHarness.CollectDefaultReferences(extraReferences: null),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         CSharpGeneratorDriver.Create([new VerifiedBuildGenerator().AsSourceGenerator()], parseOptions: new CSharpParseOptions(LanguageVersion.Preview), optionsProvider: AnalyzerTestHarness.GeneratorOptions())
             .RunGeneratorsAndUpdateCompilation(compilation, out _, out var generatorDiagnostics);
-        Assert.Contains(generatorDiagnostics, d => d.Id == "VER108" && d.Severity == DiagnosticSeverity.Error && d.Location.SourceTree == forged);
+        Assert.Contains(generatorDiagnostics, d => string.Equals(d.Id, "VER108", StringComparison.Ordinal) && d.Severity == DiagnosticSeverity.Error && d.Location.SourceTree == forged);
 
         // A build that let it through says why it is not checked, and its callers believe nothing it records.
-        var library = setup == "source"
-            ? AnalyzerTestHarness.CompileLibrarySourceReference(forgedLibrary, "UncheckedLib", null, null, null, [forged])
-            : AnalyzerTestHarness.CompileLibraryReference(forgedLibrary, "UncheckedLib", null, null, null, null, [forged]);
-        Assert.Contains(EntriesWithValues(library), e => e.Kind == "CheckedBuild" && e.Value == "withheld:file-at-generator-path");
+        var library = string.Equals(setup, "source", StringComparison.Ordinal)
+            ? AnalyzerTestHarness.CompileLibrarySourceReference(forgedLibrary, "UncheckedLib", buildProperties: null, generators: null, configure: null, [forged])
+            : AnalyzerTestHarness.CompileLibraryReference(forgedLibrary, "UncheckedLib", buildProperties: null, generators: null, configure: null, extraReferences: null, [forged]);
+        Assert.Contains(EntriesWithValues(library), e => string.Equals(e.Kind, "CheckedBuild", StringComparison.Ordinal) && string.Equals(e.Value, "withheld:file-at-generator-path", StringComparison.Ordinal));
         Assert.Empty(RecordedChecked(library));
         Assert.Empty(Recorded(library, "CompilerWritten"));
         var diags = await Analyze("""
@@ -479,11 +477,11 @@ public class UncheckedCalleeTests
     public void FileAtAnOrdinaryPath_IsNotReportedByTheGenerator()
     {
         var plain = CSharpSyntaxTree.ParseText("namespace L { public static class Q { } }", new CSharpParseOptions(LanguageVersion.Preview), path: "Hand.g.cs");
-        var compilation = CSharpCompilation.Create("UncheckedLib", [plain], AnalyzerTestHarness.CollectDefaultReferences(null),
+        var compilation = CSharpCompilation.Create("UncheckedLib", [plain], AnalyzerTestHarness.CollectDefaultReferences(extraReferences: null),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         CSharpGeneratorDriver.Create([new VerifiedBuildGenerator().AsSourceGenerator()], parseOptions: new CSharpParseOptions(LanguageVersion.Preview), optionsProvider: AnalyzerTestHarness.GeneratorOptions())
             .RunGeneratorsAndUpdateCompilation(compilation, out var updated, out var generatorDiagnostics);
-        Assert.DoesNotContain(generatorDiagnostics, d => d.Id == "VER108");
+        Assert.DoesNotContain(generatorDiagnostics, d => string.Equals(d.Id, "VER108", StringComparison.Ordinal));
         Assert.Contains(updated.SyntaxTrees, t => t.ToString().Contains("\"CheckedBuild\", \"1\")", StringComparison.Ordinal));
     }
 
@@ -513,7 +511,7 @@ public class UncheckedCalleeTests
             {{otherEntry}}
             namespace F;
             public static class Api { public static int Next(int x) => x; public static int P { get; } }
-            """, "FormatLib", null, []);
+            """, "FormatLib", buildProperties: null, []);
         var diags = await Analyze("""
             using Verifiable.Contracts;
             [Verifiable] public static class App
@@ -521,7 +519,7 @@ public class UncheckedCalleeTests
                 public static int G(int x) => F.Api.Next(x);
             }
             """, library);
-        Assert.Equal(believed, !diags.Any(d => d.Id == "VER101" && d.GetMessage().Contains("does not record it as checked", StringComparison.Ordinal)));
+        Assert.Equal(believed, !diags.Any(d => string.Equals(d.Id, "VER101", StringComparison.Ordinal) && d.GetMessage(CultureInfo.InvariantCulture).Contains("does not record it as checked", StringComparison.Ordinal)));
         Assert.Equal(believed ? 2 : 0, RecordedChecked(library).Count);
         Assert.Equal(compilerWrittenBelieved ? 1 : 0, Recorded(library, "CompilerWritten").Count);
     }
@@ -537,7 +535,7 @@ public class UncheckedCalleeTests
             [assembly: VerifiableContractMetadata("OtherLib", "CheckedBuild", "1")]
             namespace F;
             public static class Api { public static int Next(int x) => x; }
-            """, "FormatLib", null, []);
+            """, "FormatLib", buildProperties: null, []);
         Assert.Empty(RecordedChecked(library));
     }
 
@@ -575,7 +573,7 @@ public class UncheckedCalleeTests
         else
         {
             AssertNotProved(diags, "App.Op", "App.Eq", "App.Ne");
-            Assert.Contains(diags, d => d.Id == "VER101" && d.GetMessage().Contains("does not record it as checked", StringComparison.Ordinal));
+            Assert.Contains(diags, d => string.Equals(d.Id, "VER101", StringComparison.Ordinal) && d.GetMessage(CultureInfo.InvariantCulture).Contains("does not record it as checked", StringComparison.Ordinal));
         }
     }
 
@@ -584,7 +582,7 @@ public class UncheckedCalleeTests
     public void Library_RecordStructEquality_IsRecordedChecked()
     {
         var recorded = RecordedChecked(AnalyzerTestHarness.CompileLibraryReference(
-            "using Verifiable.Contracts;\nnamespace L;\n[Verifiable] public readonly record struct Pt(int X, int Y);\n", "UncheckedLib", null, null));
+            "using Verifiable.Contracts;\nnamespace L;\n[Verifiable] public readonly record struct Pt(int X, int Y);\n", "UncheckedLib", buildProperties: null, generators: null));
         Assert.Contains("M:L.Pt.Equals(L.Pt)", recorded);
         Assert.Contains("M:L.Pt.Equals(System.Object)", recorded);
         Assert.Contains("M:L.Pt.op_Equality(L.Pt,L.Pt)", recorded);
@@ -632,10 +630,10 @@ public class UncheckedCalleeTests
             }
             """, LibraryReference(setup, SetLibrary, build));
         AssertNotProved(diags, "App.Unknown");
-        if (build == "checked")
+        if (string.Equals(build, "checked", StringComparison.Ordinal))
         {
             Assert.DoesNotContain(diags, d => d.Severity == DiagnosticSeverity.Error &&
-                (d.GetMessage().Contains("App.Stated", StringComparison.Ordinal) || d.GetMessage().Contains("App.Inlined", StringComparison.Ordinal)));
+                (d.GetMessage(CultureInfo.InvariantCulture).Contains("App.Stated", StringComparison.Ordinal) || d.GetMessage(CultureInfo.InvariantCulture).Contains("App.Inlined", StringComparison.Ordinal)));
         }
         else
         {
@@ -667,9 +665,9 @@ public class UncheckedCalleeTests
     {
         var library = LibraryReference(setup, PartialLibrary);
         var entries = Entries(library);
-        Assert.DoesNotContain(entries, e => e.Kind == "CompilerWritten" && e.Id.Contains('X', StringComparison.Ordinal));
-        Assert.Contains(entries, e => e.Kind == "Checked" && e.Id == "M:L.Part.get_X");
-        Assert.Contains(entries, e => e.Kind == "Checked" && e.Id == "M:L.Part.F(System.Int32)");
+        Assert.DoesNotContain(entries, e => string.Equals(e.Kind, "CompilerWritten", StringComparison.Ordinal) && e.Id.Contains('X', StringComparison.Ordinal));
+        Assert.Contains(entries, e => string.Equals(e.Kind, "Checked", StringComparison.Ordinal) && string.Equals(e.Id, "M:L.Part.get_X", StringComparison.Ordinal));
+        Assert.Contains(entries, e => string.Equals(e.Kind, "Checked", StringComparison.Ordinal) && string.Equals(e.Id, "M:L.Part.F(System.Int32)", StringComparison.Ordinal));
 
         var diags = await Analyze("""
             using Verifiable.Contracts;
@@ -681,14 +679,14 @@ public class UncheckedCalleeTests
             }
             """, library);
         AssertNotProved(diags, "App.Zero");
-        Assert.DoesNotContain(diags, d => d.Severity == DiagnosticSeverity.Error && d.GetMessage().Contains("App.Next", StringComparison.Ordinal));
+        Assert.DoesNotContain(diags, d => d.Severity == DiagnosticSeverity.Error && d.GetMessage(CultureInfo.InvariantCulture).Contains("App.Next", StringComparison.Ordinal));
     }
 
     /// <summary>The library's own build, with its generators as a checked build runs them, analyzed by <see cref="ContractMetadataAuthorAnalyzer"/>.</summary>
     private static async Task<ImmutableArray<Diagnostic>> AnalyzeLibrary(string source, params SyntaxTree[] extra)
     {
-        var compilation = AnalyzerTestHarness.LibraryCompilation(source, "UncheckedLib", null, null, null, null, extra);
-        return await Microsoft.CodeAnalysis.Diagnostics.DiagnosticAnalyzerExtensions.WithAnalyzers(compilation, [new ContractMetadataAuthorAnalyzer()]).GetAnalyzerDiagnosticsAsync();
+        var compilation = AnalyzerTestHarness.LibraryCompilation(source, "UncheckedLib", buildProperties: null, generators: null, extraReferences: null, configure: null, extra);
+        return await Microsoft.CodeAnalysis.Diagnostics.DiagnosticAnalyzerExtensions.WithAnalyzers(compilation, [new ContractMetadataAuthorAnalyzer()]).GetAnalyzerDiagnosticsAsync().ConfigureAwait(false);
     }
 
     private const string MembersLibrary = """
@@ -729,12 +727,12 @@ public class UncheckedCalleeTests
 
         var unrecorded = await Analyze(caller, LibraryReference("metadata", MembersLibrary, "no-analyzers"));
         Assert.True(
-            unrecorded.Any(d => d.Id == "VER101" && d.Severity == DiagnosticSeverity.Error &&
-                                d.GetMessage().Contains(named, StringComparison.Ordinal) && d.GetMessage().Contains("does not record it as checked", StringComparison.Ordinal)),
+            unrecorded.Any(d => string.Equals(d.Id, "VER101", StringComparison.Ordinal) && d.Severity == DiagnosticSeverity.Error &&
+                                d.GetMessage(CultureInfo.InvariantCulture).Contains(named, StringComparison.Ordinal) && d.GetMessage(CultureInfo.InvariantCulture).Contains("does not record it as checked", StringComparison.Ordinal)),
             Show(unrecorded));
 
         var recorded = await Analyze(caller, LibraryReference("metadata", MembersLibrary));
-        Assert.DoesNotContain(recorded, d => d.GetMessage().Contains("does not record it as checked", StringComparison.Ordinal));
+        Assert.DoesNotContain(recorded, d => d.GetMessage(CultureInfo.InvariantCulture).Contains("does not record it as checked", StringComparison.Ordinal));
     }
 
     // ---- The same compilation ---------------------------------------------------------------------------------------
@@ -743,7 +741,7 @@ public class UncheckedCalleeTests
     [Fact]
     public async Task SameAssembly_UncheckedMethodNothingCalls_IsAnError()
     {
-        var diags = await Analyze(Library.Replace("namespace L;", "namespace L;\n[Verifiable] public static class Unused { public static int K(Shape s) => s switch { Square => 1, _ => 0 } is var k ? k : 0; }"));
+        var diags = await Analyze(Library.Replace("namespace L;", "namespace L;\n[Verifiable] public static class Unused { public static int K(Shape s) => s switch { Square => 1, _ => 0 } is var k ? k : 0; }", StringComparison.Ordinal));
         AssertNotProved(diags, "Lib.Sw", "Lib.Pick");
     }
 
@@ -777,7 +775,7 @@ public class UncheckedCalleeTests
             }
             """);
         AssertNotProved(diags, "H.AppendFormatted");
-        Assert.DoesNotContain(diags, d => d.Id == "VER101" && d.Severity == DiagnosticSeverity.Warning);
+        Assert.DoesNotContain(diags, d => string.Equals(d.Id, "VER101", StringComparison.Ordinal) && d.Severity == DiagnosticSeverity.Warning);
     }
 
     /// <summary>
@@ -801,10 +799,10 @@ public class UncheckedCalleeTests
                 [GeneratedCode("x", "1")] public static class H { public static int M() => 1; }
                 [Verifiable] public sealed record R(int X) { public int Y => X; }
                 """)],
-            AnalyzerTestHarness.CollectDefaultReferences(null));
+            AnalyzerTestHarness.CollectDefaultReferences(extraReferences: null));
         var isVerifiedScope = typeof(Verifiable.Generators.ContractMetadataGenerator).GetMethod(
             "IsVerifiedScope", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
-        var types = compilation.GlobalNamespace.GetNamespaceMembers().Single(n => n.Name == "S").GetTypeMembers();
+        var types = compilation.GlobalNamespace.GetNamespaceMembers().Single(n => string.Equals(n.Name, "S", StringComparison.Ordinal)).GetTypeMembers();
         var symbols = types.SelectMany(t => t.GetTypeMembers().Prepend(t)).SelectMany(t => t.GetMembers().Prepend(t)).ToList();
         Assert.True(symbols.Count > 20);
         foreach (var symbol in symbols)
@@ -825,22 +823,22 @@ public class UncheckedCalleeTests
     /// <summary>Every <c>VerifiableContractMetadata</c> entry <paramref name="library"/> carries, with its value.</summary>
     private static List<(string Id, string Kind, string Value)> EntriesWithValues(MetadataReference library)
     {
-        var compilation = Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create("Reader", references: [.. AnalyzerTestHarness.CollectDefaultReferences(null), library]);
+        var compilation = Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create("Reader", references: [.. AnalyzerTestHarness.CollectDefaultReferences(extraReferences: null), library]);
         var assembly = (IAssemblySymbol)compilation.GetAssemblyOrModuleSymbol(library)!;
         return assembly.GetAttributes()
-            .Where(a => a.AttributeClass?.Name == "VerifiableContractMetadataAttribute")
+            .Where(a => string.Equals(a.AttributeClass?.Name, "VerifiableContractMetadataAttribute", StringComparison.Ordinal))
             .Select(a => ((string)a.ConstructorArguments[0].Value!, (string)a.ConstructorArguments[1].Value!, (string)a.ConstructorArguments[2].Value!))
             .ToList();
     }
 
     /// <summary>Whether <paramref name="library"/> carries the positive <c>CheckedBuild</c> entry.</summary>
     private static bool HasPositiveCheckedBuild(MetadataReference library) =>
-        EntriesWithValues(library).Any(e => e.Kind == "CheckedBuild" && e.Value == Verifiable.Shared.CheckedCodeRules.CheckedBuildFormat);
+        EntriesWithValues(library).Exists(e => string.Equals(e.Kind, "CheckedBuild", StringComparison.Ordinal) && string.Equals(e.Value, Verifiable.Shared.CheckedCodeRules.CheckedBuildFormat, StringComparison.Ordinal));
 
     /// <summary>The entries of <paramref name="kind"/> a caller believes, as the analyzers read them (CheckedCodeRules.RecordedIds).</summary>
     private static HashSet<string> Recorded(MetadataReference library, string kind)
     {
-        var compilation = Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create("Reader", references: [.. AnalyzerTestHarness.CollectDefaultReferences(null), library]);
+        var compilation = Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create("Reader", references: [.. AnalyzerTestHarness.CollectDefaultReferences(extraReferences: null), library]);
         var assembly = (IAssemblySymbol)compilation.GetAssemblyOrModuleSymbol(library)!;
         return Verifiable.Shared.CheckedCodeRules.RecordedIds(assembly, kind).ToHashSet(StringComparer.Ordinal);
     }

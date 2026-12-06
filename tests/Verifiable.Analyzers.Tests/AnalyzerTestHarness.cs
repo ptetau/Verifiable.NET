@@ -36,33 +36,7 @@ internal static class AnalyzerTestHarness
         string source,
         string assemblyName = "ReferencedLibrary",
         IEnumerable<MetadataReference>? extraReferences = null) =>
-        Emit(LibraryCompilation(source, assemblyName, null, null, extraReferences, null), assemblyName);
-
-    /// <summary>
-    /// What the build of a library tells its generators by default: nothing that weakens a check, so
-    /// <c>VerifiedBuildGenerator</c> writes its <c>CheckedBuild</c> entry and other assemblies believe its <c>Checked</c>
-    /// entries (#250). Every property that generator decides from is visible, unset, as <c>Verifiable.NET.props</c> makes
-    /// it; a build that hides one is not a checked build.
-    /// </summary>
-    public static readonly IReadOnlyDictionary<string, string> CheckedBuild =
-        VerifiedBuildGenerator.RequiredProperties.ToDictionary(p => "build_property." + p, _ => "");
-
-    /// <summary>The build properties a generator driver gives the generators; <see cref="CheckedBuild"/> by default.</summary>
-    public static AnalyzerConfigOptionsProvider GeneratorOptions(IReadOnlyDictionary<string, string>? buildProperties = null) =>
-        new DictionaryConfigOptionsProvider(buildProperties ?? CheckedBuild);
-
-    /// <summary>
-    /// The library as a source reference (a <see cref="CompilationReference"/>, as the IDE references another project),
-    /// after the default generators ran on it, with <paramref name="buildProperties"/> given to them.
-    /// </summary>
-    public static MetadataReference CompileLibrarySourceReference(
-        string source,
-        string assemblyName = "ReferencedLibrary",
-        IReadOnlyDictionary<string, string>? buildProperties = null,
-        IEnumerable<ISourceGenerator>? generators = null,
-        Func<CSharpCompilationOptions, CSharpCompilationOptions>? configure = null,
-        IEnumerable<SyntaxTree>? extraTrees = null) =>
-        LibraryCompilation(source, assemblyName, buildProperties, generators, null, configure, extraTrees).ToMetadataReference();
+        Emit(LibraryCompilation(source, assemblyName, buildProperties: null, generators: null, extraReferences), assemblyName);
 
     /// <summary>
     /// As <see cref="CompileLibraryReference(string, string, IEnumerable{MetadataReference}?)"/>, with
@@ -79,7 +53,33 @@ internal static class AnalyzerTestHarness
         IEnumerable<SyntaxTree>? extraTrees = null) =>
         Emit(LibraryCompilation(source, assemblyName, buildProperties, generators, extraReferences, configure, extraTrees), assemblyName);
 
-    private static MetadataReference Emit(Compilation compilation, string assemblyName)
+    /// <summary>
+    /// What the build of a library tells its generators by default: nothing that weakens a check, so
+    /// <c>VerifiedBuildGenerator</c> writes its <c>CheckedBuild</c> entry and other assemblies believe its <c>Checked</c>
+    /// entries (#250). Every property that generator decides from is visible, unset, as <c>Verifiable.NET.props</c> makes
+    /// it; a build that hides one is not a checked build.
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, string> CheckedBuild =
+        VerifiedBuildGenerator.RequiredProperties.ToDictionary(p => "build_property." + p, _ => "", StringComparer.Ordinal);
+
+    /// <summary>The build properties a generator driver gives the generators; <see cref="CheckedBuild"/> by default.</summary>
+    public static AnalyzerConfigOptionsProvider GeneratorOptions(IReadOnlyDictionary<string, string>? buildProperties = null) =>
+        new DictionaryConfigOptionsProvider(buildProperties ?? CheckedBuild);
+
+    /// <summary>
+    /// The library as a source reference (a <see cref="CompilationReference"/>, as the IDE references another project),
+    /// after the default generators ran on it, with <paramref name="buildProperties"/> given to them.
+    /// </summary>
+    public static MetadataReference CompileLibrarySourceReference(
+        string source,
+        string assemblyName = "ReferencedLibrary",
+        IReadOnlyDictionary<string, string>? buildProperties = null,
+        IEnumerable<ISourceGenerator>? generators = null,
+        Func<CSharpCompilationOptions, CSharpCompilationOptions>? configure = null,
+        IEnumerable<SyntaxTree>? extraTrees = null) =>
+        LibraryCompilation(source, assemblyName, buildProperties, generators, extraReferences: null, configure, extraTrees).ToMetadataReference();
+
+    private static PortableExecutableReference Emit(Compilation compilation, string assemblyName)
     {
         using var ms = new System.IO.MemoryStream();
         var emitResult = compilation.Emit(ms);
@@ -116,7 +116,7 @@ internal static class AnalyzerTestHarness
         driver.RunGeneratorsAndUpdateCompilation(compilation, out var updated, out var genDiagnostics);
         // VER108 is VerifiedBuildGenerator's report of a file posing as a generator's (#250): a library built here is the
         // build that let it through (VER108 suppressed), so that its callers see what such a build writes.
-        var genErrors = genDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error && d.Id != "VER108").ToList();
+        var genErrors = genDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error && !string.Equals(d.Id, "VER108", StringComparison.Ordinal)).ToList();
         if (genErrors.Count > 0)
         {
             throw new InvalidOperationException($"Library generator errors in {assemblyName}: " +

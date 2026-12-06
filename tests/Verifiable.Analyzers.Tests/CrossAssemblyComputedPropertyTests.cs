@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
@@ -79,32 +81,32 @@ public class CrossAssemblyComputedPropertyTests
             }
             """,
             [AnalyzerTestHarness.CompileLibraryReference(Library, "Lib")],
-            null,
-            null,
+            buildProperties: null,
+            extraGenerators: null,
             new VerifiableGatekeeperAnalyzer(),
             new VerifiableSmtAnalyzer());
 
     private static void AssertProved(ImmutableArray<Diagnostic> diags) =>
-        Assert.Empty(diags.Where(d => d.Id.StartsWith("VER1") || d.Id == "AD0001" || d.Severity == DiagnosticSeverity.Error).Select(d => d.Id + ": " + d.GetMessage()));
+        Assert.Empty(diags.Where(d => d.Id.StartsWith("VER1") || string.Equals(d.Id, "AD0001", StringComparison.Ordinal) || d.Severity == DiagnosticSeverity.Error).Select(d => d.Id + ": " + d.GetMessage(CultureInfo.InvariantCulture)));
 
     private static void AssertNotProved(ImmutableArray<Diagnostic> diags)
     {
         Assert.DoesNotContain(diags, d => d.Id is "AD0001" or "VER104");
         Assert.True(
-            diags.Any(d => d.Id == "VER102" && d.GetMessage().Contains("Holds.")) || diags.Any(IsUncheckedRefusal),
-            string.Join("\n", diags.Select(d => d.Id + ": " + d.GetMessage())));
+            diags.Any(d => string.Equals(d.Id, "VER102", StringComparison.Ordinal) && d.GetMessage(CultureInfo.InvariantCulture).Contains("Holds.", StringComparison.Ordinal)) || diags.Any(IsUncheckedRefusal),
+            string.Join('\n', diags.Select(d => d.Id + ": " + d.GetMessage(CultureInfo.InvariantCulture))));
     }
 
     /// <summary>A VER101 because the code used is in an assembly that does not record it as checked (#250).</summary>
-    private static bool IsUncheckedRefusal(Diagnostic d) => d.Id == "VER101" && d.GetMessage().Contains("does not record it as checked");
+    private static bool IsUncheckedRefusal(Diagnostic d) => string.Equals(d.Id, "VER101", StringComparison.Ordinal) && d.GetMessage(CultureInfo.InvariantCulture).Contains("does not record it as checked", StringComparison.Ordinal);
 
     /// <summary>A VER101 because a virtual property is read where an override nobody checked may run (#250).</summary>
-    private static bool IsVirtualReadRefusal(Diagnostic d) => d.Id == "VER101" && d.GetMessage().Contains("Virtual property read of");
+    private static bool IsVirtualReadRefusal(Diagnostic d) => string.Equals(d.Id, "VER101", StringComparison.Ordinal) && d.GetMessage(CultureInfo.InvariantCulture).Contains("Virtual property read of", StringComparison.Ordinal);
 
     private static void AssertRefusedUnchecked(ImmutableArray<Diagnostic> diags, string member)
     {
         Assert.DoesNotContain(diags, d => d.Id is "AD0001" or "VER104");
-        Assert.Contains(diags, d => IsUncheckedRefusal(d) && d.GetMessage().Contains(member));
+        Assert.Contains(diags, d => IsUncheckedRefusal(d) && d.GetMessage(CultureInfo.InvariantCulture).Contains(member, StringComparison.Ordinal));
     }
 
     [Fact]
@@ -124,7 +126,7 @@ public class CrossAssemblyComputedPropertyTests
         AssertNotProved(await ProveAsync("new T(3).Bumped == 3"));
         // Gatekeeper rejects unverified computed properties with VER006 (#139). The SMT analyzer refuses them too since
         // #250: the getter was not checked, so it may throw, and `<= int.MaxValue` is not proved without knowing it returns.
-        Assert.Contains(await ProveAsync("new T(3).Block <= int.MaxValue"), d => d.Id == "VER006");
+        Assert.Contains(await ProveAsync("new T(3).Block <= int.MaxValue"), d => string.Equals(d.Id, "VER006", StringComparison.Ordinal));
         AssertRefusedUnchecked(await AnalyzerTestHarness.AnalyzeWithReferencesAsync(
             """
             using Verifiable.Contracts;
@@ -143,8 +145,8 @@ public class CrossAssemblyComputedPropertyTests
             }
             """,
             [AnalyzerTestHarness.CompileLibraryReference(Library, "Lib")],
-            null,
-            null,
+            buildProperties: null,
+            extraGenerators: null,
             new VerifiableSmtAnalyzer()), "T.Block.get");
     }
 
@@ -172,8 +174,8 @@ public class CrossAssemblyComputedPropertyTests
             }
             """,
             [AnalyzerTestHarness.CompileLibraryReference(Library, "Lib")],
-            null,
-            null,
+            buildProperties: null,
+            extraGenerators: null,
             new VerifiableSmtAnalyzer());
         // A local keeps one value, but the getter it calls was not checked (#250), so even this is refused.
         AssertRefusedUnchecked(oneRead, "T.Triple.get");
@@ -217,8 +219,8 @@ public class CrossAssemblyComputedPropertyTests
             }
             """,
             [AnalyzerTestHarness.CompileLibraryReference(verifiedLibrary, "Lib")],
-            null,
-            null,
+            buildProperties: null,
+            extraGenerators: null,
             new VerifiableSmtAnalyzer());
 
         AssertProved(await Prove("new Auto { X = 3 }.X == 3"));
@@ -235,7 +237,7 @@ public class CrossAssemblyComputedPropertyTests
         var diags = await ProveAsync("new Doubler { Z = 1, X = 3 }.X == 3");
         Assert.DoesNotContain(diags, d => d.Id is "AD0001" or "VER104");
         Assert.Contains(diags, d => d.Id is "VER101" or "VER102");
-        Assert.DoesNotContain(diags, d => d.Id == "VER102" && !d.GetMessage().Contains("Holds."));
+        Assert.DoesNotContain(diags, d => string.Equals(d.Id, "VER102", StringComparison.Ordinal) && !d.GetMessage(CultureInfo.InvariantCulture).Contains("Holds.", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -244,7 +246,7 @@ public class CrossAssemblyComputedPropertyTests
         // A read of a virtual property of an unsealed type runs whichever override the object has, which may be code
         // nobody checked: it is refused like a virtual call (#250).
         // (A computed getter of a library that is not [Verifiable] is refused by the gatekeeper first.)
-        Assert.Contains(await ProveAsync("b.Virt == b.Value", "Base b"), d => IsVirtualReadRefusal(d) || d.Id == "VER006");
+        Assert.Contains(await ProveAsync("b.Virt == b.Value", "Base b"), d => IsVirtualReadRefusal(d) || string.Equals(d.Id, "VER006", StringComparison.Ordinal));
         // A virtual auto-property is not a field either: a derived record may compute it.
         Assert.Contains(await ProveAsync("b.Slot == b.Slot", "Base b"), IsVirtualReadRefusal);
     }

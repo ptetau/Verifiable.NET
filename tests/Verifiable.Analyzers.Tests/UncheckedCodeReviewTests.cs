@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
@@ -20,8 +21,8 @@ public class UncheckedCodeReviewTests
     private static Microsoft.CodeAnalysis.Diagnostics.DiagnosticAnalyzer[] Analyzers() => [new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer()];
 
     private static string Show(ImmutableArray<Diagnostic> diags) =>
-        string.Join("\n", diags.Where(d => d.Id.StartsWith("VER", StringComparison.Ordinal) || d.Id == "AD0001")
-            .Select(d => $"{d.Id} {d.Severity} L{d.Location.GetLineSpan().StartLinePosition.Line + 1}: {d.GetMessage().Split('\n')[0]}"));
+        string.Join('\n', diags.Where(d => d.Id.StartsWith("VER", StringComparison.Ordinal) || string.Equals(d.Id, "AD0001", StringComparison.Ordinal))
+            .Select(d => string.Create(CultureInfo.InvariantCulture, $"{d.Id} {d.Severity} L{d.Location.GetLineSpan().StartLinePosition.Line + 1}: {d.GetMessage(CultureInfo.InvariantCulture).Split('\n')[0]}")));
 
     /// <summary>The library's and the caller's diagnostics, for the caller built against the library in <paramref name="setup"/>.</summary>
     private static async Task<(ImmutableArray<Diagnostic> Library, ImmutableArray<Diagnostic> Caller, string CallerSource)> Run(string program, string setup)
@@ -33,15 +34,15 @@ public class UncheckedCodeReviewTests
         var third = library.IndexOf("//---LIB---", StringComparison.Ordinal);
         if (third >= 0)
         {
-            extra.Add(AnalyzerTestHarness.CompileLibraryReference(library.Substring(0, third), "ReviewThird", null, null));
+            extra.Add(AnalyzerTestHarness.CompileLibraryReference(library.Substring(0, third), "ReviewThird", buildProperties: null, generators: null));
             library = library.Substring(third);
         }
 
-        var libraryDiags = await AnalyzerTestHarness.AnalyzeWithReferencesAsync(library, extra, null, null, Analyzers());
-        var reference = setup == "source"
-            ? AnalyzerTestHarness.LibraryCompilation(library, "ReviewLib", null, null, extra).ToMetadataReference()
-            : AnalyzerTestHarness.CompileLibraryReference(library, "ReviewLib", null, null, null, extra);
-        var callerDiags = await AnalyzerTestHarness.AnalyzeWithReferencesAsync(caller, extra.Append(reference).ToArray(), null, null, Analyzers());
+        var libraryDiags = await AnalyzerTestHarness.AnalyzeWithReferencesAsync(library, extra, buildProperties: null, extraGenerators: null, Analyzers()).ConfigureAwait(false);
+        var reference = string.Equals(setup, "source", StringComparison.Ordinal)
+            ? AnalyzerTestHarness.LibraryCompilation(library, "ReviewLib", buildProperties: null, generators: null, extra).ToMetadataReference()
+            : AnalyzerTestHarness.CompileLibraryReference(library, "ReviewLib", buildProperties: null, generators: null, configure: null, extra);
+        var callerDiags = await AnalyzerTestHarness.AnalyzeWithReferencesAsync(caller, extra.Append(reference).ToArray(), buildProperties: null, extraGenerators: null, Analyzers()).ConfigureAwait(false);
         return (libraryDiags, callerDiags, caller);
     }
 
@@ -54,8 +55,8 @@ public class UncheckedCodeReviewTests
             var line = Array.FindIndex(lines, l => l.Contains($" {method}(", StringComparison.Ordinal) && l.Contains("public static", StringComparison.Ordinal));
             Assert.True(line >= 0, $"no method {method}");
             Assert.True(
-                diags.Any(d => d.Severity == DiagnosticSeverity.Error && d.Id != "VER104" &&
-                               (d.GetMessage().Contains($"App.{method}", StringComparison.Ordinal) || d.Location.GetLineSpan().StartLinePosition.Line == line)),
+                diags.Any(d => d.Severity == DiagnosticSeverity.Error && !string.Equals(d.Id, "VER104", StringComparison.Ordinal) &&
+                               (d.GetMessage(CultureInfo.InvariantCulture).Contains($"App.{method}", StringComparison.Ordinal) || d.Location.GetLineSpan().StartLinePosition.Line == line)),
                 $"App.{method} was not refused:\n{Show(diags)}");
         }
     }
@@ -67,13 +68,13 @@ public class UncheckedCodeReviewTests
         {
             var line = Array.FindIndex(lines, l => l.Contains($" {method}(", StringComparison.Ordinal) && l.Contains("public static", StringComparison.Ordinal));
             Assert.False(
-                diags.Any(d => d.Severity == DiagnosticSeverity.Error && d.Id != "VER104" &&
-                               (d.GetMessage().Contains($"App.{method}", StringComparison.Ordinal) || d.Location.GetLineSpan().StartLinePosition.Line == line)),
+                diags.Any(d => d.Severity == DiagnosticSeverity.Error && !string.Equals(d.Id, "VER104", StringComparison.Ordinal) &&
+                               (d.GetMessage(CultureInfo.InvariantCulture).Contains($"App.{method}", StringComparison.Ordinal) || d.Location.GetLineSpan().StartLinePosition.Line == line)),
                 $"App.{method} was refused:\n{Show(diags)}");
         }
     }
 
-    public static TheoryData<string> Setups => new() { "metadata", "source" };
+    public static TheoryData<string> Setups => ["metadata", "source"];
 
     // ---- 1. A constructor runs its base constructor ---------------------------------------------------------------
 
@@ -282,7 +283,7 @@ public class UncheckedCodeReviewTests
                 public static int X(P p) { Spec.Requires(p is not null, "p"); Spec.Ensures<int>(r => r == 1, "Wrong: X throws."); var k = p.X; return 1; }
             }
             """;
-        var diags = await AnalyzerTestHarness.AnalyzeWithReferencesAsync(source, null, null, null, Analyzers());
+        var diags = await AnalyzerTestHarness.AnalyzeWithReferencesAsync(source, extraReferences: null, buildProperties: null, extraGenerators: null, Analyzers());
         AssertNotProved(diags, source, "One", "X");
     }
 
@@ -340,7 +341,7 @@ public class UncheckedCodeReviewTests
                 public static int Three(P p) { Spec.Requires(p is not null, "p"); Spec.Ensures<int>(r => r == 1, "Q's GetHashCode is the compiler's."); var s = p.GetHashCode(); return 1; }
             }
             """;
-        var diags = await AnalyzerTestHarness.AnalyzeWithReferencesAsync(source, null, null, null, Analyzers());
+        var diags = await AnalyzerTestHarness.AnalyzeWithReferencesAsync(source, extraReferences: null, buildProperties: null, extraGenerators: null, Analyzers());
         AssertNotProved(diags, source, "One", "Two");
         AssertProved(diags, source, "Three");
     }
@@ -368,7 +369,7 @@ public class UncheckedCodeReviewTests
                 public static int Plain(P p) { Spec.Requires(p is not null, "p"); Spec.Ensures<int>(r => r == p.A, "A is not virtual."); return p.A; }
             }
             """;
-        var diags = await AnalyzerTestHarness.AnalyzeWithReferencesAsync(source, null, null, null, Analyzers());
+        var diags = await AnalyzerTestHarness.AnalyzeWithReferencesAsync(source, extraReferences: null, buildProperties: null, extraGenerators: null, Analyzers());
         AssertNotProved(diags, source, "A", "B");
         AssertProved(diags, source, "Sealed", "Plain");
     }
@@ -394,12 +395,12 @@ public class UncheckedCodeReviewTests
                 public static Square? Maybe(int s) => s > 0 ? new Square(s) : null;
             }
             """;
-        var diags = await AnalyzerTestHarness.AnalyzeWithReferencesAsync(source, null, null, null, Analyzers());
+        var diags = await AnalyzerTestHarness.AnalyzeWithReferencesAsync(source, extraReferences: null, buildProperties: null, extraGenerators: null, Analyzers());
         foreach (var name in new[] { "Lib.Pick", "Lib.Pick3", "Lib.TryPick" })
         {
-            Assert.True(diags.Any(d => d.Id == "VER102" && d.GetMessage().Contains(name + " ", StringComparison.Ordinal) && d.GetMessage().Contains("not nullable", StringComparison.Ordinal)), $"{name}:\n{Show(diags)}");
+            Assert.True(diags.Any(d => string.Equals(d.Id, "VER102", StringComparison.Ordinal) && d.GetMessage(CultureInfo.InvariantCulture).Contains(name + " ", StringComparison.Ordinal) && d.GetMessage(CultureInfo.InvariantCulture).Contains("not nullable", StringComparison.Ordinal)), $"{name}:\n{Show(diags)}");
         }
-        Assert.DoesNotContain(diags, d => d.Severity == DiagnosticSeverity.Error && (d.GetMessage().Contains("Lib.Fine ", StringComparison.Ordinal) || d.GetMessage().Contains("Lib.Maybe ", StringComparison.Ordinal)));
+        Assert.DoesNotContain(diags, d => d.Severity == DiagnosticSeverity.Error && (d.GetMessage(CultureInfo.InvariantCulture).Contains("Lib.Fine ", StringComparison.Ordinal) || d.GetMessage(CultureInfo.InvariantCulture).Contains("Lib.Maybe ", StringComparison.Ordinal)));
     }
 
     /// <summary>
@@ -427,15 +428,15 @@ public class UncheckedCodeReviewTests
                 public static ImmutableList<int> Added(ImmutableList<int> p) => p.Add(1);
             }
             """;
-        var diags = await AnalyzerTestHarness.AnalyzeWithReferencesAsync(source, null, null, null, Analyzers());
+        var diags = await AnalyzerTestHarness.AnalyzeWithReferencesAsync(source, extraReferences: null, buildProperties: null, extraGenerators: null, Analyzers());
         foreach (var name in new[] { "Lib.List", "Lib.Default", "Lib.Local", "Lib.TryList" })
         {
-            Assert.True(diags.Any(d => d.Id == "VER102" && d.GetMessage().Contains(name + " ", StringComparison.Ordinal) && d.GetMessage().Contains("not nullable", StringComparison.Ordinal)), $"{name}:\n{Show(diags)}");
+            Assert.True(diags.Any(d => string.Equals(d.Id, "VER102", StringComparison.Ordinal) && d.GetMessage(CultureInfo.InvariantCulture).Contains(name + " ", StringComparison.Ordinal) && d.GetMessage(CultureInfo.InvariantCulture).Contains("not nullable", StringComparison.Ordinal)), $"{name}:\n{Show(diags)}");
         }
 
         foreach (var name in new[] { "Lib.Same", "Lib.Tested", "Lib.Added" })
         {
-            Assert.False(diags.Any(d => d.Severity == DiagnosticSeverity.Error && d.GetMessage().Contains(name + " ", StringComparison.Ordinal)), $"{name}:\n{Show(diags)}");
+            Assert.False(diags.Any(d => d.Severity == DiagnosticSeverity.Error && d.GetMessage(CultureInfo.InvariantCulture).Contains(name + " ", StringComparison.Ordinal)), $"{name}:\n{Show(diags)}");
         }
     }
 
@@ -456,7 +457,7 @@ public class UncheckedCodeReviewTests
                 public static int Seven() { Spec.Ensures<int>(r => r == 7, "x"); return Plain.Seven(); }
             }
             """, "source");
-        Assert.Contains(caller, d => d.Id == "VER006");
-        Assert.DoesNotContain(caller, d => d.Id == "AD0001");
+        Assert.Contains(caller, d => string.Equals(d.Id, "VER006", StringComparison.Ordinal));
+        Assert.DoesNotContain(caller, d => string.Equals(d.Id, "AD0001", StringComparison.Ordinal));
     }
 }

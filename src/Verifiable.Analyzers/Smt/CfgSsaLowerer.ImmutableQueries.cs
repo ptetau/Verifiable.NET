@@ -397,8 +397,8 @@ internal sealed partial class CfgSsaLowerer
         }
 
         if (cur is IInvocationOperation inv &&
-            Verifiable.Shared.CheckedCodeRules.FrameworkName(inv.TargetMethod.ContainingType?.OriginalDefinition) == "System.Linq.Enumerable" &&
-            inv.TargetMethod.Name == "GroupBy" &&
+            string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(inv.TargetMethod.ContainingType?.OriginalDefinition), "System.Linq.Enumerable", StringComparison.Ordinal) &&
+            string.Equals(inv.TargetMethod.Name, "GroupBy", StringComparison.Ordinal) &&
             inv.Arguments.Length == 2)
         {
             source = GetOrderedArgOp(inv, 0);
@@ -587,8 +587,8 @@ internal sealed partial class CfgSsaLowerer
         }
 
         if (cur is IInvocationOperation inv &&
-            Verifiable.Shared.CheckedCodeRules.FrameworkName(inv.TargetMethod.ContainingType?.OriginalDefinition) == "System.Linq.Enumerable" &&
-            inv.TargetMethod.Name == "Count" &&
+            string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(inv.TargetMethod.ContainingType?.OriginalDefinition), "System.Linq.Enumerable", StringComparison.Ordinal) &&
+            string.Equals(inv.TargetMethod.Name, "Count", StringComparison.Ordinal) &&
             inv.Arguments.Length == 1)
         {
             var arg = inv.Arguments[0].Value;

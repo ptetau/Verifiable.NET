@@ -33,7 +33,7 @@ public sealed class ContractMetadataAuthorAnalyzer : DiagnosticAnalyzer
         {
             foreach (var attribute in ctx.Compilation.Assembly.GetAttributes())
             {
-                if (attribute.AttributeClass?.ToDisplayString() != AttributeName ||
+                if (!string.Equals(attribute.AttributeClass?.ToDisplayString(), AttributeName, StringComparison.Ordinal) ||
                     attribute.ApplicationSyntaxReference is not { } reference ||
                     VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(reference.SyntaxTree) ||
                     VerifiableSymbolHelpers.IsVerifiedBuildOutput(reference.SyntaxTree))

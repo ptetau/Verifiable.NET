@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
@@ -23,11 +24,11 @@ public class ContractsLookAlikeTests
     private static Microsoft.CodeAnalysis.Diagnostics.DiagnosticAnalyzer[] Analyzers() => [new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer()];
 
     private static string Show(ImmutableArray<Diagnostic> diags) =>
-        string.Join("\n", diags.Where(d => d.Severity == DiagnosticSeverity.Error || d.Id.StartsWith("VER", StringComparison.Ordinal))
-            .Select(d => $"{d.Id} {d.Severity} L{d.Location.GetLineSpan().StartLinePosition.Line + 1}: {d.GetMessage().Split('\n')[0]}"));
+        string.Join('\n', diags.Where(d => d.Severity == DiagnosticSeverity.Error || d.Id.StartsWith("VER", StringComparison.Ordinal))
+            .Select(d => string.Create(CultureInfo.InvariantCulture, $"{d.Id} {d.Severity} L{d.Location.GetLineSpan().StartLinePosition.Line + 1}: {d.GetMessage(CultureInfo.InvariantCulture).Split('\n')[0]}")));
 
     private static Task<ImmutableArray<Diagnostic>> Analyze(string source, params MetadataReference[] references) =>
-        AnalyzerTestHarness.AnalyzeWithReferencesAsync(source, references, null, null, Analyzers());
+        AnalyzerTestHarness.AnalyzeWithReferencesAsync(source, references, buildProperties: null, extraGenerators: null, Analyzers());
 
     /// <summary>The 1-based line of the declaration of <paramref name="member"/> (each is on one line).</summary>
     private static int LineOf(string source, string member)
@@ -41,13 +42,13 @@ public class ContractsLookAlikeTests
     /// <summary>An error (not a solver timeout, VER104) on the line of each of <paramref name="members"/>.</summary>
     private static void AssertRefusedOnItsLine(ImmutableArray<Diagnostic> diags, string source, params string[] members)
     {
-        Assert.DoesNotContain(diags, d => d.Id == "AD0001");
+        Assert.DoesNotContain(diags, d => string.Equals(d.Id, "AD0001", StringComparison.Ordinal));
         foreach (var member in members)
         {
             var line = LineOf(source, member);
             Assert.True(
-                diags.Any(d => d.Severity == DiagnosticSeverity.Error && d.Id != "VER104" && d.Location.GetLineSpan().StartLinePosition.Line + 1 == line),
-                $"{member} (line {line}) was not refused:\n{Show(diags)}");
+                diags.Any(d => d.Severity == DiagnosticSeverity.Error && !string.Equals(d.Id, "VER104", StringComparison.Ordinal) && d.Location.GetLineSpan().StartLinePosition.Line + 1 == line),
+                string.Create(CultureInfo.InvariantCulture, $"{member} (line {line}) was not refused:\n{Show(diags)}"));
         }
     }
 
@@ -98,7 +99,7 @@ public class ContractsLookAlikeTests
     [Fact]
     public async Task LookAlikeSpecResultAndUnitInAnotherAssembly_AreThatAssemblysCode()
     {
-        var fake = (PortableExecutableReference)AnalyzerTestHarness.CompileLibraryReference(FakeTypes, "FakeContracts", null, []);
+        var fake = (PortableExecutableReference)AnalyzerTestHarness.CompileLibraryReference(FakeTypes, "FakeContracts", buildProperties: null, []);
         var source = """
             extern alias Fake;
             using Verifiable.Contracts;
@@ -172,14 +173,14 @@ public class ContractsLookAlikeTests
             }
             """;
         var diags = await Analyze(source);
-        Assert.False(diags.Any(d => d.Id == "AD0001" || d.Severity == DiagnosticSeverity.Error && d.Id != "VER104"), Show(diags));
+        Assert.False(diags.Any(d => string.Equals(d.Id, "AD0001", StringComparison.Ordinal) || d.Severity == DiagnosticSeverity.Error && !string.Equals(d.Id, "VER104", StringComparison.Ordinal)), Show(diags));
     }
 
     /// <summary>Look-alike <c>[Invariant]</c> and <c>[PureAxiom]</c> of another assembly, under an extern alias.</summary>
     [Fact]
     public async Task LookAlikeAttributesInAnotherAssembly_GiveNoMeaning()
     {
-        var fake = (PortableExecutableReference)AnalyzerTestHarness.CompileLibraryReference(FakeAttributes, "FakeContracts", null, []);
+        var fake = (PortableExecutableReference)AnalyzerTestHarness.CompileLibraryReference(FakeAttributes, "FakeContracts", buildProperties: null, []);
         var source = """
             extern alias Fake;
             using Verifiable.Contracts;
@@ -209,7 +210,7 @@ public class ContractsLookAlikeTests
                 [Verifiable.Contracts.Verifiable] public static class Api { public static int One() => int.Parse("x"); }
             }
             """, "LookAlikeLib");
-        var compilation = CSharpCompilation.Create("Reader", references: [.. AnalyzerTestHarness.CollectDefaultReferences(null), library]);
+        var compilation = CSharpCompilation.Create("Reader", references: [.. AnalyzerTestHarness.CollectDefaultReferences(extraReferences: null), library]);
         var assembly = (IAssemblySymbol)compilation.GetAssemblyOrModuleSymbol(library)!;
         // A type's own entry says only that it adds no unchecked code of its own (no initializer runs); its methods have none.
         Assert.DoesNotContain("M:L.Api.One", Verifiable.Shared.CheckedCodeRules.RecordedIds(assembly, Verifiable.Shared.CheckedCodeRules.CheckedKind));
@@ -236,11 +237,11 @@ public class ContractsLookAlikeTests
             using Verifiable.Contracts;
             namespace L { [Verifiable] public static class Fine { public static int Two() => 2; } }
             """, new CSharpParseOptions(LanguageVersion.Preview), path: "Fine.cs");
-        var compilation = CSharpCompilation.Create(Verifiable.Shared.CheckedCodeRules.ContractsAssemblyName, [tree], AnalyzerTestHarness.CollectDefaultReferences(null),
+        var compilation = CSharpCompilation.Create(Verifiable.Shared.CheckedCodeRules.ContractsAssemblyName, [tree], AnalyzerTestHarness.CollectDefaultReferences(extraReferences: null),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         CSharpGeneratorDriver.Create([new VerifiedBuildGenerator().AsSourceGenerator()], parseOptions: new CSharpParseOptions(LanguageVersion.Preview), optionsProvider: AnalyzerTestHarness.GeneratorOptions())
             .RunGeneratorsAndUpdateCompilation(compilation, out var updated, out var generatorDiagnostics);
-        Assert.Contains(generatorDiagnostics, d => d.Id == "VER108" && d.Severity == DiagnosticSeverity.Error);
+        Assert.Contains(generatorDiagnostics, d => string.Equals(d.Id, "VER108", StringComparison.Ordinal) && d.Severity == DiagnosticSeverity.Error);
         Assert.Contains(updated.SyntaxTrees, t => t.ToString().Contains("\"CheckedBuild\", \"withheld:" + Verifiable.Shared.CheckedCodeRules.WithheldForContractsAssemblyName + "\")", StringComparison.Ordinal));
     }
 }

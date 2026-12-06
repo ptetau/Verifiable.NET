@@ -124,7 +124,7 @@ internal sealed class CrossAssemblyContractCache
 
         foreach (var attr in prop.ContainingAssembly.GetAttributes())
         {
-            if (Verifiable.Shared.CheckedCodeRules.ContractsName(attr.AttributeClass) == ContractMetadataAttrName &&
+            if (string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(attr.AttributeClass), ContractMetadataAttrName, StringComparison.Ordinal) &&
                 attr.ConstructorArguments.Length >= 2 &&
                 attr.ConstructorArguments[0].Value is string id &&
                 attr.ConstructorArguments[1].Value is string kind &&
@@ -340,9 +340,13 @@ internal sealed class CrossAssemblyContractCache
         }
 
         var asmContracts = ForCompilation(compilation).GetOrBuild(method.ContainingAssembly);
-        return asmContracts.Checked.Contains(Key(method)) ||
-               (method.ReducedFrom is { } reduced && asmContracts.Checked.Contains(Key(reduced))) ||
-               (method.PartialImplementationPart is { } impl && asmContracts.Checked.Contains(impl.OriginalDefinition));
+        if (asmContracts.Checked.Contains(Key(method)) ||
+            method.ReducedFrom is { } reduced && asmContracts.Checked.Contains(Key(reduced)))
+        {
+            return true;
+        }
+
+        return method.PartialImplementationPart is { } impl && asmContracts.Checked.Contains(impl.OriginalDefinition);
     }
 
     /// <summary>
@@ -506,7 +510,7 @@ internal sealed class CrossAssemblyContractCache
         {
             // Every CheckedBuild entry counts, however it is written: one that is not exactly this assembly's own, of
             // this format (a withheld one, #250), makes it no checked build.
-            if (Verifiable.Shared.CheckedCodeRules.ContractsName(attr.AttributeClass) == ContractMetadataAttrName && attr.ConstructorArguments.Length >= 3 &&
+            if (string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(attr.AttributeClass), ContractMetadataAttrName, StringComparison.Ordinal) && attr.ConstructorArguments.Length >= 3 &&
                 attr.ConstructorArguments[1].Value is Verifiable.Shared.CheckedCodeRules.CheckedBuildKind)
             {
                 Verifiable.Shared.CheckedCodeRules.ReadCheckedBuildEntry(attr.ConstructorArguments[0].Value as string,
@@ -514,7 +518,7 @@ internal sealed class CrossAssemblyContractCache
                 continue;
             }
 
-            if (Verifiable.Shared.CheckedCodeRules.ContractsName(attr.AttributeClass) != ContractMetadataAttrName ||
+            if (!string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(attr.AttributeClass), ContractMetadataAttrName, StringComparison.Ordinal) ||
                 attr.ConstructorArguments.Length < 3 ||
                 attr.ConstructorArguments[0].Value is not string memberId ||
                 attr.ConstructorArguments[1].Value is not string kind ||
@@ -550,9 +554,9 @@ internal sealed class CrossAssemblyContractCache
 
             // The library's build checked this member's code (#250). An ID more than one member shares (above) records
             // none of them, and a member with no such entry is not trusted.
-            if (kind == CheckedKind)
+            if (string.Equals(kind, CheckedKind, StringComparison.Ordinal))
             {
-                if (resolved is IMethodSymbol or INamedTypeSymbol && notExported is null && expr == "true")
+                if (resolved is IMethodSymbol or INamedTypeSymbol && notExported is null && string.Equals(expr, "true", StringComparison.Ordinal))
                 {
                     checkedMembers.Add(resolved.OriginalDefinition);
                 }
@@ -560,7 +564,7 @@ internal sealed class CrossAssemblyContractCache
             }
 
             // Read where it is needed (CheckedCodeRules.IsRecordedCompilerWritten).
-            if (kind == Verifiable.Shared.CheckedCodeRules.CompilerWrittenKind)
+            if (string.Equals(kind, Verifiable.Shared.CheckedCodeRules.CompilerWrittenKind, StringComparison.Ordinal))
             {
                 continue;
             }

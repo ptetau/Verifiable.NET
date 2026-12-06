@@ -10,12 +10,12 @@ namespace Verifiable.Core.Tests;
 /// </summary>
 public class CheckSelectionKernelTests
 {
-    private static MethodCheck Reference(int obligationCount, bool loweringFailed, bool knownObligationSource) =>
+    private static MethodCheck Reference(int obligationCount, bool loweringFailed) =>
         (loweringFailed, obligationCount > 0) switch
         {
             (false, false) => MethodCheck.NothingToProve,
             (false, true) => MethodCheck.Prove,
-            // A method that was not checked is an error whatever it holds (#250): knownObligationSource decides nothing.
+            // A method that was not checked is an error whatever it holds (#250): the obligation-source flag decides nothing.
             (true, _) => MethodCheck.UnsupportedError
         };
 
@@ -26,7 +26,7 @@ public class CheckSelectionKernelTests
             foreach (var failed in new[] { false, true })
                 foreach (var known in new[] { false, true })
                 {
-                    Assert.Equal(Reference(count, failed, known), CheckSelectionKernel.Select(count, failed, known));
+                    Assert.Equal(Reference(count, failed), CheckSelectionKernel.Select(count, failed, known));
                 }
     }
 

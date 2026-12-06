@@ -41,7 +41,7 @@ public sealed class MigrationAnalyzer : DiagnosticAnalyzer
     private static void Analyze(OperationBlockAnalysisContext ctx)
     {
         if (ctx.OwningSymbol is not IMethodSymbol method) return;
-        var attr = method.GetAttributes().FirstOrDefault(a => Verifiable.Shared.CheckedCodeRules.ContractsName(a.AttributeClass) == MigrationAttr);
+        var attr = method.GetAttributes().FirstOrDefault(a => string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(a.AttributeClass), MigrationAttr, StringComparison.Ordinal));
         if (attr is null) return;
         var loc = method.Locations.FirstOrDefault() ?? Location.None;
         var name = $"{method.ContainingType?.Name}.{method.Name}";
@@ -197,7 +197,7 @@ public sealed class MigrationAnalyzer : DiagnosticAnalyzer
             {
                 if (p is INameOfOperation) return true;
                 if (p is IInvocationOperation { TargetMethod: { } m } &&
-                    Verifiable.Shared.CheckedCodeRules.ContractsName(m.ContainingType) == VerifiableSymbolHelpers.SpecTypeName &&
+                    string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(m.ContainingType), VerifiableSymbolHelpers.SpecTypeName, StringComparison.Ordinal) &&
                     m.Name is "Requires" or "RequiresWhen" or "Ensures" or "EnsuresWhen" or "LoopInvariant" or "Decreases") return true;
             }
             return false;

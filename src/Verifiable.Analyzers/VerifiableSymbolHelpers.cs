@@ -40,17 +40,16 @@ internal static class VerifiableSymbolHelpers
     /// assembly is no <c>[Verifiable]</c>, <c>[Unverifiable]</c>, <c>[PureAxiom]</c>, <c>[Ghost]</c> or <c>[Invariant]</c>.
     /// </summary>
     public static bool HasAttribute(ISymbol symbol, string metadataFullName) =>
-        symbol.GetAttributes().Any(a => a.AttributeClass is { } c && c.ToDisplayString() == metadataFullName &&
+        symbol.GetAttributes().Any(a => a.AttributeClass is { } c && string.Equals(c.ToDisplayString(), metadataFullName, StringComparison.Ordinal) &&
             (!metadataFullName.StartsWith("Verifiable.Contracts.", StringComparison.Ordinal) || Verifiable.Shared.CheckedCodeRules.IsContracts(c)));
 
-    public static bool IsSpecCall(IMethodSymbol method, string specMethodName) =>
-        Verifiable.Shared.CheckedCodeRules.ContractsName(method.ContainingType) == SpecTypeName && method.Name == specMethodName;
+    public static bool IsSpecCall(IMethodSymbol method, string specMethodName) => string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(method.ContainingType), SpecTypeName, StringComparison.Ordinal) && string.Equals(method.Name, specMethodName, StringComparison.Ordinal);
 
     /// <summary>True if <paramref name="call"/> binds to a <c>Verifiable.Contracts.Spec</c> method.</summary>
     public static bool BindsToSpec(SemanticModel model, InvocationExpressionSyntax call) =>
         model.SyntaxTree == call.SyntaxTree &&
         model.GetSymbolInfo(call).Symbol is IMethodSymbol { ContainingType: { } type } &&
-        Verifiable.Shared.CheckedCodeRules.ContractsName(type) == SpecTypeName;
+        string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(type), SpecTypeName, StringComparison.Ordinal);
 
     /// <summary>
     /// True if this <c>Spec.Requires</c> / <c>Spec.RequiresWhen</c> call is a precondition: it sits in its member's
@@ -63,14 +62,14 @@ internal static class VerifiableSymbolHelpers
     public static bool IsImmutableArrayType(ITypeSymbol? type) =>
         type is INamedTypeSymbol named &&
         named.IsGenericType &&
-        Verifiable.Shared.CheckedCodeRules.FrameworkName(named.OriginalDefinition) == "System.Collections.Immutable.ImmutableArray<T>";
+        string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(named.OriginalDefinition), "System.Collections.Immutable.ImmutableArray<T>", StringComparison.Ordinal);
 
     public static bool IsNonDefaultParameter(IParameterSymbol param, bool globalNonDefault) =>
         IsImmutableArrayType(param.Type) && (globalNonDefault || HasAttribute(param, NonDefaultAttr));
 
     public static bool IsNonDefaultReturn(IMethodSymbol method, bool globalNonDefault) =>
         IsImmutableArrayType(method.ReturnType) &&
-        (globalNonDefault || method.GetReturnTypeAttributes().Any(a => Verifiable.Shared.CheckedCodeRules.ContractsName(a.AttributeClass) == NonDefaultAttr));
+        (globalNonDefault || method.GetReturnTypeAttributes().Any(a => string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(a.AttributeClass), NonDefaultAttr, StringComparison.Ordinal)));
 
     public static bool IsNonDefaultMember(ISymbol member, INamedTypeSymbol? containingType, bool globalNonDefault)
     {
@@ -406,10 +405,14 @@ internal static class VerifiableSymbolHelpers
         }
 
         var parts = tree.FilePath.Split('/', '\\');
-        return parts.Length >= 3 &&
-            parts[parts.Length - 1] == "VerifiableCheckedBuild.g.cs" &&
-            parts[parts.Length - 2] == "Verifiable.Analyzers." + nameof(VerifiedBuildGenerator) &&
-            parts[parts.Length - 3] is "Verifiable.Analyzers" or "Verifiable.Analyzers.Bootstrap" &&
+        if (parts.Length < 3 ||
+            !string.Equals(parts[parts.Length - 1], "VerifiableCheckedBuild.g.cs", StringComparison.Ordinal) ||
+            !string.Equals(parts[parts.Length - 2], "Verifiable.Analyzers." + nameof(VerifiedBuildGenerator), StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return parts[parts.Length - 3] is "Verifiable.Analyzers" or "Verifiable.Analyzers.Bootstrap" &&
             StampChecks.GetValue(tree, t => new StrongBox<bool>(GeneratorOutputMarker.HasValidStamp(t.GetText().ToString()))).Value;
     }
 
@@ -540,7 +543,7 @@ internal static class VerifiableSymbolHelpers
             IAssignmentOperation assignment when InitializesNewObject(assignment) => false,
             IAssignmentOperation or ICoalesceAssignmentOperation or IIncrementOrDecrementOperation or IDeclarationExpressionOperation => true,
             IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out } => true,
-            IInvocationOperation call => Verifiable.Shared.CheckedCodeRules.ContractsName(call.TargetMethod.ContainingType) != SpecTypeName && IsEffectfulCall(call.TargetMethod),
+            IInvocationOperation call => !string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(call.TargetMethod.ContainingType), SpecTypeName, StringComparison.Ordinal) && IsEffectfulCall(call.TargetMethod),
             _ => false,
         });
 
@@ -746,7 +749,7 @@ internal static class VerifiableSymbolHelpers
     /// <summary><c>new ValueTuple&lt;T1, ..., Tn&gt;(item1, ..., itemn)</c> with up to seven items: it stores each argument in its field.</summary>
     public static bool IsModelledTupleConstructor(ITypeSymbol type, IMethodSymbol ctor) =>
         type is INamedTypeSymbol { IsTupleType: true } tuple &&
-        Verifiable.Shared.CheckedCodeRules.FrameworkNamespace(tuple) == "System" && tuple.Name == "ValueTuple" &&
+        string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkNamespace(tuple), "System", StringComparison.Ordinal) && string.Equals(tuple.Name, "ValueTuple", StringComparison.Ordinal) &&
         tuple.TupleElements.Length == ctor.Parameters.Length && ctor.Parameters.Length <= 7 &&
         ctor.Parameters.Select((p, i) => p.Name == "item" + (i + 1) && tuple.TupleElements[i].CorrespondingTupleField?.Name == "Item" + (i + 1)).All(ok => ok);
 
@@ -903,6 +906,13 @@ internal static class VerifiableSymbolHelpers
     }
 
     /// <summary>
+    /// A getter of a <c>[Verifiable]</c> property that is checked itself: not <c>[Unverifiable]</c> or <c>[Effects]</c>
+    /// on its own (#250), which <c>GetScope(prop)</c> does not see.
+    /// </summary>
+    private static bool IsVerifiedGetter(IPropertySymbol prop, IMethodSymbol getter) =>
+        GetScope(prop) == VerificationScope.Verifiable && !HasAttribute(getter, UnverifiableAttr) && !HasAttribute(getter, EffectsAttr);
+
+    /// <summary>
     /// Whether verified code may read <paramref name="prop"/>: <c>[PureAxiom]</c>, <c>[Verifiable]</c> code, a trusted
     /// getter (<see cref="IsTrustedPureMethod(IMethodSymbol, IOperation?, bool)"/>: for a framework property, the manifest decides), the members of
     /// <c>Verifiable.Contracts.Unit</c> and <c>Result</c>, and an auto-property outside the framework.
@@ -922,8 +932,7 @@ internal static class VerifiableSymbolHelpers
         }
 
         // An [Unverifiable] getter of a [Verifiable] property is not checked (#250): GetScope(prop) does not see it.
-        if (IsTrustedPureMethod(getter, null, inSpecification) || HasAttribute(prop, PureAxiomAttr) ||
-            GetScope(prop) == VerificationScope.Verifiable && !HasAttribute(getter, UnverifiableAttr) && !HasAttribute(getter, EffectsAttr))
+        if (IsTrustedPureMethod(getter, null, inSpecification) || HasAttribute(prop, PureAxiomAttr) || IsVerifiedGetter(prop, getter))
         {
             return true;
         }

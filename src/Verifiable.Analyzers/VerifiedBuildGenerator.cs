@@ -59,15 +59,12 @@ public sealed class VerifiedBuildGenerator : IIncrementalGenerator
             // A generator sees only the source, never a generator's output: a file at the path a Verifiable generator's
             // output has was written by hand to pass as one, with a stamp copied from a real one (#250). The analyzers
             // see generated files too, so only a generator can tell it apart; it is an error wherever it is.
-            foreach (var tree in compilation.SyntaxTrees)
+            foreach (var tree in compilation.SyntaxTrees.Where(t => CheckedCodeRules.LooksLikeVerifiableGeneratorFile(t.FilePath)))
             {
-                if (CheckedCodeRules.LooksLikeVerifiableGeneratorFile(tree.FilePath))
-                {
-                    spc.ReportDiagnostic(Diagnostic.Create(
-                        VerifiableDescriptors.FileAtGeneratorOutputPath,
-                        Location.Create(tree, new Microsoft.CodeAnalysis.Text.TextSpan(0, 0)),
-                        tree.FilePath));
-                }
+                spc.ReportDiagnostic(Diagnostic.Create(
+                    VerifiableDescriptors.FileAtGeneratorOutputPath,
+                    Location.Create(tree, new Microsoft.CodeAnalysis.Text.TextSpan(0, 0)),
+                    tree.FilePath));
             }
 
             if (CheckedCodeRules.IsContractsAssembly(compilation.Assembly))
@@ -154,16 +151,16 @@ public sealed class VerifiedBuildGenerator : IIncrementalGenerator
             return "hidden-property:" + hidden;
         }
 
-        if (IsSet(global, "RunAnalyzers", false) ||
-            IsSet(global, "RunAnalyzersDuringBuild", false) ||
-            IsSet(global, "_SkipAnalyzers", true) ||
-            IsSet(global, "DesignTimeBuild", true))
+        if (IsSet(global, "RunAnalyzers", value: false) ||
+            IsSet(global, "RunAnalyzersDuringBuild", value: false) ||
+            IsSet(global, "_SkipAnalyzers", value: true) ||
+            IsSet(global, "DesignTimeBuild", value: true))
         {
             return "analyzers-skipped";
         }
 
-        if (IsSet(global, ProofSuppressionAuditor.AllowWeakenedProofsProperty, true) ||
-            IsSet(global, "VerifiableAllowMissingZ3", true) ||
+        if (IsSet(global, ProofSuppressionAuditor.AllowWeakenedProofsProperty, value: true) ||
+            IsSet(global, "VerifiableAllowMissingZ3", value: true) ||
             Smt.VerifiableSmtAnalyzer.ParseScope(Value(global, ProofSuppressionAuditor.ScopeProperty)) is not null)
         {
             return "proofs-weakened";
@@ -171,8 +168,8 @@ public sealed class VerifiedBuildGenerator : IIncrementalGenerator
 
         // An option that adds an assumption proves the library's code only for the callers it assumes (every enum value
         // named, no default ImmutableArray), which the library cannot promise of callers in other assemblies.
-        if (IsSet(global, ClosedEnumsProperty, true) ||
-            IsSet(global, NonDefaultImmutableArraysProperty, true) ||
+        if (IsSet(global, ClosedEnumsProperty, value: true) ||
+            IsSet(global, NonDefaultImmutableArraysProperty, value: true) ||
             compilation.SyntaxTrees.Any(t => IsTrue(options.GetOptions(t), NonDefaultImmutableArraysKey)))
         {
             return "caller-assumptions";
@@ -200,8 +197,7 @@ public sealed class VerifiedBuildGenerator : IIncrementalGenerator
 
                     break;
                 // By name, as the compiler recognizes this attribute (#250): it gives a type of this name the same meaning wherever it is declared.
-                case IMethodSymbol method when method.GetAttributes().Any(a =>
-                        a.AttributeClass?.ToDisplayString() == "System.Runtime.CompilerServices.ModuleInitializerAttribute"):
+                case IMethodSymbol method when method.GetAttributes().Any(a => string.Equals(a.AttributeClass?.ToDisplayString(), "System.Runtime.CompilerServices.ModuleInitializerAttribute", StringComparison.Ordinal)):
                     if (VerifiableSymbolHelpers.GetScope(method) != VerificationScope.Verifiable)
                     {
                         return true;
@@ -219,14 +215,14 @@ public sealed class VerifiedBuildGenerator : IIncrementalGenerator
 
     private static bool IsTrue(AnalyzerConfigOptions options, string key) =>
         options.TryGetValue(key, out var raw) &&
-        (string.Equals(raw?.Trim(), "true", StringComparison.OrdinalIgnoreCase) || raw?.Trim() == "1");
+        (string.Equals(raw?.Trim(), "true", StringComparison.OrdinalIgnoreCase) || string.Equals(raw?.Trim(), "1", StringComparison.Ordinal));
 
     private static bool IsSet(AnalyzerConfigOptions options, string property, bool value)
     {
         var raw = Value(options, property)?.Trim();
         return value
-            ? string.Equals(raw, "true", StringComparison.OrdinalIgnoreCase) || raw == "1"
-            : string.Equals(raw, "false", StringComparison.OrdinalIgnoreCase) || raw == "0";
+            ? string.Equals(raw, "true", StringComparison.OrdinalIgnoreCase) || string.Equals(raw, "1", StringComparison.Ordinal)
+            : string.Equals(raw, "false", StringComparison.OrdinalIgnoreCase) || string.Equals(raw, "0", StringComparison.Ordinal);
     }
 
     private static string Literal(string value) =>
