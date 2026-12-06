@@ -51,7 +51,7 @@ dotnet test tests/Verifiable.Samples.Tests/Verifiable.Samples.Tests.csproj -c Re
 Check whether **every** method in `AccountingApp.Shared` returning `LedgerState` preserves `TotalDebits == TotalCredits`:
 
 ```powershell
-dotnet run --project src/Verifiable.Query -c Release -- check-invariant `
+dotnet run --project src/Verifiable.Query -c Release -f net10.0 -- check-invariant `
   --project samples/AccountingApp/AccountingApp.Shared/AccountingApp.Shared.csproj `
   --type LedgerState `
   --expr "s => s.TotalDebits == s.TotalCredits"
@@ -85,7 +85,7 @@ Suppose someone writes a 3-leg fee split and forgets to subtract `fee` from `net
 ```powershell
 @'
 using Verifiable.Contracts; [assembly: Verifiable] public readonly record struct Ledger(decimal Debits, decimal Credits) { public static Ledger SplitFeeBug(Ledger s, decimal gross, decimal fee) { Spec.Requires(s.Debits >= 0m && s.Debits <= 1_000_000m && s.Debits == s.Credits && gross > 0m && gross <= 1_000_000m && fee > 0m && fee < gross); var net = gross; return new Ledger(s.Debits + net + fee, s.Credits + gross); } }
-'@ | dotnet run --project src/Verifiable.Query -c Release -- ask --stdin --target Ledger.SplitFeeBug --assert "result.Debits == result.Credits" --because "3-leg fee splits must keep debits equal to credits."
+'@ | dotnet run --project src/Verifiable.Query -c Release -f net10.0 -- ask --stdin --target Ledger.SplitFeeBug --assert "result.Debits == result.Credits" --because "3-leg fee splits must keep debits equal to credits."
 ```
 
 The bounds on `s.Debits` and `gross` keep the `decimal` sums in range. Overflow is checked by default (also for `decimal`), so without them the query answers `undecided` (exit code `2`), naming the overflow.

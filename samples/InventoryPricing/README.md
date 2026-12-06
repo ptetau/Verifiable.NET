@@ -43,7 +43,7 @@ dotnet test tests/Verifiable.Samples.Tests/Verifiable.Samples.Tests.csproj -c Re
 Ask whether every successful `PriceCart` return satisfies the breakdown identity and keeps discounts bounded by the subtotal:
 
 ```powershell
-dotnet run --project src/Verifiable.Query -c Release -- ask `
+dotnet run --project src/Verifiable.Query -c Release -f net10.0 -- ask `
   --project samples/InventoryPricing/InventoryPricing.csproj `
   --target PricingEngine.PriceCart `
   --assert "result => !result.IsSuccess || ((result.Value).GrandTotalCents == (result.Value).SubtotalCents - (result.Value).DiscountCents + (result.Value).TaxCents && (result.Value).DiscountCents <= (result.Value).SubtotalCents)"
@@ -79,7 +79,7 @@ If fixed-dollar coupon logic subtracts `coupon` directly without clamping to `su
 ```powershell
 @'
 using Verifiable.Contracts; [assembly: Verifiable] public readonly record struct Quote(long Subtotal, long Discount, long Total) { public static Quote ApplyCouponBug(long subtotal, long coupon) { Spec.Requires(subtotal >= 0 && coupon >= 0); return new Quote(subtotal, coupon, subtotal - coupon); } }
-'@ | dotnet run --project src/Verifiable.Query -c Release -- ask --stdin --target Quote.ApplyCouponBug --assert "result.Total >= 0 && result.Discount <= result.Subtotal" --because "Discounts cannot turn an order total negative."
+'@ | dotnet run --project src/Verifiable.Query -c Release -f net10.0 -- ask --stdin --target Quote.ApplyCouponBug --assert "result.Total >= 0 && result.Discount <= result.Subtotal" --because "Discounts cannot turn an order total negative."
 ```
 
 Actual counterexample from Z3 (exit code `1`):

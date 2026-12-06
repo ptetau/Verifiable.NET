@@ -459,7 +459,7 @@ internal static class ChangeImpact
             }
 
             var dependsOn = changes.Where(c => related.Contains(Bare(c.Symbol)) || related.Contains(Bare(c.Symbol).Split('.')[0])).ToList();
-            broken.Add(new BrokenProof(d.RuleId, symbol, d.Facts?.Obligation, d.Facts?.Contract, d.FilePath is "" ? "" : ContractExport.NormalizePath(d.FilePath, baseDirectory), d.Line, dependsOn));
+            broken.Add(new BrokenProof(d.RuleId, symbol, d.Facts?.Obligation, d.Facts?.Contract, d.FilePath is "" ? "" : AgentOutput.NormalizePath(d.FilePath, baseDirectory), d.Line, dependsOn));
         }
         return broken;
     }

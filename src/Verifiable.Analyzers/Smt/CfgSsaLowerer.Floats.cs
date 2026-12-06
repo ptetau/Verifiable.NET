@@ -157,7 +157,7 @@ internal sealed partial class CfgSsaLowerer
             TryGetDecimalInterval(l, out var ll, out var lh);
             TryGetDecimalInterval(r, out var rl, out var rh);
             AddAssertion($"(=> {DecimalBoxes((l, ll, lh), (r, rl, rh))} (and (<= (- {exact} {delta}) {result}) (<= {result} (+ {exact} {delta}))))",
-                "DecimalRounding", $"decimal rounding error of {exact}", Location.None);
+                "DecimalRounding", "how far .NET can round a decimal result", Location.None);
         }
         return result;
     }
@@ -200,7 +200,7 @@ internal sealed partial class CfgSsaLowerer
         AddAssertion(
             $"(=> {DecimalBoxes((l, ll, lh), (r, rl, rh))} " +
             $"(and (>= {product} {Side(xl, yl)}) (>= {product} {Side(xh, yh)}) (<= {product} {Side(xh, yl)}) (<= {product} {Side(xl, yh)})))",
-            "DecimalRounding", $"bounds of the exact {exact}", Location.None);
+            "DecimalRounding", "the bounds of an exact decimal product or quotient", Location.None);
     }
 
     /// <summary>An integer bound as a real numeral.</summary>
@@ -729,7 +729,7 @@ internal sealed partial class CfgSsaLowerer
         {
             facts.Add($"(= {rounded} {DecimalRoundingTerm(function, exact)})");
         }
-        AddAssertion($"(and {string.Join(" ", facts)})", "DecimalRounding", $"decimal rounding of {exact}", loc);
+        AddAssertion($"(and {string.Join(" ", facts)})", "DecimalRounding", "how .NET rounds a decimal result", loc);
         return rounded;
     }
 
@@ -819,7 +819,7 @@ internal sealed partial class CfgSsaLowerer
         foreach (var rounding in _pointRoundings)
         {
             AddAssertion($"(and {string.Join(" ", DecimalPointFacts(rounding, term))})", "DecimalRounding",
-                $"decimal rounding of {rounding.Exact} against {term}", loc);
+                "how .NET rounds a decimal result, against a value it is compared with", loc);
         }
     }
 
@@ -894,7 +894,7 @@ internal sealed partial class CfgSsaLowerer
                 AddAssertion(
                     $"(=> {finite} (and (<= (- {exact} {error}) {result}) (<= {result} (+ {exact} {error})) " +
                     $"(=> (fp.isPositive {x}) (>= {result} 0.0)) (=> (fp.isNegative {x}) (<= {result} 0.0)) (=> (fp.isZero {x}) (= {result} 0.0))))",
-                    "DecimalRounding", $"(decimal) of {x}", loc);
+                    "DecimalRounding", "how .NET converts a double or float to decimal", loc);
             }
             converted = new SmtTypedTerm(result, target);
             return true;
@@ -922,7 +922,7 @@ internal sealed partial class CfgSsaLowerer
                     $"(and (not (fp.isNaN {result})) (not (fp.isInfinite {result})) " +
                     $"(<= (- {m} (* {relative} {size})) {real}) (<= {real} (+ {m} (* {relative} {size}))) " +
                     $"(=> (> {m} 0.0) (fp.isPositive {result})) (=> (< {m} 0.0) (fp.isNegative {result})) (=> (= {m} 0.0) (fp.isZero {result})))",
-                    "DecimalRounding", $"({dstSort}) of {m}", loc);
+                    "DecimalRounding", "how .NET converts a decimal to double or float", loc);
             }
             converted = new SmtTypedTerm(result, target);
             return true;
