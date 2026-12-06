@@ -288,6 +288,44 @@ public sealed class AttestTests
     }
 
     [Fact]
+    public void ASolutionFilter_AttestsOnlyTheProjectsItLists()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "vq-attest-slnf-" + Guid.NewGuid().ToString("N"));
+        var srcDir = Path.Combine(root, "src");
+        var otherDir = Path.Combine(root, "other");
+        Directory.CreateDirectory(srcDir);
+        Directory.CreateDirectory(otherDir);
+        const string proj = "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>";
+        File.WriteAllText(Path.Combine(srcDir, "Rates.cs"), Source);
+        File.WriteAllText(Path.Combine(srcDir, "Rates.csproj"), proj);
+        // A project the filter leaves out: it would not compile, so listing it would fail the attestation.
+        File.WriteAllText(Path.Combine(otherDir, "Broken.cs"), "class Broken { Missing M; }");
+        File.WriteAllText(Path.Combine(otherDir, "Broken.csproj"), proj);
+        File.WriteAllText(Path.Combine(root, "All.sln"), "\nMicrosoft Visual Studio Solution File, Format Version 12.00\n");
+        var slnf = Path.Combine(root, "Rates.slnf");
+        File.WriteAllText(slnf, "{ \"solution\": { \"path\": \"All.sln\", \"projects\": [ \"src\\\\Rates.csproj\" ] } }");
+
+        var (code, json, _, stderr) = Attest(slnf);
+
+        Assert.True(code == 0, stderr);
+        var project = Assert.Single(json.GetProperty("projects").EnumerateArray());
+        Assert.Equal("src/Rates.csproj", project.GetProperty("project").GetString());
+    }
+
+    [Fact]
+    public void AProjectsUsingItems_AreGlobalUsings()
+    {
+        // Verifiable.Core relies on <Using Include="Verifiable.Contracts" /> instead of a using directive in each file.
+        var csproj = Project(Source.ReplaceLineEndings("\n").Replace("using Verifiable.Contracts;\n", string.Empty),
+            "</PropertyGroup><ItemGroup><Using Include=\"Verifiable.Contracts\" /></ItemGroup><PropertyGroup>");
+
+        var (code, json, _, stderr) = Attest(csproj);
+
+        Assert.True(code == 0, stderr);
+        Assert.Empty(json.GetProperty("findings").EnumerateArray());
+    }
+
+    [Fact]
     public void AMissingTarget_IsAnInputError()
     {
         var (code, json, _, _) = Attest(Path.Combine(Path.GetTempPath(), "vq-attest-missing-" + Guid.NewGuid().ToString("N")));

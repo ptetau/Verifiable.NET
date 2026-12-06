@@ -98,6 +98,32 @@ jobs:
         if: matrix.shard == 'main'
         run: dotnet build Verifiable.Samples.slnf -c Release --no-restore --no-incremental -m:1 -p:VerifiableRequireOneAnswer=true
 
+      # Dogfoods `verifiable-query attest` (docs/guides/ci.md#attestation-for-a-release): the trusted kernel and the sample
+      # projects that hold verified code, with every check forced on. Linux only, in this shard, so it costs the other
+      # platforms nothing. attest compiles with the BCL only, so the samples' Blazor and ASP.NET host projects (which hold
+      # no verified code and reference framework packages) are not attested; Verifiable.Samples.slnf lists them.
+      - name: "Attest (Verifiable.Core and the verified samples)"
+        if: matrix.shard == 'main'
+        shell: bash
+        run: |
+          mkdir -p attestations
+          failed=0
+          for project in src/Verifiable.Core samples/AccountingApp/AccountingApp.Shared samples/InventoryPricing samples/TodoApp/TodoApp.Shared; do
+            echo "::group::attest $project"
+            dotnet src/Verifiable.Query/bin/Release/net10.0/Verifiable.Query.dll attest "$project" \
+              --out "attestations/$(basename "$project").attestation.json" || { echo "::error::attest failed for $project"; failed=1; }
+            echo "::endgroup::"
+          done
+          exit $failed
+
+      - name: Upload the attestations
+        if: always() && matrix.shard == 'main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: verifiable-attestations-linux
+          path: attestations/*.json
+          if-no-files-found: warn
+
   test-windows:
     name: windows (${{ matrix.shard }})
     runs-on: windows-latest

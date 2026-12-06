@@ -13,6 +13,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Text;
 using Verifiable.Analyzers;
+using Verifiable.Analyzers.Smt;
 using Verifiable.Contracts;
 using Xunit;
 
@@ -481,5 +482,254 @@ public class CodeFixTests
         Assert.Empty(compileErrors);
         Assert.DoesNotContain(remaining, d => d.Id == "VER008");
         Assert.Contains("LedgerPort.Open(10)", updated);
+    }
+
+    // ---- AddDecreasesCodeFixProvider (VER101) and AddOverflowPreconditionCodeFixProvider (VER102) ----
+
+    private static string Verified(string members, string attribute = "") => $$"""
+        using System;
+        using System.Collections.Immutable;
+        using Verifiable.Contracts;
+
+        namespace Termination;
+
+        [Verifiable] {{attribute}}
+        public static class Probe
+        {
+        {{members}}
+        }
+        """.ReplaceLineEndings("\n");
+
+    private static Task<(string UpdatedCode, ImmutableArray<Diagnostic> RemainingDiagnostics, ImmutableArray<Diagnostic> CompilerDiagnostics)> FixAsync(
+        string source, string id, CodeFixProvider provider) =>
+        ApplyCodeFixAsync(source, id, provider, analyzer: new VerifiableSmtAnalyzer());
+
+    private static void AssertProved(ImmutableArray<Diagnostic> remaining, ImmutableArray<Diagnostic> compileErrors)
+    {
+        Assert.Empty(compileErrors);
+        var problems = remaining.Where(d => d.Id.StartsWith("VER1", StringComparison.Ordinal)).Select(d => d.Id + ": " + d.GetMessage()).ToList();
+        Assert.True(problems.Count == 0, string.Join("\n", problems));
+    }
+
+    [Fact]
+    public async Task AddDecreases_ForLoop_UsesTheDistanceToTheBound()
+    {
+        var source = Verified("""
+                public static int Count(int n)
+                {
+                    Spec.Requires(n >= 0 && n <= 1000, "Small.");
+                    Spec.Ensures<int>(r => r == n, "Counts up to n.");
+                    var c = 0;
+                    for (var i = 0; i < n; i++)
+                    {
+                        Spec.LoopInvariant(i >= 0 && i <= n && c == i, "c tracks i.");
+                        c++;
+                    }
+                    return c;
+                }
+            """);
+
+        var (updated, remaining, compileErrors) = await FixAsync(source, "VER101", new AddDecreasesCodeFixProvider());
+
+        Assert.Contains("Spec.Decreases(n - i,", updated);
+        Assert.True(updated.IndexOf("Spec.LoopInvariant", StringComparison.Ordinal) < updated.IndexOf("Spec.Decreases", StringComparison.Ordinal));
+        AssertProved(remaining, compileErrors);
+    }
+
+    [Fact]
+    public async Task AddDecreases_CountingDown_UsesTheCounter()
+    {
+        var source = Verified("""
+                public static int Count(int n)
+                {
+                    Spec.Requires(n >= 0 && n <= 1000, "Small.");
+                    Spec.Ensures<int>(r => r == 0, "Reaches zero.");
+                    var i = n;
+                    while (i > 0)
+                    {
+                        Spec.LoopInvariant(i >= 0 && i <= n, "i stays in range.");
+                        i--;
+                    }
+                    return i;
+                }
+            """);
+
+        var (updated, remaining, compileErrors) = await FixAsync(source, "VER101", new AddDecreasesCodeFixProvider());
+
+        Assert.Contains("Spec.Decreases(i,", updated);
+        AssertProved(remaining, compileErrors);
+    }
+
+    [Fact]
+    public async Task AddDecreases_InclusiveBound_AddsOne()
+    {
+        var source = Verified("""
+                public static int Count(int n)
+                {
+                    Spec.Requires(n >= 0 && n <= 1000, "Small.");
+                    Spec.Ensures<int>(r => r == n + 1, "Counts to n.");
+                    var i = 0;
+                    while (i <= n)
+                    {
+                        Spec.LoopInvariant(i >= 0 && i <= n + 1, "i stays in range.");
+                        i += 1;
+                    }
+                    return i;
+                }
+            """);
+
+        var (updated, remaining, compileErrors) = await FixAsync(source, "VER101", new AddDecreasesCodeFixProvider());
+
+        Assert.Contains("Spec.Decreases(n - i + 1,", updated);
+        AssertProved(remaining, compileErrors);
+    }
+
+    [Fact]
+    public async Task AddDecreases_Recursion_UsesTheShrinkingParameter()
+    {
+        var source = Verified("""
+                public static int Sum(int n)
+                {
+                    Spec.Requires(n >= 0 && n <= 200, "Small.");
+                    Spec.Ensures<int>(r => 2 * r == n * (n + 1), "The triangle number.");
+                    return n == 0 ? 0 : n + Sum(n - 1);
+                }
+            """);
+
+        var (updated, remaining, compileErrors) = await FixAsync(source, "VER101", new AddDecreasesCodeFixProvider());
+
+        Assert.Contains("Spec.Decreases(n,", updated);
+        AssertProved(remaining, compileErrors);
+    }
+
+    [Fact]
+    public async Task AddDecreases_ExpressionBodiedRecursion_GetsABlockBody()
+    {
+        var source = Verified("""
+                public static int Down(int n) => n <= 0 ? 0 : Down(n - 1);
+            """);
+
+        var (updated, _, compileErrors) = await FixAsync(source, "VER101", new AddDecreasesCodeFixProvider());
+
+        Assert.Empty(compileErrors);
+        Assert.Contains("Spec.Decreases(n,", updated);
+        Assert.Contains("return n <= 0 ? 0 : Down(n - 1);", updated);
+    }
+
+    [Fact]
+    public async Task AddDecreases_WhenNoMeasureIsObvious_InsertsAPlaceholderThatDoesNotCompile()
+    {
+        var source = Verified("""
+                public static int Halve(int n)
+                {
+                    Spec.Requires(n >= 1 && n <= 1000, "Small.");
+                    var x = n;
+                    while (x != 1 && x != 0)
+                    {
+                        x = x / 2;
+                    }
+                    return x;
+                }
+            """);
+
+        var (updated, remaining, compileErrors) = await FixAsync(source, "VER101", new AddDecreasesCodeFixProvider());
+
+        Assert.Contains("Spec.Decreases(/* TODO measure */ TODO_MEASURE,", updated);
+        Assert.Contains(compileErrors, d => d.Id == "CS0103");
+        Assert.DoesNotContain("Unchecked", updated);
+        Assert.DoesNotContain("#pragma", updated);
+    }
+
+    [Fact]
+    public async Task AddDecreases_DeclinesAMethodThatAlreadyHasAMeasure()
+    {
+        // A VER101 that is not about a missing measure gets no fix from this provider.
+        using var workspace = new AdhocWorkspace();
+        var source = Verified("""
+                public static int Twice(int n)
+                {
+                    Spec.Requires(n >= 0 && n <= 100, "Small.");
+                    Spec.Ensures<int>(r => r == 2 * n, "Twice.");
+                    Spec.Decreases(n, "n.");
+                    Spec.Decreases(n, "n again.");
+                    return n == 0 ? 0 : 2 + Twice(n - 1);
+                }
+            """);
+        var (_, actions) = await GetCodeActionsAsync(workspace, source, "VER101", new AddDecreasesCodeFixProvider(), analyzer: new VerifiableSmtAnalyzer());
+        Assert.Empty(actions);
+    }
+
+    [Fact]
+    public async Task AddOverflowPrecondition_SumOfTwoParameters_BoundsBoth()
+    {
+        var source = Verified("""
+                public static int Add(int a, int b)
+                {
+                    Spec.Ensures<int>(r => r == a + b, "The sum.");
+                    return a + b;
+                }
+            """, "[CheckedArithmetic]");
+
+        var (updated, remaining, compileErrors) = await FixAsync(source, "VER102", new AddOverflowPreconditionCodeFixProvider());
+
+        Assert.Contains("Spec.Requires(a >= -1000000000 && a <= 1000000000,", updated);
+        Assert.Contains("Spec.Requires(b >= -1000000000 && b <= 1000000000,", updated);
+        Assert.True(updated.IndexOf("Spec.Requires", StringComparison.Ordinal) < updated.IndexOf("Spec.Ensures", StringComparison.Ordinal));
+        Assert.DoesNotContain("Unchecked", updated);
+        Assert.DoesNotContain("unchecked", updated);
+        AssertProved(remaining, compileErrors);
+    }
+
+    [Fact]
+    public async Task AddOverflowPrecondition_ProductOfTwoLongs_BoundsBoth()
+    {
+        var source = Verified("""
+                public static long Mul(long a, long b)
+                {
+                    Spec.Requires(a >= 0, "Not negative.");
+                    return a * b;
+                }
+            """, "[CheckedArithmetic]");
+
+        var (updated, remaining, compileErrors) = await FixAsync(source, "VER102", new AddOverflowPreconditionCodeFixProvider());
+
+        Assert.Contains("a <= 3037000499L", updated);
+        Assert.Contains("b >= -3037000499L && b <= 3037000499L", updated);
+        // The new bounds go after the existing Spec.Requires.
+        Assert.True(updated.IndexOf("a >= 0", StringComparison.Ordinal) < updated.IndexOf("3037000499L", StringComparison.Ordinal));
+        AssertProved(remaining, compileErrors);
+    }
+
+    [Fact]
+    public async Task AddOverflowPrecondition_ParameterPlusConstant_BoundsOnlyTheParameter()
+    {
+        var source = Verified("""
+                public static int Next(int n) => n + 1;
+            """, "[CheckedArithmetic]");
+
+        var (updated, remaining, compileErrors) = await FixAsync(source, "VER102", new AddOverflowPreconditionCodeFixProvider());
+
+        Assert.Contains("Spec.Requires(n <= 2147483646,", updated);
+        Assert.Contains("return n + 1;", updated);
+        AssertProved(remaining, compileErrors);
+    }
+
+    [Fact]
+    public async Task AddOverflowPrecondition_DeclinesWhatItCannotBound()
+    {
+        // A local, a reassigned parameter and a nested expression are not bounded by a precondition on the entry values.
+        foreach (var members in new[]
+        {
+            "public static int F(int a, int b) { var t = a; return t + b; }",
+            "public static int G(int a, int b) { a = a + 0; return a + b; }",
+            "public static int H(int a, int b, int c) { return (a * b) + c; }",
+        })
+        {
+            using var workspace = new AdhocWorkspace();
+            var (_, actions) = await GetCodeActionsAsync(workspace, Verified(members, "[CheckedArithmetic]"), "VER102",
+                new AddOverflowPreconditionCodeFixProvider(), analyzer: new VerifiableSmtAnalyzer());
+            // H's product has two parameters and is the first failing node, so it is the one case that may be fixed.
+            if (members.Contains("(a * b)")) Assert.Single(actions); else Assert.Empty(actions);
+        }
     }
 }

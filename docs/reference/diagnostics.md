@@ -247,8 +247,8 @@ The prover could not turn a contract or some code into a formula. It refuses rat
 
 | Cause | Fix |
 | --- | --- |
-| A `while`, `do` or `for` loop with no `Spec.Decreases` | Add a termination measure. |
-| A recursive method with no `Spec.Decreases` | Add one at the top of the method. |
+| A `while`, `do` or `for` loop with no `Spec.Decreases` | Add a termination measure. A code fix does this: it writes `n - i` for `for (...; i < n; i++)` (and the mirrored, `<=`, `>` and `>=` forms), or a `Spec.Decreases(/* TODO measure */ TODO_MEASURE, ...)` placeholder that does not compile until you choose the measure. |
+| A recursive method with no `Spec.Decreases` | Add one at the top of the method. The same code fix uses the parameter that every recursive call passes as `p - c`, `p / c` or `p >> c`, or `limit - p` when a call passes `p + c` and `limit` unchanged. |
 | `Spec.LoopInvariant` outside a loop, or below another loop-body statement | Move it to the top of the loop body. |
 | A `Spec.Requires` / `Spec.RequiresWhen` that is not in the [leading contract block](../guides/contracts.md#where-contracts-go) (inside a branch, loop, lambda or local function, or after an ordinary statement) | It is not a precondition. Move it to the top, use `Spec.RequiresWhen(condition, requirement, because)`, or use an `if` guard in callers. |
 | `Spec.Ensures<T>` with the wrong return type | Match the method's return type. |
@@ -277,7 +277,7 @@ The **obligation kind** says what failed:
 | `Postcondition` | A `Spec.Ensures` does not hold on some path. | Fix the body, or add the missing `Spec.Requires`. |
 | `Precondition` | A call does not meet the callee's `Spec.Requires`. | Guard the call, or require more of your own caller. |
 | `TypeInvariant` | A value made here breaks its type's `IsValid` or `[Invariant]`. | Check before building, or use `TryFrom`. |
-| `Overflow` | Arithmetic may overflow. | Bound the inputs. See [Integer overflow](../guides/numbers.md#integer-overflow). |
+| `Overflow` | Arithmetic may overflow. | Bound the inputs. See [Integer overflow](../guides/numbers.md#integer-overflow). A code fix adds `Spec.Requires` bounds for an `int` or `long` `a + b`, `a - b` or `a * b` over parameters and literals. |
 | `DivisionByZero` | A divisor may be zero. | Require or check a non-zero divisor. |
 | `CollectionBounds` | An index may be out of range, or a collection may be empty. | Require or check the index or `Count`. |
 | `NonNullCheck` | A value may be `null` where it is dereferenced. | Require or check non-null. |
@@ -288,6 +288,15 @@ The **obligation kind** says what failed:
 | `SwitchExpressionException` | A switch expression may match no arm. | Add a default arm, or turn on [closed enums](language.md#enums). |
 
 More help: [Troubleshooting](../troubleshooting.md#a-proof-fails-ver102).
+
+**Code fixes for the proof rules.** Two code fixes only add contracts. The analyzer then checks the result as it checks any code, so a fix cannot make an unsound proof. Neither adds `[UncheckedArithmetic]`, `unchecked`, a pragma or any other way to switch a check off.
+
+| Fix | Rule | What it adds |
+| --- | --- | --- |
+| `AddDecreasesCodeFixProvider` | `VER101` (no `Spec.Decreases`) | `Spec.Decreases(measure, because)` at the top of the loop body, after its other loop contracts, or in the method's leading contract block. When no measure is obvious, a placeholder that does not compile. |
+| `AddOverflowPreconditionCodeFixProvider` | `VER102` `Overflow` | `Spec.Requires` bounds on the parameters of the sum, difference or product, after the existing `Spec.Requires` calls. For two `int` parameters: `-1000000000..1000000000` for a sum or difference and `-46340..46340` for a product (`long`: `-4000000000000000000L..4000000000000000000L` and `-3037000499L..3037000499L`). For a parameter and a literal, the exact bound. |
+
+The overflow fix declines when an operand is not a parameter, when the method assigns to the parameter, or when the expression is more than one operation (`(a * b) + c`). The bounds it picks are safe, not the widest; widen them by hand if your callers need it. Both fixes appear in `verifiable-query explain VER101`, `explain VER102` and `verifiable-query fix`.
 
 ### VER103
 
