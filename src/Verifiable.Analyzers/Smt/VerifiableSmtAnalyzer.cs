@@ -358,6 +358,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
                     else
                     {
                         // ObligationVerdict.Undecided: never silently treated as proved.
+                        var undecidedHint = UndecidedFixHint(ob);
                         var unknownSummary =
                             $"Z3 returned {result.Status} for {method.ContainingType?.Name}.{method.Name}: {OneLine(ob.ContractText)}" +
                             (string.IsNullOrWhiteSpace(result.ErrorMessage) ? string.Empty : $" — {OneLine(result.ErrorMessage!)}");
@@ -367,7 +368,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
                             $"Z3 returned `{result.Status}` while checking `{ob.ContractText}` in `{method.ContainingType?.Name}.{method.Name}`.",
                             spirit: ob.Reason,
                             explanation: string.IsNullOrWhiteSpace(result.ErrorMessage) ? null : result.ErrorMessage,
-                            fixHint: "Simplify the contract, add `Spec.LoopInvariant` or `Spec.Decreases` annotations, or factor complex steps into helper lemmas.",
+                            fixHint: undecidedHint,
                             summary: unknownSummary,
                             relatedLocation: ob.ContractLocation,
                             relatedHeading: ob.ContractLocationLabel);
@@ -378,7 +379,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
                             properties: BuildAgentProperties(
                                 method,
                                 ob,
-                                "Fix: Simplify the contract, add `Spec.LoopInvariant` or `Spec.Decreases` annotations, or factor complex steps into helper lemmas.",
+                                "Fix: " + undecidedHint,
                                 counterexampleJson: null),
                             elmUnknown));
                     }
@@ -1257,6 +1258,28 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
 
         return "Fix: Bound the inputs with Spec.Requires(...) or a [TypeAlias<T>] so the result stays within the range of its type (for integers, unchecked(...) or [UncheckedArithmetic] where wrapping is intended).";
     }
+
+    private const string UndecidedHint =
+        "Simplify the contract, add `Spec.LoopInvariant` or `Spec.Decreases` annotations, or factor complex steps into helper lemmas.";
+
+    /// <summary>
+    /// What to try when Z3 could not decide an obligation. When the query goes through decimal arithmetic that may round
+    /// (a product, quotient or sum the prover cannot show exact) or through <c>decimal.Round</c>, the usual causes are
+    /// inputs without bounds and long chains of rounded steps, so the hint says how to remove them (#228).
+    /// </summary>
+    internal static string UndecidedFixHint(ProofObligation ob) =>
+        InvolvesDecimalRounding(ob.GoalTerm) || InvolvesDecimalRounding(ob.PathCondition) || InvolvesDecimalRounding(ob.ScriptPreamble)
+            ? "This proof goes through decimal arithmetic that rounds. Bound each decimal input on both sides with " +
+              "`Spec.Requires` (or the type's `IsValid`), say how many places money amounts have (`decimal.Round(x, 2) == x`), " +
+              "round intermediate results with `decimal.Round(..., 2)`, or move a step into a helper with its own " +
+              "`Spec.Ensures`. See \"Formulas over money\" in docs/guides/numbers.md."
+            : UndecidedHint;
+
+    /// <summary>Whether an SMT text mentions a rounded decimal result or a <c>decimal.Round</c> (see CfgSsaLowerer.Floats.cs).</summary>
+    internal static bool InvolvesDecimalRounding(string? smt) =>
+        smt is not null &&
+        (smt.Contains("dec-rnd-", StringComparison.Ordinal) || smt.Contains("(ver-dec-", StringComparison.Ordinal) ||
+         smt.Contains("rnd_k_", StringComparison.Ordinal));
 
     private static string GetFixHint(string obligationKind) => obligationKind switch
     {

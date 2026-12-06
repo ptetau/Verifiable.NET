@@ -568,7 +568,8 @@ internal sealed partial class CfgSsaLowerer
         var kind = site.OperatorKind;
         var (lTerm, rTerm, _) = _translator.UnifyNumericPair(site.Left!, site.Right!);
         var loc = site.Location;
-        if (ChecksThrowingOperations(site.EmitObligations) && kind is BinaryOperatorKind.Add or BinaryOperatorKind.Subtract or BinaryOperatorKind.Multiply or BinaryOperatorKind.Divide)
+        if (ChecksThrowingOperations(site.EmitObligations) && kind is BinaryOperatorKind.Add or BinaryOperatorKind.Subtract or BinaryOperatorKind.Multiply or BinaryOperatorKind.Divide &&
+            !DecimalResultCertainlyFits(kind, lTerm, rTerm))
         {
             // decimal arithmetic throws OverflowException when the result does not fit, in every arithmetic mode
             // (`unchecked` does not apply to it). The analyzer's decimal is an exact real, and C# rounds an exact result
@@ -619,7 +620,7 @@ internal sealed partial class CfgSsaLowerer
             }
 
             var u = _translator.UnwrapRefinedIfApplicable(operand);
-            PropagateDecimalShape(u.Term, $"(- {u.Term})");
+            PropagateDecimalNegation(u.Term, $"(- {u.Term})");
             result = new SmtTypedTerm($"(- {u.Term})", u.Type);
             return true;
         }
@@ -643,7 +644,7 @@ internal sealed partial class CfgSsaLowerer
 
         RecordDecimalPoint(lTerm, site.Location);
         RecordDecimalPoint(rTerm, site.Location);
-        result = new SmtTypedTerm($"({op} {lTerm} {rTerm})", boolType);
+        result = new SmtTypedTerm(DecimalComparison(op, lTerm, rTerm), boolType);
         return true;
     }
 

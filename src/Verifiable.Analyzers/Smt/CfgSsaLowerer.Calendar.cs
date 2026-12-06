@@ -112,6 +112,14 @@ internal sealed partial class CfgSsaLowerer
         var scaleReal = scaleInt.ToString(CultureInfo.InvariantCulture) + ".0";
         var scaledX = decimals == 0 ? x.Term : $"(* {x.Term} {scaleReal})";
 
+        // A value already a multiple of 10^-d is its own rounding to d places, in every mode (#228). Saying so directly
+        // spares Z3 an integer to find: it gave up on `decimal.Round(a - b, 2) == a - b` for two amounts in cents.
+        if (TryGetDecimalShape(x.Term, out var knownScale, out _) && knownScale <= decimals)
+        {
+            result = new SmtTypedTerm(x.Term, decType);
+            return true;
+        }
+
         if (_inQuantifierDepth > 0)
         {
             // Pure inline expression inside a quantifier (no top-level declare-const)
@@ -165,10 +173,20 @@ internal sealed partial class CfgSsaLowerer
             _roundingGrids[roundedTerm] = (x.Term, decimals);
         }
 
-        // Rounding to d places gives a multiple of 10^-d, and never passes an integer bound of x (see TryGetDecimalShape).
+        // Rounding to d places gives a multiple of 10^-d, and never passes an integer bound of x (see TryGetDecimalShape):
+        // rounding is monotone and an integer is a multiple of 10^-d. So a rounded value of bounded size has a known
+        // shape again, whatever rounded before it (#228).
         if (TryGetDecimalShape(x.Term, out var xScale, out var xBound))
         {
             RecordDecimalShape(roundedTerm, Math.Min(xScale, decimals), xBound);
+        }
+        else if (TryGetDecimalInterval(x.Term, out var xLo, out var xHi))
+        {
+            RecordDecimalShape(roundedTerm, decimals, BigInteger.Max(BigInteger.Abs(xLo), BigInteger.Abs(xHi)));
+        }
+        if (TryGetDecimalInterval(x.Term, out var lo, out var hi))
+        {
+            RecordDecimalInterval(roundedTerm, lo, hi);
         }
 
         result = new SmtTypedTerm(roundedTerm, decType);

@@ -112,25 +112,148 @@ internal sealed partial class CfgSsaLowerer
                 // Both are multiples of 10^-s (s the larger scale), so the exact result is too, and at that scale its
                 // digits fit 96 bits: it is a decimal, and .NET returns it unrounded.
                 RecordDecimalShape(sum, Math.Max(ss, ts), sb + tb);
-                return sum;
+                return WithResultInterval(kind, l, r, sum);
             }
             // a - b never crosses a or -b; a + b never crosses a or b.
             var addend = kind == BinaryOperatorKind.Add ? r : $"(- {r})";
-            PropagateDecimalShape(r, addend);
-            return DecimalRounded("ver-dec-add", sum, new[] { l, addend }, loc);
+            if (kind == BinaryOperatorKind.Add) PropagateDecimalShape(r, addend);
+            else PropagateDecimalNegation(r, addend);
+            return WithResultInterval(kind, l, r, DecimalRounded("ver-dec-add", sum, new[] { l, addend }, loc), sum);
         }
 
         var exact = kind == BinaryOperatorKind.Multiply ? $"(* {l} {r})" : $"(/ {l} {r})";
+        StateProductEnvelope(kind, l, r, exact);
         if (kind == BinaryOperatorKind.Multiply &&
             TryGetDecimalShape(l, out var ls, out var lb) && TryGetDecimalShape(r, out var rs, out var rb) &&
             ls + rs <= 28 && lb * rb * BigInteger.Pow(10, ls + rs) < limit)
         {
             // The product has at most ls + rs decimal places, and at that scale its digits fit 96 bits: it is exact.
             RecordDecimalShape(exact, ls + rs, lb * rb);
-            return exact;
+            return WithResultInterval(kind, l, r, exact);
         }
-        return DecimalRounded(kind == BinaryOperatorKind.Multiply ? "ver-dec-mul" : "ver-dec-div", exact, new[] { l, r }, loc);
+        return WithResultInterval(kind, l, r,
+            DecimalRounded(kind == BinaryOperatorKind.Multiply ? "ver-dec-mul" : "ver-dec-div", exact, new[] { l, r }, loc), exact);
     }
+
+    /// <summary>
+    /// Records the bounds of <c>l op r</c> on its result, when the operands' bounds are known (#228). For a rounded
+    /// result it also states how far rounding can move it: .NET rounds the exact result correctly to the most digits
+    /// that fit 96 bits at a scale of at most 28, so it is never more than <c>10^-28 / 2</c> (scale 28) or a
+    /// <c>2^96 / 10</c>-th of its size (a smaller scale) away: with <c>10^(k-1) &lt; M + 1 &lt;= 10^k</c> it keeps at least
+    /// <c>28 - k</c> places, so it is within <c>10^k / (2 * 10^28) &lt; (M + 1) / (2 * 10^27)</c> of an exact result of size at
+    /// most <c>M</c>. The fact states <c>(M + 1) / 10^27</c>, twice that; scripts/probes/DecimalRounding checks the half. The bound is a constant, so the fact is linear. It is what lets a
+    /// rounded <c>total * weight / totalWeight</c> stay below <c>total</c> after rounding to cents.
+    /// </summary>
+    private string WithResultInterval(BinaryOperatorKind kind, string l, string r, string result, string? exact = null)
+    {
+        if (!TryGetDecimalResultInterval(kind, l, r, out var lo, out var hi)) return result;
+        RecordDecimalInterval(result, lo, hi);
+        if (exact is not null && _inQuantifierDepth == 0 && _assertionBinders.Count == 0 && !BoundNameToken.IsMatch(result) &&
+            _statedFacts.Add("dec-error|" + result))
+        {
+            var slack = BigInteger.Max(BigInteger.Abs(lo), BigInteger.Abs(hi)) + 1;
+            var delta = $"(/ {slack.ToString(CultureInfo.InvariantCulture)}.0 {DecimalErrorDenominator})";
+            // Under the operands' boxes, which give the result's bounds (see DecimalBoxes).
+            TryGetDecimalInterval(l, out var ll, out var lh);
+            TryGetDecimalInterval(r, out var rl, out var rh);
+            AddAssertion($"(=> {DecimalBoxes((l, ll, lh), (r, rl, rh))} (and (<= (- {exact} {delta}) {result}) (<= {result} (+ {exact} {delta}))))",
+                "DecimalRounding", $"decimal rounding error of {exact}", Location.None);
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Linear facts about the exact product <c>l * r</c> (or quotient <c>l / r</c>) of two bounded non-constant decimals,
+    /// so that Z3 need not reason about the product itself (#228). For <c>x</c> in <c>[a, b]</c> and <c>y</c> in
+    /// <c>[c, d]</c>, <c>(x - a)(y - c) &gt;= 0</c> and its three companions give
+    /// <c>x*y &gt;= a*y + c*x - a*c</c>, and so on (McCormick's envelope): with <c>rate</c> in <c>[0, 1]</c> and
+    /// <c>price &gt;= 0</c>, <c>price * rate &lt;= price</c>. A quotient <c>q = x / y</c> with <c>y</c> of one sign is
+    /// the product <c>q * y = x</c>, with <c>q</c> within the bounds of the quotient. Every operand value the method
+    /// can see is within its bounds (see <see cref="TryGetDecimalInterval"/>), so the facts hold.
+    /// </summary>
+    private void StateProductEnvelope(BinaryOperatorKind kind, string l, string r, string exact)
+    {
+        if (_inQuantifierDepth > 0 || _assertionBinders.Count > 0 || BoundNameToken.IsMatch(exact) ||
+            TryParseSignedNumeral(l, out _, out _) || TryParseSignedNumeral(r, out _, out _) ||
+            !TryGetDecimalInterval(l, out var ll, out var lh) || !TryGetDecimalInterval(r, out var rl, out var rh) ||
+            !_statedFacts.Add("dec-envelope|" + exact))
+        {
+            return;
+        }
+
+        string x, y, product;
+        BigInteger xl, xh, yl, yh;
+        if (kind == BinaryOperatorKind.Multiply)
+        {
+            (x, xl, xh, y, yl, yh, product) = (l, ll, lh, r, rl, rh, exact);
+        }
+        else if (kind == BinaryOperatorKind.Divide && TryGetDecimalResultInterval(kind, l, r, out var ql, out var qh))
+        {
+            (x, xl, xh, y, yl, yh, product) = (exact, ql, qh, r, rl, rh, l);
+        }
+        else
+        {
+            return;
+        }
+
+        string Side(BigInteger xb, BigInteger yb) => $"(- (+ (* {DecimalBound(xb)} {y}) (* {DecimalBound(yb)} {x})) {DecimalBound(xb * yb)})";
+        AddAssertion(
+            $"(=> {DecimalBoxes((l, ll, lh), (r, rl, rh))} " +
+            $"(and (>= {product} {Side(xl, yl)}) (>= {product} {Side(xh, yh)}) (<= {product} {Side(xh, yl)}) (<= {product} {Side(xl, yh)})))",
+            "DecimalRounding", $"bounds of the exact {exact}", Location.None);
+    }
+
+    /// <summary>An integer bound as a real numeral.</summary>
+    private static string DecimalBound(BigInteger v) =>
+        v.Sign < 0 ? $"(- {BigInteger.Negate(v).ToString(CultureInfo.InvariantCulture)}.0)" : $"{v.ToString(CultureInfo.InvariantCulture)}.0";
+
+    /// <summary>
+    /// <c>lo &lt;= term &lt;= hi</c> for each box. A fact stated for every path (an envelope, a rounding error bound) is
+    /// stated under the boxes of the operands it was built from: a bound the analyzer knows can hold only where the
+    /// value was computed (<c>(decimal)checked((int)l)</c> has the term of the <c>long</c> <c>l</c>, within the range
+    /// of <c>int</c> only where the conversion did not throw), and stated bare it would bound the operand on every
+    /// path, also where the conversion never runs (review of #242).
+    /// </summary>
+    private static string DecimalBoxes(params (string Term, BigInteger Lo, BigInteger Hi)[] boxes) =>
+        "(and " + string.Join(" ", boxes.Select(b => $"(<= {DecimalBound(b.Lo)} {b.Term}) (<= {b.Term} {DecimalBound(b.Hi)})")) + ")";
+
+    /// <summary>
+    /// A decimal comparison <c>l op r</c>. When both sides are multiples of <c>10^-s</c> (known shapes), nothing lies
+    /// strictly between two neighbours of that grid, so <c>l &lt;= r</c> is the same as <c>l &lt; r + 10^-s</c> and
+    /// <c>l &lt; r</c> as <c>l + 10^-s &lt;= r</c> (#228). The comparison is written as the disjunction of both forms,
+    /// equivalent on the grid: negated (a goal), Z3 sees both <c>l &gt; r</c> and the gap <c>l &gt;= r + 10^-s</c>. Without the
+    /// gap Z3 gave up on <c>decimal.Round(price * rate, 2) &lt;= price</c> for a price in cents, because it could not find
+    /// that two amounts in cents that differ differ by a cent; without the plain form it gave up on
+    /// <c>decimal.Floor(x) &gt; x - 1m</c>, which needs no grid at all.
+    /// </summary>
+    private string DecimalComparison(string op, string l, string r) =>
+        DecimalGapComparison(op, l, r) is { } gapped ? $"(or ({op} {l} {r}) {gapped})" : $"({op} {l} {r})";
+
+    /// <summary>The gap form of <c>l op r</c> (see <see cref="DecimalComparison"/>), or null when a side has no known grid.</summary>
+    private string? DecimalGapComparison(string op, string l, string r)
+    {
+        if (!TryGetDecimalShape(l, out var ls, out _) || !TryGetDecimalShape(r, out var rs, out _) ||
+            TryParseSignedNumeral(l, out _, out _) && TryParseSignedNumeral(r, out _, out _))
+        {
+            return null;
+        }
+        var gap = DecimalGap(Math.Max(ls, rs));
+        return op switch
+        {
+            "<=" => $"(< {l} (+ {r} {gap}))",
+            "<" => $"(<= (+ {l} {gap}) {r})",
+            ">=" => $"(< {r} (+ {l} {gap}))",
+            ">" => $"(<= (+ {r} {gap}) {l})",
+            _ => null,
+        };
+    }
+
+    /// <summary><c>10^-scale</c>, written as no decimal literal is (a literal's numerator has no <c>.0</c>).</summary>
+    private static string DecimalGap(int scale) =>
+        $"(/ 1.0 {BigInteger.Pow(10, scale).ToString(CultureInfo.InvariantCulture)}.0)";
+
+    /// <summary>10^27: a rounded decimal result of size at most M is within (M + 1) / 10^27 of the exact result.</summary>
+    private const string DecimalErrorDenominator = "1000000000000000000000000000.0";
 
     /// <summary>
     /// What is known of a decimal term without the solver: a multiple of <c>10^-Scale</c>, and at most <c>Bound</c> in
@@ -141,13 +264,37 @@ internal sealed partial class CfgSsaLowerer
 
     private bool TryGetDecimalShape(string term, out int scale, out BigInteger bound)
     {
+        if (!TryGetDecimalShapeCore(term, 0, out scale, out bound)) return false;
+        // Bounds known for the term (from a precondition, say) can be tighter than the shape's (#228).
+        if (TryGetDecimalInterval(term, out var lo, out var hi))
+            bound = BigInteger.Min(bound, BigInteger.Max(BigInteger.Abs(lo), BigInteger.Abs(hi)));
+        return true;
+    }
+
+    private bool TryGetDecimalShapeCore(string term, int depth, out int scale, out BigInteger bound)
+    {
         if (_decimalShapes.TryGetValue(term, out var shape))
         {
             (scale, bound) = shape;
             return true;
         }
         // A constant written as the translation writes decimals (the 1 of x++, for example): 12.0, (/ 1234 100), (- ...).
-        return TryParseDecimalConstantShape(term, out scale, out bound);
+        if (TryParseDecimalConstantShape(term, out scale, out bound)) return true;
+
+        // An ite (a ?:, a merge of branches, Math.Min, Max, Abs, Clamp) is one of its two sides, and a negation has its
+        // operand's shape (#228).
+        if (depth < 8 && SplitSmtApplication(term) is { } parts)
+        {
+            if (parts.Count == 2 && parts[0] == "-") return TryGetDecimalShapeCore(parts[1], depth + 1, out scale, out bound);
+            if (parts.Count == 4 && parts[0] == "ite" &&
+                TryGetDecimalShapeCore(parts[2], depth + 1, out var ts, out var tb) &&
+                TryGetDecimalShapeCore(parts[3], depth + 1, out var es, out var eb))
+            {
+                (scale, bound) = (Math.Max(ts, es), BigInteger.Max(tb, eb));
+                return true;
+            }
+        }
+        return false;
     }
 
     private void RecordDecimalShape(string term, int scale, BigInteger bound)
@@ -174,23 +321,30 @@ internal sealed partial class CfgSsaLowerer
     private readonly Dictionary<string, (string Argument, int Digits)> _roundingGrids = new(StringComparer.Ordinal);
 
     /// <summary>
-    /// Shapes that a precondition gives (#163): an unguarded <c>Spec.Requires</c> holds on every path of the method, so
-    /// when its top-level conjuncts say that <c>x</c> has <c>d</c> decimal places (<c>decimal.Round(x, d) == x</c>, in
-    /// either order, also through an inlined helper) and bound it on both sides by constants, <c>x</c> is a multiple of
-    /// <c>10^-d</c> no larger than the bounds, everywhere in the method. That is the usual way to say that an amount is
-    /// money, and it keeps sums of such amounts exact.
+    /// Shapes and bounds that a precondition or a type's <c>IsValid</c> gives (#163, #228). An unguarded
+    /// <c>Spec.Requires</c> holds on every path of the method, and an assumed <c>IsValid</c> wherever its value is read,
+    /// so what their top-level conjuncts say holds everywhere the term is evaluated. A term compared with constants on
+    /// both sides (or with a term that is) gets those bounds (see <see cref="TryGetDecimalInterval"/>); when a conjunct
+    /// also says that <c>x</c> has <c>d</c> decimal places (<c>decimal.Round(x, d) == x</c>, in either order, also
+    /// through an inlined helper) and <c>x</c> is bounded, <c>x</c> is a multiple of <c>10^-d</c> within its bounds.
+    /// That is the usual way to say that an amount is money, and it keeps sums of such amounts exact.
     /// </summary>
     private void RecordDecimalShapesFromPremise(string formula)
     {
         var conjuncts = new List<string>();
         FlattenConjunction(formula, conjuncts);
         var grids = new Dictionary<string, int>(StringComparer.Ordinal);
-        var lower = new Dictionary<string, BigInteger>(StringComparer.Ordinal);
-        var upper = new Dictionary<string, BigInteger>(StringComparer.Ordinal);
+        var relations = new List<(string Smaller, string Larger)>();
         foreach (var conjunct in conjuncts)
         {
             var parts = SplitSmtApplication(conjunct);
             if (parts is not { Count: 3 }) continue;
+            // A comparison of two grid values, written with its gap form (see DecimalComparison): the plain form holds.
+            if (parts[0] == "or" && SplitSmtApplication(parts[1]) is { Count: 3 } plain &&
+                DecimalGapComparison(plain[0], plain[1], plain[2]) == parts[2])
+            {
+                parts = plain;
+            }
             var (op, left, right) = (parts[0], parts[1], parts[2]);
             if (op == "=")
             {
@@ -198,23 +352,191 @@ internal sealed partial class CfgSsaLowerer
                 else if (_roundingGrids.TryGetValue(right, out var rg) && rg.Argument == left) grids[left] = rg.Digits;
                 continue;
             }
+            if (op is not ("<=" or "<" or ">=" or ">")) continue;
+            // x <= y and y >= x: x is the smaller (a strict comparison is a weaker bound that still holds).
+            var (smaller, larger) = op is "<=" or "<" ? (left, right) : (right, left);
+            if (BoundNameToken.IsMatch(smaller) || BoundNameToken.IsMatch(larger)) continue;
+            if (TryParseSignedNumeral(larger, out _, out var hi) && !TryParseSignedNumeral(smaller, out _, out _))
+                RecordDecimalInterval(smaller, null, hi);
+            else if (TryParseSignedNumeral(smaller, out var lo, out _) && !TryParseSignedNumeral(larger, out _, out _))
+                RecordDecimalInterval(larger, lo, null);
+            else
+                relations.Add((smaller, larger));
+        }
 
-            // x <= c and c >= x bound x from above; x >= c and c <= x from below. The size bound is |c| rounded up.
-            bool? xIsLeft = TryParseDecimalNumeral(right, out var c) ? true : TryParseDecimalNumeral(left, out c) ? false : null;
-            if (xIsLeft is null || op is not ("<=" or "<" or ">=" or ">")) continue;
-            var x = xIsLeft.Value ? left : right;
-            if (BoundNameToken.IsMatch(x)) continue;
-            var upperBound = (op is "<=" or "<") == xIsLeft.Value;
-            (upperBound ? upper : lower)[x] = c;
+        // x <= y, with y bounded above, bounds x above (and y below by x's lower bound). Twice, so the order of the
+        // conjuncts does not matter for a chain of two.
+        for (var pass = 0; pass < 2; pass++)
+        {
+            foreach (var (smaller, larger) in relations)
+            {
+                if (TryGetDecimalInterval(larger, out _, out var hi)) RecordDecimalInterval(smaller, null, hi);
+                if (TryGetDecimalInterval(smaller, out var lo, out _)) RecordDecimalInterval(larger, lo, null);
+            }
         }
 
         foreach (var pair in grids)
         {
-            if (lower.TryGetValue(pair.Key, out var lo) && upper.TryGetValue(pair.Key, out var hi) && !BoundNameToken.IsMatch(pair.Key))
+            if (!BoundNameToken.IsMatch(pair.Key) && TryGetDecimalInterval(pair.Key, out var lo, out var hi))
             {
-                RecordDecimalShape(pair.Key, pair.Value, BigInteger.Max(lo, hi));
+                RecordDecimalShape(pair.Key, pair.Value, BigInteger.Max(BigInteger.Abs(lo), BigInteger.Abs(hi)));
             }
         }
+    }
+
+    // ---- decimal bounds (#228) -------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Integer bounds of a decimal (or integer) term: <c>Lo &lt;= value &lt;= Hi</c> wherever the term is evaluated at
+    /// run time. A half-known bound (only one side seen so far) has the other side null. Known for terms that a
+    /// precondition or an <c>IsValid</c> bounds, and for the results of decimal arithmetic and rounding on bounded
+    /// operands (see <see cref="DecimalResult"/>). Used to decide that a later step is exact (see
+    /// <see cref="TryGetDecimalShape"/>), and for the error bound and product envelope of a rounded step.
+    /// </summary>
+    private readonly Dictionary<string, (BigInteger? Lo, BigInteger? Hi)> _decimalIntervals = new(StringComparer.Ordinal);
+
+    private static readonly BigInteger DecimalTwo96 = BigInteger.One << 96;
+
+    /// <summary>Adds what is known of <paramref name="term"/>'s bounds; both sides of what was known before stay known.</summary>
+    private void RecordDecimalInterval(string term, BigInteger? lo, BigInteger? hi)
+    {
+        if (BoundNameToken.IsMatch(term)) return;
+        _decimalIntervals.TryGetValue(term, out var known);
+        var newLo = known.Lo is { } kl && (lo is null || kl > lo) ? kl : lo;
+        var newHi = known.Hi is { } kh && (hi is null || kh < hi) ? kh : hi;
+        // Contradictory premises: every path is infeasible, and nothing is gained by recording them.
+        if (newLo is { } l && newHi is { } h && l > h) return;
+        _decimalIntervals[term] = (newLo, newHi);
+    }
+
+    /// <summary>
+    /// The integer bounds of <paramref name="term"/>, both sides, or false: recorded bounds, a known shape, a constant,
+    /// a negation, an integer converted to decimal, and the two sides of an <c>ite</c> (a <c>?:</c>, a merge of
+    /// branches, <c>Math.Min</c>, <c>Max</c>, <c>Abs</c> and <c>Clamp</c>). Bounds at or beyond 2^96 in size are not
+    /// returned: no decimal operation that does not throw has such operands.
+    /// </summary>
+    private bool TryGetDecimalInterval(string term, out BigInteger lo, out BigInteger hi) =>
+        TryGetDecimalIntervalCore(term, 0, out lo, out hi);
+
+    private bool TryGetDecimalIntervalCore(string term, int depth, out BigInteger lo, out BigInteger hi)
+    {
+        lo = hi = BigInteger.Zero;
+        BigInteger? l = null, h = null;
+        void Meet(BigInteger a, BigInteger b)
+        {
+            if (l is null || a > l) l = a;
+            if (h is null || b < h) h = b;
+        }
+
+        if (_decimalIntervals.TryGetValue(term, out var known))
+        {
+            l = known.Lo;
+            h = known.Hi;
+        }
+        if (_decimalShapes.TryGetValue(term, out var shape)) Meet(-shape.Bound, shape.Bound);
+        if (TryParseSignedNumeral(term, out var cl, out var ch)) Meet(cl, ch);
+        else if (depth < 8 && SplitSmtApplication(term) is { } parts)
+        {
+            if (parts.Count == 2 && parts[0] == "-" && TryGetDecimalIntervalCore(parts[1], depth + 1, out var nl, out var nh))
+                Meet(-nh, -nl);
+            else if (parts.Count == 2 && parts[0] == "to_real" && TryGetDecimalIntervalCore(parts[1], depth + 1, out var il, out var ih))
+                Meet(il, ih);
+            else if (parts.Count == 4 && parts[0] == "ite" &&
+                     TryGetDecimalIntervalCore(parts[2], depth + 1, out var tl, out var th) &&
+                     TryGetDecimalIntervalCore(parts[3], depth + 1, out var el, out var eh))
+                Meet(BigInteger.Min(tl, el), BigInteger.Max(th, eh));
+        }
+
+        if (l is not { } lv || h is not { } hv || lv > hv || -lv >= DecimalTwo96 || hv >= DecimalTwo96) return false;
+        (lo, hi) = (lv, hv);
+        return true;
+    }
+
+    /// <summary>
+    /// The bounds of the exact result of <c>l op r</c> (op <c>+ - * /</c>), from the operands' bounds, or false. A
+    /// decimal operation rounds its exact result to a decimal, rounding is monotone, and an integer below 2^96 in size is
+    /// a decimal, so the rounded result has the same integer bounds (or the operation throws).
+    /// </summary>
+    private bool TryGetDecimalResultInterval(BinaryOperatorKind kind, string l, string r, out BigInteger lo, out BigInteger hi)
+    {
+        lo = hi = BigInteger.Zero;
+        if (!TryGetDecimalInterval(l, out var al, out var ah) || !TryGetDecimalInterval(r, out var bl, out var bh)) return false;
+        switch (kind)
+        {
+            case BinaryOperatorKind.Add:
+                (lo, hi) = (al + bl, ah + bh);
+                return true;
+            case BinaryOperatorKind.Subtract:
+                (lo, hi) = (al - bh, ah - bl);
+                return true;
+            case BinaryOperatorKind.Multiply:
+            {
+                var corners = new[] { al * bl, al * bh, ah * bl, ah * bh };
+                (lo, hi) = (corners.Min(), corners.Max());
+                return true;
+            }
+            case BinaryOperatorKind.Divide when bl.Sign > 0 || bh.Sign < 0:
+            {
+                // The divisor keeps one sign, so the quotient is monotone in each operand: its extremes are at corners.
+                var corners = new[] { (al, bl), (al, bh), (ah, bl), (ah, bh) };
+                lo = corners.Select(c => FloorDivSigned(c.Item1, c.Item2)).Min();
+                hi = corners.Select(c => -FloorDivSigned(-c.Item1, c.Item2)).Max();
+                return true;
+            }
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>
+    /// Whether the operands' bounds put the exact result of <c>l op r</c> within decimal's range, so that the operation
+    /// cannot throw <c>OverflowException</c> and needs no solver call (#228). A product of two bounded variables is
+    /// nonlinear, and Z3 often gave up on its range.
+    /// </summary>
+    private bool DecimalResultCertainlyFits(BinaryOperatorKind kind, string l, string r) =>
+        TryGetDecimalResultInterval(kind, l, r, out var lo, out var hi) && -lo < DecimalTwo96 && hi < DecimalTwo96;
+
+    /// <summary>The floor of <paramref name="a"/> / <paramref name="b"/> (<paramref name="b"/> non-zero).</summary>
+    private static BigInteger FloorDivSigned(BigInteger a, BigInteger b)
+    {
+        var q = BigInteger.DivRem(a, b, out var rem);
+        return !rem.IsZero && (rem.Sign < 0) != (b.Sign < 0) ? q - 1 : q;
+    }
+
+    /// <summary>
+    /// A constant as the translation writes it (<c>12</c>, <c>12.0</c>, <c>12.5</c>, <c>(/ 1234 100)</c>, <c>(- ...)</c>,
+    /// for decimals and integers): the integers just below and just above it.
+    /// </summary>
+    private static bool TryParseSignedNumeral(string term, out BigInteger floor, out BigInteger ceiling)
+    {
+        floor = ceiling = BigInteger.Zero;
+        var parts = SplitSmtApplication(term);
+        if (parts is { Count: 2 } && parts[0] == "-")
+        {
+            if (!TryParseSignedNumeral(parts[1], out var f, out var c)) return false;
+            (floor, ceiling) = (-c, -f);
+            return true;
+        }
+        if (parts is { Count: 3 } && parts[0] == "/" &&
+            TryParseExactNatural(parts[1], out var num) && TryParseExactNatural(parts[2], out var den) && !den.IsZero)
+        {
+            floor = BigInteger.DivRem(num, den, out var rem);
+            ceiling = floor + (rem.IsZero ? 0 : 1);
+            return true;
+        }
+        if (parts is not null || !TryParseNaturalNumeral(term, out ceiling)) return false;
+        var dot = term.IndexOf('.');
+        floor = dot >= 0 && term.Substring(dot + 1).Any(ch => ch != '0') ? ceiling - 1 : ceiling;
+        return true;
+    }
+
+    /// <summary><c>123</c> or <c>123.0</c> (an integer numeral, nothing after the point but zeros).</summary>
+    private static bool TryParseExactNatural(string text, out BigInteger value)
+    {
+        value = BigInteger.Zero;
+        var dot = text.IndexOf('.');
+        if (dot >= 0 && text.Substring(dot + 1).Any(ch => ch != '0')) return false;
+        return TryParseNaturalNumeral(text, out value);
     }
 
     private static void FlattenConjunction(string formula, List<string> into)
@@ -290,11 +612,44 @@ internal sealed partial class CfgSsaLowerer
         return true;
     }
 
-    /// <summary>Records that <paramref name="derived"/> holds the same decimal as <paramref name="source"/> (an SSA name bound to it, a negation).</summary>
+    /// <summary>Records that <paramref name="derived"/> holds the same decimal as <paramref name="source"/> (an SSA name bound to it).</summary>
     private void PropagateDecimalShape(string source, string derived)
     {
         if (TryGetDecimalShape(source, out var scale, out var bound))
             _decimalShapes[derived] = (scale, bound);
+        if (TryGetDecimalInterval(source, out var lo, out var hi))
+            RecordDecimalInterval(derived, lo, hi);
+    }
+
+    /// <summary>
+    /// Records that <paramref name="negated"/> is <c>-<paramref name="source"/></c>: the same shape (scale and magnitude
+    /// bound are symmetric), and the source's interval mirrored, <c>[-hi, -lo]</c>. Copying the interval unmirrored, as
+    /// for a name, gave <c>-b</c> the bounds of <c>b</c> and proved false claims (review of #242).
+    /// </summary>
+    private void PropagateDecimalNegation(string source, string negated)
+    {
+        if (TryGetDecimalShape(source, out var scale, out var bound))
+            _decimalShapes[negated] = (scale, bound);
+        if (TryGetDecimalInterval(source, out var lo, out var hi))
+            RecordDecimalInterval(negated, -hi, -lo);
+    }
+
+    /// <summary>
+    /// A name bound to a constructed value (<c>new Money(a + b)</c>): each decimal field read from the name holds the
+    /// decimal given to the constructor, with its shape and bounds (#228).
+    /// </summary>
+    private void PropagateDecimalFieldShapes(string valueTerm, ITypeSymbol type, string name)
+    {
+        if (!_types.TryGetComposite(type, out var comp) || comp is null || SplitSmtApplication(valueTerm) is not { } parts ||
+            parts.Count != comp.Fields.Count + 1 || parts[0] != comp.ConstructorName)
+        {
+            return;
+        }
+        for (var i = 0; i < comp.Fields.Count; i++)
+        {
+            if (_types.GetSort(comp.Fields[i].Type) == "Real")
+                PropagateDecimalShape(parts[i + 1], $"({comp.Fields[i].AccessorName} {name})");
+        }
     }
 
     /// <summary>The ground rounded results made so far, by rounding function: their exact value and their constant.</summary>
@@ -482,7 +837,9 @@ internal sealed partial class CfgSsaLowerer
             if (TryGetDecimalShape(addend, out var cs, out var cb) &&
                 (pb + cb) * BigInteger.Pow(10, Math.Max(ps, cs)) < (BigInteger.One << 96))
             {
-                yield return DecimalPointFact(rounding.Exact, rounding.Rounded, $"(+ {point} {addend})");
+                // K + c is a decimal only within the bounds the shapes give (see DecimalBoxes).
+                yield return $"(=> {DecimalBoxes((point, -pb, pb), (addend, -cb, cb))} " +
+                             $"{DecimalPointFact(rounding.Exact, rounding.Rounded, $"(+ {point} {addend})")})";
             }
         }
     }

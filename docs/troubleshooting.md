@@ -195,6 +195,7 @@ The message names the method, the obligation kind, the contract and its line. Wo
 | A long method with many branches | Split it into helpers with contracts. Each call is then one fact, not a body to re-examine. |
 | A loop | Add the invariant the step needs. A weak invariant makes the solver search. |
 | A quantifier (`Spec.ForAll`, `All`, `Any`) the solver must find a witness for | State the instance you need as a separate fact, or use a [lemma](guides/totals-and-lemmas.md#lemmas). |
+| `decimal` arithmetic that rounds (`*`, `/`, `decimal.Round`) in a money formula | Bound every input on both sides with `Spec.Requires` or the type's `IsValid`, say how many places amounts have (`decimal.Round(x, 2) == x`), round intermediate amounts with `decimal.Round(..., 2)`, or move a step into a helper with its own `Spec.Ensures`. The message's fix hint says so when the query goes through such a rounding. See [Formulas over money](guides/numbers.md#formulas-over-money). |
 | `double` or `float` arithmetic on values that are not constants | Floating point is exact IEEE and expensive to reason about. Use `decimal` or integers for money and counts. See [Floating point](guides/numbers.md#floating-point). |
 | Regular expressions, string parsing | Keep patterns simple. See [Strings](guides/strings.md#regular-expressions). |
 | The proof is simply big | Raise the budget for that project: `<VerifiableZ3Rlimit>`. See [Solver budget](reference/msbuild.md#solver-budget). |
