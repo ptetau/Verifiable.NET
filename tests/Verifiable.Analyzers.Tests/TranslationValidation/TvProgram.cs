@@ -418,11 +418,11 @@ public sealed record TvProgram(
 /// <summary>One set of argument values for a generated method. <c>S</c> and <c>T</c> are used only by string programs.</summary>
 public sealed record TvInput(long X, long Y, bool B, string S = "", string T = "", long? N = null, long? M = null)
 {
-    public object?[] Box(TvProgram p)
+    public object?[] Box(TvProgram p, bool real = false)
     {
-        // Box each value as its own type: a ternary here would widen the int to long.
-        var x = p.Type == TvType.Int ? (object)checked((int)X) : X;
-        var y = p.Type == TvType.Int ? (object)checked((int)Y) : Y;
+        // Box each value as its own type: a ternary here would widen the int to long. A real nint program takes nint (#244).
+        var x = real ? (object)(nint)checked((int)X) : p.Type == TvType.Int ? (object)checked((int)X) : X;
+        var y = real ? (object)(nint)checked((int)Y) : p.Type == TvType.Int ? (object)checked((int)Y) : Y;
         if (p.Nullables)
         {
             return [x, y, B, N is null ? null : checked((int)N.Value), M is null ? null : checked((int)M.Value)];

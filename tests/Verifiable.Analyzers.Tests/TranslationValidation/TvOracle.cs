@@ -84,6 +84,10 @@ internal static partial class TvOracle
     /// </summary>
     public static (TvOutcome Unchecked, TvOutcome Checked)[]? Execute(TvProgram program, IReadOnlyList<TvInput> inputs)
     {
+        // #244: in a 32-bit process a program written with nint is compiled and run as written, so nint is the CLR's own 32-bit native
+        // int; the verdict it is compared with is the analyzer's x86 one. A 64-bit process keeps the rewrite to int / long.
+        var real = RunsRealNint(program);
+        var t = real ? program.RenderType : program.Type;
         // The JIT of .NET 8 to 11 folds a rotate of two constants wrongly (dotnet/runtime#135814: `x / int.RotateLeft(-2147483647, -1)` gives
         // -1 instead of 2), and the analyzer refuses such a rotate (VER101). The generated programs can still contain one, and the oracle
         // needs C#'s meaning, so a program with a bit utility is run unoptimized (and a verification that is refused is set aside).
@@ -95,18 +99,18 @@ internal static partial class TvOracle
             {{program.RenderDeclarations("")}}
             public static class U
             {
-                {{noOpt}}{{program.Signature("M")}}
+                {{noOpt}}{{program.Signature("M", t)}}
                 {
-            {{program.RenderBody("        ")}}
+            {{program.RenderBody("        ", t)}}
                 }
             }
             public static class C
             {
-                {{noOpt}}{{program.Signature("M")}}
+                {{noOpt}}{{program.Signature("M", t)}}
                 {
                     checked
                     {
-            {{program.RenderBody("            ")}}
+            {{program.RenderBody("            ", t)}}
                     }
                 }
             }
@@ -116,7 +120,7 @@ internal static partial class TvOracle
             "TvExec" + Guid.NewGuid().ToString("N"),
             [CSharpSyntaxTree.ParseText(source)],
             ExecReferences.Value,
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, optimizationLevel: OptimizationLevel.Release));
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, optimizationLevel: OptimizationLevel.Release, platform: real ? program.Platform : Platform.AnyCpu));
 
         using var ms = new MemoryStream();
         var emit = compilation.Emit(ms);
@@ -132,7 +136,13 @@ internal static partial class TvOracle
             var asm = context.LoadFromStream(ms);
             var u = asm.GetType("TvExec.U")!.GetMethod("M")!;
             var c = asm.GetType("TvExec.C")!.GetMethod("M")!;
-            return inputs.Select(i => (Run(u, program, i), Run(c, program, i))).ToArray();
+            var outcomes = inputs.Select(i => (Run(u, program, i, real), Run(c, program, i, real))).ToArray();
+            if (real)
+            {
+                Interlocked.Increment(ref _realNintPrograms);
+            }
+
+            return outcomes;
         }
         finally
         {
@@ -140,12 +150,24 @@ internal static partial class TvOracle
         }
     }
 
-    private static TvOutcome Run(MethodInfo m, TvProgram p, TvInput input)
+    private static int _realNintPrograms;
+
+    /// <summary>How many generated nint programs ran unrewritten with real nint in this process (always 0 in a 64-bit one).</summary>
+    internal static int RealNintPrograms => Volatile.Read(ref _realNintPrograms);
+
+    /// <summary>
+    /// Whether <paramref name="program"/> runs with real nint: a 32-bit process runs an <c>Int</c> (x86 or AnyCPU) program as
+    /// written. Its <c>Long</c> (x64) programs and the 64-bit leg of an AnyCPU one cannot run here and keep the rewrite to long.
+    /// </summary>
+    internal static bool RunsRealNint(TvProgram program) =>
+        !Environment.Is64BitProcess && program.Native != TvNative.None && program.Type == TvType.Int;
+
+    private static TvOutcome Run(MethodInfo m, TvProgram p, TvInput input, bool real)
     {
         try
         {
-            var r = m.Invoke(null, input.Box(p));
-            return new TvOutcome(Convert.ToInt64(r, System.Globalization.CultureInfo.InvariantCulture), null);
+            var r = m.Invoke(null, input.Box(p, real));
+            return new TvOutcome(r is nint n ? n : Convert.ToInt64(r, System.Globalization.CultureInfo.InvariantCulture), null);
         }
         catch (TargetInvocationException ex) when (ex.InnerException is DivideByZeroException)
         {
