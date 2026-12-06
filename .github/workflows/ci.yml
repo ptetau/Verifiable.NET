@@ -276,7 +276,10 @@ jobs:
       # NativeInteger: NativeIntegerTests, NativeIntegerTranslationValidationProperties, NativeIntegerRuntimeWitnessTests.
       # TranslationValidationWide: TranslationValidationWideNativeProperties and TranslationValidationWideIntegerEdges
       # (the x86: and x64: cases). WideIntegerTests: the Int128/UInt128 analyzer tests, which include the nint conversions.
-      # VERIFIABLE_EXPECT_32BIT makes NativeIntegerRuntimeWitnessTests fail if the host turns out to be 64-bit.
+      # In this host the oracle does not rewrite (nint) to (int): it compiles each generated x86 and AnyCPU nint program as written and
+      # runs it with the CLR's real 32-bit native int, and compares that with the analyzer's x86 verdict (#244). Programs for x64 keep
+      # the rewrite to long. VERIFIABLE_EXPECT_32BIT makes NativeIntegerRuntimeWitnessTests fail if the host turns out to be 64-bit,
+      # and NativeIntegerRealRunTests fail if fewer than 25 generated programs ran with real nint.
       - name: Test (32-bit host)
         timeout-minutes: 32
         shell: bash

@@ -253,8 +253,17 @@ internal static class TvWideOracle
             .ToImmutableArray();
     });
 
+    private static int _realNintPrograms;
+
+    /// <summary>How many generated programs with nint conversions ran unrewritten with real nint in this process (always 0 in a 64-bit one).</summary>
+    internal static int RealNintPrograms => System.Threading.Volatile.Read(ref _realNintPrograms);
+
+    /// <summary>#244: a 32-bit process runs an x86 program as written, with real nint; x64 programs (and every program in a 64-bit process) keep the rewrite.</summary>
+    internal static bool RunsRealNint(WProgram program) => !Environment.Is64BitProcess && program.Platform == Platform.X86;
+
     public static (WOutcome Unchecked, WOutcome Checked)[]? Execute(WProgram program, IReadOnlyList<WInput> inputs)
     {
+        var real = RunsRealNint(program);
         var source = $$"""
             using System;
             namespace TvExec;
@@ -262,7 +271,7 @@ internal static class TvWideOracle
             {
                 {{program.Signature("M")}}
                 {
-            {{program.RenderBody("        ", asClr: true)}}
+            {{program.RenderBody("        ", asClr: !real)}}
                 }
             }
             public static class C
@@ -271,7 +280,7 @@ internal static class TvWideOracle
                 {
                     checked
                     {
-            {{program.RenderBody("            ", asClr: true)}}
+            {{program.RenderBody("            ", asClr: !real)}}
                     }
                 }
             }
@@ -280,7 +289,7 @@ internal static class TvWideOracle
             "TvWExec" + Guid.NewGuid().ToString("N"),
             [CSharpSyntaxTree.ParseText(source)],
             References.Value,
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, optimizationLevel: OptimizationLevel.Release));
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, optimizationLevel: OptimizationLevel.Release, platform: real ? Platform.X86 : Platform.AnyCpu));
         using var ms = new MemoryStream();
         if (!compilation.Emit(ms).Success)
         {
@@ -294,7 +303,13 @@ internal static class TvWideOracle
             var asm = context.LoadFromStream(ms);
             var u = asm.GetType("TvExec.U")!.GetMethod("M")!;
             var c = asm.GetType("TvExec.C")!.GetMethod("M")!;
-            return inputs.Select(i => (Run(u, program, i), Run(c, program, i))).ToArray();
+            var outcomes = inputs.Select(i => (Run(u, program, i), Run(c, program, i))).ToArray();
+            if (real && Regex.IsMatch(program.ToString(), @"\(nu?int\)"))
+            {
+                System.Threading.Interlocked.Increment(ref _realNintPrograms);
+            }
+
+            return outcomes;
         }
         finally
         {
