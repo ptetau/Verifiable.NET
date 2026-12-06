@@ -150,9 +150,13 @@ public static class Bank
 - literals;
 - converted integers (`(decimal)count`);
 - the exact results of those;
-- a parameter that the method's `Spec.Requires` bounds on both sides and fixes to `d` places with `decimal.Round(x, d) == x` (also through a helper such as `HasTwoDecimalPlaces(x)`).
+- a value that the method's `Spec.Requires`, or a `[TypeAlias<decimal>]`'s `IsValid`, bounds on both sides and fixes to `d` places with `decimal.Round(x, d) == x` (also through a helper such as `HasTwoDecimalPlaces(x)`);
+- the result of `decimal.Round(x, d)` (and `Math.Round`), `decimal.Truncate`, `Floor` and `Ceiling` (`d` places, or a whole number) when `x` is bounded, whatever `x`'s own places: the rounded tax of a price is a bounded amount in cents again;
+- `Math.Min`, `Math.Max`, `Math.Clamp`, `Math.Abs`, unary `-` and `?:` of such values, and the result of an `if` that assigns one of them on each branch.
 
-A sum, difference or product of such values that certainly fits 96 bits at its scale is exact: `quantity * 0.5m`, `count + 0.25m`, and the sum of two amounts with two decimal places each below 10^9.
+A sum, difference or product of such values that certainly fits 96 bits at its scale is exact: `quantity * 0.5m`, `count + 0.25m`, and the sum of two amounts with two decimal places each below 10^9. A value that is already a multiple of `10^-d` is its own `decimal.Round(x, d)`, in every `MidpointRounding` mode.
+
+Bounds also flow on their own, without the places: `price` in `[0, 1_000_000]` and `qty` in `[0, 1000]` bound `price * qty`, so the prover drops the overflow check on it and knows the size of what is rounded next.
 
 Money values with a few decimal places never round in practice. Say so in the precondition when a proof needs the exact sum:
 
@@ -175,6 +179,8 @@ public static class Cents
 
 - It is never on the other side of zero, of an operand, or of a decimal the method compares, than the exact result. So `a + b >= a` for `b >= 0m`, `price * quantity >= price` for `quantity >= 1`, `x / 3m <= x` for `x >= 0`, and a loop invariant `total <= 1000m * i` survives `total += x` with `x <= 1000m`.
 - `+` and `-` are within 0.5 of the exact result. `*` and `/` are between its floor and ceiling.
+- When the operands are bounded, so is the result, and it is within `(M + 1) / 10^27` of the exact result, `M` the bound on its size (.NET keeps 28 or 29 significant digits). This is what proves `decimal.Round(total * weight / totalWeight, 2) <= total` for a weight at most the total weight: the exact share is at most `total`, and rounding to cents cannot pass an amount in cents.
+- The exact product (or quotient) of two bounded operands is within the bounds their ranges allow (for `a` in `[0, 100]` and `b` in `[1, 2]`, `a * b` is at least `a` and at most `2a`).
 - Two results of the same operation are in the same order as their exact values.
 - The same expression always rounds the same way. A contract `r == a + b` matches code `a + b`, and `r == b + a` too.
 
@@ -183,6 +189,57 @@ A constant expression (`1e-20m * 1e-20m`) is the value the compiler computed.
 ### Rounding functions
 
 `decimal.Round` / `Math.Round` of a `decimal` (constant scale `0..28`, all `MidpointRounding` modes, both constant), `decimal.Truncate`, `decimal.Floor` and `decimal.Ceiling` are exact.
+
+### Formulas over money
+
+A line total, a cart with tax, a pro-rata share, a fee clamped to limits, a split whose last part takes the remainder: these prove when the inputs are bounded and amounts say how many places they have. A sketch:
+
+```csharp
+[TypeAlias<decimal>("Money is a non-negative amount in cents up to a million.")]
+public readonly partial record struct Money
+{
+    public static bool IsValid(decimal value) => value >= 0m && value <= 1_000_000m && decimal.Round(value, 2) == value;
+}
+
+[TypeAlias<decimal>("A rate between 0 and 1.")]
+public readonly partial record struct Rate
+{
+    public static bool IsValid(decimal value) => value >= 0m && value <= 1m;
+}
+
+[Verifiable]
+public static class Invoice
+{
+    public static decimal Gross(Money price, Rate rate)
+    {
+        Spec.Ensures<decimal>(r => r >= price && r - price <= price && decimal.Round(r, 2) == r,
+            "The gross is in cents, at least the price and at most twice it.");
+        var tax = decimal.Round(price * rate, 2);
+        return price + tax;
+    }
+
+    public static decimal Share(decimal total, decimal weight, decimal totalWeight)
+    {
+        Spec.Requires(total >= 0m && total <= 1_000_000m && decimal.Round(total, 2) == total, "A total in cents.");
+        Spec.Requires(totalWeight >= 1m && totalWeight <= 1000m && weight >= 0m && weight <= totalWeight, "Weights.");
+        Spec.Ensures<decimal>(r => r >= 0m && r <= total && decimal.Round(r, 2) == r, "A share of the total, in cents.");
+        return decimal.Round(total * weight / totalWeight, 2);
+    }
+}
+```
+
+What makes these go through:
+
+- **Bound every input on both sides.** In `Spec.Requires`, or once in a `[TypeAlias<decimal>]`'s `IsValid`. Bounds come from the unconditional preconditions, not from `if` conditions inside the body.
+- **Say how many places an amount has**: `decimal.Round(x, 2) == x`. Two different amounts in cents then differ by at least `0.01m`, and the prover uses that: `a < b` gives `b - a >= 0.01m` (but not `0.02m`).
+- **Round intermediate results** that are amounts: `decimal.Round(sub * rate, 2)`. The result is in cents and bounded, so the sum that follows is exact.
+- **Move a step into a helper** with its own `Spec.Ensures` when a method has many of them.
+
+What does not prove, and why:
+
+- **An exact equation through a rounding:** `decimal.Round(amount / n, 2) * n == amount` is false (`1.00m` in three is `0.33m` each), and the true version needs the remainder: return `amount - share * (n - 1)` for the last part, and state that the parts add up.
+- **The size of a rounding of an unbounded value**, or of a value without places: an input without `decimal.Round(x, d) == x` can have 28 places, and then `x - 1m` is only known to within `(M + 1) / 10^27`. The prover may then report a counterexample that rounds in a way .NET does not. Give the input its places.
+- **Which way a tie rounds, compared across modes** (`ToEven` against `AwayFromZero`), and other claims that need the exact digits of a non-trivial product: usually undecided (`VER103`).
 
 ### `Spec.Sum` over `decimal`
 

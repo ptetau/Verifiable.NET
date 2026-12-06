@@ -4824,6 +4824,8 @@ internal sealed partial class CfgSsaLowerer
                 var invTerm = LowerExpression(isValidBody!, "true", valEnv, emitObligations: false);
                 var declLoc = isValidMethod!.Locations.FirstOrDefault() ?? loc;
                 AddAssertion(invTerm.Term, "TypeAlias", $"{value.Type.Name}.IsValid", declLoc, typeDesc, TypeRuleClause(value.Type));
+                // The rule holds wherever the value is read: what it says of a decimal's size and places too (#228).
+                if (_assertionBinders.Count == 0 && _inQuantifierDepth == 0) RecordDecimalShapesFromPremise(invTerm.Term);
             }
             catch (ContractLoweringException ex)
             {
@@ -5431,6 +5433,8 @@ internal sealed partial class CfgSsaLowerer
             PropagateDecimalShape(value.Term, name);
         else if (SmtFloat.IsFloatSort(sort))
             PropagateExactFloatOfInteger(value.Term, name);
+        else
+            PropagateDecimalFieldShapes(value.Term, value.Type, name);
         if (_knownNonNullTerms.Contains(value.Term)) _knownNonNullTerms.Add(name);
         if (_trustedContainers.Contains(value.Term)) _trustedContainers.Add(name);
         if (_knownConcreteSequences.TryGetValue(value.Term, out var items)) _knownConcreteSequences[name] = items;
@@ -5459,6 +5463,8 @@ internal sealed partial class CfgSsaLowerer
                 PropagateDecimalShape(value.Term, name);
             else if (SmtFloat.IsFloatSort(sort))
                 PropagateExactFloatOfInteger(value.Term, name);
+            else
+                PropagateDecimalFieldShapes(value.Term, value.Type, name);
             if (_knownNonNullTerms.Contains(value.Term)) _knownNonNullTerms.Add(name);
             // A name for a collection whose elements keep their rules names the same collection.
             if (_trustedContainers.Contains(value.Term)) _trustedContainers.Add(name);

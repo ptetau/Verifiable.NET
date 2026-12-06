@@ -1,4 +1,4 @@
-// Checks the decimal rounding model of #143 and #163 against the runtime it runs on. Every line it prints that
+// Checks the decimal rounding model of #143, #163 and #228 against the runtime it runs on. Every line it prints that
 // starts with "VIOLATION" is a case where the model would be unsound. Usage: DecimalRounding [cases] [seed].
 using System.Numerics;
 using Verifiable.Contracts;
@@ -25,6 +25,9 @@ for (var c = 0; c < cases; c++)
     CheckProduct(a, b);
     if (b != 0m) CheckQuotient(a, b);
     if (c % 20 == 0) CheckSpecSum();
+    CheckRoundingFunctions(a);
+    CheckBoxedOperation();
+    CheckGridComparison();
 }
 
 foreach (var (k, v) in counts.OrderBy(p => p.Key)) Console.WriteLine($"{k}: {v}");
@@ -68,6 +71,7 @@ void CheckSum(decimal a, decimal b, bool subtract)
 
     // Grid points: never crosses 0, a, b (a - b: -b), or any other decimal.
     var exact = (exactUnits, BigInteger.Pow(10, s));
+    CheckIntegerBounds(name, exact, actual.Value);
     foreach (var p in new[] { 0m, a, subtract ? -b : b, RandomDecimal(), Near(actual.Value) })
         CheckPoint(name, a, b, exact, actual.Value, p);
 }
@@ -120,6 +124,128 @@ void CheckRounding(string name, decimal a, decimal b, BigInteger num, BigInteger
         return;
     }
     if (!SameValue(actual.Value, num, den)) Count(name + " rounded");
+    CheckErrorBound(name, a, b, num, den, actual.Value);
+}
+
+// #228: a rounded result of size at most M is within (M + 1) / 10^27 of the exact value (M the exact value's ceiling).
+// The analyzer states that bound; this checks half of it, (M + 1) / (2 * 10^27): with 10^(k-1) < M + 1 <= 10^k the result
+// keeps at least 28 - k places, so it is within 10^k / (2 * 10^28) < (M + 1) / (2 * 10^27).
+void CheckErrorBound(string name, decimal a, decimal b, BigInteger num, BigInteger den, decimal actual)
+{
+    var (rn, rs) = Units(actual);
+    var rd = BigInteger.Pow(10, rs);
+    // |actual - num/den| <= (M + 1) / (2 * 10^27)  <=>  |rn * den - num * rd| * 2 * 10^27 <= (M + 1) * rd * den
+    var m = BigInteger.Abs(num) / den + 1;
+    if (BigInteger.Abs(rn * den - num * rd) * 2 * BigInteger.Pow(10, 27) > (m + 1) * rd * den)
+        Violation($"{name} is further than (M + 1) / (2 * 10^27) from the exact value: {a} {b} -> {actual}");
+    Count("error within (M + 1) / (2 * 10^27)");
+}
+
+// #228: decimal.Round, Math.Round, Truncate, Floor and Ceiling. Rounding to d places gives a multiple of 10^-d between
+// the floor and the ceiling of the argument, and a multiple of 10^-d (whatever its representation) is left alone.
+void CheckRoundingFunctions(decimal x)
+{
+    var modes = new[] { MidpointRounding.ToEven, MidpointRounding.AwayFromZero, MidpointRounding.ToZero, MidpointRounding.ToNegativeInfinity, MidpointRounding.ToPositiveInfinity };
+    var d = rng.Next(0, 29);
+    foreach (var mode in modes)
+    {
+        var r = decimal.Round(x, d, mode);
+        if (Math.Round(x, d, mode) != r) Violation($"Math.Round and decimal.Round differ: {x} {d} {mode}");
+        CheckRoundedTo("decimal.Round(x, d, mode)", x, d, r);
+        // On the grid already: the same value back, also with trailing zeros.
+        var g = WithTrailingZeros(r);
+        if (decimal.Round(g, d, mode) != g) Violation($"decimal.Round moves a value already on the grid: {g} {d} {mode} -> {decimal.Round(g, d, mode)}");
+        Count("decimal.Round of a value on its grid");
+    }
+    CheckRoundedTo("decimal.Round(x, d)", x, d, decimal.Round(x, d));
+    CheckRoundedTo("Math.Round(x)", x, 0, Math.Round(x));
+    CheckRoundedTo("decimal.Truncate(x)", x, 0, decimal.Truncate(x));
+    CheckRoundedTo("decimal.Floor(x)", x, 0, decimal.Floor(x));
+    CheckRoundedTo("decimal.Ceiling(x)", x, 0, decimal.Ceiling(x));
+    var whole = WithTrailingZeros(decimal.Truncate(x));
+    if (decimal.Truncate(whole) != whole || decimal.Floor(whole) != whole || decimal.Ceiling(whole) != whole || Math.Round(whole) != whole)
+        Violation($"Truncate, Floor, Ceiling or Round moves an integer: {whole}");
+    // Banker's rounding is the default.
+    var tie = decimal.Round(x, d, MidpointRounding.AwayFromZero) - decimal.Round(x, d, MidpointRounding.ToZero);
+    if (tie != 0m && decimal.Round(x, d) != decimal.Round(x, d, MidpointRounding.ToEven)) Violation($"decimal.Round(x, d) is not ToEven: {x} {d}");
+}
+
+void CheckRoundedTo(string name, decimal x, int d, decimal r)
+{
+    Count(name);
+    var (n, s) = Units(r);
+    // A multiple of 10^-d: n * 10^d divisible by 10^s.
+    if (s > d && !(n * BigInteger.Pow(10, d) % BigInteger.Pow(10, s)).IsZero) Violation($"{name} is not a multiple of 10^-{d}: {x} -> {r}");
+    var fl = ToBig(decimal.Floor(x));
+    var ce = ToBig(decimal.Ceiling(x));
+    if (ToBig(decimal.Floor(r)) < fl || ToBig(decimal.Ceiling(r)) > ce) Violation($"{name} leaves [floor, ceiling] of the argument: {x} -> {r}");
+}
+
+// #228: the bounds the analyzer computes for l op r from integer bounds of l and r hold for the rounded result.
+void CheckBoxedOperation()
+{
+    BigInteger Bound() => rng.Next(4) switch { 0 => rng.Next(-3, 4), 1 => rng.Next(-1000, 1001), 2 => rng.Next(-1_000_000_000, 1_000_000_001), _ => BigInteger.Pow(10, rng.Next(0, 28)) * rng.Next(-9, 10) };
+    var (al, ah) = Sorted(Bound(), Bound());
+    var (bl, bh) = Sorted(Bound(), Bound());
+    var a = InBox(al, ah);
+    var b = InBox(bl, bh);
+    if (a is null || b is null) return;
+    void Check(string op, Func<decimal, decimal, decimal> f, BigInteger lo, BigInteger hi)
+    {
+        decimal r;
+        try { r = f(a.Value, b.Value); } catch (OverflowException) { return; } catch (DivideByZeroException) { return; }
+        Count($"bounds of a {op} b");
+        if (ToBig(decimal.Floor(r)) < lo || ToBig(decimal.Ceiling(r)) > hi) Violation($"a {op} b leaves its bounds [{lo}, {hi}]: {a} {b} -> {r}");
+    }
+    Check("+", (x, y) => x + y, al + bl, ah + bh);
+    Check("-", (x, y) => x - y, al - bh, ah - bl);
+    var products = new[] { al * bl, al * bh, ah * bl, ah * bh };
+    Check("*", (x, y) => x * y, products.Min(), products.Max());
+    if (bl.Sign > 0 || bh.Sign < 0)
+    {
+        var corners = new[] { (al, bl), (al, bh), (ah, bl), (ah, bh) };
+        Check("/", (x, y) => x / y, corners.Select(c => FloorDiv(c.Item1, c.Item2)).Min(), corners.Select(c => -FloorDiv(-c.Item1, c.Item2)).Max());
+    }
+}
+
+(BigInteger, BigInteger) Sorted(BigInteger x, BigInteger y) => x <= y ? (x, y) : (y, x);
+
+// A decimal in [lo, hi]: an end, or a random value in between with a random number of places.
+decimal? InBox(BigInteger lo, BigInteger hi)
+{
+    try
+    {
+        var l = (decimal)lo;
+        var h = (decimal)hi;
+        return rng.Next(4) switch
+        {
+            0 => l,
+            1 => h,
+            _ => Math.Clamp(l + (h - l) * (decimal)rng.NextDouble(), l, h),
+        };
+    }
+    catch (OverflowException) { return null; }
+}
+
+static BigInteger FloorDiv(BigInteger a, BigInteger b)
+{
+    var q = BigInteger.DivRem(a, b, out var rem);
+    return !rem.IsZero && (rem.Sign < 0) != (b.Sign < 0) ? q - 1 : q;
+}
+
+// #228: for two multiples of 10^-s, x <= y is x < y + 10^-s.
+void CheckGridComparison()
+{
+    var s = rng.Next(0, 29);
+    var x = decimal.Round(RandomDecimal(), s);
+    var y = rng.Next(3) == 0 ? x : decimal.Round(rng.Next(2) == 0 ? RandomDecimal() : Near(x), s);
+    var (xn, xs) = Units(x);
+    var (yn, ys) = Units(y);
+    // y + 10^-s, exactly: (yn * 10^(s - ys) + 1) / 10^s, compared with x = xn * 10^(s - xs) / 10^s.
+    var xu = xn * BigInteger.Pow(10, s - xs);
+    var yu = yn * BigInteger.Pow(10, s - ys);
+    if ((x <= y) != (xu < yu + 1) || (x < y) != (xu + 1 <= yu)) Violation($"grid comparison: {x} {y} at scale {s}");
+    Count("grid comparison");
 }
 
 void CheckPoint(string name, decimal a, decimal b, (BigInteger Num, BigInteger Den) exact, decimal result, decimal point)
