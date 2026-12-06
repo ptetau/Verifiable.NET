@@ -10,6 +10,7 @@ The proofs run inside `dotnet build`. A CI job that builds the project has verif
 - [Caching proofs](#caching-proofs)
 - [Keeping results the same on every machine](#keeping-results-the-same-on-every-machine)
 - [Attestation for a release](#attestation-for-a-release)
+- [A ready-made attestation workflow](#a-ready-made-attestation-workflow)
 - [The one-answer check in CI](#the-one-answer-check-in-ci)
 - [Reading results in a pipeline](#reading-results-in-a-pipeline)
 - [The IDE](#the-ide)
@@ -185,7 +186,7 @@ If you set `<VerifiableZ3TimeoutMs>` to a wall-clock timeout, verdicts depend on
 A build can be told to skip the checks: `<RunAnalyzers>false</RunAnalyzers>`, `<NoWarn>VER107</NoWarn>`, an `.editorconfig` severity, a third-party `DiagnosticSuppressor`. `attest` gives a release one record that it was verified cleanly.
 
 ```bash
-verifiable-query attest <project-or-sln-or-dir> [--out attestation.json] [--z3 <path>] [--rlimit <n>]
+verifiable-query attest <project-or-sln-or-slnf-or-dir> [--out attestation.json] [--z3 <path>] [--rlimit <n>]
 ```
 
 What it does:
@@ -193,7 +194,8 @@ What it does:
 - It compiles the sources in process with only the Verifiable analyzers and generators. None of the settings above applies to it.
 - It proves with the project's own `VerifiableClosedEnums`, `VerifiableNonDefaultImmutableArrays`, `VerifiableRequireOneAnswer` and `VerifiableMaxSpecClauses`.
 - Separately, it reads the project file, every `Directory.Build.props` and `.targets` above it, its ruleset and its `.editorconfig` / `.globalconfig` files, and judges them by the same rules as `VER107`.
-- A solution attests each of its projects, except test projects (those that reference `Microsoft.NET.Test.Sdk` or set `IsTestProject`).
+- A solution (`.sln`) or solution filter (`.slnf`) attests each of its projects, except test projects (those that reference `Microsoft.NET.Test.Sdk` or set `IsTestProject`).
+- It reads the project's `<Using Include="..." />` items as global usings, like the SDK's implicit usings.
 
 | Exit | When |
 | --- | --- |
@@ -226,7 +228,48 @@ The same sources, settings and tools give the same bytes on every run and in any
 **Limits.**
 
 - The project files are scanned, not evaluated. A setting under any `Condition` counts. A property passed on the command line (`-p:RunAnalyzers=false`) is not seen. So attest the build configuration you ship.
+- It compiles with the .NET base libraries only: no NuGet packages and no ASP.NET Core, Blazor or other framework references. A project that needs them (a web host, a Blazor client, a database layer) does not compile there and exits `3`. Attest the project that holds the verified code, such as a domain library, not the host. A `.slnf` that lists a host project therefore exits `3`.
 - The attestation records hashes. It is not signed. Sign it, or store it where the build cannot rewrite it, to make it evidence.
+
+## A ready-made attestation workflow
+
+`.github/workflows/verifiable-attest.yml` in this repository is a reusable GitHub Actions workflow (`on: workflow_call`). It does what [Attestation for a release](#attestation-for-a-release) and [Sharing the cache between CI runners](#sharing-the-cache-between-ci-runners) describe, in one job:
+
+1. installs the `Verifiable.Query` tool, then Z3 with `verifiable-query tools install` (the same pinned, checksummed download as `scripts/install-z3.sh`);
+2. restores the proof cache from `actions/cache`, in `VERIFIABLE_CACHE_DIR`;
+3. runs `verifiable-query attest <project> --out attestation/attestation.json`;
+4. saves the cache, and uploads the attestation as a workflow artifact, also when attest fails.
+
+```yaml
+# .github/workflows/attest.yml in your repository
+name: Attest
+on:
+  push:
+    branches: [main]
+jobs:
+  attest:
+    uses: ptetau/Verifiable.NET/.github/workflows/verifiable-attest.yml@main
+    with:
+      project: src/MyApp.Domain
+    secrets:
+      cache-key: ${{ secrets.VERIFIABLE_CACHE_KEY }}
+```
+
+| Input | Default | Meaning |
+| --- | --- | --- |
+| `project` | (required) | The project, `.sln`, `.slnf` or folder to attest, relative to the repository root. |
+| `cache-key` | `verifiable-proofs` | Prefix of the `actions/cache` key. The workflow adds the commit SHA when it saves, and restores the newest entry with the prefix. Change it to start a fresh cache. |
+| `rlimit` | `0` | Solver budget per proof, passed as `--rlimit`. `0` keeps the default. Raise it only for a proof that needs it. |
+| `runs-on` | `ubuntu-latest` | The runner. Linux and macOS are supported by the Z3 install step. |
+| `dotnet-version` | `10.0.x` | The SDK that runs the tool. |
+| `tool-version` | latest | The `Verifiable.Query` version to install. Pin it so a new tool release does not change verdicts. |
+| `artifact-name` | `verifiable-attestation` | Name of the uploaded artifact. |
+
+The optional secret `cache-key` becomes `VERIFIABLE_CACHE_KEY` (at least 16 characters). Without it, signed cache entries do not survive the move to another runner and every run proves from scratch, which is correct but slower. Do not pass it to builds of untrusted pull requests. A workflow in a fork does not receive the secret.
+
+The job fails when attest exits non-zero. Read the exit codes and findings under [Attestation for a release](#attestation-for-a-release). To attest several projects, call the workflow once per project with a different `artifact-name`.
+
+This repository runs the same command on `Verifiable.Core` and on the sample projects that hold verified code, in the Linux `main` shard of `.github/workflows/ci.yml`, and uploads the files as the `verifiable-attestations-linux` artifact.
 
 ## The one-answer check in CI
 
