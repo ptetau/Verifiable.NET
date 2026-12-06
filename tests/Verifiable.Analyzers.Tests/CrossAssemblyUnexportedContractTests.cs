@@ -276,11 +276,15 @@ public class CrossAssemblyUnexportedContractTests
     public async Task NotExportedMarker_WithoutItsReason_StillRefusesTheCall()
     {
         // An analyzer that does not know `NotExported` reads the marker as a plain `Requires(false)`: no call can be
-        // proved against it, so old analyzers reading new metadata are not more permissive.
+        // proved against it, so old analyzers reading new metadata are not more permissive. The metadata is written by
+        // hand in full, the Checked entries included (#250).
         const string library = """
             using Verifiable.Contracts;
 
             [assembly: VerifiableContractMetadata("M:Marked.Api.F(System.Int32)", "Requires", "false", "This precondition could not be exported.")]
+            [assembly: VerifiableContractMetadata("T:Marked.Api", "Checked", "true")]
+            [assembly: VerifiableContractMetadata("M:Marked.Api.F(System.Int32)", "Checked", "true")]
+            [assembly: VerifiableContractMetadata("Lib", "CheckedBuild", "1")]
 
             namespace Marked;
 

@@ -28,6 +28,10 @@
     <CompilerVisibleProperty Include="_SkipAnalyzers" />
     <CompilerVisibleProperty Include="RunAnalyzersDuringBuild" />
     <CompilerVisibleProperty Include="VerifiableAllowWeakenedProofs" />
+    <!-- VerifiedBuildGenerator also needs these (and VerifiableAllowMissingZ3, from Verifiable.Z3.props): a build that hides one is not a checked build. -->
+    <CompilerVisibleProperty Include="VerifiableScope" />
+    <CompilerVisibleProperty Include="VerifiableClosedEnums" />
+    <CompilerVisibleProperty Include="VerifiableNonDefaultImmutableArrays" />
   </ItemGroup>
 
   <Import Project="$(MSBuildThisFileDirectory)src\Verifiable.Z3\build\Verifiable.Z3.props"

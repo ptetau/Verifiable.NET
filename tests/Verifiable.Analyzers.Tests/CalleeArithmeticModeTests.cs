@@ -218,12 +218,17 @@ public class CalleeArithmeticModeTests
     {
         // Metadata written by hand, as a generator before #149 did: no Arithmetic. For [UncheckedArithmetic] code that
         // is ambiguous (the library may also have been built with overflow checks on), so the precondition is refused
-        // and the postcondition is not assumed.
+        // and the postcondition is not assumed. Hand-written metadata is written in full, its Checked entries
+        // included, since the generators record nothing as checked beside it (#250).
         const string library = """
             using Verifiable.Contracts;
 
             [assembly: VerifiableContractMetadata("M:Old.Api.WrapAdd(System.Int32,System.Int32)", "Ensures", "__verifiable_result == a + b", "The sum.")]
             [assembly: VerifiableContractMetadata("M:Old.Api.Half(System.Int32,System.Int32)", "Requires", "a + b >= 0", "The sum is not negative.")]
+            [assembly: VerifiableContractMetadata("T:Old.Api", "Checked", "true")]
+            [assembly: VerifiableContractMetadata("M:Old.Api.WrapAdd(System.Int32,System.Int32)", "Checked", "true")]
+            [assembly: VerifiableContractMetadata("M:Old.Api.Half(System.Int32,System.Int32)", "Checked", "true")]
+            [assembly: VerifiableContractMetadata("Lib", "CheckedBuild", "1")]
 
             namespace Old;
 
@@ -257,11 +262,14 @@ public class CalleeArithmeticModeTests
     public async Task Metadata_CheckedMode_IsReadAsExact()
     {
         // A library built with overflow checks on: its [UncheckedArithmetic] sum throws instead of wrapping, so a
-        // returned result is the exact sum.
+        // returned result is the exact sum. Its metadata is written by hand in full, the Checked entries included.
         const string library = """
             using Verifiable.Contracts;
 
             [assembly: VerifiableContractMetadata("M:Chk.Api.Add(System.Int32,System.Int32)", "Ensures", "__verifiable_result == a + b", "The sum.", Arithmetic = "Checked")]
+            [assembly: VerifiableContractMetadata("T:Chk.Api", "Checked", "true")]
+            [assembly: VerifiableContractMetadata("M:Chk.Api.Add(System.Int32,System.Int32)", "Checked", "true")]
+            [assembly: VerifiableContractMetadata("Lib", "CheckedBuild", "1")]
 
             namespace Chk;
 

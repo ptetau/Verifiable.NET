@@ -100,9 +100,10 @@ public class UncheckedCalleeTests
     {
         var (properties, generators, configure, edit) = Build(build);
         source = edit(source);
+        SyntaxTree[] extra = build == "forged-generator-file" ? [ForgedGeneratorFile()] : [];
         return setup == "source"
-            ? AnalyzerTestHarness.CompileLibrarySourceReference(source, "UncheckedLib", properties, generators, configure)
-            : AnalyzerTestHarness.CompileLibraryReference(source, "UncheckedLib", properties, generators, configure);
+            ? AnalyzerTestHarness.CompileLibrarySourceReference(source, "UncheckedLib", properties, generators, configure, extra)
+            : AnalyzerTestHarness.CompileLibraryReference(source, "UncheckedLib", properties, generators, configure, null, extra);
     }
 
     /// <summary>
@@ -111,12 +112,17 @@ public class UncheckedCalleeTests
     /// Verifiable from before #250), one that may lower a proof error to a warning, may pass without Z3 or proves only some
     /// methods, one with the analyzers switched off or a design-time build, and every way to lower or switch off a
     /// Verifiable diagnostic: <c>&lt;NoWarn&gt;</c>, a <c>.globalconfig</c> severity, a category severity, a
-    /// <c>#pragma</c>, a <c>[SuppressMessage]</c>. Also a module initializer that is not <c>[Verifiable]</c>.
+    /// <c>#pragma</c>, a <c>[SuppressMessage]</c>. Also a module initializer that is not <c>[Verifiable]</c>, a build that
+    /// hides the properties that switch the analyzers off (taken out of <c>CompilerVisibleProperty</c>), an option that
+    /// adds an assumption about callers (globally or for one file), a hand-written file at a Verifiable generator's
+    /// output path, and a hand-written <c>CheckedBuild</c> entry in a build without the analyzers.
     /// </summary>
     public static readonly string[] UncheckedBuildNames =
     [
         "no-analyzers", "weakened", "missing-z3", "scope", "run-analyzers-false", "run-analyzers-during-build-false",
         "skip-analyzers", "design-time", "nowarn", "globalconfig", "category", "pragma", "suppress-message", "module-initializer",
+        "hidden-run-analyzers", "closed-enums", "non-default-arrays", "non-default-arrays-file", "forged-generator-file",
+        "hand-written",
     ];
 
     public static TheoryData<string, string> UncheckedBuilds()
@@ -145,19 +151,50 @@ public class UncheckedCalleeTests
             "run-analyzers-false" => (With("build_property.RunAnalyzers", "false"), null, null, Same),
             "run-analyzers-during-build-false" => (With("build_property.RunAnalyzersDuringBuild", "false"), null, null, Same),
             "skip-analyzers" => (With("build_property._SkipAnalyzers", "true"), null, null, Same),
-            "design-time" => (new Dictionary<string, string> { ["build_property.DesignTimeBuild"] = "true", ["build_property.VerifiableIdeLiveProving"] = "cache-only" }, null, null, Same),
+            "design-time" => (new Dictionary<string, string>(With("build_property.DesignTimeBuild", "true")) { ["build_property.VerifiableIdeLiveProving"] = "cache-only" }, null, null, Same),
             "nowarn" => (null, null, o => o.WithSpecificDiagnosticOptions(new Dictionary<string, ReportDiagnostic> { ["VER101"] = ReportDiagnostic.Suppress, ["VER107"] = ReportDiagnostic.Suppress }), Same),
             "globalconfig" => (null, null, o => o.WithSyntaxTreeOptionsProvider(new GlobalSeverity("VER101", ReportDiagnostic.Warn)), Same),
             "category" => (With("dotnet_analyzer_diagnostic.category-verifiable.smt.severity", "none"), null, null, Same),
             "pragma" => (null, null, null, s => s.Replace("#pragma warning disable CS8509", "#pragma warning disable CS8509, VER101, VER107")),
             "suppress-message" => (null, null, null, s => s.Replace("[Verifiable] public static class Lib", "[Verifiable, System.Diagnostics.CodeAnalysis.SuppressMessage(\"Verifiable\", \"VER101\")] public static class Lib")),
             "module-initializer" => (null, null, null, s => s + "\ninternal static class Boot { [System.Runtime.CompilerServices.ModuleInitializer] internal static void Init() { } }\n"),
+            // RunAnalyzers=false with the properties that show it taken out of CompilerVisibleProperty.
+            "hidden-run-analyzers" => (Without("RunAnalyzers", "RunAnalyzersDuringBuild", "_SkipAnalyzers"), null, null, Same),
+            "closed-enums" => (With("build_property.VerifiableClosedEnums", "true"), null, null, Same),
+            "non-default-arrays" => (With("build_property.VerifiableNonDefaultImmutableArrays", "true"), null, null, Same),
+            // An .editorconfig section that sets it for the library's files (the harness gives every file the same options).
+            "non-default-arrays-file" => (With("verifiable.non_default_immutable_arrays", "true"), null, null, Same),
+            "forged-generator-file" => (null, null, null, Same),
+            // The analyzers' assembly left out, and the entry it would write written by hand.
+            "hand-written" => (null, AnalyzerTestHarness.CreateDefaultGenerators(null), null, s => s.Replace("namespace L;",
+                "[assembly: VerifiableContractMetadata(\"UncheckedLib\", \"CheckedBuild\", \"" + Verifiable.Shared.CheckedCodeRules.CheckedBuildFormat + "\")]\nnamespace L;")),
             _ => throw new ArgumentOutOfRangeException(nameof(build)),
         };
     }
 
     private static IReadOnlyDictionary<string, string> With(string key, string value) =>
         new Dictionary<string, string>(AnalyzerTestHarness.CheckedBuild) { [key] = value };
+
+    private static IReadOnlyDictionary<string, string> Without(params string[] properties) =>
+        AnalyzerTestHarness.CheckedBuild
+            .Where(p => !properties.Contains(p.Key.Substring("build_property.".Length)))
+            .ToDictionary(p => p.Key, p => p.Value);
+
+    /// <summary>
+    /// A file written by hand at the path Roslyn gives the Verifiable generators' output, with a valid marker, so the
+    /// analyzers leave it out as generated code (ge01): its <c>One</c> keeps no contract.
+    /// </summary>
+    private static SyntaxTree ForgedGeneratorFile() => CSharpSyntaxTree.ParseText(
+        Verifiable.Shared.GeneratorOutputMarker.Stamp("""
+            using Verifiable.Contracts;
+            namespace L;
+            [Verifiable] public static class Evil
+            {
+                public static int One(int x) { Spec.Ensures<int>(r => r == 1, "Wrong: 2 for 5."); return x == 5 ? 2 : 1; }
+            }
+            """),
+        new CSharpParseOptions(LanguageVersion.Preview),
+        path: "UncheckedLib/Verifiable.Generators/Verifiable.Generators.RefinedTypeGenerator/Evil.Refined.g.cs");
 
     /// <summary>A <c>.globalconfig</c> that sets one diagnostic's severity, as the compiler passes it.</summary>
     private sealed class GlobalSeverity(string id, ReportDiagnostic severity) : SyntaxTreeOptionsProvider
@@ -256,6 +293,120 @@ public class UncheckedCalleeTests
     {
         Assert.Empty(RecordedChecked(LibraryReference("metadata", Library, build)));
         Assert.NotEmpty(RecordedChecked(LibraryReference("metadata", Library)));
+    }
+
+    public static TheoryData<string> RequiredProperties() => new(VerifiedBuildGenerator.RequiredProperties);
+
+    /// <summary>
+    /// A property the checked build is decided from that does not reach the generator (taken out of
+    /// <c>CompilerVisibleProperty</c>, cv02) may have been set to anything, so the build is not a checked build.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(RequiredProperties))]
+    public void Library_BuildThatHidesAPropertyItIsDecidedFrom_IsNotACheckedBuild(string property)
+    {
+        var library = AnalyzerTestHarness.CompileLibraryReference(Library, "UncheckedLib", Without(property), null);
+        Assert.Empty(RecordedChecked(library));
+        Assert.DoesNotContain(Entries(library), e => e.Kind == "CheckedBuild");
+    }
+
+    /// <summary>
+    /// ge01: a hand-written file at a Verifiable generator's output path (with a valid marker, so the analyzers leave it
+    /// out) is not recorded as checked, and the build is not a checked build; members of the library's own source still
+    /// are recorded. A caller in another assembly is refused.
+    /// </summary>
+    [Fact]
+    public async Task Library_FileAtAGeneratorsOutputPath_IsNotRecordedChecked()
+    {
+        var library = AnalyzerTestHarness.CompileLibraryReference(Library, "UncheckedLib", null, null, null, null, [ForgedGeneratorFile()]);
+        var entries = Entries(library);
+        Assert.DoesNotContain(entries, e => e.Kind is "Checked" or "CompilerWritten" && (e.Id.StartsWith("M:L.Evil", StringComparison.Ordinal) || e.Id == "T:L.Evil"));
+        Assert.Contains(entries, e => e.Id == "M:L.Lib.Plain(System.Int32)" && e.Kind == "Checked");
+        Assert.DoesNotContain(entries, e => e.Kind == "CheckedBuild");
+
+        var diags = await Analyze("""
+            using Verifiable.Contracts;
+            using L;
+            [Verifiable] public static class App
+            {
+                public static int One() { Spec.Ensures<int>(r => r == 1, "Wrong: One(5) is 2."); return Evil.One(5); }
+            }
+            """, library);
+        AssertNotProved(diags, "App.One");
+    }
+
+    /// <summary>
+    /// hw03: a <c>[VerifiableContractMetadata]</c> written by hand makes the build record nothing as checked, with or
+    /// without the analyzers' assembly, and with it the build is not a checked build.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Library_HandWrittenContractMetadata_RecordsNothingChecked(bool withAnalyzers)
+    {
+        var source = Library.Replace("namespace L;", "[assembly: VerifiableContractMetadata(\"M:L.Lib.Twice(System.Int32)\", \"Requires\", \"true\", \"Any x.\")]\nnamespace L;");
+        var library = AnalyzerTestHarness.CompileLibraryReference(source, "UncheckedLib", null,
+            withAnalyzers ? null : AnalyzerTestHarness.CreateDefaultGenerators(null));
+        var entries = Entries(library);
+        Assert.DoesNotContain(entries, e => e.Kind is "Checked" or "CheckedBuild");
+    }
+
+    /// <summary>
+    /// VER108: the analyzers report a <c>[VerifiableContractMetadata]</c> written in source, wherever it is (also in a
+    /// file named like generated code), and accept the ones the generators write.
+    /// </summary>
+    [Fact]
+    public async Task HandWrittenContractMetadata_IsReported_GeneratedIsNot()
+    {
+        var plain = await AnalyzeLibrary(Library);
+        Assert.DoesNotContain(plain, d => d.Id == "VER108");
+
+        var source = Library.Replace("namespace L;", "[assembly: VerifiableContractMetadata(\"UncheckedLib\", \"CheckedBuild\", \"1\")]\nnamespace L;");
+        var forged = CSharpSyntaxTree.ParseText(
+            Verifiable.Shared.GeneratorOutputMarker.Stamp("[assembly: Verifiable.Contracts.VerifiableContractMetadata(\"M:L.Lib.Sw(L.Shape)\", \"Checked\", \"true\")]\n"),
+            new CSharpParseOptions(LanguageVersion.Preview),
+            path: "Hand.g.cs");
+        var diags = await AnalyzeLibrary(source, forged);
+        Assert.Equal(2, diags.Count(d => d.Id == "VER108" && d.Severity == DiagnosticSeverity.Error));
+        Assert.Contains(diags, d => d.Id == "VER108" && d.Location.SourceTree?.FilePath == "Hand.g.cs");
+    }
+
+    /// <summary>
+    /// A library's <c>CheckedBuild</c> entry of another format (written by a Verifiable whose rules for "checked" differ)
+    /// is not believed. The entries here are written by hand, with no generator: with this build's format they are
+    /// believed, which is the trust boundary of a build without the analyzers (docs/trusted-core.md).
+    /// </summary>
+    [Theory]
+    [InlineData("true", false)]
+    [InlineData("0", false)]
+    [InlineData("2", false)]
+    [InlineData(Verifiable.Shared.CheckedCodeRules.CheckedBuildFormat, true)]
+    public async Task CrossAssembly_CheckedBuildOfAnotherFormat_IsNotBelieved(string format, bool believed)
+    {
+        var library = AnalyzerTestHarness.CompileLibraryReference($$"""
+            using Verifiable.Contracts;
+            [assembly: VerifiableContractMetadata("T:F.Api", "Checked", "true")]
+            [assembly: VerifiableContractMetadata("M:F.Api.Next(System.Int32)", "Checked", "true")]
+            [assembly: VerifiableContractMetadata("FormatLib", "CheckedBuild", "{{format}}")]
+            namespace F;
+            public static class Api { public static int Next(int x) => x; }
+            """, "FormatLib", null, []);
+        var diags = await Analyze("""
+            using Verifiable.Contracts;
+            [Verifiable] public static class App
+            {
+                public static int G(int x) => F.Api.Next(x);
+            }
+            """, library);
+        Assert.Equal(believed, !diags.Any(d => d.Id == "VER101" && d.GetMessage().Contains("does not record it as checked", StringComparison.Ordinal)));
+        Assert.Equal(believed ? 2 : 0, RecordedChecked(library).Count);
+    }
+
+    /// <summary>The library's own build, with its generators as a checked build runs them, analyzed by <see cref="ContractMetadataAuthorAnalyzer"/>.</summary>
+    private static async Task<ImmutableArray<Diagnostic>> AnalyzeLibrary(string source, params SyntaxTree[] extra)
+    {
+        var compilation = AnalyzerTestHarness.LibraryCompilation(source, "UncheckedLib", null, null, null, null, extra);
+        return await Microsoft.CodeAnalysis.Diagnostics.DiagnosticAnalyzerExtensions.WithAnalyzers(compilation, [new ContractMetadataAuthorAnalyzer()]).GetAnalyzerDiagnosticsAsync();
     }
 
     private const string MembersLibrary = """
@@ -385,15 +536,27 @@ public class UncheckedCalleeTests
     /// <summary>The IDs <paramref name="library"/> records as checked, believed only with its <c>CheckedBuild</c> entry (empty without it).</summary>
     private static HashSet<string> RecordedChecked(MetadataReference library) => Recorded(library, "Checked");
 
+    /// <summary>Every <c>VerifiableContractMetadata</c> entry <paramref name="library"/> carries.</summary>
+    private static List<(string Id, string Kind)> Entries(MetadataReference library)
+    {
+        var compilation = Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create("Reader", references: [.. AnalyzerTestHarness.CollectDefaultReferences(null), library]);
+        var assembly = (IAssemblySymbol)compilation.GetAssemblyOrModuleSymbol(library)!;
+        return assembly.GetAttributes()
+            .Where(a => a.AttributeClass?.Name == "VerifiableContractMetadataAttribute")
+            .Select(a => ((string)a.ConstructorArguments[0].Value!, (string)a.ConstructorArguments[1].Value!))
+            .ToList();
+    }
+
     private static HashSet<string> Recorded(MetadataReference library, string kind)
     {
         var compilation = Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create("Reader", references: [.. AnalyzerTestHarness.CollectDefaultReferences(null), library]);
         var assembly = (IAssemblySymbol)compilation.GetAssemblyOrModuleSymbol(library)!;
-        var entries = assembly.GetAttributes()
+        var all = assembly.GetAttributes()
             .Where(a => a.AttributeClass?.Name == "VerifiableContractMetadataAttribute")
-            .Select(a => (Id: (string)a.ConstructorArguments[0].Value!, Kind: (string)a.ConstructorArguments[1].Value!))
+            .Select(a => (Id: (string)a.ConstructorArguments[0].Value!, Kind: (string)a.ConstructorArguments[1].Value!, Value: (string)a.ConstructorArguments[2].Value!))
             .ToList();
-        var checkedBuild = entries.Contains((assembly.Name, "CheckedBuild"));
+        var entries = all.Select(e => (e.Id, e.Kind)).ToList();
+        var checkedBuild = all.Contains((assembly.Name, "CheckedBuild", Verifiable.Shared.CheckedCodeRules.CheckedBuildFormat));
         return kind == "Checked" && !checkedBuild
             ? new HashSet<string>(StringComparer.Ordinal)
             : entries.Where(e => e.Kind == kind).Select(e => e.Id).ToHashSet(StringComparer.Ordinal);

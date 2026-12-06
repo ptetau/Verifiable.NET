@@ -5,7 +5,9 @@
     <CompilerVisibleProperty Include="VerifiableAllowWeakenedProofs" />
     <!--
       Read by VerifiedBuildGenerator (#250): it tells other assemblies this build's code was checked only when the
-      analyzers run, which these say.
+      analyzers run, which these say. It also reads VerifiableAllowMissingZ3, VerifiableAllowWeakenedProofs,
+      VerifiableScope, VerifiableClosedEnums, VerifiableNonDefaultImmutableArrays and DesignTimeBuild; a build that
+      takes any of them out of CompilerVisibleProperty is not a checked build.
     -->
     <CompilerVisibleProperty Include="RunAnalyzers" />
     <CompilerVisibleProperty Include="RunAnalyzersDuringBuild" />

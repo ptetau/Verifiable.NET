@@ -49,7 +49,12 @@ The `Checked` entries count only in an assembly that also carries a `CheckedBuil
 - `<RunAnalyzers>false</RunAnalyzers>`, `<RunAnalyzersDuringBuild>false</RunAnalyzersDuringBuild>`, or a design-time build (where `VerifiableIdeLiveProving=cache-only` skips proof);
 - `<VerifiableAllowWeakenedProofs>true</VerifiableAllowWeakenedProofs>`, `<VerifiableAllowMissingZ3>true</VerifiableAllowMissingZ3>` or `<VerifiableScope>`;
 - any Verifiable diagnostic is lowered or switched off for code that is `[Verifiable]`: `<NoWarn>`, a ruleset, an `.editorconfig` or `.globalconfig` severity (also by category or in bulk), a `#pragma warning disable` or a `[SuppressMessage]`. This is the audit `VER107` runs, decided again by the generator, so switching `VER107` off does not hide it;
-- the assembly has a `[ModuleInitializer]` that is not `[Verifiable]`: it runs before any code of the assembly that a caller calls.
+- the assembly has a `[ModuleInitializer]` that is not `[Verifiable]`: it runs before any code of the assembly that a caller calls;
+- a property the generator decides from is hidden from it (taken out of `CompilerVisibleProperty`): `RunAnalyzers`, `RunAnalyzersDuringBuild`, `_SkipAnalyzers`, `DesignTimeBuild`, `VerifiableAllowWeakenedProofs`, `VerifiableAllowMissingZ3`, `VerifiableScope`, `VerifiableClosedEnums` or `VerifiableNonDefaultImmutableArrays`. A hidden property may have any value, so it counts as not checked;
+- an option adds an assumption about the library's callers: `<VerifiableClosedEnums>true</VerifiableClosedEnums>`, `<VerifiableNonDefaultImmutableArrays>true</VerifiableNonDefaultImmutableArrays>`, or `verifiable.non_default_immutable_arrays = true` in an `.editorconfig` for any file. The library's code is then proved only for the values it assumes, and a caller in another assembly may pass others (an unnamed enum value, a default `ImmutableArray`);
+- the source has a file at a Verifiable generator's output path (`Verifiable.Generators/Verifiable.Generators.<Generator>/...`), or a `[VerifiableContractMetadata]` attribute. Both were written by hand, since a generator never sees generated files. A stamped file at that path is left out of analysis like generated code, so its members get no `Checked` entry either. A hand-written attribute is also `VER108`, and with one the build records nothing as checked.
+
+The entry's value is the checked-build format, `1` in this version. A caller believes the entry only when the format is its own, so a library built by a Verifiable with other rules for "checked" (before or after) is refused until it is rebuilt.
 
 In the calling assembly, each use of the library's code needs the entry:
 
@@ -67,7 +72,7 @@ Never needed: members of .NET (decided by the assembly's name and signing key, n
 So a caller is refused when the library:
 
 - is not `[Verifiable]` (its code was never checked);
-- was built without the Verifiable analyzers, with any check weakened, or before this version (rebuild it);
+- was built without the Verifiable analyzers, with any check weakened or an assumption about callers added, or by another version (rebuild it);
 - has a member that is `[Unverifiable]` (also a hand-written `[CompilerGenerated]` one), a constructor whose initializers or base constructors are not checked, or a record member that calls code that was not checked.
 
 ## What is exported
@@ -251,7 +256,7 @@ A library's contracts are read in the arithmetic mode they were written in. See 
 The format is built so that a version mismatch is never more permissive.
 
 - **An older analyzer reading new metadata.** A precondition marker is an ordinary `Requires` entry whose expression is `false`. An analyzer that does not know the marker cannot prove any call against it (it reports `VER102`). It ignores entries it does not know and keeps its old behaviour.
-- **This analyzer reading an older library.** A library built before #250, or before the review of #254 (no `CheckedBuild` entry), has no `Checked` entries this analyzer believes, so no code of it is relied on: its calls, constructions, hand-written getters and static members are refused (`VER101`). Rebuild it with this version. Its contracts and markers are read as before otherwise.
+- **This analyzer reading an older library.** A library built before #250, or before the reviews of #254 (no `CheckedBuild` entry, or one of another format), has no `Checked` entries this analyzer believes, so no code of it is relied on: its calls, constructions, hand-written getters and static members are refused (`VER101`). Rebuild it with this version. Its contracts and markers are read as before otherwise.
 - **An older analyzer reading new metadata.** It does not know `Checked` entries and skips them, keeping its old behaviour.
 - **`[UncheckedArithmetic]` code from a library built before the `Arithmetic` property existed.** The entry is ambiguous (that library may have been built with overflow checks on), so it fails closed: its precondition refuses calls with `VER006`, its postcondition is not assumed, and its type rule refuses constructions. Rebuild the library to use it.
 
@@ -264,5 +269,6 @@ You do not need this to use the feature. It helps when reading a library's attri
 - A property marker is a `Body` entry whose expression compiles nowhere, with `NotExported`. An older analyzer does not mistake the property for a stored field because of it.
 - Constructions are `Construct` entries; `Equality`, `Copy` and `Deconstruct` are markers on the type.
 - Code the library checked is a `Checked` entry with the expression `true`, keyed on the member (`M:...`), or on the type (`T:...`) for its static initialization.
+- The build that checked it is a `CheckedBuild` entry keyed on the assembly's name, whose expression is the checked-build format (`1`). It is raised whenever the rules for what a build checks change.
 
 To read a project's contracts as JSON, use [`verifiable-query export`](../reference/cli.md#export).

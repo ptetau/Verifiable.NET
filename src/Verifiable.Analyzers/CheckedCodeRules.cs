@@ -32,6 +32,50 @@ internal static class CheckedCodeRules
     /// </summary>
     internal const string CheckedBuildKind = "CheckedBuild";
 
+    /// <summary>
+    /// The format of what a <see cref="CheckedBuildKind"/> entry promises, written as its value. A caller believes a
+    /// library's <see cref="CheckedKind"/> entries only when the library's format is its own, so a library built by a
+    /// Verifiable whose rules for "checked" differ is not believed. Raise it whenever those rules change. 1: #250.
+    /// </summary>
+    internal const string CheckedBuildFormat = "1";
+
+    /// <summary>
+    /// Whether <paramref name="path"/> has the shape of a file a Verifiable generator adds to a compilation
+    /// (<c>&lt;base&gt;/&lt;assembly&gt;/&lt;generator type&gt;/&lt;hint&gt;</c>, the assembly <c>Verifiable.Generators</c>,
+    /// <c>Verifiable.Analyzers</c> or <c>Verifiable.Analyzers.Bootstrap</c> and the type in a <c>Verifiable</c> namespace).
+    /// A generator never sees another generator's files, so a file of this shape in a generator's own input was written
+    /// by hand to pose as generated code (#250).
+    /// </summary>
+    internal static bool LooksLikeVerifiableGeneratorFile(string? path)
+    {
+        if (string.IsNullOrEmpty(path))
+        {
+            return false;
+        }
+
+        var parts = path!.Split('/', '\\');
+        if (parts.Length < 3)
+        {
+            return false;
+        }
+
+        var generator = parts[parts.Length - 2];
+        var assembly = parts[parts.Length - 3];
+        return assembly is "Verifiable.Generators" or "Verifiable.Analyzers" or "Verifiable.Analyzers.Bootstrap" &&
+               generator.StartsWith("Verifiable.", StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="assembly"/>, as a generator sees it (its source only, without any generator's output),
+    /// declares a <c>[VerifiableContractMetadata]</c> attribute: one written by hand (#250). Such an attribute would be
+    /// believed by other assemblies, so a build with one records nothing as checked. <paramref name="generatedTree"/>,
+    /// the file a generator is adding itself, is not the source's.
+    /// </summary>
+    internal static bool HasHandWrittenContractMetadata(IAssemblySymbol assembly, SyntaxTree? generatedTree = null) =>
+        assembly.GetAttributes().Any(attr =>
+            attr.AttributeClass?.ToDisplayString() == "Verifiable.Contracts.VerifiableContractMetadataAttribute" &&
+            (generatedTree is null || attr.ApplicationSyntaxReference?.SyntaxTree != generatedTree));
+
     // The public key tokens of the assemblies of .NET and its Microsoft packages (ECMA, Microsoft, Microsoft (web),
     // netstandard, System.Private.CoreLib, Microsoft.Extensions).
     private static readonly HashSet<string> FrameworkKeyTokens = new(StringComparer.Ordinal)
@@ -534,7 +578,7 @@ internal static class CheckedCodeRules
     /// <summary>
     /// The entries of <paramref name="kind"/> that <paramref name="assembly"/> carries, by member ID. Read from its
     /// <c>VerifiableContractMetadata</c> attributes; <see cref="CheckedKind"/> entries count only when the assembly also
-    /// carries its <see cref="CheckedBuildKind"/> entry.
+    /// carries its <see cref="CheckedBuildKind"/> entry, of this build's <see cref="CheckedBuildFormat"/>.
     /// </summary>
     internal static ImmutableHashSet<string> RecordedIds(IAssemblySymbol assembly, string kind)
     {
@@ -546,14 +590,18 @@ internal static class CheckedCodeRules
                 attribute.ConstructorArguments.Length < 3 ||
                 attribute.ConstructorArguments[0].Value is not string id ||
                 attribute.ConstructorArguments[1].Value is not string entryKind ||
-                attribute.ConstructorArguments[2].Value is not "true")
+                attribute.ConstructorArguments[2].Value is not string value)
             {
                 continue;
             }
 
-            if (entryKind == CheckedBuildKind && id == assembly.Name)
+            if (entryKind == CheckedBuildKind)
             {
-                checkedBuild = true;
+                checkedBuild |= id == assembly.Name && value == CheckedBuildFormat;
+            }
+            else if (value != "true")
+            {
+                continue;
             }
             else if (entryKind == kind)
             {

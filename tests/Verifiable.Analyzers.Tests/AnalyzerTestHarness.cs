@@ -41,9 +41,11 @@ internal static class AnalyzerTestHarness
     /// <summary>
     /// What the build of a library tells its generators by default: nothing that weakens a check, so
     /// <c>VerifiedBuildGenerator</c> writes its <c>CheckedBuild</c> entry and other assemblies believe its <c>Checked</c>
-    /// entries (#250).
+    /// entries (#250). Every property that generator decides from is visible, unset, as <c>Verifiable.NET.props</c> makes
+    /// it; a build that hides one is not a checked build.
     /// </summary>
-    public static readonly IReadOnlyDictionary<string, string> CheckedBuild = new Dictionary<string, string>();
+    public static readonly IReadOnlyDictionary<string, string> CheckedBuild =
+        VerifiedBuildGenerator.RequiredProperties.ToDictionary(p => "build_property." + p, _ => "");
 
     /// <summary>The build properties a generator driver gives the generators; <see cref="CheckedBuild"/> by default.</summary>
     public static AnalyzerConfigOptionsProvider GeneratorOptions(IReadOnlyDictionary<string, string>? buildProperties = null) =>
@@ -58,8 +60,9 @@ internal static class AnalyzerTestHarness
         string assemblyName = "ReferencedLibrary",
         IReadOnlyDictionary<string, string>? buildProperties = null,
         IEnumerable<ISourceGenerator>? generators = null,
-        Func<CSharpCompilationOptions, CSharpCompilationOptions>? configure = null) =>
-        LibraryCompilation(source, assemblyName, buildProperties, generators, null, configure).ToMetadataReference();
+        Func<CSharpCompilationOptions, CSharpCompilationOptions>? configure = null,
+        IEnumerable<SyntaxTree>? extraTrees = null) =>
+        LibraryCompilation(source, assemblyName, buildProperties, generators, null, configure, extraTrees).ToMetadataReference();
 
     /// <summary>
     /// As <see cref="CompileLibraryReference(string, string, IEnumerable{MetadataReference}?)"/>, with
@@ -72,8 +75,9 @@ internal static class AnalyzerTestHarness
         IReadOnlyDictionary<string, string>? buildProperties,
         IEnumerable<ISourceGenerator>? generators,
         Func<CSharpCompilationOptions, CSharpCompilationOptions>? configure = null,
-        IEnumerable<MetadataReference>? extraReferences = null) =>
-        Emit(LibraryCompilation(source, assemblyName, buildProperties, generators, extraReferences, configure), assemblyName);
+        IEnumerable<MetadataReference>? extraReferences = null,
+        IEnumerable<SyntaxTree>? extraTrees = null) =>
+        Emit(LibraryCompilation(source, assemblyName, buildProperties, generators, extraReferences, configure, extraTrees), assemblyName);
 
     private static MetadataReference Emit(Compilation compilation, string assemblyName)
     {
@@ -94,14 +98,15 @@ internal static class AnalyzerTestHarness
         IReadOnlyDictionary<string, string>? buildProperties,
         IEnumerable<ISourceGenerator>? generators,
         IEnumerable<MetadataReference>? extraReferences,
-        Func<CSharpCompilationOptions, CSharpCompilationOptions>? configure = null)
+        Func<CSharpCompilationOptions, CSharpCompilationOptions>? configure = null,
+        IEnumerable<SyntaxTree>? extraTrees = null)
     {
         var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
         var syntaxTree = CSharpSyntaxTree.ParseText(source, parseOptions, path: $"{assemblyName}.cs");
         var options = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable);
         var compilation = CSharpCompilation.Create(
             assemblyName,
-            [syntaxTree],
+            [syntaxTree, .. extraTrees ?? []],
             CollectDefaultReferences(extraReferences),
             configure is null ? options : configure(options));
         GeneratorDriver driver = CSharpGeneratorDriver.Create(

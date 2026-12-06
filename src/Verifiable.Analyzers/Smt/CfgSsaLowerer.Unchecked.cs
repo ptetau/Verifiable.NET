@@ -99,7 +99,8 @@ internal sealed partial class CfgSsaLowerer
         $"is code of the assembly '{assembly.Name}', whose contract metadata does not record it as checked, so nothing here may rely on it: " +
         "it may throw, or give a value its type does not promise (#250). Code of another assembly is trusted only when its own build checked " +
         "it: make it [Verifiable] code that its build checks, and build that assembly with this version of Verifiable and its analyzers, " +
-        "with no Verifiable diagnostic lowered or switched off and without VerifiableAllowWeakenedProofs, VerifiableAllowMissingZ3 or VerifiableScope.";
+        "with no Verifiable diagnostic lowered or switched off, without VerifiableAllowWeakenedProofs, VerifiableAllowMissingZ3, VerifiableScope, " +
+        "VerifiableClosedEnums or VerifiableNonDefaultImmutableArrays, and with no [VerifiableContractMetadata] or file at a generator's output path written by hand.";
 
     /// <summary>
     /// Why the code of <paramref name="member"/> cannot be relied on here, or null when it can:

@@ -384,6 +384,27 @@ internal static class VerifiableSymbolHelpers
         return false;
     }
 
+    /// <summary>
+    /// Whether <paramref name="tree"/> is the file <c>VerifiedBuildGenerator</c> (in the analyzers' assembly, or its
+    /// bootstrap copy that proves Verifiable.Core) added:
+    /// <c>&lt;base&gt;/Verifiable.Analyzers/Verifiable.Analyzers.VerifiedBuildGenerator/VerifiableCheckedBuild.g.cs</c>,
+    /// with a valid marker.
+    /// </summary>
+    internal static bool IsVerifiedBuildOutput(SyntaxTree? tree)
+    {
+        if (tree is null)
+        {
+            return false;
+        }
+
+        var parts = tree.FilePath.Split('/', '\\');
+        return parts.Length >= 3 &&
+            parts[parts.Length - 1] == "VerifiableCheckedBuild.g.cs" &&
+            parts[parts.Length - 2] == "Verifiable.Analyzers." + nameof(VerifiedBuildGenerator) &&
+            parts[parts.Length - 3] is "Verifiable.Analyzers" or "Verifiable.Analyzers.Bootstrap" &&
+            StampChecks.GetValue(tree, t => new StrongBox<bool>(GeneratorOutputMarker.HasValidStamp(t.GetText().ToString()))).Value;
+    }
+
     /// <summary>Whether <paramref name="symbol"/> is declared in a file the Verifiable generators added (see <see cref="IsVerifiableGeneratorOutput"/>).</summary>
     public static bool IsGeneratedByVerifiableGenerators(ISymbol symbol)
     {

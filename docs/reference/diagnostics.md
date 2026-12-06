@@ -7,7 +7,7 @@ Every Verifiable diagnostic, with what it means and the usual fix.
 - [How to read a message](#how-to-read-a-message)
 - [Summary table](#summary-table)
 - [Gatekeeper: `VER001`–`VER008`](#gatekeeper-ver001ver008)
-- [Proofs: `VER101`–`VER107`](#proofs-ver101ver107)
+- [Proofs: `VER101`–`VER108`](#proofs-ver101ver108)
 - [Migrations: `VER112`–`VER114`](#migrations-ver112ver114)
 - [Generators: `VER201`–`VER212`](#generators-ver201ver212)
 - [Contract quality: `VER301`, `VER302`](#contract-quality-ver301-ver302)
@@ -96,6 +96,7 @@ This is the output of `verifiable-query check`. The parts are always the same:
 | [`VER105`](#ver105) | error | `CONTRADICTORY PREMISES` | Assumptions that can never hold. |
 | [`VER106`](#ver106) | warning | `VACUITY CHECK UNDECIDED` | Could not tell whether the assumptions can hold. |
 | [`VER107`](#ver107) | error | `PROOF CHECK WEAKENED` | A setting suppresses or lowers a check. |
+| [`VER108`](#ver108) | error | Contract metadata is written by hand | A `[VerifiableContractMetadata]` in source. |
 | [`VER112`](#ver112) | error | Migration cannot be proved total | A `[Migration]` has the wrong shape. |
 | [`VER113`](#ver113) | error | Migration drops a field without naming it | An old field is neither read nor in `Drops`. |
 | [`VER114`](#ver114) | error | Migration `Drops` list is wrong | A `Drops` entry is read or does not exist. |
@@ -237,7 +238,7 @@ Unverified code called an `[InboundPort]` method or a `Spec.Requires`-guarded `[
 
 **Fix:** route the call through `<Type>Port.<Method>`, or validate with `<Type>Gate.TryMarshal(...)`. A code fix rewrites direct port calls. See [Boundaries](../guides/inbound-ports.md#enforce-the-boundary-ver008).
 
-## Proofs: `VER101`–`VER107`
+## Proofs: `VER101`–`VER108`
 
 ### VER101
 
@@ -362,6 +363,14 @@ Reported once per setting: at the pragma or attribute, or with no location for p
 **Fix:** remove the setting. Use `[Unverifiable]` to leave code out of verification on purpose.
 
 Limits are listed in [CI: Weakened checks](../guides/ci.md#weakened-checks-ver107).
+
+### VER108
+
+**Contract metadata is written by hand. Error.**
+
+Other assemblies believe a library's `[VerifiableContractMetadata]` entries: its members' contracts, and which members its build checked (see [Code the library checked](../guides/cross-assembly.md)). Only the Verifiable generators write them. One written in source is reported here. The build then records none of its members as checked and leaves out its `CheckedBuild` entry, whether or not the analyzers run.
+
+**Fix:** remove the attribute. The generators write the entries from the code's own contracts.
 
 ## Migrations: `VER112`–`VER114`
 

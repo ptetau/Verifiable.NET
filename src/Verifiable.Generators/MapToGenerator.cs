@@ -638,7 +638,8 @@ public sealed class MapToGenerator : IIncrementalGenerator
     private static bool RunsOnlyCheckedCode(Compilation compilation, INamedTypeSymbol targetType, List<IMethodSymbol> touched)
     {
         var context = new ContractMetadataGenerator.CheckContext(compilation.Assembly);
-        return ContractMetadataGenerator.IsStaticInitializationChecked(targetType, context) &&
+        return !context.HasHandWrittenMetadata &&
+            ContractMetadataGenerator.IsStaticInitializationChecked(targetType, context) &&
             touched.All(m => ContractMetadataGenerator.IsCheckedOrTrusted(m, context));
     }
 

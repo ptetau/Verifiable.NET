@@ -49,8 +49,17 @@ public sealed partial class ContractMetadataGenerator
             return ImmutableArray<ExportedEntry>.Empty;
         }
 
+        var context = new CheckContext(type.ContainingAssembly, onlyIn);
+
+        // A [VerifiableContractMetadata] written by hand can say anything another assembly believes, so a build with
+        // one records nothing about its members (VER108 reports it); a type with a part at a Verifiable generator's
+        // output path, which only a person can have put there, is not recorded either.
+        if (context.HasHandWrittenMetadata || context.IsPosingAsGenerated(type))
+        {
+            return ImmutableArray<ExportedEntry>.Empty;
+        }
+
         var builder = ImmutableArray.CreateBuilder<ExportedEntry>();
-        var context = new CheckContext(type.ContainingAssembly);
 
         // The type itself stands for its static initialization: metadata does not show a static constructor, so a caller
         // relies on a static member or a constructor of the type only with this entry. A type with no static constructor
@@ -99,9 +108,43 @@ public sealed partial class ContractMetadataGenerator
     /// <summary>What one <see cref="CheckedEntries"/> call has worked out: the entries other assemblies carry, and the members it is deciding.</summary>
     internal sealed class CheckContext
     {
-        public CheckContext(IAssemblySymbol assembly) => Assembly = assembly;
+        /// <summary>
+        /// A context for deciding the members of <paramref name="assembly"/>; <paramref name="generatedTree"/> is the
+        /// file a Verifiable generator is adding (<see cref="ForGeneratedSource"/>), whose members are its own.
+        /// </summary>
+        public CheckContext(IAssemblySymbol assembly, SyntaxTree? generatedTree = null)
+        {
+            Assembly = assembly;
+            GeneratedTree = generatedTree;
+            HasHandWrittenMetadata = CheckedCodeRules.HasHandWrittenContractMetadata(assembly, generatedTree);
+        }
 
         public IAssemblySymbol Assembly { get; }
+
+        /// <summary>The file a Verifiable generator is adding, if any.</summary>
+        public SyntaxTree? GeneratedTree { get; }
+
+        /// <summary>Whether the assembly's source declares a <c>[VerifiableContractMetadata]</c> (#250): nothing of it is recorded as checked.</summary>
+        public bool HasHandWrittenMetadata { get; }
+
+        /// <summary>
+        /// Whether <paramref name="symbol"/>, or a type that holds it, is declared in a file at a Verifiable generator's
+        /// output path other than <see cref="GeneratedTree"/>. A generator sees no generator's output, so that file was
+        /// written by hand to pose as generated code, which the analyzers leave out (#250).
+        /// </summary>
+        public bool IsPosingAsGenerated(ISymbol symbol)
+        {
+            for (var cur = symbol; cur is not null and not INamespaceSymbol; cur = cur.ContainingSymbol)
+            {
+                if (cur.DeclaringSyntaxReferences.Any(r => r.SyntaxTree != GeneratedTree &&
+                        CheckedCodeRules.LooksLikeVerifiableGeneratorFile(r.SyntaxTree.FilePath)))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
 
         public Dictionary<IMethodSymbol, bool> Decided { get; } = new(SymbolEqualityComparer.Default);
 
@@ -164,7 +207,7 @@ public sealed partial class ContractMetadataGenerator
                 return cur.GetDocumentationCommentId() is { Length: > 0 } id && cur.ContainingAssembly is { } assembly && context.IsRecorded(assembly, id);
             }
 
-            if (!InitializersChecked(cur, isStatic: true) || !cur.StaticConstructors.All(c => IsCheckedByThisBuild(c, context)))
+            if (context.HasHandWrittenMetadata || context.IsPosingAsGenerated(cur) || !InitializersChecked(cur, isStatic: true) || !cur.StaticConstructors.All(c => IsCheckedByThisBuild(c, context)))
             {
                 return false;
             }
@@ -205,6 +248,11 @@ public sealed partial class ContractMetadataGenerator
         if (CheckedCodeRules.IsTrivialCompilerWritten(method))
         {
             return true;
+        }
+
+        if (context.HasHandWrittenMetadata || context.IsPosingAsGenerated(method))
+        {
+            return false;
         }
 
         if (method.IsAbstract || method.IsExtern || method.GetDllImportData() is not null ||

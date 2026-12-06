@@ -509,10 +509,11 @@ internal sealed class CrossAssemblyContractCache
                 ? attr.ConstructorArguments[3].Value as string
                 : null;
 
-            // The build ran the Verifiable analyzers at full strength, so its Checked entries mean what they say (#250).
+            // The build ran the Verifiable analyzers at full strength, so its Checked entries mean what they say (#250):
+            // only when it checked by this Verifiable's rules (the same format), since what "checked" covers changes.
             if (kind == Verifiable.Shared.CheckedCodeRules.CheckedBuildKind)
             {
-                checkedBuild |= memberId == assembly.Name && expr == "true";
+                checkedBuild |= memberId == assembly.Name && expr == Verifiable.Shared.CheckedCodeRules.CheckedBuildFormat;
                 continue;
             }
 

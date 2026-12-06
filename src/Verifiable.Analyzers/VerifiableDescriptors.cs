@@ -109,6 +109,15 @@ internal static class VerifiableDescriptors
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
 
+    public static readonly DiagnosticDescriptor HandWrittenContractMetadata = new(
+        id: "VER108",
+        title: "Contract metadata is written by hand",
+        messageFormat: "[VerifiableContractMetadata] is written only by the Verifiable generators; this one, written in source, would tell other assemblies what to believe about this one (#250)",
+        category: GatekeeperCategory,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        customTags: WellKnownDiagnosticTags.CompilationEnd);
+
     public static readonly DiagnosticDescriptor SmtSolverUnknown = new(
         id: "VER103",
         title: "SMT solver returned unknown or timed out",
