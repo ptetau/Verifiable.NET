@@ -243,7 +243,7 @@ public static class Hiding
 - A virtual property is read from the override that the receiver's exact type runs (see [Virtual and interface members](#virtual-and-interface-members)). An override of the getter alone keeps the base property's setter, which stores into the base's backing field.
 - `==`, `Equals` and `with` compare and copy every stored field, hidden ones too, as the compiler's `Equals` and copy constructor do.
 
-- Deconstruction (`var (a, b) = x`) and a positional pattern (`x is (1, 2)`) read what the compiler's `Deconstruct` reads: the record's own member of each name, or the nearest inherited one. That may be a member that hides a base's member of the same name.
+- Deconstruction (`var (a, b) = x`) and a positional pattern (`x is (1, 2)`) read what the compiler's `Deconstruct` reads: the record's own member of each name, or the nearest inherited one the record can access (a private member of a type the record is nested in is one). That may be a member that hides a base's member of the same name.
 
 **Refused (`VER101`):**
 

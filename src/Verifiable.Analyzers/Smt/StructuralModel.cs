@@ -592,7 +592,7 @@ internal sealed class StructuralModel
         {
             foreach (var p in d.Parameters)
             {
-                if (DeconstructedSlot(comp, d, p, type, out var why) is null)
+                if (DeconstructedSlot(_compilation, comp, d, p, type, out var why) is null)
                 {
                     return OperationVerdict.Refused(why!);
                 }
@@ -611,17 +611,43 @@ internal sealed class StructuralModel
     /// virtual member runs the implementation of the value's exact type, so it is refused when that type is not known.
     /// </summary>
     internal static SmtFieldInfo? DeconstructedSlot(
-        SmtCompositeInfo comp, IMethodSymbol deconstruct, IParameterSymbol parameter, ITypeSymbol receiverType, out string? reason)
+        Compilation compilation, SmtCompositeInfo comp, IMethodSymbol deconstruct, IParameterSymbol parameter, ITypeSymbol receiverType,
+        out string? reason)
     {
         reason = null;
         var name = parameter.Name;
+        var record = deconstruct.ContainingType;
         ISymbol? member = null;
-        for (var t = deconstruct.ContainingType; t is not null && member is null; t = t.BaseType)
+        for (var t = record; t is not null && member is null; t = t.BaseType)
         {
-            var own = SymbolEqualityComparer.Default.Equals(t, deconstruct.ContainingType);
-            member = t.GetMembers(name).FirstOrDefault(m =>
-                !m.IsStatic && (own || m.DeclaredAccessibility != Accessibility.Private) &&
-                m is IFieldSymbol or IPropertySymbol { IsIndexer: false });
+            foreach (var m in t.GetMembers(name))
+            {
+                if (m.IsStatic)
+                {
+                    continue;
+                }
+                // The compiler binds the positional member as a lookup in the record does: a member it cannot access there
+                // is passed over, and one it can is the member, also a private one of a type the record is nested in
+                // (#251 re-review: the model skipped every private inherited member). Accessibility is the compiler's own
+                // rule; a member passed over for any reason but plain privacy (internal or private protected across
+                // assemblies) is refused rather than reasoned about.
+                if (!SymbolEqualityComparer.Default.Equals(t, record) && !compilation.IsSymbolAccessibleWithin(m, record))
+                {
+                    if (m.DeclaredAccessibility != Accessibility.Private)
+                    {
+                        reason = $"reads '{receiverType.Name}.{name}', and which member of that name it reads is not known here.";
+                        return null;
+                    }
+                    continue;
+                }
+                if (m is not (IFieldSymbol or IPropertySymbol { IsIndexer: false }))
+                {
+                    reason = $"reads '{receiverType.Name}.{name}', which is not a stored field, so its value is not known here.";
+                    return null;
+                }
+                member = m;
+                break;
+            }
         }
 
         if (member is IPropertySymbol property && CfgSsaLowerer.IsOverridable(property))

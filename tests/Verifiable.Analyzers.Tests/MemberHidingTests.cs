@@ -335,6 +335,51 @@ public class MemberHidingTests
     }
 
     [Fact]
+    public async Task DeconstructReadsAPrivateMemberOfTheEnclosingType_IsRefused()
+    {
+        // #251 re-review (already on main): D is nested in B, so B's private X is accessible to D's positional X, which the
+        // compiler binds to it (9). The model skipped private inherited members and read A.X; at run time Pat(new B.D(5))
+        // returns False.
+        var diags = await Run("""
+            using Verifiable.Contracts;
+            [Verifiable] public record A { public int X { get; init; } public int AX() => X; }
+            [Verifiable] public record B : A
+            {
+                private new int X => 9;
+                [Verifiable] public sealed record D(int X) : B;
+            }
+            [Verifiable] public static class T
+            {
+                public static bool Pat(B.D d) { Spec.Requires(d != null, "nn"); Spec.Ensures<bool>(r => r, "t"); return d is B.D(var a) && a == d.AX(); }
+            }
+            """);
+        AssertRefused(diags, "Pat", "not a stored field");
+    }
+
+    [Fact]
+    public async Task DeconstructPassingOverAnInternalMemberOfAnotherAssembly_ReadsTheVisibleOne()
+    {
+        // The cross-assembly mirror: B.X is internal to the library, so neither the compiler nor the model sees it here
+        // (a referenced assembly's internal members are not imported), and D's X is A.X. At run time Pat returns True.
+        var library = AnalyzerTestHarness.CompileLibraryReference("""
+            using Verifiable.Contracts;
+            namespace Lib;
+            [Verifiable] public record A { public int X { get; init; } public int AX() => X; }
+            [Verifiable] public record B : A { internal new int X => 9; }
+            """, "HidingLib");
+        var diags = (await AnalyzerTestHarness.AnalyzeWithReferencesAsync("""
+            using Verifiable.Contracts;
+            using Lib;
+            [Verifiable] public sealed record D(int X) : B;
+            [Verifiable] public static class T
+            {
+                public static bool Pat(D d) { Spec.Requires(d != null, "nn"); Spec.Ensures<bool>(r => r, "t"); return d is D(var a) && a == d.AX(); }
+            }
+            """, [library], null, null, new VerifiableSmtAnalyzer(), new VerifiableGatekeeperAnalyzer())).ToArray();
+        AssertProved(diags);
+    }
+
+    [Fact]
     public async Task BaseAssignmentInAConstructor_StoresTheBasesField()
     {
         // #251 review: `base.X = v` calls B's init without dispatch, so it sets B's backing field and D's override keeps 0.

@@ -2032,7 +2032,11 @@ internal sealed partial class CfgSsaLowerer
 
             case ILocalReferenceOperation lr:
                 if (env.Vars.TryGetValue(lr.Local, out var lVal)) return lVal;
-                return new SmtTypedTerm(_types.GetDefaultTerm(lr.Local.Type), lr.Local.Type);
+                // C# reads a local only once it is assigned, so a local with no value here is one the lowering lost track
+                // of (a local of other code, read from a body lowered without it): its default would be a guess, as a
+                // parameter's name was (#251 review).
+                throw new ContractLoweringException(
+                    $"The local '{lr.Local.Name}' has no value where it is read here, so this code cannot be followed.");
 
             case IParameterReferenceOperation pr:
                 if (env.Vars.TryGetValue(pr.Parameter, out var pVal)) return pVal;
@@ -2070,7 +2074,8 @@ internal sealed partial class CfgSsaLowerer
 
             case IFlowCaptureReferenceOperation capRef:
                 if (env.Captures.TryGetValue(capRef.Id, out var captured)) return captured;
-                return new SmtTypedTerm(_types.GetDefaultTerm(capRef.Type!), capRef.Type!);
+                throw new ContractLoweringException(
+                    $"A value of '{capRef.Syntax}' has no value where it is read here, so this code cannot be followed.");
 
             case ILiteralOperation lit:
                 return LowerLiteralOperation(lit);
@@ -3135,7 +3140,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 // Each out parameter is the positional member the compiler's Deconstruct reads, found by symbol (#249),
                 // never the field at the same position or a slot named like it.
-                var field = StructuralModel.DeconstructedSlot(record, deconstruct, deconstruct.Parameters[i], target.Type, out var why) ??
+                var field = StructuralModel.DeconstructedSlot(_compilation, record, deconstruct, deconstruct.Parameters[i], target.Type, out var why) ??
                     throw new ContractLoweringException($"Unsupported positional pattern '{recPat.Syntax}': it {why}");
                 parts[i] = new SmtTypedTerm($"({field.AccessorName} {target.Term})", field.Type);
             }
@@ -5676,7 +5681,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 // Each out parameter is the positional member the compiler's Deconstruct reads, found by symbol (#249),
                 // never the field at the same position or a slot named like it.
-                var field = StructuralModel.DeconstructedSlot(recordComp, deconstruct, deconstruct.Parameters[i], rhs.Type, out var why) ??
+                var field = StructuralModel.DeconstructedSlot(_compilation, recordComp, deconstruct, deconstruct.Parameters[i], rhs.Type, out var why) ??
                     throw new ContractLoweringException($"Deconstruction '{syntax}' {why}");
                 parts[i] = new SmtTypedTerm($"({field.AccessorName} {rhs.Term})", field.Type);
             }
