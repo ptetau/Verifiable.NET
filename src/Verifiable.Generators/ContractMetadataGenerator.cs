@@ -340,39 +340,17 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
     private static string? UnsupportedShape(IMethodSymbol method) =>
         method.MethodKind switch
         {
-            MethodKind.Constructor when SharesTypeParameterName(method) =>
-                "a type parameter of the type shares its name with one of a containing type, so its contracts cannot be written apart",
             MethodKind.Constructor when method.Parameters.Any(p => p.RefKind != RefKind.None) =>
                 "the contracts of constructors with ref, in or out parameters are not exported",
             MethodKind.Constructor => null,
             // #203: generic methods, members of generic types and operators are exported; the importing analyzer
-            // compiles each contract as a stub generic over the same type parameters.
+            // compiles each contract as a stub generic over the same type parameters, a hidden one renamed (#228).
             MethodKind.Ordinary or MethodKind.UserDefinedOperator or MethodKind.Conversion
                 when method.ReturnsByRef || method.ReturnsByRefReadonly || method.Parameters.Any(p => p.RefKind != RefKind.None) =>
                 "the contracts of methods with ref, in or out parameters or a ref return are not exported",
-            MethodKind.Ordinary or MethodKind.UserDefinedOperator or MethodKind.Conversion when SharesTypeParameterName(method) =>
-                "a type parameter of the method has the name of one of its containing type, so its contracts cannot be written apart",
             MethodKind.Ordinary or MethodKind.UserDefinedOperator or MethodKind.Conversion => null,
             _ => "the contracts of this kind of member are not exported"
         };
-
-    /// <summary>True when two of the type parameters in scope of <paramref name="method"/> (its own and its containing types') share a name.</summary>
-    private static bool SharesTypeParameterName(IMethodSymbol method)
-    {
-        var names = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var tp in method.TypeParameters)
-        {
-            if (!names.Add(tp.Name)) return true;
-        }
-        for (var t = method.ContainingType; t is not null; t = t.ContainingType)
-        {
-            foreach (var tp in t.TypeParameters)
-            {
-                if (!names.Add(tp.Name)) return true;
-            }
-        }
-        return false;
-    }
 
     private static bool IsSpecCall(SemanticModel model, InvocationExpressionSyntax inv, out IMethodSymbol target)
     {

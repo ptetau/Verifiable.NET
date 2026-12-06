@@ -185,6 +185,12 @@ public class BclTrustTests
             LanguageVersion.Preview
         },
         {
+            "M:System.Collections.Generic.EqualityComparer`1.Equals(`0,`0)",
+            Verified("""public static bool M(double x, double y) { Spec.Ensures<bool>(r => r == (x == y || (double.IsNaN(x) && double.IsNaN(y))), "NaN equals NaN"); return EqualityComparer<double>.Default.Equals(x, y); }"""),
+            Verified("""public static bool M(EqualityComparer<int> c, int x, int y) => c.Equals(x, y);"""),
+            LanguageVersion.Preview
+        },
+        {
             "M:System.ValueType.Equals(System.Object)",
             Verified("""public static bool M(int x, int y, int z) { Spec.Ensures<bool>(r => r == (y == z), "fields"); return new Pt(x, y).Equals(new Pt(x, z)); }""",
                 """[Verifiable] public readonly struct Pt { public readonly int X; public readonly int Y; public Pt(int x, int y) { X = x; Y = y; } }"""),

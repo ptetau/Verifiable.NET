@@ -57,7 +57,7 @@ The exact list of .NET members is [Framework members](../framework-members.md). 
 | Framework members with no model | `VER006` or `VER101` | A listed member, or the shell. |
 | Culture-sensitive string and number operations | `VER006` | The ordinal and invariant-culture forms. |
 | Loops and recursion with no termination measure | `VER101` | `Spec.Decreases`. |
-| Equality, `is null` and virtual calls on a value of a type parameter | `VER101` | Compare in non-generic code. |
+| Virtual calls on a value of a type parameter; equality on one in a method other assemblies can call, or for a type argument whose equality is not modelled | `VER101` | `EqualityComparer<T>.Default` in an internal helper, or compare in non-generic code. See [Generics](../guides/generics.md). |
 | `with`, `==` or deconstruction on types whose compiler-written code cannot be confirmed | `VER101` | Sealed records; compare or read the fields. |
 | A call into another assembly whose precondition could not be exported | `VER006` | Make the helper public in the library. |
 

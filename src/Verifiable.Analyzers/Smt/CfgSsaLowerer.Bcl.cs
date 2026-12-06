@@ -69,6 +69,7 @@ internal static class BclRegistry
         [BclModel.NullableOperation] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerNullableMember(s, out r),
         [BclModel.StructEquality] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerStructEqualityMember(s, out r),
         [BclModel.StructOrdering] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerStructOrderingMember(s, out r),
+        [BclModel.DefaultEquality] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerDefaultEqualityMember(s, out r),
         [BclModel.NumericAbs] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerNumericAbs(s, out r),
         [BclModel.NumericMinMax] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerNumericMinMax(s, out r),
         [BclModel.NumericClampSign] = (CfgSsaLowerer l, BclSite s, out SmtTypedTerm r) => l.LowerNumericClampSign(s, out r),

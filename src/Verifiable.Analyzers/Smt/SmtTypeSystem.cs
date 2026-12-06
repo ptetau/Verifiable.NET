@@ -102,7 +102,7 @@ internal sealed class SmtTypeSystem
 
     /// <summary>
     /// Expands a contract stub of another assembly (#203) for the type arguments of the member it stands for, which must
-    /// be the innermost expansion: each type parameter of the stub is the member's of the same name.
+    /// be expanded: each type parameter of the stub is the member's at the same position (#228).
     /// </summary>
     public IDisposable? PushStubTypeArguments(IMethodSymbol stub)
     {
@@ -167,8 +167,26 @@ internal sealed class SmtTypeSystem
                         return argument;
                     }
                 }
-                // A contract stub of another assembly declares the type parameters of the member it stands for under their
-                // names (CrossAssemblyContractCache.TryStubTypeParameters): it is expanded within that member's expansion.
+                // A contract stub of another assembly declares the type parameters of the member it stands for, in their
+                // order (CrossAssemblyContractCache.TryStubTypeParameters): it is expanded within that member's expansion,
+                // and its type parameter at position i is the member's i-th, whatever its name (#228: a name may be one of
+                // the caller's, or renamed where the library hid it).
+                if (tp.DeclaringMethod is { } stub && CrossAssemblyContractCache.TryGetStubMember(stub, out var stubMember))
+                {
+                    var inScope = CrossAssemblyContractCache.StubTypeParameters(stubMember);
+                    if (inScope.Count != stub.TypeParameters.Length || tp.Ordinal >= inScope.Count)
+                    {
+                        return type;
+                    }
+                    for (var i = _substitutions.Count - 1; i >= 0; i--)
+                    {
+                        if (_substitutions[i].TryGetValue(inScope[tp.Ordinal], out var memberArgument))
+                        {
+                            return memberArgument;
+                        }
+                    }
+                    return type;
+                }
                 if (tp.DeclaringMethod?.ContainingType?.Name.StartsWith(CrossAssemblyContractCache.StubClassPrefix, StringComparison.Ordinal) == true)
                 {
                     for (var i = _substitutions.Count - 1; i >= 0; i--)

@@ -757,6 +757,10 @@ internal sealed class CrossAssemblyContractCache
 
             var mc = For(member);
             var entry = new StubEntry(retValue, stubMethod, expr, desc);
+            if (stubMethod.IsGenericMethod)
+            {
+                StubMembers.GetValue(stubMethod, _ => member);
+            }
             switch (kind)
             {
                 case "Body":
@@ -836,7 +840,7 @@ internal sealed class CrossAssemblyContractCache
         if (SyntaxFactory.ParseExpression(expression).ContainsDiagnostics ||
             ctor.ContainingType is not { } type ||
             ctor.Parameters.Any(p => p.RefKind != RefKind.None) ||
-            !TryStubTypeParameters(ctor, out var typeParameters, out var constraints))
+            !TryStubTypeParameters(ctor, out var typeParameters, out var constraints, out var renames))
         {
             return false;
         }
@@ -858,12 +862,12 @@ internal sealed class CrossAssemblyContractCache
         }
 
         sb.Append("    internal static ")
-            .Append(fieldType.ToDisplayString(StubTypeFormat))
+            .Append(StubType(fieldType, renames))
             .Append(' ')
             .Append(stubName)
             .Append(typeParameters)
             .Append('(')
-            .Append(string.Join(", ", ctor.Parameters.Select(p => $"{p.Type.ToDisplayString(StubTypeFormat)} {EscapeIdentifier(p.Name)}")))
+            .Append(string.Join(", ", ctor.Parameters.Select(p => $"{StubType(p.Type, renames)} {EscapeIdentifier(p.Name)}")))
             .Append(')')
             .Append(constraints)
             .Append(" => (")
@@ -886,14 +890,14 @@ internal sealed class CrossAssemblyContractCache
 
         if (member is IMethodSymbol method)
         {
-            if (method.ContainingType is null || !TryStubTypeParameters(method, out var typeParameters, out var constraints))
+            if (method.ContainingType is null || !TryStubTypeParameters(method, out var typeParameters, out var constraints, out var renames))
             {
                 return false;
             }
 
             var returnType = kind is "Requires" or "Ensures" or "Invariant" or "IsValid"
                 ? "bool"
-                : method.ReturnType.ToDisplayString(StubTypeFormat);
+                : StubType(method.ReturnType, renames);
 
             if (kind == "Body" && method.ReturnsVoid)
             {
@@ -912,7 +916,7 @@ internal sealed class CrossAssemblyContractCache
             var parameters = new List<string>();
             if (!method.IsStatic)
             {
-                parameters.Add($"{method.ContainingType.ToDisplayString(StubTypeFormat)} {ThisPlaceholder}");
+                parameters.Add($"{StubType(method.ContainingType, renames)} {ThisPlaceholder}");
             }
 
             foreach (var p in method.Parameters)
@@ -922,12 +926,12 @@ internal sealed class CrossAssemblyContractCache
                     return false;
                 }
 
-                parameters.Add($"{p.Type.ToDisplayString(StubTypeFormat)} {EscapeIdentifier(p.Name)}");
+                parameters.Add($"{StubType(p.Type, renames)} {EscapeIdentifier(p.Name)}");
             }
 
             if (kind == "Ensures" && !isLemma)
             {
-                parameters.Add($"{(isConstructor ? method.ContainingType : method.ReturnType).ToDisplayString(StubTypeFormat)} {ResultPlaceholder}");
+                parameters.Add($"{StubType(isConstructor ? method.ContainingType : method.ReturnType, renames)} {ResultPlaceholder}");
             }
 
             sb.Append("    internal static ")
@@ -948,14 +952,14 @@ internal sealed class CrossAssemblyContractCache
         if (member is IPropertySymbol prop)
         {
             if (prop.IsStatic || prop.IsIndexer || prop.ContainingType is null ||
-                !TryStubTypeParameters(prop, out var propTypeParameters, out var propConstraints))
+                !TryStubTypeParameters(prop, out var propTypeParameters, out var propConstraints, out var renames))
             {
                 return false;
             }
 
             var returnType = kind == "Invariant"
                 ? "bool"
-                : prop.Type.ToDisplayString(StubTypeFormat);
+                : StubType(prop.Type, renames);
 
             sb.Append("    internal static ")
                 .Append(returnType)
@@ -963,7 +967,7 @@ internal sealed class CrossAssemblyContractCache
                 .Append(stubName)
                 .Append(propTypeParameters)
                 .Append('(')
-                .Append(prop.ContainingType.ToDisplayString(StubTypeFormat))
+                .Append(StubType(prop.ContainingType, renames))
                 .Append(' ')
                 .Append(ThisPlaceholder)
                 .Append(')')
@@ -979,30 +983,40 @@ internal sealed class CrossAssemblyContractCache
 
     /// <summary>
     /// The type parameters a stub of <paramref name="member"/> declares (#203): those of its containing types, outermost
-    /// first, then its own, with the same names (the exported contract names them) and constraints, so that the contract
-    /// compiles as it did in the library. The analyzer reads a stub's type parameter as the member's of the same name
-    /// (see <see cref="SmtTypeSystem.Resolve"/>). False when two of them share a name.
+    /// first, then its own (<see cref="StubTypeParameters"/>), with their constraints, so that the contract compiles as it
+    /// did in the library. The contract names them, so each keeps its name, except one an inner type parameter of the same
+    /// name hides (`Box&lt;T&gt;.Map&lt;T&gt;`): the contract cannot name it, so it is renamed canonically, by its position
+    /// (#228), in <paramref name="renames"/>. The analyzer reads a stub's type parameter by its position as the member's
+    /// (see <see cref="SmtTypeSystem.Resolve"/>), never by name.
     /// </summary>
-    private static bool TryStubTypeParameters(ISymbol member, out string typeParameters, out string constraints)
+    private static bool TryStubTypeParameters(ISymbol member, out string typeParameters, out string constraints,
+        out Dictionary<ITypeParameterSymbol, string> renames)
     {
-        var all = new List<ITypeParameterSymbol>();
-        var containers = new List<INamedTypeSymbol>();
-        for (var t = member.ContainingType; t is not null; t = t.ContainingType) containers.Insert(0, t);
-        foreach (var t in containers) all.AddRange(t.OriginalDefinition.TypeParameters);
-        if (member is IMethodSymbol method) all.AddRange(method.OriginalDefinition.TypeParameters);
-
+        var all = StubTypeParameters(member);
+        var renamed = new Dictionary<ITypeParameterSymbol, string>(SymbolEqualityComparer.Default);
+        renames = renamed;
         typeParameters = string.Empty;
         constraints = string.Empty;
         if (all.Count == 0)
         {
             return true;
         }
-        if (all.Select(tp => tp.Name).Distinct(StringComparer.Ordinal).Count() != all.Count)
+
+        for (var i = 0; i < all.Count; i++)
+        {
+            if (all.Skip(i + 1).Any(later => later.Name == all[i].Name))
+            {
+                renamed[all[i]] = $"__VerifiableTypeParameter{i}";
+            }
+        }
+
+        string NameOf(ITypeParameterSymbol tp) => renamed.TryGetValue(tp, out var name) ? name : EscapeIdentifier(tp.Name);
+        if (all.Select(NameOf).Distinct(StringComparer.Ordinal).Count() != all.Count)
         {
             return false;
         }
 
-        typeParameters = "<" + string.Join(", ", all.Select(tp => EscapeIdentifier(tp.Name))) + ">";
+        typeParameters = "<" + string.Join(", ", all.Select(NameOf)) + ">";
         var clauses = new StringBuilder();
         foreach (var tp in all)
         {
@@ -1011,16 +1025,78 @@ internal sealed class CrossAssemblyContractCache
             else if (tp.HasValueTypeConstraint) parts.Add("struct");
             else if (tp.HasReferenceTypeConstraint) parts.Add("class");
             else if (tp.HasNotNullConstraint) parts.Add("notnull");
-            parts.AddRange(tp.ConstraintTypes.Select(c => c.ToDisplayString(StubTypeFormat)));
+            parts.AddRange(tp.ConstraintTypes.Select(c => StubType(c, renamed)));
             if (tp.HasConstructorConstraint && !tp.HasValueTypeConstraint && !tp.HasUnmanagedTypeConstraint) parts.Add("new()");
             if (parts.Count > 0)
             {
-                clauses.Append(" where ").Append(EscapeIdentifier(tp.Name)).Append(" : ").Append(string.Join(", ", parts));
+                clauses.Append(" where ").Append(NameOf(tp)).Append(" : ").Append(string.Join(", ", parts));
             }
         }
         constraints = clauses.ToString();
         return true;
     }
+
+    /// <summary>
+    /// The type parameters in scope of <paramref name="member"/>, in the order its stubs declare them: those of its
+    /// containing types, outermost first, then its own (definitions). A stub's type parameter at position i is the i-th.
+    /// </summary>
+    internal static List<ITypeParameterSymbol> StubTypeParameters(ISymbol member)
+    {
+        member = member.OriginalDefinition;
+        var all = new List<ITypeParameterSymbol>();
+        var containers = new List<INamedTypeSymbol>();
+        for (var t = member.ContainingType; t is not null; t = t.ContainingType) containers.Insert(0, t);
+        foreach (var t in containers) all.AddRange(t.OriginalDefinition.TypeParameters);
+        if (member is IMethodSymbol method) all.AddRange(method.OriginalDefinition.TypeParameters);
+        return all;
+    }
+
+    /// <summary><paramref name="type"/> as a stub writes it: fully qualified, with the renamed (hidden) type parameters by their new names.</summary>
+    private static string StubType(ITypeSymbol type, IReadOnlyDictionary<ITypeParameterSymbol, string> renames)
+    {
+        if (renames.Count == 0 || !MentionsRenamed(type, renames))
+        {
+            return type.ToDisplayString(StubTypeFormat);
+        }
+
+        var annotation = type.NullableAnnotation == NullableAnnotation.Annotated && !type.IsValueType ? "?" : "";
+        switch (type)
+        {
+            case ITypeParameterSymbol tp:
+                return (renames.TryGetValue(tp, out var renamed) ? renamed : EscapeIdentifier(tp.Name)) + annotation;
+            case IArrayTypeSymbol array:
+                return StubType(array.ElementType, renames) + "[" + new string(',', array.Rank - 1) + "]" + annotation;
+            case INamedTypeSymbol { IsTupleType: true } tuple:
+                return "(" + string.Join(", ", tuple.TupleElements.Select(e => StubType(e.Type, renames))) + ")" + annotation;
+            case INamedTypeSymbol nullable when nullable.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T:
+                return StubType(nullable.TypeArguments[0], renames) + "?";
+            case INamedTypeSymbol named:
+                var prefix = named.ContainingType is { } outer
+                    ? StubType(outer, renames) + "."
+                    : "global::" + (named.ContainingNamespace is { IsGlobalNamespace: false } ns ? ns.ToDisplayString() + "." : "");
+                var arguments = named.TypeArguments.Length == 0
+                    ? ""
+                    : "<" + string.Join(", ", named.TypeArguments.Select(a => StubType(a, renames))) + ">";
+                return prefix + EscapeIdentifier(named.Name) + arguments + annotation;
+            default:
+                return type.ToDisplayString(StubTypeFormat);
+        }
+    }
+
+    private static bool MentionsRenamed(ITypeSymbol type, IReadOnlyDictionary<ITypeParameterSymbol, string> renames) => type switch
+    {
+        ITypeParameterSymbol tp => renames.ContainsKey(tp),
+        IArrayTypeSymbol array => MentionsRenamed(array.ElementType, renames),
+        INamedTypeSymbol named => named.TypeArguments.Any(a => MentionsRenamed(a, renames)) ||
+                                  (named.ContainingType is { } outer && MentionsRenamed(outer, renames)),
+        _ => false,
+    };
+
+    /// <summary>For each stub of a generic member: the member it stands for, whose type parameters it declares by position.</summary>
+    private static readonly ConditionalWeakTable<IMethodSymbol, ISymbol> StubMembers = new();
+
+    /// <summary>The member a contract stub of another assembly stands for (#228), or false when <paramref name="stub"/> is none.</summary>
+    internal static bool TryGetStubMember(IMethodSymbol stub, out ISymbol member) => StubMembers.TryGetValue(stub, out member!);
 
     /// <summary>The prefix of the name of the class that holds the contract stubs of another assembly.</summary>
     internal const string StubClassPrefix = "__VerifiableCrossAssemblyStubs_";

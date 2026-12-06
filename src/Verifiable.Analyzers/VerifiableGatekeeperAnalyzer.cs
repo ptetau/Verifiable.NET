@@ -644,7 +644,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
                 }
                 else if (memRef is IPropertyReferenceOperation propRef &&
                          !VerifiableSymbolHelpers.IsTrustedPropertyGetter(propRef.Property, IsSpecificationUse(propRef, context.OwningSymbol)) &&
-                         !Bcl.BclTrust.IsParseProviderArgument(propRef))
+                         !Bcl.BclTrust.IsParseProviderArgument(propRef) && !Bcl.BclTrust.IsDefaultComparerReceiver(propRef))
                 {
                     context.ReportDiagnostic(VerifiableDescriptors.CreateScoped(
                         VerifiableDescriptors.UnverifiedCallOrDynamic,

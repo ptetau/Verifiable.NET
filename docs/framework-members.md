@@ -16,7 +16,7 @@ This file is generated from the manifest (`src/Verifiable.Analyzers/Bcl/BclManif
 VERIFIABLE_UPDATE_SNAPSHOTS=1 dotnet test tests/Verifiable.Analyzers.Tests -c Release --filter FullyQualifiedName~BclDocsTests
 ```
 
-The manifest lists 1326 members.
+The manifest lists 1327 members.
 
 ## System
 
@@ -1325,6 +1325,12 @@ The manifest lists 1326 members.
 | `Equals(object)` <!-- M:System.ValueType.Equals(System.Object) --> | code and specifications | nothing | The receiver must be a value of a struct type (the lowerer follows its structural equality, or refuses it) |
 
 ## System.Collections.Generic
+
+### EqualityComparer<T>
+
+| Member | Where | Can throw | Condition |
+| --- | --- | --- | --- |
+| `Equals(T, T)` <!-- M:System.Collections.Generic.EqualityComparer`1.Equals(`0,`0) --> | code and specifications | nothing | The receiver must be EqualityComparer<T>.Default itself |
 
 ### IReadOnlyCollection<T>
 

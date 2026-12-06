@@ -754,7 +754,10 @@ internal sealed partial class CfgSsaLowerer
                     case "Ensures" when inv.TargetMethod.TypeArguments.Length == 1 && inv.Arguments.Length is 2 or 3:
                     {
                         var declaredType = inv.TargetMethod.TypeArguments[0];
-                        if (!SymbolEqualityComparer.Default.Equals(declaredType, ResultType(method)))
+                        // The contract is written against the declaration: a generic method's Spec.Ensures<Box<T>> is checked
+                        // against the declaration's result, not an instantiation's Box<int> (#228).
+                        if (!SymbolEqualityComparer.Default.Equals(declaredType, ResultType(method)) &&
+                            !SymbolEqualityComparer.Default.Equals(declaredType, ResultType(method.OriginalDefinition)))
                         {
                             specs.Errors.Add((text, loc,
                                 $"Spec.Ensures<{declaredType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}> type argument does not match method return type '{ResultType(method).ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}'."));
@@ -778,7 +781,10 @@ internal sealed partial class CfgSsaLowerer
                     case "EnsuresWhen" when inv.TargetMethod.TypeArguments.Length == 1 && inv.Arguments.Length is 3 or 4:
                     {
                         var declaredType = inv.TargetMethod.TypeArguments[0];
-                        if (!SymbolEqualityComparer.Default.Equals(declaredType, ResultType(method)))
+                        // The contract is written against the declaration: a generic method's Spec.EnsuresWhen<Box<T>> is checked
+                        // against the declaration's result, not an instantiation's Box<int> (#228).
+                        if (!SymbolEqualityComparer.Default.Equals(declaredType, ResultType(method)) &&
+                            !SymbolEqualityComparer.Default.Equals(declaredType, ResultType(method.OriginalDefinition)))
                         {
                             specs.Errors.Add((text, loc,
                                 $"Spec.EnsuresWhen<{declaredType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}> type argument does not match method return type '{ResultType(method).ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}'."));
@@ -2196,17 +2202,19 @@ internal sealed partial class CfgSsaLowerer
                 // The value is used twice (the null test and the present value), and again inside the left operand of an
                 // enclosing ??, so a chain would double at every level. A name keeps the formula linear.
                 var value = ShareTerm("coalesce", LowerExpression(coalesce.Value, gamma, env, emitObligations, inlineDepth));
-                var nullTest = NullTest(value);
+                var nullTest = NullTestOf(value, coalesce.Value.Type);
                 if (coalesce.ValueConversion.IsUserDefined)
                     throw new ContractLoweringException($"Unsupported user-defined ?? conversion in '{op.Syntax}'.");
                 var present = value;
+                // In generic code expanded for its type arguments, `a ?? b` on a T has the type argument's type (#228).
+                var coalesceType = _types.Resolve(coalesce.Type!);
                 if (_types.TryGetNullableInfo(value.Type, out _, out var id, out var payloadType) &&
-                    !SymbolEqualityComparer.Default.Equals(value.Type, coalesce.Type))
+                    !SymbolEqualityComparer.Default.Equals(value.Type, coalesceType))
                     present = new SmtTypedTerm($"(opt-val-{id} {value.Term})", payloadType!);
-                present = ConvertNullableValue(present, coalesce.Type!);
+                present = ConvertNullableValue(present, coalesceType);
                 var fallback = LowerConditionalOperand(coalesce.WhenNull, gamma, nullTest, env, emitObligations, inlineDepth);
-                fallback = ConvertNullableValue(fallback, coalesce.Type!);
-                return new SmtTypedTerm($"(ite {nullTest} {fallback.Term} {present.Term})", coalesce.Type!);
+                fallback = ConvertNullableValue(fallback, coalesceType);
+                return new SmtTypedTerm($"(ite {nullTest} {fallback.Term} {present.Term})", coalesceType);
 
             case IConditionalOperation cond:
                 var cTerm = LowerExpression(cond.Condition, gamma, env, emitObligations, inlineDepth);
@@ -2288,6 +2296,8 @@ internal sealed partial class CfgSsaLowerer
 
     private string NullTest(SmtTypedTerm value)
     {
+        if (value.Type is ITypeParameterSymbol typeParameter)
+            return TypeParameterNullTest(value, typeParameter);
         if (_types.TryGetNullableInfo(value.Type, out _, out var id, out _))
             return $"(= {value.Term} opt-none-{id})";
         if (value.Type.SpecialType == SpecialType.System_String)
@@ -2717,8 +2727,10 @@ internal sealed partial class CfgSsaLowerer
             case IConstantPatternOperation cp:
                 if (cp.InputType is ITypeParameterSymbol { } openInput)
                 {
-                    // `a is null` on a type parameter: null of what, and whether it can be null at all, is the type
-                    // argument's (#203), which generic code does not know.
+                    // `a is null` on a type parameter: the type argument's own test where it is known, otherwise an
+                    // unknown fixed predicate of the value (#228). Another constant depends on the type argument.
+                    if (cp.Value.ConstantValue is { HasValue: true, Value: null })
+                        return new SmtTypedTerm(TypeParameterNullTest(subject, openInput), boolType);
                     throw new ContractLoweringException(
                         $"Unsupported pattern '{cp.Syntax}' on a value of the type parameter '{openInput.Name}': whether it matches depends on the type argument, which is not known here.");
                 }
@@ -3903,6 +3915,12 @@ internal sealed partial class CfgSsaLowerer
             return setAlgebraResult;
         }
 
+        // 0g. EqualityComparer<T>.Default.Equals(a, b), whose receiver is no value of the model (#228)
+        if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.DefaultEquality, out var defaultEqualsResult))
+        {
+            return defaultEqualsResult;
+        }
+
         var recvTerm = inv.Instance is not null ? LowerExpression(inv.Instance, gamma, env, emitObligations, inlineDepth) : null;
         if (recvTerm is not null)
         {
@@ -4120,6 +4138,19 @@ internal sealed partial class CfgSsaLowerer
     private IDisposable? GenericMemberScope(ISymbol member)
     {
         var typeArguments = _types.PushTypeArguments(member);
+        if (typeArguments is not null)
+        {
+            try
+            {
+                // Generic code that compares values of a type parameter was proved for type arguments whose equality the model holds (#228).
+                CheckInstantiationEquality(member);
+            }
+            catch
+            {
+                typeArguments.Dispose();
+                throw;
+            }
+        }
         if (typeArguments is null || !CrossAssemblyContractCache.IsForeign(_compilation, member))
         {
             return typeArguments;

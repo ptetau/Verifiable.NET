@@ -190,6 +190,9 @@ M:System.Collections.Generic.CollectionExtensions.GetValueOrDefault``2(System.Co
 M:System.Collections.Generic.CollectionExtensions.InsertRange``1(System.Collections.Generic.List{``0},System.Int32,System.ReadOnlySpan{``0})	refused:VER006	refused	same	impure
 M:System.Collections.Generic.CollectionExtensions.Remove``2(System.Collections.Generic.IDictionary{``0,``1},``0,``1@)	refused:VER006	refused	same	impure
 M:System.Collections.Generic.CollectionExtensions.TryAdd``2(System.Collections.Generic.IDictionary{``0,``1},``0,``1)	refused:VER006	refused	same	impure
+M:System.Collections.Generic.EqualityComparer`1.Create(System.Func{`0,`0,System.Boolean},System.Func{`0,System.Int32})	refused:VER006	refused	same	impure
+M:System.Collections.Generic.EqualityComparer`1.Equals(`0,`0)	refused:VER006	refused	same	impure
+M:System.Collections.Generic.EqualityComparer`1.GetHashCode(`0)	refused:VER006	refused	same	impure
 M:System.Collections.Generic.IEnumerable`1.GetEnumerator	refused:VER006	refused	same	impure
 M:System.Collections.Generic.KeyValuePair.Create``2(``0,``1)	refused:VER006	refused	same	impure
 M:System.Collections.Generic.KeyValuePair`2.#ctor	accepted	modelled	same	-
@@ -3683,6 +3686,7 @@ M:System.ValueTuple`7.ToString	refused:VER006	refused	same	impure
 M:System.ValueType.Equals(System.Object)	refused:VER006	refused	same	impure
 M:System.ValueType.GetHashCode	refused:VER006	refused	same	impure
 M:System.ValueType.ToString	refused:VER006	refused	same	impure
+P:System.Collections.Generic.EqualityComparer`1.Default	refused:VER006	refused	same	-
 P:System.Collections.Generic.IEnumerator`1.Current	refused:VER006	opaque	same	-
 P:System.Collections.Generic.IReadOnlyCollection`1.Count	accepted	opaque	same	-
 P:System.Collections.Generic.IReadOnlyList`1.Item(System.Int32)	refused:VER006	refused	same	-
