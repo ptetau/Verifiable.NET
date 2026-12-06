@@ -182,7 +182,7 @@ internal sealed partial class CfgSsaLowerer
     /// offsets is one key), for an immutable collection (compared by reference) and for anything else whose equality the
     /// model does not hold.
     /// </summary>
-    private string? KeyEqualityReason(ITypeSymbol keyType, bool groupBy)
+    private string? KeyEqualityReason(ITypeSymbol keyType, bool groupBy, bool hashed)
     {
         var t = UnwrapNullable(keyType);
         if (t is ITypeParameterSymbol tp)
@@ -202,6 +202,11 @@ internal sealed partial class CfgSsaLowerer
         {
             return reason;
         }
+        // A hashed set or dictionary, Distinct and GroupBy find a key by its hash code first; a sorted one only compares.
+        if (hashed && _structure.HashCodeReason(t) is { } hashReason)
+        {
+            return hashReason;
+        }
         // A GroupBy compares keys with the formula EqualityTerm builds (by instant for a DateTimeOffset); a dictionary or
         // set indexes an SMT array by the key's term, which would hold one instant at two offsets as two keys.
         if (!groupBy && ContainsDateTimeOffset(t, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default)))
@@ -217,9 +222,14 @@ internal sealed partial class CfgSsaLowerer
         return null;
     }
 
-    private void ThrowIfKeyEqualityUnmodeled(ITypeSymbol keyType, string what, bool groupBy = false)
+    /// <param name="keyType">The type of the keys.</param>
+    /// <param name="what">The operation, as the refusal names it.</param>
+    /// <param name="groupBy">Whether keys are compared as a GroupBy compares them (see <see cref="KeyEqualityReason"/>).</param>
+    /// <param name="collection">The set or dictionary the keys are in: a sorted one never hashes them.</param>
+    /// <param name="hashed">Whether the operation hashes the keys (a hashed set or dictionary, Distinct, GroupBy) rather than only comparing them (Contains on a list).</param>
+    private void ThrowIfKeyEqualityUnmodeled(ITypeSymbol keyType, string what, bool groupBy = false, ITypeSymbol? collection = null, bool hashed = true)
     {
-        if (KeyEqualityReason(keyType, groupBy) is { } reason)
+        if (KeyEqualityReason(keyType, groupBy, hashed && (collection is null || !IsSortedCollection(collection))) is { } reason)
         {
             throw new ContractLoweringException($"{what} is not modelled: {reason}.");
         }

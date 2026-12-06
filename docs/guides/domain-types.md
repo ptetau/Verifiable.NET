@@ -63,6 +63,7 @@ Things to know:
 - **The generated members are not analysed.** `From`, the conversion and comparison operators and `ReadUnchecked` are `[PureAxiom]`, so verified code uses them through their contracts. The generator is trusted to write code that meets them. See [The Trusted Core](../trusted-core.md#what-is-still-trusted-not-proved).
 - **Declaration errors.** A type that is not a `readonly partial record struct` is `VER201`. A missing or wrong `public static bool IsValid(T value)` is `VER202` (with a "Did you mean ...?" suggestion for a typo).
 - **Impossible rules.** A type whose rules admit no value is `VER105`, even when no method uses it.
+- **Equality is the underlying value's.** The generator writes no `Equals` or `GetHashCode`: the compiler's record-struct members compare and hash `Value`, and the prover models them so. A type that declares its own `Equals`, `GetHashCode` or `IEquatable<T>` implementation is `VER101` wherever it is compared or used as a hashed key.
 
 ## Multi-field rules: `[Invariant]`
 
@@ -109,6 +110,9 @@ Verified code works on immutable values.
 | A sealed derived record passed as its base record (`Twice(square)` for `Twice(Shape s)`) | `(Square)shape`, `shape is Square` | The callee's contract is proved for the base fields the derived record holds. Casting back down and type tests need the runtime type, which the model does not hold: `VER101`. See [base classes](../reference/language.md#a-derived-class-used-as-its-base-class). |
 | Distinct member names across a record hierarchy | A member hidden with `new`, or a private field named like one of the base | Modelled as C# runs it: each is its own field, and a base method reads the base's. Deconstruction that reads a computed member, and a constructor parameter that names a shared name, are `VER101`. See [members of the same name](../reference/language.md#members-of-the-same-name). |
 | `with` expressions for changes | Mutation | See [`with` on records](../reference/language.md#with-on-records). |
+| The compiler's `Equals` all the way up a record hierarchy | A base record with its own `Equals(B?)` or `EqualityContract` | A derived record's `Equals` calls the base's for the base fields: `==` and `Equals` on the derived record are `VER101`. See [equality](../reference/language.md#records). |
+| Auto-properties (`{ get; init; }`) for stored state | Partial properties, a hand-written accessor over the `field` keyword, `[Ghost]` properties on a compared record | A partial property is computed, whatever its defining part looks like: assigning it is `VER101`. Equality on a type whose storage the model does not hold is `VER101`. See [partial members](../reference/language.md#what-is-known-after-new). |
+| The compiler's `GetHashCode` and `Equals` | Your own `GetHashCode` on a dictionary or set key, verified or not; an explicit `IEquatable<T>.Equals` | A hashed collection finds keys by hash code first, and a hash of the fields may tell apart equal values (`0.0` and `-0.0`): such a key is `VER101`. The default comparer runs an explicit `IEquatable<T>.Equals`: equality on its type is `VER101`. |
 
 More detail on [equality](../reference/language.md#equality), [`with`](../reference/language.md#with-on-records), [constructors](../reference/language.md#constructors) and [null](../reference/language.md#null-and-dereferences) is in the language reference.
 

@@ -604,7 +604,8 @@ internal sealed partial class CfgSsaLowerer
 
     public static bool MethodHasSpecRequires(Compilation compilation, IMethodSymbol method)
     {
-        foreach (var synRef in method.DeclaringSyntaxReferences)
+        // A partial method's contract is in its implementing declaration (#252).
+        foreach (var synRef in VerifiableSymbolHelpers.CodeSyntaxReferences(method))
         {
             // A constructor too: its preconditions are checked where `: base(...)` or `: this(...)` calls it.
             if (synRef.GetSyntax() is BaseMethodDeclarationSyntax md &&
@@ -645,6 +646,21 @@ internal sealed partial class CfgSsaLowerer
         IMethodSymbol method,
         ImmutableArray<IOperation> existingBlocks)
     {
+        if (existingBlocks.IsDefaultOrEmpty && VerifiableSymbolHelpers.PartialImplementation(method) is { } partialImpl)
+        {
+            // A call binds to a partial method's defining declaration, which has no body; the contract is written in the
+            // implementing declaration, against its parameters (#252: before, a caller assumed no precondition at all).
+            var implSpecs = ExtractMethodSpecs(compilation, partialImpl, default);
+            var bound = new MethodSpecs();
+            bound.MethodDecreases.AddRange(implSpecs.MethodDecreases);
+            bound.AnnotationCalls.UnionWith(implSpecs.AnnotationCalls);
+            bound.Requires.AddRange(implSpecs.Requires.Select(r => r.StubMethod is null ? r with { StubMethod = partialImpl } : r));
+            bound.Ensures.AddRange(implSpecs.Ensures.Select(e => e.StubMethod is null ? e with { StubMethod = partialImpl } : e));
+            bound.Loops.AddRange(implSpecs.Loops);
+            bound.Errors.AddRange(implSpecs.Errors);
+            return bound;
+        }
+
         var specs = new MethodSpecs();
         var roots = new List<IOperation>();
 
@@ -733,6 +749,13 @@ internal sealed partial class CfgSsaLowerer
                 var text = inv.Syntax.ToString();
                 if (inv.TargetMethod.Name is "Ensures" or "EnsuresWhen" or "Requires" or "RequiresWhen" or "LoopInvariant" or "Decreases")
                     specs.AnnotationCalls.Add(inv.Syntax);
+
+                if (SpecArgumentStateChange(inv) is { } specEffect)
+                {
+                    // #266: a contract is a fact, and the compiler removes the call with its arguments.
+                    specs.Errors.Add((text, loc, specEffect));
+                    return;
+                }
 
                 var isWhen = inv.TargetMethod.Name is "RequiresWhen" or "EnsuresWhen";
                 var becauseIdx = isWhen ? 2 : 1;
@@ -3424,6 +3447,8 @@ internal sealed partial class CfgSsaLowerer
     private static IFieldSymbol? StaticAutoPropertyBackingField(IPropertySymbol prop)
     {
         if (!prop.IsStatic || prop.GetMethod is null || prop.ContainingType is null) return null;
+        // A partial property's defining part (`static partial int P { get; }`) is not its getter (#252).
+        if (VerifiableSymbolHelpers.IsPartialMember(prop)) return null;
         if (prop.GetMethod.DeclaringSyntaxReferences.Length == 0 ||
             prop.GetMethod.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is not AccessorDeclarationSyntax { Body: null, ExpressionBody: null }))
         {
@@ -4199,6 +4224,11 @@ internal sealed partial class CfgSsaLowerer
         // 0. Spec.* intrinsics
         if (containing?.ToDisplayString() == VerifiableSymbolHelpers.SpecTypeName)
         {
+            if (SpecArgumentStateChange(OriginalOperation(inv)) is { } specEffect)
+            {
+                throw new ContractLoweringException(specEffect);
+            }
+
             if (method.Name == "Result")
             {
                 if (env.SpecResult is null)
@@ -4242,6 +4272,12 @@ internal sealed partial class CfgSsaLowerer
         if (method.Name == "<Clone>$" && containing is { IsRecord: true, IsReferenceType: true } && inv.Instance is not null)
         {
             return LowerRecordClone(inv, containing, gamma, env, emitObligations, inlineDepth);
+        }
+
+        // A call the compiler may remove (#266): see ConditionalCallReason.
+        if (ConditionalCallReason(inv) is { } conditionalReason)
+        {
+            throw new ContractLoweringException(conditionalReason);
         }
 
         // 0a. Regex.IsMatch (must intercept BEFORE eagerly lowering inv.Instance so [GeneratedRegex] factory isn't treated as a helper call)
@@ -4399,7 +4435,7 @@ internal sealed partial class CfgSsaLowerer
             if (_types.TryGetDictionaryInfo(dictType, out _, out var extDictId, out var extKType, out var extVType))
             {
                 CheckSourceNotNull(dictArgOp, argValues[0], gamma, $"'{inv.Syntax}'", emitObligations);
-                ThrowIfKeyEqualityUnmodeled(extKType!, $"Looking up a key in '{inv.Syntax}'");
+                ThrowIfKeyEqualityUnmodeled(extKType!, $"Looking up a key in '{inv.Syntax}'", collection: dictType);
                 var dictRecv = argValues[0];
                 var k = _translator.ConvertTo(argValues[1], extKType!);
                 EmitDictionaryKeyNonNullObligation(k, $"Dictionary key must be non-null for '{inv.Syntax}'", loc, gamma, emitObligations);
@@ -4513,9 +4549,132 @@ internal sealed partial class CfgSsaLowerer
     private SmtTypedTerm LowerHelperCall(IMethodSymbol method, SmtTypedTerm? receiver, IReadOnlyList<SmtTypedTerm> args,
         string gamma, Location loc, bool implementationCall, int inlineDepth)
     {
-        using var typeArguments = GenericMemberScope(method);
+        // A partial member of a constructed generic type (G<int>.F) has no implementing part of its own: the generic one's
+        // code is lowered, under the type arguments of the member called.
+        var called = method;
+        method = PartialCallTarget(method);
+        using var typeArguments = GenericMemberScope(called);
         var result = LowerHelperCallCore(method, receiver, args, gamma, loc, implementationCall, inlineDepth);
         return typeArguments is null ? result : new SmtTypedTerm(result.Term, _types.Resolve(result.Type));
+    }
+
+    /// <summary>
+    /// Why a call to a <c>[Conditional]</c> method is not modelled, or null (#266). The compiler removes such a call, and the
+    /// evaluation of its arguments with it, unless the condition symbol is defined where the call is compiled, which only
+    /// the build knows: <c>Log(i++)</c> leaves <c>i</c> as it was when the symbol is not defined. A call is refused whether
+    /// or not the symbol is defined. A <c>[Ghost]</c> lemma (<c>[Conditional("VERIFIABLE_SPEC")]</c>, removed from every
+    /// build) changes nothing, so its call is modelled when its arguments change nothing either.
+    /// </summary>
+    private string? ConditionalCallReason(IInvocationOperation inv)
+    {
+        var method = inv.TargetMethod.ReducedFrom ?? inv.TargetMethod;
+        if (!IsConditionalMethod(method))
+        {
+            return null;
+        }
+
+        var shown = $"'{method.ContainingType?.Name}.{method.Name}'";
+        if (!VerifiableSymbolHelpers.IsGhostLemma(method, strippedAtRunTime: true))
+        {
+            return $"{shown} is [Conditional], so the compiler removes this call, and the evaluation of its arguments with it, unless its symbol " +
+                   "is defined where the code is built, which the prover does not know. Remove [Conditional], or move the call out of verified code.";
+        }
+
+        // The arguments as written: in the control-flow graph `i ??= 1` is branches before the call, not part of it.
+        foreach (var argument in OriginalOperation(inv).Arguments)
+        {
+            if (VerifiableSymbolHelpers.FirstStateChange(argument) is { } effect)
+            {
+                return $"{shown} is a [Ghost] lemma, so the compiler removes this call and the evaluation of its arguments with it, " +
+                       $"and the argument '{argument.Syntax}' changes state ('{effect.Syntax}'). Do that before the call.";
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Why a <c>Spec.*</c> call is not modelled because an argument changes state, or null (#266). A contract is a fact the
+    /// prover reads, not code it runs, and <c>Requires</c>, <c>Ensures</c>, <c>LoopInvariant</c> and the other annotations
+    /// are <c>[Conditional]</c>, so the compiler removes them with their arguments: <c>Spec.Requires((x = 1) == 1)</c> leaves
+    /// <c>x</c> as it was. Every argument of every <c>Spec</c> member must change nothing.
+    /// </summary>
+    private static string? SpecArgumentStateChange(IInvocationOperation inv)
+    {
+        foreach (var argument in inv.Arguments)
+        {
+            if (VerifiableSymbolHelpers.FirstStateChange(argument) is { } effect)
+            {
+                return $"'Spec.{inv.TargetMethod.Name}' has an argument that changes state ('{effect.Syntax}'), which a contract may not do: " +
+                       "a specification is a fact the prover reads, not code it runs, and the compiler removes Requires, Ensures, LoopInvariant and Decreases " +
+                       "with their arguments. Change the state before the contract.";
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// <paramref name="inv"/> as written in the source (#266). An invocation of the control-flow graph has its arguments
+    /// rewritten: an assignment under a conditional (<c>i ??= 1</c>, <c>a ? b = 1 : 0</c>) is moved to blocks before it.
+    /// </summary>
+    private IInvocationOperation OriginalOperation(IInvocationOperation inv)
+    {
+        if (inv.Syntax.SyntaxTree is { } tree && _compilation.ContainsSyntaxTree(tree) &&
+            _compilation.GetSemanticModel(tree).GetOperation(inv.Syntax) is IInvocationOperation original)
+        {
+            return original;
+        }
+
+        return inv;
+    }
+
+    /// <summary>
+    /// True when the compiler treats a call to <paramref name="method"/> as conditional: it, or the method it overrides,
+    /// is marked <c>[Conditional]</c>.
+    /// </summary>
+    private static bool IsConditionalMethod(IMethodSymbol method)
+    {
+        for (var cur = method.OriginalDefinition; cur is not null; cur = cur.OverriddenMethod?.OriginalDefinition)
+        {
+            if (cur.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.Diagnostics.ConditionalAttribute"))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The method a call of <paramref name="method"/> runs (#252). A call binds to a partial method's defining declaration,
+    /// which has no body; the implementing declaration's body, contract (and its parameters, which the contract names)
+    /// and recursion are what run, so the call is lowered as a call of it. A partial method with no implementation is
+    /// refused: the compiler removes the call, the evaluation of its arguments included, which the model does not do.
+    /// A generic partial method (one with type parameters of its own) is refused too: its implementing part cannot be
+    /// instantiated here. A partial member of a constructed generic type runs the implementing part of the generic
+    /// type, which the caller lowers under the constructed type's arguments.
+    /// </summary>
+    private static IMethodSymbol PartialCallTarget(IMethodSymbol method)
+    {
+        if (VerifiableSymbolHelpers.IsUnimplementedPartialMethod(method))
+        {
+            throw new ContractLoweringException(
+                $"'{method.ContainingType?.Name}.{method.Name}' is a partial method with no implementation, so the compiler removes this call and the evaluation of its arguments with it. Remove the call, or implement the method.");
+        }
+
+        if (VerifiableSymbolHelpers.PartialImplementation(method) is not { } impl)
+        {
+            return method;
+        }
+
+        if (method.IsGenericMethod)
+        {
+            throw new ContractLoweringException(
+                $"'{method.ContainingType?.Name}.{method.Name}' is a generic partial method, whose implementing declaration is not followed here. Make it an ordinary method.");
+        }
+
+        return impl;
     }
 
     /// <summary>

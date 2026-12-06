@@ -425,6 +425,12 @@ internal static class InitializerProjection
 
         if (member is IPropertySymbol prop)
         {
+            // The defining part of a partial property looks like an auto-property; its implementing part's accessors run (#252).
+            if (VerifiableSymbolHelpers.IsPartialMember(prop))
+            {
+                return false;
+            }
+
             if (prop.DeclaringSyntaxReferences.Length == 0)
             {
                 return true;

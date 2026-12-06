@@ -11,7 +11,7 @@ internal sealed partial class CfgSsaLowerer
     /// <c>yield return</c> or <c>yield break</c>.
     /// </summary>
     private static bool IsIterator(IMethodSymbol method) =>
-        method.DeclaringSyntaxReferences.Any(r => r.GetSyntax()
+        VerifiableSymbolHelpers.CodeSyntaxReferences(method).Any(r => r.GetSyntax()
             .DescendantNodes(n => n is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax))
             .OfType<YieldStatementSyntax>()
             .Any());

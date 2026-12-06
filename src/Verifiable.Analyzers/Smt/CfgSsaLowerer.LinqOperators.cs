@@ -130,7 +130,7 @@ internal sealed partial class CfgSsaLowerer
             case "Distinct":
             {
                 var elemType = src.CurrentElemType;
-                ThrowIfItemEqualityUnmodeled(elemType, $"'{inv.Syntax}'");
+                ThrowIfItemEqualityUnmodeled(elemType, $"'{inv.Syntax}'", hashed: true); // Distinct finds the items it has kept by their hash codes
                 pipeline = src with
                 {
                     HasFilter = true,
