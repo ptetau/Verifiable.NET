@@ -750,6 +750,13 @@ internal sealed partial class CfgSsaLowerer
                 if (inv.TargetMethod.Name is "Ensures" or "EnsuresWhen" or "Requires" or "RequiresWhen" or "LoopInvariant" or "Decreases")
                     specs.AnnotationCalls.Add(inv.Syntax);
 
+                if (SpecArgumentStateChange(inv) is { } specEffect)
+                {
+                    // #266: a contract is a fact, and the compiler removes the call with its arguments.
+                    specs.Errors.Add((text, loc, specEffect));
+                    return;
+                }
+
                 var isWhen = inv.TargetMethod.Name is "RequiresWhen" or "EnsuresWhen";
                 var becauseIdx = isWhen ? 2 : 1;
                 var because = inv.Arguments.Length > becauseIdx
@@ -4082,6 +4089,11 @@ internal sealed partial class CfgSsaLowerer
         // 0. Spec.* intrinsics
         if (containing?.ToDisplayString() == VerifiableSymbolHelpers.SpecTypeName)
         {
+            if (SpecArgumentStateChange(OriginalOperation(inv)) is { } specEffect)
+            {
+                throw new ContractLoweringException(specEffect);
+            }
+
             if (method.Name == "Result")
             {
                 if (env.SpecResult is null)
@@ -4418,7 +4430,7 @@ internal sealed partial class CfgSsaLowerer
     /// or not the symbol is defined. A <c>[Ghost]</c> lemma (<c>[Conditional("VERIFIABLE_SPEC")]</c>, removed from every
     /// build) changes nothing, so its call is modelled when its arguments change nothing either.
     /// </summary>
-    private static string? ConditionalCallReason(IInvocationOperation inv)
+    private string? ConditionalCallReason(IInvocationOperation inv)
     {
         var method = inv.TargetMethod.ReducedFrom ?? inv.TargetMethod;
         if (!IsConditionalMethod(method))
@@ -4433,9 +4445,10 @@ internal sealed partial class CfgSsaLowerer
                    "is defined where the code is built, which the prover does not know. Remove [Conditional], or move the call out of verified code.";
         }
 
-        foreach (var argument in inv.Arguments)
+        // The arguments as written: in the control-flow graph `i ??= 1` is branches before the call, not part of it.
+        foreach (var argument in OriginalOperation(inv).Arguments)
         {
-            if (argument.Value.DescendantsAndSelf().FirstOrDefault(ChangesState) is { } effect)
+            if (VerifiableSymbolHelpers.FirstStateChange(argument) is { } effect)
             {
                 return $"{shown} is a [Ghost] lemma, so the compiler removes this call and the evaluation of its arguments with it, " +
                        $"and the argument '{argument.Syntax}' changes state ('{effect.Syntax}'). Do that before the call.";
@@ -4443,10 +4456,42 @@ internal sealed partial class CfgSsaLowerer
         }
 
         return null;
+    }
 
-        static bool ChangesState(IOperation op) =>
-            op is IAssignmentOperation or IIncrementOrDecrementOperation or IDeclarationExpressionOperation ||
-            op is IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out };
+    /// <summary>
+    /// Why a <c>Spec.*</c> call is not modelled because an argument changes state, or null (#266). A contract is a fact the
+    /// prover reads, not code it runs, and <c>Requires</c>, <c>Ensures</c>, <c>LoopInvariant</c> and the other annotations
+    /// are <c>[Conditional]</c>, so the compiler removes them with their arguments: <c>Spec.Requires((x = 1) == 1)</c> leaves
+    /// <c>x</c> as it was. Every argument of every <c>Spec</c> member must change nothing.
+    /// </summary>
+    private static string? SpecArgumentStateChange(IInvocationOperation inv)
+    {
+        foreach (var argument in inv.Arguments)
+        {
+            if (VerifiableSymbolHelpers.FirstStateChange(argument) is { } effect)
+            {
+                return $"'Spec.{inv.TargetMethod.Name}' has an argument that changes state ('{effect.Syntax}'), which a contract may not do: " +
+                       "a specification is a fact the prover reads, not code it runs, and the compiler removes Requires, Ensures, LoopInvariant and Decreases " +
+                       "with their arguments. Change the state before the contract.";
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// <paramref name="inv"/> as written in the source (#266). An invocation of the control-flow graph has its arguments
+    /// rewritten: an assignment under a conditional (<c>i ??= 1</c>, <c>a ? b = 1 : 0</c>) is moved to blocks before it.
+    /// </summary>
+    private IInvocationOperation OriginalOperation(IInvocationOperation inv)
+    {
+        if (inv.Syntax.SyntaxTree is { } tree && _compilation.ContainsSyntaxTree(tree) &&
+            _compilation.GetSemanticModel(tree).GetOperation(inv.Syntax) is IInvocationOperation original)
+        {
+            return original;
+        }
+
+        return inv;
     }
 
     /// <summary>

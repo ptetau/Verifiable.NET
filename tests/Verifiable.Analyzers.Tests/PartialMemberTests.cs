@@ -327,6 +327,64 @@ public class PartialMemberTests
         Assert.DoesNotContain(diags, d => d.Severity == DiagnosticSeverity.Error && Msg(d).Contains("T.Ok", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task ReReviewProgram_StateChangesInSpecArgumentsAndLemmaArguments_AreRefused()
+    {
+        // Every claim is false on the CLR: the compiler removes the lemma call and the Requires, RequiresWhen and
+        // LoopInvariant calls with their arguments, so Ghost returns 0, Req(5) 5, ReqWhen(3) 3 and Inv 0.
+        var diags = await Run("""
+            using System.Diagnostics;
+            using Verifiable.Contracts;
+            [Verifiable] public static class T
+            {
+                [Ghost, Conditional("VERIFIABLE_SPEC")] public static void Lem(int x) { }
+                public static int Ghost() { Spec.Ensures<int>(r => r == 1, "t"); int? i = null; Lem(i ??= 1); return i ?? 0; }
+                public static int Req(int x) { Spec.Requires((x = 1) == 1, "r"); Spec.Ensures<int>(r => r == 1, "t"); return x; }
+                public static int ReqWhen(int x) { Spec.RequiresWhen((x = 5) == 5, x == 5, "r"); Spec.Ensures<int>(r => r == 5, "t"); return x; }
+                public static int Inv()
+                {
+                    Spec.Ensures<int>(r => r == 7, "t");
+                    int j = 0;
+                    for (int k = 0; k < 3; k++) { Spec.LoopInvariant(k >= 0 && k <= 3, "k"); Spec.LoopInvariant((j = 7) == 7, "inv"); Spec.Decreases(3 - k, "d"); }
+                    return j;
+                }
+                public static int Ens(int x) { Spec.Ensures<int>(r => (x = 2) == 2, "t"); return x; }
+                public static bool Imp(int x) { Spec.Ensures<bool>(r => r, "t"); return Spec.Implies((x = 1) == 1, x == 1); }
+            }
+            """);
+        AssertRefused(diags, "T.Ghost", "the argument 'i ??= 1' changes state");
+        AssertRefused(diags, "T.Req", "'Spec.Requires' has an argument that changes state");
+        AssertRefused(diags, "T.ReqWhen", "'Spec.RequiresWhen' has an argument that changes state");
+        AssertRefused(diags, "T.Inv", "'Spec.LoopInvariant' has an argument that changes state");
+        AssertRefused(diags, "T.Ens", "'Spec.Ensures' has an argument that changes state");
+        AssertRefused(diags, "T.Imp", "'Spec.Implies' has an argument that changes state");
+    }
+
+    [Fact]
+    public async Task Control_PureSpecificationsAndLemmaArguments_AreStillProved()
+    {
+        var diags = await Run("""
+            using System.Diagnostics;
+            using Verifiable.Contracts;
+            [Verifiable] public static class T
+            {
+                [Ghost, Conditional("VERIFIABLE_SPEC")] public static void Lem(int x) { Spec.Requires(x >= 0, "x"); Spec.Ensures(x * 0 == 0, "t"); }
+                public static int Twice(int x) { Spec.Requires(x >= 0 && x < 1000, "x"); Spec.Ensures<int>(r => r == 2 * x, "t"); return x + x; }
+                public static int Count(int n)
+                {
+                    Spec.Requires(n >= 0 && n < 100, "n");
+                    Spec.RequiresWhen(n > 50, n < 100, "n");
+                    Spec.Ensures<int>(r => r == n, "t");
+                    int s = 0;
+                    for (int k = 0; k < n; k++) { Spec.LoopInvariant(s == k && k >= 0 && k <= n, "s"); Spec.Decreases(n - k, "d"); s++; }
+                    Lem(Twice(s));
+                    return s;
+                }
+            }
+            """);
+        AssertProved(diags);
+    }
+
     // ----- Partial members of generic types and partial types with a primary constructor (#266) -----------------------
 
     [Fact]

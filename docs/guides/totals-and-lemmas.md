@@ -186,7 +186,7 @@ How a lemma works:
 - **It is proved where it is declared**, like any method.
 - **A recursive call to itself is the induction step.** So a recursive lemma needs a `Spec.Decreases`. Without it the call would assume what it proves.
 - **Verified code calls it as a statement.** The call must meet its preconditions (`VER102` otherwise). After the call the lemma's postconditions are assumed, on that path only.
-- **It costs nothing at run time.** `[Conditional("VERIFIABLE_SPEC")]` makes the compiler remove each call, with the evaluation of its arguments. So an argument that changes state (`Lemma(i++)`) is `VER101`: do that before the call.
+- **It costs nothing at run time.** `[Conditional("VERIFIABLE_SPEC")]` makes the compiler remove each call, with the evaluation of its arguments. So an argument that changes state (`Lemma(i++)`, `Lemma(i ??= 1)`, a call of a `void`, `[Unverifiable]` or `[Effects]` method) is `VER101`: do that before the call.
 - A lemma may call other lemmas, and is checked for termination like any recursive method.
 - A lemma may be generic. It is proved once for every type argument, and assumed at each call for the call's type arguments.
 - A lemma whose preconditions can never hold is `VER105`.

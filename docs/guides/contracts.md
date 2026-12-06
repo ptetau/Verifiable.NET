@@ -84,6 +84,8 @@ For a rule that applies only in some cases, use `Spec.RequiresWhen` at the top, 
 
 The prover, the `[InboundPort]` run-time gate and the cross-assembly contract export all use this rule.
 
+**Contracts change nothing (#266).** An argument of any `Spec.*` call (`Requires`, `RequiresWhen`, `Ensures`, `EnsuresWhen`, `LoopInvariant`, `Decreases`, `Implies`, `ForAll`, `Sum` and the others) that changes state is `VER101`: an assignment of any form (`x = 1`, `x += 1`, `x ??= 1`, a deconstruction), `++` or `--`, an `out var` declaration, a `ref` or `out` argument, or a call of a `void`, `[Unverifiable]` or `[Effects]` method. Initializing a new value (`new R { X = 1 }`, `r with { X = 1 }`) is fine. A contract is a fact the prover reads, not code it runs, and the compiler removes `Requires`, `Ensures`, `LoopInvariant` and `Decreases` with their arguments unless `VERIFIABLE_RUNTIME_CHECKS` is defined: `Spec.Requires((x = 1) == 1, ...)` leaves `x` as the caller passed it.
+
 ## Forms of a postcondition
 
 Use the lambda form when you can:

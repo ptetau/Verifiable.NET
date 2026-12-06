@@ -222,6 +222,9 @@ internal sealed partial class CfgSsaLowerer
         return null;
     }
 
+    /// <param name="keyType">The type of the keys.</param>
+    /// <param name="what">The operation, as the refusal names it.</param>
+    /// <param name="groupBy">Whether keys are compared as a GroupBy compares them (see <see cref="KeyEqualityReason"/>).</param>
     /// <param name="collection">The set or dictionary the keys are in: a sorted one never hashes them.</param>
     /// <param name="hashed">Whether the operation hashes the keys (a hashed set or dictionary, Distinct, GroupBy) rather than only comparing them (Contains on a list).</param>
     private void ThrowIfKeyEqualityUnmodeled(ITypeSymbol keyType, string what, bool groupBy = false, ITypeSymbol? collection = null, bool hashed = true)

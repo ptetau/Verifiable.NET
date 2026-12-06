@@ -4,6 +4,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Operations;
 using Verifiable.Shared;
 
 namespace Verifiable.Analyzers;
@@ -490,6 +491,54 @@ internal static class VerifiableSymbolHelpers
     public static bool IsUnsafeType(ITypeSymbol? type) =>
         type is IPointerTypeSymbol or IFunctionPointerTypeSymbol ||
         type is IArrayTypeSymbol { ElementType: var element } && IsUnsafeType(element);
+
+    /// <summary>
+    /// The first operation in <paramref name="root"/> (an argument of a <c>Spec.*</c> call or a <c>[Ghost]</c> lemma call,
+    /// lambdas included) that changes state, or null (#266). The compiler removes the conditional ones with their arguments,
+    /// and a specification is read as a fact, not run, so its arguments must change nothing: an assignment of any form
+    /// (simple, compound, <c>??=</c>, deconstruction), <c>++</c>/<c>--</c>, an <c>out var</c> declaration, a <c>ref</c> or
+    /// <c>out</c> argument, or a call that is not known to be pure (<see cref="IsEffectfulCall"/>). <paramref name="root"/> must be from the
+    /// operation tree as written, not from a control-flow graph, where <c>i ??= 1</c> becomes branches and captures.
+    /// </summary>
+    public static IOperation? FirstStateChange(IOperation root) =>
+        root.DescendantsAndSelf().FirstOrDefault(op => op switch
+        {
+            // A member initializer of the object being built (`new R { X = 1 }`, `r with { X = 1 }`, `new { X = 1 }`)
+            // sets a field of a new value: nothing that exists changes.
+            IAssignmentOperation assignment when InitializesNewObject(assignment) => false,
+            IAssignmentOperation or ICoalesceAssignmentOperation or IIncrementOrDecrementOperation or IDeclarationExpressionOperation => true,
+            IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out } => true,
+            IInvocationOperation call => call.TargetMethod.ContainingType?.ToDisplayString() != SpecTypeName && IsEffectfulCall(call.TargetMethod),
+            _ => false,
+        });
+
+    private static bool InitializesNewObject(IAssignmentOperation assignment) =>
+        assignment.Parent is IObjectOrCollectionInitializerOperation or IAnonymousObjectCreationOperation &&
+        assignment.Target is IMemberReferenceOperation { Instance: null or IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ImplicitReceiver } };
+
+    /// <summary>
+    /// A call that is not known to be pure: a <c>void</c> method (it is called for what it does), or one marked
+    /// <c>[Unverifiable]</c> or <c>[Effects]</c> (it, or a type it is in). Any other call a contract may make is checked
+    /// by the gatekeeper's rules for specifications.
+    /// </summary>
+    private static bool IsEffectfulCall(IMethodSymbol method)
+    {
+        method = method.ReducedFrom ?? method;
+        if (method.ReturnsVoid)
+        {
+            return true;
+        }
+
+        for (ISymbol? cur = method; cur is not null and not INamespaceSymbol; cur = cur.ContainingSymbol)
+        {
+            if (HasAttribute(cur, UnverifiableAttr) || HasAttribute(cur, EffectsAttr))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// True when <paramref name="member"/> (a property, indexer, event, method or constructor, or an accessor of one) is
