@@ -1,0 +1,165 @@
+name: TV nightly
+
+# Translation validation at ten times the usual program count (VERIFIABLE_TV_SCALE=10; see docs/trusted-core.md). Every night
+# and on demand; it never runs on a push or a pull request, and nothing requires it. A failure here is a translation bug
+# (or a stalled solver) that the regular run, at scale 1, did not happen to generate: the failing program is in the log.
+#
+# The Z3 install, the caches and the build are copied from ci.yml; keep them in sync.
+#
+# The shards split the translation-validation classes (FullyQualifiedName~TranslationValidation) by what they test, with one
+# catch-all so that a new class is never left out. Linux runs every shard; Windows runs the shard of native and wide
+# integers, the part of the translation that depends on the platform.
+
+on:
+  schedule:
+    # 02:47 UTC every day.
+    - cron: "47 2 * * *"
+  workflow_dispatch:
+    inputs:
+      scale:
+        description: "VERIFIABLE_TV_SCALE (a whole number of at least 1)"
+        default: "10"
+        required: false
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+  DOTNET_NOLOGO: true
+  VERIFIABLE_AGENT: "1"
+  GALAXYCHECK_AGENT: "1"
+  VERIFIABLE_TV_SCALE: ${{ github.event.inputs.scale || '10' }}
+
+jobs:
+  tv-linux:
+    name: linux (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    container:
+      image: mcr.microsoft.com/dotnet/sdk:11.0
+    timeout-minutes: 120
+    env:
+      DOTNET_ROLL_FORWARD: Major
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: core
+            filter: "FullyQualifiedName~Verifiable.Analyzers.Tests.TranslationValidationProperties."
+          - shard: native-wide
+            filter: "FullyQualifiedName~NativeIntegerTranslationValidationProperties|FullyQualifiedName~TranslationValidationWideNativeProperties|FullyQualifiedName~TranslationValidationWideIntegerEdges|FullyQualifiedName~TranslationValidationInt128Properties|FullyQualifiedName~TranslationValidationUInt128Properties"
+          - shard: float
+            filter: "FullyQualifiedName~TranslationValidationFloatProperties|FullyQualifiedName~TranslationValidationDoubleProperties|FullyQualifiedName~TranslationValidationFloatMathProperties|FullyQualifiedName~TranslationValidationHalfProperties|FullyQualifiedName~TranslationValidationFloatRemainder"
+          - shard: text-time-bits
+            filter: "FullyQualifiedName~TranslationValidationTextProperties|FullyQualifiedName~TranslationValidationSpanProperties|FullyQualifiedName~TranslationValidationCalendar|FullyQualifiedName~BitUtilityTranslationValidationProperties"
+          - shard: flow-data
+            filter: "FullyQualifiedName~TranslationValidationLoopProperties|FullyQualifiedName~TranslationValidationCallProperties|FullyQualifiedName~TranslationValidationEnumProperties|FullyQualifiedName~TranslationValidationNullableProperties|FullyQualifiedName~TranslationValidationRecordProperties|FullyQualifiedName~TranslationValidationCollectionProperties|FullyQualifiedName~TranslationValidationRegressions"
+          - shard: rest
+            filter: "FullyQualifiedName~TranslationValidation&FullyQualifiedName!~Verifiable.Analyzers.Tests.TranslationValidationProperties.&FullyQualifiedName!~NativeIntegerTranslationValidationProperties&FullyQualifiedName!~TranslationValidationWideNativeProperties&FullyQualifiedName!~TranslationValidationWideIntegerEdges&FullyQualifiedName!~TranslationValidationInt128Properties&FullyQualifiedName!~TranslationValidationUInt128Properties&FullyQualifiedName!~TranslationValidationFloatProperties&FullyQualifiedName!~TranslationValidationDoubleProperties&FullyQualifiedName!~TranslationValidationFloatMathProperties&FullyQualifiedName!~TranslationValidationHalfProperties&FullyQualifiedName!~TranslationValidationFloatRemainder&FullyQualifiedName!~TranslationValidationTextProperties&FullyQualifiedName!~TranslationValidationSpanProperties&FullyQualifiedName!~TranslationValidationCalendar&FullyQualifiedName!~BitUtilityTranslationValidationProperties&FullyQualifiedName!~TranslationValidationLoopProperties&FullyQualifiedName!~TranslationValidationCallProperties&FullyQualifiedName!~TranslationValidationEnumProperties&FullyQualifiedName!~TranslationValidationNullableProperties&FullyQualifiedName!~TranslationValidationRecordProperties&FullyQualifiedName!~TranslationValidationCollectionProperties&FullyQualifiedName!~TranslationValidationRegressions"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-linux-${{ hashFiles('**/*.csproj', '**/*.props', '**/*.targets') }}
+          restore-keys: nuget-linux-
+
+      - name: Cache Z3
+        uses: actions/cache@v4
+        with:
+          path: ~/.verifiable/z3
+          key: z3-linux-${{ hashFiles('scripts/install-z3.sh') }}
+
+      - name: Install Z3 & Archive Tools
+        run: |
+          command -v unzip >/dev/null 2>&1 || (apt-get update && apt-get install -y --no-install-recommends unzip)
+          bash scripts/install-z3.sh
+
+      - name: Restore
+        run: dotnet restore Verifiable.NET.sln
+
+      - name: Build (Release + Z3 SMT Verification)
+        run: dotnet build Verifiable.NET.sln -c Release --no-restore -m:1
+
+      # The step limit is below the job limit, so a stalled run fails the step and the log and the TRX file are kept.
+      - name: Test (${{ matrix.shard }}, scale ${{ env.VERIFIABLE_TV_SCALE }})
+        timeout-minutes: 110
+        shell: bash
+        env:
+          TEST_FILTER: ${{ matrix.filter }}
+        run: >
+          mkdir -p TestResults; set -o pipefail;
+          dotnet test tests/Verifiable.Analyzers.Tests -c Release --no-build --verbosity normal
+          --blame-hang-timeout 30m --blame-hang-dump-type none
+          --logger "trx;LogFileName=tv-linux-${{ matrix.shard }}.trx" --results-directory TestResults
+          --filter "$TEST_FILTER" 2>&1 | tee TestResults/console.log
+
+      - name: Upload the test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tv-nightly-linux-${{ matrix.shard }}
+          path: TestResults/
+          if-no-files-found: warn
+
+  tv-windows:
+    name: windows (native-wide)
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup .NET 8, 9, 10 & 11
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            9.0.x
+            10.0.x
+            11.0.x
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-windows-${{ hashFiles('**/*.csproj', '**/*.props', '**/*.targets') }}
+          restore-keys: nuget-windows-
+
+      - name: Cache Z3
+        uses: actions/cache@v4
+        with:
+          path: ~/.verifiable/z3
+          key: z3-windows-${{ hashFiles('scripts/install-z3.ps1') }}
+
+      - name: Install Z3 (Windows)
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File scripts/install-z3.ps1
+
+      - name: Restore
+        run: dotnet restore Verifiable.NET.sln
+
+      - name: Build (Release + Z3 SMT Verification)
+        run: dotnet build Verifiable.NET.sln -c Release --no-restore -m:1
+
+      - name: Test (native-wide, scale ${{ env.VERIFIABLE_TV_SCALE }})
+        timeout-minutes: 110
+        shell: bash
+        run: >
+          mkdir -p TestResults; set -o pipefail;
+          dotnet test tests/Verifiable.Analyzers.Tests -c Release --no-build --verbosity normal
+          --blame-hang-timeout 30m --blame-hang-dump-type none
+          --logger "trx;LogFileName=tv-windows-native-wide.trx" --results-directory TestResults
+          --filter "FullyQualifiedName~NativeIntegerTranslationValidationProperties|FullyQualifiedName~TranslationValidationWideNativeProperties|FullyQualifiedName~TranslationValidationWideIntegerEdges|FullyQualifiedName~TranslationValidationInt128Properties|FullyQualifiedName~TranslationValidationUInt128Properties"
+          2>&1 | tee TestResults/console.log
+
+      - name: Upload the test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tv-nightly-windows-native-wide
+          path: TestResults/
+          if-no-files-found: warn

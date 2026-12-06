@@ -29,6 +29,14 @@ env:
 #   a-l     the other analyzer test classes whose name starts with A to L
 #   m-z     every remaining analyzer test (a catch-all, so a new class is never left out)
 # verify-linux, verify-windows and verify-macos pass only when every shard of their platform passes.
+#
+# Each job has a 40 minute limit and its Test step a 32 minute one. A job that runs into its own limit is cancelled and
+# GitHub keeps no log for it; a Test step that runs into its limit fails, the job finishes and the log survives.
+#
+# test-windows-x86 is a sixth Windows job, not a shard: it runs the native-integer and wide-integer tests in a 32-bit test
+# host (see the job). It is not part of verify-windows, so it does not block a merge.
+#
+# The same translation-validation tests run at ten times the program count every night in tv-nightly.yml.
 
 jobs:
   test-linux:
@@ -87,7 +95,10 @@ jobs:
       - name: Build (Release + Z3 SMT Verification)
         run: dotnet build Verifiable.NET.sln -c Release --no-restore -m:1
 
+      # The step limit sits below the job limit so that a stalled test run fails the step, the job then finishes, and its log is
+      # kept (a job that hits its own limit keeps no log at all).
       - name: Test (${{ matrix.shard }})
+        timeout-minutes: 32
         shell: bash
         env:
           TEST_TARGET: ${{ matrix.target }}
@@ -185,7 +196,10 @@ jobs:
       - name: Build (Release + Z3 SMT Verification)
         run: dotnet build Verifiable.NET.sln -c Release --no-restore -m:1
 
+      # The step limit sits below the job limit so that a stalled test run fails the step, the job then finishes, and its log is
+      # kept (a job that hits its own limit keeps no log at all).
       - name: Test (${{ matrix.shard }})
+        timeout-minutes: 32
         shell: bash
         env:
           TEST_TARGET: ${{ matrix.target }}
@@ -195,6 +209,84 @@ jobs:
       - name: "One-answer check (samples; --no-incremental so it always runs)"
         if: matrix.shard == 'main'
         run: dotnet build Verifiable.Samples.slnf -c Release --no-restore --no-incremental -m:1 -p:VerifiableRequireOneAnswer=true
+
+  # nint and nuint are 32 bits wide in a 32-bit process. The translation-validation tests never execute nint: their oracle
+  # rewrites (nint) to (int) for x86 and to (long) for x64 and runs that program in the (64-bit) test host. This job runs the
+  # native-integer and wide-integer tests in a 32-bit test host, so the same tests run on a 32-bit runtime, and
+  # NativeIntegerRuntimeWitnessTests executes real nint there and checks it against int, which is what the x86 witnesses assume.
+  # The solver is not 32-bit: Z3SolverRunner starts z3.exe as a child process and talks to it over pipes, so the x64 z3.exe
+  # that the other Windows jobs install works from a 32-bit host. The build is the 64-bit one of the other Windows jobs; only
+  # the test host differs. Not part of verify-windows (non-blocking) until it has run reliably on the hosted runners.
+  test-windows-x86:
+    name: windows (x86 native integers)
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup .NET 8, 9, 10 & 11
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            9.0.x
+            10.0.x
+            11.0.x
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-windows-${{ hashFiles('**/*.csproj', '**/*.props', '**/*.targets') }}
+          restore-keys: nuget-windows-
+
+      - name: Cache Z3
+        uses: actions/cache@v4
+        with:
+          path: ~/.verifiable/z3
+          key: z3-windows-${{ hashFiles('scripts/install-z3.ps1') }}
+
+      - name: Install Z3 (Windows)
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File scripts/install-z3.ps1
+
+      - name: Restore
+        run: dotnet restore Verifiable.NET.sln
+
+      - name: Build (Release + Z3 SMT Verification)
+        run: dotnet build Verifiable.NET.sln -c Release --no-restore -m:1
+
+      # The 32-bit SDK goes first on PATH from here on, so `dotnet test` starts a 32-bit test host.
+      - name: Setup .NET 10 (x86)
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+          architecture: x86
+
+      - name: Point the 32-bit host at its runtime and at Z3
+        shell: pwsh
+        run: |
+          $root = Split-Path (Get-Command dotnet).Source
+          "DOTNET_ROOT_X86=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "VERIFIABLE_Z3_PATH=$env:USERPROFILE\.verifiable\z3\z3.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          dotnet --info
+
+      # NativeInteger: NativeIntegerTests, NativeIntegerTranslationValidationProperties, NativeIntegerRuntimeWitnessTests.
+      # TranslationValidationWide: TranslationValidationWideNativeProperties and TranslationValidationWideIntegerEdges
+      # (the x86: and x64: cases). WideIntegerTests: the Int128/UInt128 analyzer tests, which include the nint conversions.
+      # VERIFIABLE_EXPECT_32BIT makes NativeIntegerRuntimeWitnessTests fail if the host turns out to be 64-bit.
+      - name: Test (32-bit host)
+        timeout-minutes: 32
+        shell: bash
+        env:
+          VERIFIABLE_EXPECT_32BIT: "1"
+        run: >
+          dotnet test tests/Verifiable.Analyzers.Tests -c Release --no-build --verbosity normal
+          --blame-hang-timeout 15m --blame-hang-dump-type none
+          --filter "FullyQualifiedName~NativeInteger|FullyQualifiedName~TranslationValidationWide|FullyQualifiedName~WideIntegerTests"
+          -- RunConfiguration.TargetPlatform=x86
 
   test-macos:
     name: macos (${{ matrix.shard }})
@@ -255,7 +347,10 @@ jobs:
       - name: Build (Release + Z3 SMT Verification)
         run: dotnet build Verifiable.NET.sln -c Release --no-restore -m:1
 
+      # The step limit sits below the job limit so that a stalled test run fails the step, the job then finishes, and its log is
+      # kept (a job that hits its own limit keeps no log at all).
       - name: Test (${{ matrix.shard }})
+        timeout-minutes: 32
         shell: bash
         env:
           TEST_TARGET: ${{ matrix.target }}
