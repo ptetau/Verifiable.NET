@@ -3141,6 +3141,9 @@ internal sealed partial class CfgSsaLowerer
             return currentItem;
         }
 
+        // A getter of another assembly runs its code there: relied on only when that assembly recorded it as checked (#250).
+        RequireCheckedCode(prop.GetMethod);
+
         if (prop.IsIndexer && propRef.Instance is not null && propRef.Arguments.Length == 1)
         {
             var recv = LowerExpression(propRef.Instance, gamma, env, emitObligations, inlineDepth);
@@ -3369,6 +3372,8 @@ internal sealed partial class CfgSsaLowerer
             {
                 return new SmtTypedTerm(_types.GetDefaultTerm(field.Type), field.Type);
             }
+            // Reading it runs the type's static constructor first (#250).
+            RequireCheckedStaticInitialization(field.ContainingType);
             return LowerOpaqueStaticField(field, fieldRef.Syntax.GetLocation(), emitObligations);
         }
 
@@ -3406,6 +3411,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         var prop = receiver.Type.GetMembers(memberName).OfType<IPropertySymbol>().FirstOrDefault();
+        RequireCheckedCode(prop?.GetMethod);
         if (prop is not null && inlineDepth < 8 &&
             SmtTypeSystem.TryExtractSingleReturnOperation(_compilation, prop, out _, out var bodyOp))
         {
@@ -3506,6 +3512,8 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private void RefuseAccessorPrecondition(IMemberReferenceOperation target)
     {
+        // A set or init accessor of another assembly runs its code there (#250).
+        if (target.Member is IPropertySymbol { SetMethod: { } anySetter }) RequireCheckedCode(anySetter);
         if (target.Member is IPropertySymbol { SetMethod: { } setter } prop && AccessorHasSpecRequires(_compilation, setter))
         {
             throw new ContractLoweringException(
@@ -3631,6 +3639,10 @@ internal sealed partial class CfgSsaLowerer
         {
             return calObj;
         }
+
+        // A constructor of another assembly runs its code there (field initializers too): relied on only when that
+        // assembly recorded it as checked (#250).
+        RequireCheckedCode(objCreate.Constructor);
 
         if (!VerifiableSymbolHelpers.IsModelledFrameworkConstruction(objCreate.Type!, objCreate.Constructor))
         {
@@ -4357,6 +4369,10 @@ internal sealed partial class CfgSsaLowerer
     private SmtTypedTerm LowerHelperCallCore(IMethodSymbol method, SmtTypedTerm? receiver, IReadOnlyList<SmtTypedTerm> args,
         string gamma, Location loc, bool implementationCall, int inlineDepth)
     {
+        // Code of another assembly is relied on only when that assembly recorded it as checked (#250). A call in a
+        // contract does not run (contracts are compiled out): its meaning is the callee's body, lowered below, or none.
+        if (implementationCall) RequireCheckedCode(method);
+
         // The contract and body read each argument as often as they name the parameter: a large argument is named once,
         // so nested expression-bodied helpers (`H2(a, b) => H1(H1(b, a), H1(a, b))`) grow linearly, not exponentially
         // (#218). The name is a define-fun, which the solver reads as the term itself.
@@ -4459,7 +4475,7 @@ internal sealed partial class CfgSsaLowerer
 
             try
             {
-                // The helper's own check refuses this, and it is an error there (VerifiableSmtAnalyzer.HasKnownObligationSource).
+                // The helper's own check refuses this, and a method that is not checked is an error there (#250).
                 if (FindRuntimeTypeDependence(body!, _compilation) is { } runtimeTypeReason) throw new ContractLoweringException(runtimeTypeReason);
                 definition = _translator.ConvertTo(LowerExpression(body!, gamma, calleeEnv, emitObligations: false, inlineDepth + 1), method.ReturnType);
             }

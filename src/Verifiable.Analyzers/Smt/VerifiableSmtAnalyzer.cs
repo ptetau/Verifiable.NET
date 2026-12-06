@@ -106,10 +106,6 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
                 msbuildAllowMissingZ3 == "1" || string.Equals(msbuildAllowMissingZ3, "true", StringComparison.OrdinalIgnoreCase);
 
             var reportedUnavailable = 0;
-            // The names that code in this compilation mentions, read once and only when a method is not checked.
-            var mentionedNames = new Lazy<HashSet<string>>(
-                () => MentionedNames(compilationCtx.Compilation, compilationCtx.CancellationToken),
-                System.Threading.LazyThreadSafetyMode.ExecutionAndPublication);
             var typeChecks = new TypeRuleChecks(compilationCtx.Compilation, scope, closedEnums, globalNonDefaultImmArr, msbuildZ3Path, msbuildCacheDir, cacheOnly);
 
             // A type whose own rules admit no value: every proof that assumes one passes for nothing (#79).
@@ -217,21 +213,13 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
                     }
                 }
 
-                // A loop or recursive call with no termination measure (a lowering rule) is itself an obligation:
-                // callers are proved as if the call returns, so it is an error even with no contracts (#146).
-                var knownSource = allErrors.Count > 0 &&
-                    (allErrors.Any(e => e.Error.StartsWith(CfgSsaLowerer.RuleMarker, StringComparison.Ordinal)) ||
-                     HasKnownObligationSource(opCtx.Compilation, method, opCtx.OperationBlocks, closedEnums, nonDefaultImmArr));
-                // A caller is proved as if each call returns normally with a value of the declared type (not null when it
-                // is not nullable), and from a helper with no contracts that is all it knows. A method whose code was not
-                // checked has not earned that: `(o as Square)!` returns null and `s switch { Square => 1 }` throws. So it
-                // is a warning only when no code here may call it; otherwise it is an error (#243 review).
-                var reliedOn = allErrors.Count > 0 && allObligations.Count == 0 && !knownSource &&
-                    MayBeCalledFromHere(method, mentionedNames.Value);
-                var selection = CheckSelectionKernel.Select(
-                    allObligations.Count,
-                    loweringFailed: allErrors.Count > 0,
-                    knownObligationSource: knownSource || reliedOn);
+                // A method whose code cannot be translated was not checked, and that is an error whatever it holds (#250):
+                // callers, here or in another assembly, are proved as if each call returns normally with a value of the
+                // declared type, and a call can be reached in ways no search of the source finds (a compiler-added call
+                // such as an interpolated string handler's Append, a framework callback, reflection). The third argument
+                // decides nothing in the live kernel; it makes the frozen kernel of the bootstrap agree (CheckSelectionKernel).
+                var loweringFailed = allErrors.Count > 0;
+                var selection = CheckSelectionKernel.Select(allObligations.Count, loweringFailed, knownObligationSource: loweringFailed);
                 if (selection == MethodCheck.NothingToProve)
                 {
                     // Nothing is proved, but preconditions no input can meet still mean the method can never be called (#79).
@@ -242,11 +230,9 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
 
                 foreach (var err in allErrors)
                 {
-                    opCtx.ReportDiagnostic(selection == MethodCheck.UnsupportedWarning
-                        ? UncheckedMethodWarning(method, err)
-                        : UnsupportedContractError(method, reliedOn
-                            ? (err.Contract, err.Location, err.Error.TrimEnd() + " " + ReliedOnNote)
-                            : err));
+                    opCtx.ReportDiagnostic(allObligations.Count == 0 && !HasContracts(method, opCtx.OperationBlocks)
+                        ? UncheckedMethodError(method, err)
+                        : UnsupportedContractError(method, err));
                 }
 
                 var reportedFailures = new HashSet<(int Start, int Length, string Kind, string Contract)>();
@@ -990,257 +976,34 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>
-    /// A method with no contracts whose code cannot be translated. It may still hide an obligation (a division,
-    /// a callee precondition), so it is reported instead of passing as proved, but only as a warning.
+    /// A method with no contracts whose code cannot be translated. It was not checked, so it is an error (#250): a caller
+    /// anywhere is proved as if each call returns normally with a value of the declared type.
     /// </summary>
-    private static Diagnostic UncheckedMethodWarning(IMethodSymbol method, (string Contract, Location Location, string Error) err)
+    private static Diagnostic UncheckedMethodError(IMethodSymbol method, (string Contract, Location Location, string Error) err)
     {
         if (err.Error.StartsWith(CfgSsaLowerer.RuleMarker, StringComparison.Ordinal))
         {
-            // Only the headline: the rest of a rule's text is written for an error on a method that has contracts.
-            err = (err.Contract, err.Location, err.Error.Substring(CfgSsaLowerer.RuleMarker.Length).Split('\n')[0]);
+            return LoweringRuleError(method, err);
         }
 
         var display = $"{method.ContainingType?.Name}.{method.Name}";
         var elm = ElmDiagnosticFormatter.Format(
             "METHOD NOT CHECKED",
             err.Location,
-            $"`{display}` has no contracts, but its code could not be translated into SMT, so it was not checked for hidden obligations such as division by zero or a callee's `Spec.Requires`.",
-            explanation: $"Reason: {err.Error}",
-            fixHint: "Rewrite the code using supported deterministic C# expressions, or mark the method `[Unverifiable]` if it does not need to be proved.",
+            $"`{display}` has no contracts, but its code could not be translated into SMT, so it was not checked: it may throw, or return a value its type does not promise (null, for example).",
+            explanation: $"Reason: {err.Error}\n" + NotCheckedWhy,
+            fixHint: "Rewrite the code using supported deterministic C# expressions, or move it out of verified code and mark the method `[Unverifiable]` (verified code then cannot call it).",
             summary: $"{display} was not checked ({OneLine(err.Error).TrimEnd('.')}). Rewrite it with supported code, or mark it [Unverifiable].");
-        return Diagnostic.Create(
-            VerifiableDescriptors.InvalidContractExpression,
-            err.Location,
-            DiagnosticSeverity.Warning,
-            additionalLocations: null,
-            properties: null,
-            elm);
+        return Diagnostic.Create(VerifiableDescriptors.InvalidContractExpression, err.Location, elm);
     }
 
-    internal const string ReliedOnNote =
-        "Code that calls this method is proved as if the call returns normally with a value of its declared type, so a method other code may call must be checked: rewrite it with supported code, or move the code out of verified code and mark it [Unverifiable].";
+    internal const string NotCheckedWhy =
+        "Every caller of a [Verifiable] method, in this assembly or another, is proved as if the call returns normally with a value of its declared type. A method that was not checked has not earned that, and a call can be reached in ways no search of the source finds, so a method that was not checked fails the build.";
 
-    /// <summary>
-    /// Whether code in this compilation may call <paramref name="method"/>, read generously: any method other than a plain
-    /// named one (a constructor, accessor, operator, conversion or explicit interface implementation), one the language
-    /// calls by its name without the name being written (<c>foreach</c>, <c>using</c>, deconstruction, collection
-    /// initializers, <c>await</c>, a record's <c>Equals(R? other)</c> behind its <c>==</c>), or one whose name any code mentions.
-    /// A static constructor counts: it runs before the type is first used, and a throw there fails that use. A wrong yes only makes an
-    /// untranslatable method an error instead of a warning.
-    /// </summary>
-    private static bool MayBeCalledFromHere(IMethodSymbol method, HashSet<string> mentionedNames) =>
-        method.MethodKind != MethodKind.Ordinary ||
-        ImplicitlyCalledNames.Contains(method.Name) ||
-        // A record's `==` and `Equals(object)` call its `Equals(R? other)`.
-        (method.Name == "Equals" && method.ContainingType is { IsRecord: true } record && method.Parameters.Length == 1 &&
-         SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type.WithNullableAnnotation(NullableAnnotation.None), record)) ||
-        mentionedNames.Contains(method.Name);
-
-    private static readonly HashSet<string> ImplicitlyCalledNames = new(StringComparer.Ordinal)
-    {
-        "GetEnumerator", "GetAsyncEnumerator", "MoveNext", "MoveNextAsync", "Dispose", "DisposeAsync", "Deconstruct",
-        "GetAwaiter", "GetResult", "Add", "Slice", "GetPinnableReference", "GetHashCode", "ToString",
-        "PrintMembers", "CompareTo", "Invoke",
-    };
-
-    /// <summary>Every simple name written anywhere in the compilation's source (a call, a method group, <c>nameof</c>, ...).</summary>
-    private static HashSet<string> MentionedNames(Compilation compilation, System.Threading.CancellationToken cancellationToken)
-    {
-        var names = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var tree in compilation.SyntaxTrees)
-        {
-            foreach (var node in tree.GetRoot(cancellationToken).DescendantNodes())
-            {
-                if (node is Microsoft.CodeAnalysis.CSharp.Syntax.SimpleNameSyntax name)
-                {
-                    names.Add(name.Identifier.ValueText);
-                }
-            }
-        }
-
-        return names;
-    }
-
-    /// <summary>
-    /// A quick look at the source for code known to produce a proof obligation. It never decides whether a
-    /// method is checked (every method is lowered); it only makes an untranslatable method an error rather
-    /// than a warning. A miss here can therefore only turn an error into a warning, never into silence.
-    /// </summary>
-    private static bool HasKnownObligationSource(
-        Compilation compilation,
-        IMethodSymbol method,
-        ImmutableArray<IOperation> blocks,
-        bool closedEnums,
-        bool nonDefaultImmutableArrays)
-    {
-        if (VerifiableSymbolHelpers.HasAttribute(method, VerifiableSymbolHelpers.CheckedArithmeticAttr) ||
-            (method.ContainingType is not null && VerifiableSymbolHelpers.HasAttribute(method.ContainingType, VerifiableSymbolHelpers.CheckedArithmeticAttr)) ||
-            (method.ContainingAssembly is not null && VerifiableSymbolHelpers.HasAttribute(method.ContainingAssembly, VerifiableSymbolHelpers.CheckedArithmeticAttr)) ||
-            SmtTypeSystem.HasAnyInvariants(method.ReturnType) ||
-            IsResultWithInvariantPayload(method.ReturnType) ||
-            IsClosedEnumType(method.ReturnType, closedEnums) ||
-            VerifiableSymbolHelpers.IsNonDefaultReturn(method, nonDefaultImmutableArrays) ||
-            SmtTypeSystem.HasAnyNonDefaultImmutableArray(method.ReturnType, nonDefaultImmutableArrays))
-        {
-            return true;
-        }
-
-        foreach (var b in blocks)
-        {
-            foreach (var op in b.DescendantsAndSelf())
-            {
-                if (op is IConversionOperation convOp && CfgSsaLowerer.IsConversionChecked(convOp, compilation))
-                {
-                    return true;
-                }
-
-                // A cast that tests the runtime type throws or gives null where the model cannot say, and so does
-                // anything bound at run time through `dynamic` (#243 review).
-                if (op is IConversionOperation castOp && CfgSsaLowerer.UncheckedCastReason(castOp, compilation) is not null ||
-                    op.Type?.TypeKind == TypeKind.Dynamic ||
-                    op is IDynamicInvocationOperation or IDynamicMemberReferenceOperation or IDynamicIndexerAccessOperation or IDynamicObjectCreationOperation)
-                {
-                    return true;
-                }
-
-                if (op is IObjectCreationOperation objOp && objOp.Type is not null &&
-                    SmtTypeSystem.HasAnyNonDefaultImmutableArray(objOp.Type, nonDefaultImmutableArrays))
-                {
-                    return true;
-                }
-
-                if (op is IObjectCreationOperation { Constructor: { } ctor } &&
-                    (ConstructorHasSpecRequires(ctor) || CrossAssemblyContractCache.HasRequires(compilation, ctor)))
-                {
-                    return true;
-                }
-
-                if (op is IBinaryOperation { OperatorKind: BinaryOperatorKind.Divide or BinaryOperatorKind.Remainder })
-                {
-                    return true;
-                }
-
-                // Integer arithmetic that must not overflow (the default) carries an overflow obligation.
-                if (op is IBinaryOperation { OperatorKind: BinaryOperatorKind.Add or BinaryOperatorKind.Subtract or BinaryOperatorKind.Multiply } arith &&
-                    (CfgSsaLowerer.TryGetFixedIntegralRange(arith.Type, out _) || CfgSsaLowerer.IsNativeInteger(arith.Type)) && CfgSsaLowerer.RequiresNoOverflow(method))
-                {
-                    return true;
-                }
-
-                if (op is IWithOperation withOp && withOp.Type is not null &&
-                    SmtTypeSystem.HasAnyNonDefaultImmutableArray(withOp.Type, nonDefaultImmutableArrays))
-                {
-                    return true;
-                }
-
-                if (op is IInvocationOperation inv)
-                {
-                    var ct = inv.TargetMethod.ContainingType;
-
-                    if (ct?.ToDisplayString() == VerifiableSymbolHelpers.SpecTypeName)
-                    {
-                        return true;
-                    }
-
-                    if (inv.TargetMethod.Name == "From" && ct is not null &&
-                        SmtTypeSystem.TryGetConstrainedUnderlying(ct, out _))
-                    {
-                        return true;
-                    }
-
-                    if (CfgSsaLowerer.MethodHasSpecRequires(compilation, inv.TargetMethod))
-                    {
-                        return true;
-                    }
-
-                    if (inv.TargetMethod.Parameters.Any(p =>
-                        IsClosedEnumType(p.Type, closedEnums) ||
-                        VerifiableSymbolHelpers.IsNonDefaultParameter(p, nonDefaultImmutableArrays)))
-                    {
-                        return true;
-                    }
-
-                    if (CanThrow(inv.TargetMethod))
-                    {
-                        return true;
-                    }
-                }
-
-                // A framework operator or conversion that can throw (DateTime + TimeSpan, decimal / decimal, (int)decimal).
-                if (op switch
-                    {
-                        IBinaryOperation binOp => binOp.OperatorMethod,
-                        IUnaryOperation unOp => unOp.OperatorMethod,
-                        IConversionOperation convOp2 => convOp2.OperatorMethod,
-                        ICompoundAssignmentOperation compound => compound.OperatorMethod,
-                        IIncrementOrDecrementOperation incDec => incDec.OperatorMethod,
-                        IObjectCreationOperation creation => creation.Constructor,
-                        _ => null
-                    } is { } operatorMethod && CanThrow(operatorMethod))
-                {
-                    return true;
-                }
-
-                if (op is IPropertyReferenceOperation pr && (pr.Property.IsIndexer || CanThrow(pr.Property)))
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
-    /// <summary>
-    /// A framework member the manifest says can throw (its throws carry the obligations the lowerer emits), or one it does
-    /// not list, which the gatekeeper refuses anyway (#131). The manifest, not a list of names, decides.
-    /// </summary>
-    private static bool CanThrow(ISymbol member) =>
-        Bcl.BclTrust.IsFrameworkMember(member) && (Bcl.BclManifest.Find(member) is not { } entry || entry.Throws.Length > 0);
-
-    // Syntax only: this is a severity hint, so a name match is close enough.
-    private static bool ConstructorHasSpecRequires(IMethodSymbol ctor) =>
-        ctor.DeclaringSyntaxReferences.Any(r => r.GetSyntax()
-            .DescendantNodes()
-            .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax>()
-            .Any(inv => inv.Expression is Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax
-            {
-                Expression: Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax { Identifier.ValueText: "Spec" },
-                Name.Identifier.ValueText: "Requires" or "RequiresWhen"
-            }));
-
-    private static bool IsClosedEnumType(ITypeSymbol type, bool closedEnums)
-    {
-        if (type is INamedTypeSymbol nullable &&
-            nullable.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T &&
-            nullable.TypeArguments.Length == 1)
-        {
-            type = nullable.TypeArguments[0];
-        }
-
-        if (type is not INamedTypeSymbol nt || nt.TypeKind != TypeKind.Enum)
-        {
-            return false;
-        }
-
-        if (nt.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.FlagsAttribute"))
-        {
-            return false;
-        }
-
-        return closedEnums || VerifiableSymbolHelpers.HasAttribute(nt, VerifiableSymbolHelpers.VerifiableAttr);
-    }
-
-    private static bool IsResultWithInvariantPayload(ITypeSymbol type)
-    {
-        if (type is INamedTypeSymbol named &&
-            named.OriginalDefinition.ToDisplayString() == "Verifiable.Contracts.Result<T, TError>")
-        {
-            return SmtTypeSystem.HasAnyInvariants(named.TypeArguments[0]);
-        }
-        return false;
-    }
+    /// <summary>Whether <paramref name="method"/> states a contract (a <c>Spec</c> call in its own code).</summary>
+    private static bool HasContracts(IMethodSymbol method, ImmutableArray<IOperation> blocks) =>
+        blocks.Any(b => b.DescendantsAndSelf().Any(op =>
+            op is IInvocationOperation inv && inv.TargetMethod.ContainingType?.ToDisplayString() == VerifiableSymbolHelpers.SpecTypeName));
 
     private static string FormatCounterexampleSummary(
         ProofObligation ob,

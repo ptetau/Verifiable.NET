@@ -79,7 +79,7 @@ statics, immutable `Empty`, `Guid.Empty`, constants; any other framework static 
 
 | Place | What it decides |
 |---|---|
-| `VerifiableSmtAnalyzer.HasKnownObligationSource` (`Smt/VerifiableSmtAnalyzer.cs:914`) | Only whether an untranslatable method is an error or a warning. A list of `Enumerable`, `ImmutableDictionary.Add`, `ImmutableArray` `Add/SetItem/RemoveAt/Insert`, `Regex.IsMatch`, string `Trim/Contains/StartsWith/EndsWith`, calendar methods and operators. A miss can only soften an error to a warning |
+| `VerifiableSmtAnalyzer.HasKnownObligationSource` (`Smt/VerifiableSmtAnalyzer.cs:914`) | Removed in #250: an untranslatable method is now always an error. It decided only whether one was an error or a warning, from a list of `Enumerable`, `ImmutableDictionary.Add`, `ImmutableArray` `Add/SetItem/RemoveAt/Insert`, `Regex.IsMatch`, string `Trim/Contains/StartsWith/EndsWith`, calendar methods and operators |
 | `ContractMetadataGenerator.IsPureCallee` (`Verifiable.Generators/ContractMetadataGenerator.Construction.cs:549`) | Whether a constructor may call a method and still be projected: **all** of `string`, `decimal`, `int`, `long`, `uint`, `ulong`, `Math`, `Enumerable`, `ImmutableArrayExtensions`, `DateOnly`, `DateTime`, `DateTimeOffset`, `TimeSpan`, `Spec`, and the whole `System.Collections.Immutable` namespace |
 | `IsFrameworkNamespace` (`VerifiableSymbolHelpers.cs:812`) | `System.*` / `Microsoft.*` decides the "framework" rules above |
 
@@ -201,7 +201,7 @@ Every decision of section 1 outside the lowerer now asks `src/Verifiable.Analyze
 `StringIntrinsics.IsTrustedStringMethod`/`IsTrustedStringInvocation`, `CalendarArithmetic.IsTrustedCalendarMethod`, the regex check
 (`IsSupportedRegexIsMatch` is gone), framework field reads (new: constants and tuple element fields stay structural), `StaticInitialization.IsPlain`
 (plus `new Regex(constant)` for a static regex field, which the regex model reads), `HasKnownObligationSource` (a framework member the manifest
-says can throw, or does not list) and the generator's `IsPureCallee` (an entry whose `Use` is `Both`). A member is trusted when the
+says can throw, or does not list; removed in #250) and the generator's `IsPureCallee` (an entry whose `Use` is `Both`). A member is trusted when the
 manifest lists it, its `Use` allows the context (`IsSpecificationUse` decides code or specification) and its argument gate holds at the
 call (`BclTrust.GateHolds`; a gate it does not know fails). The rules by namespace and type (framework operators and conversions;
 `ValueTuple`, `KeyValuePair`, `IComparable<T>`, `IEquatable<T>`, tuples and enums; every property of the calendar types, `Nullable<T>`,

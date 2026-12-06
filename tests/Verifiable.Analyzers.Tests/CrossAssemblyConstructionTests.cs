@@ -161,11 +161,14 @@ public class CrossAssemblyConstructionTests
         // A constructor that calls other code is not a projection even in a [Verifiable] library.
         AssertNotProved(await ProveAsync(verifiable, "new Logged(1).X == new Logged(1).X"));
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ObjectInitializers_StillSetStoredProperties(bool verifiable) =>
-        AssertProved(await ProveAsync(verifiable, "new I { X = 3 }.X == 3"));
+    [Fact]
+    public async Task ObjectInitializers_StillSetStoredProperties() =>
+        AssertProved(await ProveAsync(true, "new I { X = 3 }.X == 3"));
+
+    [Fact]
+    public async Task NonVerifiableLibrary_Construction_IsRefused() =>
+        // Its constructor (which runs `X = 5` here, and could run anything) was not checked by its build (#250).
+        AssertRefused(await ProveAsync(false, "new I { X = 3 }.X == 3"), "does not record it as checked");
 
     [Theory]
     [InlineData(false)]

@@ -117,11 +117,14 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
             .Where(static r => !r.Entries.IsDefaultOrEmpty || !r.Problems.IsDefaultOrEmpty)
             .Collect();
 
-        var combined = hasMetadataAttr.Combine(memberEntries);
+        // A build that may pass with a check weakened or not run records no member as checked (#250).
+        var mayPassUnchecked = context.AnalyzerConfigOptionsProvider.Select(static (options, _) => MayPassUnchecked(options.GlobalOptions));
 
-        context.RegisterSourceOutput(combined, static (spc, pair) =>
+        var combined = hasMetadataAttr.Combine(memberEntries).Combine(mayPassUnchecked);
+
+        context.RegisterSourceOutput(combined, static (spc, input) =>
         {
-            var (canEmit, groups) = pair;
+            var ((canEmit, groups), mayPassUncheckedBuild) = input;
             if (!canEmit || groups.IsDefaultOrEmpty)
             {
                 return;
@@ -132,7 +135,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
                 spc.ReportDiagnostic(ProblemDiagnostic(problem));
             }
 
-            var source = Format(groups.SelectMany(static g => g.Entries));
+            var source = Format(WithoutCheckedWhen(mayPassUncheckedBuild, groups.SelectMany(static g => g.Entries)));
             if (source is null)
             {
                 return;
@@ -230,7 +233,8 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
         var entries = tree.GetRoot(cancellationToken)
             .DescendantNodes()
             .Where(static n => n is BaseMethodDeclarationSyntax or BasePropertyDeclarationSyntax or TypeDeclarationSyntax)
-            .SelectMany(n => ExtractEntries(model, n).Entries);
+            .SelectMany(n => ExtractEntries(model, n, checkedOnlyIn: tree).Entries);
+        // Its own members are recorded as checked: generated code is trusted by construction, and the analyzer leaves it out.
         // A contract of generated code that cannot be exported still gets its fail-closed marker; the generator
         // that wrote the code owns any report about it, so the problems are not reported here.
         return Format(entries);
@@ -248,9 +252,9 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
     private static ExtractResult ExtractEntries(GeneratorSyntaxContext context) =>
         ExtractEntries(context.SemanticModel, context.Node);
 
-    private static ExtractResult ExtractEntries(SemanticModel model, SyntaxNode node)
+    private static ExtractResult ExtractEntries(SemanticModel model, SyntaxNode node, SyntaxTree? checkedOnlyIn = null)
     {
-        var result = ExtractEntriesInDefaultMode(model, node);
+        var result = ExtractEntriesInDefaultMode(model, node, checkedOnlyIn);
         return result.Entries.IsDefaultOrEmpty
             ? result
             : result with { Entries = result.Entries.Select(e => WithArithmeticMode(model.Compilation, e)).ToImmutableArray() };
@@ -264,7 +268,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
     /// </summary>
     private static ExportedEntry WithArithmeticMode(Compilation compilation, ExportedEntry entry)
     {
-        if (entry.Kind is "Equality" or "Copy" or "Deconstruct")
+        if (entry.Kind is "Equality" or "Copy" or "Deconstruct" or CheckedKind)
         {
             return entry;
         }
@@ -292,7 +296,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
             !HasAttribute(asm, TypeRefHelper.UncheckedArithmeticAttributeMetadataName);
     }
 
-    private static ExtractResult ExtractEntriesInDefaultMode(SemanticModel model, SyntaxNode node)
+    private static ExtractResult ExtractEntriesInDefaultMode(SemanticModel model, SyntaxNode node, SyntaxTree? checkedOnlyIn)
     {
         var assembly = model.Compilation.Assembly;
         var allowInternal = HasInternalsVisibleTo(assembly);
@@ -326,9 +330,10 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
 
             var rules = ExtractTypeRuleEntries(model, td, type, allowInternal);
             var construction = ExtractConstructionEntries(model, td, type, allowInternal);
-            return construction.IsDefaultOrEmpty
+            var checkedEntries = CheckedEntries(type, allowInternal, checkedOnlyIn);
+            return construction.IsDefaultOrEmpty && checkedEntries.IsEmpty
                 ? rules
-                : new ExtractResult(rules.Entries.AddRange(construction), rules.Problems);
+                : new ExtractResult(rules.Entries.AddRange(construction).AddRange(checkedEntries), rules.Problems);
         }
 
         return ExtractResult.Empty;

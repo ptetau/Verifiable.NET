@@ -13,16 +13,10 @@ internal enum MethodCheck
     Prove = 1,
 
     /// <summary>
-    /// Lowering stopped at code it cannot translate, in a method known to need proofs. <c>VER101</c> is an
-    /// error, and the obligations found before the stop still go to Z3.
+    /// Lowering stopped at code it cannot translate, so the method was not checked. <c>VER101</c> is an error, and the
+    /// obligations found before the stop still go to Z3.
     /// </summary>
-    UnsupportedError = 2,
-
-    /// <summary>
-    /// Lowering stopped at code it cannot translate, in a method with no contracts and no obligation found.
-    /// <c>VER101</c> is a warning: the method is not shown as proved, but a build without contracts still passes.
-    /// </summary>
-    UnsupportedWarning = 3
+    UnsupportedError = 2
 }
 
 /// <summary>
@@ -40,8 +34,10 @@ internal static class CheckSelectionKernel
     /// <param name="obligationCount">Proof obligations lowering produced (before it stopped, if it failed).</param>
     /// <param name="loweringFailed">Whether lowering stopped at code it could not translate.</param>
     /// <param name="knownObligationSource">
-    /// Whether the method calls <c>Spec</c> or contains code known to need a proof. Only consulted when
-    /// lowering failed with no obligation found.
+    /// Decides nothing since #250: a method that cannot be translated is an error whatever it holds. It is kept so that
+    /// the analyzer still builds against the frozen kernel (Verifiable.Analyzers.Bootstrap), where it made such a method
+    /// with no obligation only a warning; the analyzer passes <paramref name="loweringFailed"/>, so both kernels agree.
+    /// Remove it once this kernel is promoted.
     /// </param>
     internal static MethodCheck Select(int obligationCount, bool loweringFailed, bool knownObligationSource)
     {
@@ -53,18 +49,10 @@ internal static class CheckSelectionKernel
             r => (r == MethodCheck.Prove) == (!loweringFailed && obligationCount > 0),
             "A fully lowered method with obligations has every one of them sent to Z3.");
         Spec.Ensures<MethodCheck>(
-            r => (r == MethodCheck.UnsupportedError) == (loweringFailed && (obligationCount > 0 || knownObligationSource)),
-            "Code that cannot be translated is a build error whenever the method is known to need a proof, because part of it would go unchecked.");
-        Spec.Ensures<MethodCheck>(
-            r => (r == MethodCheck.UnsupportedWarning) == (loweringFailed && obligationCount == 0 && !knownObligationSource),
-            "A method with no contracts and no obligation found that cannot be translated is still reported, as a warning, so it never looks proved.");
+            r => (r == MethodCheck.UnsupportedError) == loweringFailed,
+            "A method whose code cannot be translated was not checked, and that is always a build error: any caller, in this assembly or another, reached in any way, is proved as if the call returns normally, so no build may pass with such a method in it (#250).");
 
-        if (loweringFailed)
-        {
-            if (obligationCount > 0 || knownObligationSource) return MethodCheck.UnsupportedError;
-            return MethodCheck.UnsupportedWarning;
-        }
-
+        if (loweringFailed) return MethodCheck.UnsupportedError;
         if (obligationCount > 0) return MethodCheck.Prove;
         return MethodCheck.NothingToProve;
     }

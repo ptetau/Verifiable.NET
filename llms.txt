@@ -142,7 +142,7 @@ Severity is error unless noted. Full text: `docs/reference/diagnostics.md` or `v
 | `VER001`–`VER006` | Purity rules (table above) | As above |
 | `VER007` | A `[MustConsume]` token dropped, overwritten, stored or consumed twice | Consume it once on every path, return it, or `Obligation.Discard` |
 | `VER008` | Opt-in: shell code bypassed a generated port or gate | Call `<Type>Port.<Method>` |
-| `VER101` | Code or contract cannot be modelled (a warning only for a contract-free method that could not be modelled) | Rewrite with supported code; add `Spec.Decreases`; move `Spec.Requires` to the top |
+| `VER101` | Code or contract cannot be modelled, or code of another assembly that its metadata does not record as checked (always an error) | Rewrite with supported code; add `Spec.Decreases`; move `Spec.Requires` to the top |
 | `VER102` | Proof failed, with a counterexample. Kinds: `Postcondition`, `Precondition`, `TypeInvariant`, `Overflow`, `DivisionByZero`, `CollectionBounds`, `NonNullCheck`, `LoopInvariantEntry`, `LoopInvariantStep`, `LoopDecreasesEntry`, `LoopDecreasesStep`, `RecursionDecreases`, `SwitchExpressionException` | Fix the body, or add the missing precondition or invariant |
 | `VER103` | Solver could not decide | Split the method, add invariants or a lemma, tighten bounds |
 | `VER104` | Z3 not found | `verifiable-query tools install`, or set `VERIFIABLE_Z3_PATH` |

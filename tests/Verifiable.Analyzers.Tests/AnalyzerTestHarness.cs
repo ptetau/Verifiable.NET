@@ -35,23 +35,74 @@ internal static class AnalyzerTestHarness
     public static MetadataReference CompileLibraryReference(
         string source,
         string assemblyName = "ReferencedLibrary",
-        IEnumerable<MetadataReference>? extraReferences = null)
+        IEnumerable<MetadataReference>? extraReferences = null) =>
+        Emit(LibraryCompilation(source, assemblyName, null, null, extraReferences), assemblyName);
+
+    /// <summary>
+    /// What the build of a library tells its generators by default: the Verifiable analyzers run (their package sets
+    /// <c>VerifiableAnalyzersReferenced</c>), so <c>ContractMetadataGenerator</c> records its code as checked (#250).
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, string> AnalyzersReferenced =
+        new Dictionary<string, string> { ["build_property.VerifiableAnalyzersReferenced"] = "true" };
+
+    /// <summary>The build properties a generator driver gives the generators; <see cref="AnalyzersReferenced"/> by default.</summary>
+    public static AnalyzerConfigOptionsProvider GeneratorOptions(IReadOnlyDictionary<string, string>? buildProperties = null) =>
+        new DictionaryConfigOptionsProvider(buildProperties ?? AnalyzersReferenced);
+
+    /// <summary>
+    /// The library as a source reference (a <see cref="CompilationReference"/>, as the IDE references another project),
+    /// after the default generators ran on it, with <paramref name="buildProperties"/> given to them.
+    /// </summary>
+    public static MetadataReference CompileLibrarySourceReference(
+        string source,
+        string assemblyName = "ReferencedLibrary",
+        IReadOnlyDictionary<string, string>? buildProperties = null) =>
+        LibraryCompilation(source, assemblyName, buildProperties, null, null).ToMetadataReference();
+
+    /// <summary>
+    /// As <see cref="CompileLibraryReference(string, string, IEnumerable{MetadataReference}?)"/>, with
+    /// <paramref name="buildProperties"/> (in place of <see cref="AnalyzersReferenced"/>) given to the generators and,
+    /// when <paramref name="generators"/> is set, only those.
+    /// </summary>
+    public static MetadataReference CompileLibraryReference(
+        string source,
+        string assemblyName,
+        IReadOnlyDictionary<string, string>? buildProperties,
+        IEnumerable<ISourceGenerator>? generators) =>
+        Emit(LibraryCompilation(source, assemblyName, buildProperties, generators, null), assemblyName);
+
+    private static MetadataReference Emit(Compilation compilation, string assemblyName)
+    {
+        using var ms = new System.IO.MemoryStream();
+        var emitResult = compilation.Emit(ms);
+        if (!emitResult.Success)
+        {
+            throw new InvalidOperationException($"Failed to emit library {assemblyName}: " +
+                string.Join(Environment.NewLine, emitResult.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)));
+        }
+
+        return MetadataReference.CreateFromImage(ms.ToArray());
+    }
+
+    private static Compilation LibraryCompilation(
+        string source,
+        string assemblyName,
+        IReadOnlyDictionary<string, string>? buildProperties,
+        IEnumerable<ISourceGenerator>? generators,
+        IEnumerable<MetadataReference>? extraReferences)
     {
         var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
         var syntaxTree = CSharpSyntaxTree.ParseText(source, parseOptions, path: $"{assemblyName}.cs");
-        var refs = CollectDefaultReferences(extraReferences);
-
         var compilation = CSharpCompilation.Create(
             assemblyName,
             [syntaxTree],
-            refs,
+            CollectDefaultReferences(extraReferences),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
-
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
-            generators: CreateDefaultGenerators(null),
-            parseOptions: parseOptions);
-        driver.RunGeneratorsAndUpdateCompilation(compilation, out var updatedCompilation, out var genDiagnostics);
-
+            generators ?? CreateDefaultGenerators(null),
+            parseOptions: parseOptions,
+            optionsProvider: new DictionaryConfigOptionsProvider(buildProperties ?? AnalyzersReferenced));
+        driver.RunGeneratorsAndUpdateCompilation(compilation, out var updated, out var genDiagnostics);
         var genErrors = genDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
         if (genErrors.Count > 0)
         {
@@ -59,16 +110,7 @@ internal static class AnalyzerTestHarness
                 string.Join(Environment.NewLine, genErrors.Select(d => d.ToString())));
         }
 
-        using var ms = new System.IO.MemoryStream();
-        var emitResult = updatedCompilation.Emit(ms);
-        if (!emitResult.Success)
-        {
-            throw new InvalidOperationException($"Failed to emit library {assemblyName}: " +
-                string.Join(Environment.NewLine, emitResult.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)));
-        }
-
-        ms.Position = 0;
-        return MetadataReference.CreateFromImage(ms.ToArray());
+        return updated;
     }
 
     public static Task<ImmutableArray<Diagnostic>> AnalyzeWithReferencesAsync(

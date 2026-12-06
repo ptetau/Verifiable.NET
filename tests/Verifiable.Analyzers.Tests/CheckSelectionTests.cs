@@ -112,19 +112,19 @@ public class CheckSelectionTests
     }
 
     [Fact]
-    public async Task UntranslatableMethodWithoutContracts_IsAWarningNotSilence()
+    public async Task UntranslatableMethodWithoutContracts_IsAnErrorNotSilence()
     {
+        // Before #250 a warning: nothing here calls Make, but a caller elsewhere would be proved as if it returns (#250).
         var diagnostics = await AnalyzeAsync("public static Crate Make() => new Crate(1);");
 
         var notChecked = Assert.Single(diagnostics, d => d.Id == "VER101");
-        Assert.Equal(DiagnosticSeverity.Warning, notChecked.Severity);
+        Assert.Equal(DiagnosticSeverity.Error, notChecked.Severity);
         Assert.Contains("P.Make was not checked", notChecked.GetMessage(), StringComparison.Ordinal);
-        Assert.DoesNotContain(diagnostics, d => d.Severity == DiagnosticSeverity.Error);
     }
 
     [Theory]
     [InlineData("public static int Div(int a, int b) => a / b;", "P.Div", DiagnosticSeverity.Error)]
-    [InlineData("public static int Same(int a) => a;", "P.Same", DiagnosticSeverity.Warning)]
+    [InlineData("public static int Same(int a) => a;", "P.Same", DiagnosticSeverity.Error)]
     public async Task InternalLoweringFailure_IsReported_NotAnAnalyzerCrash(string member, string display, DiagnosticSeverity expected)
     {
         Verifiable.Analyzers.Smt.CfgSsaLowerer.SimulateInternalFailure.Value = true;

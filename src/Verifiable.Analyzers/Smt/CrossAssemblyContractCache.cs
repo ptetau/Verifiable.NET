@@ -64,20 +64,26 @@ internal sealed class CrossAssemblyContractCache
         public static readonly AssemblyContracts Empty = new(
             new Dictionary<ISymbol, MemberContracts>(SymbolEqualityComparer.Default),
             new HashSet<ISymbol>(SymbolEqualityComparer.Default),
+            new HashSet<ISymbol>(SymbolEqualityComparer.Default),
             new HashSet<ISymbol>(SymbolEqualityComparer.Default));
 
         public Dictionary<ISymbol, MemberContracts> Members { get; }
         public HashSet<ISymbol> MembersWithBodyAttr { get; }
         public HashSet<ISymbol> MembersWithRequiresAttr { get; }
 
+        /// <summary>The members whose code the library records as checked by its own build (#250).</summary>
+        public HashSet<ISymbol> Checked { get; }
+
         public AssemblyContracts(
             Dictionary<ISymbol, MemberContracts> members,
             HashSet<ISymbol> membersWithBodyAttr,
-            HashSet<ISymbol> membersWithRequiresAttr)
+            HashSet<ISymbol> membersWithRequiresAttr,
+            HashSet<ISymbol> checkedMembers)
         {
             Members = members;
             MembersWithBodyAttr = membersWithBodyAttr;
             MembersWithRequiresAttr = membersWithRequiresAttr;
+            Checked = checkedMembers;
         }
     }
 
@@ -307,6 +313,37 @@ internal sealed class CrossAssemblyContractCache
                method.Parameters.Select((p, i) => p.RefKind == RefKind.Out && p.Name == names[i]).All(ok => ok);
     }
 
+    /// <summary>The metadata kind of the entry that records a member as checked by its library's build (#250).</summary>
+    public const string CheckedKind = "Checked";
+
+    /// <summary>
+    /// True when <paramref name="method"/>, declared in another assembly, is recorded there as checked: its library's
+    /// <c>ContractMetadataGenerator</c> wrote a <c>Checked</c> entry for it, which it does only for code its own build
+    /// must check, where code that cannot be checked is an error (#250). A member with no entry (a library built by an
+    /// older Verifiable, or with weakened proofs, code that is not <c>[Verifiable]</c>, an ID several members share) is not.
+    /// </summary>
+    public static bool IsRecordedChecked(Compilation compilation, IMethodSymbol method)
+    {
+        if (method.ContainingAssembly is null)
+        {
+            return false;
+        }
+
+        var asmContracts = ForCompilation(compilation).GetOrBuild(method.ContainingAssembly);
+        return asmContracts.Checked.Contains(method.OriginalDefinition) ||
+               (method.ReducedFrom is { } reduced && asmContracts.Checked.Contains(reduced.OriginalDefinition)) ||
+               (method.PartialImplementationPart is { } impl && asmContracts.Checked.Contains(impl.OriginalDefinition));
+    }
+
+    /// <summary>
+    /// True when the static initialization of <paramref name="type"/> (its static constructor and static initializers),
+    /// declared in another assembly, is recorded there as checked (#250): the entry is on the type, since metadata does not
+    /// show a static constructor.
+    /// </summary>
+    public static bool IsRecordedChecked(Compilation compilation, INamedTypeSymbol type) =>
+        type.ContainingAssembly is not null &&
+        ForCompilation(compilation).GetOrBuild(type.ContainingAssembly).Checked.Contains(type.OriginalDefinition);
+
     /// <summary>True when <paramref name="member"/> is declared in another assembly than <paramref name="compilation"/>'s.</summary>
     public static bool IsForeign(Compilation compilation, ISymbol member) =>
         member.ContainingAssembly is not null &&
@@ -449,6 +486,7 @@ internal sealed class CrossAssemblyContractCache
         var rulesNotExported = new List<(ISymbol Type, string Reason)>();
         var valuesNotExported = new List<(ISymbol Property, string Reason)>();
         var ambiguous = new List<(string Id, List<ISymbol> Members)>();
+        var checkedMembers = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
         Dictionary<string, List<ISymbol>>? idIndex = null;
 
         foreach (var attr in assembly.GetAttributes())
@@ -486,6 +524,17 @@ internal sealed class CrossAssemblyContractCache
             var resolved = candidates[0];
 
             var notExported = NamedString(attr, "NotExported");
+
+            // The library's build checked this member's code (#250). An ID more than one member shares (above) records
+            // none of them, and a member with no such entry is not trusted.
+            if (kind == CheckedKind)
+            {
+                if (resolved is IMethodSymbol or INamedTypeSymbol && notExported is null && expr == "true")
+                {
+                    checkedMembers.Add(resolved.OriginalDefinition);
+                }
+                continue;
+            }
 
             // The arithmetic mode the contract was written in (#149): "Unchecked" when it may wrap, "Checked" when the
             // library was built with overflow checks on; absent means the default (it must not overflow). A library
@@ -650,9 +699,9 @@ internal sealed class CrossAssemblyContractCache
             }
         }
 
-        AssemblyContracts Result() => members.Count == 0
+        AssemblyContracts Result() => members.Count == 0 && checkedMembers.Count == 0
             ? AssemblyContracts.Empty
-            : new AssemblyContracts(members, bodySet, reqSet);
+            : new AssemblyContracts(members, bodySet, reqSet, checkedMembers);
 
         if (rawEntries.Count == 0)
         {

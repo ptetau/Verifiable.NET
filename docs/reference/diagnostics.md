@@ -89,7 +89,7 @@ This is the output of `verifiable-query check`. The parts are always the same:
 | [`VER006`](#ver006) | error | `UNVERIFIED CALL` | A call the prover cannot see into. |
 | [`VER007`](#ver007) | error | `UNCONSUMED OBLIGATION` and others | A `[MustConsume]` token dropped or used twice. |
 | [`VER008`](#ver008) | error (opt-in) | `UNCHECKED BOUNDARY CALL` | The shell bypassed a port or gate. |
-| [`VER101`](#ver101) | error or warning | `UNSUPPORTED CONTRACT`, `METHOD NOT CHECKED`, `OVERRIDE OF A CONTRACTED METHOD` | Code or a contract the prover cannot model. |
+| [`VER101`](#ver101) | error | `UNSUPPORTED CONTRACT`, `METHOD NOT CHECKED`, `OVERRIDE OF A CONTRACTED METHOD` | Code or a contract the prover cannot model. |
 | [`VER102`](#ver102) | error | `PROOF FAILED` | Z3 found a counterexample. |
 | [`VER103`](#ver103) | error | `SOLVER COULD NOT DECIDE` | Z3 ran out of budget. |
 | [`VER104`](#ver104) | error | `Z3 SOLVER NOT FOUND` | No Z3, so nothing was proved. |
@@ -241,7 +241,7 @@ Unverified code called an `[InboundPort]` method or a `Spec.Requires`-guarded `[
 
 ### VER101
 
-**`UNSUPPORTED CONTRACT`, `METHOD NOT CHECKED`, `OVERRIDE OF A CONTRACTED METHOD`. Error; a warning in one case.**
+**`UNSUPPORTED CONTRACT`, `METHOD NOT CHECKED`, `OVERRIDE OF A CONTRACTED METHOD`. Error.**
 
 The prover could not turn a contract or some code into a formula. It refuses rather than guess. Common causes:
 
@@ -255,13 +255,9 @@ The prover could not turn a contract or some code into a formula. It refuses rat
 | A language feature or framework member with no model | See the guides for [what is supported](../README.md#guides), or move the code to a helper outside verification. |
 | Equality, `is null` or virtual calls on a value of a type parameter | See [Generics](../guides/generics.md). |
 | A read through a getter with preconditions, or an assignment through an accessor with a body | Put the check on a constructor or method. |
+| Code of another assembly that its metadata does not record as checked: a method, accessor, operator or constructor of a library that is not `[Verifiable]`, was built without the Verifiable analyzers (or with `VerifiableAllowWeakenedProofs` or `VerifiableAllowMissingZ3`), or was built before #250; or the static initialization of such a type | Make that code `[Verifiable]` and rebuild the library with this version, or move the use to code outside verification. See [Cross-assembly contracts](../guides/cross-assembly.md#code-the-library-checked). |
 
-**Severity.**
-
-- An **error** when the method has contracts or obligations.
-- A **warning** when lowering stopped in a `[Verifiable]` method that has no contracts, no obligation was found, and no code in the project may call it (its name is written nowhere, and it is a plain method, not a constructor, accessor or operator). The warning is there so the method does not look proved. Mark it `[Unverifiable]` if it needs no proof.
-- An **error** when other code may call such a method: callers are proved as if each call returns normally with a value of the declared type, and a method that was not checked has not earned that (`private static Square Down(object o) => (Square)o;` throws, `s is Square q ? q : null!` gives `null`).
-- Always an **error** for a loop or recursive call with no `Spec.Decreases`, for a switch expression that may miss a case, for a cast that tests the runtime type and for `dynamic`. Callers are proved as if the call returns.
+**Severity.** Always an error (#250). Callers, in this assembly or another, are proved as if each call returns normally with a value of its declared type, and a method that was not checked has not earned that (`private static Square Down(object o) => (Square)o;` throws, `s is Square q ? q : null!` gives `null`). A call can be reached in ways no search of the source finds (the compiler calls an interpolated string handler's `AppendFormatted`, a query expression's `Select`, a collection builder), so whether anything calls the method does not matter. A method with no contracts whose code cannot be translated is reported as `METHOD NOT CHECKED`. Rewrite it with supported code, or mark it `[Unverifiable]` if it needs no proof: callers in verified code are then refused (`VER006`). Before #250 such a method was a warning when nothing in the project seemed to call it.
 
 A method that was fully modelled and has nothing to prove is passed over in silence.
 
@@ -357,7 +353,7 @@ Z3 could not decide, within its fixed work budget, whether a method's assumption
 A setting lowers a proof check (`VER101`–`VER106`) or any other Verifiable error below an error, so unproved code would build.
 
 - **Watched IDs:** every diagnostic whose default severity is error. That covers the gatekeeper rules, migrations, the clause and lock errors, holes, `VER410`, and the generator and effects errors. The list is read from the descriptors, so new error IDs are covered.
-- **Not watched:** warnings by design (the warning form of `VER101`, `VER211`, `VER403`, `VER411`) and suggestions (`VER212`, `VER301`, `VER302`). Those are yours to tune.
+- **Not watched:** warnings by design (`VER211`, `VER403`, `VER411`) and suggestions (`VER212`, `VER301`, `VER302`). Those are yours to tune.
 - **Settings that count:** `<NoWarn>` / `-nowarn`; a ruleset; `dotnet_diagnostic.<ID>.severity`, or a category or all-analyzer severity, in `.editorconfig` / `.globalconfig`; `#pragma warning disable`; `[SuppressMessage]` / `[assembly: SuppressMessage]`; and a non-empty `<VerifiableScope>`.
 - **Not reported:** the scope of `verifiable-query check --target` / `--clause`; `VER104` as a warning under `VerifiableAllowMissingZ3`; `<WarningsNotAsErrors>`.
 

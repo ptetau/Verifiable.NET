@@ -224,6 +224,13 @@ public sealed class MapToGenerator : IIncrementalGenerator
                 .Append(TypeRefHelper.EscapeStringLiteral(projectionExpr!))
                 .AppendLine(")]");
             AppendRequiresMetadata(sb, memberId, sourceRequires);
+            AppendCheckedMetadata(sb, memberId);
+            // The mappings class is all generated (unless the project declares a part of it), so its static
+            // initialization runs no code but this.
+            if (item.Compilation.GetTypeByMetadataName(nsPrefix + mappingsClassName) is null)
+            {
+                AppendCheckedMetadata(sb, $"T:{nsPrefix}{mappingsClassName}");
+            }
         }
 
         sb.AppendLine();
@@ -340,6 +347,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
                     .Append(TypeRefHelper.EscapeStringLiteral(projectionExpr!))
                     .AppendLine(")]");
                 AppendRequiresMetadata(sb, memberId!, sourceRequires);
+                AppendCheckedMetadata(sb, memberId!);
             }
         }
 
@@ -584,6 +592,16 @@ public sealed class MapToGenerator : IIncrementalGenerator
                 .AppendLine(")]");
         }
     }
+
+    /// <summary>
+    /// Records the generated member as checked (#250), so callers in other assemblies may rely on it: generated code
+    /// is trusted by construction, like the contracts written above, and the analyzer leaves it out.
+    /// </summary>
+    private static void AppendCheckedMetadata(StringBuilder sb, string memberId) =>
+        sb.Append("[assembly: global::Verifiable.Contracts.VerifiableContractMetadata(")
+            .Append(TypeRefHelper.EscapeStringLiteral(memberId))
+            .Append(", \"Checked\", \"true\")]")
+            .AppendLine();
 
     /// <summary>Writes the rest of the signature line and the body: an expression, or a block that starts with the requirements.</summary>
     private static void AppendProjectionBody(StringBuilder sb, string indent, string projectionExpr, List<string> sourceRequires)
