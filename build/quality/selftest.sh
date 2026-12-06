@@ -50,6 +50,11 @@ fi
 if want vulnerable; then
   expect_fail vulnerable "$Q/vulnerable.sh" "$C/vulnerable/Vulnerable.csproj"
 fi
+if want mutation; then
+  # SolverPlumbingKernel.cs scored 8% when the gate started; until its tests improve it is the canary. If its score
+  # ever passes 75, pick another file (or add build/quality/canaries/mutation/ with a weakly tested project).
+  expect_fail mutation "$Q/mutation.sh" --file src/Verifiable.Core/SolverPlumbingKernel.cs
+fi
 # Later gates add their canaries here.
 
 [ "$failures" -eq 0 ] || fail "$failures gate(s) did not behave on their canary"

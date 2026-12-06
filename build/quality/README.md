@@ -67,6 +67,20 @@ Known gap: Semgrep 1.188 cannot parse 12 analyzer test files that use the newest
 without Java, full history or the jar it prints a warning and exits 0. When it started, the top hotspot was
 `CfgSsaLowerer.cs` (85 commits, 6,886 lines), about ten times the next file.
 
+## Mutation
+
+`mutation.sh` runs Stryker.NET 5.2.0 on `Verifiable.Core` with `Verifiable.Core.Tests`, mutating only the Core files
+changed since the merge base. It exits at once when no Core file changed. Thresholds: high 90, low 80, break 75.
+
+Measured when the gate started: a full run takes 70 s and scores 23% (1,325 mutants, 780 not covered by any Core
+test). Every Core file is below 75 (best: `Proofs/TransferLaws.cs`, 58%), so until Core's tests improve, almost any
+PR that changes Core fails this gate. That is why it starts advisory. Two caveats:
+
+- Stryker compiles mutants without the Verifiable analyzer, so a mutant that Core's Z3 proofs would reject still counts
+  as surviving when no test kills it. The score understates how well Core is checked.
+- In a git worktree Stryker cannot match changed files and tests nothing; CI uses a normal clone. The script warns when
+  Stryker computes no score.
+
 ## Rules for agents
 
 - Fix the code, not the gate. Do not raise a count in `baseline.json`, lower a severity in `.editorconfig`, edit a canary,
