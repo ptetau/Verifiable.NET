@@ -1,19 +1,15 @@
 <Project>
-  <PropertyGroup>
-    <VerifiableAnalyzersReferenced>true</VerifiableAnalyzersReferenced>
-  </PropertyGroup>
-
   <ItemGroup>
     <CompilerVisibleProperty Include="VerifiableZ3Path" />
     <CompilerVisibleProperty Include="VerifiableAllowMissingZ3" />
     <CompilerVisibleProperty Include="VerifiableAllowWeakenedProofs" />
     <!--
-      Read by ContractMetadataGenerator (#250): it records code as checked only in a build whose analyzers run, so other
-      assemblies can rely on it. This file comes with the analyzers, so it says they are referenced.
+      Read by VerifiedBuildGenerator (#250): it tells other assemblies this build's code was checked only when the
+      analyzers run, which these say.
     -->
-    <CompilerVisibleProperty Include="VerifiableAnalyzersReferenced" />
     <CompilerVisibleProperty Include="RunAnalyzers" />
     <CompilerVisibleProperty Include="RunAnalyzersDuringBuild" />
+    <CompilerVisibleProperty Include="_SkipAnalyzers" />
     <CompilerVisibleProperty Include="VerifiableRequireOneAnswer" />
     <CompilerVisibleProperty Include="VerifiableAgent" />
     <CompilerVisibleProperty Include="VerifiableClosedEnums" />

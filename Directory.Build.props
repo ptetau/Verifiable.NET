@@ -23,16 +23,12 @@
     <CompilerVisibleProperty Include="DesignTimeBuild" />
     <CompilerVisibleProperty Include="VerifiableIdeLiveProving" />
     <CompilerVisibleProperty Include="VerifiableEnforceInboundBoundary" />
-    <!-- ContractMetadataGenerator records code as checked only when the analyzers run (#250); see Verifiable.NET.props. -->
-    <CompilerVisibleProperty Include="VerifiableAnalyzersReferenced" />
+    <!-- VerifiedBuildGenerator tells other assemblies their code was checked only when the analyzers run (#250); see Verifiable.NET.props. -->
     <CompilerVisibleProperty Include="RunAnalyzers" />
+    <CompilerVisibleProperty Include="_SkipAnalyzers" />
     <CompilerVisibleProperty Include="RunAnalyzersDuringBuild" />
     <CompilerVisibleProperty Include="VerifiableAllowWeakenedProofs" />
   </ItemGroup>
-
-  <PropertyGroup Condition="!$([System.String]::Copy('$(MSBuildProjectDirectory)').Replace('\','/').Contains('/external/'))">
-    <VerifiableAnalyzersReferenced Condition="'$(VerifiableAnalyzersReferenced)' == ''">true</VerifiableAnalyzersReferenced>
-  </PropertyGroup>
 
   <Import Project="$(MSBuildThisFileDirectory)src\Verifiable.Z3\build\Verifiable.Z3.props"
           Condition="!$([System.String]::Copy('$(MSBuildProjectDirectory)').Replace('\','/').Contains('/external/')) and Exists('$(MSBuildThisFileDirectory)src\Verifiable.Z3\build\Verifiable.Z3.props')" />

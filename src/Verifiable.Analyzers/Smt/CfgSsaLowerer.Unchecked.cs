@@ -1,21 +1,23 @@
-using System;
-using System.Linq;
+using System.Collections.Generic;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Verifiable.Shared;
 
 namespace Verifiable.Analyzers.Smt;
 
 // #250: no proof may rely on code that was not checked. In this compilation a [Verifiable] method that cannot be
-// translated is a VER101 error (CheckSelectionKernel), so the build cannot pass with one. Code of another assembly is
-// trusted only when that assembly's contract metadata records it as checked (a `Checked` entry, written by
-// ContractMetadataGenerator for code its own build must check); missing means not trusted. The checks below run
-// wherever the lowerer uses such code: a call (also one the compiler adds, as the control-flow graph shows it), a
-// property read, a construction, an assignment through an accessor, and the static constructor that runs first.
+// translated is a VER101 error (CheckSelectionKernel), so the build cannot pass with one; a member the compiler wrote (a
+// record's ToString, GetHashCode, Equals) is checked through the members it calls. Code of another assembly is trusted
+// only when that assembly's contract metadata records it: a `Checked` entry (written by ContractMetadataGenerator for code
+// its own build must check, believed only with the `CheckedBuild` entry that VerifiedBuildGenerator writes for a build
+// that checked everything at full strength), or a `CompilerWritten` entry for a member the compiler wrote that runs no
+// code. Missing means not trusted. The checks below run wherever the lowerer uses such code: a call (also one the
+// compiler adds, as the control-flow graph shows it), a property read, a construction, an assignment through an
+// accessor, and the static initialization that runs first (also of each base type).
 internal sealed partial class CfgSsaLowerer
 {
     /// <summary>
     /// Refuses (<see cref="ContractLoweringException"/>, so <c>VER101</c> at the caller) a use of <paramref name="member"/>
-    /// when its code, or the static constructor of its type, is in another assembly that does not record it as checked.
+    /// when its code, or the static initialization of its type, was not checked (<see cref="UncheckedCodeReason(Compilation, IMethodSymbol)"/>).
     /// </summary>
     private void RequireCheckedCode(IMethodSymbol? member)
     {
@@ -24,7 +26,7 @@ internal sealed partial class CfgSsaLowerer
             return;
         }
 
-        if (UncheckedForeignCodeReason(_compilation, member) is { } reason)
+        if (UncheckedCodeReason(_compilation, member) is { } reason)
         {
             throw new ContractLoweringException(reason);
         }
@@ -39,54 +41,101 @@ internal sealed partial class CfgSsaLowerer
 
     /// <summary>
     /// Refuses a use of a static member of <paramref name="type"/> (or of anything that runs its static constructor) when
-    /// that type is in another assembly that does not record its static initialization as checked: a throw there fails the
-    /// use. The record is on the type (<c>T:...</c>), because metadata does not show a static constructor (Roslyn does not
-    /// read <c>.cctor</c> from metadata), so a type that may have one is trusted only with it.
+    /// that type, a base type of it or a type that contains it is in another assembly that does not record its static
+    /// initialization as checked: a throw there fails the use. The record is on the type (<c>T:...</c>), because metadata
+    /// does not show a static constructor (Roslyn does not read <c>.cctor</c> from metadata), so a type that may have one
+    /// is trusted only with it. Constructing a type runs the static constructor of each of its base types too.
     /// </summary>
     private void RequireCheckedStaticInitialization(INamedTypeSymbol? type)
     {
-        for (var cur = type; cur is not null; cur = cur.ContainingType)
+        var seen = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+        var pending = new Stack<INamedTypeSymbol>();
+        if (type is not null)
         {
-            var definition = cur.OriginalDefinition;
-            if (CrossAssemblyContractCache.IsForeign(_compilation, definition) && IsUserType(definition) &&
+            pending.Push(type);
+        }
+
+        while (pending.Count > 0)
+        {
+            var definition = pending.Pop().OriginalDefinition;
+            if (!seen.Add(definition))
+            {
+                continue;
+            }
+
+            if (CrossAssemblyContractCache.IsForeign(_compilation, definition) && IsUserType(_compilation, definition) &&
                 !CrossAssemblyContractCache.IsRecordedChecked(_compilation, definition))
             {
+                var before = SymbolEqualityComparer.Default.Equals(definition, type!.OriginalDefinition)
+                    ? "before it is first used"
+                    : $"before '{type.Name}' is first used";
                 throw new ContractLoweringException(
-                    $"The static initialization of '{definition.ToDisplayString()}' (its static constructor and static field initializers, which run before it is first used) " +
+                    $"The static initialization of '{definition.ToDisplayString()}' (its static constructor and static field initializers, which run {before}) " +
                     UncheckedTail(definition.ContainingAssembly));
+            }
+
+            if (definition.BaseType is { } baseType)
+            {
+                pending.Push(baseType);
+            }
+
+            if (definition.ContainingType is { } outer)
+            {
+                pending.Push(outer);
             }
         }
     }
 
-    /// <summary>A type whose code is user code: not a framework type, not one of <c>Verifiable.Contracts</c>, not a generated constrained type.</summary>
-    private static bool IsUserType(INamedTypeSymbol type) =>
-        !VerifiableSymbolHelpers.IsFrameworkNamespace(type) && !IsInContractsNamespace(type) && !VerifiableSymbolHelpers.IsConstrainedStruct(type) &&
+    /// <summary>
+    /// A type whose code is user code: not declared in .NET (decided by its assembly's name and signing key, not by its
+    /// namespace), not in the <c>Verifiable.Contracts</c> assembly (by identity), not an enum, a delegate or an interface,
+    /// none of which has code of its own.
+    /// </summary>
+    private static bool IsUserType(Compilation compilation, INamedTypeSymbol type) =>
+        !CheckedCodeRules.IsFramework(type) && !CheckedCodeRules.IsContractsAssembly(compilation, type.OriginalDefinition.ContainingAssembly) &&
         type.TypeKind is not (TypeKind.Enum or TypeKind.Delegate or TypeKind.Interface);
 
     private static string UncheckedTail(IAssemblySymbol assembly) =>
         $"is code of the assembly '{assembly.Name}', whose contract metadata does not record it as checked, so nothing here may rely on it: " +
         "it may throw, or give a value its type does not promise (#250). Code of another assembly is trusted only when its own build checked " +
         "it: make it [Verifiable] code that its build checks, and build that assembly with this version of Verifiable and its analyzers, " +
-        "without VerifiableAllowWeakenedProofs or VerifiableAllowMissingZ3.";
+        "with no Verifiable diagnostic lowered or switched off and without VerifiableAllowWeakenedProofs, VerifiableAllowMissingZ3 or VerifiableScope.";
 
     /// <summary>
-    /// Why the code of <paramref name="member"/> cannot be relied on here, or null when it can: it is in this compilation
-    /// (where code that was not checked fails the build), it is not user code (a framework member, which the manifest
-    /// decides; <c>Verifiable.Contracts</c>; a generated constrained type; a <c>[PureAxiom]</c>; a member the compiler
-    /// wrote, other than a constructor, which runs field initializers), or its assembly records it as checked.
+    /// Why the code of <paramref name="member"/> cannot be relied on here, or null when it can:
+    /// <list type="bullet">
+    /// <item>it has no code (a built-in operator, a delegate's Invoke, a member of an enum);</item>
+    /// <item>it is in .NET (the manifest decides about it elsewhere) or in <c>Verifiable.Contracts</c>, both decided by
+    /// assembly identity, or it is a <c>[PureAxiom]</c>;</item>
+    /// <item>in this compilation: a member written in source (code that was not checked fails the build), or a member the
+    /// compiler wrote whose callees can all be relied on (<see cref="CheckedCodeRules.TryGetSynthesizedCallees"/>);</item>
+    /// <item>in another assembly: it records the member as checked, or as written by the compiler with no code (never
+    /// decided from <c>[CompilerGenerated]</c>, which anyone can write); a struct's implicit parameterless constructor,
+    /// which metadata does not hold, zeroes the struct.</item>
+    /// </list>
     /// </summary>
-    internal static string? UncheckedForeignCodeReason(Compilation compilation, IMethodSymbol member)
+    internal static string? UncheckedCodeReason(Compilation compilation, IMethodSymbol member) =>
+        UncheckedCodeReason(compilation, member, new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default));
+
+    private static string? UncheckedCodeReason(Compilation compilation, IMethodSymbol member, HashSet<IMethodSymbol> visiting)
     {
         var method = (member.ReducedFrom ?? member).OriginalDefinition;
-        if (!CrossAssemblyContractCache.IsForeign(compilation, method) || method.ContainingType is not { } type ||
+        if (method.ContainingType is not { } type ||
             method.MethodKind is MethodKind.BuiltinOperator or MethodKind.DelegateInvoke ||
-            // A user interface's member is in: what a call through it runs is code of that assembly. A framework
-            // interface's member is the manifest's to decide, like any framework member.
-            !IsUserType(type) && !(type.TypeKind == TypeKind.Interface && !VerifiableSymbolHelpers.IsFrameworkNamespace(type) && !IsInContractsNamespace(type)) ||
-            VerifiableSymbolHelpers.HasAttribute(method, VerifiableSymbolHelpers.PureAxiomAttr) ||
-            method.MethodKind is not (MethodKind.Constructor or MethodKind.StaticConstructor) && IsCompilerWritten(method) ||
-            // A struct's parameterless constructor that nobody wrote zeroes the struct: no code runs.
-            method is { MethodKind: MethodKind.Constructor, Parameters.Length: 0 } && type.IsValueType && IsCompilerWritten(method) ||
+            CheckedCodeRules.IsFramework(method) ||
+            CheckedCodeRules.IsContractsAssembly(compilation, method.ContainingAssembly) ||
+            type.TypeKind is TypeKind.Enum or TypeKind.Delegate ||
+            VerifiableSymbolHelpers.HasAttribute(method, VerifiableSymbolHelpers.PureAxiomAttr))
+        {
+            return null;
+        }
+
+        if (!CrossAssemblyContractCache.IsForeign(compilation, method))
+        {
+            return UncheckedLocalCompilerWrittenReason(compilation, method, visiting);
+        }
+
+        if (method is { MethodKind: MethodKind.Constructor, IsImplicitlyDeclared: true, Parameters.Length: 0 } && type.IsValueType ||
             CrossAssemblyContractCache.IsRecordedChecked(compilation, method))
         {
             return null;
@@ -100,19 +149,52 @@ internal sealed partial class CfgSsaLowerer
         return $"{char.ToUpperInvariant(shown[0])}{shown.Substring(1)} {UncheckedTail(method.ContainingAssembly)}";
     }
 
-    private static bool IsInContractsNamespace(INamedTypeSymbol type)
-    {
-        var ns = type.ContainingNamespace?.ToDisplayString() ?? string.Empty;
-        return ns == "Verifiable.Contracts" || ns.StartsWith("Verifiable.Contracts.", StringComparison.Ordinal);
-    }
-
     /// <summary>
-    /// A member the compiler wrote, not its author: implicitly declared (in source), marked <c>[CompilerGenerated]</c>
-    /// (in metadata: a record's members, an auto-property's accessors), or an accessor of an auto-property in source.
+    /// For a member of this compilation that the compiler wrote and that runs code (a record's <c>ToString</c>,
+    /// <c>PrintMembers</c>, <c>GetHashCode</c>, <c>Equals</c>, <c>Deconstruct</c>, clone): why it cannot be relied on, when a
+    /// member it calls cannot be, or when what it calls cannot be named. Null for any other member: one written in source
+    /// is checked where it is declared, and a constructor's base constructor is followed where it is constructed.
     /// </summary>
-    private static bool IsCompilerWritten(IMethodSymbol method) =>
-        method.IsImplicitlyDeclared ||
-        method.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.Runtime.CompilerServices.CompilerGeneratedAttribute") ||
-        method.MethodKind is MethodKind.PropertyGet or MethodKind.PropertySet && method.DeclaringSyntaxReferences.Length > 0 &&
-        method.DeclaringSyntaxReferences.All(r => r.GetSyntax() is AccessorDeclarationSyntax { Body: null, ExpressionBody: null });
+    private static string? UncheckedLocalCompilerWrittenReason(Compilation compilation, IMethodSymbol method, HashSet<IMethodSymbol> visiting)
+    {
+        if (!method.IsImplicitlyDeclared || method.MethodKind is MethodKind.Constructor or MethodKind.StaticConstructor ||
+            CheckedCodeRules.IsTrivialCompilerWritten(method) || !visiting.Add(method))
+        {
+            return null;
+        }
+
+        var shown = $"'{method.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)}', which the compiler wrote,";
+        if (!CheckedCodeRules.TryGetSynthesizedCallees(method, out var callees, out var why))
+        {
+            return $"{shown} cannot be relied on: {why} (#250). Write it in [Verifiable] code yourself, or seal the type.";
+        }
+
+        foreach (var callee in callees)
+        {
+            var calleeMethod = callee.OriginalDefinition;
+            string? reason;
+            if (CrossAssemblyContractCache.IsForeign(compilation, calleeMethod) ||
+                calleeMethod.IsImplicitlyDeclared ||
+                CheckedCodeRules.IsFramework(calleeMethod) ||
+                VerifiableSymbolHelpers.HasAttribute(calleeMethod, VerifiableSymbolHelpers.PureAxiomAttr))
+            {
+                reason = UncheckedCodeReason(compilation, calleeMethod, visiting);
+            }
+            else
+            {
+                reason = CheckedCodeRules.IsTrivialCompilerWritten(calleeMethod) ||
+                         !calleeMethod.IsAbstract && VerifiableSymbolHelpers.GetScope(calleeMethod) == VerificationScope.Verifiable &&
+                         !VerifiableSymbolHelpers.IsExemptGeneratedCode(calleeMethod)
+                    ? null
+                    : $"'{calleeMethod.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)}' is not [Verifiable] code, so it was not checked";
+            }
+
+            if (reason is not null)
+            {
+                return $"{shown} calls {callee.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)}, which cannot be relied on (#250): {reason}";
+            }
+        }
+
+        return null;
+    }
 }

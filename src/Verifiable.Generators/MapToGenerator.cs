@@ -38,12 +38,14 @@ public sealed class MapToGenerator : IIncrementalGenerator
 
     private sealed record SourceMember(
         string Name,
-        ITypeSymbol Type);
+        ITypeSymbol Type,
+        ISymbol Symbol);
 
     private sealed record TargetMember(
         string Name,
         ITypeSymbol Type,
-        bool IsRequired);
+        bool IsRequired,
+        ISymbol Symbol);
 
     /// <inheritdoc />
     public void Initialize(IncrementalGeneratorInitializationContext context)
@@ -192,6 +194,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
                 "source",
                 out var projectionExpr,
                 out var sourceRequires,
+                out var touched,
                 out var errorReason,
                 out var fixHint))
         {
@@ -224,7 +227,11 @@ public sealed class MapToGenerator : IIncrementalGenerator
                 .Append(TypeRefHelper.EscapeStringLiteral(projectionExpr!))
                 .AppendLine(")]");
             AppendRequiresMetadata(sb, memberId, sourceRequires);
-            AppendCheckedMetadata(sb, memberId);
+            if (RunsOnlyCheckedCode(item.Compilation, item.TargetType, touched))
+            {
+                AppendCheckedMetadata(sb, memberId);
+            }
+
             // The mappings class is all generated (unless the project declares a part of it), so its static
             // initialization runs no code but this.
             if (item.Compilation.GetTypeByMetadataName(nsPrefix + mappingsClassName) is null)
@@ -316,6 +323,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
                 paramName,
                 out var projectionExpr,
                 out var sourceRequires,
+                out var touched,
                 out var errorReason,
                 out var fixHint))
         {
@@ -347,7 +355,10 @@ public sealed class MapToGenerator : IIncrementalGenerator
                     .Append(TypeRefHelper.EscapeStringLiteral(projectionExpr!))
                     .AppendLine(")]");
                 AppendRequiresMetadata(sb, memberId!, sourceRequires);
-                AppendCheckedMetadata(sb, memberId!);
+                if (RunsOnlyCheckedCode(item.Compilation, targetType, touched))
+                {
+                    AppendCheckedMetadata(sb, memberId!);
+                }
             }
         }
 
@@ -395,9 +406,11 @@ public sealed class MapToGenerator : IIncrementalGenerator
         string sourceParamExpr,
         out string? projectionExpr,
         out List<string> sourceRequires,
+        out List<IMethodSymbol> touched,
         out string? errorReason,
         out string? fixHint)
     {
+        touched = new List<IMethodSymbol>();
         projectionExpr = null;
         sourceRequires = new List<string>();
         errorReason = null;
@@ -442,12 +455,15 @@ public sealed class MapToGenerator : IIncrementalGenerator
 
         if (usePositional)
         {
+            touched.Add(positionalCtor!);
             foreach (var p in positionalCtor!.Parameters)
             {
                 if (!TryMatchSourceMember(compilation, sourceType, sourceMembers, p.Name, p.Type, targetType, out var matched, out errorReason, out fixHint))
                 {
                     return false;
                 }
+
+                NoteTouched(compilation, matched!, p.Type, touched);
 
                 ctorArgs.Add($"{sourceParamExpr}.{EscapeIdentifier(matched!.Name)}");
                 NoteNonDefaultSource(sourceType, targetType, p.Name, matched.Name, sourceParamExpr, sourceRequires);
@@ -477,6 +493,10 @@ public sealed class MapToGenerator : IIncrementalGenerator
             fixHint = $"Ensure `{sourceType.Name}` exposes readable properties matching `{targetType.Name}`.";
             return false;
         }
+        else
+        {
+            touched.Add(accessibleCtors.First(c => c.Parameters.Length == 0));
+        }
 
         var initAssignments = new List<string>();
         foreach (var tm in targetWritableMembers)
@@ -489,6 +509,12 @@ public sealed class MapToGenerator : IIncrementalGenerator
             if (!TryMatchSourceMember(compilation, sourceType, sourceMembers, tm.Name, tm.Type, targetType, out var matched, out errorReason, out fixHint))
             {
                 return false;
+            }
+
+            NoteTouched(compilation, matched!, tm.Type, touched);
+            if (tm.Symbol is IPropertySymbol { SetMethod: { } setter })
+            {
+                touched.Add(setter);
             }
 
             initAssignments.Add($"{EscapeIdentifier(tm.Name)} = {sourceParamExpr}.{EscapeIdentifier(matched!.Name)}");
@@ -594,14 +620,41 @@ public sealed class MapToGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    /// Records the generated member as checked (#250), so callers in other assemblies may rely on it: generated code
-    /// is trusted by construction, like the contracts written above, and the analyzer leaves it out.
+    /// Records the generated member as checked (#250), so callers in other assemblies may rely on it. Only when
+    /// <see cref="RunsOnlyCheckedCode"/>: the projection itself is generated, but it calls a constructor, getters and
+    /// setters that may be anyone's.
     /// </summary>
     private static void AppendCheckedMetadata(StringBuilder sb, string memberId) =>
         sb.Append("[assembly: global::Verifiable.Contracts.VerifiableContractMetadata(")
             .Append(TypeRefHelper.EscapeStringLiteral(memberId))
             .Append(", \"Checked\", \"true\")]")
             .AppendLine();
+
+    /// <summary>
+    /// Whether every member the projection runs is checked or trusted (<see cref="ContractMetadataGenerator.IsCheckedOrTrusted"/>):
+    /// the target's constructor and its static initialization, the getter of every source property it reads, the setter
+    /// of every target property it sets and any conversion operator on the way.
+    /// </summary>
+    private static bool RunsOnlyCheckedCode(Compilation compilation, INamedTypeSymbol targetType, List<IMethodSymbol> touched)
+    {
+        var context = new ContractMetadataGenerator.CheckContext(compilation.Assembly);
+        return ContractMetadataGenerator.IsStaticInitializationChecked(targetType, context) &&
+            touched.All(m => ContractMetadataGenerator.IsCheckedOrTrusted(m, context));
+    }
+
+    /// <summary>Notes the members reading <paramref name="source"/> as a <paramref name="targetType"/> runs: its getter and a user-defined conversion.</summary>
+    private static void NoteTouched(Compilation compilation, SourceMember source, ITypeSymbol targetType, List<IMethodSymbol> touched)
+    {
+        if (source.Symbol is IPropertySymbol { GetMethod: { } getter })
+        {
+            touched.Add(getter);
+        }
+
+        if (compilation.ClassifyConversion(source.Type, targetType) is { IsUserDefined: true, MethodSymbol: { } conversion })
+        {
+            touched.Add(conversion);
+        }
+    }
 
     /// <summary>Writes the rest of the signature line and the body: an expression, or a block that starts with the requirements.</summary>
     private static void AppendProjectionBody(StringBuilder sb, string indent, string projectionExpr, List<string> sourceRequires)
@@ -708,7 +761,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
                     continue;
                 }
 
-                result[prop.Name] = new SourceMember(prop.Name, prop.Type);
+                result[prop.Name] = new SourceMember(prop.Name, prop.Type, prop);
             }
 
             foreach (var field in cur.GetMembers().OfType<IFieldSymbol>())
@@ -720,7 +773,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
                     continue;
                 }
 
-                result[field.Name] = new SourceMember(field.Name, field.Type);
+                result[field.Name] = new SourceMember(field.Name, field.Type, field);
             }
         }
 
@@ -749,7 +802,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
 
                 if (seen.Add(prop.Name))
                 {
-                    result.Add(new TargetMember(prop.Name, prop.Type, prop.IsRequired));
+                    result.Add(new TargetMember(prop.Name, prop.Type, prop.IsRequired, prop));
                 }
             }
 
@@ -765,7 +818,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
 
                 if (seen.Add(field.Name))
                 {
-                    result.Add(new TargetMember(field.Name, field.Type, field.IsRequired));
+                    result.Add(new TargetMember(field.Name, field.Type, field.IsRequired, field));
                 }
             }
         }

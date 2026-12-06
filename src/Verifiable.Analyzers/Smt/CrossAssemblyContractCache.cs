@@ -71,9 +71,11 @@ internal sealed class CrossAssemblyContractCache
         public HashSet<ISymbol> MembersWithBodyAttr { get; }
         public HashSet<ISymbol> MembersWithRequiresAttr { get; }
 
-        /// <summary>The members whose code the library records as checked by its own build (#250).</summary>
+        /// <summary>
+        /// The members whose code the library records as checked by its own build (#250): empty unless the library also
+        /// carries its <c>CheckedBuild</c> entry.
+        /// </summary>
         public HashSet<ISymbol> Checked { get; }
-
         public AssemblyContracts(
             Dictionary<ISymbol, MemberContracts> members,
             HashSet<ISymbol> membersWithBodyAttr,
@@ -314,7 +316,7 @@ internal sealed class CrossAssemblyContractCache
     }
 
     /// <summary>The metadata kind of the entry that records a member as checked by its library's build (#250).</summary>
-    public const string CheckedKind = "Checked";
+    public const string CheckedKind = Verifiable.Shared.CheckedCodeRules.CheckedKind;
 
     /// <summary>
     /// True when <paramref name="method"/>, declared in another assembly, is recorded there as checked: its library's
@@ -487,6 +489,7 @@ internal sealed class CrossAssemblyContractCache
         var valuesNotExported = new List<(ISymbol Property, string Reason)>();
         var ambiguous = new List<(string Id, List<ISymbol> Members)>();
         var checkedMembers = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
+        var checkedBuild = false;
         Dictionary<string, List<ISymbol>>? idIndex = null;
 
         foreach (var attr in assembly.GetAttributes())
@@ -505,6 +508,13 @@ internal sealed class CrossAssemblyContractCache
             string? desc = attr.ConstructorArguments.Length >= 4
                 ? attr.ConstructorArguments[3].Value as string
                 : null;
+
+            // The build ran the Verifiable analyzers at full strength, so its Checked entries mean what they say (#250).
+            if (kind == Verifiable.Shared.CheckedCodeRules.CheckedBuildKind)
+            {
+                checkedBuild |= memberId == assembly.Name && expr == "true";
+                continue;
+            }
 
             // The ID is looked up in the assembly that carries the metadata, not in this compilation, where it may
             // name another symbol first (a type of the same name here) or nothing (a reference under an extern alias),
@@ -533,6 +543,12 @@ internal sealed class CrossAssemblyContractCache
                 {
                     checkedMembers.Add(resolved.OriginalDefinition);
                 }
+                continue;
+            }
+
+            // Read where it is needed (CheckedCodeRules.IsRecordedCompilerWritten).
+            if (kind == Verifiable.Shared.CheckedCodeRules.CompilerWrittenKind)
+            {
                 continue;
             }
 
@@ -697,6 +713,11 @@ internal sealed class CrossAssemblyContractCache
                     For(member).NotExported.Add($"its exported precondition `{expr}` cannot be read in this compilation");
                 }
             }
+        }
+
+        if (!checkedBuild)
+        {
+            checkedMembers.Clear();
         }
 
         AssemblyContracts Result() => members.Count == 0 && checkedMembers.Count == 0

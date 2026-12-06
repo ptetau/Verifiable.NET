@@ -1343,7 +1343,8 @@ internal sealed class SmtTypeSystem
 
     /// <summary>
     /// A property read from metadata is a stored field only when the compiler wrote its accessors: an auto-property or
-    /// a positional record property, whose getter and setter (or init) carry <c>[CompilerGenerated]</c> (#107). A
+    /// a positional record property, which its assembly records as written by the compiler (#107, #250; not
+    /// <c>[CompilerGenerated]</c>, which anyone can write). A
     /// hand-written getter (an expression body, a block, a field-backed or <c>field</c>-keyword property) is computed
     /// code the model cannot see, unless its assembly exported the body. A virtual or abstract one may be overridden by
     /// a computed property in a type derived elsewhere, so it is not a field either.
@@ -1358,12 +1359,9 @@ internal sealed class SmtTypeSystem
             return false;
         }
 
-        return IsCompilerGenerated(getter) && (prop.SetMethod is null || IsCompilerGenerated(prop.SetMethod));
+        return Verifiable.Shared.CheckedCodeRules.IsRecordedCompilerWritten(getter) &&
+            (prop.SetMethod is null || Verifiable.Shared.CheckedCodeRules.IsRecordedCompilerWritten(prop.SetMethod));
     }
-
-    private static bool IsCompilerGenerated(IMethodSymbol method) =>
-        method.GetAttributes().Any(a =>
-            a.AttributeClass?.ToDisplayString() == "System.Runtime.CompilerServices.CompilerGeneratedAttribute");
 
     private string Cache(ITypeSymbol type, string sort)
     {

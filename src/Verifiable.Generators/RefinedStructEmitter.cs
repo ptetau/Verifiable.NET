@@ -20,7 +20,8 @@ internal static class RefinedStructEmitter
         IReadOnlyList<string> usingDirectives,
         IReadOnlyList<string> enclosingPartialDeclarations,
         string hintSuffix,
-        string? description = null)
+        string? description = null,
+        Compilation? compilation = null)
     {
         var typeName = symbol.Name;
         var targetNamespace = TypeRefHelper.GetNamespace(symbol);
@@ -245,6 +246,17 @@ internal static class RefinedStructEmitter
         var hintName = TypeRefHelper.SanitizeHintName(
             string.IsNullOrEmpty(targetNamespace) ? typeName : $"{targetNamespace}.{typeName}") + hintSuffix;
         spc.AddSource(hintName, Verifiable.Shared.GeneratorOutputMarker.Stamp(sb.ToString()));
+
+        // The members written here are recorded as checked for other assemblies (#250) when the code they run is: this
+        // code (trusted, as the analyzer leaves it out), the type's own IsValid, and members of the underlying type,
+        // which must be .NET's. The members the project writes in its own part are recorded, or not, from that part.
+        if (compilation is not null &&
+            Verifiable.Shared.CheckedCodeRules.IsFramework(underlyingType) &&
+            symbol.GetMembers("IsValid").All(ContractMetadataGenerator.IsVerifiedScope) &&
+            ContractMetadataGenerator.ForGeneratedSource(compilation, sb.ToString(), spc.CancellationToken, checkedOnly: true) is { } metadata)
+        {
+            spc.AddSource(hintName.Replace(".g.cs", ".Checked.g.cs"), Verifiable.Shared.GeneratorOutputMarker.Stamp(metadata));
+        }
     }
 
     private static bool SupportsRelationalOperators(ITypeSymbol type) =>

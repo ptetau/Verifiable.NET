@@ -117,14 +117,11 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
             .Where(static r => !r.Entries.IsDefaultOrEmpty || !r.Problems.IsDefaultOrEmpty)
             .Collect();
 
-        // A build that may pass with a check weakened or not run records no member as checked (#250).
-        var mayPassUnchecked = context.AnalyzerConfigOptionsProvider.Select(static (options, _) => MayPassUnchecked(options.GlobalOptions));
+        var combined = hasMetadataAttr.Combine(memberEntries);
 
-        var combined = hasMetadataAttr.Combine(memberEntries).Combine(mayPassUnchecked);
-
-        context.RegisterSourceOutput(combined, static (spc, input) =>
+        context.RegisterSourceOutput(combined, static (spc, pair) =>
         {
-            var ((canEmit, groups), mayPassUncheckedBuild) = input;
+            var (canEmit, groups) = pair;
             if (!canEmit || groups.IsDefaultOrEmpty)
             {
                 return;
@@ -135,7 +132,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
                 spc.ReportDiagnostic(ProblemDiagnostic(problem));
             }
 
-            var source = Format(WithoutCheckedWhen(mayPassUncheckedBuild, groups.SelectMany(static g => g.Entries)));
+            var source = Format(groups.SelectMany(static g => g.Entries));
             if (source is null)
             {
                 return;
@@ -220,7 +217,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
     /// reads that file; the generator that writes it calls this to export its members' contracts in the same format,
     /// so callers in other assemblies prove against them (#99). Null when there is nothing to export.
     /// </summary>
-    internal static string? ForGeneratedSource(Compilation compilation, string generatedSource, System.Threading.CancellationToken cancellationToken = default)
+    internal static string? ForGeneratedSource(Compilation compilation, string generatedSource, System.Threading.CancellationToken cancellationToken = default, bool checkedOnly = false)
     {
         if (compilation.GetTypeByMetadataName(TypeRefHelper.ContractMetadataAttributeMetadataName) is null)
         {
@@ -233,8 +230,10 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
         var entries = tree.GetRoot(cancellationToken)
             .DescendantNodes()
             .Where(static n => n is BaseMethodDeclarationSyntax or BasePropertyDeclarationSyntax or TypeDeclarationSyntax)
-            .SelectMany(n => ExtractEntries(model, n, checkedOnlyIn: tree).Entries);
-        // Its own members are recorded as checked: generated code is trusted by construction, and the analyzer leaves it out.
+            .SelectMany(n => ExtractEntries(model, n, checkedOnlyIn: tree).Entries)
+            .Where(e => !checkedOnly || e.Kind is CheckedKind or CompilerWrittenKind);
+        // Its own members are recorded as checked when the code they run is (CheckedEntries): generated code is trusted
+        // by construction, and the analyzer leaves it out.
         // A contract of generated code that cannot be exported still gets its fail-closed marker; the generator
         // that wrote the code owns any report about it, so the problems are not reported here.
         return Format(entries);
@@ -268,7 +267,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
     /// </summary>
     private static ExportedEntry WithArithmeticMode(Compilation compilation, ExportedEntry entry)
     {
-        if (entry.Kind is "Equality" or "Copy" or "Deconstruct" or CheckedKind)
+        if (entry.Kind is "Equality" or "Copy" or "Deconstruct" or CheckedKind or CompilerWrittenKind)
         {
             return entry;
         }

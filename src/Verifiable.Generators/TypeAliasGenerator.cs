@@ -36,14 +36,14 @@ public sealed class TypeAliasGenerator : IIncrementalGenerator
             predicate: static (node, _) => node is TypeDeclarationSyntax,
             transform: static (ctx, _) => Transform(ctx, ".Refined.g.cs"));
 
-        context.RegisterSourceOutput(aliasTargets, static (spc, target) =>
+        context.RegisterSourceOutput(aliasTargets.Combine(context.CompilationProvider), static (spc, pair) =>
         {
-            if (target is not null) Emit(spc, target);
+            if (pair.Left is not null) Emit(spc, pair.Left, pair.Right);
         });
 
-        context.RegisterSourceOutput(refinedTargets, static (spc, target) =>
+        context.RegisterSourceOutput(refinedTargets.Combine(context.CompilationProvider), static (spc, pair) =>
         {
-            if (target is not null) Emit(spc, target);
+            if (pair.Left is not null) Emit(spc, pair.Left, pair.Right);
         });
     }
 
@@ -100,7 +100,7 @@ public sealed class TypeAliasGenerator : IIncrementalGenerator
             hintSuffix);
     }
 
-    private static void Emit(SourceProductionContext spc, ConstrainedTarget target)
+    private static void Emit(SourceProductionContext spc, ConstrainedTarget target, Compilation compilation)
     {
         if (!target.IsValidDeclaration)
         {
@@ -170,7 +170,8 @@ public sealed class TypeAliasGenerator : IIncrementalGenerator
             target.UsingDirectives,
             GetEnclosingPartialDeclarations(target.Symbol),
             target.HintSuffix,
-            target.Description);
+            target.Description,
+            compilation);
     }
 
     private static List<string> GetEnclosingPartialDeclarations(INamedTypeSymbol symbol)

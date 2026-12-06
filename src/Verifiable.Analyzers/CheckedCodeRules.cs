@@ -1,0 +1,566 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Linq;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+
+namespace Verifiable.Shared;
+
+/// <summary>
+/// What may be relied on as checked code (#250), shared by the analyzers (which refuse a use of code that was not
+/// checked) and the generators (which record, for other assemblies, which members their build checked). Everything
+/// here is decided from symbols and syntax: never from an attribute a person can write (<c>[CompilerGenerated]</c>) or
+/// from a namespace name.
+/// </summary>
+internal static class CheckedCodeRules
+{
+    /// <summary>A member whose code the library's build checked. Believed only with the <see cref="CheckedBuildKind"/> entry.</summary>
+    internal const string CheckedKind = "Checked";
+
+    /// <summary>
+    /// A member the compiler wrote that runs no code of anyone (<see cref="IsTrivialCompilerWritten"/>). Written from the
+    /// library's source, where the shape shows it; metadata shows only <c>[CompilerGenerated]</c>, which anyone can write.
+    /// </summary>
+    internal const string CompilerWrittenKind = "CompilerWritten";
+
+    /// <summary>
+    /// The library's build ran the Verifiable analyzers with every proof check at full strength, so its
+    /// <see cref="CheckedKind"/> entries mean what they say. Written only by <c>VerifiedBuildGenerator</c>, which ships in
+    /// the analyzers' own assembly: a build without that assembly writes none.
+    /// </summary>
+    internal const string CheckedBuildKind = "CheckedBuild";
+
+    // The public key tokens of the assemblies of .NET and its Microsoft packages (ECMA, Microsoft, Microsoft (web),
+    // netstandard, System.Private.CoreLib, Microsoft.Extensions).
+    private static readonly HashSet<string> FrameworkKeyTokens = new(StringComparer.Ordinal)
+    {
+        "b77a5c561934e089", "b03f5f7f11d50a3a", "31bf3856ad364e35", "cc7b13ffcd2ddd51", "7cec85d7bea7798e", "adb9793829ddae60",
+    };
+
+    /// <summary>
+    /// Whether <paramref name="assembly"/> is part of .NET (or a Microsoft package): decided by its name and the public key
+    /// it is signed with, so a user type in a <c>System</c> namespace is not taken for the framework.
+    /// </summary>
+    internal static bool IsFrameworkAssembly(IAssemblySymbol? assembly)
+    {
+        if (assembly is null || assembly is ISourceAssemblySymbol)
+        {
+            return false;
+        }
+
+        var identity = assembly.Identity;
+        var name = identity.Name;
+        if (!(name is "mscorlib" or "netstandard" or "System" ||
+              name.StartsWith("System.", StringComparison.Ordinal) ||
+              name.StartsWith("Microsoft.", StringComparison.Ordinal)))
+        {
+            return false;
+        }
+
+        var token = identity.PublicKeyToken;
+        if (token.IsDefaultOrEmpty)
+        {
+            return false;
+        }
+
+        return FrameworkKeyTokens.Contains(string.Concat(token.Select(b => b.ToString("x2", System.Globalization.CultureInfo.InvariantCulture))));
+    }
+
+    /// <summary>Whether <paramref name="symbol"/> is declared in .NET (see <see cref="IsFrameworkAssembly"/>).</summary>
+    internal static bool IsFramework(ISymbol symbol) => IsFrameworkAssembly(symbol.OriginalDefinition.ContainingAssembly);
+
+    /// <summary>
+    /// Whether <paramref name="assembly"/> is the <c>Verifiable.Contracts</c> assembly this compilation uses: the one that
+    /// declares <c>Verifiable.Contracts.Spec</c>. A type of that namespace declared anywhere else is user code.
+    /// </summary>
+    internal static bool IsContractsAssembly(Compilation compilation, IAssemblySymbol? assembly) =>
+        assembly is not null &&
+        compilation.GetTypeByMetadataName("Verifiable.Contracts.Spec") is { } spec &&
+        SymbolEqualityComparer.Default.Equals(spec.ContainingAssembly, assembly);
+
+    /// <summary>
+    /// Whether the compiler wrote <paramref name="method"/> and it runs no code of anyone: an auto-property's accessor, a
+    /// positional record property's accessor, a record's <c>EqualityContract</c> getter, or a struct's implicit
+    /// parameterless constructor. Decided from source (the declaration's shape, and <see cref="ISymbol.IsImplicitlyDeclared"/>);
+    /// for a member read from metadata it is false, except the struct constructor, which metadata does not hold at all.
+    /// </summary>
+    internal static bool IsTrivialCompilerWritten(IMethodSymbol method)
+    {
+        method = method.OriginalDefinition;
+        if (method.MethodKind == MethodKind.Constructor)
+        {
+            // No explicit parameterless constructor: `new S()` zeroes the struct (a struct with field initializers
+            // must declare a constructor, CS8983).
+            return method.IsImplicitlyDeclared && method.Parameters.Length == 0 && method.ContainingType is { IsValueType: true };
+        }
+
+        if (method.MethodKind is not (MethodKind.PropertyGet or MethodKind.PropertySet) ||
+            method.AssociatedSymbol is not IPropertySymbol property ||
+            method.IsAbstract || method.IsExtern || property.IsIndexer ||
+            method.ContainingType is not { TypeKind: TypeKind.Class or TypeKind.Struct })
+        {
+            return false;
+        }
+
+        if (method.IsImplicitlyDeclared)
+        {
+            // A positional record property (declared by its parameter), or the record's EqualityContract.
+            return property.IsImplicitlyDeclared
+                ? property.Name == "EqualityContract" && method.MethodKind == MethodKind.PropertyGet && method.ContainingType.IsRecord
+                : !property.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
+                  property.DeclaringSyntaxReferences.All(r => r.GetSyntax() is ParameterSyntax);
+        }
+
+        // An auto-property: every accessor without a body. Not a partial property's declaring part (whose accessors
+        // are written in its other part).
+        if (method.DeclaringSyntaxReferences.IsDefaultOrEmpty)
+        {
+            return false;
+        }
+
+        foreach (var reference in property.DeclaringSyntaxReferences)
+        {
+            if (reference.GetSyntax() is not PropertyDeclarationSyntax declaration ||
+                declaration.ExpressionBody is not null ||
+                declaration.AccessorList is null ||
+                declaration.Modifiers.Any(m => m.IsKind(SyntaxKind.PartialKeyword) || m.IsKind(SyntaxKind.ExternKeyword) || m.IsKind(SyntaxKind.AbstractKeyword)) ||
+                declaration.AccessorList.Accessors.Any(a => a.Body is not null || a.ExpressionBody is not null))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// The members the compiler-written body of <paramref name="method"/> calls, for a member the compiler wrote that runs
+    /// code (a record's <c>ToString</c>, <c>PrintMembers</c>, <c>GetHashCode</c>, <c>Equals</c>, <c>==</c>, <c>!=</c>,
+    /// <c>Deconstruct</c>, clone and copy constructor; a class's implicit constructor). False, with the reason, when a
+    /// callee cannot be named, because it depends on the runtime type of a value (a member of an unsealed type, an
+    /// interface, a type parameter). Field and property initializers are not callees: see the caller.
+    /// </summary>
+    internal static bool TryGetSynthesizedCallees(IMethodSymbol method, out ImmutableArray<IMethodSymbol> callees, out string why)
+    {
+        method = method.OriginalDefinition;
+        var builder = ImmutableArray.CreateBuilder<IMethodSymbol>();
+        callees = ImmutableArray<IMethodSymbol>.Empty;
+        why = string.Empty;
+        var type = method.ContainingType;
+        if (type is null || !method.IsImplicitlyDeclared)
+        {
+            why = "it is not a member the compiler wrote";
+            return false;
+        }
+
+        var baseRecord = type.IsRecord && type.BaseType is { SpecialType: not SpecialType.System_Object } b ? b : null;
+
+        switch (method.MethodKind)
+        {
+            case MethodKind.StaticConstructor:
+                // Only the static initializers run; the caller checks those.
+                callees = ImmutableArray<IMethodSymbol>.Empty;
+                return true;
+
+            case MethodKind.Constructor:
+            {
+                if (IsTrivialCompilerWritten(method))
+                {
+                    callees = ImmutableArray<IMethodSymbol>.Empty;
+                    return true;
+                }
+
+                // A record's copy constructor calls the base record's; a class's implicit constructor calls the base
+                // class's parameterless one. Both run no other code but the field initializers (the caller's to check).
+                var isCopy = method.Parameters.Length == 1 && SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, type);
+                if (type.BaseType is { } baseType && baseType.SpecialType is not (SpecialType.System_Object or SpecialType.System_ValueType))
+                {
+                    var baseCtor = isCopy
+                        ? baseType.InstanceConstructors.FirstOrDefault(c => c.Parameters.Length == 1 && SymbolEqualityComparer.Default.Equals(c.Parameters[0].Type, baseType))
+                        : baseType.InstanceConstructors.FirstOrDefault(c => c.Parameters.Length == 0);
+                    if (baseCtor is null)
+                    {
+                        why = $"the base constructor of '{type.Name}' cannot be named";
+                        return false;
+                    }
+
+                    builder.Add(baseCtor);
+                }
+
+                callees = builder.ToImmutable();
+                return true;
+            }
+
+            case MethodKind.PropertyGet or MethodKind.PropertySet:
+                if (IsTrivialCompilerWritten(method))
+                {
+                    callees = ImmutableArray<IMethodSymbol>.Empty;
+                    return true;
+                }
+
+                why = $"'{method.Name}' is an accessor the compiler wrote that is not known";
+                return false;
+        }
+
+        if (!type.IsRecord)
+        {
+            why = $"'{method.Name}' is a member the compiler wrote that is not known";
+            return false;
+        }
+
+        switch (method.Name)
+        {
+            case "ToString" when method.Parameters.Length == 0:
+                if (FindMember(type, "PrintMembers", 1) is not { } print)
+                {
+                    why = $"the PrintMembers of '{type.Name}' cannot be found";
+                    return false;
+                }
+
+                builder.Add(print);
+                break;
+
+            case "PrintMembers":
+                if (baseRecord is not null)
+                {
+                    if (FindMember(baseRecord, "PrintMembers", 1) is not { } basePrint)
+                    {
+                        why = $"the PrintMembers of '{baseRecord.Name}' cannot be found";
+                        return false;
+                    }
+
+                    builder.Add(basePrint);
+                }
+
+                // The compiler prints each public instance field and readable property the record declares: it reads
+                // the property, then appends the value, which calls its ToString.
+                foreach (var member in type.GetMembers())
+                {
+                    if (member.IsStatic || member.DeclaredAccessibility != Accessibility.Public)
+                    {
+                        continue;
+                    }
+
+                    ITypeSymbol valueType;
+                    if (member is IPropertySymbol { IsIndexer: false, GetMethod: { } getter } property && property.Name != "EqualityContract")
+                    {
+                        builder.Add(getter);
+                        valueType = property.Type;
+                    }
+                    else if (member is IFieldSymbol { IsConst: false, IsImplicitlyDeclared: false } field)
+                    {
+                        valueType = field.Type;
+                    }
+                    else
+                    {
+                        continue;
+                    }
+
+                    if (!TryResolveOverride(valueType, "ToString", out var toString, out why))
+                    {
+                        return false;
+                    }
+
+                    if (toString is not null)
+                    {
+                        builder.Add(toString);
+                    }
+                }
+
+                break;
+
+            case "GetHashCode" when method.Parameters.Length == 0:
+            case "Equals" when method.Parameters.Length == 1 && SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, type):
+            {
+                var isHash = method.Name == "GetHashCode";
+                if (baseRecord is not null)
+                {
+                    var baseMember = isHash
+                        ? FindMember(baseRecord, "GetHashCode", 0)
+                        : baseRecord.GetMembers("Equals").OfType<IMethodSymbol>().FirstOrDefault(m =>
+                            m.Parameters.Length == 1 && SymbolEqualityComparer.Default.Equals(m.Parameters[0].Type, baseRecord));
+                    if (baseMember is null)
+                    {
+                        why = $"the {(isHash ? "GetHashCode" : "Equals")} of '{baseRecord.Name}' cannot be found";
+                        return false;
+                    }
+
+                    builder.Add(baseMember);
+                }
+
+                // A class record also compares (or hashes) its EqualityContract, a virtual property a record may write.
+                if (!type.IsValueType && type.GetMembers("EqualityContract").OfType<IPropertySymbol>().FirstOrDefault() is { GetMethod: { } contract })
+                {
+                    builder.Add(contract);
+                }
+
+                // EqualityComparer<T>.Default compares (or hashes) each instance field the record declares, including
+                // the backing fields of its properties, with the field type's own Equals or GetHashCode.
+                foreach (var field in type.GetMembers().OfType<IFieldSymbol>())
+                {
+                    if (field.IsStatic || field.IsConst)
+                    {
+                        continue;
+                    }
+
+                    IMethodSymbol? callee;
+                    if (isHash ? !TryResolveOverride(field.Type, "GetHashCode", out callee, out why) : !TryResolveEquals(field.Type, out callee, out why))
+                    {
+                        return false;
+                    }
+
+                    if (callee is not null)
+                    {
+                        builder.Add(callee);
+                    }
+                }
+
+                break;
+            }
+
+            case "Equals" when method.Parameters.Length == 1:
+            case "op_Equality":
+            case "op_Inequality":
+            {
+                // `==`, `!=` and Equals(object) call the virtual Equals(T): on a record that is not sealed, a derived
+                // record's may run.
+                if (!type.IsValueType && !type.IsSealed)
+                {
+                    why = $"'{type.Name}' is not sealed, so a derived record's Equals may run";
+                    return false;
+                }
+
+                if (type.GetMembers("Equals").OfType<IMethodSymbol>().FirstOrDefault(m =>
+                        m.Parameters.Length == 1 && SymbolEqualityComparer.Default.Equals(m.Parameters[0].Type, type)) is not { } typed)
+                {
+                    why = $"the Equals of '{type.Name}' cannot be found";
+                    return false;
+                }
+
+                builder.Add(typed);
+                break;
+            }
+
+            case "Deconstruct":
+                foreach (var parameter in method.Parameters)
+                {
+                    if (type.GetMembers(parameter.Name).OfType<IPropertySymbol>().FirstOrDefault() is not { GetMethod: { } getter })
+                    {
+                        why = $"the property '{parameter.Name}' of '{type.Name}' cannot be found";
+                        return false;
+                    }
+
+                    builder.Add(getter);
+                }
+
+                break;
+
+            case "<Clone>$":
+                if (!type.IsSealed)
+                {
+                    why = $"'{type.Name}' is not sealed, so a derived record's clone may run";
+                    return false;
+                }
+
+                if (type.InstanceConstructors.FirstOrDefault(c => c.Parameters.Length == 1 && SymbolEqualityComparer.Default.Equals(c.Parameters[0].Type, type)) is not { } copy)
+                {
+                    why = $"the copy constructor of '{type.Name}' cannot be found";
+                    return false;
+                }
+
+                builder.Add(copy);
+                break;
+
+            default:
+                why = $"'{method.Name}' is a member the compiler wrote that is not known";
+                return false;
+        }
+
+        callees = builder.ToImmutable();
+        return true;
+    }
+
+    private static IMethodSymbol? FindMember(INamedTypeSymbol type, string name, int parameters) =>
+        type.GetMembers(name).OfType<IMethodSymbol>().FirstOrDefault(m => !m.IsStatic && m.Parameters.Length == parameters);
+
+    /// <summary>
+    /// The <paramref name="name"/> (<c>ToString</c> or <c>GetHashCode</c>) a value of <paramref name="valueType"/> runs:
+    /// null when it is <c>object</c>'s or <c>ValueType</c>'s (or an enum's, a string's, an array's), which run nothing
+    /// else. False when it depends on the runtime type.
+    /// </summary>
+    private static bool TryResolveOverride(ITypeSymbol valueType, string name, out IMethodSymbol? callee, out string why)
+    {
+        callee = null;
+        why = string.Empty;
+        valueType = valueType is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable
+            ? nullable.TypeArguments[0]
+            : valueType;
+        if (!IsClosedType(valueType, out why))
+        {
+            return false;
+        }
+
+        if (valueType.TypeKind is TypeKind.Enum or TypeKind.Array or TypeKind.Delegate || valueType.SpecialType == SpecialType.System_String)
+        {
+            return true;
+        }
+
+        for (var cur = valueType as INamedTypeSymbol; cur is not null; cur = cur.BaseType)
+        {
+            if (cur.SpecialType is SpecialType.System_Object or SpecialType.System_ValueType)
+            {
+                return true;
+            }
+
+            if (cur.GetMembers(name).OfType<IMethodSymbol>().FirstOrDefault(m => !m.IsStatic && m.Parameters.Length == 0 && m.IsOverride) is { } found)
+            {
+                callee = found;
+                return true;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>The <c>Equals</c> that <c>EqualityComparer&lt;T&gt;.Default</c> runs for <paramref name="valueType"/>.</summary>
+    private static bool TryResolveEquals(ITypeSymbol valueType, out IMethodSymbol? callee, out string why)
+    {
+        callee = null;
+        valueType = valueType is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable
+            ? nullable.TypeArguments[0]
+            : valueType;
+        if (!IsClosedType(valueType, out why))
+        {
+            return false;
+        }
+
+        if (valueType.TypeKind is TypeKind.Enum or TypeKind.Array or TypeKind.Delegate || valueType.SpecialType == SpecialType.System_String)
+        {
+            return true;
+        }
+
+        // IEquatable<T>.Equals when the type implements it, else the Equals(object) override.
+        if (valueType.AllInterfaces.FirstOrDefault(i =>
+                i.OriginalDefinition.ToDisplayString() == "System.IEquatable<T>" &&
+                SymbolEqualityComparer.Default.Equals(i.TypeArguments[0], valueType)) is { } equatable &&
+            equatable.GetMembers("Equals").FirstOrDefault() is { } interfaceEquals &&
+            valueType.FindImplementationForInterfaceMember(interfaceEquals) is IMethodSymbol implementation)
+        {
+            callee = implementation;
+            return true;
+        }
+
+        for (var cur = valueType as INamedTypeSymbol; cur is not null; cur = cur.BaseType)
+        {
+            if (cur.SpecialType is SpecialType.System_Object or SpecialType.System_ValueType)
+            {
+                return true;
+            }
+
+            if (cur.GetMembers("Equals").OfType<IMethodSymbol>().FirstOrDefault(m =>
+                    !m.IsStatic && m.IsOverride && m.Parameters.Length == 1 && m.Parameters[0].Type.SpecialType == SpecialType.System_Object) is { } found)
+            {
+                callee = found;
+                return true;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Whether the members a value of <paramref name="type"/> runs are those of <paramref name="type"/> itself: a struct, an
+    /// enum, a sealed class, a string or an array. A framework type that holds values of other types and passes the call
+    /// on to them (a tuple, <c>KeyValuePair</c>) is closed only when those types are.
+    /// </summary>
+    private static bool IsClosedType(ITypeSymbol type, out string why)
+    {
+        why = string.Empty;
+        switch (type)
+        {
+            case ITypeParameterSymbol:
+                why = $"a value of the type parameter '{type.Name}' may be of any type";
+                return false;
+            case IArrayTypeSymbol:
+                return true;
+            case INamedTypeSymbol named:
+                if (named.TypeKind is TypeKind.Interface || !named.IsValueType && !named.IsSealed && named.SpecialType != SpecialType.System_String)
+                {
+                    why = $"a value of '{named.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}' may be of a derived type, whose member may be anywhere";
+                    return false;
+                }
+
+                if (named.IsTupleType || named.OriginalDefinition.ToDisplayString() is "System.Collections.Generic.KeyValuePair<TKey, TValue>" or "System.Tuple")
+                {
+                    foreach (var argument in named.TypeArguments)
+                    {
+                        if (!IsClosedType(argument, out why))
+                        {
+                            return false;
+                        }
+                    }
+
+                    if (named.TypeArguments.Any(a => !IsFramework(a) && a.TypeKind is not (TypeKind.Enum or TypeKind.Array)))
+                    {
+                        why = $"'{named.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}' passes the call on to its parts";
+                        return false;
+                    }
+                }
+
+                return true;
+            default:
+                why = $"a value of '{type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}' may be of any type";
+                return false;
+        }
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IAssemblySymbol, ImmutableHashSet<string>> CompilerWrittenByAssembly = new();
+
+    /// <summary>
+    /// Whether <paramref name="method"/>, read from another assembly's metadata, is recorded there as a member the
+    /// compiler wrote (an auto-property's accessor, a record's synthesized member): so it has the meaning the language
+    /// gives it. Metadata shows only <c>[CompilerGenerated]</c>, which anyone can write, so nothing else says so.
+    /// </summary>
+    internal static bool IsRecordedCompilerWritten(IMethodSymbol method)
+    {
+        method = method.OriginalDefinition;
+        return method.ContainingAssembly is { } assembly &&
+            method.GetDocumentationCommentId() is { Length: > 0 } id &&
+            CompilerWrittenByAssembly.GetValue(assembly, static a => RecordedIds(a, CompilerWrittenKind)).Contains(id);
+    }
+
+    /// <summary>
+    /// The entries of <paramref name="kind"/> that <paramref name="assembly"/> carries, by member ID. Read from its
+    /// <c>VerifiableContractMetadata</c> attributes; <see cref="CheckedKind"/> entries count only when the assembly also
+    /// carries its <see cref="CheckedBuildKind"/> entry.
+    /// </summary>
+    internal static ImmutableHashSet<string> RecordedIds(IAssemblySymbol assembly, string kind)
+    {
+        var ids = ImmutableHashSet.CreateBuilder<string>(StringComparer.Ordinal);
+        var checkedBuild = false;
+        foreach (var attribute in assembly.GetAttributes())
+        {
+            if (attribute.AttributeClass?.ToDisplayString() != "Verifiable.Contracts.VerifiableContractMetadataAttribute" ||
+                attribute.ConstructorArguments.Length < 3 ||
+                attribute.ConstructorArguments[0].Value is not string id ||
+                attribute.ConstructorArguments[1].Value is not string entryKind ||
+                attribute.ConstructorArguments[2].Value is not "true")
+            {
+                continue;
+            }
+
+            if (entryKind == CheckedBuildKind && id == assembly.Name)
+            {
+                checkedBuild = true;
+            }
+            else if (entryKind == kind)
+            {
+                ids.Add(id);
+            }
+        }
+
+        return kind == CheckedKind && !checkedBuild ? ImmutableHashSet<string>.Empty : ids.ToImmutable();
+    }
+}

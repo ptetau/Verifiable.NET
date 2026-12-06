@@ -39,15 +39,15 @@ internal static class AnalyzerTestHarness
         Emit(LibraryCompilation(source, assemblyName, null, null, extraReferences), assemblyName);
 
     /// <summary>
-    /// What the build of a library tells its generators by default: the Verifiable analyzers run (their package sets
-    /// <c>VerifiableAnalyzersReferenced</c>), so <c>ContractMetadataGenerator</c> records its code as checked (#250).
+    /// What the build of a library tells its generators by default: nothing that weakens a check, so
+    /// <c>VerifiedBuildGenerator</c> writes its <c>CheckedBuild</c> entry and other assemblies believe its <c>Checked</c>
+    /// entries (#250).
     /// </summary>
-    public static readonly IReadOnlyDictionary<string, string> AnalyzersReferenced =
-        new Dictionary<string, string> { ["build_property.VerifiableAnalyzersReferenced"] = "true" };
+    public static readonly IReadOnlyDictionary<string, string> CheckedBuild = new Dictionary<string, string>();
 
-    /// <summary>The build properties a generator driver gives the generators; <see cref="AnalyzersReferenced"/> by default.</summary>
+    /// <summary>The build properties a generator driver gives the generators; <see cref="CheckedBuild"/> by default.</summary>
     public static AnalyzerConfigOptionsProvider GeneratorOptions(IReadOnlyDictionary<string, string>? buildProperties = null) =>
-        new DictionaryConfigOptionsProvider(buildProperties ?? AnalyzersReferenced);
+        new DictionaryConfigOptionsProvider(buildProperties ?? CheckedBuild);
 
     /// <summary>
     /// The library as a source reference (a <see cref="CompilationReference"/>, as the IDE references another project),
@@ -61,7 +61,7 @@ internal static class AnalyzerTestHarness
 
     /// <summary>
     /// As <see cref="CompileLibraryReference(string, string, IEnumerable{MetadataReference}?)"/>, with
-    /// <paramref name="buildProperties"/> (in place of <see cref="AnalyzersReferenced"/>) given to the generators and,
+    /// <paramref name="buildProperties"/> (in place of <see cref="CheckedBuild"/>) given to the generators and,
     /// when <paramref name="generators"/> is set, only those.
     /// </summary>
     public static MetadataReference CompileLibraryReference(
@@ -99,9 +99,9 @@ internal static class AnalyzerTestHarness
             CollectDefaultReferences(extraReferences),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
-            generators ?? CreateDefaultGenerators(null),
+            generators ?? CreateLibraryGenerators(),
             parseOptions: parseOptions,
-            optionsProvider: new DictionaryConfigOptionsProvider(buildProperties ?? AnalyzersReferenced));
+            optionsProvider: new DictionaryConfigOptionsProvider(buildProperties ?? CheckedBuild));
         driver.RunGeneratorsAndUpdateCompilation(compilation, out var updated, out var genDiagnostics);
         var genErrors = genDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
         if (genErrors.Count > 0)
@@ -366,6 +366,13 @@ internal static class AnalyzerTestHarness
 
         return refs;
     }
+
+    /// <summary>
+    /// The generators a library's build runs: the default ones and <see cref="VerifiedBuildGenerator"/>, which ships with
+    /// the analyzers and tells other assemblies the build checked its code (#250).
+    /// </summary>
+    internal static List<ISourceGenerator> CreateLibraryGenerators() =>
+        CreateDefaultGenerators([new VerifiedBuildGenerator().AsSourceGenerator()]);
 
     internal static List<ISourceGenerator> CreateDefaultGenerators(IEnumerable<ISourceGenerator>? extraGenerators)
     {

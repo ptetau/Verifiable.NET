@@ -1551,6 +1551,7 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private void VerifyVoidExit(string gamma, BlockEnv env)
     {
+        if (_checkVoidExit && _queryAssertOp is null) VerifyNonNullExit(null, gamma, VoidExitLocation(), env);
         if (!_checkVoidExit || _queryAssertOp is not null || _currentSpecs.Ensures.Count == 0) return;
 
         var loc = VoidExitLocation();
@@ -1634,6 +1635,7 @@ internal sealed partial class CfgSsaLowerer
     private void VerifyReturnSpecsAndInvariants(SmtTypedTerm retTerm, string gamma, Location retLoc, BlockEnv postEnv)
     {
         VerifyEnsures(retTerm, gamma, retLoc, postEnv, _entryThis);
+        VerifyNonNullExit(retTerm, gamma, retLoc, postEnv);
 
         if (VerifiableSymbolHelpers.IsNonDefaultReturn(_method, _nonDefaultImmutableArrays) &&
             _types.TryGetSequenceInfo(retTerm.Type, out _, out var retSeqId, out _, out var retIsImmArr) &&
@@ -1650,6 +1652,48 @@ internal sealed partial class CfgSsaLowerer
         }
 
         EmitReturnInvariantObligations(retTerm, gamma, retLoc);
+    }
+
+    /// <summary>
+    /// A goal that what the method gives back is not null where its type says so: the returned value when the return
+    /// type is a non-nullable reference type, and each <c>out</c> or <c>ref</c> parameter of one (#250). Every caller
+    /// assumes it (<see cref="EmitTypeAssumptions"/>), so nothing must rely on it unproved: a `null!`, a nullable
+    /// local returned with only a warning, or <c>default</c> would otherwise reach a caller that is proved not to throw.
+    /// </summary>
+    private void VerifyNonNullExit(SmtTypedTerm? retTerm, string gamma, Location loc, BlockEnv env)
+    {
+        if (_method.IsAsync || _method.ReturnsByRef || _method.ReturnsByRefReadonly || BuildsThis)
+        {
+            return;
+        }
+
+        if (retTerm is not null && IsAnnotatedNonNullReference(_method.ReturnType) &&
+            _types.TryGetNullTerm(retTerm.Type, out var retNull))
+        {
+            AddObligation(
+                "Postcondition",
+                $"non-null return of '{_method.Name}'",
+                loc,
+                gamma,
+                $"(not (= {retTerm.Term} {retNull}))",
+                $"The return type '{_method.ReturnType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}' is not nullable, and every caller relies on that. Return a value that is not null on every path, or make the return type nullable.",
+                resultSmtTerm: retTerm.Term);
+        }
+
+        foreach (var parameter in _method.Parameters)
+        {
+            if (parameter.RefKind is RefKind.Out or RefKind.Ref && IsAnnotatedNonNullReference(parameter.Type) &&
+                env.Vars.TryGetValue(parameter, out var value) && _types.TryGetNullTerm(value.Type, out var outNull))
+            {
+                AddObligation(
+                    "Postcondition",
+                    $"non-null {(parameter.RefKind == RefKind.Out ? "out" : "ref")} parameter '{parameter.Name}' of '{_method.Name}'",
+                    loc,
+                    gamma,
+                    $"(not (= {value.Term} {outNull}))",
+                    $"The type of '{parameter.Name}' is not nullable, and every caller relies on that. Set it to a value that is not null on every path, or make its type nullable.");
+            }
+        }
     }
 
     private void EmitReturnInvariantObligations(SmtTypedTerm retTerm, string gamma, Location retLoc)
@@ -3387,18 +3431,28 @@ internal sealed partial class CfgSsaLowerer
     private SmtTypedTerm ResolveMemberAccess(SmtTypedTerm receiver, string memberName, bool emitObligations, int inlineDepth, string gamma = "true")
     {
         // A virtual or abstract property (a stored auto-property too) may be overridden: what is read is known only when
-        // the receiver's type is a sealed class or a struct (#150). Otherwise each read is a fresh value of its type that
-        // nothing is known about, as for a computed property of another assembly; its body and contract are not used.
+        // the receiver's type is a sealed class or a struct (#150). Otherwise the getter that runs is not known, and may
+        // be code nobody checked (in a type derived in another assembly) that throws or breaks the property's type, so
+        // the read is refused like a virtual call (#250).
         if (!IsExactType(receiver.Type))
         {
             for (var t = receiver.Type; t is not null; t = t.BaseType)
             {
                 if (t.GetMembers(memberName).OfType<IPropertySymbol>().FirstOrDefault() is { } declared)
                 {
-                    if (IsOverridable(declared))
+                    // A framework interface's or class's property is the manifest's to trust (#131): its read is a fresh
+                    // value of its type that nothing is known about, its body and contract unused.
+                    if (IsOverridable(declared) && Verifiable.Shared.CheckedCodeRules.IsFramework(declared))
                     {
                         return BindSsaValue("virt_" + SmtTypeSystem.SymbolPart(declared.Name),
                             new SmtTypedTerm(_types.GetDefaultTerm(declared.Type), declared.Type), isFreshFreeSymbol: true);
+                    }
+
+                    if (IsOverridable(declared))
+                    {
+                        var shown = receiver.Type is ITypeParameterSymbol tp ? $"type parameter '{tp.Name}'" : $"unsealed type '{receiver.Type.Name}'";
+                        throw new ContractLoweringException(
+                            $"Virtual property read of '{declared.ContainingType?.Name}.{declared.Name}' on {shown} cannot be verified: a non-[Verifiable] subclass or implementation may override it. Seal the type or the property.");
                     }
                     break;
                 }

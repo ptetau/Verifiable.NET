@@ -27,6 +27,7 @@
     <Compile Include="..\Verifiable.Analyzers\Bcl\BclManifest.cs" Link="Shared\Bcl\BclManifest.cs" />
     <Compile Include="..\Verifiable.Analyzers\Bcl\BclManifest.*.cs" Link="Shared\Bcl\%(Filename)%(Extension)" />
     <Compile Include="..\Verifiable.Analyzers\Bcl\BclTrust.cs" Link="Shared\Bcl\BclTrust.cs" />
+    <Compile Include="..\Verifiable.Analyzers\CheckedCodeRules.cs" Link="Shared\CheckedCodeRules.cs" />
   </ItemGroup>
 
   <ItemGroup>

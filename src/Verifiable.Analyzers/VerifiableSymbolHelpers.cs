@@ -694,7 +694,12 @@ internal static class VerifiableSymbolHelpers
             return false;
         }
 
-        if (IsConstrainedStruct(containingType))
+        // The members the Verifiable generators write for a constrained type (#250: only those, not a member the project
+        // writes in its own part, which is trusted only as [Verifiable] code, above). One read from metadata is trusted
+        // only when its assembly records it as checked, which the lowerer requires wherever it is used.
+        if (IsConstrainedStruct(containingType) &&
+            (method.DeclaringSyntaxReferences.IsDefaultOrEmpty ||
+             method.DeclaringSyntaxReferences.All(r => IsVerifiableGeneratorOutput(r.SyntaxTree))))
         {
             return true;
         }
@@ -795,8 +800,9 @@ internal static class VerifiableSymbolHelpers
             return false;
         }
 
+        // An [Unverifiable] getter of a [Verifiable] property is not checked (#250): GetScope(prop) does not see it.
         if (IsTrustedPureMethod(getter, null, inSpecification) || HasAttribute(prop, PureAxiomAttr) ||
-            GetScope(prop) == VerificationScope.Verifiable)
+            GetScope(prop) == VerificationScope.Verifiable && !HasAttribute(getter, UnverifiableAttr) && !HasAttribute(getter, EffectsAttr))
         {
             return true;
         }
@@ -837,7 +843,8 @@ internal static class VerifiableSymbolHelpers
             return false;
         }
 
-        // Metadata properties with [CompilerGenerated] getter (auto-properties / positional records).
-        return getter.GetAttributes().Any(a => a.AttributeClass?.Name == "CompilerGeneratedAttribute");
+        // A metadata property whose getter its assembly records as written by the compiler (an auto-property, a
+        // positional record property; #250: not [CompilerGenerated], which anyone can write).
+        return Verifiable.Shared.CheckedCodeRules.IsRecordedCompilerWritten(getter);
     }
 }
