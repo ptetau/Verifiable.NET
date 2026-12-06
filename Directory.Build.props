@@ -42,6 +42,8 @@
   <ItemGroup Condition="!$([System.String]::Copy('$(MSBuildProjectDirectory)').Replace('\','/').Contains('/external/'))">
     <!-- SonarAnalyzer roughly doubles a clean build, so it runs only with -p:QualityGate=true (ratchet.sh, all.sh, CI). -->
     <PackageReference Include="SonarAnalyzer.CSharp" Version="10.38.0.16364" Condition="'$(QualityGate)' == 'true'" PrivateAssets="all" IncludeAssets="runtime; build; native; contentfiles; analyzers; buildtransitive" />
+    <!-- Costly patterns in loops (BIG1001-BIG1005): gate builds only, like Sonar. build/quality/complexity.sh compares Big-O. -->
+    <PackageReference Include="ComplexityAnalysis.Analyzers" Version="1.6.2" Condition="'$(QualityGate)' == 'true'" PrivateAssets="all" IncludeAssets="runtime; build; native; contentfiles; analyzers; buildtransitive" />
     <PackageReference Include="Meziantou.Analyzer" Version="3.0.344" PrivateAssets="all" IncludeAssets="runtime; build; native; contentfiles; analyzers; buildtransitive" />
     <!-- Rules that had findings when the gates started run at `suggestion`; build/quality/ratchet.sh stops their counts rising. -->
     <GlobalAnalyzerConfigFiles Include="$(MSBuildThisFileDirectory)build/quality/rules.globalconfig" />

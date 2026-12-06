@@ -20,3 +20,7 @@ dotnet_diagnostic.S1862.severity = warning
 # Empty catch and swallowed exceptions
 dotnet_diagnostic.S108.severity = warning
 dotnet_diagnostic.S2486.severity = warning
+
+# Big-O (ComplexityAnalysis.Analyzers, gate builds only). BIG1006: a method whose proven estimate is worse than O(n^2).
+# BIG1001-BIG1005 (costly work inside loops, exponential recursion) are on by default.
+complexity_analyzers.maximum_complexity = quadratic

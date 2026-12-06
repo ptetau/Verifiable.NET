@@ -55,6 +55,10 @@ if want mutation; then
   # ever passes 75, pick another file (or add build/quality/canaries/mutation/ with a weakly tested project).
   expect_fail mutation "$Q/mutation.sh" --file src/Verifiable.Core/SolverPlumbingKernel.cs
 fi
+if want complexity; then
+  expect_fail complexity "$Q/complexity.sh" --canary complexity
+  expect_fail complexity-growth "$Q/complexity.sh" --canary complexity-growth
+fi
 # Later gates add their canaries here.
 
 [ "$failures" -eq 0 ] || fail "$failures gate(s) did not behave on their canary"

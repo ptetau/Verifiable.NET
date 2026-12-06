@@ -39,4 +39,19 @@ public static class Nested
 
         return total;
     }
+
+    // A linear lookup inside a loop (BIG1001, ComplexityAnalysis.Analyzers).
+    public static int Shared(List<int> left, List<int> right)
+    {
+        var count = 0;
+        foreach (var x in left)
+        {
+            if (right.Contains(x))
+            {
+                count++;
+            }
+        }
+
+        return count;
+    }
 }

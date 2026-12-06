@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "complexity": {
+      "command": "dotnet",
+      "args": ["complexity-mcp", "--root", ".", "--timeout-seconds", "120"]
+    }
+  }
+}

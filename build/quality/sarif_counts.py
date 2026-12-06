@@ -8,8 +8,8 @@ Prints {"rules": {"<id>": <count>, ...}} sorted by rule ID, so the output is byt
 import json, os, sys
 from urllib.parse import unquote, urlparse
 
-COUNTED_PREFIXES = ("CA", "IDE", "S", "MA", "CX")  # CX = complexity analyzer (WP6)
-NOT_COUNTED = ("VER", "CS", "NU", "RS", "SYSLIB", "NETSDK", "AD")
+COUNTED_PREFIXES = ("CA", "IDE", "S", "MA", "BIG")  # BIG = ComplexityAnalysis.Analyzers
+NOT_COUNTED = ("VER", "CS", "NU", "RS", "SYSLIB", "NETSDK", "AD", "BIG9000")
 
 
 def counted(rule):

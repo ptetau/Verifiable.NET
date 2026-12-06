@@ -81,6 +81,20 @@ PR that changes Core fails this gate. That is why it starts advisory. Two caveat
 - In a git worktree Stryker cannot match changed files and tests nothing; CI uses a normal clone. The script warns when
   Stryker computes no score.
 
+## Complexity
+
+- `complexity.sh` snapshots each `src/` project with a changed C# file, at the merge base and at HEAD, using
+  ComplexityAnalysis.Tool 1.0.2, and fails when (a) a method's Big-O estimate provably got worse, or (b) a method that
+  was already above cognitive complexity 15 got more complex. (b) closes a gap in the S3776 count ratchet, where one
+  long method can grow while the count stays the same. No snapshot is committed: the baseline comes from the merge base.
+- Big-O was known for only about 4% of methods when the gate started (mostly O(1)); the tool returns Unknown for
+  Roslyn and immutable-collection calls, so (a) rarely fires here. Cognitive complexity is known for every method.
+- In gate builds, ComplexityAnalysis.Analyzers 1.6.2 reports costly work inside loops (BIG1001-BIG1005) and methods
+  worse than O(n^2) (BIG1006). The ratchet counts them; there were none when the gate started.
+- For agents: `build/quality/complexity.sh --rank src/<Project>/<Project>.csproj` lists the 20 most complex methods,
+  worst first. `.mcp.json` registers the read-only `complexity-mcp` server (run `dotnet tool restore` first); its
+  `analyze_project`, `query_member_evidence` and `compare_snapshots` tools return snapshots and evidence.
+
 ## Rules for agents
 
 - Fix the code, not the gate. Do not raise a count in `baseline.json`, lower a severity in `.editorconfig`, edit a canary,
