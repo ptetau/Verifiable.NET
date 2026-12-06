@@ -2221,6 +2221,9 @@ internal sealed partial class CfgSsaLowerer
             case IBinaryOperation bin:
                 if (!bin.IsLifted && TryFoldIntegralConstant(bin, out var foldedBinary))
                     return foldedBinary;
+                // s.KeyComparer == EqualityComparer<T>.Default: whether the collection uses the default comparer (#267).
+                if (TryLowerComparerIsDefault(bin, gamma, env, emitObligations, inlineDepth, out var comparerIsDefault))
+                    return comparerIsDefault;
                 if (bin.IsLifted)
                     return LowerLiftedComparison(bin, gamma, env, emitObligations, inlineDepth);
                 if (bin.OperatorKind == BinaryOperatorKind.ConditionalAnd)
@@ -4304,6 +4307,7 @@ internal sealed partial class CfgSsaLowerer
                 var dictRecv = argValues[0];
                 var k = _translator.ConvertTo(argValues[1], extKType!);
                 EmitDictionaryKeyNonNullObligation(k, $"Dictionary key must be non-null for '{inv.Syntax}'", loc, gamma, emitObligations);
+                RequireDefaultComparers(new SmtTypedTerm(dictRecv.Term, dictType), $"'{inv.Syntax}'", loc, gamma, emitObligations);
                 var def = argValues.Count == 3 ? _translator.ConvertTo(argValues[2], extVType!).Term : ZeroValue(extVType!, $"'{inv.Syntax}'").Term;
                 EmitElementAssumptionsIfTrusted(dictRecv, $"(select (map_has_{extDictId} {dictRecv.Term}) {k.Term})",
                     new SmtTypedTerm($"(select (map_data_{extDictId} {dictRecv.Term}) {k.Term})", extVType!), loc);

@@ -99,6 +99,10 @@ public readonly record struct LedgerState(
     [Invariant("Across the entire ledger, total debits must always equal total credits.")]
     public bool IsBalanced() => TotalDebits == TotalCredits;
 
+    [Invariant("Accounts are keyed and compared with the default comparers, so lookups by AccountId mean what the proofs say.")]
+    public bool UsesDefaultComparers() =>
+        Accounts.KeyComparer == EqualityComparer<AccountId>.Default && Accounts.ValueComparer == EqualityComparer<Account>.Default;
+
     public static LedgerState CreateEmpty()
     {
         Spec.Ensures<LedgerState>(result =>
@@ -138,7 +142,12 @@ public readonly record struct TrialBalanceSummary(
 public readonly record struct AccountUpdateOutcome(
     ImmutableDictionary<AccountId, Account> Accounts,
     bool IsSuccess,
-    string? Error);
+    string? Error)
+{
+    [Invariant("Accounts are keyed and compared with the default comparers.")]
+    public bool UsesDefaultComparers() =>
+        Accounts.KeyComparer == EqualityComparer<AccountId>.Default && Accounts.ValueComparer == EqualityComparer<Account>.Default;
+}
 
 [MustConsume]
 public readonly record struct PendingLedgerCommit(

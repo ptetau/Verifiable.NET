@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using Verifiable.Contracts;
 
@@ -67,6 +68,10 @@ public readonly record struct PriceBreakdown(
 public readonly record struct WarehouseInventory(
     ImmutableDictionary<WarehouseBin, StockCount> Stock)
 {
+    [Invariant("Stock is keyed and compared with the default comparers, so lookups by bin mean what the proofs say.")]
+    public bool UsesDefaultComparers() =>
+        Stock.KeyComparer == EqualityComparer<WarehouseBin>.Default && Stock.ValueComparer == EqualityComparer<StockCount>.Default;
+
     public static WarehouseInventory CreateEmpty() =>
         new(ImmutableDictionary<WarehouseBin, StockCount>.Empty);
 }

@@ -18,7 +18,7 @@ The complete member list, with what each can throw, is in [Framework members](..
 | Type | Status |
 | --- | --- |
 | `ImmutableArray<T>`, `ImmutableList<T>` | Modelled as sequences. |
-| `ImmutableDictionary<K, V>`, `ImmutableHashSet<T>` | Modelled as a map and a set, with the key type's default comparer. |
+| `ImmutableDictionary<K, V>`, `ImmutableHashSet<T>` | Modelled as a map and a set, with the key type's default comparer. One handed in must be stated to use it: see [Comparers](#comparers). |
 | `ImmutableStack<T>`, `ImmutableQueue<T>` | Modelled. |
 | `ImmutableSortedSet<T>`, `ImmutableSortedDictionary<K, V>` | Modelled for keys of an integer type, `char`, `bool` or an enum only. |
 | `ReadOnlySpan<T>`, `ReadOnlyMemory<T>` | Modelled as immutable sequences. |
@@ -120,7 +120,7 @@ Rules:
 
 ## Dictionaries and sets
 
-`ImmutableDictionary<K, V>` and `ImmutableHashSet<T>` are modelled with the key type's default comparer.
+`ImmutableDictionary<K, V>` and `ImmutableHashSet<T>` are modelled with the key type's default comparer. A collection built in verified code from `Empty` or `Create()` uses it; one handed in must say so (see [Comparers](#comparers)).
 
 ```csharp
 [Verifiable]
@@ -128,6 +128,7 @@ public static class Stock
 {
     public static int OnHand(ImmutableDictionary<int, int> stock, int sku)
     {
+        Spec.Requires(stock.KeyComparer == EqualityComparer<int>.Default, "Keyed by the default comparer.");
         Spec.Ensures<int>(r => stock.ContainsKey(sku) || r == 0, "An unknown SKU has no stock.");
         return stock.TryGetValue(sku, out var quantity) ? quantity : 0;
     }
@@ -137,10 +138,11 @@ public static class Stock
 **Modelled members**
 
 - The indexer, `ContainsKey`, `Add`, `SetItem`, `Remove`, `Contains`, `Count`.
-- `IsEmpty` and `Clear()` (`Clear` returns `Empty`).
+- `IsEmpty` and `Clear()`. `Clear` keeps the comparers. It returns the collection itself when that is already empty (a hash set whose last item was removed is empty but is not `Empty`), and otherwise `Empty` when the comparers are the defaults.
 - `d.TryGetValue(k, out var v)`: true when the key is there; `v` is its value, or `default(V)`. The `out` argument must be a local or `_`, and the call is allowed in code only.
 - `d.GetValueOrDefault(k)` and `d.GetValueOrDefault(k, fallback)`.
 - `d.SetItems(items)`: the items of another `ImmutableDictionary`. Theirs win.
+- `SetItem` and `SetItems` keep the old value when `ValueComparer` finds it equal to the new one: `SetItem(k, -0.0)` over `0.0` keeps `0.0`. For a value type whose `Equals` the model does not hold, either value may be the one kept.
 - `d.RemoveRange(keys)`: an `ImmutableHashSet`, `ImmutableArray` or `ImmutableList` of keys. A key that is not there, null included, is skipped.
 - The parameterless `ImmutableDictionary.Create<K, V>()` and `ImmutableHashSet.Create<T>()` are the empty collection.
 - The set algebra of `ImmutableHashSet<T>`: `Union`, `Intersect`, `Except`, `SymmetricExcept`, `IsSubsetOf`, `IsSupersetOf`, `IsProperSubsetOf`, `IsProperSupersetOf`, `Overlaps` and `SetEquals`, with another `ImmutableHashSet<T>` (any other argument is `VER101`).
@@ -158,7 +160,15 @@ public static class Stock
 | A type with its own `Equals` | The model does not hold it. |
 | A type holding a `double` or `float` | .NET finds `0.0` under `-0.0`; the model would not. |
 
-**Comparers.** A call that takes a comparer (`ImmutableDictionary.Create(comparer)`, `WithComparers`, ...) is `VER101`. A dictionary or set passed in from code that is not `[Verifiable]` is trusted to use the default comparer (see [The Trusted Core](../trusted-core.md#what-is-still-trusted-not-proved)).
+<a id="comparers"></a>**Comparers.** A call that takes a comparer (`ImmutableDictionary.Create(comparer)`, `WithComparers`, ...) is `VER101`. The model gives the members the default comparer's meaning, so it needs to know the collection uses it. One built in the method (or in a helper whose body is expanded) from `Empty` or the parameterless `Create()` does, and so does everything built from it with `Add`, `Remove`, `SetItem`, `Clear` or the set algebra, through records, tuples, `with` and generic helpers. A collection the method did not build (a parameter, a field, an element, the result of a call) may use any comparer: a lookup or an update on it (`Contains`, `ContainsKey`, the indexer, `TryGetValue`, `Add`, `Remove`, `SetItem`, `Min`, the set algebra, ...) is `VER102` until the comparer is stated:
+
+```csharp
+Spec.Requires(s.KeyComparer == EqualityComparer<int>.Default, "The default comparer.");
+Spec.Requires(d.KeyComparer == EqualityComparer<int>.Default && d.ValueComparer == EqualityComparer<string>.Default, "The default comparers.");
+Spec.Requires(sorted.KeyComparer == Comparer<int>.Default, "The default order.");
+```
+
+`SetItem` and `SetItems` compare values too, so they also need `ValueComparer`. A check in code (`if (s.KeyComparer != EqualityComparer<int>.Default) return ...;`), a postcondition of a callee (`r.KeyComparer == ...`) or a record's `[Invariant]` states it as well. Only that comparison with `Default` is modelled; any other use of `KeyComparer` or `ValueComparer` is `VER006`. `Count`, `IsEmpty` and `Clear()` compare nothing and need no comparer. Before #267 a collection handed in was trusted to use the default comparer, which proved false contracts for one that did not.
 
 **Interfaces.** The `IImmutableDictionary` and `IImmutableSet` interface methods are refused. Use the concrete type.
 
@@ -172,6 +182,7 @@ public static class Stock
 | `ImmutableSortedDictionary<K, V>` | `Count`, `IsEmpty`, the indexer, `ContainsKey`, `Add`, `SetItem`, `Remove`, `Clear`, `TryGetValue` | A map. |
 
 - `Pop`, `Dequeue` and `Peek` of an empty stack or queue throw `InvalidOperationException`. The prover asks you to show it is not empty: `Spec.Requires(!s.IsEmpty)`.
+- A sorted collection handed in must be stated to use `Comparer<T>.Default` (`s.KeyComparer == Comparer<int>.Default`), as for [dictionaries and sets](#comparers): one with a reversed order makes `Min` and `Max` swap.
 - The sorted collections are modelled only when the keys are of an integer type, `char`, `bool` or an enum, whose `Comparer<T>.Default` the model holds exactly. Any other key type is `VER101` (a string compares by the current culture, a `double` puts NaN first).
 - The `Count` of an immutable builder, sorted collection, queue or stack that the prover keeps as an unknown value may be used in code but not in a contract. [Framework members](../framework-members.md) says "code only" for those.
 

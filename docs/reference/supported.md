@@ -92,7 +92,7 @@ These are assumed, not proved. A mistake in one of them could let a false claim 
 | `[PureAxiom]` methods | The contract is assumed without checking the body. A wrong axiom makes every proof that uses it worthless. `attest` lists them all. |
 | `[Unverifiable]` code | Not proved. Verified code cannot call it. |
 | Values handed in by unverified code | A record with an `[Invariant]` built by the shell is assumed valid. So is a non-null reference parameter. Guard the edge with an `[InboundPort]` or [runtime boundary checks](../guides/inbound-ports.md#runtime-boundary-checks). |
-| Collections handed in | An `ImmutableDictionary` or `ImmutableHashSet` is assumed to use the default comparer, and a sorted collection the default ordering. A read-only span or memory is assumed not to change while the method runs. |
+| Collections handed in | A read-only span or memory is assumed not to change while the method runs. (An `ImmutableDictionary`, `ImmutableHashSet` or sorted collection is no longer assumed to use the default comparer: a lookup on one needs `Spec.Requires(s.KeyComparer == EqualityComparer<T>.Default)`, #267.) |
 | `[CompilerGenerated]` on property accessors of other assemblies | Taken as proof the compiler wrote them. Writing it by hand misleads the prover. |
 
 **Settings that turn checks off:**

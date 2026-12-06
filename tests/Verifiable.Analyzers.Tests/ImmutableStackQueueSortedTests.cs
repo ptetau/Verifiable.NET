@@ -110,6 +110,7 @@ public class ImmutableStackQueueSortedTests
 
             public static bool H(ImmutableSortedSet<long> s, long x)
             {
+                Spec.Requires(s.KeyComparer == Comparer<long>.Default, "the default order");
                 Spec.Requires(s.Contains(x), "a member");
                 Spec.Ensures<bool>(r => r, "within its bounds");
                 return s.Min <= x && x <= s.Max;

@@ -117,6 +117,7 @@ Only modelled .NET members may be called. The full list is `docs/framework-membe
 - Collections: the immutable collections, a set of LINQ operators (`Any`, `All`, `Count`, `Where`, `Select`, ...), `ReadOnlySpan<T>`.
 - Dates: `DateOnly`, `TimeOnly`, `DateTime`, `DateTimeOffset`, `TimeSpan` as pure values. Clock reads are `VER004`.
 - An element of a collection of a reference type may be `null`: write `items.All(x => x is not null && ...)`.
+- An `ImmutableHashSet`, `ImmutableDictionary`, `ImmutableSortedSet` or `ImmutableSortedDictionary` the method did not build from `Empty` or `Create()` (a parameter, a field, a call result) may use any comparer: a lookup or update on it is `VER102` until stated, `Spec.Requires(s.KeyComparer == EqualityComparer<T>.Default)` (`Comparer<T>.Default` for a sorted one; `SetItem` also needs `d.ValueComparer == EqualityComparer<V>.Default`). See `docs/guides/collections.md#comparers`.
 - Generics: a generic helper is expanded for the call's type arguments. On a value of `T`, `is null`, `??`, `EqualityComparer<T>.Default.Equals` and `IEquatable<T>.Equals` mean what they mean for the type argument (`double`: NaN equals NaN under `Equals`). A method that compares values of `T` must not be callable from other assemblies, and every call must give it a type whose equality is modelled (not a class or an unsealed record): `VER101` otherwise. Generic `[Ghost]` lemmas are allowed. See `docs/guides/generics.md`.
 
 ## Other features
