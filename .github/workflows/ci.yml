@@ -258,20 +258,20 @@ jobs:
       - name: Build (Release + Z3 SMT Verification)
         run: dotnet build Verifiable.NET.sln -c Release --no-restore -m:1
 
-      # The 32-bit SDK goes first on PATH from here on, so `dotnet test` starts a 32-bit test host.
-      - name: Setup .NET 10 (x86)
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 10.0.x
-          architecture: x86
-
-      - name: Point the 32-bit host at its runtime and at Z3
+      # A 32-bit .NET 10 runtime for the test host. actions/setup-dotnet@v4 has no architecture input, so this uses
+      # Microsoft's install script. The 64-bit SDK still runs `dotnet test`; with RunConfiguration.TargetPlatform=x86 it
+      # starts testhost.x86.exe, which finds this runtime through DOTNET_ROOT_X86.
+      - name: Install the .NET 10 runtime (x86)
         shell: pwsh
         run: |
-          $root = Split-Path (Get-Command dotnet).Source
-          "DOTNET_ROOT_X86=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $dir = Join-Path $env:RUNNER_TEMP "dotnet-x86"
+          Invoke-WebRequest -Uri https://dot.net/v1/dotnet-install.ps1 -OutFile (Join-Path $env:RUNNER_TEMP "dotnet-install.ps1")
+          & (Join-Path $env:RUNNER_TEMP "dotnet-install.ps1") -Channel 10.0 -Runtime dotnet -Architecture x86 -InstallDir $dir -NoPath
+          $runtimes = & (Join-Path $dir "dotnet.exe") --list-runtimes
+          $runtimes
+          if (-not ($runtimes -match "Microsoft.NETCore.App 10\.")) { throw "No 32-bit .NET 10 runtime in $dir" }
+          "DOTNET_ROOT_X86=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "VERIFIABLE_Z3_PATH=$env:USERPROFILE\.verifiable\z3\z3.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          dotnet --info
 
       # NativeInteger: NativeIntegerTests, NativeIntegerTranslationValidationProperties, NativeIntegerRuntimeWitnessTests.
       # TranslationValidationWide: TranslationValidationWideNativeProperties and TranslationValidationWideIntegerEdges
