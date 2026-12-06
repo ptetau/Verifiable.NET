@@ -20,6 +20,8 @@ A verified library carries its contracts with it. A project that references the 
 
 Nothing else to set up. It works the same for a project reference and a NuGet package.
 
+The export and import are tested against the CLR: a differential suite generates a library and a caller, runs them, and checks that the caller's verdict matches what the run did, in all three arithmetic modes. See [The Trusted Core](../trusted-core.md#what-is-still-trusted-not-proved).
+
 A library built **without** `Verifiable.Generators` has no exported contracts. Verified code cannot rely on it:
 
 - a call into it is refused (`VER006`);
@@ -32,7 +34,7 @@ A library built **without** `Verifiable.Generators` has no exported contracts. V
 | `Spec.Requires` / `Spec.RequiresWhen` of members other assemblies can call | Checked at each call. |
 | `Spec.Ensures` / `Spec.EnsuresWhen` | Assumed after each call. |
 | Bodies of externally accessible `[Verifiable]` and `[Ghost]` helpers | Expanded inside contracts. |
-| `[Invariant]` members and `[TypeAlias<T>]` / `[Refined<T>]` `IsValid` predicates | Assumed for values received; checked where the caller makes a value. A type alias's `From(value)` is checked against `IsValid`. |
+| `[Invariant]` members and `[TypeAlias<T>]` / `[Refined<T>]` `IsValid` predicates | Assumed for values received; checked where the caller hands a value on (a call's argument or receiver, a return value), as in [contracts](contracts.md#where-type-rules-are-assumed-and-checked). A type alias's `From(value)` is checked against `IsValid`. |
 | `[MapTo]` projections | Used as in the library. |
 | Constructor preconditions | Checked at `new`, and at a base call (`: base(...)`, or a primary constructor's `record D() : Base(0)`). |
 | Constructor postconditions | Assumed about the object built. |

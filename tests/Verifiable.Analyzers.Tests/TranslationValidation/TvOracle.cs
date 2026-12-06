@@ -255,6 +255,16 @@ internal static partial class TvOracle
     {
         var diags = AnalyzerTestHarness.AnalyzeOnPlatformAsync(source, platform, AgentProps, analyzers)
             .GetAwaiter().GetResult();
+        return Read(diags);
+    }
+
+    /// <summary>As <see cref="Analyze(string)"/>, for a caller compiled against other assemblies (the cross-assembly suite, #229).</summary>
+    public static (List<TvRefutation> Refutations, List<string> Problems) AnalyzeWithReferences(
+        string source, IEnumerable<MetadataReference> references, params Microsoft.CodeAnalysis.Diagnostics.DiagnosticAnalyzer[] analyzers) =>
+        Read(AnalyzerTestHarness.AnalyzeWithSnapshotReferencesAsync(source, references, AgentProps, analyzers).GetAwaiter().GetResult());
+
+    private static (List<TvRefutation> Refutations, List<string> Problems) Read(ImmutableArray<Diagnostic> diags)
+    {
         var refutations = new List<TvRefutation>();
         var problems = new List<string>();
         foreach (var d in diags)
