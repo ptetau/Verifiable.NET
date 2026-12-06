@@ -47,7 +47,7 @@ dotnet test tests/Verifiable.Samples.Tests/Verifiable.Samples.Tests.csproj -c Re
 Check whether **every** method in `TodoApp.Shared` returning `TodoBoard` preserves `Items.Count == ActiveCount + CompletedCount + DeletedCount`:
 
 ```powershell
-dotnet run --project src/Verifiable.Query -c Release -- check-invariant `
+dotnet run --project src/Verifiable.Query -c Release -f net10.0 -- check-invariant `
   --project samples/TodoApp/TodoApp.Shared/TodoApp.Shared.csproj `
   --type TodoBoard `
   --expr "b => b.Items.Count == b.ActiveCount + b.CompletedCount + b.DeletedCount"
@@ -87,7 +87,7 @@ If a developer increments `Completed` on completion but forgets to decrement `Ac
 ```powershell
 @'
 using System.Collections.Immutable; using Verifiable.Contracts; [assembly: Verifiable] public readonly record struct Board(int Active, int Completed, int Total) { public static Board CompleteBug(Board b) { Spec.Requires(b.Active >= 1 && b.Active <= 10000 && b.Completed >= 0 && b.Completed <= 10000 && b.Total == b.Active + b.Completed); return b with { Completed = b.Completed + 1 }; } }
-'@ | dotnet run --project src/Verifiable.Query -c Release -- ask --stdin --target Board.CompleteBug --assert "result.Total == result.Active + result.Completed" --because "Completing a todo must conserve total item count."
+'@ | dotnet run --project src/Verifiable.Query -c Release -f net10.0 -- ask --stdin --target Board.CompleteBug --assert "result.Total == result.Active + result.Completed" --because "Completing a todo must conserve total item count."
 ```
 
 The bounds in `Spec.Requires` keep `b.Active + b.Completed` and `b.Completed + 1` from overflowing. Overflow is checked by default, so without them the query cannot get past that check and answers `undecided` (exit code `2`), naming the overflow.

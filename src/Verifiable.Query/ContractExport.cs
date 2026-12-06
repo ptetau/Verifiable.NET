@@ -275,24 +275,7 @@ internal static class ContractExport
     private static (string File, int Line) Where(SyntaxNode node, string baseDirectory)
     {
         var span = node.GetLocation().GetLineSpan();
-        return (NormalizePath(span.Path, baseDirectory), span.StartLinePosition.Line + 1);
-    }
-
-    /// <summary>A path relative to <paramref name="baseDirectory"/> with forward slashes; a file outside it keeps only its name.</summary>
-    internal static string NormalizePath(string? path, string baseDirectory)
-    {
-        if (string.IsNullOrEmpty(path)) return string.Empty;
-        if (!Path.IsPathRooted(path)) return path!.Replace('\\', '/');
-
-        var full = Path.GetFullPath(path);
-        var root = Path.GetFullPath(baseDirectory);
-        if (!root.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal))
-        {
-            root += Path.DirectorySeparatorChar;
-        }
-
-        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        return full.StartsWith(root, comparison) ? full.Substring(root.Length).Replace('\\', '/') : Path.GetFileName(full);
+        return (AgentOutput.NormalizePath(span.Path, baseDirectory), span.StartLinePosition.Line + 1);
     }
 
     /// <summary>
@@ -311,7 +294,7 @@ internal static class ContractExport
             w.WriteString("command", "export");
             w.WriteString("status", "proved");
             w.WriteNumber("exitCode", 0);
-            StringOrNull(w, "file", writtenTo is null ? null : NormalizePath(writtenTo, baseDirectory));
+            AgentOutput.StringOrNull(w, "file", writtenTo is null ? null : AgentOutput.NormalizePath(writtenTo, baseDirectory));
             w.WriteStartArray("contracts");
             for (var i = start; i < start + count; i++)
             {
@@ -319,10 +302,10 @@ internal static class ContractExport
                 w.WriteStartObject();
                 w.WriteString("symbol", c.Symbol);
                 w.WriteString("kind", c.Kind);
-                StringOrNull(w, "clause", c.Clause);
-                StringOrNull(w, "reason", c.Reason);
+                AgentOutput.StringOrNull(w, "clause", c.Clause);
+                AgentOutput.StringOrNull(w, "reason", c.Reason);
                 w.WriteString("text", c.Text);
-                StringOrNull(w, "result", c.ResultParameter);
+                AgentOutput.StringOrNull(w, "result", c.ResultParameter);
                 w.WritePropertyName("guard");
                 WriteNode(w, ContractTreeBuilder.Build(c.Model, c.Guard, c.ResultParameter));
                 w.WritePropertyName("expr");
@@ -344,18 +327,12 @@ internal static class ContractExport
             w.WriteNumber("limit", Math.Min(limit, MaxLimit));
             w.WriteNumber("returned", count);
             w.WriteNumber("total", contracts.Count);
-            StringOrNull(w, "nextCursor", start + count < contracts.Count ? "o" + (start + count).ToString(CultureInfo.InvariantCulture) : null);
+            AgentOutput.StringOrNull(w, "nextCursor", start + count < contracts.Count ? "o" + (start + count).ToString(CultureInfo.InvariantCulture) : null);
             w.WriteEndObject();
             w.WriteEndObject();
         }
 
         return Encoding.UTF8.GetString(buffer.WrittenSpan).Replace("\r\n", "\n");
-    }
-
-    private static void StringOrNull(Utf8JsonWriter w, string name, string? value)
-    {
-        if (value is null) w.WriteNull(name);
-        else w.WriteString(name, value);
     }
 
     private static void WriteNode(Utf8JsonWriter w, object? value)

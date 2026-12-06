@@ -50,19 +50,19 @@ You can ask Z3 about any invariant or postcondition in the sample projects witho
 
 ```powershell
 # Does every method returning TodoBoard preserve bucket sums == Items.Count?
-dotnet run --project src/Verifiable.Query -c Release -- check-invariant `
+dotnet run --project src/Verifiable.Query -c Release -f net10.0 -- check-invariant `
   --project samples/TodoApp/TodoApp.Shared/TodoApp.Shared.csproj `
   --type TodoBoard `
   --expr "b => b.Items.Count == b.ActiveCount + b.CompletedCount + b.DeletedCount"
 
 # Does every method returning LedgerState preserve TotalDebits == TotalCredits?
-dotnet run --project src/Verifiable.Query -c Release -- check-invariant `
+dotnet run --project src/Verifiable.Query -c Release -f net10.0 -- check-invariant `
   --project samples/AccountingApp/AccountingApp.Shared/AccountingApp.Shared.csproj `
   --type LedgerState `
   --expr "s => s.TotalDebits == s.TotalCredits"
 
 # Does PriceCart enforce GrandTotal == Subtotal - Discount + Tax and Discount <= Subtotal?
-dotnet run --project src/Verifiable.Query -c Release -- ask `
+dotnet run --project src/Verifiable.Query -c Release -f net10.0 -- ask `
   --project samples/InventoryPricing/InventoryPricing.csproj `
   --target PricingEngine.PriceCart `
   --assert "result => !result.IsSuccess || ((result.Value).GrandTotalCents == (result.Value).SubtotalCents - (result.Value).DiscountCents + (result.Value).TaxCents && (result.Value).DiscountCents <= (result.Value).SubtotalCents)"

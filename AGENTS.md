@@ -35,7 +35,7 @@ powershell -ExecutionPolicy Bypass -File scripts/install-z3.ps1
 bash scripts/install-z3.sh
 ```
 
-Or, with only the .NET SDK, use the one front door: `dotnet tool install -g Verifiable.Query`, then `verifiable-query tools install` (pinned Z3, SHA-256 checked; `verifiable-query tools status` shows what is installed). In this repository run it as `dotnet run --project src/Verifiable.Query -c Release -- tools install`.
+Or, with only the .NET SDK, use the one front door: `dotnet tool install -g Verifiable.Query`, then `verifiable-query tools install` (pinned Z3, SHA-256 checked; `verifiable-query tools status` shows what is installed). In this repository run it as `dotnet run --project src/Verifiable.Query -c Release -f net10.0 -- tools install`.
 
 ## 3. Reading Machine-Readable Failure Blocks
 
@@ -50,7 +50,7 @@ Every Verifiable diagnostic uses an Elm-style layout (`-- TITLE ---- File.cs`, s
 Every failing `[Property]` test includes a single-line `<galaxycheck-failure>` JSON block with `counterexample`, `csharp`, `replay`, `seed`, and an exact `rerun` command. See `docs/agents.md` and `external/GalaxyCheck/docs/agents.md` for full schemas.
 
 ### Interactive Verification Query CLI (`Verifiable.Query`)
-Run pure .NET Core formal queries without modifying source files (`verifiable-query` or `dotnet run --project src/Verifiable.Query -c Release -- ...`):
+Run pure .NET Core formal queries without modifying source files (`verifiable-query` or `dotnet run --project src/Verifiable.Query -c Release -f net10.0 -- ...`):
 - `ask --project <p> --target <Type.Method|Type> --assert <expr> [--assume <expr>] [--because <text>]`
 - `check-invariant --project <p> --type <TypeName> --expr <lambda> [--assume <expr>]`
 - `list --project <p>` (or `--file` / `--stdin`)

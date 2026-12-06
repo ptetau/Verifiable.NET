@@ -259,7 +259,7 @@ internal sealed partial class CfgSsaLowerer
             AddAssertion(
                 $"(and (not (fp.isNaN {result})) (fp.leq ({toHalf} {SmtFloat.Rne} (- {m} {error})) {result}) (fp.leq {result} ({toHalf} {SmtFloat.Rne} (+ {m} {error}))) " +
                 $"(=> (> {m} 0.0) (fp.isPositive {result})) (=> (< {m} 0.0) (fp.isNegative {result})) (=> (= {m} 0.0) (fp.isZero {result})))",
-                "DecimalRounding", $"(Half) of {m}", loc);
+                "DecimalRounding", "how .NET converts a decimal to Half", loc);
         }
 
         return new SmtTypedTerm(result, target);
