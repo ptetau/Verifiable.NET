@@ -87,6 +87,26 @@ internal sealed partial class CfgSsaLowerer
     }
 
     /// <summary>
+    /// Why the static initialization of <paramref name="type"/>, or of a type that contains it, cannot be relied on: it is
+    /// in another assembly that does not record it as checked (#250). Null when it can. For a use that runs it without a
+    /// construction here (a record's static <c>==</c>, a default value's first use).
+    /// </summary>
+    internal static string? UncheckedStaticInitializationReason(Compilation compilation, INamedTypeSymbol type)
+    {
+        for (var cur = type.OriginalDefinition; cur is not null; cur = cur.ContainingType?.OriginalDefinition)
+        {
+            if (CrossAssemblyContractCache.IsForeign(compilation, cur) && IsUserType(compilation, cur) &&
+                !CrossAssemblyContractCache.IsRecordedChecked(compilation, cur))
+            {
+                return $"the static initialization of '{cur.ToDisplayString()}' (its static constructor and static field initializers, which its " +
+                       $"Equals and operators run first) {UncheckedTail(cur.ContainingAssembly)}";
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
     /// A type whose code is user code: not declared in .NET (decided by its assembly's name and signing key, not by its
     /// namespace), not in the <c>Verifiable.Contracts</c> assembly (by identity), not an enum, a delegate or an interface,
     /// none of which has code of its own.

@@ -266,14 +266,11 @@ public sealed partial class ContractMetadataGenerator
         accessors.Accessors.All(a => a.Body is null && a.ExpressionBody is null);
 
     /// <summary>
-    /// Whether <paramref name="prop"/> is a partial property (C# 13), decided from the <c>partial</c> modifier on any of its
-    /// declarations: Roslyn 4.10, which the generators build against, has no <c>PartialImplementationPart</c> for
-    /// properties. Its declaring part has accessors with no bodies, like an auto-property, but they are written in the
-    /// implementing part.
+    /// Whether <paramref name="prop"/> is a partial property (C# 13): <see cref="CheckedCodeRules.IsPartialMember"/>, the
+    /// analyzers' rule (#266). Its declaring part has accessors with no bodies, like an auto-property, but they are written
+    /// in the implementing part.
     /// </summary>
-    private static bool IsPartialProperty(IPropertySymbol prop) =>
-        prop.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is PropertyDeclarationSyntax pd &&
-                                                pd.Modifiers.Any(m => m.IsKind(SyntaxKind.PartialKeyword)));
+    private static bool IsPartialProperty(IPropertySymbol prop) => CheckedCodeRules.IsPartialMember(prop);
 
     /// <summary>
     /// Whether a part of the partial property <paramref name="prop"/> uses <c>field</c>. The parts are found among the

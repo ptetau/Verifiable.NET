@@ -569,30 +569,7 @@ internal static class VerifiableSymbolHelpers
     /// must not be decided from the defining part. Decided from the syntax, because the Roslyn this analyzer is built
     /// against predates partial properties (<c>IPropertySymbol.PartialImplementationPart</c>).
     /// </summary>
-    public static bool IsPartialMember(ISymbol member)
-    {
-        if (member is IMethodSymbol { AssociatedSymbol: { } owner })
-        {
-            member = owner;
-        }
-
-        if (member is IMethodSymbol { IsPartialDefinition: true } or IMethodSymbol { PartialDefinitionPart: not null })
-        {
-            return true;
-        }
-
-        foreach (var reference in member.OriginalDefinition.DeclaringSyntaxReferences)
-        {
-            // A primary constructor is declared by its type's declaration, whose `partial` is the type's, not the constructor's.
-            if (reference.GetSyntax() is MemberDeclarationSyntax declaration and not BaseTypeDeclarationSyntax &&
-                declaration.Modifiers.Any(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PartialKeyword))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    public static bool IsPartialMember(ISymbol member) => Verifiable.Shared.CheckedCodeRules.IsPartialMember(member);
 
     /// <summary>
     /// The implementing declaration of a partial method that <paramref name="method"/> (a call's target, which binds to

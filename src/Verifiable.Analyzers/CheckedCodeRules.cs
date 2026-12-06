@@ -159,7 +159,7 @@ internal static class CheckedCodeRules
 
         // An auto-property: every accessor without a body. Not a partial property's declaring part (whose accessors
         // are written in its other part).
-        if (method.DeclaringSyntaxReferences.IsDefaultOrEmpty)
+        if (method.DeclaringSyntaxReferences.IsDefaultOrEmpty || IsPartialMember(property))
         {
             return false;
         }
@@ -177,6 +177,39 @@ internal static class CheckedCodeRules
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// True when <paramref name="member"/> (a property, indexer, event, method or constructor, or an accessor of one) is
+    /// declared <c>partial</c> (#252, #266): its defining declaration has no body, so nothing may be decided from its shape
+    /// (an auto-property's look, a stored member). Decided from the <c>partial</c> modifier on a member declaration, never
+    /// a type's (a primary constructor is declared by its type), since the Roslyn the analyzers and generators build
+    /// against predates <c>IPropertySymbol.PartialImplementationPart</c>. <c>VerifiableSymbolHelpers.IsPartialMember</c>
+    /// and the generators' export share it.
+    /// </summary>
+    internal static bool IsPartialMember(ISymbol member)
+    {
+        if (member is IMethodSymbol { AssociatedSymbol: { } owner })
+        {
+            member = owner;
+        }
+
+        if (member is IMethodSymbol { IsPartialDefinition: true } or IMethodSymbol { PartialDefinitionPart: not null })
+        {
+            return true;
+        }
+
+        foreach (var reference in member.OriginalDefinition.DeclaringSyntaxReferences)
+        {
+            // A primary constructor is declared by its type's declaration, whose `partial` is the type's, not the constructor's.
+            if (reference.GetSyntax() is MemberDeclarationSyntax declaration and not BaseTypeDeclarationSyntax &&
+                declaration.Modifiers.Any(SyntaxKind.PartialKeyword))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -199,7 +232,8 @@ internal static class CheckedCodeRules
             return false;
         }
 
-        var baseRecord = type.IsRecord && type.BaseType is { SpecialType: not SpecialType.System_Object } b ? b : null;
+        // A record class's base record; a record struct has none (its base type is ValueType).
+        var baseRecord = type.IsRecord && !type.IsValueType && type.BaseType is { SpecialType: not SpecialType.System_Object } b ? b : null;
 
         switch (method.MethodKind)
         {

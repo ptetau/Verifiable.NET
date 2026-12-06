@@ -64,6 +64,7 @@ In the calling assembly, each use of the library's code needs the entry:
 | `new T(...)`, also with an object initializer | The constructor, and the static initialization of the type and of each of its base types |
 | A property read, or an assignment through an accessor | The accessor |
 | A static field or property | The type's static initialization |
+| `==`, `!=` or `Equals` on a record or struct of the library, or one as a hashed key | The type's static initialization (besides its equality marker; its compiler-written `Equals` runs only the fields' own, which are checked here) |
 
 A missing entry is a `VER101` at that use, naming the member. A call inside a contract needs none: contracts are compiled out, so it means only the callee's exported body.
 

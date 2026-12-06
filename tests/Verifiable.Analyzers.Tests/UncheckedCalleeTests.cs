@@ -402,6 +402,97 @@ public class UncheckedCalleeTests
         Assert.Equal(believed ? 2 : 0, RecordedChecked(library).Count);
     }
 
+    private const string EqualityApp = """
+        using Verifiable.Contracts;
+        using L;
+        [Verifiable] public static class App
+        {
+            public static bool Op(Square a) { Spec.Requires(a is not null, "a"); Spec.Ensures<bool>(r => r, "Same."); return a == a; }
+            public static bool Eq(Square a) { Spec.Requires(a is not null, "a"); Spec.Ensures<bool>(r => r, "Same."); return a.Equals(a); }
+            public static bool Ne(Square a) { Spec.Requires(a is not null, "a"); Spec.Ensures<bool>(r => !r, "Same."); return a != a; }
+        }
+        """;
+
+    private const string RecordLibrary = "using Verifiable.Contracts;\nnamespace L;\n[Verifiable] public sealed record Square(int Size);\n";
+
+    /// <summary>
+    /// Equality on a record of another assembly (#266 compares it field by field) runs its compiler-written
+    /// <c>Equals</c> and operators, which run the fields' own (vetted here), and its static initialization (a static
+    /// <c>==</c>), which must be recorded as checked there (#250): a library whose build is not checked is refused.
+    /// </summary>
+    [Theory]
+    [InlineData("metadata", "checked", true)]
+    [InlineData("source", "checked", true)]
+    [InlineData("metadata", "no-analyzers", false)]
+    [InlineData("source", "no-analyzers", false)]
+    [InlineData("metadata", "hand-written", false)]
+    public async Task CrossAssembly_RecordEquality_NeedsACheckedBuildToo(string setup, string build, bool proved)
+    {
+        var diags = await Analyze(EqualityApp, LibraryReference(setup, RecordLibrary, build));
+        if (proved)
+        {
+            Assert.False(HasError(diags), Show(diags));
+        }
+        else
+        {
+            AssertNotProved(diags, "App.Op", "App.Eq", "App.Ne");
+            Assert.Contains(diags, d => d.Id == "VER101" && d.GetMessage().Contains("does not record it as checked", StringComparison.Ordinal));
+        }
+    }
+
+    /// <summary>A record struct's compiler-written <c>Equals</c> is recorded as checked: it has no base record (its base type is <c>ValueType</c>).</summary>
+    [Fact]
+    public void Library_RecordStructEquality_IsRecordedChecked()
+    {
+        var recorded = RecordedChecked(AnalyzerTestHarness.CompileLibraryReference(
+            "using Verifiable.Contracts;\nnamespace L;\n[Verifiable] public readonly record struct Pt(int X, int Y);\n", "UncheckedLib", null, null));
+        Assert.Contains("M:L.Pt.Equals(L.Pt)", recorded);
+        Assert.Contains("M:L.Pt.Equals(System.Object)", recorded);
+        Assert.Contains("M:L.Pt.op_Equality(L.Pt,L.Pt)", recorded);
+        Assert.Contains("M:L.Pt.GetHashCode", recorded);
+    }
+
+    private const string PartialLibrary = """
+        using Verifiable.Contracts;
+        namespace L;
+        [Verifiable] public sealed partial class Part
+        {
+            public partial int X { get; }
+            public partial int X { get => 7; }
+            public static partial int F(int x);
+            public static partial int F(int x) { Spec.Requires(x < 1000, "small"); Spec.Ensures<int>(r => r == x + 1, "next"); return x + 1; }
+        }
+        """;
+
+    /// <summary>
+    /// A partial property or method of a library (#266): its defining part has no body, so its records come from the
+    /// part that runs. The property is not recorded as written by the compiler (a caller would take it for a stored
+    /// member, here 0 after construction); its getter and the method are recorded as checked, since their implementing
+    /// parts are what the build checks.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Setups))]
+    public async Task CrossAssembly_PartialMembers_AreRecordedFromTheirImplementation(string setup)
+    {
+        var library = LibraryReference(setup, PartialLibrary);
+        var entries = Entries(library);
+        Assert.DoesNotContain(entries, e => e.Kind == "CompilerWritten" && e.Id.Contains("X", StringComparison.Ordinal));
+        Assert.Contains(entries, e => e.Kind == "Checked" && e.Id == "M:L.Part.get_X");
+        Assert.Contains(entries, e => e.Kind == "Checked" && e.Id == "M:L.Part.F(System.Int32)");
+
+        var diags = await Analyze("""
+            using Verifiable.Contracts;
+            using L;
+            [Verifiable] public static class App
+            {
+                public static int Zero() { Spec.Ensures<int>(r => r == 0, "Wrong: X is 7, not a stored default."); return new Part().X; }
+                public static int Next() { Spec.Ensures<int>(r => r == 1, "F's contract, from its implementing part."); return Part.F(0); }
+            }
+            """, library);
+        AssertNotProved(diags, "App.Zero");
+        Assert.DoesNotContain(diags, d => d.Severity == DiagnosticSeverity.Error && d.GetMessage().Contains("App.Next", StringComparison.Ordinal));
+    }
+
     /// <summary>The library's own build, with its generators as a checked build runs them, analyzed by <see cref="ContractMetadataAuthorAnalyzer"/>.</summary>
     private static async Task<ImmutableArray<Diagnostic>> AnalyzeLibrary(string source, params SyntaxTree[] extra)
     {

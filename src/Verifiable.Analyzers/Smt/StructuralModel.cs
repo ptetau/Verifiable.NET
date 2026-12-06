@@ -405,7 +405,11 @@ internal sealed class StructuralModel
         if (marked is not null && _types.TryGetComposite(named, out var comp) && comp is not null &&
             !comp.HasSharedNames && comp.Fields.Count == marked.Count && comp.Fields.All(f => marked.Contains(f.Name)))
         {
-            return null;
+            // The comparison runs the type's Equals (and == its operators). They are the compiler's (a hand-written one is
+            // refused above), and what they call, each field's Equals, is vetted here for this instantiation, below, as
+            // the compiler-written members of this compilation are (#250). A static operator, or a first use of a
+            // default value, also runs the type's static initialization, which must be recorded as checked there.
+            return CfgSsaLowerer.UncheckedStaticInitializationReason(_compilation, named);
         }
 
         return $"'{named.Name}' is declared in another assembly, and its Equals is not known to compare exactly the fields visible here " +
@@ -528,6 +532,12 @@ internal sealed class StructuralModel
                        "finds a key by its hash code first, and a hash over the fields may tell apart values that are equal, such as 0.0 and -0.0); " +
                        "remove it so the compiler writes one, or key by the fields";
             }
+        }
+
+        // A key of another assembly's type (a default value of it, say) may run its static initialization first (#250).
+        if (CfgSsaLowerer.UncheckedStaticInitializationReason(_compilation, named) is { } staticReason)
+        {
+            return staticReason;
         }
 
         if (_types.TryGetComposite(named, out var comp) && comp is not null)

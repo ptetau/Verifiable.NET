@@ -98,6 +98,14 @@ internal sealed class CrossAssemblyContractCache
         _compilation = compilation;
     }
 
+    /// <summary>
+    /// The symbol the entries of <paramref name="symbol"/> are kept under: its original definition, and for the
+    /// implementing part of a partial method its defining part. A call is lowered as a call of the implementing part
+    /// (#266), while an ID names the defining part, which the assembly's members list.
+    /// </summary>
+    private static ISymbol Key(ISymbol symbol) =>
+        symbol.OriginalDefinition is IMethodSymbol { PartialDefinitionPart: { } definition } ? definition.OriginalDefinition : symbol.OriginalDefinition;
+
     private static CrossAssemblyContractCache ForCompilation(Compilation compilation) =>
         CacheByCompilation.GetValue(compilation, static c => new CrossAssemblyContractCache(c));
 
@@ -139,7 +147,7 @@ internal sealed class CrossAssemblyContractCache
         }
 
         var asmContracts = ForCompilation(compilation).GetOrBuild(member.ContainingAssembly);
-        return asmContracts.Members.TryGetValue(member.OriginalDefinition, out var mc) && mc.Body is not null;
+        return asmContracts.Members.TryGetValue(Key(member), out var mc) && mc.Body is not null;
     }
 
     public static bool HasRequires(Compilation compilation, IMethodSymbol method)
@@ -151,7 +159,7 @@ internal sealed class CrossAssemblyContractCache
         }
 
         var asmContracts = ForCompilation(compilation).GetOrBuild(method.ContainingAssembly);
-        return asmContracts.Members.TryGetValue(method.OriginalDefinition, out var mc) &&
+        return asmContracts.Members.TryGetValue(Key(method), out var mc) &&
             (mc.Requires.Count > 0 || mc.NotExported.Count > 0);
     }
 
@@ -170,7 +178,7 @@ internal sealed class CrossAssemblyContractCache
         }
 
         var asmContracts = ForCompilation(compilation).GetOrBuild(method.ContainingAssembly);
-        if (asmContracts.Members.TryGetValue(method.OriginalDefinition, out var mc) && mc.NotExported.Count > 0)
+        if (asmContracts.Members.TryGetValue(Key(method), out var mc) && mc.NotExported.Count > 0)
         {
             reason = string.Join("; ", mc.NotExported);
             return true;
@@ -197,7 +205,7 @@ internal sealed class CrossAssemblyContractCache
             }
 
             var asmContracts = ForCompilation(compilation).GetOrBuild(cur.ContainingAssembly);
-            if (asmContracts.Members.TryGetValue(cur.OriginalDefinition, out var typeContracts))
+            if (asmContracts.Members.TryGetValue(Key(cur), out var typeContracts))
             {
                 reasons.AddRange(typeContracts.RulesNotExported);
             }
@@ -242,7 +250,7 @@ internal sealed class CrossAssemblyContractCache
         }
 
         var asmContracts = ForCompilation(compilation).GetOrBuild(property.ContainingAssembly);
-        if (asmContracts.Members.TryGetValue(property.OriginalDefinition, out var mc) && mc.ValueNotExported.Count > 0)
+        if (asmContracts.Members.TryGetValue(Key(property), out var mc) && mc.ValueNotExported.Count > 0)
         {
             reason = string.Join("; ", mc.ValueNotExported);
             return true;
@@ -264,7 +272,7 @@ internal sealed class CrossAssemblyContractCache
         }
 
         var asmContracts = ForCompilation(compilation).GetOrBuild(ctor.ContainingAssembly);
-        return asmContracts.Members.TryGetValue(ctor.OriginalDefinition, out var mc) ? mc.Construct : EmptyProjection;
+        return asmContracts.Members.TryGetValue(Key(ctor), out var mc) ? mc.Construct : EmptyProjection;
     }
 
     private static readonly IReadOnlyDictionary<string, StubEntry> EmptyProjection = new Dictionary<string, StubEntry>();
@@ -281,7 +289,7 @@ internal sealed class CrossAssemblyContractCache
         }
 
         var asmContracts = ForCompilation(compilation).GetOrBuild(type.ContainingAssembly);
-        return asmContracts.Members.TryGetValue(type.OriginalDefinition, out var mc) ? mc.EqualityFields : null;
+        return asmContracts.Members.TryGetValue(Key(type), out var mc) ? mc.EqualityFields : null;
     }
 
     /// <summary>True when the assembly of <paramref name="type"/> exported that its <c>with</c> copies every field unchanged (#114).</summary>
@@ -293,7 +301,7 @@ internal sealed class CrossAssemblyContractCache
         }
 
         var asmContracts = ForCompilation(compilation).GetOrBuild(type.ContainingAssembly);
-        return asmContracts.Members.TryGetValue(type.OriginalDefinition, out var mc) && mc.FieldwiseCopy;
+        return asmContracts.Members.TryGetValue(Key(type), out var mc) && mc.FieldwiseCopy;
     }
 
     /// <summary>
@@ -309,7 +317,7 @@ internal sealed class CrossAssemblyContractCache
         }
 
         var asmContracts = ForCompilation(compilation).GetOrBuild(type.ContainingAssembly);
-        return asmContracts.Members.TryGetValue(type.OriginalDefinition, out var mc) && mc.DeconstructParameters is { } names &&
+        return asmContracts.Members.TryGetValue(Key(type), out var mc) && mc.DeconstructParameters is { } names &&
                method is { Name: "Deconstruct", IsStatic: false, ReturnsVoid: true } &&
                method.Parameters.Length == names.Count &&
                method.Parameters.Select((p, i) => p.RefKind == RefKind.Out && p.Name == names[i]).All(ok => ok);
@@ -332,8 +340,8 @@ internal sealed class CrossAssemblyContractCache
         }
 
         var asmContracts = ForCompilation(compilation).GetOrBuild(method.ContainingAssembly);
-        return asmContracts.Checked.Contains(method.OriginalDefinition) ||
-               (method.ReducedFrom is { } reduced && asmContracts.Checked.Contains(reduced.OriginalDefinition)) ||
+        return asmContracts.Checked.Contains(Key(method)) ||
+               (method.ReducedFrom is { } reduced && asmContracts.Checked.Contains(Key(reduced))) ||
                (method.PartialImplementationPart is { } impl && asmContracts.Checked.Contains(impl.OriginalDefinition));
     }
 
@@ -352,7 +360,7 @@ internal sealed class CrossAssemblyContractCache
         !SymbolEqualityComparer.Default.Equals(member.ContainingAssembly, compilation.Assembly);
 
     private static bool HasLoadedBody(AssemblyContracts asmContracts, ISymbol member) =>
-        asmContracts.Members.TryGetValue(member.OriginalDefinition, out var mc) && mc.Body is not null;
+        asmContracts.Members.TryGetValue(Key(member), out var mc) && mc.Body is not null;
 
     public static bool TryGetBodyOperation(
         Compilation compilation,
@@ -372,7 +380,7 @@ internal sealed class CrossAssemblyContractCache
         }
 
         var asmContracts = ForCompilation(compilation).GetOrBuild(member.ContainingAssembly);
-        if (!asmContracts.Members.TryGetValue(member.OriginalDefinition, out var mc) || mc.Body is null)
+        if (!asmContracts.Members.TryGetValue(Key(member), out var mc) || mc.Body is null)
         {
             return false;
         }
@@ -404,7 +412,7 @@ internal sealed class CrossAssemblyContractCache
         }
 
         var asmContracts = ForCompilation(compilation).GetOrBuild(method.ContainingAssembly);
-        if (!asmContracts.Members.TryGetValue(method.OriginalDefinition, out var mc) ||
+        if (!asmContracts.Members.TryGetValue(Key(method), out var mc) ||
             (mc.Requires.Count == 0 && mc.Ensures.Count == 0))
         {
             return false;
