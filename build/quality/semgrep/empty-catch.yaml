@@ -1,0 +1,11 @@
+rules:
+  - id: verifiable.empty-catch
+    languages: [csharp]
+    severity: ERROR
+    message: >-
+      Empty catch block: the exception disappears. Handle it, log it, or let it propagate; in verified code return a
+      Result<T, TError> instead (VER005). A comment alone does not count as handling.
+    pattern-either:
+      - pattern: try { ... } catch { }
+      - pattern: try { ... } catch ($T $E) { }
+      - pattern: try { ... } catch ($T) { }

@@ -195,9 +195,15 @@ internal static class TvDecimalGenerators
                 (from f in Gen.Element(new[] { "Min", "Max" }) from l in smaller from r in smaller select $"Math.{f}({l}, {r})", 2),
                 (from e in smaller select $"Math.Abs({e})", 1),
                 (from e in smaller select $"(-{e})", 1),
-                (from e in smaller from lo in Gen.Element(new[] { "0m", "0.5m", "(-1m)" }) from hi in Gen.Element(new[] { "10m", "100m", "1000.25m" })
+                (from e in smaller
+                 from lo in Gen.Element(new[] { "0m", "0.5m", "(-1m)" })
+                 from hi in Gen.Element(new[] { "10m", "100m", "1000.25m" })
                  select $"Math.Clamp({e}, {lo}, {hi})", 2),
-                (from l in smaller from r in smaller from op in Gen.Element(new[] { "<", "<=", ">", ">=" }) from t in smaller from e in smaller
+                (from l in smaller
+                 from r in smaller
+                 from op in Gen.Element(new[] { "<", "<=", ">", ">=" })
+                 from t in smaller
+                 from e in smaller
                  select $"({l} {op} {r} ? {t} : {e})", 2),
                 (from k in Gen.Int32().Between(n.Lo, n.Hi) from t in smaller from e in smaller select $"(n > {k} ? {t} : {e})", 1)),
             maxDepth: 2);

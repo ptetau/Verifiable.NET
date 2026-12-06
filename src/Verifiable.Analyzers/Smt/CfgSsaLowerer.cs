@@ -1941,9 +1941,15 @@ internal sealed partial class CfgSsaLowerer
         // condition (#149): `int.Abs(x)` read where x != int.MinValue says nothing about other paths.
         if (op is IPropertyReferenceOperation or IFieldReferenceOperation or IInvocationOperation or IArrayElementReferenceOperation &&
             op is not IInvocationOperation { TargetMethod.ContainingType: { Name: "Math", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } } &&
-            !(op is IInvocationOperation { TargetMethod: { IsStatic: true, ContainingType.SpecialType: SpecialType.System_Int32 or SpecialType.System_Int64 or
+            !(op is IInvocationOperation
+            {
+                TargetMethod:
+                {
+                    IsStatic: true, ContainingType.SpecialType: SpecialType.System_Int32 or SpecialType.System_Int64 or
                 SpecialType.System_UInt32 or SpecialType.System_UInt64 or SpecialType.System_Int16 or SpecialType.System_UInt16 or
-                SpecialType.System_SByte or SpecialType.System_Byte or SpecialType.System_Decimal } }) &&
+                SpecialType.System_SByte or SpecialType.System_Byte or SpecialType.System_Decimal
+                }
+            }) &&
             !(op is IInvocationOperation sumCall && VerifiableSymbolHelpers.IsSpecCall(sumCall.TargetMethod, "Sum")) &&
             _inQuantifierDepth == 0 && !IsNumeralTerm(result.Term) && !result.Term.Contains("str.len", StringComparison.Ordinal))
         {

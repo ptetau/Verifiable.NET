@@ -1,0 +1,31 @@
+# Anti-gaming rules: ways to make a check pass without fixing the code.
+# Text inside C# string literals is never reported (`pattern-not-inside: '"..."'`): tests hold deliberately bad
+# C# as fixtures, including `#pragma warning disable VER102`.
+rules:
+  - id: verifiable.new-pragma-warning-disable
+    languages: [csharp]
+    severity: ERROR
+    message: >-
+      New `#pragma warning disable`. Fix the warning instead. A Verifiable rule (VER*) can never be silenced (VER107);
+      to leave code out of verification use [Unverifiable] where AGENTS.md allows it.
+    patterns:
+      - pattern-regex: (?m)^[ \t]*#[ \t]*pragma[ \t]+warning[ \t]+disable\b.*$
+      - pattern-not-inside: '"..."'
+
+  - id: verifiable.new-suppress-message
+    languages: [csharp]
+    severity: ERROR
+    message: New [SuppressMessage]. Fix the finding instead of suppressing it.
+    patterns:
+      - pattern-regex: \[\s*(?:assembly\s*:\s*|module\s*:\s*)?(?:global::)?(?:System\.Diagnostics\.CodeAnalysis\.)?SuppressMessage(?:Attribute)?\s*\(
+      - pattern-not-inside: '"..."'
+
+  - id: verifiable.new-unverifiable
+    languages: [csharp]
+    severity: WARNING
+    message: >-
+      New [Unverifiable]: this code leaves verification. That is right for I/O boundaries (AGENTS.md); say why in the
+      PR. It is wrong as a way to get past a failing proof.
+    patterns:
+      - pattern-regex: \[\s*(?:global::)?(?:Verifiable\.Contracts\.)?Unverifiable(?:Attribute)?\s*[\](]
+      - pattern-not-inside: '"..."'

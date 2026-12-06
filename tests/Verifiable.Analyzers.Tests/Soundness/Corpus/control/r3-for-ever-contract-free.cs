@@ -13,7 +13,7 @@ public static class R3ForEver
 {
     public static int Spin(int x)
     {
-        for (;;)
+        for (; ; )
         {
         }
     }

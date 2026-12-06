@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Pre-commit: the fast gates on what is about to be committed (formatting of staged C# files, Semgrep on uncommitted
+# changes). Enable with scripts/install-hooks.sh. The full set runs with build/quality/all.sh --fast.
+exec "$(git rev-parse --show-toplevel)/build/quality/all.sh" --staged

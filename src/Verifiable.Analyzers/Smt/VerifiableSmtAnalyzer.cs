@@ -1169,15 +1169,15 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
 
                 // A framework operator or conversion that can throw (DateTime + TimeSpan, decimal / decimal, (int)decimal).
                 if (op switch
-                    {
-                        IBinaryOperation binOp => binOp.OperatorMethod,
-                        IUnaryOperation unOp => unOp.OperatorMethod,
-                        IConversionOperation convOp2 => convOp2.OperatorMethod,
-                        ICompoundAssignmentOperation compound => compound.OperatorMethod,
-                        IIncrementOrDecrementOperation incDec => incDec.OperatorMethod,
-                        IObjectCreationOperation creation => creation.Constructor,
-                        _ => null
-                    } is { } operatorMethod && CanThrow(operatorMethod))
+                {
+                    IBinaryOperation binOp => binOp.OperatorMethod,
+                    IUnaryOperation unOp => unOp.OperatorMethod,
+                    IConversionOperation convOp2 => convOp2.OperatorMethod,
+                    ICompoundAssignmentOperation compound => compound.OperatorMethod,
+                    IIncrementOrDecrementOperation incDec => incDec.OperatorMethod,
+                    IObjectCreationOperation creation => creation.Constructor,
+                    _ => null
+                } is { } operatorMethod && CanThrow(operatorMethod))
                 {
                     return true;
                 }
