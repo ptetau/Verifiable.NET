@@ -118,6 +118,19 @@ internal static class VerifiableDescriptors
         isEnabledByDefault: true,
         customTags: WellKnownDiagnosticTags.CompilationEnd);
 
+    /// <summary>
+    /// <c>VER108</c> as <c>VerifiedBuildGenerator</c> reports it (#250): a file in the source at the path a Verifiable
+    /// generator's output has. A generator sees no generator's output, so it was written by hand, to pass as generated
+    /// code (which the analyzers leave out, and whose <c>[VerifiableContractMetadata]</c> they believe).
+    /// </summary>
+    public static readonly DiagnosticDescriptor FileAtGeneratorOutputPath = new(
+        id: "VER108",
+        title: "Contract metadata is written by hand",
+        messageFormat: "'{0}' is at the output path of a Verifiable generator, but no generator wrote it: a file written by hand that poses as generated code is not analyzed and may carry [VerifiableContractMetadata] other assemblies would believe (#250); move or rename it",
+        category: GatekeeperCategory,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
     public static readonly DiagnosticDescriptor SmtSolverUnknown = new(
         id: "VER103",
         title: "SMT solver returned unknown or timed out",

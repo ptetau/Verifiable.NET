@@ -286,7 +286,8 @@ internal static class TypeRefHelper
     {
         if (type is INamedTypeSymbol named && named.IsGenericType)
         {
-            var orig = named.OriginalDefinition.ToDisplayString();
+            // Only .NET's own collections (#250): any assembly may declare a type of one of these names.
+            var orig = Verifiable.Shared.CheckedCodeRules.FrameworkName(named);
             switch (orig)
             {
                 case "System.Collections.Immutable.ImmutableList<T>":
@@ -319,7 +320,7 @@ internal static class TypeRefHelper
     public static bool IsReadOnlyMemory(ITypeSymbol type, out ITypeSymbol? elementType)
     {
         if (type is INamedTypeSymbol { IsGenericType: true } named &&
-            named.OriginalDefinition.ToDisplayString() == "System.ReadOnlyMemory<T>")
+            Verifiable.Shared.CheckedCodeRules.FrameworkName(named) == "System.ReadOnlyMemory<T>")
         {
             elementType = named.TypeArguments[0];
             return true;
@@ -372,7 +373,7 @@ internal static class TypeRefHelper
             return true;
         }
 
-        var full = type.ToDisplayString();
+        var full = Verifiable.Shared.CheckedCodeRules.FrameworkName(type);
         return full is "System.Guid"
             or "System.DateTime"
             or "System.DateTimeOffset"

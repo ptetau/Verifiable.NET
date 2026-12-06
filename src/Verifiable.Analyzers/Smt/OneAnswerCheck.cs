@@ -276,7 +276,7 @@ internal static class OneAnswerCheck
             : $"{R1} == {R2}";
 
     private static string? ImmutableDefinition(ITypeSymbol type) =>
-        type is INamedTypeSymbol { IsGenericType: true } named && named.OriginalDefinition.ContainingNamespace?.ToDisplayString() == "System.Collections.Immutable"
+        type is INamedTypeSymbol { IsGenericType: true } named && Verifiable.Shared.CheckedCodeRules.FrameworkNamespace(named) == "System.Collections.Immutable"
             ? named.OriginalDefinition.ToDisplayString()
             : null;
 
@@ -296,6 +296,7 @@ internal static class OneAnswerCheck
         if (!seen.Add(type)) return false;
         if (type is IArrayTypeSymbol) return true;
         if (type is not INamedTypeSymbol named) return false;
+        // A name match makes this advisory check stricter, never looser, so it need not be .NET's (#250).
         if (named.OriginalDefinition.ContainingNamespace?.ToDisplayString() is "System.Collections.Immutable" or "System.Collections.Generic") return true;
         if (named.TypeArguments.Any(a => HoldsCollection(a, seen))) return true;
         return named.TypeKind is TypeKind.Class or TypeKind.Struct &&

@@ -96,7 +96,7 @@ This is the output of `verifiable-query check`. The parts are always the same:
 | [`VER105`](#ver105) | error | `CONTRADICTORY PREMISES` | Assumptions that can never hold. |
 | [`VER106`](#ver106) | warning | `VACUITY CHECK UNDECIDED` | Could not tell whether the assumptions can hold. |
 | [`VER107`](#ver107) | error | `PROOF CHECK WEAKENED` | A setting suppresses or lowers a check. |
-| [`VER108`](#ver108) | error | Contract metadata is written by hand | A `[VerifiableContractMetadata]` in source. |
+| [`VER108`](#ver108) | error | Contract metadata is written by hand | A `[VerifiableContractMetadata]`, or a file at a generator's output path, in source. |
 | [`VER112`](#ver112) | error | Migration cannot be proved total | A `[Migration]` has the wrong shape. |
 | [`VER113`](#ver113) | error | Migration drops a field without naming it | An old field is neither read nor in `Drops`. |
 | [`VER114`](#ver114) | error | Migration `Drops` list is wrong | A `Drops` entry is read or does not exist. |
@@ -368,9 +368,9 @@ Limits are listed in [CI: Weakened checks](../guides/ci.md#weakened-checks-ver10
 
 **Contract metadata is written by hand. Error.**
 
-Other assemblies believe a library's `[VerifiableContractMetadata]` entries: its members' contracts, and which members its build checked (see [Code the library checked](../guides/cross-assembly.md)). Only the Verifiable generators write them. One written in source is reported here. The build then records none of its members as checked and leaves out its `CheckedBuild` entry, whether or not the analyzers run.
+Other assemblies believe a library's `[VerifiableContractMetadata]` entries: its members' contracts, and which members its build checked (see [Code the library checked](../guides/cross-assembly.md)). Only the Verifiable generators write them. One written in source is reported here. So is any file in the source at the output path of a Verifiable generator (`<assembly>/Verifiable.Generators/Verifiable.Generators.<generator>/...` or `.../Verifiable.Analyzers/Verifiable.Analyzers.<generator>/...`), with or without a stamp: a generator never sees another generator's output, so such a file was written by hand to pass as generated code. The build then records none of its members as checked and writes a withheld `CheckedBuild` entry in place of the positive one, and other assemblies believe nothing it records, even if this error is suppressed.
 
-**Fix:** remove the attribute. The generators write the entries from the code's own contracts.
+**Fix:** remove the attribute, or move or rename the file. The generators write the entries from the code's own contracts.
 
 ## Migrations: `VER112`–`VER114`
 

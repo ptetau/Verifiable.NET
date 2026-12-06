@@ -40,6 +40,49 @@ internal static class CheckedCodeRules
     internal const string CheckedBuildFormat = "1";
 
     /// <summary>
+    /// The prefix of the value of the <see cref="CheckedBuildKind"/> entry <c>VerifiedBuildGenerator</c> writes when it
+    /// withholds the positive one (<c>withheld:&lt;reason&gt;</c>, #250). An assembly that carries it, or any other
+    /// <see cref="CheckedBuildKind"/> entry that is not exactly its own of this <see cref="CheckedBuildFormat"/>, is not
+    /// a checked build, even beside a positive entry (one written by hand, which a generator's output path does not
+    /// make genuine), and nothing it records is believed: no <see cref="CheckedKind"/> and no <see cref="CompilerWrittenKind"/> entry.
+    /// </summary>
+    internal const string WithheldPrefix = "withheld:";
+
+    /// <summary>
+    /// The withheld reasons that say the source holds metadata written by hand: a file at a Verifiable generator's
+    /// output path, or a <c>[VerifiableContractMetadata]</c> in source. <c>VerifiedBuildGenerator</c> looks for these
+    /// first, so a build with either says so whatever else it lacks; then no entry of it is believed, not even a
+    /// <see cref="CompilerWrittenKind"/> one, which another withheld build (one that skipped the analyzers, say) keeps,
+    /// since the generators write those from the source's shape alone.
+    /// </summary>
+    internal const string WithheldForFileAtGeneratorPath = "file-at-generator-path";
+
+    /// <inheritdoc cref="WithheldForFileAtGeneratorPath"/>
+    internal const string WithheldForHandWrittenMetadata = "hand-written-metadata";
+
+    /// <summary>
+    /// Reads one <see cref="CheckedBuildKind"/> entry of <paramref name="assemblyName"/> into <paramref name="positive"/>
+    /// (it is the assembly's own, of this format), <paramref name="distrusted"/> (it is anything else: a withheld entry,
+    /// another format, another assembly's name) and <paramref name="handWritten"/> (it says the build holds metadata
+    /// written by hand, or is not one of the entries <c>VerifiedBuildGenerator</c> writes).
+    /// </summary>
+    internal static void ReadCheckedBuildEntry(string? id, string? value, string assemblyName, ref bool positive, ref bool distrusted, ref bool handWritten)
+    {
+        if (id == assemblyName && value == CheckedBuildFormat)
+        {
+            positive = true;
+            return;
+        }
+
+        distrusted = true;
+        if (id != assemblyName || value is null || !value.StartsWith(WithheldPrefix, StringComparison.Ordinal) ||
+            value.Substring(WithheldPrefix.Length) is WithheldForFileAtGeneratorPath or WithheldForHandWrittenMetadata)
+        {
+            handWritten = true;
+        }
+    }
+
+    /// <summary>
     /// Whether <paramref name="path"/> has the shape of a file a Verifiable generator adds to a compilation
     /// (<c>&lt;base&gt;/&lt;assembly&gt;/&lt;generator type&gt;/&lt;hint&gt;</c>, the assembly <c>Verifiable.Generators</c>,
     /// <c>Verifiable.Analyzers</c> or <c>Verifiable.Analyzers.Bootstrap</c> and the type in a <c>Verifiable</c> namespace).
@@ -94,6 +137,15 @@ internal static class CheckedCodeRules
             return false;
         }
 
+        return FrameworkAssemblies.GetValue(assembly, a => ComputeIsFrameworkAssembly(a) ? FrameworkMark : NotFrameworkMark) == FrameworkMark;
+    }
+
+    private static readonly object FrameworkMark = new();
+    private static readonly object NotFrameworkMark = new();
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IAssemblySymbol, object> FrameworkAssemblies = new();
+
+    private static bool ComputeIsFrameworkAssembly(IAssemblySymbol assembly)
+    {
         var identity = assembly.Identity;
         var name = identity.Name;
         if (!(name is "mscorlib" or "netstandard" or "System" ||
@@ -114,6 +166,23 @@ internal static class CheckedCodeRules
 
     /// <summary>Whether <paramref name="symbol"/> is declared in .NET (see <see cref="IsFrameworkAssembly"/>).</summary>
     internal static bool IsFramework(ISymbol symbol) => IsFrameworkAssembly(symbol.OriginalDefinition.ContainingAssembly);
+
+    /// <summary>
+    /// The name of the definition of <paramref name="symbol"/>, as <c>OriginalDefinition.ToDisplayString()</c> gives it
+    /// (<c>System.Collections.Immutable.ImmutableArray&lt;T&gt;</c>), when it is declared in .NET (<see cref="IsFramework"/>);
+    /// the empty string for a symbol of any other assembly, or for none (#250). The prover gives a framework type or member
+    /// its meaning by this name, so a type of the same name declared anywhere else (in source, or in a library that puts
+    /// it in a <c>System</c> namespace) must never match it.
+    /// </summary>
+    internal static string FrameworkName(ISymbol? symbol) =>
+        symbol is not null && IsFramework(symbol) ? symbol.OriginalDefinition.ToDisplayString() : string.Empty;
+
+    /// <summary>
+    /// The namespace of <paramref name="symbol"/> when it is declared in .NET (<see cref="IsFramework"/>), else the empty
+    /// string: a namespace says nothing of who wrote a type, only its assembly does (#250).
+    /// </summary>
+    internal static string FrameworkNamespace(ISymbol? symbol) =>
+        symbol is not null && IsFramework(symbol) ? symbol.ContainingNamespace?.ToDisplayString() ?? string.Empty : string.Empty;
 
     /// <summary>
     /// Whether <paramref name="assembly"/> is the <c>Verifiable.Contracts</c> assembly this compilation uses: the one that
@@ -521,7 +590,7 @@ internal static class CheckedCodeRules
 
         // IEquatable<T>.Equals when the type implements it, else the Equals(object) override.
         if (valueType.AllInterfaces.FirstOrDefault(i =>
-                i.OriginalDefinition.ToDisplayString() == "System.IEquatable<T>" &&
+                FrameworkName(i) == "System.IEquatable<T>" &&
                 SymbolEqualityComparer.Default.Equals(i.TypeArguments[0], valueType)) is { } equatable &&
             equatable.GetMembers("Equals").FirstOrDefault() is { } interfaceEquals &&
             valueType.FindImplementationForInterfaceMember(interfaceEquals) is IMethodSymbol implementation)
@@ -570,7 +639,7 @@ internal static class CheckedCodeRules
                     return false;
                 }
 
-                if (named.IsTupleType || named.OriginalDefinition.ToDisplayString() is "System.Collections.Generic.KeyValuePair<TKey, TValue>" or "System.Tuple")
+                if (named.IsTupleType || FrameworkName(named) is "System.Collections.Generic.KeyValuePair<TKey, TValue>" or "System.Tuple")
                 {
                     foreach (var argument in named.TypeArguments)
                     {
@@ -618,31 +687,38 @@ internal static class CheckedCodeRules
     {
         var ids = ImmutableHashSet.CreateBuilder<string>(StringComparer.Ordinal);
         var checkedBuild = false;
+        var distrusted = false;
+        var handWritten = false;
         foreach (var attribute in assembly.GetAttributes())
         {
             if (attribute.AttributeClass?.ToDisplayString() != "Verifiable.Contracts.VerifiableContractMetadataAttribute" ||
-                attribute.ConstructorArguments.Length < 3 ||
-                attribute.ConstructorArguments[0].Value is not string id ||
+                attribute.ConstructorArguments.Length < 3)
+            {
+                continue;
+            }
+
+            if (attribute.ConstructorArguments[1].Value is CheckedBuildKind)
+            {
+                ReadCheckedBuildEntry(attribute.ConstructorArguments[0].Value as string, attribute.ConstructorArguments[2].Value as string,
+                    assembly.Name, ref checkedBuild, ref distrusted, ref handWritten);
+                continue;
+            }
+
+            if (attribute.ConstructorArguments[0].Value is not string id ||
                 attribute.ConstructorArguments[1].Value is not string entryKind ||
                 attribute.ConstructorArguments[2].Value is not string value)
             {
                 continue;
             }
 
-            if (entryKind == CheckedBuildKind)
-            {
-                checkedBuild |= id == assembly.Name && value == CheckedBuildFormat;
-            }
-            else if (value != "true")
-            {
-                continue;
-            }
-            else if (entryKind == kind)
+            if (value == "true" && entryKind == kind)
             {
                 ids.Add(id);
             }
         }
 
-        return kind == CheckedKind && !checkedBuild ? ImmutableHashSet<string>.Empty : ids.ToImmutable();
+        // Checked entries need a checked build and no withheld entry beside it; a build that says it holds metadata
+        // written by hand (a file posing as a generator's, #250) records nothing believable at all.
+        return handWritten || kind == CheckedKind && (!checkedBuild || distrusted) ? ImmutableHashSet<string>.Empty : ids.ToImmutable();
     }
 }

@@ -120,7 +120,7 @@ internal sealed partial class CfgSsaLowerer
 
         if (IsDefaultOperand(bin.LeftOperand) != IsDefaultOperand(bin.RightOperand) &&
             UnwrapNullable(lhs.Type) is INamedTypeSymbol { OriginalDefinition: { } arrDef } arrType &&
-            arrDef.ToDisplayString() == "System.Collections.Immutable.ImmutableArray<T>" &&
+            Verifiable.Shared.CheckedCodeRules.FrameworkName(arrDef) == "System.Collections.Immutable.ImmutableArray<T>" &&
             _types.TryGetSequenceInfo(arrType, out _, out var seqId, out _, out _) &&
             !_types.TryGetNullableInfo(lhs.Type, out _, out _, out _) && !_types.TryGetNullableInfo(rhs.Type, out _, out _, out _))
         {

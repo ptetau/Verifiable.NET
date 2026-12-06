@@ -714,7 +714,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
                     _ => null
                 };
                 if (memberType is INamedTypeSymbol { IsGenericType: true } named &&
-                    named.OriginalDefinition.ToDisplayString() == "System.Collections.Immutable.ImmutableArray<T>" &&
+                    Verifiable.Shared.CheckedCodeRules.FrameworkName(named) == "System.Collections.Immutable.ImmutableArray<T>" &&
                     HasNonDefaultAttribute(member))
                 {
                     return true;
@@ -729,7 +729,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
                     if (string.Equals(p.Name, memberName, StringComparison.OrdinalIgnoreCase) &&
                         HasNonDefaultAttribute(p) &&
                         p.Type is INamedTypeSymbol { IsGenericType: true } pt &&
-                        pt.OriginalDefinition.ToDisplayString() == "System.Collections.Immutable.ImmutableArray<T>")
+                        Verifiable.Shared.CheckedCodeRules.FrameworkName(pt) == "System.Collections.Immutable.ImmutableArray<T>")
                     {
                         return true;
                     }
@@ -976,6 +976,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
             return true;
         }
 
+        // By name, as the compiler recognizes this attribute (#250): it gives a type of this name the same meaning wherever it is declared.
         return compilation.Assembly.GetAttributes().Any(a =>
             a.AttributeClass?.ToDisplayString() == "System.Runtime.CompilerServices.InternalsVisibleToAttribute");
     }

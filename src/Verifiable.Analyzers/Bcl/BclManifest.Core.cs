@@ -125,7 +125,7 @@ internal static partial class BclManifest
         E("M:System.Guid.Equals(System.Guid)", BclModel.StructEquality),
         E("M:System.Guid.op_Equality(System.Guid,System.Guid)", BclModel.StructEquality),
         E("M:System.Guid.op_Inequality(System.Guid,System.Guid)", BclModel.StructEquality),
-        E("M:System.IEquatable`1.Equals(`0)", BclModel.StructEquality),
+        E("M:System.IEquatable`1.Equals(`0)", BclModel.StructEquality, gate: BclTrust.TypeParameterReceiverGate),
         E("M:System.Collections.Generic.EqualityComparer`1.Equals(`0,`0)", BclModel.DefaultEquality, gate: "the receiver must be EqualityComparer<T>.Default itself"),
         E("M:System.ValueType.Equals(System.Object)", BclModel.StructEquality, gate: "the receiver must be a value of a struct type (the lowerer follows its structural equality, or refuses it)"),
         E("M:System.TimeOnly.op_Equality(System.TimeOnly,System.TimeOnly)", BclModel.StructEquality),

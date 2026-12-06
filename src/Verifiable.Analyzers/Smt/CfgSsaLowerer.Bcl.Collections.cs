@@ -41,7 +41,7 @@ internal sealed partial class CfgSsaLowerer
         result = default!;
         var method = inv.TargetMethod;
         if (inv.Arguments.Length == 0 &&
-            method.ContainingType?.OriginalDefinition.ToDisplayString() is "System.Collections.Immutable.ImmutableDictionary" or "System.Collections.Immutable.ImmutableHashSet")
+            Verifiable.Shared.CheckedCodeRules.FrameworkName(method.ContainingType?.OriginalDefinition) is "System.Collections.Immutable.ImmutableDictionary" or "System.Collections.Immutable.ImmutableHashSet")
         {
             // Create() returns the type's Empty instance (the same object, so the same identity).
             result = new SmtTypedTerm(_types.GetDefaultTerm(method.ReturnType), method.ReturnType);
@@ -114,7 +114,7 @@ internal sealed partial class CfgSsaLowerer
     private bool TryLowerUnlistedLinqOperator(IInvocationOperation inv)
     {
         var method = inv.TargetMethod;
-        if (method.ContainingType?.OriginalDefinition.ToDisplayString() is "System.Linq.Enumerable" or "System.Linq.ImmutableArrayExtensions" &&
+        if (Verifiable.Shared.CheckedCodeRules.FrameworkName(method.ContainingType?.OriginalDefinition) is "System.Linq.Enumerable" or "System.Linq.ImmutableArrayExtensions" &&
             method.Name is "Where" or "Select" or "GroupBy")
         {
             ThrowIntermediateLinqOperator(inv);

@@ -57,7 +57,7 @@ internal static class VerifiableSymbolHelpers
     public static bool IsImmutableArrayType(ITypeSymbol? type) =>
         type is INamedTypeSymbol named &&
         named.IsGenericType &&
-        named.OriginalDefinition.ToDisplayString() == "System.Collections.Immutable.ImmutableArray<T>";
+        Verifiable.Shared.CheckedCodeRules.FrameworkName(named.OriginalDefinition) == "System.Collections.Immutable.ImmutableArray<T>";
 
     public static bool IsNonDefaultParameter(IParameterSymbol param, bool globalNonDefault) =>
         IsImmutableArrayType(param.Type) && (globalNonDefault || HasAttribute(param, NonDefaultAttr));
@@ -231,6 +231,7 @@ internal static class VerifiableSymbolHelpers
             return false;
         }
 
+        // By name, as the compiler recognizes this attribute (#250): it gives a type of this name the same meaning wherever it is declared.
         return !strippedAtRunTime || method.GetAttributes().Any(a =>
             a.AttributeClass?.ToDisplayString() == "System.Diagnostics.ConditionalAttribute" &&
             a.ConstructorArguments.Length == 1 && a.ConstructorArguments[0].Value is "VERIFIABLE_SPEC");
@@ -439,6 +440,8 @@ internal static class VerifiableSymbolHelpers
 
         if (type is INamedTypeSymbol named)
         {
+            // By name, not by assembly (#250): this list refuses what it matches, so a type of another assembly that has one of
+            // these names is refused too, which is only stricter; .NET's own types are matched either way.
             var full = named.OriginalDefinition.ToDisplayString();
             if (full is
                 "System.Collections.Generic.List<T>" or
@@ -494,6 +497,8 @@ internal static class VerifiableSymbolHelpers
 
         if (type is INamedTypeSymbol named)
         {
+            // By name, not by assembly (#250): this list refuses what it matches, so a type of another assembly that has one of
+            // these names is refused too, which is only stricter; .NET's own types are matched either way.
             var ns = named.ContainingNamespace?.ToDisplayString() ?? string.Empty;
             var full = named.OriginalDefinition.ToDisplayString();
             if (full is "System.Lazy<T>" or "System.Lazy<T, TMetadata>" ||
@@ -716,7 +721,7 @@ internal static class VerifiableSymbolHelpers
     private static bool IsFrameworkConstruction(ITypeSymbol type, IMethodSymbol? ctor, out Bcl.BclEntry? entry)
     {
         entry = null;
-        if (!IsFrameworkNamespace(type) || !type.OriginalDefinition.DeclaringSyntaxReferences.IsDefaultOrEmpty)
+        if (!IsFrameworkType(type) || !type.OriginalDefinition.DeclaringSyntaxReferences.IsDefaultOrEmpty)
         {
             return false;
         }
@@ -735,7 +740,7 @@ internal static class VerifiableSymbolHelpers
     /// <summary><c>new ValueTuple&lt;T1, ..., Tn&gt;(item1, ..., itemn)</c> with up to seven items: it stores each argument in its field.</summary>
     public static bool IsModelledTupleConstructor(ITypeSymbol type, IMethodSymbol ctor) =>
         type is INamedTypeSymbol { IsTupleType: true } tuple &&
-        tuple.ContainingNamespace?.ToDisplayString() == "System" && tuple.Name == "ValueTuple" &&
+        Verifiable.Shared.CheckedCodeRules.FrameworkNamespace(tuple) == "System" && tuple.Name == "ValueTuple" &&
         tuple.TupleElements.Length == ctor.Parameters.Length && ctor.Parameters.Length <= 7 &&
         ctor.Parameters.Select((p, i) => p.Name == "item" + (i + 1) && tuple.TupleElements[i].CorrespondingTupleField?.Name == "Item" + (i + 1)).All(ok => ok);
 
@@ -750,13 +755,13 @@ internal static class VerifiableSymbolHelpers
     };
 
     /// <summary>
-    /// Whether <paramref name="method"/> is a framework member (declared in metadata in a <c>System</c> or
-    /// <c>Microsoft</c> namespace) that the prover has no model for, so that a call would otherwise be an unchecked fresh
+    /// Whether <paramref name="method"/> is a framework member (declared in metadata by an assembly of .NET, see
+    /// <see cref="IsFrameworkType"/>) that the prover has no model for, so that a call would otherwise be an unchecked fresh
     /// value (#131): not <c>[PureAxiom]</c> and not on the list of total members.
     /// </summary>
     public static bool IsUnmodelledFrameworkMember(IMethodSymbol method) =>
         method.DeclaringSyntaxReferences.Length == 0 &&
-        method.ContainingType is { } containing && IsFrameworkNamespace(containing) &&
+        method.ContainingType is { } containing && IsFrameworkType(containing) &&
         !HasAttribute(method, PureAxiomAttr) &&
         !TotalUnmodelledFrameworkMembers.Contains(method.OriginalDefinition.GetDocumentationCommentId() ?? string.Empty);
 
@@ -831,8 +836,8 @@ internal static class VerifiableSymbolHelpers
                Bcl.BclTrust.IsTrusted(method, inSpecification ? Bcl.BclUse.Spec : Bcl.BclUse.Code, site);
     }
 
-    /// <summary>Whether <paramref name="type"/> is declared in a <c>System</c> or <c>Microsoft</c> namespace.</summary>
-    public static bool IsFrameworkNamespace(ITypeSymbol type) => Bcl.BclTrust.IsFrameworkNamespace(type);
+    /// <summary>Whether <paramref name="type"/> is declared in .NET, by its assembly's identity (see <see cref="Bcl.BclTrust.IsFrameworkType"/>).</summary>
+    public static bool IsFrameworkType(ITypeSymbol type) => Bcl.BclTrust.IsFrameworkType(type);
 
     /// <summary>
     /// Whether <paramref name="method"/> is declared <c>extern</c> (a <c>[DllImport]</c> P/Invoke, an <c>InternalCall</c>):
@@ -842,6 +847,8 @@ internal static class VerifiableSymbolHelpers
 
     public static bool IsNondeterministicMember(ISymbol symbol, out string display)
     {
+        // By name, not by assembly (#250): this list refuses what it matches, so a type of another assembly that has one of
+        // these names is refused too, which is only stricter; .NET's own types are matched either way.
         var containing = symbol.ContainingType?.OriginalDefinition.ToDisplayString() ?? string.Empty;
         var name = symbol.Name;
 

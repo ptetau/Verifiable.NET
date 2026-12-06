@@ -223,7 +223,7 @@ internal static class BclRegistry
     /// <summary>The documentation ID of the <c>==</c>, <c>!=</c>, <c>&lt;</c>... operator method of <c>Guid</c> or <c>TimeOnly</c> (the structs the model compares as values), or null.</summary>
     internal static string? StructOperatorDocId(ITypeSymbol? type, BinaryOperatorKind kind)
     {
-        var t = type?.OriginalDefinition.ToDisplayString() is "System.Guid" or "System.TimeOnly" ? type.OriginalDefinition.ToDisplayString() : null;
+        var t = Verifiable.Shared.CheckedCodeRules.FrameworkName(type) is ("System.Guid" or "System.TimeOnly") and var name0 ? name0 : null;
         var name = kind switch
         {
             BinaryOperatorKind.Equals => "op_Equality",
@@ -388,7 +388,7 @@ internal sealed partial class CfgSsaLowerer
         var containing = method.ContainingType;
         var site = new BclSite { Invocation = inv, Arguments = argValues, Gamma = gamma, Location = loc, EmitObligations = emitObligations };
         if (method.IsStatic && method.Name == "DivRem" &&
-            (containing?.ToDisplayString() == "System.Math" || containing?.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64) &&
+            (Verifiable.Shared.CheckedCodeRules.FrameworkName(containing) == "System.Math" || containing?.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64) &&
             TryLowerDivRem(inv, argValues, gamma, loc, emitObligations, null, out result))
         {
             return true;
@@ -401,7 +401,7 @@ internal sealed partial class CfgSsaLowerer
 
         if (containing?.SpecialType is SpecialType.System_Decimal or SpecialType.System_Int32 or SpecialType.System_Int64 or
                 SpecialType.System_UInt32 or SpecialType.System_UInt64 ||
-            containing?.ToDisplayString() == "System.Math")
+            Verifiable.Shared.CheckedCodeRules.FrameworkName(containing) == "System.Math")
         {
             return TryLowerMathWidthIntrinsic(method, argValues, gamma, loc, emitObligations, out result) ||
                    LowerNumericAbsCore(site, out result) || LowerNumericMinMaxCore(site, out result);
@@ -1185,7 +1185,7 @@ internal sealed partial class CfgSsaLowerer
             entry = byCtor;
         }
         else if ((ctor is null || (ctor.IsImplicitlyDeclared && ctor.Parameters.Length == 0)) &&
-                 objCreate.Type is INamedTypeSymbol { IsValueType: true } valueType && VerifiableSymbolHelpers.IsFrameworkNamespace(valueType) &&
+                 objCreate.Type is INamedTypeSymbol { IsValueType: true } valueType && VerifiableSymbolHelpers.IsFrameworkType(valueType) &&
                  BclManifest.KeyOfDefaultConstruction(valueType) is { } defaultKey && BclManifest.TryGet(defaultKey, out var byType))
         {
             entry = byType;

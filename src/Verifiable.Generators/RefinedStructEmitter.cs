@@ -288,7 +288,7 @@ internal static class RefinedStructEmitter
             SpecialType.System_Decimal or
             SpecialType.System_Single or
             SpecialType.System_Double ||
-        type.ToDisplayString() == "System.Guid";
+        Verifiable.Shared.CheckedCodeRules.FrameworkName(type) == "System.Guid";
 
     private static void EmitJsonConverter(
         StringBuilder sb,

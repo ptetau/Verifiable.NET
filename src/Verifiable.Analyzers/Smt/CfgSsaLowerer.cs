@@ -2052,7 +2052,8 @@ internal sealed partial class CfgSsaLowerer
         // overflow check holds. The value is real only where it is read, so the range is assumed under the path
         // condition (#149): `int.Abs(x)` read where x != int.MinValue says nothing about other paths.
         if (op is IPropertyReferenceOperation or IFieldReferenceOperation or IInvocationOperation or IArrayElementReferenceOperation &&
-            op is not IInvocationOperation { TargetMethod.ContainingType: { Name: "Math", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } } &&
+            !(op is IInvocationOperation { TargetMethod.ContainingType: { Name: "Math", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } math } &&
+              Verifiable.Shared.CheckedCodeRules.IsFramework(math)) &&
             !(op is IInvocationOperation { TargetMethod: { IsStatic: true, ContainingType.SpecialType: SpecialType.System_Int32 or SpecialType.System_Int64 or
                 SpecialType.System_UInt32 or SpecialType.System_UInt64 or SpecialType.System_Int16 or SpecialType.System_UInt16 or
                 SpecialType.System_SByte or SpecialType.System_Byte or SpecialType.System_Decimal } }) &&
@@ -3942,7 +3943,7 @@ internal sealed partial class CfgSsaLowerer
         var isForeign = objCreate.Constructor is { } fc && CrossAssemblyContractCache.IsForeign(_compilation, fc) &&
             !VerifiableSymbolHelpers.IsConstrainedStruct(targetType) &&
             !VerifiableSymbolHelpers.IsModelledTupleConstructor(targetType, fc) &&
-            targetType.ContainingNamespace?.ToDisplayString() != "Verifiable.Contracts";
+            !Verifiable.Shared.CheckedCodeRules.IsContractsAssembly(_compilation, targetType.OriginalDefinition.ContainingAssembly);
         // The value of each slot, keyed by its accessor (#249: two slots may share a member name).
         var argMap = ctorFields ?? new Dictionary<string, SmtTypedTerm>(StringComparer.Ordinal);
         // With an explicit constructor body, LowerSourceConstructor has already bound the fields (and checked the
@@ -4348,7 +4349,7 @@ internal sealed partial class CfgSsaLowerer
         }
         if (recvTerm is not null) ThrowIfOpenSequence(recvTerm.Type, $"'{inv.Syntax}'");
         // A comparer of the caller's choosing decides which keys are equal; the model only knows the default (#152).
-        if (containing?.ContainingNamespace?.ToDisplayString() is "System.Collections.Immutable" or "System.Linq" &&
+        if (Verifiable.Shared.CheckedCodeRules.FrameworkNamespace(containing) is "System.Collections.Immutable" or "System.Linq" &&
             method.Parameters.Any(p => p.Type.OriginalDefinition.ToDisplayString() is
                 "System.Collections.Generic.IEqualityComparer<T>" or "System.Collections.Generic.IComparer<T>"))
         {
@@ -4460,7 +4461,7 @@ internal sealed partial class CfgSsaLowerer
         // call such as Max(1, Max(2, Max(3, ...))) doubled the formula at every level: 60 levels ran out of memory. A long
         // argument is named once (a define-fun, which Z3 expands as it reads), and the formula stays linear.
         if (method.IsStatic && method.Name is "Abs" or "Max" or "Min" or "Clamp" or "Sign" &&
-            (containing?.ToDisplayString() is "System.Math" or "System.MathF" || containing?.SpecialType is
+            (Verifiable.Shared.CheckedCodeRules.FrameworkName(containing) is "System.Math" or "System.MathF" || containing?.SpecialType is
                 SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_UInt32 or SpecialType.System_UInt64 or
                 SpecialType.System_Int16 or SpecialType.System_SByte or SpecialType.System_Byte or SpecialType.System_UInt16 or
                 SpecialType.System_Decimal or SpecialType.System_Double or SpecialType.System_Single))
@@ -4641,6 +4642,7 @@ internal sealed partial class CfgSsaLowerer
     {
         for (var cur = method.OriginalDefinition; cur is not null; cur = cur.OverriddenMethod?.OriginalDefinition)
         {
+            // By name, as the compiler recognizes this attribute (#250): it gives a type of this name the same meaning wherever it is declared.
             if (cur.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.Diagnostics.ConditionalAttribute"))
             {
                 return true;
@@ -5051,7 +5053,7 @@ internal sealed partial class CfgSsaLowerer
         {
             if (cur is IArgumentOperation arg && arg.Parent is IInvocationOperation inv)
             {
-                var orig = inv.TargetMethod.ContainingType?.OriginalDefinition.ToDisplayString();
+                var orig = Verifiable.Shared.CheckedCodeRules.FrameworkName(inv.TargetMethod.ContainingType);
                 if (orig is "System.Linq.Enumerable" or "System.Linq.ImmutableArrayExtensions")
                 {
                     return true;
@@ -6211,6 +6213,7 @@ internal sealed partial class CfgSsaLowerer
             return false;
         }
 
+        // By name (#250): a match only gives up the closed set of values, which is stricter.
         if (nt.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.FlagsAttribute"))
         {
             return false;
@@ -6342,7 +6345,7 @@ internal sealed partial class CfgSsaLowerer
     {
         result = default!;
         var method = inv.TargetMethod;
-        if (method.ContainingType?.OriginalDefinition.ToDisplayString() != "System.Text.RegularExpressions.Regex" ||
+        if (Verifiable.Shared.CheckedCodeRules.FrameworkName(method.ContainingType?.OriginalDefinition) != "System.Text.RegularExpressions.Regex" ||
             method.Name != "IsMatch")
         {
             return false;
@@ -6457,7 +6460,7 @@ internal sealed partial class CfgSsaLowerer
                 var model = _compilation.GetSemanticModel(syn.SyntaxTree);
                 if (syn is VariableDeclaratorSyntax { Initializer.Value: { } initExpr } &&
                     model.GetOperation(initExpr) is IObjectCreationOperation obj &&
-                    obj.Type?.OriginalDefinition.ToDisplayString() == "System.Text.RegularExpressions.Regex" &&
+                    Verifiable.Shared.CheckedCodeRules.FrameworkName(obj.Type?.OriginalDefinition) == "System.Text.RegularExpressions.Regex" &&
                     obj.Arguments.Length is 1 or 2)
                 {
                     var pat = ExtractConstantStringArg(ArgumentFor(obj.Arguments, 0).Value);

@@ -100,8 +100,8 @@ internal static class RuleCatalog
             "Remove the setting the message names. Use [Unverifiable] to leave code out of verification on purpose. A project that must weaken a check for a while (during a migration, say) sets <VerifiableAllowWeakenedProofs>true</VerifiableAllowWeakenedProofs>, which makes VER107 a warning that still lists every weakening.",
             null, null),
         ["VER108"] = new(
-            "Other assemblies believe a library's [VerifiableContractMetadata] entries: its contracts, and which members its build checked. Only the Verifiable generators write them; one written in source could say anything, so it is refused, and a build with one records none of its members as checked.",
-            "Remove the attribute. The generators write the entries from the code's own Spec.Requires and Spec.Ensures.",
+            "Other assemblies believe a library's [VerifiableContractMetadata] entries: its contracts, and which members its build checked. Only the Verifiable generators write them; one written in source, or a file in source at a generator's output path posing as generated code, could say anything, so it is refused, and a build with one records none of its members as checked and tells other assemblies to believe none of its entries.",
+            "Remove the attribute, or move or rename the file. The generators write the entries from the code's own Spec.Requires and Spec.Ensures.",
             null, null),
         ["VER112"] = new(
             "A migration must give every valid old value a new value, or some old records would be lost; the prover can only show that for a static, verified mapping that always returns and assumes nothing but the old types' rules. A precondition would be assumed, so old values outside it would have no proved mapping.",

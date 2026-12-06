@@ -198,6 +198,13 @@ public class BclTrustTests
             LanguageVersion.Preview
         },
         {
+            // #250: through the interface, the Equals of any type that implements it.
+            "M:System.IEquatable`1.Equals(`0)",
+            Verified("""internal static bool M<TKey>(TKey x) where TKey : struct, IEquatable<TKey> { Spec.Ensures<bool>(r => r == x.Equals(x), "the same call"); return x.Equals(x); }"""),
+            Verified("""public static bool M(IEquatable<int> e) => e.Equals(1);"""),
+            LanguageVersion.Preview
+        },
+        {
             "M:System.Linq.Enumerable.GroupBy``2(System.Collections.Generic.IEnumerable{``0},System.Func{``0,``1})",
             Verified("""public static bool M(ImmutableArray<int> xs) { Spec.Requires(!xs.IsDefault && xs.Length == 2 && xs[0] == xs[1], "a pair"); Spec.Ensures<bool>(r => r, "a duplicate"); return xs.GroupBy(x => x).Any(g => g.Count() > 1); }"""),
             Verified("""public static int M(ImmutableArray<int> xs) => xs.GroupBy(x => x).Count();"""),

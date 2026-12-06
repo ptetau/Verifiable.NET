@@ -465,6 +465,8 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
         }
 
         if (type is null) return false;
+        // By name, not by assembly (#250): this list refuses what it matches, so a type of another assembly that has one of
+        // these names is refused too, which is only stricter; .NET's own types are matched either way.
         return type.ToDisplayString() is "System.Numerics.BigInteger";
     }
 
@@ -996,6 +998,8 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
 
     private static bool IsTaskLike(ITypeSymbol type)
     {
+        // By name, not by assembly (#250): this list refuses what it matches, so a type of another assembly that has one of
+        // these names is refused too, which is only stricter; .NET's own types are matched either way.
         var full = type.OriginalDefinition.ToDisplayString();
         return full is
             "System.Threading.Tasks.Task" or
@@ -1006,6 +1010,8 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
 
     internal static bool IsNondeterministicType(ITypeSymbol type)
     {
+        // By name, not by assembly (#250): this list refuses what it matches, so a type of another assembly that has one of
+        // these names is refused too, which is only stricter; .NET's own types are matched either way.
         var full = type.OriginalDefinition.ToDisplayString();
         return full is
             "System.Random" or
@@ -1016,6 +1022,8 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
 
     private static bool IsReflectionSymbol(ISymbol symbol)
     {
+        // By name, not by assembly (#250): this list refuses what it matches, so a type of another assembly that has one of
+        // these names is refused too, which is only stricter; .NET's own types are matched either way.
         var ns = symbol.ContainingNamespace?.ToDisplayString() ?? string.Empty;
         return ns == "System.Reflection" || ns.StartsWith("System.Reflection.", StringComparison.Ordinal);
     }
@@ -1165,7 +1173,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
         if (op is IConversionOperation { Conversion.IsUserDefined: false, OperatorMethod: null, Type: { } spanTarget, Operand.Type: { } spanSource } &&
             Smt.SmtTypeSystem.IsSpanOrMemory(spanTarget) && !SymbolEqualityComparer.Default.Equals(spanSource, spanTarget) &&
             !(spanSource.SpecialType == SpecialType.System_String && Smt.SmtTypeSystem.IsCharSpanOrMemory(spanTarget) &&
-              spanTarget.OriginalDefinition.ToDisplayString() == "System.ReadOnlySpan<T>"))
+              Verifiable.Shared.CheckedCodeRules.FrameworkName(spanTarget) == "System.ReadOnlySpan<T>"))
         {
             context.ReportDiagnostic(VerifiableDescriptors.CreateScoped(
                 VerifiableDescriptors.UnverifiedCallOrDynamic,

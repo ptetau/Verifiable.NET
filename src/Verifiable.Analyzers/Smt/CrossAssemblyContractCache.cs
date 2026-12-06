@@ -498,10 +498,22 @@ internal sealed class CrossAssemblyContractCache
         var ambiguous = new List<(string Id, List<ISymbol> Members)>();
         var checkedMembers = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
         var checkedBuild = false;
+        var checkedBuildDistrusted = false;
+        var checkedBuildHandWritten = false;
         Dictionary<string, List<ISymbol>>? idIndex = null;
 
         foreach (var attr in assembly.GetAttributes())
         {
+            // Every CheckedBuild entry counts, however it is written: one that is not exactly this assembly's own, of
+            // this format (a withheld one, #250), makes it no checked build.
+            if (attr.AttributeClass?.ToDisplayString() == ContractMetadataAttrName && attr.ConstructorArguments.Length >= 3 &&
+                attr.ConstructorArguments[1].Value is Verifiable.Shared.CheckedCodeRules.CheckedBuildKind)
+            {
+                Verifiable.Shared.CheckedCodeRules.ReadCheckedBuildEntry(attr.ConstructorArguments[0].Value as string,
+                    attr.ConstructorArguments[2].Value as string, assembly.Name, ref checkedBuild, ref checkedBuildDistrusted, ref checkedBuildHandWritten);
+                continue;
+            }
+
             if (attr.AttributeClass?.ToDisplayString() != ContractMetadataAttrName ||
                 attr.ConstructorArguments.Length < 3 ||
                 attr.ConstructorArguments[0].Value is not string memberId ||
@@ -516,14 +528,6 @@ internal sealed class CrossAssemblyContractCache
             string? desc = attr.ConstructorArguments.Length >= 4
                 ? attr.ConstructorArguments[3].Value as string
                 : null;
-
-            // The build ran the Verifiable analyzers at full strength, so its Checked entries mean what they say (#250):
-            // only when it checked by this Verifiable's rules (the same format), since what "checked" covers changes.
-            if (kind == Verifiable.Shared.CheckedCodeRules.CheckedBuildKind)
-            {
-                checkedBuild |= memberId == assembly.Name && expr == Verifiable.Shared.CheckedCodeRules.CheckedBuildFormat;
-                continue;
-            }
 
             // The ID is looked up in the assembly that carries the metadata, not in this compilation, where it may
             // name another symbol first (a type of the same name here) or nothing (a reference under an extern alias),
@@ -724,7 +728,10 @@ internal sealed class CrossAssemblyContractCache
             }
         }
 
-        if (!checkedBuild)
+        // The build ran the Verifiable analyzers at full strength, so its Checked entries mean what they say (#250):
+        // only when it checked by this Verifiable's rules (the same format), since what "checked" covers changes, and
+        // when it carries no other CheckedBuild entry (VerifiedBuildGenerator writes a withheld one when it is not).
+        if (!checkedBuild || checkedBuildDistrusted)
         {
             checkedMembers.Clear();
         }

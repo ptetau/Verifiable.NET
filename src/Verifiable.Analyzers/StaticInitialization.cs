@@ -94,7 +94,7 @@ internal static class StaticInitialization
     /// initialization may run it, and only when the regex model can then read its constants.
     /// </summary>
     private static bool IsConstantRegex(IObjectCreationOperation creation) =>
-        creation.Type?.OriginalDefinition.ToDisplayString() == "System.Text.RegularExpressions.Regex" &&
+        Verifiable.Shared.CheckedCodeRules.FrameworkName(creation.Type?.OriginalDefinition) == "System.Text.RegularExpressions.Regex" &&
         creation.Arguments.Length is 1 or 2 && creation.Arguments.All(a => a.Value.ConstantValue.HasValue) &&
         creation.Arguments[0].Value.ConstantValue.Value is string;
 }

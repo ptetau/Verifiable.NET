@@ -1043,6 +1043,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
         return false;
     }
 
+    // By name, as the compiler recognizes this attribute (#250): it gives a type of this name the same meaning wherever it is declared.
     private static bool HasInternalsVisibleTo(IAssemblySymbol assembly) =>
         assembly.GetAttributes().Any(a =>
             a.AttributeClass?.ToDisplayString() == "System.Runtime.CompilerServices.InternalsVisibleToAttribute");

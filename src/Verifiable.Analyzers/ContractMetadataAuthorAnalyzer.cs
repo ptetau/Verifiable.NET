@@ -10,6 +10,9 @@ namespace Verifiable.Analyzers;
 /// or give it a contract it does not keep. Without the analyzers nothing reports it, and the generators then record
 /// nothing as checked and leave out the <c>CheckedBuild</c> entry (<c>VerifiedBuildGenerator</c>); a build that writes
 /// every entry by hand and leaves the analyzers out is a trust boundary (docs/trusted-core.md).
+/// An attribute in a file at a Verifiable generator's output path with a valid stamp is not reported here: the
+/// analyzers see generated files too and cannot tell such a file from one a generator wrote. A file written by hand
+/// there is <c>VerifiedBuildGenerator</c>'s to report (also <c>VER108</c>), since a generator sees only the source.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ContractMetadataAuthorAnalyzer : DiagnosticAnalyzer

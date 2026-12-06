@@ -140,6 +140,8 @@ internal sealed partial class CfgSsaLowerer
         if (block.ConditionalSuccessor is not null ||
             block.FallThroughSuccessor is not { Semantics: ControlFlowBranchSemantics.Throw } ||
             block.BranchValue is not IObjectCreationOperation { IsImplicit: true } created ||
+            // By name, not by assembly: the compiler throws the type of this name it finds, a polyfill in source included,
+            // and this obligation must be emitted for every such throw (a match here only adds an obligation).
             created.Type?.ToDisplayString() != "System.Runtime.CompilerServices.SwitchExpressionException")
         {
             return false;

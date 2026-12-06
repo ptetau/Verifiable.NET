@@ -43,7 +43,7 @@ Each type gets one entry for its static initialization (its static constructor a
 
 A `CompilerWritten` entry marks each member the compiler wrote (an auto-property's or positional record property's accessor, a record's synthesized members), decided from the source. A caller uses it to treat the member as the language defines it (a stored property, a record's equality), never `[CompilerGenerated]`, which anyone can write.
 
-The `Checked` entries count only in an assembly that also carries a `CheckedBuild` entry. `VerifiedBuildGenerator`, which ships in the Verifiable analyzers' own assembly, writes it only for a build that checks everything at full strength. So it is missing when:
+The `Checked` entries count only in an assembly that also carries a `CheckedBuild` entry. `VerifiedBuildGenerator`, which ships in the Verifiable analyzers' own assembly, writes it only for a build that checks everything at full strength. Otherwise it writes a withheld entry in its place (`withheld:` and the reason), and a caller distrusts an assembly that carries one, even beside a positive entry. So the positive entry is missing when:
 
 - the Verifiable analyzers' assembly is not in the build (removed from `@(Analyzer)`, or a library built before this version);
 - `<RunAnalyzers>false</RunAnalyzers>`, `<RunAnalyzersDuringBuild>false</RunAnalyzersDuringBuild>`, or a design-time build (where `VerifiableIdeLiveProving=cache-only` skips proof);
@@ -52,7 +52,7 @@ The `Checked` entries count only in an assembly that also carries a `CheckedBuil
 - the assembly has a `[ModuleInitializer]` that is not `[Verifiable]`: it runs before any code of the assembly that a caller calls;
 - a property the generator decides from is hidden from it (taken out of `CompilerVisibleProperty`): `RunAnalyzers`, `RunAnalyzersDuringBuild`, `_SkipAnalyzers`, `DesignTimeBuild`, `VerifiableAllowWeakenedProofs`, `VerifiableAllowMissingZ3`, `VerifiableScope`, `VerifiableClosedEnums` or `VerifiableNonDefaultImmutableArrays`. A hidden property may have any value, so it counts as not checked;
 - an option adds an assumption about the library's callers: `<VerifiableClosedEnums>true</VerifiableClosedEnums>`, `<VerifiableNonDefaultImmutableArrays>true</VerifiableNonDefaultImmutableArrays>`, or `verifiable.non_default_immutable_arrays = true` in an `.editorconfig` for any file. The library's code is then proved only for the values it assumes, and a caller in another assembly may pass others (an unnamed enum value, a default `ImmutableArray`);
-- the source has a file at a Verifiable generator's output path (`Verifiable.Generators/Verifiable.Generators.<Generator>/...`), or a `[VerifiableContractMetadata]` attribute. Both were written by hand, since a generator never sees generated files. A stamped file at that path is left out of analysis like generated code, so its members get no `Checked` entry either. A hand-written attribute is also `VER108`, and with one the build records nothing as checked.
+- the source has a file at a Verifiable generator's output path (`Verifiable.Generators/Verifiable.Generators.<Generator>/...` or `Verifiable.Analyzers/Verifiable.Analyzers.<Generator>/...`), or a `[VerifiableContractMetadata]` attribute. Both were written by hand, since a generator never sees generated files. Both are `VER108`. A stamped file at that path is left out of analysis like generated code, so its members get no `Checked` entry either, and with either the build records nothing as checked. Its withheld entry then says so (`withheld:file-at-generator-path` or `withheld:hand-written-metadata`), and a caller believes none of its entries, `CompilerWritten` included, even if `VER108` is suppressed and the file carries a positive `CheckedBuild` entry of its own.
 
 The entry's value is the checked-build format, `1` in this version. A caller believes the entry only when the format is its own, so a library built by a Verifiable with other rules for "checked" (before or after) is refused until it is rebuilt.
 
@@ -270,6 +270,6 @@ You do not need this to use the feature. It helps when reading a library's attri
 - A property marker is a `Body` entry whose expression compiles nowhere, with `NotExported`. An older analyzer does not mistake the property for a stored field because of it.
 - Constructions are `Construct` entries; `Equality`, `Copy` and `Deconstruct` are markers on the type.
 - Code the library checked is a `Checked` entry with the expression `true`, keyed on the member (`M:...`), or on the type (`T:...`) for its static initialization.
-- The build that checked it is a `CheckedBuild` entry keyed on the assembly's name, whose expression is the checked-build format (`1`). It is raised whenever the rules for what a build checks change.
+- The build that checked it is a `CheckedBuild` entry keyed on the assembly's name, whose expression is the checked-build format (`1`). It is raised whenever the rules for what a build checks change. A build that is not checked has a `CheckedBuild` entry whose expression is `withheld:<reason>` instead.
 
 To read a project's contracts as JSON, use [`verifiable-query export`](../reference/cli.md#export).

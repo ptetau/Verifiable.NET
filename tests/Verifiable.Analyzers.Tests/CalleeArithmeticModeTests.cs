@@ -55,7 +55,11 @@ public class CalleeArithmeticModeTests
             {{body}}
             }
             """,
-            [AnalyzerTestHarness.CompileLibraryReference(library, "Lib")],
+            // Metadata written by hand stands for a build without the Verifiable analyzers' assembly, whose
+            // VerifiedBuildGenerator would add a withheld CheckedBuild entry that callers believe over it (#250).
+            [library.Contains("\"CheckedBuild\"", System.StringComparison.Ordinal)
+                ? AnalyzerTestHarness.CompileLibraryReference(library, "Lib", null, [])
+                : AnalyzerTestHarness.CompileLibraryReference(library, "Lib")],
             null,
             null,
             new VerifiableGatekeeperAnalyzer(),

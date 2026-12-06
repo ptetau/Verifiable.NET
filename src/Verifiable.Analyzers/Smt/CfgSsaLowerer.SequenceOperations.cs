@@ -280,7 +280,7 @@ internal sealed partial class CfgSsaLowerer
 
     private static bool IsLinqOperatorCall(IOperation op) =>
         op is IInvocationOperation call &&
-        call.TargetMethod.ContainingType?.OriginalDefinition.ToDisplayString() is "System.Linq.Enumerable" or "System.Linq.ImmutableArrayExtensions";
+        Verifiable.Shared.CheckedCodeRules.FrameworkName(call.TargetMethod.ContainingType?.OriginalDefinition) is "System.Linq.Enumerable" or "System.Linq.ImmutableArrayExtensions";
 
     /// <summary>
     /// The items of a query as an <c>ImmutableArray</c> or <c>ImmutableList</c>. Without a filter they are the query's items, in order.

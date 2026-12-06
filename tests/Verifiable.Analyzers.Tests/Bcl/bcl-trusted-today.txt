@@ -1547,7 +1547,7 @@ M:System.Half.op_UnaryNegation(System.Half)	accepted	modelled	same	-
 M:System.Half.op_UnaryPlus(System.Half)	accepted	modelled	same	-
 M:System.IComparable.CompareTo(System.Object)	refused:VER006	refused	same	impure
 M:System.IComparable`1.CompareTo(`0)	refused:VER006	refused	same	impure
-M:System.IEquatable`1.Equals(`0)	accepted	modelled	same	pure
+M:System.IEquatable`1.Equals(`0)	refused:VER006	refused	same	impure
 M:System.Index.#ctor	refused:VER006	refused	same	-
 M:System.Index.#ctor(System.Int32,System.Boolean)	refused:VER006	refused	same	-
 M:System.Index.Equals(System.Index)	accepted	modelled	same	pure

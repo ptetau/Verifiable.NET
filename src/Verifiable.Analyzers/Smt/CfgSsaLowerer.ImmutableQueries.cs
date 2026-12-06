@@ -44,7 +44,7 @@ internal sealed partial class CfgSsaLowerer
     {
         result = default!;
         var method = inv.TargetMethod;
-        var containing = method.ContainingType?.OriginalDefinition.ToDisplayString();
+        var containing = Verifiable.Shared.CheckedCodeRules.FrameworkName(method.ContainingType);
         if (containing is not ("System.Linq.Enumerable" or "System.Linq.ImmutableArrayExtensions"))
         {
             return false;
@@ -277,7 +277,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         if (cur is IInvocationOperation inv &&
-            inv.TargetMethod.ContainingType?.OriginalDefinition.ToDisplayString() is
+            Verifiable.Shared.CheckedCodeRules.FrameworkName(inv.TargetMethod.ContainingType) is
                 "System.Linq.Enumerable" or "System.Linq.ImmutableArrayExtensions")
         {
             var name = inv.TargetMethod.Name;
@@ -397,7 +397,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         if (cur is IInvocationOperation inv &&
-            inv.TargetMethod.ContainingType?.OriginalDefinition.ToDisplayString() == "System.Linq.Enumerable" &&
+            Verifiable.Shared.CheckedCodeRules.FrameworkName(inv.TargetMethod.ContainingType?.OriginalDefinition) == "System.Linq.Enumerable" &&
             inv.TargetMethod.Name == "GroupBy" &&
             inv.Arguments.Length == 2)
         {
@@ -587,7 +587,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         if (cur is IInvocationOperation inv &&
-            inv.TargetMethod.ContainingType?.OriginalDefinition.ToDisplayString() == "System.Linq.Enumerable" &&
+            Verifiable.Shared.CheckedCodeRules.FrameworkName(inv.TargetMethod.ContainingType?.OriginalDefinition) == "System.Linq.Enumerable" &&
             inv.TargetMethod.Name == "Count" &&
             inv.Arguments.Length == 1)
         {

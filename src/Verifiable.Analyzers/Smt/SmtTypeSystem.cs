@@ -371,10 +371,10 @@ internal sealed class SmtTypeSystem
 
         // System.Index is one Int: a value from the start is itself (0 and up), and a value from the end, ^n, is ~n (-1 and below),
         // as the struct stores it. default(Index) is 0, the start. System.Range is its two indexes.
-        if (type.OriginalDefinition.ToDisplayString() == "System.Index")
+        if (Verifiable.Shared.CheckedCodeRules.FrameworkName(type.OriginalDefinition) == "System.Index")
             return Cache(type, "Int");
 
-        if (type.OriginalDefinition.ToDisplayString() == "System.Range")
+        if (Verifiable.Shared.CheckedCodeRules.FrameworkName(type.OriginalDefinition) == "System.Range")
         {
             if (!_declaredRange)
             {
@@ -403,7 +403,8 @@ internal sealed class SmtTypeSystem
         if (WideIntegers.Is(type))
             return Cache(type, "Int");
 
-        var fullDisplay = type.OriginalDefinition.ToDisplayString();
+        // A framework type is known by its name only when .NET declares it (#250): any assembly may name a type System.Guid.
+        var fullDisplay = Verifiable.Shared.CheckedCodeRules.FrameworkName(type);
         if (fullDisplay == "System.Guid")
             return Cache(type, "Int");
 
@@ -436,7 +437,7 @@ internal sealed class SmtTypeSystem
 
         if (type is INamedTypeSymbol colNamed && colNamed.IsGenericType)
         {
-            var orig = colNamed.OriginalDefinition.ToDisplayString();
+            var orig = Verifiable.Shared.CheckedCodeRules.FrameworkName(colNamed);
             if (orig is "System.Collections.Immutable.ImmutableDictionary<TKey, TValue>" or "System.Collections.Immutable.ImmutableSortedDictionary<TKey, TValue>")
             {
                 var k = colNamed.TypeArguments[0];
@@ -521,7 +522,7 @@ internal sealed class SmtTypeSystem
         // An ImmutableStack<T> or ImmutableQueue<T> (#202): its items and their number. A stack's top is the last item, a queue's
         // front the first. It has no identity: == on it is refused (StructuralModel).
         if (type is INamedTypeSymbol sqNamed && sqNamed.IsGenericType &&
-            sqNamed.OriginalDefinition.ToDisplayString() is "System.Collections.Immutable.ImmutableStack<T>" or "System.Collections.Immutable.ImmutableQueue<T>")
+            Verifiable.Shared.CheckedCodeRules.FrameworkName(sqNamed.OriginalDefinition) is "System.Collections.Immutable.ImmutableStack<T>" or "System.Collections.Immutable.ImmutableQueue<T>")
         {
             var elem = sqNamed.TypeArguments[0];
             var eSort = GetSort(elem);
@@ -781,16 +782,16 @@ internal sealed class SmtTypeSystem
     public static bool IsCharSpanOrMemory(ITypeSymbol type) =>
         type is INamedTypeSymbol { IsGenericType: true, TypeArguments.Length: 1 } named &&
         named.TypeArguments[0].SpecialType == SpecialType.System_Char &&
-        named.OriginalDefinition.ToDisplayString() is "System.ReadOnlySpan<T>" or "System.ReadOnlyMemory<T>";
+        Verifiable.Shared.CheckedCodeRules.FrameworkName(named.OriginalDefinition) is "System.ReadOnlySpan<T>" or "System.ReadOnlyMemory<T>";
 
     /// <summary>A <c>ReadOnlySpan&lt;T&gt;</c> or <c>ReadOnlyMemory&lt;T&gt;</c>, of char or not.</summary>
     public static bool IsSpanOrMemory(ITypeSymbol type) =>
         type is INamedTypeSymbol { IsGenericType: true, TypeArguments.Length: 1 } named &&
-        named.OriginalDefinition.ToDisplayString() is "System.ReadOnlySpan<T>" or "System.ReadOnlyMemory<T>";
+        Verifiable.Shared.CheckedCodeRules.FrameworkName(named.OriginalDefinition) is "System.ReadOnlySpan<T>" or "System.ReadOnlyMemory<T>";
 
-    public static bool IsIndexType(ITypeSymbol? type) => type?.OriginalDefinition.ToDisplayString() == "System.Index";
+    public static bool IsIndexType(ITypeSymbol? type) => Verifiable.Shared.CheckedCodeRules.FrameworkName(type?.OriginalDefinition) == "System.Index";
 
-    public static bool IsRangeType(ITypeSymbol? type) => type?.OriginalDefinition.ToDisplayString() == "System.Range";
+    public static bool IsRangeType(ITypeSymbol? type) => Verifiable.Shared.CheckedCodeRules.FrameworkName(type?.OriginalDefinition) == "System.Range";
 
     public bool TryGetSequenceInfo(ITypeSymbol type, out string sortName, out int id, out ITypeSymbol? elemType) =>
         TryGetSequenceInfo(type, out sortName, out id, out elemType, out _);

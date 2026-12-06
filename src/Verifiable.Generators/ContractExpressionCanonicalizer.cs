@@ -145,7 +145,7 @@ internal sealed class ContractExpressionCanonicalizer : CSharpSyntaxRewriter
         // into static global::System.Text.RegularExpressions.Regex.IsMatch(input, pattern, options)
         if (symbol.Name == "IsMatch" &&
             !symbol.IsStatic &&
-            symbol.ContainingType?.OriginalDefinition.ToDisplayString() == "System.Text.RegularExpressions.Regex" &&
+            Verifiable.Shared.CheckedCodeRules.FrameworkName(symbol.ContainingType) == "System.Text.RegularExpressions.Regex" &&
             node.Expression is MemberAccessExpressionSyntax regexMa &&
             TryExtractRegexConstant(regexMa.Expression, out var regexPattern, out var regexOptions) &&
             node.ArgumentList.Arguments.Count == 1)

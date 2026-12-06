@@ -190,7 +190,7 @@ internal sealed partial class CfgSsaLowerer
             // Any type may stand for T: a class compared by reference, a double (0.0 under -0.0), a DateTimeOffset, a type with its own Equals.
             return $"the keys are of type parameter '{tp.Name}', whose default comparer is not known";
         }
-        if (t is INamedTypeSymbol named && named.OriginalDefinition.ToDisplayString().StartsWith("System.Collections.Immutable.", StringComparison.Ordinal))
+        if (t is INamedTypeSymbol named && Verifiable.Shared.CheckedCodeRules.FrameworkName(named.OriginalDefinition).StartsWith("System.Collections.Immutable.", StringComparison.Ordinal))
         {
             return $"'{t.Name}' is compared by reference, not by its items";
         }

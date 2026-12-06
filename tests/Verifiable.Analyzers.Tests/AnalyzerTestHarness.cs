@@ -114,7 +114,9 @@ internal static class AnalyzerTestHarness
             parseOptions: parseOptions,
             optionsProvider: new DictionaryConfigOptionsProvider(buildProperties ?? CheckedBuild));
         driver.RunGeneratorsAndUpdateCompilation(compilation, out var updated, out var genDiagnostics);
-        var genErrors = genDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
+        // VER108 is VerifiedBuildGenerator's report of a file posing as a generator's (#250): a library built here is the
+        // build that let it through (VER108 suppressed), so that its callers see what such a build writes.
+        var genErrors = genDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error && d.Id != "VER108").ToList();
         if (genErrors.Count > 0)
         {
             throw new InvalidOperationException($"Library generator errors in {assemblyName}: " +

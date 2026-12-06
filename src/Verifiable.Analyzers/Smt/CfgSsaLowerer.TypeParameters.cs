@@ -107,6 +107,7 @@ internal sealed partial class CfgSsaLowerer
             }
         }
 
+        // By name, as the compiler recognizes this attribute (#250): it gives a type of this name the same meaning wherever it is declared.
         return !internalOnly || member.ContainingAssembly?.GetAttributes().Any(a =>
             a.AttributeClass?.ToDisplayString() == "System.Runtime.CompilerServices.InternalsVisibleToAttribute") == true;
     }
@@ -233,7 +234,7 @@ internal sealed partial class CfgSsaLowerer
                     switch (op)
                     {
                         case IInvocationOperation { TargetMethod: { Name: "Equals", ContainingType: { TypeArguments.Length: 1 } comparer } }
-                            when comparer.OriginalDefinition.ToDisplayString() == "System.Collections.Generic.EqualityComparer<T>":
+                            when Verifiable.Shared.CheckedCodeRules.FrameworkName(comparer.OriginalDefinition) == "System.Collections.Generic.EqualityComparer<T>":
                             AddMentioned(comparer.TypeArguments[0], direct);
                             break;
                         case IInvocationOperation { TargetMethod.Name: "Equals", Instance.Type: ITypeParameterSymbol receiver }:

@@ -197,7 +197,7 @@ internal sealed partial class CfgSsaLowerer
             return true;
         }
 
-        if (outType.OriginalDefinition.ToDisplayString() == "System.Guid")
+        if (Verifiable.Shared.CheckedCodeRules.FrameworkName(outType.OriginalDefinition) == "System.Guid")
         {
             defaultTerm = "0";
             isGuid = true;
@@ -248,7 +248,7 @@ internal sealed partial class CfgSsaLowerer
             return false;
         }
 
-        var isGuid = outType.OriginalDefinition.ToDisplayString() == "System.Guid";
+        var isGuid = Verifiable.Shared.CheckedCodeRules.FrameworkName(outType.OriginalDefinition) == "System.Guid";
         var cal = CalendarArithmetic.Classify(outType);
         if (outType.SpecialType != SpecialType.System_Decimal && !isGuid && cal == CalendarTypeKind.None)
         {
@@ -268,7 +268,7 @@ internal sealed partial class CfgSsaLowerer
             var allowPoint = true;
             foreach (var arg in inv.Arguments)
             {
-                if (arg.Parameter?.Type.ToDisplayString() == "System.Globalization.NumberStyles")
+                if (Verifiable.Shared.CheckedCodeRules.FrameworkName(arg.Parameter?.Type) == "System.Globalization.NumberStyles")
                 {
                     if (!TryGetConstantInt(arg.Value, out var styleInt) || styleInt is not ((int)NumberStyles.Number or (int)NumberStyles.Integer))
                     {

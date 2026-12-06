@@ -41,7 +41,7 @@ internal static class WideIntegers
         if (type is not INamedTypeSymbol { TypeKind: TypeKind.Struct, Arity: 0, Name: "Int128" or "UInt128" } named ||
             named.ContainingType is not null ||
             named.ContainingNamespace is not { Name: "System", ContainingNamespace.IsGlobalNamespace: true } ||
-            named.Locations.Any(l => l.IsInSource))
+            !Verifiable.Shared.CheckedCodeRules.IsFramework(named))
         {
             return false;
         }
@@ -98,7 +98,7 @@ internal sealed partial class CfgSsaLowerer
     }
 
     /// <summary><c>Half</c>: a numeric type modelled (or refused) on its own path.</summary>
-    private static bool IsHalf(ITypeSymbol type) => type.ToDisplayString() == "System.Half";
+    private static bool IsHalf(ITypeSymbol type) => Verifiable.Shared.CheckedCodeRules.FrameworkName(type) == "System.Half";
 
     /// <summary>A call of an <c>Int128</c> or <c>UInt128</c> method the manifest does not list: refused, never taken as an unknown value.</summary>
     private static void ThrowIfUnlistedWideIntegerMember(ISymbol member, SyntaxNode syntax)
