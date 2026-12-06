@@ -513,7 +513,8 @@ internal static class VerifiableSymbolHelpers
 
         foreach (var reference in member.OriginalDefinition.DeclaringSyntaxReferences)
         {
-            if (reference.GetSyntax() is MemberDeclarationSyntax declaration &&
+            // A primary constructor is declared by its type's declaration, whose `partial` is the type's, not the constructor's.
+            if (reference.GetSyntax() is MemberDeclarationSyntax declaration and not BaseTypeDeclarationSyntax &&
                 declaration.Modifiers.Any(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PartialKeyword))
             {
                 return true;

@@ -4127,6 +4127,12 @@ internal sealed partial class CfgSsaLowerer
             return LowerRecordClone(inv, containing, gamma, env, emitObligations, inlineDepth);
         }
 
+        // A call the compiler may remove (#266): see ConditionalCallReason.
+        if (ConditionalCallReason(inv) is { } conditionalReason)
+        {
+            throw new ContractLoweringException(conditionalReason);
+        }
+
         // 0a. Regex.IsMatch (must intercept BEFORE eagerly lowering inv.Instance so [GeneratedRegex] factory isn't treated as a helper call)
         if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.RegexIsMatch, out var regexResult))
         {
@@ -4282,7 +4288,7 @@ internal sealed partial class CfgSsaLowerer
             if (_types.TryGetDictionaryInfo(dictType, out _, out var extDictId, out var extKType, out var extVType))
             {
                 CheckSourceNotNull(dictArgOp, argValues[0], gamma, $"'{inv.Syntax}'", emitObligations);
-                ThrowIfKeyEqualityUnmodeled(extKType!, $"Looking up a key in '{inv.Syntax}'");
+                ThrowIfKeyEqualityUnmodeled(extKType!, $"Looking up a key in '{inv.Syntax}'", collection: dictType);
                 var dictRecv = argValues[0];
                 var k = _translator.ConvertTo(argValues[1], extKType!);
                 EmitDictionaryKeyNonNullObligation(k, $"Dictionary key must be non-null for '{inv.Syntax}'", loc, gamma, emitObligations);
@@ -4396,10 +4402,68 @@ internal sealed partial class CfgSsaLowerer
     private SmtTypedTerm LowerHelperCall(IMethodSymbol method, SmtTypedTerm? receiver, IReadOnlyList<SmtTypedTerm> args,
         string gamma, Location loc, bool implementationCall, int inlineDepth)
     {
+        // A partial member of a constructed generic type (G<int>.F) has no implementing part of its own: the generic one's
+        // code is lowered, under the type arguments of the member called.
+        var called = method;
         method = PartialCallTarget(method);
-        using var typeArguments = GenericMemberScope(method);
+        using var typeArguments = GenericMemberScope(called);
         var result = LowerHelperCallCore(method, receiver, args, gamma, loc, implementationCall, inlineDepth);
         return typeArguments is null ? result : new SmtTypedTerm(result.Term, _types.Resolve(result.Type));
+    }
+
+    /// <summary>
+    /// Why a call to a <c>[Conditional]</c> method is not modelled, or null (#266). The compiler removes such a call, and the
+    /// evaluation of its arguments with it, unless the condition symbol is defined where the call is compiled, which only
+    /// the build knows: <c>Log(i++)</c> leaves <c>i</c> as it was when the symbol is not defined. A call is refused whether
+    /// or not the symbol is defined. A <c>[Ghost]</c> lemma (<c>[Conditional("VERIFIABLE_SPEC")]</c>, removed from every
+    /// build) changes nothing, so its call is modelled when its arguments change nothing either.
+    /// </summary>
+    private static string? ConditionalCallReason(IInvocationOperation inv)
+    {
+        var method = inv.TargetMethod.ReducedFrom ?? inv.TargetMethod;
+        if (!IsConditionalMethod(method))
+        {
+            return null;
+        }
+
+        var shown = $"'{method.ContainingType?.Name}.{method.Name}'";
+        if (!VerifiableSymbolHelpers.IsGhostLemma(method, strippedAtRunTime: true))
+        {
+            return $"{shown} is [Conditional], so the compiler removes this call, and the evaluation of its arguments with it, unless its symbol " +
+                   "is defined where the code is built, which the prover does not know. Remove [Conditional], or move the call out of verified code.";
+        }
+
+        foreach (var argument in inv.Arguments)
+        {
+            if (argument.Value.DescendantsAndSelf().FirstOrDefault(ChangesState) is { } effect)
+            {
+                return $"{shown} is a [Ghost] lemma, so the compiler removes this call and the evaluation of its arguments with it, " +
+                       $"and the argument '{argument.Syntax}' changes state ('{effect.Syntax}'). Do that before the call.";
+            }
+        }
+
+        return null;
+
+        static bool ChangesState(IOperation op) =>
+            op is IAssignmentOperation or IIncrementOrDecrementOperation or IDeclarationExpressionOperation ||
+            op is IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out };
+    }
+
+    /// <summary>
+    /// True when the compiler treats a call to <paramref name="method"/> as conditional: it, or the method it overrides,
+    /// is marked <c>[Conditional]</c>.
+    /// </summary>
+    private static bool IsConditionalMethod(IMethodSymbol method)
+    {
+        for (var cur = method.OriginalDefinition; cur is not null; cur = cur.OverriddenMethod?.OriginalDefinition)
+        {
+            if (cur.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.Diagnostics.ConditionalAttribute"))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -4407,7 +4471,9 @@ internal sealed partial class CfgSsaLowerer
     /// which has no body; the implementing declaration's body, contract (and its parameters, which the contract names)
     /// and recursion are what run, so the call is lowered as a call of it. A partial method with no implementation is
     /// refused: the compiler removes the call, the evaluation of its arguments included, which the model does not do.
-    /// A generic partial method is refused too: its implementing part cannot be instantiated here.
+    /// A generic partial method (one with type parameters of its own) is refused too: its implementing part cannot be
+    /// instantiated here. A partial member of a constructed generic type runs the implementing part of the generic
+    /// type, which the caller lowers under the constructed type's arguments.
     /// </summary>
     private static IMethodSymbol PartialCallTarget(IMethodSymbol method)
     {
@@ -4422,7 +4488,7 @@ internal sealed partial class CfgSsaLowerer
             return method;
         }
 
-        if (!SymbolEqualityComparer.Default.Equals(method, method.OriginalDefinition))
+        if (method.IsGenericMethod)
         {
             throw new ContractLoweringException(
                 $"'{method.ContainingType?.Name}.{method.Name}' is a generic partial method, whose implementing declaration is not followed here. Make it an ordinary method.");

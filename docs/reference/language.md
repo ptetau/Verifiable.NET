@@ -71,9 +71,11 @@ For constructors of types in other assemblies, see [Cross-assembly contracts](..
 **Partial members (#252).** A use of a partial member binds to its defining declaration, which has no body, so nothing is decided from it:
 
 - A partial property or indexer is computed, whatever its defining part looks like (`partial int X { get; init; }` is not an auto-property: its implementing part's accessors run). Assigning it in an object initializer or `with` is `VER101`, and equality on its type is `VER101` (its implementation may store in a `field`).
-- A call of a partial method uses its implementing declaration's body, contract and recursion measure. A generic partial method called with type arguments is `VER101`.
+- A call of a partial method uses its implementing declaration's body, contract and recursion measure, also for a member of a constructed generic type (`new G<int>().F(1)`). A generic partial method (one with type parameters of its own) is `VER101`.
 - A call of a partial method with no implementation is `VER101`. The compiler removes the call, with the evaluation of its arguments (`Log(i++)` does not increment `i`).
-- `new` with a partial constructor is `VER101`.
+- `new` with a partial constructor is `VER101`. A partial type's primary constructor is not a partial constructor.
+
+**`[Conditional]` methods (#266).** A call to a `[Conditional]` method is `VER101`, whether or not its symbol is defined: the compiler removes the call, with the evaluation of its arguments, unless the symbol is defined where the code is built, which the prover does not know (`Log(i++)` may leave `i` as it was). A method that overrides a `[Conditional]` one is conditional too. A [`[Ghost]` lemma](../guides/totals-and-lemmas.md#lemmas) is the exception: it changes nothing, so its call is modelled, unless an argument changes state (`Lemma(i++)`), which is `VER101`.
 
 **Object initializers.** `new State { A = dto.A, B = dto.B }` sets stored properties. Assigning a property that is not a stored field (an `init` or `set` with a body) is `VER101`, as the model does not follow accessor code. Building and initializing an external mutable DTO in one `new TargetDto { ... }` expression is supported for field-level postconditions. Mutating it afterwards is `VER001`.
 
@@ -140,6 +142,7 @@ public static class Flags
 
 - This also applies when such a record is an element of a compared tuple or a field of a compared record.
 - A sealed record derived from a record that declares its own `Equals(B?)` or `EqualityContract`, anywhere up the chain, is `VER101` (#253). The compiler's `Equals(D?)` calls `base.Equals((B?)other)` for the base's part, and the model would compare the base's fields instead. Compare the fields, or let the base use the compiler's `Equals`.
+- A type that implements `IEquatable<T>.Equals` by hand other than as its `Equals` method (`bool IEquatable<K>.Equals(K? o) => ...`) is `VER101` on every route (#266). `EqualityComparer<K>.Default` runs that implementation, and with it the compiler's `Equals` of every record, tuple and struct holding a `K`, and every hashed set or dictionary keyed by one.
 - A type with storage the model does not hold is `VER101` (#252): a property whose accessors are hand-written over the `field` keyword (`int X { get => field; init; }`), a partial property, or a `[Ghost]` member. The compiler's `Equals` compares every instance field, these included.
 - Comparing with `null` (`x == null`, `x != null`) never reaches `Equals` and stays modelled.
 - `Equals(object)` with an argument of the record's own type is the typed comparison. With `null` it is false.
@@ -173,7 +176,7 @@ Such a method is user code. The same rule holds on every route to it.
 | Called directly (`x.Equals(y)`, `x == y` with your own operator, `x == y` on a record struct, whose `==` is its `Equals`) | Run when it is verified (its type is `[Verifiable]`). `VER101` when it is not. |
 | Reached any other way: as a field of a compared record or struct, as a tuple element, as a collection key, through `==` on a record class (which compares references before it calls `Equals`), through the compiler's `Equals` of a derived record | `VER101`. |
 
-A hashed set or dictionary key (and a `GroupBy` key) is found by its hash code first. A key whose type, base records or fields (at any depth) declare a `GetHashCode` that is not verified (`[Unverifiable]`, for example one that hashes the object's identity) is `VER101`: two keys the model holds equal may hash apart. The compiler's `GetHashCode` and a verified one agree with `Equals`.
+A hashed set or dictionary key (and a `Distinct` item or `GroupBy` key) is found by its hash code first. A key whose type, base records or fields (at any depth) declare their own `GetHashCode` is `VER101`, verified or not (#253, #266): two keys the model holds equal may hash apart. An identity hash does; so does a verified hash of the fields, as equal values can differ (`0.0` and `-0.0`, `1.0m` and `1.00m`, one instant at two offsets). Only the compiler's `GetHashCode` and the framework's are known to agree with `Equals`. A sorted set or dictionary, and a list's `Contains`, never hash, so their keys may have one.
 
 ### Immutable collections
 

@@ -271,6 +271,108 @@ public class PartialMemberTests
         AssertRefused(diags, "Run", "partial method with no implementation");
     }
 
+    // ----- [Conditional] methods (#266) ---------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task ReviewProgram_ACallToAConditionalMethodIsRefused()
+    {
+        // NEVER_DEFINED_SYMBOL is not defined, so the compiler removes the call and i++ with it: on the CLR Run returns 0.
+        var diags = await Run("""
+            using Verifiable.Contracts;
+            [Verifiable] public static class T
+            {
+                [System.Diagnostics.Conditional("NEVER_DEFINED_SYMBOL")] public static void Log(int x) { }
+                public static int Run() { Spec.Ensures<int>(r => r == 1, "t"); int i = 0; Log(i++); return i; }
+                public static int Pure(int n) { Spec.Ensures<int>(r => r == n, "t"); Log(n); return n; }
+            }
+            """);
+        AssertRefused(diags, "Run", "'T.Log' is [Conditional]");
+        // Refused whether or not the symbol is defined, and whatever the arguments are: only the build knows.
+        AssertRefused(diags, "Pure", "'T.Log' is [Conditional]");
+    }
+
+    [Fact]
+    public async Task OverrideOfAConditionalMethod_IsConditionalToo()
+    {
+        var diags = await Run("""
+            using Verifiable.Contracts;
+            [Verifiable] public abstract class Base { [System.Diagnostics.Conditional("NEVER_DEFINED_SYMBOL")] public virtual void Log(int x) { } }
+            [Verifiable] public sealed class Sink : Base { public override void Log(int x) { } }
+            [Verifiable] public static class T
+            {
+                public static int Run(Sink s) { Spec.Ensures<int>(r => r == 1, "t"); int i = 0; s.Log(i++); return i; }
+            }
+            """);
+        AssertRefused(diags, "Run", "is [Conditional]");
+    }
+
+    [Fact]
+    public async Task GhostLemmaWithAnArgumentThatChangesState_IsRefused_AndOneWithoutIsStillProved()
+    {
+        var diags = await Run("""
+            using System.Diagnostics;
+            using Verifiable.Contracts;
+            [Verifiable] public static class Lem
+            {
+                [Ghost, Conditional("VERIFIABLE_SPEC")]
+                public static void L(int x) { Spec.Requires(x >= 0, "x"); Spec.Ensures(x * 0 == 0, "t"); }
+            }
+            [Verifiable] public static class T
+            {
+                public static int Inc() { Spec.Ensures<int>(r => r == 1, "t"); int i = 0; Lem.L(i++); return i; }
+                public static int Ok(int n) { Spec.Requires(n >= 0, "n"); Spec.Ensures<int>(r => r == n, "t"); Lem.L(n); return n; }
+            }
+            """);
+        AssertRefused(diags, "Inc", "the argument 'i++' changes state");
+        Assert.DoesNotContain(diags, d => d.Severity == DiagnosticSeverity.Error && Msg(d).Contains("T.Ok", StringComparison.Ordinal));
+    }
+
+    // ----- Partial members of generic types and partial types with a primary constructor (#266) -----------------------
+
+    [Fact]
+    public async Task PartialMembersOfAConstructedGenericType_AreFollowedNotRefused()
+    {
+        var diags = await Run("""
+            using Verifiable.Contracts;
+            [Verifiable] public sealed partial record G<T>(T V)
+            {
+                public partial int F(int x);
+                public partial int F(int x) { Spec.Ensures<int>(r => r == x + 1, "t"); return x + 1; }
+                public partial T Id(T x);
+                public partial T Id(T x) { Spec.Ensures<T>(r => Equals(r, x), "t"); return x; }
+                public partial int P { get; }
+                public partial int P { get => 7; }
+            }
+            [Verifiable] public static class U
+            {
+                public static int UseF() { Spec.Ensures<int>(r => r == 2, "t"); return new G<int>(0).F(1); }
+                public static bool Eq() { Spec.Ensures<bool>(r => r, "t"); return new G<int>(1) == new G<int>(1); }
+                public static bool UseP() { Spec.Ensures<bool>(r => r, "t"); return new G<int>(1).P == 0; }
+            }
+            """);
+        Assert.DoesNotContain(diags, d => Msg(d).Contains("generic partial method", StringComparison.Ordinal));
+        Assert.DoesNotContain(diags, d => Msg(d).Contains("partial constructor", StringComparison.Ordinal));
+        Assert.DoesNotContain(diags, d => d.Severity == DiagnosticSeverity.Error && Msg(d).Contains("U.UseF", StringComparison.Ordinal));
+        Assert.DoesNotContain(diags, d => d.Severity == DiagnosticSeverity.Error && Msg(d).Contains("U.Eq", StringComparison.Ordinal));
+        // P reads 7: on the CLR UseP returns False.
+        AssertNotProved(diags, "U.UseP");
+    }
+
+    [Fact]
+    public async Task GenericPartialMethod_IsStillRefused()
+    {
+        var diags = await Run("""
+            using Verifiable.Contracts;
+            [Verifiable] public static partial class T
+            {
+                public static partial int Pick<U>(U u, int x);
+                public static partial int Pick<U>(U u, int x) { Spec.Ensures<int>(r => r == x, "t"); return x; }
+                public static int Run() { Spec.Ensures<int>(r => r == 3, "t"); return Pick<string>("a", 3); }
+            }
+            """);
+        AssertRefused(diags, "Run", "generic partial method");
+    }
+
     // ----- Controls -----------------------------------------------------------------------------------------------------
 
     [Fact]

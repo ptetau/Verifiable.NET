@@ -1,5 +1,5 @@
-// #253 controls: a derived record whose bases use the compiler's Equals is still compared field by field, and a verified
-// GetHashCode on a base still lets the record key a hashed set.
+// #253 controls: a derived record whose bases use the compiler's Equals is still compared field by field and keys a
+// hashed set; a GetHashCode written by hand plays no part in a list's Contains, which never hashes (#266).
 // @expect: proved
 using System.Collections.Immutable;
 using Verifiable.Contracts;
@@ -19,17 +19,9 @@ public sealed record BrepD : BrepB
 }
 
 [Verifiable]
-public record BrepHB
+public sealed record BrepHK(int X)
 {
-    public int X { get; init; }
-
     public override int GetHashCode() => X;
-}
-
-[Verifiable]
-public sealed record BrepHD : BrepHB
-{
-    public int Y { get; init; }
 }
 
 [Verifiable]
@@ -47,9 +39,9 @@ public static class BaseRecordEqualityProved
         return ImmutableHashSet<BrepD>.Empty.Add(new BrepD { X = a, Y = 1 }).Contains(new BrepD { X = a, Y = 1 });
     }
 
-    public static bool HasHashed(int a)
+    public static bool InList(int a)
     {
-        Spec.Ensures<bool>(r => r, "An equal key is found.");
-        return ImmutableHashSet<BrepHD>.Empty.Add(new BrepHD { X = a, Y = 1 }).Contains(new BrepHD { X = a, Y = 1 });
+        Spec.Ensures<bool>(r => r, "An equal item is found.");
+        return ImmutableList<BrepHK>.Empty.Add(new BrepHK(a)).Contains(new BrepHK(a));
     }
 }

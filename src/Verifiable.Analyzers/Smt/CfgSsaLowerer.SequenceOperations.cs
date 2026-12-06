@@ -230,14 +230,14 @@ internal sealed partial class CfgSsaLowerer
     /// Items are compared as <c>EqualityComparer&lt;T&gt;.Default</c> compares them, which <see cref="EqualityTerm(string, string, ITypeSymbol)"/>
     /// states for the types whose equality the model holds (as GroupBy keys are). A type parameter is any type: its comparer is not known.
     /// </summary>
-    private void ThrowIfItemEqualityUnmodeled(ITypeSymbol elemType, string what)
+    private void ThrowIfItemEqualityUnmodeled(ITypeSymbol elemType, string what, bool hashed = false)
     {
         if (UnwrapNullable(elemType) is ITypeParameterSymbol tp)
         {
             throw new ContractLoweringException($"{what} is not modelled: the items are of type parameter '{tp.Name}', whose default comparer is not known.");
         }
 
-        ThrowIfKeyEqualityUnmodeled(elemType, what, groupBy: true);
+        ThrowIfKeyEqualityUnmodeled(elemType, what, groupBy: true, hashed: hashed);
     }
 
     private string SequenceContainsTerm(string elems, string count, string item, ITypeSymbol elemType)

@@ -11,7 +11,8 @@ namespace Verifiable.Analyzers.Tests;
 /// #253: the compiler's <c>Equals(D?)</c> of a derived record calls <c>base.Equals((B?)other)</c> and then compares only
 /// the fields <c>D</c> declares. A base record anywhere up the chain with its own <c>Equals(B?)</c> decides the base's
 /// part, but the model compared every field. A hashed set or dictionary also finds a key by its hash code, which a
-/// <c>GetHashCode</c> that is not verified may compute from the object's identity. Every claim refused here is false at
+/// <c>GetHashCode</c> written by hand may compute from the object's identity, or, verified or not, from field values that are
+/// equal but differ (#266: <c>0.0</c> and <c>-0.0</c>, <c>1.0m</c> and <c>1.00m</c>). Every claim refused here is false at
 /// run time (the corpus entries <c>Soundness/Corpus/calls/base-record-*.cs</c> and <c>hash-key-*.cs</c> run them on the CLR).
 /// </summary>
 public class BaseRecordEqualityTests
@@ -138,7 +139,7 @@ public class BaseRecordEqualityTests
                 public static bool Has() { Spec.Ensures<bool>(r => r, "t"); return ImmutableHashSet<K>.Empty.Add(new K(1)).Contains(new K(1)); }
             }
             """);
-        AssertRefused(diags, "T.Has", "declares its own GetHashCode, which is not [Verifiable]");
+        AssertRefused(diags, "T.Has", "declares its own GetHashCode, which is not known to give equal keys equal hash codes");
     }
 
     [Fact]
@@ -164,22 +165,50 @@ public class BaseRecordEqualityTests
     }
 
     [Fact]
-    public async Task Control_PlainDerivedRecordsAndVerifiedHashCodes_AreStillProved()
+    public async Task VerifiedGetHashCodeOverTheFields_IsRefusedToo()
     {
+        // #266: a verified hash that is a function of the fields still tells apart values Equals holds equal. On the CLR
+        // Dist returns 2 (0.0 and -0.0 hash apart) and Has returns False (1.0m and 1.00m print apart).
+        var diags = await Run("""
+            using System.Collections.Immutable;
+            using System.Globalization;
+            using System.Linq;
+            using Verifiable.Contracts;
+            [Verifiable] public sealed record KD(double D) { public override int GetHashCode() => 1.0 / D > 0.0 ? 1 : 0; }
+            [Verifiable] public sealed record KM(decimal M) { public override int GetHashCode() => M.ToString(CultureInfo.InvariantCulture).Length; }
+            [Verifiable] public record B2 { public int X { get; init; } public override int GetHashCode() => X; }
+            [Verifiable] public sealed record D2 : B2 { public int Y { get; init; } }
+            [Verifiable] public static class T
+            {
+                public static int Dist() { Spec.Ensures<int>(r => r == 1, "t"); return ImmutableList<KD>.Empty.Add(new KD(0.0)).Add(new KD(-0.0)).Distinct().Count(); }
+                public static bool Has() { Spec.Ensures<bool>(r => r, "t"); return ImmutableHashSet<KM>.Empty.Add(new KM(1.0m)).Contains(new KM(1.00m)); }
+                public static bool Base() { Spec.Ensures<bool>(r => r, "t"); return ImmutableHashSet<D2>.Empty.Add(new D2 { X = 1, Y = 1 }).Contains(new D2 { X = 1, Y = 1 }); }
+            }
+            """);
+        AssertRefused(diags, "T.Dist", "'KD' declares its own GetHashCode");
+        AssertRefused(diags, "T.Has", "'KM' declares its own GetHashCode");
+        AssertRefused(diags, "T.Base", "'B2' declares its own GetHashCode");
+    }
+
+    [Fact]
+    public async Task Control_PlainDerivedRecordsAndUnhashedKeys_AreStillProved()
+    {
+        // The compiler's GetHashCode agrees with its Equals; a list's Contains and a sorted set never hash.
         var diags = await Run("""
             using System.Collections.Immutable;
             using Verifiable.Contracts;
             [Verifiable] public record B { public int X { get; init; } }
             [Verifiable] public sealed record D : B { public int Y { get; init; } }
-            [Verifiable] public record B2 { public int X { get; init; } public override int GetHashCode() => X; }
-            [Verifiable] public sealed record D2 : B2 { public int Y { get; init; } }
+            [Verifiable] public sealed record K(int V) { public override int GetHashCode() => V; }
+            public enum Color { Red, Green }
             [Verifiable] public static class T
             {
                 public static bool Ne() { Spec.Ensures<bool>(r => !r, "t"); return new D { X = 1, Y = 1 } == new D { X = 2, Y = 1 }; }
                 public static bool Same() { Spec.Ensures<bool>(r => r, "t"); return new D { X = 1, Y = 1 } == new D { X = 1, Y = 1 }; }
                 public static bool Eq(D a, D b) { Spec.Requires(a.X == b.X && a.Y == b.Y, "t"); Spec.Ensures<bool>(r => r, "t"); return a == b; }
                 public static bool Has() { Spec.Ensures<bool>(r => r, "t"); return ImmutableHashSet<D>.Empty.Add(new D { X = 1, Y = 1 }).Contains(new D { X = 1, Y = 1 }); }
-                public static bool Has2() { Spec.Ensures<bool>(r => r, "t"); return ImmutableHashSet<D2>.Empty.Add(new D2 { X = 1, Y = 1 }).Contains(new D2 { X = 1, Y = 1 }); }
+                public static bool InList() { Spec.Ensures<bool>(r => r, "t"); return ImmutableList<K>.Empty.Add(new K(1)).Contains(new K(1)); }
+                public static bool Sorted() { Spec.Ensures<bool>(r => r, "t"); return ImmutableSortedSet<Color>.Empty.Add(Color.Green).Contains(Color.Green); }
             }
             """);
         AssertProved(diags);

@@ -160,7 +160,7 @@ internal sealed partial class CfgSsaLowerer
         var method = inv.TargetMethod;
         if (_types.TryGetDictionaryInfo(recvTerm.Type, out _, out var dictId, out var kType, out var vType))
         {
-            if (method.Name != "get_Count") ThrowIfKeyEqualityUnmodeled(kType!, $"'{inv.Syntax}'");
+            if (method.Name != "get_Count") ThrowIfKeyEqualityUnmodeled(kType!, $"'{inv.Syntax}'", collection: recvTerm.Type);
             if (method.Name == "GetValueOrDefault" && argValues.Count >= 1)
             {
                 var k = _translator.ConvertTo(argValues[0], kType!);
@@ -175,7 +175,7 @@ internal sealed partial class CfgSsaLowerer
 
         if (_types.TryGetSetInfo(recvTerm.Type, out _, out _, out var setElemType) && method.Name != "get_Count")
         {
-            ThrowIfKeyEqualityUnmodeled(setElemType!, $"'{inv.Syntax}'");
+            ThrowIfKeyEqualityUnmodeled(setElemType!, $"'{inv.Syntax}'", collection: recvTerm.Type);
         }
 
         return false;
@@ -211,7 +211,7 @@ internal sealed partial class CfgSsaLowerer
             return false;
         }
 
-        if (method.Name != "get_Count") ThrowIfKeyEqualityUnmodeled(kType!, $"'{inv.Syntax}'");
+        if (method.Name != "get_Count") ThrowIfKeyEqualityUnmodeled(kType!, $"'{inv.Syntax}'", collection: recvTerm.Type);
         ThrowIfOrderUnmodeled(recvTerm.Type, kType!, $"'{inv.Syntax}'");
         if (method.Name == "ContainsKey" && argValues.Count == 1)
         {
@@ -446,7 +446,7 @@ internal sealed partial class CfgSsaLowerer
             return false;
         }
 
-        if (method.Name != "get_Count") ThrowIfKeyEqualityUnmodeled(setElemType!, $"'{inv.Syntax}'");
+        if (method.Name != "get_Count") ThrowIfKeyEqualityUnmodeled(setElemType!, $"'{inv.Syntax}'", collection: recvTerm.Type);
         ThrowIfOrderUnmodeled(recvTerm.Type, setElemType!, $"'{inv.Syntax}'");
         if (method.Name == "TryGetValue" && argValues.Count == 2 && method.Parameters[1].RefKind == RefKind.Out && IsSortedCollection(recvTerm.Type))
         {
@@ -519,7 +519,7 @@ internal sealed partial class CfgSsaLowerer
         var loc = site.Location;
         if (_types.TryGetDictionaryInfo(recv.Type, out _, out var dictId, out var kType, out var vType))
         {
-            ThrowIfKeyEqualityUnmodeled(kType!, $"The indexer '{syntax}'");
+            ThrowIfKeyEqualityUnmodeled(kType!, $"The indexer '{syntax}'", collection: recv.Type);
             ThrowIfOrderUnmodeled(recv.Type, kType!, $"The indexer '{syntax}'");
             var kConv = _translator.ConvertTo(arg, kType!);
             EmitDictionaryKeyNonNullObligation(kConv, $"Dictionary key must be non-null for indexer '{syntax}'", loc, gamma, emitObligations);
