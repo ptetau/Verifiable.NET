@@ -284,6 +284,14 @@ internal static class AnalyzerTestHarness
         return await withAnalyzers.GetAllDiagnosticsAsync();
     }
 
+    /// <summary>
+    /// One reference per assembly file, shared by every compilation in the test run. Roslyn references are immutable and safe to share;
+    /// creating a new one per compilation read every loaded assembly again for each test program, and that churn pushed the Linux
+    /// translation-validation shard past the runner's memory (#236).
+    /// </summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, MetadataReference> ReferenceByPath =
+        new(StringComparer.OrdinalIgnoreCase);
+
     internal static List<MetadataReference> CollectDefaultReferences(IEnumerable<MetadataReference>? extraReferences)
     {
         var refLocations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -292,7 +300,7 @@ internal static class AnalyzerTestHarness
         {
             if (!string.IsNullOrEmpty(loc) && refLocations.Add(loc))
             {
-                refs.Add(MetadataReference.CreateFromFile(loc));
+                refs.Add(ReferenceByPath.GetOrAdd(loc, static l => MetadataReference.CreateFromFile(l)));
             }
         }
 
