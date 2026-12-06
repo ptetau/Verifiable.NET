@@ -1,0 +1,179 @@
+# Domain types
+
+Primitive types let bad data travel. An `int` can be `0` or `-5`. A `string` can be blank. This page shows how to make invalid values unrepresentable, and how to state rules that span several fields.
+
+- [Constrained types: `[TypeAlias<T>]`](#constrained-types-typealiast)
+- [Multi-field rules: `[Invariant]`](#multi-field-rules-invariant)
+- [Records in verified code](#records-in-verified-code)
+- [Errors as values: `Result<T, TError>`](#errors-as-values-resultt-terror)
+- [Projections: `[MapTo]`](#projections-mapto)
+- [Arrays that are never default: `[NonDefault]`](#arrays-that-are-never-default-nondefault)
+
+## Constrained types: `[TypeAlias<T>]`
+
+Declare a `readonly partial record struct`, give it one `IsValid` rule, and say why the rule exists:
+
+```csharp
+[TypeAlias<int>("Todo IDs start at 1 so zero never stands for a missing record.")]
+public readonly partial record struct TodoId
+{
+    public static bool IsValid(int value) => value >= 1;
+}
+
+[TypeAlias<string>("Titles have 1 to 200 characters so blank items never enter the board.")]
+public readonly partial record struct TodoTitle
+{
+    public static bool IsValid(string value) => value is { Length: >= 1 and <= 200 };
+}
+
+[Verifiable]
+public static class Todos
+{
+    public static int NextRaw(TodoId id)
+    {
+        Spec.Requires(id < 1_000_000, "IDs stay small.");
+        Spec.Ensures<int>(r => r >= 2, "The next ID is at least 2, because every ID is at least 1.");
+        return id + 1;
+    }
+}
+```
+
+`NextRaw` has no `Spec.Requires(id >= 1)`. The type carries the rule, and the prover assumes it of every `TodoId` that comes in.
+
+`[Refined<T>("...")]` is the same attribute under another name. Both generate identical code. `[TypeAlias<T>]` is recommended for clarity.
+
+### What the generator writes
+
+| Generated member | What it does |
+| --- | --- |
+| Primary constructor `(TUnderlying Value)` | Checks `IsValid` and throws `ArgumentOutOfRangeException` for an invalid value, like `From`. |
+| `Value` | Has a private `init`. `with { Value = ... }` can be written only inside the type. Elsewhere use `From`. |
+| `From(value)` | Checked construction. For the prover it has `Spec.Requires(IsValid(value), description)`. At run time it throws `ArgumentOutOfRangeException` with your description. |
+| `TryFrom(value, out result)` and `TryFrom(value)` | Safe construction. The second returns `MarshalResult<T>`. |
+| `TryMarshal(value, fieldName = "value")` | Returns `MarshalResult<T>` with the field name in the violation. The `[InboundPort]` gates use it. |
+| Implicit conversion to `TUnderlying` | `int raw = todoId;` works, so existing arithmetic and formatting stay simple. |
+| `IComparable<T>` and `<`, `<=`, `>`, `>=` | For numeric underlying types. |
+| `.Length` and `ToString()` | For `string`. |
+| `<Name>JsonConverter` | A validating `System.Text.Json` converter. It handles JSON values and dictionary keys, and throws `JsonException` with your description for invalid wire data. |
+| `UpperBoundExclusive` and `ReadUnchecked<T>(ReadOnlySpan<T>)` | Only for `int` types whose rule is a bound `0 <= value < N`. |
+
+Things to know:
+
+- **Only `default` skips `IsValid`.** `default(TodoId)` and `new TodoId()` make a value that was never checked. In `[Verifiable]` code that is `VER003`.
+- **The generated members are not analysed.** `From`, the conversion and comparison operators and `ReadUnchecked` are `[PureAxiom]`, so verified code uses them through their contracts. The generator is trusted to write code that meets them. See [The Trusted Core](../trusted-core.md#what-is-still-trusted-not-proved).
+- **Declaration errors.** A type that is not a `readonly partial record struct` is `VER201`. A missing or wrong `public static bool IsValid(T value)` is `VER202` (with a "Did you mean ...?" suggestion for a typo).
+- **Impossible rules.** A type whose rules admit no value is `VER105`, even when no method uses it.
+
+## Multi-field rules: `[Invariant]`
+
+Each field can look valid on its own while together they break a rule. Put `[Invariant("why")]` on a parameterless `bool` method or computed property of an immutable record or struct:
+
+```csharp
+[Verifiable]
+public readonly record struct Ledger(int TotalDebits, int TotalCredits)
+{
+    [Invariant("Across the ledger, total debits always equal total credits.")]
+    public bool IsBalanced() => TotalDebits == TotalCredits;
+}
+
+[Verifiable]
+public static class LedgerEngine
+{
+    public static Ledger Post(Ledger ledger, int amount)
+    {
+        Spec.Requires(amount > 0 && amount <= 1_000_000, "Postings are positive and bounded.");
+        Spec.Requires(ledger.TotalDebits >= 0 && ledger.TotalDebits <= 1_000_000_000, "The ledger has room.");
+
+        return new Ledger(ledger.TotalDebits + amount, ledger.TotalCredits + amount);
+    }
+}
+```
+
+`Post` has no `Spec.Ensures`. The invariant is checked at the `return` anyway, because the returned value is a `Ledger`. Change one `+ amount` to `+ 1` and the build fails with a `VER102` `TypeInvariant`.
+
+Where invariants apply:
+
+- The prover **assumes** them of every value that enters a method and **checks** them of every value handed on. See [where type rules are assumed and checked](contracts.md#where-type-rules-are-assumed-and-checked).
+- The generated `[InboundPort]` gates check them at run time on incoming payloads. See [Inbound ports](inbound-ports.md).
+- Code that is not `[Verifiable]` is not checked. A record it builds with `new` and passes in is trusted.
+
+## Records in verified code
+
+Verified code works on immutable values.
+
+| Use | Avoid | Why |
+| --- | --- | --- |
+| `readonly record struct`, or a `sealed record` | A class that is not a record, a struct that is not `readonly` | `VER001`. Mutable state lets other code change what a proof relied on. |
+| `init`-only or get-only properties | Settable properties, mutable fields | `VER001`. |
+| `sealed` on record classes | Unsealed record classes | `==` and `with` on an unsealed record class are `VER101`. A derived record may add fields or change the copy. |
+| `with` expressions for changes | Mutation | See [`with` on records](../reference/language.md#with-on-records). |
+
+More detail on [equality](../reference/language.md#equality), [`with`](../reference/language.md#with-on-records), [constructors](../reference/language.md#constructors) and [null](../reference/language.md#null-and-dereferences) is in the language reference.
+
+## Errors as values: `Result<T, TError>`
+
+Verified code cannot `throw` (`VER005`). Return a `Result<T, TError>` instead:
+
+```csharp
+public enum WithdrawError { Insufficient }
+
+[Verifiable]
+public static class Wallet
+{
+    public static Result<int, WithdrawError> Withdraw(int balance, int amount)
+    {
+        Spec.Requires(balance >= 0 && amount > 0, "Balances are not negative and withdrawals are positive.");
+        Spec.Ensures<Result<int, WithdrawError>>(
+            r => r.IsSuccess == (amount <= balance),
+            "A withdrawal succeeds exactly when the balance covers it.");
+        Spec.Ensures<Result<int, WithdrawError>>(
+            r => !r.IsSuccess || r.Value == balance - amount,
+            "On success the new balance is the old one less the amount.");
+
+        return amount <= balance
+            ? Result<int, WithdrawError>.Ok(balance - amount)
+            : Result<int, WithdrawError>.Fail(WithdrawError.Insufficient);
+    }
+}
+```
+
+`Result<T, TError>` has `IsSuccess`, `Value`, `Error`, `Ok(value)` and `Fail(error)`. `MarshalResult<T>` is the result type of the boundary gates: `IsValid`, `Value` and `Violations`.
+
+## Projections: `[MapTo]`
+
+A pure single-expression helper that builds one record from another needs no contract. The prover expands it. Both forms work: positional constructors (`new State(dto.A, dto.B)`) and object initializers (`new State { A = dto.A, B = dto.B }`).
+
+`[MapTo]` removes the boilerplate for 1:1 projections:
+
+| Form | Result |
+| --- | --- |
+| `[MapTo(typeof(OrderState))]` on a source type (optional `MethodName = "..."`) | A generated `[Verifiable]` extension method `dto.ToOrderState()`. |
+| `[MapTo]` on a `static partial` mapper method, such as `public static partial OrderResponse ToResponse(OrderDto dto);` | A generated body. Use this form to map external types. |
+
+A missing source member, or a type mismatch that has no implicit conversion, is `VER203`. `[MapTo]` does not validate. To turn raw primitives into `[TypeAlias<T>]` values, use [`[InboundPort]`](inbound-ports.md).
+
+Reference-identity `==` / `Equals` on classes that are not records stays refused (`VER101`).
+
+## Arrays that are never default: `[NonDefault]`
+
+An `ImmutableArray<T>` can be `default`, which is not the same as empty: reading `Length` of a default array throws. The prover models `IsDefault` separately from `Empty`, so reads, `Add` / `SetItem` / `RemoveAt` / `Insert` and LINQ queries all need the array proved not default.
+
+To avoid repeating `!arr.IsDefault`:
+
+| Option | Effect |
+| --- | --- |
+| `[NonDefault]` on a parameter, field, property or return | The array is assumed initialized there. Call sites, constructors and returns are checked never to supply `default(ImmutableArray<T>)`. |
+| `<VerifiableNonDefaultImmutableArrays>true</VerifiableNonDefaultImmutableArrays>` | The same for every `ImmutableArray<T>` in the project. |
+| `verifiable.non_default_immutable_arrays = true` in `.editorconfig` | The same, set per file. |
+
+```csharp
+[Verifiable]
+public static class Scores
+{
+    public static int Count([NonDefault] ImmutableArray<int> scores)
+    {
+        Spec.Ensures<int>(r => r >= 0, "A length is never negative.");
+        return scores.Length;
+    }
+}
+```
