@@ -22,7 +22,12 @@ internal sealed class ContractExpressionTranslator
         _types = types;
     }
 
-    public SmtTypedTerm? TryTranslateMemberOnReceiver(SmtTypedTerm receiver, string memberName)
+    /// <remarks>
+    /// A stored member of a composite is found by <paramref name="member"/>, the symbol the compiler bound, when it is
+    /// given: a type can store two members of one name (#249). Known only by its name, a member that two slots share is
+    /// refused (<see cref="SmtCompositeInfo.SlotNamed"/>).
+    /// </remarks>
+    public SmtTypedTerm? TryTranslateMemberOnReceiver(SmtTypedTerm receiver, string memberName, ISymbol? member = null)
     {
         if (receiver.Type.SpecialType == SpecialType.System_String && memberName == "Length")
         {
@@ -73,7 +78,9 @@ internal sealed class ContractExpressionTranslator
 
         if (_types.TryGetComposite(receiver.Type, out var comp))
         {
-            var field = comp!.Fields.FirstOrDefault(f => f.Name == memberName);
+            var field = member is not null
+                ? comp!.SlotOf(member)
+                : comp!.SlotNamed(memberName, $"Reading '{receiver.Type.Name}.{memberName}'");
             if (field is not null)
             {
                 return new SmtTypedTerm($"({field.AccessorName} {receiver.Term})", field.Type);

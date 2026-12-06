@@ -796,7 +796,7 @@ internal sealed partial class CfgSsaLowerer
     internal bool LowerModelledMemberRead(BclSite site, BclModel model, out SmtTypedTerm result)
     {
         BclRegistry.Require(site, model);
-        return TryReadModelledMember(site.Receiver!, site.Member!.Name, site.Gamma, out result);
+        return TryReadModelledMember(site.Receiver!, site.Member!.Name, site.Gamma, out result, site.Member);
     }
 
     /// <summary>The calendar handler of the comparison and arithmetic models: a call, a unary minus or a binary operator.</summary>
@@ -866,7 +866,7 @@ internal sealed partial class CfgSsaLowerer
                     : LowerOpaqueStaticField(field, site.Location, site.EmitObligations);
                 return true;
             case IPropertySymbol { IsStatic: false } prop when site.Receiver is { } receiver:
-                result = ResolveMemberAccess(receiver, prop.Name, site.EmitObligations, site.InlineDepth, site.Gamma);
+                result = ResolveMemberAccess(receiver, prop, site.EmitObligations, site.InlineDepth, site.Gamma);
                 return true;
         }
 
@@ -925,7 +925,7 @@ internal sealed partial class CfgSsaLowerer
     internal bool LowerTupleItemMember(BclSite site, out SmtTypedTerm result)
     {
         BclRegistry.Require(site, BclModel.TupleItem);
-        result = ResolveMemberAccess(site.Receiver!, site.Member!.Name, site.EmitObligations, site.InlineDepth, site.Gamma);
+        result = ResolveMemberAccess(site.Receiver!, site.Member!, site.EmitObligations, site.InlineDepth, site.Gamma);
         return true;
     }
 
@@ -998,7 +998,7 @@ internal sealed partial class CfgSsaLowerer
                 EmitSafetyObligation("Precondition", $"Nullable must have a value for '{site.Syntax}'", site.Location, site.Gamma, $"(not (= {recv.Term} opt-none-{valOptId}))");
             }
 
-            result = ResolveMemberAccess(recv, prop.Name, site.EmitObligations, site.InlineDepth, site.Gamma);
+            result = ResolveMemberAccess(recv, prop, site.EmitObligations, site.InlineDepth, site.Gamma);
             return true;
         }
 
@@ -1325,7 +1325,7 @@ internal sealed partial class CfgSsaLowerer
     }
 
     /// <summary>The value a framework property reads as when the translator states it (a string's length, a calendar value's ticks); false when it states none.</summary>
-    private bool TryReadModelledMember(SmtTypedTerm receiver, string memberName, string gamma, out SmtTypedTerm result)
+    private bool TryReadModelledMember(SmtTypedTerm receiver, string memberName, string gamma, out SmtTypedTerm result, ISymbol? member = null)
     {
         result = default!;
         if (_translator.TryTranslateCollectionSize(receiver, memberName) is { } size)
@@ -1334,7 +1334,7 @@ internal sealed partial class CfgSsaLowerer
             return true;
         }
 
-        if (_translator.TryTranslateMemberOnReceiver(receiver, memberName) is not { } direct)
+        if (_translator.TryTranslateMemberOnReceiver(receiver, memberName, member) is not { } direct)
         {
             return false;
         }

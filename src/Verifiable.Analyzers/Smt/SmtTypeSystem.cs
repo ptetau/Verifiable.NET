@@ -12,7 +12,17 @@ internal sealed record SmtFieldInfo(
     string Name,
     ITypeSymbol Type,
     string AccessorName,
-    bool IsNonDefault = false);
+    bool IsNonDefault = false)
+{
+    /// <summary>
+    /// The member whose storage this slot is: a field, a stored property or a captured primary-constructor parameter,
+    /// declared on the type or on one of its base types. Null for a slot the model makes up (a tuple element, the parts of
+    /// a <c>Result</c>, a constrained type's <c>Value</c>), whose names are unique. Two members of one hierarchy can share a
+    /// name (a member hidden with <c>new</c>, an overridden auto-property, two private fields), and each has a slot of its
+    /// own, so a slot is found by the member the compiler bound, never by its name alone (#249).
+    /// </summary>
+    public ISymbol? Member { get; init; }
+}
 
 internal sealed record SmtCompositeInfo(
     string SortName,
@@ -28,6 +38,89 @@ internal sealed record SmtCompositeInfo(
     /// its own, so <c>null</c> is never equal to a value that a constructor builds, however few values the type has.
     /// </summary>
     public string? NullConstructorName { get; init; }
+
+    /// <summary>
+    /// The slot that stores <paramref name="member"/>, matched by symbol (the definition, so that a member of a generic
+    /// type matches in every construction of it), or null when the type stores no such member: it is computed, or it is
+    /// not a member of this type. A slot the model made up has no member and is matched by name. A compiler-written
+    /// backing field (the <c>field</c> keyword) stands for its property. Never matched by name alone: a member of the
+    /// same name declared on another type of the hierarchy is another slot (#249).
+    /// </summary>
+    public SmtFieldInfo? SlotOf(ISymbol member)
+    {
+        if (member is IFieldSymbol { AssociatedSymbol: IPropertySymbol property })
+        {
+            member = property;
+        }
+
+        var definition = member.OriginalDefinition;
+        SmtFieldInfo? madeUp = null;
+        foreach (var f in Fields)
+        {
+            if (f.Member is { } m)
+            {
+                if (SymbolEqualityComparer.Default.Equals(m.OriginalDefinition, definition))
+                {
+                    return f;
+                }
+            }
+            else if (f.Name == member.Name)
+            {
+                madeUp = f;
+            }
+        }
+
+        return madeUp;
+    }
+
+    /// <summary>True when more than one slot is named <paramref name="name"/> (one member hides, overrides or repeats another, #249).</summary>
+    public bool IsSharedName(string name) => Fields.Count(f => f.Name == name) > 1;
+
+    /// <summary>True when two slots share a name (see <see cref="IsSharedName"/>).</summary>
+    public bool HasSharedNames => Fields.Select(f => f.Name).Distinct(StringComparer.Ordinal).Count() != Fields.Count;
+
+    /// <summary>
+    /// The one slot named <paramref name="name"/>, for code that knows a member only by its name (a constructor parameter, a
+    /// <c>Deconstruct</c> parameter, an exported construction projection), or null when there is none. When two members of
+    /// the hierarchy share the name, which of them is meant is not known from the name, so this refuses (#249).
+    /// </summary>
+    public SmtFieldInfo? SlotNamed(string name, string what)
+    {
+        SmtFieldInfo? found = null;
+        foreach (var f in Fields)
+        {
+            if (f.Name != name) continue;
+            if (found is not null)
+            {
+                throw new ContractLoweringException(SharedNameReason(name, what));
+            }
+            found = f;
+        }
+
+        return found;
+    }
+
+    /// <summary>
+    /// The slot a constructor parameter named <paramref name="name"/> sets: a positional record's parameter sets the property
+    /// of exactly its name (<see cref="SlotNamed"/>). A framework constructor's parameter (<c>item1</c> of a
+    /// <c>ValueTuple</c>) is matched ignoring case when no slot has its exact name, and only when one slot matches. Each
+    /// parameter sets one slot: before #249 every slot named like a parameter, ignoring case, took its argument, so the
+    /// field <c>size</c> of <c>record R(int Size)</c> did too.
+    /// </summary>
+    public SmtFieldInfo? SlotOfParameter(string name, string what)
+    {
+        if (SlotNamed(name, what) is { } exact)
+        {
+            return exact;
+        }
+
+        var loose = Fields.Where(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase)).ToList();
+        return loose.Count == 1 ? loose[0] : null;
+    }
+
+    /// <summary>The refusal for <paramref name="what"/>, which names a member only by <paramref name="name"/>, shared by two slots.</summary>
+    public string SharedNameReason(string name, string what) =>
+        $"{what} names '{name}', and '{Symbol.Name}' stores two members of that name (one hides or overrides the other), so which one is meant is not known here. Give the members different names.";
 }
 
 internal sealed class SmtTypeSystem
@@ -603,8 +696,8 @@ internal sealed class SmtTypeSystem
         }
 
         // A class between the two that declares a member named like a field of the base class hides it (`new`), or
-        // captures a primary-constructor parameter of the same name: the derived model keeps one field per name, so which
-        // of the two it holds is not certain.
+        // captures a primary-constructor parameter of the same name: the derived model holds both, as slots of their own
+        // (#249), and a conversion of such a value is not modelled.
         for (var t = derived as INamedTypeSymbol; t is not null && !SymbolEqualityComparer.Default.Equals(t, baseType); t = t.BaseType)
         {
             var captured = InitializerProjection.AnalyzePrimaryConstructor(t).Captured;
@@ -1239,7 +1332,23 @@ internal sealed class SmtTypeSystem
             hierarchy.Push(cur);
         }
 
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        // Every stored member has a slot of its own, also when a member of a base type has its name (#249): a member hidden
+        // with `new`, an overridden auto-property and a private field of the same name each have their own storage, and
+        // C# reads the one the compiler bound. Before #249 the first member of each name took the slot of all of them.
+        var accessors = new HashSet<string>(StringComparer.Ordinal);
+        string Accessor(INamedTypeSymbol owner, string name)
+        {
+            var accessor = $"f_{dtSort}_{SymbolPart(name)}";
+            if (accessors.Add(accessor)) return accessor;
+            // A member declared again: the accessor names its declaring type too ('$' is in no C# identifier, so this is no
+            // other member's accessor).
+            for (var i = 1; ; i++)
+            {
+                accessor = $"f_{dtSort}_{SymbolPart(owner.Name)}${i}_{SymbolPart(name)}";
+                if (accessors.Add(accessor)) return accessor;
+            }
+        }
+
         while (hierarchy.Count > 0)
         {
             var cur = hierarchy.Pop();
@@ -1263,10 +1372,11 @@ internal sealed class SmtTypeSystem
 
             foreach (var p in props)
             {
-                if (IsStoredProperty(p, ctorParamNames) && seen.Add(p.Name))
+                // An abstract property has no storage: what is read is its override's.
+                if (!p.IsAbstract && IsStoredProperty(p, ctorParamNames))
                 {
                     var isNonDefault = VerifiableSymbolHelpers.IsNonDefaultMember(p, cur, globalNonDefault: false);
-                    fields.Add(new SmtFieldInfo(p.Name, p.Type, $"f_{dtSort}_{SymbolPart(p.Name)}", isNonDefault));
+                    fields.Add(new SmtFieldInfo(p.Name, p.Type, Accessor(cur, p.Name), isNonDefault) { Member = p });
                 }
             }
 
@@ -1276,10 +1386,7 @@ internal sealed class SmtTypeSystem
                 foreach (var cp in capturedParams)
                 {
                     var fname = InitializerProjection.CapturedFieldPrefix + cp.Name;
-                    if (seen.Add(fname))
-                    {
-                        fields.Add(new SmtFieldInfo(fname, cp.Type, $"f_{dtSort}_{SymbolPart(fname)}"));
-                    }
+                    fields.Add(new SmtFieldInfo(fname, cp.Type, Accessor(cur, fname)) { Member = cp });
                 }
             }
 
@@ -1289,11 +1396,10 @@ internal sealed class SmtTypeSystem
                 // storage of a property that is already a field here, not a second field.
                 if (!f.IsStatic && !f.IsImplicitlyDeclared && f.AssociatedSymbol is null &&
                     (f.CanBeReferencedByName || f.DeclaringSyntaxReferences.Length > 0) &&
-                    !VerifiableSymbolHelpers.HasAttribute(f, VerifiableSymbolHelpers.GhostAttr) &&
-                    seen.Add(f.Name))
+                    !VerifiableSymbolHelpers.HasAttribute(f, VerifiableSymbolHelpers.GhostAttr))
                 {
                     var isNonDefault = VerifiableSymbolHelpers.IsNonDefaultMember(f, cur, globalNonDefault: false);
-                    fields.Add(new SmtFieldInfo(f.Name, f.Type, $"f_{dtSort}_{SymbolPart(f.Name)}", isNonDefault));
+                    fields.Add(new SmtFieldInfo(f.Name, f.Type, Accessor(cur, f.Name), isNonDefault) { Member = f });
                 }
             }
         }
