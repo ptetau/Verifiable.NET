@@ -148,6 +148,9 @@ public sealed partial class ContractMetadataGenerator
 
         public Dictionary<IMethodSymbol, bool> Decided { get; } = new(SymbolEqualityComparer.Default);
 
+        /// <summary>The members being decided now, each assumed checked meanwhile, so a cycle does not fail on itself.</summary>
+        public HashSet<IMethodSymbol> Deciding { get; } = new(SymbolEqualityComparer.Default);
+
         private readonly Dictionary<IAssemblySymbol, ImmutableHashSet<string>> _recorded = new(SymbolEqualityComparer.Default);
 
         /// <summary>Whether <paramref name="assembly"/> (another one) records <paramref name="id"/> as checked.</summary>
@@ -237,8 +240,13 @@ public sealed partial class ContractMetadataGenerator
         }
 
         // Assumed while it is being decided, so a cycle does not fail on itself.
-        context.Decided[method] = true;
+        if (!context.Deciding.Add(method))
+        {
+            return true;
+        }
+
         var result = DecideCheckedByThisBuild(method, context);
+        context.Deciding.Remove(method);
         context.Decided[method] = result;
         return result;
     }

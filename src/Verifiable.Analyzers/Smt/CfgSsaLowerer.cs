@@ -4864,7 +4864,8 @@ internal sealed partial class CfgSsaLowerer
             }
             catch (ContractLoweringException) when (implementationCall)
             {
-                // Non-definitional calls retain their usual modular interpretation.
+                // Non-definitional calls retain their usual modular interpretation: no definition of the result.
+                definition = null;
             }
         }
 

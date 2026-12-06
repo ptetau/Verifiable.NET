@@ -24,9 +24,7 @@ public class UncheckedCalleeTests
         [Verifiable] public sealed record Square(int Size) : Shape(Size) { public int Seven() => 7; }
         [Verifiable] public static class Lib
         {
-        #pragma warning disable CS8509
             public static int Sw(Shape s) => s switch { Square => 1 };
-        #pragma warning restore CS8509
             public static Square Pick(Shape s) => s is Square q ? q : null!;
             public static int Plain(int x) { Spec.Requires(x < 1000, "small"); Spec.Ensures<int>(r => r == x + 1, "next"); return x + 1; }
             public static int Twice(int x) => x < 1000 && x > -1000 ? x * 2 : 0;
@@ -155,7 +153,7 @@ public class UncheckedCalleeTests
             "nowarn" => (null, null, o => o.WithSpecificDiagnosticOptions(new Dictionary<string, ReportDiagnostic> { ["VER101"] = ReportDiagnostic.Suppress, ["VER107"] = ReportDiagnostic.Suppress }), Same),
             "globalconfig" => (null, null, o => o.WithSyntaxTreeOptionsProvider(new GlobalSeverity("VER101", ReportDiagnostic.Warn)), Same),
             "category" => (With("dotnet_analyzer_diagnostic.category-verifiable.smt.severity", "none"), null, null, Same),
-            "pragma" => (null, null, null, s => s.Replace("#pragma warning disable CS8509", "#pragma warning disable CS8509, VER101, VER107")),
+            "pragma" => (null, null, null, s => s.Replace("public static int Sw(Shape s)", "#pragma warning disable VER101, VER107\npublic static int Sw(Shape s)")),
             "suppress-message" => (null, null, null, s => s.Replace("[Verifiable] public static class Lib", "[Verifiable, System.Diagnostics.CodeAnalysis.SuppressMessage(\"Verifiable\", \"VER101\")] public static class Lib")),
             "module-initializer" => (null, null, null, s => s + "\ninternal static class Boot { [System.Runtime.CompilerServices.ModuleInitializer] internal static void Init() { } }\n"),
             // RunAnalyzers=false with the properties that show it taken out of CompilerVisibleProperty.
