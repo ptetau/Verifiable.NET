@@ -1412,6 +1412,15 @@ internal sealed class SmtTypeSystem
 
     private static bool IsStoredProperty(IPropertySymbol prop, ISet<string> ctorParamNames)
     {
+        // A partial property's defining part (`int X { get; init; }`) looks like an auto-property, but the accessors that
+        // run are its implementing part's (`get => 7; init { }`), which this cannot tell from a store (#252). It is
+        // computed: a read runs its getter, an assignment is refused, and the storage its implementation may have (the
+        // `field` keyword) is not held by the model, so equality on the type is refused (StructuralModel).
+        if (VerifiableSymbolHelpers.IsPartialMember(prop))
+        {
+            return false;
+        }
+
         if (prop.DeclaringSyntaxReferences.Length == 0)
         {
             return IsCompilerStoredMetadataProperty(prop);

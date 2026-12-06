@@ -275,9 +275,21 @@ internal sealed class StructuralModel
             return null;
         }
 
-        if (IsFrameworkType(named) || VerifiableSymbolHelpers.IsConstrainedStruct(named))
+        if (VerifiableSymbolHelpers.IsConstrainedStruct(named))
+        {
+            // A [TypeAlias<T>] / [Refined<T>] struct is compared as its underlying value: the compiler's Equals of a record
+            // struct does exactly that. One that declares its own Equals, GetHashCode or IEquatable implementation runs it.
+            return ConstrainedStructEqualityReason(named);
+        }
+
+        if (IsFrameworkType(named))
         {
             return null;
+        }
+
+        if (ExplicitEquatableReason(named) is { } explicitReason)
+        {
+            return explicitReason;
         }
 
         // User code first: a verified Equals or operator may still be run where it is called directly, whatever else
@@ -317,6 +329,11 @@ internal sealed class StructuralModel
             return foreignReason;
         }
 
+        if (BaseRecordEqualityReason(named) is { } baseReason)
+        {
+            return baseReason;
+        }
+
         if (!named.IsRecord && !named.IsValueType)
         {
             return ByReferenceReason(named);
@@ -339,6 +356,11 @@ internal sealed class StructuralModel
         if (UnsealedRecordEqualityReason(named) is { } unsealedReason)
         {
             return unsealedReason;
+        }
+
+        if (UnmodelledStorageReason(named) is { } storageReason)
+        {
+            return storageReason;
         }
 
         if (_types.TryGetComposite(named, out var comp) && comp is not null)
@@ -389,6 +411,214 @@ internal sealed class StructuralModel
         return $"'{named.Name}' is declared in another assembly, and its Equals is not known to compare exactly the fields visible here " +
                "(the compiler's also compares private fields, and one written by hand may do anything); compare the fields instead, " +
                "or make the type a sealed record in a [Verifiable] library";
+    }
+
+    /// <summary>
+    /// Why equality on a record class is not structural equality because of a record it derives from (#253), or null. The
+    /// compiler's <c>Equals(D?)</c> calls <c>base.Equals((B?)other)</c> and compares only the fields <c>D</c> declares
+    /// itself, so a base record anywhere up the chain that declares its own <c>Equals(B?)</c> decides what the base's part
+    /// of the comparison is (it may ignore <c>B</c>'s fields, or anything else), and the model's field-by-field comparison
+    /// is wrong. A base record that declares its own <c>EqualityContract</c> is refused too: the compiler's equality reads it.
+    /// </summary>
+    internal static string? BaseRecordEqualityReason(INamedTypeSymbol named)
+    {
+        if (!named.IsRecord || named.TypeKind != TypeKind.Class)
+        {
+            return null;
+        }
+
+        for (var b = named.BaseType; b is { IsRecord: true }; b = b.BaseType)
+        {
+            if (UserEqualsMethods(b).Count > 0 || ExplicitEquatableImplementations(b).Count > 0)
+            {
+                return $"its base record '{b.Name}' declares its own Equals, which the compiler's Equals of '{named.Name}' calls for the fields of '{b.Name}', " +
+                       "and the model compares those fields instead; compare the fields instead, or make the base record use the compiler's Equals";
+            }
+
+            if (DeclaresEqualityContract(b))
+            {
+                return $"its base record '{b.Name}' declares its own EqualityContract, which the compiler's Equals reads and the model does not; compare the fields instead";
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>True when <paramref name="record"/> declares its own <c>EqualityContract</c> (not the compiler's).</summary>
+    private static bool DeclaresEqualityContract(INamedTypeSymbol record) =>
+        record.GetMembers("EqualityContract").OfType<IPropertySymbol>().Any(p => !p.IsImplicitlyDeclared && p.DeclaringSyntaxReferences.Length > 0);
+
+    /// <summary>
+    /// Why the model's fields of <paramref name="named"/> are not all the state that C#'s equality compares, or null when
+    /// they are (#252). The compiler's <c>Equals</c> of a record, and <c>ValueType.Equals</c>, compare every instance
+    /// field the type and its bases declare, backing fields included. A field the model holds no slot for would be left
+    /// out of the comparison, so two values that differ in it would be proved equal: the storage of a property whose
+    /// getter is hand-written over the <c>field</c> keyword (<c>get =&gt; field; init;</c>), of a partial property's
+    /// implementation, or of a <c>[Ghost]</c> member, which exists at run time.
+    /// </summary>
+    private string? UnmodelledStorageReason(INamedTypeSymbol named)
+    {
+        if (!_types.TryGetComposite(named, out var comp) || comp is null)
+        {
+            return null;
+        }
+
+        for (INamedTypeSymbol? cur = named;
+             cur is not null && cur.SpecialType != SpecialType.System_Object && cur.SpecialType != SpecialType.System_ValueType;
+             cur = cur.BaseType)
+        {
+            if (cur.DeclaringSyntaxReferences.IsDefaultOrEmpty)
+            {
+                // A type of another assembly: ForeignEqualityReason decides.
+                continue;
+            }
+
+            foreach (var field in cur.GetMembers().OfType<IFieldSymbol>())
+            {
+                if (field.IsStatic || field.IsConst || comp.SlotOf(field) is not null)
+                {
+                    continue;
+                }
+
+                var shown = field.AssociatedSymbol is { } owner ? $"the storage of '{owner.Name}'" : $"the field '{field.Name}'";
+                return $"'{cur.Name}' has {shown}, which equality compares but the model does not hold " +
+                       "(a property whose accessors are hand-written over the 'field' keyword, a partial property, or a [Ghost] member); " +
+                       "compare the fields instead, or make it an auto-property";
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Why the hash code of a key of type <paramref name="type"/> (of a hashed set or dictionary, or a <c>Distinct</c> or
+    /// <c>GroupBy</c>) may not agree with the equality the model holds, or null when it does (#253, #266). A hashed
+    /// collection finds a key by its hash code first: two keys the model holds equal are one key only when their hash
+    /// codes are equal too. Only the compiler's <c>GetHashCode</c> and the framework's are known to agree with the
+    /// equality the model holds. One written by hand is refused even when it is verified: the prover does not prove that
+    /// equal keys hash alike, and a hash over the fields need not (<c>0.0</c> and <c>-0.0</c> are equal doubles with
+    /// different bits, <c>1.0m</c> and <c>1.00m</c> are equal decimals that print differently, and one instant at two
+    /// offsets is one <c>DateTimeOffset</c>). It is looked for on the type, its base records and every field of it, at any
+    /// depth. A sorted set or dictionary never hashes, so its keys are not asked this.
+    /// </summary>
+    internal string? HashCodeReason(ITypeSymbol type) => HashCodeReason(type, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
+
+    private string? HashCodeReason(ITypeSymbol type, HashSet<ITypeSymbol> seen)
+    {
+        type = UnwrapNullable(type);
+        if (type is not INamedTypeSymbol named || !seen.Add(named) || IsFrameworkType(named) && !named.IsTupleType ||
+            named.TypeKind == TypeKind.Enum)
+        {
+            return null;
+        }
+
+        if (named.IsTupleType)
+        {
+            return named.TupleElements.Select(e => HashCodeReason(e.Type, seen)).FirstOrDefault(r => r is not null);
+        }
+
+        // The framework's own GetHashCode (a base such as System.Enum, or a framework type) is the one its Equals agrees with.
+        for (INamedTypeSymbol? cur = named;
+             cur is not null && !IsFrameworkType(cur);
+             cur = cur.BaseType)
+        {
+            if (UserGetHashCode(cur) is not null)
+            {
+                return $"'{cur.Name}' declares its own GetHashCode, which is not known to give equal keys equal hash codes (a hashed set or dictionary " +
+                       "finds a key by its hash code first, and a hash over the fields may tell apart values that are equal, such as 0.0 and -0.0); " +
+                       "remove it so the compiler writes one, or key by the fields";
+            }
+        }
+
+        if (_types.TryGetComposite(named, out var comp) && comp is not null)
+        {
+            foreach (var field in comp.Fields)
+            {
+                if (HashCodeReason(field.Type, seen) is { } fieldReason)
+                {
+                    return $"field '{field.Name}': {fieldReason}";
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The instance <c>GetHashCode()</c> a user wrote on <paramref name="type"/> itself, if any.</summary>
+    private static IMethodSymbol? UserGetHashCode(INamedTypeSymbol type) =>
+        type.GetMembers("GetHashCode").OfType<IMethodSymbol>()
+            .FirstOrDefault(hash => hash is { IsStatic: false, Parameters.Length: 0 } && IsUserDeclared(hash));
+
+    /// <summary>
+    /// The <c>IEquatable&lt;T&gt;.Equals</c> implementations a user wrote on <paramref name="type"/> that are not a method
+    /// named <c>Equals</c> (#266): an explicit implementation (<c>bool IEquatable&lt;K&gt;.Equals(K? o)</c>), which
+    /// <c>EqualityComparer&lt;K&gt;.Default</c> runs, and with it the compiler's <c>Equals</c> of every record, tuple and
+    /// struct holding a <c>K</c> and every hashed set or dictionary keyed by one.
+    /// </summary>
+    internal static List<IMethodSymbol> ExplicitEquatableImplementations(INamedTypeSymbol type)
+    {
+        var found = new List<IMethodSymbol>();
+        foreach (var method in type.GetMembers().OfType<IMethodSymbol>())
+        {
+            if (method.ExplicitInterfaceImplementations.Any(IsEquatableEquals) && IsUserDeclared(method))
+            {
+                found.Add(method);
+            }
+        }
+
+        foreach (var iface in type.AllInterfaces)
+        {
+            if (iface.OriginalDefinition.ToDisplayString() != "System.IEquatable<T>")
+            {
+                continue;
+            }
+
+            foreach (var member in iface.GetMembers("Equals").OfType<IMethodSymbol>())
+            {
+                if (type.FindImplementationForInterfaceMember(member) is IMethodSymbol impl && IsUserDeclared(impl) &&
+                    !IsFrameworkType(impl.ContainingType) && !IsUserEquals(impl) &&
+                    !found.Contains(impl, SymbolEqualityComparer.Default) &&
+                    !(impl.Name == "Equals" && SymbolEqualityComparer.Default.Equals(impl.ContainingType, type)))
+                {
+                    found.Add(impl);
+                }
+            }
+        }
+
+        return found;
+    }
+
+    private static bool IsEquatableEquals(IMethodSymbol m) =>
+        m.Name == "Equals" && m.ContainingType?.OriginalDefinition.ToDisplayString() == "System.IEquatable<T>";
+
+    /// <summary>
+    /// Why the equality of <paramref name="named"/> runs an <c>IEquatable&lt;T&gt;.Equals</c> written by hand that is not the
+    /// type's own <c>Equals</c> method (#266), or null. The model never runs it, verified or not: a direct call
+    /// <c>x.Equals(y)</c> binds to another method, so it is refused on every route.
+    /// </summary>
+    private static string? ExplicitEquatableReason(INamedTypeSymbol named) =>
+        ExplicitEquatableImplementations(named) is { Count: > 0 } impls
+            ? $"'{impls[0].ContainingType.Name}' implements IEquatable<{named.Name}>.Equals by hand ('{impls[0].Name}'), which the default comparer, " +
+              "and the compiler's Equals of every record, tuple and struct holding one, run instead of the comparison the model holds; " +
+              "remove it, or compare the fields instead"
+            : null;
+
+    /// <summary>
+    /// Why a <c>[TypeAlias&lt;T&gt;]</c> / <c>[Refined&lt;T&gt;]</c> struct is not compared and hashed as its underlying value,
+    /// or null when it is (#266): it declares its own <c>Equals</c>, <c>GetHashCode</c> or <c>IEquatable</c>
+    /// implementation, which C# runs where the model compares the values.
+    /// </summary>
+    internal static string? ConstrainedStructEqualityReason(INamedTypeSymbol named)
+    {
+        var own = named.GetMembers().OfType<IMethodSymbol>().FirstOrDefault(m =>
+            IsUserDeclared(m) && !m.IsStatic &&
+            (m.Name == "Equals" && m.Parameters.Length == 1 ||
+             m.Name == "GetHashCode" && m.Parameters.Length == 0 ||
+             m.ExplicitInterfaceImplementations.Any(IsEquatableEquals)));
+        return own is null
+            ? null
+            : $"'{named.Name}' is a constrained struct that declares its own {(own.Name == "GetHashCode" ? "GetHashCode" : "Equals")}, which C# runs where the model " +
+              "compares the underlying values; remove it so the compiler writes one";
     }
 
     /// <summary>

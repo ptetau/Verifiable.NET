@@ -215,7 +215,9 @@ internal sealed partial class CfgSsaLowerer
             return;
         }
 
-        foreach (var reference in member.DeclaringSyntaxReferences)
+        // A partial method's comparisons are in its implementing declaration (#252).
+        var references = member is IMethodSymbol method ? VerifiableSymbolHelpers.CodeSyntaxReferences(method) : member.DeclaringSyntaxReferences;
+        foreach (var reference in references)
         {
             var node = reference.GetSyntax();
             if (!_compilation.ContainsSyntaxTree(node.SyntaxTree))

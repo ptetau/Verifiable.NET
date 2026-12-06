@@ -177,7 +177,7 @@ internal sealed partial class CfgSsaLowerer
 
         var display = $"{_method.ContainingType?.Name}.{_method.Name}";
         var calleeDisplay = $"{callee.ContainingType?.Name}.{callee.Name}";
-        var isSelf = SymbolEqualityComparer.Default.Equals(callee.OriginalDefinition, _method.OriginalDefinition);
+        var isSelf = SymbolEqualityComparer.Default.Equals(CallGraphNode(callee), CallGraphNode(_method));
 
         var why = "A call chain that comes back to the same method may never return, and then the callee's `Spec.Ensures` would be assumed for a result that never arrives. A measure that goes down on every recursive call and cannot go below zero shows that the chain ends.";
         const string fix = "Add `Spec.Decreases(measure, \"why\")` to the top of the method: a non-negative `int` or `long` expression over its parameters that is smaller at every recursive call, for example `Spec.Decreases(n, \"n goes down by one.\")`.";
@@ -225,6 +225,9 @@ internal sealed partial class CfgSsaLowerer
                 // method's instantiation, `Lem<T>(xs, n - 1)` included (#228).
                 if (callee.OriginalDefinition.Parameters.Length == callee.Parameters.Length)
                     calleeEnv.Vars[callee.OriginalDefinition.Parameters[i]] = args[i];
+                // A partial method's measure is written against its implementing declaration's parameters (#252).
+                if (VerifiableSymbolHelpers.PartialImplementation(callee) is { } impl && i < impl.Parameters.Length)
+                    calleeEnv.Vars[impl.Parameters[i]] = args[i];
             }
 
             // The caller's own measure is checked once, at entry; the callee's is evaluated at this call.
@@ -262,8 +265,9 @@ internal sealed partial class CfgSsaLowerer
 
     private bool FindsWayBack(IMethodSymbol callee)
     {
-        var target = _method.OriginalDefinition;
-        var start = callee.OriginalDefinition;
+        // A partial method is one node: its implementing declaration, whose body makes the calls (#252).
+        var target = CallGraphNode(_method);
+        var start = CallGraphNode(callee);
         if (VerifiableSymbolHelpers.GetScope(start) != VerificationScope.Verifiable)
         {
             return false;
@@ -302,6 +306,10 @@ internal sealed partial class CfgSsaLowerer
         return false;
     }
 
+    /// <summary>A method as a node of the call graph: its definition, and for a partial method its implementing declaration (#252).</summary>
+    private static IMethodSymbol CallGraphNode(IMethodSymbol method) =>
+        VerifiableSymbolHelpers.PartialImplementation(method.OriginalDefinition) ?? method.OriginalDefinition;
+
     /// <summary>The methods with source in this compilation that <paramref name="method"/>'s body calls (not counting its contracts).</summary>
     private List<IMethodSymbol> CalledSourceMethods(IMethodSymbol method)
     {
@@ -312,7 +320,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         var called = new List<IMethodSymbol>();
-        foreach (var synRef in method.DeclaringSyntaxReferences)
+        foreach (var synRef in VerifiableSymbolHelpers.CodeSyntaxReferences(method))
         {
             var syntax = synRef.GetSyntax();
             if (!_compilation.ContainsSyntaxTree(syntax.SyntaxTree))
@@ -346,7 +354,7 @@ internal sealed partial class CfgSsaLowerer
                     _ => null
                 };
 
-                if (target?.OriginalDefinition is { } orig &&
+                if (target is not null && CallGraphNode(target) is { } orig &&
                     !orig.DeclaringSyntaxReferences.IsDefaultOrEmpty)
                 {
                     called.Add(orig);

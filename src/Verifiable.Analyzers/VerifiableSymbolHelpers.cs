@@ -4,6 +4,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Operations;
 using Verifiable.Shared;
 
 namespace Verifiable.Analyzers;
@@ -491,6 +492,115 @@ internal static class VerifiableSymbolHelpers
         type is IPointerTypeSymbol or IFunctionPointerTypeSymbol ||
         type is IArrayTypeSymbol { ElementType: var element } && IsUnsafeType(element);
 
+    /// <summary>
+    /// The first operation in <paramref name="root"/> (an argument of a <c>Spec.*</c> call or a <c>[Ghost]</c> lemma call,
+    /// lambdas included) that changes state, or null (#266). The compiler removes the conditional ones with their arguments,
+    /// and a specification is read as a fact, not run, so its arguments must change nothing: an assignment of any form
+    /// (simple, compound, <c>??=</c>, deconstruction), <c>++</c>/<c>--</c>, an <c>out var</c> declaration, a <c>ref</c> or
+    /// <c>out</c> argument, or a call that is not known to be pure (<see cref="IsEffectfulCall"/>). <paramref name="root"/> must be from the
+    /// operation tree as written, not from a control-flow graph, where <c>i ??= 1</c> becomes branches and captures.
+    /// </summary>
+    public static IOperation? FirstStateChange(IOperation root) =>
+        root.DescendantsAndSelf().FirstOrDefault(op => op switch
+        {
+            // A member initializer of the object being built (`new R { X = 1 }`, `r with { X = 1 }`, `new { X = 1 }`)
+            // sets a field of a new value: nothing that exists changes.
+            IAssignmentOperation assignment when InitializesNewObject(assignment) => false,
+            IAssignmentOperation or ICoalesceAssignmentOperation or IIncrementOrDecrementOperation or IDeclarationExpressionOperation => true,
+            IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out } => true,
+            IInvocationOperation call => call.TargetMethod.ContainingType?.ToDisplayString() != SpecTypeName && IsEffectfulCall(call.TargetMethod),
+            _ => false,
+        });
+
+    private static bool InitializesNewObject(IAssignmentOperation assignment) =>
+        assignment.Parent is IObjectOrCollectionInitializerOperation or IAnonymousObjectCreationOperation &&
+        assignment.Target is IMemberReferenceOperation { Instance: null or IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ImplicitReceiver } };
+
+    /// <summary>
+    /// A call that is not known to be pure: a <c>void</c> method (it is called for what it does), or one marked
+    /// <c>[Unverifiable]</c> or <c>[Effects]</c> (it, or a type it is in). Any other call a contract may make is checked
+    /// by the gatekeeper's rules for specifications.
+    /// </summary>
+    private static bool IsEffectfulCall(IMethodSymbol method)
+    {
+        method = method.ReducedFrom ?? method;
+        if (method.ReturnsVoid)
+        {
+            return true;
+        }
+
+        for (ISymbol? cur = method; cur is not null and not INamespaceSymbol; cur = cur.ContainingSymbol)
+        {
+            if (HasAttribute(cur, UnverifiableAttr) || HasAttribute(cur, EffectsAttr))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// True when <paramref name="member"/> (a property, indexer, event, method or constructor, or an accessor of one) is
+    /// declared <c>partial</c> (#252). A use binds to the defining declaration, which has no body: <c>int X { get; init; }</c>
+    /// looks like an auto-property, while the implementing declaration (<c>get =&gt; 7; init { }</c>) is the code that
+    /// runs. Whatever is decided from the shape of the declaration (stored or computed, assignable by storing the value)
+    /// must not be decided from the defining part. Decided from the syntax, because the Roslyn this analyzer is built
+    /// against predates partial properties (<c>IPropertySymbol.PartialImplementationPart</c>).
+    /// </summary>
+    public static bool IsPartialMember(ISymbol member)
+    {
+        if (member is IMethodSymbol { AssociatedSymbol: { } owner })
+        {
+            member = owner;
+        }
+
+        if (member is IMethodSymbol { IsPartialDefinition: true } or IMethodSymbol { PartialDefinitionPart: not null })
+        {
+            return true;
+        }
+
+        foreach (var reference in member.OriginalDefinition.DeclaringSyntaxReferences)
+        {
+            // A primary constructor is declared by its type's declaration, whose `partial` is the type's, not the constructor's.
+            if (reference.GetSyntax() is MemberDeclarationSyntax declaration and not BaseTypeDeclarationSyntax &&
+                declaration.Modifiers.Any(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PartialKeyword))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The implementing declaration of a partial method that <paramref name="method"/> (a call's target, which binds to
+    /// the defining declaration) stands for, or null when it is not a partial definition with an implementation. Its
+    /// body, contract and parameters are the ones that run and are proved; the defining part has none.
+    /// </summary>
+    public static IMethodSymbol? PartialImplementation(IMethodSymbol method)
+    {
+        var impl = method.PartialImplementationPart ?? method.OriginalDefinition.PartialImplementationPart;
+        return impl is null || SymbolEqualityComparer.Default.Equals(impl, method) ? null : impl;
+    }
+
+    /// <summary>
+    /// True for a call target that is a partial method with no implementing declaration: the compiler removes every call
+    /// of it, the evaluation of its arguments included (<c>Log(i++)</c> leaves <c>i</c> as it was).
+    /// </summary>
+    public static bool IsUnimplementedPartialMethod(IMethodSymbol method) =>
+        method.MethodKind == MethodKind.Ordinary &&
+        method.OriginalDefinition is { IsPartialDefinition: true, PartialImplementationPart: null };
+
+    /// <summary>
+    /// The declarations of <paramref name="method"/>'s code: its own, and for a partial definition the implementing
+    /// declaration's too, which holds the body and the contract.
+    /// </summary>
+    public static IEnumerable<SyntaxReference> CodeSyntaxReferences(IMethodSymbol method) =>
+        PartialImplementation(method) is { } impl
+            ? method.DeclaringSyntaxReferences.Concat(impl.DeclaringSyntaxReferences)
+            : method.DeclaringSyntaxReferences;
+
     public const string GeneratedRegexAttr = "System.Text.RegularExpressions.GeneratedRegexAttribute";
 
     public static bool TryGetGeneratedRegexAttribute(ISymbol symbol, out string pattern, out int options)
@@ -820,9 +930,15 @@ internal static class VerifiableSymbolHelpers
             return true;
         }
 
-        // Source-visible auto-properties and positional record parameters have no user-written getter body.
+        // Source-visible auto-properties and positional record parameters have no user-written getter body. A partial
+        // property's defining part looks like an auto-property, but its implementing part is the getter that runs (#252).
         if (!getter.DeclaringSyntaxReferences.IsDefaultOrEmpty)
         {
+            if (IsPartialMember(prop))
+            {
+                return false;
+            }
+
             foreach (var synRef in getter.DeclaringSyntaxReferences)
             {
                 var syn = synRef.GetSyntax();

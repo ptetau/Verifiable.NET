@@ -542,6 +542,11 @@ internal sealed partial class CfgSsaLowerer
     {
         var ctor = objCreate.Constructor;
         var refusal = $"{why} A constructor is followed only when its body is plain 'field = expression' assignments from its parameters; use a positional record, or compute the value outside the constructor.";
+        if (ctor is not null && VerifiableSymbolHelpers.IsPartialMember(ctor))
+        {
+            // The creation binds to the defining declaration, which has no body; the implementing one runs (#252).
+            throw new ContractLoweringException($"{why} '{ctor.ContainingType?.Name}' has a partial constructor, whose implementing declaration is not followed here; make it an ordinary constructor.");
+        }
         if (ctor is null || objCreate.Initializer is not null || inlineDepth >= 8 ||
             ctor.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is not Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax { Initializer: null } decl)
         {

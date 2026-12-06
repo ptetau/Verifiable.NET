@@ -43,7 +43,7 @@ internal sealed partial class CfgSsaLowerer
 
         if (_types.TryGetSetInfo(recv.Type, out var setSort, out var setId, out var elemType))
         {
-            ThrowIfKeyEqualityUnmodeled(elemType!, what);
+            ThrowIfKeyEqualityUnmodeled(elemType!, what, collection: recv.Type);
             if (!_types.TryGetSetInfo(arg.Type, out _, out var otherId, out var otherElem) || _types.GetSort(otherElem!) != _types.GetSort(elemType!))
             {
                 throw new ContractLoweringException($"{what} is not modelled: the other set must be an ImmutableHashSet<{elemType!.ToDisplayString()}>.");
@@ -55,7 +55,7 @@ internal sealed partial class CfgSsaLowerer
 
         if (_types.TryGetDictionaryInfo(recv.Type, out var mapSort, out var dictId, out var kType, out _))
         {
-            ThrowIfKeyEqualityUnmodeled(kType!, what);
+            ThrowIfKeyEqualityUnmodeled(kType!, what, collection: recv.Type);
             result = LowerDictionaryBulkUpdate(inv.TargetMethod.Name, recv, mapSort, dictId, kType!, arg, argOp, gamma, emit, what);
             return true;
         }
