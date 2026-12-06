@@ -113,6 +113,22 @@ public class ConstructionProjectionExportTests
     }
 
     [Fact]
+    public void AMemberNameTwoStoredMembersShare_HasNoEntry()
+    {
+        // #249: HD.Size hides HB.Size. An entry names its member only by its name, so a caller would not know which of
+        // the two it sets: the constructor gets no Size entry (today it gets no entries at all).
+        var metadata = Run("""
+            using Verifiable.Contracts;
+            namespace Lib;
+            [Verifiable] public record HB { public int Size { get; init; } public int Other { get; init; } }
+            [Verifiable] public sealed record HD : HB { public new int Size { get; init; } public HD(int s) { Size = s; Other = 2; } }
+            """);
+
+        var d = Projection(metadata, "M:Lib.HD.#ctor(System.Int32)");
+        Assert.False(d.ContainsKey("Size"));
+    }
+
+    [Fact]
     public void ConstructorThatIsNotAProjection_HasNoEntries()
     {
         var metadata = Run("""

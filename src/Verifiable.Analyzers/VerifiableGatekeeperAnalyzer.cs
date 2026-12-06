@@ -1319,6 +1319,18 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
             $"{type.Name}.{member.Name}"));
     }
 
+    /// <summary>True for <c>object.ToString</c> and the methods that override it, directly or through other overrides.</summary>
+    private static bool OverridesObjectToString(IMethodSymbol method)
+    {
+        var m = method;
+        while (m.OverriddenMethod is { } overridden)
+        {
+            m = overridden;
+        }
+
+        return m.ContainingType?.SpecialType == SpecialType.System_Object;
+    }
+
     /// <summary>The parameterless <c>ToString</c> a value of <paramref name="type"/> runs, or null when it is not known.</summary>
     private static IMethodSymbol? FindToString(ITypeSymbol type)
     {
@@ -1329,8 +1341,10 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
 
         for (var cur = type; cur is not null; cur = cur.BaseType)
         {
+            // Only a method in the override chain of object.ToString runs: a `new string ToString()` (or a `new virtual`
+            // one and its overrides) hides the name but not the virtual call the concatenation makes (#249).
             var found = cur.GetMembers("ToString").OfType<IMethodSymbol>()
-                .FirstOrDefault(m => !m.IsStatic && m.Parameters.Length == 0);
+                .FirstOrDefault(m => !m.IsStatic && m.Parameters.Length == 0 && OverridesObjectToString(m));
             if (found is not null)
             {
                 // A virtual ToString of a type that may have subclasses can be overridden by code not seen here.
