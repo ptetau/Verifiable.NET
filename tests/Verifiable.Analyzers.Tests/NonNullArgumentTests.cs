@@ -1,0 +1,241 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Linq;
+using System.Threading.Tasks;
+using Microsoft.CodeAnalysis;
+using Verifiable.Analyzers.Smt;
+using Xunit;
+
+namespace Verifiable.Analyzers.Tests;
+
+/// <summary>
+/// #268: a method is proved as if each parameter of a non-nullable reference type is not null, a reader of a field or
+/// property as if it holds what its type says, and a reader of an element of a collection or tuple likewise. So every
+/// place that hands a value to such a type has the goal that it is not null: the arguments of calls (methods,
+/// constructors, <c>this(...)</c>, indexers, extension methods' <c>this</c>, <c>in</c> arguments, framework members), the
+/// values stored by initializers and <c>with</c>, and the elements of collection expressions and tuples. Each "wrong"
+/// method here throws NullReferenceException at run time and was proved before.
+/// </summary>
+public class NonNullArgumentTests
+{
+    private const string Types = """
+        [Verifiable] public sealed record Square(int Size) { public int Seven() => 7; }
+        [Verifiable] public sealed record Holder(Square S);
+        [Verifiable] public sealed record Box<T>(T Value);
+        [Verifiable] public sealed record Tag { public required Square S { get; init; } }
+        [Verifiable] public sealed record Pair(Square S, int N) { public Pair(int n) : this(n > 0 ? new Square(n) : null!, n) { } }
+        [Verifiable] public sealed record Grid(int N) { public int this[Square s] { get { Spec.Ensures<int>(r => r == 7, "x"); return s.Seven(); } } }
+        [Verifiable] public static class Lib
+        {
+            public static int Seven(Square s) { Spec.Ensures<int>(r => r == 7, "x"); return s.Seven(); }
+            public static int SevenOf(this Square s) { Spec.Ensures<int>(r => r == 7, "x"); return s.Seven(); }
+            public static int InSeven(in Square s) { Spec.Ensures<int>(r => r == 7, "x"); return s.Seven(); }
+            public static int HolderSeven(Holder h) { Spec.Ensures<int>(r => r == 7, "x"); return h.S.Seven(); }
+            public static int BoxSeven(Box<Square> b) { Spec.Ensures<int>(r => r == 7, "x"); return b.Value.Seven(); }
+            public static int TagSeven(Tag t) { Spec.Ensures<int>(r => r == 7, "x"); return t.S.Seven(); }
+            public static int PairSeven(Pair p) { Spec.Ensures<int>(r => r == 7, "x"); return p.S.Seven(); }
+            public static int TupleSeven((Square S, int N) t) { Spec.Ensures<int>(r => r == 7, "x"); return t.S.Seven(); }
+            public static int First(ImmutableList<Square> xs) { Spec.Requires(xs.Count > 0, "n"); Spec.Ensures<int>(r => r == 7, "x"); return xs[0].Seven(); }
+            public static int Size(ImmutableList<int> xs) { Spec.Ensures<int>(r => r >= 0, "x"); return xs.Count; }
+            public static int One<T>(T x) { Spec.Ensures<int>(r => r == 1, "x"); return 1; }
+        }
+        """;
+
+    private static Microsoft.CodeAnalysis.Diagnostics.DiagnosticAnalyzer[] Analyzers() => [new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer()];
+
+    private static string Show(ImmutableArray<Diagnostic> diags) =>
+        string.Join('\n', diags.Where(d => d.Id.StartsWith("VER", StringComparison.Ordinal) || string.Equals(d.Id, "AD0001", StringComparison.Ordinal))
+            .Select(d => string.Create(CultureInfo.InvariantCulture, $"{d.Id} {d.Severity} L{d.Location.GetLineSpan().StartLinePosition.Line + 1}: {d.GetMessage(CultureInfo.InvariantCulture).Split('\n')[0]}")));
+
+    private static bool IsErrorFor(Diagnostic d, string method) =>
+        d.Severity == DiagnosticSeverity.Error && d.GetMessage(CultureInfo.InvariantCulture).Contains($" {method} fails", StringComparison.Ordinal);
+
+    private static void AssertRefused(ImmutableArray<Diagnostic> diags, IEnumerable<string> methods, string because = "has the non-nullable type")
+    {
+        foreach (var method in methods)
+        {
+            Assert.True(diags.Any(d => IsErrorFor(d, method) && d.GetMessage(CultureInfo.InvariantCulture).Contains(because, StringComparison.Ordinal)),
+                $"{method} was not refused for '{because}':\n{Show(diags)}");
+        }
+    }
+
+    private static void AssertProved(ImmutableArray<Diagnostic> diags, IEnumerable<string> methods)
+    {
+        foreach (var method in methods)
+        {
+            Assert.False(diags.Any(d => IsErrorFor(d, method) || d.Severity == DiagnosticSeverity.Error && d.GetMessage(CultureInfo.InvariantCulture).Contains($"{method}:", StringComparison.Ordinal)),
+                $"{method} was refused:\n{Show(diags)}");
+        }
+
+        Assert.DoesNotContain(diags, d => d.Id is "AD0001" or "VER104");
+    }
+
+    private static Task<ImmutableArray<Diagnostic>> Analyze(string app) =>
+        AnalyzerTestHarness.AnalyzeWithReferencesAsync($$"""
+            using System.Collections.Immutable;
+            using Verifiable.Contracts;
+            {{Types}}
+            [Verifiable] public static class App
+            {
+            {{app}}
+            }
+            """, extraReferences: null, buildProperties: null, extraGenerators: null, Analyzers());
+
+    /// <summary>nn11: <c>Square? q = null; return Lib.Seven(q);</c> was proved to return 7, in another assembly as here.</summary>
+    [Theory]
+    [InlineData("metadata")]
+    [InlineData("source")]
+    public async Task NullArgumentForANonNullableParameter_IsAnError_InAnotherAssembly(string setup)
+    {
+        const string library = """
+            using Verifiable.Contracts;
+            namespace L;
+            [Verifiable] public sealed record Square(int Size) { public int Seven() => 7; }
+            [Verifiable] public static class Lib
+            {
+                public static int Seven(Square s) { Spec.Ensures<int>(r => r == 7, "x"); return s.Seven(); }
+            }
+            """;
+        const string caller = """
+            using Verifiable.Contracts;
+            using L;
+            [Verifiable] public static class App
+            {
+                public static int Wrong() { Spec.Ensures<int>(r => r == 7, "x"); Square? q = null; return Lib.Seven(q!); }
+                public static int Fine(Square? q) { Spec.Ensures<int>(r => r == 7, "x"); return q is null ? 7 : Lib.Seven(q); }
+            }
+            """;
+        var reference = string.Equals(setup, "source", StringComparison.Ordinal)
+            ? AnalyzerTestHarness.LibraryCompilation(library, "NnaLib", buildProperties: null, generators: null, extraReferences: null).ToMetadataReference()
+            : AnalyzerTestHarness.CompileLibraryReference(library, "NnaLib");
+        var diags = await AnalyzerTestHarness.AnalyzeWithReferencesAsync(caller, [reference], buildProperties: null, extraGenerators: null, Analyzers());
+        AssertRefused(diags, ["App.Wrong"], "parameter 's' of 'Lib.Seven'");
+        AssertProved(diags, ["App.Fine"]);
+    }
+
+    /// <summary>Every kind of call: a method, an extension method's <c>this</c>, an <c>in</c> argument, a constructor, an indexer, a framework member, a generic parameter.</summary>
+    [Fact]
+    public async Task NullArgument_OfEveryKindOfCall_IsAnError()
+    {
+        var diags = await Analyze("""
+                public static int Method() { Spec.Ensures<int>(r => r == 7, "x"); Square? q = null; return Lib.Seven(q!); }
+                public static int Extension() { Spec.Ensures<int>(r => r == 7, "x"); Square? q = null; return q!.SevenOf(); }
+                public static int In() { Spec.Ensures<int>(r => r == 7, "x"); Square q = null!; return Lib.InSeven(in q); }
+                public static int Constructor() { Spec.Ensures<int>(r => r == 7, "x"); Square? q = null; return Lib.HolderSeven(new Holder(q!)); }
+                public static int Indexer() { Spec.Ensures<int>(r => r == 7, "x"); return new Grid(1)[null!]; }
+                public static int Framework() { Spec.Ensures<int>(r => r == 7, "x"); return Lib.First(ImmutableList<Square>.Empty.Add(null!)); }
+                public static int Generic() { Spec.Ensures<int>(r => r == 1, "x"); return Lib.One<Square>(null!); }
+                public static int Collection() { Spec.Ensures<int>(r => r >= 0, "x"); ImmutableList<int>? xs = null; return Lib.Size(xs!); }
+                public static int Fresh() { Spec.Ensures<int>(r => r == 7, "x"); return Lib.Seven(new Square(1)); }
+                public static int Tested(Square? q) { Spec.Ensures<int>(r => r == 7, "x"); return q is null ? 7 : Lib.Seven(q) + q.SevenOf() - 7; }
+                public static int NullableGeneric() { Spec.Ensures<int>(r => r == 1, "x"); return Lib.One<Square?>(null); }
+                public static int TestedCollection(ImmutableList<int>? xs) { Spec.Ensures<int>(r => r >= 0, "x"); return xs is null ? 0 : Lib.Size(xs); }
+                public static int BuiltCollection() { Spec.Ensures<int>(r => r >= 0, "x"); return Lib.Size(ImmutableList<int>.Empty.Add(1)); }
+            """);
+        AssertRefused(diags, ["App.Method", "App.Extension", "App.In", "App.Constructor", "App.Indexer", "App.Framework", "App.Generic", "App.Collection"]);
+        AssertProved(diags, ["App.Fresh", "App.Tested", "App.NullableGeneric", "App.TestedCollection", "App.BuiltCollection"]);
+    }
+
+    /// <summary>A value stored in a member: an object initializer, <c>with</c>, a <c>: this(...)</c> call, a property initializer.</summary>
+    [Fact]
+    public async Task NullStoredInANonNullableMember_IsAnError()
+    {
+        var diags = await Analyze("""
+                public static int Initializer() { Spec.Ensures<int>(r => r == 7, "x"); Square? q = null; return Lib.TagSeven(new Tag { S = q! }); }
+                public static int With() { Spec.Ensures<int>(r => r == 7, "x"); Square? q = null; return Lib.TagSeven(new Tag { S = new Square(1) } with { S = q! }); }
+                public static int StoredFresh(int n) { Spec.Ensures<int>(r => r == 7, "x"); return Lib.TagSeven(new Tag { S = new Square(n) }); }
+                public static int WithTested(Square? q) { Spec.Ensures<int>(r => r == 7, "x"); return q is null ? 7 : Lib.TagSeven(new Tag { S = new Square(2) } with { S = q }); }
+            """);
+        AssertRefused(diags, ["App.Initializer", "App.With"]);
+        AssertProved(diags, ["App.StoredFresh", "App.WithTested"]);
+        AssertRefused(diags, ["Pair..ctor"], "parameter 'S' of the constructor of 'Pair'");
+    }
+
+    /// <summary>The elements of a collection expression and of a tuple.</summary>
+    [Fact]
+    public async Task NullElementOfANonNullableElementType_IsAnError()
+    {
+        var diags = await Analyze("""
+                public static int Expression() { Spec.Ensures<int>(r => r == 7, "x"); Square? q = null; ImmutableList<Square> xs = [q!]; return Lib.First(xs); }
+                public static int Tuple() { Spec.Ensures<int>(r => r == 7, "x"); Square? q = null; return Lib.TupleSeven((q!, 1)); }
+                public static int FreshExpression(int n) { Spec.Ensures<int>(r => r == 7, "x"); ImmutableList<Square> xs = [new Square(n)]; return Lib.First(xs); }
+                public static int FreshTuple(int n) { Spec.Ensures<int>(r => r == 7, "x"); return Lib.TupleSeven((new Square(n), n)); }
+            """);
+        AssertRefused(diags, ["App.Expression", "App.Tuple"]);
+        AssertProved(diags, ["App.FreshExpression", "App.FreshTuple"]);
+    }
+
+    /// <summary>
+    /// A value used as a type that differs only in the nullable annotations of its parts (C# warns, CS8620, and <c>!</c>
+    /// silences it) keeps its parts: each part the target type says is not null must be proved not null, for an argument
+    /// and for a return.
+    /// </summary>
+    [Fact]
+    public async Task NullPartOfAValueWhoseTypeSaysItIsNotNull_IsAnError()
+    {
+        var diags = await Analyze("""
+                public static int Boxed() { Spec.Ensures<int>(r => r == 7, "x"); var b = new Box<Square?>(null); return Lib.BoxSeven(b!); }
+                public static int Listed() { Spec.Ensures<int>(r => r == 7, "x"); var xs = ImmutableList<Square?>.Empty.Add(null); return Lib.First(xs!); }
+                public static int Paired() { Spec.Ensures<int>(r => r == 7, "x"); (Square?, int) t = (null, 1); return Lib.TupleSeven(t!); }
+                public static Box<Square> Returned() { var b = new Box<Square?>(null); return b!; }
+                public static int AddedRange(ImmutableList<Square?> xs) { Spec.Requires(xs.Count > 0, "n"); Spec.Ensures<int>(r => r == 7, "x"); return Lib.First(ImmutableList<Square>.Empty.AddRange(xs!)); }
+                public static int BoxedFresh(int n) { Spec.Ensures<int>(r => r == 7, "x"); var b = new Box<Square?>(new Square(n)); return Lib.BoxSeven(b!); }
+                public static int ListedFresh(int n) { Spec.Ensures<int>(r => r == 7, "x"); var xs = ImmutableList<Square?>.Empty.Add(new Square(n)); return Lib.First(xs!); }
+            """);
+        AssertRefused(diags, ["App.Boxed", "App.Listed", "App.Paired", "App.AddedRange", "App.Returned"], "but it is used as a");
+        AssertProved(diags, ["App.BoxedFresh", "App.ListedFresh"]);
+    }
+
+    /// <summary>
+    /// After <c>x!</c> C#'s null-state analysis takes <c>x</c> as not null, so a null silenced once is carried by the
+    /// variable it is in, and by each variable it is copied to: passing any of them is checked like passing <c>x!</c>.
+    /// </summary>
+    [Fact]
+    public async Task NullCarriedByAVariableAfterItWasSilenced_IsAnError()
+    {
+        var diags = await Analyze("""
+                public static int Copied() { Spec.Ensures<int>(r => r == 7, "x"); ImmutableList<Square>? xs = null; var ys = xs!; return Lib.First(ys); }
+                public static int Reused(ImmutableList<Square>? xs, int n) { Spec.Requires(n > 0, "n"); Spec.Ensures<int>(r => r == 7, "x"); object o = xs!; return Lib.First(xs); }
+                public static int Deconstructed() { Spec.Ensures<int>(r => r == 7, "x"); ImmutableList<Square>? xs = null; var (ys, k) = (xs!, 1); return Lib.First(ys); }
+                public static int Matched() { Spec.Ensures<int>(r => r == 7, "x"); ImmutableList<Square>? xs = null; return xs! is var ys ? Lib.First(ys) : 7; }
+                public static ImmutableList<Square> Assigned() { ImmutableList<Square> ys; return ys = null!; }
+                public static int CopiedFresh(int n) { Spec.Ensures<int>(r => r == 7, "x"); ImmutableList<Square>? xs = ImmutableList<Square>.Empty.Add(new Square(n)); var ys = xs; return Lib.First(ys); }
+            """);
+        AssertRefused(diags, ["App.Copied", "App.Reused", "App.Deconstructed", "App.Matched"]);
+        AssertRefused(diags, ["App.Assigned"], "is not nullable, and every caller relies on that");
+        AssertProved(diags, ["App.CopiedFresh"]);
+    }
+
+    /// <summary>
+    /// Under <c>#nullable disable</c> a parameter's type says nothing about null, and its method does not assume it is not
+    /// null (it must test it before it uses it), so a caller may pass null. A caller in such code still has to pass a value
+    /// that is not null to a parameter declared where annotations are on.
+    /// </summary>
+    [Fact]
+    public async Task ObliviousParameters_AreNotAssumedNotNull_AndObliviousCallersAreChecked()
+    {
+        var diags = await Analyze("""
+            #nullable disable
+                public static int ObliviousCaller() { Spec.Ensures<int>(r => r == 7, "x"); Square q = null; return Lib.Seven(q); }
+                public static int ObliviousTested(Square s) { Spec.Ensures<int>(r => r == 7, "x"); return s is null ? 7 : s.Seven(); }
+                public static int ObliviousUsed(Square s) { Spec.Ensures<int>(r => r == 7, "x"); return s.Seven(); }
+            #nullable restore
+                public static int PassesNull() { Spec.Ensures<int>(r => r == 7, "x"); Square? q = null; return ObliviousTested(q); }
+            """);
+        AssertRefused(diags, ["App.ObliviousCaller"], "parameter 's' of 'Lib.Seven'");
+        AssertRefused(diags, ["App.ObliviousUsed"], "throws when the receiver is null");
+        AssertProved(diags, ["App.ObliviousTested", "App.PassesNull"]);
+    }
+
+    /// <summary>A framework member that throws ArgumentNullException already has its goal from the manifest: the argument check does not repeat it.</summary>
+    [Fact]
+    public async Task ANullSourceOfAFrameworkMember_IsReportedOnce()
+    {
+        var diags = await Analyze("""
+                public static int Range() { Spec.Ensures<int>(r => r == 0, "x"); ImmutableList<int>? l = null; _ = ImmutableList.Create(1).AddRange(l!); return 0; }
+            """);
+        Assert.Single(diags, d => string.Equals(d.Id, "VER102", StringComparison.Ordinal) && d.GetMessage(CultureInfo.InvariantCulture).Contains("Precondition of App.Range fails", StringComparison.Ordinal));
+    }
+}

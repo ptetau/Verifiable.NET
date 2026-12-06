@@ -1725,6 +1725,7 @@ internal sealed partial class CfgSsaLowerer
     /// <summary>The goal of <see cref="VerifyNonNullExit"/> for the returned value <paramref name="retTerm"/>.</summary>
     private void VerifyNonNullReturn(SmtTypedTerm retTerm, string gamma, Location loc)
     {
+        CheckNestedNonNullReturn(retTerm, gamma, loc);
         string nullTerm;
         if (IsAnnotatedNonNullReference(_method.ReturnType) && _types.TryGetNullTerm(retTerm.Type, out var retNull))
         {
@@ -1776,25 +1777,42 @@ internal sealed partial class CfgSsaLowerer
         type.SpecialType != SpecialType.System_String && type is not ITypeParameterSymbol;
 
     /// <summary>
-    /// Whether the returned expression at <paramref name="loc"/> can be null although its type says it is not: C#'s
-    /// null-state analysis says it may be null (a warning only), or it silences that analysis (<c>!</c>) or holds a
-    /// <see langword="null"/> or <see langword="default"/> (#250).
+    /// Whether the returned expression (or argument, or stored value: #268) at <paramref name="loc"/> can be null although
+    /// its type says it is not: C#'s null-state analysis says it may be null (a warning only), or a value that analysis
+    /// was told is not null can be its value (#250, <see cref="CarriesNull"/>).
     /// </summary>
-    private bool MayGiveNull(Location loc)
+    private bool MayGiveNull(Location loc, SemanticModel? model = null)
     {
-        if (loc.SourceTree is not { } tree || !_compilation.ContainsSyntaxTree(tree))
+        // Code of another compilation (a member of another assembly lowered from its source) is read with that
+        // compilation's model, when the operation came with one; without a model nothing can be ruled out.
+        if (loc.SourceTree is not { } tree ||
+            !(_compilation.ContainsSyntaxTree(tree) || model is not null && model.SyntaxTree == tree))
         {
             return true;
         }
 
         var node = tree.GetRoot().FindNode(loc.SourceSpan, getInnermostNodeForTie: true);
-        if (node.DescendantNodesAndSelf().Any(IsNullSource))
+        // The operation of `x!` is that of `x`: the `!` around it is what silenced the analysis.
+        while (node.Parent is { } around && (around.IsKind(SyntaxKind.SuppressNullableWarningExpression) || around is ParenthesizedExpressionSyntax))
+        {
+            node = around;
+        }
+
+        node = node switch
+        {
+            ReturnStatementSyntax { Expression: { } returned } => returned,
+            ArrowExpressionClauseSyntax arrow => arrow.Expression,
+            ArgumentSyntax argument => argument.Expression,
+            _ => node,
+        };
+        model = model is not null && model.SyntaxTree == tree ? model : SemanticModelOf(tree);
+        if (CarriesNull(node, model))
         {
             return true;
         }
 
         return node is ExpressionSyntax expression &&
-               _compilation.GetSemanticModel(tree).GetTypeInfo(expression).Nullability.FlowState == NullableFlowState.MaybeNull;
+               model.GetTypeInfo(expression).Nullability.FlowState == NullableFlowState.MaybeNull;
     }
 
     /// <summary>Whether the method's code holds anything that can give null where a type says it cannot (<see cref="MayGiveNull"/>), for its <see langword="out"/> and <see langword="ref"/> parameters.</summary>
@@ -2044,7 +2062,8 @@ internal sealed partial class CfgSsaLowerer
         bool emitObligations = true,
         int inlineDepth = 0)
     {
-        var result = LowerExpressionCore(op, gamma, env, emitObligations, inlineDepth);
+        var result = LowerTrackedExpression(op, gamma, env, emitObligations, inlineDepth);
+        CheckNonNullHandOff(op, result, gamma, emitObligations);
 
         // A value read from outside the method's own arithmetic is a real C# value of its type. The Math intrinsics
         // are arithmetic of the method itself (`Math.Abs(int.MinValue)` is out of range, and throws), so their
@@ -6118,6 +6137,11 @@ internal sealed partial class CfgSsaLowerer
     private void EmitSafetyObligation(string kind, string description, Location location, string gamma, string goalTerm, string? reason = null)
     {
         description = NativeWidthNote(description);
+        if (IsRepeatedNonNullGoal(kind, gamma, goalTerm))
+        {
+            return;
+        }
+
         if (_inQuantifierDepth > 0 && _quantifierObligations is not null)
         {
             _quantifierObligations.Add(gamma == "true" ? goalTerm : $"(=> {gamma} {goalTerm})");

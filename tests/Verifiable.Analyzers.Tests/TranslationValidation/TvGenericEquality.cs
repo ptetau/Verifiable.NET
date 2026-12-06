@@ -42,7 +42,10 @@ internal static class TvGenericEqualityGenerators
         ("string", true, ["null!", "\"\"", "\"a\"", "\"A\"", "\"\\u00e9\"", "\"e\\u0301\""]),
         ("TvE", false, ["TvE.A", "TvE.B", "(TvE)5"]),
         ("TvPt", true, ["new TvPt(double.NaN, 1)", "new TvPt(-0.0, 1)", "new TvPt(0.0, 1)", "new TvPt(1.5, 2)"]),
-        ("TvNm", true, ["null!", "new TvNm(\"a\", double.NaN)", "new TvNm(\"a\", 0.0)", "new TvNm(null, -0.0)", "new TvNm(\"b\", 0.0)"]),
+        // A null for T = TvNm is passed to a parameter whose type says it is not null, which the analyzer refuses (#268), so
+        // the null case of a class is the instantiation that allows it.
+        ("TvNm", true, ["new TvNm(\"a\", double.NaN)", "new TvNm(\"a\", 0.0)", "new TvNm(null, -0.0)", "new TvNm(\"b\", 0.0)"]),
+        ("TvNm?", true, ["null", "new TvNm(\"a\", double.NaN)", "new TvNm(null, -0.0)", "new TvNm(\"b\", 0.0)"]),
     ];
 
     private static IGen<GCall> Call() =>

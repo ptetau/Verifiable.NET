@@ -257,6 +257,7 @@ The prover checks every operation that can throw. You do not write a contract to
 | `SwitchExpressionException` | A `switch` expression could miss a case. |
 | `Precondition` | A call might not meet the callee's `Spec.Requires`. |
 | `Postcondition` (non-null return) | A method whose return type, or an `out` or `ref` parameter, is a non-nullable reference type could leave it null (#250). Callers, here and in other assemblies, rely on the declared type. For a collection or an array it is asked where the code can give null: a `!`, a `null` or `default` value, or a value C# warns may be null. |
+| `Precondition` (non-null argument or member) | A value handed to a non-nullable reference type could be null (#268): an argument for such a parameter (any call, constructor, `: this(...)`, indexer, extension `this`, framework member), a value stored in such a field or property (initializer, `with`), or an element of such a collection or tuple. The receiving code is proved as if it is not null. For a collection or an array it is asked where the code can give null, as for a return, also through a variable that a silenced null (`x!` on a value that may be null) was stored in. A value whose type differs only in nested annotations (`Box<Square?>` passed as `Box<Square>`) has each part checked. |
 | `TypeInvariant` | A value handed on might not meet its type's rules. |
 | Framework exceptions | A modelled framework member could throw, for example `Substring` with a bad range. [Framework members](../framework-members.md) lists what each member asks. |
 
