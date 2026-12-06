@@ -86,27 +86,27 @@ public sealed class TodoDomainProperties
     [Property(Iterations = 25)]
     public Property DeletedTodos_CannotBeCompletedReopenedOrRenamed() =>
         (from initialTitle in Gen.String().WithLengthBetween(1, 20)
-        from renameTitle in Gen.String().WithLengthBetween(1, 20)
-        from startCompleted in Gen.Element([false, true])
-        select (initialTitle, renameTitle, startCompleted)).ForAll(x =>
-        {
-            var board = TodoEngine.Add(TodoBoard.CreateEmpty(), TodoTitle.From(x.initialTitle), UnixTimestamp.From(1)).Board;
-            var id = TodoId.From(1);
-            if (x.startCompleted)
-            {
-                board = TodoEngine.Complete(board, id, UnixTimestamp.From(2)).Board;
-            }
+         from renameTitle in Gen.String().WithLengthBetween(1, 20)
+         from startCompleted in Gen.Element([false, true])
+         select (initialTitle, renameTitle, startCompleted)).ForAll(x =>
+         {
+             var board = TodoEngine.Add(TodoBoard.CreateEmpty(), TodoTitle.From(x.initialTitle), UnixTimestamp.From(1)).Board;
+             var id = TodoId.From(1);
+             if (x.startCompleted)
+             {
+                 board = TodoEngine.Complete(board, id, UnixTimestamp.From(2)).Board;
+             }
 
-            var deleted = TodoEngine.Delete(board, id, UnixTimestamp.From(3)).Board;
+             var deleted = TodoEngine.Delete(board, id, UnixTimestamp.From(3)).Board;
 
-            var tryComplete = TodoEngine.Complete(deleted, id, UnixTimestamp.From(4));
-            var tryReopen = TodoEngine.Reopen(deleted, id, UnixTimestamp.From(5));
-            var tryRename = TodoEngine.Rename(deleted, id, TodoTitle.From(x.renameTitle), UnixTimestamp.From(6));
+             var tryComplete = TodoEngine.Complete(deleted, id, UnixTimestamp.From(4));
+             var tryReopen = TodoEngine.Reopen(deleted, id, UnixTimestamp.From(5));
+             var tryRename = TodoEngine.Rename(deleted, id, TodoTitle.From(x.renameTitle), UnixTimestamp.From(6));
 
-            return !tryComplete.IsSuccess && tryComplete.Board == deleted
-                && !tryReopen.IsSuccess && tryReopen.Board == deleted
-                && !tryRename.IsSuccess && tryRename.Board == deleted;
-        });
+             return !tryComplete.IsSuccess && tryComplete.Board == deleted
+                 && !tryReopen.IsSuccess && tryReopen.Board == deleted
+                 && !tryRename.IsSuccess && tryRename.Board == deleted;
+         });
 
     [Property(Iterations = 25)]
     public Property CompleteDeleteAndReopen_AreIdempotentInStableStates() =>

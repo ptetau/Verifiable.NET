@@ -508,14 +508,32 @@ internal static class BclMemberProbe
             var core = checkedOp ? "op_" + name["op_Checked".Length..] : name;
             string? binary = core switch
             {
-                "op_Addition" => "+", "op_Subtraction" => "-", "op_Multiply" => "*", "op_Division" => "/", "op_Modulus" => "%",
-                "op_BitwiseAnd" => "&", "op_BitwiseOr" => "|", "op_ExclusiveOr" => "^", "op_LeftShift" => "<<", "op_RightShift" => ">>",
-                "op_UnsignedRightShift" => ">>>", "op_Equality" => "==", "op_Inequality" => "!=", "op_LessThan" => "<",
-                "op_GreaterThan" => ">", "op_LessThanOrEqual" => "<=", "op_GreaterThanOrEqual" => ">=", _ => null
+                "op_Addition" => "+",
+                "op_Subtraction" => "-",
+                "op_Multiply" => "*",
+                "op_Division" => "/",
+                "op_Modulus" => "%",
+                "op_BitwiseAnd" => "&",
+                "op_BitwiseOr" => "|",
+                "op_ExclusiveOr" => "^",
+                "op_LeftShift" => "<<",
+                "op_RightShift" => ">>",
+                "op_UnsignedRightShift" => ">>>",
+                "op_Equality" => "==",
+                "op_Inequality" => "!=",
+                "op_LessThan" => "<",
+                "op_GreaterThan" => ">",
+                "op_LessThanOrEqual" => "<=",
+                "op_GreaterThanOrEqual" => ">=",
+                _ => null
             };
             string? unary = core switch
             {
-                "op_UnaryNegation" => "-", "op_UnaryPlus" => "+", "op_OnesComplement" => "~", "op_LogicalNot" => "!", _ => null
+                "op_UnaryNegation" => "-",
+                "op_UnaryPlus" => "+",
+                "op_OnesComplement" => "~",
+                "op_LogicalNot" => "!",
+                _ => null
             };
             string expr;
             if (binary is not null && a.Length == 2) expr = $"{a[0]} {binary} {a[1]}";

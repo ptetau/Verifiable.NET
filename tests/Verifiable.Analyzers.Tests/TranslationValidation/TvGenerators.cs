@@ -358,7 +358,9 @@ internal static class TvGenerators
     {
         var unary = from name in Gen.Element(UnaryBitUtilities) from a in smaller select (TvExpr)new TvBitOp(name, a, null);
         // A rotate of two constants is refused (dotnet/runtime#135814), so the rotated value always depends on a variable: x ^ value.
-        var binary = from name in Gen.Element(BinaryBitUtilities) from a in smaller from b in smaller
+        var binary = from name in Gen.Element(BinaryBitUtilities)
+                     from a in smaller
+                     from b in smaller
                      select (TvExpr)new TvBitOp(name, name.EndsWith("RotateLeft", StringComparison.Ordinal) || name.EndsWith("RotateRight", StringComparison.Ordinal) ? new TvBin("^", new TvVar("x"), a) : a, b);
         if (scope.Native)
         {

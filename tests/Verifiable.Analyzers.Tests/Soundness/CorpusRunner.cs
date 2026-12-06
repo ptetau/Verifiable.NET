@@ -222,7 +222,8 @@ internal static class CorpusRunner
         {
             try { result = work(); }
             catch (Exception ex) { error = ex; }
-        }, maxStackSize: 64 * 1024 * 1024) { IsBackground = true };
+        }, maxStackSize: 64 * 1024 * 1024)
+        { IsBackground = true };
         thread.Start();
         if (!thread.Join(timeout)) return onTimeout();
         if (error is not null) throw new InvalidOperationException("The corpus runner failed.", error);

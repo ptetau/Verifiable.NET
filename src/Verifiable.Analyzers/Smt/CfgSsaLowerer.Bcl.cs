@@ -549,8 +549,12 @@ internal sealed partial class CfgSsaLowerer
 
             var decKind = method.Name switch
             {
-                "Add" => BinaryOperatorKind.Add, "Subtract" => BinaryOperatorKind.Subtract, "Multiply" => BinaryOperatorKind.Multiply,
-                "Divide" => BinaryOperatorKind.Divide, "Remainder" => BinaryOperatorKind.Remainder, _ => BinaryOperatorKind.None,
+                "Add" => BinaryOperatorKind.Add,
+                "Subtract" => BinaryOperatorKind.Subtract,
+                "Multiply" => BinaryOperatorKind.Multiply,
+                "Divide" => BinaryOperatorKind.Divide,
+                "Remainder" => BinaryOperatorKind.Remainder,
+                _ => BinaryOperatorKind.None,
             };
             if (decKind == BinaryOperatorKind.None)
             {
