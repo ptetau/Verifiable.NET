@@ -55,6 +55,7 @@ public class ImmutableMapAndSetTests
 
             public static bool G(ImmutableHashSet<int> s, int x)
             {
+                Spec.Requires(s.KeyComparer == EqualityComparer<int>.Default, "the default comparer");
                 Spec.Ensures<bool>(r => r, "a cleared set is empty and holds nothing");
                 var c = s.Clear();
                 return c.IsEmpty && !c.Contains(x);
@@ -62,10 +63,27 @@ public class ImmutableMapAndSetTests
 
             public static bool H(ImmutableDictionary<int, int> d)
             {
-                Spec.Ensures<bool>(r => r, "a cleared map is Empty");
-                return new Holder(d.Clear()) == new Holder(ImmutableDictionary<int, int>.Empty);
+                Spec.Requires(d.KeyComparer == EqualityComparer<int>.Default && d.ValueComparer == EqualityComparer<int>.Default, "the default comparers");
+                Spec.Ensures<bool>(r => r, "a non-empty map with the default comparers clears to Empty");
+                return new Holder(d.SetItem(1, 1).Clear()) == new Holder(ImmutableDictionary<int, int>.Empty);
             }
             """));
+        // #267: Clear returns the map itself when it is empty (one a builder emptied is not Empty), and keeps a map's comparers.
+        AssertRejected(await RunAsync("""
+            public static bool H(ImmutableDictionary<int, int> d)
+            {
+                Spec.Requires(d.KeyComparer == EqualityComparer<int>.Default && d.ValueComparer == EqualityComparer<int>.Default, "the default comparers");
+                Spec.Ensures<bool>(r => r, "Wrong: an empty map need not be Empty");
+                return new Holder(d.Clear()) == new Holder(ImmutableDictionary<int, int>.Empty);
+            }
+            """), "Wrong");
+        AssertRejected(await RunAsync("""
+            public static bool H(ImmutableDictionary<int, int> d)
+            {
+                Spec.Ensures<bool>(r => r, "Wrong: a map with another comparer clears to a map with that comparer");
+                return new Holder(d.SetItem(1, 1).Clear()) == new Holder(ImmutableDictionary<int, int>.Empty);
+            }
+            """), "Wrong");
         AssertRejected(await RunAsync("""
             public static bool F(ImmutableHashSet<int> s)
             {
@@ -81,6 +99,7 @@ public class ImmutableMapAndSetTests
         AssertProved(await RunAsync("""
             public static int F(ImmutableDictionary<string, int> d, string k)
             {
+                Spec.Requires(d.KeyComparer == EqualityComparer<string>.Default, "the default comparer");
                 Spec.Requires(k != null, "a key");
                 Spec.Ensures<int>(r => d.ContainsKey(k) ? r == d[k] : r == -1, "the value, or -1");
                 if (d.TryGetValue(k, out var v)) return v;
@@ -100,6 +119,7 @@ public class ImmutableMapAndSetTests
         AssertRejected(await RunAsync("""
             public static int F(ImmutableDictionary<int, int> d)
             {
+                Spec.Requires(d.KeyComparer == EqualityComparer<int>.Default, "the default comparer");
                 Spec.Ensures<int>(r => r != 0, "Wrong: the value may be 0, or absent");
                 d.TryGetValue(1, out var v);
                 return v;
@@ -121,6 +141,8 @@ public class ImmutableMapAndSetTests
         AssertProved(await RunAsync("""
             public static ImmutableDictionary<int, int> F(ImmutableDictionary<int, int> d, ImmutableDictionary<int, int> e, int k)
             {
+                Spec.Requires(d.KeyComparer == EqualityComparer<int>.Default && d.ValueComparer == EqualityComparer<int>.Default, "d: the default comparers");
+                Spec.Requires(e.KeyComparer == EqualityComparer<int>.Default, "e: the default key comparer");
                 Spec.Ensures<ImmutableDictionary<int, int>>(r => r.ContainsKey(k) == (d.ContainsKey(k) || e.ContainsKey(k)), "the keys of both");
                 Spec.Ensures<ImmutableDictionary<int, int>>(r => !e.ContainsKey(k) || r[k] == e[k], "the items win");
                 Spec.Ensures<ImmutableDictionary<int, int>>(r => e.ContainsKey(k) || !d.ContainsKey(k) || r[k] == d[k], "the rest stays");
@@ -153,6 +175,7 @@ public class ImmutableMapAndSetTests
         AssertProved(await RunAsync("""
             public static bool F(ImmutableHashSet<int> a, ImmutableHashSet<int> b, int x)
             {
+                Spec.Requires(a.KeyComparer == EqualityComparer<int>.Default && b.KeyComparer == EqualityComparer<int>.Default, "the default comparers");
                 Spec.Ensures<bool>(r => r, "the members of each");
                 return a.Union(b).Contains(x) == (a.Contains(x) || b.Contains(x)) &&
                        a.Intersect(b).Contains(x) == (a.Contains(x) && b.Contains(x)) &&
@@ -162,6 +185,7 @@ public class ImmutableMapAndSetTests
 
             public static bool G(ImmutableHashSet<int> a, ImmutableHashSet<int> b)
             {
+                Spec.Requires(a.KeyComparer == EqualityComparer<int>.Default && b.KeyComparer == EqualityComparer<int>.Default, "the default comparers");
                 Spec.Ensures<bool>(r => r, "subsets");
                 return a.Intersect(b).IsSubsetOf(a) && a.Union(b).IsSupersetOf(b) && a.SetEquals(a) && !a.IsProperSubsetOf(a);
             }
@@ -177,6 +201,7 @@ public class ImmutableMapAndSetTests
         AssertRejected(await RunAsync("""
             public static int F(ImmutableHashSet<int> a, ImmutableHashSet<int> b)
             {
+                Spec.Requires(a.KeyComparer == EqualityComparer<int>.Default && b.KeyComparer == EqualityComparer<int>.Default, "the default comparers");
                 Spec.Ensures<int>(r => r == a.Count + b.Count, "Wrong: they may share members");
                 return a.Union(b).Count;
             }

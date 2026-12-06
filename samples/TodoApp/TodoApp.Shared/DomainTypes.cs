@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using Verifiable.Contracts;
 
@@ -61,6 +62,10 @@ public readonly record struct TodoBoard(
     public bool IsConsistent() =>
         Items.Count == ActiveCount + CompletedCount + DeletedCount
         && Items.Count == NextId - 1;
+
+    [Invariant("Items are keyed and compared with the default comparers, so lookups by TodoId mean what the proofs say.")]
+    public bool UsesDefaultComparers() =>
+        Items.KeyComparer == EqualityComparer<TodoId>.Default && Items.ValueComparer == EqualityComparer<TodoItem>.Default;
 
     public static TodoBoard CreateEmpty()
     {

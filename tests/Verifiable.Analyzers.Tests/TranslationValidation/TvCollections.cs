@@ -340,6 +340,17 @@ public sealed record TvCollArg(TvCollShape Shape, ImmutableArray<int> Keys, Immu
             parts.Add($"{p.Name} is not null");
         }
 
+        // A set or dictionary passed in may use any comparer (#267): the pin states the default ones, which CreateRange gives.
+        if (p.Kind is TvCollKind.Set or TvCollKind.Dict)
+        {
+            parts.Add($"{p.Name}.KeyComparer == EqualityComparer<int>.Default");
+        }
+
+        if (p.Kind == TvCollKind.Dict)
+        {
+            parts.Add($"{p.Name}.ValueComparer == EqualityComparer<int>.Default");
+        }
+
         parts.Add($"{p.Name}.{TvCollSyntax.SizeMember(p.Kind)} == {Keys.Length}");
         for (var i = 0; i < Keys.Length; i++)
         {

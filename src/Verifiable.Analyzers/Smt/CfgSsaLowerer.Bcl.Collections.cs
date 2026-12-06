@@ -165,6 +165,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 var k = _translator.ConvertTo(argValues[0], kType!);
                 EmitDictionaryKeyNonNullObligation(k, $"Dictionary key must be non-null for '{inv.Syntax}'", loc, gamma, emitObligations);
+                RequireDefaultComparers(recvTerm, $"'{inv.Syntax}'", loc, gamma, emitObligations);
                 var def = argValues.Count == 2 ? _translator.ConvertTo(argValues[1], vType!).Term : ZeroValue(vType!, $"'{inv.Syntax}'").Term;
                 EmitElementAssumptionsIfTrusted(recvTerm, $"(select (map_has_{dictId} {recvTerm.Term}) {k.Term})",
                     new SmtTypedTerm($"(select (map_data_{dictId} {recvTerm.Term}) {k.Term})", vType!), loc);
@@ -213,6 +214,11 @@ internal sealed partial class CfgSsaLowerer
 
         if (method.Name != "get_Count") ThrowIfKeyEqualityUnmodeled(kType!, $"'{inv.Syntax}'", collection: recvTerm.Type);
         ThrowIfOrderUnmodeled(recvTerm.Type, kType!, $"'{inv.Syntax}'");
+        // #267: every member below but Clear compares keys, and SetItem compares the old value with the new one.
+        if (method.Name is not ("Clear" or "get_Count"))
+        {
+            RequireDefaultComparers(recvTerm, $"'{inv.Syntax}'", loc, gamma, emitObligations, values: method.Name == "SetItem");
+        }
         if (method.Name == "ContainsKey" && argValues.Count == 1)
         {
             var k = _translator.ConvertTo(argValues[0], kType!);
@@ -231,7 +237,7 @@ internal sealed partial class CfgSsaLowerer
                     $"(not (select (map_has_{dictId} {recvTerm.Term}) {k.Term}))");
             }
             var updated = new SmtTypedTerm(
-                $"(mk-{mapSort} (store (map_data_{dictId} {recvTerm.Term}) {k.Term} {v.Term}) (store (map_has_{dictId} {recvTerm.Term}) {k.Term} true) (ite (select (map_has_{dictId} {recvTerm.Term}) {k.Term}) (map_count_{dictId} {recvTerm.Term}) (+ (map_count_{dictId} {recvTerm.Term}) 1)) {NewCollectionIdentity()})",
+                $"(mk-{mapSort} (store (map_data_{dictId} {recvTerm.Term}) {k.Term} {v.Term}) (store (map_has_{dictId} {recvTerm.Term}) {k.Term} true) (ite (select (map_has_{dictId} {recvTerm.Term}) {k.Term}) (map_count_{dictId} {recvTerm.Term}) (+ (map_count_{dictId} {recvTerm.Term}) 1)) {NewCollectionIdentity()} {ComparerFields(recvTerm)})",
                 recvTerm.Type);
             result = BindSsaValue("dictAdd", updated);
             return true;
@@ -241,8 +247,11 @@ internal sealed partial class CfgSsaLowerer
             var k = _translator.ConvertTo(argValues[0], kType!);
             var v = _translator.ConvertTo(argValues[1], vType!);
             EmitDictionaryKeyNonNullObligation(k, $"Dictionary key must be non-null for '{inv.Syntax}'", loc, gamma, emitObligations);
+            // #267: a key that is there with a value equal to the new one keeps the old value (.NET returns the dictionary unchanged).
+            var present = $"(select (map_has_{dictId} {recvTerm.Term}) {k.Term})";
+            var stored = SetItemValue(present, $"(select (map_data_{dictId} {recvTerm.Term}) {k.Term})", v.Term, vType!, () => FreshBool("keep"));
             var updated = new SmtTypedTerm(
-                $"(mk-{mapSort} (store (map_data_{dictId} {recvTerm.Term}) {k.Term} {v.Term}) (store (map_has_{dictId} {recvTerm.Term}) {k.Term} true) (ite (select (map_has_{dictId} {recvTerm.Term}) {k.Term}) (map_count_{dictId} {recvTerm.Term}) (+ (map_count_{dictId} {recvTerm.Term}) 1)) {NewCollectionIdentity()})",
+                $"(mk-{mapSort} (store (map_data_{dictId} {recvTerm.Term}) {k.Term} {stored}) (store (map_has_{dictId} {recvTerm.Term}) {k.Term} true) (ite {present} (map_count_{dictId} {recvTerm.Term}) (+ (map_count_{dictId} {recvTerm.Term}) 1)) {NewCollectionIdentity()} {ComparerFields(recvTerm)})",
                 recvTerm.Type);
             result = BindSsaValue("dictSet", updated);
             return true;
@@ -252,7 +261,7 @@ internal sealed partial class CfgSsaLowerer
             var k = _translator.ConvertTo(argValues[0], kType!);
             EmitDictionaryKeyNonNullObligation(k, $"Dictionary key must be non-null for '{inv.Syntax}'", loc, gamma, emitObligations);
             var updated = new SmtTypedTerm(
-                $"(mk-{mapSort} (map_data_{dictId} {recvTerm.Term}) (store (map_has_{dictId} {recvTerm.Term}) {k.Term} false) (ite (select (map_has_{dictId} {recvTerm.Term}) {k.Term}) (- (map_count_{dictId} {recvTerm.Term}) 1) (map_count_{dictId} {recvTerm.Term})) {NewCollectionIdentity()})",
+                $"(mk-{mapSort} (map_data_{dictId} {recvTerm.Term}) (store (map_has_{dictId} {recvTerm.Term}) {k.Term} false) (ite (select (map_has_{dictId} {recvTerm.Term}) {k.Term}) (- (map_count_{dictId} {recvTerm.Term}) 1) (map_count_{dictId} {recvTerm.Term})) {NewCollectionIdentity()} {ComparerFields(recvTerm)})",
                 recvTerm.Type);
             result = BindSsaValue("dictRem", updated);
             return true;
@@ -272,8 +281,7 @@ internal sealed partial class CfgSsaLowerer
         }
         if (method.Name == "Clear" && argValues.Count == 0)
         {
-            // #202: Clear returns Empty (with the default comparers, which the model assumes).
-            result = new SmtTypedTerm(_types.GetDefaultTerm(recvTerm.Type), recvTerm.Type);
+            result = ClearedCollection(recvTerm);
             return true;
         }
 
@@ -430,6 +438,7 @@ internal sealed partial class CfgSsaLowerer
                 // #202: the least or greatest member of an ImmutableSortedSet, or default(T) when it is empty.
                 var what = $"'{extreme.Name}' of '{site.Receiver.Type.ToDisplayString()}'";
                 ThrowIfOrderUnmodeled(site.Receiver.Type, sortedElem!, what);
+                RequireDefaultComparers(site.Receiver, what, site.Location, site.Gamma, site.EmitObligations);
                 result = SortedSetExtreme(site.Receiver, sortedId, sortedElem!, extreme.Name == "Max", what, site.Location);
                 return true;
             }
@@ -448,6 +457,11 @@ internal sealed partial class CfgSsaLowerer
 
         if (method.Name != "get_Count") ThrowIfKeyEqualityUnmodeled(setElemType!, $"'{inv.Syntax}'", collection: recvTerm.Type);
         ThrowIfOrderUnmodeled(recvTerm.Type, setElemType!, $"'{inv.Syntax}'");
+        // #267: every member below but Clear compares items.
+        if (method.Name is not ("Clear" or "get_Count"))
+        {
+            RequireDefaultComparers(recvTerm, $"'{inv.Syntax}'", site.Location, site.Gamma, site.EmitObligations);
+        }
         if (method.Name == "TryGetValue" && argValues.Count == 2 && method.Parameters[1].RefKind == RefKind.Out && IsSortedCollection(recvTerm.Type))
         {
             // #202: ImmutableSortedSet.TryGetValue(v, out actual): whether v is a member; actual is v either way (for an exact order the
@@ -467,7 +481,7 @@ internal sealed partial class CfgSsaLowerer
         {
             var v = _translator.ConvertTo(argValues[0], setElemType!);
             var updated = new SmtTypedTerm(
-                $"(mk-{setSort} (store (set_has_{setId} {recvTerm.Term}) {v.Term} true) (ite (select (set_has_{setId} {recvTerm.Term}) {v.Term}) (set_count_{setId} {recvTerm.Term}) (+ (set_count_{setId} {recvTerm.Term}) 1)) {NewCollectionIdentity()})",
+                $"(mk-{setSort} (store (set_has_{setId} {recvTerm.Term}) {v.Term} true) (ite (select (set_has_{setId} {recvTerm.Term}) {v.Term}) (set_count_{setId} {recvTerm.Term}) (+ (set_count_{setId} {recvTerm.Term}) 1)) {NewCollectionIdentity()} {ComparerFields(recvTerm)})",
                 recvTerm.Type);
             result = BindSsaValue("setAdd", updated);
             return true;
@@ -476,15 +490,14 @@ internal sealed partial class CfgSsaLowerer
         {
             var v = _translator.ConvertTo(argValues[0], setElemType!);
             var updated = new SmtTypedTerm(
-                $"(mk-{setSort} (store (set_has_{setId} {recvTerm.Term}) {v.Term} false) (ite (select (set_has_{setId} {recvTerm.Term}) {v.Term}) (- (set_count_{setId} {recvTerm.Term}) 1) (set_count_{setId} {recvTerm.Term})) {NewCollectionIdentity()})",
+                $"(mk-{setSort} (store (set_has_{setId} {recvTerm.Term}) {v.Term} false) (ite (select (set_has_{setId} {recvTerm.Term}) {v.Term}) (- (set_count_{setId} {recvTerm.Term}) 1) (set_count_{setId} {recvTerm.Term})) {NewCollectionIdentity()} {ComparerFields(recvTerm)})",
                 recvTerm.Type);
             result = BindSsaValue("setRem", updated);
             return true;
         }
         if (method.Name == "Clear" && argValues.Count == 0)
         {
-            // #202: Clear returns Empty (with the default comparer, which the model assumes).
-            result = new SmtTypedTerm(_types.GetDefaultTerm(recvTerm.Type), recvTerm.Type);
+            result = ClearedCollection(recvTerm);
             return true;
         }
 
@@ -521,6 +534,7 @@ internal sealed partial class CfgSsaLowerer
         {
             ThrowIfKeyEqualityUnmodeled(kType!, $"The indexer '{syntax}'", collection: recv.Type);
             ThrowIfOrderUnmodeled(recv.Type, kType!, $"The indexer '{syntax}'");
+            RequireDefaultComparers(recv, $"The indexer '{syntax}'", loc, gamma, emitObligations);
             var kConv = _translator.ConvertTo(arg, kType!);
             EmitDictionaryKeyNonNullObligation(kConv, $"Dictionary key must be non-null for indexer '{syntax}'", loc, gamma, emitObligations);
             if (ChecksThrowingOperations(emitObligations))
