@@ -52,7 +52,8 @@ public class NativeIntegerRealRunTests
         }
 
         var realRuns = TvOracle.RealNintPrograms - before;
-        Assert.Equal(Environment.Is64BitProcess ? 0 : ran, realRuns);
+        // Other tests may run real programs at the same time, so the count can only be at least this test's own.
+        Assert.True(Environment.Is64BitProcess ? realRuns == 0 : realRuns >= ran, $"{realRuns} real-nint runs for {ran} programs.");
         if (Expect32)
         {
             Assert.False(Environment.Is64BitProcess, "VERIFIABLE_EXPECT_32BIT is set but the test host is a 64-bit process.");
