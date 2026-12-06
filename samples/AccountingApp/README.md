@@ -111,12 +111,12 @@ Counterexample (reaching StdinInput.cs:1):
     s = Ledger_1(0.5m, 0.5m)
     gross = 999998.5m
     fee = 0.5m
-    result = Ledger_1(999999.5m, 999999.0)
+    result = Ledger_1(999999.5m, 999999.0m)
 
 Why the check failed for `result.Debits == result.Credits`:
     Left  (result.Debits):  999999.5m
-    Right (result.Credits): 999999.0
-    Expected `999999.5m == 999999.0`, which is false.
+    Right (result.Credits): 999999.0m
+    Expected `999999.5m == 999999.0m`, which is false.
 
 Fix: Strengthen `Spec.Requires(...)` / `--assume`, enforce a `[TypeAlias<T>]`
 / `[Invariant]`, or fix the implementation.

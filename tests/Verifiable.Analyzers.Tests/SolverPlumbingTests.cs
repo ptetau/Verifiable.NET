@@ -12,6 +12,17 @@ namespace Verifiable.Analyzers.Tests;
 /// </summary>
 public class SolverPlumbingTests
 {
+    /// <summary>A decimal is a Real in the model; Z3 prints a whole Real as <c>999999.0</c>, which must still read as a decimal literal.</summary>
+    [Theory]
+    [InlineData("999999.0", "999999.0m")]
+    [InlineData("(- 2.0)", "-2.0m")]
+    [InlineData("(/ 1999999.0 2.0)", "999999.5m")]
+    [InlineData("(/ (- 1.0) 2.0)", "-0.5m")]
+    [InlineData("(mk-Dt_Ledger_1 (/ 1999999.0 2.0) 999999.0)", "Ledger_1(999999.5m, 999999.0m)")]
+    [InlineData("7", "7")]
+    public void FormatSmtValue_WritesEveryRealAsADecimalLiteral(string raw, string expected)
+        => Assert.Equal(expected, Z3SolverRunner.FormatSmtValue(raw));
+
     private const string Solver = "/opt/z3|/opt/z3|123|456";
 
     public static TheoryData<string, string, int, string, (string, string)[], string, string, int, string, (string, string)[]> KeysTheOldFormatConfused => new()

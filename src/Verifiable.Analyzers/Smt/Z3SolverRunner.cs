@@ -795,6 +795,12 @@ internal static class Z3SolverRunner
             {
                 return raw.Length == 10 ? ((int)(uint)hexVal).ToString(System.Globalization.CultureInfo.InvariantCulture) : hexVal.ToString(System.Globalization.CultureInfo.InvariantCulture);
             }
+            // A decimal is the only C# type modelled as a Real, and Z3 prints a whole Real as "999999.0".
+            if (raw.Length > 2 && raw.IndexOf('.') > 0 &&
+                decimal.TryParse(raw, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var realValue))
+            {
+                return realValue.ToString(System.Globalization.CultureInfo.InvariantCulture) + "m";
+            }
             // The null case of a reference type's datatype.
             return raw.StartsWith("null-Dt_", StringComparison.Ordinal) ? "null" : raw;
         }
@@ -813,8 +819,8 @@ internal static class Z3SolverRunner
 
         if (parts.Count == 3 && parts[0] == "/")
         {
-            var numStr = FormatSmtValue(parts[1]);
-            var denStr = FormatSmtValue(parts[2]);
+            var numStr = FormatSmtValue(parts[1]).TrimEnd('m');
+            var denStr = FormatSmtValue(parts[2]).TrimEnd('m');
             if (decimal.TryParse(numStr, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var num) &&
                 decimal.TryParse(denStr, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var den) &&
                 den != 0m)
