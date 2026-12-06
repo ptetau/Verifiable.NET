@@ -37,6 +37,7 @@ internal static class BclTrust
     internal const string BoxedArgumentGate = "the argument must be a value of the same type or of another known type, or null, not one typed object";
     internal const string StructReceiverGate = "the receiver must be a value of a struct type (the lowerer follows its structural equality, or refuses it)";
     internal const string GroupsConsumedGate = "the groups must be consumed at once by Any or All";
+    internal const string DefaultComparerGate = "the receiver must be EqualityComparer<T>.Default itself";
     internal const string CollectionArgumentGate = "a collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue>, or a LINQ query over one";
     internal const string InvariantParseGate = "the provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer (or NumberStyles.Number for decimal), a DateTimeStyles/TimeSpanStyles None, and the out argument a local variable or discard";
     internal const string InvariantUniversalDateTimeParseGate = "the provider must be CultureInfo.InvariantCulture, the style DateTimeStyles.NoCurrentDateDefault | DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, and the out argument a local variable or discard";
@@ -52,7 +53,7 @@ internal static class BclTrust
         OrdinalGate, RegexConstantsGate, RegexReceiverGate, WrittenOutGate, DigitsGate, DateConstantsGate, DateTimeConstantsGate,
         OffsetGate, CountGate, GroupsConsumedGate, DigitsAndModeGate, ModeGate,
         DoubleDigitsGate, SingleDigitsGate, DoubleDigitsAndModeGate, SingleDigitsAndModeGate, OutLocalGate, DefaultOperandGate, BoxedArgumentGate, StructReceiverGate,
-        CollectionArgumentGate,
+        CollectionArgumentGate, DefaultComparerGate,
         InvariantParseGate, InvariantUniversalDateTimeParseGate, InvariantTryParseExactGate, GuidExactGate, InvariantFormatGate, ConstantFormatGate,
     ];
 
@@ -189,6 +190,10 @@ internal static class BclTrust
             case GroupsConsumedGate:
                 return site is IInvocationOperation groupBy && IsSourceOfAnyOrAll(groupBy);
 
+            case DefaultComparerGate:
+                return site is IInvocationOperation { Instance: IPropertyReferenceOperation { Property: { IsStatic: true, Name: "Default" } comparer } } &&
+                       comparer.ContainingType?.OriginalDefinition.ToDisplayString() == "System.Collections.Generic.EqualityComparer<T>";
+
             case CollectionArgumentGate:
                 // Every argument taken as an IEnumerable<T>, IImmutableList<T> or IImmutableDictionary<K, V> is one of the immutable
                 // collections the model holds (#202); the lowerer refuses (VER101) a kind the member does not take.
@@ -318,6 +323,16 @@ internal static class BclTrust
         SkipConversionParents(provider) is IArgumentOperation { Parent: IInvocationOperation parseCall } &&
         BclManifest.Find(parseCall.TargetMethod) is { ArgumentGate: InvariantParseGate or InvariantUniversalDateTimeParseGate or InvariantTryParseExactGate or InvariantFormatGate } parseEntry &&
         GateHolds(parseEntry, parseCall);
+
+    /// <summary>
+    /// <c>EqualityComparer&lt;T&gt;.Default</c> read as the receiver of its <c>Equals(a, b)</c> (#228). Like the parse provider,
+    /// it is part of that call's gate, not a value the model reads, and the manifest does not list it.
+    /// </summary>
+    internal static bool IsDefaultComparerReceiver(IOperation site) =>
+        site is IPropertyReferenceOperation { Parent: IInvocationOperation equalsCall } comparer &&
+        ReferenceEquals(equalsCall.Instance, comparer) &&
+        BclManifest.Find(equalsCall.TargetMethod) is { ArgumentGate: DefaultComparerGate } entry &&
+        GateHolds(entry, equalsCall);
 
     private static string FullName(ITypeSymbol type) => $"{type.ContainingNamespace?.ToDisplayString()}.{type.Name}";
 

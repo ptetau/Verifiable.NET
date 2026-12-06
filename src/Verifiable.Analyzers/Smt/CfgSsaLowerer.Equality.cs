@@ -300,6 +300,13 @@ internal sealed partial class CfgSsaLowerer
         string gamma, Location loc, bool emitObligations)
     {
         var boolType = _compilation.GetSpecialType(SpecialType.System_Boolean);
+        if (TryLowerOpenTypeParameterEquals(inv, recvTerm, arg, gamma, emitObligations) is { } openEquals)
+        {
+            return openEquals; // IEquatable<T>.Equals on a type parameter left open (#228)
+        }
+        // In generic code expanded for its type arguments, an argument converted to a parameter of type T has its type argument's type.
+        recvTerm = new SmtTypedTerm(recvTerm.Term, _types.Resolve(recvTerm.Type));
+        arg = new SmtTypedTerm(arg.Term, _types.Resolve(arg.Type));
         var compared = recvTerm.Type;
         if (method.Parameters[0].Type.SpecialType == SpecialType.System_Object &&
             compared.SpecialType != SpecialType.System_Object && compared.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T &&

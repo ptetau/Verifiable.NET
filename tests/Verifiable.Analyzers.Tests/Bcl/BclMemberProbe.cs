@@ -50,7 +50,7 @@ internal static class BclMemberProbe
         "System.ValueTuple`4", "System.ValueTuple`5", "System.ValueTuple`6", "System.ValueTuple`7",
         "System.Collections.Generic.KeyValuePair", "System.Collections.Generic.KeyValuePair`2",
         "System.Collections.Generic.CollectionExtensions",
-        "System.IComparable", "System.IComparable`1", "System.IEquatable`1",
+        "System.IComparable", "System.IComparable`1", "System.IEquatable`1", "System.Collections.Generic.EqualityComparer`1",
         "System.Collections.Generic.IReadOnlyList`1", "System.Collections.Generic.IReadOnlyCollection`1",
         "System.Collections.Generic.IEnumerable`1", "System.Collections.Generic.IEnumerator`1",
         "System.Linq.Enumerable", "System.Linq.IGrouping`2", "System.Linq.ImmutableArrayExtensions",

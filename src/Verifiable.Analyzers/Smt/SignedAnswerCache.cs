@@ -218,10 +218,34 @@ internal sealed class SignedAnswerCache
         }
     }
 
+    /// <summary>
+    /// Saves of one entry are serialised within this process: the first writes the entry and the rest find it valid and
+    /// return without writing a temp file. Without this, parallel saves of the same query each wrote a temp file, and on
+    /// Windows a virus scanner could hold enough of them to outlast the delete retries (SignedAnswerCacheTests). Writers in
+    /// other processes still race safely through write-then-rename. The locks are striped, so memory stays bounded.
+    /// </summary>
+    private static readonly object[] SaveLocks = CreateSaveLocks();
+
+    private static object[] CreateSaveLocks()
+    {
+        var locks = new object[64];
+        for (var i = 0; i < locks.Length; i++) locks[i] = new object();
+        return locks;
+    }
+
     internal void Save(string hash, SmtQueryResult result)
     {
         if (!ProofKernel.IsCacheable(result.Status)) return;
 
+        var stripe = (StringComparer.Ordinal.GetHashCode(hash) & int.MaxValue) % SaveLocks.Length;
+        lock (SaveLocks[stripe])
+        {
+            SaveCore(hash, result);
+        }
+    }
+
+    private void SaveCore(string hash, SmtQueryResult result)
+    {
         string? temp = null;
         try
         {

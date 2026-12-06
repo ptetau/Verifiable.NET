@@ -186,6 +186,97 @@ public class InductiveProofTests
         AssertReported(errors, "VER102", "on L.Triangle");
     }
 
+    private const string Count = """
+        [Ghost, Conditional("VERIFIABLE_SPEC")]
+        public static void Count<T>(ImmutableArray<T> xs, int n)
+        {
+            Spec.Requires(!xs.IsDefault && n >= 0 && n <= xs.Length);
+            Spec.Decreases(n);
+            Spec.Ensures(Spec.Sum(0, n, i => 1L) == n);
+            if (n > 0) Count(xs, n - 1);
+        }
+        """;
+
+    [Fact]
+    public async Task GenericLemma_IsProvedForEveryTypeArgument_AndAssumedAtEachCall()
+    {
+        // #228: proved once with T opaque (the recursive call's measure reads the callee's n, not the caller's), then
+        // instantiated at each call.
+        AssertProved(await AnalyzeAsync(Count + """
+            public static long OfStrings(ImmutableArray<string> xs)
+            {
+                Spec.Requires(!xs.IsDefault);
+                Spec.Ensures<long>(r => r == Spec.Sum(0, xs.Length, i => 1L));
+                Count(xs, xs.Length);
+                return xs.Length;
+            }
+            public static long OfInts(ImmutableArray<int> xs)
+            {
+                Spec.Requires(!xs.IsDefault && xs.Length >= 2);
+                Spec.Ensures<long>(r => r == Spec.Sum(0, 2, i => 1L));
+                Count<int>(xs, 2);
+                return 2;
+            }
+            """));
+    }
+
+    [Fact]
+    public async Task GenericLemma_WithAWrongPostcondition_IsRefuted()
+    {
+        var errors = await AnalyzeAsync("""
+            [Ghost, Conditional("VERIFIABLE_SPEC")]
+            public static void Count<T>(ImmutableArray<T> xs, int n)
+            {
+                Spec.Requires(!xs.IsDefault && n >= 0 && n <= xs.Length);
+                Spec.Decreases(n);
+                Spec.Ensures(Spec.Sum(0, n, i => 1L) == n + 1);
+                if (n > 0) Count(xs, n - 1);
+            }
+            """);
+        AssertReported(errors, "VER102", "Postcondition of L.Count");
+    }
+
+    [Fact]
+    public async Task GenericLemma_ThatProvesItselfByCallingItself_IsRefuted()
+    {
+        var errors = await AnalyzeAsync("""
+            [Ghost, Conditional("VERIFIABLE_SPEC")]
+            public static void Anything<T>(ImmutableArray<T> xs, int n)
+            {
+                Spec.Requires(!xs.IsDefault && n >= 0 && n <= 10);
+                Spec.Decreases(n);
+                Spec.Ensures(n == 0);
+                Anything(xs, n);
+            }
+            """);
+        AssertReported(errors, "VER102", "RecursionDecreases of L.Anything");
+    }
+
+    [Fact]
+    public async Task GenericLemmaCall_MustMeetItsPreconditions()
+    {
+        var errors = await AnalyzeAsync(Count + """
+            public static int Use(ImmutableArray<string> xs)
+            {
+                Spec.Requires(!xs.IsDefault);
+                Count(xs, xs.Length + 1);
+                return 0;
+            }
+            """);
+        AssertReported(errors, "VER102", "on L.Count");
+    }
+
+    [Fact]
+    public async Task GenericLemma_DoesNotKnowTheEqualityOfItsTypeParameter()
+    {
+        // Equals need not be reflexive for every T (an unsealed class can override it), so this is not proved for every T.
+        var errors = await AnalyzeAsync("""
+            [Ghost, Conditional("VERIFIABLE_SPEC")]
+            internal static void Refl<T>(T a) { Spec.Ensures(System.Collections.Generic.EqualityComparer<T>.Default.Equals(a, a)); }
+            """);
+        AssertReported(errors, "VER102", "Postcondition of L.Refl");
+    }
+
     [Fact]
     public async Task GhostCallFromCode_WithoutConditional_IsRefused()
     {

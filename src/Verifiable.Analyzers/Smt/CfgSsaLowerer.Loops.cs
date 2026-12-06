@@ -221,6 +221,10 @@ internal sealed partial class CfgSsaLowerer
             for (var i = 0; i < callee.Parameters.Length && i < args.Count; i++)
             {
                 calleeEnv.Vars[callee.Parameters[i]] = args[i];
+                // The measure is written against the declaration's parameters, which differ from those of a generic
+                // method's instantiation, `Lem<T>(xs, n - 1)` included (#228).
+                if (callee.OriginalDefinition.Parameters.Length == callee.Parameters.Length)
+                    calleeEnv.Vars[callee.OriginalDefinition.Parameters[i]] = args[i];
             }
 
             // The caller's own measure is checked once, at entry; the callee's is evaluated at this call.
