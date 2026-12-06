@@ -1,0 +1,133 @@
+# Quality gates
+
+Each gate is one script in this folder. CI (`.github/workflows/quality.yml`) calls the same script, so a gate gives the
+same answer locally and in CI. Run every gate except mutation with:
+
+```bash
+build/quality/all.sh --fast
+```
+
+Before each commit, `all.sh --staged` runs the fast set (formatting of staged C# files, Semgrep on uncommitted
+changes) in seconds; `scripts/install-hooks.sh` makes git run it. For Claude Code, `.claude/settings.json` runs
+`hook.sh` after every edit: it checks the formatting of the edited C# file (about 2 s) and sends any error back to the
+agent. Without the .NET SDK on the PATH the hook does nothing.
+
+Exit codes, the same on every gate: `0` passed, `1` the gate found a problem, `3` bad input, `4` a tool is missing (the
+message says how to install it). Logs and reports go to `artifacts/quality/`.
+
+| Gate | Script | Checks | Mode |
+| --- | --- | --- | --- |
+| guard | `guard.sh` | A PR that changes gate configuration has the label `quality-gate-change` | blocking |
+| format | `format.sh` | Whitespace matches `.editorconfig` (`format.sh --fix` repairs it) | blocking |
+| selftest | `selftest.sh` | Every gate fails on its canary in `canaries/` | blocking |
+| vulnerable | `vulnerable.sh` | No NuGet package with a known vulnerability, direct or transitive | blocking |
+| ratchet | `ratchet.sh` | Per analyzer rule, findings do not exceed `baseline.json` | advisory |
+| complexity | `complexity.sh` | No method's estimated complexity got worse than the snapshot | advisory |
+| semgrep | `semgrep.sh` | No new suppression, empty catch, tautological assert, `[Unverifiable]` or skipped test | advisory |
+| devskim | `devskim.sh` | Security anti-patterns (SARIF to code scanning) | advisory |
+| hotspots | `hotspots.sh` | Churn x size and co-change report | advisory, never blocks |
+| architecture | `tests/Verifiable.Architecture.Tests` | Assembly layering, kernel immutability, sealed analyzers, no namespace cycles | blocking (runs in ci.yml) |
+| mutation | `mutation.sh` | Stryker mutation score of changed files in `Verifiable.Core` >= 75 | advisory |
+
+## Analyzers and the ratchet
+
+- Packs: the .NET SDK analyzers (`AnalysisLevel=latest-recommended`, code style enforced in the build), Meziantou.Analyzer,
+  and SonarAnalyzer.CSharp. Sonar roughly doubles a clean build, so it runs only with `-p:QualityGate=true`
+  (`ratchet.sh`, `all.sh` and CI set it). Measured clean build: 22 s before the packs, 26.5 s with SDK + Meziantou,
+  40 s with Sonar as well.
+- `rules.globalconfig` switches on rules beyond the defaults: S3776 (cognitive complexity over 15), S107 (more than 7
+  parameters), S134 (nesting deeper than 3), S1067, S138, duplicate blocks (S4144, S1871, S1862), empty or swallowing
+  catch blocks (S108, S2486). `tests/.editorconfig` turns off naming and layout rules that do not suit tests.
+- In `src` and `tests` every warning is an error. Rules that had findings when the gates started are lowered to
+  `suggestion` by the generated `ratchet.globalconfig`, so a new kind of finding fails the build at once, and an old kind
+  can only shrink: `ratchet.sh` fails when any rule's count rises above `baseline.json`.
+- Baseline when the gates started: 9,959 findings in 127 rules (S3776: 335 methods, S134: 152, S107: 58).
+- After fixing findings, `ratchet.sh --update` lowers the counts and regenerates `ratchet.globalconfig` (a rule at 0 leaves
+  it and becomes an error). Never fix findings in verdict code (`src/Verifiable.Core` and the code that decides "proved")
+  without the rule in `docs/trusted-core.md`.
+- NuGet audit runs on restore, direct and transitive. Its warnings are not errors, so a new advisory cannot break a release
+  build; `vulnerable.sh` blocks PRs instead.
+
+## Semgrep anti-gaming rules
+
+Rules and their tests are in `semgrep/` (`semgrep --test build/quality/semgrep`). By default `semgrep.sh` reports only
+findings that are new since the merge base with `main`, so the 67 findings that existed when the gate started (most in
+analyzer code that runs `Process` and file-system calls) do not fail it; `semgrep.sh --all` lists them. Text inside C#
+string literals is never reported, so test fixtures that hold `#pragma warning disable VER102` are fine. The break-it
+corpus (`tests/Verifiable.Analyzers.Tests/Soundness/Corpus/`) is data and is not scanned (`.semgrepignore`).
+Known gap: Semgrep 1.188 cannot parse 12 analyzer test files that use the newest C# syntax, and skips them.
+
+## Security gates
+
+- `devskim.sh` runs DevSkim 1.0.103 (pinned in `.config/dotnet-tools.json`) on `src` and `samples`, with DevSkim's
+  `// DevSkim: ignore` comments disabled. It fails on an error-level finding that is not in `devskim-allowed.json`, the
+  reviewed list of 12 false positives that existed when the gate started (2^128 in the SMT lowering, the SHA-256 digests
+  that pin Z3, `System.Random` named in a list of banned APIs). Entries match on rule, file and matched text, not line.
+  Known gap: DevSkim reports provider token formats and weak crypto, not generic passwords in strings.
+- `vulnerable.sh` lists vulnerable packages, direct and transitive, and fails on any.
+
+## Hotspots
+
+`hotspots.sh` runs Code Maat 1.0.4 (downloaded to `.tools/code-maat/`, SHA-256 checked) over the history of `src`,
+`tests` and `samples`, and ranks C# files by commits x lines. It also lists files that change together. It never fails:
+without Java, full history or the jar it prints a warning and exits 0. When it started, the top hotspot was
+`CfgSsaLowerer.cs` (85 commits, 6,886 lines), about ten times the next file.
+
+## Mutation
+
+`mutation.sh` runs Stryker.NET 5.2.0 on `Verifiable.Core` with `Verifiable.Core.Tests`, mutating only the Core files
+changed since the merge base. It exits at once when no Core file changed. Thresholds: high 90, low 80, break 75.
+
+Measured when the gate started: a full run takes 70 s and scores 23% (1,325 mutants, 780 not covered by any Core
+test). Every Core file is below 75 (best: `Proofs/TransferLaws.cs`, 58%), so until Core's tests improve, almost any
+PR that changes Core fails this gate. That is why it starts advisory. Two caveats:
+
+- Stryker compiles mutants without the Verifiable analyzer, so a mutant that Core's Z3 proofs would reject still counts
+  as surviving when no test kills it. The score understates how well Core is checked.
+- In a git worktree Stryker cannot match changed files and tests nothing; CI uses a normal clone. The script warns when
+  Stryker computes no score.
+
+## Complexity
+
+- `complexity.sh` snapshots each `src/` project with a changed C# file, at the merge base and at HEAD, using
+  ComplexityAnalysis.Tool 1.0.2, and fails when (a) a method's Big-O estimate provably got worse, or (b) a method that
+  was already above cognitive complexity 15 got more complex. (b) closes a gap in the S3776 count ratchet, where one
+  long method can grow while the count stays the same. No snapshot is committed: the baseline comes from the merge base.
+- Big-O was known for only about 4% of methods when the gate started (mostly O(1)); the tool returns Unknown for
+  Roslyn and immutable-collection calls, so (a) rarely fires here. Cognitive complexity is known for every method.
+- In gate builds, ComplexityAnalysis.Analyzers 1.6.2 reports costly work inside loops (BIG1001-BIG1005) and methods
+  worse than O(n^2) (BIG1006). The ratchet counts them; there were none when the gate started.
+- For agents: `build/quality/complexity.sh --rank src/<Project>/<Project>.csproj` lists the 20 most complex methods,
+  worst first. `.mcp.json` registers the read-only `complexity-mcp` server (run `dotnet tool restore` first); its
+  `analyze_project`, `query_member_evidence` and `compare_snapshots` tools return snapshots and evidence.
+
+## Rules for agents
+
+- Fix the code, not the gate. Do not raise a count in `baseline.json`, lower a severity in `.editorconfig`, edit a canary,
+  or add a suppression. Those files are gate configuration: a PR that changes them fails `guard` until a maintainer adds
+  the label `quality-gate-change`.
+- Lowering a count in `baseline.json` after you fix findings is welcome; it is still a gate-configuration change.
+- Never silence a Verifiable rule (`VER*`); `VER107` makes that an error. Use `[Unverifiable]` only where AGENTS.md says.
+
+## Promoting a gate from advisory to blocking
+
+After a gate has run for one week with no false failure, remove `continue-on-error: true` from its job in
+`.github/workflows/quality.yml`, and move its row above to "blocking", in one PR with the label.
+
+## Base numbers (measured 2026-12-06, before the gates)
+
+Linux container, 4 cores, .NET SDK 11.0.100, Z3 5.3.3 (`scripts/install-z3.sh`).
+
+| Step | Time |
+| --- | --- |
+| `dotnet restore Verifiable.NET.sln` (warm cache) | 10 s |
+| `dotnet build Verifiable.NET.sln -c Release -m:1` (clean, includes the Z3 proof of the kernel) | 77 s |
+| `dotnet format whitespace` over the repository | 10 s |
+| Test `Verifiable.Core.Tests` (45 tests) | 2 s |
+| Test `Verifiable.CodeFixes.Tests` (26) | 16 s |
+| Test `Verifiable.Generators.Tests` (69) | 10 s |
+| Test `Verifiable.Query.Tests` (282) | 73 s |
+| Test `Verifiable.Samples.Tests` (27) | 4 s |
+| Test `Verifiable.Analyzers.Tests` | over 30 min in CI (sharded); not part of any gate |
+
+The build had 0 warnings and 0 errors.

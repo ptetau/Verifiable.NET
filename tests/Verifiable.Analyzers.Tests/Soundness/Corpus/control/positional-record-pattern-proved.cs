@@ -21,10 +21,10 @@ public static class PositionalRecordPatternProved
         Spec.Ensures<int>(r => r == (x > 0 && y > 0 ? 1 : x < 0 && y > 0 ? 2 : x < 0 && y < 0 ? 3 : x > 0 && y < 0 ? 4 : 0), "The quadrant, 0 on an axis.");
         return new PtP(x, y) switch
         {
-            (> 0, > 0) => 1,
-            (< 0, > 0) => 2,
-            (< 0, < 0) => 3,
-            (> 0, < 0) => 4,
+            ( > 0, > 0) => 1,
+            ( < 0, > 0) => 2,
+            ( < 0, < 0) => 3,
+            ( > 0, < 0) => 4,
             _ => 0,
         };
     }

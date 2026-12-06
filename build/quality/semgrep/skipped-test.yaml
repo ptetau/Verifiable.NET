@@ -1,0 +1,9 @@
+rules:
+  - id: verifiable.new-skipped-test
+    languages: [csharp]
+    severity: WARNING
+    message: >-
+      New skipped test. A skipped test checks nothing; fix it, or delete it and say why in the PR.
+    patterns:
+      - pattern-regex: \[\s*(?:Xunit\.)?(?:Fact|Theory|Property|SkippableFact|SkippableTheory)(?:Attribute)?\s*\([^)\]]*\bSkip\s*=
+      - pattern-not-inside: '"..."'

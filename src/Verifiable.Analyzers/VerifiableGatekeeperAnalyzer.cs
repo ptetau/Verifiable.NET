@@ -363,7 +363,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
                     $"{param.RefKind.ToString().ToLowerInvariant()} parameter '{param.Name}'"));
             }
 
-        if (IsDelegateType(param.Type))
+            if (IsDelegateType(param.Type))
             {
                 context.ReportDiagnostic(VerifiableDescriptors.CreateScoped(
                     VerifiableDescriptors.UnverifiedCallOrDynamic,
@@ -374,7 +374,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
             }
 
             ReportUnmodelledNumeric(context.ReportDiagnostic, param.Type, paramLoc, isCandidate);
-    
+
             if (VerifiableSymbolHelpers.IsMutableCollectionType(param.Type, out var paramCol))
             {
                 context.ReportDiagnostic(VerifiableDescriptors.CreateScoped(

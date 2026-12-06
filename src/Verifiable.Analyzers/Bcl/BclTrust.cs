@@ -558,21 +558,21 @@ internal static class BclTrust
                 return !collection.Elements.Any(e => e is ISpreadOperation);
 
             case IInvocationOperation inv:
+            {
+                var type = Verifiable.Shared.CheckedCodeRules.FrameworkName(inv.TargetMethod.ContainingType);
+                if (type == "System.Array" && inv.TargetMethod.Name == "Empty" && inv.Arguments.Length == 0)
                 {
-                    var type = Verifiable.Shared.CheckedCodeRules.FrameworkName(inv.TargetMethod.ContainingType);
-                    if (type == "System.Array" && inv.TargetMethod.Name == "Empty" && inv.Arguments.Length == 0)
-                    {
-                        return true;
-                    }
-
-                    if (type is "System.Collections.Immutable.ImmutableList" or "System.Collections.Immutable.ImmutableArray" &&
-                        inv.TargetMethod.Name == "Create" && BclManifest.Find(inv.TargetMethod) is { } create)
-                    {
-                        return GateHolds(create, inv);
-                    }
-
-                    return false;
+                    return true;
                 }
+
+                if (type is "System.Collections.Immutable.ImmutableList" or "System.Collections.Immutable.ImmutableArray" &&
+                    inv.TargetMethod.Name == "Create" && BclManifest.Find(inv.TargetMethod) is { } create)
+                {
+                    return GateHolds(create, inv);
+                }
+
+                return false;
+            }
 
             case IMemberReferenceOperation { Instance: null } member when member.Member.Name == "Empty":
                 return Verifiable.Shared.CheckedCodeRules.FrameworkName(member.Member.ContainingType)

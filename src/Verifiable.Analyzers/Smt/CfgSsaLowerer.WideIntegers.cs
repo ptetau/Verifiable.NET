@@ -123,7 +123,12 @@ internal sealed partial class CfgSsaLowerer
             var (min, max) = WideIntegers.Bounds(constSigned);
             BigInteger? value = constant.Name switch
             {
-                "MaxValue" => max, "MinValue" => min, "Zero" => BigInteger.Zero, "One" => BigInteger.One, "NegativeOne" when constSigned => BigInteger.MinusOne, _ => null,
+                "MaxValue" => max,
+                "MinValue" => min,
+                "Zero" => BigInteger.Zero,
+                "One" => BigInteger.One,
+                "NegativeOne" when constSigned => BigInteger.MinusOne,
+                _ => null,
             };
             if (value is null) return false;
             result = new SmtTypedTerm(CalendarArithmetic.FormatBigInt(value.Value), constant.Type);

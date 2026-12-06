@@ -17,8 +17,8 @@ public static class RecordGap
 #pragma warning disable CS8509
         return p switch
         {
-            (> 0, _) => 1,
-            (< 0, _) => 2,
+            ( > 0, _) => 1,
+            ( < 0, _) => 2,
         };
 #pragma warning restore CS8509
     }

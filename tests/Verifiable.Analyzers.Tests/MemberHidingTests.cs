@@ -441,7 +441,7 @@ public class MemberHidingTests
         Assert.Equal("VER101", viaBase.Id);
         Assert.Contains("VB.ViaBase", Msg(viaBase));
         Assert.Contains("Virtual property read of 'VB.X'", Msg(viaBase));
-        AssertProved(diags.Where(d => d != viaBase).ToArray());
+        AssertProved(diags.Where(d => !ReferenceEquals(d, viaBase)).ToArray());
     }
 
     [Fact]

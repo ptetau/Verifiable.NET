@@ -669,7 +669,7 @@ public class UncheckedCalleeTests
     {
         var library = LibraryReference(setup, PartialLibrary);
         var entries = Entries(library);
-        Assert.DoesNotContain(entries, e => e.Kind == "CompilerWritten" && e.Id.Contains("X", StringComparison.Ordinal));
+        Assert.DoesNotContain(entries, e => e.Kind == "CompilerWritten" && e.Id.Contains('X', StringComparison.Ordinal));
         Assert.Contains(entries, e => e.Kind == "Checked" && e.Id == "M:L.Part.get_X");
         Assert.Contains(entries, e => e.Kind == "Checked" && e.Id == "M:L.Part.F(System.Int32)");
 

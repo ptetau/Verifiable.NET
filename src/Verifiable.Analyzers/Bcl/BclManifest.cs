@@ -337,21 +337,21 @@ internal static partial class BclManifest
         switch (symbol)
         {
             case IMethodSymbol method:
+            {
+                var definition = (method.ReducedFrom ?? method).OriginalDefinition;
+                if (definition.MethodKind == MethodKind.PropertyGet && definition.AssociatedSymbol is IPropertySymbol property)
                 {
-                    var definition = (method.ReducedFrom ?? method).OriginalDefinition;
-                    if (definition.MethodKind == MethodKind.PropertyGet && definition.AssociatedSymbol is IPropertySymbol property)
-                    {
-                        return property.OriginalDefinition.GetDocumentationCommentId();
-                    }
-
-                    if (definition.MethodKind is MethodKind.PropertySet or MethodKind.EventAdd or MethodKind.EventRemove or MethodKind.EventRaise
-                        or MethodKind.AnonymousFunction or MethodKind.LocalFunction or MethodKind.DelegateInvoke)
-                    {
-                        return null;
-                    }
-
-                    return definition.GetDocumentationCommentId();
+                    return property.OriginalDefinition.GetDocumentationCommentId();
                 }
+
+                if (definition.MethodKind is MethodKind.PropertySet or MethodKind.EventAdd or MethodKind.EventRemove or MethodKind.EventRaise
+                    or MethodKind.AnonymousFunction or MethodKind.LocalFunction or MethodKind.DelegateInvoke)
+                {
+                    return null;
+                }
+
+                return definition.GetDocumentationCommentId();
+            }
 
             case IPropertySymbol prop:
                 return prop.OriginalDefinition.GetDocumentationCommentId();

@@ -1,0 +1,12 @@
+# Tests: the reduced rule set. Naming and layout rules that do not suit test code are off.
+# Gate configuration: a change needs the label quality-gate-change.
+[*.cs]
+# Underscores in test method names
+dotnet_diagnostic.CA1707.severity = none
+# One type per file named after it
+dotnet_diagnostic.MA0048.severity = none
+# Method length: tests hold long fixtures
+dotnet_diagnostic.MA0051.severity = none
+dotnet_diagnostic.S138.severity = none
+# Constant arrays passed as arguments
+dotnet_diagnostic.CA1861.severity = none

@@ -34,6 +34,31 @@
     <CompilerVisibleProperty Include="VerifiableNonDefaultImmutableArrays" />
   </ItemGroup>
 
+  <!-- Quality gates (build/quality/README.md). Outside external/ only, like everything above. This block is gate
+       configuration: a change needs the label quality-gate-change. It never sets a Verifiable rule (VER*). -->
+  <PropertyGroup Condition="!$([System.String]::Copy('$(MSBuildProjectDirectory)').Replace('\','/').Contains('/external/'))">
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <NuGetAudit>true</NuGetAudit>
+    <NuGetAuditMode>all</NuGetAuditMode>
+    <NuGetAuditLevel>low</NuGetAuditLevel>
+    <!-- A new advisory must not break every build, release included: build/quality/vulnerable.sh blocks PRs instead. -->
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);NU1901;NU1902;NU1903;NU1904</WarningsNotAsErrors>
+    <!-- src and tests: every warning is an error. Rules with existing findings are at `suggestion`, so only new kinds of
+         finding fail the build; the ratchet stops the old kinds growing. Samples keep the default, as user code would. -->
+    <TreatWarningsAsErrors Condition="$([System.String]::Copy('$(MSBuildProjectDirectory)').Replace('\','/').Contains('/src/')) or $([System.String]::Copy('$(MSBuildProjectDirectory)').Replace('\','/').Contains('/tests/'))">true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup Condition="!$([System.String]::Copy('$(MSBuildProjectDirectory)').Replace('\','/').Contains('/external/'))">
+    <!-- SonarAnalyzer roughly doubles a clean build, so it runs only with -p:QualityGate=true (ratchet.sh, all.sh, CI). -->
+    <PackageReference Include="SonarAnalyzer.CSharp" Version="10.38.0.16364" Condition="'$(QualityGate)' == 'true'" PrivateAssets="all" IncludeAssets="runtime; build; native; contentfiles; analyzers; buildtransitive" />
+    <!-- Costly patterns in loops (BIG1001-BIG1005): gate builds only, like Sonar. build/quality/complexity.sh compares Big-O. -->
+    <PackageReference Include="ComplexityAnalysis.Analyzers" Version="1.6.2" Condition="'$(QualityGate)' == 'true'" PrivateAssets="all" IncludeAssets="runtime; build; native; contentfiles; analyzers; buildtransitive" />
+    <PackageReference Include="Meziantou.Analyzer" Version="3.0.344" PrivateAssets="all" IncludeAssets="runtime; build; native; contentfiles; analyzers; buildtransitive" />
+    <!-- Rules that had findings when the gates started run at `suggestion`; build/quality/ratchet.sh stops their counts rising. -->
+    <GlobalAnalyzerConfigFiles Include="$(MSBuildThisFileDirectory)build/quality/rules.globalconfig" />
+    <GlobalAnalyzerConfigFiles Include="$(MSBuildThisFileDirectory)build/quality/ratchet.globalconfig" Condition="Exists('$(MSBuildThisFileDirectory)build/quality/ratchet.globalconfig')" />
+  </ItemGroup>
+
   <Import Project="$(MSBuildThisFileDirectory)src\Verifiable.Z3\build\Verifiable.Z3.props"
           Condition="!$([System.String]::Copy('$(MSBuildProjectDirectory)').Replace('\','/').Contains('/external/')) and Exists('$(MSBuildThisFileDirectory)src\Verifiable.Z3\build\Verifiable.Z3.props')" />
 </Project>
