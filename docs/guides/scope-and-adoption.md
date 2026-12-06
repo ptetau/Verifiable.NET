@@ -149,6 +149,8 @@ public static class OrderService
 | `VER005` | Convert `throw` statements into `Result<T, TError>` returns. |
 | `VER006` | Split I/O at the edges from pure logic in the middle (the "sandwich" split). |
 | `VER301` | Split a long contract into several calls. |
+| `VER101` (no `Spec.Decreases`) | Add a termination measure to a loop or recursive method, or a placeholder to fill in. |
+| `VER102` (`Overflow`) | Add `Spec.Requires` bounds that make a sum, difference or product of parameters fit. |
 
 A caution for `VER004`: if a loop creates one GUID per item, keep that allocation per item. Passing one GUID for the whole batch changes the result. Supply one value per item when the original operation ran once per item.
 

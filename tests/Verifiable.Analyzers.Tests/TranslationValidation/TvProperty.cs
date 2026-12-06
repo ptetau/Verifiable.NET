@@ -146,6 +146,42 @@ internal static class TvProperty
             });
     }
 
+    /// <summary>
+    /// The check over two-assembly programs (see <see cref="TvXGenerators"/>): a library compiled with ContractMetadataGenerator and a caller
+    /// in <paramref name="callerArithmetic"/> mode that uses its exported contracts. Fails when more than a tenth of the programs are set aside.
+    /// </summary>
+    public static Property AgreesAcrossAssemblies(
+        TvType t, TvArith callerArithmetic, int inputsPerProgram = 3, [System.Runtime.CompilerServices.CallerMemberName] string? label = null)
+    {
+        var budget = new TvSetAside(label ?? "?");
+        void CheckCounted((TvXProgram program, System.Collections.Generic.IReadOnlyList<TvInput> inputs) c)
+        {
+            TvOracle.SetAsideByCheck = false;
+            var disagreement = TvXOracle.Check(c.program, c.inputs);
+            if (disagreement is not null)
+            {
+                throw new TranslationDisagreement(disagreement);
+            }
+
+            budget.Record(TvOracle.SetAsideByCheck);
+        }
+
+        var one =
+            from program in TvXGenerators.Program(t, callerArithmetic)
+            from inputs in TvXGenerators.Inputs(t, inputsPerProgram)
+            select (program, inputs);
+
+        return Scale == 1
+            ? one.ForAll(CheckCounted)
+            : one.ListOf().WithCount(Scale).ForAll(cases =>
+            {
+                foreach (var c in cases)
+                {
+                    CheckCounted(c);
+                }
+            });
+    }
+
     private static void Check((TvProgram program, System.Collections.Generic.IReadOnlyList<TvInput> inputs) c)
     {
         var disagreement = TvOracle.Check(c.program, c.inputs);

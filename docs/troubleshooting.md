@@ -44,7 +44,7 @@ public static class Orders
 }
 ```
 
-Bound the inputs so the result fits:
+Bound the inputs so the result fits. A code fix ("Add Spec.Requires bounds ...") writes safe constant bounds for a sum, difference or product of parameters; widen them if your callers need more:
 
 ```csharp
 [Verifiable]
@@ -213,7 +213,7 @@ The prover models a defined subset of C# and .NET. Anything else is refused, nev
 | A framework member is not modelled (`VER006`) | Look it up in [Framework members](framework-members.md). If it is not listed, use a listed one, or move the call to the shell and pass the result in. |
 | A call to your own unverified method (`VER006`) | Mark the callee `[Verifiable]`, or `[PureAxiom]` if you choose to trust it. |
 | A call into another assembly is refused (`VER006`) | The message gives the reason. See [Cross-assembly contracts](guides/cross-assembly.md#contracts-that-cannot-be-exported). |
-| A loop or recursion has no `Spec.Decreases` (`VER101`) | Add a termination measure. See [Loops and recursion](guides/loops-and-recursion.md). |
+| A loop or recursion has no `Spec.Decreases` (`VER101`) | Add a termination measure. A code fix inserts an obvious one (`n - i` for `for (...; i < n; i++)`, the shrinking argument of a recursive call), or a `TODO_MEASURE` placeholder that stops the build until you fill it in. Then check that it is not negative and goes down. See [Loops and recursion](guides/loops-and-recursion.md). |
 | A `Spec.Requires` is not at the top of the method (`VER101`) | Move it into the [leading contract block](guides/contracts.md#where-contracts-go). |
 | Equality, `with` or deconstruction on a type of another assembly (`VER101`) | See [Equality, `with` and deconstruction across assemblies](guides/cross-assembly.md#equality-with-and-deconstruction-across-assemblies). |
 | Something about a type parameter `T` (`VER101`) | See [Generics](guides/generics.md). |

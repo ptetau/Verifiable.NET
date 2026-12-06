@@ -67,10 +67,10 @@ internal static class AttestCommand
         string root;
         var projects = new List<string>();
         var skipped = new List<(string Project, string Reason)>();
-        if (File.Exists(full) && full.EndsWith(".sln", StringComparison.OrdinalIgnoreCase))
+        if (File.Exists(full) && (full.EndsWith(".sln", StringComparison.OrdinalIgnoreCase) || full.EndsWith(".slnf", StringComparison.OrdinalIgnoreCase)))
         {
             root = Path.GetDirectoryName(full)!;
-            foreach (var proj in SolutionProjects(full))
+            foreach (var proj in full.EndsWith(".slnf", StringComparison.OrdinalIgnoreCase) ? SolutionFilterProjects(full) : SolutionProjects(full))
             {
                 if (!File.Exists(proj)) skipped.Add((Rel(proj, root), "the project file does not exist"));
                 else if (IsTestProject(proj)) skipped.Add((Rel(proj, root), "a test project (it references Microsoft.NET.Test.Sdk or sets IsTestProject)"));
@@ -557,6 +557,20 @@ internal static class AttestCommand
         var pattern = new Regex("^Project\\(\"\\{[^}]*\\}\"\\)\\s*=\\s*\"[^\"]*\"\\s*,\\s*\"([^\"]+\\.csproj)\"", RegexOptions.Multiline);
         return pattern.Matches(File.ReadAllText(sln))
             .Select(m => Path.GetFullPath(Path.Combine(dir, m.Groups[1].Value.Replace('\\', Path.DirectorySeparatorChar))))
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(p => p, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    /// <summary>The projects of a solution filter (.slnf): the paths its <c>solution.projects</c> lists, relative to the solution it filters.</summary>
+    private static IEnumerable<string> SolutionFilterProjects(string slnf)
+    {
+        using var doc = JsonDocument.Parse(File.ReadAllText(slnf));
+        var solution = doc.RootElement.GetProperty("solution");
+        var solutionPath = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(slnf)!, solution.GetProperty("path").GetString()!.Replace('\\', Path.DirectorySeparatorChar)));
+        var dir = Path.GetDirectoryName(solutionPath)!;
+        return solution.GetProperty("projects").EnumerateArray()
+            .Select(p => Path.GetFullPath(Path.Combine(dir, p.GetString()!.Replace('\\', Path.DirectorySeparatorChar))))
             .Distinct(StringComparer.Ordinal)
             .OrderBy(p => p, StringComparer.Ordinal)
             .ToList();

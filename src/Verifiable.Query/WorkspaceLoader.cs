@@ -30,6 +30,7 @@ internal static class WorkspaceLoader
     {
         var collectedFiles = new List<(string Path, string Text)>();
         var implicitUsingsEnabled = true;
+        var projectUsings = new List<string>();
 
         if (!string.IsNullOrWhiteSpace(stdinSource))
         {
@@ -59,7 +60,7 @@ internal static class WorkspaceLoader
             {
                 var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var projFiles = new List<string>();
-                if (!CollectProjectSources(resolved, visited, projFiles, out var projImplicitUsings, out var projErr))
+                if (!CollectProjectSources(resolved, visited, projFiles, projectUsings, out var projImplicitUsings, out var projErr))
                 {
                     return new WorkspaceLoadResult(null, Array.Empty<Diagnostic>(), Array.Empty<string>(), projErr);
                 }
@@ -102,17 +103,24 @@ internal static class WorkspaceLoader
             }
         }
 
+        var globalUsings = new List<string>();
         if (implicitUsingsEnabled)
         {
-            const string globalUsings = """
-                global using System;
-                global using System.Collections.Generic;
-                global using System.IO;
-                global using System.Linq;
-                global using System.Threading;
-                global using System.Threading.Tasks;
-                """;
-            syntaxTrees.Add(CSharpSyntaxTree.ParseText(globalUsings, DefaultParseOptions, path: "VerifiableQuery.GlobalUsings.g.cs"));
+            globalUsings.AddRange(
+            [
+                "global using System;",
+                "global using System.Collections.Generic;",
+                "global using System.IO;",
+                "global using System.Linq;",
+                "global using System.Threading;",
+                "global using System.Threading.Tasks;",
+            ]);
+        }
+
+        globalUsings.AddRange(projectUsings.Distinct(StringComparer.Ordinal));
+        if (globalUsings.Count > 0)
+        {
+            syntaxTrees.Add(CSharpSyntaxTree.ParseText(string.Join("\n", globalUsings) + "\n", DefaultParseOptions, path: "VerifiableQuery.GlobalUsings.g.cs"));
         }
 
         var refs = BuildMetadataReferences();
@@ -191,6 +199,7 @@ internal static class WorkspaceLoader
         string csprojPath,
         HashSet<string> visitedProjects,
         List<string> collectedFiles,
+        List<string> projectUsings,
         out bool implicitUsingsEnabled,
         out string? error)
     {
@@ -223,6 +232,16 @@ internal static class WorkspaceLoader
             implicitEl.Value.Trim().Equals("disable", StringComparison.OrdinalIgnoreCase))
         {
             implicitUsingsEnabled = false;
+        }
+
+        // <Using Include="Ns" /> (also Static="true" and Alias="A") is a global using of the project.
+        foreach (var usingEl in root.Descendants().Where(e => e.Name.LocalName == "Using"))
+        {
+            var ns = usingEl.Attribute("Include")?.Value.Trim();
+            if (string.IsNullOrEmpty(ns)) continue;
+            var alias = usingEl.Attribute("Alias")?.Value.Trim();
+            var isStatic = usingEl.Attribute("Static")?.Value.Trim().Equals("true", StringComparison.OrdinalIgnoreCase) == true;
+            projectUsings.Add(!string.IsNullOrEmpty(alias) ? $"global using {alias} = {ns};" : isStatic ? $"global using static {ns};" : $"global using {ns};");
         }
 
         var enableDefaultCompile = root.Descendants().FirstOrDefault(e => e.Name.LocalName == "EnableDefaultCompileItems");
@@ -295,7 +314,7 @@ internal static class WorkspaceLoader
             }
 
             var refProjPath = Path.GetFullPath(Path.Combine(projDir, inc.Replace('\\', Path.DirectorySeparatorChar)));
-            if (!CollectProjectSources(refProjPath, visitedProjects, collectedFiles, out _, out error))
+            if (!CollectProjectSources(refProjPath, visitedProjects, collectedFiles, projectUsings, out _, out error))
             {
                 return false;
             }
