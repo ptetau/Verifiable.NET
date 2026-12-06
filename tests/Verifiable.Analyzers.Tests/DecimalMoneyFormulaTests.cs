@@ -589,6 +589,38 @@ public class DecimalMoneyFormulaTests
     }
 
     [Fact]
+    public async Task CheckedNarrowing_OnOneBranch_DoesNotBoundTheOtherBranch()
+    {
+        // checked((int)l) has the term of the long l, within int's range only where it did not throw. l = 10^11,
+        // flag = false: the other branch returns false.
+        await AssertNotProvedAsync("""
+            public static bool Checked(long l, decimal c, bool flag)
+            {
+                Spec.Requires(c >= 0m && c <= 1m, "c");
+                Spec.Ensures<bool>(r => r, "always");
+                if (flag && l >= -1000 && l <= 1000) { var d = (decimal)checked((int)l) * c; return d >= 0m || d < 0m; }
+                return l <= 10000000000L;
+            }
+            """, "always");
+    }
+
+    [Fact]
+    public async Task Int128Conversion_OnOneBranch_DoesNotBoundTheOtherBranch()
+    {
+        // (decimal)i is within decimal's range only where it did not throw. i = 10^30, flag = false: false.
+        await AssertNotProvedAsync("""
+            public static bool I128(Int128 i, decimal c, bool flag)
+            {
+                Spec.Requires(c >= 0m && c <= 1m, "c");
+                Spec.Ensures<bool>(r => r, "always");
+                var k = (Int128)1000000000000 * (Int128)1000000000000 * (Int128)10000;
+                if (flag && i >= -k && i <= k) { var d = (decimal)i * c; return d >= 0m || d < 0m; }
+                return i <= k * (Int128)10;
+            }
+            """, "always");
+    }
+
+    [Fact]
     public async Task NegatedOperand_TrueBoundsStillProve()
     {
         // The mirrored interval is still used: -b * c with b in [-1, 1000] and c in [1, 2] lies in [-2000, 2].

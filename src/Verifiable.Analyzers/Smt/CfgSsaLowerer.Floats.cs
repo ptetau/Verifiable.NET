@@ -153,8 +153,11 @@ internal sealed partial class CfgSsaLowerer
         {
             var slack = BigInteger.Max(BigInteger.Abs(lo), BigInteger.Abs(hi)) + 1;
             var delta = $"(/ {slack.ToString(CultureInfo.InvariantCulture)}.0 {DecimalErrorDenominator})";
-            AddAssertion($"(and (<= (- {exact} {delta}) {result}) (<= {result} (+ {exact} {delta})))", "DecimalRounding",
-                $"decimal rounding error of {exact}", Location.None);
+            // Under the operands' boxes, which give the result's bounds (see DecimalBoxes).
+            TryGetDecimalInterval(l, out var ll, out var lh);
+            TryGetDecimalInterval(r, out var rl, out var rh);
+            AddAssertion($"(=> {DecimalBoxes((l, ll, lh), (r, rl, rh))} (and (<= (- {exact} {delta}) {result}) (<= {result} (+ {exact} {delta}))))",
+                "DecimalRounding", $"decimal rounding error of {exact}", Location.None);
         }
         return result;
     }
@@ -193,12 +196,26 @@ internal sealed partial class CfgSsaLowerer
             return;
         }
 
-        static string N(BigInteger v) => v.Sign < 0 ? $"(- {BigInteger.Negate(v).ToString(CultureInfo.InvariantCulture)}.0)" : $"{v.ToString(CultureInfo.InvariantCulture)}.0";
-        string Side(BigInteger xb, BigInteger yb) => $"(- (+ (* {N(xb)} {y}) (* {N(yb)} {x})) {N(xb * yb)})";
+        string Side(BigInteger xb, BigInteger yb) => $"(- (+ (* {DecimalBound(xb)} {y}) (* {DecimalBound(yb)} {x})) {DecimalBound(xb * yb)})";
         AddAssertion(
-            $"(and (>= {product} {Side(xl, yl)}) (>= {product} {Side(xh, yh)}) (<= {product} {Side(xh, yl)}) (<= {product} {Side(xl, yh)}))",
+            $"(=> {DecimalBoxes((l, ll, lh), (r, rl, rh))} " +
+            $"(and (>= {product} {Side(xl, yl)}) (>= {product} {Side(xh, yh)}) (<= {product} {Side(xh, yl)}) (<= {product} {Side(xl, yh)})))",
             "DecimalRounding", $"bounds of the exact {exact}", Location.None);
     }
+
+    /// <summary>An integer bound as a real numeral.</summary>
+    private static string DecimalBound(BigInteger v) =>
+        v.Sign < 0 ? $"(- {BigInteger.Negate(v).ToString(CultureInfo.InvariantCulture)}.0)" : $"{v.ToString(CultureInfo.InvariantCulture)}.0";
+
+    /// <summary>
+    /// <c>lo &lt;= term &lt;= hi</c> for each box. A fact stated for every path (an envelope, a rounding error bound) is
+    /// stated under the boxes of the operands it was built from: a bound the analyzer knows can hold only where the
+    /// value was computed (<c>(decimal)checked((int)l)</c> has the term of the <c>long</c> <c>l</c>, within the range
+    /// of <c>int</c> only where the conversion did not throw), and stated bare it would bound the operand on every
+    /// path, also where the conversion never runs (review of #242).
+    /// </summary>
+    private static string DecimalBoxes(params (string Term, BigInteger Lo, BigInteger Hi)[] boxes) =>
+        "(and " + string.Join(" ", boxes.Select(b => $"(<= {DecimalBound(b.Lo)} {b.Term}) (<= {b.Term} {DecimalBound(b.Hi)})")) + ")";
 
     /// <summary>
     /// A decimal comparison <c>l op r</c>. When both sides are multiples of <c>10^-s</c> (known shapes), nothing lies
@@ -820,7 +837,9 @@ internal sealed partial class CfgSsaLowerer
             if (TryGetDecimalShape(addend, out var cs, out var cb) &&
                 (pb + cb) * BigInteger.Pow(10, Math.Max(ps, cs)) < (BigInteger.One << 96))
             {
-                yield return DecimalPointFact(rounding.Exact, rounding.Rounded, $"(+ {point} {addend})");
+                // K + c is a decimal only within the bounds the shapes give (see DecimalBoxes).
+                yield return $"(=> {DecimalBoxes((point, -pb, pb), (addend, -cb, cb))} " +
+                             $"{DecimalPointFact(rounding.Exact, rounding.Rounded, $"(+ {point} {addend})")})";
             }
         }
     }
