@@ -308,7 +308,7 @@ See [The one-answer check](../guides/spec-traceability.md#the-one-answer-check).
 ### attest
 
 ```bash
-verifiable-query attest <project-or-sln-or-dir> [--out attestation.json] [--z3 <path>] [--rlimit <n>]
+verifiable-query attest <project-or-sln-or-slnf-or-dir> [--out attestation.json] [--z3 <path>] [--rlimit <n>]
 ```
 
 Exit `0` clean, `1` any finding, `2` only undecided proofs, `3` code that does not compile, `4` no Z3. See [Attestation for a release](../guides/ci.md#attestation-for-a-release).
