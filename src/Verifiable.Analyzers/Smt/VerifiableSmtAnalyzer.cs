@@ -106,6 +106,10 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
                 msbuildAllowMissingZ3 == "1" || string.Equals(msbuildAllowMissingZ3, "true", StringComparison.OrdinalIgnoreCase);
 
             var reportedUnavailable = 0;
+            // The names that code in this compilation mentions, read once and only when a method is not checked.
+            var mentionedNames = new Lazy<HashSet<string>>(
+                () => MentionedNames(compilationCtx.Compilation, compilationCtx.CancellationToken),
+                System.Threading.LazyThreadSafetyMode.ExecutionAndPublication);
             var typeChecks = new TypeRuleChecks(compilationCtx.Compilation, scope, closedEnums, globalNonDefaultImmArr, msbuildZ3Path, msbuildCacheDir, cacheOnly);
 
             // A type whose own rules admit no value: every proof that assumes one passes for nothing (#79).
@@ -213,14 +217,21 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
                     }
                 }
 
+                // A loop or recursive call with no termination measure (a lowering rule) is itself an obligation:
+                // callers are proved as if the call returns, so it is an error even with no contracts (#146).
+                var knownSource = allErrors.Count > 0 &&
+                    (allErrors.Any(e => e.Error.StartsWith(CfgSsaLowerer.RuleMarker, StringComparison.Ordinal)) ||
+                     HasKnownObligationSource(opCtx.Compilation, method, opCtx.OperationBlocks, closedEnums, nonDefaultImmArr));
+                // A caller is proved as if each call returns normally with a value of the declared type (not null when it
+                // is not nullable), and from a helper with no contracts that is all it knows. A method whose code was not
+                // checked has not earned that: `(o as Square)!` returns null and `s switch { Square => 1 }` throws. So it
+                // is a warning only when no code here may call it; otherwise it is an error (#243 review).
+                var reliedOn = allErrors.Count > 0 && allObligations.Count == 0 && !knownSource &&
+                    MayBeCalledFromHere(method, mentionedNames.Value);
                 var selection = CheckSelectionKernel.Select(
                     allObligations.Count,
                     loweringFailed: allErrors.Count > 0,
-                    // A loop or recursive call with no termination measure (a lowering rule) is itself an obligation:
-                    // callers are proved as if the call returns, so it is an error even with no contracts (#146).
-                    knownObligationSource: allErrors.Count > 0 &&
-                        (allErrors.Any(e => e.Error.StartsWith(CfgSsaLowerer.RuleMarker, StringComparison.Ordinal)) ||
-                         HasKnownObligationSource(opCtx.Compilation, method, opCtx.OperationBlocks, closedEnums, nonDefaultImmArr)));
+                    knownObligationSource: knownSource || reliedOn);
                 if (selection == MethodCheck.NothingToProve)
                 {
                     // Nothing is proved, but preconditions no input can meet still mean the method can never be called (#79).
@@ -233,7 +244,9 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
                 {
                     opCtx.ReportDiagnostic(selection == MethodCheck.UnsupportedWarning
                         ? UncheckedMethodWarning(method, err)
-                        : UnsupportedContractError(method, err));
+                        : UnsupportedContractError(method, reliedOn
+                            ? (err.Contract, err.Location, err.Error.TrimEnd() + " " + ReliedOnNote)
+                            : err));
                 }
 
                 var reportedFailures = new HashSet<(int Start, int Length, string Kind, string Contract)>();
@@ -1005,6 +1018,50 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
             elm);
     }
 
+    internal const string ReliedOnNote =
+        "Code that calls this method is proved as if the call returns normally with a value of its declared type, so a method other code may call must be checked: rewrite it with supported code, or move the code out of verified code and mark it [Unverifiable].";
+
+    /// <summary>
+    /// Whether code in this compilation may call <paramref name="method"/>, read generously: any method other than a plain
+    /// named one (a constructor, accessor, operator, conversion or explicit interface implementation), one the language
+    /// calls by its name without the name being written (<c>foreach</c>, <c>using</c>, deconstruction, collection
+    /// initializers, <c>await</c>, a record's <c>Equals(R? other)</c> behind its <c>==</c>), or one whose name any code mentions.
+    /// A static constructor counts: it runs before the type is first used, and a throw there fails that use. A wrong yes only makes an
+    /// untranslatable method an error instead of a warning.
+    /// </summary>
+    private static bool MayBeCalledFromHere(IMethodSymbol method, HashSet<string> mentionedNames) =>
+        method.MethodKind != MethodKind.Ordinary ||
+        ImplicitlyCalledNames.Contains(method.Name) ||
+        // A record's `==` and `Equals(object)` call its `Equals(R? other)`.
+        (method.Name == "Equals" && method.ContainingType is { IsRecord: true } record && method.Parameters.Length == 1 &&
+         SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type.WithNullableAnnotation(NullableAnnotation.None), record)) ||
+        mentionedNames.Contains(method.Name);
+
+    private static readonly HashSet<string> ImplicitlyCalledNames = new(StringComparer.Ordinal)
+    {
+        "GetEnumerator", "GetAsyncEnumerator", "MoveNext", "MoveNextAsync", "Dispose", "DisposeAsync", "Deconstruct",
+        "GetAwaiter", "GetResult", "Add", "Slice", "GetPinnableReference", "GetHashCode", "ToString",
+        "PrintMembers", "CompareTo", "Invoke",
+    };
+
+    /// <summary>Every simple name written anywhere in the compilation's source (a call, a method group, <c>nameof</c>, ...).</summary>
+    private static HashSet<string> MentionedNames(Compilation compilation, System.Threading.CancellationToken cancellationToken)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var tree in compilation.SyntaxTrees)
+        {
+            foreach (var node in tree.GetRoot(cancellationToken).DescendantNodes())
+            {
+                if (node is Microsoft.CodeAnalysis.CSharp.Syntax.SimpleNameSyntax name)
+                {
+                    names.Add(name.Identifier.ValueText);
+                }
+            }
+        }
+
+        return names;
+    }
+
     /// <summary>
     /// A quick look at the source for code known to produce a proof obligation. It never decides whether a
     /// method is checked (every method is lowered); it only makes an untranslatable method an error rather
@@ -1034,6 +1091,15 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
             foreach (var op in b.DescendantsAndSelf())
             {
                 if (op is IConversionOperation convOp && CfgSsaLowerer.IsConversionChecked(convOp, compilation))
+                {
+                    return true;
+                }
+
+                // A cast that tests the runtime type throws or gives null where the model cannot say, and so does
+                // anything bound at run time through `dynamic` (#243 review).
+                if (op is IConversionOperation castOp && CfgSsaLowerer.UncheckedCastReason(castOp, compilation) is not null ||
+                    op.Type?.TypeKind == TypeKind.Dynamic ||
+                    op is IDynamicInvocationOperation or IDynamicMemberReferenceOperation or IDynamicIndexerAccessOperation or IDynamicObjectCreationOperation)
                 {
                     return true;
                 }

@@ -274,7 +274,7 @@ public static class Average
 **Methods with no contract.**
 
 - A method the prover translated completely, with nothing to prove, is passed over in silence.
-- A method the prover could not translate gets `VER101`. It is an error when the method has contracts or obligations. It is a warning (`METHOD NOT CHECKED`) when it has neither, so the method does not look proved. Mark it `[Unverifiable]` if it needs no proof.
+- A method the prover could not translate gets `VER101`. It is an error when the method has contracts or obligations, or when other code may call it: callers are proved as if the call returns normally with a value of its declared type, which a method nobody checked has not earned. It is a warning (`METHOD NOT CHECKED`) only when none of these hold, so the method does not look proved. Mark it `[Unverifiable]` if it needs no proof.
 - A loop or recursion without `Spec.Decreases`, and a `switch` expression that may miss a case, are errors even in a method without contracts, because callers are proved as if the call returns.
 
 ## Calling another verified method

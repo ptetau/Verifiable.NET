@@ -44,6 +44,8 @@ internal sealed class SmtTypeSystem
     private readonly HashSet<ITypeSymbol> _inProgress = new(SymbolEqualityComparer.Default);
     private readonly HashSet<string> _defaultInProgress = new(StringComparer.Ordinal);
     private readonly List<string> _declarations = new();
+    private readonly Dictionary<(string From, string To), string> _upcasts = new();
+    private readonly Dictionary<string, (string From, string To)> _upcastsByFunction = new(StringComparer.Ordinal);
     private bool _declaredDateTimeOffset;
     private bool _declaredRange;
     private readonly HashSet<ITypeSymbol> _spanTypes = new(SymbolEqualityComparer.Default);
@@ -487,6 +489,138 @@ internal sealed class SmtTypeSystem
         }
 
         return Cache(type, "Int");
+    }
+
+    /// <summary>
+    /// True when <paramref name="baseType"/> is a base class of <paramref name="derived"/> (not itself, not <c>object</c>):
+    /// the conversion from one to the other is an upcast that <see cref="Upcast"/> models (#243).
+    /// </summary>
+    public bool IsProperBaseClass(ITypeSymbol derived, ITypeSymbol baseType)
+    {
+        derived = Resolve(derived);
+        baseType = Resolve(baseType);
+        if (derived is not INamedTypeSymbol { TypeKind: TypeKind.Class } ||
+            baseType is not INamedTypeSymbol { TypeKind: TypeKind.Class } ||
+            baseType.SpecialType == SpecialType.System_Object)
+        {
+            return false;
+        }
+
+        for (var t = derived.BaseType; t is not null; t = t.BaseType)
+        {
+            if (SymbolEqualityComparer.Default.Equals(t, baseType)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// The term for <paramref name="term"/>, a value of the class <paramref name="derived"/>, seen as its base class
+    /// <paramref name="baseType"/> (#243). The model of a class value is null or its stored fields. A value of an unsealed
+    /// class may be of any class derived from it, and the model holds only the fields its static type declares: what the
+    /// prover does with such a value reads nothing else (equality and <c>with</c> on it, a type test against another class
+    /// and a virtual member are refused or not assumed). So the upcast keeps null, and otherwise keeps the base class's
+    /// fields, which a derived class stores first and under the same names. It is refused, never approximated, when the
+    /// derived class's fields do not begin with exactly the base class's (a member that hides one of them, or a field whose
+    /// type was still being declared).
+    /// </summary>
+    public string Upcast(string term, ITypeSymbol derived, ITypeSymbol baseType)
+    {
+        derived = Resolve(derived);
+        baseType = Resolve(baseType);
+        var fromSort = GetSort(derived);
+        var toSort = GetSort(baseType);
+        var key = (fromSort, toSort);
+        if (!_upcasts.TryGetValue(key, out var function))
+        {
+            if (UpcastRefusal(derived, baseType, fromSort, toSort) is { } reason)
+            {
+                throw new ContractLoweringException(
+                    $"Using a '{derived.Name}' as its base class '{baseType.Name}' is not modelled: {reason}.");
+            }
+
+            var from = _compositesBySort[fromSort];
+            var to = _compositesBySort[toSort];
+            function = $"upcast_{fromSort}_{toSort}";
+            var fields = to.Fields.Count == 0
+                ? to.ConstructorName
+                : $"({to.ConstructorName} {string.Join(" ", from.Fields.Take(to.Fields.Count).Select(f => $"({f.AccessorName} x)"))})";
+            _declarations.Add($"(define-fun {function} ((x {fromSort})) {toSort} (ite (= x {from.NullConstructorName}) {to.NullConstructorName} {fields}))");
+            _upcasts[key] = function;
+            _upcastsByFunction[function] = (fromSort, toSort);
+        }
+
+        return $"({function} {term})";
+    }
+
+    /// <summary>
+    /// The term that upcasts (see <see cref="Upcast"/>) turned into <paramref name="term"/>, as far back as the value of
+    /// sort <paramref name="wantedSort"/>, or false when <paramref name="term"/> is not such an upcast. A virtual call
+    /// through a reference to a base class runs the override of the object's sealed class, on the object itself.
+    /// </summary>
+    public bool TryUndoUpcast(string term, string wantedSort, out string original)
+    {
+        original = term;
+        for (var depth = 0; depth < 64; depth++)
+        {
+            var space = original.IndexOf(' ');
+            if (!original.StartsWith("(upcast_", StringComparison.Ordinal) || space < 0 || !original.EndsWith(")", StringComparison.Ordinal) ||
+                !_upcastsByFunction.TryGetValue(original.Substring(1, space - 1), out var sorts))
+            {
+                return false;
+            }
+
+            // An upcast is `(function inner)`, one application whose last character closes it.
+            original = original.Substring(space + 1, original.Length - space - 2);
+            if (sorts.From == wantedSort)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private string? UpcastRefusal(ITypeSymbol derived, ITypeSymbol baseType, string fromSort, string toSort)
+    {
+        if (!_compositesBySort.TryGetValue(fromSort, out var from) || !_compositesBySort.TryGetValue(toSort, out var to) ||
+            from.NullConstructorName is null || to.NullConstructorName is null)
+        {
+            return $"'{derived.Name}' or '{baseType.Name}' is not a modelled class (its definition refers back to itself)";
+        }
+
+        for (var i = 0; i < to.Fields.Count; i++)
+        {
+            var b = to.Fields[i];
+            if (i >= from.Fields.Count || i >= to.FieldSorts.Count || i >= from.FieldSorts.Count)
+            {
+                return $"'{derived.Name}' does not store the field '{b.Name}' of '{baseType.Name}' where the model expects it";
+            }
+
+            var d = from.Fields[i];
+            if (b.Name != d.Name || !SymbolEqualityComparer.Default.Equals(Resolve(b.Type), Resolve(d.Type)) || to.FieldSorts[i] != from.FieldSorts[i])
+            {
+                return $"the field '{b.Name}' of '{baseType.Name}' is not stored the same way in '{derived.Name}'";
+            }
+        }
+
+        // A class between the two that declares a member named like a field of the base class hides it (`new`), or
+        // captures a primary-constructor parameter of the same name: the derived model keeps one field per name, so which
+        // of the two it holds is not certain.
+        for (var t = derived as INamedTypeSymbol; t is not null && !SymbolEqualityComparer.Default.Equals(t, baseType); t = t.BaseType)
+        {
+            var captured = InitializerProjection.AnalyzePrimaryConstructor(t).Captured;
+            foreach (var f in to.Fields)
+            {
+                var hides = f.Name.StartsWith(InitializerProjection.CapturedFieldPrefix, StringComparison.Ordinal)
+                    ? captured.Any(p => InitializerProjection.CapturedFieldPrefix + p.Name == f.Name)
+                    : t.GetMembers(f.Name).Any(m => !m.IsStatic && m is IPropertySymbol or IFieldSymbol);
+                if (hides)
+                {
+                    return $"'{t.Name}' declares its own '{f.Name.TrimStart('$')}' beside the one of '{baseType.Name}'";
+                }
+            }
+        }
+
+        return null;
     }
 
     public bool TryGetComposite(ITypeSymbol type, out SmtCompositeInfo? info)

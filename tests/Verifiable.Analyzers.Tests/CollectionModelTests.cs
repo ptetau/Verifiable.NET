@@ -133,7 +133,10 @@ public class CollectionModelTests
                 Spec.Ensures<int>(r => r == r, "Anything.");
                 return {{read}};
             }
-            """), "may be any implementation");
+            """), read.StartsWith("((", StringComparison.Ordinal)
+                // A cast down from the interface is refused before anything reads the list: it tests the runtime type.
+                ? "depends on the runtime type"
+                : "may be any implementation");
     }
 
     [Fact]

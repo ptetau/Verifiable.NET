@@ -18,6 +18,7 @@ Contents:
 - [Equality](#equality)
 - [`with` on records](#with-on-records)
 - [Virtual and interface members](#virtual-and-interface-members)
+- [A derived class used as its base class](#a-derived-class-used-as-its-base-class)
 - [Patterns and deconstruction](#patterns-and-deconstruction)
 - [`using` and `Dispose`](#using-and-dispose)
 - [Writes through references and inside expressions](#writes-through-references-and-inside-expressions)
@@ -209,6 +210,46 @@ Also:
 - A type parameter is never an exact type, even with `where T : struct, IFoo`. Any struct may implement `IFoo` its own way.
 - A `[Verifiable]` method that implements an interface method with `Spec.Requires`/`Spec.Ensures` (a default interface method with a contract) is `VER101`, as an override of a contracted method is.
 - A property of another assembly that is virtual or abstract is not a stored field. See [Cross-assembly contracts](../guides/cross-assembly.md#properties-of-types-from-other-assemblies).
+
+## A derived class used as its base class
+
+A derived record or class can be passed, assigned or returned where its base class is expected (#243):
+
+```csharp
+public record Shape(int Size);
+public sealed record Square(int Size) : Shape(Size);
+
+[Verifiable]
+public static class Shapes
+{
+    public static int Twice(Shape s)
+    {
+        Spec.Requires(s is not null && s.Size >= 0 && s.Size <= 1000, "A small shape.");
+        Spec.Ensures<int>(r => r >= 0, "Not negative.");
+        return s.Size * 2;
+    }
+
+    public static int Check(Square sq)
+    {
+        Spec.Requires(sq is not null && sq.Size >= 0 && sq.Size <= 1000, "A small square.");
+        Spec.Ensures<int>(r => r >= 0, "Not negative.");
+        return Twice(sq);   // proved: Twice's contract holds for the square's Size
+    }
+}
+```
+
+A value of the base class is modelled as `null` or the fields the base class stores, whatever class it really is. Seen as its base class, a derived value keeps `null` as `null` and keeps the base class's fields, with the values the derived object holds. Nothing else about it is known through the base type:
+
+- `==`, `Equals` and `with` on a record class that is not sealed are `VER101` (see [Equality](#records)), so a `Square` seen as a `Shape` is never proved equal to a `Shape` with the same `Size`. At run time they differ: a record's `Equals` compares the runtime type (`EqualityContract`).
+- A type test for a class other than the static type (`s is Square`, `s switch { Square => ... }`) is `VER101`.
+- A virtual call through the base type runs the derived override only when the cast is written on the sealed value itself (`((Shape)sq).Area()`). See [Virtual and interface members](#virtual-and-interface-members).
+
+**Refused (`VER101`):**
+
+- A cast that tests the runtime type: a cast or `as` to a derived class (`(Square)s`, `s as Square`), also through `object` or an interface (`(Square)(object)s`, `(Square)(IMark)s`, `(object)s as Square`), and unboxing (`(int)o`). `(Square)s` throws `InvalidCastException` for a plain `Shape`, and `as` gives `null`. Take a `Square` where the value is made. Casting back what was converted up in the same expression is modelled: `(Square)(object)square`, `(int)(object)i`. The same holds for an explicit tuple conversion with such an element (`((Square, int))pair` from an `(object, int)`), and wherever the cast is written: passed to a collection builder or a LINQ operator (`((IEnumerable<long>)(object)arr).Count()`), or inside a helper. Such a cast can throw, so a method that holds one is an error even when it has no contracts.
+- Using a derived class as its base class when a class between them declares a member named like a field of the base class (`public new int Size { get; init; }`, or an override of a virtual auto-property). The two would be different storage, and the model keeps one field per name.
+- Anything typed `dynamic`: a call, a member, a conversion to or from `dynamic` (`(decimal)(dynamic)x`, `Square q = (dynamic)s`). The runtime binder decides what it does, and may convert, round or throw. This is also `VER006`.
+- A conversion to `object` or to an interface is not an upcast: it keeps the value's own model, so an interface call on a sealed value and a cast back in the same expression still see the value. A value converted to `object` or to an interface and then used where the prover needs the model of `object` or of the interface (for example `o is not null` in a callee that takes `object`) is `VER103`.
 
 ## Patterns and deconstruction
 

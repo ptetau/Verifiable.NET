@@ -258,7 +258,10 @@ internal static class CorpusRunner
             var compilation = (Compilation)CSharpCompilation.Create(
                 "SoundnessRun" + Guid.NewGuid().ToString("N"),
                 [programTree],
-                AnalyzerTestHarness.CollectDefaultReferences(null),
+                // The runtime binder, so that a program using `dynamic` (which the analyzer refuses) can still run its witness.
+                AnalyzerTestHarness.CollectDefaultReferences([
+                    MetadataReference.CreateFromFile(typeof(Microsoft.CSharp.RuntimeBinder.Binder).Assembly.Location),
+                    MetadataReference.CreateFromFile(typeof(System.Runtime.CompilerServices.CallSiteBinder).Assembly.Location)]),
                 new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
 
             GeneratorDriver driver = CSharpGeneratorDriver.Create(
