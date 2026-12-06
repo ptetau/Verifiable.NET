@@ -66,12 +66,12 @@ Claim: s => s.TotalDebits == s.TotalCredits
 
 [HOLDS] LedgerState.CreateEmpty  (1 path)
 [HOLDS] LedgerUiState.Initial  (1 path)  -- because: [Invariant] LedgerState.IsBalanced ("Across the entire ledger, total debits must always equal total credits.") [DomainTypes.cs:100]
-[HOLDS] LedgerEngine.PostCheckedAssetTransfer  (1 path)  -- because: [Invariant] LedgerState.IsBalanced ("Across the entire ledger, total debits must always equal total credits.") [DomainTypes.cs:100]
+[HOLDS] LedgerEngine.PostCheckedAssetTransfer  (1 path)  -- because: [Invariant] LedgerState.IsBalanced ("Across the entire ledger, total debits must always equal total credits.") [DomainTypes.cs:100]; how .NET rounds a decimal result [LedgerEngine.cs:39]
 [HOLDS] LedgerEngine.OpenAccount  (2 paths)  -- because: [Invariant] LedgerState.IsBalanced ("Across the entire ledger, total debits must always equal total credits.") [DomainTypes.cs:100]
-[HOLDS] LedgerEngine.PostTransfer  (9 paths)  -- because: [Invariant] LedgerState.IsBalanced ("Across the entire ledger, total debits must always equal total credits.") [DomainTypes.cs:100]
-[HOLDS] LedgerEngine.PostFeeSplitTransfer  (10 paths)  -- because: [Invariant] LedgerState.IsBalanced ("Across the entire ledger, total debits must always equal total credits.") [DomainTypes.cs:100]
-[HOLDS] LedgerEngine.PostBalancedEntry  (8 paths)  -- because: [Invariant] LedgerState.IsBalanced ("Across the entire ledger, total debits must always equal total credits.") [DomainTypes.cs:100]; branch condition reaching return (LedgerEngine.cs:535) [LedgerEngine.cs:535]
-[HOLDS] LedgerEngine.ReverseEntry  (8 paths)  -- because: [Invariant] LedgerState.IsBalanced ("Across the entire ledger, total debits must always equal total credits.") [DomainTypes.cs:100]; LedgerEngine.FindJournalIndex: Spec.Ensures<int>(result => result >= -1 && result < journal.Count, "Returns either -1 (not found) or a valid index into the journal list.") ("Returns either -1 (not found) or a valid index into the journal list.") [LedgerEngine.cs:540]; [Invariant] PostedJournalEntry.IsBalanced ("Every posted journal entry must have equal debits and credits across at least two lines.") [DomainTypes.cs:88]; branch condition reaching return (LedgerEngine.cs:607) [LedgerEngine.cs:607]; branch condition reaching return (LedgerEngine.cs:657) [LedgerEngine.cs:657]
+[HOLDS] LedgerEngine.PostTransfer  (9 paths)  -- because: [Invariant] LedgerState.IsBalanced ("Across the entire ledger, total debits must always equal total credits.") [DomainTypes.cs:100]; how .NET rounds a decimal result [LedgerEngine.cs:159]
+[HOLDS] LedgerEngine.PostFeeSplitTransfer  (10 paths)  -- because: [Invariant] LedgerState.IsBalanced ("Across the entire ledger, total debits must always equal total credits.") [DomainTypes.cs:100]; how .NET rounds a decimal result [LedgerEngine.cs:272]
+[HOLDS] LedgerEngine.PostBalancedEntry  (8 paths)  -- because: [Invariant] LedgerState.IsBalanced ("Across the entire ledger, total debits must always equal total credits.") [DomainTypes.cs:100]; how .NET rounds a decimal result [LedgerEngine.cs:506]; branch condition reaching return (LedgerEngine.cs:535) [LedgerEngine.cs:535]
+[HOLDS] LedgerEngine.ReverseEntry  (8 paths)  -- because: [Invariant] LedgerState.IsBalanced ("Across the entire ledger, total debits must always equal total credits.") [DomainTypes.cs:100]; LedgerEngine.FindJournalIndex: Spec.Ensures<int>(result => result >= -1 && result < journal.Count, "Returns either -1 (not found) or a valid index into the journal list.") ("Returns either -1 (not found) or a valid index into the journal list.") [LedgerEngine.cs:540]; [Invariant] PostedJournalEntry.IsBalanced ("Every posted journal entry must have equal debits and credits across at least two lines.") [DomainTypes.cs:88]; branch condition reaching return (LedgerEngine.cs:608) [LedgerEngine.cs:608]; how .NET rounds a decimal result [LedgerEngine.cs:625]; branch condition reaching return (LedgerEngine.cs:658) [LedgerEngine.cs:658]
 [HOLDS] LedgerUiEngine.OnCommitConfirmed  (1 path)  -- because: [Invariant] LedgerState.IsBalanced ("Across the entire ledger, total debits must always equal total credits.") [DomainTypes.cs:100]
 [HOLDS] LedgerUiEngine.OnCommitFailed  (1 path)  -- because: [Invariant] LedgerState.IsBalanced ("Across the entire ledger, total debits must always equal total credits.") [DomainTypes.cs:100]
 
@@ -108,15 +108,15 @@ Claim:
     result.Debits == result.Credits
 
 Counterexample (reaching StdinInput.cs:1):
-    s = Ledger_1(0.0, 0.0)
-    gross = 0.5m
-    fee = 0.25m
-    result = Ledger_1(0.75m, 0.5m)
+    s = Ledger_1(0.5m, 0.5m)
+    gross = 999998.5m
+    fee = 0.5m
+    result = Ledger_1(999999.5m, 999999.0)
 
 Why the check failed for `result.Debits == result.Credits`:
-    Left  (result.Debits):  0.75m
-    Right (result.Credits): 0.5m
-    Expected `0.75m == 0.5m`, which is false.
+    Left  (result.Debits):  999999.5m
+    Right (result.Credits): 999999.0
+    Expected `999999.5m == 999999.0`, which is false.
 
 Fix: Strengthen `Spec.Requires(...)` / `--assume`, enforce a `[TypeAlias<T>]`
 / `[Invariant]`, or fix the implementation.
