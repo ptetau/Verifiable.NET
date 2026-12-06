@@ -4,6 +4,7 @@
 # Usage:
 #   semgrep.sh            report only findings that are new since the merge base with main (--baseline-commit)
 #   semgrep.sh --all      report every finding in the repository
+#   semgrep.sh --uncommitted   report only findings in changes not yet committed (the pre-commit hook uses this)
 #   semgrep.sh <path...>  scan only these paths, no baseline (the self-test uses this)
 # Known gap: Semgrep cannot parse a few test files that use the newest C# syntax; it skips them.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -16,6 +17,9 @@ args=(scan --config "$QUALITY_DIR/semgrep" --metrics=off --disable-version-check
 targets=(.)
 if [ "${1:-}" = "--all" ]; then
   shift
+elif [ "${1:-}" = "--uncommitted" ]; then
+  shift
+  args+=(--baseline-commit "$(git rev-parse HEAD)")
 elif [ $# -gt 0 ]; then
   targets=("$@")
 else

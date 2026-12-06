@@ -9,3 +9,6 @@
 /.github/workflows/quality.yml  @ptetau
 /.github/CODEOWNERS             @ptetau
 /.semgrepignore                 @ptetau
+/.claude/settings.json          @ptetau
+/.githooks/                     @ptetau
+/.mcp.json                      @ptetau

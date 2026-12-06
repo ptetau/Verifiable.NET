@@ -34,6 +34,7 @@ fi
 if want guard; then
   expect_fail guard env QUALITY_CHANGED_FILES="build/quality/baseline.json" QUALITY_LABELS="" "$Q/guard.sh"
   expect_pass guard-label env QUALITY_CHANGED_FILES="build/quality/baseline.json" QUALITY_LABELS="docs,quality-gate-change" "$Q/guard.sh"
+  expect_fail guard-hook env QUALITY_CHANGED_FILES=".githooks/pre-commit" QUALITY_LABELS="" "$Q/guard.sh"
   expect_pass guard-other env QUALITY_CHANGED_FILES="src/Verifiable.Query/Program.cs" QUALITY_LABELS="" "$Q/guard.sh"
 fi
 if want ratchet; then
@@ -59,7 +60,15 @@ if want complexity; then
   expect_fail complexity "$Q/complexity.sh" --canary complexity
   expect_fail complexity-growth "$Q/complexity.sh" --canary complexity-growth
 fi
-# Later gates add their canaries here.
+if want hook; then
+  # The agent hook must reject a badly formatted C# file (exit 2 = message to the agent).
+  hook_canary() {
+    local code=0
+    echo "{\"tool_input\":{\"file_path\":\"$REPO_ROOT/$C/format/BadIndent.cs\"}}" | QUALITY_HOOK_ALLOW_CANARY=1 "$Q/hook.sh" || code=$?
+    [ "$code" -eq 2 ] && return 1 || return 0
+  }
+  expect_fail hook hook_canary
+fi
 
 [ "$failures" -eq 0 ] || fail "$failures gate(s) did not behave on their canary"
 say "passed"

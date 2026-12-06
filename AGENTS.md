@@ -83,3 +83,29 @@ Rules that trip agents up:
 - Documentation examples are checked through the analyzer. When you change one, run it through `verifiable-query check --file` first. `docs/framework-members.md` is generated; do not edit it by hand.
 - Trusted core (what decides "proved", and how it is proved): `docs/trusted-core.md`. Any change that can alter a verdict goes in `src/Verifiable.Core` with a `Spec.Ensures` and a matching break in `KernelSelfVerificationTests`.
 - Compact agent reference: `llms.txt` at the repository root (also packed at `\` inside every `Verifiable.*` NuGet package).
+
+## 6. Quality Gates (Contributing to This Repository)
+
+Beyond the proofs, every PR runs the quality gates in `.github/workflows/quality.yml`. Each gate is one script in `build/quality/`, with the same exit codes as `verifiable-query` (`0` passed, `1` found a problem, `3` bad input, `4` tool missing). `build/quality/README.md` explains each one.
+
+```bash
+build/quality/all.sh --fast        # every gate except mutation, one line per gate (about 4 minutes)
+build/quality/all.sh --staged      # formatting and Semgrep on what you are committing (seconds)
+build/quality/format.sh --fix      # repair formatting
+build/quality/complexity.sh --rank src/Verifiable.Query/Verifiable.Query.csproj   # 20 most complex methods
+scripts/install-hooks.sh           # run the --staged set before each commit
+```
+
+What fails, and the fix:
+- `format`: whitespace differs from `.editorconfig`. Run `format.sh --fix`. The Claude Code hook in `.claude/settings.json` checks each C# file you edit.
+- Build error from a `CA*`, `IDE*`, `MA*`, `S*` or `BIG*` rule in `src/` or `tests/`: a new kind of finding. Fix the code.
+- `ratchet`: a rule's finding count rose above `build/quality/baseline.json`. Fix the new findings it lists in your files.
+- `semgrep`: a new `#pragma warning disable`, `[SuppressMessage]`, `<NoWarn>`, empty `catch`, or an assert that cannot fail. Fix the code. A new `[Unverifiable]` or skipped test is a warning: explain it in the PR.
+- `complexity`: a method's Big-O estimate got worse, or a method already above cognitive complexity 15 grew. Split the method or use a better algorithm.
+- `architecture` (`tests/Verifiable.Architecture.Tests`): a forbidden assembly reference, a namespace cycle, mutable kernel state, an unsealed analyzer, or a new public type in an analyzer assembly.
+- `devskim`, `vulnerable`: a security pattern or a vulnerable package.
+- `mutation`: changed `Verifiable.Core` code has mutants no test kills. Add tests for the surviving mutants it lists.
+
+Rules:
+- Fix the code, not the gate. Do not raise a count in `baseline.json`, lower a severity, edit a canary in `build/quality/canaries/`, or add an allow-list entry. These files are gate configuration: a PR that changes them fails `guard` until a maintainer adds the label `quality-gate-change`.
+- Lowering a count in `baseline.json` after fixing findings is welcome (`ratchet.sh --update`); it still needs the label.

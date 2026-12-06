@@ -4,7 +4,7 @@
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 # Paths that define what the gates check. Keep in step with .github/CODEOWNERS.
-GUARDED='^(\.editorconfig|.*/\.editorconfig|Directory\.Build\.props|Directory\.Build\.targets|build/quality/.*|\.config/dotnet-tools\.json|.*stryker-config\.json|\.github/workflows/quality\.yml|\.github/CODEOWNERS|\.semgrepignore|\.git-blame-ignore-revs)$'
+GUARDED='^(\.editorconfig|.*/\.editorconfig|Directory\.Build\.props|Directory\.Build\.targets|build/quality/.*|\.config/dotnet-tools\.json|.*stryker-config\.json|\.github/workflows/quality\.yml|\.github/CODEOWNERS|\.semgrepignore|\.git-blame-ignore-revs|\.claude/settings\.json|\.githooks/.*|\.mcp\.json)$'
 
 hits="$(changed_files | grep -E "$GUARDED" || true)"
 if [ -z "$hits" ]; then say "passed (no gate configuration changed)"; exit 0; fi

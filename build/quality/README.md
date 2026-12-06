@@ -7,6 +7,11 @@ same answer locally and in CI. Run every gate except mutation with:
 build/quality/all.sh --fast
 ```
 
+Before each commit, `all.sh --staged` runs the fast set (formatting of staged C# files, Semgrep on uncommitted
+changes) in seconds; `scripts/install-hooks.sh` makes git run it. For Claude Code, `.claude/settings.json` runs
+`hook.sh` after every edit: it checks the formatting of the edited C# file (about 2 s) and sends any error back to the
+agent. Without the .NET SDK on the PATH the hook does nothing.
+
 Exit codes, the same on every gate: `0` passed, `1` the gate found a problem, `3` bad input, `4` a tool is missing (the
 message says how to install it). Logs and reports go to `artifacts/quality/`.
 
@@ -21,6 +26,7 @@ message says how to install it). Logs and reports go to `artifacts/quality/`.
 | semgrep | `semgrep.sh` | No new suppression, empty catch, tautological assert, `[Unverifiable]` or skipped test | advisory |
 | devskim | `devskim.sh` | Security anti-patterns (SARIF to code scanning) | advisory |
 | hotspots | `hotspots.sh` | Churn x size and co-change report | advisory, never blocks |
+| architecture | `tests/Verifiable.Architecture.Tests` | Assembly layering, kernel immutability, sealed analyzers, no namespace cycles | blocking (runs in ci.yml) |
 | mutation | `mutation.sh` | Stryker mutation score of changed files in `Verifiable.Core` >= 75 | advisory |
 
 ## Analyzers and the ratchet
