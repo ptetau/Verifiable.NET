@@ -1003,7 +1003,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
     /// <summary>Whether <paramref name="method"/> states a contract (a <c>Spec</c> call in its own code).</summary>
     private static bool HasContracts(IMethodSymbol method, ImmutableArray<IOperation> blocks) =>
         blocks.Any(b => b.DescendantsAndSelf().Any(op =>
-            op is IInvocationOperation inv && inv.TargetMethod.ContainingType?.ToDisplayString() == VerifiableSymbolHelpers.SpecTypeName));
+            op is IInvocationOperation inv && Verifiable.Shared.CheckedCodeRules.ContractsName(inv.TargetMethod.ContainingType) == VerifiableSymbolHelpers.SpecTypeName));
 
     private static string FormatCounterexampleSummary(
         ProofObligation ob,

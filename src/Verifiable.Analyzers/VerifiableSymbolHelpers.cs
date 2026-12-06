@@ -34,17 +34,23 @@ internal static class VerifiableSymbolHelpers
     public const string GeneratedCodeAttr = "System.CodeDom.Compiler.GeneratedCodeAttribute";
     public const string SpecTypeName = "Verifiable.Contracts.Spec";
 
+    /// <summary>
+    /// Whether <paramref name="symbol"/> has the attribute. An attribute of namespace <c>Verifiable.Contracts</c> counts only
+    /// when the <c>Verifiable.Contracts</c> assembly declares it (#250): a look-alike declared in source or in another
+    /// assembly is no <c>[Verifiable]</c>, <c>[Unverifiable]</c>, <c>[PureAxiom]</c>, <c>[Ghost]</c> or <c>[Invariant]</c>.
+    /// </summary>
     public static bool HasAttribute(ISymbol symbol, string metadataFullName) =>
-        symbol.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == metadataFullName);
+        symbol.GetAttributes().Any(a => a.AttributeClass is { } c && c.ToDisplayString() == metadataFullName &&
+            (!metadataFullName.StartsWith("Verifiable.Contracts.", StringComparison.Ordinal) || Verifiable.Shared.CheckedCodeRules.IsContracts(c)));
 
     public static bool IsSpecCall(IMethodSymbol method, string specMethodName) =>
-        method.ContainingType?.ToDisplayString() == SpecTypeName && method.Name == specMethodName;
+        Verifiable.Shared.CheckedCodeRules.ContractsName(method.ContainingType) == SpecTypeName && method.Name == specMethodName;
 
     /// <summary>True if <paramref name="call"/> binds to a <c>Verifiable.Contracts.Spec</c> method.</summary>
     public static bool BindsToSpec(SemanticModel model, InvocationExpressionSyntax call) =>
         model.SyntaxTree == call.SyntaxTree &&
         model.GetSymbolInfo(call).Symbol is IMethodSymbol { ContainingType: { } type } &&
-        type.ToDisplayString() == SpecTypeName;
+        Verifiable.Shared.CheckedCodeRules.ContractsName(type) == SpecTypeName;
 
     /// <summary>
     /// True if this <c>Spec.Requires</c> / <c>Spec.RequiresWhen</c> call is a precondition: it sits in its member's
@@ -64,7 +70,7 @@ internal static class VerifiableSymbolHelpers
 
     public static bool IsNonDefaultReturn(IMethodSymbol method, bool globalNonDefault) =>
         IsImmutableArrayType(method.ReturnType) &&
-        (globalNonDefault || method.GetReturnTypeAttributes().Any(a => a.AttributeClass?.ToDisplayString() == NonDefaultAttr));
+        (globalNonDefault || method.GetReturnTypeAttributes().Any(a => Verifiable.Shared.CheckedCodeRules.ContractsName(a.AttributeClass) == NonDefaultAttr));
 
     public static bool IsNonDefaultMember(ISymbol member, INamedTypeSymbol? containingType, bool globalNonDefault)
     {
@@ -115,7 +121,7 @@ internal static class VerifiableSymbolHelpers
         {
             if (attr.AttributeClass is { IsGenericType: true } ac)
             {
-                var defName = ac.ConstructedFrom.ToDisplayString();
+                var defName = Verifiable.Shared.CheckedCodeRules.ContractsName(ac.ConstructedFrom);
                 if (defName is "Verifiable.Contracts.TypeAliasAttribute<TUnderlying>" or "Verifiable.Contracts.RefinedAttribute<TUnderlying>")
                 {
                     return true;
@@ -534,7 +540,7 @@ internal static class VerifiableSymbolHelpers
             IAssignmentOperation assignment when InitializesNewObject(assignment) => false,
             IAssignmentOperation or ICoalesceAssignmentOperation or IIncrementOrDecrementOperation or IDeclarationExpressionOperation => true,
             IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out } => true,
-            IInvocationOperation call => call.TargetMethod.ContainingType?.ToDisplayString() != SpecTypeName && IsEffectfulCall(call.TargetMethod),
+            IInvocationOperation call => Verifiable.Shared.CheckedCodeRules.ContractsName(call.TargetMethod.ContainingType) != SpecTypeName && IsEffectfulCall(call.TargetMethod),
             _ => false,
         });
 
@@ -935,7 +941,7 @@ internal static class VerifiableSymbolHelpers
             return false;
         }
 
-        var orig = containingType.OriginalDefinition.ToDisplayString();
+        var orig = Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(containingType);
         if (orig is "Verifiable.Contracts.Unit" or "Verifiable.Contracts.Result<T, TError>")
         {
             return true;

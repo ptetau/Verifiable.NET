@@ -370,7 +370,9 @@ Limits are listed in [CI: Weakened checks](../guides/ci.md#weakened-checks-ver10
 
 Other assemblies believe a library's `[VerifiableContractMetadata]` entries: its members' contracts, and which members its build checked (see [Code the library checked](../guides/cross-assembly.md)). Only the Verifiable generators write them. One written in source is reported here. So is any file in the source at the output path of a Verifiable generator (`<assembly>/Verifiable.Generators/Verifiable.Generators.<generator>/...` or `.../Verifiable.Analyzers/Verifiable.Analyzers.<generator>/...`), with or without a stamp: a generator never sees another generator's output, so such a file was written by hand to pass as generated code. The build then records none of its members as checked and writes a withheld `CheckedBuild` entry in place of the positive one, and other assemblies believe nothing it records, even if this error is suppressed.
 
-**Fix:** remove the attribute, or move or rename the file. The generators write the entries from the code's own contracts.
+It is also reported for an assembly built under the name `Verifiable.Contracts`. The analyzers give the contracts library's `Spec`, `Result`, `Unit` and attributes their meaning by that assembly's name, so that assembly's own types would pass for them. Its build writes a withheld `CheckedBuild` entry too.
+
+**Fix:** remove the attribute, move or rename the file, or rename the assembly. The generators write the entries from the code's own contracts.
 
 ## Migrations: `VER112`–`VER114`
 

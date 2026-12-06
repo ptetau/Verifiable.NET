@@ -185,7 +185,9 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
 
     private static PortTransformResult? TransformMethod(GeneratorAttributeSyntaxContext context)
     {
-        if (context.TargetSymbol is not IMethodSymbol method || method.ContainingType is not { } declaringType)
+        // Only the Verifiable.Contracts assembly's attribute: a look-alike declared elsewhere generates nothing (#250).
+        if (context.TargetSymbol is not IMethodSymbol method || method.ContainingType is not { } declaringType ||
+            !context.Attributes.Any(a => Verifiable.Shared.CheckedCodeRules.IsContracts(a.AttributeClass)))
         {
             return null;
         }

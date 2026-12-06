@@ -938,7 +938,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
             VerifiableSymbolHelpers.HasAttribute(owningSymbol, VerifiableSymbolHelpers.InvariantAttr))
             return true;
         for (var parent = op.Parent; parent is not null; parent = parent.Parent)
-            if (parent is IInvocationOperation inv && inv.TargetMethod.ContainingType?.ToDisplayString() == VerifiableSymbolHelpers.SpecTypeName)
+            if (parent is IInvocationOperation inv && Verifiable.Shared.CheckedCodeRules.ContractsName(inv.TargetMethod.ContainingType) == VerifiableSymbolHelpers.SpecTypeName)
                 return true;
         return false;
     }

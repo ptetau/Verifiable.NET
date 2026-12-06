@@ -41,7 +41,10 @@ internal sealed class ContractFingerprint
 {
     private static readonly string[] ConstraintAttributeNames = ["TypeAlias", "Refined", "Invariant", "Clause"];
 
-    /// <summary>The constraint attributes by the metadata name of their (unbound) type.</summary>
+    /// <summary>
+    /// The constraint attributes by the metadata name of their (unbound) type. By name, not by assembly (#250): a
+    /// fingerprint that covers a look-alike too only changes more often, and trusts nothing.
+    /// </summary>
     private static readonly Dictionary<string, string> ConstraintAttributeTypes = new(StringComparer.Ordinal)
     {
         ["Verifiable.Contracts.TypeAliasAttribute<TUnderlying>"] = "TypeAlias",

@@ -1007,7 +1007,7 @@ internal sealed class SmtTypeSystem
             {
                 if (attr.AttributeClass is { IsGenericType: true, TypeArguments.Length: 1 } ac)
                 {
-                    var defName = ac.ConstructedFrom.ToDisplayString();
+                    var defName = Verifiable.Shared.CheckedCodeRules.ContractsName(ac.ConstructedFrom);
                     if (defName is "Verifiable.Contracts.TypeAliasAttribute<TUnderlying>" or "Verifiable.Contracts.RefinedAttribute<TUnderlying>")
                     {
                         underlying = ac.TypeArguments[0];
@@ -1050,7 +1050,7 @@ internal sealed class SmtTypeSystem
     {
         foreach (var attr in symbol.GetAttributes())
         {
-            if (attr.AttributeClass?.ToDisplayString() == VerifiableSymbolHelpers.InvariantAttr)
+            if (Verifiable.Shared.CheckedCodeRules.ContractsName(attr.AttributeClass) == VerifiableSymbolHelpers.InvariantAttr)
             {
                 return attr.ConstructorArguments.Length >= 1
                     ? attr.ConstructorArguments[0].Value as string
@@ -1162,7 +1162,7 @@ internal sealed class SmtTypeSystem
 
         if (type is INamedTypeSymbol named)
         {
-            if (named.OriginalDefinition.ToDisplayString() == "Verifiable.Contracts.Result<T, TError>" &&
+            if (Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(named) == "Verifiable.Contracts.Result<T, TError>" &&
                 named.TypeArguments.Length == 2)
             {
                 return HasAnyNonDefaultImmutableArray(named.TypeArguments[0], globalNonDefault, visited);
@@ -1319,7 +1319,7 @@ internal sealed class SmtTypeSystem
             return fields;
         }
 
-        var fullOrig = symbol.OriginalDefinition.ToDisplayString();
+        var fullOrig = Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(symbol);
         if (fullOrig == "Verifiable.Contracts.Result<T, TError>")
         {
             var tArg = symbol.TypeArguments[0];

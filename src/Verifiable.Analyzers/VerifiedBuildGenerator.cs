@@ -70,6 +70,11 @@ public sealed class VerifiedBuildGenerator : IIncrementalGenerator
                 }
             }
 
+            if (CheckedCodeRules.IsContractsAssembly(compilation.Assembly))
+            {
+                spc.ReportDiagnostic(Diagnostic.Create(VerifiableDescriptors.AssemblyNamedLikeContracts, Location.None, compilation.Assembly.Identity.Name));
+            }
+
             if (compilation.GetTypeByMetadataName("Verifiable.Contracts.VerifiableContractMetadataAttribute") is null ||
                 compilation.AssemblyName is not { Length: > 0 } name)
             {
@@ -129,6 +134,12 @@ public sealed class VerifiedBuildGenerator : IIncrementalGenerator
         if (compilation.SyntaxTrees.Any(t => CheckedCodeRules.LooksLikeVerifiableGeneratorFile(t.FilePath)))
         {
             return CheckedCodeRules.WithheldForFileAtGeneratorPath;
+        }
+
+        // An assembly named like the contracts library, whose own types pass for the library's (VER108).
+        if (CheckedCodeRules.IsContractsAssembly(compilation.Assembly))
+        {
+            return CheckedCodeRules.WithheldForContractsAssemblyName;
         }
 
         // A [VerifiableContractMetadata] written by hand says what it likes about the assembly (VER108).

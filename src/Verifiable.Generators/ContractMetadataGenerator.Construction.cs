@@ -622,7 +622,7 @@ public sealed partial class ContractMetadataGenerator
             return true;
         }
 
-        if (callee.ContainingType?.OriginalDefinition.ToDisplayString() == "Verifiable.Contracts.Spec")
+        if (Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(callee.ContainingType) == "Verifiable.Contracts.Spec")
         {
             return true;
         }

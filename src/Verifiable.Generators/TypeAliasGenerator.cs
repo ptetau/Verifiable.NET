@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Collections.Generic;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -49,7 +50,8 @@ public sealed class TypeAliasGenerator : IIncrementalGenerator
 
     private static ConstrainedTarget? Transform(GeneratorAttributeSyntaxContext context, string hintSuffix)
     {
-        if (context.TargetSymbol is not INamedTypeSymbol symbol)
+        // Only the Verifiable.Contracts assembly's attribute: a look-alike declared elsewhere generates nothing (#250).
+        if (context.TargetSymbol is not INamedTypeSymbol symbol || !context.Attributes.Any(a => Verifiable.Shared.CheckedCodeRules.IsContracts(a.AttributeClass)))
         {
             return null;
         }

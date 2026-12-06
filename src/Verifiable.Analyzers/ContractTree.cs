@@ -249,7 +249,7 @@ internal static class ContractTreeBuilder
             case InvocationExpressionSyntax inv:
             {
                 var m = model.GetSymbolInfo(inv).Symbol as IMethodSymbol;
-                var isSpec = m?.ContainingType?.ToDisplayString() == SpecTypeName;
+                var isSpec = Verifiable.Shared.CheckedCodeRules.ContractsName(m?.ContainingType) == SpecTypeName;
                 if (isSpec && (m!.Name == "ForAll" || m.Name == "Exists" || m.Name == "Sum") && inv.ArgumentList.Arguments.Count == 3 &&
                     inv.ArgumentList.Arguments[2].Expression is SimpleLambdaExpressionSyntax { ExpressionBody: not null } q)
                 {

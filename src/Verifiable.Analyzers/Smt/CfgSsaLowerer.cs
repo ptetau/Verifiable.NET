@@ -743,7 +743,7 @@ internal sealed partial class CfgSsaLowerer
             }
 
             if (op is IInvocationOperation inv &&
-                inv.TargetMethod.ContainingType?.ToDisplayString() == VerifiableSymbolHelpers.SpecTypeName)
+                Verifiable.Shared.CheckedCodeRules.ContractsName(inv.TargetMethod.ContainingType) == VerifiableSymbolHelpers.SpecTypeName)
             {
                 var loc = inv.Syntax.GetLocation();
                 var text = inv.Syntax.ToString();
@@ -1811,7 +1811,7 @@ internal sealed partial class CfgSsaLowerer
     private void EmitReturnInvariantObligations(SmtTypedTerm retTerm, string gamma, Location retLoc)
     {
         if (retTerm.Type is INamedTypeSymbol named &&
-            named.OriginalDefinition.ToDisplayString() == "Verifiable.Contracts.Result<T, TError>" &&
+            Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(named) == "Verifiable.Contracts.Result<T, TError>" &&
             _types.TryGetComposite(named, out var resComp))
         {
             var isSuccessField = resComp!.Fields.First(f => f.Name == "IsSuccess");
@@ -3327,7 +3327,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 return calStatic;
             }
-            var containing = prop.ContainingType?.OriginalDefinition.ToDisplayString() ?? string.Empty;
+            var containing = Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(prop.ContainingType);
             if (containing == "Verifiable.Contracts.Unit" && prop.Name == "Value")
             {
                 return new SmtTypedTerm(_types.GetDefaultTerm(prop.Type), prop.Type);
@@ -3536,7 +3536,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 return FormatConstantScalarValue(field.ConstantValue, field.Type);
             }
-            if (field.ContainingType?.OriginalDefinition.ToDisplayString() == "Verifiable.Contracts.Unit" && field.Name == "Value")
+            if (Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(field.ContainingType) == "Verifiable.Contracts.Unit" && field.Name == "Value")
             {
                 return new SmtTypedTerm(_types.GetDefaultTerm(field.Type), field.Type);
             }
@@ -4226,7 +4226,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         // 0. Spec.* intrinsics
-        if (containing?.ToDisplayString() == VerifiableSymbolHelpers.SpecTypeName)
+        if (Verifiable.Shared.CheckedCodeRules.ContractsName(containing) == VerifiableSymbolHelpers.SpecTypeName)
         {
             if (SpecArgumentStateChange(OriginalOperation(inv)) is { } specEffect)
             {
@@ -4413,7 +4413,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         // 2. Result<T, TError>.Ok(v) / Fail(e)
-        if (containing?.OriginalDefinition.ToDisplayString() == "Verifiable.Contracts.Result<T, TError>" &&
+        if (containing is not null && Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(containing) == "Verifiable.Contracts.Result<T, TError>" &&
             _types.TryGetComposite(containing, out var resComp))
         {
             var tArg = containing.TypeArguments[0];
@@ -5058,7 +5058,7 @@ internal sealed partial class CfgSsaLowerer
                 {
                     return true;
                 }
-                return orig == VerifiableSymbolHelpers.SpecTypeName && inv.TargetMethod.Name is "ForAll" or "Exists" or "Sum";
+                return Verifiable.Shared.CheckedCodeRules.ContractsName(inv.TargetMethod.ContainingType) == VerifiableSymbolHelpers.SpecTypeName && inv.TargetMethod.Name is "ForAll" or "Exists" or "Sum";
             }
             if (cur is not (IDelegateCreationOperation or IConversionOperation))
             {
@@ -5396,7 +5396,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         if (value.Type is INamedTypeSymbol resNamed &&
-            resNamed.OriginalDefinition.ToDisplayString() == "Verifiable.Contracts.Result<T, TError>" &&
+            Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(resNamed) == "Verifiable.Contracts.Result<T, TError>" &&
             _types.TryGetComposite(resNamed, out var resComp))
         {
             var isSuccess = $"({resComp!.Fields.First(f => f.Name == "IsSuccess").AccessorName} {value.Term})";

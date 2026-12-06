@@ -27,7 +27,10 @@ public sealed class EffectsGenerator : IIncrementalGenerator
         var declarations = context.SyntaxProvider.ForAttributeWithMetadataName(
             "Verifiable.Contracts.EffectsAttribute",
             static (node, _) => node is InterfaceDeclarationSyntax,
-            static (ctx, _) => (Symbol: (INamedTypeSymbol)ctx.TargetSymbol, Syntax: (InterfaceDeclarationSyntax)ctx.TargetNode));
+            static (ctx, _) => (Symbol: (INamedTypeSymbol)ctx.TargetSymbol, Syntax: (InterfaceDeclarationSyntax)ctx.TargetNode,
+                // Only the Verifiable.Contracts assembly's attribute: a look-alike declared elsewhere generates nothing (#250).
+                Contracts: ctx.Attributes.Any(a => Verifiable.Shared.CheckedCodeRules.IsContracts(a.AttributeClass))))
+            .Where(static d => d.Contracts);
         context.RegisterSourceOutput(declarations, static (spc, d) => Emit(spc, d.Symbol, d.Syntax));
     }
 

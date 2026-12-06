@@ -61,6 +61,12 @@ internal static class CheckedCodeRules
     internal const string WithheldForHandWrittenMetadata = "hand-written-metadata";
 
     /// <summary>
+    /// The withheld reason for an assembly built under the name of the <c>Verifiable.Contracts</c> library (#250): its own
+    /// types pass for the library's, so callers believe neither its <c>Checked</c> nor its <c>CompilerWritten</c> entries.
+    /// </summary>
+    internal const string WithheldForContractsAssemblyName = "contracts-assembly-name";
+
+    /// <summary>
     /// Reads one <see cref="CheckedBuildKind"/> entry of <paramref name="assemblyName"/> into <paramref name="positive"/>
     /// (it is the assembly's own, of this format), <paramref name="distrusted"/> (it is anything else: a withheld entry,
     /// another format, another assembly's name) and <paramref name="handWritten"/> (it says the build holds metadata
@@ -76,7 +82,7 @@ internal static class CheckedCodeRules
 
         distrusted = true;
         if (id != assemblyName || value is null || !value.StartsWith(WithheldPrefix, StringComparison.Ordinal) ||
-            value.Substring(WithheldPrefix.Length) is WithheldForFileAtGeneratorPath or WithheldForHandWrittenMetadata)
+            value.Substring(WithheldPrefix.Length) is WithheldForFileAtGeneratorPath or WithheldForHandWrittenMetadata or WithheldForContractsAssemblyName)
         {
             handWritten = true;
         }
@@ -116,6 +122,8 @@ internal static class CheckedCodeRules
     /// </summary>
     internal static bool HasHandWrittenContractMetadata(IAssemblySymbol assembly, SyntaxTree? generatedTree = null) =>
         assembly.GetAttributes().Any(attr =>
+            // By name, not by assembly (#250): a look-alike written by hand withholds the build too. Readers believe only
+            // the contracts library's attribute (ContractsName).
             attr.AttributeClass?.ToDisplayString() == "Verifiable.Contracts.VerifiableContractMetadataAttribute" &&
             (generatedTree is null || attr.ApplicationSyntaxReference?.SyntaxTree != generatedTree));
 
@@ -184,14 +192,37 @@ internal static class CheckedCodeRules
     internal static string FrameworkNamespace(ISymbol? symbol) =>
         symbol is not null && IsFramework(symbol) ? symbol.ContainingNamespace?.ToDisplayString() ?? string.Empty : string.Empty;
 
+    /// <summary>The simple name of the <c>Verifiable.Contracts</c> assembly.</summary>
+    internal const string ContractsAssemblyName = "Verifiable.Contracts";
+
     /// <summary>
-    /// Whether <paramref name="assembly"/> is the <c>Verifiable.Contracts</c> assembly this compilation uses: the one that
-    /// declares <c>Verifiable.Contracts.Spec</c>. A type of that namespace declared anywhere else is user code.
+    /// Whether <paramref name="assembly"/> is the <c>Verifiable.Contracts</c> assembly: decided by the assembly's name, never
+    /// by the namespace of a type (#250). A type in namespace <c>Verifiable.Contracts</c> declared in the compilation's own
+    /// source (it wins over the library's, with only CS0436) or in any other assembly is user code: its <c>Spec</c>, its
+    /// <c>Result</c>, its <c>Unit</c>, its attributes are given no meaning. An assembly built under the name
+    /// <c>Verifiable.Contracts</c> is refused by <c>VerifiedBuildGenerator</c> (VER108, and its <c>CheckedBuild</c> withheld);
+    /// one that replaces the real library in a build is outside what a build can check (docs/trusted-core.md).
     /// </summary>
-    internal static bool IsContractsAssembly(Compilation compilation, IAssemblySymbol? assembly) =>
-        assembly is not null &&
-        compilation.GetTypeByMetadataName("Verifiable.Contracts.Spec") is { } spec &&
-        SymbolEqualityComparer.Default.Equals(spec.ContainingAssembly, assembly);
+    internal static bool IsContractsAssembly(IAssemblySymbol? assembly) =>
+        assembly is not null && string.Equals(assembly.Identity.Name, ContractsAssemblyName, StringComparison.Ordinal);
+
+    /// <inheritdoc cref="IsContractsAssembly(IAssemblySymbol?)"/>
+    internal static bool IsContractsAssembly(Compilation compilation, IAssemblySymbol? assembly) => IsContractsAssembly(assembly);
+
+    /// <summary>Whether <paramref name="symbol"/> is declared in the <c>Verifiable.Contracts</c> assembly (<see cref="IsContractsAssembly(IAssemblySymbol?)"/>).</summary>
+    internal static bool IsContracts(ISymbol? symbol) => symbol is not null && IsContractsAssembly(symbol.OriginalDefinition.ContainingAssembly);
+
+    /// <summary>
+    /// <c>symbol.ToDisplayString()</c> when <paramref name="symbol"/> is declared in the <c>Verifiable.Contracts</c>
+    /// assembly, else the empty string (#250): the analyzers and generators give a contracts type, member or attribute its
+    /// meaning by this name, so one of the same name declared anywhere else must never match it.
+    /// </summary>
+    internal static string ContractsName(ISymbol? symbol) =>
+        symbol is not null && IsContracts(symbol) ? symbol.ToDisplayString() : string.Empty;
+
+    /// <summary>As <see cref="ContractsName"/>, for the definition (<c>Verifiable.Contracts.Result&lt;T, TError&gt;</c>).</summary>
+    internal static string ContractsDefinitionName(ISymbol? symbol) =>
+        symbol is not null && IsContracts(symbol) ? symbol.OriginalDefinition.ToDisplayString() : string.Empty;
 
     /// <summary>
     /// Whether the compiler wrote <paramref name="method"/> and it runs no code of anyone: an auto-property's accessor, a
@@ -691,7 +722,7 @@ internal static class CheckedCodeRules
         var handWritten = false;
         foreach (var attribute in assembly.GetAttributes())
         {
-            if (attribute.AttributeClass?.ToDisplayString() != "Verifiable.Contracts.VerifiableContractMetadataAttribute" ||
+            if (ContractsName(attribute.AttributeClass) != "Verifiable.Contracts.VerifiableContractMetadataAttribute" ||
                 attribute.ConstructorArguments.Length < 3)
             {
                 continue;

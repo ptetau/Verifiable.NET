@@ -82,7 +82,7 @@ internal static class TypeRefHelper
             {
                 if (attr.AttributeClass is { IsGenericType: true, TypeArguments.Length: 1 } attrClass)
                 {
-                    var defName = attrClass.ConstructedFrom.ToDisplayString();
+                    var defName = Verifiable.Shared.CheckedCodeRules.ContractsName(attrClass.ConstructedFrom);
                     if (defName is "Verifiable.Contracts.TypeAliasAttribute<TUnderlying>" or "Verifiable.Contracts.RefinedAttribute<TUnderlying>")
                     {
                         underlyingType = attrClass.TypeArguments[0];
@@ -239,7 +239,7 @@ internal static class TypeRefHelper
     {
         foreach (var attr in symbol.GetAttributes())
         {
-            if (attr.AttributeClass?.ToDisplayString() == InvariantAttributeMetadataName)
+            if (Verifiable.Shared.CheckedCodeRules.ContractsName(attr.AttributeClass) == InvariantAttributeMetadataName)
             {
                 description = attr.ConstructorArguments.Length >= 1
                     ? attr.ConstructorArguments[0].Value as string
@@ -252,6 +252,7 @@ internal static class TypeRefHelper
         return false;
     }
 
+    // By syntax (#250): the inbound-port gates this feeds only add run-time checks before the call.
     private static bool TryMatchSpecMethodName(ExpressionSyntax expr, out string methodName)
     {
         methodName = string.Empty;
@@ -270,13 +271,13 @@ internal static class TypeRefHelper
     }
 
     public static bool HasInvariantAttribute(ISymbol symbol) =>
-        symbol.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == InvariantAttributeMetadataName);
+        symbol.GetAttributes().Any(a => Verifiable.Shared.CheckedCodeRules.ContractsName(a.AttributeClass) == InvariantAttributeMetadataName);
 
     public static bool HasGhostAttribute(ISymbol symbol) =>
-        symbol.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == GhostAttributeMetadataName);
+        symbol.GetAttributes().Any(a => Verifiable.Shared.CheckedCodeRules.ContractsName(a.AttributeClass) == GhostAttributeMetadataName);
 
     public static bool HasNonDefaultAttribute(ISymbol symbol) =>
-        symbol.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == NonDefaultAttributeMetadataName);
+        symbol.GetAttributes().Any(a => Verifiable.Shared.CheckedCodeRules.ContractsName(a.AttributeClass) == NonDefaultAttributeMetadataName);
 
     public static bool IsImmutableCollection(
         ITypeSymbol type,

@@ -71,7 +71,8 @@ public sealed class MapToGenerator : IIncrementalGenerator
 
     private static ImmutableArray<TypeMapWorkItem> TransformType(GeneratorAttributeSyntaxContext context)
     {
-        if (context.TargetSymbol is not INamedTypeSymbol sourceType)
+        // Only the Verifiable.Contracts assembly's attribute: a look-alike declared elsewhere generates nothing (#250).
+        if (context.TargetSymbol is not INamedTypeSymbol sourceType || !context.Attributes.Any(a => Verifiable.Shared.CheckedCodeRules.IsContracts(a.AttributeClass)))
         {
             return ImmutableArray<TypeMapWorkItem>.Empty;
         }
@@ -111,7 +112,8 @@ public sealed class MapToGenerator : IIncrementalGenerator
 
     private static MethodMapWorkItem? TransformMethod(GeneratorAttributeSyntaxContext context)
     {
-        if (context.TargetSymbol is not IMethodSymbol method ||
+        // Only the Verifiable.Contracts assembly's attribute: a look-alike declared elsewhere generates nothing (#250).
+        if (context.TargetSymbol is not IMethodSymbol method || !context.Attributes.Any(a => Verifiable.Shared.CheckedCodeRules.IsContracts(a.AttributeClass)) ||
             context.TargetNode is not MethodDeclarationSyntax md)
         {
             return null;
@@ -741,7 +743,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
     }
 
     private static bool HasNonDefaultAttribute(ISymbol symbol) =>
-        symbol.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == TypeRefHelper.NonDefaultAttributeMetadataName);
+        symbol.GetAttributes().Any(a => Verifiable.Shared.CheckedCodeRules.ContractsName(a.AttributeClass) == TypeRefHelper.NonDefaultAttributeMetadataName);
 
     private static Dictionary<string, SourceMember> CollectReadableSourceMembers(
         INamedTypeSymbol sourceType,

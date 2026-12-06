@@ -359,7 +359,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
     private static bool IsSpecCall(SemanticModel model, InvocationExpressionSyntax inv, out IMethodSymbol target)
     {
         if (model.GetSymbolInfo(inv).Symbol is IMethodSymbol m &&
-            m.ContainingType?.ToDisplayString() == "Verifiable.Contracts.Spec")
+            Verifiable.Shared.CheckedCodeRules.ContractsName(m.ContainingType) == "Verifiable.Contracts.Spec")
         {
             target = m;
             return true;
@@ -1026,7 +1026,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
                     if (body.Statements[i] is not ExpressionStatementSyntax exprStmt ||
                         exprStmt.Expression is not InvocationExpressionSyntax inv ||
                         model.GetSymbolInfo(inv).Symbol is not IMethodSymbol target ||
-                        target.ContainingType?.ToDisplayString() != "Verifiable.Contracts.Spec" ||
+                        Verifiable.Shared.CheckedCodeRules.ContractsName(target.ContainingType) != "Verifiable.Contracts.Spec" ||
                         target.Name is not ("Requires" or "RequiresWhen" or "Ensures" or "EnsuresWhen"))
                     {
                         expr = null;
@@ -1076,14 +1076,20 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
         accessibility is Accessibility.Public or Accessibility.Protected or Accessibility.ProtectedOrInternal ||
         (allowInternal && accessibility is Accessibility.Internal or Accessibility.ProtectedAndInternal);
 
+    /// <summary>
+    /// Whether <paramref name="symbol"/> has the attribute. An attribute of namespace <c>Verifiable.Contracts</c> counts only
+    /// when the <c>Verifiable.Contracts</c> assembly declares it, as the analyzers read it (#250): a look-alike declared
+    /// elsewhere makes nothing <c>[Verifiable]</c>, so nothing is recorded as checked for it.
+    /// </summary>
     private static bool HasAttribute(ISymbol symbol, string metadataFullName) =>
-        symbol.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == metadataFullName);
+        symbol.GetAttributes().Any(a => a.AttributeClass is { } c && c.ToDisplayString() == metadataFullName &&
+            (!metadataFullName.StartsWith("Verifiable.Contracts.", StringComparison.Ordinal) || CheckedCodeRules.IsContracts(c)));
 
     private static bool TryGetInvariantDescription(ISymbol symbol, out string? description)
     {
         foreach (var attr in symbol.GetAttributes())
         {
-            if (attr.AttributeClass?.ToDisplayString() == TypeRefHelper.InvariantAttributeMetadataName)
+            if (Verifiable.Shared.CheckedCodeRules.ContractsName(attr.AttributeClass) == TypeRefHelper.InvariantAttributeMetadataName)
             {
                 description = attr.ConstructorArguments.Length >= 1
                     ? attr.ConstructorArguments[0].Value as string

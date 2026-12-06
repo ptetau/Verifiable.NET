@@ -124,7 +124,7 @@ internal sealed class CrossAssemblyContractCache
 
         foreach (var attr in prop.ContainingAssembly.GetAttributes())
         {
-            if (attr.AttributeClass?.ToDisplayString() == ContractMetadataAttrName &&
+            if (Verifiable.Shared.CheckedCodeRules.ContractsName(attr.AttributeClass) == ContractMetadataAttrName &&
                 attr.ConstructorArguments.Length >= 2 &&
                 attr.ConstructorArguments[0].Value is string id &&
                 attr.ConstructorArguments[1].Value is string kind &&
@@ -506,7 +506,7 @@ internal sealed class CrossAssemblyContractCache
         {
             // Every CheckedBuild entry counts, however it is written: one that is not exactly this assembly's own, of
             // this format (a withheld one, #250), makes it no checked build.
-            if (attr.AttributeClass?.ToDisplayString() == ContractMetadataAttrName && attr.ConstructorArguments.Length >= 3 &&
+            if (Verifiable.Shared.CheckedCodeRules.ContractsName(attr.AttributeClass) == ContractMetadataAttrName && attr.ConstructorArguments.Length >= 3 &&
                 attr.ConstructorArguments[1].Value is Verifiable.Shared.CheckedCodeRules.CheckedBuildKind)
             {
                 Verifiable.Shared.CheckedCodeRules.ReadCheckedBuildEntry(attr.ConstructorArguments[0].Value as string,
@@ -514,7 +514,7 @@ internal sealed class CrossAssemblyContractCache
                 continue;
             }
 
-            if (attr.AttributeClass?.ToDisplayString() != ContractMetadataAttrName ||
+            if (Verifiable.Shared.CheckedCodeRules.ContractsName(attr.AttributeClass) != ContractMetadataAttrName ||
                 attr.ConstructorArguments.Length < 3 ||
                 attr.ConstructorArguments[0].Value is not string memberId ||
                 attr.ConstructorArguments[1].Value is not string kind ||

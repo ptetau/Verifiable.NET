@@ -115,7 +115,7 @@ internal static class ClauseCatalog
     public static ClauseConstruct? FromInvocation(IInvocationOperation inv, ISymbol? owner)
     {
         var method = inv.TargetMethod;
-        if (method.ContainingType?.ToDisplayString() != VerifiableSymbolHelpers.SpecTypeName)
+        if (Verifiable.Shared.CheckedCodeRules.ContractsName(method.ContainingType) != VerifiableSymbolHelpers.SpecTypeName)
         {
             return null;
         }
@@ -202,26 +202,26 @@ internal static class ClauseCatalog
         var cls = attr.AttributeClass;
         if (cls is { IsGenericType: true })
         {
-            var def = cls.ConstructedFrom.ToDisplayString();
+            var def = Verifiable.Shared.CheckedCodeRules.ContractsName(cls.ConstructedFrom);
             kind = def == TypeAliasDef ? "typeAlias" : def == RefinedDef ? "refined" : def == ValueTableDef ? "valueTable" : null;
         }
-        else if (cls?.ToDisplayString() == ValueTableAttr)
+        else if (Verifiable.Shared.CheckedCodeRules.ContractsName(cls) == ValueTableAttr)
         {
             kind = "valueTable";
         }
-        else if (cls?.ToDisplayString() == EffectiveFromAttr)
+        else if (Verifiable.Shared.CheckedCodeRules.ContractsName(cls) == EffectiveFromAttr)
         {
             kind = "effectiveFrom";
         }
-        else if (cls?.ToDisplayString() == MigrationAttr)
+        else if (Verifiable.Shared.CheckedCodeRules.ContractsName(cls) == MigrationAttr)
         {
             kind = "migration";
         }
-        else if (cls?.ToDisplayString() == VerifiableSymbolHelpers.InvariantAttr)
+        else if (Verifiable.Shared.CheckedCodeRules.ContractsName(cls) == VerifiableSymbolHelpers.InvariantAttr)
         {
             kind = "invariant";
         }
-        else if (cls?.ToDisplayString() == ClauseAttr)
+        else if (Verifiable.Shared.CheckedCodeRules.ContractsName(cls) == ClauseAttr)
         {
             return FromClauseAttribute(attr, target);
         }
@@ -323,7 +323,7 @@ internal static class ClauseCatalog
         {
             foreach (var attr in parameter.GetAttributes())
             {
-                if (attr.AttributeClass?.ToDisplayString() == ClauseAttr)
+                if (Verifiable.Shared.CheckedCodeRules.ContractsName(attr.AttributeClass) == ClauseAttr)
                 {
                     yield return FromClauseAttribute(attr, parameter);
                 }

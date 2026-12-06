@@ -131,6 +131,19 @@ internal static class VerifiableDescriptors
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 
+    /// <summary>
+    /// <c>VER108</c> as <c>VerifiedBuildGenerator</c> reports it (#250): an assembly built under the name of the
+    /// <c>Verifiable.Contracts</c> library, whose types the analyzers give their meaning by that name. Its own
+    /// <c>Spec</c>, <c>Result</c> or attributes would pass for the library's.
+    /// </summary>
+    public static readonly DiagnosticDescriptor AssemblyNamedLikeContracts = new(
+        id: "VER108",
+        title: "Contract metadata is written by hand",
+        messageFormat: "This assembly is named '{0}', the name of the Verifiable contracts library: the analyzers give the library's Spec, Result, Unit and attributes their meaning by that name, so this assembly's own types would pass for them (#250); rename the assembly",
+        category: GatekeeperCategory,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
     public static readonly DiagnosticDescriptor SmtSolverUnknown = new(
         id: "VER103",
         title: "SMT solver returned unknown or timed out",

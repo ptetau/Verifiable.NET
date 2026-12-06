@@ -94,7 +94,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         if (type is INamedTypeSymbol named &&
-            named.OriginalDefinition.ToDisplayString() == "Verifiable.Contracts.Result<T, TError>")
+            Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(named) == "Verifiable.Contracts.Result<T, TError>")
         {
             return HasValidityRule(named.TypeArguments[0], visited);
         }
@@ -140,7 +140,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         if (value.Type is INamedTypeSymbol named &&
-            named.OriginalDefinition.ToDisplayString() == "Verifiable.Contracts.Result<T, TError>" &&
+            Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(named) == "Verifiable.Contracts.Result<T, TError>" &&
             _types.TryGetComposite(named, out var resComp))
         {
             if (HasValidityRule(named.TypeArguments[0]))

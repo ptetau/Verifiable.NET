@@ -50,7 +50,7 @@ public sealed class SpecQualityAnalyzer : DiagnosticAnalyzer
             {
                 var inv = (IInvocationOperation)opCtx.Operation;
                 var target = inv.TargetMethod;
-                if (target.ContainingType?.ToDisplayString() != VerifiableSymbolHelpers.SpecTypeName)
+                if (Verifiable.Shared.CheckedCodeRules.ContractsName(target.ContainingType) != VerifiableSymbolHelpers.SpecTypeName)
                 {
                     return;
                 }

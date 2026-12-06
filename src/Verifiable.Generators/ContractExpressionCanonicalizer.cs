@@ -135,7 +135,7 @@ internal sealed class ContractExpressionCanonicalizer : CSharpSyntaxRewriter
         }
 
         // Rewrite Spec.Result<T>() -> __verifiable_result
-        if (symbol.ContainingType?.ToDisplayString() == "Verifiable.Contracts.Spec" &&
+        if (Verifiable.Shared.CheckedCodeRules.ContractsName(symbol.ContainingType) == "Verifiable.Contracts.Spec" &&
             symbol.Name == "Result")
         {
             return SyntaxFactory.IdentifierName(ResultPlaceholder).WithTriviaFrom(node);

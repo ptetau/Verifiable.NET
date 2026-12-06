@@ -62,6 +62,7 @@ internal static class OneAnswerCheck
         !method.Name.StartsWith(ProbePrefix, StringComparison.Ordinal) &&
         !VerifiableSymbolHelpers.HasAttribute(method, VerifiableSymbolHelpers.PureAxiomAttr) &&
         !(method.Name == "IsValid" && method.IsStatic) &&
+        // By name (#250): this check only advises, so a look-alike attribute only skips advice.
         !method.GetAttributes().Any(a => a.AttributeClass?.Name == "InvariantAttribute") &&
         method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is MethodDeclarationSyntax;
 
@@ -271,7 +272,7 @@ internal static class OneAnswerCheck
     /// </summary>
     private static string Same(ITypeSymbol returnType) =>
         returnType is INamedTypeSymbol named &&
-        named.OriginalDefinition.ToDisplayString() == "Verifiable.Contracts.Result<T, TError>"
+        Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(named) == "Verifiable.Contracts.Result<T, TError>"
             ? $"{R1}.IsSuccess == {R2}.IsSuccess && ({R1}.IsSuccess ? {R1}.Value == {R2}.Value : {R1}.Error == {R2}.Error)"
             : $"{R1} == {R2}";
 
@@ -316,6 +317,7 @@ internal static class OneAnswerCheck
         return name is "Requires" or "RequiresWhen" or "Ensures" or "EnsuresWhen" or "LoopInvariant" or "Decreases" ? name : null;
     }
 
+    // By syntax (#250): this check only advises (it proves nothing, and trusts nothing it matches).
     private static bool IsSpec(ExpressionSyntax e) => e.ToString() is "Spec" or "Verifiable.Contracts.Spec" or "global::Verifiable.Contracts.Spec";
 
     private static string? Clause(InvocationExpressionSyntax call)

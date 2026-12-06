@@ -597,7 +597,7 @@ internal sealed partial class CfgSsaLowerer
         foreach (var statement in statements)
         {
             var op = model.GetOperation(statement);
-            if (op is IInvocationOperation inv && inv.TargetMethod.ContainingType?.ToDisplayString() == VerifiableSymbolHelpers.SpecTypeName)
+            if (op is IInvocationOperation inv && Verifiable.Shared.CheckedCodeRules.ContractsName(inv.TargetMethod.ContainingType) == VerifiableSymbolHelpers.SpecTypeName)
             {
                 continue;
             }

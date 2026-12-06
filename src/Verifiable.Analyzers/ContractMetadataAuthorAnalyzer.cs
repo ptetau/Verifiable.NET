@@ -17,6 +17,7 @@ namespace Verifiable.Analyzers;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ContractMetadataAuthorAnalyzer : DiagnosticAnalyzer
 {
+    // By name, not by assembly (#250): this only reports, and a look-alike written by hand is reported too.
     private const string AttributeName = "Verifiable.Contracts.VerifiableContractMetadataAttribute";
 
     /// <inheritdoc />

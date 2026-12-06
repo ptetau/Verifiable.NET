@@ -82,7 +82,7 @@ internal sealed partial class CfgSsaLowerer
         foreach (var statement in statements)
         {
             if (statement is IExpressionStatementOperation { Operation: IInvocationOperation inv } &&
-                inv.TargetMethod.ContainingType?.ToDisplayString() == VerifiableSymbolHelpers.SpecTypeName)
+                Verifiable.Shared.CheckedCodeRules.ContractsName(inv.TargetMethod.ContainingType) == VerifiableSymbolHelpers.SpecTypeName)
             {
                 result.Add(inv.Syntax);
                 continue;
@@ -345,7 +345,7 @@ internal sealed partial class CfgSsaLowerer
 
                 IMethodSymbol? target = op switch
                 {
-                    IInvocationOperation inv when inv.TargetMethod.ContainingType?.ToDisplayString() != VerifiableSymbolHelpers.SpecTypeName => inv.TargetMethod,
+                    IInvocationOperation inv when Verifiable.Shared.CheckedCodeRules.ContractsName(inv.TargetMethod.ContainingType) != VerifiableSymbolHelpers.SpecTypeName => inv.TargetMethod,
                     IPropertyReferenceOperation prop => prop.Property.GetMethod,
                     IBinaryOperation bin => bin.OperatorMethod,
                     IUnaryOperation un => un.OperatorMethod,
@@ -372,7 +372,7 @@ internal sealed partial class CfgSsaLowerer
         for (var parent = op.Parent; parent is not null; parent = parent.Parent)
         {
             if (parent is IInvocationOperation inv &&
-                inv.TargetMethod.ContainingType?.ToDisplayString() == VerifiableSymbolHelpers.SpecTypeName)
+                Verifiable.Shared.CheckedCodeRules.ContractsName(inv.TargetMethod.ContainingType) == VerifiableSymbolHelpers.SpecTypeName)
             {
                 return true;
             }
