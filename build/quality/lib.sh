@@ -41,9 +41,9 @@ changed_files() {
   git -C "$REPO_ROOT" diff --name-only "$mb" HEAD
 }
 
-# Append Markdown to the GitHub job summary when it exists, else print it.
+# Print Markdown to the log, and also append it to the GitHub job summary when there is one.
 summary() {
-  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then cat >> "$GITHUB_STEP_SUMMARY"; else cat; fi
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then tee -a "$GITHUB_STEP_SUMMARY"; else cat; fi
 }
 
 # The .NET tools pinned in .config/dotnet-tools.json.

@@ -41,7 +41,7 @@ message says how to install it). Logs and reports go to `artifacts/quality/`.
 - In `src` and `tests` every warning is an error. Rules that had findings when the gates started are lowered to
   `suggestion` by the generated `ratchet.globalconfig`, so a new kind of finding fails the build at once, and an old kind
   can only shrink: `ratchet.sh` fails when any rule's count rises above `baseline.json`.
-- Baseline when the gates started: 9,941 findings in 127 rules (S3776: 333 methods, S134: 150, S107: 58).
+- Baseline when the gates started: 9,959 findings in 127 rules (S3776: 335 methods, S134: 152, S107: 58).
 - After fixing findings, `ratchet.sh --update` lowers the counts and regenerates `ratchet.globalconfig` (a rule at 0 leaves
   it and becomes an error). Never fix findings in verdict code (`src/Verifiable.Core` and the code that decides "proved")
   without the rule in `docs/trusted-core.md`.

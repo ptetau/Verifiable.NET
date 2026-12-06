@@ -52,7 +52,10 @@ if [ "$UPDATE" -eq 1 ]; then
 fi
 
 build_and_count
-QUALITY_CHANGED="$(changed_files || true)" python3 "$QUALITY_DIR/ratchet_compare.py" compare "$BASELINE" "$OUT_DIR/counts.json" "$OUT_DIR/findings.json" | tee "$OUT_DIR/ratchet.md" | summary
-code=${PIPESTATUS[0]}
+# The report goes to the log and the job summary. `|| code=$?` keeps `set -e` from ending the script silently.
+code=0
+QUALITY_CHANGED="$(changed_files || true)" python3 "$QUALITY_DIR/ratchet_compare.py" compare "$BASELINE" "$OUT_DIR/counts.json" "$OUT_DIR/findings.json" > "$OUT_DIR/ratchet.md" || code=$?
+cat "$OUT_DIR/ratchet.md"
+[ -z "${GITHUB_STEP_SUMMARY:-}" ] || cat "$OUT_DIR/ratchet.md" >> "$GITHUB_STEP_SUMMARY"
 [ "$code" -eq 0 ] || fail "finding counts went up (see above). Fix the new findings; do not edit the baseline."
 say "passed"
