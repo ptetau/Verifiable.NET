@@ -1973,6 +1973,7 @@ internal sealed partial class CfgSsaLowerer
                     // A cast from IReadOnlyList<T> to a collection may throw, and what it yields is not known (#152).
                     ThrowIfOpenSequence(inner.Type, $"The cast '{conv.Syntax}'");
                 }
+                ThrowIfUncheckedCast(conv);
                 if (conv.Conversion.IsUserDefined &&
                     TryLowerWideIntegerOperator(conv.OperatorMethod, new[] { inner }, conv, gamma, emitObligations, out var wideConv))
                 {
@@ -2442,6 +2443,74 @@ internal sealed partial class CfgSsaLowerer
     }
 
     /// <summary>A conversion of a lowered operand that is not folded, user-defined or of a null literal.</summary>
+    /// <summary>
+    /// Refuses a cast that tests the runtime type: an explicit or <c>as</c> reference conversion to a type that is not a
+    /// supertype of the operand's static type (<c>(Square)shape</c>, <c>(Square)(object)shape</c>, <c>(Square)(IMark)shape</c>),
+    /// and an unboxing (<c>(int)o</c>). The model of a value holds no runtime type, and such a conversion only relabels
+    /// the term, so it would be read as if it always succeeded. It is kept when the value was converted up from a type
+    /// the cast cannot fail on, in the same expression: <c>(Square)(object)square</c>, <c>(int)(object)i</c> (#243 review).
+    /// </summary>
+    private void ThrowIfUncheckedCast(IConversionOperation conv)
+    {
+        if (conv.Conversion.IsUserDefined || conv.Type is not { } target || conv.Operand.Type is not { } operandType)
+        {
+            return;
+        }
+
+        var conversion = Classify(operandType, target);
+        var testsRuntimeType = conversion.IsReference || conversion.IsUnboxing ||
+                               target is ITypeParameterSymbol || operandType is ITypeParameterSymbol;
+        if (!conversion.Exists || conversion.IsImplicit || !testsRuntimeType)
+        {
+            return; // an implicit conversion never fails, and a numeric or nullable one is modelled where it is lowered
+        }
+
+        // The static type of the value before the implicit conversions up that it went through in this expression.
+        IOperation known = conv.Operand;
+        while (true)
+        {
+            if (known is IParenthesizedOperation paren)
+            {
+                known = paren.Operand;
+            }
+            else if (known is IConversionOperation { Conversion.IsUserDefined: false } up && up.Operand.Type is { } upFrom && up.Type is { } upTo &&
+                     IsSafeUpConversion(Classify(upFrom, upTo)))
+            {
+                known = up.Operand;
+            }
+            else
+            {
+                break;
+            }
+        }
+
+        if (known.Type is { } knownType)
+        {
+            var fromKnown = Classify(knownType, target);
+            var unboxesItself = SymbolEqualityComparer.Default.Equals(knownType, target) ||
+                                (target.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T &&
+                                 target is INamedTypeSymbol { TypeArguments.Length: 1 } nullableTarget &&
+                                 SymbolEqualityComparer.Default.Equals(nullableTarget.TypeArguments[0], knownType));
+            if (unboxesItself || IsSafeUpConversion(fromKnown))
+            {
+                return;
+            }
+        }
+
+        throw new ContractLoweringException(
+            $"The cast '{conv.Syntax}' from '{Shown(operandType)}' to '{Shown(target)}' is not modelled: it depends on the runtime type of the value, " +
+            "which the model does not hold. Keep the value's own type (take a parameter of that type), or cast back only what was converted up in the same expression.");
+    }
+
+    private static string Shown(ITypeSymbol type) => type.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString();
+
+    private Microsoft.CodeAnalysis.CSharp.Conversion Classify(ITypeSymbol from, ITypeSymbol to) =>
+        ((Microsoft.CodeAnalysis.CSharp.CSharpCompilation)_compilation).ClassifyConversion(from, to);
+
+    /// <summary>An identity, or an implicit reference or boxing conversion: it cannot fail, and the value keeps its runtime type.</summary>
+    private static bool IsSafeUpConversion(Microsoft.CodeAnalysis.CSharp.Conversion conversion) =>
+        conversion.Exists && (conversion.IsIdentity || (conversion.IsImplicit && (conversion.IsReference || conversion.IsBoxing)));
+
     private SmtTypedTerm LowerConversionTail(IConversionOperation conv, SmtTypedTerm inner, ITypeSymbol target, bool inCoalesce, string gamma, bool emitObligations)
     {
         var convChecked = IsConversionChecked(conv, _compilation);
@@ -4086,7 +4155,7 @@ internal sealed partial class CfgSsaLowerer
             // A virtual call runs the receiver's implementation. It is known only when the receiver's type is: a sealed
             // class or a struct, seen through any reference or boxing conversion. A type parameter is never known,
             // even with `where T : struct` (#150): any struct may implement the interface its own way.
-            var exactType = ExactReceiverType(inv.Instance, out var exactSeen);
+            var exactType = ExactReceiverType(inv.Instance, out var exactSeen, out var throughUpcast);
             if (exactType is null)
             {
                 var shown = inv.Instance.Type is ITypeParameterSymbol tp ? $"type parameter '{tp.Name}'" : $"unsealed type '{inv.Instance.Type?.Name ?? method.ContainingType?.Name}'";
@@ -4098,10 +4167,10 @@ internal sealed partial class CfgSsaLowerer
                 method = impl;
                 if (recvTerm is not null && exactSeen)
                 {
-                    // An upcast to a base class kept only the base class's fields (#243); the override runs on the object itself.
-                    var exactSort = _types.GetSort(exactType);
+                    // A conversion to object or an interface keeps the object's term. An upcast to a base class kept only the
+                    // base class's fields (#243), so it is undone: the override runs on the object itself.
                     var exactTerm = recvTerm.Term;
-                    if (_types.GetSort(recvTerm.Type) != exactSort && !_types.TryUndoUpcast(recvTerm.Term, exactSort, out exactTerm))
+                    if (throughUpcast && !_types.TryUndoUpcast(recvTerm.Term, _types.GetSort(exactType), out exactTerm))
                     {
                         throw new ContractLoweringException(
                             $"Virtual call to '{method.ContainingType?.Name}.{method.Name}' through a conversion of '{exactType.Name}' is not modelled here; call it on the '{exactType.Name}' itself.");
@@ -4649,11 +4718,13 @@ internal sealed partial class CfgSsaLowerer
     /// The receiver's type when no other implementation can run: a sealed class or a struct, looked for through reference
     /// and boxing conversions (which keep the operand's term, or for an upcast to a base class its fields: see
     /// <see cref="SmtTypeSystem.TryUndoUpcast"/>). <paramref name="throughConversion"/> is true when it was
-    /// found under a conversion. Null when the type that runs is not known.
+    /// found under a conversion, and <paramref name="throughUpcast"/> when one of them was an upcast to a base class.
+    /// Null when the type that runs is not known.
     /// </summary>
-    private ITypeSymbol? ExactReceiverType(IOperation instance, out bool throughConversion)
+    private ITypeSymbol? ExactReceiverType(IOperation instance, out bool throughConversion, out bool throughUpcast)
     {
         throughConversion = false;
+        throughUpcast = false;
         var op = instance;
         while (true)
         {
@@ -4662,6 +4733,7 @@ internal sealed partial class CfgSsaLowerer
                 conv.Operand.Type is { } operandType && _types.GetSort(operandType) != _types.GetSort(conv.Type!))
             {
                 throughConversion = true;
+                throughUpcast |= _types.IsProperBaseClass(operandType, conv.Type!);
                 op = conv.Operand;
                 continue;
             }

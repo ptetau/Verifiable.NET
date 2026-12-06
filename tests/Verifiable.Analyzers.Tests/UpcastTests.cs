@@ -223,8 +223,8 @@ public class UpcastTests
                 public static int As(Shape s) { Spec.Requires(s is not null, "s"); Spec.Ensures<int>(r => true, "any"); return (s as Square)?.Size ?? 0; }
             }
             """);
-        AssertRefused(diags, "C.Down", "its derived class 'Square' is not modelled");
-        AssertRefused(diags, "C.As", "its derived class 'Square' is not modelled");
+        AssertRefused(diags, "C.Down", "is not modelled: it depends on the runtime type");
+        AssertRefused(diags, "C.As", "is not modelled: it depends on the runtime type");
     }
 
     [Fact]
@@ -281,5 +281,99 @@ public class UpcastTests
         AssertNoSortError(diags);
         var errors = diags.Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
         Assert.True(errors.Count == 1 && errors[0].Id == "VER102" && Msg(errors[0]).Contains("C.Wrong", StringComparison.Ordinal), Show(diags));
+    }
+
+    // ---- Review of #247: casts down through object or an interface, and interface calls on a sealed receiver ----
+
+    private const string Smuggle = """
+        using Verifiable.Contracts;
+        public interface IMark { }
+        [Verifiable] public record Shape(int Size) : IMark;
+        [Verifiable] public sealed record Square(int Size) : Shape(Size) { public int Seven() => 7; }
+        """;
+
+    [Theory]
+    [InlineData("IsSquareNull", "bool", "r => !r", "object o = (object)s as Square; return (Shape)o is null;")]
+    [InlineData("SizeVia", "int", "r => r == s.Size", "object o = (object)s as Square; return ((Shape)o).Size;")]
+    [InlineData("Cast", "int", "r => r == 7", "return ((Square)(object)s).Seven();")]
+    [InlineData("AsObjectAs", "int", "r => r == 7", "return (s as object as Square)!.Seven();")]
+    [InlineData("ViaInterface", "int", "r => r == 7", "return ((Square)(IMark)s).Seven();")]
+    [InlineData("AsInterface", "int", "r => r == 7", "return ((IMark)s as Square)!.Seven();")]
+    [InlineData("PatternFromObject", "int", "r => r == 7", "object o = s; return o is Square q ? q.Seven() : 7;")]
+    [InlineData("PatternFromInterface", "int", "r => r == 7", "IMark m = s; return m is Square q ? q.Seven() : 7;")]
+    [InlineData("UnboxWrongType", "int", "r => r == 1", "object o = 1L; return (int)o;")]
+    [InlineData("UnboxWrongTypeInline", "int", "r => r == 1", "return (int)(object)1L;")]
+    public async Task ACastDownThroughObjectOrAnInterfaceIsNeverProved(string name, string type, string ensures, string body)
+    {
+        var diags = await Run(Smuggle + $$"""
+            [Verifiable] public static class T
+            {
+                public static {{type}} {{name}}(Shape s)
+                {
+                    Spec.Requires(s is not null, "s");
+                    Spec.Ensures<{{type}}>({{ensures}}, "claim");
+                    {{body}}
+                }
+            }
+            """);
+        Assert.True(diags.Any(d => d.Severity == DiagnosticSeverity.Error && Msg(d).Contains("T." + name, StringComparison.Ordinal)), Show(diags));
+    }
+
+    [Fact]
+    public async Task ACastDownThroughObjectIsRefusedClearly()
+    {
+        var diags = await Run(Smuggle + """
+            [Verifiable] public static class T
+            {
+                public static int Cast(Shape s) { Spec.Requires(s is not null, "s"); Spec.Ensures<int>(r => r == 7, "t"); return ((Square)(object)s).Seven(); }
+                public static int Iface(Shape s) { Spec.Requires(s is not null, "s"); Spec.Ensures<int>(r => r == 7, "t"); return ((Square)(IMark)s).Seven(); }
+            }
+            """);
+        AssertRefused(diags, "T.Cast", "is not modelled");
+        AssertRefused(diags, "T.Iface", "is not modelled");
+    }
+
+    [Fact]
+    public async Task ACastBackToTheKnownTypeStaysModelled()
+    {
+        // The value was a Square (or an int) just before it was converted up, so the cast back cannot fail.
+        var diags = await Run(Smuggle + """
+            [Verifiable] public static class T
+            {
+                public static int Back(Square q) { Spec.Requires(q is not null, "q"); Spec.Ensures<int>(r => r == 7, "t"); return ((Square)(object)q).Seven(); }
+                public static int Unbox(int x) { Spec.Ensures<int>(r => r == x, "t"); return (int)(object)x; }
+            }
+            """);
+        AssertProved(diags);
+    }
+
+    private const string Getters = """
+        using Verifiable.Contracts;
+        public interface IGet { [Verifiable] int Get(); }
+        [Verifiable] public sealed record R(int X) : IGet { public int Get() => X; }
+        [Verifiable] public record VB(int X) : IGet { public virtual int Get() => 0; }
+        [Verifiable] public sealed record VL(int X, int Y) : VB(X) { public override int Get() => Y; }
+        """;
+
+    [Fact]
+    public async Task AnInterfaceCallOnASealedRecordRunsItsImplementation()
+    {
+        var diags = await Run(Getters + """
+            [Verifiable] public static class T
+            {
+                public static int Ok(R r) { Spec.Requires(r is not null, "r"); Spec.Ensures<int>(v => v == r.X, "ok"); return ((IGet)r).Get(); }
+                public static int Wrong(R r) { Spec.Requires(r is not null, "r"); Spec.Ensures<int>(v => v != r.X, "wrong"); return ((IGet)r).Get(); }
+                public static int WrongThroughBase(VL l) { Spec.Requires(l is not null, "l"); Spec.Ensures<int>(v => v == 0, "wrong: the base body"); return ((IGet)(VB)l).Get(); }
+                public static int WrongOverride(VL l) { Spec.Requires(l is not null, "l"); Spec.Ensures<int>(v => v == 0, "wrong: the base body"); return ((IGet)l).Get(); }
+            }
+            """);
+        AssertNoSortError(diags);
+        var errors = diags.Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
+        Assert.True(errors.Count == 3 && errors.All(e => e.Id == "VER102") &&
+                    !errors.Any(e => Msg(e).Contains("T.Ok", StringComparison.Ordinal)) &&
+                    errors.Any(e => Msg(e).Contains("T.WrongOverride", StringComparison.Ordinal)) &&
+                    errors.Any(e => Msg(e).Contains("T.Wrong fails", StringComparison.Ordinal)) &&
+                    errors.Any(e => Msg(e).Contains("T.WrongThroughBase", StringComparison.Ordinal)),
+            string.Join("\n", errors.Select(e => $"{e.Id}: {Msg(e)}")));
     }
 }

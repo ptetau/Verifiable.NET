@@ -246,9 +246,9 @@ A value of the base class is modelled as `null` or the fields the base class sto
 
 **Refused (`VER101`):**
 
-- A cast to a derived class (`(Square)s`, `s as Square`). It depends on the runtime type, and `(Square)s` throws `InvalidCastException` for a plain `Shape`. Take a `Square` where the value is made.
+- A cast that tests the runtime type: a cast or `as` to a derived class (`(Square)s`, `s as Square`), also through `object` or an interface (`(Square)(object)s`, `(Square)(IMark)s`, `(object)s as Square`), and unboxing (`(int)o`). `(Square)s` throws `InvalidCastException` for a plain `Shape`, and `as` gives `null`. Take a `Square` where the value is made. Casting back what was converted up in the same expression is modelled: `(Square)(object)square`, `(int)(object)i`.
 - Using a derived class as its base class when a class between them declares a member named like a field of the base class (`public new int Size { get; init; }`, or an override of a virtual auto-property). The two would be different storage, and the model keeps one field per name.
-- A conversion to `object` or to an interface is not modelled this way yet. Reading such a value ends in `VER103` (undecided), never in a proof.
+- A conversion to `object` or to an interface is not an upcast: it keeps the value's own model, so an interface call on a sealed value and a cast back in the same expression still see the value. A value converted to `object` or to an interface and then used where the prover needs the model of `object` or of the interface (for example `o is not null` in a callee that takes `object`) is `VER103`.
 
 ## Patterns and deconstruction
 
