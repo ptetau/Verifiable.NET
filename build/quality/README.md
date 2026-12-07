@@ -93,9 +93,14 @@ Not mutated, because neither is in the shipped code: `Proofs/` (lemmas, compiled
 arguments of `Spec.*` calls (stripped from IL). Whether a contract is strong enough is checked by the one-answer check
 (`VER410`) and the break tests in `KernelSelfVerificationTests`, not here.
 
-History: when the gate started, Stryker alone scored 23% (1,325 mutants, 780 not covered by any Core test). In a sample
-of 99 uncovered kernel mutants, the proof rejected 63. Re-proving costs a few seconds per mutant, so a full run
-(`--full`) is for measuring, not for every PR.
+History: when the gate started, Stryker scored 23% (1,325 mutants, 780 not covered by any Core test). Every mutant
+that survived was inside a `Spec.*` contract or in `Proofs/`. With those left out, a full run makes 207 mutants of
+shipped kernel code and the Core tests kill all 207 (100%, 70 s). In a sample of 99 contract mutants, the proof
+rejected 63. So today `proofkill.py` usually has nothing to re-prove; it is there so that a future change whose mutants
+the tests miss but the proofs catch is not reported as untested.
+
+The self-test canary (`canaries/mutation/`) is a small library whose only test checks one branch; it must score below
+75.
 
 - In a git worktree Stryker cannot match changed files and tests nothing; CI uses a normal clone. The script warns when
   Stryker computes no score.

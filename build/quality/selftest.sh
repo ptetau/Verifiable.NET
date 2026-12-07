@@ -52,9 +52,8 @@ if want vulnerable; then
   expect_fail vulnerable "$Q/vulnerable.sh" "$C/vulnerable/Vulnerable.csproj"
 fi
 if want mutation; then
-  # SolverPlumbingKernel.cs scored 8% when the gate started; until its tests improve it is the canary. If its score
-  # ever passes 75, pick another file (or add build/quality/canaries/mutation/ with a weakly tested project).
-  expect_fail mutation "$Q/mutation.sh" --file src/Verifiable.Core/SolverPlumbingKernel.cs
+  # A library whose only test checks one branch: the score must fall below 75. (Core itself scores 100% on shipped code.)
+  expect_fail mutation "$Q/mutation.sh" --canary
 fi
 if want complexity; then
   expect_fail complexity "$Q/complexity.sh" --canary complexity
