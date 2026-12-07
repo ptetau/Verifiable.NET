@@ -200,7 +200,7 @@ The message names the method, the obligation kind, the contract and its line. Wo
 | Regular expressions, string parsing | Keep patterns simple. See [Strings](guides/strings.md#regular-expressions). |
 | The proof is simply big | Raise the budget for that project: `<VerifiableZ3Rlimit>`. See [Solver budget](reference/msbuild.md#solver-budget). |
 
-A message "Z3 ran out of its N MB memory budget" means the query needed more memory than `<VerifiableZ3MemoryMB>` allows (2048 by default). It usually comes from a very long string or array in a counterexample. Bound the length with `Spec.Requires`, or raise the cap. See [Memory budget](reference/msbuild.md#memory-budget).
+A message "Z3 ran out of its N MB memory budget" means the query needed more memory than `<VerifiableZ3MemoryMB>` allows (1024 by default). It usually comes from a very long string or array in a counterexample. Bound the length with `Spec.Requires`, or raise the cap. See [Memory budget](reference/msbuild.md#memory-budget).
 
 To see where the work goes: `verifiable-query check --project App.csproj --target Type.Method --profile`.
 

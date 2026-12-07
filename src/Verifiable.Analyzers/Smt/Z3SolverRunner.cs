@@ -72,7 +72,7 @@ internal static class Z3SolverRunner
     /// The default memory budget of one Z3 process, in MB (<c>-memory:N</c>). Z3 builds a string or array model value
     /// by value, so one query can ask for gigabytes; the work limit counts steps, not memory, and cannot stop that.
     /// </summary>
-    internal const int DefaultMemoryMb = 2048;
+    internal const int DefaultMemoryMb = 1024;
 
     /// <summary>The largest budget accepted from configuration (a 64-bit Z3 allows more, but 1 TB is a typo).</summary>
     internal const int MaxMemoryMb = 1_048_576;
