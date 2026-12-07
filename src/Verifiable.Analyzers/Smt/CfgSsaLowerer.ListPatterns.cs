@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
 using Verifiable.Analyzers.Bcl;
 
@@ -88,8 +87,10 @@ internal sealed partial class CfgSsaLowerer
             // A string's annotation is not trusted anywhere (reading Length needs it proved non-null): always the test.
             clauses.Add($"(not (= {subject.Term} str-null))");
         }
-        else if (subject.Type.IsReferenceType && ListSubjectMayBeNull(listPattern, subject))
+        else if (subject.Type.IsReferenceType)
         {
+            // A list pattern tests for null first, so it is in the model always, not where C#'s analysis says the subject
+            // may be null: a list from code where annotations are off is "not null" to it (#268).
             clauses.Add($"(not (= {subject.Term} {GetOrDeclareNullRefTerm(subject.Type)}))");
         }
         if (listPattern.DeclaredSymbol is ILocalSymbol declared)
@@ -157,34 +158,6 @@ internal sealed partial class CfgSsaLowerer
         }
 
         return new SmtTypedTerm(AllOf(clauses), boolType);
-    }
-
-    /// <summary>
-    /// Whether the compiler's nullable analysis says the subject of <paramref name="listPattern"/> may be null where it is
-    /// matched (its flow state, so <c>var xs = ImmutableList.Create(1)</c> is not null). A subject the analysis does not
-    /// see (an item or member a subpattern reads) has its type's annotation; oblivious code may hold null.
-    /// </summary>
-    private bool ListSubjectMayBeNull(IListPatternOperation listPattern, SmtTypedTerm subject)
-    {
-        SyntaxNode node = listPattern.Syntax;
-        while (node.Parent is BinaryPatternSyntax or ParenthesizedPatternSyntax or UnaryPatternSyntax)
-        {
-            node = node.Parent;
-        }
-        ExpressionSyntax? governing = node.Parent switch
-        {
-            SwitchExpressionArmSyntax { Parent: SwitchExpressionSyntax switchExpression } => switchExpression.GoverningExpression,
-            IsPatternExpressionSyntax isPattern => isPattern.Expression,
-            CasePatternSwitchLabelSyntax { Parent: SwitchSectionSyntax { Parent: SwitchStatementSyntax switchStatement } } => switchStatement.Expression,
-            _ => null,
-        };
-        var model = governing is null ? null
-            : listPattern.SemanticModel ?? (_compilation.ContainsSyntaxTree(governing.SyntaxTree) ? _compilation.GetSemanticModel(governing.SyntaxTree) : null);
-        if (governing is not null && model is not null)
-        {
-            return model.GetTypeInfo(governing).Nullability.FlowState != NullableFlowState.NotNull;
-        }
-        return subject.Type.NullableAnnotation != NullableAnnotation.NotAnnotated;
     }
 
     private static string AllOf(IReadOnlyList<string> clauses) => clauses.Count switch

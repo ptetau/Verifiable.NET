@@ -202,11 +202,10 @@ internal sealed partial class CfgSsaLowerer
     /// set always and the solver decides it. A value of a type parameter has a null test of its own
     /// (<see cref="TypeParameterNullTest"/>), and another reference type (an array, an interface) an unconstrained null,
     /// so there the goal is set where the code can give null (<paramref name="mayGiveNull"/>): C#'s analysis says the
-    /// value may be null, or a null it was told is not there reaches it. With <paramref name="producerOnly"/> that holds
-    /// for every type (<see cref="LambdaReturnTarget"/>).
+    /// value may be null, or a null it was told is not there reaches it.
     /// </summary>
-    private string? NonNullGoal(SmtTypedTerm value, ITypeSymbol destination, Func<bool> mayGiveNull, bool producerOnly = false) =>
-        NonNullGoalCore(value, destination, mayGiveNull, producerOnly) is { } goal ? WithTypeParameterPremises(goal) : null;
+    private string? NonNullGoal(SmtTypedTerm value, ITypeSymbol destination, Func<bool> mayGiveNull) =>
+        NonNullGoalCore(value, destination, mayGiveNull) is { } goal ? WithTypeParameterPremises(goal) : null;
 
     /// <summary>
     /// <paramref name="goal"/>, proved where each parameter of the method whose type is a type parameter is not null if that
@@ -275,14 +274,14 @@ internal sealed partial class CfgSsaLowerer
     private static bool AllowsNull(IParameterSymbol parameter) =>
         parameter.GetAttributes().Any(a => a.AttributeClass is { Name: "AllowNullAttribute", ContainingNamespace: { Name: "CodeAnalysis", ContainingNamespace.Name: "Diagnostics" } });
 
-    private string? NonNullGoalCore(SmtTypedTerm value, ITypeSymbol destination, Func<bool> mayGiveNull, bool producerOnly)
+    private string? NonNullGoalCore(SmtTypedTerm value, ITypeSymbol destination, Func<bool> mayGiveNull)
     {
         if (!IsNonNullDestination(destination) || _knownNonNullTerms.Contains(value.Term))
         {
             return null;
         }
 
-        if (value.Type.IsValueType || value.Type.SpecialType == SpecialType.System_String || producerOnly && !mayGiveNull())
+        if (value.Type.IsValueType || value.Type.SpecialType == SpecialType.System_String)
         {
             return null;
         }

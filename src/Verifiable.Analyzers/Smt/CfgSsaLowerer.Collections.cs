@@ -75,6 +75,10 @@ internal sealed partial class CfgSsaLowerer
         {
             EmitOnDemandElementAssumptions(guardCond, element, loc);
         }
+        else if (_knownElementContainers.TryGetValue(container.Term, out var known) && _inSpecQuantifierDepth == 0 && _inQuantifierDepth == 0)
+        {
+            AssumeKnownElement(guardCond, element, known, loc);
+        }
     }
 
     /// <summary>
@@ -86,13 +90,26 @@ internal sealed partial class CfgSsaLowerer
     {
         var op = source;
         while (op is IArgumentOperation arg) op = arg.Value;
-        if (value.Type.IsReferenceType && value.Type.SpecialType != SpecialType.System_String &&
-            IsMaybeNullOperand(op) && ChecksThrowingOperations(emitObligations))
+        // The goal is set always, not where the source looks nullable: a source from code where annotations are off is
+        // "not null" to C#'s analysis (#268). One known not to be null (a parameter, a collection built here) proves it.
+        // A collection seen as an interface keeps its own term, so its own null is the one to test.
+        value = OwnTypedValue(op, value);
+        if (SourceHasNullGoal(value) && ChecksThrowingOperations(emitObligations))
         {
-            var nullTerm = _types.TryGetNullTerm(value.Type, out var modelled) ? modelled : GetOrDeclareNullRefTerm(value.Type);
+            var nullTerm = GetOrDeclareNullRefTerm(value.Type);
             EmitSafetyObligation("Precondition", $"Source must be non-null for {what}", op.Syntax.GetLocation(), gamma,
                 $"(not (= {value.Term} {nullTerm}))", $"{what} on a possibly-null '{value.Type.Name}' throws when it is null.");
         }
+    }
+
+    /// <summary>
+    /// Whether a source has a null goal: its null is modelled (a record, a class, a collection; not one seen as an
+    /// interface, whose reads are refused), and it is not known not to be null or built here.
+    /// </summary>
+    private bool SourceHasNullGoal(SmtTypedTerm value)
+    {
+        var modelled = _types.TryGetNullTerm(value.Type, out _) || TryGetCollectionCount(value.Type, out _);
+        return modelled && value.Type.TypeKind != TypeKind.Interface && !_knownNonNullTerms.Contains(value.Term) && !IsBuiltCollection(value);
     }
 
     /// <summary>

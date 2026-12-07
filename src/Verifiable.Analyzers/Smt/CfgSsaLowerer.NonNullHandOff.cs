@@ -33,8 +33,7 @@ internal sealed partial class CfgSsaLowerer
     private readonly Dictionary<SyntaxTree, SemanticModel> _semanticModels = [];
 
     /// <summary>Where a value goes that its type says is not null, and what to call it in a diagnostic.</summary>
-    /// <remarks><paramref name="ProducerOnly"/>: the goal is set only where the code can give null (<see cref="MayGiveNull"/>), for every type.</remarks>
-    private readonly record struct NonNullTarget(ITypeSymbol Type, string Subject, string What, string Reason, string Kind = "Precondition", bool ProducerOnly = false);
+    private readonly record struct NonNullTarget(ITypeSymbol Type, string Subject, string What, string Reason, string Kind = "Precondition");
 
     private SemanticModel SemanticModelOf(SyntaxTree tree)
     {
@@ -314,14 +313,16 @@ internal sealed partial class CfgSsaLowerer
 
         value = OwnTypedValue(op, value);
 
+        // The parts of the value are known not to be null where its term's type says so (ContractExpressionTranslator.PartsAsKnown),
+        // which can say less than the static type of the expression: C# gives a part the null state it worked out (#268).
         if (SourceType(op) is { } source)
         {
-            CheckNestedNonNull(value, source, target.Type, gamma, op.Syntax.GetLocation(), target, depth: 0);
+            CheckNestedNonNull(value, _translator.PartsAsKnown(value.Type, source), target.Type, gamma, op.Syntax.GetLocation(), target, depth: 0);
         }
 
         var location = op.Syntax.GetLocation();
         var model = op.SemanticModel;
-        if (NonNullGoal(value, target.Type, () => MayGiveNull(location, model), target.ProducerOnly) is { } goal)
+        if (NonNullGoal(value, target.Type, () => MayGiveNull(location, model)) is { } goal)
         {
             EmitNonNullGoal(goal, gamma, location, target);
         }
@@ -367,7 +368,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         var returnType = _method.ReturnType;
-        CheckNestedNonNull(retTerm, source, returnType, gamma, loc, new NonNullTarget(
+        CheckNestedNonNull(retTerm, _translator.PartsAsKnown(retTerm.Type, source), returnType, gamma, loc, new NonNullTarget(
             returnType,
             $"the return of '{_method.Name}'",
             $"non-null return of '{_method.Name}'",
@@ -448,13 +449,18 @@ internal sealed partial class CfgSsaLowerer
         }
 
         var element = targetSequence.TypeArguments[0];
-        if (IsAnnotatedNonNullReference(element) && sourceElement.NullableAnnotation != NullableAnnotation.NotAnnotated &&
-            _types.TryGetNullTerm(element, out var elementNull))
+        if (sourceElement.NullableAnnotation == NullableAnnotation.NotAnnotated)
         {
-            var index = "__ver_nn_" + (++_quantifierCounter).ToString(CultureInfo.InvariantCulture);
-            var id = seqId.ToString(CultureInfo.InvariantCulture);
+            return true;
+        }
+
+        var index = "__ver_nn_" + (++_quantifierCounter).ToString(CultureInfo.InvariantCulture);
+        var id = seqId.ToString(CultureInfo.InvariantCulture);
+        var item = new SmtTypedTerm($"(select (seq_elems_{id} {value.Term}) {index})", sourceElement);
+        if (NestedPartGoal(item, element) is { } notNull)
+        {
             EmitNonNullGoal(
-                $"(forall (({index} Int)) (=> (and (>= {index} 0) (< {index} (seq_count_{id} {value.Term}))) (not (= (select (seq_elems_{id} {value.Term}) {index}) {elementNull}))))",
+                $"(forall (({index} Int)) (=> (and (>= {index} 0) (< {index} (seq_count_{id} {value.Term}))) {notNull}))",
                 gamma, loc, NestedTarget(what, "every element", source, targetSequence));
         }
 
@@ -481,14 +487,38 @@ internal sealed partial class CfgSsaLowerer
             }
 
             var part = new SmtTypedTerm($"({field.AccessorName} {value.Term})", field.Type);
-            if (sourcePart.NullableAnnotation != NullableAnnotation.NotAnnotated && IsCheckedNonNullPart(targetPart))
+            if (sourcePart.NullableAnnotation != NullableAnnotation.NotAnnotated && NestedPartGoal(part, targetPart) is { } notNull)
             {
-                var partNull = _types.TryGetNullTerm(targetPart, out var modelled) ? modelled : GetOrDeclareNullRefTerm(part.Type);
-                EmitNonNullGoal($"(not (= {part.Term} {partNull}))", gamma, loc, NestedTarget(what, field.Name, source, target));
+                EmitNonNullGoal(notNull, gamma, loc, NestedTarget(what, field.Name, source, target));
             }
 
             CheckNestedNonNull(part, sourcePart, targetPart, gamma, loc, what, depth + 1);
         }
+    }
+
+    /// <summary>
+    /// The goal that <paramref name="part"/>, a part of a value, is not null as the target's part type
+    /// <paramref name="targetPart"/> says (<see cref="CheckNestedNonNull"/>), or null when that type says nothing its
+    /// readers rely on. A part of a type parameter has its own null test, and its readers take it as not null where the
+    /// type argument is not nullable (<see cref="AssumeTypeParameterValueNotNull"/>), so it has the goal too (#268).
+    /// </summary>
+    private string? NestedPartGoal(SmtTypedTerm part, ITypeSymbol targetPart)
+    {
+        if (targetPart is ITypeParameterSymbol { NullableAnnotation: NullableAnnotation.NotAnnotated } typeParameter)
+        {
+            return part.Type is ITypeParameterSymbol &&
+                   _types.Resolve(typeParameter) is ITypeParameterSymbol { HasValueTypeConstraint: false, HasUnmanagedTypeConstraint: false }
+                ? WithTypeParameterPremises(TypeParameterNonNullGoal(part, typeParameter, targetPart))
+                : null;
+        }
+
+        if (!IsCheckedNonNullPart(targetPart))
+        {
+            return null;
+        }
+
+        var partNull = _types.TryGetNullTerm(targetPart, out var modelled) ? modelled : GetOrDeclareNullRefTerm(part.Type);
+        return $"(not (= {part.Term} {partNull}))";
     }
 
     /// <summary>Whether <paramref name="source"/> and <paramref name="target"/> are one type but for the annotations of their parts (a tuple: the same element types).</summary>
@@ -601,7 +631,7 @@ internal sealed partial class CfgSsaLowerer
                 ElementTarget(element, collectionType),
             IArrayInitializerOperation initializer when ArrayOf(initializer) is { } array => ElementTarget(array.ElementType, array),
             ITupleOperation { Type: INamedTypeSymbol { IsTupleType: true } tupleType } tuple => TupleTarget(tuple, cur, tupleType),
-            IReturnOperation { Kind: OperationKind.Return } ret when EnclosingLambda(ret) is { Symbol: { } lambda } => LambdaReturnTarget(lambda),
+            IReturnOperation { Kind: OperationKind.Return } ret when EnclosingLambda(ret) is { } lambda => LambdaReturnTarget(LambdaReturnType(lambda)),
             _ => null,
         };
     }
@@ -624,16 +654,31 @@ internal sealed partial class CfgSsaLowerer
     }
 
     /// <summary>
-    /// What an anonymous function returns goes to its delegate's return type, which the code that calls it (a LINQ operator
-    /// building a <c>ImmutableList&lt;Square&gt;</c>) takes as not null. Elements read in a lambda are not known to the
-    /// model as not null, so the goal is set where the code can give null (<see cref="NonNullTarget.ProducerOnly"/>).
+    /// The type that what <paramref name="lambda"/> returns goes to: its delegate's return type, as the code that calls it
+    /// (a LINQ operator building an <c>ImmutableList&lt;Square&gt;</c>) takes it, which C# infers again in its null-state
+    /// analysis (<c>Func&lt;int, Square&gt;</c> for <c>i =&gt; c ? null! : new Square(i)</c>, whose own return type it
+    /// left oblivious). Where either says the result is not null, it is the non-null one.
     /// </summary>
-    private static NonNullTarget LambdaReturnTarget(IMethodSymbol lambda) =>
-        new(lambda.ReturnType,
+    private static ITypeSymbol LambdaReturnType(IAnonymousFunctionOperation lambda)
+    {
+        var own = lambda.Symbol.ReturnType;
+        return lambda.Parent is IDelegateCreationOperation { Type: INamedTypeSymbol { DelegateInvokeMethod.ReturnType: { NullableAnnotation: NullableAnnotation.NotAnnotated } delegateReturn } } &&
+               own.NullableAnnotation != NullableAnnotation.NotAnnotated
+            ? delegateReturn
+            : own;
+    }
+
+    /// <summary>
+    /// What an anonymous function returns goes to its delegate's return type (<see cref="LambdaReturnType"/>), which the
+    /// code that calls it takes as not null. The goal is the same as for any other hand-off, proved in the lambda's body,
+    /// where its parameter is an element of the source with that element's facts (#268): not only where the code can give
+    /// null, which missed a <c>default(Square)!</c> and a <c>default(T)!</c>.
+    /// </summary>
+    private static NonNullTarget LambdaReturnTarget(ITypeSymbol returnType) =>
+        new(returnType,
             "the value the lambda returns",
             "The value the lambda returns must be non-null",
-            $"The lambda returns a '{Shown(lambda.ReturnType)}', which is not nullable, and the code that uses its results relies on that. Return a value that is not null on every path, or make the lambda's return type nullable.",
-            ProducerOnly: true);
+            $"The lambda returns a '{Shown(returnType)}', which is not nullable, and the code that uses its results relies on that. Return a value that is not null on every path, or make the lambda's return type nullable.");
 
     private static NonNullTarget? ArgumentTarget(IParameterSymbol parameter)
     {

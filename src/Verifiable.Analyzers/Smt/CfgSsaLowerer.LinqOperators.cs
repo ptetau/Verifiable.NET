@@ -80,9 +80,11 @@ internal sealed partial class CfgSsaLowerer
             case "Append" or "Prepend":
             {
                 var item = _translator.ConvertTo(LowerExpression(GetOrderedArgOp(inv, 1), gamma, env, emitObligations, inlineDepth), src.CurrentElemType);
+                // The item is handed to a TSource, so it is proved not null where that type says so (CheckNonNullHandOff).
+                var known = inv.TargetMethod.Parameters[1].Type.NullableAnnotation == NullableAnnotation.NotAnnotated ? src.KnownElemType : null;
                 pipeline = name == "Append"
-                    ? src with { CountTerm = $"(+ {count} 1)", ElementAt = i => Ite($"(< {i} {count})", src.ElementAt(i), item) }
-                    : src with { CountTerm = $"(+ {count} 1)", ElementAt = i => Ite($"(= {i} 0)", item, src.ElementAt($"(- {i} 1)")) };
+                    ? src with { CountTerm = $"(+ {count} 1)", ElementAt = i => Ite($"(< {i} {count})", src.ElementAt(i), item), KnownElemType = known }
+                    : src with { CountTerm = $"(+ {count} 1)", ElementAt = i => Ite($"(= {i} 0)", item, src.ElementAt($"(- {i} 1)")), KnownElemType = known };
                 return true;
             }
 
@@ -102,6 +104,7 @@ internal sealed partial class CfgSsaLowerer
 
                     pipeline = src with
                     {
+                        KnownElemType = SymbolEqualityComparer.IncludeNullability.Equals(src.KnownElemType, second.KnownElemType) ? src.KnownElemType : null,
                         CountTerm = $"(+ {count} {second.CountTerm})",
                         ElementAt = i => Ite($"(< {i} {count})", src.ElementAt(i), _translator.ConvertTo(second.ElementAt($"(- {i} {count})"), src.CurrentElemType)),
                     };
@@ -120,6 +123,7 @@ internal sealed partial class CfgSsaLowerer
                 {
                     CountTerm = $"(ite (< {count} {second.CountTerm}) {count} {second.CountTerm})",
                     CurrentElemType = pairType,
+                    KnownElemType = null,
                     ElementAt = i => new SmtTypedTerm(
                         $"({pair.ConstructorName} {_translator.ConvertTo(src.ElementAt(i), pair.Fields[0].Type).Term} {_translator.ConvertTo(second.ElementAt(i), pair.Fields[1].Type).Term})",
                         pairType),
@@ -206,11 +210,11 @@ internal sealed partial class CfgSsaLowerer
                         "ElementAt throws for an index outside the sequence (ArgumentOutOfRangeException, IndexOutOfRangeException for an ImmutableArray).");
                 }
 
-                result = Converted(pipe.ElementAt(idx), method.ReturnType);
+                result = Converted(KnownItem(pipe, loc, idx), method.ReturnType);
                 return true;
             }
 
-            result = Converted(Ite(inRange, pipe.ElementAt(idx), ZeroValue(pipe.CurrentElemType, what)), method.ReturnType);
+            result = Converted(Ite(inRange, KnownItem(pipe, loc, idx), ZeroValue(pipe.CurrentElemType, what)), method.ReturnType);
             return true;
         }
 
@@ -249,7 +253,7 @@ internal sealed partial class CfgSsaLowerer
                         EmitSafetyObligation("CollectionBounds", $"Sequence not empty for {name} in {what}", loc, gamma, nonEmpty, $"{name} of an empty sequence throws InvalidOperationException.");
                     }
 
-                    var item = pipe.ElementAt(kind == "First" ? "0" : $"(- {count} 1)");
+                    var item = KnownItem(pipe, loc, kind == "First" ? "0" : $"(- {count} 1)");
                     result = Converted(orDefault ? Ite(nonEmpty, item, zero) : item, method.ReturnType);
                     return true;
                 }
@@ -262,7 +266,7 @@ internal sealed partial class CfgSsaLowerer
                             orDefault ? $"(<= {count} 1)" : $"(= {count} 1)", $"{name} throws InvalidOperationException for {(orDefault ? "more than one item" : "no item or more than one")}.");
                     }
 
-                    result = Converted(orDefault ? Ite($"(= {count} 1)", pipe.ElementAt("0"), zero) : pipe.ElementAt("0"), method.ReturnType);
+                    result = Converted(orDefault ? Ite($"(= {count} 1)", KnownItem(pipe, loc, "0"), zero) : KnownItem(pipe, loc, "0"), method.ReturnType);
                     return true;
                 }
             }
@@ -288,7 +292,7 @@ internal sealed partial class CfgSsaLowerer
                 }
             }
 
-            result = Converted(orDefault ? Ite($"(>= {first} 0)", pipe.ElementAt(first), zero) : pipe.ElementAt(first), method.ReturnType);
+            result = Converted(orDefault ? Ite($"(>= {first} 0)", KnownItem(pipe, loc, first), zero) : KnownItem(pipe, loc, first), method.ReturnType);
             return true;
         }
 
@@ -298,7 +302,7 @@ internal sealed partial class CfgSsaLowerer
             EmitSafetyObligation("CollectionBounds", $"A matching item exists for {name} in {what}", loc, gamma, $"(>= {lastIdx} 0)", $"{name} throws InvalidOperationException when no item matches.");
         }
 
-        result = Converted(orDefault ? Ite($"(>= {lastIdx} 0)", pipe.ElementAt(lastIdx), zero) : pipe.ElementAt(lastIdx), method.ReturnType);
+        result = Converted(orDefault ? Ite($"(>= {lastIdx} 0)", KnownItem(pipe, loc, lastIdx), zero) : KnownItem(pipe, loc, lastIdx), method.ReturnType);
         return true;
     }
 
@@ -317,10 +321,11 @@ internal sealed partial class CfgSsaLowerer
         var checkIdx = $"__ver_s_{++_quantifierCounter}";
         var inRange = $"(and (>= {checkIdx} 0) (< {checkIdx} {inner.CountTerm}))";
         var (sample, obs) = LowerLambdaInQuantifier(p!, body!, inner.ElementAt(checkIdx), gamma, capturedEnv, inlineDepth);
-        EmitQuantifiedLambdaObligations(checkIdx, CombineAnd(inRange, inner.FilterAt(checkIdx)), obs, inv.Syntax.GetLocation(), gamma);
+        EmitQuantifiedLambdaObligations(checkIdx, CombineAnd(CombineAnd(inRange, inner.FilterAt(checkIdx)), PipelineFactAt(inner, checkIdx)), obs, inv.Syntax.GetLocation(), gamma);
         return inner with
         {
             CurrentElemType = sample.Type,
+            KnownElemType = LambdaResultType(body!),
             ElementAt = i => LowerLambdaInQuantifier(p!, body!, inner.ElementAt(i), gamma, capturedEnv, inlineDepth).Result,
         };
     }
@@ -337,7 +342,7 @@ internal sealed partial class CfgSsaLowerer
         var checkIdx = $"__ver_w_{++_quantifierCounter}";
         var inRange = $"(and (>= {checkIdx} 0) (< {checkIdx} {inner.CountTerm}))";
         var (_, obs) = LowerLambdaInQuantifier(p!, body!, inner.ElementAt(checkIdx), gamma, capturedEnv, inlineDepth);
-        EmitQuantifiedLambdaObligations(checkIdx, CombineAnd(inRange, inner.FilterAt(checkIdx)), obs, inv.Syntax.GetLocation(), gamma);
+        EmitQuantifiedLambdaObligations(checkIdx, CombineAnd(CombineAnd(inRange, inner.FilterAt(checkIdx)), PipelineFactAt(inner, checkIdx)), obs, inv.Syntax.GetLocation(), gamma);
         return inner with
         {
             HasFilter = true,

@@ -3164,11 +3164,13 @@ internal sealed partial class CfgSsaLowerer
                 // An immutable collection may be null whatever its annotation says (`ImmutableList<int> a = null!`, #268).
                 if (TryGetCollectionCount(subject.Type, out _))
                     return $"(not (= {subject.Term} {GetOrDeclareNullRefTerm(subject.Type)}))";
-                if (subject.Type.IsReferenceType && subject.Type.NullableAnnotation == NullableAnnotation.Annotated)
+                // Another reference type has no modelled null, so whether it matches is not known, whatever its annotation
+                // says (#268: what code without annotations gives may be null).
+                if (subject.Type.IsReferenceType)
                 {
                     throw new ContractLoweringException($"Type pattern '{pattern.Syntax}' on possibly-null '{subject.Type.Name}' is not modeled; check for null first.");
                 }
-                // A value type, or a non-nullable modelled reference type.
+                // A value type.
                 return "true";
             }
         }
@@ -3529,20 +3531,10 @@ internal sealed partial class CfgSsaLowerer
             return;
         if (instance is IInstanceReferenceOperation)
             return; // `this` is never null; an inlined body's receiver was checked where it was read.
-        if (IsNonNullElementRead(instance))
-            return; // An element of a non-nullable element type is assumed non-null where it is read (see EmitOnDemandElementAssumptions).
+        if (IsKnownNonNullElementRead(instance))
+            return; // The element of a list whose elements keep their type's rules, which say it is not null (EmitElementAssumptionsIfTrusted).
 
-        // A reference or boxing conversion keeps the operand's term (see ConvertTo), so its null case is the operand's;
-        // an upcast to a base class makes a term of the base class, whose null is the operand's null.
-        var valueType = recv.Type;
-        for (var op = instance;
-             op is IConversionOperation { Conversion.IsUserDefined: false, Type.IsReferenceType: true } conv && conv.Operand.Type is { } operandType;
-             op = conv.Operand)
-        {
-            // An upcast to a base class maps null to null (#243): the value's own null case is the one to test.
-            if (_types.GetSort(operandType) == _types.GetSort(valueType) || _types.IsProperBaseClass(operandType, valueType)) break;
-            valueType = operandType;
-        }
+        var valueType = ReceiverValueType(recv, instance);
         if (valueType.IsValueType && valueType.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T)
             return; // A boxed struct is never null.
 
@@ -3563,12 +3555,19 @@ internal sealed partial class CfgSsaLowerer
             return;
         }
 
+        // The receiver is checked always, not where C#'s analysis says it may be null: that analysis takes what code
+        // without annotations gives as not null (#268). A record, a class and an immutable collection have a null of their
+        // own, and one known not to be null (a parameter, a field, a collection built here) proves it. A value of another
+        // reference type (an array, an interface, object, a delegate) has no modelled null, and a member read on one is
+        // refused in verified code (VER002, VER006, VER101), so its null is not looked at.
         if (_types.TryGetNullTerm(valueType, out var modelledNull))
         {
             nullTerm = modelledNull;
         }
-        else if (instance is not null && IsMaybeNullOperand(instance))
+        else if (TryGetCollectionCount(recv.Type, out _))
         {
+            if (IsBuiltCollection(recv))
+                return;
             nullTerm = GetOrDeclareNullRefTerm(recv.Type);
         }
         else
@@ -3583,6 +3582,25 @@ internal sealed partial class CfgSsaLowerer
             EmitSafetyObligation("Precondition", $"Receiver must be non-null for '{at}'", at.GetLocation(), gamma,
                 WithTypeParameterPremises($"(not (= {recv.Term} {nullTerm}))"), $"{what} '{at}' throws when the receiver is null.");
         }
+    }
+
+    /// <summary>
+    /// The type whose null a receiver has. A reference or boxing conversion keeps the operand's term (see ConvertTo), so
+    /// its null case is the operand's; an upcast to a base class makes a term of the base class, whose null is the
+    /// operand's null (#243): the value's own null case is the one to test.
+    /// </summary>
+    private ITypeSymbol ReceiverValueType(SmtTypedTerm recv, IOperation? instance)
+    {
+        var valueType = recv.Type;
+        for (var op = instance;
+             op is IConversionOperation { Conversion.IsUserDefined: false, Type.IsReferenceType: true } conv && conv.Operand.Type is { } operandType;
+             op = conv.Operand)
+        {
+            if (_types.GetSort(operandType) == _types.GetSort(valueType) || _types.IsProperBaseClass(operandType, valueType)) break;
+            valueType = operandType;
+        }
+
+        return valueType;
     }
 
     /// <summary>
@@ -3784,42 +3802,6 @@ internal sealed partial class CfgSsaLowerer
         }
         // A fresh object with the same field values (the model has no object identity: reference equality on records is refused elsewhere).
         return new SmtTypedTerm(recv.Term, type);
-    }
-
-    private static bool IsMaybeNullOperand(IOperation op)
-    {
-        while (op is IConversionOperation or IParenthesizedOperation)
-        {
-            if (op is IConversionOperation conv)
-            {
-                if (conv.Type?.NullableAnnotation == NullableAnnotation.Annotated)
-                    return true;
-                op = conv.Operand;
-            }
-            else if (op is IParenthesizedOperation paren)
-            {
-                op = paren.Operand;
-            }
-        }
-
-        return op switch
-        {
-            ILiteralOperation { ConstantValue: { HasValue: true, Value: null } } => true,
-            IDefaultValueOperation { Type.IsReferenceType: true } => true,
-            IConditionalOperation cond => IsMaybeNullOperand(cond.WhenTrue) || (cond.WhenFalse is not null && IsMaybeNullOperand(cond.WhenFalse)),
-            ICoalesceOperation coal => IsMaybeNullOperand(coal.WhenNull),
-            IInvocationOperation call => call.TargetMethod.ReturnNullableAnnotation == NullableAnnotation.Annotated ||
-                                         call.Type?.NullableAnnotation == NullableAnnotation.Annotated,
-            IParameterReferenceOperation pr => pr.Parameter.NullableAnnotation == NullableAnnotation.Annotated,
-            // A local's type is its flow state, which `l!` turns to not-null; a local declared nullable may still hold null there (#202).
-            ILocalReferenceOperation lr => lr.Type?.NullableAnnotation == NullableAnnotation.Annotated ||
-                                           lr.Syntax.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression) ||
-                                           (lr.Syntax.Parent?.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression) == true &&
-                                            lr.Local.Type.NullableAnnotation == NullableAnnotation.Annotated),
-            IFieldReferenceOperation fr => fr.Field.NullableAnnotation == NullableAnnotation.Annotated,
-            IPropertyReferenceOperation pp => pp.Property.NullableAnnotation == NullableAnnotation.Annotated,
-            _ => op.Type?.NullableAnnotation == NullableAnnotation.Annotated
-        };
     }
 
     /// <summary>
@@ -5356,13 +5338,27 @@ internal sealed partial class CfgSsaLowerer
         return null;
     }
 
-    private bool IsNonNullElementRead(IOperation? op)
+    /// <summary>
+    /// Whether <paramref name="op"/> reads an element of a list whose elements the model knows keep their type's not-null
+    /// rule: one that came in with its type's rules (<see cref="TrustContainer"/>) or that a query made of items known not
+    /// to be null (<see cref="KnowElements"/>), where the element type the list's type gives at that position says so. The
+    /// fact is the one assumed where the element is read (<see cref="EmitElementAssumptionsIfTrusted"/>); a read inside a
+    /// quantifier has no such fact of its own. C#'s analysis says nothing here (#268).
+    /// </summary>
+    private bool IsKnownNonNullElementRead(IOperation? op)
     {
         while (op is IConversionOperation { IsImplicit: true } or IParenthesizedOperation)
             op = op is IConversionOperation conv ? conv.Operand : ((IParenthesizedOperation)op).Operand;
-        return op is IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { Type: { } seqType } } elem &&
-               _types.TryGetSequenceInfo(seqType, out _, out _, out _, out _) && elem.Type is { } elemType &&
-               IsAnnotatedNonNullReference(elemType);
+        if (_withoutTypeRules > 0 || op is not IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } instance } ||
+            !_loweredValues.TryGetValue(instance, out var container) ||
+            !_types.TryGetSequenceInfo(container.Type, out _, out _, out var elemType, out _))
+        {
+            return false;
+        }
+
+        var known = _trustedContainers.Contains(container.Term) ? elemType
+            : _knownElementContainers.TryGetValue(container.Term, out var proved) ? proved : null;
+        return known is not null && IsAnnotatedNonNullReference(known);
     }
 
     /// <summary>A class or record type (modelled with a null case) that the nullable annotations say is not null.</summary>
@@ -5540,7 +5536,7 @@ internal sealed partial class CfgSsaLowerer
                 var unwrapped = _translator.UnwrapRefinedIfApplicable(value);
                 var valEnv = new BlockEnv();
                 if (paramSym is not null) valEnv.Vars[paramSym] = unwrapped;
-                var invTerm = LowerExpression(isValidBody!, "true", valEnv, emitObligations: false);
+                var invTerm = LowerAssumedTypeRule(isValidBody!, valEnv);
                 var declLoc = isValidMethod!.Locations.FirstOrDefault() ?? loc;
                 AddAssertion(invTerm.Term, "TypeAlias", $"{value.Type.Name}.IsValid", declLoc, typeDesc, TypeRuleClause(value.Type));
                 // The rule holds wherever the value is read: what it says of a decimal's size and places too (#228).
@@ -5570,7 +5566,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 var invDesc = SmtTypeSystem.GetInvariantDescription(invMember);
                 var invEnv = new BlockEnv { ThisOverride = value };
-                var invTerm = LowerExpression(invBody!, "true", invEnv, emitObligations: false);
+                var invTerm = LowerAssumedTypeRule(invBody!, invEnv);
                 var invLoc = invMember.Locations.FirstOrDefault() ?? loc;
                 AddAssertion(invTerm.Term, "TypeInvariant", $"[Invariant] {value.Type.Name}.{invMember.Name}", invLoc, invDesc, TypeRuleClause(invMember));
             }
@@ -5729,7 +5725,7 @@ internal sealed partial class CfgSsaLowerer
                 var unwrapped = _translator.UnwrapRefinedIfApplicable(element);
                 var valEnv = new BlockEnv();
                 if (paramSym is not null) valEnv.Vars[paramSym] = unwrapped;
-                var invTerm = LowerExpression(isValidBody!, "true", valEnv, emitObligations: false);
+                var invTerm = LowerAssumedTypeRule(isValidBody!, valEnv);
                 var declLoc = isValidMethod!.Locations.FirstOrDefault() ?? loc;
                 AddAssertion($"(=> {guardCond} {invTerm.Term})", "TypeAlias", $"{element.Type.Name}.IsValid", declLoc, typeDesc, TypeRuleClause(element.Type));
             }
@@ -5757,7 +5753,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 var invDesc = SmtTypeSystem.GetInvariantDescription(invMember);
                 var invEnv = new BlockEnv { ThisOverride = element };
-                var invTerm = LowerExpression(invBody!, "true", invEnv, emitObligations: false);
+                var invTerm = LowerAssumedTypeRule(invBody!, invEnv);
                 var invLoc = invMember.Locations.FirstOrDefault() ?? loc;
                 AddAssertion($"(=> {guardCond} {invTerm.Term})", "TypeInvariant", $"[Invariant] {element.Type.Name}.{invMember.Name}", invLoc, invDesc, TypeRuleClause(invMember));
             }

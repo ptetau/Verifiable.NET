@@ -50,8 +50,30 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private bool _checkSpecThrows;
 
+    /// <summary>
+    /// Set while a type's rule (an <c>[Invariant]</c> or <c>IsValid</c>) is lowered to be assumed of a value. The rule is
+    /// proved where a value of the type is made (its constructor and <c>with</c>, its own operations), with what it
+    /// reads, so it holds of every value: what it reads is not checked again where it is assumed, inside a contract or
+    /// not. Assuming it only adds what it says; it never skips a goal of the code being verified.
+    /// </summary>
+    private int _assumingTypeRules;
+
     private bool ChecksThrowingOperations(bool emitObligations) =>
-        emitObligations || _inQuantifierDepth > 0 || _checkSpecThrows;
+        _assumingTypeRules == 0 && (emitObligations || _inQuantifierDepth > 0 || _checkSpecThrows);
+
+    /// <summary>A type's rule, lowered to be assumed (<see cref="_assumingTypeRules"/>).</summary>
+    private SmtTypedTerm LowerAssumedTypeRule(IOperation body, BlockEnv env)
+    {
+        _assumingTypeRules++;
+        try
+        {
+            return LowerExpression(body, "true", env, emitObligations: false);
+        }
+        finally
+        {
+            _assumingTypeRules--;
+        }
+    }
 
     private SmtTypedTerm LowerSpecGoal(IOperation op, string gamma, BlockEnv env)
     {

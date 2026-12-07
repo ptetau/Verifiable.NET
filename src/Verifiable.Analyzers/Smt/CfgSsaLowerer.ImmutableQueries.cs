@@ -24,7 +24,15 @@ internal sealed partial class CfgSsaLowerer
         ITypeSymbol CurrentElemType,
         Func<string, SmtTypedTerm> ElementAt,
         Func<string, string> FilterAt,
-        bool HasFilter);
+        bool HasFilter)
+    {
+        /// <summary>
+        /// The type whose not-null rule each item (in range, and passing the filter) is known to keep, or null when nothing
+        /// is known of them: the element type of a source whose elements come with their type's rules (a parameter, a
+        /// field), or the return type of a selector, whose result has that goal (#268). C#'s analysis says nothing here.
+        /// </summary>
+        public ITypeSymbol? KnownElemType { get; init; }
+    }
 
     private void EmitImmutableArrayNonDefaultObligation(SmtTypedTerm seqTerm, string context, Location loc, string gamma)
     {
@@ -95,7 +103,7 @@ internal sealed partial class CfgSsaLowerer
 
                     var elem = pipe.ElementAt(idxVar);
                     var (pTerm, obligations) = LowerLambdaInQuantifier(pParam!, pBody!, elem, gamma, env, inlineDepth);
-                    EmitQuantifiedLambdaObligations(idxVar, CombineAnd(inRange, filterCond), obligations, loc, gamma);
+                    EmitQuantifiedLambdaObligations(idxVar, CombineAnd(CombineAnd(inRange, filterCond), PipelineFactAt(pipe, idxVar)), obligations, loc, gamma);
                     predCond = pTerm.Term;
                 }
                 else
@@ -144,7 +152,7 @@ internal sealed partial class CfgSsaLowerer
                 var guard = CombineAnd(inRange, pipe.FilterAt(idxVar));
                 var elem = pipe.ElementAt(idxVar);
                 var (pTerm, obligations) = LowerLambdaInQuantifier(pParam!, pBody!, elem, gamma, env, inlineDepth);
-                EmitQuantifiedLambdaObligations(idxVar, guard, obligations, loc, gamma);
+                EmitQuantifiedLambdaObligations(idxVar, CombineAnd(guard, PipelineFactAt(pipe, idxVar)), obligations, loc, gamma);
 
                 result = new SmtTypedTerm($"(forall (({idxVar} Int)) (=> {guard} {pTerm.Term}))", boolType);
                 return true;
@@ -222,7 +230,7 @@ internal sealed partial class CfgSsaLowerer
                 if (pParam is not null)
                 {
                     var (pTerm, obligations) = LowerLambdaInQuantifier(pParam, pBody!, elemCanon, gamma, env, inlineDepth);
-                    EmitQuantifiedLambdaObligations(canonIdx, CombineAnd(inRange, filterCond), obligations, loc, gamma);
+                    EmitQuantifiedLambdaObligations(canonIdx, CombineAnd(CombineAnd(inRange, filterCond), PipelineFactAt(pipe, canonIdx)), obligations, loc, gamma);
                     fullPred = CombineAnd(filterCond, pTerm.Term);
                 }
                 else
@@ -303,7 +311,7 @@ internal sealed partial class CfgSsaLowerer
                 var checkIdx = $"__ver_w_{++_quantifierCounter}";
                 var inRange = $"(and (>= {checkIdx} 0) (< {checkIdx} {capturedInner.CountTerm}))";
                 var (_, obs) = LowerLambdaInQuantifier(capturedParam, capturedBody, capturedInner.ElementAt(checkIdx), gamma, capturedEnv, inlineDepth);
-                EmitQuantifiedLambdaObligations(checkIdx, CombineAnd(inRange, capturedInner.FilterAt(checkIdx)), obs, loc, gamma);
+                EmitQuantifiedLambdaObligations(checkIdx, CombineAnd(CombineAnd(inRange, capturedInner.FilterAt(checkIdx)), PipelineFactAt(capturedInner, checkIdx)), obs, loc, gamma);
 
                 pipeline = capturedInner with
                 {
@@ -340,11 +348,12 @@ internal sealed partial class CfgSsaLowerer
                 var checkIdx = $"__ver_s_{++_quantifierCounter}";
                 var inRange = $"(and (>= {checkIdx} 0) (< {checkIdx} {capturedInner.CountTerm}))";
                 var (sampleProj, obs) = LowerLambdaInQuantifier(capturedParam, capturedBody, capturedInner.ElementAt(checkIdx), gamma, capturedEnv, inlineDepth);
-                EmitQuantifiedLambdaObligations(checkIdx, CombineAnd(inRange, capturedInner.FilterAt(checkIdx)), obs, loc, gamma);
+                EmitQuantifiedLambdaObligations(checkIdx, CombineAnd(CombineAnd(inRange, capturedInner.FilterAt(checkIdx)), PipelineFactAt(capturedInner, checkIdx)), obs, loc, gamma);
 
                 pipeline = capturedInner with
                 {
                     CurrentElemType = sampleProj.Type,
+                    KnownElemType = LambdaResultType(capturedBody),
                     ElementAt = idx =>
                     {
                         var (proj, _) = LowerLambdaInQuantifier(capturedParam, capturedBody, capturedInner.ElementAt(idx), gamma, capturedEnv, inlineDepth);
@@ -379,7 +388,10 @@ internal sealed partial class CfgSsaLowerer
                 elemType!,
                 idx => new SmtTypedTerm($"(select (seq_elems_{seqId} {baseSeq.Term}) {idx})", elemType!),
                 _ => "true",
-                HasFilter: false);
+                HasFilter: false)
+            {
+                KnownElemType = KnownElementType(baseSeq, elemType!),
+            };
             return true;
         }
 
@@ -443,7 +455,7 @@ internal sealed partial class CfgSsaLowerer
         var probeIdx = $"__ver_gk_{++_quantifierCounter}";
         var probeInRange = $"(and (>= {probeIdx} 0) (< {probeIdx} {pipe!.CountTerm}))";
         var (sampleKey, keyObs) = LowerLambdaInQuantifier(kParam!, kBody!, pipe.ElementAt(probeIdx), gamma, env, inlineDepth);
-        EmitQuantifiedLambdaObligations(probeIdx, CombineAnd(probeInRange, pipe.FilterAt(probeIdx)), keyObs, loc, gamma);
+        EmitQuantifiedLambdaObligations(probeIdx, CombineAnd(CombineAnd(probeInRange, pipe.FilterAt(probeIdx)), PipelineFactAt(pipe, probeIdx)), keyObs, loc, gamma);
 
         if (InitializerProjection.UsesReferenceEquality(sampleKey.Type))
         {
@@ -598,6 +610,101 @@ internal sealed partial class CfgSsaLowerer
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// The sequences a query made (<c>ToImmutableList</c>, <c>ToImmutableArray</c>) whose items are known to keep a type's
+    /// not-null rule (<see cref="SequencePipeline.KnownElemType"/>), by term, with that type.
+    /// </summary>
+    private readonly Dictionary<string, ITypeSymbol> _knownElementContainers = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The type whose not-null rule each element of <paramref name="sequence"/> is known to keep: its element type
+    /// <paramref name="elemType"/> where it came with its type's rules (<see cref="TrustContainer"/>), the type a query that
+    /// made it proved (<see cref="_knownElementContainers"/>), or null.
+    /// </summary>
+    private ITypeSymbol? KnownElementType(SmtTypedTerm sequence, ITypeSymbol elemType)
+    {
+        if (_trustedContainers.Contains(sequence.Term))
+        {
+            return elemType;
+        }
+
+        return _knownElementContainers.TryGetValue(sequence.Term, out var known) ? known : null;
+    }
+
+    /// <summary>
+    /// The return type of the lambda whose body is <paramref name="body"/> (<see cref="LambdaReturnType"/>): what it returns has the goal that it
+    /// is not null where that type says so (<see cref="LambdaReturnTarget"/>), so the items of a <c>Select</c> keep it.
+    /// </summary>
+    private static ITypeSymbol? LambdaResultType(IOperation body) => EnclosingLambda(body) is { } lambda ? LambdaReturnType(lambda) : null;
+
+    /// <summary>
+    /// What is known of the item at <paramref name="idx"/> of <paramref name="pipe"/> (<see cref="ElementNotNullFact"/>):
+    /// a premise of the goals of a lambda that reads it, so its parameter has the facts of its source's elements (#268).
+    /// </summary>
+    private string PipelineFactAt(SequencePipeline pipe, string idx) =>
+        pipe.KnownElemType is { } known ? ElementNotNullFact(pipe.ElementAt(idx), known) : "true";
+
+    /// <summary>
+    /// The fact that <paramref name="element"/> is not null as <paramref name="known"/> says: for a record or class type
+    /// that is not nullable, that it is not its null; for a value of a type parameter that is not nullable, the same where
+    /// the type argument is not nullable (a premise, as in <see cref="WithTypeParameterPremises"/>). "true" otherwise.
+    /// </summary>
+    private string ElementNotNullFact(SmtTypedTerm element, ITypeSymbol known)
+    {
+        if (known is ITypeParameterSymbol { NullableAnnotation: NullableAnnotation.NotAnnotated } typeParameter)
+        {
+            return SymbolEqualityComparer.Default.Equals(element.Type, typeParameter) &&
+                   _types.Resolve(typeParameter) is ITypeParameterSymbol { HasValueTypeConstraint: false, HasUnmanagedTypeConstraint: false }
+                ? $"(=> {TypeParameterNonNullableFact(typeParameter)} (not {TypeParameterNullTest(element, typeParameter)}))"
+                : "true";
+        }
+
+        return IsAnnotatedNonNullReference(known) && _types.TryGetNullTerm(known, out var nullTerm) &&
+               string.Equals(_types.GetSort(known), _types.GetSort(element.Type), StringComparison.Ordinal)
+            ? $"(not (= {element.Term} {nullTerm}))"
+            : "true";
+    }
+
+    /// <summary>The item at <paramref name="idx"/> of <paramref name="pipe"/>, with what is known of it assumed where it is in range.</summary>
+    private SmtTypedTerm KnownItem(SequencePipeline pipe, Location loc, string idx)
+    {
+        var item = pipe.ElementAt(idx);
+        if (pipe.KnownElemType is { } known && _inQuantifierDepth == 0 && _inSpecQuantifierDepth == 0 && _assertionBinders.Count == 0)
+        {
+            AssumeKnownElement(CombineAnd($"(and (>= {idx} 0) (< {idx} {pipe.CountTerm}))", pipe.FilterAt(idx)), item, known, loc);
+        }
+
+        return item;
+    }
+
+    /// <summary>
+    /// Assumes under <paramref name="guard"/> what is known of <paramref name="element"/> (<see cref="ElementNotNullFact"/>):
+    /// a fact for a record or class, a premise of the non-null goals for a value of a type parameter.
+    /// </summary>
+    private void AssumeKnownElement(string guard, SmtTypedTerm element, ITypeSymbol known, Location loc)
+    {
+        if (_withoutTypeRules > 0)
+        {
+            return;
+        }
+
+        if (element.Type is ITypeParameterSymbol)
+        {
+            if (SymbolEqualityComparer.Default.Equals(element.Type, known))
+            {
+                AssumeTypeParameterValueNotNull(guard, element with { Type = known });
+            }
+
+            return;
+        }
+
+        var fact = ElementNotNullFact(element, known);
+        if (!string.Equals(fact, "true", StringComparison.Ordinal))
+        {
+            AddAssertion($"(=> {guard} {fact})", "NonNullReference", $"{known.Name} is not null", loc);
+        }
     }
 
     private (SmtTypedTerm Result, List<string> Obligations) LowerLambdaInQuantifier(

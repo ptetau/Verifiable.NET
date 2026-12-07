@@ -490,6 +490,210 @@ public class NonNullArgumentTests
     }
 
     /// <summary>
+    /// ng53, ng54: a not-null rule comes from a type only where its annotation at that position says not null. A member
+    /// declared where annotations are off gives an <c>ImmutableList&lt;Square&gt;</c> whose <c>Square</c> says nothing of
+    /// null (C# still calls an element read from it not null), a <c>Box&lt;Square&gt;</c> whose field may be null, and a
+    /// tuple whose element may be. Each refused method threw NullReferenceException and was proved before: as an element,
+    /// in a local of the annotated type, in a <c>foreach</c>, after <c>First</c>, as a field and as a tuple element.
+    /// </summary>
+    [Fact]
+    public async Task AnObliviousTypeArgument_GivesNoNotNullElement()
+    {
+        var diags = await Analyze("""
+                public static int Element() { Spec.Ensures<int>(r => r == 7, "x"); var l = Obl.List(2); return l[0].Seven(); }
+                public static int TypedLocal() { Spec.Ensures<int>(r => r == 7, "x"); ImmutableList<Square> l = Obl.List(2); return l[0].Seven(); }
+                public static int Each() { Spec.Ensures<int>(r => r >= 0, "x"); var t = 0; foreach (var s in Obl.List(2)) { Spec.LoopInvariant(t >= 0 && t <= 1000, "t"); t = s.Seven() > 0 ? 1 : 0; } return t; }
+                public static int First() { Spec.Ensures<int>(r => r == 7, "x"); return Obl.List(2).First().Seven(); }
+                public static int Field() { Spec.Ensures<int>(r => r == 7, "x"); return Obl.MakeBox().Value.Seven(); }
+                public static int Tuple() { Spec.Ensures<int>(r => r == 7, "x"); return Obl.Pair().Item1.Seven(); }
+                public static int Tested() { Spec.Ensures<int>(r => r == 7, "x"); var l = Obl.List(2); return l[0] is { } s ? s.Seven() : 7; }
+                public static int Annotated(ImmutableList<Square> l) { Spec.Requires(l.Count > 0, "n"); Spec.Ensures<int>(r => r == 7, "x"); return l[0].Seven(); }
+            """, """
+                #nullable disable
+                [Verifiable] public static class Obl
+                {
+                    public static ImmutableList<Square> List(int n)
+                    {
+                        Spec.Requires(n >= 0 && n < 10, "n");
+                        Spec.Ensures<ImmutableList<Square>>(r => r is not null && r.Count == n + 1, "c");
+                        var acc = ImmutableList<Square>.Empty.Add(null);
+                        for (int i = 0; i < n; i++) { Spec.LoopInvariant(acc is not null && i >= 0 && i <= n && acc.Count == i + 1, "i"); Spec.Decreases(n - i, "d"); acc = acc.Add(new Square(i)); }
+                        return acc;
+                    }
+                    public static Box<Square> MakeBox() { Spec.Ensures<Box<Square>>(r => r is not null, "c"); return new Box<Square>(null); }
+                    public static (Square, int) Pair() => (null, 1);
+                }
+                #nullable enable
+                """);
+        AssertRefused(diags, ["App.Element", "App.TypedLocal", "App.Each", "App.First", "App.Field", "App.Tuple"], "throws when the receiver is null");
+        AssertProved(diags, ["App.Tested", "App.Annotated"]);
+    }
+
+    /// <summary>
+    /// The #268 audit: an immutable collection that code without annotations gives may be null, and C#'s analysis says it
+    /// is not. Its Count, a member called on it, a foreach over it and a query over it were not checked, since the receiver
+    /// and the source were checked only where they looked nullable. Each throws NullReferenceException.
+    /// </summary>
+    [Fact]
+    public async Task AnObliviousCollection_IsCheckedWhereItIsRead()
+    {
+        var diags = await Analyze("""
+                public static int Counted() { Spec.Ensures<int>(r => r >= -1, "x"); return Nob.Coll().Count; }
+                public static bool Searched() => Nob.Coll().Contains(1);
+                public static int Walked() { Spec.Ensures<int>(r => r >= 0, "x"); var t = 0; foreach (var x in Nob.Coll()) { Spec.LoopInvariant(t >= 0 && t <= 1, "t"); t = x > 0 ? 1 : 0; } return t; }
+                public static bool Queried() => Nob.Coll().Any(x => x > 0);
+                public static int Tested() { Spec.Ensures<int>(r => r >= 0, "x"); var c = Nob.Coll(); return c is null ? 0 : c.Count; }
+            """, """
+                #nullable disable
+                [Verifiable] public static class Nob { public static ImmutableList<int> Coll() => null; }
+                #nullable enable
+                """);
+        AssertRefused(diags, ["App.Counted", "App.Searched"], "throws when the receiver is null");
+        AssertRefused(diags, ["App.Walked"], "throws when it is null");
+        AssertRefused(diags, ["App.Queried"]);
+        AssertProved(diags, ["App.Tested"]);
+    }
+
+    /// <summary>
+    /// The AccountingApp sample: an [Invariant] that reads a collection field (<c>Lines.Count &gt;= 2</c>) is assumed of
+    /// each element a contract reads, and the receiver it reads is not checked again there. The rule is proved where a
+    /// value of the type is made, so a value whose collection is null cannot be made (Made is refused).
+    /// </summary>
+    [Fact]
+    public async Task ATypeRuleAssumedOfAnElement_IsNotCheckedAgain()
+    {
+        var diags = await Analyze("", """
+                [Verifiable] public readonly record struct Line(int A);
+                [Verifiable] public readonly record struct Entry(int Id, ImmutableList<Line> Lines)
+                {
+                    [Invariant("two")] public bool Two() => Lines.Count >= 2;
+                }
+                [Verifiable] public static class Journal
+                {
+                    public static int Find(ImmutableList<Entry> journal, int id)
+                    {
+                        Spec.Ensures<int>(r => r >= -1 && r < journal.Count, "a");
+                        Spec.Ensures<int>(r => (r == -1 || journal[r].Id == id) && Spec.ForAll(0, journal.Count, k => journal[k].Id != id || (r != -1 && k >= r)), "b");
+                        var i = 0;
+                        while (i < journal.Count)
+                        {
+                            Spec.LoopInvariant(i >= 0 && i <= journal.Count && Spec.ForAll(0, i, k => journal[k].Id != id), "i");
+                            Spec.Decreases(journal.Count - i, "d");
+                            if (journal[i].Id == id) return i;
+                            i = i + 1;
+                        }
+                        return -1;
+                    }
+                    public static Entry Made() => new Entry(1, Nob.Coll());
+                }
+                #nullable disable
+                [Verifiable] public static class Nob { public static ImmutableList<Line> Coll() => null; }
+                #nullable enable
+                """);
+        AssertRefused(diags, ["Journal.Made"]);
+        AssertProved(diags, ["Journal.Find"]);
+    }
+
+    /// <summary>
+    /// The #268 audit: a part of a type parameter's type in a value used as a type that differs only in its annotations
+    /// (<c>(T?, int)</c> as <c>(T, int)</c>, <c>ImmutableList&lt;T?&gt;</c> as <c>ImmutableList&lt;T&gt;</c>, silenced with
+    /// <c>!</c>) is read as not null by the method given it, so it has the goal like a part of a class type.
+    /// </summary>
+    [Fact]
+    public async Task ATypeParameterPart_HasTheNotNullGoal()
+    {
+        var diags = await Analyze("", """
+                [Verifiable] public record Shape(int Size) { public int Seven() => 7; }
+                [Verifiable] public static class Parts
+                {
+                    public static int Take<T>((T, int) p) where T : Shape { Spec.Ensures<int>(r => r == 7, "x"); return p.Item1.Seven(); }
+                    public static int GiveTuple<T>(T? x) where T : Shape { Spec.Ensures<int>(r => r == 7, "x"); (T?, int) v = (x, 1); return Take<T>(v!); }
+                    public static int TakeList<T>(ImmutableList<T> xs) where T : Shape { Spec.Ensures<int>(r => r == 7, "x"); return xs.Count > 0 ? xs[0].Seven() : 7; }
+                    public static int GiveList<T>(T? x) where T : Shape { Spec.Ensures<int>(r => r == 7, "x"); ImmutableList<T?> v = ImmutableList.Create(x); return TakeList<T>(v!); }
+                    public static int GiveTested<T>(T? x) where T : Shape { Spec.Ensures<int>(r => r == 7, "x"); return x is null ? 7 : Take<T>((x, 1)); }
+                }
+                """);
+        AssertRefused(diags, ["Parts.GiveTuple", "Parts.GiveList"], "must be non-null");
+        AssertProved(diags, ["Parts.Take", "Parts.TakeList", "Parts.GiveTested"]);
+    }
+
+    /// <summary>ng53: the same with the member in another assembly built without nullable annotations, from its metadata and from its source.</summary>
+    [Theory]
+    [InlineData("metadata")]
+    [InlineData("source")]
+    public async Task AnObliviousTypeArgumentOfAnotherAssembly_GivesNoNotNullElement(string setup)
+    {
+        const string library = """
+            using System.Collections.Immutable;
+            using Verifiable.Contracts;
+            namespace OL;
+            [Verifiable] public sealed record OSquare(int Size) { public int Seven() => 7; }
+            [Verifiable] public sealed record OBox<T>(T Value);
+            [Verifiable] public static class Obl
+            {
+                public static ImmutableList<OSquare> List(int n)
+                {
+                    Spec.Requires(n >= 0 && n < 10, "n");
+                    Spec.Ensures<ImmutableList<OSquare>>(r => r is not null && r.Count == n + 1, "c");
+                    var acc = ImmutableList<OSquare>.Empty.Add(null);
+                    for (int i = 0; i < n; i++) { Spec.LoopInvariant(acc is not null && i >= 0 && i <= n && acc.Count == i + 1, "i"); Spec.Decreases(n - i, "d"); acc = acc.Add(new OSquare(i)); }
+                    return acc;
+                }
+                public static OBox<OSquare> MakeBox() { Spec.Ensures<OBox<OSquare>>(r => r is not null, "c"); return new OBox<OSquare>(null); }
+            }
+            """;
+        const string caller = """
+            using System.Collections.Immutable;
+            using Verifiable.Contracts;
+            using OL;
+            [Verifiable] public static class App
+            {
+                public static int Element() { Spec.Ensures<int>(r => r == 7, "x"); var l = Obl.List(2); return l[0].Seven(); }
+                public static int TypedLocal() { Spec.Ensures<int>(r => r == 7, "x"); ImmutableList<OSquare> l = Obl.List(2); return l[0].Seven(); }
+                public static int Field() { Spec.Ensures<int>(r => r == 7, "x"); return Obl.MakeBox().Value.Seven(); }
+                public static int Tested() { Spec.Ensures<int>(r => r == 7, "x"); var l = Obl.List(2); return l[0] is { } s ? s.Seven() : 7; }
+            }
+            """;
+        Func<CSharpCompilationOptions, CSharpCompilationOptions> oblivious = o => o.WithNullableContextOptions(NullableContextOptions.Disable);
+        var reference = string.Equals(setup, "source", StringComparison.Ordinal)
+            ? AnalyzerTestHarness.CompileLibrarySourceReference(library, "OblListLib", configure: oblivious)
+            : AnalyzerTestHarness.CompileLibraryReference(library, "OblListLib", buildProperties: null, generators: null, configure: oblivious);
+        var diags = await AnalyzerTestHarness.AnalyzeWithReferencesAsync(caller, [reference], buildProperties: null, extraGenerators: null, Analyzers());
+        AssertRefused(diags, ["App.Element", "App.TypedLocal", "App.Field"], "throws when the receiver is null");
+        AssertProved(diags, ["App.Tested"]);
+    }
+
+    /// <summary>
+    /// ng55, ng56: what a lambda returns where its delegate's return type says not null has the goal that it is not null,
+    /// proved in the lambda's body, whatever the code that gives it looks like: <c>(Square)null!</c>,
+    /// <c>default(Square)!</c>, a conditional with one, and a <c>default(T)!</c>. Each refused method threw
+    /// NullReferenceException and was proved before. A lambda that returns its parameter, an element of a list whose
+    /// type says it is not null, or a new object is proved.
+    /// </summary>
+    [Fact]
+    public async Task ALambdaResult_HasTheNotNullGoal()
+    {
+        var diags = await Analyze("""
+                public static int CastNull(ImmutableList<int> xs) { Spec.Ensures<int>(r => r == 7, "x"); var ts = xs.Select(i => (Square)null!).ToImmutableList(); return ts.Count > 0 ? ts[0].Seven() : 7; }
+                public static int Default(ImmutableList<int> xs) { Spec.Ensures<int>(r => r == 7, "x"); var ts = xs.Select(i => default(Square)!).ToImmutableList(); return ts.Count > 0 ? ts[0].Seven() : 7; }
+                public static int Conditional(ImmutableList<int> xs) { Spec.Ensures<int>(r => r == 7, "x"); var ts = xs.Select(i => i > 0 ? default(Square)! : new Square(1)).ToImmutableList(); return ts.Count > 0 ? ts[0].Seven() : 7; }
+                public static int Same(ImmutableList<Square> xs) { Spec.Ensures<int>(r => r == 7, "x"); var ts = xs.Select(s => s).ToImmutableList(); return ts.Count > 0 ? ts[0].Seven() : 7; }
+                public static int Made(ImmutableList<int> xs) { Spec.Ensures<int>(r => r == 7, "x"); var ts = xs.Select(i => i > 0 ? new Square(i) : new Square(1)).ToImmutableList(); return ts.Count > 0 ? ts[0].Seven() : 7; }
+                public static int Filtered(ImmutableList<Square> xs) { Spec.Ensures<int>(r => r == 7, "x"); var ts = xs.Where(s => s.Size > 0).ToImmutableList(); return ts.Count > 0 ? ts[0].Seven() : 7; }
+            """, """
+                [Verifiable] public record Shape(int Size) { public int Seven() => 7; }
+                [Verifiable] public static class Gen
+                {
+                    public static int First<T>(ImmutableList<T> ts) where T : Shape { Spec.Ensures<int>(r => r == 7, "x"); return ts.Count > 0 ? ts[0].Seven() : 7; }
+                    public static int Default<T>(ImmutableList<int> xs) where T : Shape { Spec.Ensures<int>(r => r == 7, "x"); return First(xs.Select(i => default(T)!).ToImmutableList()); }
+                    public static int Same<T>(ImmutableList<T> xs) where T : Shape { Spec.Ensures<int>(r => r == 7, "x"); return First(xs.Select(x => x).ToImmutableList()); }
+                }
+                """);
+        AssertRefused(diags, ["App.CastNull", "App.Default", "App.Conditional", "Gen.Default"], "lambda");
+        AssertProved(diags, ["App.Same", "App.Made", "App.Filtered", "Gen.Same", "Gen.First"]);
+    }
+
+    /// <summary>
     /// A value from code where nullable annotations are off (<c>#nullable disable</c>) may be null whatever its type says,
     /// so passing it where a type says it is not null has the goal; so does a lambda's result where the delegate's return
     /// type says it is not null, and a cast that changes what the parts of a value may be.
