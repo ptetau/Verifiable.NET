@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
@@ -20,16 +21,16 @@ namespace Verifiable.Analyzers.Tests;
 public class PartialMemberTests
 {
     private static async Task<Diagnostic[]> Run(string source) =>
-        (await AnalyzerTestHarness.AnalyzeAsync(source, new VerifiableSmtAnalyzer(), new VerifiableGatekeeperAnalyzer())).ToArray();
+        (await AnalyzerTestHarness.AnalyzeAsync(source, new VerifiableSmtAnalyzer(), new VerifiableGatekeeperAnalyzer()).ConfigureAwait(false)).ToArray();
 
-    private static string Msg(Diagnostic d) => d.GetMessage();
+    private static string Msg(Diagnostic d) => d.GetMessage(CultureInfo.InvariantCulture);
 
     private static string Show(Diagnostic[] diags) =>
-        string.Join("\n", diags.Where(d => d.Id.StartsWith("VER", StringComparison.Ordinal)).Select(d => $"{d.Id}: {Msg(d)}"));
+        string.Join('\n', diags.Where(d => d.Id.StartsWith("VER", StringComparison.Ordinal)).Select(d => $"{d.Id}: {Msg(d)}"));
 
     private static void AssertProved(Diagnostic[] diags) =>
         Assert.False(
-            diags.Any(d => d.Id == "AD0001" || d.Severity == DiagnosticSeverity.Error || d.Id is "VER103" or "VER106"),
+            diags.Any(d => string.Equals(d.Id, "AD0001", StringComparison.Ordinal) || d.Severity == DiagnosticSeverity.Error || d.Id is "VER103" or "VER106"),
             Show(diags));
 
     /// <summary>The method is not proved: refuted or refused, and nothing went wrong on the way (a crash, a sort error).</summary>
@@ -46,7 +47,7 @@ public class PartialMemberTests
     {
         Assert.DoesNotContain(diags, d => d.Id is "AD0001" or "VER103" or "VER104");
         Assert.True(
-            diags.Any(d => d.Id == "VER101" && d.Severity == DiagnosticSeverity.Error &&
+            diags.Any(d => string.Equals(d.Id, "VER101", StringComparison.Ordinal) && d.Severity == DiagnosticSeverity.Error &&
                            Msg(d).Contains(method, StringComparison.Ordinal) && Msg(d).Contains(reason, StringComparison.Ordinal)),
             Show(diags));
     }
@@ -233,7 +234,7 @@ public class PartialMemberTests
                 public static partial int Div(int x) { Spec.Requires(x > 0, "positive"); return 10 / x; }
             }
             """);
-        Assert.True(diags.Any(d => d.Id == "VER102" && Msg(d).Contains("Precondition of T.Caller", StringComparison.Ordinal)), Show(diags));
+        Assert.True(diags.Any(d => string.Equals(d.Id, "VER102", StringComparison.Ordinal) && Msg(d).Contains("Precondition of T.Caller", StringComparison.Ordinal)), Show(diags));
     }
 
     [Fact]
