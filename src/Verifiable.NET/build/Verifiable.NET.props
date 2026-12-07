@@ -11,6 +11,7 @@
     <CompilerVisibleProperty Include="VerifiableScope" />
     <CompilerVisibleProperty Include="VerifiableZ3TimeoutMs" />
     <CompilerVisibleProperty Include="VerifiableZ3Rlimit" />
+    <CompilerVisibleProperty Include="VerifiableZ3MemoryMB" />
     <CompilerVisibleProperty Include="VerifiableCacheDir" />
     <CompilerVisibleProperty Include="VerifiableRuntimeBoundaryChecks" />
     <CompilerVisibleProperty Include="DesignTimeBuild" />

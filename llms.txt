@@ -182,7 +182,7 @@ Exit codes, the same for every command: `0` proved, `1` refuted, `2` undecided, 
 
 ## Settings
 
-MSBuild properties: `VerifiableClosedEnums`, `VerifiableNonDefaultImmutableArrays`, `VerifiableRequireOneAnswer`, `VerifiableMaxSpecClauses`, `VerifiableEnforceInboundBoundary`, `VerifiableRuntimeBoundaryChecks`, `VerifiableZ3Path`, `VerifiableZ3Rlimit`, `VerifiableZ3TimeoutMs`, `VerifiableCacheDir`, `VerifiableIdeLiveProving` (`cache-only`), `VerifiableAgent`. Opt-outs that weaken the guarantee: `VerifiableAllowMissingZ3`, `VerifiableAllowWeakenedProofs`, `VerifiableScope`.
+MSBuild properties: `VerifiableClosedEnums`, `VerifiableNonDefaultImmutableArrays`, `VerifiableRequireOneAnswer`, `VerifiableMaxSpecClauses`, `VerifiableEnforceInboundBoundary`, `VerifiableRuntimeBoundaryChecks`, `VerifiableZ3Path`, `VerifiableZ3Rlimit`, `VerifiableZ3MemoryMB`, `VerifiableZ3TimeoutMs`, `VerifiableCacheDir`, `VerifiableIdeLiveProving` (`cache-only`), `VerifiableAgent`. Opt-outs that weaken the guarantee: `VerifiableAllowMissingZ3`, `VerifiableAllowWeakenedProofs`, `VerifiableScope`.
 
 Environment variables: `VERIFIABLE_AGENT=1` (machine-readable blocks, no colour), `VERIFIABLE_Z3_PATH`, `VERIFIABLE_Z3_RLIMIT`, `VERIFIABLE_CACHE_DIR`, `VERIFIABLE_CACHE_KEY`, `VERIFIABLE_TOOLS_MIRROR`.
 
