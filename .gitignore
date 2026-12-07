@@ -29,3 +29,7 @@ src/Verifiable.Z3/tools/
 *.log
 .DS_Store
 Thumbs.db
+
+# Scratch copy of the kernel that build/quality/proofkill.py proves mutants in (removed after each run).
+src/.proofkill-core/
+__pycache__/
