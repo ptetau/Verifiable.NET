@@ -49,7 +49,7 @@ public sealed class Z3CrashTests : IDisposable
               esac
             done
             """;
-        File.WriteAllText(path, script.Replace("\r\n", "\n"));
+        File.WriteAllText(path, script.Replace("\r\n", "\n", StringComparison.Ordinal));
         return path;
     }
 

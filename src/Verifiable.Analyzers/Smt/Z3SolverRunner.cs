@@ -977,10 +977,30 @@ internal static class Z3SolverRunner
                 // A crash is the solver's bug, and in practice the int-blasting retry's: the same query without that retry
                 // still gets its other strategies. If it crashes again, the answer stays undecided (never a proof).
                 cancellationToken.ThrowIfCancellationRequested();
-                result = RunDetailedQueryOnce(scriptBody, hash, timeoutMs, produceUnsatCore, satEvalExprs, rlimit, cancellationToken, intBlastRetry: false);
+                result = RunDetailedQueryWithoutIntBlast(scriptBody, hash, timeoutMs, produceUnsatCore, satEvalExprs, rlimit, cancellationToken);
             }
 
             return result;
+        }
+
+        private SmtDetailedResult RunDetailedQueryWithoutIntBlast(
+            string scriptBody,
+            string hash,
+            int timeoutMs,
+            bool produceUnsatCore,
+            IReadOnlyList<(string Key, string SmtExpr)>? satEvalExprs,
+            int rlimit,
+            CancellationToken cancellationToken)
+        {
+            Z3Worker.SetSkipIntBlastRetry(skip: true);
+            try
+            {
+                return RunDetailedQueryOnce(scriptBody, hash, timeoutMs, produceUnsatCore, satEvalExprs, rlimit, cancellationToken);
+            }
+            finally
+            {
+                Z3Worker.SetSkipIntBlastRetry(skip: false);
+            }
         }
 
         private static bool IsCrash(SmtDetailedResult result) =>
@@ -1012,8 +1032,7 @@ internal static class Z3SolverRunner
             bool produceUnsatCore,
             IReadOnlyList<(string Key, string SmtExpr)>? satEvalExprs,
             int rlimit,
-            CancellationToken cancellationToken,
-            bool intBlastRetry = true)
+            CancellationToken cancellationToken)
         {
             _semaphore.Wait(cancellationToken);
             Z3Worker? worker = null;
@@ -1027,7 +1046,7 @@ internal static class Z3SolverRunner
                     worker = Z3Worker.Start(_z3Path, _memoryMb);
                 }
 
-                var result = worker.ExecuteDetailed(scriptBody, hash, timeoutMs, rlimit, produceUnsatCore, satEvalExprs, out recycle, cancellationToken, intBlastRetry);
+                var result = worker.ExecuteDetailed(scriptBody, hash, timeoutMs, rlimit, produceUnsatCore, satEvalExprs, out recycle, cancellationToken);
                 if (worker.MemoryOut)
                 {
                     recycle = true;
@@ -1080,6 +1099,11 @@ internal static class Z3SolverRunner
         private readonly int _memoryMb;
         private readonly StringBuilder _stderr = new();
         private volatile bool _killedByUs;
+
+        /// <summary>Set on the calling thread while a query is retried after a Z3 crash: it skips the int-blasting retry (<c>smt.bv.solver=2</c>) that crashed.</summary>
+        [ThreadStatic] private static bool _skipIntBlastRetry;
+
+        public static void SetSkipIntBlastRetry(bool skip) => _skipIntBlastRetry = skip;
 
         /// <summary>Set when this worker's Z3 printed its out-of-memory error. The worker is then dead and its answers are void.</summary>
         public bool MemoryOut { get; private set; }
@@ -1219,8 +1243,7 @@ internal static class Z3SolverRunner
             bool produceUnsatCore,
             IReadOnlyList<(string Key, string SmtExpr)>? satEvalExprs,
             out bool shouldRecycle,
-            CancellationToken cancellationToken = default,
-            bool intBlastRetry = true)
+            CancellationToken cancellationToken = default)
         {
             shouldRecycle = false;
             cancellationToken.ThrowIfCancellationRequested();
@@ -1303,7 +1326,7 @@ internal static class Z3SolverRunner
                 totalRlimit += stepCount;
             }
 
-            if (status == SmtStatus.Unknown && !produceUnsatCore && intBlastRetry && MixesIntsAndBitVectors(scriptBody))
+            if (status == SmtStatus.Unknown && !produceUnsatCore && !_skipIntBlastRetry && MixesIntsAndBitVectors(scriptBody))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 WriteScript(rlimit > 0 ? 0 : RetryTimeoutMs(timeoutMs), RetryRlimit(rlimit), bvSolver: 2);

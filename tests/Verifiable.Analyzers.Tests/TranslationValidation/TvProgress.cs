@@ -11,7 +11,7 @@ namespace Verifiable.Analyzers.Tests.TranslationValidation;
 /// </summary>
 internal static class TvProgress
 {
-    private static readonly object FileLock = new();
+    private static readonly System.Threading.Lock FileLock = new();
 
     public static void Write(string test, string what)
     {
