@@ -2754,7 +2754,7 @@ internal sealed partial class CfgSsaLowerer
 
         if (IsStringConcatenation(kind, resultType, left, right))
         {
-            return LowerStringConcatenation(left, right, null, null, gamma, loc, emitObligations);
+            return LowerStringConcatenation(left, right, operation: null, gamma, loc, emitObligations);
         }
 
         if (kind is BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals)

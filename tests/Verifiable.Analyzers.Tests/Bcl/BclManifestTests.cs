@@ -285,7 +285,7 @@ public class BclManifestTests
     /// Whether the heavy witnesses (<see cref="BclThrow.Heavy"/>: a string or array past the CLR's size limit, #272) run too. They
     /// need gigabytes at run time and the whole Z3 budget in the analyzer, so they run only when asked for.
     /// </summary>
-    private static bool RunHeavyWitnesses => Environment.GetEnvironmentVariable("VERIFIABLE_BCL_HEAVY_WITNESSES") == "1";
+    private static bool RunHeavyWitnesses => string.Equals(Environment.GetEnvironmentVariable("VERIFIABLE_BCL_HEAVY_WITNESSES"), "1", StringComparison.Ordinal);
 
     private static List<Witness> WitnessesToRun() => Witnesses().Where(w => w.Throw.Heavy is null || RunHeavyWitnesses).ToList();
 
@@ -354,7 +354,7 @@ public class BclManifestTests
                 problems.Add($"{w.DocId}: expected {w.Throw.ClrException}, got {actual}: {w.Throw.Witness}");
         }
 
-        Assert.True(problems.Count == 0, $"{problems.Count} of {toRun.Count} witnesses:\n" + string.Join("\n", problems));
+        Assert.True(problems.Count == 0, $"{problems.Count} of {toRun.Count} witnesses:\n" + string.Join('\n', problems));
     }
 
     [Fact]

@@ -211,8 +211,7 @@ internal sealed partial class CfgSsaLowerer
                 Require("Precondition", "The old value must be non-null", $"(not (= {old.Term} str-null))");
                 Require("Precondition", "The old value must not be empty", $"(=> (not (= {old.Term} str-null)) (< 0 (str.len (str-text {old.Term}))))");
                 var newText = TextOrEmptyIfNull(replacement.Term);
-                var replaced = $"(str.replace_all {raw} (str-text {old.Term}) {newText})";
-                RequireReplacementFits(raw, old.Term, newText, replaced, receiverValue, syntax, loc, gamma, emitObligations);
+                var replaced = LowerReplaceAll(raw, old.Term, newText, receiverValue, loc, gamma, emitObligations);
                 result = new SmtTypedTerm($"(str-val {replaced})", strType);
                 return true;
             }

@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Operations;
@@ -63,7 +64,7 @@ internal sealed partial class CfgSsaLowerer
     {
         if (value.Type.SpecialType != SpecialType.System_String || !CanStateFactsAbout(value.Term) || !CanStateFactsAbout(guard)) return;
         var fits = $"(or (= {value.Term} str-null) {StringLengthFits($"(str.len (str-text {value.Term}))")})";
-        AddAssertion(guard == "true" ? fits : $"(=> {guard} {fits})", "StringAxiom", $"{StringLimitMarker} holds at most 0x3FFFFFDF chars", loc);
+        AddAssertion(string.Equals(guard, "true", StringComparison.Ordinal) ? fits : $"(=> {guard} {fits})", "StringAxiom", $"{StringLimitMarker} holds at most 0x3FFFFFDF chars", loc);
     }
 
     /// <summary>
@@ -134,7 +135,7 @@ internal sealed partial class CfgSsaLowerer
     }
 
     /// <summary>
-    /// <c>s.Replace(old, new)</c>, whose text is <paramref name="replaced"/>: the result must fit in a string.
+    /// <c>s.Replace(old, new)</c> on the text <paramref name="raw"/>: the text of the result, which must fit in a string.
     /// <para>
     /// A replacement no longer than the old value cannot grow the receiver. A longer one adds at most (new - old) chars per
     /// occurrence, and there are at most Length occurrences of a non-empty old value; that bound is linear arithmetic for
@@ -147,12 +148,12 @@ internal sealed partial class CfgSsaLowerer
     /// arithmetic, where Z3 would otherwise search for a long result.
     /// </para>
     /// </summary>
-    private void RequireReplacementFits(
-        string raw, string old, string newText, string replaced, string? receiver, string syntax, Location loc, string gamma, bool emitObligations)
+    private string LowerReplaceAll(string raw, string old, string newText, string? receiver, Location loc, string gamma, bool emitObligations)
     {
+        var replaced = $"(str.replace_all {raw} (str-text {old}) {newText})";
         var (lenRaw, lenOld, lenNew) = ($"(str.len {raw})", $"(str.len (str-text {old}))", $"(str.len {newText})");
         var grown = $"(+ {lenRaw} (* {lenRaw} (- {lenNew} {lenOld})))";
-        RequireStringWithinLimit($"(str.len {replaced})", syntax, loc, gamma, emitObligations,
+        RequireStringWithinLimit($"(str.len {replaced})", SourceText(loc, "Replace"), loc, gamma, emitObligations,
             $"(or (= {receiver} str-null) (= {old} str-null) (= {lenOld} 0) (<= {lenNew} {lenOld}) {StringLengthFits(grown)})");
         if (CanStateFactsAbout(replaced))
         {
@@ -161,7 +162,13 @@ internal sealed partial class CfgSsaLowerer
                 $"(=> (and (< 0 {lenOld}) (< {lenOld} {lenNew})) (<= (str.len {replaced}) {grown})))",
                 "StringAxiom", "a replacement grows its text by at most (new - old) chars per char", loc);
         }
+
+        return replaced;
     }
+
+    /// <summary>The source text at <paramref name="loc"/>, for an obligation's description; <paramref name="fallback"/> where there is none.</summary>
+    private static string SourceText(Location loc, string fallback) =>
+        loc.SourceTree is { } tree ? tree.GetText().ToString(loc.SourceSpan) : fallback;
 
     /// <summary>
     /// <c>left + right</c> on strings, and a string with any other value (which C# formats with its <c>ToString()</c>). Two
@@ -169,20 +176,20 @@ internal sealed partial class CfgSsaLowerer
     /// length is the string's plus at most the longest text that operand's <c>ToString()</c> can return
     /// (<see cref="MaxFormattedLength"/>). Either way the result must be at most 0x3FFFFFDF chars, unless
     /// <paramref name="checkLength"/> is false: the concatenation is an operand of another one, whose result is longer and is
-    /// checked instead (every operand of <c>a + b + c</c> is in the outer result).
+    /// checked instead (every operand of <c>a + b + c</c> is in the outer result). <paramref name="operation"/> is the <c>+</c> or
+    /// <c>+=</c>, whose operands bound the formatted text, or null where it is not known.
     /// </summary>
     private SmtTypedTerm LowerStringConcatenation(
         SmtTypedTerm left,
         SmtTypedTerm right,
-        IOperation? leftOp,
-        IOperation? rightOp,
+        IOperation? operation,
         string gamma,
         Location loc,
         bool emitObligations,
         bool checkLength = true)
     {
         var strType = _compilation.GetSpecialType(SpecialType.System_String);
-        var syntax = loc.SourceTree is { } tree ? tree.GetText().ToString(loc.SourceSpan) : "string concatenation";
+        var syntax = SourceText(loc, "string concatenation");
         if (left.Type.SpecialType == SpecialType.System_String && right.Type.SpecialType == SpecialType.System_String)
         {
             var text = $"(str.++ {TextOrEmptyIfNull(left.Term)} {TextOrEmptyIfNull(right.Term)})";
@@ -197,9 +204,15 @@ internal sealed partial class CfgSsaLowerer
         // One operand is a string (or null), the other is formatted by its ToString().
         var leftIsText = left.Type.SpecialType == SpecialType.System_String;
         var textOperand = leftIsText ? left : right;
+        var (leftOp, rightOp) = operation switch
+        {
+            IBinaryOperation b => (b.LeftOperand, b.RightOperand),
+            ICompoundAssignmentOperation c => (c.Target, c.Value),
+            _ => ((IOperation?)null, (IOperation?)null),
+        };
         var formattedOp = leftIsText ? rightOp : leftOp;
         var textLength = textOperand.Type.SpecialType == SpecialType.System_String ? $"(str.len {TextOrEmptyIfNull(textOperand.Term)})" : "0";
-        var formattedLength = $"ssa_{++_ssaCounter}_fmtlen";
+        var formattedLength = FormattableString.Invariant($"ssa_{++_ssaCounter}_fmtlen");
         _decls.Add($"(declare-const {formattedLength} Int)");
         var bound = MaxFormattedLength(formattedOp).ToString(System.Globalization.CultureInfo.InvariantCulture);
         AddAssertion($"(and (<= 0 {formattedLength}) (<= {formattedLength} {bound}))", "StringAxiom", "the text of a formatted operand is a string", loc);
@@ -224,7 +237,7 @@ internal sealed partial class CfgSsaLowerer
 
     /// <summary>
     /// The longest text the <c>ToString()</c> of the operand of a string concatenation can return, under the implicit conversions
-    /// C# adds (to <c>object</c>). A char is one code unit, a bool "False" at most; a <c>Guid</c>, <c>TimeSpan</c> or enum is
+    /// C# adds (to <see langword="object"/>). A char is one code unit, a bool "False" at most; a <c>Guid</c>, <c>TimeSpan</c> or enum is
     /// bounded by its format and names. Any other type (a type of the program, whose <c>ToString()</c> may return any string) is
     /// bounded only by the longest string.
     /// </summary>
@@ -281,7 +294,7 @@ internal sealed partial class CfgSsaLowerer
         var loc = bin.Syntax.GetLocation();
         if (IsStringConcatenation(bin.OperatorKind, bin.Type!, lhs, rhs))
         {
-            return LowerStringConcatenation(lhs, rhs, bin.LeftOperand, bin.RightOperand, gamma, loc, emitObligations,
+            return LowerStringConcatenation(lhs, rhs, bin, gamma, loc, emitObligations,
                 checkLength: !IsOperandOfStringConcatenation(bin));
         }
 
@@ -299,7 +312,7 @@ internal sealed partial class CfgSsaLowerer
         var loc = ca.Syntax.GetLocation();
         if (IsStringConcatenation(ca.OperatorKind, ca.Type!, current, value))
         {
-            return LowerStringConcatenation(current, value, ca.Target, ca.Value, gamma, loc, emitObligations);
+            return LowerStringConcatenation(current, value, ca, gamma, loc, emitObligations);
         }
 
         return LowerBinaryOperator(ca.OperatorKind, current, value, ca.Type!, gamma, loc, emitObligations, checkOverflow: checkOverflow);

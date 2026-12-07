@@ -1,3 +1,5 @@
+using System;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
@@ -33,29 +35,29 @@ public class SizeLimitTests
         """;
 
     private static async Task<Diagnostic[]> Analyze(string body) =>
-        (await AnalyzerTestHarness.AnalyzeAsync(Wrap(body), new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer())).ToArray();
+        (await AnalyzerTestHarness.AnalyzeAsync(Wrap(body), new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer()).ConfigureAwait(false)).ToArray();
 
-    private static string Show(Diagnostic[] diags) => string.Join("\n", diags.Select(d => d.Id + ": " + d.GetMessage()));
+    private static string Show(Diagnostic[] diags) => string.Join('\n', diags.Select(d => d.Id + ": " + d.GetMessage(CultureInfo.InvariantCulture)));
 
     private static async Task Proved(string body)
     {
-        var diags = await Analyze(body);
+        var diags = await Analyze(body).ConfigureAwait(false);
         Assert.False(diags.Any(d => d.Id is "AD0001" or "VER104" or "VER106" || d.Severity == DiagnosticSeverity.Error), Show(diags));
     }
 
     private static async Task Refuted(string body, string limit)
     {
-        var diags = await Analyze(body);
+        var diags = await Analyze(body).ConfigureAwait(false);
         Assert.DoesNotContain(diags, d => d.Id is "AD0001" or "VER104" or "VER101" or "VER006");
-        Assert.True(diags.Any(d => d.Id == "VER102" && d.GetMessage().Contains(limit, System.StringComparison.Ordinal)), Show(diags));
+        Assert.True(diags.Any(d => string.Equals(d.Id, "VER102", StringComparison.Ordinal) && d.GetMessage(CultureInfo.InvariantCulture).Contains(limit, StringComparison.Ordinal)), Show(diags));
     }
 
     private static async Task Rejected(string body, string limit)
     {
-        var diags = await Analyze(body);
+        var diags = await Analyze(body).ConfigureAwait(false);
         Assert.DoesNotContain(diags, d => d.Id is "AD0001" or "VER104" or "VER101" or "VER006");
         Assert.True(
-            diags.Any(d => d.Id is "VER102" or "VER103" && d.Severity == DiagnosticSeverity.Error && d.GetMessage().Contains(limit, System.StringComparison.Ordinal)),
+            diags.Any(d => d.Id is "VER102" or "VER103" && d.Severity == DiagnosticSeverity.Error && d.GetMessage(CultureInfo.InvariantCulture).Contains(limit, StringComparison.Ordinal)),
             Show(diags));
     }
 
@@ -198,8 +200,8 @@ public class SizeLimitTests
             }
             """;
         await Proved(body);
-        var diags = await Analyze(body.Replace("Spec.Ensures<bool>(r => r,", "Spec.Ensures<bool>(r => !r,", System.StringComparison.Ordinal));
-        Assert.True(diags.Any(d => d.Id == "VER102"), "The wrong claim must be refuted, not proved from contradicting premises:\n" + Show(diags));
+        var diags = await Analyze(body.Replace("Spec.Ensures<bool>(r => r,", "Spec.Ensures<bool>(r => !r,", StringComparison.Ordinal));
+        Assert.True(diags.Any(d => string.Equals(d.Id, "VER102", StringComparison.Ordinal)), "The wrong claim must be refuted, not proved from contradicting premises:\n" + Show(diags));
     }
 
     // ---- ImmutableArray: backed by a T[], so at most Array.MaxLength items ----

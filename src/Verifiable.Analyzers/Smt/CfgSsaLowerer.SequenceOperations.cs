@@ -157,7 +157,7 @@ internal sealed partial class CfgSsaLowerer
                     throw new ContractLoweringException($"{what} is not modelled: the items must be an ImmutableArray or ImmutableList of the same item type.");
                 }
 
-                RequireImmutableArrayFits(isImmArr, $"(+ {count} (seq_count_{otherId} {other.Term}))", inv.Syntax.ToString(), loc, gamma, emit);
+                RequireImmutableArrayFits(isImmArr, FormattableString.Invariant($"(+ {count} (seq_count_{otherId} {other.Term}))"), inv.Syntax.ToString(), loc, gamma, emit);
                 var otherElems = $"(seq_elems_{otherId} {other.Term})";
                 var k = $"__ver_cat_{++_quantifierCounter}";
                 var catElems = $"(lambda (({k} Int)) (ite (< {k} {count}) (select {elems} {k}) (select {otherElems} (- {k} {count}))))";
