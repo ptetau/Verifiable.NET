@@ -443,7 +443,7 @@ internal sealed partial class CfgSsaLowerer
             entryEnv.Vars[p] = pTerm;
             _entryParamVars[p] = pTerm;
             var pLoc = p.Locations.FirstOrDefault() ?? methodLoc;
-            EmitTypeAssumptions(pTerm, pLoc);
+            EmitParameterAssumptions(p, pTerm, pLoc);
             if (!_nonDefaultImmutableArrays &&
                 VerifiableSymbolHelpers.IsNonDefaultParameter(p, globalNonDefault: false) &&
                 _types.TryGetSequenceInfo(p.Type, out _, out var pSeqId, out _, out var pIsImmArr) &&
@@ -3549,15 +3549,15 @@ internal sealed partial class CfgSsaLowerer
         string nullTerm;
         if (valueType is ITypeParameterSymbol typeParameter && _types.Resolve(typeParameter) is ITypeParameterSymbol)
         {
-            // A value of a type parameter whose type argument may be nullable (`T : Shape?`) may be null whatever C#'s
-            // analysis says (#268). One whose declaration says it is not (`T : Shape`) is given only non-nullable type
-            // arguments (CheckTypeArgumentsNotNullable), and values that are not null for them, unless the code can give
-            // null here (`T t = default!;`).
-            if (ChecksThrowingOperations(emitObligations) &&
-                (!TypeParameterIsNonNullable(typeParameter) || instance is null || MayGiveNull(instance.Syntax.GetLocation(), instance.SemanticModel)))
+            // A value of a type parameter is not taken as not null on what C#'s analysis says of it (#268): the goal is
+            // always set. It holds of the method's own parameters where their type argument is not nullable (the premises
+            // of WithTypeParameterPremises: every caller proves it), and of the values the model knows are not null: what
+            // a verified method returns, a field, an element (AssumeTypeParameterValueNotNull). Not of a value an oblivious
+            // member gives (CheckNotForgedByObliviousDeclaration refuses that), or of `default!`.
+            if (ChecksThrowingOperations(emitObligations))
             {
                 EmitSafetyObligation("Precondition", $"Receiver must be non-null for '{at}'", at.GetLocation(), gamma,
-                    $"(not {TypeParameterReceiverNullTest(recv, typeParameter, at)})", $"{what} '{at}' throws when the receiver is null.");
+                    WithTypeParameterPremises($"(not {TypeParameterReceiverNullTest(recv, typeParameter, at)})"), $"{what} '{at}' throws when the receiver is null.");
             }
 
             return;
@@ -3578,8 +3578,10 @@ internal sealed partial class CfgSsaLowerer
 
         if (ChecksThrowingOperations(emitObligations))
         {
+            // A value of a type parameter converted to its constraint (`Shape s = x`) is null where the value is: the
+            // premises on the method's own parameters of a type parameter hold here too.
             EmitSafetyObligation("Precondition", $"Receiver must be non-null for '{at}'", at.GetLocation(), gamma,
-                $"(not (= {recv.Term} {nullTerm}))", $"{what} '{at}' throws when the receiver is null.");
+                WithTypeParameterPremises($"(not (= {recv.Term} {nullTerm}))"), $"{what} '{at}' throws when the receiver is null.");
         }
     }
 
@@ -4988,6 +4990,14 @@ internal sealed partial class CfgSsaLowerer
             if (resultFromTypeParameter) _withoutTypeRules--;
         }
 
+        // A verified method declared, with annotations, to return a non-nullable type parameter proved its return is not
+        // null where that type parameter's type argument is not nullable (VerifyNonNullReturn, #268).
+        if ((method.ReducedFrom ?? method).OriginalDefinition.ReturnType is ITypeParameterSymbol { NullableAnnotation: NullableAnnotation.NotAnnotated } &&
+            VerifiableSymbolHelpers.GetScope(method) == VerificationScope.Verifiable)
+        {
+            AssumeTypeParameterValueNotNull("true", retTerm);
+        }
+
         if (!_nonDefaultImmutableArrays &&
             VerifiableSymbolHelpers.IsNonDefaultReturn(method, globalNonDefault: false) &&
             _types.TryGetSequenceInfo(retTerm.Type, out _, out var retSeqId, out _, out var retIsImmArr) &&
@@ -5239,6 +5249,24 @@ internal sealed partial class CfgSsaLowerer
     private readonly HashSet<ITypeSymbol> _assumptionsInProgress = new(SymbolEqualityComparer.Default);
     private int _assumptionDepth;
     private const int MaxAssumptionDepth = 16;
+
+    /// <summary>
+    /// The rules of a parameter's type, assumed of it on entry. An <c>[AllowNull]</c> parameter may be null whatever its type
+    /// says (its callers need not prove it is not), so that is not assumed of it (ng45).
+    /// </summary>
+    private void EmitParameterAssumptions(IParameterSymbol parameter, SmtTypedTerm value, Location loc)
+    {
+        var allowsNull = AllowsNull(parameter);
+        if (allowsNull) _withoutNonNullAnnotations++;
+        try
+        {
+            EmitTypeAssumptions(value, loc);
+        }
+        finally
+        {
+            if (allowsNull) _withoutNonNullAnnotations--;
+        }
+    }
 
     private void EmitTypeAssumptions(SmtTypedTerm value, Location loc)
     {
@@ -5559,6 +5587,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 var fieldTerm = new SmtTypedTerm($"({f.AccessorName} {value.Term})", f.Type);
                 EmitTypeAssumptions(fieldTerm, loc);
+                AssumeTypeParameterValueNotNull("true", fieldTerm);
                 if (f.IsNonDefault && !_nonDefaultImmutableArrays &&
                     _types.TryGetSequenceInfo(f.Type, out _, out var fSeqId, out _, out var fIsImmArr) &&
                     fIsImmArr)
@@ -5669,6 +5698,8 @@ internal sealed partial class CfgSsaLowerer
         {
             AddAssertion($"(=> {guardCond} (not (= {element.Term} {elementNull})))", "NonNullReference", $"{element.Type.Name} is not null", loc);
         }
+
+        AssumeTypeParameterValueNotNull(guardCond, element);
 
         EmitCollectionElementAssumptions(guardCond, element, loc);
         if (_types.TryGetSequenceInfo(element.Type, out _, out var elSeqId, out var elElemType, out var elIsImmArr))

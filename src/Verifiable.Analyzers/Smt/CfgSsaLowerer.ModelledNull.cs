@@ -221,15 +221,59 @@ internal sealed partial class CfgSsaLowerer
         var premises = new List<string>();
         foreach (var entry in _entryParamVars)
         {
-            if (entry.Key is IParameterSymbol { RefKind: RefKind.None or RefKind.In, Type: ITypeParameterSymbol { NullableAnnotation: NullableAnnotation.NotAnnotated } typeParameter } &&
+            // An [AllowNull] parameter may be null whatever its type says: its callers need not prove it is not (ng45).
+            if (entry.Key is IParameterSymbol { RefKind: RefKind.None or RefKind.In, Type: ITypeParameterSymbol { NullableAnnotation: NullableAnnotation.NotAnnotated } typeParameter } parameter &&
+                !AllowsNull(parameter) &&
                 _types.Resolve(typeParameter) is ITypeParameterSymbol { HasValueTypeConstraint: false, HasUnmanagedTypeConstraint: false })
             {
                 premises.Add($"(=> {TypeParameterNonNullableFact(typeParameter)} (not {TypeParameterNullTest(entry.Value, typeParameter)}))");
             }
         }
 
+        premises.AddRange(_typeParameterValuePremises);
         return premises.Count == 0 ? goal : $"(=> (and true {string.Join(" ", premises)}) {goal})";
     }
+
+    /// <summary>
+    /// The premises of <see cref="WithTypeParameterPremises"/> on values of a type parameter the model knows are not null
+    /// where its type argument is not (<see cref="AssumeTypeParameterValueNotNull"/>), by the condition they hold under.
+    /// </summary>
+    private readonly List<string> _typeParameterValuePremises = [];
+    private readonly HashSet<string> _typeParameterValuePremiseSet = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// A value of a type parameter that verified, annotated code proved not null where that type parameter's type argument
+    /// is not nullable: what a verified method declared to return a non-nullable <c>T</c> returns (its return goal), a
+    /// field of a record or class (every store is a goal), an element of a collection that came in with its type's rules
+    /// (every element added is a goal). Like the method's own parameters, it is a premise of the non-null goals only, not
+    /// a fact: a string given for the type parameter is not checked where it is handed over (#268). A value C#'s analysis
+    /// alone says is not null is not one of these.
+    /// </summary>
+    private void AssumeTypeParameterValueNotNull(string guard, SmtTypedTerm value)
+    {
+        if (value.Type is not ITypeParameterSymbol { NullableAnnotation: NullableAnnotation.NotAnnotated } typeParameter ||
+            _types.Resolve(typeParameter) is not ITypeParameterSymbol { HasValueTypeConstraint: false, HasUnmanagedTypeConstraint: false })
+        {
+            return;
+        }
+
+        // Nothing is assumed of the object a constructor builds, of a value a loop changes, or inside a quantifier.
+        if (_withoutTypeRules > 0 || _withoutNonNullAnnotations > 0 || _inSpecQuantifierDepth > 0)
+        {
+            return;
+        }
+
+        var premise = $"(=> {TypeParameterNonNullableFact(typeParameter)} (not {TypeParameterNullTest(value, typeParameter)}))";
+        premise = string.Equals(guard, "true", StringComparison.Ordinal) ? premise : $"(=> {guard} {premise})";
+        if (_typeParameterValuePremiseSet.Add(premise))
+        {
+            _typeParameterValuePremises.Add(premise);
+        }
+    }
+
+    /// <summary>Whether <paramref name="parameter"/> is <c>[AllowNull]</c>: its value may be null whatever its type says.</summary>
+    private static bool AllowsNull(IParameterSymbol parameter) =>
+        parameter.GetAttributes().Any(a => a.AttributeClass is { Name: "AllowNullAttribute", ContainingNamespace: { Name: "CodeAnalysis", ContainingNamespace.Name: "Diagnostics" } });
 
     private string? NonNullGoalCore(SmtTypedTerm value, ITypeSymbol destination, Func<bool> mayGiveNull, bool producerOnly)
     {
@@ -253,20 +297,33 @@ internal sealed partial class CfgSsaLowerer
             return IsBuiltCollection(value) ? null : $"(not (= {value.Term} {GetOrDeclareNullRefTerm(value.Type)}))";
         }
 
-        if (value.Type.TypeKind == TypeKind.Delegate || !MayBeNullForEveryTypeArgument(value, destination) && !mayGiveNull())
+        if (value.Type.TypeKind == TypeKind.Delegate)
         {
             return null;
         }
 
         if (value.Type is not ITypeParameterSymbol typeParameter)
         {
-            return $"(not (= {value.Term} {GetOrDeclareNullRefTerm(value.Type)}))";
+            return mayGiveNull() ? $"(not (= {value.Term} {GetOrDeclareNullRefTerm(value.Type)}))" : null;
         }
 
+        return TypeParameterValueNonNullGoal(value, typeParameter, destination, mayGiveNull);
+    }
+
+    /// <summary>
+    /// <see cref="NonNullGoalCore"/> for a value of a type parameter. Where the model decides its null test (the type
+    /// parameter is open, or its type argument is a value type, a record or a class), the goal is set always, not only where
+    /// C#'s analysis says the value may be null (#268): that analysis takes as not null what an oblivious member gives.
+    /// </summary>
+    private string? TypeParameterValueNonNullGoal(SmtTypedTerm value, ITypeParameterSymbol typeParameter, ITypeSymbol destination, Func<bool> mayGiveNull)
+    {
         var resolved = _types.Resolve(typeParameter);
-        return resolved is ITypeParameterSymbol || resolved.IsValueType || _types.TryGetNullTerm(resolved, out _)
-            ? TypeParameterNonNullGoal(value, typeParameter, destination)
-            : $"(not (= {value.Term} {GetOrDeclareNullRefTerm(resolved)}))";
+        if (resolved is ITypeParameterSymbol || resolved.IsValueType || _types.TryGetNullTerm(resolved, out _))
+        {
+            return TypeParameterNonNullGoal(value, typeParameter, destination);
+        }
+
+        return MayBeNullForEveryTypeArgument(value, destination) || mayGiveNull() ? $"(not (= {value.Term} {GetOrDeclareNullRefTerm(resolved)}))" : null;
     }
 
     /// <summary>

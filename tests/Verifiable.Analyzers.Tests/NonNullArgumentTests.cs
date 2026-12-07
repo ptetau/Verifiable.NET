@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Verifiable.Analyzers.Smt;
 using Xunit;
 
@@ -389,6 +390,103 @@ public class NonNullArgumentTests
         AssertRefused(diags, ["Generic.Silenced"]);
         AssertRefused(diags, ["Generic.Receiver", "Generic.Defaulted"], "throws when the receiver is null");
         AssertProved(diags, ["App.Given", "App.Converted", "App.Tested", "App.Counted", "App.Unconstrained", "App.NullString", "Generic.Seven", "Generic.Passes", "Generic.FirstSeven", "Generic.Converts", "Generic.Tests", "Generic.TestedReceiver", "Generic.Count", "Generic.UpcastRead", "Held.F"]);
+    }
+
+    private static void AssertForgedByObliviousCode(ImmutableArray<Diagnostic> diags, IEnumerable<string> methods)
+    {
+        foreach (var method in methods)
+        {
+            Assert.True(diags.Any(d => d.Severity == DiagnosticSeverity.Error && d.GetMessage(CultureInfo.InvariantCulture).Contains(method, StringComparison.Ordinal) &&
+                    d.GetMessage(CultureInfo.InvariantCulture).Contains("is declared where nullable annotations are off", StringComparison.Ordinal)),
+                $"{method} was not refused:\n{Show(diags)}");
+        }
+    }
+
+    /// <summary>
+    /// ng40, ng45: a value of a type parameter is not taken as not null on what C#'s analysis says of it. A generic member
+    /// declared under <c>#nullable disable</c>, used with a type argument that is not nullable, gives what C# calls a
+    /// non-null <c>T</c> (or a list of them), though it returns null; its use is refused, as a receiver, converted to its
+    /// constraint, as an element, as a return, and with a concrete type argument. An <c>[AllowNull]</c> parameter may be
+    /// null in the method that has one, and may be given null. Each refused method threw NullReferenceException and was
+    /// proved before. What a verified method returns, an element of a list of <c>T</c> and a field of a record of
+    /// <c>T</c> are still known not to be null.
+    /// </summary>
+    [Fact]
+    public async Task ATypeParameterValue_IsNotNullOnlyWhereTheModelKnowsIt()
+    {
+        var diags = await Analyze("""
+                public static int Concrete() { Spec.Ensures<int>(r => r == 7, "x"); var xs = Old.List<Shape>(); return xs.Count > 0 ? xs[0].Seven() : 7; }
+                public static int AllowedShape([System.Diagnostics.CodeAnalysis.AllowNull] Shape s) { Spec.Ensures<int>(r => r == 7, "x"); return s.Seven(); }
+                public static int GivesNull() { Spec.Ensures<int>(r => r == 0, "x"); return Gen.AllowedTested<Shape>(null); }
+            """, """
+                [Verifiable] public record Shape(int Size) { public int Seven() => 7; }
+                [Verifiable] public sealed record TBox<T>(T Value) where T : Shape;
+                #nullable disable
+                [Verifiable] public static class Old
+                {
+                    public static T Get<T>() where T : Shape => default;
+                    public static ImmutableList<T> List<T>() where T : Shape => ImmutableList<T>.Empty.Add(default);
+                }
+                #nullable enable
+                [Verifiable] public static class Gen
+                {
+                    public static int Received<T>() where T : Shape { Spec.Ensures<int>(r => r == 7, "x"); T t = Old.Get<T>(); return t.Seven(); }
+                    public static int Upcast<T>() where T : Shape { Spec.Ensures<int>(r => r == 7, "x"); Shape s = Old.Get<T>(); return s.Seven(); }
+                    public static int Element<T>() where T : Shape { Spec.Ensures<int>(r => r == 7, "x"); var xs = Old.List<T>(); return xs.Count > 0 ? xs[0].Seven() : 7; }
+                    public static T Passed<T>() where T : Shape => Old.Get<T>();
+                    public static int Allowed<T>([System.Diagnostics.CodeAnalysis.AllowNull] T x) where T : Shape { Spec.Ensures<int>(r => r == 7, "x"); return x.Seven(); }
+                    public static int AllowedTested<T>([System.Diagnostics.CodeAnalysis.AllowNull] T x) where T : Shape { Spec.Ensures<int>(r => r == 7 || r == 0, "x"); return x is null ? 0 : x.Seven(); }
+                    public static T Same<T>(T x) where T : Shape { if (x.Size > 100) { return x; } return x; }
+                    public static int Returned<T>(T x) where T : Shape { Spec.Ensures<int>(r => r == 7, "x"); return Same(x).Seven(); }
+                    public static int OwnElement<T>(ImmutableList<T> xs) where T : Shape { Spec.Ensures<int>(r => r == 7, "x"); return xs.Count > 0 ? xs[0].Seven() : 7; }
+                    public static int Field<T>(TBox<T> b) where T : Shape { Spec.Ensures<int>(r => r == 7, "x"); return b.Value.Seven(); }
+                    public static int Copied<T>(T x) where T : Shape { Spec.Ensures<int>(r => r == 7, "x"); T y = x; Shape s = y; return s.Seven(); }
+                }
+                """);
+        AssertForgedByObliviousCode(diags, ["Gen.Received", "Gen.Upcast", "Gen.Element", "Gen.Passed", "App.Concrete"]);
+        AssertRefused(diags, ["Gen.Allowed", "App.AllowedShape"], "throws when the receiver is null");
+        AssertProved(diags, ["Gen.AllowedTested", "App.GivesNull", "Gen.Same", "Gen.Returned", "Gen.OwnElement", "Gen.Field", "Gen.Copied"]);
+    }
+
+    /// <summary>
+    /// ng46: the same with the generic member in another assembly built without nullable annotations, from its metadata
+    /// and from its source.
+    /// </summary>
+    [Theory]
+    [InlineData("metadata")]
+    [InlineData("source")]
+    public async Task AGenericMemberOfAnObliviousAssembly_GivesNoNotNullValue(string setup)
+    {
+        const string library = """
+            using System.Collections.Immutable;
+            using Verifiable.Contracts;
+            namespace OL;
+            [Verifiable] public record OShape(int Size) { public int Seven() => 7; }
+            [Verifiable] public static class Obl
+            {
+                public static T Get<T>() where T : OShape => default;
+                public static ImmutableList<T> List<T>() where T : OShape => ImmutableList<T>.Empty.Add(default);
+            }
+            """;
+        const string caller = """
+            using Verifiable.Contracts;
+            using OL;
+            [Verifiable] public static class App
+            {
+                public static int Received<T>() where T : OShape { Spec.Ensures<int>(r => r == 7, "x"); T t = Obl.Get<T>(); return t.Seven(); }
+                public static int Upcast<T>() where T : OShape { Spec.Ensures<int>(r => r == 7, "x"); OShape s = Obl.Get<T>(); return s.Seven(); }
+                public static int Element<T>() where T : OShape { Spec.Ensures<int>(r => r == 7, "x"); var xs = Obl.List<T>(); return xs.Count > 0 ? xs[0].Seven() : 7; }
+                public static int Concrete() { Spec.Ensures<int>(r => r == 7, "x"); return Obl.Get<OShape>().Seven(); }
+                public static int Own<T>(T x) where T : OShape { Spec.Ensures<int>(r => r == 7, "x"); return x.Seven(); }
+            }
+            """;
+        Func<CSharpCompilationOptions, CSharpCompilationOptions> oblivious = o => o.WithNullableContextOptions(NullableContextOptions.Disable);
+        var reference = string.Equals(setup, "source", StringComparison.Ordinal)
+            ? AnalyzerTestHarness.CompileLibrarySourceReference(library, "OblLib", configure: oblivious)
+            : AnalyzerTestHarness.CompileLibraryReference(library, "OblLib", buildProperties: null, generators: null, configure: oblivious);
+        var diags = await AnalyzerTestHarness.AnalyzeWithReferencesAsync(caller, [reference], buildProperties: null, extraGenerators: null, Analyzers());
+        AssertForgedByObliviousCode(diags, ["App.Received", "App.Upcast", "App.Element", "App.Concrete"]);
+        AssertProved(diags, ["App.Own"]);
     }
 
     /// <summary>

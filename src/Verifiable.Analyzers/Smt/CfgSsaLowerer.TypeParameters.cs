@@ -156,7 +156,112 @@ internal sealed partial class CfgSsaLowerer
         }
 
         CheckTypeNotNullable(member.ContainingType, 0);
+        CheckNotForgedByObliviousDeclaration(member);
     }
+
+    /// <summary>
+    /// A member declared where nullable annotations are off (<c>#nullable disable</c>, or an assembly built without them)
+    /// says nothing of null: <c>T Get&lt;T&gt;() =&gt; default</c>. Used with a type argument that is not nullable
+    /// (<c>Get&lt;Shape&gt;()</c>, or <c>Get&lt;T&gt;()</c> in annotated code), C# fills the oblivious <c>T</c> of its
+    /// declaration in with the type argument and its annotation, not null, although nothing checked that (ng40, ng46). So
+    /// code here would take as not null what such a member gives: its result, an element of it (an
+    /// <c>ImmutableList&lt;T&gt;</c>), a value it stores through <see langword="out"/> or <see langword="ref"/>, or one it
+    /// hands to a lambda. Such a use is refused, for every kind of member, wherever an oblivious type parameter of its
+    /// declaration is filled in with a type that is not nullable (#268). A string is left out: its null is checked where
+    /// it is used.
+    /// </summary>
+    private static void CheckNotForgedByObliviousDeclaration(ISymbol member)
+    {
+        // A member the compiler makes (a record's `<Clone>$` for `with`) has no annotations of its own; what is read from
+        // its result is checked where it is read.
+        if (member.IsImplicitlyDeclared)
+        {
+            return;
+        }
+
+        switch (member)
+        {
+            case IMethodSymbol method when method.OriginalDefinition is { } declared:
+                ThrowIfForged(member, declared.ReturnType, method.ReturnType, 0);
+                for (var i = 0; i < method.Parameters.Length && i < declared.Parameters.Length; i++)
+                {
+                    // An argument given by value goes into the member, which may take null; only one that comes back, or
+                    // a lambda the member calls, brings a value out of it.
+                    var parameter = method.Parameters[i];
+                    if (parameter.RefKind != RefKind.None || MentionsDelegate(parameter.Type, 0))
+                    {
+                        ThrowIfForged(member, declared.Parameters[i].Type, parameter.Type, 0);
+                    }
+                }
+
+                break;
+            case IPropertySymbol property:
+                ThrowIfForged(member, property.OriginalDefinition.Type, property.Type, 0);
+                break;
+            case IFieldSymbol field:
+                ThrowIfForged(member, field.OriginalDefinition.Type, field.Type, 0);
+                break;
+        }
+    }
+
+    private static bool MentionsDelegate(ITypeSymbol type, int depth)
+    {
+        if (depth > 8)
+        {
+            return false;
+        }
+
+        return type switch
+        {
+            { TypeKind: TypeKind.Delegate } => true,
+            IArrayTypeSymbol array => MentionsDelegate(array.ElementType, depth + 1),
+            INamedTypeSymbol named => named.TypeArguments.Any(argument => MentionsDelegate(argument, depth + 1)),
+            _ => false,
+        };
+    }
+
+    /// <summary>
+    /// Refuses the use of <paramref name="member"/> where its declared type <paramref name="declared"/> has an oblivious type
+    /// parameter that <paramref name="used"/>, the type as used here, fills in with a type that is not nullable.
+    /// </summary>
+    private static void ThrowIfForged(ISymbol member, ITypeSymbol declared, ITypeSymbol used, int depth)
+    {
+        if (depth > 8)
+        {
+            return;
+        }
+
+        if (declared is ITypeParameterSymbol { NullableAnnotation: NullableAnnotation.None } oblivious)
+        {
+            if (IsForgedNotNull(used))
+            {
+                throw new ContractLoweringException(
+                    $"'{member.ContainingType?.Name}.{member.Name}' is declared where nullable annotations are off, so the " +
+                    $"'{oblivious.Name}' it gives may be null whatever its type says, but here it is a " +
+                    $"'{used.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}', which this code takes as not null. " +
+                    "Declare it with nullable annotations on (#nullable enable), or give it a nullable type argument.");
+            }
+
+            return;
+        }
+
+        if (declared is IArrayTypeSymbol declaredArray && used is IArrayTypeSymbol usedArray)
+        {
+            ThrowIfForged(member, declaredArray.ElementType, usedArray.ElementType, depth + 1);
+        }
+        else if (declared is INamedTypeSymbol declaredNamed && used is INamedTypeSymbol usedNamed && declaredNamed.TypeArguments.Length == usedNamed.TypeArguments.Length)
+        {
+            for (var i = 0; i < declaredNamed.TypeArguments.Length; i++)
+            {
+                ThrowIfForged(member, declaredNamed.TypeArguments[i], usedNamed.TypeArguments[i], depth + 1);
+            }
+        }
+    }
+
+    /// <summary>Whether code takes a value of <paramref name="type"/> as not null: a reference type, or a type parameter that may be one, not annotated nullable (a string is checked where it is used).</summary>
+    private static bool IsForgedNotNull(ITypeSymbol type) =>
+        type.NullableAnnotation == NullableAnnotation.NotAnnotated && type.SpecialType != SpecialType.System_String && !type.IsValueType &&
+        type is not ITypeParameterSymbol { HasValueTypeConstraint: true } and not ITypeParameterSymbol { HasUnmanagedTypeConstraint: true };
 
     /// <summary>The member <paramref name="op"/> binds, if any: a call's, an operator's, a conversion's, a member reference's.</summary>
     private static ISymbol? BoundMember(IOperation op) => op switch
@@ -263,9 +368,8 @@ internal sealed partial class CfgSsaLowerer
     /// A value of an open type parameter converted to a class, record or collection type (<c>Shape s = x</c>, with
     /// <c>x</c> a <c>T</c> and <c>T : Shape</c>). The open type's values are terms of a sort of their own, so the converted
     /// value is a function of the value (the same value gives the same one), which is null exactly where the value is (#268).
-    /// A conversion to another type that is not modelled the same way is refused. Where the type parameter's values are
-    /// not null and the code gives no null here, the converted value is taken as not null, as a member read on the value
-    /// itself is (<see cref="CheckReceiverNotNull"/>).
+    /// A conversion to another type that is not modelled the same way is refused. The converted value is not taken as not
+    /// null: where it is used, that is a goal, which holds where the value is known not to be (<see cref="CheckReceiverNotNull"/>).
     /// </summary>
     private bool TryLowerTypeParameterUpcast(IConversionOperation conv, SmtTypedTerm inner, ITypeSymbol target, out SmtTypedTerm result)
     {
@@ -308,12 +412,6 @@ internal sealed partial class CfgSsaLowerer
         result = new SmtTypedTerm($"({function} {inner.Term})", target);
         AddAssertion($"(= (= {result.Term} {targetNull}) {TypeParameterNullTest(inner, open)})", "TypeParameterValue",
             $"the '{Shown(target)}' a '{open.Name}' converts to is null where the value is", loc);
-        if (TypeParameterIsNonNullable(open) && inner.Type.NullableAnnotation != NullableAnnotation.Annotated &&
-            !MayGiveNull(conv.Operand.Syntax.GetLocation(), conv.SemanticModel))
-        {
-            _knownNonNullTerms.Add(result.Term);
-        }
-
         return true;
     }
 
