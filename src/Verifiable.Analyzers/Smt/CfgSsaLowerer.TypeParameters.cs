@@ -133,21 +133,18 @@ internal sealed partial class CfgSsaLowerer
     }
 
     /// <summary>
-    /// At a use of generic code (a call, a construction, a property read, a method group), each type parameter whose
-    /// declaration says its values are not null (<see cref="IsNonNullableTypeParameter"/>) must get a type argument that is
-    /// not nullable, or oblivious: the code is proved as if its values are not null (#268). It is checked here, in the
-    /// caller's build, since code of another assembly cannot check its callers.
+    /// Generic code is proved as if the values of each type parameter whose declaration says they are not null
+    /// (<see cref="IsNonNullableTypeParameter"/>) are not null, so no type argument that is nullable, or oblivious, may be
+    /// given for one (#268). It is checked here, in the code that gives it, since code of another assembly cannot check its
+    /// users, and on two sides so that no kind of operation is missed: every member an operation binds (a method, an
+    /// operator, a conversion, a constructor, a property, an indexer, a field, an event: its own type arguments and its
+    /// containing types'), and the type of every value the code makes or reads, with the types it is built of. A value of
+    /// <c>Holder&lt;Shape?&gt;</c> cannot enter verified code, whichever member of it is used.
     /// </summary>
     private void CheckTypeArgumentsNotNullable(IOperation op)
     {
-        ISymbol? member = op switch
-        {
-            IInvocationOperation invocation => invocation.TargetMethod,
-            IObjectCreationOperation creation => creation.Constructor,
-            IPropertyReferenceOperation property => property.Property,
-            IMethodReferenceOperation reference => reference.Method,
-            _ => null,
-        };
+        CheckTypeNotNullable(op.Type, 0);
+        var member = BoundMember(op);
         if (member is null)
         {
             return;
@@ -155,16 +152,59 @@ internal sealed partial class CfgSsaLowerer
 
         if (member is IMethodSymbol { IsGenericMethod: true } method)
         {
-            CheckEachTypeArgumentNotNullable(member, method.OriginalDefinition.TypeParameters, method.TypeArguments);
+            CheckEachTypeArgumentNotNullable($"{member.ContainingType?.Name}.{member.Name}", method.OriginalDefinition.TypeParameters, method.TypeArguments);
         }
 
-        for (var type = member.ContainingType; type is not null; type = type.ContainingType)
+        CheckTypeNotNullable(member.ContainingType, 0);
+    }
+
+    /// <summary>The member <paramref name="op"/> binds, if any: a call's, an operator's, a conversion's, a member reference's.</summary>
+    private static ISymbol? BoundMember(IOperation op) => op switch
+    {
+        IInvocationOperation invocation => invocation.TargetMethod,
+        IObjectCreationOperation creation => creation.Constructor,
+        IMemberReferenceOperation reference => reference.Member,
+        IBinaryOperation binary => binary.OperatorMethod,
+        IUnaryOperation unary => unary.OperatorMethod,
+        IConversionOperation conversion => conversion.OperatorMethod,
+        IIncrementOrDecrementOperation increment => increment.OperatorMethod,
+        ICompoundAssignmentOperation compound => compound.OperatorMethod,
+        _ => null,
+    };
+
+    /// <summary>
+    /// Refuses <paramref name="type"/> where it, a type it is nested in, or a type it is built of (a type argument, an array's
+    /// element type) gives a nullable or oblivious type argument for a type parameter whose values are not null.
+    /// </summary>
+    private void CheckTypeNotNullable(ITypeSymbol? type, int depth)
+    {
+        if (depth > 8)
         {
-            CheckEachTypeArgumentNotNullable(member, type.OriginalDefinition.TypeParameters, type.TypeArguments);
+            return;
+        }
+
+        if (type is IArrayTypeSymbol array)
+        {
+            CheckTypeNotNullable(array.ElementType, depth + 1);
+            return;
+        }
+
+        for (var named = type as INamedTypeSymbol; named is not null; named = named.ContainingType)
+        {
+            if (!named.IsGenericType)
+            {
+                continue;
+            }
+
+            CheckEachTypeArgumentNotNullable(named.OriginalDefinition.Name, named.OriginalDefinition.TypeParameters, named.TypeArguments);
+            foreach (var argument in named.TypeArguments)
+            {
+                CheckTypeNotNullable(_types.Resolve(argument), depth + 1);
+            }
         }
     }
 
-    private void CheckEachTypeArgumentNotNullable(ISymbol member, IReadOnlyList<ITypeParameterSymbol> parameters, IReadOnlyList<ITypeSymbol> arguments)
+    private void CheckEachTypeArgumentNotNullable(string owner, IReadOnlyList<ITypeParameterSymbol> parameters, IReadOnlyList<ITypeSymbol> arguments)
     {
         for (var i = 0; i < parameters.Count && i < arguments.Count; i++)
         {
@@ -176,7 +216,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 throw new ContractLoweringException(
                     $"'{argument.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}' may be null, but it is given for the type parameter " +
-                    $"'{parameters[i].Name}' of '{member.ContainingType?.Name}.{member.Name}', whose constraint says its values are not null, and that code is proved as if they are not. " +
+                    $"'{parameters[i].Name}' of '{owner}', whose constraint says its values are not null, and that code is proved as if they are not. " +
                     "Give a type argument that is not nullable.");
             }
         }
@@ -223,10 +263,13 @@ internal sealed partial class CfgSsaLowerer
     /// A value of an open type parameter converted to a class, record or collection type (<c>Shape s = x</c>, with
     /// <c>x</c> a <c>T</c> and <c>T : Shape</c>). The open type's values are terms of a sort of their own, so the converted
     /// value is a function of the value (the same value gives the same one), which is null exactly where the value is (#268).
-    /// A conversion to another type that is not modelled the same way is refused.
+    /// A conversion to another type that is not modelled the same way is refused. Where the type parameter's values are
+    /// not null and the code gives no null here, the converted value is taken as not null, as a member read on the value
+    /// itself is (<see cref="CheckReceiverNotNull"/>).
     /// </summary>
-    private bool TryLowerTypeParameterUpcast(SmtTypedTerm inner, ITypeSymbol target, Location loc, out SmtTypedTerm result)
+    private bool TryLowerTypeParameterUpcast(IConversionOperation conv, SmtTypedTerm inner, ITypeSymbol target, out SmtTypedTerm result)
     {
+        var loc = conv.Syntax.GetLocation();
         result = inner;
         if (inner.Type is not ITypeParameterSymbol typeParameter || _types.Resolve(typeParameter) is not ITypeParameterSymbol open ||
             target is ITypeParameterSymbol || target.IsValueType)
@@ -265,6 +308,12 @@ internal sealed partial class CfgSsaLowerer
         result = new SmtTypedTerm($"({function} {inner.Term})", target);
         AddAssertion($"(= (= {result.Term} {targetNull}) {TypeParameterNullTest(inner, open)})", "TypeParameterValue",
             $"the '{Shown(target)}' a '{open.Name}' converts to is null where the value is", loc);
+        if (TypeParameterIsNonNullable(open) && inner.Type.NullableAnnotation != NullableAnnotation.Annotated &&
+            !MayGiveNull(conv.Operand.Syntax.GetLocation(), conv.SemanticModel))
+        {
+            _knownNonNullTerms.Add(result.Term);
+        }
+
         return true;
     }
 

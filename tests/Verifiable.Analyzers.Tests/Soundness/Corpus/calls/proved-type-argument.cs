@@ -39,6 +39,13 @@ public static class PtaApp
         return Seven(s);
     }
 
+    public static int UpcastRead<T>(T x) where T : PtaShape
+    {
+        Spec.Ensures<int>(r => r >= 0, "A T converted to its constraint is not null.");
+        PtaShape s = x;
+        return s.Size >= 0 ? 1 : 0;
+    }
+
     public static int Tested<T>(T x) where T : PtaShape?
     {
         Spec.Ensures<int>(r => r == 7 || r == 0, "Tested for null.");

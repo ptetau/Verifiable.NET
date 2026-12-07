@@ -431,8 +431,10 @@ internal sealed partial class CfgSsaLowerer
             }
         }
 
+        CheckTypeNotNullable(_method.ReturnType, 0);
         foreach (var p in _method.Parameters)
         {
+            CheckTypeNotNullable(p.Type, 0);
             var sort = _types.GetSort(p.Type);
             var smtName = "p_" + SmtTypeSystem.SymbolPart(p.Name);
             _decls.Add($"(declare-const {smtName} {sort})");
@@ -2778,7 +2780,7 @@ internal sealed partial class CfgSsaLowerer
     /// <summary>A conversion of a lowered operand that is not folded, user-defined or of a null literal.</summary>
     private SmtTypedTerm LowerConversionTail(IConversionOperation conv, SmtTypedTerm inner, ITypeSymbol target, bool inCoalesce, string gamma, bool emitObligations)
     {
-        if (TryLowerTypeParameterUpcast(inner, target, conv.Syntax.GetLocation(), out var upcast))
+        if (TryLowerTypeParameterUpcast(conv, inner, target, out var upcast))
             return upcast;
         var convChecked = IsConversionChecked(conv, _compilation);
         if (TryLowerBclConversion(conv, inner, target, convChecked, inCoalesce && conv.IsImplicit, gamma, emitObligations, out var bclConverted))
@@ -3549,8 +3551,10 @@ internal sealed partial class CfgSsaLowerer
         {
             // A value of a type parameter whose type argument may be nullable (`T : Shape?`) may be null whatever C#'s
             // analysis says (#268). One whose declaration says it is not (`T : Shape`) is given only non-nullable type
-            // arguments, and values that are not null for them (CheckTypeArgumentsNotNullable).
-            if (!TypeParameterIsNonNullable(typeParameter) && ChecksThrowingOperations(emitObligations))
+            // arguments (CheckTypeArgumentsNotNullable), and values that are not null for them, unless the code can give
+            // null here (`T t = default!;`).
+            if (ChecksThrowingOperations(emitObligations) &&
+                (!TypeParameterIsNonNullable(typeParameter) || instance is null || MayGiveNull(instance.Syntax.GetLocation(), instance.SemanticModel)))
             {
                 EmitSafetyObligation("Precondition", $"Receiver must be non-null for '{at}'", at.GetLocation(), gamma,
                     $"(not {TypeParameterReceiverNullTest(recv, typeParameter, at)})", $"{what} '{at}' throws when the receiver is null.");

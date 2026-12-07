@@ -331,7 +331,8 @@ public class NonNullArgumentTests
     /// <summary>
     /// ng02, ng04, ng13, ng16: generic code is proved as if the values of a type parameter whose constraint is not nullable
     /// (<c>T : Shape</c>) are not null, so a nullable type argument for it is refused where it is given (a method, a
-    /// constructor, a type argument inferred from a collection); where the constraint allows null (<c>T : Shape?</c>), the
+    /// constructor, a type argument inferred from a collection, ng21: a type whose operator or conversion is used, so any
+    /// value of such a type); where the constraint allows null (<c>T : Shape?</c>), the
     /// generic code itself is refused when it relies on a value not being null (an argument, a receiver). Each "wrong" method threw
     /// NullReferenceException at run time and was proved before. A value of such a type parameter converted to its
     /// constraint (<c>Shape s = x</c>) is not null where the value is not.
@@ -350,9 +351,16 @@ public class NonNullArgumentTests
                 public static int Counted() { Spec.Ensures<int>(r => r >= 0, "x"); ImmutableList<Square?> xs = [null]; return Lib.Size(xs.Select(x => 1).ToImmutableList()) + Generic.Count(xs); }
                 public static string? Unconstrained() => Generic.Id<string?>(null);
                 public static bool NullString(string? s) => Generic.Kept<string?>(s);
+                public static int Added(Held<Shape?> h) { Spec.Requires(h is not null, "h"); Spec.Ensures<int>(r => r == 7, "x"); return h + 0; }
+                public static int Converted2(Held<Shape?> h) { Spec.Requires(h is not null, "h"); Spec.Ensures<int>(r => r == 7, "x"); int n = h; return n; }
             """, """
                 [Verifiable] public record Shape(int Size) { public int Seven() => 7; }
-                [Verifiable] public sealed record Held<T>(T V) where T : Shape { public int F() { Spec.Ensures<int>(r => r == 7, "x"); return V.Seven(); } }
+                [Verifiable] public sealed record Held<T>(T V) where T : Shape
+                {
+                    public int F() { Spec.Ensures<int>(r => r == 7, "x"); return V.Seven(); }
+                    public static int operator +(Held<T> a, int b) { Spec.Requires(a is not null && b == 0, "a"); Spec.Ensures<int>(r => r == 7, "x"); return a.V.Seven() + b; }
+                    public static implicit operator int(Held<T> a) { Spec.Requires(a is not null, "a"); Spec.Ensures<int>(r => r == 7, "x"); return a.V.Seven(); }
+                }
                 [Verifiable] public static class Shapes { public static int Seven(Shape s) { Spec.Ensures<int>(r => r == 7, "x"); return s.Seven(); } }
                 [Verifiable] public static class Generic
                 {
@@ -366,10 +374,12 @@ public class NonNullArgumentTests
                     public static int Tests<T>(T x) where T : Shape? { Spec.Ensures<int>(r => r == 7 || r == 0, "x"); return x is null ? 0 : Shapes.Seven(x); }
                     public static int Count<T>(ImmutableList<T> xs) { Spec.Ensures<int>(r => r >= 0, "x"); return xs.Count; }
                     public static T Id<T>(T a) => a;
+                    public static int Defaulted<T>() where T : Shape { Spec.Ensures<int>(r => r == 7, "x"); T t = default!; return t.Seven(); }
+                    public static int UpcastRead<T>(T x) where T : Shape { Spec.Ensures<int>(r => r >= 0, "x"); Shape b = x; return b.Size >= 0 ? 1 : 0; }
                     public static bool Kept<T>(T a) where T : notnull => a is null;
                 }
                 """);
-        foreach (var method in new[] { "App.Method", "App.Passed", "App.Constructed", "App.Inferred" })
+        foreach (var method in new[] { "App.Method", "App.Passed", "App.Constructed", "App.Inferred", "App.Added", "App.Converted2" })
         {
             Assert.True(diags.Any(d => d.Severity == DiagnosticSeverity.Error && d.GetMessage(CultureInfo.InvariantCulture).Contains($"{method}:", StringComparison.Ordinal) &&
                     d.GetMessage(CultureInfo.InvariantCulture).Contains("may be null, but it is given for the type parameter", StringComparison.Ordinal)),
@@ -377,8 +387,8 @@ public class NonNullArgumentTests
         }
 
         AssertRefused(diags, ["Generic.Silenced"]);
-        AssertRefused(diags, ["Generic.Receiver"], "throws when the receiver is null");
-        AssertProved(diags, ["App.Given", "App.Converted", "App.Tested", "App.Counted", "App.Unconstrained", "App.NullString", "Generic.Seven", "Generic.Passes", "Generic.FirstSeven", "Generic.Converts", "Generic.Tests", "Generic.TestedReceiver", "Generic.Count", "Held.F"]);
+        AssertRefused(diags, ["Generic.Receiver", "Generic.Defaulted"], "throws when the receiver is null");
+        AssertProved(diags, ["App.Given", "App.Converted", "App.Tested", "App.Counted", "App.Unconstrained", "App.NullString", "Generic.Seven", "Generic.Passes", "Generic.FirstSeven", "Generic.Converts", "Generic.Tests", "Generic.TestedReceiver", "Generic.Count", "Generic.UpcastRead", "Held.F"]);
     }
 
     /// <summary>
