@@ -912,9 +912,6 @@ internal static class Z3SolverRunner
         return raw;
     }
 
-    /// <summary>Z3 stopped on its <c>-memory</c> cap and exited, so it decided nothing.</summary>
-    public sealed class Z3MemoryOutException(string message) : Exception(message);
-
     private sealed class WorkerPool
     {
         private readonly string _z3Path;
@@ -1005,9 +1002,9 @@ internal static class Z3SolverRunner
                 recycle = true;
                 throw;
             }
-            catch (Z3MemoryOutException ex)
+            catch (InsufficientMemoryException ex)
             {
-                // Undecided, like a timeout: the work did not finish, so it is neither proved nor refuted, and never cached.
+                // Z3 stopped on its -memory cap and exited. Undecided, like a timeout: the work did not finish, so it is neither proved nor refuted, and never cached.
                 recycle = true;
                 return new SmtDetailedResult(SmtStatus.Unknown, hash, new Dictionary<string, string>(), Array.Empty<string>(), ex.Message, ReasonUnknown: MemoryOutReason);
             }
@@ -1574,7 +1571,7 @@ internal static class Z3SolverRunner
             if (IsMemoryOut(output) || (!sawSentinel && IsMemoryOut(DrainStderr())))
             {
                 // Z3 stopped on its cap and exited, so nothing was decided: the pool reports an error (never cached) and drops the worker.
-                throw new Z3MemoryOutException(MemoryOutMessage(_memoryMb));
+                throw new InsufficientMemoryException(MemoryOutMessage(_memoryMb));
             }
 
             return output;
