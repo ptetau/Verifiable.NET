@@ -49,6 +49,26 @@ public class NativeIntegerTests
 
     // ---- arithmetic ---------------------------------------------------------------------------------------------
 
+    [Fact]
+    public async Task CheckedNegationOfNint_WrapsAfterTheRefutedOverflow_LikeSubtraction()
+    {
+        // #274: under [CheckedArithmetic] the result wraps even once its Overflow obligation is refuted; -x did not on nint.
+        var errors = await AnalyzeAsync("""
+            [Verifiable, CheckedArithmetic]
+            public static class V
+            {
+                public static nint NegN(nint x)
+                {
+                    Spec.Requires(x == unchecked((nint)long.MinValue), "min");
+                    Spec.Ensures<nint>(r => (long)r == long.MinValue, "pinned result");
+                    return -x;
+                }
+            }
+            """, Platform.X64);
+        Assert.Contains(errors, e => e.Contains("Negat", System.StringComparison.OrdinalIgnoreCase) || e.Contains("overflow", System.StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(errors, e => e.Contains("pinned result", System.StringComparison.Ordinal));
+    }
+
     [Theory, MemberData(nameof(AllModes))]
     public async Task ArithmeticThatFitsBothWidths_IsProved(string mode)
     {

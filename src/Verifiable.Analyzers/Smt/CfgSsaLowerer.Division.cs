@@ -174,6 +174,14 @@ internal sealed partial class CfgSsaLowerer
 
         var (lTerm, rTerm, _) = _translator.UnifyNumericPair(a, b);
         var q = LowerIntegerDivision(BinaryOperatorKind.Divide, lTerm, rTerm, sort, a.Type, gamma, loc, emitObligations);
+        if (sort == "Int" && TryGetIntegralRange(a.Type, out var qRange))
+        {
+            // MinValue / -1 is one past MaxValue and throws, and the Overflow obligation above refutes it. A quotient that
+            // is read back from the tuple is assumed to be in range, so on that path it takes the value it would wrap to,
+            // as every other integer result does; otherwise the range premise contradicts it and gives a spurious VER105 (#273).
+            q = new SmtTypedTerm($"(ite (and (= {lTerm} {qRange.Min}) (= {rTerm} (- 1))) {qRange.Min} {q.Term})", q.Type);
+        }
+
         var isWide = a.Type.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 || IsNativeInteger(a.Type);
         if (args.Count == 3 && isWide && method.Parameters.Length == 3 && method.Parameters[2].RefKind == RefKind.Out &&
             SymbolEqualityComparer.Default.Equals(method.ReturnType, a.Type))

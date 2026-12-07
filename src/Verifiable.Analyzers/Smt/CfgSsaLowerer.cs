@@ -2720,6 +2720,10 @@ internal sealed partial class CfgSsaLowerer
                     return new SmtTypedTerm(WrapIntoRange(negated, negRange), un.Type ?? uOp.Type);
                 if (ChecksThrowingOperations(emitObligations))
                     EmitIntOverflowObligation("Negate", negated, negRange, gamma, un.Syntax.GetLocation(), uOp.Term);
+
+                // Under [CheckedArithmetic] a value is a bit-vector, which wraps whether or not the overflow was refuted.
+                if (_types.UseBitVec)
+                    return new SmtTypedTerm(WrapIntoRange(negated, negRange), un.Type ?? uOp.Type);
             }
             if (sort == "Real")
                 PropagateDecimalNegation(uOp.Term, $"(- {uOp.Term})");
