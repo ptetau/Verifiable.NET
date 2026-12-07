@@ -4651,7 +4651,7 @@ internal sealed partial class CfgSsaLowerer
         for (var cur = method.OriginalDefinition; cur is not null; cur = cur.OverriddenMethod?.OriginalDefinition)
         {
             // By name, as the compiler recognizes this attribute (#250): it gives a type of this name the same meaning wherever it is declared.
-            if (cur.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.Diagnostics.ConditionalAttribute"))
+            if (cur.GetAttributes().Any(a => string.Equals(a.AttributeClass?.ToDisplayString(), "System.Diagnostics.ConditionalAttribute", StringComparison.Ordinal)))
             {
                 return true;
             }

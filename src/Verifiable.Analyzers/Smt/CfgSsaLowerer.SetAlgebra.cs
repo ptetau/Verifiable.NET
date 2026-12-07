@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis;
@@ -60,7 +61,7 @@ internal sealed partial class CfgSsaLowerer
         {
             ThrowIfKeyEqualityUnmodeled(kType!, what, collection: recv.Type);
             // #267: the keys are compared with the receiver's comparer, and SetItems compares old values with new ones.
-            RequireDefaultComparers(recv, what, site.Location, gamma, emit, values: inv.TargetMethod.Name == "SetItems");
+            RequireDefaultComparers(recv, what, site.Location, gamma, emit, values: string.Equals(inv.TargetMethod.Name, "SetItems", StringComparison.Ordinal));
             result = LowerDictionaryBulkUpdate(inv.TargetMethod.Name, recv, mapSort, dictId, kType!, arg, argOp, gamma, emit, what);
             return true;
         }
@@ -147,8 +148,8 @@ internal sealed partial class CfgSsaLowerer
             var otherHas = $"(map_has_{otherId} {arg.Term})";
             var otherCount = $"(map_count_{otherId} {arg.Term})";
             // A key that is there with a value equal to the new one keeps the old value, as SetItem does.
-            var keep = $"ssa_{++_ssaCounter}_keep";
-            var kept = SetItemValue(In(has), In(data), $"(select (map_data_{otherId} {arg.Term}) {k})", vType!, () =>
+            var keep = FormattableString.Invariant($"ssa_{++_ssaCounter}_keep");
+            var kept = SetItemValue(In(has), In(data), FormattableString.Invariant($"(select (map_data_{otherId} {arg.Term}) {k})"), vType!, () =>
             {
                 _decls.Add($"(declare-const {keep} (Array {kSort} Bool))");
                 return In(keep);

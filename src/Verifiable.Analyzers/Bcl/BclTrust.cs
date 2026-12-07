@@ -384,7 +384,7 @@ internal static class BclTrust
         var collectionKind = Verifiable.Shared.CheckedCodeRules.FrameworkName(collection);
         var sorted = collectionKind is "System.Collections.Immutable.ImmutableSortedSet<T>" or "System.Collections.Immutable.ImmutableSortedDictionary<TKey, TValue>";
         var dictionary = collectionKind is "System.Collections.Immutable.ImmutableDictionary<TKey, TValue>" or "System.Collections.Immutable.ImmutableSortedDictionary<TKey, TValue>";
-        if (!sorted && !dictionary && collectionKind != "System.Collections.Immutable.ImmutableHashSet<T>")
+        if (!sorted && !dictionary && !string.Equals(collectionKind, "System.Collections.Immutable.ImmutableHashSet<T>", StringComparison.Ordinal))
         {
             return false;
         }
@@ -405,7 +405,7 @@ internal static class BclTrust
                 return false;
         }
 
-        if (comparerClass.OriginalDefinition.ToDisplayString() != expectedComparer ||
+        if (!string.Equals(comparerClass.OriginalDefinition.ToDisplayString(), expectedComparer, StringComparison.Ordinal) ||
             !SymbolEqualityComparer.Default.Equals(comparerClass.TypeArguments[0], compared))
         {
             return false;
@@ -416,7 +416,7 @@ internal static class BclTrust
         return true;
     }
 
-    /// <summary>Steps over the reference conversions (to <c>object</c>, to an interface) of an operand compared by reference.</summary>
+    /// <summary>Steps over the reference conversions (to <see langword="object"/>, to an interface) of an operand compared by reference.</summary>
     private static IOperation SkipReferenceConversions(IOperation op)
     {
         while (op is IConversionOperation { Conversion.IsUserDefined: false } conv && (conv.Conversion.IsReference || conv.Conversion.IsIdentity))

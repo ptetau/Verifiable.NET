@@ -652,12 +652,9 @@ internal sealed class StructuralModel
     internal static List<IMethodSymbol> ExplicitEquatableImplementations(INamedTypeSymbol type)
     {
         var found = new List<IMethodSymbol>();
-        foreach (var method in type.GetMembers().OfType<IMethodSymbol>())
+        foreach (var method in type.GetMembers().OfType<IMethodSymbol>().Where(m => m.ExplicitInterfaceImplementations.Any(IsEquatableEquals) && IsUserDeclared(m)))
         {
-            if (method.ExplicitInterfaceImplementations.Any(IsEquatableEquals) && IsUserDeclared(method))
-            {
-                found.Add(method);
-            }
+            found.Add(method);
         }
 
         foreach (var iface in type.AllInterfaces)
@@ -672,7 +669,7 @@ internal sealed class StructuralModel
                 if (type.FindImplementationForInterfaceMember(member) is IMethodSymbol impl && IsUserDeclared(impl) &&
                     !IsFrameworkType(impl.ContainingType) && !IsUserEquals(impl) &&
                     !found.Contains(impl, SymbolEqualityComparer.Default) &&
-                    !(impl.Name == "Equals" && SymbolEqualityComparer.Default.Equals(impl.ContainingType, type)))
+                    !(string.Equals(impl.Name, "Equals", StringComparison.Ordinal) && SymbolEqualityComparer.Default.Equals(impl.ContainingType, type)))
                 {
                     found.Add(impl);
                 }
@@ -705,12 +702,16 @@ internal sealed class StructuralModel
     {
         var own = named.GetMembers().OfType<IMethodSymbol>().FirstOrDefault(m =>
             IsUserDeclared(m) && !m.IsStatic &&
-            (m.Name == "Equals" && m.Parameters.Length == 1 ||
-             m.Name == "GetHashCode" && m.Parameters.Length == 0 ||
+            (string.Equals(m.Name, "Equals", StringComparison.Ordinal) && m.Parameters.Length == 1 ||
+             string.Equals(m.Name, "GetHashCode", StringComparison.Ordinal) && m.Parameters.Length == 0 ||
              m.ExplicitInterfaceImplementations.Any(IsEquatableEquals)));
-        return own is null
-            ? null
-            : $"'{named.Name}' is a constrained struct that declares its own {(own.Name == "GetHashCode" ? "GetHashCode" : "Equals")}, which C# runs where the model " +
+        if (own is null)
+        {
+            return null;
+        }
+
+        var member = string.Equals(own.Name, "GetHashCode", StringComparison.Ordinal) ? "GetHashCode" : "Equals";
+        return $"'{named.Name}' is a constrained struct that declares its own {member}, which C# runs where the model " +
               "compares the underlying values; remove it so the compiler writes one";
     }
 

@@ -453,7 +453,7 @@ internal sealed class SmtTypeSystem
                 // map_kdflt / map_vdflt: the dictionary compares keys / values with the default comparer (#267). The caller picks a
                 // dictionary's comparers, so only one built in verified code from Empty is known to use the defaults; the lookups and
                 // updates the model gives the default comparer's meaning ask for these (CfgSsaLowerer.Comparers.cs).
-                _declarations.Add($"(declare-datatype {mapSort} ((mk-{mapSort} (map_data_{id} (Array {kSort} {vSort})) (map_has_{id} (Array {kSort} Bool)) (map_count_{id} Int) (map_id_{id} Int) (map_kdflt_{id} Bool) (map_vdflt_{id} Bool))))");
+                _declarations.Add(FormattableString.Invariant($"(declare-datatype {mapSort} ((mk-{mapSort} (map_data_{id} (Array {kSort} {vSort})) (map_has_{id} (Array {kSort} Bool)) (map_count_{id} Int) (map_id_{id} Int) (map_kdflt_{id} Bool) (map_vdflt_{id} Bool))))"));
                 return mapSort;
             }
 
@@ -514,7 +514,7 @@ internal sealed class SmtTypeSystem
                 Cache(type, setSort);
                 _setTypes[type] = (setSort, elem);
                 // set_dflt: the set compares (orders) its items with the default comparer (#267), as map_kdflt is for a dictionary.
-                _declarations.Add($"(declare-datatype {setSort} ((mk-{setSort} (set_has_{id} (Array {eSort} Bool)) (set_count_{id} Int) (set_id_{id} Int) (set_dflt_{id} Bool))))");
+                _declarations.Add(FormattableString.Invariant($"(declare-datatype {setSort} ((mk-{setSort} (set_has_{id} (Array {eSort} Bool)) (set_count_{id} Int) (set_id_{id} Int) (set_dflt_{id} Bool))))"));
                 return setSort;
             }
         }
