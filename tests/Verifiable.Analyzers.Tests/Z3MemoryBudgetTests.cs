@@ -29,9 +29,10 @@ public sealed class Z3MemoryBudgetTests : IDisposable
         {
             if (Directory.Exists(_dir)) Directory.Delete(_dir, recursive: true);
         }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // Best-effort temp cleanup.
+            // Best-effort temp cleanup: say what was left behind.
+            Console.Error.WriteLine($"Could not delete {_dir}: {ex.Message}");
         }
     }
 

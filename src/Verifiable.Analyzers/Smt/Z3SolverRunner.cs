@@ -1108,9 +1108,15 @@ internal static class Z3SolverRunner
             }
             catch (InvalidOperationException)
             {
-                // The process is already disposed or was never started: there is nothing more to read.
+                // The process is already disposed or was never started: nothing more will arrive.
+                return StderrSoFar();
             }
 
+            return StderrSoFar();
+        }
+
+        private string StderrSoFar()
+        {
             lock (_stderr)
             {
                 return _stderr.ToString();
