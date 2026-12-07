@@ -443,59 +443,63 @@ internal static class TvFloatOracle
     /// result. A sign argument is known not to be NaN only when it is a literal other than NaN, <c>(T)i</c>, or a parameter
     /// whose input value is not NaN; any other expression (<c>x + y</c>, <c>0.0 / 0.0</c>, a libm call) may produce NaN.
     /// </summary>
-    private static bool CopySignMayHaveNaNSign(FProgram program, FInput input)
+    private static bool CopySignMayHaveNaNSign(FProgram program, FInput input) =>
+        SignOperands(program.ToString()).Any(sign => !SignIsNeverNaN(program, input, sign));
+
+    /// <summary>The second argument of every <c>.CopySign(m, s)</c> in <paramref name="text"/>; an unparsable call yields an empty operand, which counts as possibly NaN.</summary>
+    private static IEnumerable<string> SignOperands(string text)
     {
-        var text = program.ToString();
-        var from = 0;
-        while (text.IndexOf(".CopySign(", from, StringComparison.Ordinal) is var at and >= 0)
+        const string Call = ".CopySign(";
+        for (var at = text.IndexOf(Call, StringComparison.Ordinal); at >= 0; at = text.IndexOf(Call, at + Call.Length, StringComparison.Ordinal))
         {
-            var start = at + ".CopySign(".Length;
-            var depth = 0;
-            var comma = -1;
-            var end = -1;
-            for (var k = start; k < text.Length; k++)
-            {
-                var ch = text[k];
-                if (ch == '(') depth++;
-                else if (ch == ')')
-                {
-                    if (depth == 0) { end = k; break; }
-                    depth--;
-                }
-                else if (ch == ',' && depth == 0 && comma < 0) comma = k;
-            }
-
-            if (comma < 0 || end < 0)
-            {
-                return true;
-            }
-
-            var sign = text[(comma + 1)..end].Trim();
-            if (!SignIsNeverNaN(program, input, sign))
-            {
-                return true;
-            }
-
-            from = start;
+            yield return SecondArgument(text, at + Call.Length);
         }
-
-        return false;
     }
 
-    private static bool SignIsNeverNaN(FProgram program, FInput input, string sign) =>
-        sign switch
+    private static string SecondArgument(string text, int start)
+    {
+        var depth = 0;
+        var comma = -1;
+        for (var k = start; k < text.Length; k++)
         {
-            "x" => !double.IsNaN(input.X),
-            "y" => !double.IsNaN(input.Y),
-            _ => SafeSignOperands.Contains(sign) || sign == $"(({program.T})i)" || sign == $"(({program.T})(i / 2))",
-        };
+            depth += text[k] switch { '(' => 1, ')' => -1, _ => 0 };
+            if (depth < 0)
+            {
+                return comma < 0 ? "" : text[(comma + 1)..k].Trim();
+            }
+
+            if (text[k] == ',' && depth == 0 && comma < 0)
+            {
+                comma = k;
+            }
+        }
+
+        return "";
+    }
+
+    private static bool SignIsNeverNaN(FProgram program, FInput input, string sign)
+    {
+        if (string.Equals(sign, "x", StringComparison.Ordinal))
+        {
+            return !double.IsNaN(input.X);
+        }
+
+        if (string.Equals(sign, "y", StringComparison.Ordinal))
+        {
+            return !double.IsNaN(input.Y);
+        }
+
+        return SafeSignOperands.Contains(sign)
+            || string.Equals(sign, $"(({program.T})i)", StringComparison.Ordinal)
+            || string.Equals(sign, $"(({program.T})(i / 2))", StringComparison.Ordinal);
+    }
 
     /// <summary>The generator's literals that are not NaN, as written (see <c>Literals</c>).</summary>
-    private static readonly HashSet<string> SafeSignOperands =
-    [
+    private static readonly HashSet<string> SafeSignOperands = new(StringComparer.Ordinal)
+    {
         "double.PositiveInfinity", "double.NegativeInfinity", "(-0.0)", "0.0", "1e308", "(-1e308)", "double.Epsilon", "0.1", "(1.0 / 3.0)", "1.0", "2.0", "(-3.0)", "0.5", "2.5", "(-2.5)", "1e300",
         "float.PositiveInfinity", "float.NegativeInfinity", "(-0.0f)", "0.0f", "3e38f", "(-3e38f)", "float.Epsilon", "0.1f", "(1f / 3f)", "1f", "2f", "(-3f)", "0.5f", "2.5f", "(-2.5f)", "16777216f",
-    ];
+    };
 
     private static readonly Regex UndecidedMethod = new(@"^VER103: Z3 returned Unknown for V\.M(?<i>\d+):", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 

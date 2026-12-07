@@ -283,14 +283,15 @@ internal static class TvFlowOracle
             var overflow = mine.Any(r => r.Kind == "Overflow");
             var sw = mine.Any(r => r.Kind == "SwitchExpressionException");
             var viaHelper = p.HasHelpers;
+            var throwAtCall = badThrew && pre;
             var expectDbz = run.Unchecked.Exception == "DivideByZeroException" && !diverge;
             var expectOverflow = relevant.Exception == "OverflowException";
             var expectSwitch = relevant.Exception == "SwitchExpressionException";
-            if (expectDbz && !dbz && !(badThrew && pre) && !(viaHelper && (vac || helperRefutations.Any(r => r.Kind == "DivisionByZero"))))
+            if (expectDbz && !dbz && !throwAtCall && !(viaHelper && (vac || helperRefutations.Any(r => r.Kind == "DivisionByZero"))))
                 errors.Add($"{where}: the CLR divided by zero, but the analyzer did not refute a DivisionByZero obligation.");
-            if (expectOverflow && !overflow && !(badThrew && pre) && !(viaHelper && (vac || helperRefutations.Any(r => r.Kind == "Overflow"))))
+            if (expectOverflow && !overflow && !throwAtCall && !(viaHelper && (vac || helperRefutations.Any(r => r.Kind == "Overflow"))))
                 errors.Add($"{where}: {(overflowFails ? "checked" : "unchecked")} execution overflowed, but the analyzer did not refute an Overflow obligation.");
-            if (expectSwitch && !sw && !(badThrew && pre))
+            if (expectSwitch && !sw && !throwAtCall)
                 errors.Add($"{where}: no switch arm matched, but the analyzer did not refute a SwitchExpressionException obligation.");
 
             // After a throw the analyzer still checks the rest of the method, so extra refutations are only wrong when the method returned.
