@@ -974,7 +974,7 @@ internal static class Z3SolverRunner
         /// refuted, never cached), whatever else was read from the dead process.
         /// </summary>
         private static SmtDetailedResult MemoryOutResult(string hash, int memoryMb) =>
-            new(SmtStatus.Unknown, hash, new Dictionary<string, string>(), Array.Empty<string>(), MemoryOutMessage(memoryMb), ReasonUnknown: MemoryOutReason);
+            new(SmtStatus.Unknown, hash, new Dictionary<string, string>(StringComparer.Ordinal), Array.Empty<string>(), MemoryOutMessage(memoryMb), ReasonUnknown: MemoryOutReason);
 
         private static bool IsStall(SmtDetailedResult result) =>
             result.Status == SmtStatus.Unknown &&

@@ -51,7 +51,7 @@ public sealed class Z3MemoryBudgetTests : IDisposable
     [Fact]
     public async Task IssueRepro_WithSmallCap_EndsInBoundedVer103WithClearMessage()
     {
-        var props = new Dictionary<string, string> { ["build_property.VerifiableZ3MemoryMB"] = SmallCapMb.ToString(System.Globalization.CultureInfo.InvariantCulture) };
+        var props = new Dictionary<string, string>(StringComparer.Ordinal) { ["build_property.VerifiableZ3MemoryMB"] = SmallCapMb.ToString(System.Globalization.CultureInfo.InvariantCulture) };
         var diags = await AnalyzerTestHarness.AnalyzeWithOptionsAsync(
             IssueSource,
             props,
