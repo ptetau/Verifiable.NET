@@ -30,12 +30,12 @@ internal static class TvProperty
         {
             if (budget is null)
             {
-                Check(c);
+                Check(c, label);
                 return;
             }
 
             TvOracle.SetAsideByCheck = false;
-            Check(c);
+            Check(c, label);
             budget.Record(TvOracle.SetAsideByCheck);
         }
 
@@ -56,26 +56,30 @@ internal static class TvProperty
     }
 
     /// <summary>The same check over programs with positional records (see <see cref="TvGenerators.RecordProgram"/>).</summary>
-    public static Property AgreesOnRecords(TvArith arithmetic, int inputsPerProgram = 3)
+    public static Property AgreesOnRecords(
+        TvArith arithmetic, int inputsPerProgram = 3, [System.Runtime.CompilerServices.CallerMemberName] string? label = null)
     {
         var one =
             from program in TvGenerators.RecordProgram(arithmetic)
             from inputs in TvGenerators.Inputs(TvType.Int, inputsPerProgram, false, true)
             select (program, inputs);
 
+        void CheckRecord((TvProgram program, System.Collections.Generic.IReadOnlyList<TvInput> inputs) c) => Check(c, label);
+
         return Scale == 1
-            ? one.ForAll(Check)
+            ? one.ForAll(CheckRecord)
             : one.ListOf().WithCount(Scale).ForAll(cases =>
             {
                 foreach (var c in cases)
                 {
-                    Check(c);
+                    CheckRecord(c);
                 }
             });
     }
 
     /// <summary>The same check over programs on immutable collections (see <see cref="TvCollGenerators"/>).</summary>
-    public static Property AgreesOnCollections(TvArith arithmetic, int inputsPerProgram = 3)
+    public static Property AgreesOnCollections(
+        TvArith arithmetic, int inputsPerProgram = 3, [System.Runtime.CompilerServices.CallerMemberName] string? label = null)
     {
         var one =
             from program in TvCollGenerators.Program(arithmetic)
@@ -84,11 +88,7 @@ internal static class TvProperty
 
         void CheckOne((TvCollProgram program, System.Collections.Generic.IReadOnlyList<TvCollInput> inputs) c)
         {
-            var disagreement = TvCollOracle.Check(c.program, c.inputs);
-            if (disagreement is not null)
-            {
-                throw new TranslationDisagreement(disagreement);
-            }
+            Verdict(label, c.program, () => TvCollOracle.Check(c.program, c.inputs));
         }
 
         return Scale == 1
@@ -110,11 +110,7 @@ internal static class TvProperty
         void CheckCounted((TvFlowProgram program, System.Collections.Generic.IReadOnlyList<TvInput> inputs) c)
         {
             TvOracle.SetAsideByCheck = false;
-            var disagreement = TvFlowOracle.Check(c.program, c.inputs);
-            if (disagreement is not null)
-            {
-                throw new TranslationDisagreement(disagreement);
-            }
+            Verdict(label, c.program, () => TvFlowOracle.Check(c.program, c.inputs));
 
             budget.Record(TvOracle.SetAsideByCheck);
         }
@@ -157,11 +153,7 @@ internal static class TvProperty
         void CheckCounted((TvXProgram program, System.Collections.Generic.IReadOnlyList<TvInput> inputs) c)
         {
             TvOracle.SetAsideByCheck = false;
-            var disagreement = TvXOracle.Check(c.program, c.inputs);
-            if (disagreement is not null)
-            {
-                throw new TranslationDisagreement(disagreement);
-            }
+            Verdict(label, c.program, () => TvXOracle.Check(c.program, c.inputs));
 
             budget.Record(TvOracle.SetAsideByCheck);
         }
@@ -182,9 +174,22 @@ internal static class TvProperty
             });
     }
 
-    private static void Check((TvProgram program, System.Collections.Generic.IReadOnlyList<TvInput> inputs) c)
+    private static void Check((TvProgram program, System.Collections.Generic.IReadOnlyList<TvInput> inputs) c, string? label) =>
+        Verdict(label, c.program, () => TvOracle.Check(c.program, c.inputs));
+
+    /// <summary>
+    /// Runs one program's check and throws when the analyzer and the CLR disagree. With VERIFIABLE_TV_PROGRESS set to a file path, the
+    /// program is written to it before the check and its time (or its disagreement, before any shrinking starts) after, so a run that
+    /// stalls or shrinks for an hour leaves the test and the case behind (#294).
+    /// </summary>
+    private static void Verdict(string? label, object program, System.Func<string?> check)
     {
-        var disagreement = TvOracle.Check(c.program, c.inputs);
+        var name = label ?? "?";
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        TvProgress.Write(name, "start " + program);
+        var disagreement = check();
+        var seconds = timer.Elapsed.TotalSeconds.ToString("F1", CultureInfo.InvariantCulture);
+        TvProgress.Write(name, disagreement is null ? $"done {seconds}s" : $"DISAGREEMENT after {seconds}s: {disagreement}");
         if (disagreement is not null)
         {
             throw new TranslationDisagreement(disagreement);

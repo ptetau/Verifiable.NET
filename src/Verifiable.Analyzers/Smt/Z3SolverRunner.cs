@@ -241,6 +241,12 @@ internal static class Z3SolverRunner
     private const string StallMessagePrefix = "Z3 exceeded wall-clock timeout";
 
     /// <summary>
+    /// Start of the message for a Z3 process that died on its own (a segfault, an abort: not a stall we killed, not its memory cap).
+    /// Z3 5.3.3 segfaults on some queries under <c>smt.bv.solver=2</c> (the int-blasting retry); see issue #294.
+    /// </summary>
+    private const string CrashMessagePrefix = "Z3 crashed";
+
+    /// <summary>
     /// Test seam: on the current thread, a shorter silence limit for a worker. Queries run on the calling thread, so
     /// this does not affect tests running in parallel.
     /// </summary>
@@ -966,8 +972,21 @@ internal static class Z3SolverRunner
                 result = RunDetailedQueryOnce(scriptBody, hash, timeoutMs, produceUnsatCore, satEvalExprs, rlimit, cancellationToken);
             }
 
+            if (IsCrash(result))
+            {
+                // A crash is the solver's bug, and in practice the int-blasting retry's: the same query without that retry
+                // still gets its other strategies. If it crashes again, the answer stays undecided (never a proof).
+                cancellationToken.ThrowIfCancellationRequested();
+                result = RunDetailedQueryOnce(scriptBody, hash, timeoutMs, produceUnsatCore, satEvalExprs, rlimit, cancellationToken, intBlastRetry: false);
+            }
+
             return result;
         }
+
+        private static bool IsCrash(SmtDetailedResult result) =>
+            result.Status == SmtStatus.Unknown &&
+            result.ErrorMessage is { } message &&
+            message.StartsWith(CrashMessagePrefix, StringComparison.Ordinal);
 
         /// <summary>
         /// Z3 stopped on its <c>-memory</c> cap and exited. The result is undecided, like a timeout (neither proved nor
@@ -975,6 +994,11 @@ internal static class Z3SolverRunner
         /// </summary>
         private static SmtDetailedResult MemoryOutResult(string hash, int memoryMb) =>
             new(SmtStatus.Unknown, hash, new Dictionary<string, string>(StringComparer.Ordinal), Array.Empty<string>(), MemoryOutMessage(memoryMb), ReasonUnknown: MemoryOutReason);
+
+        /// <summary>Z3 died on its own mid-query. Undecided, like a timeout: neither proved nor refuted, never cached.</summary>
+        private static SmtDetailedResult CrashResult(string hash, Z3Worker worker) =>
+            new(SmtStatus.Unknown, hash, new Dictionary<string, string>(StringComparer.Ordinal), Array.Empty<string>(),
+                $"{CrashMessagePrefix} while solving; the obligation is not proved{worker.DescribeExit()}.", ReasonUnknown: "crash");
 
         private static bool IsStall(SmtDetailedResult result) =>
             result.Status == SmtStatus.Unknown &&
@@ -988,7 +1012,8 @@ internal static class Z3SolverRunner
             bool produceUnsatCore,
             IReadOnlyList<(string Key, string SmtExpr)>? satEvalExprs,
             int rlimit,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            bool intBlastRetry = true)
         {
             _semaphore.Wait(cancellationToken);
             Z3Worker? worker = null;
@@ -1002,11 +1027,14 @@ internal static class Z3SolverRunner
                     worker = Z3Worker.Start(_z3Path, _memoryMb);
                 }
 
-                var result = worker.ExecuteDetailed(scriptBody, hash, timeoutMs, rlimit, produceUnsatCore, satEvalExprs, out recycle, cancellationToken);
-                if (!worker.MemoryOut) return result;
+                var result = worker.ExecuteDetailed(scriptBody, hash, timeoutMs, rlimit, produceUnsatCore, satEvalExprs, out recycle, cancellationToken, intBlastRetry);
+                if (worker.MemoryOut)
+                {
+                    recycle = true;
+                    return MemoryOutResult(hash, _memoryMb);
+                }
 
-                recycle = true;
-                return MemoryOutResult(hash, _memoryMb);
+                return result.Status == SmtStatus.Error && worker.Crashed ? CrashResult(hash, worker) : result;
             }
             catch (OperationCanceledException)
             {
@@ -1022,7 +1050,9 @@ internal static class Z3SolverRunner
             catch (Exception ex)
             {
                 recycle = true;
-                return new SmtDetailedResult(SmtStatus.Error, hash, new Dictionary<string, string>(), Array.Empty<string>(), ex.Message);
+                return worker is { Crashed: true }
+                    ? CrashResult(hash, worker)
+                    : new SmtDetailedResult(SmtStatus.Error, hash, new Dictionary<string, string>(), Array.Empty<string>(), ex.Message);
             }
             finally
             {
@@ -1049,6 +1079,7 @@ internal static class Z3SolverRunner
         private readonly StreamReader _stdout;
         private readonly int _memoryMb;
         private readonly StringBuilder _stderr = new();
+        private volatile bool _killedByUs;
 
         /// <summary>Set when this worker's Z3 printed its out-of-memory error. The worker is then dead and its answers are void.</summary>
         public bool MemoryOut { get; private set; }
@@ -1115,6 +1146,37 @@ internal static class Z3SolverRunner
             return StderrSoFar();
         }
 
+        /// <summary>Whether this worker's Z3 exited with a non-zero code or a signal, without being killed by us (call only after a failed query).</summary>
+        public bool Crashed
+        {
+            get
+            {
+                try
+                {
+                    return !_killedByUs && _process.WaitForExit(2000) && _process.ExitCode != 0;
+                }
+                catch (InvalidOperationException)
+                {
+                    return false;
+                }
+            }
+        }
+
+        /// <summary>How this worker's Z3 ended (its exit code and stderr), as a parenthesised suffix for a message.</summary>
+        public string DescribeExit()
+        {
+            try
+            {
+                var stderr = DrainStderr().Trim();
+                var detail = _process.HasExited ? "exit code " + _process.ExitCode.ToString(System.Globalization.CultureInfo.InvariantCulture) : "still running";
+                return stderr.Length > 0 ? $" (Z3 {detail}; stderr: {stderr})" : $" (Z3 {detail})";
+            }
+            catch (InvalidOperationException)
+            {
+                return " (Z3 process is gone)";
+            }
+        }
+
         private string StderrSoFar()
         {
             lock (_stderr)
@@ -1157,7 +1219,8 @@ internal static class Z3SolverRunner
             bool produceUnsatCore,
             IReadOnlyList<(string Key, string SmtExpr)>? satEvalExprs,
             out bool shouldRecycle,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            bool intBlastRetry = true)
         {
             shouldRecycle = false;
             cancellationToken.ThrowIfCancellationRequested();
@@ -1240,7 +1303,7 @@ internal static class Z3SolverRunner
                 totalRlimit += stepCount;
             }
 
-            if (status == SmtStatus.Unknown && !produceUnsatCore && MixesIntsAndBitVectors(scriptBody))
+            if (status == SmtStatus.Unknown && !produceUnsatCore && intBlastRetry && MixesIntsAndBitVectors(scriptBody))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 WriteScript(rlimit > 0 ? 0 : RetryTimeoutMs(timeoutMs), RetryRlimit(rlimit), bvSolver: 2);
@@ -1528,6 +1591,7 @@ internal static class Z3SolverRunner
 
         private void KillProcessQuietly()
         {
+            _killedByUs = true;
             try
             {
                 if (!_process.HasExited)
