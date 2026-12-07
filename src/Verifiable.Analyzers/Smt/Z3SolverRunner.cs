@@ -84,8 +84,14 @@ internal static class Z3SolverRunner
     /// </summary>
     [ThreadStatic] internal static int? MemoryBudgetMb;
 
-    internal static int ResolveMemoryMb(int? explicitMb) =>
-        explicitMb is > 0 ? explicitMb.Value : MemoryBudgetMb is > 0 ? MemoryBudgetMb.Value : DefaultMemoryMb;
+    /// <summary>Sets the memory budget for queries the current thread starts from here on (see <see cref="MemoryBudgetMb"/>).</summary>
+    internal static void SetMemoryBudget(int? memoryMb) => MemoryBudgetMb = memoryMb;
+
+    internal static int ResolveMemoryMb(int? explicitMb)
+    {
+        if (explicitMb is > 0) return explicitMb.Value;
+        return MemoryBudgetMb is > 0 ? MemoryBudgetMb.Value : DefaultMemoryMb;
+    }
 
     /// <summary>Text Z3 prints when a process passes its <c>-memory</c> cap; the process exits right after.</summary>
     private const string MemoryOutLine = "(error \"out of memory\")";
@@ -265,7 +271,7 @@ internal static class Z3SolverRunner
         PoolsByIdentity.GetOrAdd(Z3Identity(z3Path) + "|memory=" + memoryMb.ToString(System.Globalization.CultureInfo.InvariantCulture), _ => new WorkerPool(z3Path, memoryMb));
 
     /// <summary>Test seam: the pool object used for <paramref name="z3Path"/> right now (same object only for the same identity).</summary>
-    internal static object PoolObjectFor(string z3Path) => PoolFor(z3Path, ResolveMemoryMb(null));
+    internal static object PoolObjectFor(string z3Path) => PoolFor(z3Path, ResolveMemoryMb(explicitMb: null));
 
     private static long _queries;
     private static long _memoryHits;
@@ -906,9 +912,6 @@ internal static class Z3SolverRunner
         return raw;
     }
 
-    /// <summary>Z3 stopped on its <c>-memory</c> cap. Never an answer: the query is reported as an error, not cached.</summary>
-    private sealed class Z3MemoryOutException(string message) : Exception(message);
-
     private sealed class WorkerPool
     {
         private readonly string _z3Path;
@@ -998,12 +1001,6 @@ internal static class Z3SolverRunner
             {
                 recycle = true;
                 throw;
-            }
-            catch (Z3MemoryOutException ex)
-            {
-                // Z3 stopped on its memory cap and exited: nothing was decided, and the worker is gone.
-                recycle = true;
-                return new SmtDetailedResult(SmtStatus.Error, hash, new Dictionary<string, string>(), Array.Empty<string>(), ex.Message);
             }
             catch (Exception ex)
             {
@@ -1567,7 +1564,8 @@ internal static class Z3SolverRunner
             // Output that ends without the sentinel means Z3 exited; its stderr may say why.
             if (IsMemoryOut(output) || (!sawSentinel && IsMemoryOut(DrainStderr())))
             {
-                throw new Z3MemoryOutException(MemoryOutMessage(_memoryMb));
+                // Z3 stopped on its cap and exited, so nothing was decided: the pool reports an error (never cached) and drops the worker.
+                throw new InvalidOperationException(MemoryOutMessage(_memoryMb));
             }
 
             return output;
@@ -1576,15 +1574,7 @@ internal static class Z3SolverRunner
         /// <summary>Whether Z3 printed its out-of-memory error as a whole line (a model value cannot be a whole line like this).</summary>
         private static bool IsMemoryOut(string output)
         {
-            foreach (var line in output.Split('\n'))
-            {
-                if (string.Equals(line.Trim(), MemoryOutLine, StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-            }
-
-            return false;
+            return Array.Exists(output.Split('\n'), line => string.Equals(line.Trim(), MemoryOutLine, StringComparison.OrdinalIgnoreCase));
         }
 
         private static SmtStatus ParseStatus(string output, out string? error)

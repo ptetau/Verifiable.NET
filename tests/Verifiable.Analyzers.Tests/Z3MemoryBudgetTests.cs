@@ -51,32 +51,32 @@ public sealed class Z3MemoryBudgetTests : IDisposable
     [Fact]
     public async Task IssueRepro_WithSmallCap_EndsInBoundedVer103WithClearMessage()
     {
-        var props = new Dictionary<string, string> { ["build_property.VerifiableZ3MemoryMB"] = SmallCapMb.ToString() };
+        var props = new Dictionary<string, string> { ["build_property.VerifiableZ3MemoryMB"] = SmallCapMb.ToString(System.Globalization.CultureInfo.InvariantCulture) };
         var diags = await AnalyzerTestHarness.AnalyzeWithOptionsAsync(
             IssueSource,
             props,
             new VerifiableGatekeeperAnalyzer(),
             new VerifiableSmtAnalyzer());
 
-        var messages = diags.Where(d => d.Id == "VER103").Select(d => d.GetMessage()).ToList();
+        var messages = diags.Where(d => string.Equals(d.Id, "VER103", StringComparison.Ordinal))
+            .Select(d => d.GetMessage(System.Globalization.CultureInfo.InvariantCulture)).ToList();
         Assert.NotEmpty(messages);
-        Assert.All(messages, m => Assert.DoesNotContain("Unexpected Z3 output", m));
+        Assert.All(messages, m => Assert.DoesNotContain("Unexpected Z3 output", m, StringComparison.Ordinal));
         Assert.Contains(messages, m => m.Contains($"Z3 ran out of its {SmallCapMb} MB memory budget", StringComparison.Ordinal));
     }
 
     [Fact]
     public void MemoryOut_IsAnErrorWithTheBudgetInTheMessage_AndTheNextQueryStillRuns()
     {
-        var z3 = Z3SolverRunner.DiscoverZ3Path();
-        Assert.NotNull(z3);
+        var z3 = Z3SolverRunner.DiscoverZ3Path() ?? throw new InvalidOperationException("Z3 not found.");
 
-        var result = Z3SolverRunner.RunUncached(z3!, MemoryHogScript, timeoutMs: 30_000, memoryMb: SmallCapMb);
+        var result = Z3SolverRunner.RunUncached(z3, MemoryHogScript, timeoutMs: 30_000, memoryMb: SmallCapMb);
 
         Assert.Equal(SmtStatus.Error, result.Status);
         Assert.Equal(ObligationVerdict.Undecided, ProofKernel.Decide(result.Status));
-        Assert.Contains($"Z3 ran out of its {SmallCapMb} MB memory budget", result.ErrorMessage);
+        Assert.Contains($"Z3 ran out of its {SmallCapMb} MB memory budget", result.ErrorMessage, StringComparison.Ordinal);
 
-        var next = Z3SolverRunner.RunUncached(z3!, "(declare-const a Int)\n(assert (and (> a 0) (< a 0)))", timeoutMs: 30_000, memoryMb: SmallCapMb);
+        var next = Z3SolverRunner.RunUncached(z3, "(declare-const a Int)\n(assert (and (> a 0) (< a 0)))", timeoutMs: 30_000, memoryMb: SmallCapMb);
         Assert.Equal(SmtStatus.Unsat, next.Status);
     }
 
@@ -88,7 +88,7 @@ public sealed class Z3MemoryBudgetTests : IDisposable
 
         var result = Z3SolverRunner.Execute(script, timeoutMs: 30_000, rlimit: 0, cacheDirectory: _dir, memoryMb: SmallCapMb);
         Assert.True(result.Status == SmtStatus.Error, $"{result.Status}: {result.ErrorMessage}");
-        Assert.Contains("memory budget", result.ErrorMessage);
+        Assert.Contains("memory budget", result.ErrorMessage, StringComparison.Ordinal);
 
         var cached = Directory.Exists(_dir) ? Directory.GetFiles(_dir, "*.cache") : Array.Empty<string>();
         Assert.Empty(cached);
@@ -100,13 +100,13 @@ public sealed class Z3MemoryBudgetTests : IDisposable
     [Fact]
     public void MemoryCap_IsPartOfTheCacheKey()
     {
-        var small = Z3SolverRunner.BuildHashInput("z3", string.Empty, 30_000, "(check-sat)", null, 15_000_000, 64);
-        var large = Z3SolverRunner.BuildHashInput("z3", string.Empty, 30_000, "(check-sat)", null, 15_000_000, 2048);
-        var smallNoRlimit = Z3SolverRunner.BuildHashInput("z3", string.Empty, 30_000, "(check-sat)", null, 0, 64);
-        var largeNoRlimit = Z3SolverRunner.BuildHashInput("z3", string.Empty, 30_000, "(check-sat)", null, 0, 2048);
+        var small = Z3SolverRunner.BuildHashInput("z3", string.Empty, 30_000, "(check-sat)", satEvalExprs: null, rlimit: 15_000_000, memoryMb: 64);
+        var large = Z3SolverRunner.BuildHashInput("z3", string.Empty, 30_000, "(check-sat)", satEvalExprs: null, rlimit: 15_000_000, memoryMb: 2048);
+        var smallNoRlimit = Z3SolverRunner.BuildHashInput("z3", string.Empty, 30_000, "(check-sat)", satEvalExprs: null, rlimit: 0, memoryMb: 64);
+        var largeNoRlimit = Z3SolverRunner.BuildHashInput("z3", string.Empty, 30_000, "(check-sat)", satEvalExprs: null, rlimit: 0, memoryMb: 2048);
 
-        Assert.NotEqual(small, large);
-        Assert.NotEqual(smallNoRlimit, largeNoRlimit);
+        Assert.False(string.Equals(small, large, StringComparison.Ordinal));
+        Assert.False(string.Equals(smallNoRlimit, largeNoRlimit, StringComparison.Ordinal));
     }
 
     [Theory]
@@ -130,11 +130,11 @@ public sealed class Z3MemoryBudgetTests : IDisposable
         try
         {
             Z3SolverRunner.MemoryBudgetMb = null;
-            Assert.Equal(Z3SolverRunner.DefaultMemoryMb, Z3SolverRunner.ResolveMemoryMb(null));
+            Assert.Equal(Z3SolverRunner.DefaultMemoryMb, Z3SolverRunner.ResolveMemoryMb(explicitMb: null));
             Z3SolverRunner.MemoryBudgetMb = 512;
-            Assert.Equal(512, Z3SolverRunner.ResolveMemoryMb(null));
-            Assert.Equal(64, Z3SolverRunner.ResolveMemoryMb(64));
-            Assert.Equal(512, Z3SolverRunner.ResolveMemoryMb(0));
+            Assert.Equal(512, Z3SolverRunner.ResolveMemoryMb(explicitMb: null));
+            Assert.Equal(64, Z3SolverRunner.ResolveMemoryMb(explicitMb: 64));
+            Assert.Equal(512, Z3SolverRunner.ResolveMemoryMb(explicitMb: 0));
         }
         finally
         {

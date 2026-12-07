@@ -118,7 +118,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
             compilationCtx.RegisterSymbolAction(
                 symCtx =>
                 {
-                    Z3SolverRunner.MemoryBudgetMb = obligationMemoryMb;
+                    Z3SolverRunner.SetMemoryBudget(obligationMemoryMb);
                     typeChecks.Report(symCtx);
                 },
                 SymbolKind.NamedType);
@@ -126,7 +126,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
             compilationCtx.RegisterOperationBlockAction(opCtx =>
             {
                 opCtx.CancellationToken.ThrowIfCancellationRequested();
-                Z3SolverRunner.MemoryBudgetMb = obligationMemoryMb;
+                Z3SolverRunner.SetMemoryBudget(obligationMemoryMb);
 
                 // An instance field or property initializer runs as part of construction, so it is checked like a
                 // constructor body: in the primary constructor, whose parameters it may read, or another one (#108).
