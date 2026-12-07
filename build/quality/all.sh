@@ -23,7 +23,7 @@ for a in "$@"; do
   esac
 done
 
-GATES=(format ratchet semgrep devskim vulnerable complexity hotspots architecture)
+GATES=(format ratchet semgrep devskim vulnerable complexity scaling hotspots architecture)
 [ "$FAST" -eq 1 ] || GATES+=(mutation)
 
 # The architecture rules are a test project; run them like a gate.

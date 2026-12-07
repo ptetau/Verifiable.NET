@@ -584,7 +584,7 @@ internal sealed class StructuralModel
     /// offsets is one <c>DateTimeOffset</c>). It is looked for on the type, its base records and every field of it, at any
     /// depth. A sorted set or dictionary never hashes, so its keys are not asked this.
     /// </summary>
-    internal string? HashCodeReason(ITypeSymbol type) => HashCodeReason(type, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
+    internal string? HashCodeReason(ITypeSymbol type) => HashCodeReason(type, [with(SymbolEqualityComparer.Default)]);
 
     private string? HashCodeReason(ITypeSymbol type, HashSet<ITypeSymbol> seen)
     {
@@ -689,10 +689,7 @@ internal sealed class StructuralModel
 
             foreach (var member in iface.GetMembers("Equals").OfType<IMethodSymbol>())
             {
-                if (type.FindImplementationForInterfaceMember(member) is IMethodSymbol impl && IsUserDeclared(impl) &&
-                    !IsFrameworkType(impl.ContainingType) && !IsUserEquals(impl) &&
-                    !found.Contains(impl, SymbolEqualityComparer.Default) &&
-                    !(string.Equals(impl.Name, "Equals", StringComparison.Ordinal) && SymbolEqualityComparer.Default.Equals(impl.ContainingType, type)))
+                if (type.FindImplementationForInterfaceMember(member) is IMethodSymbol impl && IsUnlistedEquatableImplementation(impl, type, found))
                 {
                     found.Add(impl);
                 }
@@ -717,17 +714,43 @@ internal sealed class StructuralModel
             : null;
 
     /// <summary>
+    /// A user-written <c>IEquatable&lt;T&gt;.Equals</c> implementation of <paramref name="type"/> that is not yet in
+    /// <paramref name="found"/> and is not a user <c>Equals</c> method on the type itself.
+    /// </summary>
+    private static bool IsUnlistedEquatableImplementation(IMethodSymbol impl, INamedTypeSymbol type, List<IMethodSymbol> found)
+    {
+        if (!IsUserDeclared(impl) || IsFrameworkType(impl.ContainingType) || IsUserEquals(impl))
+        {
+            return false;
+        }
+
+        return !found.Contains(impl, SymbolEqualityComparer.Default) && !IsOwnEqualsMethod(impl, type);
+    }
+
+    private static bool IsOwnEqualsMethod(IMethodSymbol method, INamedTypeSymbol type) =>
+        string.Equals(method.Name, "Equals", StringComparison.Ordinal) && SymbolEqualityComparer.Default.Equals(method.ContainingType, type);
+
+    /// <summary>A user-written instance <c>Equals(x)</c>, <c>GetHashCode()</c> or explicit <c>IEquatable&lt;T&gt;.Equals</c>.</summary>
+    private static bool DeclaresOwnEquality(IMethodSymbol m) =>
+        IsUserDeclared(m) && !m.IsStatic && IsEqualityMemberShape(m);
+
+    private static bool IsEqualityMemberShape(IMethodSymbol m) =>
+        IsEqualsShape(m) || IsGetHashCodeShape(m) || m.ExplicitInterfaceImplementations.Any(IsEquatableEquals);
+
+    private static bool IsEqualsShape(IMethodSymbol m) =>
+        string.Equals(m.Name, "Equals", StringComparison.Ordinal) && m.Parameters.Length == 1;
+
+    private static bool IsGetHashCodeShape(IMethodSymbol m) =>
+        string.Equals(m.Name, "GetHashCode", StringComparison.Ordinal) && m.Parameters.Length == 0;
+
+    /// <summary>
     /// Why a <c>[TypeAlias&lt;T&gt;]</c> / <c>[Refined&lt;T&gt;]</c> struct is not compared and hashed as its underlying value,
     /// or null when it is (#266): it declares its own <c>Equals</c>, <c>GetHashCode</c> or <c>IEquatable</c>
     /// implementation, which C# runs where the model compares the values.
     /// </summary>
     internal static string? ConstrainedStructEqualityReason(INamedTypeSymbol named)
     {
-        var own = named.GetMembers().OfType<IMethodSymbol>().FirstOrDefault(m =>
-            IsUserDeclared(m) && !m.IsStatic &&
-            (string.Equals(m.Name, "Equals", StringComparison.Ordinal) && m.Parameters.Length == 1 ||
-             string.Equals(m.Name, "GetHashCode", StringComparison.Ordinal) && m.Parameters.Length == 0 ||
-             m.ExplicitInterfaceImplementations.Any(IsEquatableEquals)));
+        var own = named.GetMembers().OfType<IMethodSymbol>().FirstOrDefault(DeclaresOwnEquality);
         if (own is null)
         {
             return null;

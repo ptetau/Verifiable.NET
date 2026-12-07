@@ -27,7 +27,8 @@ message says how to install it). Logs and reports go to `artifacts/quality/`.
 | devskim | `devskim.sh` | Security anti-patterns (SARIF to code scanning) | advisory |
 | hotspots | `hotspots.sh` | Churn x size and co-change report | advisory, never blocks |
 | architecture | `tests/Verifiable.Architecture.Tests` | Assembly layering, kernel immutability, sealed analyzers, no namespace cycles | blocking (runs in ci.yml) |
-| mutation | `mutation.sh` | Stryker mutation score of changed files in `Verifiable.Core` >= 75 | advisory |
+| scaling | `scaling.sh` | The verifier's solver queries and Z3 work grow no faster with program size than `scaling-baseline.json` allows | advisory |
+| mutation | `mutation.sh` | Mutation score of changed files in `Verifiable.Core` >= 75, counting a mutant the kernel's proof rejects as killed | advisory |
 
 ## Analyzers and the ratchet
 
@@ -53,7 +54,7 @@ message says how to install it). Logs and reports go to `artifacts/quality/`.
 Rules and their tests are in `semgrep/` (`semgrep --test build/quality/semgrep`). By default `semgrep.sh` reports only
 findings that are new since the merge base with `main`, so the 67 findings that existed when the gate started (most in
 analyzer code that runs `Process` and file-system calls) do not fail it; `semgrep.sh --all` lists them. Text inside C#
-string literals is never reported, so test fixtures that hold `#pragma warning disable VER102` are fine. The break-it
+string literals is never reported by the anti-gaming rules, so test fixtures that hold `#pragma warning disable VER102` are fine. The break-it
 corpus (`tests/Verifiable.Analyzers.Tests/Soundness/Corpus/`) is data and is not scanned (`.semgrepignore`).
 Known gap: Semgrep 1.188 cannot parse 12 analyzer test files that use the newest C# syntax, and skips them.
 
@@ -63,7 +64,9 @@ Known gap: Semgrep 1.188 cannot parse 12 analyzer test files that use the newest
   `// DevSkim: ignore` comments disabled. It fails on an error-level finding that is not in `devskim-allowed.json`, the
   reviewed list of 12 false positives that existed when the gate started (2^128 in the SMT lowering, the SHA-256 digests
   that pin Z3, `System.Random` named in a list of banned APIs). Entries match on rule, file and matched text, not line.
-  Known gap: DevSkim reports provider token formats and weak crypto, not generic passwords in strings.
+  DevSkim reports provider token formats and weak crypto, not generic passwords; the Semgrep rules
+  `hardcoded-credential` and `hardcoded-connection-string-password` cover those (in `src` and `samples`; tests hold fake
+  keys on purpose). GitHub secret scanning with push protection is the backstop for real provider tokens (#291).
 - `vulnerable.sh` lists vulnerable packages, direct and transitive, and fails on any.
 
 ## Hotspots
@@ -78,12 +81,27 @@ without Java, full history or the jar it prints a warning and exits 0. When it s
 `mutation.sh` runs Stryker.NET 5.2.0 on `Verifiable.Core` with `Verifiable.Core.Tests`, mutating only the Core files
 changed since the merge base. It exits at once when no Core file changed. Thresholds: high 90, low 80, break 75.
 
-Measured when the gate started: a full run takes 70 s and scores 23% (1,325 mutants, 780 not covered by any Core
-test). Every Core file is below 75 (best: `Proofs/TransferLaws.cs`, 58%), so until Core's tests improve, almost any
-PR that changes Core fails this gate. That is why it starts advisory. Two caveats:
+Stryker compiles mutants without the Verifiable analyzer, so it cannot see the Z3 proofs that check the kernel on
+every build. `proofkill.py` closes that gap: it applies each mutant that no test caught to a scratch copy of
+`src/Verifiable.Core` (`src/.proofkill-core`, removed afterwards) and builds it. That build proves the kernel with
+`Verifiable.Analyzers.Bootstrap`, the frozen kernel, so a mutant cannot weaken its own check. A failed proof check
+(`VER102`, `VER105`, `VER410`, ...) kills the mutant; an undecided proof (`VER103`, `VER106`) or a passing build does
+not; a mutant that does not compile is left out. The score is (killed by a test + killed by a proof) / (mutants that
+compile), and the summary shows both kinds apart (`mutation_score.py`).
 
-- Stryker compiles mutants without the Verifiable analyzer, so a mutant that Core's Z3 proofs would reject still counts
-  as surviving when no test kills it. The score understates how well Core is checked.
+Not mutated, because neither is in the shipped code: `Proofs/` (lemmas, compiled out of the analyzer) and the
+arguments of `Spec.*` calls (stripped from IL). Whether a contract is strong enough is checked by the one-answer check
+(`VER410`) and the break tests in `KernelSelfVerificationTests`, not here.
+
+History: when the gate started, Stryker scored 23% (1,325 mutants, 780 not covered by any Core test). Every mutant
+that survived was inside a `Spec.*` contract or in `Proofs/`. With those left out, a full run makes 207 mutants of
+shipped kernel code and the Core tests kill all 207 (100%, 70 s). In a sample of 99 contract mutants, the proof
+rejected 63. So today `proofkill.py` usually has nothing to re-prove; it is there so that a future change whose mutants
+the tests miss but the proofs catch is not reported as untested.
+
+The self-test canary (`canaries/mutation/`) is a small library whose only test checks one branch; it must score below
+75.
+
 - In a git worktree Stryker cannot match changed files and tests nothing; CI uses a normal clone. The script warns when
   Stryker computes no score.
 
@@ -93,13 +111,28 @@ PR that changes Core fails this gate. That is why it starts advisory. Two caveat
   ComplexityAnalysis.Tool 1.0.2, and fails when (a) a method's Big-O estimate provably got worse, or (b) a method that
   was already above cognitive complexity 15 got more complex. (b) closes a gap in the S3776 count ratchet, where one
   long method can grow while the count stays the same. No snapshot is committed: the baseline comes from the merge base.
-- Big-O was known for only about 4% of methods when the gate started (mostly O(1)); the tool returns Unknown for
-  Roslyn and immutable-collection calls, so (a) rarely fires here. Cognitive complexity is known for every method.
+- Big-O was known for only about 3% of methods when the gate started (all O(1)); the tool returns Unknown for
+  Roslyn and immutable-collection calls, so (a) rarely fires here. `scaling.sh` measures growth instead (below). Cognitive complexity is known for every method.
 - In gate builds, ComplexityAnalysis.Analyzers 1.6.2 reports costly work inside loops (BIG1001-BIG1005) and methods
   worse than O(n^2) (BIG1006). The ratchet counts them; there were none when the gate started.
 - For agents: `build/quality/complexity.sh --rank src/<Project>/<Project>.csproj` lists the 20 most complex methods,
   worst first. `.mcp.json` registers the read-only `complexity-mcp` server (run `dotnet tool restore` first); its
   `analyze_project`, `query_member_evidence` and `compare_snapshots` tools return snapshots and evidence.
+
+
+## Scaling
+
+`scaling.sh` measures the whole verifier instead of guessing each method's Big-O. For four shapes (many methods, one
+long method, many branches in a row, a chain of calls) `scaling.py` generates programs of size 8, 16 and 32, checks
+them with `verifiable-query check --stats --profile` and an empty proof cache, and fits the growth exponent k
+(cost ~ size^k) of the number of solver queries and of the total Z3 work (`rlimitCount`). Both are deterministic for
+a pinned Z3; wall time is shown but never gated. It fails when k exceeds its limit in `scaling-baseline.json` (the
+value measured when the limit was set, at least 1, plus 0.35), or when a generated program is not proved. The canary
+is a generator whose program grows with n squared (k = 2).
+
+Measured when the gate started: methods and long methods grow linearly. Branches in a row cost Z3 work with
+k = 1.9 (each branch doubles the paths the solver reasons about). A chain of calls makes k = 1.36 queries at these sizes
+because a caller's check also covers callees a few levels down; above about 30 calls it becomes linear.
 
 ## Rules for agents
 
