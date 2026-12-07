@@ -2682,6 +2682,22 @@ internal sealed partial class CfgSsaLowerer
         return plainConverted;
     }
 
+    /// <summary>
+    /// <c>-x</c> on an Int-sort integer. Null when the result stays the exact negation (a checked operation whose Overflow
+    /// obligation was emitted). A wrapping operation, or a bit-vector value under [CheckedArithmetic] (which wraps whether
+    /// or not the overflow was refuted, #274), is reduced into the type's range.
+    /// </summary>
+    private SmtTypedTerm? LowerIntegerNegation(IUnaryOperation un, SmtTypedTerm uOp, IntegralRange range, string gamma, bool emitObligations)
+    {
+        var negated = $"(- {uOp.Term})";
+        var type = un.Type ?? uOp.Type;
+        if (!MustNotOverflow(un.Syntax, un.IsChecked))
+            return new SmtTypedTerm(WrapIntoRange(negated, range), type);
+        if (ChecksThrowingOperations(emitObligations))
+            EmitIntOverflowObligation("Negate", negated, range, gamma, un.Syntax.GetLocation(), uOp.Term);
+        return _types.UseBitVec ? new SmtTypedTerm(WrapIntoRange(negated, range), type) : null;
+    }
+
     /// <summary>A built-in unary operator (<c>-</c>, <c>+</c>, <c>~</c>, <c>!</c>) on a lowered operand.</summary>
     private SmtTypedTerm LowerBuiltInUnary(IUnaryOperation un, SmtTypedTerm uOp, string gamma, bool emitObligations)
     {
@@ -2713,13 +2729,10 @@ internal sealed partial class CfgSsaLowerer
                 }
                 return new SmtTypedTerm($"(bvneg {uOp.Term})", uOp.Type);
             }
-            if (sort == "Int" && TryGetIntegralRange(un.Type ?? uOp.Type, out var negRange))
+            if (sort == "Int" && TryGetIntegralRange(un.Type ?? uOp.Type, out var negRange) &&
+                LowerIntegerNegation(un, uOp, negRange, gamma, emitObligations) is { } negation)
             {
-                var negated = $"(- {uOp.Term})";
-                if (!MustNotOverflow(un.Syntax, un.IsChecked))
-                    return new SmtTypedTerm(WrapIntoRange(negated, negRange), un.Type ?? uOp.Type);
-                if (ChecksThrowingOperations(emitObligations))
-                    EmitIntOverflowObligation("Negate", negated, negRange, gamma, un.Syntax.GetLocation(), uOp.Term);
+                return negation;
             }
             if (sort == "Real")
                 PropagateDecimalNegation(uOp.Term, $"(- {uOp.Term})");
