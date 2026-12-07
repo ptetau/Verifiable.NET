@@ -254,8 +254,8 @@ internal static class Z3SolverRunner
         string smtScriptBody,
         int timeoutMs,
         IReadOnlyList<(string Key, string SmtExpr)>? satEvalExprs = null,
-        CancellationToken cancellationToken = default,
-        int? memoryMb = null)
+        int? memoryMb = null,
+        CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var pool = PoolFor(z3Path, ResolveMemoryMb(memoryMb));
