@@ -11,8 +11,12 @@ name: TV nightly
 # integers, the part of the translation that depends on the platform.
 #
 # At scale 10 a single property can take over ten minutes (BitUtility NInt64 alone took 12, core Strings 29, BitUtility
-# AnyCpuNInt 23), so the BitUtility classes have a shard of their own, and --blame-hang-timeout (it applies to one test, not to
-# the run) is 75 minutes: past it a test is stalled, but a slow one is let finish. It stays below each step's 110-minute limit.
+# AnyCpuNInt 23), so the BitUtility classes have shards of their own (the three nint properties apart from the rest), and
+# --blame-hang-timeout (it applies to one test, not to the run) is 45 minutes: past it a test is stalled, but a slow one is let
+# finish. It is far enough below each step's 110-minute limit that a test starting late still hits it first; with the 75 minutes it
+# had, BitUtility NInt64 (a Z3 crash made it fail, and the shrinking of the failure ran for an hour, #294) was killed by the job
+# limit first and nothing named it. Each run also keeps a progress file (VERIFIABLE_TV_PROGRESS): the last "start" line in it with
+# no "done" after it is the program a stalled or killed test was on, and the last step prints it.
 
 on:
   schedule:
@@ -55,7 +59,9 @@ jobs:
           - shard: text-time-bits
             filter: "FullyQualifiedName~TranslationValidationTextProperties|FullyQualifiedName~TranslationValidationSpanProperties|FullyQualifiedName~TranslationValidationCalendar"
           - shard: bit-utility
-            filter: "FullyQualifiedName~BitUtilityTranslationValidationProperties"
+            filter: "FullyQualifiedName~BitUtilityTranslationValidationProperties&FullyQualifiedName!~NInt"
+          - shard: bit-utility-nint
+            filter: "FullyQualifiedName~BitUtilityTranslationValidationProperties&FullyQualifiedName~NInt"
           - shard: flow-data
             filter: "FullyQualifiedName~TranslationValidationLoopProperties|FullyQualifiedName~TranslationValidationCallProperties|FullyQualifiedName~TranslationValidationEnumProperties|FullyQualifiedName~TranslationValidationNullableProperties|FullyQualifiedName~TranslationValidationRecordProperties|FullyQualifiedName~TranslationValidationCollectionProperties|FullyQualifiedName~TranslationValidationRegressions"
           - shard: rest
@@ -95,12 +101,18 @@ jobs:
         shell: bash
         env:
           TEST_FILTER: ${{ matrix.filter }}
+          VERIFIABLE_TV_PROGRESS: TestResults/tv-progress.log
         run: >
           mkdir -p TestResults; set -o pipefail;
           dotnet test tests/Verifiable.Analyzers.Tests -c Release --no-build --verbosity normal
-          --blame-hang-timeout 75m --blame-hang-dump-type none
+          --blame-hang-timeout 45m --blame-hang-dump-type none
           --logger "trx;LogFileName=tv-linux-${{ matrix.shard }}.trx" --results-directory TestResults
           --filter "$TEST_FILTER" 2>&1 | tee TestResults/console.log
+
+      - name: Show the program a stalled test was on
+        if: always()
+        shell: bash
+        run: bash scripts/tv-last-program.sh TestResults/tv-progress.log
 
       - name: Upload the test results
         if: always()
@@ -154,13 +166,20 @@ jobs:
       - name: Test (native-wide, scale ${{ env.VERIFIABLE_TV_SCALE }})
         timeout-minutes: 110
         shell: bash
+        env:
+          VERIFIABLE_TV_PROGRESS: TestResults/tv-progress.log
         run: >
           mkdir -p TestResults; set -o pipefail;
           dotnet test tests/Verifiable.Analyzers.Tests -c Release --no-build --verbosity normal
-          --blame-hang-timeout 75m --blame-hang-dump-type none
+          --blame-hang-timeout 45m --blame-hang-dump-type none
           --logger "trx;LogFileName=tv-windows-native-wide.trx" --results-directory TestResults
           --filter "FullyQualifiedName~NativeIntegerTranslationValidationProperties|FullyQualifiedName~TranslationValidationWideNativeProperties|FullyQualifiedName~TranslationValidationWideIntegerEdges|FullyQualifiedName~TranslationValidationInt128Properties|FullyQualifiedName~TranslationValidationUInt128Properties"
           2>&1 | tee TestResults/console.log
+
+      - name: Show the program a stalled test was on
+        if: always()
+        shell: bash
+        run: bash scripts/tv-last-program.sh TestResults/tv-progress.log
 
       - name: Upload the test results
         if: always()
