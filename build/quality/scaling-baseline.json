@@ -1,0 +1,18 @@
+{
+  "branches": {
+    "queries": 1.35,
+    "rlimit": 2.25
+  },
+  "calls": {
+    "queries": 1.71,
+    "rlimit": 1.83
+  },
+  "methods": {
+    "queries": 1.35,
+    "rlimit": 1.35
+  },
+  "straight": {
+    "queries": 1.35,
+    "rlimit": 1.37
+  }
+}

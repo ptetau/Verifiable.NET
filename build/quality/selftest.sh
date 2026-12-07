@@ -60,6 +60,9 @@ if want complexity; then
   expect_fail complexity "$Q/complexity.sh" --canary complexity
   expect_fail complexity-growth "$Q/complexity.sh" --canary complexity-growth
 fi
+if want scaling; then
+  expect_fail scaling "$Q/scaling.sh" --canary
+fi
 if want hook; then
   # The agent hook must reject a badly formatted C# file (exit 2 = message to the agent).
   hook_canary() {
