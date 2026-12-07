@@ -43,8 +43,9 @@ internal static class VacuityKernel
             r => r == prefix + "\n(assert " + context + ")\n(assert " + guarantee + ")\n",
             "The first check is exactly the earlier assumptions, the call's context and the guarantee, so unsat means the guarantee itself cannot hold at the call.");
         Spec.Requires(
-            prefix is not null && context is not null && guarantee is not null,
-            "Query parts are produced by the lowerer and are never null.");
+            prefix is not null && context is not null && guarantee is not null &&
+            (long)prefix.Length + context.Length + guarantee.Length <= 1000000000,
+            "Query parts are produced by the lowerer and are never null, and the query fits in a .NET string, which holds at most 0x3FFFFFDF chars (#272).");
 
         return prefix + "\n(assert " + context + ")\n(assert " + guarantee + ")\n";
     }
@@ -58,8 +59,9 @@ internal static class VacuityKernel
             r => r == prefix + "\n(assert " + context + ")\n",
             "The second check is exactly the first one without the guarantee, so sat means some input reaches the call.");
         Spec.Requires(
-            prefix is not null && context is not null,
-            "Query parts are produced by the lowerer and are never null.");
+            prefix is not null && context is not null &&
+            (long)prefix.Length + context.Length <= 1000000000,
+            "Query parts are produced by the lowerer and are never null, and the query fits in a .NET string, which holds at most 0x3FFFFFDF chars (#272).");
 
         return prefix + "\n(assert " + context + ")\n";
     }

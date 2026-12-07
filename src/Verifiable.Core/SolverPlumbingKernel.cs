@@ -21,7 +21,9 @@ internal static class SolverPlumbingKernel
         Spec.Ensures<string>(
             r => r == ((char)(text.Length / 65536)).ToString() + ((char)(text.Length % 65536)).ToString() + text,
             "A field is exactly its length, as two fixed-width code units, followed by its text, so the text cannot run into the next field.");
-        Spec.Requires(text is not null, "Key fields are never null.");
+        Spec.Requires(
+            text is not null && text.Length <= 1000000000,
+            "Key fields are never null, and the key fits in a .NET string, which holds at most 0x3FFFFFDF chars (#272).");
 
         return ((char)(text.Length / 65536)).ToString() + ((char)(text.Length % 65536)).ToString() + text;
     }
@@ -35,7 +37,9 @@ internal static class SolverPlumbingKernel
             r => r == ((char)(key.Length / 65536)).ToString() + ((char)(key.Length % 65536)).ToString() + key +
                       ((char)(expression.Length / 65536)).ToString() + ((char)(expression.Length % 65536)).ToString() + expression,
             "An eval entry is exactly the key field followed by the expression field.");
-        Spec.Requires(key is not null && expression is not null, "Eval keys and expressions are never null.");
+        Spec.Requires(
+            key is not null && expression is not null && (long)key.Length + expression.Length <= 1000000000,
+            "Eval keys and expressions are never null, and the key fits in a .NET string, which holds at most 0x3FFFFFDF chars (#272).");
 
         return CacheKeyField(key) + CacheKeyField(expression);
     }
@@ -54,8 +58,9 @@ internal static class SolverPlumbingKernel
                       ((char)(evals.Length / 65536)).ToString() + ((char)(evals.Length % 65536)).ToString() + evals,
             "The key is exactly the solver, the mode, the timeout, the script and the evaluated expressions, each as one length-prefixed field, so two different queries cannot share a key.");
         Spec.Requires(
-            solverIdentity is not null && mode is not null && timeout is not null && script is not null && evals is not null,
-            "Key parts are never null.");
+            solverIdentity is not null && mode is not null && timeout is not null && script is not null && evals is not null &&
+            (long)solverIdentity.Length + mode.Length + timeout.Length + script.Length + evals.Length <= 1000000000,
+            "Key parts are never null, and the key fits in a .NET string, which holds at most 0x3FFFFFDF chars (#272).");
 
         return CacheKeyField(solverIdentity) + CacheKeyField(mode) + CacheKeyField(timeout) +
                CacheKeyField(script) + CacheKeyField(evals);
@@ -69,7 +74,9 @@ internal static class SolverPlumbingKernel
         Spec.Ensures<string>(
             r => r == "(assert (! " + formula + " :named " + name + "))\n",
             "A labelled premise asserts exactly its formula and nothing else.");
-        Spec.Requires(formula is not null && name is not null, "Premises and their labels are never null.");
+        Spec.Requires(
+            formula is not null && name is not null && (long)formula.Length + name.Length <= 1000000000,
+            "Premises and their labels are never null, and the query fits in a .NET string, which holds at most 0x3FFFFFDF chars (#272).");
 
         return "(assert (! " + formula + " :named " + name + "))\n";
     }

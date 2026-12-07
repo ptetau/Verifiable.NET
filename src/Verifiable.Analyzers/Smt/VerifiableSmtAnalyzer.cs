@@ -1334,12 +1334,21 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
     /// inputs without bounds and long chains of rounded steps, so the hint says how to remove them (#228).
     /// </summary>
     internal static string UndecidedFixHint(ProofObligation ob) =>
-        InvolvesDecimalRounding(ob.GoalTerm) || InvolvesDecimalRounding(ob.PathCondition) || InvolvesDecimalRounding(ob.ScriptPreamble)
+        IsSizeLimitObligation(ob)
+            ? "The result may be longer than a .NET string or array can be, but Z3 cannot build a value that long to show it. " +
+              "Bound the lengths it is built from with `Spec.Requires` (for example `s.Length <= 1000`), or check them with an `if`. " +
+              "See \"Length limits\" in docs/guides/strings.md."
+            : InvolvesDecimalRounding(ob.GoalTerm) || InvolvesDecimalRounding(ob.PathCondition) || InvolvesDecimalRounding(ob.ScriptPreamble)
             ? "This proof goes through decimal arithmetic that rounds. Bound each decimal input on both sides with " +
               "`Spec.Requires` (or the type's `IsValid`), say how many places money amounts have (`decimal.Round(x, 2) == x`), " +
               "round intermediate results with `decimal.Round(..., 2)`, or move a step into a helper with its own " +
               "`Spec.Ensures`. See \"Formulas over money\" in docs/guides/numbers.md."
             : UndecidedHint;
+
+    /// <summary>Whether <paramref name="ob"/> is the obligation that a string or <c>ImmutableArray</c> is within the CLR's size limit (#272).</summary>
+    internal static bool IsSizeLimitObligation(ProofObligation ob) =>
+        ob.ContractText.Contains(CfgSsaLowerer.StringLimitMarker, StringComparison.Ordinal) ||
+        ob.ContractText.Contains(CfgSsaLowerer.ArrayLimitMarker, StringComparison.Ordinal);
 
     /// <summary>Whether an SMT text mentions a rounded decimal result or a <c>decimal.Round</c> (see CfgSsaLowerer.Floats.cs).</summary>
     internal static bool InvolvesDecimalRounding(string? smt) =>

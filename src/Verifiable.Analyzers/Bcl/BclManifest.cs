@@ -195,11 +195,12 @@ internal enum BclModel
 /// <summary>One way a member throws: the CLR exception, the obligation the lowerer emits for it, and a call that throws it.</summary>
 internal sealed class BclThrow
 {
-    internal BclThrow(string clrException, BclObligationKind obligation, string witness)
+    internal BclThrow(string clrException, BclObligationKind obligation, string witness, string? heavy = null)
     {
         ClrException = clrException;
         Obligation = obligation;
         Witness = witness;
+        Heavy = heavy;
     }
 
     /// <summary>The full name of the exception type (<c>System.OverflowException</c>), or of its base type where the runtimes differ.</summary>
@@ -214,6 +215,14 @@ internal sealed class BclThrow
     /// <c>System.Text.RegularExpressions</c> in scope. Written so that the analyzer sees the throw too (no helper methods).
     /// </summary>
     internal string Witness { get; }
+
+    /// <summary>
+    /// Why the witness is too costly to check on every test run, or null. A string or array past the CLR's size limit
+    /// (#272) needs an input of hundreds of megabytes at run time, and the analyzer cannot refute it quickly either: Z3 cannot
+    /// build a string that long, so it reports the obligation as undecided after its whole budget. The tests check such a
+    /// witness only when <c>VERIFIABLE_BCL_HEAVY_WITNESSES=1</c>; the obligation itself is still checked on the probe's call.
+    /// </summary>
+    internal string? Heavy { get; }
 }
 
 /// <summary>One framework member that the analyzers model today.</summary>
@@ -379,6 +388,11 @@ internal static partial class BclManifest
     private const string Arith = "System.ArithmeticException";
     private const string Ioor = "System.IndexOutOfRangeException";
     private const string Sys = "System.SystemException";
+    private const string Oom = "System.OutOfMemoryException";
+
+    // #272: the witnesses of a result past the CLR's size limit. They need a long input, so they are heavy (see BclThrow.Heavy).
+    private const string LongString = "needs a string of hundreds of megabytes, and Z3 cannot build one that long";
+    private const string LongArray = "needs a 2 GB array";
 
     private const BclObligationKind NoCheck = BclObligationKind.None;
     private const BclObligationKind Pre = BclObligationKind.Precondition;
@@ -390,7 +404,7 @@ internal static partial class BclManifest
     private static BclEntry E(string docId, BclModel model, BclUse use = BclUse.Both, string? gate = null, BclThrow[]? throws = null) =>
         new(docId, model, use, gate, throws ?? Array.Empty<BclThrow>());
 
-    private static BclThrow T(string exception, BclObligationKind obligation, string witness) => new(exception, obligation, witness);
+    private static BclThrow T(string exception, BclObligationKind obligation, string witness, string? heavy = null) => new(exception, obligation, witness, heavy);
 
     private static BclEntry[] Area(string name, BclEntry[] entries)
     {

@@ -12,8 +12,9 @@ namespace Verifiable.Core.Proofs;
 /// expressions inside a key is also fixed by the key.
 /// </para>
 /// <para>
-/// Each lemma states that the strings are at most <c>int.MaxValue</c> long. That is always true in C#, but
-/// Z3's strings are unbounded, and the two-code-unit length header only covers lengths below 2^32.
+/// Each lemma states that the strings are at most 10^9 chars long together. A key is one .NET string, which holds at
+/// most 0x3FFFFFDF chars (#272), so a longer key cannot be built; Z3's strings are unbounded, and the two-code-unit
+/// length header only covers lengths below 2^32.
 /// </para>
 /// </remarks>
 internal static class CacheKeyLaws
@@ -23,8 +24,8 @@ internal static class CacheKeyLaws
         Spec.Ensures<bool>(r => r, "If a field followed by more text equals another field followed by more text, the two fields are equal and so are the rests.");
         Spec.Requires(
             a is not null && restA is not null && b is not null && restB is not null &&
-            a.Length <= int.MaxValue && b.Length <= int.MaxValue,
-            "C# strings are not null here and hold at most int.MaxValue characters.");
+            a.Length <= 500000000 && restA.Length <= 500000000 && b.Length <= 500000000 && restB.Length <= 500000000,
+            "C# strings are not null here, and the keys fit in a .NET string.");
 
         return Spec.Implies(
             SolverPlumbingKernel.CacheKeyField(a) + restA == SolverPlumbingKernel.CacheKeyField(b) + restB,
@@ -38,9 +39,9 @@ internal static class CacheKeyLaws
         Spec.Requires(
             keyA is not null && exprA is not null && restA is not null &&
             keyB is not null && exprB is not null && restB is not null &&
-            keyA.Length <= int.MaxValue && exprA.Length <= int.MaxValue &&
-            keyB.Length <= int.MaxValue && exprB.Length <= int.MaxValue,
-            "C# strings are not null here and hold at most int.MaxValue characters.");
+            (long)keyA.Length + exprA.Length + restA.Length <= 1000000000 &&
+            (long)keyB.Length + exprB.Length + restB.Length <= 1000000000,
+            "C# strings are not null here, and the keys fit in a .NET string.");
 
         return Spec.Implies(
             SolverPlumbingKernel.CacheKeyEvalEntry(keyA, exprA) + restA == SolverPlumbingKernel.CacheKeyEvalEntry(keyB, exprB) + restB,
@@ -55,11 +56,9 @@ internal static class CacheKeyLaws
         Spec.Requires(
             solverA is not null && modeA is not null && timeoutA is not null && scriptA is not null && evalsA is not null &&
             solverB is not null && modeB is not null && timeoutB is not null && scriptB is not null && evalsB is not null &&
-            solverA.Length <= int.MaxValue && modeA.Length <= int.MaxValue && timeoutA.Length <= int.MaxValue &&
-            scriptA.Length <= int.MaxValue && evalsA.Length <= int.MaxValue &&
-            solverB.Length <= int.MaxValue && modeB.Length <= int.MaxValue && timeoutB.Length <= int.MaxValue &&
-            scriptB.Length <= int.MaxValue && evalsB.Length <= int.MaxValue,
-            "C# strings are not null here and hold at most int.MaxValue characters.");
+            (long)solverA.Length + modeA.Length + timeoutA.Length + scriptA.Length + evalsA.Length <= 1000000000 &&
+            (long)solverB.Length + modeB.Length + timeoutB.Length + scriptB.Length + evalsB.Length <= 1000000000,
+            "C# strings are not null here, and the keys fit in a .NET string.");
 
         return Spec.Implies(
             SolverPlumbingKernel.CacheKeyMaterial(solverA, modeA, timeoutA, scriptA, evalsA) ==

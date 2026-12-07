@@ -310,7 +310,8 @@ Z3 returned `unknown` or ran out of its budget. The contract may be true, but it
 - split the obligation: move part of the logic to a helper with its own contract;
 - add loop invariants or a [lemma](../guides/totals-and-lemmas.md#lemmas);
 - avoid non-linear arithmetic (a product of two variables) and heavy `double` arithmetic where you can;
-- raise the budget ([Solver budget](msbuild.md#solver-budget)).
+- raise the budget ([Solver budget](msbuild.md#solver-budget));
+- for an obligation that a string must fit the longest .NET string, bound the lengths it is built from with `Spec.Requires` ([Length limits](../guides/strings.md#length-limits)). Raising the budget does not help there.
 
 More help: [Troubleshooting](../troubleshooting.md#the-solver-cannot-decide-ver103).
 
