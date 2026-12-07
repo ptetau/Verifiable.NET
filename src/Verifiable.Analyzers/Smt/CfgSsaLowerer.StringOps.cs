@@ -212,25 +212,7 @@ internal sealed partial class CfgSsaLowerer
                 Require("Precondition", "The old value must not be empty", $"(=> (not (= {old.Term} str-null)) (< 0 (str.len (str-text {old.Term}))))");
                 var newText = TextOrEmptyIfNull(replacement.Term);
                 var replaced = $"(str.replace_all {raw} (str-text {old.Term}) {newText})";
-                // #272: a replacement no longer than the old value cannot grow the receiver. A longer one adds at most
-                // (new - old) chars per occurrence, and there are at most Length occurrences of a non-empty old value; that bound is
-                // linear arithmetic for constant values, where the length of str.replace_all is hard for Z3. A null or empty old
-                // value throws before any string is built, and the two obligations above cover that, as the receiver's obligation
-                // covers a null receiver (whose text is unconstrained, so Z3 would search it for a long string).
-                var (lenRaw, lenOld, lenNew) = ($"(str.len {raw})", $"(str.len (str-text {old.Term}))", $"(str.len {newText})");
-                RequireStringWithinLimit($"(str.len {replaced})", syntax, loc, gamma, emitObligations,
-                    $"(or (= {receiverValue} str-null) (= {old.Term} str-null) (= {lenOld} 0) (<= {lenNew} {lenOld}) {StringLengthFits($"(+ {lenRaw} (* {lenRaw} (- {lenNew} {lenOld})))")})");
-                // The same bounds as facts of str.replace_all itself, true for any values: a replacement no longer than the
-                // pattern never grows the text, and a longer one adds (new - old) chars for each of at most Length non-overlapping
-                // occurrences of a non-empty pattern. A later length bound then follows from arithmetic, where Z3 would otherwise
-                // search for a long result.
-                if (CanStateFactsAbout(replaced))
-                {
-                    AddAssertion(
-                        $"(and (=> (<= {lenNew} {lenOld}) (<= (str.len {replaced}) {lenRaw})) " +
-                        $"(=> (and (< 0 {lenOld}) (< {lenOld} {lenNew})) (<= (str.len {replaced}) (+ {lenRaw} (* {lenRaw} (- {lenNew} {lenOld}))))))",
-                        "StringAxiom", "a replacement grows its text by at most (new - old) chars per char", loc);
-                }
+                RequireReplacementFits(raw, old.Term, newText, replaced, receiverValue, syntax, loc, gamma, emitObligations);
                 result = new SmtTypedTerm($"(str-val {replaced})", strType);
                 return true;
             }
@@ -263,8 +245,8 @@ internal sealed partial class CfgSsaLowerer
                 var width = IntArg(0);
                 var padChar = ps.Length == 2 ? CharArg(1) : "\" \"";
                 Require("Precondition", "The total width must not be negative", $"(<= 0 {width})");
-                // The result is max(Length, width) chars and the receiver is a string, so the call throws OutOfMemoryException
-                // exactly when the width is past the longest string (#272).
+                // The result is max(Length, width) chars and the receiver is a string, so the call throws (OutOfMemoryException,
+                // or OverflowException on some OSes) exactly when the width is past the longest string (#272).
                 RequireStringWithinLimit(width, syntax, loc, gamma, emitObligations);
                 RefuseFreshValueInQuantifier(syntax);
                 var pad = FreshStringOpResult("pad", "String", $"{raw}|{width}|{padChar}", out var isNew);
@@ -307,11 +289,7 @@ internal sealed partial class CfgSsaLowerer
                 }
 
                 var text = parts.Count switch { 0 => "\"\"", 1 => parts[0], _ => $"(str.++ {string.Join(" ", parts)})" };
-                if (parts.Count > 1)
-                {
-                    RequireStringWithinLimit($"(str.len {text})", syntax, loc, gamma, emitObligations);
-                }
-
+                RequireJoinedTextFits(parts.Count, text, syntax, loc, gamma, emitObligations);
                 result = new SmtTypedTerm($"(str-val {text})", strType);
                 return true;
             }

@@ -328,10 +328,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 EmitImmutableArrayNonDefaultObligation(recvTerm, $"ImmutableArray must not be default before Add in '{inv.Syntax}'", loc, gamma);
             }
-            if (seqIsImmArr)
-            {
-                RequireArrayWithinLimit($"(+ (seq_count_{seqId} {recvTerm.Term}) 1)", inv.Syntax.ToString(), loc, gamma, emitObligations);
-            }
+            RequireImmutableArrayFits(seqIsImmArr, $"(+ (seq_count_{seqId} {recvTerm.Term}) 1)", inv.Syntax.ToString(), loc, gamma, emitObligations);
             var v = _translator.ConvertTo(argValues[0], seqElemType!);
             var updated = new SmtTypedTerm(
                 _types.BuildSequenceTerm(seqSort, $"(store (seq_elems_{seqId} {recvTerm.Term}) (seq_count_{seqId} {recvTerm.Term}) {v.Term})", $"(+ (seq_count_{seqId} {recvTerm.Term}) 1)", seqIsImmArr, isDefault: false, identity: seqIsImmArr ? null : NewCollectionIdentity()),
@@ -398,10 +395,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 EmitSafetyObligation("CollectionBounds", "Sequence index within bounds for Insert", loc, gamma, inBounds);
             }
-            if (seqIsImmArr)
-            {
-                RequireArrayWithinLimit($"(+ (seq_count_{seqId} {recvTerm.Term}) 1)", inv.Syntax.ToString(), loc, gamma, emitObligations);
-            }
+            RequireImmutableArrayFits(seqIsImmArr, $"(+ (seq_count_{seqId} {recvTerm.Term}) 1)", inv.Syntax.ToString(), loc, gamma, emitObligations);
             var insElems = $"(lambda ((__ver_ins Int)) (ite (< __ver_ins {idxTerm}) (select (seq_elems_{seqId} {recvTerm.Term}) __ver_ins) (ite (= __ver_ins {idxTerm}) {v.Term} (select (seq_elems_{seqId} {recvTerm.Term}) (- __ver_ins 1)))))";
             var updated = new SmtTypedTerm(
                 _types.BuildSequenceTerm(seqSort, insElems, $"(+ (seq_count_{seqId} {recvTerm.Term}) 1)", seqIsImmArr, isDefault: false, identity: seqIsImmArr ? null : NewCollectionIdentity()),

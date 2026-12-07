@@ -2145,15 +2145,9 @@ internal sealed partial class CfgSsaLowerer
                     var caChecked = MustNotOverflow(ca.Syntax, ca.IsChecked);
                     SmtTypedTerm CompoundAt(string g)
                     {
-                        if (IsStringConcatenation(ca.OperatorKind, ca.Type!, curTarget, rhsVal))
-                        {
-                            return LowerStringConcatenation(curTarget, rhsVal, ca.Target, ca.Value, g, ca.Syntax.GetLocation(), emitObligations);
-                        }
-
                         if (!TryLowerIntegralUpdate(ca.OperatorKind, ca.Target.Type ?? ca.Type!, curTarget, rhsVal, ca.Value, caChecked, g, ca.Syntax.GetLocation(), emitObligations, out var c))
                         {
-                            c = LowerBinaryOperator(ca.OperatorKind, curTarget, rhsVal, ca.Type!, g, ca.Syntax.GetLocation(), emitObligations,
-                                checkOverflow: caChecked);
+                            c = LowerCompoundOperator(ca, curTarget, rhsVal, g, emitObligations, caChecked);
                         }
 
                         return c;
@@ -2261,11 +2255,7 @@ internal sealed partial class CfgSsaLowerer
                     return userEq;
                 if (TryLowerUserOperator(bin.OperatorMethod, new[] { lhs, rhs }, gamma, bin.Syntax.GetLocation(), emitObligations, inlineDepth, out var userBin))
                     return userBin;
-                if (IsStringConcatenation(bin.OperatorKind, bin.Type!, lhs, rhs))
-                    return LowerStringConcatenation(lhs, rhs, bin.LeftOperand, bin.RightOperand, gamma, bin.Syntax.GetLocation(), emitObligations,
-                        checkLength: !IsOperandOfStringConcatenation(bin));
-                return LowerBinaryOperator(bin.OperatorKind, lhs, rhs, bin.Type!, gamma, bin.Syntax.GetLocation(), emitObligations,
-                    checkOverflow: MustNotOverflow(bin.Syntax, bin.IsChecked));
+                return LowerBinaryOperation(bin, lhs, rhs, gamma, emitObligations);
 
             case ITupleBinaryOperation tupleBin:
                 return LowerTupleBinary(tupleBin, gamma, env, emitObligations, inlineDepth);

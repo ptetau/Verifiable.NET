@@ -7,7 +7,7 @@ using Xunit;
 namespace Verifiable.Analyzers.Tests;
 
 /// <summary>
-/// #272: the CLR throws OutOfMemoryException when a string would be longer than 0x3FFFFFDF chars or an array would hold more
+/// #272: the CLR throws OutOfMemoryException (or OverflowException, by OS and size) when a string would be longer than 0x3FFFFFDF chars or an array would hold more
 /// than Array.MaxLength (0x7FFFFFC7) items. Every modelled producer of a longer string or a larger ImmutableArray must prove the
 /// result fits. "Proved" cases must verify with no error. "Refuted" cases must get a VER102 naming the limit. "Rejected" cases
 /// must get an error naming the limit: a VER102, or a VER103 when the solver cannot build a string that long.

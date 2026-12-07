@@ -137,6 +137,15 @@ public class BclDocsTests
 
     private static string ThrowText(string docId, BclThrow t)
     {
+        if (t.SizeLimit)
+        {
+            // #272: which of the two the runtime throws depends on the OS and the size (BclThrow.SizeLimit).
+            var limit = docId.Contains("Immutable", StringComparison.Ordinal)
+                ? "the result must hold at most `Array.MaxLength` (0x7FFFFFC7) items"
+                : "the result must be at most 0x3FFFFFDF chars, the longest string";
+            return $"`OutOfMemoryException` or `OverflowException`: {limit}";
+        }
+
         var name = t.ClrException.Substring(t.ClrException.LastIndexOf('.') + 1);
         var memberName = MemberName(docId);
         var what = (t.ClrException.Substring(t.ClrException.LastIndexOf('.') + 1), t.Obligation) switch
@@ -151,9 +160,6 @@ public class BclDocsTests
             ("InvalidOperationException", BclObligationKind.Precondition) => "the nullable value must have a value",
             ("NullReferenceException", BclObligationKind.Precondition) => "the receiver must not be null",
             ("ArgumentNullException", BclObligationKind.Precondition) => "the argument must not be null",
-            ("OutOfMemoryException", BclObligationKind.Precondition) when docId.Contains("Immutable", StringComparison.Ordinal) =>
-                "the result must hold at most `Array.MaxLength` (0x7FFFFFC7) items",
-            ("OutOfMemoryException", BclObligationKind.Precondition) => "the result must be at most 0x3FFFFFDF chars, the longest string",
             ("NullReferenceException", BclObligationKind.CollectionBounds) => "the immutable array must not be the default (uninitialized) one",
             ("ArgumentOutOfRangeException", BclObligationKind.CollectionBounds) => "the index must be in range",
             ("IndexOutOfRangeException", BclObligationKind.CollectionBounds) => "the index must be in range",

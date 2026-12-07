@@ -195,12 +195,13 @@ internal enum BclModel
 /// <summary>One way a member throws: the CLR exception, the obligation the lowerer emits for it, and a call that throws it.</summary>
 internal sealed class BclThrow
 {
-    internal BclThrow(string clrException, BclObligationKind obligation, string witness, string? heavy = null)
+    internal BclThrow(string clrException, BclObligationKind obligation, string witness, string? heavy = null, bool sizeLimit = false)
     {
         ClrException = clrException;
         Obligation = obligation;
         Witness = witness;
         Heavy = heavy;
+        SizeLimit = sizeLimit;
     }
 
     /// <summary>The full name of the exception type (<c>System.OverflowException</c>), or of its base type where the runtimes differ.</summary>
@@ -223,6 +224,14 @@ internal sealed class BclThrow
     /// witness only when <c>VERIFIABLE_BCL_HEAVY_WITNESSES=1</c>; the obligation itself is still checked on the probe's call.
     /// </summary>
     internal string? Heavy { get; }
+
+    /// <summary>
+    /// Whether this is the throw of a string or array past the CLR's size limit (#272). The runtime throws
+    /// <c>OutOfMemoryException</c>, or <c>OverflowException</c> on some OSes and sizes (macOS, for a string of
+    /// <c>int.MaxValue</c> chars), so <see cref="ClrException"/> names their base type, <c>SystemException</c>. The obligation
+    /// is the same either way: the result must not be that long.
+    /// </summary>
+    internal bool SizeLimit { get; }
 }
 
 /// <summary>One framework member that the analyzers model today.</summary>
@@ -388,7 +397,6 @@ internal static partial class BclManifest
     private const string Arith = "System.ArithmeticException";
     private const string Ioor = "System.IndexOutOfRangeException";
     private const string Sys = "System.SystemException";
-    private const string Oom = "System.OutOfMemoryException";
 
     // #272: the witnesses of a result past the CLR's size limit. They need a long input, so they are heavy (see BclThrow.Heavy).
     private const string LongString = "needs a string of hundreds of megabytes, and Z3 cannot build one that long";
@@ -405,6 +413,9 @@ internal static partial class BclManifest
         new(docId, model, use, gate, throws ?? Array.Empty<BclThrow>());
 
     private static BclThrow T(string exception, BclObligationKind obligation, string witness, string? heavy = null) => new(exception, obligation, witness, heavy);
+
+    /// <summary>A result past the CLR's size limit (#272): OutOfMemoryException or OverflowException, by OS and size (see <see cref="BclThrow.SizeLimit"/>).</summary>
+    private static BclThrow TooLarge(string witness, string? heavy = null) => new(Sys, Pre, witness, heavy, sizeLimit: true);
 
     private static BclEntry[] Area(string name, BclEntry[] entries)
     {

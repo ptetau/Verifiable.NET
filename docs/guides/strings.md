@@ -68,7 +68,7 @@ The culture-sensitive overloads stay refused: `IndexOf(string)`, `Compare(a, b)`
 
 ## Length limits
 
-A .NET string holds at most 0x3FFFFFDF (1,073,741,791) chars, and an array at most `Array.MaxLength` (0x7FFFFFC7) items. Code that would build a longer string, or an `ImmutableArray` with more items, throws `OutOfMemoryException`. That happens whatever memory the machine has (#272). So every operation that can make a string longer must prove that the result fits:
+A .NET string holds at most 0x3FFFFFDF (1,073,741,791) chars, and an array at most `Array.MaxLength` (0x7FFFFFC7) items. Code that would build a longer string, or an `ImmutableArray` with more items, throws `OutOfMemoryException`, or `OverflowException` on some OSes (macOS, for a string of `int.MaxValue` chars). That happens whatever memory the machine has (#272), and the proof does not depend on which of the two is thrown. So every operation that can make a string longer must prove that the result fits:
 
 - `+` and `+=` on strings, and on a string and a `char`, `bool`, enum or a record with a verified `ToString`
 - `string.Concat` and `string.Join`

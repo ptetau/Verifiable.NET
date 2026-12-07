@@ -347,7 +347,10 @@ public class BclManifestTests
             var expected = Type.GetType(w.Throw.ClrException + ", System.Private.CoreLib") ?? Type.GetType(w.Throw.ClrException + ", System.Collections")
                 ?? Type.GetType(w.Throw.ClrException)!;
             var thrown = actual == "none" ? null : Type.GetType(actual + ", System.Private.CoreLib") ?? Type.GetType(actual + ", System.Text.RegularExpressions") ?? Type.GetType(actual);
-            if (thrown is null || !expected.IsAssignableFrom(thrown))
+            var ok = w.Throw.SizeLimit
+                ? actual is "System.OutOfMemoryException" or "System.OverflowException"
+                : thrown is not null && expected.IsAssignableFrom(thrown);
+            if (!ok)
                 problems.Add($"{w.DocId}: expected {w.Throw.ClrException}, got {actual}: {w.Throw.Witness}");
         }
 
@@ -362,8 +365,27 @@ public class BclManifestTests
         Assert.All(heavy, w =>
         {
             Assert.False(string.IsNullOrWhiteSpace(w.Throw.Heavy), w.DocId);
-            Assert.Equal("System.OutOfMemoryException", w.Throw.ClrException);
+            Assert.True(w.Throw.SizeLimit, w.DocId);
         });
+    }
+
+    /// <summary>
+    /// #272: past the size limit the runtime throws OutOfMemoryException, or OverflowException on some OSes and sizes (macOS,
+    /// for <c>"ab".PadRight(int.MaxValue)</c>). So a size-limit throw names their base type and is a precondition, which the
+    /// lowerer checks whatever the type, and its witness must throw one of the two (not any SystemException).
+    /// </summary>
+    [Fact]
+    public void EverySizeLimitThrow_NamesTheBaseOfBothExceptions_AndIsAPrecondition()
+    {
+        var sizeLimits = Witnesses().Where(w => w.Throw.SizeLimit).ToList();
+        Assert.NotEmpty(sizeLimits);
+        Assert.All(sizeLimits, w =>
+        {
+            Assert.Equal("System.SystemException", w.Throw.ClrException);
+            Assert.Equal(BclObligationKind.Precondition, w.Throw.Obligation);
+        });
+        Assert.True(typeof(SystemException).IsAssignableFrom(typeof(OutOfMemoryException)));
+        Assert.True(typeof(SystemException).IsAssignableFrom(typeof(OverflowException)));
     }
 
     /// <summary>

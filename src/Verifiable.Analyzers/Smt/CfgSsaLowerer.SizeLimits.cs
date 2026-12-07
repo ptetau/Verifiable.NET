@@ -6,8 +6,10 @@ namespace Verifiable.Analyzers.Smt;
 
 /// <summary>
 /// The hard size limits of the CLR (#272). A .NET string holds at most 0x3FFFFFDF (1,073,741,791) chars, and an array at most
-/// <c>Array.MaxLength</c> (0x7FFFFFC7, 2,147,483,591) items. Making a longer one throws <c>OutOfMemoryException</c> every time,
-/// however much memory is free, so it is a throw like any other: every modelled operation that builds a string or an
+/// <c>Array.MaxLength</c> (0x7FFFFFC7, 2,147,483,591) items. Making a longer one throws every time, however much memory is
+/// free: <c>OutOfMemoryException</c>, or <c>OverflowException</c> on some OSes and sizes (macOS, for a
+/// string of <c>int.MaxValue</c> chars). The obligation does not depend on which (and verified code cannot catch either, VER005),
+/// so it is a throw like any other: every modelled operation that builds a string or an
 /// <c>ImmutableArray</c> longer than its input is a <c>Precondition</c> obligation that the result is within the limit
 /// (concatenation, <c>string.Concat</c>, <c>string.Join</c>, <c>PadLeft</c>, <c>PadRight</c>, <c>Replace(string, string)</c>,
 /// <c>ImmutableArray</c>'s <c>Add</c>, <c>Insert</c>, <c>AddRange</c>, and a list or query made into an <c>ImmutableArray</c>).
@@ -39,10 +41,10 @@ internal sealed partial class CfgSsaLowerer
     internal const string ArrayLimitMarker = "the most items a .NET array holds";
 
     private const string StringLimitReason =
-        "A .NET string holds at most 0x3FFFFFDF (1,073,741,791) chars: building a longer one throws OutOfMemoryException, however much memory is free.";
+        "A .NET string holds at most 0x3FFFFFDF (1,073,741,791) chars: building a longer one throws OutOfMemoryException (or OverflowException), however much memory is free.";
 
     private const string ArrayLimitReason =
-        "An ImmutableArray holds a .NET array, and an array holds at most Array.MaxLength (0x7FFFFFC7, 2,147,483,591) items: a longer one throws OutOfMemoryException, however much memory is free.";
+        "An ImmutableArray holds a .NET array, and an array holds at most Array.MaxLength (0x7FFFFFC7, 2,147,483,591) items: a longer one throws OutOfMemoryException (or OverflowException), however much memory is free.";
 
     private static readonly string MaxStringLengthTerm = MaxStringLength.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
@@ -101,6 +103,67 @@ internal sealed partial class CfgSsaLowerer
     }
 
     /// <summary>
+    /// <see cref="RequireArrayWithinLimit"/> where the result is an <c>ImmutableArray</c> (<paramref name="isImmutableArray"/>);
+    /// an <c>ImmutableList</c> has no such limit. Called after each producer, so the producers' own methods do not grow.
+    /// </summary>
+    private void RequireImmutableArrayFits(bool isImmutableArray, string countTerm, string syntax, Location loc, string gamma, bool emitObligations)
+    {
+        if (isImmutableArray)
+        {
+            RequireArrayWithinLimit(countTerm, syntax, loc, gamma, emitObligations);
+        }
+    }
+
+    /// <summary>
+    /// <c>ToImmutableArray</c> and <c>CreateRange</c>: copying an <c>ImmutableList</c> (up to <c>int.MaxValue</c> items) into an
+    /// array must fit in one. A copy of an <c>ImmutableArray</c> is already an array, and a copy into a list has no limit.
+    /// </summary>
+    private void RequireCopyIntoArrayFits(bool toImmutableArray, bool fromImmutableArray, string countTerm, string syntax, Location loc, string gamma, bool emitObligations) =>
+        RequireImmutableArrayFits(toImmutableArray && !fromImmutableArray, countTerm, syntax, loc, gamma, emitObligations);
+
+    /// <summary>
+    /// <c>string.Concat</c> and <c>string.Join</c> of the parts written out, whose text is <paramref name="text"/>: two or more
+    /// parts must fit in one string. One part is a string that already exists.
+    /// </summary>
+    private void RequireJoinedTextFits(int partCount, string text, string syntax, Location loc, string gamma, bool emitObligations)
+    {
+        if (partCount > 1)
+        {
+            RequireStringWithinLimit($"(str.len {text})", syntax, loc, gamma, emitObligations);
+        }
+    }
+
+    /// <summary>
+    /// <c>s.Replace(old, new)</c>, whose text is <paramref name="replaced"/>: the result must fit in a string.
+    /// <para>
+    /// A replacement no longer than the old value cannot grow the receiver. A longer one adds at most (new - old) chars per
+    /// occurrence, and there are at most Length occurrences of a non-empty old value; that bound is linear arithmetic for
+    /// constant values, where the length of str.replace_all is hard for Z3. A null or empty old value throws before any string is
+    /// built, and the call's own obligations cover that, as the receiver's obligation covers a null receiver
+    /// (<paramref name="receiver"/>, whose text is unconstrained, so Z3 would search it for a long string).
+    /// </para>
+    /// <para>
+    /// The same bounds are stated as facts of str.replace_all itself, true for any values, so a later length bound follows from
+    /// arithmetic, where Z3 would otherwise search for a long result.
+    /// </para>
+    /// </summary>
+    private void RequireReplacementFits(
+        string raw, string old, string newText, string replaced, string? receiver, string syntax, Location loc, string gamma, bool emitObligations)
+    {
+        var (lenRaw, lenOld, lenNew) = ($"(str.len {raw})", $"(str.len (str-text {old}))", $"(str.len {newText})");
+        var grown = $"(+ {lenRaw} (* {lenRaw} (- {lenNew} {lenOld})))";
+        RequireStringWithinLimit($"(str.len {replaced})", syntax, loc, gamma, emitObligations,
+            $"(or (= {receiver} str-null) (= {old} str-null) (= {lenOld} 0) (<= {lenNew} {lenOld}) {StringLengthFits(grown)})");
+        if (CanStateFactsAbout(replaced))
+        {
+            AddAssertion(
+                $"(and (=> (<= {lenNew} {lenOld}) (<= (str.len {replaced}) {lenRaw})) " +
+                $"(=> (and (< 0 {lenOld}) (< {lenOld} {lenNew})) (<= (str.len {replaced}) {grown})))",
+                "StringAxiom", "a replacement grows its text by at most (new - old) chars per char", loc);
+        }
+    }
+
+    /// <summary>
     /// <c>left + right</c> on strings, and a string with any other value (which C# formats with its <c>ToString()</c>). Two
     /// strings are their exact concatenation. Any other operand gives a fresh non-null string: its text is not modelled, but its
     /// length is the string's plus at most the longest text that operand's <c>ToString()</c> can return
@@ -119,7 +182,7 @@ internal sealed partial class CfgSsaLowerer
         bool checkLength = true)
     {
         var strType = _compilation.GetSpecialType(SpecialType.System_String);
-        var syntax = loc.IsInSource ? loc.SourceTree!.GetText().ToString(loc.SourceSpan) : "string concatenation";
+        var syntax = loc.SourceTree is { } tree ? tree.GetText().ToString(loc.SourceSpan) : "string concatenation";
         if (left.Type.SpecialType == SpecialType.System_String && right.Type.SpecialType == SpecialType.System_String)
         {
             var text = $"(str.++ {TextOrEmptyIfNull(left.Term)} {TextOrEmptyIfNull(right.Term)})";
@@ -207,6 +270,39 @@ internal sealed partial class CfgSsaLowerer
         }
 
         return MaxStringLength;
+    }
+
+    /// <summary>
+    /// A binary operation whose operands are lowered: a string concatenation (whose length is checked, #272), else
+    /// <see cref="LowerBinaryOperator"/>.
+    /// </summary>
+    private SmtTypedTerm LowerBinaryOperation(IBinaryOperation bin, SmtTypedTerm lhs, SmtTypedTerm rhs, string gamma, bool emitObligations)
+    {
+        var loc = bin.Syntax.GetLocation();
+        if (IsStringConcatenation(bin.OperatorKind, bin.Type!, lhs, rhs))
+        {
+            return LowerStringConcatenation(lhs, rhs, bin.LeftOperand, bin.RightOperand, gamma, loc, emitObligations,
+                checkLength: !IsOperandOfStringConcatenation(bin));
+        }
+
+        return LowerBinaryOperator(bin.OperatorKind, lhs, rhs, bin.Type!, gamma, loc, emitObligations,
+            checkOverflow: MustNotOverflow(bin.Syntax, bin.IsChecked));
+    }
+
+    /// <summary>
+    /// The operator of a compound assignment that is not an integral update: <c>s += t</c> on strings is a concatenation whose
+    /// length is checked (#272), anything else is <see cref="LowerBinaryOperator"/>.
+    /// </summary>
+    private SmtTypedTerm LowerCompoundOperator(
+        ICompoundAssignmentOperation ca, SmtTypedTerm current, SmtTypedTerm value, string gamma, bool emitObligations, bool checkOverflow)
+    {
+        var loc = ca.Syntax.GetLocation();
+        if (IsStringConcatenation(ca.OperatorKind, ca.Type!, current, value))
+        {
+            return LowerStringConcatenation(current, value, ca.Target, ca.Value, gamma, loc, emitObligations);
+        }
+
+        return LowerBinaryOperator(ca.OperatorKind, current, value, ca.Type!, gamma, loc, emitObligations, checkOverflow: checkOverflow);
     }
 
     /// <summary>Whether <c>+</c> on these operands is a string concatenation.</summary>

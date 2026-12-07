@@ -59,17 +59,17 @@ internal static partial class BclManifest
             T(Ane, Pre, "string s = null!; _ = new Regex(\"a\").IsMatch(s);")]),
         E("M:System.String.Join(System.String,System.String[])", BclModel.StringIntrinsic, gate: "the items must be written out at the call (f(a, b), f(new[] { a, b }) or f([a, b]))", throws: [
             T(Ane, Gated, "string[] v = null!; _ = string.Join(\",\", v);"),
-            T(Oom, Pre, "var s = \"a\".PadRight(0x8000000); _ = string.Join(\",\", new[] { s, s, s, s, s, s, s, s });", LongString)]),
+            TooLarge("var s = \"a\".PadRight(0x8000000); _ = string.Join(\",\", new[] { s, s, s, s, s, s, s, s });", LongString)]),
         E("M:System.String.Join(System.String,System.ReadOnlySpan{System.String})", BclModel.StringIntrinsic, gate: "the items must be written out at the call (f(a, b), f(new[] { a, b }) or f([a, b]))", throws: [
-            T(Oom, Pre, "var s = \"a\".PadRight(0x8000000); _ = string.Join(\",\", (ReadOnlySpan<string>)new[] { s, s, s, s, s, s, s, s });", LongString)]),
+            TooLarge("var s = \"a\".PadRight(0x8000000); _ = string.Join(\",\", (ReadOnlySpan<string>)new[] { s, s, s, s, s, s, s, s });", LongString)]),
         E("M:System.String.Join(System.String,System.Collections.Generic.IEnumerable{System.String})", BclModel.StringIntrinsic, gate: "the items must be written out at the call (f(a, b), f(new[] { a, b }) or f([a, b]))", throws: [
             T(Ane, Gated, "IEnumerable<string> v = null!; _ = string.Join(\",\", v);"),
-            T(Oom, Pre, "var s = \"a\".PadRight(0x8000000); _ = string.Join(\",\", (IEnumerable<string>)new[] { s, s, s, s, s, s, s, s });", LongString)]),
+            TooLarge("var s = \"a\".PadRight(0x8000000); _ = string.Join(\",\", (IEnumerable<string>)new[] { s, s, s, s, s, s, s, s });", LongString)]),
         E("M:System.String.Join(System.Char,System.String[])", BclModel.StringIntrinsic, gate: "the items must be written out at the call (f(a, b), f(new[] { a, b }) or f([a, b]))", throws: [
             T(Ane, Gated, "string[] v = null!; _ = string.Join(',', v);"),
-            T(Oom, Pre, "var s = \"a\".PadRight(0x8000000); _ = string.Join(',', new[] { s, s, s, s, s, s, s, s });", LongString)]),
+            TooLarge("var s = \"a\".PadRight(0x8000000); _ = string.Join(',', new[] { s, s, s, s, s, s, s, s });", LongString)]),
         E("M:System.String.Join(System.Char,System.ReadOnlySpan{System.String})", BclModel.StringIntrinsic, gate: "the items must be written out at the call (f(a, b), f(new[] { a, b }) or f([a, b]))", throws: [
-            T(Oom, Pre, "var s = \"a\".PadRight(0x8000000); _ = string.Join(',', (ReadOnlySpan<string>)new[] { s, s, s, s, s, s, s, s });", LongString)]),
+            TooLarge("var s = \"a\".PadRight(0x8000000); _ = string.Join(',', (ReadOnlySpan<string>)new[] { s, s, s, s, s, s, s, s });", LongString)]),
         // Ordinal string operations (#201)
         E("F:System.String.Empty", BclModel.StringEmpty),
         E("P:System.String.Chars(System.Int32)", BclModel.StringIndexer, throws: [
@@ -114,12 +114,12 @@ internal static partial class BclManifest
             T(Nre, Pre, "string s = null!; _ = s.Replace(\"a\", \"b\");"),
             T(Ane, Pre, "string v = null!; _ = \"ab\".Replace(v, \"b\");"),
             T(Ae, Pre, "_ = \"ab\".Replace(\"\", \"b\");"),
-            T(Oom, Pre, "var s = \"a\".PadRight(1 << 20, 'a'); _ = s.Replace(\"a\", \"b\".PadRight(1024, 'b'));", LongString)]),
+            TooLarge("var s = \"a\".PadRight(1 << 20, 'a'); _ = s.Replace(\"a\", \"b\".PadRight(1024, 'b'));", LongString)]),
         E("M:System.String.Replace(System.String,System.String,System.StringComparison)", BclModel.StringIntrinsic, gate: BclTrust.OrdinalGate, throws: [
             T(Nre, Pre, "string s = null!; _ = s.Replace(\"a\", \"b\", StringComparison.Ordinal);"),
             T(Ane, Pre, "string v = null!; _ = \"ab\".Replace(v, \"b\", StringComparison.Ordinal);"),
             T(Ae, Pre, "_ = \"ab\".Replace(\"\", \"b\", StringComparison.Ordinal);"),
-            T(Oom, Pre, "var s = \"a\".PadRight(1 << 20, 'a'); _ = s.Replace(\"a\", \"b\".PadRight(1024, 'b'), StringComparison.Ordinal);", LongString)]),
+            TooLarge("var s = \"a\".PadRight(1 << 20, 'a'); _ = s.Replace(\"a\", \"b\".PadRight(1024, 'b'), StringComparison.Ordinal);", LongString)]),
         E("M:System.String.Trim(System.Char)", BclModel.StringIntrinsic, throws: [T(Nre, Pre, "string s = null!; _ = s.Trim('a');")]),
         E("M:System.String.TrimStart", BclModel.StringIntrinsic, throws: [T(Nre, Pre, "string s = null!; _ = s.TrimStart();")]),
         E("M:System.String.TrimStart(System.Char)", BclModel.StringIntrinsic, throws: [T(Nre, Pre, "string s = null!; _ = s.TrimStart('a');")]),
@@ -128,31 +128,32 @@ internal static partial class BclManifest
         E("M:System.String.PadLeft(System.Int32)", BclModel.StringIntrinsic, throws: [
             T(Nre, Pre, "string s = null!; _ = s.PadLeft(1);"),
             T(Aoore, Pre, "_ = \"ab\".PadLeft(-1);"),
-            T(Oom, Pre, "_ = \"ab\".PadLeft(int.MaxValue);")]),
+            TooLarge("_ = \"ab\".PadLeft(int.MaxValue);")]),
         E("M:System.String.PadLeft(System.Int32,System.Char)", BclModel.StringIntrinsic, throws: [
             T(Nre, Pre, "string s = null!; _ = s.PadLeft(1, '*');"),
             T(Aoore, Pre, "_ = \"ab\".PadLeft(-1, '*');"),
-            T(Oom, Pre, "_ = \"ab\".PadLeft(int.MaxValue, '*');")]),
+            TooLarge("_ = \"ab\".PadLeft(int.MaxValue, '*');")]),
         E("M:System.String.PadRight(System.Int32)", BclModel.StringIntrinsic, throws: [
             T(Nre, Pre, "string s = null!; _ = s.PadRight(1);"),
             T(Aoore, Pre, "_ = \"ab\".PadRight(-1);"),
-            T(Oom, Pre, "_ = \"ab\".PadRight(int.MaxValue);")]),
+            TooLarge("_ = \"ab\".PadRight(int.MaxValue);")]),
         E("M:System.String.PadRight(System.Int32,System.Char)", BclModel.StringIntrinsic, throws: [
             T(Nre, Pre, "string s = null!; _ = s.PadRight(1, '*');"),
             T(Aoore, Pre, "_ = \"ab\".PadRight(-1, '*');"),
-            T(Oom, Pre, "_ = \"ab\".PadRight(int.MaxValue, '*');")]),
-        // #272: a result past the longest string (0x3FFFFFDF chars) throws OutOfMemoryException.
+            TooLarge("_ = \"ab\".PadRight(int.MaxValue, '*');")]),
+        // #272: a result past the longest string (0x3FFFFFDF chars) throws OutOfMemoryException,
+        // or OverflowException on some OSes (see BclThrow.SizeLimit).
         E("M:System.String.Concat(System.String,System.String)", BclModel.StringIntrinsic, throws: [
-            T(Oom, Pre, "var s = \"a\".PadRight(0x20000000); _ = string.Concat(s, s);", LongString)]),
+            TooLarge("var s = \"a\".PadRight(0x20000000); _ = string.Concat(s, s);", LongString)]),
         E("M:System.String.Concat(System.String,System.String,System.String)", BclModel.StringIntrinsic, throws: [
-            T(Oom, Pre, "var s = \"a\".PadRight(0x15555555); _ = string.Concat(s, s, s);", LongString)]),
+            TooLarge("var s = \"a\".PadRight(0x15555555); _ = string.Concat(s, s, s);", LongString)]),
         E("M:System.String.Concat(System.String,System.String,System.String,System.String)", BclModel.StringIntrinsic, throws: [
-            T(Oom, Pre, "var s = \"a\".PadRight(0x10000000); _ = string.Concat(s, s, s, s);", LongString)]),
+            TooLarge("var s = \"a\".PadRight(0x10000000); _ = string.Concat(s, s, s, s);", LongString)]),
         E("M:System.String.Concat(System.String[])", BclModel.StringIntrinsic, gate: BclTrust.WrittenOutGate, throws: [
             T(Ane, Gated, "string[] v = null!; _ = string.Concat(v);"),
-            T(Oom, Pre, "var s = \"a\".PadRight(0x8000000); _ = string.Concat(new[] { s, s, s, s, s, s, s, s });", LongString)]),
+            TooLarge("var s = \"a\".PadRight(0x8000000); _ = string.Concat(new[] { s, s, s, s, s, s, s, s });", LongString)]),
         E("M:System.String.Concat(System.ReadOnlySpan{System.String})", BclModel.StringIntrinsic, gate: BclTrust.WrittenOutGate, throws: [
-            T(Oom, Pre, "var s = \"a\".PadRight(0x8000000); _ = string.Concat((ReadOnlySpan<string>)new[] { s, s, s, s, s, s, s, s });", LongString)]),
+            TooLarge("var s = \"a\".PadRight(0x8000000); _ = string.Concat((ReadOnlySpan<string>)new[] { s, s, s, s, s, s, s, s });", LongString)]),
         E("M:System.String.ToUpperInvariant", BclModel.StringIntrinsic, throws: [T(Nre, Pre, "string s = null!; _ = s.ToUpperInvariant();")]),
         E("M:System.String.ToLowerInvariant", BclModel.StringIntrinsic, throws: [T(Nre, Pre, "string s = null!; _ = s.ToLowerInvariant();")]),
     ]);
