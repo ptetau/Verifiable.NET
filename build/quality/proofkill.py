@@ -28,11 +28,13 @@ COPY = os.path.join(REPO, "src", ".proofkill-core")
 UNDECIDED = {"VER103", "VER106"}
 
 
-def build():
-    """Build the copy; return the set of error IDs (empty when it passed)."""
+def build(with_references=False):
+    """Build the copy; return the set of error IDs (empty when it passed). The first build also builds the projects it
+    references (the contracts, the generators and the bootstrap analyzer); later builds reuse them."""
+    extra = [] if with_references else ["-p:BuildProjectReferences=false"]
     r = subprocess.run(
         ["dotnet", "build", os.path.join(COPY, "Verifiable.Core.csproj"), "-c", "Release", "--no-restore",
-         "-p:BuildProjectReferences=false", "-nologo", "-clp:ErrorsOnly", "-m:1"],
+         *extra, "-nologo", "-clp:ErrorsOnly", "-m:1"],
         capture_output=True, text=True, cwd=REPO)
     ids = set(re.findall(r"error ([A-Z]+[0-9]+):", r.stdout + r.stderr))
     if r.returncode != 0 and not ids:
@@ -81,7 +83,7 @@ def main():
     try:
         subprocess.run(["dotnet", "restore", os.path.join(COPY, "Verifiable.Core.csproj"), "-nologo", "-v", "q"],
                        check=True, capture_output=True, cwd=REPO)
-        base = build()
+        base = build(with_references=True)
         if base:
             print(f"[proofkill] the unmutated kernel copy does not build: {sorted(base)}", file=sys.stderr)
             return 3
