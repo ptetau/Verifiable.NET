@@ -282,6 +282,19 @@ internal sealed class StructuralModel
     internal static string ByReferenceReason(ITypeSymbol type) =>
         $"'{type.Name}' is compared by reference; compare individual fields instead";
 
+    /// <summary>Why a tuple's elements are not compared as the model compares them (the first element's reason), or null.</summary>
+    private string? TupleEqualityReason(INamedTypeSymbol tuple, bool viaOperator, HashSet<ITypeSymbol> seen)
+    {
+        foreach (var element in tuple.TupleElements)
+        {
+            if (ComputeEqualityReason(element.Type, viaOperator, seen) is { } elementReason)
+            {
+                return elementReason;
+            }
+        }
+        return null;
+    }
+
     private string? ComputeEqualityReason(ITypeSymbol type, bool viaOperator, HashSet<ITypeSymbol>? seen) =>
         ComputeEqualityReason(type, viaOperator, seen, out _);
 
@@ -336,14 +349,7 @@ internal sealed class StructuralModel
 
         if (named.IsTupleType)
         {
-            foreach (var element in named.TupleElements)
-            {
-                if (ComputeEqualityReason(element.Type, viaOperator, seen) is { } elementReason)
-                {
-                    return elementReason;
-                }
-            }
-            return null;
+            return TupleEqualityReason(named, viaOperator, seen);
         }
 
         if (VerifiableSymbolHelpers.IsConstrainedStruct(named))
@@ -594,10 +600,7 @@ internal sealed class StructuralModel
         }
         if (IsFrameworkType(named) && !named.IsTupleType)
         {
-            // A generic struct of .NET (KeyValuePair<TKey, TValue>) hashes its fields with their GetHashCode (#250).
-            return named.IsValueType && named.IsGenericType
-                ? named.TypeArguments.Select(a => HashCodeReason(a, seen)).FirstOrDefault(r => r is not null)
-                : null;
+            return FrameworkHashCodeReason(named, seen);
         }
 
         if (named.IsTupleType)
@@ -605,17 +608,9 @@ internal sealed class StructuralModel
             return named.TupleElements.Select(e => HashCodeReason(e.Type, seen)).FirstOrDefault(r => r is not null);
         }
 
-        // The framework's own GetHashCode (a base such as System.Enum, or a framework type) is the one its Equals agrees with.
-        for (INamedTypeSymbol? cur = named;
-             cur is not null && !IsFrameworkType(cur);
-             cur = cur.BaseType)
+        if (UserGetHashCodeReason(named) is { } userHashReason)
         {
-            if (UserGetHashCode(cur) is not null)
-            {
-                return $"'{cur.Name}' declares its own GetHashCode, which is not known to give equal keys equal hash codes (a hashed set or dictionary " +
-                       "finds a key by its hash code first, and a hash over the fields may tell apart values that are equal, such as 0.0 and -0.0); " +
-                       "remove it so the compiler writes one, or key by the fields";
-            }
+            return userHashReason;
         }
 
         // A key of another assembly's type (a default value of it, say) may run its static initialization first (#250).
@@ -632,6 +627,34 @@ internal sealed class StructuralModel
                 {
                     return $"field '{field.Name}': {fieldReason}";
                 }
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// A generic struct of .NET (KeyValuePair&lt;TKey, TValue&gt;) hashes its fields with their GetHashCode (#250): why one of its
+    /// type arguments cannot be hashed, or null.
+    /// </summary>
+    private string? FrameworkHashCodeReason(INamedTypeSymbol named, HashSet<ITypeSymbol> seen) =>
+        named.IsValueType && named.IsGenericType
+            ? named.TypeArguments.Select(a => HashCodeReason(a, seen)).FirstOrDefault(r => r is not null)
+            : null;
+
+    /// <summary>Why a <c>GetHashCode</c> a user wrote on <paramref name="named"/> or a base class is not trusted, or null.</summary>
+    private static string? UserGetHashCodeReason(INamedTypeSymbol named)
+    {
+        // The framework's own GetHashCode (a base such as System.Enum, or a framework type) is the one its Equals agrees with.
+        for (INamedTypeSymbol? cur = named;
+             cur is not null && !IsFrameworkType(cur);
+             cur = cur.BaseType)
+        {
+            if (UserGetHashCode(cur) is not null)
+            {
+                return $"'{cur.Name}' declares its own GetHashCode, which is not known to give equal keys equal hash codes (a hashed set or dictionary " +
+                       "finds a key by its hash code first, and a hash over the fields may tell apart values that are equal, such as 0.0 and -0.0); " +
+                       "remove it so the compiler writes one, or key by the fields";
             }
         }
 

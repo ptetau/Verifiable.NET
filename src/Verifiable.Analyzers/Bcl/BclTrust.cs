@@ -101,6 +101,14 @@ internal static class BclTrust
         BclManifest.Find(member) is { } entry && UseAllows(entry.Use, context) && GateHolds(entry, site);
 
     /// <summary>
+    /// <see cref="TypeParameterReceiverGate"/>: IEquatable&lt;T&gt;.Equals(T) on a receiver typed IEquatable&lt;T&gt; runs the Equals of
+    /// the value's runtime type, any type of any assembly (#250). On a type parameter the lowerer leaves it open, or follows
+    /// the type argument.
+    /// </summary>
+    private static bool IsTypeParameterReceiver(IOperation? site) =>
+        site is IInvocationOperation { Instance: { } typeParameterInstance } && SkipConversions(typeParameterInstance).Type is ITypeParameterSymbol;
+
+    /// <summary>
     /// Whether the argument gate of <paramref name="entry"/> holds at <paramref name="site"/>. The gatekeeper checks the shape
     /// of the arguments (a constant, a written-out list, a known receiver); the lowerer checks the values it then needs
     /// (that the regex model supports the pattern, that a constant offset is in range) and refuses the rest (VER101).
@@ -188,9 +196,7 @@ internal static class BclTrust
                 return site is IInvocationOperation { Instance: { } instance } && SkipConversions(instance).Type is { TypeKind: TypeKind.Struct };
 
             case TypeParameterReceiverGate:
-                // IEquatable<T>.Equals(T) on a receiver typed IEquatable<T> runs the Equals of the value's runtime type, any
-                // type of any assembly (#250). On a type parameter the lowerer leaves it open, or follows the type argument.
-                return site is IInvocationOperation { Instance: { } typeParameterInstance } && SkipConversions(typeParameterInstance).Type is ITypeParameterSymbol;
+                return IsTypeParameterReceiver(site);
 
             case GroupsConsumedGate:
                 return site is IInvocationOperation groupBy && IsSourceOfAnyOrAll(groupBy);

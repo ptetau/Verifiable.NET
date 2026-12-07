@@ -3619,17 +3619,7 @@ internal sealed partial class CfgSsaLowerer
             var runsOn = baseType ?? (IsExactType(receiver.Type) ? receiver.Type : null);
             if (runsOn is null)
             {
-                // A framework interface's or class's property is the manifest's to trust (#131): its read is a fresh
-                // value of its type that nothing is known about, its body and contract unused.
-                if (Verifiable.Shared.CheckedCodeRules.IsFramework(bound))
-                {
-                    return BindSsaValue("virt_" + SmtTypeSystem.SymbolPart(bound.Name),
-                        new SmtTypedTerm(_types.GetDefaultTerm(bound.Type), bound.Type), isFreshFreeSymbol: true);
-                }
-
-                var shown = receiver.Type is ITypeParameterSymbol tp ? $"type parameter '{tp.Name}'" : $"unsealed type '{receiver.Type.Name}'";
-                throw new ContractLoweringException(
-                    $"Virtual property read of '{bound.ContainingType?.Name}.{bound.Name}' on {shown} cannot be verified: a non-[Verifiable] subclass or implementation may override it. Seal the type or the property.");
+                return ReadUnknownOverridableProperty(receiver, bound);
             }
 
             // The getter that runs: an override may replace the getter alone (`override int X => 7` over an auto-property).
@@ -3687,6 +3677,25 @@ internal sealed partial class CfgSsaLowerer
         }
 
         throw new ContractLoweringException($"Member '{memberName}' not found or unsupported on '{receiver.Type.Name}'.");
+    }
+
+    /// <summary>
+    /// The read of the overridable property <paramref name="bound"/> on <paramref name="receiver"/>, whose runtime type is not
+    /// known exactly: a fresh value for a framework property, otherwise refused.
+    /// </summary>
+    private SmtTypedTerm ReadUnknownOverridableProperty(SmtTypedTerm receiver, IPropertySymbol bound)
+    {
+        // A framework interface's or class's property is the manifest's to trust (#131): its read is a fresh
+        // value of its type that nothing is known about, its body and contract unused.
+        if (Verifiable.Shared.CheckedCodeRules.IsFramework(bound))
+        {
+            return BindSsaValue("virt_" + SmtTypeSystem.SymbolPart(bound.Name),
+                new SmtTypedTerm(_types.GetDefaultTerm(bound.Type), bound.Type), isFreshFreeSymbol: true);
+        }
+
+        var shown = receiver.Type is ITypeParameterSymbol tp ? $"type parameter '{tp.Name}'" : $"unsealed type '{receiver.Type.Name}'";
+        throw new ContractLoweringException(
+            $"Virtual property read of '{bound.ContainingType?.Name}.{bound.Name}' on {shown} cannot be verified: a non-[Verifiable] subclass or implementation may override it. Seal the type or the property.");
     }
 
     private SmtTypedTerm LowerRecordClone(IInvocationOperation inv, INamedTypeSymbol type, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
@@ -4751,12 +4760,17 @@ internal sealed partial class CfgSsaLowerer
         }
     }
 
+    private void RequireCheckedCodeOfImplementation(bool implementationCall, IMethodSymbol method)
+    {
+        if (implementationCall) RequireCheckedCode(method);
+    }
+
     private SmtTypedTerm LowerHelperCallCore(IMethodSymbol method, SmtTypedTerm? receiver, IReadOnlyList<SmtTypedTerm> args,
         string gamma, Location loc, bool implementationCall, int inlineDepth)
     {
         // Code of another assembly is relied on only when that assembly recorded it as checked (#250). A call in a
         // contract does not run (contracts are compiled out): its meaning is the callee's body, lowered below, or none.
-        if (implementationCall) RequireCheckedCode(method);
+        RequireCheckedCodeOfImplementation(implementationCall, method);
 
         // The contract and body read each argument as often as they name the parameter: a large argument is named once,
         // so nested expression-bodied helpers (`H2(a, b) => H1(H1(b, a), H1(a, b))`) grow linearly, not exponentially
