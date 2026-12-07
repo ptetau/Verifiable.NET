@@ -9,6 +9,10 @@ name: TV nightly
 # The shards split the translation-validation classes (FullyQualifiedName~TranslationValidation) by what they test, with one
 # catch-all so that a new class is never left out. Linux runs every shard; Windows runs the shard of native and wide
 # integers, the part of the translation that depends on the platform.
+#
+# At scale 10 a single property can take over ten minutes (BitUtility NInt64 alone took 12, core Strings 29, BitUtility
+# AnyCpuNInt 23), so the BitUtility classes have a shard of their own, and --blame-hang-timeout (it applies to one test, not to
+# the run) is 75 minutes: past it a test is stalled, but a slow one is let finish. It stays below each step's 110-minute limit.
 
 on:
   schedule:
@@ -49,7 +53,9 @@ jobs:
           - shard: float
             filter: "FullyQualifiedName~TranslationValidationFloatProperties|FullyQualifiedName~TranslationValidationDoubleProperties|FullyQualifiedName~TranslationValidationFloatMathProperties|FullyQualifiedName~TranslationValidationHalfProperties|FullyQualifiedName~TranslationValidationFloatRemainder"
           - shard: text-time-bits
-            filter: "FullyQualifiedName~TranslationValidationTextProperties|FullyQualifiedName~TranslationValidationSpanProperties|FullyQualifiedName~TranslationValidationCalendar|FullyQualifiedName~BitUtilityTranslationValidationProperties"
+            filter: "FullyQualifiedName~TranslationValidationTextProperties|FullyQualifiedName~TranslationValidationSpanProperties|FullyQualifiedName~TranslationValidationCalendar"
+          - shard: bit-utility
+            filter: "FullyQualifiedName~BitUtilityTranslationValidationProperties"
           - shard: flow-data
             filter: "FullyQualifiedName~TranslationValidationLoopProperties|FullyQualifiedName~TranslationValidationCallProperties|FullyQualifiedName~TranslationValidationEnumProperties|FullyQualifiedName~TranslationValidationNullableProperties|FullyQualifiedName~TranslationValidationRecordProperties|FullyQualifiedName~TranslationValidationCollectionProperties|FullyQualifiedName~TranslationValidationRegressions"
           - shard: rest
@@ -92,7 +98,7 @@ jobs:
         run: >
           mkdir -p TestResults; set -o pipefail;
           dotnet test tests/Verifiable.Analyzers.Tests -c Release --no-build --verbosity normal
-          --blame-hang-timeout 30m --blame-hang-dump-type none
+          --blame-hang-timeout 75m --blame-hang-dump-type none
           --logger "trx;LogFileName=tv-linux-${{ matrix.shard }}.trx" --results-directory TestResults
           --filter "$TEST_FILTER" 2>&1 | tee TestResults/console.log
 
@@ -151,7 +157,7 @@ jobs:
         run: >
           mkdir -p TestResults; set -o pipefail;
           dotnet test tests/Verifiable.Analyzers.Tests -c Release --no-build --verbosity normal
-          --blame-hang-timeout 30m --blame-hang-dump-type none
+          --blame-hang-timeout 75m --blame-hang-dump-type none
           --logger "trx;LogFileName=tv-windows-native-wide.trx" --results-directory TestResults
           --filter "FullyQualifiedName~NativeIntegerTranslationValidationProperties|FullyQualifiedName~TranslationValidationWideNativeProperties|FullyQualifiedName~TranslationValidationWideIntegerEdges|FullyQualifiedName~TranslationValidationInt128Properties|FullyQualifiedName~TranslationValidationUInt128Properties"
           2>&1 | tee TestResults/console.log

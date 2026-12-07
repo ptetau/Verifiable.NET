@@ -77,6 +77,28 @@ public class OverflowCoverageTests
         await AssertRefutedAsync(Wrap(mode, "public static int F(int x, int y) { Spec.Requires(y != 0, \"x\"); var (q, _) = Math.DivRem(x, y); return q; }"), "MinValue");
 
     [Theory, MemberData(nameof(AllModes))]
+    public async Task DivRem_OverflowingQuotientReadFromTheTuple_GivesOnlyTheOverflowRefutation(string mode)
+    {
+        // #273: the quotient read back from the tuple is assumed to be in range, which used to contradict MinValue / -1 (VER105).
+        var errors = await AnalyzeAsync(Wrap(mode, """
+            public static long Dr(long x, long d)
+            {
+                Spec.Requires(d == -1L, "minus one");
+                var q = long.DivRem(long.MinValue, d).Quotient;
+                return q + x;
+            }
+            public static int DrInt(int x, int d)
+            {
+                Spec.Requires(d == -1, "minus one");
+                var q = int.DivRem(int.MinValue, d).Quotient;
+                return q + x;
+            }
+            """));
+        Assert.NotEmpty(errors);
+        Assert.Contains(errors, e => e.Contains("MinValue", System.StringComparison.Ordinal));
+    }
+
+    [Theory, MemberData(nameof(AllModes))]
     public async Task DivRem_ByZero_IsRefuted(string mode) =>
         await AssertRefutedAsync(Wrap(mode, "public static int F(int x, int y) { Spec.Requires(y > 0, \"x\"); var (q, r) = Math.DivRem(x, y); return q + r - r; }") + "\n" +
             "[Verifiable] public static class B { public static long G(long x, long y) { var (q, _) = Math.DivRem(x, y); return q; } }");

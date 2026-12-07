@@ -157,6 +157,7 @@ internal sealed partial class CfgSsaLowerer
                     throw new ContractLoweringException($"{what} is not modelled: the items must be an ImmutableArray or ImmutableList of the same item type.");
                 }
 
+                RequireImmutableArrayFits(isImmArr, FormattableString.Invariant($"(+ {count} (seq_count_{otherId} {other.Term}))"), inv.Syntax.ToString(), loc, gamma, emit);
                 var otherElems = $"(seq_elems_{otherId} {other.Term})";
                 var k = $"__ver_cat_{++_quantifierCounter}";
                 var catElems = $"(lambda (({k} Int)) (ite (< {k} {count}) (select {elems} {k}) (select {otherElems} (- {k} {count}))))";
@@ -182,6 +183,8 @@ internal sealed partial class CfgSsaLowerer
                     return false;
                 }
 
+                // An ImmutableList holds up to int.MaxValue items, an array fewer (#272). An ImmutableArray source is already an array.
+                RequireCopyIntoArrayFits(toImmArr, isImmArr, count, inv.Syntax.ToString(), loc, gamma, emit);
                 result = BindSsaValue("seq" + method.Name, new SmtTypedTerm(
                     _types.BuildSequenceTerm(toSort, elems, count, toImmArr, identity: toImmArr ? null : NewCollectionIdentity()), method.ReturnType));
                 if (_knownConcreteSequences.TryGetValue(seq.Term, out var known)) _knownConcreteSequences[result.Term] = known;
@@ -297,6 +300,9 @@ internal sealed partial class CfgSsaLowerer
 
         var identity = isImmArr ? null : NewCollectionIdentity();
         var k = $"__ver_mat_{++_quantifierCounter}";
+        // #272: Concat and Append can make a query longer than any array. A filter only drops items, so the bound on the
+        // query's count covers the filtered result too.
+        RequireImmutableArrayFits(isImmArr, query.CountTerm, queryOp.Syntax.ToString(), loc, gamma, emit);
         if (!query.HasFilter)
         {
             var items = $"(lambda (({k} Int)) {_translator.ConvertTo(query.ElementAt(k), elemType!).Term})";

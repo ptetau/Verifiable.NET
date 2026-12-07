@@ -29,10 +29,15 @@ internal static partial class BclManifest
         E("M:System.Collections.Immutable.ImmutableList.Create``1(``0[])", BclModel.ImmutableCreate, gate: "the items must be written out at the call (f(a, b), f(new[] { a, b }) or f([a, b]))", throws: [
             T(Ane, Gated, "int[] a = null!; _ = ImmutableList.Create(a);")]),
         E("M:System.Collections.Immutable.ImmutableList.Create``1(System.ReadOnlySpan{``0})", BclModel.ImmutableCreate, gate: "the items must be written out at the call (f(a, b), f(new[] { a, b }) or f([a, b]))"),
-        E("M:System.Collections.Immutable.ImmutableArray`1.Add(`0)", BclModel.ImmutableSequenceUpdate, throws: [T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.Add(1);")]),
+        // #272: an ImmutableArray holds an array, and one longer than Array.MaxLength throws OutOfMemoryException,
+        // or OverflowException on some OSes (see BclThrow.SizeLimit).
+        E("M:System.Collections.Immutable.ImmutableArray`1.Add(`0)", BclModel.ImmutableSequenceUpdate, throws: [
+            T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.Add(1);"),
+            TooLarge("var a = System.Runtime.InteropServices.ImmutableCollectionsMarshal.AsImmutableArray(new byte[Array.MaxLength]); _ = a.Add(0);", LongArray)]),
         E("M:System.Collections.Immutable.ImmutableArray`1.Insert(System.Int32,`0)", BclModel.ImmutableSequenceUpdate, throws: [
             T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.Insert(0, 1);"),
-            T(Aoore, Bounds, "var a = ImmutableArray.Create(1); _ = a.Insert(2, 1);")]),
+            T(Aoore, Bounds, "var a = ImmutableArray.Create(1); _ = a.Insert(2, 1);"),
+            TooLarge("var a = System.Runtime.InteropServices.ImmutableCollectionsMarshal.AsImmutableArray(new byte[Array.MaxLength]); _ = a.Insert(0, 0);", LongArray)]),
         E("M:System.Collections.Immutable.ImmutableArray`1.RemoveAt(System.Int32)", BclModel.ImmutableSequenceUpdate, throws: [
             T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.RemoveAt(0);"),
             T(Aoore, Bounds, "var a = ImmutableArray.Create(1); _ = a.RemoveAt(1);")]),
@@ -90,10 +95,12 @@ internal static partial class BclManifest
         E("M:System.Collections.Immutable.ImmutableArray`1.Clear", BclModel.ImmutableSequenceOperation),
         E("M:System.Collections.Immutable.ImmutableArray`1.AddRange(System.Collections.Immutable.ImmutableArray{`0})", BclModel.ImmutableSequenceOperation, throws: [
             T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = a.AddRange(ImmutableArray.Create(1));"),
-            T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = ImmutableArray.Create(1).AddRange(a);")]),
+            T(Nre, Bounds, "var a = default(ImmutableArray<int>); _ = ImmutableArray.Create(1).AddRange(a);"),
+            TooLarge("var a = System.Runtime.InteropServices.ImmutableCollectionsMarshal.AsImmutableArray(new byte[Array.MaxLength]); _ = a.AddRange(ImmutableArray.Create((byte)0));", LongArray)]),
         E("M:System.Collections.Immutable.ImmutableArray`1.AddRange(System.Collections.Generic.IEnumerable{`0})", BclModel.ImmutableSequenceOperation, gate: BclTrust.CollectionArgumentGate, throws: [
             T(Ioe, Bounds, "var a = default(ImmutableArray<int>); _ = ImmutableArray.Create(1).AddRange((IEnumerable<int>)a);"),
-            T(Ane, Pre, "ImmutableList<int>? l = null; _ = ImmutableArray.Create(1).AddRange(l);")]),
+            T(Ane, Pre, "ImmutableList<int>? l = null; _ = ImmutableArray.Create(1).AddRange(l);"),
+            TooLarge("var a = System.Runtime.InteropServices.ImmutableCollectionsMarshal.AsImmutableArray(new byte[Array.MaxLength]); _ = a.AddRange(ImmutableList.Create((byte)0));", LongArray)]),
         E("M:System.Collections.Immutable.ImmutableList`1.Contains(`0)", BclModel.ImmutableSequenceOperation, throws: [T(Nre, Pre, "ImmutableList<int>? l = null; _ = l.Contains(1);")]),
         E("M:System.Collections.Immutable.ImmutableList`1.IndexOf(`0)", BclModel.ImmutableSequenceOperation, throws: [T(Nre, Pre, "ImmutableList<int>? l = null; _ = l.IndexOf(1);")]),
         E("M:System.Collections.Immutable.ImmutableList.IndexOf``1(System.Collections.Immutable.IImmutableList{``0},``0)", BclModel.ImmutableSequenceOperation, gate: BclTrust.CollectionArgumentGate, throws: [
@@ -112,12 +119,14 @@ internal static partial class BclManifest
             T(Ane, Pre, "ImmutableList<int>? l = null; _ = ImmutableList.Create(1).AddRange(l);")]),
         E("M:System.Collections.Immutable.ImmutableArray.CreateRange``1(System.Collections.Generic.IEnumerable{``0})", BclModel.ImmutableSequenceOperation, gate: BclTrust.CollectionArgumentGate, throws: [
             T(Ioe, Bounds, "var a = default(ImmutableArray<int>); _ = ImmutableArray.CreateRange(a);"),
-            T(Ane, Pre, "ImmutableList<int>? l = null; _ = ImmutableArray.CreateRange(l);")]),
+            T(Ane, Pre, "ImmutableList<int>? l = null; _ = ImmutableArray.CreateRange(l);"),
+            TooLarge("var a = System.Runtime.InteropServices.ImmutableCollectionsMarshal.AsImmutableArray(new byte[Array.MaxLength]); _ = ImmutableArray.CreateRange(a.Append((byte)0));", LongArray)]),
         E("M:System.Collections.Immutable.ImmutableList.CreateRange``1(System.Collections.Generic.IEnumerable{``0})", BclModel.ImmutableSequenceOperation, gate: BclTrust.CollectionArgumentGate, throws: [
             T(Ioe, Bounds, "var a = default(ImmutableArray<int>); _ = ImmutableList.CreateRange(a);"),
             T(Ane, Pre, "ImmutableList<int>? l = null; _ = ImmutableList.CreateRange(l);")]),
         E("M:System.Collections.Immutable.ImmutableArray.ToImmutableArray``1(System.Collections.Generic.IEnumerable{``0})", BclModel.ImmutableSequenceOperation, gate: BclTrust.CollectionArgumentGate, throws: [
-            T(Ane, Pre, "ImmutableList<int>? l = null; _ = l.ToImmutableArray();")]),
+            T(Ane, Pre, "ImmutableList<int>? l = null; _ = l.ToImmutableArray();"),
+            TooLarge("var a = System.Runtime.InteropServices.ImmutableCollectionsMarshal.AsImmutableArray(new byte[Array.MaxLength]); _ = a.Append((byte)0).ToImmutableArray();", LongArray)]),
         E("M:System.Collections.Immutable.ImmutableList.ToImmutableList``1(System.Collections.Generic.IEnumerable{``0})", BclModel.ImmutableSequenceOperation, gate: BclTrust.CollectionArgumentGate, throws: [
             T(Ioe, Bounds, "var a = default(ImmutableArray<int>); _ = a.ToImmutableList();"),
             T(Ane, Pre, "ImmutableList<int>? l = null; _ = l.ToImmutableList();")]),

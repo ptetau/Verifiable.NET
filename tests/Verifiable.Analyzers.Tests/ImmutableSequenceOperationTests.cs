@@ -243,6 +243,7 @@ public class ImmutableSequenceOperationTests
 
             public static ImmutableArray<int> H(ImmutableList<int> l)
             {
+                Spec.Requires(l.Count <= 1000, "an array holds at most Array.MaxLength items");
                 Spec.Ensures<ImmutableArray<int>>(r => !r.IsDefault && r.Length == l.Count, "the same items");
                 return ImmutableArray.CreateRange(l);
             }

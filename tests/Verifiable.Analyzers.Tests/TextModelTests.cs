@@ -152,11 +152,11 @@ public class TextModelTests
     [InlineData("(string.CompareOrdinal(s, \"a\") < 0) == (string.CompareOrdinal(\"a\", s) > 0)", "true")]
     [InlineData("s.Replace('a', 'b').Length == s.Length", "true")]
     [InlineData("s.TrimStart().Length <= s.Length && s.TrimEnd().Length <= s.Length && s.Trim('x').Length <= s.Length", "true")]
-    [InlineData("s.PadLeft(i).Length == (i > s.Length ? i : s.Length)", "i >= 0")]
-    [InlineData("s.PadRight(i, '.').StartsWith(s, StringComparison.Ordinal)", "i >= 0")]
+    [InlineData("s.PadLeft(i).Length == (i > s.Length ? i : s.Length)", "i >= 0 && i <= 1000")]
+    [InlineData("s.PadRight(i, '.').StartsWith(s, StringComparison.Ordinal)", "i >= 0 && i <= 1000")]
     [InlineData("s.ToUpperInvariant().Length == s.Length && s.ToLowerInvariant().Length == s.Length", "true")]
     [InlineData("s[0] != 'a' || s.ToUpperInvariant()[0] == 'A'", "s.Length > 0")]
-    [InlineData("string.Concat(s, \"!\").Length == s.Length + 1", "true")]
+    [InlineData("string.Concat(s, \"!\").Length == s.Length + 1", "s.Length <= 1000")]
     [InlineData("s.Equals(\"ab\", StringComparison.Ordinal) == (s == \"ab\")", "true")]
     public Task StringFacts_OnParameters_AreProved(string fact, string pre) => Proved($$"""
         public static bool M(string s, int i)
@@ -374,6 +374,7 @@ public class TextModelTests
         }
         public static string Join2(string? a, string? b)
         {
+            Spec.Requires((a == null || a.Length <= 1000) && (b == null || b.Length <= 1000), "Short texts.");
             Spec.Ensures<string>(r => r != null && r.Length == (a == null ? 0 : a.Length) + (b == null ? 0 : b.Length) && string.Concat(null, "x", null) == "x", "Nulls as empty.");
             return string.Concat(a, b);
         }
