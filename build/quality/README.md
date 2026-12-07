@@ -53,7 +53,7 @@ message says how to install it). Logs and reports go to `artifacts/quality/`.
 Rules and their tests are in `semgrep/` (`semgrep --test build/quality/semgrep`). By default `semgrep.sh` reports only
 findings that are new since the merge base with `main`, so the 67 findings that existed when the gate started (most in
 analyzer code that runs `Process` and file-system calls) do not fail it; `semgrep.sh --all` lists them. Text inside C#
-string literals is never reported, so test fixtures that hold `#pragma warning disable VER102` are fine. The break-it
+string literals is never reported by the anti-gaming rules, so test fixtures that hold `#pragma warning disable VER102` are fine. The break-it
 corpus (`tests/Verifiable.Analyzers.Tests/Soundness/Corpus/`) is data and is not scanned (`.semgrepignore`).
 Known gap: Semgrep 1.188 cannot parse 12 analyzer test files that use the newest C# syntax, and skips them.
 
@@ -63,7 +63,9 @@ Known gap: Semgrep 1.188 cannot parse 12 analyzer test files that use the newest
   `// DevSkim: ignore` comments disabled. It fails on an error-level finding that is not in `devskim-allowed.json`, the
   reviewed list of 12 false positives that existed when the gate started (2^128 in the SMT lowering, the SHA-256 digests
   that pin Z3, `System.Random` named in a list of banned APIs). Entries match on rule, file and matched text, not line.
-  Known gap: DevSkim reports provider token formats and weak crypto, not generic passwords in strings.
+  DevSkim reports provider token formats and weak crypto, not generic passwords; the Semgrep rules
+  `hardcoded-credential` and `hardcoded-connection-string-password` cover those (in `src` and `samples`; tests hold fake
+  keys on purpose). GitHub secret scanning with push protection is the backstop for real provider tokens (#291).
 - `vulnerable.sh` lists vulnerable packages, direct and transitive, and fails on any.
 
 ## Hotspots
