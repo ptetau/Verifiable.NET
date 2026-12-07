@@ -19,13 +19,15 @@ public class SizeLimitTests
     private const string StringLimit = "the longest .NET string";
     private const string ArrayLimit = "the most items a .NET array holds";
 
-    private static string Wrap(string body) => $$"""
+    private static string Wrap(string body, string types) => $$"""
         using System;
         using System.Collections.Immutable;
         using System.Linq;
         using Verifiable.Contracts;
 
         namespace Sample;
+
+        {{types}}
 
         [Verifiable]
         public static class T
@@ -34,14 +36,14 @@ public class SizeLimitTests
         }
         """;
 
-    private static async Task<Diagnostic[]> Analyze(string body) =>
-        (await AnalyzerTestHarness.AnalyzeAsync(Wrap(body), new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer()).ConfigureAwait(false)).ToArray();
+    private static async Task<Diagnostic[]> Analyze(string body, string types = "") =>
+        (await AnalyzerTestHarness.AnalyzeAsync(Wrap(body, types), new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer()).ConfigureAwait(false)).ToArray();
 
     private static string Show(Diagnostic[] diags) => string.Join('\n', diags.Select(d => d.Id + ": " + d.GetMessage(CultureInfo.InvariantCulture)));
 
-    private static async Task Proved(string body)
+    private static async Task Proved(string body, string types = "")
     {
-        var diags = await Analyze(body).ConfigureAwait(false);
+        var diags = await Analyze(body, types).ConfigureAwait(false);
         Assert.False(diags.Any(d => d.Id is "AD0001" or "VER104" or "VER106" || d.Severity == DiagnosticSeverity.Error), Show(diags));
     }
 
@@ -52,9 +54,9 @@ public class SizeLimitTests
         Assert.True(diags.Any(d => string.Equals(d.Id, "VER102", StringComparison.Ordinal) && d.GetMessage(CultureInfo.InvariantCulture).Contains(limit, StringComparison.Ordinal)), Show(diags));
     }
 
-    private static async Task Rejected(string body, string limit)
+    private static async Task Rejected(string body, string limit, string types = "")
     {
-        var diags = await Analyze(body).ConfigureAwait(false);
+        var diags = await Analyze(body, types).ConfigureAwait(false);
         Assert.DoesNotContain(diags, d => d.Id is "AD0001" or "VER104" or "VER101" or "VER006");
         Assert.True(
             diags.Any(d => d.Id is "VER102" or "VER103" && d.Severity == DiagnosticSeverity.Error && d.GetMessage(CultureInfo.InvariantCulture).Contains(limit, StringComparison.Ordinal)),
@@ -130,6 +132,93 @@ public class SizeLimitTests
             return {{expr}};
         }
         """, StringLimit);
+
+    // ---- nested concatenations: an inner + is left to the outer one only when the outer one's check covers it ----
+
+    private const string FormattedBox = """
+        [Verifiable]
+        public sealed record Box(string S)
+        {
+            public override string ToString() => S;
+        }
+
+        [Verifiable]
+        public sealed record R(int V)
+        {
+            public static string operator +(string a, R r) => "x";
+        }
+        """;
+
+    // A concatenation with a formatted operand has a length only where it fits, so an enclosing check could not see past the
+    // limit: the inner + is checked itself (review of #281, F1). Box.ToString returns S, so s + b is 2 GB for a 1 GB s.
+    [Theory]
+    [InlineData("return s + b + \"\";")]
+    [InlineData("return s + 'x' + \"\";")]
+    [InlineData("var t = s + b + \"\"; return \"ok\";")]
+    public Task Concat_InsideAConcat_WithAFormattedOperand_IsRejected(string statements) => Rejected($$"""
+        public static string M(string s, Box b)
+        {
+            Spec.Requires(s != null && b != null, "in");
+            Spec.Ensures<string>(r => r != null, "a string");
+            {{statements}}
+        }
+        """, StringLimit, FormattedBox);
+
+    // A user operator + checks nothing of its string argument, so the s + s inside it is checked itself (review of #281, F2).
+    [Theory]
+    [InlineData("return (s + s) + r;")]
+    [InlineData("Spec.Ensures<string>(x => x == \"x\", \"u\"); return (s + s) + r;")]
+    public Task Concat_InsideAUserOperator_IsRejected(string statements) => Rejected($$"""
+        public static string M(string s, R r)
+        {
+            Spec.Requires(s != null && r != null, "in");
+            {{statements}}
+        }
+        """, StringLimit, FormattedBox);
+
+    [Theory]
+    [InlineData("return (s + s) + r;")]
+    [InlineData("return s + 'x' + \"\";")]
+    [InlineData("return s + s + s + s;")]
+    public Task Concat_InsideAConcat_OfBoundedStrings_IsProved(string statements) => Proved($$"""
+        public static string M(string s, R r)
+        {
+            Spec.Requires(s != null && r != null && s.Length <= 1000, "in");
+            {{statements}}
+        }
+        """, FormattedBox);
+
+    // ---- strings read from fields and carried round loops are real strings, so they fit ----
+
+    [Theory]
+    [InlineData("b.S + \"\"")]
+    [InlineData("b.S.Substring(0, b.S.Length / 2) + b.S.Substring(b.S.Length / 2)")]
+    public Task Concat_OfAFieldThatCannotGrow_IsProved(string expr) => Proved($$"""
+        public static string M(Box b)
+        {
+            Spec.Requires(b != null && b.S != null, "in");
+            return {{expr}};
+        }
+        """, FormattedBox);
+
+    [Fact]
+    public Task Concat_OfAStringCarriedRoundALoop_IsProved() => Proved("""
+        public static string M(string s, int n)
+        {
+            Spec.Requires(s != null && n >= 0 && n < 100, "in");
+            var t = s;
+            var i = 0;
+            while (i < n)
+            {
+                Spec.LoopInvariant(i >= 0 && i <= n && t != null, "t is a string");
+                Spec.Decreases(n - i, "n - i shrinks");
+                t = t.Trim();
+                i++;
+            }
+
+            return t + "";
+        }
+        """);
 
     [Theory]
     [InlineData("a + b", "a.Length + b.Length")]

@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -55,10 +54,14 @@ internal sealed partial class CfgSsaLowerer
     private static string StringLengthFits(string lengthTerm) => $"(<= {lengthTerm} {MaxStringLengthTerm})";
 
     /// <summary>
-    /// A string that comes in as a parameter, or that a call returned, is a real string, so it holds at most 0x3FFFFFDF chars.
-    /// It is assumed only of such values: a parameter is a fresh constant, and a call's result is bound only under the call's
-    /// <paramref name="guard"/>. A term built by the code itself (a concatenation, a field of a record built from one) is never
-    /// given the bound, since that would assume away the obligation that it fits (#149).
+    /// A string that comes in from outside the code being lowered is a real string, so it holds at most 0x3FFFFFDF chars: a
+    /// parameter, a call's result (bound only under the call's <paramref name="guard"/>), a field of such a value
+    /// (<c>EmitTypeAssumptionsCore</c>), and a variable a loop carries, at the loop's head. Each is a fresh symbol, so the bound
+    /// never assumes away the obligation of a term the code builds (#149). It is sound because every string the model builds
+    /// has met its own size obligation, on its own path and before the read (an obligation's premises are the facts stated
+    /// before it): every producer is checked, or is an exact concatenation inside one whose check covers it
+    /// (<see cref="IsCoveredByEnclosingConcatenation"/>). So no reachable state holds a modelled string past the limit, and the
+    /// bound is a fact of the CLR, true of every string that exists.
     /// </summary>
     private void AssumeStringReadInFits(SmtTypedTerm value, string guard, Location loc)
     {
@@ -175,9 +178,9 @@ internal sealed partial class CfgSsaLowerer
     /// strings are their exact concatenation. Any other operand gives a fresh non-null string: its text is not modelled, but its
     /// length is the string's plus at most the longest text that operand's <c>ToString()</c> can return
     /// (<see cref="MaxFormattedLength"/>). Either way the result must be at most 0x3FFFFFDF chars, unless
-    /// <paramref name="checkLength"/> is false: the concatenation is an operand of another one, whose result is longer and is
-    /// checked instead (every operand of <c>a + b + c</c> is in the outer result). <paramref name="operation"/> is the <c>+</c> or
-    /// <c>+=</c>, whose operands bound the formatted text, or null where it is not known.
+    /// <paramref name="checkLength"/> is false, which <see cref="IsCoveredByEnclosingConcatenation"/> allows only for an exact
+    /// concatenation of two strings inside a built-in one. <paramref name="operation"/> is the <c>+</c> or <c>+=</c>, whose
+    /// operands bound the formatted text, or null where it is not known.
     /// </summary>
     private SmtTypedTerm LowerStringConcatenation(
         SmtTypedTerm left,
@@ -237,9 +240,10 @@ internal sealed partial class CfgSsaLowerer
 
     /// <summary>
     /// The longest text the <c>ToString()</c> of the operand of a string concatenation can return, under the implicit conversions
-    /// C# adds (to <see langword="object"/>). A char is one code unit, a bool "False" at most; a <c>Guid</c>, <c>TimeSpan</c> or enum is
-    /// bounded by its format and names. Any other type (a type of the program, whose <c>ToString()</c> may return any string) is
-    /// bounded only by the longest string.
+    /// C# adds (to <see langword="object"/>). A char is one code unit, a bool "False" at most; a <c>Guid</c> or <c>TimeSpan</c> is
+    /// bounded by its culture-independent format. Any other type is bounded only by the longest string: a type of the program,
+    /// whose <c>ToString()</c> may return any string, and an enum, whose undefined values are formatted with the culture's
+    /// negative sign, which can be any length.
     /// </summary>
     private static int MaxFormattedLength(IOperation? op)
     {
@@ -275,13 +279,6 @@ internal sealed partial class CfgSsaLowerer
                 return 32; // "c": at most 26 chars, "-10675199.02:48:05.4775808"
         }
 
-        if (type is INamedTypeSymbol { TypeKind: TypeKind.Enum } enumType)
-        {
-            // A name, a combination of [Flags] names joined by ", ", or the number (at most 20 chars).
-            var names = enumType.GetMembers().OfType<IFieldSymbol>().Where(f => f.HasConstantValue).Sum(f => f.Name.Length + 2);
-            return names + 20;
-        }
-
         return MaxStringLength;
     }
 
@@ -295,7 +292,7 @@ internal sealed partial class CfgSsaLowerer
         if (IsStringConcatenation(bin.OperatorKind, bin.Type!, lhs, rhs))
         {
             return LowerStringConcatenation(lhs, rhs, bin, gamma, loc, emitObligations,
-                checkLength: !IsOperandOfStringConcatenation(bin));
+                checkLength: !IsCoveredByEnclosingConcatenation(bin, lhs, rhs));
         }
 
         return LowerBinaryOperator(bin.OperatorKind, lhs, rhs, bin.Type!, gamma, loc, emitObligations,
@@ -325,15 +322,32 @@ internal sealed partial class CfgSsaLowerer
          left.Type.SpecialType == SpecialType.System_String ||
          right.Type.SpecialType == SpecialType.System_String);
 
-    /// <summary>Whether <paramref name="bin"/> is an operand of a string concatenation (whose result holds all of it).</summary>
-    private static bool IsOperandOfStringConcatenation(IOperation bin)
+    /// <summary>
+    /// Whether the length check of the concatenation <paramref name="bin"/> may be left to the concatenation it is an operand
+    /// of. Only when the enclosing check provably covers this one:
+    /// <list type="bullet">
+    /// <item>Both operands are strings, so the result's length is exactly the sum of theirs (a formatted operand's result has a
+    /// length only where it fits, so a check that relied on it would see 0 past the limit).</item>
+    /// <item>The enclosing <c>+</c> is the built-in string concatenation (no operator method, or <c>System.String</c>'s own), so it
+    /// is lowered by <see cref="LowerStringConcatenation"/> and its result's length is this one's plus a length of at least 0.
+    /// A user <c>operator +(string, R)</c> checks nothing of its arguments.</item>
+    /// </list>
+    /// By induction up the chain, the first enclosing concatenation that is checked has a result at least as long as this one.
+    /// </summary>
+    private static bool IsCoveredByEnclosingConcatenation(IBinaryOperation bin, SmtTypedTerm lhs, SmtTypedTerm rhs)
     {
+        if (lhs.Type.SpecialType != SpecialType.System_String || rhs.Type.SpecialType != SpecialType.System_String)
+        {
+            return false;
+        }
+
         var parent = bin.Parent;
         while (parent is IConversionOperation { IsImplicit: true } conv && conv.Type?.SpecialType is SpecialType.System_String or SpecialType.System_Object)
         {
             parent = conv.Parent;
         }
 
-        return parent is IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String };
+        return parent is IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String } outer &&
+            (outer.OperatorMethod is null || outer.OperatorMethod.ContainingType.SpecialType == SpecialType.System_String);
     }
 }

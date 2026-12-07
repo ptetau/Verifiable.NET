@@ -70,7 +70,7 @@ The culture-sensitive overloads stay refused: `IndexOf(string)`, `Compare(a, b)`
 
 A .NET string holds at most 0x3FFFFFDF (1,073,741,791) chars, and an array at most `Array.MaxLength` (0x7FFFFFC7) items. Code that would build a longer string, or an `ImmutableArray` with more items, throws `OutOfMemoryException`, or `OverflowException` on some OSes (macOS, for a string of `int.MaxValue` chars). That happens whatever memory the machine has (#272), and the proof does not depend on which of the two is thrown. So every operation that can make a string longer must prove that the result fits:
 
-- `+` and `+=` on strings, and on a string and a `char`, `bool`, enum or a record with a verified `ToString`
+- `+` and `+=` on strings, and on a string and any other value (formatted with its `ToString`)
 - `string.Concat` and `string.Join`
 - `PadLeft` and `PadRight` (the width must be at most 0x3FFFFFDF)
 - `Replace(string, string)` when the new value is longer than the old one
@@ -89,7 +89,9 @@ public static string Label(string name, string unit)
 
 When the bound is missing, the obligation is reported with `VER102` (refuted) when the prover finds a counterexample, such as a pad width of `int.MaxValue`. Showing that a concatenation overflows needs a string over a billion chars long, which Z3 cannot build. So a missing bound on a concatenation usually shows as `VER103` (undecided), with a hint that points here. Either way the code is rejected.
 
-A string concatenated with a value of another type gets a fresh text, of at most the value's longest formatted length (1 for a `char`, 5 for a `bool`, a bound from its member names for an enum). A record's `ToString` has no known bound, so `"P: " + record` is refused until the string is built from the record's fields.
+A string concatenated with a value of another type gets a fresh text, of at most the value's longest formatted length (1 for a `char`, 5 for a `bool`, 40 for a `Guid`, 32 for a `TimeSpan`). Any other type has no known bound: an enum's text uses the culture's negative sign, which can be any length, and a record's `ToString` can return any string. So `"P: " + record` is refused until the string is built from the record's fields.
+
+A string parameter, a string a call returns, a string field of either, and a string a loop carries are real strings, so the prover knows each holds at most 0x3FFFFFDF chars. So `s + ""` and `s.Substring(0, i) + s.Substring(i)` prove without a bound.
 
 `ImmutableList`, `ImmutableHashSet` and `ImmutableDictionary` are trees of nodes, not one array, so they have no such limit. Filling one with 2^31 items needs over 100 GB, and running out of memory depends on the machine, as with any allocation.
 

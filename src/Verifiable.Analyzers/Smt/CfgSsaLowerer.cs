@@ -1034,6 +1034,7 @@ internal sealed partial class CfgSsaLowerer
             try
             {
                 EmitTypeAssumptions(smtVar, headerLoc);
+                AssumeStringReadInFits(smtVar, "true", headerLoc);
             }
             finally
             {
@@ -5315,6 +5316,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 var fieldTerm = new SmtTypedTerm($"({f.AccessorName} {value.Term})", f.Type);
                 EmitTypeAssumptions(fieldTerm, loc);
+                AssumeStringReadInFits(fieldTerm, "true", loc);
                 if (f.IsNonDefault && !_nonDefaultImmutableArrays &&
                     _types.TryGetSequenceInfo(f.Type, out _, out var fSeqId, out _, out var fIsImmArr) &&
                     fIsImmArr)
