@@ -66,13 +66,13 @@ public sealed class Z3MemoryBudgetTests : IDisposable
     }
 
     [Fact]
-    public void MemoryOut_IsAnErrorWithTheBudgetInTheMessage_AndTheNextQueryStillRuns()
+    public void MemoryOut_IsUndecidedWithTheBudgetInTheMessage_AndTheNextQueryStillRuns()
     {
         var z3 = Z3SolverRunner.DiscoverZ3Path() ?? throw new InvalidOperationException("Z3 not found.");
 
         var result = Z3SolverRunner.RunUncached(z3, MemoryHogScript, timeoutMs: 30_000, memoryMb: SmallCapMb);
 
-        Assert.Equal(SmtStatus.Error, result.Status);
+        Assert.Equal(SmtStatus.Unknown, result.Status);
         Assert.Equal(ObligationVerdict.Undecided, ProofKernel.Decide(result.Status));
         Assert.Contains($"Z3 ran out of its {SmallCapMb} MB memory budget", result.ErrorMessage, StringComparison.Ordinal);
 
@@ -87,14 +87,14 @@ public sealed class Z3MemoryBudgetTests : IDisposable
         Z3SolverRunner.ClearMemoryCachesForTesting();
 
         var result = Z3SolverRunner.Execute(script, timeoutMs: 30_000, rlimit: 0, cacheDirectory: _dir, memoryMb: SmallCapMb);
-        Assert.True(result.Status == SmtStatus.Error, $"{result.Status}: {result.ErrorMessage}");
+        Assert.True(result.Status == SmtStatus.Unknown, $"{result.Status}: {result.ErrorMessage}");
         Assert.Contains("memory budget", result.ErrorMessage, StringComparison.Ordinal);
 
         var cached = Directory.Exists(_dir) ? Directory.GetFiles(_dir, "*.cache") : Array.Empty<string>();
         Assert.Empty(cached);
 
         var again = Z3SolverRunner.Execute(script, timeoutMs: 30_000, rlimit: 0, cacheDirectory: _dir, memoryMb: SmallCapMb);
-        Assert.Equal(SmtStatus.Error, again.Status);
+        Assert.Equal(SmtStatus.Unknown, again.Status);
     }
 
     [Fact]
