@@ -969,6 +969,13 @@ internal static class Z3SolverRunner
             return result;
         }
 
+        /// <summary>
+        /// Z3 stopped on its <c>-memory</c> cap and exited. The result is undecided, like a timeout (neither proved nor
+        /// refuted, never cached), whatever else was read from the dead process.
+        /// </summary>
+        private static SmtDetailedResult MemoryOutResult(string hash, int memoryMb) =>
+            new(SmtStatus.Unknown, hash, new Dictionary<string, string>(), Array.Empty<string>(), MemoryOutMessage(memoryMb), ReasonUnknown: MemoryOutReason);
+
         private static bool IsStall(SmtDetailedResult result) =>
             result.Status == SmtStatus.Unknown &&
             result.ErrorMessage is { } message &&
@@ -995,18 +1002,22 @@ internal static class Z3SolverRunner
                     worker = Z3Worker.Start(_z3Path, _memoryMb);
                 }
 
-                return worker.ExecuteDetailed(scriptBody, hash, timeoutMs, rlimit, produceUnsatCore, satEvalExprs, out recycle, cancellationToken);
+                var result = worker.ExecuteDetailed(scriptBody, hash, timeoutMs, rlimit, produceUnsatCore, satEvalExprs, out recycle, cancellationToken);
+                if (!worker.MemoryOut) return result;
+
+                recycle = true;
+                return MemoryOutResult(hash, _memoryMb);
             }
             catch (OperationCanceledException)
             {
                 recycle = true;
                 throw;
             }
-            catch (InsufficientMemoryException ex)
+            catch (Exception) when (worker is { MemoryOut: true })
             {
-                // Z3 stopped on its -memory cap and exited. Undecided, like a timeout: the work did not finish, so it is neither proved nor refuted, and never cached.
+                // Writing to the dead process failed after it ran out of memory.
                 recycle = true;
-                return new SmtDetailedResult(SmtStatus.Unknown, hash, new Dictionary<string, string>(), Array.Empty<string>(), ex.Message, ReasonUnknown: MemoryOutReason);
+                return MemoryOutResult(hash, _memoryMb);
             }
             catch (Exception ex)
             {
@@ -1038,6 +1049,9 @@ internal static class Z3SolverRunner
         private readonly StreamReader _stdout;
         private readonly int _memoryMb;
         private readonly StringBuilder _stderr = new();
+
+        /// <summary>Set when this worker's Z3 printed its out-of-memory error. The worker is then dead and its answers are void.</summary>
+        public bool MemoryOut { get; private set; }
 
         private Z3Worker(Process process, int memoryMb)
         {
@@ -1570,8 +1584,7 @@ internal static class Z3SolverRunner
             // Output that ends without the sentinel means Z3 exited; its stderr may say why.
             if (IsMemoryOut(output) || (!sawSentinel && IsMemoryOut(DrainStderr())))
             {
-                // Z3 stopped on its cap and exited, so nothing was decided: the pool reports an error (never cached) and drops the worker.
-                throw new InsufficientMemoryException(MemoryOutMessage(_memoryMb));
+                MemoryOut = true;
             }
 
             return output;
