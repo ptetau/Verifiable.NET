@@ -289,12 +289,96 @@ public class NonNullArgumentTests
                 public static int Looped(int n) { Spec.Requires(n >= 0, "n"); Spec.Ensures<int>(r => r >= 0, "x"); var a = ImmutableList<int>.Empty; var i = 0; while (i < n) { Spec.LoopInvariant(i >= 0 && i <= n, "i"); Spec.Decreases(n - i, "n"); a = a.Add(i); i = i + 1; } return Lib.Size(a); }
                 public static int LoopedCopy(ImmutableList<int> xs, int n) { Spec.Requires(n >= 0, "n"); Spec.Ensures<int>(r => r >= 0, "x"); var a = xs; var i = 0; while (i < n) { Spec.LoopInvariant(i >= 0 && i <= n, "i"); Spec.Decreases(n - i, "n"); a = a.Add(i); i = i + 1; } return Lib.Size(a); }
                 public static int OneBranch(bool c) { Spec.Ensures<int>(r => r >= 0, "x"); ImmutableList<int> a = null!; if (c) a = ImmutableList<int>.Empty; return Lib.Size(a); }
+                public static int NullableLooped(ImmutableList<int>? m) { Spec.Ensures<int>(r => r >= 0, "x"); ImmutableList<int>? a = m; var i = 0; while (i < 3) { Spec.LoopInvariant(i >= 0 && i <= 3, "i"); Spec.Decreases(3 - i, "n"); if (i == 2) a = null; i = i + 1; } return a is null ? 0 : Lib.Size(a); }
                 public static int LoopedNull(int n) { Spec.Requires(n >= 0, "n"); Spec.Ensures<int>(r => r >= 0, "x"); var a = ImmutableList<int>.Empty; var i = 0; while (i < n) { Spec.LoopInvariant(i >= 0 && i <= n, "i"); Spec.Decreases(n - i, "n"); a = i > 2 ? null! : a.Add(i); i = i + 1; } return Lib.Size(a); }
             """);
-        AssertProved(diags, ["App.Reassigned", "App.Branches", "App.Looped", "App.LoopedCopy"]);
+        AssertProved(diags, ["App.Reassigned", "App.Branches", "App.Looped", "App.LoopedCopy", "App.NullableLooped"]);
         AssertRefused(diags, ["App.OneBranch"]);
         Assert.True(diags.Any(d => d.Severity == DiagnosticSeverity.Error && d.GetMessage(CultureInfo.InvariantCulture).Contains("App.LoopedNull", StringComparison.Ordinal)),
             $"App.LoopedNull was not refused:\n{Show(diags)}");
+    }
+
+    /// <summary>
+    /// ng07, ng08: a property or recursive pattern (<c>{ Count: &lt; 1 }</c>, <c>{ }</c>, <c>{ Count: var n }</c>) and a
+    /// nested one (<c>{ Items.Count: &lt; 1 }</c>) fail on a null collection, as C# tests for null first; each "wrong"
+    /// method was proved to return true for a null one. ng18: a pattern that tests for null proves the value is not null.
+    /// </summary>
+    [Fact]
+    public async Task APatternOnANullCollection_TestsForNull()
+    {
+        var diags = await Analyze("""
+                public static bool Count(ImmutableList<int>? xs) { Spec.Requires(xs is null, "n"); Spec.Ensures<bool>(r => r, "x"); return xs is { Count: < 1 }; }
+                public static bool Empty(ImmutableList<int>? xs) { Spec.Requires(xs is null, "n"); Spec.Ensures<bool>(r => r, "x"); return xs is { IsEmpty: false }; }
+                public static bool Dict(ImmutableDictionary<int, int>? d) { Spec.Requires(d is null, "n"); Spec.Ensures<bool>(r => r, "x"); return d is { Count: < 1 }; }
+                public static bool Set(ImmutableHashSet<int>? d) { Spec.Requires(d is null, "n"); Spec.Ensures<bool>(r => r, "x"); return d is { Count: not 3 }; }
+                public static bool Nested(Shelf s) { Spec.Requires(s.Items is null, "n"); Spec.Ensures<bool>(r => r, "x"); return s is { Items.Count: < 1 }; }
+                public static bool NotNull(ImmutableList<int>? xs) { Spec.Requires(xs is null, "n"); Spec.Ensures<bool>(r => r, "x"); return xs is { }; }
+                public static bool NotNot(ImmutableList<int>? xs) { Spec.Requires(xs is null, "n"); Spec.Ensures<bool>(r => r, "x"); return !(xs is not { }); }
+                public static bool Arm(ImmutableList<int>? xs) { Spec.Requires(xs is null, "n"); Spec.Ensures<bool>(r => r, "x"); return xs switch { { Count: < 1 } => true, _ => false }; }
+                public static bool Either(ImmutableList<int>? xs) { Spec.Requires(xs is null, "n"); Spec.Ensures<bool>(r => r, "x"); return xs is not null || xs is { }; }
+                public static bool Bound(ImmutableList<int>? xs) { Spec.Requires(xs is null, "n"); Spec.Ensures<bool>(r => r, "x"); var c = xs is { Count: var n } ? n : 5; return c < 1; }
+                public static bool Var(ImmutableList<int>? xs) { Spec.Requires(xs is null, "n"); Spec.Ensures<bool>(r => r, "x"); return xs is var v && v is { Count: < 1 }; }
+                public static bool Or(ImmutableList<int>? xs) { Spec.Requires(xs is null, "n"); Spec.Ensures<bool>(r => r, "x"); return xs is { IsEmpty: true } or { IsEmpty: false }; }
+                public static int Guarded(ImmutableList<int>? xs) { Spec.Ensures<int>(r => r >= 0, "x"); return xs is { Count: < 1 } ? 0 : xs is null ? 1 : xs.Count; }
+                public static int Bind(Shelf s) { return s.Items is { } m ? Lib.Size(m) : 0; }
+                public static int NonEmpty(ImmutableList<int>? m) { return m is { Count: > 0 } ? Lib.Size(m) : 0; }
+            """, "[Verifiable] public sealed record Shelf(ImmutableList<int>? Items);");
+        AssertRefused(diags, ["App.Count", "App.Empty", "App.Dict", "App.Set", "App.Nested", "App.NotNull", "App.NotNot", "App.Arm", "App.Either", "App.Bound", "App.Var", "App.Or"],
+            "Postcondition of");
+        AssertProved(diags, ["App.Guarded", "App.Bind", "App.NonEmpty"]);
+    }
+
+    /// <summary>
+    /// ng02, ng04, ng13, ng16: generic code is proved as if the values of a type parameter whose constraint is not nullable
+    /// (<c>T : Shape</c>) are not null, so a nullable type argument for it is refused where it is given (a method, a
+    /// constructor, a type argument inferred from a collection); where the constraint allows null (<c>T : Shape?</c>), the
+    /// generic code itself is refused when it relies on a value not being null (an argument, a receiver). Each "wrong" method threw
+    /// NullReferenceException at run time and was proved before. A value of such a type parameter converted to its
+    /// constraint (<c>Shape s = x</c>) is not null where the value is not.
+    /// </summary>
+    [Fact]
+    public async Task ANullableTypeArgument_ForATypeParameterThatIsNotNullable_IsAnError()
+    {
+        var diags = await Analyze("""
+                public static int Method() { Spec.Ensures<int>(r => r == 7, "x"); return Generic.Seven<Shape?>(null); }
+                public static int Passed() { Spec.Ensures<int>(r => r == 7, "x"); return Generic.Passes<Shape?>(null); }
+                public static int Constructed() { Spec.Ensures<int>(r => r == 7, "x"); return new Held<Shape?>(null).F(); }
+                public static int Inferred() { Spec.Ensures<int>(r => r == 7, "x"); ImmutableList<Shape?> xs = [null]; return Generic.FirstSeven(xs); }
+                public static int Given() { Spec.Ensures<int>(r => r == 7, "x"); return Generic.Seven(new Shape(1)); }
+                public static int Converted() { Spec.Ensures<int>(r => r == 7, "x"); return Generic.Converts(new Shape(1)); }
+                public static int Tested() { Spec.Ensures<int>(r => r == 0, "x"); return Generic.Tests<Shape?>(null); }
+                public static int Counted() { Spec.Ensures<int>(r => r >= 0, "x"); ImmutableList<Square?> xs = [null]; return Lib.Size(xs.Select(x => 1).ToImmutableList()) + Generic.Count(xs); }
+                public static string? Unconstrained() => Generic.Id<string?>(null);
+                public static bool NullString(string? s) => Generic.Kept<string?>(s);
+            """, """
+                [Verifiable] public record Shape(int Size) { public int Seven() => 7; }
+                [Verifiable] public sealed record Held<T>(T V) where T : Shape { public int F() { Spec.Ensures<int>(r => r == 7, "x"); return V.Seven(); } }
+                [Verifiable] public static class Shapes { public static int Seven(Shape s) { Spec.Ensures<int>(r => r == 7, "x"); return s.Seven(); } }
+                [Verifiable] public static class Generic
+                {
+                    public static int Seven<T>(T x) where T : Shape { Spec.Ensures<int>(r => r == 7, "x"); return x.Seven(); }
+                    public static int Passes<T>(T x) where T : Shape { Spec.Ensures<int>(r => r == 7, "x"); return Shapes.Seven(x); }
+                    public static int FirstSeven<T>(ImmutableList<T> xs) where T : Shape { Spec.Ensures<int>(r => r == 7, "x"); return xs.Count > 0 ? xs[0].Seven() : 7; }
+                    public static int Converts<T>(T x) where T : Shape { Spec.Ensures<int>(r => r == 7, "x"); Shape s = x; return Shapes.Seven(s); }
+                    public static int Silenced<T>(T x) where T : Shape? { Spec.Ensures<int>(r => r == 7, "x"); return Shapes.Seven(x!); }
+                    public static int Receiver<T>(T x) where T : Shape? { Spec.Ensures<int>(r => r == 7, "x"); return x!.Seven(); }
+                    public static int TestedReceiver<T>(T x) where T : Shape? { Spec.Ensures<int>(r => r == 7 || r == 0, "x"); return x is null ? 0 : x.Seven(); }
+                    public static int Tests<T>(T x) where T : Shape? { Spec.Ensures<int>(r => r == 7 || r == 0, "x"); return x is null ? 0 : Shapes.Seven(x); }
+                    public static int Count<T>(ImmutableList<T> xs) { Spec.Ensures<int>(r => r >= 0, "x"); return xs.Count; }
+                    public static T Id<T>(T a) => a;
+                    public static bool Kept<T>(T a) where T : notnull => a is null;
+                }
+                """);
+        foreach (var method in new[] { "App.Method", "App.Passed", "App.Constructed", "App.Inferred" })
+        {
+            Assert.True(diags.Any(d => d.Severity == DiagnosticSeverity.Error && d.GetMessage(CultureInfo.InvariantCulture).Contains($"{method}:", StringComparison.Ordinal) &&
+                    d.GetMessage(CultureInfo.InvariantCulture).Contains("may be null, but it is given for the type parameter", StringComparison.Ordinal)),
+                $"{method} was not refused:\n{Show(diags)}");
+        }
+
+        AssertRefused(diags, ["Generic.Silenced"]);
+        AssertRefused(diags, ["Generic.Receiver"], "throws when the receiver is null");
+        AssertProved(diags, ["App.Given", "App.Converted", "App.Tested", "App.Counted", "App.Unconstrained", "App.NullString", "Generic.Seven", "Generic.Passes", "Generic.FirstSeven", "Generic.Converts", "Generic.Tests", "Generic.TestedReceiver", "Generic.Count", "Held.F"]);
     }
 
     /// <summary>

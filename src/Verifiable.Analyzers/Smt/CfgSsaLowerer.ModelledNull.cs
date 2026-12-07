@@ -128,7 +128,9 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private void AssumeCollectionStaysNonNull(BasicBlock header, ISymbol symbol, SmtTypedTerm atHead, SmtTypedTerm onEntry, Location loc)
     {
-        if (!TryGetCollectionCount(atHead.Type, out var count))
+        // A local declared nullable may hold null at the head (`ImmutableList<int>? a`): nothing is assumed of it there.
+        if (!TryGetCollectionCount(atHead.Type, out var count) ||
+            symbol is ILocalSymbol { Type.NullableAnnotation: NullableAnnotation.Annotated } && !IsVarDeclaredLocal(symbol))
         {
             return;
         }
@@ -203,7 +205,33 @@ internal sealed partial class CfgSsaLowerer
     /// value may be null, or a null it was told is not there reaches it. With <paramref name="producerOnly"/> that holds
     /// for every type (<see cref="LambdaReturnTarget"/>).
     /// </summary>
-    private string? NonNullGoal(SmtTypedTerm value, ITypeSymbol destination, Func<bool> mayGiveNull, bool producerOnly = false)
+    private string? NonNullGoal(SmtTypedTerm value, ITypeSymbol destination, Func<bool> mayGiveNull, bool producerOnly = false) =>
+        NonNullGoalCore(value, destination, mayGiveNull, producerOnly) is { } goal ? WithTypeParameterPremises(goal) : null;
+
+    /// <summary>
+    /// <paramref name="goal"/>, proved where each parameter of the method whose type is a type parameter is not null if that
+    /// type parameter's type argument is not nullable (<see cref="TypeParameterNonNullableFact"/>): every use of the method
+    /// gives such a type argument where the declaration says so (<see cref="CheckTypeArgumentsNotNullable"/>), and every
+    /// caller proves its argument is not null then. That is a premise of the non-null goals only, not a fact of the method:
+    /// a string given for the type parameter is not checked where it is handed over, so a dereference of such a value is
+    /// still checked (#268).
+    /// </summary>
+    private string WithTypeParameterPremises(string goal)
+    {
+        var premises = new List<string>();
+        foreach (var entry in _entryParamVars)
+        {
+            if (entry.Key is IParameterSymbol { RefKind: RefKind.None or RefKind.In, Type: ITypeParameterSymbol { NullableAnnotation: NullableAnnotation.NotAnnotated } typeParameter } &&
+                _types.Resolve(typeParameter) is ITypeParameterSymbol { HasValueTypeConstraint: false, HasUnmanagedTypeConstraint: false })
+            {
+                premises.Add($"(=> {TypeParameterNonNullableFact(typeParameter)} (not {TypeParameterNullTest(entry.Value, typeParameter)}))");
+            }
+        }
+
+        return premises.Count == 0 ? goal : $"(=> (and true {string.Join(" ", premises)}) {goal})";
+    }
+
+    private string? NonNullGoalCore(SmtTypedTerm value, ITypeSymbol destination, Func<bool> mayGiveNull, bool producerOnly)
     {
         if (!IsNonNullDestination(destination) || _knownNonNullTerms.Contains(value.Term))
         {
@@ -225,39 +253,44 @@ internal sealed partial class CfgSsaLowerer
             return IsBuiltCollection(value) ? null : $"(not (= {value.Term} {GetOrDeclareNullRefTerm(value.Type)}))";
         }
 
-        if (value.Type.TypeKind == TypeKind.Delegate || !mayGiveNull())
+        if (value.Type.TypeKind == TypeKind.Delegate || !MayBeNullForEveryTypeArgument(value, destination) && !mayGiveNull())
         {
             return null;
         }
 
-        if (value.Type is ITypeParameterSymbol typeParameter)
+        if (value.Type is not ITypeParameterSymbol typeParameter)
         {
-            var resolved = _types.Resolve(typeParameter);
-            if (resolved is ITypeParameterSymbol || resolved.IsValueType || _types.TryGetNullTerm(resolved, out _))
-            {
-                return TypeParameterNonNullGoal(value, typeParameter);
-            }
-
-            return $"(not (= {value.Term} {GetOrDeclareNullRefTerm(resolved)}))";
+            return $"(not (= {value.Term} {GetOrDeclareNullRefTerm(value.Type)}))";
         }
 
-        return $"(not (= {value.Term} {GetOrDeclareNullRefTerm(value.Type)}))";
+        var resolved = _types.Resolve(typeParameter);
+        return resolved is ITypeParameterSymbol || resolved.IsValueType || _types.TryGetNullTerm(resolved, out _)
+            ? TypeParameterNonNullGoal(value, typeParameter, destination)
+            : $"(not (= {value.Term} {GetOrDeclareNullRefTerm(resolved)}))";
     }
 
     /// <summary>
-    /// The goal that a value of the type parameter <paramref name="typeParameter"/> is not null. It matters only where the
-    /// type argument is not nullable, and there every argument of that type was proved not null by the caller; so it is
-    /// asked given that the method's parameters of the type parameter are not null (which generic code may not assume
-    /// otherwise: the type argument may be nullable).
+    /// Whether <paramref name="value"/> is of a type parameter whose type argument may be nullable, and goes to another type
+    /// (<paramref name="destination"/>, a <c>Shape</c>). It may be null whatever C#'s analysis says of it
+    /// (<c>Q&lt;T&gt;(T x) where T : Shape?</c> reads <c>x!</c> as not null), and the goal must hold for every type argument,
+    /// so it is set always (#268). Where it goes to the type parameter itself, the goal holds for a nullable type argument,
+    /// and a value that came in as a <c>T</c> is not null for another.
     /// </summary>
-    private string TypeParameterNonNullGoal(SmtTypedTerm value, ITypeParameterSymbol typeParameter)
+    private bool MayBeNullForEveryTypeArgument(SmtTypedTerm value, ITypeSymbol destination) =>
+        value.Type is ITypeParameterSymbol typeParameter && !TypeParameterIsNonNullable(typeParameter) &&
+        !SymbolEqualityComparer.Default.Equals(destination, typeParameter) &&
+        _types.Resolve(typeParameter) is { SpecialType: not SpecialType.System_String, TypeKind: not TypeKind.Delegate };
+
+    /// <summary>
+    /// The goal that a value of the type parameter <paramref name="typeParameter"/> is not null where it goes to
+    /// <paramref name="destination"/> (the premises on the method's parameters are added by <see cref="WithTypeParameterPremises"/>).
+    /// Where the value goes to the type parameter itself, the goal matters only where its type argument is not nullable
+    /// (<c>T Id&lt;T&gt;(T a) =&gt; a</c>, <see cref="TypeParameterNonNullableFact"/>); anywhere else (a <c>Shape</c>), it
+    /// must hold for every type argument (#268).
+    /// </summary>
+    private string TypeParameterNonNullGoal(SmtTypedTerm value, ITypeParameterSymbol typeParameter, ITypeSymbol destination)
     {
-        var goal = $"(not {TypeParameterNullTest(value, typeParameter)})";
-        var premises = _entryParamVars
-            .Where(p => p.Key is IParameterSymbol { RefKind: RefKind.None or RefKind.In, Type.NullableAnnotation: NullableAnnotation.NotAnnotated } parameter &&
-                        SymbolEqualityComparer.Default.Equals(parameter.Type, typeParameter))
-            .Select(p => $"(not {TypeParameterNullTest(p.Value, typeParameter)})")
-            .ToList();
-        return premises.Count == 0 ? goal : $"(=> (and true {string.Join(" ", premises)}) {goal})";
+        var notNull = $"(not {TypeParameterNullTest(value, typeParameter)})";
+        return SymbolEqualityComparer.Default.Equals(destination, typeParameter) ? $"(=> {TypeParameterNonNullableFact(typeParameter)} {notNull})" : notNull;
     }
 }

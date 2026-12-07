@@ -2046,6 +2046,7 @@ internal sealed partial class CfgSsaLowerer
         var result = LowerTrackedExpression(op, gamma, env, emitObligations, inlineDepth);
         CheckNonNullHandOff(op, result, gamma, emitObligations);
         CheckCastKeepsParts(op, result, gamma, emitObligations);
+        CheckTypeArgumentsNotNullable(op);
 
         // A value read from outside the method's own arithmetic is a real C# value of its type. The Math intrinsics
         // are arithmetic of the method itself (`Math.Abs(int.MinValue)` is out of range, and throws), so their
@@ -2477,6 +2478,11 @@ internal sealed partial class CfgSsaLowerer
         }
     }
 
+    /// <summary>Whether <see cref="NullTest"/> has a null of its own for a value of <paramref name="type"/>.</summary>
+    private bool HasModelledNull(ITypeSymbol type) =>
+        type.SpecialType == SpecialType.System_String || _types.TryGetNullableInfo(type, out _, out _, out _) ||
+        _types.TryGetNullTerm(type, out _) || TryGetCollectionCount(type, out _);
+
     private string NullTest(SmtTypedTerm value)
     {
         if (value.Type is ITypeParameterSymbol typeParameter)
@@ -2487,6 +2493,9 @@ internal sealed partial class CfgSsaLowerer
             return $"(= {value.Term} str-null)";
         if (_types.TryGetNullTerm(value.Type, out var nullTerm))
             return $"(= {value.Term} {nullTerm})";
+        // An immutable collection's null is modelled too (#268: its count is -1).
+        if (TryGetCollectionCount(value.Type, out _))
+            return $"(= {value.Term} {GetOrDeclareNullRefTerm(value.Type)})";
         throw new ContractLoweringException($"No SMT null representation for '{value.Type}'.");
     }
 
@@ -2769,6 +2778,8 @@ internal sealed partial class CfgSsaLowerer
     /// <summary>A conversion of a lowered operand that is not folded, user-defined or of a null literal.</summary>
     private SmtTypedTerm LowerConversionTail(IConversionOperation conv, SmtTypedTerm inner, ITypeSymbol target, bool inCoalesce, string gamma, bool emitObligations)
     {
+        if (TryLowerTypeParameterUpcast(inner, target, conv.Syntax.GetLocation(), out var upcast))
+            return upcast;
         var convChecked = IsConversionChecked(conv, _compilation);
         if (TryLowerBclConversion(conv, inner, target, convChecked, inCoalesce && conv.IsImplicit, gamma, emitObligations, out var bclConverted))
             return bclConverted;
@@ -3059,6 +3070,12 @@ internal sealed partial class CfgSsaLowerer
                     throw new ContractLoweringException(
                         $"Unsupported pattern '{cp.Syntax}' on a value of the type parameter '{openInput.Name}': whether it matches depends on the type argument, which is not known here.");
                 }
+                if (cp.Value.ConstantValue is { HasValue: true, Value: null } && HasModelledNull(subject.Type))
+                {
+                    // `x is null`: the subject's own null, not the null literal's (which reads as a string's).
+                    return new SmtTypedTerm(NullTest(subject), boolType);
+                }
+
                 var val = LowerExpression(cp.Value, gamma, env, emitObligations, inlineDepth);
                 if (FloatConstantPattern(subject, val, cp.Value) is { } floatMatch)
                     return new SmtTypedTerm(floatMatch, boolType);
@@ -3142,6 +3159,9 @@ internal sealed partial class CfgSsaLowerer
             {
                 if (_types.TryGetNullTerm(subject.Type, out var subjectNull))
                     return $"(not (= {subject.Term} {subjectNull}))";
+                // An immutable collection may be null whatever its annotation says (`ImmutableList<int> a = null!`, #268).
+                if (TryGetCollectionCount(subject.Type, out _))
+                    return $"(not (= {subject.Term} {GetOrDeclareNullRefTerm(subject.Type)}))";
                 if (subject.Type.IsReferenceType && subject.Type.NullableAnnotation == NullableAnnotation.Annotated)
                 {
                     throw new ContractLoweringException($"Type pattern '{pattern.Syntax}' on possibly-null '{subject.Type.Name}' is not modeled; check for null first.");
@@ -3152,6 +3172,31 @@ internal sealed partial class CfgSsaLowerer
         }
 
         throw new ContractLoweringException($"Unsupported type pattern '{pattern.Syntax}' in specification or body.");
+    }
+
+    /// <summary>
+    /// The test that a property or recursive pattern's subject is not null, which the pattern makes first: a string's, a
+    /// value of a type parameter's (whatever the type argument), a record's or class's own null, an immutable collection's
+    /// (whose count reads -1), or the null constant of another reference type (#268). None for a value type.
+    /// </summary>
+    private string? PatternSubjectNotNull(SmtTypedTerm subject)
+    {
+        if (subject.Type.SpecialType == SpecialType.System_String)
+        {
+            return $"(not (= {subject.Term} str-null))";
+        }
+
+        if (subject.Type is ITypeParameterSymbol typeParameter)
+        {
+            return $"(not {TypeParameterNullTest(subject, typeParameter)})";
+        }
+
+        if (subject.Type.IsValueType)
+        {
+            return null;
+        }
+
+        return $"(not (= {subject.Term} {(_types.TryGetNullTerm(subject.Type, out var subjectNull) ? subjectNull : GetOrDeclareNullRefTerm(subject.Type))}))";
     }
 
     private SmtTypedTerm LowerRecursivePattern(
@@ -3166,19 +3211,14 @@ internal sealed partial class CfgSsaLowerer
         var clauses = new List<string>();
         var target = subject;
 
-        if (subject.Type.SpecialType == SpecialType.System_String)
-        {
-            clauses.Add($"(not (= {subject.Term} str-null))");
-        }
-        else if (_types.TryGetNullableInfo(subject.Type, out _, out var optId, out var innerType))
+        if (_types.TryGetNullableInfo(subject.Type, out _, out var optId, out var innerType))
         {
             clauses.Add($"(not (= {subject.Term} opt-none-{optId}))");
             target = new SmtTypedTerm($"(opt-val-{optId} {subject.Term})", innerType!);
         }
-        else if (_types.TryGetNullTerm(subject.Type, out var subjectNull))
+        else if (PatternSubjectNotNull(subject) is { } notNull)
         {
-            // A property pattern never matches null.
-            clauses.Add($"(not (= {subject.Term} {subjectNull}))");
+            clauses.Add(notNull);
         }
 
         // `x is Derived { ... }` and `x is Derived(...)` first test the runtime type: only the subject's own type is
@@ -3505,6 +3545,20 @@ internal sealed partial class CfgSsaLowerer
             return; // A boxed struct is never null.
 
         string nullTerm;
+        if (valueType is ITypeParameterSymbol typeParameter && _types.Resolve(typeParameter) is ITypeParameterSymbol)
+        {
+            // A value of a type parameter whose type argument may be nullable (`T : Shape?`) may be null whatever C#'s
+            // analysis says (#268). One whose declaration says it is not (`T : Shape`) is given only non-nullable type
+            // arguments, and values that are not null for them (CheckTypeArgumentsNotNullable).
+            if (!TypeParameterIsNonNullable(typeParameter) && ChecksThrowingOperations(emitObligations))
+            {
+                EmitSafetyObligation("Precondition", $"Receiver must be non-null for '{at}'", at.GetLocation(), gamma,
+                    $"(not {TypeParameterReceiverNullTest(recv, typeParameter, at)})", $"{what} '{at}' throws when the receiver is null.");
+            }
+
+            return;
+        }
+
         if (_types.TryGetNullTerm(valueType, out var modelledNull))
         {
             nullTerm = modelledNull;
@@ -3523,6 +3577,25 @@ internal sealed partial class CfgSsaLowerer
             EmitSafetyObligation("Precondition", $"Receiver must be non-null for '{at}'", at.GetLocation(), gamma,
                 $"(not (= {recv.Term} {nullTerm}))", $"{what} '{at}' throws when the receiver is null.");
         }
+    }
+
+    /// <summary>
+    /// The null test of a receiver whose value is of the type parameter <paramref name="typeParameter"/>: the value itself,
+    /// or its conversion to a class it is constrained to, which is null exactly where the value is (<see cref="TryLowerTypeParameterUpcast"/>).
+    /// </summary>
+    private string TypeParameterReceiverNullTest(SmtTypedTerm recv, ITypeParameterSymbol typeParameter, SyntaxNode at)
+    {
+        if (recv.Type is ITypeParameterSymbol own)
+        {
+            return TypeParameterNullTest(recv, own);
+        }
+
+        if (_types.TryGetNullTerm(recv.Type, out var upcastNull))
+        {
+            return $"(= {recv.Term} {upcastNull})";
+        }
+
+        throw new ContractLoweringException($"The receiver of '{at}' is a '{typeParameter.Name}', which may be null, and its null cannot be followed here.");
     }
 
     private SmtTypedTerm LowerFieldReference(
@@ -5261,8 +5334,16 @@ internal sealed partial class CfgSsaLowerer
     }
 
     /// <summary>A class or record type (modelled with a null case) that the nullable annotations say is not null.</summary>
-    private bool IsAnnotatedNonNullReference(ITypeSymbol type) =>
-        type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.NotAnnotated && _types.TryGetNullTerm(type, out _);
+    private bool IsAnnotatedNonNullReference(ITypeSymbol type)
+    {
+        if (!type.IsReferenceType || type.NullableAnnotation != NullableAnnotation.NotAnnotated || !_types.TryGetNullTerm(type, out _))
+        {
+            return false;
+        }
+
+        // A type parameter's values are not null only where its type argument is not nullable (#268).
+        return type is not ITypeParameterSymbol typeParameter || TypeParameterIsNonNullable(typeParameter);
+    }
 
     /// <summary>
     /// A static field or auto-property is known only to have its type (#145), but a non-nullable class type says it is

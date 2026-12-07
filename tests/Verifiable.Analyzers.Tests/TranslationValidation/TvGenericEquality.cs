@@ -92,7 +92,7 @@ internal static class TvGenericEqualityOracle
         sb.AppendLine("public static class U");
         sb.AppendLine("{");
         sb.AppendLine("    static bool Same<T>(T a, T b) => EqualityComparer<T>.Default.Equals(a, b);");
-        sb.AppendLine("    static bool Eq<T>(T a, T b) where T : IEquatable<T> => a.Equals(b);");
+        sb.AppendLine("    static bool Eq<T>(T a, T b) where T : IEquatable<T>? => a.Equals(b);");
         sb.AppendLine("    static bool IsNull<T>(T a) => a is null;");
         for (var i = 0; i < calls.Count; i++)
         {
@@ -147,7 +147,9 @@ internal static class TvGenericEqualityOracle
         sb.AppendLine("public static class V");
         sb.AppendLine("{");
         sb.AppendLine("    internal static bool Same<T>(T a, T b) => EqualityComparer<T>.Default.Equals(a, b);");
-        sb.AppendLine("    internal static bool Eq<T>(T a, T b) where T : IEquatable<T> { Spec.Requires(a is not null); return a.Equals(b); }");
+        // `IEquatable<T>?`: Eq is called with T = TvNm?, and a constraint that says T is not nullable makes the analyzer refuse
+        // a nullable type argument for it (#268), as C# warns (CS8631).
+        sb.AppendLine("    internal static bool Eq<T>(T a, T b) where T : IEquatable<T>? { Spec.Requires(a is not null); return a.Equals(b); }");
         sb.AppendLine("    internal static bool IsNull<T>(T a) => a is null;");
         for (var i = 0; i < calls.Count; i++)
         {

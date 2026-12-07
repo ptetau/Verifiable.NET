@@ -22,7 +22,9 @@ namespace Verifiable.Analyzers.Smt;
 internal sealed partial class CfgSsaLowerer
 {
     private readonly Dictionary<ITypeParameterSymbol, string> _typeParameterNullness = new(SymbolEqualityComparer.Default);
+    private readonly Dictionary<(ITypeParameterSymbol Open, string Sort), string> _typeParameterUpcasts = new();
     private readonly Dictionary<ITypeParameterSymbol, string> _typeParameterEquality = new(SymbolEqualityComparer.Default);
+    private readonly Dictionary<ITypeParameterSymbol, string> _typeParameterNonNullable = new(SymbolEqualityComparer.Default);
     private readonly Dictionary<ISymbol, HashSet<ITypeParameterSymbol>> _comparedTypeParameters = new(SymbolEqualityComparer.Default);
 
     /// <summary>
@@ -79,6 +81,191 @@ internal sealed partial class CfgSsaLowerer
         }
 
         return function;
+    }
+
+    /// <summary>
+    /// Whether the declaration of <paramref name="typeParameter"/> says its values are not null (#268): <c>notnull</c>,
+    /// <see langword="class"/>, or a constraint that is a non-nullable reference type (or such a type parameter). Code that uses it
+    /// assumes so (a parameter, a field, an element of that type), so each use of the code is checked to give a type
+    /// argument that is not nullable (<see cref="CheckTypeArgumentsNotNullable"/>). C# only warns where one is (CS8631, CS8634, CS8714).
+    /// </summary>
+    private static bool IsNonNullableTypeParameter(ITypeParameterSymbol typeParameter, int depth = 0)
+    {
+        if (typeParameter.HasNotNullConstraint ||
+            typeParameter.HasReferenceTypeConstraint && typeParameter.ReferenceTypeConstraintNullableAnnotation == NullableAnnotation.NotAnnotated)
+        {
+            return true;
+        }
+
+        for (var i = 0; i < typeParameter.ConstraintTypes.Length && depth < 8; i++)
+        {
+            if (typeParameter.ConstraintNullableAnnotations[i] != NullableAnnotation.NotAnnotated)
+            {
+                continue;
+            }
+
+            var constraint = typeParameter.ConstraintTypes[i];
+            if (constraint is ITypeParameterSymbol other ? IsNonNullableTypeParameter(other, depth + 1) : constraint.IsReferenceType)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Whether a value of <paramref name="type"/>, given as a type argument, can never be null.</summary>
+    private static bool IsNeverNullTypeArgument(ITypeSymbol type)
+    {
+        if (type.NullableAnnotation == NullableAnnotation.Annotated)
+        {
+            return false;
+        }
+
+        if (type is ITypeParameterSymbol typeParameter)
+        {
+            return typeParameter.HasValueTypeConstraint || typeParameter.HasUnmanagedTypeConstraint || IsNonNullableTypeParameter(typeParameter);
+        }
+
+        return type.IsValueType
+            ? type.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T
+            : type.NullableAnnotation == NullableAnnotation.NotAnnotated;
+    }
+
+    /// <summary>
+    /// At a use of generic code (a call, a construction, a property read, a method group), each type parameter whose
+    /// declaration says its values are not null (<see cref="IsNonNullableTypeParameter"/>) must get a type argument that is
+    /// not nullable, or oblivious: the code is proved as if its values are not null (#268). It is checked here, in the
+    /// caller's build, since code of another assembly cannot check its callers.
+    /// </summary>
+    private void CheckTypeArgumentsNotNullable(IOperation op)
+    {
+        ISymbol? member = op switch
+        {
+            IInvocationOperation invocation => invocation.TargetMethod,
+            IObjectCreationOperation creation => creation.Constructor,
+            IPropertyReferenceOperation property => property.Property,
+            IMethodReferenceOperation reference => reference.Method,
+            _ => null,
+        };
+        if (member is null)
+        {
+            return;
+        }
+
+        if (member is IMethodSymbol { IsGenericMethod: true } method)
+        {
+            CheckEachTypeArgumentNotNullable(member, method.OriginalDefinition.TypeParameters, method.TypeArguments);
+        }
+
+        for (var type = member.ContainingType; type is not null; type = type.ContainingType)
+        {
+            CheckEachTypeArgumentNotNullable(member, type.OriginalDefinition.TypeParameters, type.TypeArguments);
+        }
+    }
+
+    private void CheckEachTypeArgumentNotNullable(ISymbol member, IReadOnlyList<ITypeParameterSymbol> parameters, IReadOnlyList<ITypeSymbol> arguments)
+    {
+        for (var i = 0; i < parameters.Count && i < arguments.Count; i++)
+        {
+            // A string's null is checked where it is dereferenced, and a string reaches no type whose null is assumed
+            // away (a member read on a value of a type parameter comes from a class constraint), so a nullable string
+            // breaks no premise (`Eq(a, b)` where C# infers `string?` from a null test of `a`).
+            var argument = _types.Resolve(arguments[i]);
+            if (IsNonNullableTypeParameter(parameters[i]) && !IsNeverNullTypeArgument(argument) && argument.SpecialType != SpecialType.System_String)
+            {
+                throw new ContractLoweringException(
+                    $"'{argument.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}' may be null, but it is given for the type parameter " +
+                    $"'{parameters[i].Name}' of '{member.ContainingType?.Name}.{member.Name}', whose constraint says its values are not null, and that code is proved as if they are not. " +
+                    "Give a type argument that is not nullable.");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Whether the code being lowered may take a value of <paramref name="typeParameter"/> as not null where its type says
+    /// so: its declaration says it is never nullable, or it is expanded for a type argument that is not nullable.
+    /// </summary>
+    private bool TypeParameterIsNonNullable(ITypeParameterSymbol typeParameter)
+    {
+        var resolved = _types.Resolve(typeParameter);
+        return resolved is ITypeParameterSymbol open ? IsNonNullableTypeParameter(open) : IsNeverNullTypeArgument(resolved);
+    }
+
+    /// <summary>
+    /// The fact that the type argument of <paramref name="typeParameter"/> is not nullable: <see langword="true"/> or <see langword="false"/>
+    /// where that is known (<see cref="TypeParameterIsNonNullable"/>, or a nullable type argument), otherwise an unknown
+    /// constant, one per type parameter (#268).
+    /// </summary>
+    private string TypeParameterNonNullableFact(ITypeParameterSymbol typeParameter)
+    {
+        if (TypeParameterIsNonNullable(typeParameter))
+        {
+            return "true";
+        }
+
+        if (_types.Resolve(typeParameter) is not ITypeParameterSymbol open)
+        {
+            return "false";
+        }
+
+        if (!_typeParameterNonNullable.TryGetValue(open, out var fact))
+        {
+            fact = $"ver-tp-nonnullable-{_typeParameterNonNullable.Count}-{SmtTypeSystem.SymbolPart(open.Name)}";
+            _typeParameterNonNullable[open] = fact;
+            DeclareOnce($"(declare-const {fact} Bool)");
+        }
+
+        return fact;
+    }
+
+    /// <summary>
+    /// A value of an open type parameter converted to a class, record or collection type (<c>Shape s = x</c>, with
+    /// <c>x</c> a <c>T</c> and <c>T : Shape</c>). The open type's values are terms of a sort of their own, so the converted
+    /// value is a function of the value (the same value gives the same one), which is null exactly where the value is (#268).
+    /// A conversion to another type that is not modelled the same way is refused.
+    /// </summary>
+    private bool TryLowerTypeParameterUpcast(SmtTypedTerm inner, ITypeSymbol target, Location loc, out SmtTypedTerm result)
+    {
+        result = inner;
+        if (inner.Type is not ITypeParameterSymbol typeParameter || _types.Resolve(typeParameter) is not ITypeParameterSymbol open ||
+            target is ITypeParameterSymbol || target.IsValueType)
+        {
+            return false;
+        }
+
+        var sort = _types.GetSort(target);
+        if (string.Equals(sort, _types.GetSort(open), StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        string targetNull;
+        if (_types.TryGetNullTerm(target, out var modelledNull))
+        {
+            targetNull = modelledNull;
+        }
+        else if (TryGetCollectionCount(target, out _))
+        {
+            targetNull = GetOrDeclareNullRefTerm(target);
+        }
+        else
+        {
+            throw new ContractLoweringException(
+                $"A value of the type parameter '{open.Name}' is converted to '{Shown(target)}' here, which cannot be followed.");
+        }
+
+        if (!_typeParameterUpcasts.TryGetValue((open, sort), out var function))
+        {
+            function = $"ver-tp-as-{_typeParameterUpcasts.Count}-{SmtTypeSystem.SymbolPart(open.Name)}";
+            _typeParameterUpcasts[(open, sort)] = function;
+            DeclareOnce($"(declare-fun {function} ({_types.GetSort(open)}) {sort})");
+        }
+
+        result = new SmtTypedTerm($"({function} {inner.Term})", target);
+        AddAssertion($"(= (= {result.Term} {targetNull}) {TypeParameterNullTest(inner, open)})", "TypeParameterValue",
+            $"the '{Shown(target)}' a '{open.Name}' converts to is null where the value is", loc);
+        return true;
     }
 
     private void ThrowIfComparedOutsideTheAssembly(ITypeParameterSymbol open)
