@@ -47,6 +47,7 @@ Set these in the project file, in `Directory.Build.props`, or on the command lin
 | `VerifiableZ3Path` | set by `Verifiable.Z3` | Path to the Z3 executable. |
 | `VerifiableZ3Rlimit` | see below | A fixed amount of solver work per proof obligation (Z3's `rlimit`). A whole number from 0. `0` turns the work limit off and leaves only a time limit: `VerifiableZ3TimeoutMs`, or 2500 ms when that is not set. |
 | `VerifiableZ3TimeoutMs` | see below | A wall-clock time limit per proof obligation, in milliseconds (1 to 600000). |
+| `VerifiableZ3MemoryMB` | 2048 | A memory cap for each Z3 process, in MB (1 to 1048576). Z3 gets it as `-memory:N`. See [Memory budget](#memory-budget). |
 | `VerifiableCacheDir` | `<LocalApplicationData>/Verifiable/smt-cache-v2` | Folder of the signed proof cache. See [Caching proofs](../guides/ci.md#caching-proofs). |
 | `VerifiableIdeLiveProving` | unset | `cache-only`: in IDE design-time builds, answer proof checks from the cache only and never start Z3. Ignored in real builds. See [The IDE](../guides/ci.md#the-ide). |
 
@@ -79,6 +80,13 @@ The backstop only catches a solver that has stalled.
 | Nothing | The defaults above. |
 
 Prefer raising `VerifiableZ3Rlimit` when one proof needs more room. Better still, make the proof easier: see [Troubleshooting](../troubleshooting.md#the-solver-cannot-decide-ver103).
+
+<a id="memory-budget"></a>
+**Memory budget.** The work limit counts steps, not memory, so one query can still use gigabytes (for example, a model with a very long string). Every Z3 process the prover starts has a memory cap, 2048 MB by default. Set `VerifiableZ3MemoryMB` to change it. A value that is not a whole number from 1 to 1048576 is ignored and the default applies; there is no "no limit" setting.
+
+When Z3 passes the cap, the obligation is `VER103` with the message "Z3 ran out of its N MB memory budget". It is never reported as proved, and the signed proof cache never stores it, so it is tried again on the next build. To fix it, bound the string or array lengths the proof needs (a `Spec.Requires` on `Length`), or raise the cap.
+
+The cap is per Z3 process. Up to four Z3 processes (at most one per CPU core) run at the same time for one project, so the worst case is four times the cap: 8 GB at the default. On a small CI runner, lower it. The cap is part of the cache key, so changing it makes the cache start again.
 
 **Second tries.** A query Z3 leaves undecided is tried again on a fresh solver, each time with half the budget (at least 1,000,000 steps, or 500 ms):
 

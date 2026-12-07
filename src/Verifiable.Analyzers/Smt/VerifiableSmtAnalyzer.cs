@@ -71,6 +71,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
             globalOptions.TryGetValue("build_property.VerifiableScope", out var msbuildScope);
             globalOptions.TryGetValue("build_property.VerifiableZ3TimeoutMs", out var msbuildTimeout);
             globalOptions.TryGetValue("build_property.VerifiableZ3Rlimit", out var msbuildRlimit);
+            globalOptions.TryGetValue("build_property.VerifiableZ3MemoryMB", out var msbuildMemoryMb);
             globalOptions.TryGetValue("build_property.VerifiableCacheDir", out var msbuildCacheDir);
             globalOptions.TryGetValue("build_property.DesignTimeBuild", out var msbuildDesignTimeBuild);
             globalOptions.TryGetValue("build_property.VerifiableIdeLiveProving", out var msbuildIdeLiveProving);
@@ -87,6 +88,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
                                    parsedRlimit >= 0
                 ? parsedRlimit
                 : (int?)null;
+            var obligationMemoryMb = ParseMemoryMb(msbuildMemoryMb);
             globalOptions.TryGetValue("build_property.VerifiableRequireOneAnswer", out var msbuildRequireOneAnswer);
             var requireOneAnswer =
                 msbuildRequireOneAnswer == "1" || string.Equals(msbuildRequireOneAnswer, "true", StringComparison.OrdinalIgnoreCase);
@@ -114,12 +116,17 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
 
             // A type whose own rules admit no value: every proof that assumes one passes for nothing (#79).
             compilationCtx.RegisterSymbolAction(
-                symCtx => typeChecks.Report(symCtx),
+                symCtx =>
+                {
+                    Z3SolverRunner.MemoryBudgetMb = obligationMemoryMb;
+                    typeChecks.Report(symCtx);
+                },
                 SymbolKind.NamedType);
 
             compilationCtx.RegisterOperationBlockAction(opCtx =>
             {
                 opCtx.CancellationToken.ThrowIfCancellationRequested();
+                Z3SolverRunner.MemoryBudgetMb = obligationMemoryMb;
 
                 // An instance field or property initializer runs as part of construction, so it is checked like a
                 // constructor body: in the primary constructor, whose parameters it may read, or another one (#108).
@@ -857,6 +864,16 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
 
         return true;
     }
+
+    /// <summary>
+    /// Reads <c>VerifiableZ3MemoryMB</c>: a whole number of MB from 1 to <see cref="Z3SolverRunner.MaxMemoryMb"/>. Anything
+    /// else (unset, zero, negative, text) gives null, which means the default budget, never "no limit".
+    /// </summary>
+    internal static int? ParseMemoryMb(string? text) =>
+        int.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var mb) &&
+        mb >= 1 && mb <= Z3SolverRunner.MaxMemoryMb
+            ? mb
+            : null;
 
     /// <summary>Runs one premise check with the short timeout. Undecided scripts are remembered and not retried (unless skipped in cache-only mode).</summary>
     internal static (SmtStatus Status, bool CacheMiss) RunPremiseCheckCore(

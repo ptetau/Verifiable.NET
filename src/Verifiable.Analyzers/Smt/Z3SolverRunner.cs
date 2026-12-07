@@ -67,6 +67,35 @@ internal static class Z3SolverRunner
     internal const int RegexRlimit = 50_000_000;
 
     private const int DefaultBackstopTimeoutMs = 30_000;
+
+    /// <summary>
+    /// The default memory budget of one Z3 process, in MB (<c>-memory:N</c>). Z3 builds a string or array model value
+    /// by value, so one query can ask for gigabytes; the work limit counts steps, not memory, and cannot stop that.
+    /// </summary>
+    internal const int DefaultMemoryMb = 2048;
+
+    /// <summary>The largest budget accepted from configuration (a 64-bit Z3 allows more, but 1 TB is a typo).</summary>
+    internal const int MaxMemoryMb = 1_048_576;
+
+    /// <summary>
+    /// The memory budget (MB) for Z3 queries the current thread starts, set by the analyzer from
+    /// <c>VerifiableZ3MemoryMB</c> at the top of each action. Queries run on the calling thread, so it applies to every
+    /// query an action makes, without passing it through each helper. Null means <see cref="DefaultMemoryMb"/>.
+    /// </summary>
+    [ThreadStatic] internal static int? MemoryBudgetMb;
+
+    internal static int ResolveMemoryMb(int? explicitMb) =>
+        explicitMb is > 0 ? explicitMb.Value : MemoryBudgetMb is > 0 ? MemoryBudgetMb.Value : DefaultMemoryMb;
+
+    /// <summary>Text Z3 prints when a process passes its <c>-memory</c> cap; the process exits right after.</summary>
+    private const string MemoryOutLine = "(error \"out of memory\")";
+
+    /// <summary>The <c>:reason-unknown</c> Z3 gives when a tactic stops on its memory limit.</summary>
+    private const string MemoryOutReason = "memout";
+
+    internal static string MemoryOutMessage(int memoryMb) =>
+        $"Z3 ran out of its {memoryMb.ToString(System.Globalization.CultureInfo.InvariantCulture)} MB memory budget (VerifiableZ3MemoryMB); the obligation is not proved. " +
+        "Make the proof smaller (bound the string or array lengths it needs) or raise VerifiableZ3MemoryMB.";
     private const int RegexBackstopTimeoutMs = 60_000;
 
     /// <summary>
@@ -219,10 +248,11 @@ internal static class Z3SolverRunner
         string smtScriptBody,
         int timeoutMs,
         IReadOnlyList<(string Key, string SmtExpr)>? satEvalExprs = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int? memoryMb = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var pool = PoolFor(z3Path);
+        var pool = PoolFor(z3Path, ResolveMemoryMb(memoryMb));
         return pool.RunQuery(smtScriptBody, ComputeSha256(smtScriptBody), timeoutMs, satEvalExprs, cancellationToken: cancellationToken);
     }
 
@@ -231,11 +261,11 @@ internal static class Z3SolverRunner
     /// not by the path, so a replaced binary (or libz3) gets fresh workers, and a worker started from the old binary
     /// is never asked a question whose answer will be cached under the new identity.
     /// </summary>
-    private static WorkerPool PoolFor(string z3Path) =>
-        PoolsByIdentity.GetOrAdd(Z3Identity(z3Path), _ => new WorkerPool(z3Path));
+    private static WorkerPool PoolFor(string z3Path, int memoryMb) =>
+        PoolsByIdentity.GetOrAdd(Z3Identity(z3Path) + "|memory=" + memoryMb.ToString(System.Globalization.CultureInfo.InvariantCulture), _ => new WorkerPool(z3Path, memoryMb));
 
     /// <summary>Test seam: the pool object used for <paramref name="z3Path"/> right now (same object only for the same identity).</summary>
-    internal static object PoolObjectFor(string z3Path) => PoolFor(z3Path);
+    internal static object PoolObjectFor(string z3Path) => PoolFor(z3Path, ResolveMemoryMb(null));
 
     private static long _queries;
     private static long _memoryHits;
@@ -266,7 +296,8 @@ internal static class Z3SolverRunner
         int? rlimit = null,
         string? cacheDirectory = null,
         CancellationToken cancellationToken = default,
-        bool cacheOnly = false)
+        bool cacheOnly = false,
+        int? memoryMb = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -279,10 +310,11 @@ internal static class Z3SolverRunner
         }
 
         var (effectiveRlimit, effectiveTimeoutMs) = ResolveBudget(smtScriptBody, timeoutMs, rlimit);
+        var effectiveMemoryMb = ResolveMemoryMb(memoryMb);
 
         Interlocked.Increment(ref _queries);
         var solverKey = SignedAnswerCache.HasPortableKeyConfigured() ? Z3ContentIdentity(z3Path) : Z3Identity(z3Path);
-        var hashInput = BuildHashInput(solverKey, string.Empty, effectiveTimeoutMs, smtScriptBody, satEvalExprs, effectiveRlimit);
+        var hashInput = BuildHashInput(solverKey, string.Empty, effectiveTimeoutMs, smtScriptBody, satEvalExprs, effectiveRlimit, effectiveMemoryMb);
         var hash = ComputeSha256(hashInput);
         if (MemoryCache.TryGetValue(hash, out var cached))
         {
@@ -309,7 +341,7 @@ internal static class Z3SolverRunner
         cancellationToken.ThrowIfCancellationRequested();
 
         Interlocked.Increment(ref _solverRuns);
-        var pool = PoolFor(z3Path);
+        var pool = PoolFor(z3Path, effectiveMemoryMb);
         var result = pool.RunQuery(smtScriptBody, hash, effectiveTimeoutMs, satEvalExprs, effectiveRlimit, cancellationToken);
         RecordProfile(result, "solver");
 
@@ -386,7 +418,8 @@ internal static class Z3SolverRunner
         IReadOnlyList<(string Key, string SmtExpr)>? satEvalExprs = null,
         int? rlimit = null,
         CancellationToken cancellationToken = default,
-        bool cacheOnly = false)
+        bool cacheOnly = false,
+        int? memoryMb = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -406,7 +439,8 @@ internal static class Z3SolverRunner
         var effectiveRlimit = rlimit ?? (timeoutMs == 5000 ? DefaultRlimit : 0);
         var effectiveTimeoutMs = effectiveRlimit > 0 && timeoutMs == 5000 ? DefaultBackstopTimeoutMs : timeoutMs;
 
-        var hashInput = BuildHashInput(Z3Identity(z3Path), "CORE", effectiveTimeoutMs, smtScriptBody, satEvalExprs, effectiveRlimit);
+        var effectiveMemoryMb = ResolveMemoryMb(memoryMb);
+        var hashInput = BuildHashInput(Z3Identity(z3Path), "CORE", effectiveTimeoutMs, smtScriptBody, satEvalExprs, effectiveRlimit, effectiveMemoryMb);
         var hash = ComputeSha256(hashInput);
         if (DetailedMemoryCache.TryGetValue(hash, out var cached))
         {
@@ -420,7 +454,7 @@ internal static class Z3SolverRunner
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        var pool = PoolFor(z3Path);
+        var pool = PoolFor(z3Path, effectiveMemoryMb);
         var result = pool.RunDetailedQuery(smtScriptBody, hash, effectiveTimeoutMs, produceUnsatCore: true, satEvalExprs, effectiveRlimit, cancellationToken);
 
         if (ProofKernel.IsCacheable(result.Status))
@@ -441,7 +475,8 @@ internal static class Z3SolverRunner
         int timeoutMs,
         string smtScriptBody,
         IReadOnlyList<(string Key, string SmtExpr)>? satEvalExprs,
-        int rlimit = 0)
+        int rlimit = 0,
+        int memoryMb = 0)
     {
         var evals = new StringBuilder();
         if (satEvalExprs is not null)
@@ -455,6 +490,10 @@ internal static class Z3SolverRunner
         var budget = rlimit > 0
             ? $"rlimit={rlimit.ToString(System.Globalization.CultureInfo.InvariantCulture)};timeout={timeoutMs.ToString(System.Globalization.CultureInfo.InvariantCulture)}"
             : timeoutMs.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (memoryMb > 0)
+        {
+            budget += ";memory=" + memoryMb.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
 
         return SolverPlumbingKernel.CacheKeyMaterial(
             solverIdentity,
@@ -867,15 +906,20 @@ internal static class Z3SolverRunner
         return raw;
     }
 
+    /// <summary>Z3 stopped on its <c>-memory</c> cap. Never an answer: the query is reported as an error, not cached.</summary>
+    private sealed class Z3MemoryOutException(string message) : Exception(message);
+
     private sealed class WorkerPool
     {
         private readonly string _z3Path;
+        private readonly int _memoryMb;
         private readonly SemaphoreSlim _semaphore;
         private readonly ConcurrentBag<Z3Worker> _workers = new();
 
-        public WorkerPool(string z3Path)
+        public WorkerPool(string z3Path, int memoryMb)
         {
             _z3Path = z3Path;
+            _memoryMb = memoryMb;
             var maxWorkers = Math.Max(1, Math.Min(Environment.ProcessorCount, 4));
             _semaphore = new SemaphoreSlim(maxWorkers, maxWorkers);
         }
@@ -945,7 +989,7 @@ internal static class Z3SolverRunner
                 if (!_workers.TryTake(out worker) || !worker.IsAlive)
                 {
                     worker?.Dispose();
-                    worker = Z3Worker.Start(_z3Path);
+                    worker = Z3Worker.Start(_z3Path, _memoryMb);
                 }
 
                 return worker.ExecuteDetailed(scriptBody, hash, timeoutMs, rlimit, produceUnsatCore, satEvalExprs, out recycle, cancellationToken);
@@ -954,6 +998,12 @@ internal static class Z3SolverRunner
             {
                 recycle = true;
                 throw;
+            }
+            catch (Z3MemoryOutException ex)
+            {
+                // Z3 stopped on its memory cap and exited: nothing was decided, and the worker is gone.
+                recycle = true;
+                return new SmtDetailedResult(SmtStatus.Error, hash, new Dictionary<string, string>(), Array.Empty<string>(), ex.Message);
             }
             catch (Exception ex)
             {
@@ -983,23 +1033,26 @@ internal static class Z3SolverRunner
         private readonly Process _process;
         private readonly StreamWriter _stdin;
         private readonly StreamReader _stdout;
+        private readonly int _memoryMb;
+        private readonly StringBuilder _stderr = new();
 
-        private Z3Worker(Process process)
+        private Z3Worker(Process process, int memoryMb)
         {
             _process = process;
+            _memoryMb = memoryMb;
             _stdin = process.StandardInput;
             _stdout = process.StandardOutput;
         }
 
         public bool IsAlive => !_process.HasExited;
 
-        public static Z3Worker Start(string z3Path)
+        public static Z3Worker Start(string z3Path, int memoryMb)
         {
             EnsureUnixExecutable(z3Path);
             var psi = new ProcessStartInfo
             {
                 FileName = z3Path,
-                Arguments = "-in",
+                Arguments = $"-memory:{memoryMb.ToString(System.Globalization.CultureInfo.InvariantCulture)} -in",
                 UseShellExecute = false,
                 RedirectStandardInput = true,
                 RedirectStandardOutput = true,
@@ -1010,9 +1063,41 @@ internal static class Z3SolverRunner
             };
 
             var process = Process.Start(psi) ?? throw new InvalidOperationException($"Failed to start Z3 at '{z3Path}'.");
-            process.ErrorDataReceived += static (_, _) => { };
+            var worker = new Z3Worker(process, memoryMb);
+            // Z3 prints its out-of-memory error on stderr, then exits, so stderr is kept (bounded) to read it back.
+            process.ErrorDataReceived += (_, e) => worker.AppendStderr(e.Data);
             process.BeginErrorReadLine();
-            return new Z3Worker(process);
+            return worker;
+        }
+
+        private void AppendStderr(string? line)
+        {
+            if (line is null) return;
+            lock (_stderr)
+            {
+                if (_stderr.Length < 4096) _stderr.AppendLine(line);
+            }
+        }
+
+        /// <summary>The stderr text read so far, once the process has exited and its error stream has been drained.</summary>
+        private string DrainStderr()
+        {
+            try
+            {
+                if (_process.WaitForExit(5000))
+                {
+                    _process.WaitForExit();
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                // The process is already disposed or was never started: there is nothing more to read.
+            }
+
+            lock (_stderr)
+            {
+                return _stderr.ToString();
+            }
         }
 
         private static void EnsureUnixExecutable(string z3Path)
@@ -1232,7 +1317,7 @@ internal static class Z3SolverRunner
             if (status != SmtStatus.Sat)
             {
                 var unknownMsg = status == SmtStatus.Unknown
-                    ? FormatUnknownMessage(unknownReason, totalRlimit)
+                    ? FormatUnknownMessage(unknownReason, totalRlimit, _memoryMb)
                     : null;
                 return new SmtDetailedResult(status, hash, new Dictionary<string, string>(), Array.Empty<string>(), unknownMsg, totalRlimit, unknownReason);
             }
@@ -1280,8 +1365,13 @@ internal static class Z3SolverRunner
             return new SmtDetailedResult(SmtStatus.Sat, hash, model, Array.Empty<string>(), null, totalRlimit);
         }
 
-        private static string FormatUnknownMessage(string? reasonUnknown, long rlimitCount)
+        private static string FormatUnknownMessage(string? reasonUnknown, long rlimitCount, int memoryMb)
         {
+            if (string.Equals(reasonUnknown, MemoryOutReason, StringComparison.OrdinalIgnoreCase))
+            {
+                return MemoryOutMessage(memoryMb);
+            }
+
             var hasReason = !string.IsNullOrWhiteSpace(reasonUnknown);
             if (hasReason && rlimitCount > 0)
             {
@@ -1431,6 +1521,7 @@ internal static class Z3SolverRunner
         private string ReadUntilSentinel(string sentinel, int timeoutMs, out bool timedOut, CancellationToken cancellationToken = default)
         {
             var sb = new StringBuilder();
+            var sawSentinel = false;
             var readTask = Task.Run(() =>
             {
                 while (true)
@@ -1444,6 +1535,7 @@ internal static class Z3SolverRunner
                     var trimmed = line.Trim().Trim('"');
                     if (trimmed == sentinel)
                     {
+                        sawSentinel = true;
                         break;
                     }
 
@@ -1471,7 +1563,28 @@ internal static class Z3SolverRunner
             }
 
             timedOut = false;
-            return sb.ToString();
+            var output = sb.ToString();
+            // Output that ends without the sentinel means Z3 exited; its stderr may say why.
+            if (IsMemoryOut(output) || (!sawSentinel && IsMemoryOut(DrainStderr())))
+            {
+                throw new Z3MemoryOutException(MemoryOutMessage(_memoryMb));
+            }
+
+            return output;
+        }
+
+        /// <summary>Whether Z3 printed its out-of-memory error as a whole line (a model value cannot be a whole line like this).</summary>
+        private static bool IsMemoryOut(string output)
+        {
+            foreach (var line in output.Split('\n'))
+            {
+                if (string.Equals(line.Trim(), MemoryOutLine, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private static SmtStatus ParseStatus(string output, out string? error)
