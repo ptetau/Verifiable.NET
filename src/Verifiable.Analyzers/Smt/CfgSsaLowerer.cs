@@ -442,6 +442,7 @@ internal sealed partial class CfgSsaLowerer
             _entryParamVars[p] = pTerm;
             var pLoc = p.Locations.FirstOrDefault() ?? methodLoc;
             EmitTypeAssumptions(pTerm, pLoc);
+            AssumeStringReadInFits(pTerm, "true", pLoc);
             if (!_nonDefaultImmutableArrays &&
                 VerifiableSymbolHelpers.IsNonDefaultParameter(p, globalNonDefault: false) &&
                 _types.TryGetSequenceInfo(p.Type, out _, out var pSeqId, out _, out var pIsImmArr) &&
@@ -1033,6 +1034,7 @@ internal sealed partial class CfgSsaLowerer
             try
             {
                 EmitTypeAssumptions(smtVar, headerLoc);
+                AssumeStringReadInFits(smtVar, "true", headerLoc);
             }
             finally
             {
@@ -2146,8 +2148,7 @@ internal sealed partial class CfgSsaLowerer
                     {
                         if (!TryLowerIntegralUpdate(ca.OperatorKind, ca.Target.Type ?? ca.Type!, curTarget, rhsVal, ca.Value, caChecked, g, ca.Syntax.GetLocation(), emitObligations, out var c))
                         {
-                            c = LowerBinaryOperator(ca.OperatorKind, curTarget, rhsVal, ca.Type!, g, ca.Syntax.GetLocation(), emitObligations,
-                                checkOverflow: caChecked);
+                            c = LowerCompoundOperator(ca, curTarget, rhsVal, g, emitObligations, caChecked);
                         }
 
                         return c;
@@ -2255,8 +2256,7 @@ internal sealed partial class CfgSsaLowerer
                     return userEq;
                 if (TryLowerUserOperator(bin.OperatorMethod, new[] { lhs, rhs }, gamma, bin.Syntax.GetLocation(), emitObligations, inlineDepth, out var userBin))
                     return userBin;
-                return LowerBinaryOperator(bin.OperatorKind, lhs, rhs, bin.Type!, gamma, bin.Syntax.GetLocation(), emitObligations,
-                    checkOverflow: MustNotOverflow(bin.Syntax, bin.IsChecked));
+                return LowerBinaryOperation(bin, lhs, rhs, gamma, emitObligations);
 
             case ITupleBinaryOperation tupleBin:
                 return LowerTupleBinary(tupleBin, gamma, env, emitObligations, inlineDepth);
@@ -2766,21 +2766,9 @@ internal sealed partial class CfgSsaLowerer
             return calRes;
         }
 
-        if (kind == BinaryOperatorKind.Add &&
-            (resultType.SpecialType == SpecialType.System_String ||
-             left.Type.SpecialType == SpecialType.System_String ||
-             right.Type.SpecialType == SpecialType.System_String))
+        if (IsStringConcatenation(kind, resultType, left, right))
         {
-            if (left.Type.SpecialType == SpecialType.System_String && right.Type.SpecialType == SpecialType.System_String)
-            {
-                var lStr = TextOrEmptyIfNull(left.Term);
-                var rStr = TextOrEmptyIfNull(right.Term);
-                return new SmtTypedTerm($"(str-val (str.++ {lStr} {rStr}))", _compilation.GetSpecialType(SpecialType.System_String));
-            }
-            var strType = _compilation.GetSpecialType(SpecialType.System_String);
-            var strSsa = BindSsaValue("strcat", new SmtTypedTerm("str-null", strType), isFreshFreeSymbol: true);
-            AddAssertion($"(not (= {strSsa.Term} str-null))", "StringAxiom", "concatenation non-null", loc);
-            return strSsa;
+            return LowerStringConcatenation(left, right, operation: null, gamma, loc, emitObligations);
         }
 
         if (kind is BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals)
@@ -4773,6 +4761,7 @@ internal sealed partial class CfgSsaLowerer
         try
         {
             EmitTypeAssumptions(retTerm, loc);
+            AssumeStringReadInFits(retTerm, gamma, loc);
         }
         finally
         {
@@ -5340,6 +5329,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 var fieldTerm = new SmtTypedTerm($"({f.AccessorName} {value.Term})", f.Type);
                 EmitTypeAssumptions(fieldTerm, loc);
+                AssumeStringReadInFits(fieldTerm, "true", loc);
                 if (f.IsNonDefault && !_nonDefaultImmutableArrays &&
                     _types.TryGetSequenceInfo(f.Type, out _, out var fSeqId, out _, out var fIsImmArr) &&
                     fIsImmArr)

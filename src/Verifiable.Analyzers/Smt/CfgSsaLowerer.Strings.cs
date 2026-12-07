@@ -318,6 +318,7 @@ internal sealed partial class CfgSsaLowerer
                 var joinedRaw = rawParts.Count == 1
                     ? rawParts[0]
                     : $"(str.++ {string.Join(" ", rawParts)})";
+                RequireJoinedTextFits(rawParts.Count, joinedRaw, inv.Syntax.ToString(), loc, gamma, emitObligations);
                 result = new SmtTypedTerm($"(str-val {joinedRaw})", strType);
                 return true;
             }

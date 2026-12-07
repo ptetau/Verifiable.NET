@@ -264,7 +264,7 @@ public class ValidityBoundaryTests
 
                 public static ImmutableArray<TodoId> Append(ImmutableArray<TodoId> ids, TodoId extra)
                 {
-                    Spec.Requires(!ids.IsDefault, "Initialized.");
+                    Spec.Requires(!ids.IsDefault && ids.Length < 1000, "Initialized, with room.");
                     return ids.Add(extra);
                 }
             }

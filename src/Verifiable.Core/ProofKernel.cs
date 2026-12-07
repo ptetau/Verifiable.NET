@@ -219,8 +219,9 @@ internal static class ProofKernel
                 r == preamble + "\n(assert " + pathCondition + ")\n(assert (not " + goal + "))\n"),
             "Otherwise it is exactly the premises, the path condition and the negated goal: nothing else can be assumed, so unsat means the goal holds on that path.");
         Spec.Requires(
-            preamble is not null && pathCondition is not null && goal is not null,
-            "Query parts are produced by the lowerer and are never null.");
+            preamble is not null && pathCondition is not null && goal is not null &&
+            (long)preamble.Length + pathCondition.Length + goal.Length <= 1000000000,
+            "Query parts are produced by the lowerer and are never null, and the query fits in a .NET string, which holds at most 0x3FFFFFDF chars (#272).");
 
         if (pathCondition.Length == 0 || pathCondition == "true")
         {
@@ -238,7 +239,9 @@ internal static class ProofKernel
         Spec.Ensures<string>(
             r => r == "(assert (! (not " + goal + ") :named " + NegatedGoalName + "))\n",
             "The named assertion is exactly the negated goal, labelled so the unsat core can show whether the goal was needed.");
-        Spec.Requires(goal is not null, "Goals are produced by the lowerer and are never null.");
+        Spec.Requires(
+            goal is not null && goal.Length <= 1000000000,
+            "Goals are produced by the lowerer and are never null, and the query fits in a .NET string, which holds at most 0x3FFFFFDF chars (#272).");
 
         return "(assert (! (not " + goal + ") :named " + NegatedGoalName + "))\n";
     }

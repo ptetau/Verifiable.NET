@@ -281,6 +281,14 @@ public class BclManifestTests
     private static List<Witness> Witnesses() =>
         BclManifest.Entries.SelectMany(e => e.Throws.Select(t => (e, t))).Select((p, i) => new Witness(i, p.e.DocId, p.t)).ToList();
 
+    /// <summary>
+    /// Whether the heavy witnesses (<see cref="BclThrow.Heavy"/>: a string or array past the CLR's size limit, #272) run too. They
+    /// need gigabytes at run time and the whole Z3 budget in the analyzer, so they run only when asked for.
+    /// </summary>
+    private static bool RunHeavyWitnesses => string.Equals(Environment.GetEnvironmentVariable("VERIFIABLE_BCL_HEAVY_WITNESSES"), "1", StringComparison.Ordinal);
+
+    private static List<Witness> WitnessesToRun() => Witnesses().Where(w => w.Throw.Heavy is null || RunHeavyWitnesses).ToList();
+
     private const string Usings = "using System; using System.Collections.Generic; using System.Collections.Immutable; using System.Linq; using System.Text.RegularExpressions;\n";
 
     private static string RuntimeSource(List<Witness> witnesses)
@@ -318,6 +326,7 @@ public class BclManifestTests
     {
         var witnesses = Witnesses();
         var bytes = CompileWitnesses(witnesses);
+        var toRun = WitnessesToRun();
 
         if (Environment.GetEnvironmentVariable("VERIFIABLE_BCL_WITNESS_DIR") is { Length: > 0 } dir)
         {
@@ -330,7 +339,7 @@ public class BclManifestTests
         var assembly = Assembly.Load(bytes);
         var type = assembly.GetType("Witnesses")!;
         var problems = new List<string>();
-        foreach (var w in witnesses)
+        foreach (var w in toRun)
         {
             string actual = "none";
             try { type.GetMethod("W" + w.Id)!.Invoke(null, null); }
@@ -338,11 +347,45 @@ public class BclManifestTests
             var expected = Type.GetType(w.Throw.ClrException + ", System.Private.CoreLib") ?? Type.GetType(w.Throw.ClrException + ", System.Collections")
                 ?? Type.GetType(w.Throw.ClrException)!;
             var thrown = actual == "none" ? null : Type.GetType(actual + ", System.Private.CoreLib") ?? Type.GetType(actual + ", System.Text.RegularExpressions") ?? Type.GetType(actual);
-            if (thrown is null || !expected.IsAssignableFrom(thrown))
+            var ok = w.Throw.SizeLimit
+                ? actual is "System.OutOfMemoryException" or "System.OverflowException"
+                : thrown is not null && expected.IsAssignableFrom(thrown);
+            if (!ok)
                 problems.Add($"{w.DocId}: expected {w.Throw.ClrException}, got {actual}: {w.Throw.Witness}");
         }
 
-        Assert.True(problems.Count == 0, $"{problems.Count} of {witnesses.Count} witnesses:\n" + string.Join("\n", problems));
+        Assert.True(problems.Count == 0, $"{problems.Count} of {toRun.Count} witnesses:\n" + string.Join('\n', problems));
+    }
+
+    [Fact]
+    public void EveryHeavyWitness_SaysWhy_AndIsASizeLimitThrow()
+    {
+        var heavy = Witnesses().Where(w => w.Throw.Heavy is not null).ToList();
+        Assert.NotEmpty(heavy);
+        Assert.All(heavy, w =>
+        {
+            Assert.False(string.IsNullOrWhiteSpace(w.Throw.Heavy), w.DocId);
+            Assert.True(w.Throw.SizeLimit, w.DocId);
+        });
+    }
+
+    /// <summary>
+    /// #272: past the size limit the runtime throws OutOfMemoryException, or OverflowException on some OSes and sizes (macOS,
+    /// for <c>"ab".PadRight(int.MaxValue)</c>). So a size-limit throw names their base type and is a precondition, which the
+    /// lowerer checks whatever the type, and its witness must throw one of the two (not any SystemException).
+    /// </summary>
+    [Fact]
+    public void EverySizeLimitThrow_NamesTheBaseOfBothExceptions_AndIsAPrecondition()
+    {
+        var sizeLimits = Witnesses().Where(w => w.Throw.SizeLimit).ToList();
+        Assert.NotEmpty(sizeLimits);
+        Assert.All(sizeLimits, w =>
+        {
+            Assert.Equal("System.SystemException", w.Throw.ClrException);
+            Assert.Equal(BclObligationKind.Precondition, w.Throw.Obligation);
+        });
+        Assert.True(typeof(SystemException).IsAssignableFrom(typeof(OutOfMemoryException)));
+        Assert.True(typeof(SystemException).IsAssignableFrom(typeof(OverflowException)));
     }
 
     /// <summary>
@@ -354,7 +397,7 @@ public class BclManifestTests
     [Fact]
     public async Task TheAnalyzerRejectsEveryWitness_ExceptWhereTheEntrySaysItChecksNothing()
     {
-        var witnesses = Witnesses();
+        var witnesses = WitnessesToRun();
         var sb = new StringBuilder(Usings).AppendLine("using Verifiable.Contracts;\n[Verifiable]\npublic static class Witnesses {");
         foreach (var w in witnesses) sb.AppendLine($"  public static void W{w.Id}() {{ {w.Throw.Witness} }}");
         sb.AppendLine("}");
