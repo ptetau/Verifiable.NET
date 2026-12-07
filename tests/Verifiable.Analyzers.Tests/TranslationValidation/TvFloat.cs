@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Globalization;
@@ -495,11 +496,11 @@ internal static class TvFloatOracle
     }
 
     /// <summary>The generator's literals that are not NaN, as written (see <c>Literals</c>).</summary>
-    private static readonly HashSet<string> SafeSignOperands = new(StringComparer.Ordinal)
+    private static readonly FrozenSet<string> SafeSignOperands = new[]
     {
         "double.PositiveInfinity", "double.NegativeInfinity", "(-0.0)", "0.0", "1e308", "(-1e308)", "double.Epsilon", "0.1", "(1.0 / 3.0)", "1.0", "2.0", "(-3.0)", "0.5", "2.5", "(-2.5)", "1e300",
         "float.PositiveInfinity", "float.NegativeInfinity", "(-0.0f)", "0.0f", "3e38f", "(-3e38f)", "float.Epsilon", "0.1f", "(1f / 3f)", "1f", "2f", "(-3f)", "0.5f", "2.5f", "(-2.5f)", "16777216f",
-    };
+    }.ToFrozenSet(StringComparer.Ordinal);
 
     private static readonly Regex UndecidedMethod = new(@"^VER103: Z3 returned Unknown for V\.M(?<i>\d+):", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
