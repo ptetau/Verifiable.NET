@@ -33,7 +33,8 @@ internal sealed partial class CfgSsaLowerer
     private readonly Dictionary<SyntaxTree, SemanticModel> _semanticModels = [];
 
     /// <summary>Where a value goes that its type says is not null, and what to call it in a diagnostic.</summary>
-    private readonly record struct NonNullTarget(ITypeSymbol Type, string Subject, string What, string Reason, string Kind = "Precondition");
+    /// <remarks><paramref name="ProducerOnly"/>: the goal is set only where the code can give null (<see cref="MayGiveNull"/>), for every type.</remarks>
+    private readonly record struct NonNullTarget(ITypeSymbol Type, string Subject, string What, string Reason, string Kind = "Precondition", bool ProducerOnly = false);
 
     private SemanticModel SemanticModelOf(SyntaxTree tree)
     {
@@ -77,13 +78,119 @@ internal sealed partial class CfgSsaLowerer
         AssignmentExpressionSyntax assignment when assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) => CarriesNull(assignment.Right, model),
         AssignmentExpressionSyntax assignment when assignment.IsKind(SyntaxKind.CoalesceAssignmentExpression) =>
             CarriesNull(assignment.Left, model) || CarriesNull(assignment.Right, model),
-        IdentifierNameSyntax or MemberAccessExpressionSyntax => model.GetSymbolInfo(node).Symbol is { } symbol && NullCarryingSymbols(node, model).Contains(symbol),
+        IdentifierNameSyntax or MemberAccessExpressionSyntax when model.GetSymbolInfo(node).Symbol is { } symbol && NullCarryingSymbols(node, model).Contains(symbol) => true,
+        // A value of a type parameter declared `T?` (a call's result, a member): C#'s analysis says that of every value of
+        // an unconstrained type parameter, so it is asked only here, where nothing else would say so.
+        ExpressionSyntax expression when model.GetTypeInfo(expression).Type is ITypeParameterSymbol => AnalysisSaysMayBeNull(expression, model),
         _ => false,
     };
 
+    /// <summary>
+    /// Whether <paramref name="expression"/> is a value C#'s analysis knows nothing about: it comes from code where
+    /// nullable annotations are off (<c>#nullable disable</c>, or a member declared there), which may give null whatever
+    /// its type says. A new object, array or collection is not null wherever it is made.
+    /// </summary>
+    private static bool IsOblivious(ExpressionSyntax expression, SemanticModel model)
+    {
+        switch (expression)
+        {
+            case BaseObjectCreationExpressionSyntax:
+            case ArrayCreationExpressionSyntax:
+            case ImplicitArrayCreationExpressionSyntax:
+            case CollectionExpressionSyntax:
+            case LiteralExpressionSyntax:
+            case InterpolatedStringExpressionSyntax:
+                return false;
+        }
+
+        var info = model.GetTypeInfo(expression);
+        return info.Nullability.Annotation == NullableAnnotation.None && info.Type is { IsValueType: false };
+    }
+
+    /// <summary>
+    /// A cast that changes only the nullable annotations of a value's parts (<c>(Box&lt;Square&gt;)(object)box</c> for a
+    /// <c>Box&lt;Square?&gt;</c>, or a direct cast, which C# only warns about) keeps the parts as they are, but the code that
+    /// reads the result takes the parts its type says are not null as not null: each must be proved so
+    /// (<see cref="CheckNestedNonNull"/>), as at a hand-off.
+    /// </summary>
+    private void CheckCastKeepsParts(IOperation op, SmtTypedTerm value, string gamma, bool emitObligations)
+    {
+        if (!ChecksThrowingOperations(emitObligations) ||
+            op is not IConversionOperation { IsImplicit: false, Conversion.IsUserDefined: false, Type: { IsReferenceType: true } target } cast)
+        {
+            return;
+        }
+
+        IOperation source = cast.Operand;
+        while (source is IConversionOperation { Conversion.IsUserDefined: false } or IParenthesizedOperation)
+        {
+            source = source is IConversionOperation inner ? inner.Operand : ((IParenthesizedOperation)source).Operand;
+        }
+
+        if (source.Type is { } sourceType)
+        {
+            CheckNestedNonNull(value, sourceType, target, gamma, op.Syntax.GetLocation(), CastTarget(target), depth: 0);
+        }
+    }
+
+    private static NonNullTarget CastTarget(ITypeSymbol type) =>
+        new(type,
+            $"the cast to '{Shown(type)}'",
+            $"The cast to '{Shown(type)}' must keep its parts non-null",
+            $"The cast gives a '{Shown(type)}', which is not nullable where its parts are, and the code that reads it relies on that.");
+
     /// <summary>Whether a <c>!</c> silenced a null: the analysis says its operand may be null, or its operand can carry one.</summary>
     private bool SilencesNull(PostfixUnaryExpressionSyntax suppressed, SemanticModel model) =>
-        model.GetTypeInfo(suppressed.Operand).Nullability.FlowState == NullableFlowState.MaybeNull || CarriesNull(suppressed.Operand, model);
+        AnalysisSaysMayBeNull(suppressed.Operand, model) || IsDeclaredNullable(suppressed.Operand, model) || CarriesNull(suppressed.Operand, model);
+
+    /// <summary>
+    /// Whether <paramref name="expression"/> names a parameter, a local (not a <see langword="var"/> one: those are always
+    /// declared nullable, and <see cref="CarriesNull"/> follows what they hold), a field, a property or a method whose
+    /// declared type is a nullable reference type. C#'s analysis does not always say so of the operand of a <c>!</c>: in a
+    /// lambda passed to a generic method, it reports the operand as not null.
+    /// </summary>
+    private static bool IsDeclaredNullable(ExpressionSyntax expression, SemanticModel model) =>
+        model.GetSymbolInfo(expression).Symbol switch
+        {
+            IParameterSymbol parameter => parameter.Type,
+            ILocalSymbol local when !IsVarLocal(local) => local.Type,
+            IFieldSymbol field => field.Type,
+            IPropertySymbol property => property.Type,
+            IMethodSymbol method => method.ReturnType,
+            _ => null,
+        } is { IsValueType: false, NullableAnnotation: NullableAnnotation.Annotated };
+
+    /// <summary>Whether <paramref name="local"/> is declared with <see langword="var"/> (<c>var x = ...</c>, or <c>out var x</c> and the like).</summary>
+    private static bool IsVarLocal(ILocalSymbol local) =>
+        local.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is VariableDeclaratorSyntax { Parent: VariableDeclarationSyntax { Type.IsVar: true } } ||
+                                                 r.GetSyntax() is SingleVariableDesignationSyntax { Parent: DeclarationExpressionSyntax { Type.IsVar: true } });
+
+    /// <summary>
+    /// Whether C#'s null-state analysis says <paramref name="expression"/> may be null. For a value of an unconstrained
+    /// type parameter it says so always (the type argument may be nullable), which tells nothing of where a null comes
+    /// from: there only a value whose type is <c>T?</c> counts, and the nulls <see cref="CarriesNull"/> finds.
+    /// </summary>
+    private static bool AnalysisSaysMayBeNull(ExpressionSyntax expression, SemanticModel model)
+    {
+        var info = model.GetTypeInfo(expression);
+        if (info.Type is ITypeParameterSymbol)
+        {
+            // The type of the expression carries the flow state, so the declaration says whether it is `T?`.
+            var declared = model.GetSymbolInfo(expression).Symbol switch
+            {
+                // A `var` local is always declared `T?`: what it holds is known from its initializer (CarriesNull).
+                ILocalSymbol local => IsVarLocal(local) ? null : local.Type,
+                IParameterSymbol parameter => parameter.Type,
+                IFieldSymbol field => field.Type,
+                IPropertySymbol property => property.Type,
+                IMethodSymbol method => method.ReturnType,
+                _ => null,
+            };
+            return declared?.NullableAnnotation == NullableAnnotation.Annotated;
+        }
+
+        return info.Nullability.FlowState == NullableFlowState.MaybeNull;
+    }
 
     /// <summary>
     /// The variables, fields and properties that the code of the member holding <paramref name="node"/> (the method being
@@ -196,11 +303,7 @@ internal sealed partial class CfgSsaLowerer
 
     /// <summary>
     /// The goal that <paramref name="value"/>, the value of <paramref name="op"/>, is not null where it goes to a type that
-    /// says so (<see cref="HandOffTarget"/>). For a record or class it is set always. A collection, an array or another
-    /// reference type without a null case of its own in the model has an unconstrained null constant, so there the goal is
-    /// set only where the code can give null (<see cref="MayGiveNull"/>), as for a return (#250). A string is left out: a
-    /// method checks a string's null where it dereferences one, and does not assume it. A delegate, too: it is refused
-    /// where it is called.
+    /// says so (<see cref="HandOffTarget"/>), by the rules of <see cref="NonNullGoal"/>, the same as for a return.
     /// </summary>
     private void CheckNonNullHandOff(IOperation op, SmtTypedTerm value, string gamma, bool emitObligations)
     {
@@ -216,27 +319,12 @@ internal sealed partial class CfgSsaLowerer
             CheckNestedNonNull(value, source, target.Type, gamma, op.Syntax.GetLocation(), target, depth: 0);
         }
 
-        if (!value.Type.IsReferenceType || _knownNonNullTerms.Contains(value.Term))
+        var location = op.Syntax.GetLocation();
+        var model = op.SemanticModel;
+        if (NonNullGoal(value, target.Type, () => MayGiveNull(location, model), target.ProducerOnly) is { } goal)
         {
-            return;
+            EmitNonNullGoal(goal, gamma, location, target);
         }
-
-        string nullTerm;
-        if (IsAnnotatedNonNullReference(target.Type) && _types.TryGetNullTerm(value.Type, out var modelledNull))
-        {
-            nullTerm = modelledNull;
-        }
-        else if (IsUnmodelledNonNullReference(target.Type) && target.Type.TypeKind != TypeKind.Delegate &&
-                 value.Type.SpecialType != SpecialType.System_String && MayGiveNull(op.Syntax.GetLocation(), op.SemanticModel))
-        {
-            nullTerm = GetOrDeclareNullRefTerm(value.Type);
-        }
-        else
-        {
-            return;
-        }
-
-        EmitNonNullGoal($"(not (= {value.Term} {nullTerm}))", gamma, op.Syntax.GetLocation(), target);
     }
 
     private void EmitNonNullGoal(string goal, string gamma, Location loc, NonNullTarget target)
@@ -513,9 +601,39 @@ internal sealed partial class CfgSsaLowerer
                 ElementTarget(element, collectionType),
             IArrayInitializerOperation initializer when ArrayOf(initializer) is { } array => ElementTarget(array.ElementType, array),
             ITupleOperation { Type: INamedTypeSymbol { IsTupleType: true } tupleType } tuple => TupleTarget(tuple, cur, tupleType),
+            IReturnOperation { Kind: OperationKind.Return } ret when EnclosingLambda(ret) is { Symbol: { } lambda } => LambdaReturnTarget(lambda),
             _ => null,
         };
     }
+
+    /// <summary>The anonymous function whose body holds <paramref name="op"/>, when the nearest function around it is one.</summary>
+    private static IAnonymousFunctionOperation? EnclosingLambda(IOperation op)
+    {
+        for (var parent = op.Parent; parent is not null; parent = parent.Parent)
+        {
+            switch (parent)
+            {
+                case IAnonymousFunctionOperation lambda:
+                    return lambda;
+                case ILocalFunctionOperation or IMethodBodyBaseOperation:
+                    return null;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// What an anonymous function returns goes to its delegate's return type, which the code that calls it (a LINQ operator
+    /// building a <c>ImmutableList&lt;Square&gt;</c>) takes as not null. Elements read in a lambda are not known to the
+    /// model as not null, so the goal is set where the code can give null (<see cref="NonNullTarget.ProducerOnly"/>).
+    /// </summary>
+    private static NonNullTarget LambdaReturnTarget(IMethodSymbol lambda) =>
+        new(lambda.ReturnType,
+            "the value the lambda returns",
+            "The value the lambda returns must be non-null",
+            $"The lambda returns a '{Shown(lambda.ReturnType)}', which is not nullable, and the code that uses its results relies on that. Return a value that is not null on every path, or make the lambda's return type nullable.",
+            ProducerOnly: true);
 
     private static NonNullTarget? ArgumentTarget(IParameterSymbol parameter)
     {

@@ -54,7 +54,7 @@ public class GenericCodeTests
             public static T Id2<T>(T a) => Id(a);
             public static int Len<T>(ImmutableArray<T> xs) { Spec.Requires(!xs.IsDefault); return xs.Length; }
             public static Interval<T> Mk<T>(T a, T b) => new Interval<T>(a, b);
-            public static T Def<T>() => default!;
+            public static T? Def<T>() => default;
 
             public static string UseId2(string s) { Spec.Ensures<string>(r => r == s); return Id2(s); }
             public static int UseLen(int x) { Spec.Ensures<int>(r => r == 2); return Len(ImmutableArray.Create(x, x)); }

@@ -1025,6 +1025,7 @@ internal sealed partial class CfgSsaLowerer
             // assumed of it.
             var carried = sym is IParameterSymbol || preEnv.Vars.ContainsKey(sym);
             if (carried && HasValidityRule(type)) ruleChecked.Add(sym);
+            if (preEnv.Vars.TryGetValue(sym, out var collectionOnEntry)) AssumeCollectionStaysNonNull(header, sym, smtVar, collectionOnEntry, headerLoc);
             if (!carried) _withoutTypeRules++;
             // A local the loop assigns may hold null whatever its declared type says (`x = y!`), so non-null is not assumed
             // here. A non-nullable class or record local is non-null at the header when it is on entry and after each
@@ -1040,8 +1041,7 @@ internal sealed partial class CfgSsaLowerer
                 if (!carried) _withoutTypeRules--;
             }
             if (preEnv.Vars.TryGetValue(sym, out var preValue) &&
-                (IsAnnotatedNonNullReference(type) ||
-                 (_knownNonNullTerms.Contains(preValue.Term) && IsVarDeclaredLocal(sym))))
+                (IsAnnotatedNonNullReference(type) || HoldsNewObjectOnEntry(sym, preValue)))
             {
                 nonNullLoopVars.Add(sym);
                 CheckStaysNonNull(sym, preValue, preGamma, headerLoc, "LoopInvariantEntry", "on entry");
@@ -1291,6 +1291,10 @@ internal sealed partial class CfgSsaLowerer
     private readonly Dictionary<BasicBlock, List<ISymbol>> _nonNullLoopVars = new();
 
     /// <summary>A local declared with <c>var</c>: C# gives it a nullable type whatever it holds.</summary>
+    /// <summary>A <see langword="var"/> local of a class or record type that holds a value known not to be null when the loop begins.</summary>
+    private bool HoldsNewObjectOnEntry(ISymbol sym, SmtTypedTerm onEntry) =>
+        _knownNonNullTerms.Contains(onEntry.Term) && IsVarDeclaredLocal(sym) && _types.TryGetNullTerm(onEntry.Type, out _);
+
     private static bool IsVarDeclaredLocal(ISymbol sym) =>
         sym is ILocalSymbol local && local.DeclaringSyntaxReferences.Any(r =>
             r.GetSyntax() is VariableDeclaratorSyntax { Parent: VariableDeclarationSyntax { Type.IsVar: true } });
@@ -1324,6 +1328,8 @@ internal sealed partial class CfgSsaLowerer
                         CheckStaysNonNull(sym, next, edgeGamma, header.BranchValue?.Syntax.GetLocation() ?? Location.None, "LoopInvariantStep", "preservation");
                 }
             }
+
+            CheckCollectionStaysNonNull(header, env, edgeGamma, header.BranchValue?.Syntax.GetLocation() ?? Location.None);
 
             if (_loopCarriedRuleVars.TryGetValue(header, out var carriedVars))
             {
@@ -1726,16 +1732,7 @@ internal sealed partial class CfgSsaLowerer
     private void VerifyNonNullReturn(SmtTypedTerm retTerm, string gamma, Location loc)
     {
         CheckNestedNonNullReturn(retTerm, gamma, loc);
-        string nullTerm;
-        if (IsAnnotatedNonNullReference(_method.ReturnType) && _types.TryGetNullTerm(retTerm.Type, out var retNull))
-        {
-            nullTerm = retNull;
-        }
-        else if (IsUnmodelledNonNullReference(_method.ReturnType) && MayGiveNull(loc))
-        {
-            nullTerm = GetOrDeclareNullRefTerm(retTerm.Type);
-        }
-        else
+        if (NonNullGoal(retTerm, _method.ReturnType, () => MayGiveNull(loc)) is not { } goal)
         {
             return;
         }
@@ -1745,7 +1742,7 @@ internal sealed partial class CfgSsaLowerer
             $"non-null return of '{_method.Name}'",
             loc,
             gamma,
-            $"(not (= {retTerm.Term} {nullTerm}))",
+            goal,
             $"The return type '{_method.ReturnType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}' is not nullable, and every caller relies on that. Return a value that is not null on every path, or make the return type nullable.",
             resultSmtTerm: retTerm.Term);
     }
@@ -1755,26 +1752,11 @@ internal sealed partial class CfgSsaLowerer
     {
         var name = $"non-null {(parameter.RefKind == RefKind.Out ? "out" : "ref")} parameter '{parameter.Name}' of '{_method.Name}'";
         var message = $"The type of '{parameter.Name}' is not nullable, and every caller relies on that. Set it to a value that is not null on every path, or make its type nullable.";
-        if (IsUnmodelledNonNullReference(parameter.Type) && env.Vars.TryGetValue(parameter, out var collection) && MethodMayGiveNull())
+        if (env.Vars.TryGetValue(parameter, out var value) && NonNullGoal(value, parameter.Type, MethodMayGiveNull) is { } goal)
         {
-            AddObligation("Postcondition", name, loc, gamma, $"(not (= {collection.Term} {GetOrDeclareNullRefTerm(collection.Type)}))", message);
-        }
-
-        if (IsAnnotatedNonNullReference(parameter.Type) && env.Vars.TryGetValue(parameter, out var value) && _types.TryGetNullTerm(value.Type, out var outNull))
-        {
-            AddObligation("Postcondition", name, loc, gamma, $"(not (= {value.Term} {outNull}))", message);
+            AddObligation("Postcondition", name, loc, gamma, goal, message);
         }
     }
-
-    /// <summary>
-    /// A non-nullable reference type with no null case of its own in the model (a collection, an array; not a string,
-    /// whose null callers check): its null is an unconstrained constant (<see cref="GetOrDeclareNullRefTerm"/>), which
-    /// a value built in the method (an empty list) could be taken to equal. So the goal that such a value is not null
-    /// is set only where the code can give null (<see cref="MayGiveNull"/>), as C#'s own null-state analysis decides.
-    /// </summary>
-    private static bool IsUnmodelledNonNullReference(ITypeSymbol type) =>
-        type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.NotAnnotated &&
-        type.SpecialType != SpecialType.System_String && type is not ITypeParameterSymbol;
 
     /// <summary>
     /// Whether the returned expression (or argument, or stored value: #268) at <paramref name="loc"/> can be null although
@@ -1811,8 +1793,7 @@ internal sealed partial class CfgSsaLowerer
             return true;
         }
 
-        return node is ExpressionSyntax expression &&
-               model.GetTypeInfo(expression).Nullability.FlowState == NullableFlowState.MaybeNull;
+        return node is ExpressionSyntax expression && (AnalysisSaysMayBeNull(expression, model) || IsOblivious(expression, model));
     }
 
     /// <summary>Whether the method's code holds anything that can give null where a type says it cannot (<see cref="MayGiveNull"/>), for its <see langword="out"/> and <see langword="ref"/> parameters.</summary>
@@ -2064,6 +2045,7 @@ internal sealed partial class CfgSsaLowerer
     {
         var result = LowerTrackedExpression(op, gamma, env, emitObligations, inlineDepth);
         CheckNonNullHandOff(op, result, gamma, emitObligations);
+        CheckCastKeepsParts(op, result, gamma, emitObligations);
 
         // A value read from outside the method's own arithmetic is a real C# value of its type. The Math intrinsics
         // are arithmetic of the method itself (`Math.Abs(int.MinValue)` is out of range, and throws), so their
@@ -5380,26 +5362,28 @@ internal sealed partial class CfgSsaLowerer
             return;
         }
 
+        // A collection's facts hold when it is not null; one whose type does not say it is not null may be (#268).
+        var collectionGuard = AssumeCollectionNonNullOrGuard(value, loc);
         if (_types.TryGetDictionaryInfo(value.Type, out _, out var dictId, out var kType, out var vType))
         {
             TrustContainer(value);
             var kSort = _types.GetSort(kType!);
-            EmitDictionaryValueAssumptions(value, dictId, kType!, vType!, guardCond: null, loc);
-            AddAssertion($"(>= (map_count_{dictId} {value.Term}) 0)", "CollectionAxiom", $"{value.Type.Name}.Count >= 0", loc);
-            AddAssertion($"(<= (map_count_{dictId} {value.Term}) 2147483647)", "CollectionAxiom", $"{value.Type.Name}.Count fits an int", loc);
-            AddAssertion($"(= (= (map_count_{dictId} {value.Term}) 0) (= (map_has_{dictId} {value.Term}) ((as const (Array {kSort} Bool)) false)))", "CollectionAxiom", $"{value.Type.Name} empty consistency", loc);
+            EmitDictionaryValueAssumptions(value, dictId, kType!, vType!, guardCond: collectionGuard, loc);
+            AddAssertion(Guarded(collectionGuard, $"(>= (map_count_{dictId} {value.Term}) 0)"), "CollectionAxiom", $"{value.Type.Name}.Count >= 0", loc);
+            AddAssertion(Guarded(collectionGuard, $"(<= (map_count_{dictId} {value.Term}) 2147483647)"), "CollectionAxiom", $"{value.Type.Name}.Count fits an int", loc);
+            AddAssertion(Guarded(collectionGuard, $"(= (= (map_count_{dictId} {value.Term}) 0) (= (map_has_{dictId} {value.Term}) ((as const (Array {kSort} Bool)) false)))"), "CollectionAxiom", $"{value.Type.Name} empty consistency", loc);
         }
         else if (_types.TryGetSequenceInfo(value.Type, out _, out var seqId, out var seqElemType, out var isImmArr))
         {
             TrustContainer(value);
-            AddAssertion($"(>= (seq_count_{seqId} {value.Term}) 0)", "CollectionAxiom", $"{value.Type.Name}.Count >= 0", loc);
+            AddAssertion(Guarded(collectionGuard, $"(>= (seq_count_{seqId} {value.Term}) 0)"), "CollectionAxiom", $"{value.Type.Name}.Count >= 0", loc);
             // An ImmutableArray holds an array, and no .NET array is longer than Array.MaxLength (0x7FFFFFC7), so its
             // Length + 1 never overflows an int (#184). A list's Count is only known to fit an int.
             if (isImmArr)
                 AddAssertion($"(<= (seq_count_{seqId} {value.Term}) 2147483591)", "CollectionAxiom", $"{value.Type.Name}.Length is at most Array.MaxLength", loc);
             else
-                AddAssertion($"(<= (seq_count_{seqId} {value.Term}) 2147483647)", "CollectionAxiom", $"{value.Type.Name}.Count fits an int", loc);
-            EmitSequenceElementAssumptions(value, seqId, seqElemType!, guardCond: null, loc);
+                AddAssertion(Guarded(collectionGuard, $"(<= (seq_count_{seqId} {value.Term}) 2147483647)"), "CollectionAxiom", $"{value.Type.Name}.Count fits an int", loc);
+            EmitSequenceElementAssumptions(value, seqId, seqElemType!, guardCond: collectionGuard, loc);
             if (isImmArr)
             {
                 AddAssertion($"(=> (seq_is_default_{seqId} {value.Term}) (= (seq_count_{seqId} {value.Term}) 0))",
@@ -5413,14 +5397,14 @@ internal sealed partial class CfgSsaLowerer
         }
         else if (_types.TryGetStackQueueInfo(value.Type, out _, out var sqId, out _, out _))
         {
-            AddAssertion($"(>= (sq_count_{sqId} {value.Term}) 0)", "CollectionAxiom", $"{value.Type.Name} size >= 0", loc);
+            AddAssertion(Guarded(collectionGuard, $"(>= (sq_count_{sqId} {value.Term}) 0)"), "CollectionAxiom", $"{value.Type.Name} size >= 0", loc);
         }
         else if (_types.TryGetSetInfo(value.Type, out _, out var setId, out var setElem))
         {
             var eSort = _types.GetSort(setElem!);
-            AddAssertion($"(>= (set_count_{setId} {value.Term}) 0)", "CollectionAxiom", $"{value.Type.Name}.Count >= 0", loc);
-            AddAssertion($"(<= (set_count_{setId} {value.Term}) 2147483647)", "CollectionAxiom", $"{value.Type.Name}.Count fits an int", loc);
-            AddAssertion($"(= (= (set_count_{setId} {value.Term}) 0) (= (set_has_{setId} {value.Term}) ((as const (Array {eSort} Bool)) false)))", "CollectionAxiom", $"{value.Type.Name} empty consistency", loc);
+            AddAssertion(Guarded(collectionGuard, $"(>= (set_count_{setId} {value.Term}) 0)"), "CollectionAxiom", $"{value.Type.Name}.Count >= 0", loc);
+            AddAssertion(Guarded(collectionGuard, $"(<= (set_count_{setId} {value.Term}) 2147483647)"), "CollectionAxiom", $"{value.Type.Name}.Count fits an int", loc);
+            AddAssertion(Guarded(collectionGuard, $"(= (= (set_count_{setId} {value.Term}) 0) (= (set_has_{setId} {value.Term}) ((as const (Array {eSort} Bool)) false)))"), "CollectionAxiom", $"{value.Type.Name} empty consistency", loc);
         }
 
         if (value.Type is INamedTypeSymbol resNamed &&
@@ -5601,6 +5585,7 @@ internal sealed partial class CfgSsaLowerer
             AddAssertion($"(=> {guardCond} (not (= {element.Term} {elementNull})))", "NonNullReference", $"{element.Type.Name} is not null", loc);
         }
 
+        EmitCollectionElementAssumptions(guardCond, element, loc);
         if (_types.TryGetSequenceInfo(element.Type, out _, out var elSeqId, out var elElemType, out var elIsImmArr))
         {
             EmitSequenceElementAssumptions(element, elSeqId, elElemType!, guardCond, loc);
@@ -6090,7 +6075,7 @@ internal sealed partial class CfgSsaLowerer
                 PropagateExactFloatOfInteger(value.Term, name);
             else
                 PropagateDecimalFieldShapes(value.Term, value.Type, name);
-            if (_knownNonNullTerms.Contains(value.Term)) _knownNonNullTerms.Add(name);
+            if (_knownNonNullTerms.Contains(value.Term) || IsBuiltCollection(value)) _knownNonNullTerms.Add(name);
             // A name for a collection whose elements keep their rules names the same collection.
             if (_trustedContainers.Contains(value.Term)) _trustedContainers.Add(name);
         }
@@ -6130,6 +6115,7 @@ internal sealed partial class CfgSsaLowerer
         if (_declaredNullRefs.Add(name))
         {
             _decls.Add($"(declare-const {name} {sort})");
+            DeclareCollectionNull(type, name);
         }
         return name;
     }

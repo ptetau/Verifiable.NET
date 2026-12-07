@@ -63,6 +63,7 @@ public class NonNullArgumentTests
 
     private static void AssertProved(ImmutableArray<Diagnostic> diags, IEnumerable<string> methods)
     {
+        Assert.DoesNotContain(diags, d => d.Severity == DiagnosticSeverity.Error && d.Id.StartsWith("CS", StringComparison.Ordinal));
         foreach (var method in methods)
         {
             Assert.False(diags.Any(d => IsErrorFor(d, method) || d.Severity == DiagnosticSeverity.Error && d.GetMessage(CultureInfo.InvariantCulture).Contains($"{method}:", StringComparison.Ordinal)),
@@ -72,11 +73,13 @@ public class NonNullArgumentTests
         Assert.DoesNotContain(diags, d => d.Id is "AD0001" or "VER104");
     }
 
-    private static Task<ImmutableArray<Diagnostic>> Analyze(string app) =>
+    private static Task<ImmutableArray<Diagnostic>> Analyze(string app, string types = "") =>
         AnalyzerTestHarness.AnalyzeWithReferencesAsync($$"""
             using System.Collections.Immutable;
+            using System.Linq;
             using Verifiable.Contracts;
             {{Types}}
+            {{types}}
             [Verifiable] public static class App
             {
             {{app}}
@@ -237,5 +240,126 @@ public class NonNullArgumentTests
                 public static int Range() { Spec.Ensures<int>(r => r == 0, "x"); ImmutableList<int>? l = null; _ = ImmutableList.Create(1).AddRange(l!); return 0; }
             """);
         Assert.Single(diags, d => string.Equals(d.Id, "VER102", StringComparison.Ordinal) && d.GetMessage(CultureInfo.InvariantCulture).Contains("Precondition of App.Range fails", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// A null made in generic code reaches a type that says it is not null once the type parameter is a non-nullable
+    /// reference type: a value of a type parameter is not assumed not null there, so <c>default!</c> given as a <c>T</c> has
+    /// the goal (decided where the code is proved, for every type argument), and a <c>default</c> struct that leaves a
+    /// <c>T</c> member null is refused. A <c>T</c> that came in as a <c>T</c>, or a <c>T?</c> tested for null, is not null.
+    /// </summary>
+    [Fact]
+    public async Task NullMadeInGenericCode_IsAnError()
+    {
+        var diags = await Analyze("""
+                public static T Get<T>() => default!;
+                public static int Constrained<T>() where T : class { Spec.Ensures<int>(r => r == 1, "x"); return Lib.One<T>(default!); }
+                public static Box<T> Empty<T>() => new Box<T>(default!);
+                public static Sb<T> Made<T>() => default;
+                public static (T, int) Paired<T>() => default;
+                public static T Id<T>(T a) => a;
+                public static T Either<T>(T? m, T d) => m is null ? d : m;
+                public static T? Maybe<T>() => default;
+                public static int UsesId(Square s) { Spec.Ensures<int>(r => r == 7, "x"); return Lib.Seven(Id(s)); }
+                public static int UsesMaybe() { Spec.Ensures<int>(r => r == 1, "x"); return Lib.One<Square?>(Maybe<Square>()); }
+            """, "[Verifiable] public readonly record struct Sb<T>(T V);");
+        AssertRefused(diags, ["App.Get"], "is not nullable, and every caller relies on that");
+        AssertRefused(diags, ["App.Constrained", "App.Empty"]);
+        foreach (var method in new[] { "App.Made", "App.Paired" })
+        {
+            Assert.True(diags.Any(d => string.Equals(d.Id, "VER101", StringComparison.Ordinal) &&
+                    d.GetMessage(CultureInfo.InvariantCulture).Contains($"{method} was not checked ('default' leaves", StringComparison.Ordinal)),
+                $"{method} was not refused:\n{Show(diags)}");
+        }
+
+        AssertProved(diags, ["App.Id", "App.Either", "App.Maybe", "App.UsesId", "App.UsesMaybe"]);
+    }
+
+    /// <summary>
+    /// A collection's null is modelled, so the goal that it is not null is decided along the code's control flow: a variable
+    /// that held null is not null once something else is stored in it on every path (and is refused where one path leaves
+    /// the null in it), and a loop keeps it not null when each pass does.
+    /// </summary>
+    [Fact]
+    public async Task ACollectionVariable_IsFollowedThroughTheCode()
+    {
+        var diags = await Analyze("""
+                public static int Reassigned() { Spec.Ensures<int>(r => r >= 0, "x"); ImmutableList<int> a = null!; a = ImmutableList<int>.Empty; return Lib.Size(a); }
+                public static int Branches(bool c) { Spec.Ensures<int>(r => r >= 0, "x"); ImmutableList<int>? a = null; if (c) a = ImmutableList<int>.Empty.Add(1); else a = ImmutableList<int>.Empty; return Lib.Size(a); }
+                public static int Looped(int n) { Spec.Requires(n >= 0, "n"); Spec.Ensures<int>(r => r >= 0, "x"); var a = ImmutableList<int>.Empty; var i = 0; while (i < n) { Spec.LoopInvariant(i >= 0 && i <= n, "i"); Spec.Decreases(n - i, "n"); a = a.Add(i); i = i + 1; } return Lib.Size(a); }
+                public static int LoopedCopy(ImmutableList<int> xs, int n) { Spec.Requires(n >= 0, "n"); Spec.Ensures<int>(r => r >= 0, "x"); var a = xs; var i = 0; while (i < n) { Spec.LoopInvariant(i >= 0 && i <= n, "i"); Spec.Decreases(n - i, "n"); a = a.Add(i); i = i + 1; } return Lib.Size(a); }
+                public static int OneBranch(bool c) { Spec.Ensures<int>(r => r >= 0, "x"); ImmutableList<int> a = null!; if (c) a = ImmutableList<int>.Empty; return Lib.Size(a); }
+                public static int LoopedNull(int n) { Spec.Requires(n >= 0, "n"); Spec.Ensures<int>(r => r >= 0, "x"); var a = ImmutableList<int>.Empty; var i = 0; while (i < n) { Spec.LoopInvariant(i >= 0 && i <= n, "i"); Spec.Decreases(n - i, "n"); a = i > 2 ? null! : a.Add(i); i = i + 1; } return Lib.Size(a); }
+            """);
+        AssertProved(diags, ["App.Reassigned", "App.Branches", "App.Looped", "App.LoopedCopy"]);
+        AssertRefused(diags, ["App.OneBranch"]);
+        Assert.True(diags.Any(d => d.Severity == DiagnosticSeverity.Error && d.GetMessage(CultureInfo.InvariantCulture).Contains("App.LoopedNull", StringComparison.Ordinal)),
+            $"App.LoopedNull was not refused:\n{Show(diags)}");
+    }
+
+    /// <summary>
+    /// A value from code where nullable annotations are off (<c>#nullable disable</c>) may be null whatever its type says,
+    /// so passing it where a type says it is not null has the goal; so does a lambda's result where the delegate's return
+    /// type says it is not null, and a cast that changes what the parts of a value may be.
+    /// </summary>
+    [Fact]
+    public async Task ObliviousValues_LambdaResults_AndCasts_AreChecked()
+    {
+        var diags = await Analyze("""
+            #nullable disable
+                public static ImmutableList<int> Coll() => null;
+                public static int ObliviousPass() { Spec.Ensures<int>(r => r >= 0, "x"); return Lib.Size(Maybe()); }
+            #nullable restore
+                public static ImmutableList<int>? Maybe() => null;
+                public static int UsesColl() { Spec.Ensures<int>(r => r >= 0, "x"); return Lib.Size(Coll()); }
+                public static int Selected() { Spec.Ensures<int>(r => r == 7, "x"); ImmutableList<Square?> m = [null]; ImmutableList<Square> xs = m.Select(x => x!).ToImmutableList(); return xs.Count > 0 ? Lib.First(xs) : 7; }
+                public static ImmutableList<Square> SelectedParameter(ImmutableList<Square?> m) => m.Select(x => x!).ToImmutableList();
+                public static ImmutableList<Square> SelectedSame(ImmutableList<Square> m) => m.Select(x => x).ToImmutableList();
+                public static ImmutableList<Square> SelectedNew(ImmutableList<int> m) => m.Select(n => new Square(n)).ToImmutableList();
+                public static int CastList() { Spec.Ensures<int>(r => r == 7, "x"); ImmutableList<Square?> m = [null]; return Lib.First((ImmutableList<Square>)(object)m); }
+                public static int CastBox() { Spec.Ensures<int>(r => r == 7, "x"); var b = new Box<Square?>(null); return Lib.BoxSeven((Box<Square>)(object)b); }
+            """);
+        AssertRefused(diags, ["App.ObliviousPass", "App.UsesColl"]);
+        AssertRefused(diags, ["App.Selected", "App.SelectedParameter"], "lambda");
+        AssertRefused(diags, ["App.CastList", "App.CastBox"], "but it is used as a");
+        AssertProved(diags, ["App.SelectedSame", "App.SelectedNew"]);
+    }
+
+    /// <summary>
+    /// nh16b: an <see langword="init"/> property of a collection type that the object initializer does not set is null, in
+    /// another assembly as here.
+    /// </summary>
+    [Theory]
+    [InlineData("metadata")]
+    [InlineData("source")]
+    public async Task AnUnsetInitCollection_IsNull_InAnotherAssembly(string setup)
+    {
+        const string library = """
+            using System.Collections.Immutable;
+            using Verifiable.Contracts;
+            namespace L;
+            [Verifiable] public sealed record K2 { public ImmutableList<int> L { get; init; } }
+            [Verifiable] public static class Lib
+            {
+                public static int Size(ImmutableList<int> xs) { Spec.Ensures<int>(r => r >= 0, "x"); return xs.Count; }
+            }
+            """;
+        const string caller = """
+            using System.Collections.Immutable;
+            using Verifiable.Contracts;
+            using L;
+            [Verifiable] public static class App
+            {
+                public static int Unset() { Spec.Ensures<int>(r => r >= 0, "x"); return Lib.Size(new K2().L); }
+                public static int Set() { Spec.Ensures<int>(r => r >= 0, "x"); return Lib.Size(new K2 { L = ImmutableList<int>.Empty }.L); }
+            }
+            """;
+        var reference = string.Equals(setup, "source", StringComparison.Ordinal)
+            ? AnalyzerTestHarness.LibraryCompilation(library, "NnaInitLib", buildProperties: null, generators: null, extraReferences: null).ToMetadataReference()
+            : AnalyzerTestHarness.CompileLibraryReference(library, "NnaInitLib");
+        var diags = await AnalyzerTestHarness.AnalyzeWithReferencesAsync(caller, [reference], buildProperties: null, extraGenerators: null, Analyzers());
+        Assert.True(diags.Any(d => d.Severity == DiagnosticSeverity.Error && d.GetMessage(CultureInfo.InvariantCulture).Contains("App.Unset", StringComparison.Ordinal)),
+            $"App.Unset was not refused:\n{Show(diags)}");
+        AssertProved(diags, ["App.Set"]);
     }
 }

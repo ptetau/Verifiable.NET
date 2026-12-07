@@ -736,6 +736,7 @@ public sealed partial class ContractMetadataGenerator
             if (_parameters is null || !_parameters.TryGetValue(name, out var argument) ||
                 node.Parent is NameColonSyntax or NameEqualsSyntax or QualifiedNameSyntax or AliasQualifiedNameSyntax ||
                 node.Parent is MemberAccessExpressionSyntax ma && ma.Name == node ||
+                node.Parent is MemberBindingExpressionSyntax ||
                 node.Parent is AssignmentExpressionSyntax { Parent: InitializerExpressionSyntax } asg && asg.Left == node)
             {
                 return node;

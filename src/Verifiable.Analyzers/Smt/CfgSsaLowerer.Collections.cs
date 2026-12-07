@@ -139,7 +139,12 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private string ZeroFieldTerm(ITypeSymbol owner, SmtFieldInfo field, string what, HashSet<ITypeSymbol>? seen = null)
     {
-        if (field.Type.IsReferenceType && field.Type.SpecialType != SpecialType.System_String &&
+        // A field of a type parameter is null too, for a type argument that is a reference type (#268): unless the type
+        // parameter can only be a value type, or the field is declared `T?`, its readers take it as not null.
+        var resolved = _types.Resolve(field.Type);
+        var mayBeReference = resolved.IsReferenceType ||
+                             resolved is ITypeParameterSymbol { HasValueTypeConstraint: false, HasUnmanagedTypeConstraint: false } && !resolved.IsValueType;
+        if (mayBeReference && resolved.SpecialType != SpecialType.System_String &&
             field.Type.NullableAnnotation != NullableAnnotation.Annotated)
         {
             throw new ContractLoweringException(

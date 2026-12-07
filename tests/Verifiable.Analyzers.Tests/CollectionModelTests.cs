@@ -100,13 +100,14 @@ public class CollectionModelTests
     [Fact]
     public async Task Linq_OnAPossiblyNullSource_IsRefused_AndProvedOnceChecked()
     {
+        // The source is an argument for Count's non-nullable parameter, so the goal of #268 reports it.
         AssertRejected(await RunAsync("""
             public static int F(ImmutableList<int>? xs)
             {
                 Spec.Ensures<int>(r => r >= 0, "A count.");
                 return xs!.Count(x => x > 0);
             }
-            """), "possibly-null");
+            """), "Pass a value that is not null on every path");
 
         AssertProved(await RunAsync("""
             public static int F(ImmutableList<int>? xs)
