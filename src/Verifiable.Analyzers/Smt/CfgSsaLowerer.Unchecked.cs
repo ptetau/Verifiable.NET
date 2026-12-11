@@ -136,7 +136,7 @@ internal sealed partial class CfgSsaLowerer
     /// </list>
     /// </summary>
     internal static string? UncheckedCodeReason(Compilation compilation, IMethodSymbol member) =>
-        UncheckedCodeReason(compilation, member, new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default));
+        UncheckedCodeReason(compilation, member, new HashSet<IMethodSymbol>([], SymbolEqualityComparer.Default));
 
     private static string? UncheckedCodeReason(Compilation compilation, IMethodSymbol member, HashSet<IMethodSymbol> visiting)
     {

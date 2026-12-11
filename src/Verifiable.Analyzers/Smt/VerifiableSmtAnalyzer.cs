@@ -71,6 +71,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
             globalOptions.TryGetValue("build_property.VerifiableScope", out var msbuildScope);
             globalOptions.TryGetValue("build_property.VerifiableZ3TimeoutMs", out var msbuildTimeout);
             globalOptions.TryGetValue("build_property.VerifiableZ3Rlimit", out var msbuildRlimit);
+            globalOptions.TryGetValue("build_property.VerifiableZ3MemoryMB", out var msbuildMemoryMb);
             globalOptions.TryGetValue("build_property.VerifiableCacheDir", out var msbuildCacheDir);
             globalOptions.TryGetValue("build_property.DesignTimeBuild", out var msbuildDesignTimeBuild);
             globalOptions.TryGetValue("build_property.VerifiableIdeLiveProving", out var msbuildIdeLiveProving);
@@ -87,6 +88,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
                                    parsedRlimit >= 0
                 ? parsedRlimit
                 : (int?)null;
+            var obligationMemoryMb = ParseMemoryMb(msbuildMemoryMb);
             globalOptions.TryGetValue("build_property.VerifiableRequireOneAnswer", out var msbuildRequireOneAnswer);
             var requireOneAnswer =
                 msbuildRequireOneAnswer == "1" || string.Equals(msbuildRequireOneAnswer, "true", StringComparison.OrdinalIgnoreCase);
@@ -110,12 +112,17 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
 
             // A type whose own rules admit no value: every proof that assumes one passes for nothing (#79).
             compilationCtx.RegisterSymbolAction(
-                symCtx => typeChecks.Report(symCtx),
+                symCtx =>
+                {
+                    Z3SolverRunner.SetMemoryBudget(obligationMemoryMb);
+                    typeChecks.Report(symCtx);
+                },
                 SymbolKind.NamedType);
 
             compilationCtx.RegisterOperationBlockAction(opCtx =>
             {
                 opCtx.CancellationToken.ThrowIfCancellationRequested();
+                Z3SolverRunner.SetMemoryBudget(obligationMemoryMb);
 
                 // An instance field or property initializer runs as part of construction, so it is checked like a
                 // constructor body: in the primary constructor, whose parameters it may read, or another one (#108).
@@ -844,6 +851,16 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
         return true;
     }
 
+    /// <summary>
+    /// Reads <c>VerifiableZ3MemoryMB</c>: a whole number of MB from 1 to <see cref="Z3SolverRunner.MaxMemoryMb"/>. Anything
+    /// else (unset, zero, negative, text) gives null, which means the default budget, never "no limit".
+    /// </summary>
+    internal static int? ParseMemoryMb(string? text) =>
+        int.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var mb) &&
+        mb >= 1 && mb <= Z3SolverRunner.MaxMemoryMb
+            ? mb
+            : null;
+
     /// <summary>Runs one premise check with the short timeout. Undecided scripts are remembered and not retried (unless skipped in cache-only mode).</summary>
     internal static (SmtStatus Status, bool CacheMiss) RunPremiseCheckCore(
         string script,
@@ -1096,13 +1113,31 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
     /// (a product, quotient or sum the prover cannot show exact) or through <c>decimal.Round</c>, the usual causes are
     /// inputs without bounds and long chains of rounded steps, so the hint says how to remove them (#228).
     /// </summary>
-    internal static string UndecidedFixHint(ProofObligation ob) =>
-        InvolvesDecimalRounding(ob.GoalTerm) || InvolvesDecimalRounding(ob.PathCondition) || InvolvesDecimalRounding(ob.ScriptPreamble)
+    internal static string UndecidedFixHint(ProofObligation ob)
+    {
+        if (IsSizeLimitObligation(ob))
+        {
+            return SizeLimitHint;
+        }
+
+        return InvolvesDecimalRounding(ob.GoalTerm) || InvolvesDecimalRounding(ob.PathCondition) || InvolvesDecimalRounding(ob.ScriptPreamble)
             ? "This proof goes through decimal arithmetic that rounds. Bound each decimal input on both sides with " +
               "`Spec.Requires` (or the type's `IsValid`), say how many places money amounts have (`decimal.Round(x, 2) == x`), " +
               "round intermediate results with `decimal.Round(..., 2)`, or move a step into a helper with its own " +
               "`Spec.Ensures`. See \"Formulas over money\" in docs/guides/numbers.md."
             : UndecidedHint;
+    }
+
+    /// <summary>The hint for an undecided size-limit obligation (#272): Z3 cannot build a string that long to refute it.</summary>
+    private const string SizeLimitHint =
+        "The result may be longer than a .NET string or array can be, but Z3 cannot build a value that long to show it. " +
+        "Bound the lengths it is built from with `Spec.Requires` (for example `s.Length <= 1000`), or check them with an `if`. " +
+        "See \"Length limits\" in docs/guides/strings.md.";
+
+    /// <summary>Whether <paramref name="ob"/> is the obligation that a string or <c>ImmutableArray</c> is within the CLR's size limit (#272).</summary>
+    internal static bool IsSizeLimitObligation(ProofObligation ob) =>
+        ob.ContractText.Contains(CfgSsaLowerer.StringLimitMarker, StringComparison.Ordinal) ||
+        ob.ContractText.Contains(CfgSsaLowerer.ArrayLimitMarker, StringComparison.Ordinal);
 
     /// <summary>Whether an SMT text mentions a rounded decimal result or a <c>decimal.Round</c> (see CfgSsaLowerer.Floats.cs).</summary>
     internal static bool InvolvesDecimalRounding(string? smt) =>

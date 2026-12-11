@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>[PLAN] Verifiable.NET — Solutions to the four open quality problems</title>
+  <script type="module">
+    try {
+      const { default: mermaid } = await import('https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs');
+      mermaid.initialize({ startOnLoad: false, theme: 'neutral', securityLevel: 'loose' });
+      await mermaid.run();  // the import ends after the load event, so startOnLoad would never draw
+    } catch (err) {
+      document.documentElement.classList.add('mermaid-offline');
+    }
+  </script>
+  <script>
+    function toggleTraceIds() {
+      const root = document.documentElement;
+      const active = root.classList.toggle('show-trace');
+      const btn = document.getElementById('trace-toggle');
+      if (btn) btn.textContent = active ? 'Trace IDs: ON' : 'Trace IDs: OFF';
+    }
+    function copyTraceId(el, id) {
+      const done = () => {
+        const orig = el.dataset.id || id;
+        el.textContent = 'Copied!';
+        setTimeout(() => { el.textContent = orig; }, 900);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(id).then(done).catch(() => fallbackCopy(id, done));
+      } else {
+        fallbackCopy(id, done);
+      }
+    }
+    function fallbackCopy(text, cb) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(ta);
+      cb();
+    }
+    document.addEventListener('keydown', (e) => {
+      if (e.key.toLowerCase() === 'i' && !e.ctrlKey && !e.metaKey && !e.altKey && !['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) {
+        toggleTraceIds();
+      }
+    });
+  </script>
+  <style>
+    :root {
+      --bg: #0f1117; --surface: #171a23; --surface-2: #1f2430;
+      --border: #2c3344; --text: #e6e9ef; --muted: #9aa4b8;
+      --accent: #5b9cf6; --ok: #3fb950; --warn: #d29922; --bad: #f85149;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 24px; background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.5; }
+    .container { max-width: 1120px; margin: 0 auto; display: grid; gap: 18px; }
+    .header, section { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 18px 22px; }
+    .top-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; flex-wrap: wrap; }
+    .meta { display: flex; flex-wrap: wrap; gap: 8px; font-size: 12px; font-family: var(--mono); align-items: center; }
+    .badge { padding: 3px 8px; border-radius: 5px; background: var(--surface-2); border: 1px solid var(--border); color: var(--muted); }
+    .badge.mode { color: var(--accent); border-color: var(--accent); font-weight: 700; }
+    .trace-btn { padding: 4px 10px; border-radius: 6px; background: var(--surface-2); border: 1px solid var(--border); color: var(--muted); font-family: var(--mono); font-size: 11px; cursor: pointer; }
+    .trace-btn:hover { border-color: var(--accent); color: var(--text); }
+    html.show-trace .trace-btn { background: rgba(91, 156, 246, 0.16); border-color: var(--accent); color: var(--accent); font-weight: 700; }
+    .trace-id { display: none; align-items: center; padding: 2px 7px; border-radius: 4px; background: rgba(91, 156, 246, 0.16); border: 1px solid rgba(91, 156, 246, 0.45); color: var(--accent); font-family: var(--mono); font-size: 11px; font-weight: 700; cursor: pointer; }
+    .trace-id:hover { background: rgba(91, 156, 246, 0.28); }
+    html.show-trace .trace-id { display: inline-flex; }
+    .sec-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+    h1 { margin: 0 0 12px; font-size: 20px; }
+    h2 { margin: 0; font-size: 14px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+    .action-box { background: rgba(91, 156, 246, 0.1); border-left: 4px solid var(--accent); padding: 12px 14px; border-radius: 6px; }
+    .action-box strong { color: var(--accent); display: block; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 4px; }
+    .mermaid { white-space: pre; }
+    .diagram-wrap { background: #ffffff; color: #111827; border-radius: 8px; padding: 16px; overflow-x: auto; }
+    html.mermaid-offline .diagram-wrap { background: var(--surface-2); color: var(--text); font-family: var(--mono); white-space: pre; font-size: 13px; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: var(--muted); font-size: 12px; text-transform: uppercase; }
+    .pill { display: inline-block; padding: 2px 7px; border-radius: 4px; font-size: 11px; font-family: var(--mono); font-weight: 600; }
+    .pill.ok { background: rgba(63,185,80,.15); color: var(--ok); }
+    .pill.warn { background: rgba(210,153,34,.15); color: var(--warn); }
+    .pill.bad { background: rgba(248,81,73,.15); color: var(--bad); }
+    .pill.rec { background: rgba(91,156,246,.2); color: var(--accent); }
+    .opt-grid { display: grid; gap: 10px; }
+    .opt-card { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; display: grid; grid-template-columns: 32px 1fr; gap: 12px; align-items: start; }
+    .opt-card.recommended { border-color: var(--accent); }
+    .opt-key { width: 28px; height: 28px; border-radius: 6px; background: var(--surface); border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; font-family: var(--mono); font-weight: 700; color: var(--accent); }
+    pre { background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 12px; overflow-x: auto; font-family: var(--mono); font-size: 13px; margin: 8px 0 0; }
+    @media print {
+      body { background: #ffffff; color: #111827; padding: 0; }
+      .header, section { background: #ffffff; border: 1px solid #d1d5db; break-inside: avoid; }
+      .badge, .opt-card, pre { background: #f3f4f6; color: #111827; border-color: #d1d5db; }
+      .trace-btn { display: none; }
+      th, td { border-color: #d1d5db; }
+    }
+  </style>
+</head>
+<body><div class="container">
+<div class="header"><div class="top-row"><div class="meta"><button type="button" class="trace-id" data-id="H01" onclick="copyTraceId(this, 'H01')" title="Click to copy Trace ID">H01</button><span class="badge mode">PLAN</span><span class="badge">Verifiable.NET</span><span class="badge">main @ f6a495a</span><span class="badge">Awaiting decisions</span></div>
+<button type="button" id="trace-toggle" class="trace-btn" onclick="toggleTraceIds()" title="Toggle Trace IDs (Shortcut: I)">Trace IDs: OFF</button></div>
+<h1>Solutions to the four open quality problems</h1>
+<div class="action-box"><strong>Action / Decision Needed</strong>
+Four decisions, O01 to O04, one per problem. Each has a recommended option. Reply <code>approve</code> to take all four recommendations, or name the ones to change (for example <code>O02 B</code>). One step is yours alone: switching on GitHub secret scanning in the repository settings (work package S7).</div></div>
+<section><div class="sec-head"><h2>1. System Shape &amp; Flow</h2><button type="button" class="trace-id" data-id="D01" onclick="copyTraceId(this, 'D01')" title="Click to copy Trace ID">D01</button></div>
+<p>What exists today (grey) and what each solution adds (the four coloured groups). Nothing existing is removed.</p>
+<div class="diagram-wrap"><div class="mermaid">
+flowchart LR
+  PR["Pull request"] --> Q["quality.yml"]
+  Q --> MUT["mutation.sh (Stryker, changed Core files)"]
+  Q --> CX["complexity.sh (static Big-O + cognitive growth)"]
+  Q --> SG["semgrep.sh (7 anti-gaming rules)"]
+  Q --> DS["devskim.sh"]
+  Q --> RT["ratchet.sh (finding counts)"]
+  subgraph P1["Problem 1: mutation score 23%"]
+    PK["proofkill: re-prove each uncaught mutant"]
+    UT["unit tests for what is left"]
+  end
+  subgraph P2["Problem 2: Big-O known for 3%"]
+    SC["scaling.sh: measure growth on generated inputs"]
+  end
+  subgraph P3["Problem 3: hard-coded passwords"]
+    HC["new Semgrep rule: hardcoded-credential"]
+    GH["GitHub secret scanning (owner setting)"]
+  end
+  subgraph P4["Problem 4: 10 findings in verifier code"]
+    RF["behaviour-preserving split, then lower baseline"]
+  end
+  MUT --> PK --> UT
+  CX --> SC
+  SG --> HC
+  DS -.-> GH
+  RT --> RF
+</div></div>
+<p>How the mutation gate decides after the change. The proof step uses the bootstrap analyzer (the frozen kernel), so a mutant cannot approve itself.</p>
+<div class="diagram-wrap"><div class="mermaid">
+sequenceDiagram
+  participant S as "Stryker"
+  participant T as "Core.Tests"
+  participant P as "proofkill"
+  participant Z as "Bootstrap analyzer + Z3"
+  participant R as "Report"
+  S->>T: "run tests on each mutant"
+  T-->>S: "killed / survived / no coverage"
+  S->>P: "JSON report of uncaught mutants"
+  loop "each uncaught mutant (about 4 s)"
+    P->>Z: "apply mutant, prove the kernel"
+    Z-->>P: "refuted = killed by proof; proved or undecided = survivor"
+  end
+  P->>R: "score = (killed by test + killed by proof) / all"
+  R-->>S: "survivors listed with file and line"
+</div></div></section><section><div class="sec-head"><h2>2. What was measured</h2><button type="button" class="trace-id" data-id="C02" onclick="copyTraceId(this, 'C02')" title="Click to copy Trace ID">C02</button></div><table><thead><tr><th>Problem</th><th>Fact</th><th>Evidence</th></tr></thead><tbody><tr><td>1. Mutation</td><td>Full Stryker run on <code>Verifiable.Core</code>: 280 killed, 149 survived, 780 with no test coverage, 48 compile errors, 68 ignored. Score 23%.</td><td>Stryker JSON report from the full run.</td></tr><tr><td>1. Mutation</td><td>The kernel is checked mainly by Z3 proofs, not unit tests. <code>Verifiable.Core.Tests</code> has 39 tests in 5 files. Stryker compiles mutants without the analyzer, so it cannot see the proofs.</td><td><code>docs/trusted-core.md</code>; <code>build/quality/README.md</code>.</td></tr><tr><td>1. Mutation</td><td><strong>Experiment today:</strong> I applied 120 random uncaught mutants one at a time and re-proved the kernel. Of the 99 in kernel code, the proof rejected 63 (64%), was undecided on 6, and still passed 30. About 4.4 s per mutant.</td><td><code>verifiable-query check --project src/Verifiable.Core</code>, exit status per mutant.</td></tr><tr><td>1. Mutation</td><td>Most of the 30 that still passed change the contract itself, not the code: an emptied reason string, or a deleted <code>Spec.Ensures</code> / <code>Spec.Requires</code> call. These calls are stripped from the shipped code. 20 of 26 string mutants and 12 of 21 statement mutants were of this kind.</td><td>List of still-proved mutants from the experiment.</td></tr><tr><td>1. Mutation</td><td>Three files under <code>Proofs/</code> hold lemmas only. They are excluded from the shipped analyzer and no test can run them, yet they hold 234 of the counted mutants.</td><td><code>Verifiable.Analyzers.csproj</code> excludes <code>Proofs/**</code>.</td></tr><tr><td>2. Big-O</td><td>In <code>Verifiable.Analyzers</code>: 2,580 methods, Big-O known for 81 (3%), and all 81 are O(1). Reasons for unknown: 1,997 "source analysis unknown", 349 unsupported calls (Roslyn APIs), 111 unproven loop bounds, 41 unknown input size.</td><td>Fresh snapshot with ComplexityAnalysis.Tool 1.0.2 (23 s).</td></tr><tr><td>2. Big-O</td><td>Cognitive complexity is known for all 2,580 methods; 213 are above 15. The growth check on those works.</td><td>Same snapshot.</td></tr><tr><td>3. Secrets</td><td>DevSkim reports the MD5 call in its canary but not the plain <code>password = "..."</code> line beside it. The repository is public. I cannot read whether GitHub secret scanning is on.</td><td>Canary run; repository API.</td></tr><tr><td>4. Findings</td><td>The leftovers are small overshoots: one method at cognitive complexity 18 and one at 16 (limit 15), five conditions with 4 to 8 operators (limit 3), one collection initializer, and two more of the same kinds. They sit in <code>BclTrust.cs</code> and <code>StructuralModel.cs</code>.</td><td>Ratchet findings on the lines #266 and #269 added.</td></tr></tbody></table></section><section><div class="sec-head"><h2>3. Structural Contracts &amp; Invariants</h2><button type="button" class="trace-id" data-id="C01" onclick="copyTraceId(this, 'C01')" title="Click to copy Trace ID">C01</button></div><table><thead><tr><th>Boundary / Component</th><th>Contract / Invariant</th><th>Status</th></tr></thead><tbody><tr><td>Trusted core</td><td>No solution changes what the kernel decides. Problem 1 adds tests and a report step; it does not edit <code>src/Verifiable.Core</code> contracts (<code>verifiable.lock.json</code>, VER405).</td><td><span class="pill ok">PRESERVED</span></td></tr><tr><td>Verdict code outside the core</td><td>The Problem 4 refactor moves expressions into named helpers and changes no condition. The 3,554 analyzer tests and the soundness corpus must give the same verdicts before and after.</td><td><span class="pill ok">PRESERVED</span></td></tr><tr><td><code>VER*</code> rules</td><td>No new file sets, lowers or silences a <code>VER*</code> rule (VER107).</td><td><span class="pill ok">PRESERVED</span></td></tr><tr><td>One script per gate</td><td>Each new check is one script in <code>build/quality/</code> with exit codes 0, 1, 3, 4, and one canary that it must reject in <code>selftest.sh</code>.</td><td><span class="pill ok">PRESERVED</span></td></tr><tr><td>Gate configuration</td><td>Every PR here changes guarded files, so each needs the label <code>quality-gate-change</code>.</td><td><span class="pill ok">PRESERVED</span></td></tr><tr><td>Mutation score</td><td>Score = (killed by a test + killed by a proof) / (all mutants in shipped kernel code). The report shows the two kinds apart. "Undecided" never counts as killed.</td><td><span class="pill warn">NEW</span></td></tr><tr><td>Independent prover</td><td>The proof step runs the bootstrap analyzer (frozen kernel), the same one that proves the kernel in the build. A mutant in the live kernel therefore cannot weaken its own check.</td><td><span class="pill warn">NEW</span></td></tr><tr><td>Scaling check</td><td>For each generated input shape, growth from size n to 4n stays under a recorded bound. The measure is a deterministic counter where one exists; wall time only with a wide margin.</td><td><span class="pill warn">NEW</span></td></tr><tr><td>New gates start advisory</td><td>Proof-kill, scaling and the credential rule report without blocking for a week, as the first gates did.</td><td><span class="pill ok">PRESERVED</span></td></tr></tbody></table></section><section><div class="sec-head"><h2>4. Trade-Offs, Risks &amp; Ruled-Out Paths</h2><button type="button" class="trace-id" data-id="R01" onclick="copyTraceId(this, 'R01')" title="Click to copy Trace ID">R01</button></div><table><thead><tr><th>Item / Hypothesis</th><th>Assessment</th><th>Rationale / Mitigation</th></tr></thead><tbody><tr><td>"The 23% means the kernel is poorly tested"</td><td><span class="pill ok">RULED OUT</span></td><td>The experiment shows the proofs reject 64% of the mutants the unit tests miss. The number measures the wrong test suite.</td></tr><tr><td>Write unit tests until Stryker alone reaches 75%</td><td><span class="pill ok">RULED OUT</span></td><td>About 900 mutants to kill by hand, many in lemma files no test can run. It would duplicate what Z3 already proves.</td></tr><tr><td>Count contract-text mutants</td><td><span class="pill ok">RULED OUT</span></td><td>An emptied reason string cannot change behaviour. Whether a contract is strong enough is checked elsewhere: the one-answer check (VER410) and the break tests in <code>KernelSelfVerificationTests</code>.</td></tr><tr><td>Proof-kill is slow on a full run</td><td><span class="pill warn">RISK</span></td><td>About 900 mutants x 4.4 s is roughly 70 minutes. PR runs are scoped to changed files, so they stay short. Run the full set weekly, not per PR.</td></tr><tr><td>Experiment used the live analyzer, not the bootstrap one</td><td><span class="pill warn">RISK</span></td><td>It was a feasibility test. The gate must use the bootstrap analyzer; S2 has a canary for this (a mutant that adds <code>(assert false)</code> must still be killed).</td></tr><tr><td>Scaling check is noisy</td><td><span class="pill warn">RISK</span></td><td>Timing varies between CI runners. Prefer deterministic counters (obligations, script size, solver resource units). If only time is available, compare the ratio between sizes in one run and use a wide margin.</td></tr><tr><td>Wait for the complexity tool to understand Roslyn</td><td><span class="pill ok">RULED OUT</span></td><td>Not in our control, and syntax-tree walks have no simple input size for a static tool to reason about.</td></tr><tr><td>Credential rule fires on test fixtures</td><td><span class="pill warn">RISK</span></td><td>Tests hold bad C# in strings on purpose. Reuse the existing "not inside a string literal" exclusion and the clean-fixture canary.</td></tr><tr><td>Refactor changes a verdict by accident</td><td><span class="pill warn">RISK</span></td><td>Move text only; no edits inside conditions. Run the analyzer tests, the corpus and the samples one-answer build. Rollback is one revert.</td></tr><tr><td>Raise the thresholds instead of fixing</td><td><span class="pill ok">RULED OUT</span></td><td>That is editing the gate, which the repository rules forbid.</td></tr></tbody></table><p><strong>Rollback, per work package:</strong> each is one PR and one revert. S1 and S2 touch only <code>build/quality/</code> and the Stryker config. S4 and S5 add files. S6 is the only one that edits product code.</p></section><section><div class="sec-head"><h2>5. Decision Options</h2></div><div class="sec-head" style="margin-top:18px"><h3 style="margin:0">Problem 1 — mutation score</h3><button type="button" class="trace-id" data-id="O01" onclick="copyTraceId(this, 'O01')" title="Click to copy Trace ID">O01</button></div><div class="opt-grid"><div class="opt-card recommended"><div class="opt-key">A</div><div><strong>Count proofs as tests, then test what is left</strong> <span class="pill rec">RECOMMENDED</span><p style="margin:4px 0 0; color:var(--muted); font-size:14px;"><strong>Rationale:</strong> The proofs already kill most uncaught mutants, so the score will reflect real assurance. The cost is a new script and a slow weekly full run.</p></div></div><div class="opt-card"><div class="opt-key">B</div><div><strong>Unit tests only</strong><p style="margin:4px 0 0; color:var(--muted); font-size:14px;"><strong>Rationale:</strong> Simplest tooling, but months of tests that restate the proofs, and lemma files can never be covered.</p></div></div><div class="opt-card"><div class="opt-key">C</div><div><strong>Lower the threshold to match today</strong><p style="margin:4px 0 0; color:var(--muted); font-size:14px;"><strong>Rationale:</strong> No work, but the gate then protects nothing.</p></div></div></div><div class="sec-head" style="margin-top:18px"><h3 style="margin:0">Problem 2 — Big-O coverage</h3><button type="button" class="trace-id" data-id="O02" onclick="copyTraceId(this, 'O02')" title="Click to copy Trace ID">O02</button></div><div class="opt-grid"><div class="opt-card recommended"><div class="opt-key">A</div><div><strong>Add a measured scaling check; keep the static one as a bonus</strong> <span class="pill rec">RECOMMENDED</span><p style="margin:4px 0 0; color:var(--muted); font-size:14px;"><strong>Rationale:</strong> It measures the thing that matters, analyzer run time growth, on all code paths. The cost is input generators and some tuning against noise.</p></div></div><div class="opt-card"><div class="opt-key">B</div><div><strong>Drop the Big-O claim; keep only cognitive growth</strong><p style="margin:4px 0 0; color:var(--muted); font-size:14px;"><strong>Rationale:</strong> Honest and free, but a new quadratic path would go unseen.</p></div></div><div class="opt-card"><div class="opt-key">C</div><div><strong>Keep as is</strong><p style="margin:4px 0 0; color:var(--muted); font-size:14px;"><strong>Rationale:</strong> The gate looks like it checks performance and checks 3% of it.</p></div></div></div><div class="sec-head" style="margin-top:18px"><h3 style="margin:0">Problem 3 — hard-coded passwords</h3><button type="button" class="trace-id" data-id="O03" onclick="copyTraceId(this, 'O03')" title="Click to copy Trace ID">O03</button></div><div class="opt-grid"><div class="opt-card recommended"><div class="opt-key">A</div><div><strong>Semgrep rule in our set, plus GitHub secret scanning</strong> <span class="pill rec">RECOMMENDED</span><p style="margin:4px 0 0; color:var(--muted); font-size:14px;"><strong>Rationale:</strong> We already run Semgrep with canaries, so the rule is cheap and testable; GitHub catches real provider tokens before they are pushed. The rule matches by variable name, so it can miss oddly named secrets.</p></div></div><div class="opt-card"><div class="opt-key">B</div><div><strong>Add gitleaks as a new tool</strong><p style="margin:4px 0 0; color:var(--muted); font-size:14px;"><strong>Rationale:</strong> Wider coverage, including git history, but one more pinned binary to maintain.</p></div></div><div class="opt-card"><div class="opt-key">C</div><div><strong>GitHub secret scanning only</strong><p style="margin:4px 0 0; color:var(--muted); font-size:14px;"><strong>Rationale:</strong> Zero maintenance, but it does not flag generic passwords.</p></div></div></div><div class="sec-head" style="margin-top:18px"><h3 style="margin:0">Problem 4 — the 10 leftover findings</h3><button type="button" class="trace-id" data-id="O04" onclick="copyTraceId(this, 'O04')" title="Click to copy Trace ID">O04</button></div><div class="opt-grid"><div class="opt-card recommended"><div class="opt-key">A</div><div><strong>Split the methods now, text moved not rewritten</strong> <span class="pill rec">RECOMMENDED</span><p style="margin:4px 0 0; color:var(--muted); font-size:14px;"><strong>Rationale:</strong> The overshoots are 1 and 3 points and the fixes are local, with 3,554 tests and the corpus as a net. It does touch code that affects verdicts.</p></div></div><div class="opt-card"><div class="opt-key">B</div><div><strong>Leave them in the baseline</strong><p style="margin:4px 0 0; color:var(--muted); font-size:14px;"><strong>Rationale:</strong> No risk now, but the ratchet lets them stay forever and the methods keep growing up to the growth check.</p></div></div><div class="opt-card"><div class="opt-key">C</div><div><strong>Fix only the conditions, not the two long methods</strong><p style="margin:4px 0 0; color:var(--muted); font-size:14px;"><strong>Rationale:</strong> Smaller diff, but leaves both S3776 findings.</p></div></div></div></section><section><div class="sec-head"><h2>6. Work Packages for Handover</h2><button type="button" class="trace-id" data-id="C03" onclick="copyTraceId(this, 'C03')" title="Click to copy Trace ID">C03</button></div><p>One package is one PR. Each PR description gives the output of its acceptance checks. Rules of <code>AGENTS.md</code> apply; set <code>VERIFIABLE_AGENT=1</code> and <code>GALAXYCHECK_AGENT=1</code>.</p><table><thead><tr><th>Package</th><th>Outcome to build</th><th>Acceptance checks</th></tr></thead><tbody><tr><td><strong>S1</strong> Mutation scope<br/>Cheap tier</td><td>In the Stryker config: exclude <code>Proofs/**</code>; ignore mutations inside <code>Spec.*</code> calls. Document why in <code>build/quality/README.md</code>.</td><td>A full run reports no mutant under <code>Proofs/</code> and none inside a <code>Spec.*</code> call. The score and counts are recorded.</td></tr><tr><td><strong>S2</strong> Proof-kill<br/>Mid tier</td><td><code>build/quality/proofkill.sh</code>: read Stryker's JSON report; for each survived or uncovered mutant, apply it to a scratch copy, prove the kernel with the bootstrap analyzer, record refuted / proved / undecided. <code>mutation.sh</code> calls it and prints the combined score with both kinds shown. Threshold stays 75.</td><td>Canary 1: a mutant that breaks <code>ProofKernel.Decide</code> is "killed by proof". Canary 2: a mutant with no contract over it stays a survivor. Canary 3: an added <code>(assert false)</code> is still killed. Two runs give the same report. The source tree is unchanged afterwards.</td></tr><tr><td><strong>S3</strong> Remaining survivors<br/>Cheap tier, repeatable</td><td>For each survivor S2 lists, add a test in <code>Verifiable.Core.Tests</code> (reference implementation or GalaxyCheck property). If a survivor shows a contract that is too weak, stop and report; do not edit the contract.</td><td>Combined score on a full run is 75 or more. No contract in <code>verifiable.lock.json</code> changed.</td></tr><tr><td><strong>S4</strong> Scaling check<br/>Mid tier</td><td><code>build/quality/scaling.sh</code>: generate programs at sizes n, 2n, 4n for five shapes (one long method, many methods, deep nesting, large collection literal, long call chain). Run <code>verifiable-query check</code> on each. Compute the growth exponent per shape and compare with <code>scaling-baseline.json</code>. First task: find which deterministic counters the CLI can report.</td><td>Canary: a deliberately quadratic helper makes one shape fail. Three runs on the same commit agree on pass or fail. Total time under 3 minutes.</td></tr><tr><td><strong>S5</strong> Credential rule<br/>Cheap tier</td><td>Semgrep rule <code>hardcoded-credential</code>: a non-empty string literal assigned to a name matching password, secret, api key, token or connection string. Error severity. Add its rule-test file; move the fake password from the DevSkim canary to the Semgrep canary.</td><td><code>semgrep --test</code> passes. The canary is reported. The clean-fixture canary is not. A scan of the whole repository reports nothing, or each hit is fixed.</td></tr><tr><td><strong>S6</strong> Leftover findings<br/>Mid tier</td><td>In <code>BclTrust.cs</code> and <code>StructuralModel.cs</code>: give each long condition a named helper, split the two methods at their natural blocks, use the collection expression. Lower the baseline with <code>ratchet.sh --update</code>.</td><td>Analyzer tests 3,554 pass. Samples one-answer build passes. <code>git diff</code> shows moved text only inside conditions. Baseline counts fall by 10.</td></tr><tr><td><strong>S7</strong> Secret scanning<br/>Owner</td><td>Repository Settings, Code security: enable secret scanning and push protection.</td><td>The setting shows as enabled.</td></tr></tbody></table><p><strong>Order:</strong> S1, then S2, then S3. S4, S5, S6 and S7 are independent and can run in parallel.</p></section></div></body></html>

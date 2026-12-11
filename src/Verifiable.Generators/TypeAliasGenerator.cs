@@ -48,10 +48,16 @@ public sealed class TypeAliasGenerator : IIncrementalGenerator
         });
     }
 
+    // Only the Verifiable.Contracts assembly's attribute: a look-alike declared elsewhere generates nothing (#250).
+    private static INamedTypeSymbol? ContractsTargetSymbol(GeneratorAttributeSyntaxContext context) =>
+        context.TargetSymbol is INamedTypeSymbol symbol && context.Attributes.Any(a => Verifiable.Shared.CheckedCodeRules.IsContracts(a.AttributeClass))
+            ? symbol
+            : null;
+
     private static ConstrainedTarget? Transform(GeneratorAttributeSyntaxContext context, string hintSuffix)
     {
-        // Only the Verifiable.Contracts assembly's attribute: a look-alike declared elsewhere generates nothing (#250).
-        if (context.TargetSymbol is not INamedTypeSymbol symbol || !context.Attributes.Any(a => Verifiable.Shared.CheckedCodeRules.IsContracts(a.AttributeClass)))
+        var symbol = ContractsTargetSymbol(context);
+        if (symbol is null)
         {
             return null;
         }

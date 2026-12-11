@@ -65,7 +65,12 @@ internal static class TextLiteral
         long n => $"{n.ToString(CultureInfo.InvariantCulture)}L",
         ulong n => $"{n.ToString(CultureInfo.InvariantCulture)}UL",
         uint n => $"{n.ToString(CultureInfo.InvariantCulture)}U",
-        byte or sbyte or short or ushort => $"(({value.GetType().Name}){Convert.ToInt64(value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture)})",
+        // C# reads `(Int16)-7` as a subtraction, since only a keyword type takes a cast of a negative literal (#275), so the
+        // keyword is used and the number is always in parentheses. int and long (above) are literals and need neither.
+        byte => $"((byte)({Convert.ToInt64(value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture)}))",
+        sbyte => $"((sbyte)({Convert.ToInt64(value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture)}))",
+        short => $"((short)({Convert.ToInt64(value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture)}))",
+        ushort => $"((ushort)({Convert.ToInt64(value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture)}))",
         _ => throw new InvalidOperationException($"unexpected result {value}"),
     };
 }

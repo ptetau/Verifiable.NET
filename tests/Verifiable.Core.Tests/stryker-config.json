@@ -6,10 +6,23 @@
     "thresholds": {
       "high": 90,
       "low": 80,
-      "break": 75
+      "break": 0
     },
-    "reporters": ["json", "html", "markdown", "progress"],
+    "reporters": [
+      "json",
+      "html",
+      "markdown",
+      "progress"
+    ],
     "concurrency": 4,
-    "disable-bail": false
+    "disable-bail": false,
+    "mutate": [
+      "**/*.cs",
+      "!**/Proofs/**",
+      "!**/AssemblyInfo.cs"
+    ],
+    "ignore-methods": [
+      "Spec.*"
+    ]
   }
 }

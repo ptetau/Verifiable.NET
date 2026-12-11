@@ -168,12 +168,12 @@ public sealed partial class ContractMetadataGenerator
             return false;
         }
 
-        public Dictionary<IMethodSymbol, bool> Decided { get; } = new(SymbolEqualityComparer.Default);
+        public Dictionary<IMethodSymbol, bool> Decided { get; } = new(0, SymbolEqualityComparer.Default);
 
         /// <summary>The members being decided now, each assumed checked meanwhile, so a cycle does not fail on itself.</summary>
-        public HashSet<IMethodSymbol> Deciding { get; } = new(SymbolEqualityComparer.Default);
+        public HashSet<IMethodSymbol> Deciding { get; } = new([], SymbolEqualityComparer.Default);
 
-        private readonly Dictionary<IAssemblySymbol, ImmutableHashSet<string>> _recorded = new(SymbolEqualityComparer.Default);
+        private readonly Dictionary<IAssemblySymbol, ImmutableHashSet<string>> _recorded = new(0, SymbolEqualityComparer.Default);
 
         /// <summary>Whether <paramref name="assembly"/> (another one) records <paramref name="id"/> as checked.</summary>
         public bool IsRecorded(IAssemblySymbol assembly, string id)

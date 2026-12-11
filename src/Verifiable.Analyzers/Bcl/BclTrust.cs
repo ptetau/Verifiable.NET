@@ -101,6 +101,14 @@ internal static class BclTrust
         BclManifest.Find(member) is { } entry && UseAllows(entry.Use, context) && GateHolds(entry, site);
 
     /// <summary>
+    /// <see cref="TypeParameterReceiverGate"/>: IEquatable&lt;T&gt;.Equals(T) on a receiver typed IEquatable&lt;T&gt; runs the Equals of
+    /// the value's runtime type, any type of any assembly (#250). On a type parameter the lowerer leaves it open, or follows
+    /// the type argument.
+    /// </summary>
+    private static bool IsTypeParameterReceiver(IOperation? site) =>
+        site is IInvocationOperation { Instance: { } typeParameterInstance } && SkipConversions(typeParameterInstance).Type is ITypeParameterSymbol;
+
+    /// <summary>
     /// Whether the argument gate of <paramref name="entry"/> holds at <paramref name="site"/>. The gatekeeper checks the shape
     /// of the arguments (a constant, a written-out list, a known receiver); the lowerer checks the values it then needs
     /// (that the regex model supports the pattern, that a constant offset is in range) and refuses the rest (VER101).
@@ -188,9 +196,7 @@ internal static class BclTrust
                 return site is IInvocationOperation { Instance: { } instance } && SkipConversions(instance).Type is { TypeKind: TypeKind.Struct };
 
             case TypeParameterReceiverGate:
-                // IEquatable<T>.Equals(T) on a receiver typed IEquatable<T> runs the Equals of the value's runtime type, any
-                // type of any assembly (#250). On a type parameter the lowerer leaves it open, or follows the type argument.
-                return site is IInvocationOperation { Instance: { } typeParameterInstance } && SkipConversions(typeParameterInstance).Type is ITypeParameterSymbol;
+                return IsTypeParameterReceiver(site);
 
             case GroupsConsumedGate:
                 return site is IInvocationOperation groupBy && IsSourceOfAnyOrAll(groupBy);
@@ -336,13 +342,23 @@ internal static class BclTrust
     /// which the lowerer models as one fact about the collection.
     /// </summary>
     internal static bool IsDefaultComparerReceiver(IOperation site) =>
-        (site is IPropertyReferenceOperation { Parent: IInvocationOperation equalsCall } comparer &&
-         ReferenceEquals(equalsCall.Instance, comparer) &&
-         BclManifest.Find(equalsCall.TargetMethod) is { ArgumentGate: DefaultComparerGate } entry &&
-         GateHolds(entry, equalsCall)) ||
-        (site is IPropertyReferenceOperation read && SkipReferenceConversionParents(read) is IBinaryOperation check &&
-         TryMatchComparerDefaultCheck(check, out var comparerRead, out var defaultRead) &&
-         (ReferenceEquals(read, comparerRead) || ReferenceEquals(read, defaultRead)));
+        IsDefaultComparerEqualsReceiver(site) || IsDefaultComparerCheckRead(site);
+
+    /// <summary><c>EqualityComparer&lt;T&gt;.Default</c> read as the receiver of its gated <c>Equals(a, b)</c> (#228).</summary>
+    private static bool IsDefaultComparerEqualsReceiver(IOperation site) =>
+        site is IPropertyReferenceOperation { Parent: IInvocationOperation equalsCall } comparer &&
+        ReferenceEquals(equalsCall.Instance, comparer) &&
+        BclManifest.Find(equalsCall.TargetMethod) is { ArgumentGate: DefaultComparerGate } entry &&
+        GateHolds(entry, equalsCall);
+
+    /// <summary>One of the two reads of a default-comparer check (#267).</summary>
+    private static bool IsDefaultComparerCheckRead(IOperation site) =>
+        site is IPropertyReferenceOperation read && SkipReferenceConversionParents(read) is IBinaryOperation check &&
+        TryMatchComparerDefaultCheck(check, out var comparerRead, out var defaultRead) &&
+        IsEither(read, comparerRead, defaultRead);
+
+    private static bool IsEither(IOperation op, IOperation first, IOperation second) =>
+        ReferenceEquals(op, first) || ReferenceEquals(op, second);
 
     /// <summary>
     /// A default-comparer check (#267): <c>c.KeyComparer == EqualityComparer&lt;K&gt;.Default</c> for an <c>ImmutableHashSet&lt;K&gt;</c> or
@@ -374,38 +390,23 @@ internal static class BclTrust
             (left, right) = (right, left);
         }
 
-        if (left.Instance is null || right.Instance is not null ||
-            left.Property.ContainingType is not { TypeArguments.Length: > 0 } collection ||
+        if (left.Instance is null || right.Instance is not null)
+        {
+            return false;
+        }
+
+        if (left.Property.ContainingType is not { TypeArguments.Length: > 0 } collection ||
             right.Property is not { IsStatic: true, Name: "Default" } || right.Property.ContainingType is not { TypeArguments.Length: 1 } comparerClass)
         {
             return false;
         }
 
-        var collectionKind = Verifiable.Shared.CheckedCodeRules.FrameworkName(collection);
-        var sorted = collectionKind is "System.Collections.Immutable.ImmutableSortedSet<T>" or "System.Collections.Immutable.ImmutableSortedDictionary<TKey, TValue>";
-        var dictionary = collectionKind is "System.Collections.Immutable.ImmutableDictionary<TKey, TValue>" or "System.Collections.Immutable.ImmutableSortedDictionary<TKey, TValue>";
-        if (!sorted && !dictionary && collectionKind != "System.Collections.Immutable.ImmutableHashSet<T>")
+        if (!TryExpectedComparer(collection, left.Property.Name, out var compared, out var expectedComparer))
         {
             return false;
         }
 
-        ITypeSymbol compared;
-        string expectedComparer;
-        switch (left.Property.Name)
-        {
-            case "KeyComparer":
-                compared = collection.TypeArguments[0];
-                expectedComparer = sorted ? "System.Collections.Generic.Comparer<T>" : "System.Collections.Generic.EqualityComparer<T>";
-                break;
-            case "ValueComparer" when dictionary:
-                compared = collection.TypeArguments[1];
-                expectedComparer = "System.Collections.Generic.EqualityComparer<T>";
-                break;
-            default:
-                return false;
-        }
-
-        if (comparerClass.OriginalDefinition.ToDisplayString() != expectedComparer ||
+        if (!string.Equals(comparerClass.OriginalDefinition.ToDisplayString(), expectedComparer, StringComparison.Ordinal) ||
             !SymbolEqualityComparer.Default.Equals(comparerClass.TypeArguments[0], compared))
         {
             return false;
@@ -416,7 +417,38 @@ internal static class BclTrust
         return true;
     }
 
-    /// <summary>Steps over the reference conversions (to <c>object</c>, to an interface) of an operand compared by reference.</summary>
+    /// <summary>
+    /// The type a <c>KeyComparer</c> or <c>ValueComparer</c> of <paramref name="collection"/> compares, and the comparer class
+    /// whose <c>Default</c> it must be (#267); false for any other collection or property.
+    /// </summary>
+    private static bool TryExpectedComparer(INamedTypeSymbol collection, string propertyName, out ITypeSymbol compared, out string expectedComparer)
+    {
+        compared = null!;
+        expectedComparer = null!;
+        var collectionKind = Verifiable.Shared.CheckedCodeRules.FrameworkName(collection);
+        var sorted = collectionKind is "System.Collections.Immutable.ImmutableSortedSet<T>" or "System.Collections.Immutable.ImmutableSortedDictionary<TKey, TValue>";
+        var dictionary = collectionKind is "System.Collections.Immutable.ImmutableDictionary<TKey, TValue>" or "System.Collections.Immutable.ImmutableSortedDictionary<TKey, TValue>";
+        if (!sorted && !dictionary && !string.Equals(collectionKind, "System.Collections.Immutable.ImmutableHashSet<T>", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        switch (propertyName)
+        {
+            case "KeyComparer":
+                compared = collection.TypeArguments[0];
+                expectedComparer = sorted ? "System.Collections.Generic.Comparer<T>" : "System.Collections.Generic.EqualityComparer<T>";
+                return true;
+            case "ValueComparer" when dictionary:
+                compared = collection.TypeArguments[1];
+                expectedComparer = "System.Collections.Generic.EqualityComparer<T>";
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>Steps over the reference conversions (to <see langword="object"/>, to an interface) of an operand compared by reference.</summary>
     private static IOperation SkipReferenceConversions(IOperation op)
     {
         while (op is IConversionOperation { Conversion.IsUserDefined: false } conv && (conv.Conversion.IsReference || conv.Conversion.IsIdentity))

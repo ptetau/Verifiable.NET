@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Globalization;
@@ -428,12 +429,78 @@ internal static class TvFloatOracle
 
     /// <summary>
     /// Members whose result is a fresh value with facts (Sqrt of a variable, the libm functions, Round with digits): the
-    /// exact result cannot be proved, only that the CLR's result is possible. The exact members (CopySign, ScaleB, ILogB,
-    /// MaxNumber, MinNumber, BitIncrement, BitDecrement, Round with no digits) are proved exactly.
+    /// exact result cannot be proved, only that the CLR's result is possible, and the facts may not bound the value
+    /// enough to prove a conversion of it fits (#278). The exact members (ScaleB, ILogB, MaxNumber, MinNumber, BitIncrement,
+    /// BitDecrement, Round with no digits, and CopySign unless its sign may be NaN, see <see cref="CopySignMayHaveNaNSign"/>)
+    /// are proved exactly.
     /// </summary>
     private static readonly Regex FreshValued = new(
         @"Sqrt|\.(Exp|Log|Log2|Log10|Cbrt|Sin|Cos|Tan|Asin|Acos|Atan|Atan2|Sinh|Cosh|Tanh|Pow|Hypot)\(|\.Round\(.*, [123][,)]",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// <c>CopySign(m, s)</c> where <c>s</c> may be NaN (#277). A NaN's sign bit depends on how the NaN was made and on the
+    /// platform, so the analyzer leaves the result's sign open on purpose (<c>LowerCopySign</c>) and cannot prove the CLR's
+    /// result. A sign argument is known not to be NaN only when it is a literal other than NaN, <c>(T)i</c>, or a parameter
+    /// whose input value is not NaN; any other expression (<c>x + y</c>, <c>0.0 / 0.0</c>, a libm call) may produce NaN.
+    /// </summary>
+    private static bool CopySignMayHaveNaNSign(FProgram program, FInput input) =>
+        SignOperands(program.ToString()).Any(sign => !SignIsNeverNaN(program, input, sign));
+
+    /// <summary>The second argument of every <c>.CopySign(m, s)</c> in <paramref name="text"/>; an unparsable call yields an empty operand, which counts as possibly NaN.</summary>
+    private static IEnumerable<string> SignOperands(string text)
+    {
+        const string Call = ".CopySign(";
+        for (var at = text.IndexOf(Call, StringComparison.Ordinal); at >= 0; at = text.IndexOf(Call, at + Call.Length, StringComparison.Ordinal))
+        {
+            yield return SecondArgument(text, at + Call.Length);
+        }
+    }
+
+    private static string SecondArgument(string text, int start)
+    {
+        var depth = 0;
+        var comma = -1;
+        for (var k = start; k < text.Length; k++)
+        {
+            depth += text[k] switch { '(' => 1, ')' => -1, _ => 0 };
+            if (depth < 0)
+            {
+                return comma < 0 ? "" : text[(comma + 1)..k].Trim();
+            }
+
+            if (text[k] == ',' && depth == 0 && comma < 0)
+            {
+                comma = k;
+            }
+        }
+
+        return "";
+    }
+
+    private static bool SignIsNeverNaN(FProgram program, FInput input, string sign)
+    {
+        if (string.Equals(sign, "x", StringComparison.Ordinal))
+        {
+            return !double.IsNaN(input.X);
+        }
+
+        if (string.Equals(sign, "y", StringComparison.Ordinal))
+        {
+            return !double.IsNaN(input.Y);
+        }
+
+        return SafeSignOperands.Contains(sign)
+            || string.Equals(sign, $"(({program.T})i)", StringComparison.Ordinal)
+            || string.Equals(sign, $"(({program.T})(i / 2))", StringComparison.Ordinal);
+    }
+
+    /// <summary>The generator's literals that are not NaN, as written (see <c>Literals</c>).</summary>
+    private static readonly FrozenSet<string> SafeSignOperands = new[]
+    {
+        "double.PositiveInfinity", "double.NegativeInfinity", "(-0.0)", "0.0", "1e308", "(-1e308)", "double.Epsilon", "0.1", "(1.0 / 3.0)", "1.0", "2.0", "(-3.0)", "0.5", "2.5", "(-2.5)", "1e300",
+        "float.PositiveInfinity", "float.NegativeInfinity", "(-0.0f)", "0.0f", "3e38f", "(-3e38f)", "float.Epsilon", "0.1f", "(1f / 3f)", "1f", "2f", "(-3f)", "0.5f", "2.5f", "(-2.5f)", "16777216f",
+    }.ToFrozenSet(StringComparer.Ordinal);
 
     private static readonly Regex UndecidedMethod = new(@"^VER103: Z3 returned Unknown for V\.M(?<i>\d+):", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
@@ -542,7 +609,10 @@ internal static class TvFloatOracle
             }
             else
             {
-                if (overflow) errors.Add($"{where}: the analyzer refuted an Overflow obligation, but no conversion overflowed.");
+                // A fresh-valued libm result (Exp, Cosh, Round with digits) has only platform-safe facts, so the analyzer may
+                // be unable to prove that a conversion of it fits (#278). That is a completeness gap, not a wrong verdict.
+                if (overflow && !FreshValued.IsMatch(program.ToString()))
+                    errors.Add($"{where}: the analyzer refuted an Overflow obligation, but no conversion overflowed.");
                 if (c.Unspecified)
                 {
                     // Unspecified: the analyzer must not prove the value this runtime gave.
@@ -551,8 +621,9 @@ internal static class TvFloatOracle
                 else
                 {
                     // Sqrt of a value that is not a constant is abstracted to what IEEE guarantees, so the exact result cannot be
-                    // proved: that is a completeness gap, not a wrong verdict. Refuting the other results is still required.
-                    if (pinnedRefuted && !FreshValued.IsMatch(program.ToString()))
+                    // proved: that is a completeness gap, not a wrong verdict. The same goes for a CopySign whose sign may be NaN
+                    // (#277). Refuting the other results is still required.
+                    if (pinnedRefuted && !FreshValued.IsMatch(program.ToString()) && !CopySignMayHaveNaNSign(program, c.Input))
                         errors.Add($"{where}: the analyzer refuted the result the CLR returned.");
                     if (!wrongRefuted) errors.Add($"{where}: the analyzer did not refute any other result, but the CLR returned {c.Run}.");
                 }

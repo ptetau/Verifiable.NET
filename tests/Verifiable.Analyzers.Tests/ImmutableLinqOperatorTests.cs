@@ -230,6 +230,7 @@ public class ImmutableLinqOperatorTests
         AssertProved(await RunAsync("""
             public static ImmutableArray<int> F(ImmutableList<int> xs)
             {
+                Spec.Requires(xs.Count <= 1000, "an array holds at most Array.MaxLength items");
                 Spec.Ensures<ImmutableArray<int>>(r => r.Length == xs.Count && (xs.Count == 0 || r[0] == (xs[0] < 1000 ? xs[0] + 1 : 0)), "mapped in order");
                 return xs.Select(x => x < 1000 ? x + 1 : 0).ToImmutableArray();
             }

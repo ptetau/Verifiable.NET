@@ -120,31 +120,31 @@ public class BclTrustTests
         },
         {
             "M:System.String.Join(System.String,System.String[])",
-            Verified("""public static string M(string a, string b) { Spec.Requires(a != null && b != null, "in"); Spec.Ensures<string>(r => r.Length == a.Length + b.Length + 1, "len"); return string.Join(",", a, b); }"""),
+            Verified("""public static string M(string a, string b) { Spec.Requires(a != null && b != null && a.Length <= 1000 && b.Length <= 1000, "in"); Spec.Ensures<string>(r => r.Length == a.Length + b.Length + 1, "len"); return string.Join(",", a, b); }"""),
             Verified("""public static string M(string a, string b) { var v = new[] { a, b }; return string.Join(",", v); }"""),
             LanguageVersion.CSharp12
         },
         {
             "M:System.String.Join(System.String,System.ReadOnlySpan{System.String})",
-            Verified("""public static string M(string a, string b) { Spec.Requires(a != null && b != null, "in"); Spec.Ensures<string>(r => r.Length == a.Length + b.Length + 1, "len"); return string.Join(",", a, b); }"""),
+            Verified("""public static string M(string a, string b) { Spec.Requires(a != null && b != null && a.Length <= 1000 && b.Length <= 1000, "in"); Spec.Ensures<string>(r => r.Length == a.Length + b.Length + 1, "len"); return string.Join(",", a, b); }"""),
             Verified("""public static string M(ReadOnlySpan<string> v) => string.Join(",", v);"""),
             LanguageVersion.Preview
         },
         {
             "M:System.String.Join(System.String,System.Collections.Generic.IEnumerable{System.String})",
-            Verified("""public static string M(string a, string b) { Spec.Requires(a != null && b != null, "in"); Spec.Ensures<string>(r => r.Length == a.Length + b.Length + 1, "len"); return string.Join(",", ImmutableList.Create(a, b)); }"""),
+            Verified("""public static string M(string a, string b) { Spec.Requires(a != null && b != null && a.Length <= 1000 && b.Length <= 1000, "in"); Spec.Ensures<string>(r => r.Length == a.Length + b.Length + 1, "len"); return string.Join(",", ImmutableList.Create(a, b)); }"""),
             Verified("""public static string M(ImmutableList<string> v) => string.Join(",", v);"""),
             LanguageVersion.Preview
         },
         {
             "M:System.String.Join(System.Char,System.String[])",
-            Verified("""public static string M(string a, string b) { Spec.Requires(a != null && b != null, "in"); Spec.Ensures<string>(r => r.Length == a.Length + b.Length + 1, "len"); return string.Join(',', a, b); }"""),
+            Verified("""public static string M(string a, string b) { Spec.Requires(a != null && b != null && a.Length <= 1000 && b.Length <= 1000, "in"); Spec.Ensures<string>(r => r.Length == a.Length + b.Length + 1, "len"); return string.Join(',', a, b); }"""),
             Verified("""public static string M(string a, string b) { var v = new[] { a, b }; return string.Join(',', v); }"""),
             LanguageVersion.CSharp12
         },
         {
             "M:System.String.Join(System.Char,System.ReadOnlySpan{System.String})",
-            Verified("""public static string M(string a, string b) { Spec.Requires(a != null && b != null, "in"); Spec.Ensures<string>(r => r.Length == a.Length + b.Length + 1, "len"); return string.Join(',', a, b); }"""),
+            Verified("""public static string M(string a, string b) { Spec.Requires(a != null && b != null && a.Length <= 1000 && b.Length <= 1000, "in"); Spec.Ensures<string>(r => r.Length == a.Length + b.Length + 1, "len"); return string.Join(',', a, b); }"""),
             Verified("""public static string M(ReadOnlySpan<string> v) => string.Join(',', v);"""),
             LanguageVersion.Preview
         },
@@ -216,7 +216,7 @@ public class BclTrustTests
         foreach (var (docId, meets, fails) in new[]
         {
             ("M:System.Collections.Immutable.ImmutableArray`1.AddRange(System.Collections.Generic.IEnumerable{`0})",
-                """public static ImmutableArray<int> M(ImmutableList<int> b) { Spec.Ensures<ImmutableArray<int>>(r => r.Length == b.Count + 1, "one more"); return ImmutableArray.Create(1).AddRange(b); }""",
+                """public static ImmutableArray<int> M(ImmutableList<int> b) { Spec.Requires(b.Count <= 1000, "small"); Spec.Ensures<ImmutableArray<int>>(r => r.Length == b.Count + 1, "one more"); return ImmutableArray.Create(1).AddRange(b); }""",
                 """public static ImmutableArray<int> M(IEnumerable<int> b) => ImmutableArray.Create(1).AddRange(b);"""),
             ("M:System.Collections.Immutable.ImmutableList`1.AddRange(System.Collections.Generic.IEnumerable{`0})",
                 """public static ImmutableList<int> M(ImmutableList<int> a, ImmutableList<int> b) { Spec.Ensures<ImmutableList<int>>(r => r.Count == a.Count + b.Count, "both"); return a.AddRange(b); }""",
@@ -228,13 +228,13 @@ public class BclTrustTests
                 """public static int M(ImmutableList<int> a) { Spec.Ensures<int>(r => r >= -1 && r < a.Count, "an index"); return a.LastIndexOf(3); }""",
                 """public static int M(IImmutableList<int> a) => a.LastIndexOf(3);"""),
             ("M:System.Collections.Immutable.ImmutableArray.CreateRange``1(System.Collections.Generic.IEnumerable{``0})",
-                """public static ImmutableArray<int> M(ImmutableList<int> a) { Spec.Ensures<ImmutableArray<int>>(r => r.Length == a.Count, "same"); return ImmutableArray.CreateRange(a); }""",
+                """public static ImmutableArray<int> M(ImmutableList<int> a) { Spec.Requires(a.Count <= 1000, "small"); Spec.Ensures<ImmutableArray<int>>(r => r.Length == a.Count, "same"); return ImmutableArray.CreateRange(a); }""",
                 """public static ImmutableArray<int> M(IEnumerable<int> a) => ImmutableArray.CreateRange(a);"""),
             ("M:System.Collections.Immutable.ImmutableList.CreateRange``1(System.Collections.Generic.IEnumerable{``0})",
                 """public static ImmutableList<int> M(ImmutableList<int> a) { Spec.Ensures<ImmutableList<int>>(r => r.Count == a.Count, "same"); return ImmutableList.CreateRange(a); }""",
                 """public static ImmutableList<int> M(IEnumerable<int> a) => ImmutableList.CreateRange(a);"""),
             ("M:System.Collections.Immutable.ImmutableArray.ToImmutableArray``1(System.Collections.Generic.IEnumerable{``0})",
-                """public static ImmutableArray<int> M(ImmutableList<int> a) { Spec.Ensures<ImmutableArray<int>>(r => r.Length == a.Count, "same"); return a.ToImmutableArray(); }""",
+                """public static ImmutableArray<int> M(ImmutableList<int> a) { Spec.Requires(a.Count <= 1000, "small"); Spec.Ensures<ImmutableArray<int>>(r => r.Length == a.Count, "same"); return a.ToImmutableArray(); }""",
                 """public static ImmutableArray<int> M(IEnumerable<int> a) => a.ToImmutableArray();"""),
             ("M:System.Collections.Immutable.ImmutableList.ToImmutableList``1(System.Collections.Generic.IEnumerable{``0})",
                 """public static ImmutableList<int> M(ImmutableArray<int> a) { Spec.Requires(!a.IsDefault, "set"); Spec.Ensures<ImmutableList<int>>(r => r.Count == a.Length, "same"); return a.ToImmutableList(); }""",
@@ -294,11 +294,11 @@ public class BclTrustTests
 
         // string.Concat of the strings written out (#201).
         data.Add("M:System.String.Concat(System.String[])",
-            Verified("""public static string M(string a) { Spec.Requires(a != null, "in"); Spec.Ensures<string>(r => r.Length == a.Length + 4, "len"); return string.Concat(a, "b", null, "c", "de"); }"""),
+            Verified("""public static string M(string a) { Spec.Requires(a != null && a.Length <= 1000, "in"); Spec.Ensures<string>(r => r.Length == a.Length + 4, "len"); return string.Concat(a, "b", null, "c", "de"); }"""),
             Verified("""public static string M(string[] v) => string.Concat(v);"""),
             LanguageVersion.CSharp12);
         data.Add("M:System.String.Concat(System.ReadOnlySpan{System.String})",
-            Verified("""public static string M(string a) { Spec.Requires(a != null, "in"); Spec.Ensures<string>(r => r.Length == a.Length + 4, "len"); return string.Concat(a, "b", null, "c", "de"); }"""),
+            Verified("""public static string M(string a) { Spec.Requires(a != null && a.Length <= 1000, "in"); Spec.Ensures<string>(r => r.Length == a.Length + 4, "len"); return string.Concat(a, "b", null, "c", "de"); }"""),
             Verified("""public static string M(ReadOnlySpan<string> v) => string.Concat(v);"""),
             LanguageVersion.Preview);
 

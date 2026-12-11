@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
@@ -33,16 +34,16 @@ public class DefaultComparerTests
                 {{body}}
             }
             """;
-        return (await AnalyzerTestHarness.AnalyzeAsync(source, new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer())).ToArray();
+        return (await AnalyzerTestHarness.AnalyzeAsync(source, new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer()).ConfigureAwait(false)).ToArray();
     }
 
-    private static string Show(Diagnostic[] d) => string.Join("\n", d.Where(x => x.Severity >= DiagnosticSeverity.Warning).Select(x => x.ToString()));
+    private static string Show(Diagnostic[] d) => string.Join('\n', d.Where(x => x.Severity >= DiagnosticSeverity.Warning).Select(x => x.ToString()));
 
     private static void AssertProved(Diagnostic[] d) =>
         Assert.False(d.Any(x => x.Severity == DiagnosticSeverity.Error || x.Id is "VER101" or "VER106" or "VER103"), Show(d));
 
     private static void AssertRejected(Diagnostic[] d, string messagePart) =>
-        Assert.True(d.Any(x => x.Severity == DiagnosticSeverity.Error && (x.Id == messagePart || x.GetMessage().Contains(messagePart))), Show(d));
+        Assert.True(d.Any(x => x.Severity == DiagnosticSeverity.Error && (string.Equals(x.Id, messagePart, StringComparison.Ordinal) || x.GetMessage(CultureInfo.InvariantCulture).Contains(messagePart, StringComparison.Ordinal))), Show(d));
 
     private const string NeedsDefault = "default comparer's answer only";
 
@@ -303,8 +304,8 @@ public class DefaultComparerTests
             }
             """;
         static async Task<Diagnostic[]> Run(string body) =>
-            (await AnalyzerTestHarness.AnalyzeWithReferencesAsync(Caller(body), [_library!], null, null,
-                new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer())).ToArray();
+            (await AnalyzerTestHarness.AnalyzeWithReferencesAsync(Caller(body), [_library!], buildProperties: null, extraGenerators: null,
+                new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer()).ConfigureAwait(false)).ToArray();
 
         AssertProved(await Run("""
                 public static bool F(int x)

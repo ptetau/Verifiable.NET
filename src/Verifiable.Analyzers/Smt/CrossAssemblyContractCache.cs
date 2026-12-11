@@ -65,7 +65,7 @@ internal sealed class CrossAssemblyContractCache
             new Dictionary<ISymbol, MemberContracts>(SymbolEqualityComparer.Default),
             new HashSet<ISymbol>(SymbolEqualityComparer.Default),
             new HashSet<ISymbol>(SymbolEqualityComparer.Default),
-            new HashSet<ISymbol>(SymbolEqualityComparer.Default));
+            new HashSet<ISymbol>([], SymbolEqualityComparer.Default));
 
         public Dictionary<ISymbol, MemberContracts> Members { get; }
         public HashSet<ISymbol> MembersWithBodyAttr { get; }
@@ -490,6 +490,69 @@ internal sealed class CrossAssemblyContractCache
     private AssemblyContracts GetOrBuild(IAssemblySymbol assembly) =>
         _byAssembly.GetOrAdd(assembly, BuildAssemblyContracts);
 
+    /// <summary>Reads <paramref name="attr"/> when it is a CheckedBuild entry; whether it was one (the caller skips it then).</summary>
+    private static bool TryReadCheckedBuildEntry(AttributeData attr, string assemblyName, ref bool checkedBuild, ref bool checkedBuildDistrusted, ref bool checkedBuildHandWritten)
+    {
+        if (string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(attr.AttributeClass), ContractMetadataAttrName, StringComparison.Ordinal) && attr.ConstructorArguments.Length >= 3 &&
+            attr.ConstructorArguments[1].Value is Verifiable.Shared.CheckedCodeRules.CheckedBuildKind)
+        {
+            Verifiable.Shared.CheckedCodeRules.ReadCheckedBuildEntry(attr.ConstructorArguments[0].Value as string,
+                attr.ConstructorArguments[2].Value as string, assemblyName, ref checkedBuild, ref checkedBuildDistrusted, ref checkedBuildHandWritten);
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Records a Checked entry, and passes over a compiler-written one; whether <paramref name="kind"/> was one of the two
+    /// (the caller skips the entry then).
+    /// </summary>
+    private static bool TryRecordCheckedOrSkipCompilerWritten(string kind, ISymbol resolved, string? notExported, string expr, HashSet<ISymbol> checkedMembers)
+    {
+        if (string.Equals(kind, CheckedKind, StringComparison.Ordinal))
+        {
+            if (resolved is IMethodSymbol or INamedTypeSymbol && notExported is null && string.Equals(expr, "true", StringComparison.Ordinal))
+            {
+                checkedMembers.Add(resolved.OriginalDefinition);
+            }
+            return true;
+        }
+
+        // Read where it is needed (CheckedCodeRules.IsRecordedCompilerWritten).
+        return string.Equals(kind, Verifiable.Shared.CheckedCodeRules.CompilerWrittenKind, StringComparison.Ordinal);
+    }
+
+    private static bool HoldsNothing(Dictionary<ISymbol, MemberContracts> members, HashSet<ISymbol> checkedMembers) =>
+        members.Count == 0 && checkedMembers.Count == 0;
+
+    private static void ApplyTypeMarkers(List<(ISymbol Type, string Kind, List<string> Fields)> typeMarkers, Func<ISymbol, MemberContracts> forMember)
+    {
+        foreach (var (type, kind, fields) in typeMarkers)
+        {
+            if (kind == "Equality")
+            {
+                forMember(type).EqualityFields = new HashSet<string>(fields, StringComparer.Ordinal);
+            }
+            else if (kind == "Deconstruct")
+            {
+                forMember(type).DeconstructParameters = fields;
+            }
+            else
+            {
+                forMember(type).FieldwiseCopy = true;
+            }
+        }
+    }
+
+    private static void ClearCheckedMembersUnlessTrusted(HashSet<ISymbol> checkedMembers, bool checkedBuild, bool checkedBuildDistrusted)
+    {
+        if (!checkedBuild || checkedBuildDistrusted)
+        {
+            checkedMembers.Clear();
+        }
+    }
+
     private AssemblyContracts BuildAssemblyContracts(IAssemblySymbol assembly)
     {
         var rawEntries = new List<(ISymbol Member, string Kind, string Expression, string? Description, string? Field, string? Arithmetic)>();
@@ -510,11 +573,8 @@ internal sealed class CrossAssemblyContractCache
         {
             // Every CheckedBuild entry counts, however it is written: one that is not exactly this assembly's own, of
             // this format (a withheld one, #250), makes it no checked build.
-            if (string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(attr.AttributeClass), ContractMetadataAttrName, StringComparison.Ordinal) && attr.ConstructorArguments.Length >= 3 &&
-                attr.ConstructorArguments[1].Value is Verifiable.Shared.CheckedCodeRules.CheckedBuildKind)
+            if (TryReadCheckedBuildEntry(attr, assembly.Name, ref checkedBuild, ref checkedBuildDistrusted, ref checkedBuildHandWritten))
             {
-                Verifiable.Shared.CheckedCodeRules.ReadCheckedBuildEntry(attr.ConstructorArguments[0].Value as string,
-                    attr.ConstructorArguments[2].Value as string, assembly.Name, ref checkedBuild, ref checkedBuildDistrusted, ref checkedBuildHandWritten);
                 continue;
             }
 
@@ -554,17 +614,7 @@ internal sealed class CrossAssemblyContractCache
 
             // The library's build checked this member's code (#250). An ID more than one member shares (above) records
             // none of them, and a member with no such entry is not trusted.
-            if (string.Equals(kind, CheckedKind, StringComparison.Ordinal))
-            {
-                if (resolved is IMethodSymbol or INamedTypeSymbol && notExported is null && string.Equals(expr, "true", StringComparison.Ordinal))
-                {
-                    checkedMembers.Add(resolved.OriginalDefinition);
-                }
-                continue;
-            }
-
-            // Read where it is needed (CheckedCodeRules.IsRecordedCompilerWritten).
-            if (string.Equals(kind, Verifiable.Shared.CheckedCodeRules.CompilerWrittenKind, StringComparison.Ordinal))
+            if (TryRecordCheckedOrSkipCompilerWritten(kind, resolved, notExported, expr, checkedMembers))
             {
                 continue;
             }
@@ -700,21 +750,7 @@ internal sealed class CrossAssemblyContractCache
             For(property).ValueNotExported.Add(reason);
         }
 
-        foreach (var (type, kind, fields) in typeMarkers)
-        {
-            if (kind == "Equality")
-            {
-                For(type).EqualityFields = new HashSet<string>(fields, StringComparer.Ordinal);
-            }
-            else if (kind == "Deconstruct")
-            {
-                For(type).DeconstructParameters = fields;
-            }
-            else
-            {
-                For(type).FieldwiseCopy = true;
-            }
-        }
+        ApplyTypeMarkers(typeMarkers, For);
 
         // Every precondition read from the metadata must reach the prover. One whose expression does not compile
         // here (it names something this compilation cannot see) would otherwise be dropped without a word, and
@@ -735,12 +771,9 @@ internal sealed class CrossAssemblyContractCache
         // The build ran the Verifiable analyzers at full strength, so its Checked entries mean what they say (#250):
         // only when it checked by this Verifiable's rules (the same format), since what "checked" covers changes, and
         // when it carries no other CheckedBuild entry (VerifiedBuildGenerator writes a withheld one when it is not).
-        if (!checkedBuild || checkedBuildDistrusted)
-        {
-            checkedMembers.Clear();
-        }
+        ClearCheckedMembersUnlessTrusted(checkedMembers, checkedBuild, checkedBuildDistrusted);
 
-        AssemblyContracts Result() => members.Count == 0 && checkedMembers.Count == 0
+        AssemblyContracts Result() => HoldsNothing(members, checkedMembers)
             ? AssemblyContracts.Empty
             : new AssemblyContracts(members, bodySet, reqSet, checkedMembers);
 

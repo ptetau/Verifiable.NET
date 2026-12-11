@@ -256,6 +256,31 @@ public sealed class MapToGenerator : IIncrementalGenerator
         spc.AddSource(hintName, Verifiable.Shared.GeneratorOutputMarker.Stamp(sb.ToString()));
     }
 
+    private static void AppendMethodMappingMetadata(StringBuilder sb, MethodMapWorkItem item, INamedTypeSymbol targetType,
+        string projectionExpr, List<string> sourceRequires, List<IMethodSymbol> touched)
+    {
+        var method = item.Method;
+        var methodVis = GetEffectiveTopLevelAccessibility(method);
+        if (CanExportMetadata(item.Compilation, methodVis == Accessibility.Public ? "public" : "internal") &&
+            methodVis != Accessibility.Private)
+        {
+            var memberId = method.GetDocumentationCommentId();
+            if (!string.IsNullOrEmpty(memberId))
+            {
+                sb.Append("[assembly: global::Verifiable.Contracts.VerifiableContractMetadata(")
+                    .Append(TypeRefHelper.EscapeStringLiteral(memberId!))
+                    .Append(", \"Body\", ")
+                    .Append(TypeRefHelper.EscapeStringLiteral(projectionExpr))
+                    .AppendLine(")]");
+                AppendRequiresMetadata(sb, memberId!, sourceRequires);
+                if (RunsOnlyCheckedCode(item.Compilation, targetType, touched))
+                {
+                    AppendCheckedMetadata(sb, memberId!);
+                }
+            }
+        }
+    }
+
     private static void EmitMethodMapping(SourceProductionContext spc, MethodMapWorkItem item)
     {
         var method = item.Method;
@@ -330,25 +355,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
         sb.AppendLine("#nullable enable");
         sb.AppendLine("#pragma warning disable CS1591");
 
-        var methodVis = GetEffectiveTopLevelAccessibility(method);
-        if (CanExportMetadata(item.Compilation, methodVis == Accessibility.Public ? "public" : "internal") &&
-            methodVis != Accessibility.Private)
-        {
-            var memberId = method.GetDocumentationCommentId();
-            if (!string.IsNullOrEmpty(memberId))
-            {
-                sb.Append("[assembly: global::Verifiable.Contracts.VerifiableContractMetadata(")
-                    .Append(TypeRefHelper.EscapeStringLiteral(memberId!))
-                    .Append(", \"Body\", ")
-                    .Append(TypeRefHelper.EscapeStringLiteral(projectionExpr!))
-                    .AppendLine(")]");
-                AppendRequiresMetadata(sb, memberId!, sourceRequires);
-                if (RunsOnlyCheckedCode(item.Compilation, targetType, touched))
-                {
-                    AppendCheckedMetadata(sb, memberId!);
-                }
-            }
-        }
+        AppendMethodMappingMetadata(sb, item, targetType, projectionExpr!, sourceRequires, touched);
 
         sb.AppendLine();
 

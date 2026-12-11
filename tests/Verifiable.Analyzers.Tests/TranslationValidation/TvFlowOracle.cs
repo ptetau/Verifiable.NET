@@ -18,7 +18,7 @@ namespace Verifiable.Analyzers.Tests.TranslationValidation;
 /// with each helper rendered once per class so the checked copy is checked too), and the analyzer verifies the same method with the inputs pinned. The analyzer must
 /// prove the result the CLR returned, refute any other, and refute an obligation exactly when the CLR threw. Two things differ from <see cref="TvOracle"/>:
 /// the analyzer states a helper's own obligations at the helper (a call is assumed to meet them), so a throw inside a helper is accepted as a refutation at the
-/// helper or a vacuous call; and a closed enum refuses a value that is no member where it is passed on, which the oracle expects exactly when the CLR run passed one.
+/// helper or a vacuous call; and a closed enum refuses a value that is no member where it is passed on, which the oracle expects exactly when the CLR run passed one, whether or not the helper then threw.
 /// </summary>
 internal static class TvFlowOracle
 {
@@ -253,6 +253,13 @@ internal static class TvFlowOracle
                 continue;
             }
 
+            // The same when the helper then threw (#276): the analyzer refutes the Precondition at the call and assumes the helper's
+            // parameter is a member, so it reports no DivisionByZero or Overflow inside the helper. The Precondition is required,
+            // and stands in for the throw below. `bad` is set only inside a helper that was passed a non-member.
+            var badThrew = closed && bad && !relevant.Returned;
+            if (badThrew && !pre)
+                errors.Add($"{where}: a closed enum was given a value that is no member and the helper threw, but the analyzer did not refute a Precondition at the call.");
+
             if (relevant.Returned && !diverge && !closed && pre)
                 errors.Add($"{where}: the analyzer refuted a Precondition, but nothing was passed that the CLR run could object to.");
             if (closed && relevant.Returned && !bad && pre)
@@ -276,14 +283,15 @@ internal static class TvFlowOracle
             var overflow = mine.Any(r => r.Kind == "Overflow");
             var sw = mine.Any(r => r.Kind == "SwitchExpressionException");
             var viaHelper = p.HasHelpers;
+            var throwAtCall = badThrew && pre;
             var expectDbz = run.Unchecked.Exception == "DivideByZeroException" && !diverge;
             var expectOverflow = relevant.Exception == "OverflowException";
             var expectSwitch = relevant.Exception == "SwitchExpressionException";
-            if (expectDbz && !dbz && !(viaHelper && (vac || helperRefutations.Any(r => r.Kind == "DivisionByZero"))))
+            if (expectDbz && !dbz && !throwAtCall && !(viaHelper && (vac || helperRefutations.Any(r => r.Kind == "DivisionByZero"))))
                 errors.Add($"{where}: the CLR divided by zero, but the analyzer did not refute a DivisionByZero obligation.");
-            if (expectOverflow && !overflow && !(viaHelper && (vac || helperRefutations.Any(r => r.Kind == "Overflow"))))
+            if (expectOverflow && !overflow && !throwAtCall && !(viaHelper && (vac || helperRefutations.Any(r => r.Kind == "Overflow"))))
                 errors.Add($"{where}: {(overflowFails ? "checked" : "unchecked")} execution overflowed, but the analyzer did not refute an Overflow obligation.");
-            if (expectSwitch && !sw)
+            if (expectSwitch && !sw && !throwAtCall)
                 errors.Add($"{where}: no switch arm matched, but the analyzer did not refute a SwitchExpressionException obligation.");
 
             // After a throw the analyzer still checks the rest of the method, so extra refutations are only wrong when the method returned.

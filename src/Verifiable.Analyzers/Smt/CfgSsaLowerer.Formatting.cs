@@ -67,6 +67,17 @@ internal sealed partial class CfgSsaLowerer
                 var rawExpr = min >= 0
                     ? $"(str.from_int {intTerm})"
                     : $"(ite (< {intTerm} 0) (str.++ \"-\" (str.from_int (- {intTerm}))) (str.from_int {intTerm}))";
+                // At most a sign and 39 digits (Int128), which Z3 does not derive from str.from_int by itself (#272). Stated for the
+                // values an integer holds, so a value on a path after a failed check cannot contradict it.
+                if (_inQuantifierDepth == 0 && _inSpecQuantifierDepth == 0 && _assertionBinders.Count == 0)
+                {
+                    var lengthFact = $"(=> (< (abs {intTerm}) 1000000000000000000000000000000000000000) (<= (str.len {rawExpr}) 40))";
+                    if (_statedFacts.Add(lengthFact))
+                    {
+                        AddAssertion(lengthFact, "FormatAxiom", $"{intRecv.Type.Name}.ToString length", site.Location);
+                    }
+                }
+
                 formatted = new SmtTypedTerm($"(str-val {rawExpr})", strType);
                 return true;
             }
@@ -122,7 +133,8 @@ internal sealed partial class CfgSsaLowerer
 
                 var decFmtSym = $"fmt_dec_{++_ssaCounter}";
                 _decls.Add($"(declare-const {decFmtSym} String)");
-                AddAssertion($"(> (str.len {decFmtSym}) 0)", "FormatAxiom", "decimal.ToString non-empty", loc);
+                // At most a sign, 29 digits and the point: "-7.9228162514264337593543950335" or "-0.0000000000000000000000000001", 31 chars (#272).
+                AddAssertion($"(and (> (str.len {decFmtSym}) 0) (<= (str.len {decFmtSym}) 31))", "FormatAxiom", "decimal.ToString length", loc);
                 result = new SmtTypedTerm($"(str-val {decFmtSym})", strType);
                 return true;
             }
@@ -143,7 +155,8 @@ internal sealed partial class CfgSsaLowerer
             var minLen = digits == 0 ? 1 : digits + 2;
             var decFn = EnsureFormatFunction($"ver-fmt-dec-{formatSpec}", "Real");
             var callTerm = $"({decFn} {recv.Term})";
-            EmitLengthConstraintIfOutsideQuantifier(callTerm, $"format_{formatSpec}", minLen, exact: false, loc);
+            // At most a sign, 29 integer digits, the point and the decimals (#272).
+            EmitLengthConstraintIfOutsideQuantifier(callTerm, $"format_{formatSpec}", minLen, exact: false, loc, maxLen: 31 + digits);
             result = new SmtTypedTerm($"(str-val {callTerm})", strType);
             return true;
         }
@@ -291,7 +304,8 @@ internal sealed partial class CfgSsaLowerer
 
                 var tsFn = EnsureFormatFunction($"ver-fmt-timespan-{fmt}", "Int");
                 var callTerm = $"({tsFn} {recv.Term})";
-                EmitLengthConstraintIfOutsideQuantifier(callTerm, $"TimeSpan.ToString(\"{fmt}\")", minLen, exact: false, loc);
+                // At most "-10675199.02:48:05.4775808", 26 chars (#272).
+                EmitLengthConstraintIfOutsideQuantifier(callTerm, $"TimeSpan.ToString(\"{fmt}\")", minLen, exact: false, loc, maxLen: 26);
                 result = new SmtTypedTerm($"(str-val {callTerm})", strType);
                 return true;
             }
@@ -310,7 +324,11 @@ internal sealed partial class CfgSsaLowerer
         return fnName;
     }
 
-    private void EmitLengthConstraintIfOutsideQuantifier(string strTerm, string desc, int len, bool exact, Location loc)
+    /// <summary>
+    /// The length of a formatted value: exactly <paramref name="len"/>, or at least <paramref name="len"/> and at most
+    /// <paramref name="maxLen"/>. The upper bound lets a concatenation with the text be proved within the longest string (#272).
+    /// </summary>
+    private void EmitLengthConstraintIfOutsideQuantifier(string strTerm, string desc, int len, bool exact, Location loc, int maxLen = 0)
     {
         if (_inQuantifierDepth > 0 || _inSpecQuantifierDepth > 0 || _assertionBinders.Count > 0)
         {
@@ -319,6 +337,11 @@ internal sealed partial class CfgSsaLowerer
 
         var op = exact ? "=" : ">=";
         var assertion = $"({op} (str.len {strTerm}) {len.ToString(CultureInfo.InvariantCulture)})";
+        if (!exact && maxLen > 0)
+        {
+            assertion = $"(and {assertion} (<= (str.len {strTerm}) {maxLen.ToString(CultureInfo.InvariantCulture)}))";
+        }
+
         if (_statedFacts.Add(assertion))
         {
             AddAssertion(assertion, "FormatAxiom", $"{desc} length constraint", loc);

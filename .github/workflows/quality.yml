@@ -197,6 +197,32 @@ jobs:
           sarif_file: artifacts/quality/devskim.sarif
           category: devskim
 
+  scaling:
+    name: scaling (verifier cost growth)
+    runs-on: ubuntu-latest
+    container:
+      image: mcr.microsoft.com/dotnet/sdk:11.0
+    timeout-minutes: 20
+    continue-on-error: true
+    env:
+      DOTNET_ROLL_FORWARD: Major
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Cache Z3
+        uses: actions/cache@v4
+        with:
+          path: ~/.verifiable/z3
+          key: z3-linux-${{ hashFiles('scripts/install-z3.sh') }}
+      - name: Install Z3 and tools
+        run: |
+          # The SDK image lacks unzip (Z3 archive) and python3 (the gate scripts' report helpers).
+          apt-get update && apt-get install -y --no-install-recommends unzip python3
+          bash scripts/install-z3.sh
+      - name: Scaling
+        run: build/quality/scaling.sh
+
   hotspots:
     name: hotspots (advisory, never blocks)
     runs-on: ubuntu-latest

@@ -137,6 +137,15 @@ public class BclDocsTests
 
     private static string ThrowText(string docId, BclThrow t)
     {
+        if (t.SizeLimit)
+        {
+            // #272: which of the two the runtime throws depends on the OS and the size (BclThrow.SizeLimit).
+            var limit = docId.Contains("Immutable", StringComparison.Ordinal)
+                ? "the result must hold at most `Array.MaxLength` (0x7FFFFFC7) items"
+                : "the result must be at most 0x3FFFFFDF chars, the longest string";
+            return $"`OutOfMemoryException` or `OverflowException`: {limit}";
+        }
+
         var name = t.ClrException.Substring(t.ClrException.LastIndexOf('.') + 1);
         var memberName = MemberName(docId);
         var what = (t.ClrException.Substring(t.ClrException.LastIndexOf('.') + 1), t.Obligation) switch

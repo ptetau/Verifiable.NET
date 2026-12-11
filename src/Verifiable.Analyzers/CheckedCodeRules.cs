@@ -129,10 +129,9 @@ internal static class CheckedCodeRules
 
     // The public key tokens of the assemblies of .NET and its Microsoft packages (ECMA, Microsoft, Microsoft (web),
     // netstandard, System.Private.CoreLib, Microsoft.Extensions).
-    private static readonly HashSet<string> FrameworkKeyTokens = new(StringComparer.Ordinal)
-    {
-        "b77a5c561934e089", "b03f5f7f11d50a3a", "31bf3856ad364e35", "cc7b13ffcd2ddd51", "7cec85d7bea7798e", "adb9793829ddae60",
-    };
+    private static readonly HashSet<string> FrameworkKeyTokens = new(
+        ["b77a5c561934e089", "b03f5f7f11d50a3a", "31bf3856ad364e35", "cc7b13ffcd2ddd51", "7cec85d7bea7798e", "adb9793829ddae60"],
+        StringComparer.Ordinal);
 
     /// <summary>
     /// Whether <paramref name="assembly"/> is part of .NET (or a Microsoft package): decided by its name and the public key

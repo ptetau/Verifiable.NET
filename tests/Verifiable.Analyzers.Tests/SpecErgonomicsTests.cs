@@ -295,7 +295,7 @@ public sealed class SpecErgonomicsTests
                 [return: NonDefault]
                 public static ImmutableArray<int> InsertAndFind([NonDefault] ImmutableArray<int> items, int index, int value)
                 {
-                    Spec.Requires(index >= 0 && index <= items.Length, "Insert index is valid.");
+                    Spec.Requires(index >= 0 && index <= items.Length && items.Length < 1000, "Insert index is valid and there is room.");
                     Spec.Ensures<ImmutableArray<int>>(
                         r => Spec.Exists(0, r.Length, i => r[i] == value),
                         "Inserted value exists at some valid index in the result.");
