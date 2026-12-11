@@ -732,6 +732,27 @@ internal static class CheckedCodeRules
         return true;
     }
 
+    /// <summary>
+    /// Whether the Verifiable generator writes the four relational operators (<c>&lt;</c>, <c>&lt;=</c>, <c>&gt;</c>,
+    /// <c>&gt;=</c>) for a <c>[TypeAlias]</c> or <c>[Refined]</c> type over <paramref name="underlying"/>
+    /// (<c>RefinedStructEmitter</c>). The analyzer recognises those operators of another assembly by this rule too (#305):
+    /// over any other type, an operator of that shape is the project's own.
+    /// </summary>
+    internal static bool GeneratedAliasHasRelationalOperators(ITypeSymbol underlying) =>
+        underlying.SpecialType is
+            SpecialType.System_Int32 or
+            SpecialType.System_Int64 or
+            SpecialType.System_UInt32 or
+            SpecialType.System_UInt64 or
+            SpecialType.System_Int16 or
+            SpecialType.System_UInt16 or
+            SpecialType.System_Byte or
+            SpecialType.System_SByte or
+            SpecialType.System_Decimal or
+            SpecialType.System_Single or
+            SpecialType.System_Double or
+            SpecialType.System_Char;
+
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IAssemblySymbol, ImmutableHashSet<string>> CompilerWrittenByAssembly = new();
 
     /// <summary>

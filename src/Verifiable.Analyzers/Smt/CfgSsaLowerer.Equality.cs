@@ -210,31 +210,82 @@ internal sealed partial class CfgSsaLowerer
     // The symbol predicates below are shared with StructuralModel, which owns them.
     private static bool IsUserDeclaredOperator(IMethodSymbol op) => StructuralModel.IsUserDeclaredOperator(op);
 
-    private static bool IsGeneratedConstrainedOperator(IMethodSymbol op)
+    /// <summary>
+    /// Whether <paramref name="op"/> is an operator the Verifiable generator wrote for a <c>[TypeAlias]</c> or
+    /// <c>[Refined]</c> type: its widening to the underlying type, or one of its relational operators. The lowerer models
+    /// those as the underlying value, without their bodies. In this compilation the operator's file decides (generator
+    /// output). From metadata, the operator must be one the generator writes for the type
+    /// (<see cref="IsGeneratedConstrainedMember"/>).
+    /// </summary>
+    private bool IsGeneratedConstrainedOperator(IMethodSymbol op)
     {
-        if (!VerifiableSymbolHelpers.IsConstrainedStruct(op.ContainingType))
+        if (!op.DeclaringSyntaxReferences.IsDefaultOrEmpty)
+        {
+            return IsGeneratedConstrainedMember(op);
+        }
+
+        if (!IsGeneratedConstrainedMember(op) || !SmtTypeSystem.TryGetConstrainedUnderlying(op.ContainingType, out var underlying))
         {
             return false;
         }
 
-        if (!op.DeclaringSyntaxReferences.IsDefaultOrEmpty)
+        if (op.MethodKind == MethodKind.Conversion)
         {
-            return op.DeclaringSyntaxReferences.Any(r => VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(r.SyntaxTree));
+            return op.Name == "op_Implicit" && op.Parameters.Length == 1 &&
+                   SymbolEqualityComparer.Default.Equals(op.Parameters[0].Type, op.ContainingType) &&
+                   SymbolEqualityComparer.Default.Equals(op.ReturnType, underlying);
         }
 
-        // Cross-assembly metadata has no syntax references; recognize the generator's own widening and comparison operators.
-        if (op.MethodKind == MethodKind.Conversion && op.Name == "op_Implicit" && op.Parameters.Length == 1 &&
-            SmtTypeSystem.TryGetConstrainedUnderlying(op.ContainingType, out var underlying) &&
-            SymbolEqualityComparer.Default.Equals(op.ReturnType, underlying))
-        {
-            return true;
-        }
-
-        return op.Name is "op_LessThan" or "op_LessThanOrEqual" or "op_GreaterThan" or "op_GreaterThanOrEqual" or "op_Equality" or "op_Inequality" &&
-               op.Parameters.Length == 2 &&
+        // == and != are never recognised this way. The compiler writes them for the record struct the generator
+        // completes, and the assembly records them as compiler-written (IsUserDeclared), so they do not get here.
+        return op.Name is "op_LessThan" or "op_LessThanOrEqual" or "op_GreaterThan" or "op_GreaterThanOrEqual" &&
+               Verifiable.Shared.CheckedCodeRules.GeneratedAliasHasRelationalOperators(underlying!) &&
+               op.ReturnType.SpecialType == SpecialType.System_Boolean && op.Parameters.Length == 2 &&
                SymbolEqualityComparer.Default.Equals(op.Parameters[0].Type, op.ContainingType) &&
                SymbolEqualityComparer.Default.Equals(op.Parameters[1].Type, op.ContainingType);
     }
+
+    /// <summary>
+    /// Whether <paramref name="member"/> of a <c>[TypeAlias]</c> or <c>[Refined]</c> type may be the Verifiable generator's
+    /// own, which the lowerer models by its meaning (<c>From</c> builds the value; the widening and the relational operators
+    /// read it) instead of by its body. A member the project wrote is lowered as the code it is.
+    /// <list type="bullet">
+    /// <item>In this compilation: it is declared in the generator's output.</item>
+    /// <item>From metadata, which has no file to tell generated code by (#305): it carries the generator's
+    /// <c>[PureAxiom]</c>, and the type's assembly records the type as checked (its <c>T:</c> entry). <c>Checked</c> entries
+    /// count only in a checked build (<c>CheckedBuild</c>,
+    /// <see cref="CrossAssemblyContractCache.IsRecordedChecked(Compilation, INamedTypeSymbol)"/>). That build ran the
+    /// generators, and they fail it (<c>VER201</c>, <c>VER202</c>) on any <c>[TypeAlias]</c> or <c>[Refined]</c> type they
+    /// cannot complete. Lowering those errors withholds the <c>CheckedBuild</c> entry. C# allows one member of a given
+    /// signature, so a member with the signature the generator writes is the generator's. The caller checks that
+    /// signature.</item>
+    /// </list>
+    /// An assembly built without Verifiable's generators can declare a <c>[TypeAlias]</c> type with a hand-written
+    /// <c>implicit operator int(Fake f) =&gt; 100 / f.Value</c>. Modelling that as <c>f.Value</c> would trust code nobody
+    /// checked (#250). It is lowered as a call instead, and refused unless it is checked (<c>RequireCheckedCode</c>).
+    /// </summary>
+    private bool IsGeneratedConstrainedMember(IMethodSymbol member)
+    {
+        if (member.ContainingType is not { } type || !VerifiableSymbolHelpers.IsConstrainedStruct(type))
+        {
+            return false;
+        }
+
+        if (!member.DeclaringSyntaxReferences.IsDefaultOrEmpty)
+        {
+            return member.DeclaringSyntaxReferences.All(r => VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(r.SyntaxTree));
+        }
+
+        return VerifiableSymbolHelpers.HasAttribute(member, VerifiableSymbolHelpers.PureAxiomAttr) &&
+               CrossAssemblyContractCache.IsRecordedChecked(_compilation, type);
+    }
+
+    /// <summary>The generator's <c>From(underlying)</c> of <paramref name="type"/> (<see cref="IsGeneratedConstrainedMember"/>).</summary>
+    private bool IsGeneratedFrom(IMethodSymbol method, INamedTypeSymbol type, ITypeSymbol underlying) =>
+        method is { IsStatic: true, Parameters.Length: 1 } &&
+        SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, underlying) &&
+        SymbolEqualityComparer.Default.Equals(method.ReturnType, type) &&
+        IsGeneratedConstrainedMember(method);
 
     private bool TryLowerUserOperator(
         IMethodSymbol? op,

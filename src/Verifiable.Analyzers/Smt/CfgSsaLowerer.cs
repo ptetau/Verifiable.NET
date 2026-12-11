@@ -4550,7 +4550,10 @@ internal sealed partial class CfgSsaLowerer
         // 1. Constrained [TypeAlias<T>] / [Refined<T>]: From(value) and IsValid(value)
         if (containing is not null && SmtTypeSystem.TryGetConstrainedUnderlying(containing, out var underlying))
         {
-            if (method.Name == "From" && argValues.Count == 1 && _types.TryGetComposite(containing, out var refComp))
+            // Only the generator's From(underlying) builds the value directly; a From the project wrote is lowered as the
+            // code it is (#305).
+            if (method.Name == "From" && argValues.Count == 1 && IsGeneratedFrom(method, containing, underlying!) &&
+                _types.TryGetComposite(containing, out var refComp))
             {
                 var arg = _translator.ConvertTo(argValues[0], underlying!);
                 if (!_expandingCalls.Add(method.OriginalDefinition))
