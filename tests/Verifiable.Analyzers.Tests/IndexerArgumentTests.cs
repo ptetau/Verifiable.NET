@@ -39,7 +39,7 @@ public class IndexerArgumentTests
             {
             {{app}}
             }
-            """, extraReferences: null, buildProperties: null, extraGenerators: null, [new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer()]);
+            """, extraReferences: null, buildProperties: null, extraGenerators: null, new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer());
 
     private static string Show(ImmutableArray<Diagnostic> diags) =>
         string.Join('\n', diags.Where(d => d.Id.StartsWith("VER", StringComparison.Ordinal) || string.Equals(d.Id, "AD0001", StringComparison.Ordinal))
