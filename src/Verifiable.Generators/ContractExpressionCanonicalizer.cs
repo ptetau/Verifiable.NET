@@ -348,6 +348,18 @@ internal sealed class ContractExpressionCanonicalizer : CSharpSyntaxRewriter
         return base.VisitAliasQualifiedName(node);
     }
 
+    // The name after `?.` (`s?.Length`) is a member of the value tested for null, whatever is in scope: it stays as written
+    // (a member of this type of the same name is not meant), once it is known to be accessible.
+    public override SyntaxNode? VisitMemberBindingExpression(MemberBindingExpressionSyntax node)
+    {
+        if (_model.GetSymbolInfo(node).Symbol is { } symbol and not ITypeSymbol && !IsSymbolAccessible(symbol))
+        {
+            Refuse(Inaccessible(symbol));
+        }
+
+        return node;
+    }
+
     public override SyntaxNode? VisitIdentifierName(IdentifierNameSyntax node)
     {
         var symbol = _model.GetSymbolInfo(node).Symbol;

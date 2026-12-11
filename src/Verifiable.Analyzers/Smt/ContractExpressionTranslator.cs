@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Linq;
 using System.Numerics;
@@ -363,6 +364,66 @@ internal sealed class ContractExpressionTranslator
         return term;
     }
 
+    /// <summary>
+    /// <paramref name="target"/>, but with each part (a type argument, a tuple element, an array's element, at any depth)
+    /// that <paramref name="source"/> does not say is not null taken as <paramref name="source"/> has it. A value converted
+    /// to a type that differs only in the annotations of its parts (an <c>ImmutableList&lt;Square&gt;</c> from code where
+    /// annotations are off, or an <c>ImmutableList&lt;Square?&gt;</c> under <c>!</c>, stored in an
+    /// <c>ImmutableList&lt;Square&gt;</c>) still holds its parts as they are, and the type of a term is what the rules
+    /// assumed of its parts come from (#268): so a part is not null by its type only where the type it was made with says
+    /// so. Where it goes to a member, a parameter or a return, the goals of <c>CheckNestedNonNull</c> prove each such part.
+    /// </summary>
+    public ITypeSymbol PartsAsKnown(ITypeSymbol source, ITypeSymbol target, int depth = 0)
+    {
+        if (depth > 8 || SymbolEqualityComparer.IncludeNullability.Equals(source, target))
+        {
+            return target;
+        }
+
+        switch (source, target)
+        {
+            case (IArrayTypeSymbol sourceArray, IArrayTypeSymbol targetArray):
+                var element = PartAsKnown(sourceArray.ElementType, targetArray.ElementType, depth);
+                return ReferenceEquals(element, targetArray.ElementType)
+                    ? target
+                    : _compilation.CreateArrayTypeSymbol(element, targetArray.Rank, element.NullableAnnotation).WithNullableAnnotation(target.NullableAnnotation);
+            case (INamedTypeSymbol { IsTupleType: true } sourceTuple, INamedTypeSymbol { IsTupleType: true } targetTuple)
+                when sourceTuple.TupleElements.Length == targetTuple.TupleElements.Length:
+                var elements = targetTuple.TupleElements.Select((e, i) => PartAsKnown(sourceTuple.TupleElements[i].Type, e.Type, depth)).ToImmutableArray();
+                if (elements.Select((e, i) => ReferenceEquals(e, targetTuple.TupleElements[i].Type)).All(same => same))
+                {
+                    return target;
+                }
+
+                return _compilation.CreateTupleTypeSymbol(
+                    elements,
+                    targetTuple.TupleElements.Select(e => e.IsExplicitlyNamedTupleElement ? e.Name : null).ToImmutableArray(),
+                    elementNullableAnnotations: elements.Select(e => e.NullableAnnotation).ToImmutableArray()).WithNullableAnnotation(target.NullableAnnotation);
+            case (INamedTypeSymbol { TypeArguments.Length: > 0, ContainingType: null } sourceNamed, INamedTypeSymbol { TypeArguments.Length: > 0, ContainingType: null } targetNamed)
+                when sourceNamed.TypeArguments.Length == targetNamed.TypeArguments.Length &&
+                     SymbolEqualityComparer.Default.Equals(sourceNamed.OriginalDefinition, targetNamed.OriginalDefinition):
+                var arguments = targetNamed.TypeArguments.Select((a, i) => PartAsKnown(sourceNamed.TypeArguments[i], a, depth)).ToImmutableArray();
+                if (arguments.Select((a, i) => ReferenceEquals(a, targetNamed.TypeArguments[i])).All(same => same))
+                {
+                    return target;
+                }
+
+                return targetNamed.OriginalDefinition.Construct(arguments, arguments.Select(a => a.NullableAnnotation).ToImmutableArray())
+                    .WithNullableAnnotation(target.NullableAnnotation);
+            default:
+                return target;
+        }
+    }
+
+    /// <summary>A part of <see cref="PartsAsKnown"/>: the target's, unless the target says it is not null and the source does not.</summary>
+    private ITypeSymbol PartAsKnown(ITypeSymbol source, ITypeSymbol target, int depth)
+    {
+        var inner = PartsAsKnown(source, target, depth + 1);
+        return !inner.IsValueType && inner.NullableAnnotation == NullableAnnotation.NotAnnotated && source.NullableAnnotation != NullableAnnotation.NotAnnotated
+            ? inner.WithNullableAnnotation(source.NullableAnnotation)
+            : inner;
+    }
+
     public SmtTypedTerm ConvertTo(SmtTypedTerm value, ITypeSymbol targetType)
     {
         // A span or a memory is converted only from a string (to ReadOnlySpan<char>: a null string gives the empty span) or as itself (#203).
@@ -383,7 +444,7 @@ internal sealed class ContractExpressionTranslator
         var dstSort = _types.GetSort(targetType);
         if (srcSort == dstSort)
         {
-            return new SmtTypedTerm(value.Term, targetType);
+            return new SmtTypedTerm(value.Term, PartsAsKnown(value.Type, targetType, 0));
         }
 
         // A class seen as one of its base classes (#243): null stays null, and an object keeps the base class's fields.

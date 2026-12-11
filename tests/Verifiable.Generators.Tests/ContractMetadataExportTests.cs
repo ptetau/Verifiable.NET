@@ -487,4 +487,33 @@ public class ContractMetadataExportTests
         Assert.NotEmpty(add);
         Assert.All(add, l => Assert.DoesNotContain("Arithmetic", l));
     }
+
+    [Fact]
+    public void ConditionalMemberAccess_IsExported_WithoutCrashing()
+    {
+        // The name after `?.` is a member of the value tested for null. It used to be rewritten as a member of `this`
+        // (a `MemberAccessExpressionSyntax` where only a name fits) when the body was exported, and the generator threw
+        // (CS8785).
+        var (metadata, diags) = Run("""
+            using Verifiable.Contracts;
+
+            namespace Lib;
+
+            [Verifiable]
+            public static class Api
+            {
+                public static int F(string? s)
+                {
+                    Spec.Ensures<int>(r => r >= -1, "At least -1.");
+                    return s?.Length ?? -1;
+                }
+
+                public static bool G(string? s) => s?.Length > 0;
+            }
+            """);
+
+        Assert.DoesNotContain(diags, d => string.Equals(d.Id, "CS8785", StringComparison.Ordinal));
+        Assert.Contains("(\"M:Lib.Api.F(System.String)\", \"Body\", \"s?.Length ?? -1\"", metadata);
+        Assert.Contains("(\"M:Lib.Api.G(System.String)\", \"Body\", \"s?.Length > 0\"", metadata);
+    }
 }

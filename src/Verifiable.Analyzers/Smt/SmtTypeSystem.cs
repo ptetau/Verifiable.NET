@@ -259,7 +259,7 @@ internal sealed class SmtTypeSystem
                 {
                     if (_substitutions[i].TryGetValue(tp, out var argument))
                     {
-                        return argument;
+                        return AsAnnotatedAt(tp, argument);
                     }
                 }
                 // A contract stub of another assembly declares the type parameters of the member it stands for, in their
@@ -277,7 +277,7 @@ internal sealed class SmtTypeSystem
                     {
                         if (_substitutions[i].TryGetValue(inScope[tp.Ordinal], out var memberArgument))
                         {
-                            return memberArgument;
+                            return AsAnnotatedAt(tp, memberArgument);
                         }
                     }
                     return type;
@@ -290,7 +290,7 @@ internal sealed class SmtTypeSystem
                         {
                             if (pair.Key.Name == tp.Name)
                             {
-                                return pair.Value;
+                                return AsAnnotatedAt(tp, pair.Value);
                             }
                         }
                     }
@@ -312,6 +312,16 @@ internal sealed class SmtTypeSystem
                 return type;
         }
     }
+
+    /// <summary>
+    /// The type argument <paramref name="argument"/> as it is where the type parameter <paramref name="use"/> stands: a
+    /// <c>T?</c> may be null whatever <c>T</c> is (#268). A value type's annotation is its type (<c>int?</c> is
+    /// <c>Nullable&lt;int&gt;</c>), so it is kept.
+    /// </summary>
+    private static ITypeSymbol AsAnnotatedAt(ITypeParameterSymbol use, ITypeSymbol argument) =>
+        use.NullableAnnotation == NullableAnnotation.Annotated && !argument.IsValueType && argument.NullableAnnotation == NullableAnnotation.NotAnnotated
+            ? argument.WithNullableAnnotation(NullableAnnotation.Annotated)
+            : argument;
 
     /// <summary>True when <paramref name="type"/> is or contains a type parameter.</summary>
     public static bool MentionsTypeParameter(ITypeSymbol type) => type switch
@@ -725,8 +735,55 @@ internal sealed class SmtTypeSystem
     {
         type = Resolve(type);
         var sort = GetSort(type);
-        return _compositesBySort.TryGetValue(sort, out info);
+        if (!_compositesBySort.TryGetValue(sort, out info))
+        {
+            return false;
+        }
+
+        info = WithFieldTypesAsUsed(type, info);
+        return true;
     }
+
+    /// <summary>The composites as used, by type with its nullable annotations (<see cref="WithFieldTypesAsUsed"/>).</summary>
+    private readonly Dictionary<ITypeSymbol, SmtCompositeInfo> _compositesAsUsed = [with(SymbolEqualityComparer.IncludeNullability)];
+
+    /// <summary>
+    /// <paramref name="info"/> with the type of each field as <paramref name="type"/> has it. A sort is shared by every
+    /// construction of a type whatever its nullable annotations (<c>Box&lt;Square&gt;</c>, <c>Box&lt;Square?&gt;</c>, and
+    /// <c>Box&lt;Square&gt;</c> from code where annotations are off, whose <c>Square</c> says nothing of null), and the
+    /// rules assumed of a value come from these types: a field is assumed not null only where its own type, in the type
+    /// of the value it is read from, says so (#268). The annotations of an element, a key or a value of a collection are
+    /// those of the collection's type the same way (<see cref="TypeArgumentAsUsed"/>).
+    /// </summary>
+    private SmtCompositeInfo WithFieldTypesAsUsed(ITypeSymbol type, SmtCompositeInfo info)
+    {
+        if (type is not INamedTypeSymbol named || SymbolEqualityComparer.IncludeNullability.Equals(named, info.Symbol))
+        {
+            return info;
+        }
+
+        if (_compositesAsUsed.TryGetValue(named, out var cached))
+        {
+            return cached;
+        }
+
+        var fields = ExtractStoredFields(named, info.SortName);
+        var asUsed = info;
+        if (fields.Count == info.Fields.Count && fields.Select(f => f.AccessorName).SequenceEqual(info.Fields.Select(f => f.AccessorName), StringComparer.Ordinal))
+        {
+            asUsed = info with { Fields = info.Fields.Select((f, i) => f with { Type = fields[i].Type }).ToList() };
+        }
+
+        _compositesAsUsed[named] = asUsed;
+        return asUsed;
+    }
+
+    /// <summary>
+    /// The type argument <paramref name="index"/> of a collection's <paramref name="type"/>, with the annotation it has
+    /// there, not that of the construction the sort was first made for (<see cref="WithFieldTypesAsUsed"/>).
+    /// </summary>
+    private static ITypeSymbol TypeArgumentAsUsed(ITypeSymbol type, int index, ITypeSymbol registered) =>
+        type is INamedTypeSymbol { TypeArguments.Length: > 0 } named && index < named.TypeArguments.Length ? named.TypeArguments[index] : registered;
 
     public bool TryGetCompositeBySort(string sortName, out SmtCompositeInfo? info) =>
         _compositesBySort.TryGetValue(sortName, out info);
@@ -766,8 +823,8 @@ internal sealed class SmtTypeSystem
         {
             sortName = entry.SortName;
             id = int.Parse(sortName.Substring("Map_".Length));
-            keyType = entry.KeyType;
-            valType = entry.ValType;
+            keyType = TypeArgumentAsUsed(type, 0, entry.KeyType);
+            valType = TypeArgumentAsUsed(type, 1, entry.ValType);
             return true;
         }
 
@@ -804,7 +861,7 @@ internal sealed class SmtTypeSystem
         {
             sortName = entry.SortName;
             id = int.Parse(sortName.Substring("Seq_".Length));
-            elemType = entry.ElemType;
+            elemType = TypeArgumentAsUsed(type, 0, entry.ElemType);
             isImmutableArray = entry.IsImmutableArray;
             return true;
         }
@@ -824,7 +881,7 @@ internal sealed class SmtTypeSystem
         {
             sortName = entry.SortName;
             id = int.Parse(sortName.Substring("Set_".Length));
-            elemType = entry.ElemType;
+            elemType = TypeArgumentAsUsed(type, 0, entry.ElemType);
             return true;
         }
 
@@ -843,7 +900,7 @@ internal sealed class SmtTypeSystem
         {
             sortName = entry.SortName;
             id = int.Parse(sortName.Substring("Sq_".Length));
-            elemType = entry.ElemType;
+            elemType = TypeArgumentAsUsed(type, 0, entry.ElemType);
             isQueue = entry.IsQueue;
             return true;
         }

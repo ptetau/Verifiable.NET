@@ -306,7 +306,7 @@ internal sealed partial class CfgSsaLowerer
         if (!query.HasFilter)
         {
             var items = $"(lambda (({k} Int)) {_translator.ConvertTo(query.ElementAt(k), elemType!).Term})";
-            return BindSsaValue("query", new SmtTypedTerm(_types.BuildSequenceTerm(seqSort, items, query.CountTerm, isImmArr, identity: identity), resultType));
+            return KnowElements(query, BindSsaValue("query", new SmtTypedTerm(_types.BuildSequenceTerm(seqSort, items, query.CountTerm, isImmArr, identity: identity), resultType)));
         }
 
         if (_inQuantifierDepth > 0 || _inSpecQuantifierDepth > 0 || _assertionBinders.Count > 0)
@@ -339,6 +339,20 @@ internal sealed partial class CfgSsaLowerer
             "CollectionAxiom", "every item of a filtered query comes from its source", loc);
         AddAssertion($"(forall (({i} Int)) (=> {Match(i)} (exists (({k} Int)) (and (>= {k} 0) (< {k} {cnt}) (= (select {arr} {k}) {Item(i)})))))",
             "CollectionAxiom", "every item that passes the filter is in the result", loc);
-        return BindSsaValue("query", new SmtTypedTerm(_types.BuildSequenceTerm(seqSort, arr, cnt, isImmArr, identity: identity), resultType));
+        return KnowElements(query, BindSsaValue("query", new SmtTypedTerm(_types.BuildSequenceTerm(seqSort, arr, cnt, isImmArr, identity: identity), resultType)));
+    }
+
+    /// <summary>
+    /// <paramref name="made"/>, the sequence <paramref name="query"/> made, whose items keep what is known of the query's
+    /// (<see cref="SequencePipeline.KnownElemType"/>): an item read from it has that fact (<see cref="EmitElementAssumptionsIfTrusted"/>).
+    /// </summary>
+    private SmtTypedTerm KnowElements(SequencePipeline query, SmtTypedTerm made)
+    {
+        if (query.KnownElemType is { } known)
+        {
+            _knownElementContainers[made.Term] = known;
+        }
+
+        return made;
     }
 }

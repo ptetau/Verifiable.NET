@@ -431,8 +431,10 @@ internal sealed partial class CfgSsaLowerer
             }
         }
 
+        CheckTypeNotNullable(_method.ReturnType, 0);
         foreach (var p in _method.Parameters)
         {
+            CheckTypeNotNullable(p.Type, 0);
             var sort = _types.GetSort(p.Type);
             var smtName = "p_" + SmtTypeSystem.SymbolPart(p.Name);
             _decls.Add($"(declare-const {smtName} {sort})");
@@ -441,7 +443,7 @@ internal sealed partial class CfgSsaLowerer
             entryEnv.Vars[p] = pTerm;
             _entryParamVars[p] = pTerm;
             var pLoc = p.Locations.FirstOrDefault() ?? methodLoc;
-            EmitTypeAssumptions(pTerm, pLoc);
+            EmitParameterAssumptions(p, pTerm, pLoc);
             AssumeStringReadInFits(pTerm, "true", pLoc);
             if (!_nonDefaultImmutableArrays &&
                 VerifiableSymbolHelpers.IsNonDefaultParameter(p, globalNonDefault: false) &&
@@ -1026,6 +1028,7 @@ internal sealed partial class CfgSsaLowerer
             // assumed of it.
             var carried = sym is IParameterSymbol || preEnv.Vars.ContainsKey(sym);
             if (carried && HasValidityRule(type)) ruleChecked.Add(sym);
+            AssumeCollectionStaysNonNull(header, sym, smtVar, preEnv, headerLoc);
             if (!carried) _withoutTypeRules++;
             // A local the loop assigns may hold null whatever its declared type says (`x = y!`), so non-null is not assumed
             // here. A non-nullable class or record local is non-null at the header when it is on entry and after each
@@ -1042,8 +1045,7 @@ internal sealed partial class CfgSsaLowerer
                 if (!carried) _withoutTypeRules--;
             }
             if (preEnv.Vars.TryGetValue(sym, out var preValue) &&
-                (IsAnnotatedNonNullReference(type) ||
-                 (_knownNonNullTerms.Contains(preValue.Term) && IsVarDeclaredLocal(sym))))
+                (IsAnnotatedNonNullReference(type) || HoldsNewObjectOnEntry(sym, preValue)))
             {
                 nonNullLoopVars.Add(sym);
                 CheckStaysNonNull(sym, preValue, preGamma, headerLoc, "LoopInvariantEntry", "on entry");
@@ -1293,6 +1295,10 @@ internal sealed partial class CfgSsaLowerer
     private readonly Dictionary<BasicBlock, List<ISymbol>> _nonNullLoopVars = new();
 
     /// <summary>A local declared with <c>var</c>: C# gives it a nullable type whatever it holds.</summary>
+    /// <summary>A <see langword="var"/> local of a class or record type that holds a value known not to be null when the loop begins.</summary>
+    private bool HoldsNewObjectOnEntry(ISymbol sym, SmtTypedTerm onEntry) =>
+        _knownNonNullTerms.Contains(onEntry.Term) && IsVarDeclaredLocal(sym) && _types.TryGetNullTerm(onEntry.Type, out _);
+
     private static bool IsVarDeclaredLocal(ISymbol sym) =>
         sym is ILocalSymbol local && local.DeclaringSyntaxReferences.Any(r =>
             r.GetSyntax() is VariableDeclaratorSyntax { Parent: VariableDeclarationSyntax { Type.IsVar: true } });
@@ -1326,6 +1332,8 @@ internal sealed partial class CfgSsaLowerer
                         CheckStaysNonNull(sym, next, edgeGamma, header.BranchValue?.Syntax.GetLocation() ?? Location.None, "LoopInvariantStep", "preservation");
                 }
             }
+
+            CheckCollectionStaysNonNull(header, env, edgeGamma, header.BranchValue?.Syntax.GetLocation() ?? Location.None);
 
             if (_loopCarriedRuleVars.TryGetValue(header, out var carriedVars))
             {
@@ -1727,16 +1735,8 @@ internal sealed partial class CfgSsaLowerer
     /// <summary>The goal of <see cref="VerifyNonNullExit"/> for the returned value <paramref name="retTerm"/>.</summary>
     private void VerifyNonNullReturn(SmtTypedTerm retTerm, string gamma, Location loc)
     {
-        string nullTerm;
-        if (IsAnnotatedNonNullReference(_method.ReturnType) && _types.TryGetNullTerm(retTerm.Type, out var retNull))
-        {
-            nullTerm = retNull;
-        }
-        else if (IsUnmodelledNonNullReference(_method.ReturnType) && MayGiveNull(loc))
-        {
-            nullTerm = GetOrDeclareNullRefTerm(retTerm.Type);
-        }
-        else
+        CheckNestedNonNullReturn(retTerm, gamma, loc);
+        if (NonNullGoal(retTerm, _method.ReturnType, () => MayGiveNull(loc)) is not { } goal)
         {
             return;
         }
@@ -1746,7 +1746,7 @@ internal sealed partial class CfgSsaLowerer
             $"non-null return of '{_method.Name}'",
             loc,
             gamma,
-            $"(not (= {retTerm.Term} {nullTerm}))",
+            goal,
             $"The return type '{_method.ReturnType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}' is not nullable, and every caller relies on that. Return a value that is not null on every path, or make the return type nullable.",
             resultSmtTerm: retTerm.Term);
     }
@@ -1756,47 +1756,48 @@ internal sealed partial class CfgSsaLowerer
     {
         var name = $"non-null {(parameter.RefKind == RefKind.Out ? "out" : "ref")} parameter '{parameter.Name}' of '{_method.Name}'";
         var message = $"The type of '{parameter.Name}' is not nullable, and every caller relies on that. Set it to a value that is not null on every path, or make its type nullable.";
-        if (IsUnmodelledNonNullReference(parameter.Type) && env.Vars.TryGetValue(parameter, out var collection) && MethodMayGiveNull())
+        if (env.Vars.TryGetValue(parameter, out var value) && NonNullGoal(value, parameter.Type, MethodMayGiveNull) is { } goal)
         {
-            AddObligation("Postcondition", name, loc, gamma, $"(not (= {collection.Term} {GetOrDeclareNullRefTerm(collection.Type)}))", message);
-        }
-
-        if (IsAnnotatedNonNullReference(parameter.Type) && env.Vars.TryGetValue(parameter, out var value) && _types.TryGetNullTerm(value.Type, out var outNull))
-        {
-            AddObligation("Postcondition", name, loc, gamma, $"(not (= {value.Term} {outNull}))", message);
+            AddObligation("Postcondition", name, loc, gamma, goal, message);
         }
     }
 
     /// <summary>
-    /// A non-nullable reference type with no null case of its own in the model (a collection, an array; not a string,
-    /// whose null callers check): its null is an unconstrained constant (<see cref="GetOrDeclareNullRefTerm"/>), which
-    /// a value built in the method (an empty list) could be taken to equal. So the goal that such a value is not null
-    /// is set only where the code can give null (<see cref="MayGiveNull"/>), as C#'s own null-state analysis decides.
+    /// Whether the returned expression (or argument, or stored value: #268) at <paramref name="loc"/> can be null although
+    /// its type says it is not: C#'s null-state analysis says it may be null (a warning only), or a value that analysis
+    /// was told is not null can be its value (#250, <see cref="CarriesNull"/>).
     /// </summary>
-    private static bool IsUnmodelledNonNullReference(ITypeSymbol type) =>
-        type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.NotAnnotated &&
-        type.SpecialType != SpecialType.System_String && type is not ITypeParameterSymbol;
-
-    /// <summary>
-    /// Whether the returned expression at <paramref name="loc"/> can be null although its type says it is not: C#'s
-    /// null-state analysis says it may be null (a warning only), or it silences that analysis (<c>!</c>) or holds a
-    /// <see langword="null"/> or <see langword="default"/> (#250).
-    /// </summary>
-    private bool MayGiveNull(Location loc)
+    private bool MayGiveNull(Location loc, SemanticModel? model = null)
     {
-        if (loc.SourceTree is not { } tree || !_compilation.ContainsSyntaxTree(tree))
+        // Code of another compilation (a member of another assembly lowered from its source) is read with that
+        // compilation's model, when the operation came with one; without a model nothing can be ruled out.
+        if (loc.SourceTree is not { } tree ||
+            !(_compilation.ContainsSyntaxTree(tree) || model is not null && model.SyntaxTree == tree))
         {
             return true;
         }
 
         var node = tree.GetRoot().FindNode(loc.SourceSpan, getInnermostNodeForTie: true);
-        if (node.DescendantNodesAndSelf().Any(IsNullSource))
+        // The operation of `x!` is that of `x`: the `!` around it is what silenced the analysis.
+        while (node.Parent is { } around && (around.IsKind(SyntaxKind.SuppressNullableWarningExpression) || around is ParenthesizedExpressionSyntax))
+        {
+            node = around;
+        }
+
+        node = node switch
+        {
+            ReturnStatementSyntax { Expression: { } returned } => returned,
+            ArrowExpressionClauseSyntax arrow => arrow.Expression,
+            ArgumentSyntax argument => argument.Expression,
+            _ => node,
+        };
+        model = model is not null && model.SyntaxTree == tree ? model : SemanticModelOf(tree);
+        if (CarriesNull(node, model))
         {
             return true;
         }
 
-        return node is ExpressionSyntax expression &&
-               _compilation.GetSemanticModel(tree).GetTypeInfo(expression).Nullability.FlowState == NullableFlowState.MaybeNull;
+        return node is ExpressionSyntax expression && (AnalysisSaysMayBeNull(expression, model) || IsOblivious(expression, model));
     }
 
     /// <summary>Whether the method's code holds anything that can give null where a type says it cannot (<see cref="MayGiveNull"/>), for its <see langword="out"/> and <see langword="ref"/> parameters.</summary>
@@ -2046,7 +2047,10 @@ internal sealed partial class CfgSsaLowerer
         bool emitObligations = true,
         int inlineDepth = 0)
     {
-        var result = LowerExpressionCore(op, gamma, env, emitObligations, inlineDepth);
+        var result = LowerTrackedExpression(op, gamma, env, emitObligations, inlineDepth);
+        CheckNonNullHandOff(op, result, gamma, emitObligations);
+        CheckCastKeepsParts(op, result, gamma, emitObligations);
+        CheckTypeArgumentsNotNullable(op);
 
         // A value read from outside the method's own arithmetic is a real C# value of its type. The Math intrinsics
         // are arithmetic of the method itself (`Math.Abs(int.MinValue)` is out of range, and throws), so their
@@ -2476,6 +2480,11 @@ internal sealed partial class CfgSsaLowerer
         }
     }
 
+    /// <summary>Whether <see cref="NullTest"/> has a null of its own for a value of <paramref name="type"/>.</summary>
+    private bool HasModelledNull(ITypeSymbol type) =>
+        type.SpecialType == SpecialType.System_String || _types.TryGetNullableInfo(type, out _, out _, out _) ||
+        _types.TryGetNullTerm(type, out _) || TryGetCollectionCount(type, out _);
+
     private string NullTest(SmtTypedTerm value)
     {
         if (value.Type is ITypeParameterSymbol typeParameter)
@@ -2486,6 +2495,9 @@ internal sealed partial class CfgSsaLowerer
             return $"(= {value.Term} str-null)";
         if (_types.TryGetNullTerm(value.Type, out var nullTerm))
             return $"(= {value.Term} {nullTerm})";
+        // An immutable collection's null is modelled too (#268: its count is -1).
+        if (TryGetCollectionCount(value.Type, out _))
+            return $"(= {value.Term} {GetOrDeclareNullRefTerm(value.Type)})";
         throw new ContractLoweringException($"No SMT null representation for '{value.Type}'.");
     }
 
@@ -2768,6 +2780,8 @@ internal sealed partial class CfgSsaLowerer
     /// <summary>A conversion of a lowered operand that is not folded, user-defined or of a null literal.</summary>
     private SmtTypedTerm LowerConversionTail(IConversionOperation conv, SmtTypedTerm inner, ITypeSymbol target, bool inCoalesce, string gamma, bool emitObligations)
     {
+        if (TryLowerTypeParameterUpcast(conv, inner, target, out var upcast))
+            return upcast;
         var convChecked = IsConversionChecked(conv, _compilation);
         if (TryLowerBclConversion(conv, inner, target, convChecked, inCoalesce && conv.IsImplicit, gamma, emitObligations, out var bclConverted))
             return bclConverted;
@@ -3038,6 +3052,23 @@ internal sealed partial class CfgSsaLowerer
         EmitSafetyObligation("Overflow", $"Checked arithmetic overflow check ({kind})", loc, gamma, goal);
     }
 
+    /// <summary>Whether a constant pattern matches the subject: its own null for <c>is null</c>, a float's or an equality test otherwise.</summary>
+    private SmtTypedTerm LowerConstantPatternMatch(IConstantPatternOperation cp, SmtTypedTerm subject, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
+    {
+        var boolType = _compilation.GetSpecialType(SpecialType.System_Boolean);
+        if (cp.Value.ConstantValue is { HasValue: true, Value: null } && HasModelledNull(subject.Type))
+        {
+            // `x is null`: the subject's own null, not the null literal's (which reads as a string's).
+            return new SmtTypedTerm(NullTest(subject), boolType);
+        }
+
+        var val = LowerExpression(cp.Value, gamma, env, emitObligations, inlineDepth);
+        if (FloatConstantPattern(subject, val, cp.Value) is { } floatMatch)
+            return new SmtTypedTerm(floatMatch, boolType);
+        var (l, r, _) = _translator.UnifyForComparison(subject, val);
+        return new SmtTypedTerm($"(= {l} {r})", boolType);
+    }
+
     private SmtTypedTerm LowerPatternOp(
         SmtTypedTerm subject,
         IPatternOperation pattern,
@@ -3059,11 +3090,7 @@ internal sealed partial class CfgSsaLowerer
                     throw new ContractLoweringException(
                         $"Unsupported pattern '{cp.Syntax}' on a value of the type parameter '{openInput.Name}': whether it matches depends on the type argument, which is not known here.");
                 }
-                var val = LowerExpression(cp.Value, gamma, env, emitObligations, inlineDepth);
-                if (FloatConstantPattern(subject, val, cp.Value) is { } floatMatch)
-                    return new SmtTypedTerm(floatMatch, boolType);
-                var (l, r, _) = _translator.UnifyForComparison(subject, val);
-                return new SmtTypedTerm($"(= {l} {r})", boolType);
+                return LowerConstantPatternMatch(cp, subject, gamma, env, emitObligations, inlineDepth);
 
             case INegatedPatternOperation np:
                 var innerNeg = LowerPatternOp(subject, np.Pattern, gamma, env, emitObligations, inlineDepth);
@@ -3140,18 +3167,54 @@ internal sealed partial class CfgSsaLowerer
             }
             else if (SymbolEqualityComparer.Default.Equals(matched, subject.Type))
             {
-                if (_types.TryGetNullTerm(subject.Type, out var subjectNull))
-                    return $"(not (= {subject.Term} {subjectNull}))";
-                if (subject.Type.IsReferenceType && subject.Type.NullableAnnotation == NullableAnnotation.Annotated)
-                {
-                    throw new ContractLoweringException($"Type pattern '{pattern.Syntax}' on possibly-null '{subject.Type.Name}' is not modeled; check for null first.");
-                }
-                // A value type, or a non-nullable modelled reference type.
-                return "true";
+                return SameTypeTestResult(subject, pattern);
             }
         }
 
         throw new ContractLoweringException($"Unsupported type pattern '{pattern.Syntax}' in specification or body.");
+    }
+
+    /// <summary>The test that a value of the matched type itself (a type pattern of the subject's own type) is not null; a value type always matches.</summary>
+    private string SameTypeTestResult(SmtTypedTerm subject, IOperation pattern)
+    {
+        if (_types.TryGetNullTerm(subject.Type, out var subjectNull))
+            return $"(not (= {subject.Term} {subjectNull}))";
+        // An immutable collection may be null whatever its annotation says (`ImmutableList<int> a = null!`, #268).
+        if (TryGetCollectionCount(subject.Type, out _))
+            return $"(not (= {subject.Term} {GetOrDeclareNullRefTerm(subject.Type)}))";
+        // Another reference type has no modelled null, so whether it matches is not known, whatever its annotation
+        // says (#268: what code without annotations gives may be null).
+        if (subject.Type.IsReferenceType)
+        {
+            throw new ContractLoweringException($"Type pattern '{pattern.Syntax}' on possibly-null '{subject.Type.Name}' is not modeled; check for null first.");
+        }
+        // A value type.
+        return "true";
+    }
+
+    /// <summary>
+    /// The test that a property or recursive pattern's subject is not null, which the pattern makes first: a string's, a
+    /// value of a type parameter's (whatever the type argument), a record's or class's own null, an immutable collection's
+    /// (whose count reads -1), or the null constant of another reference type (#268). None for a value type.
+    /// </summary>
+    private string? PatternSubjectNotNull(SmtTypedTerm subject)
+    {
+        if (subject.Type.SpecialType == SpecialType.System_String)
+        {
+            return $"(not (= {subject.Term} str-null))";
+        }
+
+        if (subject.Type is ITypeParameterSymbol typeParameter)
+        {
+            return $"(not {TypeParameterNullTest(subject, typeParameter)})";
+        }
+
+        if (subject.Type.IsValueType)
+        {
+            return null;
+        }
+
+        return $"(not (= {subject.Term} {(_types.TryGetNullTerm(subject.Type, out var subjectNull) ? subjectNull : GetOrDeclareNullRefTerm(subject.Type))}))";
     }
 
     private SmtTypedTerm LowerRecursivePattern(
@@ -3166,19 +3229,14 @@ internal sealed partial class CfgSsaLowerer
         var clauses = new List<string>();
         var target = subject;
 
-        if (subject.Type.SpecialType == SpecialType.System_String)
-        {
-            clauses.Add($"(not (= {subject.Term} str-null))");
-        }
-        else if (_types.TryGetNullableInfo(subject.Type, out _, out var optId, out var innerType))
+        if (_types.TryGetNullableInfo(subject.Type, out _, out var optId, out var innerType))
         {
             clauses.Add($"(not (= {subject.Term} opt-none-{optId}))");
             target = new SmtTypedTerm($"(opt-val-{optId} {subject.Term})", innerType!);
         }
-        else if (_types.TryGetNullTerm(subject.Type, out var subjectNull))
+        else if (PatternSubjectNotNull(subject) is { } notNull)
         {
-            // A property pattern never matches null.
-            clauses.Add($"(not (= {subject.Term} {subjectNull}))");
+            clauses.Add(notNull);
         }
 
         // `x is Derived { ... }` and `x is Derived(...)` first test the runtime type: only the subject's own type is
@@ -3487,30 +3545,43 @@ internal sealed partial class CfgSsaLowerer
             return;
         if (instance is IInstanceReferenceOperation)
             return; // `this` is never null; an inlined body's receiver was checked where it was read.
-        if (IsNonNullElementRead(instance))
-            return; // An element of a non-nullable element type is assumed non-null where it is read (see EmitOnDemandElementAssumptions).
+        if (IsKnownNonNullElementRead(instance))
+            return; // The element of a list whose elements keep their type's rules, which say it is not null (EmitElementAssumptionsIfTrusted).
 
-        // A reference or boxing conversion keeps the operand's term (see ConvertTo), so its null case is the operand's;
-        // an upcast to a base class makes a term of the base class, whose null is the operand's null.
-        var valueType = recv.Type;
-        for (var op = instance;
-             op is IConversionOperation { Conversion.IsUserDefined: false, Type.IsReferenceType: true } conv && conv.Operand.Type is { } operandType;
-             op = conv.Operand)
-        {
-            // An upcast to a base class maps null to null (#243): the value's own null case is the one to test.
-            if (_types.GetSort(operandType) == _types.GetSort(valueType) || _types.IsProperBaseClass(operandType, valueType)) break;
-            valueType = operandType;
-        }
+        var valueType = ReceiverValueType(recv, instance);
         if (valueType.IsValueType && valueType.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T)
             return; // A boxed struct is never null.
 
         string nullTerm;
+        if (valueType is ITypeParameterSymbol typeParameter && _types.Resolve(typeParameter) is ITypeParameterSymbol)
+        {
+            // A value of a type parameter is not taken as not null on what C#'s analysis says of it (#268): the goal is
+            // always set. It holds of the method's own parameters where their type argument is not nullable (the premises
+            // of WithTypeParameterPremises: every caller proves it), and of the values the model knows are not null: what
+            // a verified method returns, a field, an element (AssumeTypeParameterValueNotNull). Not of a value an oblivious
+            // member gives (CheckNotForgedByObliviousDeclaration refuses that), or of `default!`.
+            if (ChecksThrowingOperations(emitObligations))
+            {
+                EmitSafetyObligation("Precondition", $"Receiver must be non-null for '{at}'", at.GetLocation(), gamma,
+                    WithTypeParameterPremises($"(not {TypeParameterReceiverNullTest(recv, typeParameter, at)})"), $"{what} '{at}' throws when the receiver is null.");
+            }
+
+            return;
+        }
+
+        // The receiver is checked always, not where C#'s analysis says it may be null: that analysis takes what code
+        // without annotations gives as not null (#268). A record, a class and an immutable collection have a null of their
+        // own, and one known not to be null (a parameter, a field, a collection built here) proves it. A value of another
+        // reference type (an array, an interface, object, a delegate) has no modelled null, and a member read on one is
+        // refused in verified code (VER002, VER006, VER101), so its null is not looked at.
         if (_types.TryGetNullTerm(valueType, out var modelledNull))
         {
             nullTerm = modelledNull;
         }
-        else if (instance is not null && IsMaybeNullOperand(instance))
+        else if (TryGetCollectionCount(recv.Type, out _))
         {
+            if (IsBuiltCollection(recv))
+                return;
             nullTerm = GetOrDeclareNullRefTerm(recv.Type);
         }
         else
@@ -3520,9 +3591,49 @@ internal sealed partial class CfgSsaLowerer
 
         if (ChecksThrowingOperations(emitObligations))
         {
+            // A value of a type parameter converted to its constraint (`Shape s = x`) is null where the value is: the
+            // premises on the method's own parameters of a type parameter hold here too.
             EmitSafetyObligation("Precondition", $"Receiver must be non-null for '{at}'", at.GetLocation(), gamma,
-                $"(not (= {recv.Term} {nullTerm}))", $"{what} '{at}' throws when the receiver is null.");
+                WithTypeParameterPremises($"(not (= {recv.Term} {nullTerm}))"), $"{what} '{at}' throws when the receiver is null.");
         }
+    }
+
+    /// <summary>
+    /// The type whose null a receiver has. A reference or boxing conversion keeps the operand's term (see ConvertTo), so
+    /// its null case is the operand's; an upcast to a base class makes a term of the base class, whose null is the
+    /// operand's null (#243): the value's own null case is the one to test.
+    /// </summary>
+    private ITypeSymbol ReceiverValueType(SmtTypedTerm recv, IOperation? instance)
+    {
+        var valueType = recv.Type;
+        for (var op = instance;
+             op is IConversionOperation { Conversion.IsUserDefined: false, Type.IsReferenceType: true } conv && conv.Operand.Type is { } operandType;
+             op = conv.Operand)
+        {
+            if (_types.GetSort(operandType) == _types.GetSort(valueType) || _types.IsProperBaseClass(operandType, valueType)) break;
+            valueType = operandType;
+        }
+
+        return valueType;
+    }
+
+    /// <summary>
+    /// The null test of a receiver whose value is of the type parameter <paramref name="typeParameter"/>: the value itself,
+    /// or its conversion to a class it is constrained to, which is null exactly where the value is (<see cref="TryLowerTypeParameterUpcast"/>).
+    /// </summary>
+    private string TypeParameterReceiverNullTest(SmtTypedTerm recv, ITypeParameterSymbol typeParameter, SyntaxNode at)
+    {
+        if (recv.Type is ITypeParameterSymbol own)
+        {
+            return TypeParameterNullTest(recv, own);
+        }
+
+        if (_types.TryGetNullTerm(recv.Type, out var upcastNull))
+        {
+            return $"(= {recv.Term} {upcastNull})";
+        }
+
+        throw new ContractLoweringException($"The receiver of '{at}' is a '{typeParameter.Name}', which may be null, and its null cannot be followed here.");
     }
 
     private SmtTypedTerm LowerFieldReference(
@@ -3714,42 +3825,6 @@ internal sealed partial class CfgSsaLowerer
         }
         // A fresh object with the same field values (the model has no object identity: reference equality on records is refused elsewhere).
         return new SmtTypedTerm(recv.Term, type);
-    }
-
-    private static bool IsMaybeNullOperand(IOperation op)
-    {
-        while (op is IConversionOperation or IParenthesizedOperation)
-        {
-            if (op is IConversionOperation conv)
-            {
-                if (conv.Type?.NullableAnnotation == NullableAnnotation.Annotated)
-                    return true;
-                op = conv.Operand;
-            }
-            else if (op is IParenthesizedOperation paren)
-            {
-                op = paren.Operand;
-            }
-        }
-
-        return op switch
-        {
-            ILiteralOperation { ConstantValue: { HasValue: true, Value: null } } => true,
-            IDefaultValueOperation { Type.IsReferenceType: true } => true,
-            IConditionalOperation cond => IsMaybeNullOperand(cond.WhenTrue) || (cond.WhenFalse is not null && IsMaybeNullOperand(cond.WhenFalse)),
-            ICoalesceOperation coal => IsMaybeNullOperand(coal.WhenNull),
-            IInvocationOperation call => call.TargetMethod.ReturnNullableAnnotation == NullableAnnotation.Annotated ||
-                                         call.Type?.NullableAnnotation == NullableAnnotation.Annotated,
-            IParameterReferenceOperation pr => pr.Parameter.NullableAnnotation == NullableAnnotation.Annotated,
-            // A local's type is its flow state, which `l!` turns to not-null; a local declared nullable may still hold null there (#202).
-            ILocalReferenceOperation lr => lr.Type?.NullableAnnotation == NullableAnnotation.Annotated ||
-                                           lr.Syntax.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression) ||
-                                           (lr.Syntax.Parent?.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression) == true &&
-                                            lr.Local.Type.NullableAnnotation == NullableAnnotation.Annotated),
-            IFieldReferenceOperation fr => fr.Field.NullableAnnotation == NullableAnnotation.Annotated,
-            IPropertyReferenceOperation pp => pp.Property.NullableAnnotation == NullableAnnotation.Annotated,
-            _ => op.Type?.NullableAnnotation == NullableAnnotation.Annotated
-        };
     }
 
     /// <summary>
@@ -4926,6 +5001,8 @@ internal sealed partial class CfgSsaLowerer
             if (resultFromTypeParameter) _withoutTypeRules--;
         }
 
+        AssumeNonNullTypeParameterReturn(method, retTerm);
+
         if (!_nonDefaultImmutableArrays &&
             VerifiableSymbolHelpers.IsNonDefaultReturn(method, globalNonDefault: false) &&
             _types.TryGetSequenceInfo(retTerm.Type, out _, out var retSeqId, out _, out var retIsImmArr) &&
@@ -5174,9 +5251,40 @@ internal sealed partial class CfgSsaLowerer
         (bool)RegexUseCache.GetValue(_compilation, c =>
             c.SyntaxTrees.Any(t => t.GetText().ToString().IndexOf("Regex", StringComparison.Ordinal) >= 0));
 
+    /// <summary>
+    /// A verified method declared, with annotations, to return a non-nullable type parameter proved its return is not null
+    /// where that type parameter's type argument is not nullable (VerifyNonNullReturn, #268).
+    /// </summary>
+    private void AssumeNonNullTypeParameterReturn(IMethodSymbol method, SmtTypedTerm retTerm)
+    {
+        if ((method.ReducedFrom ?? method).OriginalDefinition.ReturnType is ITypeParameterSymbol { NullableAnnotation: NullableAnnotation.NotAnnotated } &&
+            VerifiableSymbolHelpers.GetScope(method) == VerificationScope.Verifiable)
+        {
+            AssumeTypeParameterValueNotNull("true", retTerm);
+        }
+    }
+
     private readonly HashSet<ITypeSymbol> _assumptionsInProgress = new(SymbolEqualityComparer.Default);
     private int _assumptionDepth;
     private const int MaxAssumptionDepth = 16;
+
+    /// <summary>
+    /// The rules of a parameter's type, assumed of it on entry. An <c>[AllowNull]</c> parameter may be null whatever its type
+    /// says (its callers need not prove it is not), so that is not assumed of it (ng45).
+    /// </summary>
+    private void EmitParameterAssumptions(IParameterSymbol parameter, SmtTypedTerm value, Location loc)
+    {
+        var allowsNull = AllowsNull(parameter);
+        if (allowsNull) _withoutNonNullAnnotations++;
+        try
+        {
+            EmitTypeAssumptions(value, loc);
+        }
+        finally
+        {
+            if (allowsNull) _withoutNonNullAnnotations--;
+        }
+    }
 
     private void EmitTypeAssumptions(SmtTypedTerm value, Location loc)
     {
@@ -5266,18 +5374,40 @@ internal sealed partial class CfgSsaLowerer
         return null;
     }
 
-    private bool IsNonNullElementRead(IOperation? op)
+    /// <summary>
+    /// Whether <paramref name="op"/> reads an element of a list whose elements the model knows keep their type's not-null
+    /// rule: one that came in with its type's rules (<see cref="TrustContainer"/>) or that a query made of items known not
+    /// to be null (<see cref="KnowElements"/>), where the element type the list's type gives at that position says so. The
+    /// fact is the one assumed where the element is read (<see cref="EmitElementAssumptionsIfTrusted"/>); a read inside a
+    /// quantifier has no such fact of its own. C#'s analysis says nothing here (#268).
+    /// </summary>
+    private bool IsKnownNonNullElementRead(IOperation? op)
     {
         while (op is IConversionOperation { IsImplicit: true } or IParenthesizedOperation)
             op = op is IConversionOperation conv ? conv.Operand : ((IParenthesizedOperation)op).Operand;
-        return op is IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { Type: { } seqType } } elem &&
-               _types.TryGetSequenceInfo(seqType, out _, out _, out _, out _) && elem.Type is { } elemType &&
-               IsAnnotatedNonNullReference(elemType);
+        if (_withoutTypeRules > 0 || op is not IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } instance } ||
+            !_loweredValues.TryGetValue(instance, out var container) ||
+            !_types.TryGetSequenceInfo(container.Type, out _, out _, out var elemType, out _))
+        {
+            return false;
+        }
+
+        var known = _trustedContainers.Contains(container.Term) ? elemType
+            : _knownElementContainers.TryGetValue(container.Term, out var proved) ? proved : null;
+        return known is not null && IsAnnotatedNonNullReference(known);
     }
 
     /// <summary>A class or record type (modelled with a null case) that the nullable annotations say is not null.</summary>
-    private bool IsAnnotatedNonNullReference(ITypeSymbol type) =>
-        type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.NotAnnotated && _types.TryGetNullTerm(type, out _);
+    private bool IsAnnotatedNonNullReference(ITypeSymbol type)
+    {
+        if (!type.IsReferenceType || type.NullableAnnotation != NullableAnnotation.NotAnnotated || !_types.TryGetNullTerm(type, out _))
+        {
+            return false;
+        }
+
+        // A type parameter's values are not null only where its type argument is not nullable (#268).
+        return type is not ITypeParameterSymbol typeParameter || TypeParameterIsNonNullable(typeParameter);
+    }
 
     /// <summary>
     /// A static field or auto-property is known only to have its type (#145), but a non-nullable class type says it is
@@ -5377,26 +5507,28 @@ internal sealed partial class CfgSsaLowerer
             return;
         }
 
+        // A collection's facts hold when it is not null; one whose type does not say it is not null may be (#268).
+        var collectionGuard = AssumeCollectionNonNullOrGuard(value, loc);
         if (_types.TryGetDictionaryInfo(value.Type, out _, out var dictId, out var kType, out var vType))
         {
             TrustContainer(value);
             var kSort = _types.GetSort(kType!);
-            EmitDictionaryValueAssumptions(value, dictId, kType!, vType!, guardCond: null, loc);
-            AddAssertion($"(>= (map_count_{dictId} {value.Term}) 0)", "CollectionAxiom", $"{value.Type.Name}.Count >= 0", loc);
-            AddAssertion($"(<= (map_count_{dictId} {value.Term}) 2147483647)", "CollectionAxiom", $"{value.Type.Name}.Count fits an int", loc);
-            AddAssertion($"(= (= (map_count_{dictId} {value.Term}) 0) (= (map_has_{dictId} {value.Term}) ((as const (Array {kSort} Bool)) false)))", "CollectionAxiom", $"{value.Type.Name} empty consistency", loc);
+            EmitDictionaryValueAssumptions(value, dictId, kType!, vType!, guardCond: collectionGuard, loc);
+            AddAssertion(Guarded(collectionGuard, $"(>= (map_count_{dictId} {value.Term}) 0)"), "CollectionAxiom", $"{value.Type.Name}.Count >= 0", loc);
+            AddAssertion(Guarded(collectionGuard, $"(<= (map_count_{dictId} {value.Term}) 2147483647)"), "CollectionAxiom", $"{value.Type.Name}.Count fits an int", loc);
+            AddAssertion(Guarded(collectionGuard, $"(= (= (map_count_{dictId} {value.Term}) 0) (= (map_has_{dictId} {value.Term}) ((as const (Array {kSort} Bool)) false)))"), "CollectionAxiom", $"{value.Type.Name} empty consistency", loc);
         }
         else if (_types.TryGetSequenceInfo(value.Type, out _, out var seqId, out var seqElemType, out var isImmArr))
         {
             TrustContainer(value);
-            AddAssertion($"(>= (seq_count_{seqId} {value.Term}) 0)", "CollectionAxiom", $"{value.Type.Name}.Count >= 0", loc);
+            AddAssertion(Guarded(collectionGuard, $"(>= (seq_count_{seqId} {value.Term}) 0)"), "CollectionAxiom", $"{value.Type.Name}.Count >= 0", loc);
             // An ImmutableArray holds an array, and no .NET array is longer than Array.MaxLength (0x7FFFFFC7), so its
             // Length + 1 never overflows an int (#184). A list's Count is only known to fit an int.
             if (isImmArr)
                 AddAssertion($"(<= (seq_count_{seqId} {value.Term}) 2147483591)", "CollectionAxiom", $"{value.Type.Name}.Length is at most Array.MaxLength", loc);
             else
-                AddAssertion($"(<= (seq_count_{seqId} {value.Term}) 2147483647)", "CollectionAxiom", $"{value.Type.Name}.Count fits an int", loc);
-            EmitSequenceElementAssumptions(value, seqId, seqElemType!, guardCond: null, loc);
+                AddAssertion(Guarded(collectionGuard, $"(<= (seq_count_{seqId} {value.Term}) 2147483647)"), "CollectionAxiom", $"{value.Type.Name}.Count fits an int", loc);
+            EmitSequenceElementAssumptions(value, seqId, seqElemType!, guardCond: collectionGuard, loc);
             if (isImmArr)
             {
                 AddAssertion($"(=> (seq_is_default_{seqId} {value.Term}) (= (seq_count_{seqId} {value.Term}) 0))",
@@ -5410,14 +5542,14 @@ internal sealed partial class CfgSsaLowerer
         }
         else if (_types.TryGetStackQueueInfo(value.Type, out _, out var sqId, out _, out _))
         {
-            AddAssertion($"(>= (sq_count_{sqId} {value.Term}) 0)", "CollectionAxiom", $"{value.Type.Name} size >= 0", loc);
+            AddAssertion(Guarded(collectionGuard, $"(>= (sq_count_{sqId} {value.Term}) 0)"), "CollectionAxiom", $"{value.Type.Name} size >= 0", loc);
         }
         else if (_types.TryGetSetInfo(value.Type, out _, out var setId, out var setElem))
         {
             var eSort = _types.GetSort(setElem!);
-            AddAssertion($"(>= (set_count_{setId} {value.Term}) 0)", "CollectionAxiom", $"{value.Type.Name}.Count >= 0", loc);
-            AddAssertion($"(<= (set_count_{setId} {value.Term}) 2147483647)", "CollectionAxiom", $"{value.Type.Name}.Count fits an int", loc);
-            AddAssertion($"(= (= (set_count_{setId} {value.Term}) 0) (= (set_has_{setId} {value.Term}) ((as const (Array {eSort} Bool)) false)))", "CollectionAxiom", $"{value.Type.Name} empty consistency", loc);
+            AddAssertion(Guarded(collectionGuard, $"(>= (set_count_{setId} {value.Term}) 0)"), "CollectionAxiom", $"{value.Type.Name}.Count >= 0", loc);
+            AddAssertion(Guarded(collectionGuard, $"(<= (set_count_{setId} {value.Term}) 2147483647)"), "CollectionAxiom", $"{value.Type.Name}.Count fits an int", loc);
+            AddAssertion(Guarded(collectionGuard, $"(= (= (set_count_{setId} {value.Term}) 0) (= (set_has_{setId} {value.Term}) ((as const (Array {eSort} Bool)) false)))"), "CollectionAxiom", $"{value.Type.Name} empty consistency", loc);
         }
 
         if (value.Type is INamedTypeSymbol resNamed &&
@@ -5440,7 +5572,7 @@ internal sealed partial class CfgSsaLowerer
                 var unwrapped = _translator.UnwrapRefinedIfApplicable(value);
                 var valEnv = new BlockEnv();
                 if (paramSym is not null) valEnv.Vars[paramSym] = unwrapped;
-                var invTerm = LowerExpression(isValidBody!, "true", valEnv, emitObligations: false);
+                var invTerm = LowerAssumedTypeRule(isValidBody!, valEnv);
                 var declLoc = isValidMethod!.Locations.FirstOrDefault() ?? loc;
                 AddAssertion(invTerm.Term, "TypeAlias", $"{value.Type.Name}.IsValid", declLoc, typeDesc, TypeRuleClause(value.Type));
                 // The rule holds wherever the value is read: what it says of a decimal's size and places too (#228).
@@ -5470,7 +5602,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 var invDesc = SmtTypeSystem.GetInvariantDescription(invMember);
                 var invEnv = new BlockEnv { ThisOverride = value };
-                var invTerm = LowerExpression(invBody!, "true", invEnv, emitObligations: false);
+                var invTerm = LowerAssumedTypeRule(invBody!, invEnv);
                 var invLoc = invMember.Locations.FirstOrDefault() ?? loc;
                 AddAssertion(invTerm.Term, "TypeInvariant", $"[Invariant] {value.Type.Name}.{invMember.Name}", invLoc, invDesc, TypeRuleClause(invMember));
             }
@@ -5487,6 +5619,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 var fieldTerm = new SmtTypedTerm($"({f.AccessorName} {value.Term})", f.Type);
                 EmitTypeAssumptions(fieldTerm, loc);
+                AssumeTypeParameterValueNotNull("true", fieldTerm);
                 AssumeStringReadInFits(fieldTerm, "true", loc);
                 if (f.IsNonDefault && !_nonDefaultImmutableArrays &&
                     _types.TryGetSequenceInfo(f.Type, out _, out var fSeqId, out _, out var fIsImmArr) &&
@@ -5599,6 +5732,9 @@ internal sealed partial class CfgSsaLowerer
             AddAssertion($"(=> {guardCond} (not (= {element.Term} {elementNull})))", "NonNullReference", $"{element.Type.Name} is not null", loc);
         }
 
+        AssumeTypeParameterValueNotNull(guardCond, element);
+
+        EmitCollectionElementAssumptions(guardCond, element, loc);
         if (_types.TryGetSequenceInfo(element.Type, out _, out var elSeqId, out var elElemType, out var elIsImmArr))
         {
             EmitSequenceElementAssumptions(element, elSeqId, elElemType!, guardCond, loc);
@@ -5626,7 +5762,7 @@ internal sealed partial class CfgSsaLowerer
                 var unwrapped = _translator.UnwrapRefinedIfApplicable(element);
                 var valEnv = new BlockEnv();
                 if (paramSym is not null) valEnv.Vars[paramSym] = unwrapped;
-                var invTerm = LowerExpression(isValidBody!, "true", valEnv, emitObligations: false);
+                var invTerm = LowerAssumedTypeRule(isValidBody!, valEnv);
                 var declLoc = isValidMethod!.Locations.FirstOrDefault() ?? loc;
                 AddAssertion($"(=> {guardCond} {invTerm.Term})", "TypeAlias", $"{element.Type.Name}.IsValid", declLoc, typeDesc, TypeRuleClause(element.Type));
             }
@@ -5654,7 +5790,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 var invDesc = SmtTypeSystem.GetInvariantDescription(invMember);
                 var invEnv = new BlockEnv { ThisOverride = element };
-                var invTerm = LowerExpression(invBody!, "true", invEnv, emitObligations: false);
+                var invTerm = LowerAssumedTypeRule(invBody!, invEnv);
                 var invLoc = invMember.Locations.FirstOrDefault() ?? loc;
                 AddAssertion($"(=> {guardCond} {invTerm.Term})", "TypeInvariant", $"[Invariant] {element.Type.Name}.{invMember.Name}", invLoc, invDesc, TypeRuleClause(invMember));
             }
@@ -6088,7 +6224,7 @@ internal sealed partial class CfgSsaLowerer
                 PropagateExactFloatOfInteger(value.Term, name);
             else
                 PropagateDecimalFieldShapes(value.Term, value.Type, name);
-            if (_knownNonNullTerms.Contains(value.Term)) _knownNonNullTerms.Add(name);
+            if (_knownNonNullTerms.Contains(value.Term) || IsBuiltCollection(value)) _knownNonNullTerms.Add(name);
             // A name for a collection whose elements keep their rules names the same collection.
             if (_trustedContainers.Contains(value.Term)) _trustedContainers.Add(name);
         }
@@ -6128,6 +6264,7 @@ internal sealed partial class CfgSsaLowerer
         if (_declaredNullRefs.Add(name))
         {
             _decls.Add($"(declare-const {name} {sort})");
+            DeclareCollectionNull(type, name);
         }
         return name;
     }
@@ -6135,6 +6272,11 @@ internal sealed partial class CfgSsaLowerer
     private void EmitSafetyObligation(string kind, string description, Location location, string gamma, string goalTerm, string? reason = null)
     {
         description = NativeWidthNote(description);
+        if (IsRepeatedNonNullGoal(kind, gamma, goalTerm))
+        {
+            return;
+        }
+
         if (_inQuantifierDepth > 0 && _quantifierObligations is not null)
         {
             _quantifierObligations.Add(gamma == "true" ? goalTerm : $"(=> {gamma} {goalTerm})");
