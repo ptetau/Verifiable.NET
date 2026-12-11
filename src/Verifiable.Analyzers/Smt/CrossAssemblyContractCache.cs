@@ -999,6 +999,12 @@ internal sealed class CrossAssemblyContractCache
         return true;
     }
 
+    /// <summary>
+    /// Whether a contract stub can take <paramref name="parameter"/> by value: a value parameter, or an <c>in</c> one, which
+    /// the contract only reads (#271). A <c>ref</c> or <c>out</c> parameter is not.
+    /// </summary>
+    private static bool IsReadAsAValue(IParameterSymbol parameter) => parameter.RefKind is RefKind.None or RefKind.In;
+
     private static bool TryAppendStubMethod(
         StringBuilder sb,
         string stubName,
@@ -1044,8 +1050,7 @@ internal sealed class CrossAssemblyContractCache
 
             foreach (var p in method.Parameters)
             {
-                // An `in` parameter is a value to the contract, which only reads it (#271): the stub takes it by value.
-                if (p.RefKind is not (RefKind.None or RefKind.In))
+                if (!IsReadAsAValue(p))
                 {
                     return false;
                 }

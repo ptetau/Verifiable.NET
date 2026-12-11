@@ -3457,14 +3457,7 @@ internal sealed partial class CfgSsaLowerer
                         $"Value must be non-null for '{propRef.Syntax}'", propRef.Syntax.GetLocation(), gamma);
                 }
             }
-            if (prop.IsIndexer)
-            {
-                return LowerIndexerRead(propRef, recv, gamma, env, emitObligations, inlineDepth);
-            }
-
-            return TryLowerBclPropertyRead(prop, recv, gamma, propRef.Syntax, emitObligations, inlineDepth, out var modelledRead)
-                ? modelledRead
-                : ResolveMemberAccess(recv, prop, emitObligations, inlineDepth, gamma, BaseAccessType(propRef.Instance));
+            return LowerInstancePropertyRead(propRef, recv, gamma, env, emitObligations, inlineDepth);
         }
 
         if (!emitObligations)
@@ -3815,6 +3808,20 @@ internal sealed partial class CfgSsaLowerer
     /// <summary>Whether <paramref name="indexer"/> is one of the framework indexers the manifest models (<see cref="TryLowerBclIndexer"/>).</summary>
     private static bool IsModelledFrameworkIndexer(IPropertySymbol indexer) =>
         BclRegistry.TryResolve(indexer, out var entry, out _) && entry.Model is BclModel.ImmutableIndexer or BclModel.StringIndexer or BclModel.SpanMember;
+
+    /// <summary>The value of the instance property or indexer <paramref name="propRef"/> reads on <paramref name="recv"/>, whose null was checked.</summary>
+    private SmtTypedTerm LowerInstancePropertyRead(IPropertyReferenceOperation propRef, SmtTypedTerm recv, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
+    {
+        var prop = propRef.Property;
+        if (prop.IsIndexer)
+        {
+            return LowerIndexerRead(propRef, recv, gamma, env, emitObligations, inlineDepth);
+        }
+
+        return TryLowerBclPropertyRead(prop, recv, gamma, propRef.Syntax, emitObligations, inlineDepth, out var modelledRead)
+            ? modelledRead
+            : ResolveMemberAccess(recv, prop, emitObligations, inlineDepth, gamma, BaseAccessType(propRef.Instance));
+    }
 
     /// <summary>
     /// A read of an indexer the manifest does not model, a user-written one (#271): its arguments are lowered in C#'s order

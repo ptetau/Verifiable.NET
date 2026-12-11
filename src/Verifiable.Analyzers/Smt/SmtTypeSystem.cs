@@ -1278,29 +1278,11 @@ internal sealed class SmtTypeSystem
             var model = compilation.GetSemanticModel(syn.SyntaxTree);
             if (syn is BaseMethodDeclarationSyntax md && (md is MethodDeclarationSyntax || md is OperatorDeclarationSyntax))
             {
-                if (md.ExpressionBody is { } arrow &&
-                    model.GetOperation(arrow) is IBlockOperation arrowBlock)
+                if (MethodReturn(md, model, allowLeadingContracts) is { } methodReturn)
                 {
-                    returnOp = arrowBlock.Operations.OfType<IReturnOperation>().SingleOrDefault()?.ReturnedValue;
-                    if (returnOp is not null)
-                    {
-                        stubMethod = !SymbolEqualityComparer.Default.Equals(syntaxMember, member) ? syntaxMember as IMethodSymbol : null;
-                        return true;
-                    }
-                }
-
-                if (md.Body is { Statements.Count: > 0 } body &&
-                    body.Statements.Last() is ReturnStatementSyntax ret &&
-                    (body.Statements.Count == 1 || (allowLeadingContracts &&
-                        body.Statements.Take(body.Statements.Count - 1).All(s => IsLeadingContract(s, model)))) &&
-                    model.GetOperation(ret) is IReturnOperation returnOperation)
-                {
-                    returnOp = returnOperation.ReturnedValue;
-                    if (returnOp is not null)
-                    {
-                        stubMethod = !SymbolEqualityComparer.Default.Equals(syntaxMember, member) ? syntaxMember as IMethodSymbol : null;
-                        return true;
-                    }
+                    returnOp = methodReturn;
+                    stubMethod = !SymbolEqualityComparer.Default.Equals(syntaxMember, member) ? syntaxMember as IMethodSymbol : null;
+                    return true;
                 }
             }
             else if (IndexerGetterReturn(syn, model, allowLeadingContracts) is { } indexerReturn)
@@ -1346,6 +1328,27 @@ internal sealed class SmtTypeSystem
 
         returnOp = null;
         return false;
+    }
+
+    /// <summary>
+    /// What a method or operator returns: its expression body, or a block of one <see langword="return"/> (after leading
+    /// contracts, when <paramref name="allowLeadingContracts"/>). Null when the body is anything else.
+    /// </summary>
+    private static IOperation? MethodReturn(BaseMethodDeclarationSyntax md, SemanticModel model, bool allowLeadingContracts)
+    {
+        if (md.ExpressionBody is { } arrow &&
+            model.GetOperation(arrow) is IBlockOperation arrowBlock &&
+            arrowBlock.Operations.OfType<IReturnOperation>().SingleOrDefault()?.ReturnedValue is { } arrowReturn)
+        {
+            return arrowReturn;
+        }
+
+        return md.Body is { Statements.Count: > 0 } body &&
+               body.Statements.Last() is ReturnStatementSyntax ret &&
+               (body.Statements.Count == 1 || (allowLeadingContracts && body.Statements.Take(body.Statements.Count - 1).All(s => IsLeadingContract(s, model)))) &&
+               model.GetOperation(ret) is IReturnOperation returnOperation
+            ? returnOperation.ReturnedValue
+            : null;
     }
 
     /// <summary>
