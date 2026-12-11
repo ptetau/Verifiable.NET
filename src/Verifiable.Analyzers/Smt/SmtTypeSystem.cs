@@ -745,7 +745,7 @@ internal sealed class SmtTypeSystem
     }
 
     /// <summary>The composites as used, by type with its nullable annotations (<see cref="WithFieldTypesAsUsed"/>).</summary>
-    private readonly Dictionary<ITypeSymbol, SmtCompositeInfo> _compositesAsUsed = new(SymbolEqualityComparer.IncludeNullability);
+    private readonly Dictionary<ITypeSymbol, SmtCompositeInfo> _compositesAsUsed = [with(SymbolEqualityComparer.IncludeNullability)];
 
     /// <summary>
     /// <paramref name="info"/> with the type of each field as <paramref name="type"/> has it. A sort is shared by every

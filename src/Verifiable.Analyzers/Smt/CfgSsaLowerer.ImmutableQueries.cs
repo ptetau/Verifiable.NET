@@ -616,7 +616,7 @@ internal sealed partial class CfgSsaLowerer
     /// The sequences a query made (<c>ToImmutableList</c>, <c>ToImmutableArray</c>) whose items are known to keep a type's
     /// not-null rule (<see cref="SequencePipeline.KnownElemType"/>), by term, with that type.
     /// </summary>
-    private readonly Dictionary<string, ITypeSymbol> _knownElementContainers = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ITypeSymbol> _knownElementContainers = [with(StringComparer.Ordinal)];
 
     /// <summary>
     /// The type whose not-null rule each element of <paramref name="sequence"/> is known to keep: its element type

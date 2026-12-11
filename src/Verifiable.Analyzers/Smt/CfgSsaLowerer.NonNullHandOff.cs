@@ -27,7 +27,7 @@ internal sealed partial class CfgSsaLowerer
     /// fact (the earlier one is proved under fewer assumptions), so it is not set twice, also not by a framework member's
     /// own check of the same argument (<see cref="IsRepeatedNonNullGoal"/>).
     /// </summary>
-    private readonly HashSet<string> _nonNullHandOffGoals = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _nonNullHandOffGoals = [with(StringComparer.Ordinal)];
 
     /// <summary>Semantic models by syntax tree, for C#'s null-state analysis (<see cref="MayGiveNull"/>).</summary>
     private readonly Dictionary<SyntaxTree, SemanticModel> _semanticModels = [];

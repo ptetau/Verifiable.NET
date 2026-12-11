@@ -25,6 +25,14 @@ internal sealed partial class CfgSsaLowerer
 {
     private static readonly string[] IndexMovingSteps = ["Take", "Skip", "Concat", "Append", "Prepend", "Reverse", "Zip"];
 
+    /// <summary>The type the items of <paramref name="src"/> are known to keep after an Append or Prepend: the added item is proved not null where the item parameter says so.</summary>
+    private static ITypeSymbol? KnownTypeAfterAppend(IInvocationOperation inv, SequencePipeline src) =>
+        inv.TargetMethod.Parameters[1].Type.NullableAnnotation == NullableAnnotation.NotAnnotated ? src.KnownElemType : null;
+
+    /// <summary>The type the items are known to keep after a Concat: the one both sequences agree on, else none.</summary>
+    private static ITypeSymbol? KnownTypeAfterConcat(SequencePipeline first, SequencePipeline second) =>
+        SymbolEqualityComparer.IncludeNullability.Equals(first.KnownElemType, second.KnownElemType) ? first.KnownElemType : null;
+
     /// <summary>The steps of #202 (and Distinct). False when <paramref name="inv"/> is none of them.</summary>
     private bool TryExtractExtendedPipeline(IInvocationOperation inv, string gamma, BlockEnv env, bool emitObligations, int inlineDepth, out SequencePipeline? pipeline)
     {
@@ -81,7 +89,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 var item = _translator.ConvertTo(LowerExpression(GetOrderedArgOp(inv, 1), gamma, env, emitObligations, inlineDepth), src.CurrentElemType);
                 // The item is handed to a TSource, so it is proved not null where that type says so (CheckNonNullHandOff).
-                var known = inv.TargetMethod.Parameters[1].Type.NullableAnnotation == NullableAnnotation.NotAnnotated ? src.KnownElemType : null;
+                var known = KnownTypeAfterAppend(inv, src);
                 pipeline = name == "Append"
                     ? src with { CountTerm = $"(+ {count} 1)", ElementAt = i => Ite($"(< {i} {count})", src.ElementAt(i), item), KnownElemType = known }
                     : src with { CountTerm = $"(+ {count} 1)", ElementAt = i => Ite($"(= {i} 0)", item, src.ElementAt($"(- {i} 1)")), KnownElemType = known };
@@ -104,7 +112,7 @@ internal sealed partial class CfgSsaLowerer
 
                     pipeline = src with
                     {
-                        KnownElemType = SymbolEqualityComparer.IncludeNullability.Equals(src.KnownElemType, second.KnownElemType) ? src.KnownElemType : null,
+                        KnownElemType = KnownTypeAfterConcat(src, second),
                         CountTerm = $"(+ {count} {second.CountTerm})",
                         ElementAt = i => Ite($"(< {i} {count})", src.ElementAt(i), _translator.ConvertTo(second.ElementAt($"(- {i} {count})"), src.CurrentElemType)),
                     };

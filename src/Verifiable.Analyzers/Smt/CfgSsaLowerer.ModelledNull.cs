@@ -126,8 +126,13 @@ internal sealed partial class CfgSsaLowerer
     /// must keep it so (checked at the back edge, <see cref="CheckCollectionStaysNonNull"/>): an implicit loop invariant,
     /// as for a class or record local (#150).
     /// </summary>
-    private void AssumeCollectionStaysNonNull(BasicBlock header, ISymbol symbol, SmtTypedTerm atHead, SmtTypedTerm onEntry, Location loc)
+    private void AssumeCollectionStaysNonNull(BasicBlock header, ISymbol symbol, SmtTypedTerm atHead, BlockEnv preEnv, Location loc)
     {
+        if (!preEnv.Vars.TryGetValue(symbol, out var onEntry))
+        {
+            return;
+        }
+
         // A local declared nullable may hold null at the head (`ImmutableList<int>? a`): nothing is assumed of it there.
         if (!TryGetCollectionCount(atHead.Type, out var count) ||
             symbol is ILocalSymbol { Type.NullableAnnotation: NullableAnnotation.Annotated } && !IsVarDeclaredLocal(symbol))
@@ -238,7 +243,7 @@ internal sealed partial class CfgSsaLowerer
     /// where its type argument is not (<see cref="AssumeTypeParameterValueNotNull"/>), by the condition they hold under.
     /// </summary>
     private readonly List<string> _typeParameterValuePremises = [];
-    private readonly HashSet<string> _typeParameterValuePremiseSet = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _typeParameterValuePremiseSet = [with(StringComparer.Ordinal)];
 
     /// <summary>
     /// A value of a type parameter that verified, annotated code proved not null where that type parameter's type argument

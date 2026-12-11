@@ -1028,7 +1028,7 @@ internal sealed partial class CfgSsaLowerer
             // assumed of it.
             var carried = sym is IParameterSymbol || preEnv.Vars.ContainsKey(sym);
             if (carried && HasValidityRule(type)) ruleChecked.Add(sym);
-            if (preEnv.Vars.TryGetValue(sym, out var collectionOnEntry)) AssumeCollectionStaysNonNull(header, sym, smtVar, collectionOnEntry, headerLoc);
+            AssumeCollectionStaysNonNull(header, sym, smtVar, preEnv, headerLoc);
             if (!carried) _withoutTypeRules++;
             // A local the loop assigns may hold null whatever its declared type says (`x = y!`), so non-null is not assumed
             // here. A non-nullable class or record local is non-null at the header when it is on entry and after each
@@ -3052,6 +3052,23 @@ internal sealed partial class CfgSsaLowerer
         EmitSafetyObligation("Overflow", $"Checked arithmetic overflow check ({kind})", loc, gamma, goal);
     }
 
+    /// <summary>Whether a constant pattern matches the subject: its own null for <c>is null</c>, a float's or an equality test otherwise.</summary>
+    private SmtTypedTerm LowerConstantPatternMatch(IConstantPatternOperation cp, SmtTypedTerm subject, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
+    {
+        var boolType = _compilation.GetSpecialType(SpecialType.System_Boolean);
+        if (cp.Value.ConstantValue is { HasValue: true, Value: null } && HasModelledNull(subject.Type))
+        {
+            // `x is null`: the subject's own null, not the null literal's (which reads as a string's).
+            return new SmtTypedTerm(NullTest(subject), boolType);
+        }
+
+        var val = LowerExpression(cp.Value, gamma, env, emitObligations, inlineDepth);
+        if (FloatConstantPattern(subject, val, cp.Value) is { } floatMatch)
+            return new SmtTypedTerm(floatMatch, boolType);
+        var (l, r, _) = _translator.UnifyForComparison(subject, val);
+        return new SmtTypedTerm($"(= {l} {r})", boolType);
+    }
+
     private SmtTypedTerm LowerPatternOp(
         SmtTypedTerm subject,
         IPatternOperation pattern,
@@ -3073,17 +3090,7 @@ internal sealed partial class CfgSsaLowerer
                     throw new ContractLoweringException(
                         $"Unsupported pattern '{cp.Syntax}' on a value of the type parameter '{openInput.Name}': whether it matches depends on the type argument, which is not known here.");
                 }
-                if (cp.Value.ConstantValue is { HasValue: true, Value: null } && HasModelledNull(subject.Type))
-                {
-                    // `x is null`: the subject's own null, not the null literal's (which reads as a string's).
-                    return new SmtTypedTerm(NullTest(subject), boolType);
-                }
-
-                var val = LowerExpression(cp.Value, gamma, env, emitObligations, inlineDepth);
-                if (FloatConstantPattern(subject, val, cp.Value) is { } floatMatch)
-                    return new SmtTypedTerm(floatMatch, boolType);
-                var (l, r, _) = _translator.UnifyForComparison(subject, val);
-                return new SmtTypedTerm($"(= {l} {r})", boolType);
+                return LowerConstantPatternMatch(cp, subject, gamma, env, emitObligations, inlineDepth);
 
             case INegatedPatternOperation np:
                 var innerNeg = LowerPatternOp(subject, np.Pattern, gamma, env, emitObligations, inlineDepth);
@@ -3160,23 +3167,29 @@ internal sealed partial class CfgSsaLowerer
             }
             else if (SymbolEqualityComparer.Default.Equals(matched, subject.Type))
             {
-                if (_types.TryGetNullTerm(subject.Type, out var subjectNull))
-                    return $"(not (= {subject.Term} {subjectNull}))";
-                // An immutable collection may be null whatever its annotation says (`ImmutableList<int> a = null!`, #268).
-                if (TryGetCollectionCount(subject.Type, out _))
-                    return $"(not (= {subject.Term} {GetOrDeclareNullRefTerm(subject.Type)}))";
-                // Another reference type has no modelled null, so whether it matches is not known, whatever its annotation
-                // says (#268: what code without annotations gives may be null).
-                if (subject.Type.IsReferenceType)
-                {
-                    throw new ContractLoweringException($"Type pattern '{pattern.Syntax}' on possibly-null '{subject.Type.Name}' is not modeled; check for null first.");
-                }
-                // A value type.
-                return "true";
+                return SameTypeTestResult(subject, pattern);
             }
         }
 
         throw new ContractLoweringException($"Unsupported type pattern '{pattern.Syntax}' in specification or body.");
+    }
+
+    /// <summary>The test that a value of the matched type itself (a type pattern of the subject's own type) is not null; a value type always matches.</summary>
+    private string SameTypeTestResult(SmtTypedTerm subject, IOperation pattern)
+    {
+        if (_types.TryGetNullTerm(subject.Type, out var subjectNull))
+            return $"(not (= {subject.Term} {subjectNull}))";
+        // An immutable collection may be null whatever its annotation says (`ImmutableList<int> a = null!`, #268).
+        if (TryGetCollectionCount(subject.Type, out _))
+            return $"(not (= {subject.Term} {GetOrDeclareNullRefTerm(subject.Type)}))";
+        // Another reference type has no modelled null, so whether it matches is not known, whatever its annotation
+        // says (#268: what code without annotations gives may be null).
+        if (subject.Type.IsReferenceType)
+        {
+            throw new ContractLoweringException($"Type pattern '{pattern.Syntax}' on possibly-null '{subject.Type.Name}' is not modeled; check for null first.");
+        }
+        // A value type.
+        return "true";
     }
 
     /// <summary>
@@ -4988,13 +5001,7 @@ internal sealed partial class CfgSsaLowerer
             if (resultFromTypeParameter) _withoutTypeRules--;
         }
 
-        // A verified method declared, with annotations, to return a non-nullable type parameter proved its return is not
-        // null where that type parameter's type argument is not nullable (VerifyNonNullReturn, #268).
-        if ((method.ReducedFrom ?? method).OriginalDefinition.ReturnType is ITypeParameterSymbol { NullableAnnotation: NullableAnnotation.NotAnnotated } &&
-            VerifiableSymbolHelpers.GetScope(method) == VerificationScope.Verifiable)
-        {
-            AssumeTypeParameterValueNotNull("true", retTerm);
-        }
+        AssumeNonNullTypeParameterReturn(method, retTerm);
 
         if (!_nonDefaultImmutableArrays &&
             VerifiableSymbolHelpers.IsNonDefaultReturn(method, globalNonDefault: false) &&
@@ -5243,6 +5250,19 @@ internal sealed partial class CfgSsaLowerer
     private bool CompilationUsesRegex() =>
         (bool)RegexUseCache.GetValue(_compilation, c =>
             c.SyntaxTrees.Any(t => t.GetText().ToString().IndexOf("Regex", StringComparison.Ordinal) >= 0));
+
+    /// <summary>
+    /// A verified method declared, with annotations, to return a non-nullable type parameter proved its return is not null
+    /// where that type parameter's type argument is not nullable (VerifyNonNullReturn, #268).
+    /// </summary>
+    private void AssumeNonNullTypeParameterReturn(IMethodSymbol method, SmtTypedTerm retTerm)
+    {
+        if ((method.ReducedFrom ?? method).OriginalDefinition.ReturnType is ITypeParameterSymbol { NullableAnnotation: NullableAnnotation.NotAnnotated } &&
+            VerifiableSymbolHelpers.GetScope(method) == VerificationScope.Verifiable)
+        {
+            AssumeTypeParameterValueNotNull("true", retTerm);
+        }
+    }
 
     private readonly HashSet<ITypeSymbol> _assumptionsInProgress = new(SymbolEqualityComparer.Default);
     private int _assumptionDepth;

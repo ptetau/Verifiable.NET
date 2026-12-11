@@ -22,9 +22,9 @@ namespace Verifiable.Analyzers.Smt;
 internal sealed partial class CfgSsaLowerer
 {
     private readonly Dictionary<ITypeParameterSymbol, string> _typeParameterNullness = new(SymbolEqualityComparer.Default);
-    private readonly Dictionary<(ITypeParameterSymbol Open, string Sort), string> _typeParameterUpcasts = new();
+    private readonly Dictionary<(ITypeParameterSymbol Open, string Sort), string> _typeParameterUpcasts = [];
     private readonly Dictionary<ITypeParameterSymbol, string> _typeParameterEquality = new(SymbolEqualityComparer.Default);
-    private readonly Dictionary<ITypeParameterSymbol, string> _typeParameterNonNullable = new(SymbolEqualityComparer.Default);
+    private readonly Dictionary<ITypeParameterSymbol, string> _typeParameterNonNullable = [with(SymbolEqualityComparer.Default)];
     private readonly Dictionary<ISymbol, HashSet<ITypeParameterSymbol>> _comparedTypeParameters = new(SymbolEqualityComparer.Default);
 
     /// <summary>
