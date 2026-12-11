@@ -1372,7 +1372,7 @@ internal sealed class SmtTypeSystem
     /// <summary>
     /// The value an expression body returns, as the member returns it: <see cref="IReturnOperation.ReturnedValue"/>, which
     /// holds C#'s implicit conversion to the member's type (a widening, a nullable wrapping, a user-defined operator). The bare
-    /// expression does not (#304: <c>long L =&gt; N</c> was read as the <c>int</c> N, and a hand-written
+    /// expression does not (#304: <c>long L =&gt; N</c> was read as the <see langword="int"/> N, and a hand-written
     /// <c>implicit operator long</c> was skipped). Null when the body is not one returned value.
     /// </summary>
     private static IOperation? ArrowReturn(ArrowExpressionClauseSyntax arrow, SemanticModel model) =>

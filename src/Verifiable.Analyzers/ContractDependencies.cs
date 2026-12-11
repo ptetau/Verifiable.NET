@@ -461,7 +461,7 @@ internal static class ContractDependencies
     }
 
     /// <summary>
-    /// A getter the prover expands: an expression-bodied property or getter, or a getter that is one <c>return</c>; for an
+    /// A getter the prover expands: an expression-bodied property or getter, or a getter that is one <see langword="return"/>; for an
     /// indexer, also after the getter's leading <c>Spec.*</c> block (mirrors <c>SmtTypeSystem.IndexerGetterReturn</c>).
     /// </summary>
     private static SyntaxNode? ExpandedGetter(BasePropertyDeclarationSyntax decl, ContractBinder binder)
@@ -488,7 +488,7 @@ internal static class ContractDependencies
         return decl is IndexerDeclarationSyntax ? IndexerGetterAfterContracts(getter, binder) : null;
     }
 
-    /// <summary>The <c>return</c> of an indexer's <c>get</c> block that is its leading contract block and that one statement.</summary>
+    /// <summary>The <see langword="return"/> of an indexer's <c>get</c> block that is its leading contract block and that one statement.</summary>
     private static ReturnStatementSyntax? IndexerGetterAfterContracts(AccessorDeclarationSyntax? getter, ContractBinder binder) =>
         getter?.Body is { Statements.Count: > 1 } body && body.Statements.Last() is ReturnStatementSyntax ret &&
         body.Statements.Count == LeadingContractBlock.GetLeadingSpecCalls(getter, binder.IsSpecCall).Count + 1
