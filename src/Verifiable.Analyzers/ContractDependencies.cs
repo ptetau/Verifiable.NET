@@ -415,7 +415,7 @@ internal static class ContractDependencies
                         {
                             Follow(r, depth + 1);
                         }
-                        if (ExpandedGetter(ContractFingerprint.WithBodies(decl, _binder)) is { } body)
+                        if (ExpandedGetter(ContractFingerprint.WithBodies(decl, _binder), _binder) is { } body)
                         {
                             text.Append("\nexpanded:").Append(ContractFingerprint.Normalize(body));
                             Follow(body, depth + 1);
@@ -460,8 +460,11 @@ internal static class ContractDependencies
         return null;
     }
 
-    /// <summary>A getter the prover expands: an expression-bodied property or getter, or a getter that is one <c>return</c>.</summary>
-    private static SyntaxNode? ExpandedGetter(BasePropertyDeclarationSyntax decl)
+    /// <summary>
+    /// A getter the prover expands: an expression-bodied property or getter, or a getter that is one <c>return</c>; for an
+    /// indexer, also after the getter's leading <c>Spec.*</c> block (mirrors <c>SmtTypeSystem.IndexerGetterReturn</c>).
+    /// </summary>
+    private static SyntaxNode? ExpandedGetter(BasePropertyDeclarationSyntax decl, ContractBinder binder)
     {
         var arrowBody = decl switch
         {
@@ -482,8 +485,15 @@ internal static class ContractDependencies
         {
             return ret;
         }
-        return null;
+        return decl is IndexerDeclarationSyntax ? IndexerGetterAfterContracts(getter, binder) : null;
     }
+
+    /// <summary>The <c>return</c> of an indexer's <c>get</c> block that is its leading contract block and that one statement.</summary>
+    private static ReturnStatementSyntax? IndexerGetterAfterContracts(AccessorDeclarationSyntax? getter, ContractBinder binder) =>
+        getter?.Body is { Statements.Count: > 1 } body && body.Statements.Last() is ReturnStatementSyntax ret &&
+        body.Statements.Count == LeadingContractBlock.GetLeadingSpecCalls(getter, binder.IsSpecCall).Count + 1
+            ? ret
+            : null;
 
     /// <summary>The attributes that change how <paramref name="symbol"/> is checked, as text.</summary>
     private static IEnumerable<string> CheckingAttributes(ISymbol symbol, bool includeContainers)

@@ -394,7 +394,7 @@ Where a modelled framework call reads its arguments by parameter, named argument
 
 ## Indexers
 
-Reading a verified indexer is a call of its getter (#271). Its arguments are evaluated in the order they are written, each with its own checks and, for a non-nullable reference parameter, the goal that it is not null, and bound to the getter's parameters. The getter's preconditions are goals at the read, its postconditions are assumed, and an expression body (`this[int i] => i + 1`, `get => ...`, or a `get` block of contracts and one `return`) is followed, as for a method.
+Reading a verified indexer is a call of its getter (#271). Its arguments are evaluated in the order they are written, each with its own checks and, for a non-nullable reference parameter, the goal that it is not null, and bound to the getter's parameters. The getter's preconditions are goals at the read, its postconditions are assumed, and an expression body (`this[int i] => i + 1`, `get => ...`, or a `get` block of contracts and one `return`) is followed, as for a method. The value followed is the one the getter returns, after C#'s conversion to the indexer's type, as for a property (#304): `long this[int i] => N` over an `int` N gives the widened value, a `null` body of a `Square?` indexer gives the null square, and a body that goes through a hand-written `implicit operator` is not followed, so the read is known only by the getter's contract, as for a method whose body calls one.
 
 ```csharp
 [Verifiable]

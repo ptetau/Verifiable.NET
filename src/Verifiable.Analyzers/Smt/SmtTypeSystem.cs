@@ -1290,31 +1290,10 @@ internal sealed class SmtTypeSystem
                 returnOp = indexerReturn;
                 return true;
             }
-            else if (syn is PropertyDeclarationSyntax pd)
+            else if (syn is PropertyDeclarationSyntax pd && PropertyGetterReturn(pd, model) is { } propertyReturn)
             {
-                if (pd.ExpressionBody?.Expression is { } propArrow)
-                {
-                    returnOp = model.GetOperation(propArrow);
-                    if (returnOp is not null) return true;
-                }
-
-                if (pd.AccessorList is not null)
-                {
-                    var getter = pd.AccessorList.Accessors.FirstOrDefault(a => a.Keyword.Text == "get");
-                    if (getter?.ExpressionBody?.Expression is { } gArrow)
-                    {
-                        returnOp = model.GetOperation(gArrow);
-                        if (returnOp is not null) return true;
-                    }
-
-                    if (getter?.Body is { Statements.Count: 1 } gBody &&
-                        gBody.Statements[0] is ReturnStatementSyntax gRet &&
-                        gRet.Expression is { } gExpr)
-                    {
-                        returnOp = model.GetOperation(gExpr);
-                        if (returnOp is not null) return true;
-                    }
-                }
+                returnOp = propertyReturn;
+                return true;
             }
         }
 
@@ -1336,9 +1315,7 @@ internal sealed class SmtTypeSystem
     /// </summary>
     private static IOperation? MethodReturn(BaseMethodDeclarationSyntax md, SemanticModel model, bool allowLeadingContracts)
     {
-        if (md.ExpressionBody is { } arrow &&
-            model.GetOperation(arrow) is IBlockOperation arrowBlock &&
-            arrowBlock.Operations.OfType<IReturnOperation>().SingleOrDefault()?.ReturnedValue is { } arrowReturn)
+        if (md.ExpressionBody is { } arrow && ArrowReturn(arrow, model) is { } arrowReturn)
         {
             return arrowReturn;
         }
@@ -1355,19 +1332,55 @@ internal sealed class SmtTypeSystem
     /// What the getter of an indexer returns (#271), from the getter method's own declaration: <c>this[int i] =&gt; e</c>,
     /// <c>get =&gt; e</c>, or a <c>get</c> block of one <see langword="return"/> (after leading contracts, when
     /// <paramref name="allowLeadingContracts"/>). Its parameter references are the getter's, which a call binds to the
-    /// arguments. Null for any other declaration.
+    /// arguments. Null for any other declaration. The value is the returned one, with C#'s conversion to the indexer's type
+    /// (<see cref="ArrowReturn"/>).
     /// </summary>
     private static IOperation? IndexerGetterReturn(SyntaxNode syn, SemanticModel model, bool allowLeadingContracts) => syn switch
     {
-        ArrowExpressionClauseSyntax { Parent: IndexerDeclarationSyntax } arrow => model.GetOperation(arrow.Expression),
-        AccessorDeclarationSyntax { Parent.Parent: IndexerDeclarationSyntax, ExpressionBody.Expression: { } getArrow } getter
-            when getter.IsKind(SyntaxKind.GetAccessorDeclaration) => model.GetOperation(getArrow),
+        ArrowExpressionClauseSyntax { Parent: IndexerDeclarationSyntax } arrow => ArrowReturn(arrow, model),
+        AccessorDeclarationSyntax { Parent.Parent: IndexerDeclarationSyntax, ExpressionBody: { } getArrow } getter
+            when getter.IsKind(SyntaxKind.GetAccessorDeclaration) => ArrowReturn(getArrow, model),
         AccessorDeclarationSyntax { Parent.Parent: IndexerDeclarationSyntax, Body: { Statements.Count: > 0 } body } getter
-            when getter.IsKind(SyntaxKind.GetAccessorDeclaration) && body.Statements.Last() is ReturnStatementSyntax { Expression: { } returned } &&
+            when getter.IsKind(SyntaxKind.GetAccessorDeclaration) && body.Statements.Last() is ReturnStatementSyntax returned &&
                  body.Statements.Take(body.Statements.Count - 1).All(statement => allowLeadingContracts && IsLeadingContract(statement, model)) =>
-            model.GetOperation(returned),
+            StatementReturn(returned, model),
         _ => null,
     };
+
+    /// <summary>
+    /// What a property's getter returns: its expression body, <c>get =&gt; e</c>, or a <c>get</c> block of one
+    /// <see langword="return"/>, with C#'s conversion to the property's type (#304, <see cref="ArrowReturn"/>).
+    /// </summary>
+    private static IOperation? PropertyGetterReturn(PropertyDeclarationSyntax pd, SemanticModel model)
+    {
+        if (pd.ExpressionBody is { } arrow)
+        {
+            return ArrowReturn(arrow, model);
+        }
+
+        var getter = pd.AccessorList?.Accessors.FirstOrDefault(a => a.IsKind(SyntaxKind.GetAccessorDeclaration));
+        if (getter?.ExpressionBody is { } getArrow)
+        {
+            return ArrowReturn(getArrow, model);
+        }
+
+        return getter?.Body is { Statements.Count: 1 } getBody && getBody.Statements[0] is ReturnStatementSyntax returned
+            ? StatementReturn(returned, model)
+            : null;
+    }
+
+    /// <summary>
+    /// The value an expression body returns, as the member returns it: <see cref="IReturnOperation.ReturnedValue"/>, which
+    /// holds C#'s implicit conversion to the member's type (a widening, a nullable wrapping, a user-defined operator). The bare
+    /// expression does not (#304: <c>long L =&gt; N</c> was read as the <c>int</c> N, and a hand-written
+    /// <c>implicit operator long</c> was skipped). Null when the body is not one returned value.
+    /// </summary>
+    private static IOperation? ArrowReturn(ArrowExpressionClauseSyntax arrow, SemanticModel model) =>
+        model.GetOperation(arrow) is IBlockOperation block ? block.Operations.OfType<IReturnOperation>().SingleOrDefault()?.ReturnedValue : null;
+
+    /// <summary>The value a <see langword="return"/> statement returns, with C#'s conversion to the member's type (<see cref="ArrowReturn"/>).</summary>
+    private static IOperation? StatementReturn(ReturnStatementSyntax ret, SemanticModel model) =>
+        (model.GetOperation(ret) as IReturnOperation)?.ReturnedValue;
 
     /// <summary>A statement that is a <c>Spec.Requires</c>, <c>RequiresWhen</c>, <c>Ensures</c> or <c>EnsuresWhen</c> call.</summary>
     private static bool IsLeadingContract(StatementSyntax statement, SemanticModel model) =>

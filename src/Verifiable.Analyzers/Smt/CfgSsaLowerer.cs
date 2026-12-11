@@ -3745,11 +3745,7 @@ internal sealed partial class CfgSsaLowerer
         if (prop is not null && inlineDepth < 8 &&
             SmtTypeSystem.TryExtractSingleReturnOperation(_compilation, prop, out _, out var bodyOp))
         {
-            using var propTypeArguments = _types.PushTypeArguments(prop);
-            var propEnv = new BlockEnv { ThisOverride = receiver };
-            // A computed property is user code run at the access: its checks (a division, an index) belong to the caller.
-            var propValue = LowerExpression(bodyOp!, gamma, propEnv, emitObligations, inlineDepth + 1);
-            return propTypeArguments is null ? propValue : new SmtTypedTerm(propValue.Term, _types.Resolve(prop.Type));
+            return LowerPropertyBody(prop, bodyOp!, receiver, gamma, emitObligations, inlineDepth);
         }
 
         if (prop?.GetMethod is { } instGetter && VerifiableSymbolHelpers.GetScope(instGetter) == VerificationScope.Verifiable)
@@ -3780,6 +3776,27 @@ internal sealed partial class CfgSsaLowerer
         }
 
         throw new ContractLoweringException($"Member '{memberName}' not found or unsupported on '{receiver.Type.Name}'.");
+    }
+
+    /// <summary>
+    /// The value of the computed property <paramref name="prop"/> on <paramref name="receiver"/>: its body, lowered as user
+    /// code run at the access (its checks, a division or an index, belong to the caller). The body is the value the getter
+    /// returns with C#'s conversion to the property's type (#304), so it has the property's type; a value of another sort is
+    /// one nothing converted, and is refused rather than read at the wrong sort.
+    /// </summary>
+    private SmtTypedTerm LowerPropertyBody(IPropertySymbol prop, IOperation body, SmtTypedTerm receiver, string gamma, bool emitObligations, int inlineDepth)
+    {
+        using var propTypeArguments = _types.PushTypeArguments(prop);
+        var propEnv = new BlockEnv { ThisOverride = receiver };
+        var propValue = LowerExpression(body, gamma, propEnv, emitObligations, inlineDepth + 1);
+        var propType = _types.Resolve(prop.Type);
+        if (!string.Equals(_types.GetSort(propValue.Type), _types.GetSort(propType), StringComparison.Ordinal))
+        {
+            throw new ContractLoweringException(
+                $"The body of '{prop.ContainingType?.Name}.{prop.Name}' gives a '{propValue.Type.Name}', not a '{propType.Name}', so its value cannot be read here.");
+        }
+
+        return propTypeArguments is null ? propValue : new SmtTypedTerm(propValue.Term, propType);
     }
 
     /// <summary>

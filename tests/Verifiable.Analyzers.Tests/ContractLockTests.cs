@@ -752,6 +752,11 @@ public sealed class ContractLockTests
     public void AnIndexerUsedByAContract_IsFollowed() =>
         AssertChanges(IndexerSource, "M:Sample.Table.Read(System.Int32)", "r => r >= 0", "r => r >= -5");
 
+    /// <summary>The prover expands an indexer's getter after its leading contracts (#271), so its body is part of the hash.</summary>
+    [Fact]
+    public void AnIndexersBody_AfterItsContracts_IsFollowed() =>
+        AssertChanges(IndexerSource, "M:Sample.Table.Read(System.Int32)", "return i * 2;", "return i * 3;");
+
     [Fact]
     public async Task ALockedIndexer_IsCheckedByTheBuild()
     {
