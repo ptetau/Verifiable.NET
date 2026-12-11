@@ -184,6 +184,10 @@ internal sealed class StructuralModel
         {
             return TypeParameterEqualityReason(typeParameter);
         }
+        if (!viaOperator && RuntimeTypeEqualsReason(type) is { } runtimeReason)
+        {
+            return runtimeReason;
+        }
         if (EqualityNeedsNoRules(type) || type is not INamedTypeSymbol named)
         {
             return null;
@@ -213,9 +217,83 @@ internal sealed class StructuralModel
         $"'{typeParameter.Name}' is a type parameter, so its values are compared by the Equals of the type argument, which is not known here; " +
         "compare in non-generic code, or compare the fields of a concrete type";
 
+    /// <summary>
+    /// Why a value of <paramref name="type"/>, compared with <c>Equals</c> (or hashed with <c>GetHashCode</c>), may run
+    /// code that was never checked, or null when it cannot (#250). The call is virtual: it runs the members of the value's
+    /// runtime type, and for <see langword="object"/>, <c>ValueType</c>, <c>Enum</c>, <see langword="dynamic"/>, an interface or a class that
+    /// is not sealed that may be any type of any assembly, whatever the static type says. A sealed class whose base class
+    /// (not <see langword="object"/>, and not .NET's) declares its own <c>Equals</c> runs that one. A record class that is not
+    /// sealed is refused by <see cref="UnsealedRecordEqualityReason"/>.
+    /// </summary>
+    internal static string? RuntimeTypeEqualsReason(ITypeSymbol type)
+    {
+        type = UnwrapNullable(type);
+        if (type.SpecialType is SpecialType.System_Object or SpecialType.System_ValueType or SpecialType.System_Enum ||
+            type.TypeKind is TypeKind.Interface or TypeKind.Dynamic ||
+            type is INamedTypeSymbol { TypeKind: TypeKind.Class, IsSealed: false, IsRecord: false, IsStatic: false })
+        {
+            return $"a value of '{type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}' is compared by the Equals of its runtime type, " +
+                   "which may be any type of any assembly, so its code is not known to be checked; compare values of a sealed record or struct type, or compare their fields";
+        }
+
+        // A record's base records are refused by the record rules, with their own reason.
+        if (type is INamedTypeSymbol { TypeKind: TypeKind.Class, IsRecord: false } sealedClass)
+        {
+            for (var b = sealedClass.BaseType; b is not null && b.SpecialType != SpecialType.System_Object; b = b.BaseType)
+            {
+                if (!IsFrameworkType(b) && b.GetMembers("Equals").OfType<IMethodSymbol>().Any(m => m is { IsStatic: false, Parameters.Length: 1 } && IsUserDeclared(m)))
+                {
+                    return $"'{type.Name}' is compared by the Equals its base class '{b.Name}' declares; compare the fields instead";
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// For a generic struct of .NET (<c>KeyValuePair&lt;TKey, TValue&gt;</c>): why its equality is not the model's, or
+    /// null. Its default <c>ValueType.Equals</c> compares each field with that field's <c>Equals</c>, and may compare the
+    /// bits of a floating-point one; a struct of .NET that is not generic holds only .NET's own types.
+    /// </summary>
+    private string? FrameworkStructArgumentsReason(INamedTypeSymbol named, HashSet<ITypeSymbol> seen)
+    {
+        if (!named.IsValueType || !named.IsGenericType || named.IsTupleType)
+        {
+            return null;
+        }
+
+        foreach (var argument in named.TypeArguments)
+        {
+            if (ComputeEqualityReason(argument, viaOperator: false, seen) is { } argumentReason)
+            {
+                return $"'{named.Name}' compares its '{argument.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}' values with their Equals: {argumentReason}";
+            }
+            if (_types.ContainsFloatingPoint(argument))
+            {
+                return $"'{named.Name}' holds a double or float (or a Half), and the struct's default Equals is not known to compare them as double.Equals does; compare its parts";
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>The refusal for a type whose values C# compares by reference, which the model does not hold.</summary>
     internal static string ByReferenceReason(ITypeSymbol type) =>
         $"'{type.Name}' is compared by reference; compare individual fields instead";
+
+    /// <summary>Why a tuple's elements are not compared as the model compares them (the first element's reason), or null.</summary>
+    private string? TupleEqualityReason(INamedTypeSymbol tuple, bool viaOperator, HashSet<ITypeSymbol> seen)
+    {
+        foreach (var element in tuple.TupleElements)
+        {
+            if (ComputeEqualityReason(element.Type, viaOperator, seen) is { } elementReason)
+            {
+                return elementReason;
+            }
+        }
+        return null;
+    }
 
     private string? ComputeEqualityReason(ITypeSymbol type, bool viaOperator, HashSet<ITypeSymbol>? seen) =>
         ComputeEqualityReason(type, viaOperator, seen, out _);
@@ -228,12 +306,18 @@ internal sealed class StructuralModel
         {
             return TypeParameterEqualityReason(typeParameter);
         }
+        if (!viaOperator && RuntimeTypeEqualsReason(type) is { } runtimeReason)
+        {
+            // A field of a record or struct, an element of a tuple compared with Equals, a key: compared by the Equals
+            // of the value's runtime type (#250).
+            return runtimeReason;
+        }
         if (EqualityNeedsNoRules(type) || type is not INamedTypeSymbol named)
         {
             return null;
         }
 
-        var original = named.OriginalDefinition.ToDisplayString();
+        var original = Verifiable.Shared.CheckedCodeRules.FrameworkName(named);
         if (original is "System.ReadOnlySpan<T>" or "System.ReadOnlyMemory<T>")
         {
             // Equality on a span compares where it starts in memory and how long it is, and on a memory the object, offset and length:
@@ -265,14 +349,7 @@ internal sealed class StructuralModel
 
         if (named.IsTupleType)
         {
-            foreach (var element in named.TupleElements)
-            {
-                if (ComputeEqualityReason(element.Type, viaOperator, seen) is { } elementReason)
-                {
-                    return elementReason;
-                }
-            }
-            return null;
+            return TupleEqualityReason(named, viaOperator, seen);
         }
 
         if (VerifiableSymbolHelpers.IsConstrainedStruct(named))
@@ -284,7 +361,9 @@ internal sealed class StructuralModel
 
         if (IsFrameworkType(named))
         {
-            return null;
+            // A struct of .NET that keeps the default ValueType.Equals (KeyValuePair<TKey, TValue>) compares each of its
+            // fields with that field's Equals, so its type arguments are compared as fields are (#250).
+            return FrameworkStructArgumentsReason(named, seen);
         }
 
         if (ExplicitEquatableReason(named) is { } explicitReason)
@@ -396,7 +475,7 @@ internal sealed class StructuralModel
 
         if (!CrossAssemblyContractCache.IsForeign(_compilation, named) ||
             !(named.IsRecord || named.IsValueType) ||
-            named.ContainingNamespace?.ToDisplayString() == "Verifiable.Contracts")
+            Verifiable.Shared.CheckedCodeRules.IsContractsAssembly(_compilation, named.OriginalDefinition.ContainingAssembly))
         {
             return null;
         }
@@ -405,7 +484,11 @@ internal sealed class StructuralModel
         if (marked is not null && _types.TryGetComposite(named, out var comp) && comp is not null &&
             !comp.HasSharedNames && comp.Fields.Count == marked.Count && comp.Fields.All(f => marked.Contains(f.Name)))
         {
-            return null;
+            // The comparison runs the type's Equals (and == its operators). They are the compiler's (a hand-written one is
+            // refused above), and what they call, each field's Equals, is vetted here for this instantiation, below, as
+            // the compiler-written members of this compilation are (#250). A static operator, or a first use of a
+            // default value, also runs the type's static initialization, which must be recorded as checked there.
+            return CfgSsaLowerer.UncheckedStaticInitializationReason(_compilation, named);
         }
 
         return $"'{named.Name}' is declared in another assembly, and its Equals is not known to compare exactly the fields visible here " +
@@ -506,14 +589,18 @@ internal sealed class StructuralModel
     private string? HashCodeReason(ITypeSymbol type, HashSet<ITypeSymbol> seen)
     {
         type = UnwrapNullable(type);
-        if (type is not INamedTypeSymbol named || !seen.Add(named))
+        if (RuntimeTypeEqualsReason(type) is { } runtimeReason)
+        {
+            // GetHashCode is virtual too: the runtime type's runs (#250).
+            return runtimeReason.Replace("Equals", "Equals and GetHashCode");
+        }
+        if (type is not INamedTypeSymbol named || !seen.Add(named) || named.TypeKind == TypeKind.Enum)
         {
             return null;
         }
-
-        if (IsFrameworkType(named) && !named.IsTupleType || named.TypeKind == TypeKind.Enum)
+        if (IsFrameworkType(named) && !named.IsTupleType)
         {
-            return null;
+            return FrameworkHashCodeReason(named, seen);
         }
 
         if (named.IsTupleType)
@@ -521,9 +608,15 @@ internal sealed class StructuralModel
             return named.TupleElements.Select(e => HashCodeReason(e.Type, seen)).FirstOrDefault(r => r is not null);
         }
 
-        if (OwnGetHashCodeReason(named) is { } ownReason)
+        if (UserGetHashCodeReason(named) is { } userHashReason)
         {
-            return ownReason;
+            return userHashReason;
+        }
+
+        // A key of another assembly's type (a default value of it, say) may run its static initialization first (#250).
+        if (CfgSsaLowerer.UncheckedStaticInitializationReason(_compilation, named) is { } staticReason)
+        {
+            return staticReason;
         }
 
         if (_types.TryGetComposite(named, out var comp) && comp is not null)
@@ -541,11 +634,18 @@ internal sealed class StructuralModel
     }
 
     /// <summary>
-    /// Why <paramref name="named"/> or one of its user-written bases hashes with its own <c>GetHashCode</c>, or null. The
-    /// framework's own GetHashCode (a base such as System.Enum, or a framework type) is the one its Equals agrees with.
+    /// A generic struct of .NET (KeyValuePair&lt;TKey, TValue&gt;) hashes its fields with their GetHashCode (#250): why one of its
+    /// type arguments cannot be hashed, or null.
     /// </summary>
-    private static string? OwnGetHashCodeReason(INamedTypeSymbol named)
+    private string? FrameworkHashCodeReason(INamedTypeSymbol named, HashSet<ITypeSymbol> seen) =>
+        named.IsValueType && named.IsGenericType
+            ? named.TypeArguments.Select(a => HashCodeReason(a, seen)).FirstOrDefault(r => r is not null)
+            : null;
+
+    /// <summary>Why a <c>GetHashCode</c> a user wrote on <paramref name="named"/> or a base class is not trusted, or null.</summary>
+    private static string? UserGetHashCodeReason(INamedTypeSymbol named)
     {
+        // The framework's own GetHashCode (a base such as System.Enum, or a framework type) is the one its Equals agrees with.
         for (INamedTypeSymbol? cur = named;
              cur is not null && !IsFrameworkType(cur);
              cur = cur.BaseType)
@@ -582,7 +682,7 @@ internal sealed class StructuralModel
 
         foreach (var iface in type.AllInterfaces)
         {
-            if (!string.Equals(iface.OriginalDefinition.ToDisplayString(), "System.IEquatable<T>", StringComparison.Ordinal))
+            if (!string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(iface.OriginalDefinition), "System.IEquatable<T>", StringComparison.Ordinal))
             {
                 continue;
             }
@@ -599,7 +699,7 @@ internal sealed class StructuralModel
         return found;
     }
 
-    private static bool IsEquatableEquals(IMethodSymbol m) => string.Equals(m.Name, "Equals", StringComparison.Ordinal) && string.Equals(m.ContainingType?.OriginalDefinition.ToDisplayString(), "System.IEquatable<T>", StringComparison.Ordinal);
+    private static bool IsEquatableEquals(IMethodSymbol m) => string.Equals(m.Name, "Equals", StringComparison.Ordinal) && string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(m.ContainingType?.OriginalDefinition), "System.IEquatable<T>", StringComparison.Ordinal);
 
     /// <summary>
     /// Why the equality of <paramref name="named"/> runs an <c>IEquatable&lt;T&gt;.Equals</c> written by hand that is not the
@@ -994,7 +1094,11 @@ internal sealed class StructuralModel
         return IsUserDeclared(op) && !IsFrameworkType(op.ContainingType);
     }
 
-    /// <summary>True when a person wrote this member: it is not compiler-synthesized, in this compilation or in metadata.</summary>
+    /// <summary>
+    /// True when a person wrote this member: it is not compiler-synthesized, in this compilation or in metadata. A member
+    /// read from metadata is the compiler's only when its assembly records it so (#250): <c>[CompilerGenerated]</c>, which
+    /// anyone can write, does not count, and a member of .NET is never the compiler's to model.
+    /// </summary>
     internal static bool IsUserDeclared(IMethodSymbol method)
     {
         if (method.IsImplicitlyDeclared)
@@ -1002,15 +1106,15 @@ internal sealed class StructuralModel
             return false;
         }
         return method.DeclaringSyntaxReferences.Length > 0 ||
-               !method.GetAttributes().Any(a => a.AttributeClass?.Name == "CompilerGeneratedAttribute");
+               !Verifiable.Shared.CheckedCodeRules.IsRecordedCompilerWritten(method);
     }
 
-    internal static bool IsFrameworkType(ITypeSymbol type)
-    {
-        var ns = type.ContainingNamespace?.ToDisplayString() ?? string.Empty;
-        return ns == "System" || ns.StartsWith("System.", StringComparison.Ordinal) ||
-               ns == "Microsoft" || ns.StartsWith("Microsoft.", StringComparison.Ordinal);
-    }
+    /// <summary>
+    /// Whether <paramref name="type"/> is declared in .NET: decided by the identity of its assembly (its name and the key
+    /// it is signed with, <see cref="Verifiable.Shared.CheckedCodeRules.IsFrameworkAssembly"/>), never by its namespace,
+    /// which anyone may declare a type in (#250). A type of this compilation is never the framework's.
+    /// </summary>
+    internal static bool IsFrameworkType(ITypeSymbol type) => Verifiable.Shared.CheckedCodeRules.IsFramework(type);
 
     internal static ITypeSymbol UnwrapNullable(ITypeSymbol type) =>
         type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } n ? n.TypeArguments[0] : type;

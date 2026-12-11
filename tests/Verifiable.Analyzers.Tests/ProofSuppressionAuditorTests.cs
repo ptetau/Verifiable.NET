@@ -264,11 +264,11 @@ public sealed class ProofSuppressionAuditorTests
         Assert.Contains(diagnostics, d => d.Id == "VER102" && d.Severity == DiagnosticSeverity.Error);
         var audit = Assert.Single(Audits(diagnostics));
         // VER102 and VER107 have their own settings; every other guarded ID, proof check or gate error, is lowered (#85).
-        Assert.Contains("`dotnet_analyzer_diagnostic.severity = none` lowers VER001, VER002,", FirstLine(audit));
-        Assert.Contains("VER007, VER008, VER101, VER103, VER104, VER105, VER106, VER112,", FirstLine(audit));
-        Assert.Contains("VER408, VER410 in Ledger.cs", FirstLine(audit));
-        Assert.DoesNotContain("VER102", FirstLine(audit));
-        Assert.DoesNotContain("VER107", FirstLine(audit));
+        Assert.Contains("`dotnet_analyzer_diagnostic.severity = none` lowers VER001, VER002,", FirstLine(audit), StringComparison.Ordinal);
+        Assert.Contains("VER007, VER008, VER101, VER103, VER104, VER105, VER106, VER108, VER112,", FirstLine(audit), StringComparison.Ordinal);
+        Assert.Contains("VER408, VER410 in Ledger.cs", FirstLine(audit), StringComparison.Ordinal);
+        Assert.DoesNotContain("VER102", FirstLine(audit), StringComparison.Ordinal);
+        Assert.DoesNotContain("VER107", FirstLine(audit), StringComparison.Ordinal);
     }
 
     // ---- #pragma warning disable ----

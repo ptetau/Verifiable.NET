@@ -36,6 +36,7 @@ internal static class BclTrust
     internal const string DefaultOperandGate = "one operand must be default (the default check)";
     internal const string BoxedArgumentGate = "the argument must be a value of the same type or of another known type, or null, not one typed object";
     internal const string StructReceiverGate = "the receiver must be a value of a struct type (the lowerer follows its structural equality, or refuses it)";
+    internal const string TypeParameterReceiverGate = "the receiver must be a value of a type parameter (through an interface it runs the Equals of any type that implements it, which is not known to be checked)";
     internal const string GroupsConsumedGate = "the groups must be consumed at once by Any or All";
     internal const string DefaultComparerGate = "the receiver must be EqualityComparer<T>.Default itself";
     internal const string CollectionArgumentGate = "a collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue>, or a LINQ query over one";
@@ -53,30 +54,29 @@ internal static class BclTrust
         OrdinalGate, RegexConstantsGate, RegexReceiverGate, WrittenOutGate, DigitsGate, DateConstantsGate, DateTimeConstantsGate,
         OffsetGate, CountGate, GroupsConsumedGate, DigitsAndModeGate, ModeGate,
         DoubleDigitsGate, SingleDigitsGate, DoubleDigitsAndModeGate, SingleDigitsAndModeGate, OutLocalGate, DefaultOperandGate, BoxedArgumentGate, StructReceiverGate,
-        CollectionArgumentGate, DefaultComparerGate,
+        TypeParameterReceiverGate, CollectionArgumentGate, DefaultComparerGate,
         InvariantParseGate, InvariantUniversalDateTimeParseGate, InvariantTryParseExactGate, GuidExactGate, InvariantFormatGate, ConstantFormatGate,
     ];
 
     private const string GeneratedRegexAttribute = "System.Text.RegularExpressions.GeneratedRegexAttribute";
 
-    /// <summary>Whether <paramref name="type"/> is declared in a <c>System</c> or <c>Microsoft</c> namespace.</summary>
-    internal static bool IsFrameworkNamespace(ITypeSymbol type)
-    {
-        var ns = type.ContainingNamespace?.ToDisplayString() ?? string.Empty;
-        return ns == "System" || ns.StartsWith("System.", StringComparison.Ordinal) ||
-               ns == "Microsoft" || ns.StartsWith("Microsoft.", StringComparison.Ordinal);
-    }
+    /// <summary>
+    /// Whether <paramref name="type"/> is declared in .NET: decided by the identity of its assembly (its name and the key
+    /// it is signed with, <see cref="Verifiable.Shared.CheckedCodeRules.IsFrameworkAssembly"/>). A type in a <c>System</c>
+    /// namespace of any other assembly is user code (#250): anyone may declare one.
+    /// </summary>
+    internal static bool IsFrameworkType(ITypeSymbol type) => Verifiable.Shared.CheckedCodeRules.IsFramework(type);
 
     /// <summary>
-    /// Whether <paramref name="member"/> belongs to the framework: declared in metadata (not in this compilation's source)
-    /// by a type in a <c>System</c> or <c>Microsoft</c> namespace. Only such members are decided by the manifest; a type of
-    /// that name written in source is user code.
+    /// Whether <paramref name="member"/> belongs to the framework: declared by an assembly of .NET (see
+    /// <see cref="IsFrameworkType"/>). Only such members are decided by the manifest; a member of a type of that name
+    /// written in source, or in an assembly that is not .NET's, is user code.
     /// </summary>
     internal static bool IsFrameworkMember(ISymbol member)
     {
         var definition = member is IMethodSymbol { ReducedFrom: { } reduced } ? reduced : member.OriginalDefinition;
         return definition.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
-               definition.ContainingType is { } type && IsFrameworkNamespace(type);
+               definition.ContainingType is { } type && IsFrameworkType(type);
     }
 
     /// <summary>
@@ -101,6 +101,14 @@ internal static class BclTrust
         BclManifest.Find(member) is { } entry && UseAllows(entry.Use, context) && GateHolds(entry, site);
 
     /// <summary>
+    /// <see cref="TypeParameterReceiverGate"/>: IEquatable&lt;T&gt;.Equals(T) on a receiver typed IEquatable&lt;T&gt; runs the Equals of
+    /// the value's runtime type, any type of any assembly (#250). On a type parameter the lowerer leaves it open, or follows
+    /// the type argument.
+    /// </summary>
+    private static bool IsTypeParameterReceiver(IOperation? site) =>
+        site is IInvocationOperation { Instance: { } typeParameterInstance } && SkipConversions(typeParameterInstance).Type is ITypeParameterSymbol;
+
+    /// <summary>
     /// Whether the argument gate of <paramref name="entry"/> holds at <paramref name="site"/>. The gatekeeper checks the shape
     /// of the arguments (a constant, a written-out list, a known receiver); the lowerer checks the values it then needs
     /// (that the regex model supports the pattern, that a constant offset is in range) and refuses the rest (VER101).
@@ -116,7 +124,7 @@ internal static class BclTrust
         {
             case OrdinalGate:
                 return site is IInvocationOperation ordinal &&
-                       ordinal.Arguments.All(a => a.Parameter?.Type.ToDisplayString() != "System.StringComparison" || IsConstantInt(a.Value, 4));
+                       ordinal.Arguments.All(a => !string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(a.Parameter?.Type), "System.StringComparison", StringComparison.Ordinal) || IsConstantInt(a.Value, 4));
 
             case RegexConstantsGate:
                 // IsMatch(input, pattern[, options]): the pattern and the options are constants.
@@ -187,12 +195,15 @@ internal static class BclTrust
                 // struct's structural verdict allows and refuses it (VER101) where it does not (#131, B3).
                 return site is IInvocationOperation { Instance: { } instance } && SkipConversions(instance).Type is { TypeKind: TypeKind.Struct };
 
+            case TypeParameterReceiverGate:
+                return IsTypeParameterReceiver(site);
+
             case GroupsConsumedGate:
                 return site is IInvocationOperation groupBy && IsSourceOfAnyOrAll(groupBy);
 
             case DefaultComparerGate:
                 return site is IInvocationOperation { Instance: IPropertyReferenceOperation { Property: { IsStatic: true, Name: "Default" } comparer } } &&
-                       comparer.ContainingType?.OriginalDefinition.ToDisplayString() == "System.Collections.Generic.EqualityComparer<T>";
+                       string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(comparer.ContainingType?.OriginalDefinition), "System.Collections.Generic.EqualityComparer<T>", StringComparison.Ordinal);
 
             case CollectionArgumentGate:
                 // Every argument taken as an IEnumerable<T>, IImmutableList<T> or IImmutableDictionary<K, V> is one of the immutable
@@ -299,18 +310,18 @@ internal static class BclTrust
     }
 
     private static bool IsCollectionInterface(ITypeSymbol type) =>
-        type.OriginalDefinition.ToDisplayString() is "System.Collections.Generic.IEnumerable<T>" or "System.Collections.Immutable.IImmutableList<T>" or
+        Verifiable.Shared.CheckedCodeRules.FrameworkName(type.OriginalDefinition) is "System.Collections.Generic.IEnumerable<T>" or "System.Collections.Immutable.IImmutableList<T>" or
             "System.Collections.Immutable.IImmutableDictionary<TKey, TValue>";
 
     /// <summary>An immutable collection the model holds, or a LINQ query the manifest lists (made into a sequence, #202).</summary>
     private static bool IsModelledCollectionArgument(IOperation value) =>
         IsModelledCollection(value.Type) ||
         value is IInvocationOperation query &&
-        query.TargetMethod.ContainingType?.OriginalDefinition.ToDisplayString() is "System.Linq.Enumerable" or "System.Linq.ImmutableArrayExtensions" &&
+        Verifiable.Shared.CheckedCodeRules.FrameworkName(query.TargetMethod.ContainingType?.OriginalDefinition) is "System.Linq.Enumerable" or "System.Linq.ImmutableArrayExtensions" &&
         BclManifest.Find(query.TargetMethod) is not null;
 
     private static bool IsModelledCollection(ITypeSymbol? type) =>
-        type?.OriginalDefinition.ToDisplayString() is "System.Collections.Immutable.ImmutableArray<T>" or "System.Collections.Immutable.ImmutableList<T>" or
+        Verifiable.Shared.CheckedCodeRules.FrameworkName(type?.OriginalDefinition) is "System.Collections.Immutable.ImmutableArray<T>" or "System.Collections.Immutable.ImmutableList<T>" or
             "System.Collections.Immutable.ImmutableHashSet<T>" or "System.Collections.Immutable.ImmutableDictionary<TKey, TValue>";
     /// <summary>
     /// <c>CultureInfo.InvariantCulture</c> read as the provider of a <c>TryParse</c>, <c>TryParseExact</c>, or <c>ToString</c>
@@ -414,7 +425,7 @@ internal static class BclTrust
     {
         compared = null!;
         expectedComparer = null!;
-        var collectionKind = collection.OriginalDefinition.ToDisplayString();
+        var collectionKind = Verifiable.Shared.CheckedCodeRules.FrameworkName(collection);
         var sorted = collectionKind is "System.Collections.Immutable.ImmutableSortedSet<T>" or "System.Collections.Immutable.ImmutableSortedDictionary<TKey, TValue>";
         var dictionary = collectionKind is "System.Collections.Immutable.ImmutableDictionary<TKey, TValue>" or "System.Collections.Immutable.ImmutableSortedDictionary<TKey, TValue>";
         if (!sorted && !dictionary && !string.Equals(collectionKind, "System.Collections.Immutable.ImmutableHashSet<T>", StringComparison.Ordinal))
@@ -459,7 +470,9 @@ internal static class BclTrust
         return cur;
     }
 
-    private static string FullName(ITypeSymbol type) => $"{type.ContainingNamespace?.ToDisplayString()}.{type.Name}";
+    // Empty for a type not declared by .NET (#250): a type of another assembly is never taken for one of these.
+    private static string FullName(ITypeSymbol type) =>
+        Verifiable.Shared.CheckedCodeRules.IsFramework(type) ? $"{type.ContainingNamespace?.ToDisplayString()}.{type.Name}" : string.Empty;
 
     private static bool IsInvariantCulture(IOperation value) =>
         SkipConversions(value) is IPropertyReferenceOperation { Instance: null } p && BclManifest.KeyOf(p.Property) == InvariantCultureDocId;
@@ -495,7 +508,7 @@ internal static class BclTrust
         }
 
         return cur is IArgumentOperation { Parameter.Ordinal: 0, Parent: IInvocationOperation consumer } &&
-               consumer.TargetMethod.ContainingType?.OriginalDefinition.ToDisplayString() == "System.Linq.Enumerable" &&
+               string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(consumer.TargetMethod.ContainingType?.OriginalDefinition), "System.Linq.Enumerable", StringComparison.Ordinal) &&
                consumer.TargetMethod.Name is "Any" or "All";
     }
 
@@ -578,7 +591,7 @@ internal static class BclTrust
 
             case IInvocationOperation inv:
             {
-                var type = inv.TargetMethod.ContainingType?.OriginalDefinition.ToDisplayString();
+                var type = Verifiable.Shared.CheckedCodeRules.FrameworkName(inv.TargetMethod.ContainingType);
                 if (type == "System.Array" && inv.TargetMethod.Name == "Empty" && inv.Arguments.Length == 0)
                 {
                     return true;
@@ -594,7 +607,7 @@ internal static class BclTrust
             }
 
             case IMemberReferenceOperation { Instance: null } member when member.Member.Name == "Empty":
-                return (member.Member.ContainingType?.OriginalDefinition.ToDisplayString() ?? string.Empty)
+                return Verifiable.Shared.CheckedCodeRules.FrameworkName(member.Member.ContainingType)
                     .StartsWith("System.Collections.Immutable.", StringComparison.Ordinal);
 
             default:

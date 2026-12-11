@@ -99,6 +99,10 @@ internal static class RuleCatalog
             "A project or file lowered a proof diagnostic (VER101-VER106) or another Verifiable error (a hole, a changed locked contract, a gatekeeper rule) below an error, with <NoWarn>, a ruleset, an .editorconfig or .globalconfig severity, #pragma warning disable or [SuppressMessage]. Unproved code would then build as if it were proved.",
             "Remove the setting the message names. Use [Unverifiable] to leave code out of verification on purpose. A project that must weaken a check for a while (during a migration, say) sets <VerifiableAllowWeakenedProofs>true</VerifiableAllowWeakenedProofs>, which makes VER107 a warning that still lists every weakening.",
             null, null),
+        ["VER108"] = new(
+            "Other assemblies believe a library's [VerifiableContractMetadata] entries: its contracts, and which members its build checked. Only the Verifiable generators write them; one written in source, or a file in source at a generator's output path posing as generated code, could say anything, so it is refused, and a build with one records none of its members as checked and tells other assemblies to believe none of its entries. An assembly named Verifiable.Contracts is refused too: its own types would pass for the contracts library's.",
+            "Remove the attribute, move or rename the file, or rename the assembly. The generators write the entries from the code's own Spec.Requires and Spec.Ensures.",
+            Bad: null, Good: null),
         ["VER112"] = new(
             "A migration must give every valid old value a new value, or some old records would be lost; the prover can only show that for a static, verified mapping that always returns and assumes nothing but the old types' rules. A precondition would be assumed, so old values outside it would have no proved mapping.",
             "Make the migration static, keep it in [Verifiable] code, return the new type itself (not nullable, not Result), and remove any Spec.Requires / Spec.RequiresWhen or [NonDefault]: handle every old value in the mapping.",

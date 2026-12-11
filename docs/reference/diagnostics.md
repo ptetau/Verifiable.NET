@@ -7,7 +7,7 @@ Every Verifiable diagnostic, with what it means and the usual fix.
 - [How to read a message](#how-to-read-a-message)
 - [Summary table](#summary-table)
 - [Gatekeeper: `VER001`–`VER008`](#gatekeeper-ver001ver008)
-- [Proofs: `VER101`–`VER107`](#proofs-ver101ver107)
+- [Proofs: `VER101`–`VER108`](#proofs-ver101ver108)
 - [Migrations: `VER112`–`VER114`](#migrations-ver112ver114)
 - [Generators: `VER201`–`VER212`](#generators-ver201ver212)
 - [Contract quality: `VER301`, `VER302`](#contract-quality-ver301-ver302)
@@ -89,13 +89,14 @@ This is the output of `verifiable-query check`. The parts are always the same:
 | [`VER006`](#ver006) | error | `UNVERIFIED CALL` | A call the prover cannot see into. |
 | [`VER007`](#ver007) | error | `UNCONSUMED OBLIGATION` and others | A `[MustConsume]` token dropped or used twice. |
 | [`VER008`](#ver008) | error (opt-in) | `UNCHECKED BOUNDARY CALL` | The shell bypassed a port or gate. |
-| [`VER101`](#ver101) | error or warning | `UNSUPPORTED CONTRACT`, `METHOD NOT CHECKED`, `OVERRIDE OF A CONTRACTED METHOD` | Code or a contract the prover cannot model. |
+| [`VER101`](#ver101) | error | `UNSUPPORTED CONTRACT`, `METHOD NOT CHECKED`, `OVERRIDE OF A CONTRACTED METHOD` | Code or a contract the prover cannot model. |
 | [`VER102`](#ver102) | error | `PROOF FAILED` | Z3 found a counterexample. |
 | [`VER103`](#ver103) | error | `SOLVER COULD NOT DECIDE` | Z3 ran out of budget. |
 | [`VER104`](#ver104) | error | `Z3 SOLVER NOT FOUND` | No Z3, so nothing was proved. |
 | [`VER105`](#ver105) | error | `CONTRADICTORY PREMISES` | Assumptions that can never hold. |
 | [`VER106`](#ver106) | warning | `VACUITY CHECK UNDECIDED` | Could not tell whether the assumptions can hold. |
 | [`VER107`](#ver107) | error | `PROOF CHECK WEAKENED` | A setting suppresses or lowers a check. |
+| [`VER108`](#ver108) | error | Contract metadata is written by hand | A `[VerifiableContractMetadata]`, or a file at a generator's output path, in source. |
 | [`VER112`](#ver112) | error | Migration cannot be proved total | A `[Migration]` has the wrong shape. |
 | [`VER113`](#ver113) | error | Migration drops a field without naming it | An old field is neither read nor in `Drops`. |
 | [`VER114`](#ver114) | error | Migration `Drops` list is wrong | A `Drops` entry is read or does not exist. |
@@ -237,11 +238,11 @@ Unverified code called an `[InboundPort]` method or a `Spec.Requires`-guarded `[
 
 **Fix:** route the call through `<Type>Port.<Method>`, or validate with `<Type>Gate.TryMarshal(...)`. A code fix rewrites direct port calls. See [Boundaries](../guides/inbound-ports.md#enforce-the-boundary-ver008).
 
-## Proofs: `VER101`–`VER107`
+## Proofs: `VER101`–`VER108`
 
 ### VER101
 
-**`UNSUPPORTED CONTRACT`, `METHOD NOT CHECKED`, `OVERRIDE OF A CONTRACTED METHOD`. Error; a warning in one case.**
+**`UNSUPPORTED CONTRACT`, `METHOD NOT CHECKED`, `OVERRIDE OF A CONTRACTED METHOD`. Error.**
 
 The prover could not turn a contract or some code into a formula. It refuses rather than guess. Common causes:
 
@@ -255,13 +256,9 @@ The prover could not turn a contract or some code into a formula. It refuses rat
 | A language feature or framework member with no model | See the guides for [what is supported](../README.md#guides), or move the code to a helper outside verification. |
 | Equality, `is null` or virtual calls on a value of a type parameter | See [Generics](../guides/generics.md). |
 | A read through a getter with preconditions, or an assignment through an accessor with a body | Put the check on a constructor or method. |
+| Code of another assembly that its metadata does not record as checked: a method, accessor, operator or constructor of a library that is not `[Verifiable]`, was built without the Verifiable analyzers (or with any check weakened: `VerifiableAllowWeakenedProofs`, `VerifiableAllowMissingZ3`, `VerifiableScope`, a Verifiable diagnostic lowered or switched off), or was built before #250; a record member the compiler wrote that calls such code; or the static initialization of such a type or of a base type of it | Make that code `[Verifiable]` and rebuild the library with this version, or move the use to code outside verification. See [Cross-assembly contracts](../guides/cross-assembly.md#code-the-library-checked). |
 
-**Severity.**
-
-- An **error** when the method has contracts or obligations.
-- A **warning** when lowering stopped in a `[Verifiable]` method that has no contracts, no obligation was found, and no code in the project may call it (its name is written nowhere, and it is a plain method, not a constructor, accessor or operator). The warning is there so the method does not look proved. Mark it `[Unverifiable]` if it needs no proof.
-- An **error** when other code may call such a method: callers are proved as if each call returns normally with a value of the declared type, and a method that was not checked has not earned that (`private static Square Down(object o) => (Square)o;` throws, `s is Square q ? q : null!` gives `null`).
-- Always an **error** for a loop or recursive call with no `Spec.Decreases`, for a switch expression that may miss a case, for a cast that tests the runtime type and for `dynamic`. Callers are proved as if the call returns.
+**Severity.** Always an error (#250). Callers, in this assembly or another, are proved as if each call returns normally with a value of its declared type, and a method that was not checked has not earned that (`private static Square Down(object o) => (Square)o;` throws, `s is Square q ? q : null!` gives `null`). A call can be reached in ways no search of the source finds (the compiler calls an interpolated string handler's `AppendFormatted`, a query expression's `Select`, a collection builder), so whether anything calls the method does not matter. A method with no contracts whose code cannot be translated is reported as `METHOD NOT CHECKED`. Rewrite it with supported code, or mark it `[Unverifiable]` if it needs no proof: callers in verified code are then refused (`VER006`). Before #250 such a method was a warning when nothing in the project seemed to call it.
 
 A method that was fully modelled and has nothing to prove is passed over in silence.
 
@@ -358,7 +355,7 @@ Z3 could not decide, within its fixed work budget, whether a method's assumption
 A setting lowers a proof check (`VER101`–`VER106`) or any other Verifiable error below an error, so unproved code would build.
 
 - **Watched IDs:** every diagnostic whose default severity is error. That covers the gatekeeper rules, migrations, the clause and lock errors, holes, `VER410`, and the generator and effects errors. The list is read from the descriptors, so new error IDs are covered.
-- **Not watched:** warnings by design (the warning form of `VER101`, `VER211`, `VER403`, `VER411`) and suggestions (`VER212`, `VER301`, `VER302`). Those are yours to tune.
+- **Not watched:** warnings by design (`VER211`, `VER403`, `VER411`) and suggestions (`VER212`, `VER301`, `VER302`). Those are yours to tune.
 - **Settings that count:** `<NoWarn>` / `-nowarn`; a ruleset; `dotnet_diagnostic.<ID>.severity`, or a category or all-analyzer severity, in `.editorconfig` / `.globalconfig`; `#pragma warning disable`; `[SuppressMessage]` / `[assembly: SuppressMessage]`; and a non-empty `<VerifiableScope>`.
 - **Not reported:** the scope of `verifiable-query check --target` / `--clause`; `VER104` as a warning under `VerifiableAllowMissingZ3`; `<WarningsNotAsErrors>`.
 
@@ -367,6 +364,16 @@ Reported once per setting: at the pragma or attribute, or with no location for p
 **Fix:** remove the setting. Use `[Unverifiable]` to leave code out of verification on purpose.
 
 Limits are listed in [CI: Weakened checks](../guides/ci.md#weakened-checks-ver107).
+
+### VER108
+
+**Contract metadata is written by hand. Error.**
+
+Other assemblies believe a library's `[VerifiableContractMetadata]` entries: its members' contracts, and which members its build checked (see [Code the library checked](../guides/cross-assembly.md)). Only the Verifiable generators write them. One written in source is reported here. So is any file in the source at the output path of a Verifiable generator (`<assembly>/Verifiable.Generators/Verifiable.Generators.<generator>/...` or `.../Verifiable.Analyzers/Verifiable.Analyzers.<generator>/...`), with or without a stamp: a generator never sees another generator's output, so such a file was written by hand to pass as generated code. The build then records none of its members as checked and writes a withheld `CheckedBuild` entry in place of the positive one, and other assemblies believe nothing it records, even if this error is suppressed.
+
+It is also reported for an assembly built under the name `Verifiable.Contracts`. The analyzers give the contracts library's `Spec`, `Result`, `Unit` and attributes their meaning by that assembly's name, so that assembly's own types would pass for them. Its build writes a withheld `CheckedBuild` entry too.
+
+**Fix:** remove the attribute, move or rename the file, or rename the assembly. The generators write the entries from the code's own contracts.
 
 ## Migrations: `VER112`–`VER114`
 

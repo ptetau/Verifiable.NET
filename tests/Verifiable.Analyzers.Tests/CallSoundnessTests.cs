@@ -196,9 +196,10 @@ public class CallSoundnessTests
         """;
 
     [Fact]
-    public async Task AVirtualPropertyOnAnUnsealedReceiverIsAnUnknownValue()
+    public async Task AVirtualPropertyOnAnUnsealedReceiverIsRefused()
     {
-        // The base getter's body (10) is not what runs on a derived record, so nothing is known about the read.
+        // The base getter's body (10) is not what runs on a derived record. Before #250 the read was an unknown value; now
+        // it is refused like a virtual call, since the override that runs may be code nobody checked, which may throw.
         var diags = await Run(VirtualTypes + """
             [Verifiable] public static class C
             {
@@ -206,8 +207,12 @@ public class CallSoundnessTests
                 public static bool Twice(VBase b) { Spec.Ensures<bool>(r => r, "Same."); return b.Read == b.Read; }
             }
             """);
-        Assert.Contains(diags, d => d.Id == "VER102" && Msg(d).Contains("C.Read", System.StringComparison.Ordinal));
-        Assert.Contains(diags, d => d.Id == "VER102" && Msg(d).Contains("C.Twice", System.StringComparison.Ordinal));
+        Assert.DoesNotContain(diags, d => string.Equals(d.Id, "VER102", StringComparison.Ordinal));
+        foreach (var method in new[] { "C.Read", "C.Twice" })
+        {
+            Assert.Contains(diags, d => string.Equals(d.Id, "VER101", StringComparison.Ordinal) && Msg(d).Contains(method, System.StringComparison.Ordinal) &&
+                                        Msg(d).Contains("Virtual property read of 'VBase.Read'", System.StringComparison.Ordinal));
+        }
     }
 
     [Fact]

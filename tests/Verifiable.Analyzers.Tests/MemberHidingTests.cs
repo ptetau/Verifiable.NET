@@ -434,7 +434,14 @@ public class MemberHidingTests
                 }
             }
             """);
-        AssertProved(diags);
+        // Since #250 VB.ViaBase itself is refused: it reads the virtual X on `this` of an unsealed type, where a subclass
+        // elsewhere may override X with code nobody checked. Run on a VD, as P.Override does, it reads VD's X, which is
+        // proved.
+        var viaBase = Assert.Single(diags, d => d.Severity == DiagnosticSeverity.Error);
+        Assert.Equal("VER101", viaBase.Id);
+        Assert.Contains("VB.ViaBase", Msg(viaBase), StringComparison.Ordinal);
+        Assert.Contains("Virtual property read of 'VB.X'", Msg(viaBase), StringComparison.Ordinal);
+        AssertProved(diags.Where(d => !ReferenceEquals(d, viaBase)).ToArray());
     }
 
     [Fact]

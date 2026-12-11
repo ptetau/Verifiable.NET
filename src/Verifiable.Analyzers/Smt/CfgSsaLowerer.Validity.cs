@@ -94,7 +94,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         if (type is INamedTypeSymbol named &&
-            named.OriginalDefinition.ToDisplayString() == "Verifiable.Contracts.Result<T, TError>")
+            string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(named), "Verifiable.Contracts.Result<T, TError>", StringComparison.Ordinal))
         {
             return HasValidityRule(named.TypeArguments[0], visited);
         }
@@ -140,7 +140,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         if (value.Type is INamedTypeSymbol named &&
-            named.OriginalDefinition.ToDisplayString() == "Verifiable.Contracts.Result<T, TError>" &&
+            string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(named), "Verifiable.Contracts.Result<T, TError>", StringComparison.Ordinal) &&
             _types.TryGetComposite(named, out var resComp))
         {
             if (HasValidityRule(named.TypeArguments[0]))
@@ -357,14 +357,9 @@ internal sealed partial class CfgSsaLowerer
             contractLocation, contractLocationLabel, resultSmtTerm, goalClauses);
     }
 
-    private static bool IsFrameworkMethod(IMethodSymbol method)
-    {
-        if (method.ContainingAssembly is null) return false;
-        var ns = method.ContainingType?.ContainingNamespace?.ToDisplayString() ?? string.Empty;
-        return method.DeclaringSyntaxReferences.Length == 0 &&
-            (ns == "System" || ns.StartsWith("System.", StringComparison.Ordinal) ||
-             ns == "Microsoft" || ns.StartsWith("Microsoft.", StringComparison.Ordinal));
-    }
+    // Declared by .NET, by its assembly's identity, not by its namespace (#250).
+    private static bool IsFrameworkMethod(IMethodSymbol method) =>
+        method.DeclaringSyntaxReferences.Length == 0 && Verifiable.Shared.CheckedCodeRules.IsFramework(method);
 
     /// <summary>The callee assumes each parameter satisfies its type's validity rules, so the argument must.</summary>
     private void EmitArgumentValidityObligations(IMethodSymbol method, IReadOnlyList<SmtTypedTerm> args, string gamma, Location loc)

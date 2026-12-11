@@ -62,6 +62,7 @@ internal static class OneAnswerCheck
         !method.Name.StartsWith(ProbePrefix, StringComparison.Ordinal) &&
         !VerifiableSymbolHelpers.HasAttribute(method, VerifiableSymbolHelpers.PureAxiomAttr) &&
         !(method.Name == "IsValid" && method.IsStatic) &&
+        // By name (#250): this check only advises, so a look-alike attribute only skips advice.
         !method.GetAttributes().Any(a => a.AttributeClass?.Name == "InvariantAttribute") &&
         method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is MethodDeclarationSyntax;
 
@@ -271,12 +272,12 @@ internal static class OneAnswerCheck
     /// </summary>
     private static string Same(ITypeSymbol returnType) =>
         returnType is INamedTypeSymbol named &&
-        named.OriginalDefinition.ToDisplayString() == "Verifiable.Contracts.Result<T, TError>"
+        string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(named), "Verifiable.Contracts.Result<T, TError>", StringComparison.Ordinal)
             ? $"{R1}.IsSuccess == {R2}.IsSuccess && ({R1}.IsSuccess ? {R1}.Value == {R2}.Value : {R1}.Error == {R2}.Error)"
             : $"{R1} == {R2}";
 
     private static string? ImmutableDefinition(ITypeSymbol type) =>
-        type is INamedTypeSymbol { IsGenericType: true } named && named.OriginalDefinition.ContainingNamespace?.ToDisplayString() == "System.Collections.Immutable"
+        type is INamedTypeSymbol { IsGenericType: true } named && string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkNamespace(named), "System.Collections.Immutable", StringComparison.Ordinal)
             ? named.OriginalDefinition.ToDisplayString()
             : null;
 
@@ -296,6 +297,7 @@ internal static class OneAnswerCheck
         if (!seen.Add(type)) return false;
         if (type is IArrayTypeSymbol) return true;
         if (type is not INamedTypeSymbol named) return false;
+        // A name match makes this advisory check stricter, never looser, so it need not be .NET's (#250).
         if (named.OriginalDefinition.ContainingNamespace?.ToDisplayString() is "System.Collections.Immutable" or "System.Collections.Generic") return true;
         if (named.TypeArguments.Any(a => HoldsCollection(a, seen))) return true;
         return named.TypeKind is TypeKind.Class or TypeKind.Struct &&
@@ -315,6 +317,7 @@ internal static class OneAnswerCheck
         return name is "Requires" or "RequiresWhen" or "Ensures" or "EnsuresWhen" or "LoopInvariant" or "Decreases" ? name : null;
     }
 
+    // By syntax (#250): this check only advises (it proves nothing, and trusts nothing it matches).
     private static bool IsSpec(ExpressionSyntax e) => e.ToString() is "Spec" or "Verifiable.Contracts.Spec" or "global::Verifiable.Contracts.Spec";
 
     private static string? Clause(InvocationExpressionSyntax call)

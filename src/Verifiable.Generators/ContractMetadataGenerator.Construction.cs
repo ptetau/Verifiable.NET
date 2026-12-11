@@ -186,6 +186,35 @@ public sealed partial class ContractMetadataGenerator
         return shared;
     }
 
+    private static void AnalyzeProperty(IPropertySymbol p, bool allowInternal, List<StoredMember> members, ref bool hidden)
+    {
+        var syntax = p.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax();
+        var isVisible = IsAccessibilityExportable(p.DeclaredAccessibility, allowInternal) &&
+            p.GetMethod is { } getter && IsAccessibilityExportable(getter.DeclaredAccessibility, allowInternal);
+        if (syntax is ParameterSyntax)
+        {
+            hidden |= !isVisible;
+            members.Add(new StoredMember(p, p.Type, isVisible, null, true));
+        }
+        else if (IsPartialProperty(p))
+        {
+            // A partial property's declaring part (`partial int X { get; }`) looks like an auto-property, but
+            // its accessors are written in the implementing part: not a stored member. One whose
+            // implementation keeps a `field` holds state other assemblies cannot read.
+            hidden |= PartialPartUsesFieldKeyword(p);
+        }
+        else if (syntax is PropertyDeclarationSyntax pd && IsAutoProperty(p, pd))
+        {
+            hidden |= !isVisible;
+            members.Add(new StoredMember(p, p.Type, isVisible, pd.Initializer?.Value, false));
+        }
+        else if (syntax is PropertyDeclarationSyntax other && UsesFieldKeyword(other))
+        {
+            // A `field` property keeps a backing field that other assemblies cannot read or model.
+            hidden = true;
+        }
+    }
+
     /// <summary>The stored members <paramref name="type"/> itself declares.</summary>
     private static TypeState Analyze(INamedTypeSymbol type, Compilation compilation, bool allowInternal)
     {
@@ -218,25 +247,7 @@ public sealed partial class ContractMetadataGenerator
 
                 case IPropertySymbol { IsStatic: false, IsIndexer: false, IsImplicitlyDeclared: false } p:
                 {
-                    var syntax = p.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax();
-                    var isVisible = IsAccessibilityExportable(p.DeclaredAccessibility, allowInternal) &&
-                        p.GetMethod is { } getter && IsAccessibilityExportable(getter.DeclaredAccessibility, allowInternal);
-                    if (syntax is ParameterSyntax)
-                    {
-                        hidden |= !isVisible;
-                        members.Add(new StoredMember(p, p.Type, isVisible, null, true));
-                    }
-                    else if (syntax is PropertyDeclarationSyntax pd && IsAutoProperty(p, pd))
-                    {
-                        hidden |= !isVisible;
-                        members.Add(new StoredMember(p, p.Type, isVisible, pd.Initializer?.Value, false));
-                    }
-                    else if (syntax is PropertyDeclarationSyntax other && UsesFieldKeyword(other))
-                    {
-                        // A `field` property keeps a backing field that other assemblies cannot read or model.
-                        hidden = true;
-                    }
-
+                    AnalyzeProperty(p, allowInternal, members, ref hidden);
                     break;
                 }
 
@@ -253,10 +264,26 @@ public sealed partial class ContractMetadataGenerator
     }
 
     private static bool IsAutoProperty(IPropertySymbol prop, PropertyDeclarationSyntax pd) =>
-        !prop.IsAbstract && !prop.IsExtern &&
+        !prop.IsAbstract && !prop.IsExtern && !IsPartialProperty(prop) &&
         pd.ExpressionBody is null &&
         pd.AccessorList is { Accessors.Count: > 0 } accessors &&
         accessors.Accessors.All(a => a.Body is null && a.ExpressionBody is null);
+
+    /// <summary>
+    /// Whether <paramref name="prop"/> is a partial property (C# 13): <see cref="CheckedCodeRules.IsPartialMember"/>, the
+    /// analyzers' rule (#266). Its declaring part has accessors with no bodies, like an auto-property, but they are written
+    /// in the implementing part.
+    /// </summary>
+    private static bool IsPartialProperty(IPropertySymbol prop) => CheckedCodeRules.IsPartialMember(prop);
+
+    /// <summary>
+    /// Whether a part of the partial property <paramref name="prop"/> uses <c>field</c>. The parts are found among the
+    /// type's declarations by name, as Roslyn 4.10 cannot link them.
+    /// </summary>
+    private static bool PartialPartUsesFieldKeyword(IPropertySymbol prop) =>
+        prop.ContainingType.DeclaringSyntaxReferences
+            .SelectMany(r => r.GetSyntax() is TypeDeclarationSyntax t ? t.Members.OfType<PropertyDeclarationSyntax>() : Enumerable.Empty<PropertyDeclarationSyntax>())
+            .Any(pd => string.Equals(pd.Identifier.ValueText, prop.Name, StringComparison.Ordinal) && pd.Modifiers.Any(m => m.IsKind(SyntaxKind.PartialKeyword)) && UsesFieldKeyword(pd));
 
     private static bool UsesFieldKeyword(PropertyDeclarationSyntax pd) =>
         pd.DescendantTokens().Any(t => t.ValueText == "field");
@@ -599,7 +626,7 @@ public sealed partial class ContractMetadataGenerator
             return true;
         }
 
-        if (callee.ContainingType?.OriginalDefinition.ToDisplayString() == "Verifiable.Contracts.Spec")
+        if (string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(callee.ContainingType), "Verifiable.Contracts.Spec", StringComparison.Ordinal))
         {
             return true;
         }

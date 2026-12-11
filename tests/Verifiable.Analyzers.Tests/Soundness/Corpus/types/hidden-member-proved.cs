@@ -38,7 +38,8 @@ public sealed record HpvD : HpvB
 public record HpvVB
 {
     public virtual int X { get; init; }
-    public int ViaBase() => X;
+    // No `int ViaBase() => X;` here: since #250 a method of an unsealed type that reads its own virtual property is
+    // refused, as a subclass elsewhere may override it with code nobody checked (MemberHidingTests).
 }
 
 [Verifiable]
@@ -113,7 +114,7 @@ public static class HiddenProved
     {
         Spec.Ensures<bool>(r => r, "The override's init and get run; the base's backing field keeps 0.");
         var d = new HpvVD { X = 5 };
-        return d.X == 5 && d.ViaBase() == 5 && d.BaseX() == 0 && (d with { X = 6 }).X == 6;
+        return d.X == 5 && d.BaseX() == 0 && (d with { X = 6 }).X == 6;
     }
 
     public static bool BaseAssignment()

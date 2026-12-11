@@ -500,6 +500,7 @@ internal static class ContractDependencies
 
         foreach (var a in own.Where(IsHandWritten))
         {
+            // By name, not by assembly (#250): a dependency key that covers a look-alike too only invalidates more.
             var name = a.AttributeClass?.OriginalDefinition.ToDisplayString() ?? string.Empty;
             if (name.StartsWith("Verifiable.Contracts.", StringComparison.Ordinal) || name == VerifiableSymbolHelpers.GeneratedRegexAttr ||
                 ScopeAttributes.Contains(name))

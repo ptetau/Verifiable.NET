@@ -115,7 +115,7 @@ internal static class ClauseCatalog
     public static ClauseConstruct? FromInvocation(IInvocationOperation inv, ISymbol? owner)
     {
         var method = inv.TargetMethod;
-        if (method.ContainingType?.ToDisplayString() != VerifiableSymbolHelpers.SpecTypeName)
+        if (!string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(method.ContainingType), VerifiableSymbolHelpers.SpecTypeName, StringComparison.Ordinal))
         {
             return null;
         }
@@ -202,26 +202,26 @@ internal static class ClauseCatalog
         var cls = attr.AttributeClass;
         if (cls is { IsGenericType: true })
         {
-            var def = cls.ConstructedFrom.ToDisplayString();
+            var def = Verifiable.Shared.CheckedCodeRules.ContractsName(cls.ConstructedFrom);
             kind = def == TypeAliasDef ? "typeAlias" : def == RefinedDef ? "refined" : def == ValueTableDef ? "valueTable" : null;
         }
-        else if (cls?.ToDisplayString() == ValueTableAttr)
+        else if (string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(cls), ValueTableAttr, StringComparison.Ordinal))
         {
             kind = "valueTable";
         }
-        else if (cls?.ToDisplayString() == EffectiveFromAttr)
+        else if (string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(cls), EffectiveFromAttr, StringComparison.Ordinal))
         {
             kind = "effectiveFrom";
         }
-        else if (cls?.ToDisplayString() == MigrationAttr)
+        else if (string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(cls), MigrationAttr, StringComparison.Ordinal))
         {
             kind = "migration";
         }
-        else if (cls?.ToDisplayString() == VerifiableSymbolHelpers.InvariantAttr)
+        else if (string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(cls), VerifiableSymbolHelpers.InvariantAttr, StringComparison.Ordinal))
         {
             kind = "invariant";
         }
-        else if (cls?.ToDisplayString() == ClauseAttr)
+        else if (string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(cls), ClauseAttr, StringComparison.Ordinal))
         {
             return FromClauseAttribute(attr, target);
         }
@@ -321,12 +321,10 @@ internal static class ClauseCatalog
         };
         foreach (var parameter in parameters)
         {
-            foreach (var attr in parameter.GetAttributes())
+            foreach (var attr in parameter.GetAttributes().Where(a =>
+                         string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(a.AttributeClass), ClauseAttr, StringComparison.Ordinal)))
             {
-                if (attr.AttributeClass?.ToDisplayString() == ClauseAttr)
-                {
-                    yield return FromClauseAttribute(attr, parameter);
-                }
+                yield return FromClauseAttribute(attr, parameter);
             }
         }
     }

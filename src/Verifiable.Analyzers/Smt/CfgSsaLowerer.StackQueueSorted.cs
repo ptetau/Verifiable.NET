@@ -81,7 +81,7 @@ internal sealed partial class CfgSsaLowerer
     }
 
     private static bool IsSortedCollection(ITypeSymbol type) =>
-        type.OriginalDefinition.ToDisplayString() is "System.Collections.Immutable.ImmutableSortedSet<T>" or "System.Collections.Immutable.ImmutableSortedDictionary<TKey, TValue>";
+        Verifiable.Shared.CheckedCodeRules.FrameworkName(type.OriginalDefinition) is "System.Collections.Immutable.ImmutableSortedSet<T>" or "System.Collections.Immutable.ImmutableSortedDictionary<TKey, TValue>";
 
     /// <summary>
     /// A sorted collection is modelled only where <c>Comparer&lt;T&gt;.Default</c> is exact for its keys: the integer types, <c>char</c>,

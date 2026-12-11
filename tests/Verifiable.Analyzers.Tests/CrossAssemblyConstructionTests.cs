@@ -161,11 +161,14 @@ public class CrossAssemblyConstructionTests
         // A constructor that calls other code is not a projection even in a [Verifiable] library.
         AssertNotProved(await ProveAsync(verifiable, "new Logged(1).X == new Logged(1).X"));
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ObjectInitializers_StillSetStoredProperties(bool verifiable) =>
-        AssertProved(await ProveAsync(verifiable, "new I { X = 3 }.X == 3"));
+    [Fact]
+    public async Task ObjectInitializers_StillSetStoredProperties() =>
+        AssertProved(await ProveAsync(verifiable: true, "new I { X = 3 }.X == 3"));
+
+    [Fact]
+    public async Task NonVerifiableLibrary_Construction_IsRefused() =>
+        // Its constructor (which runs `X = 5` here, and could run anything) was not checked by its build (#250).
+        AssertRefused(await ProveAsync(verifiable: false, "new I { X = 3 }.X == 3"), "does not record it as checked");
 
     [Theory]
     [InlineData(false)]
@@ -274,5 +277,74 @@ public class CrossAssemblyConstructionTests
             new VerifiableGatekeeperAnalyzer(),
             new VerifiableSmtAnalyzer());
         AssertNotProved(diags);
+    }
+    // A partial property's declaring part (`partial int X { get; }`) has accessors without bodies, like an
+    // auto-property, but the implementing part computes it. The generator judged the property by its first declaration
+    // and exported it as a stored member: a construction projection set X to its default (it is 4 at run time for
+    // `new Pc(3)`), and Pr's equality marker named B, which Equals does not compare (#254). The consumer does not take
+    // either property for a stored field (no CompilerWritten entry), so the false claims stay unproved, and with the
+    // export fixed the equality marker matches what the consumer sees, so the true claim is proved.
+    private const string PartialPropertyLibrary = """
+        using Verifiable.Contracts;
+
+        namespace Lib;
+
+        [Verifiable]
+        public sealed partial class Pc
+        {
+            private readonly int _x;
+            public Pc(int x) { _x = x; }
+            public partial int X { get; }
+            public partial int X { get => _x + 1; }
+        }
+
+        [Verifiable]
+        public sealed partial record Pr(int A)
+        {
+            public partial int B { get; }
+            public partial int B { get => A * 2; }
+        }
+        """;
+
+    private static readonly System.Lazy<MetadataReference> PartialLibrary =
+        new(() => AnalyzerTestHarness.CompileLibraryReference(PartialPropertyLibrary, "Lib"));
+
+    [Theory]
+    [InlineData("new Pc(3).X == 0")]
+    [InlineData("new Pr(3).B == 0")]
+    [InlineData("new Pr(3) == new Pr(3) with { }")]
+    public async Task PartialPropertyOfALibrary_IsNotAStoredMember(string claim)
+    {
+        var diags = await AnalyzerTestHarness.AnalyzeWithReferencesAsync(
+            $$"""
+            using Verifiable.Contracts;
+            using Lib;
+
+            namespace App;
+
+            [Verifiable]
+            public static class Caller
+            {
+                public static bool Use()
+                {
+                    Spec.Ensures<bool>(r => r, "Holds.");
+                    return {{claim}};
+                }
+            }
+            """,
+            [PartialLibrary.Value],
+            buildProperties: null,
+            extraGenerators: null,
+            new VerifiableGatekeeperAnalyzer(),
+            new VerifiableSmtAnalyzer());
+        if (claim.Contains("with", StringComparison.Ordinal))
+        {
+            // A true claim, as a control: the record's other members are still modelled.
+            AssertProved(diags);
+        }
+        else
+        {
+            AssertNotProved(diags);
+        }
     }
 }

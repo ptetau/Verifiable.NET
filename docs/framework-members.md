@@ -427,7 +427,7 @@ The manifest lists 1327 members.
 
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
-| `Equals(T)` <!-- M:System.IEquatable`1.Equals(`0) --> | code and specifications | nothing | none |
+| `Equals(T)` <!-- M:System.IEquatable`1.Equals(`0) --> | code and specifications | nothing | The receiver must be a value of a type parameter (through an interface it runs the Equals of any type that implements it, which is not known to be checked) |
 
 ### Index
 

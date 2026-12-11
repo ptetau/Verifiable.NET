@@ -802,7 +802,7 @@ internal sealed partial class CfgSsaLowerer
         result = default!;
         var ct = method.ContainingType;
         if (ct is null ||
-            (ct.ToDisplayString() != "System.Math" &&
+            (!string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(ct), "System.Math", StringComparison.Ordinal) &&
              ct.SpecialType is not (SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_UInt32 or SpecialType.System_UInt64 or SpecialType.System_Decimal)))
             return false;
 

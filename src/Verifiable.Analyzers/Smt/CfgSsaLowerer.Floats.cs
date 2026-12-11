@@ -1085,7 +1085,7 @@ internal sealed partial class CfgSsaLowerer
 
         // The static members of Half (IsNaN, Abs, Round, ...) are not modelled (#194): only its operators, conversions,
         // Equals and CompareTo are.
-        var typeName = containing.ToDisplayString();
+        var typeName = Verifiable.Shared.CheckedCodeRules.FrameworkName(containing);
         if (!method.IsStatic || SmtFloat.IsHalfType(containing) || !(typeName is "System.Math" or "System.MathF" || SmtFloat.IsFloatingPointType(containing)))
             return false;
         if (argValues.Count == 0 || method.Parameters.Length != argValues.Count || !SmtFloat.IsFloatingPointType(method.Parameters[0].Type))

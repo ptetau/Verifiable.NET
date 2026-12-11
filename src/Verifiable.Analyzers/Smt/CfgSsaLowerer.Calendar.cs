@@ -24,7 +24,7 @@ internal sealed partial class CfgSsaLowerer
         if (containing is null) return false;
 
         var isDecimalOrMath = containing.SpecialType == SpecialType.System_Decimal ||
-                              containing.OriginalDefinition.ToDisplayString() == "System.Math";
+                              string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(containing.OriginalDefinition), "System.Math", StringComparison.Ordinal);
         if (!isDecimalOrMath || method.ReturnType.SpecialType != SpecialType.System_Decimal)
         {
             return false;
@@ -63,7 +63,7 @@ internal sealed partial class CfgSsaLowerer
                             throw new ContractLoweringException("decimal.Round decimals argument must be a compile-time constant integer (0..28).");
                         }
                     }
-                    else if (secondParamType.OriginalDefinition.ToDisplayString() == "System.MidpointRounding")
+                    else if (string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(secondParamType.OriginalDefinition), "System.MidpointRounding", StringComparison.Ordinal))
                     {
                         if (!TryGetConstantInt(GetOrderedArgOp(inv, 1), out mode))
                         {

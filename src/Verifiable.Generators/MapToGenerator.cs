@@ -38,12 +38,14 @@ public sealed class MapToGenerator : IIncrementalGenerator
 
     private sealed record SourceMember(
         string Name,
-        ITypeSymbol Type);
+        ITypeSymbol Type,
+        ISymbol Symbol);
 
     private sealed record TargetMember(
         string Name,
         ITypeSymbol Type,
-        bool IsRequired);
+        bool IsRequired,
+        ISymbol Symbol);
 
     /// <inheritdoc />
     public void Initialize(IncrementalGeneratorInitializationContext context)
@@ -69,7 +71,8 @@ public sealed class MapToGenerator : IIncrementalGenerator
 
     private static ImmutableArray<TypeMapWorkItem> TransformType(GeneratorAttributeSyntaxContext context)
     {
-        if (context.TargetSymbol is not INamedTypeSymbol sourceType)
+        // Only the Verifiable.Contracts assembly's attribute: a look-alike declared elsewhere generates nothing (#250).
+        if (context.TargetSymbol is not INamedTypeSymbol sourceType || !context.Attributes.Any(a => Verifiable.Shared.CheckedCodeRules.IsContracts(a.AttributeClass)))
         {
             return ImmutableArray<TypeMapWorkItem>.Empty;
         }
@@ -109,7 +112,8 @@ public sealed class MapToGenerator : IIncrementalGenerator
 
     private static MethodMapWorkItem? TransformMethod(GeneratorAttributeSyntaxContext context)
     {
-        if (context.TargetSymbol is not IMethodSymbol method ||
+        // Only the Verifiable.Contracts assembly's attribute: a look-alike declared elsewhere generates nothing (#250).
+        if (context.TargetSymbol is not IMethodSymbol method || !context.Attributes.Any(a => Verifiable.Shared.CheckedCodeRules.IsContracts(a.AttributeClass)) ||
             context.TargetNode is not MethodDeclarationSyntax md)
         {
             return null;
@@ -192,6 +196,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
                 "source",
                 out var projectionExpr,
                 out var sourceRequires,
+                out var touched,
                 out var errorReason,
                 out var fixHint))
         {
@@ -218,12 +223,9 @@ public sealed class MapToGenerator : IIncrementalGenerator
             var nsPrefix = string.IsNullOrEmpty(targetNs) ? string.Empty : targetNs + ".";
             var paramDocId = FormatDocIdType(item.SourceType);
             var memberId = $"M:{nsPrefix}{mappingsClassName}.{methodName}({paramDocId})";
-            sb.Append("[assembly: global::Verifiable.Contracts.VerifiableContractMetadata(")
-                .Append(TypeRefHelper.EscapeStringLiteral(memberId))
-                .Append(", \"Body\", ")
-                .Append(TypeRefHelper.EscapeStringLiteral(projectionExpr!))
-                .AppendLine(")]");
-            AppendRequiresMetadata(sb, memberId, sourceRequires);
+            AppendTypeMappingMetadata(
+                sb, item.Compilation, nsPrefix + mappingsClassName, memberId, projectionExpr!, sourceRequires,
+                RunsOnlyCheckedCode(item.Compilation, item.TargetType, touched));
         }
 
         sb.AppendLine();
@@ -252,6 +254,31 @@ public sealed class MapToGenerator : IIncrementalGenerator
         var hintName = TypeRefHelper.SanitizeHintName(
             $"{(string.IsNullOrEmpty(targetNs) ? "Global" : targetNs)}.{mappingsClassName}.{methodName}.MapTo.g.cs");
         spc.AddSource(hintName, Verifiable.Shared.GeneratorOutputMarker.Stamp(sb.ToString()));
+    }
+
+    private static void AppendMethodMappingMetadata(StringBuilder sb, MethodMapWorkItem item, INamedTypeSymbol targetType,
+        string projectionExpr, List<string> sourceRequires, List<IMethodSymbol> touched)
+    {
+        var method = item.Method;
+        var methodVis = GetEffectiveTopLevelAccessibility(method);
+        if (CanExportMetadata(item.Compilation, methodVis == Accessibility.Public ? "public" : "internal") &&
+            methodVis != Accessibility.Private)
+        {
+            var memberId = method.GetDocumentationCommentId();
+            if (!string.IsNullOrEmpty(memberId))
+            {
+                sb.Append("[assembly: global::Verifiable.Contracts.VerifiableContractMetadata(")
+                    .Append(TypeRefHelper.EscapeStringLiteral(memberId!))
+                    .Append(", \"Body\", ")
+                    .Append(TypeRefHelper.EscapeStringLiteral(projectionExpr))
+                    .AppendLine(")]");
+                AppendRequiresMetadata(sb, memberId!, sourceRequires);
+                if (RunsOnlyCheckedCode(item.Compilation, targetType, touched))
+                {
+                    AppendCheckedMetadata(sb, memberId!);
+                }
+            }
+        }
     }
 
     private static void EmitMethodMapping(SourceProductionContext spc, MethodMapWorkItem item)
@@ -309,6 +336,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
                 paramName,
                 out var projectionExpr,
                 out var sourceRequires,
+                out var touched,
                 out var errorReason,
                 out var fixHint))
         {
@@ -327,21 +355,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
         sb.AppendLine("#nullable enable");
         sb.AppendLine("#pragma warning disable CS1591");
 
-        var methodVis = GetEffectiveTopLevelAccessibility(method);
-        if (CanExportMetadata(item.Compilation, methodVis == Accessibility.Public ? "public" : "internal") &&
-            methodVis != Accessibility.Private)
-        {
-            var memberId = method.GetDocumentationCommentId();
-            if (!string.IsNullOrEmpty(memberId))
-            {
-                sb.Append("[assembly: global::Verifiable.Contracts.VerifiableContractMetadata(")
-                    .Append(TypeRefHelper.EscapeStringLiteral(memberId!))
-                    .Append(", \"Body\", ")
-                    .Append(TypeRefHelper.EscapeStringLiteral(projectionExpr!))
-                    .AppendLine(")]");
-                AppendRequiresMetadata(sb, memberId!, sourceRequires);
-            }
-        }
+        AppendMethodMappingMetadata(sb, item, targetType, projectionExpr!, sourceRequires, touched);
 
         sb.AppendLine();
 
@@ -387,9 +401,11 @@ public sealed class MapToGenerator : IIncrementalGenerator
         string sourceParamExpr,
         out string? projectionExpr,
         out List<string> sourceRequires,
+        out List<IMethodSymbol> touched,
         out string? errorReason,
         out string? fixHint)
     {
+        touched = [];
         projectionExpr = null;
         sourceRequires = new List<string>();
         errorReason = null;
@@ -434,12 +450,15 @@ public sealed class MapToGenerator : IIncrementalGenerator
 
         if (usePositional)
         {
+            touched.Add(positionalCtor!);
             foreach (var p in positionalCtor!.Parameters)
             {
                 if (!TryMatchSourceMember(compilation, sourceType, sourceMembers, p.Name, p.Type, targetType, out var matched, out errorReason, out fixHint))
                 {
                     return false;
                 }
+
+                NoteTouched(compilation, matched!, p.Type, touched);
 
                 ctorArgs.Add($"{sourceParamExpr}.{EscapeIdentifier(matched!.Name)}");
                 NoteNonDefaultSource(sourceType, targetType, p.Name, matched.Name, sourceParamExpr, sourceRequires);
@@ -469,6 +488,10 @@ public sealed class MapToGenerator : IIncrementalGenerator
             fixHint = $"Ensure `{sourceType.Name}` exposes readable properties matching `{targetType.Name}`.";
             return false;
         }
+        else
+        {
+            touched.Add(accessibleCtors.First(c => c.Parameters.Length == 0));
+        }
 
         var initAssignments = new List<string>();
         foreach (var tm in targetWritableMembers)
@@ -481,6 +504,12 @@ public sealed class MapToGenerator : IIncrementalGenerator
             if (!TryMatchSourceMember(compilation, sourceType, sourceMembers, tm.Name, tm.Type, targetType, out var matched, out errorReason, out fixHint))
             {
                 return false;
+            }
+
+            NoteTouched(compilation, matched!, tm.Type, touched);
+            if (tm.Symbol is IPropertySymbol { SetMethod: { } setter })
+            {
+                touched.Add(setter);
             }
 
             initAssignments.Add($"{EscapeIdentifier(tm.Name)} = {sourceParamExpr}.{EscapeIdentifier(matched!.Name)}");
@@ -571,6 +600,32 @@ public sealed class MapToGenerator : IIncrementalGenerator
     private const string NonDefaultRequiresBecause =
         "A [NonDefault] target member cannot receive default(ImmutableArray).";
 
+    /// <summary>
+    /// The metadata of the extension method <paramref name="memberId"/> of the mappings class <paramref name="mappingsClass"/>:
+    /// its body, its preconditions, and its <c>Checked</c> entry when <paramref name="runsOnlyCheckedCode"/>.
+    /// </summary>
+    private static void AppendTypeMappingMetadata(
+        StringBuilder sb, Compilation compilation, string mappingsClass, string memberId, string projectionExpr, List<string> sourceRequires, bool runsOnlyCheckedCode)
+    {
+        sb.Append("[assembly: global::Verifiable.Contracts.VerifiableContractMetadata(")
+            .Append(TypeRefHelper.EscapeStringLiteral(memberId))
+            .Append(", \"Body\", ")
+            .Append(TypeRefHelper.EscapeStringLiteral(projectionExpr))
+            .AppendLine(")]");
+        AppendRequiresMetadata(sb, memberId, sourceRequires);
+        if (runsOnlyCheckedCode)
+        {
+            AppendCheckedMetadata(sb, memberId);
+        }
+
+        // The mappings class is all generated (unless the project declares a part of it), so its static
+        // initialization runs no code but this.
+        if (compilation.GetTypeByMetadataName(mappingsClass) is null)
+        {
+            AppendCheckedMetadata(sb, $"T:{mappingsClass}");
+        }
+    }
+
     private static void AppendRequiresMetadata(StringBuilder sb, string memberId, List<string> sourceRequires)
     {
         foreach (var req in sourceRequires)
@@ -582,6 +637,44 @@ public sealed class MapToGenerator : IIncrementalGenerator
                 .Append(", ")
                 .Append(TypeRefHelper.EscapeStringLiteral(NonDefaultRequiresBecause))
                 .AppendLine(")]");
+        }
+    }
+
+    /// <summary>
+    /// Records the generated member as checked (#250), so callers in other assemblies may rely on it. Only when
+    /// <see cref="RunsOnlyCheckedCode"/>: the projection itself is generated, but it calls a constructor, getters and
+    /// setters that may be anyone's.
+    /// </summary>
+    private static void AppendCheckedMetadata(StringBuilder sb, string memberId) =>
+        sb.Append("[assembly: global::Verifiable.Contracts.VerifiableContractMetadata(")
+            .Append(TypeRefHelper.EscapeStringLiteral(memberId))
+            .Append(", \"Checked\", \"true\")]")
+            .AppendLine();
+
+    /// <summary>
+    /// Whether every member the projection runs is checked or trusted (<see cref="ContractMetadataGenerator.IsCheckedOrTrusted"/>):
+    /// the target's constructor and its static initialization, the getter of every source property it reads, the setter
+    /// of every target property it sets and any conversion operator on the way.
+    /// </summary>
+    private static bool RunsOnlyCheckedCode(Compilation compilation, INamedTypeSymbol targetType, List<IMethodSymbol> touched)
+    {
+        var context = new ContractMetadataGenerator.CheckContext(compilation.Assembly);
+        return !context.HasHandWrittenMetadata &&
+            ContractMetadataGenerator.IsStaticInitializationChecked(targetType, context) &&
+            touched.TrueForAll(m => ContractMetadataGenerator.IsCheckedOrTrusted(m, context));
+    }
+
+    /// <summary>Notes the members reading <paramref name="source"/> as a <paramref name="targetType"/> runs: its getter and a user-defined conversion.</summary>
+    private static void NoteTouched(Compilation compilation, SourceMember source, ITypeSymbol targetType, List<IMethodSymbol> touched)
+    {
+        if (source.Symbol is IPropertySymbol { GetMethod: { } getter })
+        {
+            touched.Add(getter);
+        }
+
+        if (compilation.ClassifyConversion(source.Type, targetType) is { IsUserDefined: true, MethodSymbol: { } conversion })
+        {
+            touched.Add(conversion);
         }
     }
 
@@ -642,7 +735,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
                     _ => null
                 };
                 if (memberType is INamedTypeSymbol { IsGenericType: true } named &&
-                    named.OriginalDefinition.ToDisplayString() == "System.Collections.Immutable.ImmutableArray<T>" &&
+                    string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(named), "System.Collections.Immutable.ImmutableArray<T>", StringComparison.Ordinal) &&
                     HasNonDefaultAttribute(member))
                 {
                     return true;
@@ -657,7 +750,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
                     if (string.Equals(p.Name, memberName, StringComparison.OrdinalIgnoreCase) &&
                         HasNonDefaultAttribute(p) &&
                         p.Type is INamedTypeSymbol { IsGenericType: true } pt &&
-                        pt.OriginalDefinition.ToDisplayString() == "System.Collections.Immutable.ImmutableArray<T>")
+                        string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(pt), "System.Collections.Immutable.ImmutableArray<T>", StringComparison.Ordinal))
                     {
                         return true;
                     }
@@ -669,7 +762,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
     }
 
     private static bool HasNonDefaultAttribute(ISymbol symbol) =>
-        symbol.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == TypeRefHelper.NonDefaultAttributeMetadataName);
+        symbol.GetAttributes().Any(a => string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(a.AttributeClass), TypeRefHelper.NonDefaultAttributeMetadataName, StringComparison.Ordinal));
 
     private static Dictionary<string, SourceMember> CollectReadableSourceMembers(
         INamedTypeSymbol sourceType,
@@ -690,7 +783,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
                     continue;
                 }
 
-                result[prop.Name] = new SourceMember(prop.Name, prop.Type);
+                result[prop.Name] = new SourceMember(prop.Name, prop.Type, prop);
             }
 
             foreach (var field in cur.GetMembers().OfType<IFieldSymbol>())
@@ -702,7 +795,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
                     continue;
                 }
 
-                result[field.Name] = new SourceMember(field.Name, field.Type);
+                result[field.Name] = new SourceMember(field.Name, field.Type, field);
             }
         }
 
@@ -731,7 +824,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
 
                 if (seen.Add(prop.Name))
                 {
-                    result.Add(new TargetMember(prop.Name, prop.Type, prop.IsRequired));
+                    result.Add(new TargetMember(prop.Name, prop.Type, prop.IsRequired, prop));
                 }
             }
 
@@ -747,7 +840,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
 
                 if (seen.Add(field.Name))
                 {
-                    result.Add(new TargetMember(field.Name, field.Type, field.IsRequired));
+                    result.Add(new TargetMember(field.Name, field.Type, field.IsRequired, field));
                 }
             }
         }
@@ -904,6 +997,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
             return true;
         }
 
+        // By name, as the compiler recognizes this attribute (#250): it gives a type of this name the same meaning wherever it is declared.
         return compilation.Assembly.GetAttributes().Any(a =>
             a.AttributeClass?.ToDisplayString() == "System.Runtime.CompilerServices.InternalsVisibleToAttribute");
     }

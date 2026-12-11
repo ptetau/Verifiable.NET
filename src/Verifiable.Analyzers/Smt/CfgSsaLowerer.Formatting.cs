@@ -161,7 +161,7 @@ internal sealed partial class CfgSsaLowerer
             return true;
         }
 
-        if (recvType.OriginalDefinition.ToDisplayString() == "System.Guid")
+        if (string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(recvType.OriginalDefinition), "System.Guid", StringComparison.Ordinal))
         {
             var fmt = formatSpec ?? "D";
             var len = fmt == "N" ? 32 : fmt == "D" ? 36 : 38;

@@ -151,10 +151,70 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
                     ? DiagnosticSeverity.Warning
                     : DiagnosticSeverity.Error;
 
-                var audit = new Audit(endCtx, verifiableTrees.Keys.ToImmutableHashSet(), pragmas.ToList(), attributes.ToList(), severity);
+                var audit = new Audit(
+                    endCtx.Compilation, endCtx.Options.AnalyzerConfigOptionsProvider, endCtx.ReportDiagnostic,
+                    new Collected(verifiableTrees.Keys.ToImmutableHashSet(), pragmas.ToList(), attributes.ToList()), severity, endCtx.CancellationToken);
                 audit.Run();
             });
         });
+    }
+
+    /// <summary>
+    /// Whether this build weakens any Verifiable check the way <c>VER107</c> reports, decided from the compilation
+    /// alone (for <c>VerifiedBuildGenerator</c>, which does not see analyzer results): the same audit, over every
+    /// symbol and tree of <paramref name="compilation"/>. True also when <c>VER107</c> would be reported only as a
+    /// warning, or would be hidden itself.
+    /// </summary>
+    internal static bool WeakensAnyCheck(Compilation compilation, AnalyzerConfigOptionsProvider options, System.Threading.CancellationToken ct)
+    {
+        var verifiableTrees = new ConcurrentDictionary<SyntaxTree, bool>();
+        var pragmas = new ConcurrentBag<PragmaFinding>();
+        var attributes = new ConcurrentBag<AttributeFinding>();
+        CollectNamespace(compilation.Assembly.GlobalNamespace, verifiableTrees, attributes, ct);
+        foreach (var tree in compilation.SyntaxTrees)
+        {
+            CollectPragmas(tree, pragmas, ct);
+        }
+
+        if (verifiableTrees.IsEmpty)
+        {
+            return false;
+        }
+
+        var found = false;
+        var audit = new Audit(
+            compilation, options, _ => found = true,
+            new Collected(verifiableTrees.Keys.ToImmutableHashSet(), pragmas.ToList(), attributes.ToList()), DiagnosticSeverity.Error, ct);
+        audit.Run();
+        return found;
+    }
+
+    private static void CollectNamespace(
+        INamespaceOrTypeSymbol container,
+        ConcurrentDictionary<SyntaxTree, bool> verifiableTrees,
+        ConcurrentBag<AttributeFinding> attributes,
+        System.Threading.CancellationToken ct)
+    {
+        foreach (var member in container.GetMembers())
+        {
+            ct.ThrowIfCancellationRequested();
+            if (member is INamespaceSymbol ns)
+            {
+                CollectNamespace(ns, verifiableTrees, attributes, ct);
+            }
+            else if (member is INamedTypeSymbol type)
+            {
+                if (type.Locations.Any(l => l.IsInSource))
+                {
+                    CollectSymbol(type, verifiableTrees, attributes, ct);
+                    CollectNamespace(type, verifiableTrees, attributes, ct);
+                }
+            }
+            else if (member is IMethodSymbol or IPropertySymbol or IFieldSymbol or IEventSymbol && !member.IsImplicitlyDeclared)
+            {
+                CollectSymbol(member, verifiableTrees, attributes, ct);
+            }
+        }
     }
 
     private static void CollectSymbol(
@@ -308,9 +368,16 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
         string Intro,
         string Fix);
 
+    /// <summary>What the audit looks at: the trees with Verifiable code, and the pragmas and attributes found in them.</summary>
+    private readonly record struct Collected(
+        ImmutableHashSet<SyntaxTree> VerifiableTrees, List<PragmaFinding> Pragmas, List<AttributeFinding> Attributes);
+
     private sealed class Audit
     {
-        private readonly CompilationAnalysisContext _ctx;
+        private readonly Compilation _compilation;
+        private readonly AnalyzerConfigOptionsProvider _options;
+        private readonly System.Threading.CancellationToken _cancellationToken;
+        private readonly Action<Diagnostic> _report;
         private readonly ImmutableHashSet<SyntaxTree> _verifiableTrees;
         private readonly List<PragmaFinding> _pragmas;
         private readonly List<AttributeFinding> _attributes;
@@ -320,19 +387,23 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
         private readonly List<Finding> _findings = new();
 
         public Audit(
-            CompilationAnalysisContext ctx,
-            ImmutableHashSet<SyntaxTree> verifiableTrees,
-            List<PragmaFinding> pragmas,
-            List<AttributeFinding> attributes,
-            DiagnosticSeverity severity)
+            Compilation compilation,
+            AnalyzerConfigOptionsProvider options,
+            Action<Diagnostic> report,
+            Collected collected,
+            DiagnosticSeverity severity,
+            System.Threading.CancellationToken cancellationToken)
         {
-            _ctx = ctx;
+            _compilation = compilation;
+            _options = options;
+            _cancellationToken = cancellationToken;
+            _report = report;
             _severity = severity;
-            _verifiableTrees = verifiableTrees;
-            _pragmas = pragmas;
-            _attributes = attributes;
-            _treeOptions = ctx.Compilation.Options.SyntaxTreeOptionsProvider;
-            ctx.Options.AnalyzerConfigOptionsProvider.GlobalOptions.TryGetValue(
+            _verifiableTrees = collected.VerifiableTrees;
+            _pragmas = collected.Pragmas;
+            _attributes = collected.Attributes;
+            _treeOptions = compilation.Options.SyntaxTreeOptionsProvider;
+            options.GlobalOptions.TryGetValue(
                 "build_property.VerifiableAllowMissingZ3", out var allow);
             _allowMissingSolver = allow == "1" || string.Equals(allow, "true", StringComparison.OrdinalIgnoreCase);
         }
@@ -359,7 +430,7 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
                     spirit: Spirit,
                     fixHint: finding.Fix,
                     summary: finding.Summary);
-                _ctx.ReportDiagnostic(Diagnostic.Create(ProofCheckWeakened, finding.ReportAt, _severity, additionalLocations: null, properties: null, message));
+                _report(Diagnostic.Create(ProofCheckWeakened, finding.ReportAt, _severity, additionalLocations: null, properties: null, message));
             }
         }
 
@@ -376,7 +447,7 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
         /// </summary>
         private void AuditScope()
         {
-            _ctx.Options.AnalyzerConfigOptionsProvider.GlobalOptions.TryGetValue(
+            _options.GlobalOptions.TryGetValue(
                 "build_property." + ScopeProperty, out var raw);
             if (Smt.VerifiableSmtAnalyzer.ParseScope(raw) is null)
             {
@@ -394,7 +465,7 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
         /// <summary><c>&lt;NoWarn&gt;</c>, <c>-nowarn</c> and rulesets end up in the compilation options.</summary>
         private void AuditCompilerOptions()
         {
-            foreach (var entry in _ctx.Compilation.Options.SpecificDiagnosticOptions.OrderBy(e => e.Key, StringComparer.Ordinal))
+            foreach (var entry in _compilation.Options.SpecificDiagnosticOptions.OrderBy(e => e.Key, StringComparer.Ordinal))
             {
                 var severity = ToConfigured(entry.Value);
                 if (!Weakens(entry.Key, severity))
@@ -432,7 +503,7 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
 
             foreach (var id in GuardedIds)
             {
-                if (!_treeOptions.TryGetGlobalDiagnosticValue(id, _ctx.CancellationToken, out var report))
+                if (!_treeOptions.TryGetGlobalDiagnosticValue(id, _cancellationToken, out var report))
                 {
                     continue;
                 }
@@ -465,7 +536,7 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
             {
                 foreach (var id in GuardedIds)
                 {
-                    if (!_treeOptions.TryGetDiagnosticValue(tree, id, _ctx.CancellationToken, out var report))
+                    if (!_treeOptions.TryGetDiagnosticValue(tree, id, _cancellationToken, out var report))
                     {
                         continue;
                     }
@@ -507,7 +578,7 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
         /// </summary>
         private void AuditCategoryAndBulkSettings()
         {
-            var provider = _ctx.Options.AnalyzerConfigOptionsProvider;
+            var provider = _options;
             var global = provider.GlobalOptions;
             var settingKeys = GuardedIds
                 .Select(id => CategoryKey(CategoryOf(id)))
@@ -595,7 +666,7 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
             }
 
             var categoryKey = CategoryKey(CategoryOf(id));
-            var provider = _ctx.Options.AnalyzerConfigOptionsProvider;
+            var provider = _options;
             bool Shields(AnalyzerConfigOptions options) =>
                 options.TryGetValue(categoryKey, out var value) && IsReadableSeverity(value);
             return tree is null
@@ -609,7 +680,7 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
 
         private bool HasIdSpecificSetting(string id, SyntaxTree? tree)
         {
-            if (_ctx.Compilation.Options.SpecificDiagnosticOptions.ContainsKey(id))
+            if (_compilation.Options.SpecificDiagnosticOptions.ContainsKey(id))
             {
                 return true;
             }
@@ -619,13 +690,13 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
                 return false;
             }
 
-            if (_treeOptions.TryGetGlobalDiagnosticValue(id, _ctx.CancellationToken, out _))
+            if (_treeOptions.TryGetGlobalDiagnosticValue(id, _cancellationToken, out _))
             {
                 return true;
             }
 
             var trees = tree is null ? (IEnumerable<SyntaxTree>)_verifiableTrees : [tree];
-            return trees.All(t => _treeOptions.TryGetDiagnosticValue(t, id, _ctx.CancellationToken, out _)) && trees.Any();
+            return trees.All(t => _treeOptions.TryGetDiagnosticValue(t, id, _cancellationToken, out _)) && trees.Any();
         }
 
         private static string CategoryKey(string category) =>
@@ -651,7 +722,7 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
             }
 
             return _treeOptions is not null &&
-                   _treeOptions.TryGetDiagnosticValue(tree, SuppressionKernel.AuditId, _ctx.CancellationToken, out var report) &&
+                   _treeOptions.TryGetDiagnosticValue(tree, SuppressionKernel.AuditId, _cancellationToken, out var report) &&
                    Weakens(SuppressionKernel.AuditId, ToConfigured(report));
         }
 
@@ -695,12 +766,12 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
 
         private IEnumerable<AttributeFinding> AssemblyAttributes()
         {
-            var compilation = _ctx.Compilation;
+            var compilation = _compilation;
             foreach (var attribute in compilation.Assembly.GetAttributes().Concat(compilation.SourceModule.GetAttributes()))
             {
                 if (TryGetSuppressedId(attribute, out var checkId) && attribute.ApplicationSyntaxReference is { } appRef)
                 {
-                    yield return new AttributeFinding(checkId, appRef.GetSyntax(_ctx.CancellationToken).GetLocation(), "assembly");
+                    yield return new AttributeFinding(checkId, appRef.GetSyntax(_cancellationToken).GetLocation(), "assembly");
                 }
             }
         }

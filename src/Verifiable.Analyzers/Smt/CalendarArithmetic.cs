@@ -60,7 +60,8 @@ internal static class CalendarArithmetic
     public static CalendarTypeKind Classify(ITypeSymbol? type)
     {
         if (type is null) return CalendarTypeKind.None;
-        return type.OriginalDefinition.ToDisplayString() switch
+        // Only .NET's own calendar types (#250): any assembly may declare a type named System.DateTime.
+        return Verifiable.Shared.CheckedCodeRules.FrameworkName(type) switch
         {
             "System.DateOnly" => CalendarTypeKind.DateOnly,
             "System.DateTime" => CalendarTypeKind.DateTime,

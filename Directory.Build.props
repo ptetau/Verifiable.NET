@@ -23,6 +23,15 @@
     <CompilerVisibleProperty Include="DesignTimeBuild" />
     <CompilerVisibleProperty Include="VerifiableIdeLiveProving" />
     <CompilerVisibleProperty Include="VerifiableEnforceInboundBoundary" />
+    <!-- VerifiedBuildGenerator tells other assemblies their code was checked only when the analyzers run (#250); see Verifiable.NET.props. -->
+    <CompilerVisibleProperty Include="RunAnalyzers" />
+    <CompilerVisibleProperty Include="_SkipAnalyzers" />
+    <CompilerVisibleProperty Include="RunAnalyzersDuringBuild" />
+    <CompilerVisibleProperty Include="VerifiableAllowWeakenedProofs" />
+    <!-- VerifiedBuildGenerator also needs these (and VerifiableAllowMissingZ3, from Verifiable.Z3.props): a build that hides one is not a checked build. -->
+    <CompilerVisibleProperty Include="VerifiableScope" />
+    <CompilerVisibleProperty Include="VerifiableClosedEnums" />
+    <CompilerVisibleProperty Include="VerifiableNonDefaultImmutableArrays" />
   </ItemGroup>
 
   <!-- Quality gates (build/quality/README.md). Outside external/ only, like everything above. This block is gate

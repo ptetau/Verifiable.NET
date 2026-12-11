@@ -20,7 +20,8 @@ internal static class RefinedStructEmitter
         IReadOnlyList<string> usingDirectives,
         IReadOnlyList<string> enclosingPartialDeclarations,
         string hintSuffix,
-        string? description = null)
+        string? description = null,
+        Compilation? compilation = null)
     {
         var typeName = symbol.Name;
         var targetNamespace = TypeRefHelper.GetNamespace(symbol);
@@ -245,6 +246,18 @@ internal static class RefinedStructEmitter
         var hintName = TypeRefHelper.SanitizeHintName(
             string.IsNullOrEmpty(targetNamespace) ? typeName : $"{targetNamespace}.{typeName}") + hintSuffix;
         spc.AddSource(hintName, Verifiable.Shared.GeneratorOutputMarker.Stamp(sb.ToString()));
+
+        // The members written here are recorded as checked for other assemblies (#250) when the code they run is: this
+        // code (trusted, as the analyzer leaves it out), the type's own IsValid, and members of the underlying type,
+        // which must be .NET's. The members the project writes in its own part are recorded, or not, from that part.
+        if (compilation is not null &&
+            Verifiable.Shared.CheckedCodeRules.IsFramework(underlyingType) &&
+            symbol.GetMembers("IsValid").All(ContractMetadataGenerator.IsVerifiedScope) &&
+            ContractMetadataGenerator.ForGeneratedSource(compilation, sb.ToString(), checkedOnly: true, spc.CancellationToken) is { } metadata)
+        {
+            // The hint keeps the generator's own suffix, so the analyzer recognises the file as Verifiable's output.
+            spc.AddSource(hintName.Substring(0, hintName.Length - hintSuffix.Length) + ".Checked" + hintSuffix, Verifiable.Shared.GeneratorOutputMarker.Stamp(metadata));
+        }
     }
 
     private static bool SupportsRelationalOperators(ITypeSymbol type) =>
@@ -275,7 +288,7 @@ internal static class RefinedStructEmitter
             SpecialType.System_Decimal or
             SpecialType.System_Single or
             SpecialType.System_Double ||
-        type.ToDisplayString() == "System.Guid";
+        string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(type), "System.Guid", StringComparison.Ordinal);
 
     private static void EmitJsonConverter(
         StringBuilder sb,

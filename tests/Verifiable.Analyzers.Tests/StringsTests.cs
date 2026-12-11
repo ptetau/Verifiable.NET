@@ -138,7 +138,7 @@ public class StringsTests
             """;
 
         var diags = await AnalyzerTestHarness.AnalyzeAsync(source, new VerifiableGatekeeperAnalyzer());
-        Assert.Contains(diags, d => d.Id == "VER006");
+        Assert.Contains(diags, d => string.Equals(d.Id, "VER006", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -324,12 +324,32 @@ public class StringsTests
             {
                 Spec.Requires(a != null);
                 Spec.Ensures<bool>(r => r == (a == b));
+                return a.Equals(b);
+            }
+            """);
+
+        await CheckClean(source);
+    }
+
+    /// <summary>
+    /// #250: through <c>IEquatable&lt;T&gt;</c> the call runs the <c>Equals</c> of the value's runtime type, which may be
+    /// any type of any assembly; the receiver here holds a string, which the gatekeeper does not follow.
+    /// </summary>
+    [Fact]
+    public async Task EqualsThroughIEquatable_IsRefused()
+    {
+        var source = Wrap("""
+            public static bool Same(string a, string? b)
+            {
+                Spec.Requires(a != null);
+                Spec.Ensures<bool>(r => r == (a == b));
                 IEquatable<string?> e = a;
                 return e.Equals(b);
             }
             """);
 
-        await CheckClean(source);
+        var diags = await AnalyzerTestHarness.AnalyzeAsync(source, new VerifiableGatekeeperAnalyzer());
+        Assert.Contains(diags, d => string.Equals(d.Id, "VER006", StringComparison.Ordinal));
     }
 
     [Fact]

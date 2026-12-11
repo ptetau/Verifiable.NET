@@ -744,7 +744,7 @@ internal sealed partial class CfgSsaLowerer
             }
 
             if (op is IInvocationOperation inv &&
-                inv.TargetMethod.ContainingType?.ToDisplayString() == VerifiableSymbolHelpers.SpecTypeName)
+                string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(inv.TargetMethod.ContainingType), VerifiableSymbolHelpers.SpecTypeName, StringComparison.Ordinal))
             {
                 var loc = inv.Syntax.GetLocation();
                 var text = inv.Syntax.ToString();
@@ -1597,6 +1597,7 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private void VerifyVoidExit(string gamma, BlockEnv env)
     {
+        if (_checkVoidExit && _queryAssertOp is null) VerifyNonNullExit(retTerm: null, gamma, VoidExitLocation(), env);
         if (!_checkVoidExit || _queryAssertOp is not null || _currentSpecs.Ensures.Count == 0) return;
 
         var loc = VoidExitLocation();
@@ -1680,6 +1681,7 @@ internal sealed partial class CfgSsaLowerer
     private void VerifyReturnSpecsAndInvariants(SmtTypedTerm retTerm, string gamma, Location retLoc, BlockEnv postEnv)
     {
         VerifyEnsures(retTerm, gamma, retLoc, postEnv, _entryThis);
+        VerifyNonNullExit(retTerm, gamma, retLoc, postEnv);
 
         if (VerifiableSymbolHelpers.IsNonDefaultReturn(_method, _nonDefaultImmutableArrays) &&
             _types.TryGetSequenceInfo(retTerm.Type, out _, out var retSeqId, out _, out var retIsImmArr) &&
@@ -1698,10 +1700,122 @@ internal sealed partial class CfgSsaLowerer
         EmitReturnInvariantObligations(retTerm, gamma, retLoc);
     }
 
+    /// <summary>
+    /// A goal that what the method gives back is not null where its type says so: the returned value when the return
+    /// type is a non-nullable reference type, and each <see langword="out"/> or <see langword="ref"/> parameter of one (#250). Every caller
+    /// assumes it (<see cref="EmitTypeAssumptions"/>), so nothing must rely on it unproved: a `null!`, a nullable
+    /// local returned with only a warning, or <see langword="default"/> would otherwise reach a caller that is proved not to throw.
+    /// </summary>
+    private void VerifyNonNullExit(SmtTypedTerm? retTerm, string gamma, Location loc, BlockEnv env)
+    {
+        if (_method.IsAsync || _method.ReturnsByRef || _method.ReturnsByRefReadonly || BuildsThis)
+        {
+            return;
+        }
+
+        if (retTerm is not null)
+        {
+            VerifyNonNullReturn(retTerm, gamma, loc);
+        }
+
+        foreach (var parameter in _method.Parameters.Where(p => p.RefKind is RefKind.Out or RefKind.Ref))
+        {
+            VerifyNonNullParameter(parameter, gamma, loc, env);
+        }
+    }
+
+    /// <summary>The goal of <see cref="VerifyNonNullExit"/> for the returned value <paramref name="retTerm"/>.</summary>
+    private void VerifyNonNullReturn(SmtTypedTerm retTerm, string gamma, Location loc)
+    {
+        string nullTerm;
+        if (IsAnnotatedNonNullReference(_method.ReturnType) && _types.TryGetNullTerm(retTerm.Type, out var retNull))
+        {
+            nullTerm = retNull;
+        }
+        else if (IsUnmodelledNonNullReference(_method.ReturnType) && MayGiveNull(loc))
+        {
+            nullTerm = GetOrDeclareNullRefTerm(retTerm.Type);
+        }
+        else
+        {
+            return;
+        }
+
+        AddObligation(
+            "Postcondition",
+            $"non-null return of '{_method.Name}'",
+            loc,
+            gamma,
+            $"(not (= {retTerm.Term} {nullTerm}))",
+            $"The return type '{_method.ReturnType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}' is not nullable, and every caller relies on that. Return a value that is not null on every path, or make the return type nullable.",
+            resultSmtTerm: retTerm.Term);
+    }
+
+    /// <summary>The goals of <see cref="VerifyNonNullExit"/> for the <see langword="out"/> or <see langword="ref"/> parameter <paramref name="parameter"/>.</summary>
+    private void VerifyNonNullParameter(IParameterSymbol parameter, string gamma, Location loc, BlockEnv env)
+    {
+        var name = $"non-null {(parameter.RefKind == RefKind.Out ? "out" : "ref")} parameter '{parameter.Name}' of '{_method.Name}'";
+        var message = $"The type of '{parameter.Name}' is not nullable, and every caller relies on that. Set it to a value that is not null on every path, or make its type nullable.";
+        if (IsUnmodelledNonNullReference(parameter.Type) && env.Vars.TryGetValue(parameter, out var collection) && MethodMayGiveNull())
+        {
+            AddObligation("Postcondition", name, loc, gamma, $"(not (= {collection.Term} {GetOrDeclareNullRefTerm(collection.Type)}))", message);
+        }
+
+        if (IsAnnotatedNonNullReference(parameter.Type) && env.Vars.TryGetValue(parameter, out var value) && _types.TryGetNullTerm(value.Type, out var outNull))
+        {
+            AddObligation("Postcondition", name, loc, gamma, $"(not (= {value.Term} {outNull}))", message);
+        }
+    }
+
+    /// <summary>
+    /// A non-nullable reference type with no null case of its own in the model (a collection, an array; not a string,
+    /// whose null callers check): its null is an unconstrained constant (<see cref="GetOrDeclareNullRefTerm"/>), which
+    /// a value built in the method (an empty list) could be taken to equal. So the goal that such a value is not null
+    /// is set only where the code can give null (<see cref="MayGiveNull"/>), as C#'s own null-state analysis decides.
+    /// </summary>
+    private static bool IsUnmodelledNonNullReference(ITypeSymbol type) =>
+        type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.NotAnnotated &&
+        type.SpecialType != SpecialType.System_String && type is not ITypeParameterSymbol;
+
+    /// <summary>
+    /// Whether the returned expression at <paramref name="loc"/> can be null although its type says it is not: C#'s
+    /// null-state analysis says it may be null (a warning only), or it silences that analysis (<c>!</c>) or holds a
+    /// <see langword="null"/> or <see langword="default"/> (#250).
+    /// </summary>
+    private bool MayGiveNull(Location loc)
+    {
+        if (loc.SourceTree is not { } tree || !_compilation.ContainsSyntaxTree(tree))
+        {
+            return true;
+        }
+
+        var node = tree.GetRoot().FindNode(loc.SourceSpan, getInnermostNodeForTie: true);
+        if (node.DescendantNodesAndSelf().Any(IsNullSource))
+        {
+            return true;
+        }
+
+        return node is ExpressionSyntax expression &&
+               _compilation.GetSemanticModel(tree).GetTypeInfo(expression).Nullability.FlowState == NullableFlowState.MaybeNull;
+    }
+
+    /// <summary>Whether the method's code holds anything that can give null where a type says it cannot (<see cref="MayGiveNull"/>), for its <see langword="out"/> and <see langword="ref"/> parameters.</summary>
+    private bool MethodMayGiveNull() =>
+        _method.DeclaringSyntaxReferences.Any(r => r.GetSyntax().DescendantNodes().Any(IsNullSource) ||
+            r.GetSyntax().DescendantNodes().OfType<AssignmentExpressionSyntax>().Any(a =>
+                _compilation.ContainsSyntaxTree(a.SyntaxTree) &&
+                _compilation.GetSemanticModel(a.SyntaxTree).GetTypeInfo(a.Right).Nullability.FlowState == NullableFlowState.MaybeNull));
+
+    /// <summary>A <c>!</c>, or a <see langword="null"/> or <see langword="default"/> that is a value (not one that a test compares with: <c>x is null</c>, <c>x == null</c>).</summary>
+    private static bool IsNullSource(SyntaxNode node) =>
+        node.IsKind(SyntaxKind.SuppressNullableWarningExpression) ||
+        node.Kind() is SyntaxKind.NullLiteralExpression or SyntaxKind.DefaultLiteralExpression or SyntaxKind.DefaultExpression &&
+        node.Parent?.Kind() is not (SyntaxKind.ConstantPattern or SyntaxKind.EqualsExpression or SyntaxKind.NotEqualsExpression);
+
     private void EmitReturnInvariantObligations(SmtTypedTerm retTerm, string gamma, Location retLoc)
     {
         if (retTerm.Type is INamedTypeSymbol named &&
-            named.OriginalDefinition.ToDisplayString() == "Verifiable.Contracts.Result<T, TError>" &&
+            string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(named), "Verifiable.Contracts.Result<T, TError>", StringComparison.Ordinal) &&
             _types.TryGetComposite(named, out var resComp))
         {
             var isSuccessField = resComp!.Fields.First(f => f.Name == "IsSuccess");
@@ -1942,7 +2056,8 @@ internal sealed partial class CfgSsaLowerer
         // overflow check holds. The value is real only where it is read, so the range is assumed under the path
         // condition (#149): `int.Abs(x)` read where x != int.MinValue says nothing about other paths.
         if (op is IPropertyReferenceOperation or IFieldReferenceOperation or IInvocationOperation or IArrayElementReferenceOperation &&
-            op is not IInvocationOperation { TargetMethod.ContainingType: { Name: "Math", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } } &&
+            !(op is IInvocationOperation { TargetMethod.ContainingType: { Name: "Math", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } math } &&
+              Verifiable.Shared.CheckedCodeRules.IsFramework(math)) &&
             !(op is IInvocationOperation
             {
                 TargetMethod:
@@ -3201,6 +3316,9 @@ internal sealed partial class CfgSsaLowerer
             return currentItem;
         }
 
+        // A getter of another assembly runs its code there: relied on only when that assembly recorded it as checked (#250).
+        RequireCheckedCode(prop.GetMethod);
+
         if (prop.IsIndexer && propRef.Instance is not null && propRef.Arguments.Length == 1)
         {
             var recv = LowerExpression(propRef.Instance, gamma, env, emitObligations, inlineDepth);
@@ -3218,7 +3336,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 return calStatic;
             }
-            var containing = prop.ContainingType?.OriginalDefinition.ToDisplayString() ?? string.Empty;
+            var containing = Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(prop.ContainingType);
             if (containing == "Verifiable.Contracts.Unit" && prop.Name == "Value")
             {
                 return new SmtTypedTerm(_types.GetDefaultTerm(prop.Type), prop.Type);
@@ -3427,10 +3545,12 @@ internal sealed partial class CfgSsaLowerer
             {
                 return FormatConstantScalarValue(field.ConstantValue, field.Type);
             }
-            if (field.ContainingType?.OriginalDefinition.ToDisplayString() == "Verifiable.Contracts.Unit" && field.Name == "Value")
+            if (string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(field.ContainingType), "Verifiable.Contracts.Unit", StringComparison.Ordinal) && string.Equals(field.Name, "Value", StringComparison.Ordinal))
             {
                 return new SmtTypedTerm(_types.GetDefaultTerm(field.Type), field.Type);
             }
+            // Reading it runs the type's static constructor first (#250).
+            RequireCheckedStaticInitialization(field.ContainingType);
             return LowerOpaqueStaticField(field, fieldRef.Syntax.GetLocation(), emitObligations);
         }
 
@@ -3492,15 +3612,15 @@ internal sealed partial class CfgSsaLowerer
         var memberName = member.Name;
 
         // A virtual or abstract property (a stored auto-property too) may be overridden: what is read is known only when
-        // the receiver's type is a sealed class or a struct (#150). Otherwise each read is a fresh value of its type that
-        // nothing is known about, as for a computed property of another assembly; its body and contract are not used.
+        // the receiver's type is a sealed class or a struct (#150), or for `base.X`. Otherwise the getter that runs is not
+        // known, and may be code nobody checked (in a type derived in another assembly) that throws or breaks the
+        // property's type, so the read is refused like a virtual call (#250).
         if (member is IPropertySymbol { IsStatic: false } bound && IsOverridable(bound))
         {
             var runsOn = baseType ?? (IsExactType(receiver.Type) ? receiver.Type : null);
             if (runsOn is null)
             {
-                return BindSsaValue("virt_" + SmtTypeSystem.SymbolPart(bound.Name),
-                    new SmtTypedTerm(_types.GetDefaultTerm(bound.Type), bound.Type), isFreshFreeSymbol: true);
+                return ReadUnknownOverridableProperty(receiver, bound);
             }
 
             // The getter that runs: an override may replace the getter alone (`override int X => 7` over an auto-property).
@@ -3518,6 +3638,8 @@ internal sealed partial class CfgSsaLowerer
         }
 
         var prop = member as IPropertySymbol;
+        // The getter that runs, of another assembly, is relied on only when that assembly recorded it as checked (#250).
+        RequireCheckedCode(prop?.GetMethod);
         if (prop is not null && inlineDepth < 8 &&
             SmtTypeSystem.TryExtractSingleReturnOperation(_compilation, prop, out _, out var bodyOp))
         {
@@ -3556,6 +3678,25 @@ internal sealed partial class CfgSsaLowerer
         }
 
         throw new ContractLoweringException($"Member '{memberName}' not found or unsupported on '{receiver.Type.Name}'.");
+    }
+
+    /// <summary>
+    /// The read of the overridable property <paramref name="bound"/> on <paramref name="receiver"/>, whose runtime type is not
+    /// known exactly: a fresh value for a framework property, otherwise refused.
+    /// </summary>
+    private SmtTypedTerm ReadUnknownOverridableProperty(SmtTypedTerm receiver, IPropertySymbol bound)
+    {
+        // A framework interface's or class's property is the manifest's to trust (#131): its read is a fresh
+        // value of its type that nothing is known about, its body and contract unused.
+        if (Verifiable.Shared.CheckedCodeRules.IsFramework(bound))
+        {
+            return BindSsaValue("virt_" + SmtTypeSystem.SymbolPart(bound.Name),
+                new SmtTypedTerm(_types.GetDefaultTerm(bound.Type), bound.Type), isFreshFreeSymbol: true);
+        }
+
+        var shown = receiver.Type is ITypeParameterSymbol tp ? $"type parameter '{tp.Name}'" : $"unsealed type '{receiver.Type.Name}'";
+        throw new ContractLoweringException(
+            $"Virtual property read of '{bound.ContainingType?.Name}.{bound.Name}' on {shown} cannot be verified: a non-[Verifiable] subclass or implementation may override it. Seal the type or the property.");
     }
 
     private SmtTypedTerm LowerRecordClone(IInvocationOperation inv, INamedTypeSymbol type, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
@@ -3618,6 +3759,8 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private void RefuseAccessorPrecondition(IMemberReferenceOperation target)
     {
+        // A set or init accessor of another assembly runs its code there (#250).
+        if (target.Member is IPropertySymbol { SetMethod: { } anySetter }) RequireCheckedCode(anySetter);
         if (target.Member is IPropertySymbol { SetMethod: { } setter } prop && AccessorHasSpecRequires(_compilation, setter))
         {
             throw new ContractLoweringException(
@@ -3747,6 +3890,10 @@ internal sealed partial class CfgSsaLowerer
             return calObj;
         }
 
+        // A constructor of another assembly runs its code there (field initializers too): relied on only when that
+        // assembly recorded it as checked (#250).
+        RequireCheckedCode(objCreate.Constructor);
+
         if (!VerifiableSymbolHelpers.IsModelledFrameworkConstruction(objCreate.Type!, objCreate.Constructor))
         {
             // Before #131 such a construction was its type's default value (null for `new string('a', 3)`, 0 for
@@ -3814,7 +3961,7 @@ internal sealed partial class CfgSsaLowerer
         var isForeign = objCreate.Constructor is { } fc && CrossAssemblyContractCache.IsForeign(_compilation, fc) &&
             !VerifiableSymbolHelpers.IsConstrainedStruct(targetType) &&
             !VerifiableSymbolHelpers.IsModelledTupleConstructor(targetType, fc) &&
-            targetType.ContainingNamespace?.ToDisplayString() != "Verifiable.Contracts";
+            !Verifiable.Shared.CheckedCodeRules.IsContractsAssembly(_compilation, targetType.OriginalDefinition.ContainingAssembly);
         // The value of each slot, keyed by its accessor (#249: two slots may share a member name).
         var argMap = ctorFields ?? new Dictionary<string, SmtTypedTerm>(StringComparer.Ordinal);
         // With an explicit constructor body, LowerSourceConstructor has already bound the fields (and checked the
@@ -4097,7 +4244,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         // 0. Spec.* intrinsics
-        if (containing?.ToDisplayString() == VerifiableSymbolHelpers.SpecTypeName)
+        if (string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(containing), VerifiableSymbolHelpers.SpecTypeName, StringComparison.Ordinal))
         {
             if (SpecArgumentStateChange(OriginalOperation(inv)) is { } specEffect)
             {
@@ -4220,7 +4367,7 @@ internal sealed partial class CfgSsaLowerer
         }
         if (recvTerm is not null) ThrowIfOpenSequence(recvTerm.Type, $"'{inv.Syntax}'");
         // A comparer of the caller's choosing decides which keys are equal; the model only knows the default (#152).
-        if (containing?.ContainingNamespace?.ToDisplayString() is "System.Collections.Immutable" or "System.Linq" &&
+        if (Verifiable.Shared.CheckedCodeRules.FrameworkNamespace(containing) is "System.Collections.Immutable" or "System.Linq" &&
             method.Parameters.Any(p => p.Type.OriginalDefinition.ToDisplayString() is
                 "System.Collections.Generic.IEqualityComparer<T>" or "System.Collections.Generic.IComparer<T>"))
         {
@@ -4284,7 +4431,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         // 2. Result<T, TError>.Ok(v) / Fail(e)
-        if (containing?.OriginalDefinition.ToDisplayString() == "Verifiable.Contracts.Result<T, TError>" &&
+        if (containing is not null && string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(containing), "Verifiable.Contracts.Result<T, TError>", StringComparison.Ordinal) &&
             _types.TryGetComposite(containing, out var resComp))
         {
             var tArg = containing.TypeArguments[0];
@@ -4332,7 +4479,7 @@ internal sealed partial class CfgSsaLowerer
         // call such as Max(1, Max(2, Max(3, ...))) doubled the formula at every level: 60 levels ran out of memory. A long
         // argument is named once (a define-fun, which Z3 expands as it reads), and the formula stays linear.
         if (method.IsStatic && method.Name is "Abs" or "Max" or "Min" or "Clamp" or "Sign" &&
-            (containing?.ToDisplayString() is "System.Math" or "System.MathF" || containing?.SpecialType is
+            (Verifiable.Shared.CheckedCodeRules.FrameworkName(containing) is "System.Math" or "System.MathF" || containing?.SpecialType is
                 SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_UInt32 or SpecialType.System_UInt64 or
                 SpecialType.System_Int16 or SpecialType.System_SByte or SpecialType.System_Byte or SpecialType.System_UInt16 or
                 SpecialType.System_Decimal or SpecialType.System_Double or SpecialType.System_Single))
@@ -4513,6 +4660,7 @@ internal sealed partial class CfgSsaLowerer
     {
         for (var cur = method.OriginalDefinition; cur is not null; cur = cur.OverriddenMethod?.OriginalDefinition)
         {
+            // By name, as the compiler recognizes this attribute (#250): it gives a type of this name the same meaning wherever it is declared.
             if (cur.GetAttributes().Any(a => string.Equals(a.AttributeClass?.ToDisplayString(), "System.Diagnostics.ConditionalAttribute", StringComparison.Ordinal)))
             {
                 return true;
@@ -4613,9 +4761,18 @@ internal sealed partial class CfgSsaLowerer
         }
     }
 
+    private void RequireCheckedCodeOfImplementation(bool implementationCall, IMethodSymbol method)
+    {
+        if (implementationCall) RequireCheckedCode(method);
+    }
+
     private SmtTypedTerm LowerHelperCallCore(IMethodSymbol method, SmtTypedTerm? receiver, IReadOnlyList<SmtTypedTerm> args,
         string gamma, Location loc, bool implementationCall, int inlineDepth)
     {
+        // Code of another assembly is relied on only when that assembly recorded it as checked (#250). A call in a
+        // contract does not run (contracts are compiled out): its meaning is the callee's body, lowered below, or none.
+        RequireCheckedCodeOfImplementation(implementationCall, method);
+
         // The contract and body read each argument as often as they name the parameter: a large argument is named once,
         // so nested expression-bodied helpers (`H2(a, b) => H1(H1(b, a), H1(a, b))`) grow linearly, not exponentially
         // (#218). The name is a define-fun, which the solver reads as the term itself.
@@ -4718,13 +4875,14 @@ internal sealed partial class CfgSsaLowerer
 
             try
             {
-                // The helper's own check refuses this, and it is an error there (VerifiableSmtAnalyzer.HasKnownObligationSource).
+                // The helper's own check refuses this, and a method that is not checked is an error there (#250).
                 if (FindRuntimeTypeDependence(body!, _compilation) is { } runtimeTypeReason) throw new ContractLoweringException(runtimeTypeReason);
                 definition = _translator.ConvertTo(LowerExpression(body!, gamma, calleeEnv, emitObligations: false, inlineDepth + 1), method.ReturnType);
             }
             catch (ContractLoweringException) when (implementationCall)
             {
-                // Non-definitional calls retain their usual modular interpretation.
+                // Non-definitional calls retain their usual modular interpretation: no definition of the result.
+                definition = null;
             }
         }
 
@@ -4920,12 +5078,12 @@ internal sealed partial class CfgSsaLowerer
         {
             if (cur is IArgumentOperation arg && arg.Parent is IInvocationOperation inv)
             {
-                var orig = inv.TargetMethod.ContainingType?.OriginalDefinition.ToDisplayString();
+                var orig = Verifiable.Shared.CheckedCodeRules.FrameworkName(inv.TargetMethod.ContainingType);
                 if (orig is "System.Linq.Enumerable" or "System.Linq.ImmutableArrayExtensions")
                 {
                     return true;
                 }
-                return orig == VerifiableSymbolHelpers.SpecTypeName && inv.TargetMethod.Name is "ForAll" or "Exists" or "Sum";
+                return string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(inv.TargetMethod.ContainingType), VerifiableSymbolHelpers.SpecTypeName, StringComparison.Ordinal) && inv.TargetMethod.Name is "ForAll" or "Exists" or "Sum";
             }
             if (cur is not (IDelegateCreationOperation or IConversionOperation))
             {
@@ -5263,7 +5421,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         if (value.Type is INamedTypeSymbol resNamed &&
-            resNamed.OriginalDefinition.ToDisplayString() == "Verifiable.Contracts.Result<T, TError>" &&
+            string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(resNamed), "Verifiable.Contracts.Result<T, TError>", StringComparison.Ordinal) &&
             _types.TryGetComposite(resNamed, out var resComp))
         {
             var isSuccess = $"({resComp!.Fields.First(f => f.Name == "IsSuccess").AccessorName} {value.Term})";
@@ -6081,6 +6239,7 @@ internal sealed partial class CfgSsaLowerer
             return false;
         }
 
+        // By name (#250): a match only gives up the closed set of values, which is stricter.
         if (nt.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.FlagsAttribute"))
         {
             return false;
@@ -6212,8 +6371,8 @@ internal sealed partial class CfgSsaLowerer
     {
         result = default!;
         var method = inv.TargetMethod;
-        if (method.ContainingType?.OriginalDefinition.ToDisplayString() != "System.Text.RegularExpressions.Regex" ||
-            method.Name != "IsMatch")
+        if (!string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(method.ContainingType?.OriginalDefinition), "System.Text.RegularExpressions.Regex", StringComparison.Ordinal) ||
+            !string.Equals(method.Name, "IsMatch", StringComparison.Ordinal))
         {
             return false;
         }
@@ -6327,7 +6486,7 @@ internal sealed partial class CfgSsaLowerer
                 var model = _compilation.GetSemanticModel(syn.SyntaxTree);
                 if (syn is VariableDeclaratorSyntax { Initializer.Value: { } initExpr } &&
                     model.GetOperation(initExpr) is IObjectCreationOperation obj &&
-                    obj.Type?.OriginalDefinition.ToDisplayString() == "System.Text.RegularExpressions.Regex" &&
+                    string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(obj.Type?.OriginalDefinition), "System.Text.RegularExpressions.Regex", StringComparison.Ordinal) &&
                     obj.Arguments.Length is 1 or 2)
                 {
                     var pat = ExtractConstantStringArg(ArgumentFor(obj.Arguments, 0).Value);

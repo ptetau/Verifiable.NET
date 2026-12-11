@@ -371,10 +371,10 @@ internal sealed class SmtTypeSystem
 
         // System.Index is one Int: a value from the start is itself (0 and up), and a value from the end, ^n, is ~n (-1 and below),
         // as the struct stores it. default(Index) is 0, the start. System.Range is its two indexes.
-        if (type.OriginalDefinition.ToDisplayString() == "System.Index")
+        if (string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(type.OriginalDefinition), "System.Index", StringComparison.Ordinal))
             return Cache(type, "Int");
 
-        if (type.OriginalDefinition.ToDisplayString() == "System.Range")
+        if (string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(type.OriginalDefinition), "System.Range", StringComparison.Ordinal))
         {
             if (!_declaredRange)
             {
@@ -403,7 +403,8 @@ internal sealed class SmtTypeSystem
         if (WideIntegers.Is(type))
             return Cache(type, "Int");
 
-        var fullDisplay = type.OriginalDefinition.ToDisplayString();
+        // A framework type is known by its name only when .NET declares it (#250): any assembly may name a type System.Guid.
+        var fullDisplay = Verifiable.Shared.CheckedCodeRules.FrameworkName(type);
         if (fullDisplay == "System.Guid")
             return Cache(type, "Int");
 
@@ -436,7 +437,7 @@ internal sealed class SmtTypeSystem
 
         if (type is INamedTypeSymbol colNamed && colNamed.IsGenericType)
         {
-            var orig = colNamed.OriginalDefinition.ToDisplayString();
+            var orig = Verifiable.Shared.CheckedCodeRules.FrameworkName(colNamed);
             if (orig is "System.Collections.Immutable.ImmutableDictionary<TKey, TValue>" or "System.Collections.Immutable.ImmutableSortedDictionary<TKey, TValue>")
             {
                 var k = colNamed.TypeArguments[0];
@@ -521,7 +522,7 @@ internal sealed class SmtTypeSystem
         // An ImmutableStack<T> or ImmutableQueue<T> (#202): its items and their number. A stack's top is the last item, a queue's
         // front the first. It has no identity: == on it is refused (StructuralModel).
         if (type is INamedTypeSymbol sqNamed && sqNamed.IsGenericType &&
-            sqNamed.OriginalDefinition.ToDisplayString() is "System.Collections.Immutable.ImmutableStack<T>" or "System.Collections.Immutable.ImmutableQueue<T>")
+            Verifiable.Shared.CheckedCodeRules.FrameworkName(sqNamed.OriginalDefinition) is "System.Collections.Immutable.ImmutableStack<T>" or "System.Collections.Immutable.ImmutableQueue<T>")
         {
             var elem = sqNamed.TypeArguments[0];
             var eSort = GetSort(elem);
@@ -781,16 +782,16 @@ internal sealed class SmtTypeSystem
     public static bool IsCharSpanOrMemory(ITypeSymbol type) =>
         type is INamedTypeSymbol { IsGenericType: true, TypeArguments.Length: 1 } named &&
         named.TypeArguments[0].SpecialType == SpecialType.System_Char &&
-        named.OriginalDefinition.ToDisplayString() is "System.ReadOnlySpan<T>" or "System.ReadOnlyMemory<T>";
+        Verifiable.Shared.CheckedCodeRules.FrameworkName(named.OriginalDefinition) is "System.ReadOnlySpan<T>" or "System.ReadOnlyMemory<T>";
 
     /// <summary>A <c>ReadOnlySpan&lt;T&gt;</c> or <c>ReadOnlyMemory&lt;T&gt;</c>, of char or not.</summary>
     public static bool IsSpanOrMemory(ITypeSymbol type) =>
         type is INamedTypeSymbol { IsGenericType: true, TypeArguments.Length: 1 } named &&
-        named.OriginalDefinition.ToDisplayString() is "System.ReadOnlySpan<T>" or "System.ReadOnlyMemory<T>";
+        Verifiable.Shared.CheckedCodeRules.FrameworkName(named.OriginalDefinition) is "System.ReadOnlySpan<T>" or "System.ReadOnlyMemory<T>";
 
-    public static bool IsIndexType(ITypeSymbol? type) => type?.OriginalDefinition.ToDisplayString() == "System.Index";
+    public static bool IsIndexType(ITypeSymbol? type) => string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(type?.OriginalDefinition), "System.Index", StringComparison.Ordinal);
 
-    public static bool IsRangeType(ITypeSymbol? type) => type?.OriginalDefinition.ToDisplayString() == "System.Range";
+    public static bool IsRangeType(ITypeSymbol? type) => string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(type?.OriginalDefinition), "System.Range", StringComparison.Ordinal);
 
     public bool TryGetSequenceInfo(ITypeSymbol type, out string sortName, out int id, out ITypeSymbol? elemType) =>
         TryGetSequenceInfo(type, out sortName, out id, out elemType, out _);
@@ -1006,7 +1007,7 @@ internal sealed class SmtTypeSystem
             {
                 if (attr.AttributeClass is { IsGenericType: true, TypeArguments.Length: 1 } ac)
                 {
-                    var defName = ac.ConstructedFrom.ToDisplayString();
+                    var defName = Verifiable.Shared.CheckedCodeRules.ContractsName(ac.ConstructedFrom);
                     if (defName is "Verifiable.Contracts.TypeAliasAttribute<TUnderlying>" or "Verifiable.Contracts.RefinedAttribute<TUnderlying>")
                     {
                         underlying = ac.TypeArguments[0];
@@ -1047,17 +1048,9 @@ internal sealed class SmtTypeSystem
 
     public static string? GetInvariantDescription(ISymbol symbol)
     {
-        foreach (var attr in symbol.GetAttributes())
-        {
-            if (attr.AttributeClass?.ToDisplayString() == VerifiableSymbolHelpers.InvariantAttr)
-            {
-                return attr.ConstructorArguments.Length >= 1
-                    ? attr.ConstructorArguments[0].Value as string
-                    : null;
-            }
-        }
-
-        return null;
+        var attr = symbol.GetAttributes().FirstOrDefault(a =>
+            string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(a.AttributeClass), VerifiableSymbolHelpers.InvariantAttr, StringComparison.Ordinal));
+        return attr is { ConstructorArguments.Length: >= 1 } ? attr.ConstructorArguments[0].Value as string : null;
     }
 
     public static IReadOnlyList<ISymbol> GetInvariantMembers(ITypeSymbol type)
@@ -1161,7 +1154,7 @@ internal sealed class SmtTypeSystem
 
         if (type is INamedTypeSymbol named)
         {
-            if (named.OriginalDefinition.ToDisplayString() == "Verifiable.Contracts.Result<T, TError>" &&
+            if (string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(named), "Verifiable.Contracts.Result<T, TError>", StringComparison.Ordinal) &&
                 named.TypeArguments.Length == 2)
             {
                 return HasAnyNonDefaultImmutableArray(named.TypeArguments[0], globalNonDefault, visited);
@@ -1318,7 +1311,7 @@ internal sealed class SmtTypeSystem
             return fields;
         }
 
-        var fullOrig = symbol.OriginalDefinition.ToDisplayString();
+        var fullOrig = Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(symbol);
         if (fullOrig == "Verifiable.Contracts.Result<T, TError>")
         {
             var tArg = symbol.TypeArguments[0];
@@ -1463,7 +1456,8 @@ internal sealed class SmtTypeSystem
 
     /// <summary>
     /// A property read from metadata is a stored field only when the compiler wrote its accessors: an auto-property or
-    /// a positional record property, whose getter and setter (or init) carry <c>[CompilerGenerated]</c> (#107). A
+    /// a positional record property, which its assembly records as written by the compiler (#107, #250; not
+    /// <c>[CompilerGenerated]</c>, which anyone can write). A
     /// hand-written getter (an expression body, a block, a field-backed or <c>field</c>-keyword property) is computed
     /// code the model cannot see, unless its assembly exported the body. A virtual or abstract one may be overridden by
     /// a computed property in a type derived elsewhere, so it is not a field either.
@@ -1478,12 +1472,9 @@ internal sealed class SmtTypeSystem
             return false;
         }
 
-        return IsCompilerGenerated(getter) && (prop.SetMethod is null || IsCompilerGenerated(prop.SetMethod));
+        return Verifiable.Shared.CheckedCodeRules.IsRecordedCompilerWritten(getter) &&
+            (prop.SetMethod is null || Verifiable.Shared.CheckedCodeRules.IsRecordedCompilerWritten(prop.SetMethod));
     }
-
-    private static bool IsCompilerGenerated(IMethodSymbol method) =>
-        method.GetAttributes().Any(a =>
-            a.AttributeClass?.ToDisplayString() == "System.Runtime.CompilerServices.CompilerGeneratedAttribute");
 
     private string Cache(ITypeSymbol type, string sort)
     {

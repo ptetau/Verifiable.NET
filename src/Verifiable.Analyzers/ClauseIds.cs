@@ -28,7 +28,10 @@ internal static class ClauseIds
 
     private static readonly string[] ClauseAttributes = ["TypeAlias", "Refined", "Invariant"];
 
-    /// <summary>The <c>Spec</c> method name of a contract call, or null if the call is not one.</summary>
+    /// <summary>
+    /// The <c>Spec</c> method name of a contract call, or null if the call is not one. By syntax, not by the assembly that
+    /// declares <c>Spec</c> (#250): it only names the clause a diagnostic is about, and gives no call a meaning.
+    /// </summary>
     public static string? SpecMethodName(InvocationExpressionSyntax inv)
     {
         var name = inv.Expression switch

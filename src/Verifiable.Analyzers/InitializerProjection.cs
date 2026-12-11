@@ -29,7 +29,7 @@ internal static class InitializerProjection
                 return false;
             }
 
-            var orig = named.OriginalDefinition.ToDisplayString();
+            var orig = Verifiable.Shared.CheckedCodeRules.FrameworkName(named);
             if (orig.StartsWith("System.Collections.Immutable.", StringComparison.Ordinal) ||
                 orig == "System.Collections.Generic.IReadOnlyList<T>")
             {

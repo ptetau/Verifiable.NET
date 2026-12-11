@@ -425,6 +425,7 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
     /// </summary>
     private static bool IsBorrowing(RefKind refKind) => refKind is RefKind.In or RefKind.RefReadOnlyParameter;
 
+    // By name (#250): an awaitable this matches is held to the linear-obligation rules, which is only stricter.
     private static bool IsAwaitable(ITypeSymbol? type) =>
         type is INamedTypeSymbol named &&
         (named.Name == "Task" || named.Name == "ValueTask") &&

@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Collections.Generic;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -36,20 +37,27 @@ public sealed class TypeAliasGenerator : IIncrementalGenerator
             predicate: static (node, _) => node is TypeDeclarationSyntax,
             transform: static (ctx, _) => Transform(ctx, ".Refined.g.cs"));
 
-        context.RegisterSourceOutput(aliasTargets, static (spc, target) =>
+        context.RegisterSourceOutput(aliasTargets.Combine(context.CompilationProvider), static (spc, pair) =>
         {
-            if (target is not null) Emit(spc, target);
+            if (pair.Left is not null) Emit(spc, pair.Left, pair.Right);
         });
 
-        context.RegisterSourceOutput(refinedTargets, static (spc, target) =>
+        context.RegisterSourceOutput(refinedTargets.Combine(context.CompilationProvider), static (spc, pair) =>
         {
-            if (target is not null) Emit(spc, target);
+            if (pair.Left is not null) Emit(spc, pair.Left, pair.Right);
         });
     }
 
+    // Only the Verifiable.Contracts assembly's attribute: a look-alike declared elsewhere generates nothing (#250).
+    private static INamedTypeSymbol? ContractsTargetSymbol(GeneratorAttributeSyntaxContext context) =>
+        context.TargetSymbol is INamedTypeSymbol symbol && context.Attributes.Any(a => Verifiable.Shared.CheckedCodeRules.IsContracts(a.AttributeClass))
+            ? symbol
+            : null;
+
     private static ConstrainedTarget? Transform(GeneratorAttributeSyntaxContext context, string hintSuffix)
     {
-        if (context.TargetSymbol is not INamedTypeSymbol symbol)
+        var symbol = ContractsTargetSymbol(context);
+        if (symbol is null)
         {
             return null;
         }
@@ -100,7 +108,7 @@ public sealed class TypeAliasGenerator : IIncrementalGenerator
             hintSuffix);
     }
 
-    private static void Emit(SourceProductionContext spc, ConstrainedTarget target)
+    private static void Emit(SourceProductionContext spc, ConstrainedTarget target, Compilation compilation)
     {
         if (!target.IsValidDeclaration)
         {
@@ -170,7 +178,8 @@ public sealed class TypeAliasGenerator : IIncrementalGenerator
             target.UsingDirectives,
             GetEnclosingPartialDeclarations(target.Symbol),
             target.HintSuffix,
-            target.Description);
+            target.Description,
+            compilation);
     }
 
     private static List<string> GetEnclosingPartialDeclarations(INamedTypeSymbol symbol)

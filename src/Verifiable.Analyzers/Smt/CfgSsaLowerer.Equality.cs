@@ -120,7 +120,7 @@ internal sealed partial class CfgSsaLowerer
 
         if (IsDefaultOperand(bin.LeftOperand) != IsDefaultOperand(bin.RightOperand) &&
             UnwrapNullable(lhs.Type) is INamedTypeSymbol { OriginalDefinition: { } arrDef } arrType &&
-            arrDef.ToDisplayString() == "System.Collections.Immutable.ImmutableArray<T>" &&
+            string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(arrDef), "System.Collections.Immutable.ImmutableArray<T>", StringComparison.Ordinal) &&
             _types.TryGetSequenceInfo(arrType, out _, out var seqId, out _, out _) &&
             !_types.TryGetNullableInfo(lhs.Type, out _, out _, out _) && !_types.TryGetNullableInfo(rhs.Type, out _, out _, out _))
         {
@@ -597,7 +597,7 @@ internal sealed partial class CfgSsaLowerer
         foreach (var statement in statements)
         {
             var op = model.GetOperation(statement);
-            if (op is IInvocationOperation inv && inv.TargetMethod.ContainingType?.ToDisplayString() == VerifiableSymbolHelpers.SpecTypeName)
+            if (op is IInvocationOperation inv && string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(inv.TargetMethod.ContainingType), VerifiableSymbolHelpers.SpecTypeName, StringComparison.Ordinal))
             {
                 continue;
             }

@@ -31,7 +31,7 @@ internal static class SmtFloat
     /// <summary><c>System.Half</c> (IEEE binary16), the framework's struct, not a type of that name in source.</summary>
     public static bool IsHalfType(ITypeSymbol? type) =>
         type is INamedTypeSymbol { SpecialType: SpecialType.None, TypeKind: TypeKind.Struct, Name: "Half", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } &&
-        type.DeclaringSyntaxReferences.IsDefaultOrEmpty;
+        Verifiable.Shared.CheckedCodeRules.IsFramework(type);
 
     /// <summary>The exponent and significand widths of the sort (11/53 for double, 8/24 for float, 5/11 for Half).</summary>
     public static (int Exponent, int Significand) Widths(string sort) => sort switch { Single => (8, 24), Half => (5, 11), _ => (11, 53) };

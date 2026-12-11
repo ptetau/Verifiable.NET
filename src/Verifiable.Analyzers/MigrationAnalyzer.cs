@@ -41,7 +41,7 @@ public sealed class MigrationAnalyzer : DiagnosticAnalyzer
     private static void Analyze(OperationBlockAnalysisContext ctx)
     {
         if (ctx.OwningSymbol is not IMethodSymbol method) return;
-        var attr = method.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == MigrationAttr);
+        var attr = method.GetAttributes().FirstOrDefault(a => string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(a.AttributeClass), MigrationAttr, StringComparison.Ordinal));
         if (attr is null) return;
         var loc = method.Locations.FirstOrDefault() ?? Location.None;
         var name = $"{method.ContainingType?.Name}.{method.Name}";
@@ -58,7 +58,7 @@ public sealed class MigrationAnalyzer : DiagnosticAnalyzer
         var ret = method.ReturnType;
         if (ret.NullableAnnotation == NullableAnnotation.Annotated || ret.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
             Invalid("must return a value for every old value, not a nullable one.");
-        if (ret is INamedTypeSymbol { Name: "Result" or "MarshalResult" } r && r.ContainingNamespace?.ToDisplayString() == "Verifiable.Contracts")
+        if (ret is INamedTypeSymbol { Name: "Result" or "MarshalResult" } r && Verifiable.Shared.CheckedCodeRules.IsContracts(r))
             Invalid("must return a value for every old value; a Result lets some old values have no result.");
 
         var drops = attr.NamedArguments.FirstOrDefault(n => n.Key == "Drops").Value is { Kind: TypedConstantKind.Array } arr
@@ -197,7 +197,7 @@ public sealed class MigrationAnalyzer : DiagnosticAnalyzer
             {
                 if (p is INameOfOperation) return true;
                 if (p is IInvocationOperation { TargetMethod: { } m } &&
-                    m.ContainingType?.ToDisplayString() == VerifiableSymbolHelpers.SpecTypeName &&
+                    string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(m.ContainingType), VerifiableSymbolHelpers.SpecTypeName, StringComparison.Ordinal) &&
                     m.Name is "Requires" or "RequiresWhen" or "Ensures" or "EnsuresWhen" or "LoopInvariant" or "Decreases") return true;
             }
             return false;
@@ -207,6 +207,7 @@ public sealed class MigrationAnalyzer : DiagnosticAnalyzer
     /// <summary>Stored data, not a computed rule: a record parameter, or an auto-property.</summary>
     private static bool IsData(IPropertySymbol prop)
     {
+        // By name (#250): this only decides what the migration check reports, and trusts nothing.
         if (prop.GetAttributes().Any(a => a.AttributeClass?.Name == "InvariantAttribute")) return false;
         var syntax = prop.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax();
         return syntax switch

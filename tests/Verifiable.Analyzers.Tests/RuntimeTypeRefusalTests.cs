@@ -25,7 +25,9 @@ public class RuntimeTypeRefusalTests
     private static async Task<Diagnostic[]> Run(string source) =>
         (await AnalyzerTestHarness.AnalyzeAsync(source, new VerifiableSmtAnalyzer(), new VerifiableGatekeeperAnalyzer())).ToArray();
 
-    private static string Msg(Diagnostic d) => d.GetMessage();
+    // The explanation is wrapped at 80 columns; a phrase may span a line break.
+    private static string Msg(Diagnostic d) =>
+        string.Join(' ', d.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
     private static string Show(Diagnostic[] diags) =>
         string.Join("\n", diags.Where(d => d.Id.StartsWith("VER", StringComparison.Ordinal)).Select(d => $"{d.Id} {d.Severity}: {Msg(d)}"));
@@ -135,13 +137,15 @@ public class RuntimeTypeRefusalTests
     {
         var diags = await Run(Shapes + "[Verifiable] public static class T {\n" + members + "\n}");
         AssertRefusedAsError(diags, helper, reason);
-        AssertRefusedAsError(diags, helper, "Code that calls this method is proved as if the call returns normally");
+        AssertRefusedAsError(diags, helper, "is proved as if the call returns normally");
         Assert.DoesNotContain(diags, d => d.Id == "VER101" && d.Severity == DiagnosticSeverity.Warning);
     }
 
     [Fact]
-    public async Task AnUntranslatableMethodThatNothingCallsStaysAWarning()
+    public async Task AnUntranslatableMethodThatNothingCallsIsAnErrorToo()
     {
+        // Before #250 this was a warning, since nothing here names it; a caller in another assembly, or a call the
+        // compiler adds, would still have relied on it.
         var diags = await Run(Shapes + """
             [Verifiable] public static class T
             {
@@ -149,7 +153,7 @@ public class RuntimeTypeRefusalTests
             }
             """);
         var notChecked = Assert.Single(diags, d => d.Id == "VER101");
-        Assert.Equal(DiagnosticSeverity.Warning, notChecked.Severity);
+        Assert.Equal(DiagnosticSeverity.Error, notChecked.Severity);
     }
 
     // ---- 2. Casts that the sequence and LINQ shortcuts stepped over ---------------------------------------------

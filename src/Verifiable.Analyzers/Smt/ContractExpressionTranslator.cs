@@ -371,7 +371,7 @@ internal sealed class ContractExpressionTranslator
             !SymbolEqualityComparer.Default.Equals(value.Type, targetType))
         {
             if (value.Type.SpecialType == SpecialType.System_String && SmtTypeSystem.IsCharSpanOrMemory(targetType) &&
-                targetType.OriginalDefinition.ToDisplayString() == "System.ReadOnlySpan<T>")
+                string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(targetType.OriginalDefinition), "System.ReadOnlySpan<T>", StringComparison.Ordinal))
             {
                 return new SmtTypedTerm($"(ite (= {value.Term} str-null) (str-val \"\") {value.Term})", targetType);
             }

@@ -106,7 +106,8 @@ public class EqualityModelTests
                 public int Id { get; }
                 public static bool operator ==(Token a, Token b) => BODY;
                 public static bool operator !=(Token a, Token b) => !(a == b);
-                public override bool Equals(object? obj) => obj is Token t && t == this;
+                // A type pattern on `object` cannot be translated, and a method that was not checked is an error (#250).
+                [Unverifiable] public override bool Equals(object? obj) => obj is Token t && t == this;
                 public override int GetHashCode() => Id;
             }
 

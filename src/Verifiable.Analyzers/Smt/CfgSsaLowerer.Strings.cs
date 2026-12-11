@@ -398,7 +398,7 @@ internal sealed partial class CfgSsaLowerer
 
         if (cur is IInvocationOperation inv)
         {
-            var typeFull = inv.TargetMethod.ContainingType?.OriginalDefinition.ToDisplayString();
+            var typeFull = Verifiable.Shared.CheckedCodeRules.FrameworkName(inv.TargetMethod.ContainingType);
             if (typeFull == "System.Array" && inv.TargetMethod.Name == "Empty" && inv.Arguments.Length == 0)
             {
                 return true;
@@ -421,7 +421,7 @@ internal sealed partial class CfgSsaLowerer
 
         if (cur is IMemberReferenceOperation memRef && memRef.Instance is null && memRef.Member.Name == "Empty")
         {
-            var containing = memRef.Member.ContainingType?.OriginalDefinition.ToDisplayString() ?? string.Empty;
+            var containing = Verifiable.Shared.CheckedCodeRules.FrameworkName(memRef.Member.ContainingType);
             if (containing.StartsWith("System.Collections.Immutable.", StringComparison.Ordinal))
             {
                 return true;

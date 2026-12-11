@@ -217,7 +217,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
     /// reads that file; the generator that writes it calls this to export its members' contracts in the same format,
     /// so callers in other assemblies prove against them (#99). Null when there is nothing to export.
     /// </summary>
-    internal static string? ForGeneratedSource(Compilation compilation, string generatedSource, System.Threading.CancellationToken cancellationToken = default)
+    internal static string? ForGeneratedSource(Compilation compilation, string generatedSource, bool checkedOnly = false, System.Threading.CancellationToken cancellationToken = default)
     {
         if (compilation.GetTypeByMetadataName(TypeRefHelper.ContractMetadataAttributeMetadataName) is null)
         {
@@ -230,7 +230,10 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
         var entries = tree.GetRoot(cancellationToken)
             .DescendantNodes()
             .Where(static n => n is BaseMethodDeclarationSyntax or BasePropertyDeclarationSyntax or TypeDeclarationSyntax)
-            .SelectMany(n => ExtractEntries(model, n).Entries);
+            .SelectMany(n => ExtractEntries(model, n, checkedOnlyIn: tree).Entries)
+            .Where(e => !checkedOnly || e.Kind is CheckedKind or CompilerWrittenKind);
+        // Its own members are recorded as checked when the code they run is (CheckedEntries): generated code is trusted
+        // by construction, and the analyzer leaves it out.
         // A contract of generated code that cannot be exported still gets its fail-closed marker; the generator
         // that wrote the code owns any report about it, so the problems are not reported here.
         return Format(entries);
@@ -248,13 +251,16 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
     private static ExtractResult ExtractEntries(GeneratorSyntaxContext context) =>
         ExtractEntries(context.SemanticModel, context.Node);
 
-    private static ExtractResult ExtractEntries(SemanticModel model, SyntaxNode node)
+    private static ExtractResult ExtractEntries(SemanticModel model, SyntaxNode node, SyntaxTree? checkedOnlyIn = null)
     {
-        var result = ExtractEntriesInDefaultMode(model, node);
+        var result = ExtractEntriesInDefaultMode(model, node, checkedOnlyIn);
         return result.Entries.IsDefaultOrEmpty
             ? result
             : result with { Entries = result.Entries.Select(e => WithArithmeticMode(model.Compilation, e)).ToImmutableArray() };
     }
+
+    /// <summary>The kinds of the entries that say which members the build checked (#250).</summary>
+    private static bool IsCheckedCodeKind(string kind) => kind is CheckedKind or CompilerWrittenKind;
 
     /// <summary>
     /// Records the arithmetic mode <paramref name="entry"/>'s expression was written in, when it is not the default
@@ -264,7 +270,8 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
     /// </summary>
     private static ExportedEntry WithArithmeticMode(Compilation compilation, ExportedEntry entry)
     {
-        if (entry.Kind is "Equality" or "Copy" or "Deconstruct")
+        // A marker entry (a model's shape, or which members the build checked) holds no arithmetic.
+        if (entry.Kind is "Equality" or "Copy" or "Deconstruct" || IsCheckedCodeKind(entry.Kind))
         {
             return entry;
         }
@@ -292,7 +299,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
             !HasAttribute(asm, TypeRefHelper.UncheckedArithmeticAttributeMetadataName);
     }
 
-    private static ExtractResult ExtractEntriesInDefaultMode(SemanticModel model, SyntaxNode node)
+    private static ExtractResult ExtractEntriesInDefaultMode(SemanticModel model, SyntaxNode node, SyntaxTree? checkedOnlyIn)
     {
         var assembly = model.Compilation.Assembly;
         var allowInternal = HasInternalsVisibleTo(assembly);
@@ -326,9 +333,10 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
 
             var rules = ExtractTypeRuleEntries(model, td, type, allowInternal);
             var construction = ExtractConstructionEntries(model, td, type, allowInternal);
-            return construction.IsDefaultOrEmpty
+            var checkedEntries = CheckedEntries(type, allowInternal, checkedOnlyIn);
+            return construction.IsDefaultOrEmpty && checkedEntries.IsEmpty
                 ? rules
-                : new ExtractResult(rules.Entries.AddRange(construction), rules.Problems);
+                : new ExtractResult(rules.Entries.AddRange(construction).AddRange(checkedEntries), rules.Problems);
         }
 
         return ExtractResult.Empty;
@@ -355,7 +363,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
     private static bool IsSpecCall(SemanticModel model, InvocationExpressionSyntax inv, out IMethodSymbol target)
     {
         if (model.GetSymbolInfo(inv).Symbol is IMethodSymbol m &&
-            m.ContainingType?.ToDisplayString() == "Verifiable.Contracts.Spec")
+            string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(m.ContainingType), "Verifiable.Contracts.Spec", StringComparison.Ordinal))
         {
             target = m;
             return true;
@@ -1022,7 +1030,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
                     if (body.Statements[i] is not ExpressionStatementSyntax exprStmt ||
                         exprStmt.Expression is not InvocationExpressionSyntax inv ||
                         model.GetSymbolInfo(inv).Symbol is not IMethodSymbol target ||
-                        target.ContainingType?.ToDisplayString() != "Verifiable.Contracts.Spec" ||
+                        !string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(target.ContainingType), "Verifiable.Contracts.Spec", StringComparison.Ordinal) ||
                         target.Name is not ("Requires" or "RequiresWhen" or "Ensures" or "EnsuresWhen"))
                     {
                         expr = null;
@@ -1039,6 +1047,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
         return false;
     }
 
+    // By name, as the compiler recognizes this attribute (#250): it gives a type of this name the same meaning wherever it is declared.
     private static bool HasInternalsVisibleTo(IAssemblySymbol assembly) =>
         assembly.GetAttributes().Any(a =>
             a.AttributeClass?.ToDisplayString() == "System.Runtime.CompilerServices.InternalsVisibleToAttribute");
@@ -1071,24 +1080,21 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
         accessibility is Accessibility.Public or Accessibility.Protected or Accessibility.ProtectedOrInternal ||
         (allowInternal && accessibility is Accessibility.Internal or Accessibility.ProtectedAndInternal);
 
+    /// <summary>
+    /// Whether <paramref name="symbol"/> has the attribute. An attribute of namespace <c>Verifiable.Contracts</c> counts only
+    /// when the <c>Verifiable.Contracts</c> assembly declares it, as the analyzers read it (#250): a look-alike declared
+    /// elsewhere makes nothing <c>[Verifiable]</c>, so nothing is recorded as checked for it.
+    /// </summary>
     private static bool HasAttribute(ISymbol symbol, string metadataFullName) =>
-        symbol.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == metadataFullName);
+        symbol.GetAttributes().Any(a => a.AttributeClass is { } c && string.Equals(c.ToDisplayString(), metadataFullName, StringComparison.Ordinal) &&
+            (!metadataFullName.StartsWith("Verifiable.Contracts.", StringComparison.Ordinal) || CheckedCodeRules.IsContracts(c)));
 
     private static bool TryGetInvariantDescription(ISymbol symbol, out string? description)
     {
-        foreach (var attr in symbol.GetAttributes())
-        {
-            if (attr.AttributeClass?.ToDisplayString() == TypeRefHelper.InvariantAttributeMetadataName)
-            {
-                description = attr.ConstructorArguments.Length >= 1
-                    ? attr.ConstructorArguments[0].Value as string
-                    : null;
-                return true;
-            }
-        }
-
-        description = null;
-        return false;
+        var attr = symbol.GetAttributes().FirstOrDefault(a =>
+            string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(a.AttributeClass), TypeRefHelper.InvariantAttributeMetadataName, StringComparison.Ordinal));
+        description = attr is { ConstructorArguments.Length: >= 1 } ? attr.ConstructorArguments[0].Value as string : null;
+        return attr is not null;
     }
 
     private static bool IsInVerifiableScope(ISymbol symbol)

@@ -465,6 +465,8 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
         }
 
         if (type is null) return false;
+        // By name, not by assembly (#250): this list refuses what it matches, so a type of another assembly that has one of
+        // these names is refused too, which is only stricter; .NET's own types are matched either way.
         return type.ToDisplayString() is "System.Numerics.BigInteger";
     }
 
@@ -747,7 +749,8 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
                     var calleeDisplay = $"{inv.TargetMethod.ContainingType?.Name}.{inv.TargetMethod.Name}(...)";
                     var isCultureParse = IsCultureSensitiveParseMethod(inv.TargetMethod);
                     var fixKind = isCultureParse ? "VER006_CultureSensitiveParse" : "VER006_UnverifiedCall";
-                    var calleeLoc = !isCultureParse ? inv.TargetMethod.Locations.FirstOrDefault(l => l.IsInSource) : null;
+                    // A location in another compilation (a project reference) cannot be reported here (AD0001).
+                    var calleeLoc = !isCultureParse ? inv.TargetMethod.Locations.FirstOrDefault(l => l.IsInSource && context.Compilation.ContainsSyntaxTree(l.SourceTree)) : null;
                     var calleeHeading = calleeLoc is not null
                         ? $"Callee `{inv.TargetMethod.ContainingType?.Name}.{inv.TargetMethod.Name}` is declared here (not `[Verifiable]`):"
                         : null;
@@ -935,7 +938,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
             VerifiableSymbolHelpers.HasAttribute(owningSymbol, VerifiableSymbolHelpers.InvariantAttr))
             return true;
         for (var parent = op.Parent; parent is not null; parent = parent.Parent)
-            if (parent is IInvocationOperation inv && inv.TargetMethod.ContainingType?.ToDisplayString() == VerifiableSymbolHelpers.SpecTypeName)
+            if (parent is IInvocationOperation inv && string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(inv.TargetMethod.ContainingType), VerifiableSymbolHelpers.SpecTypeName, StringComparison.Ordinal))
                 return true;
         return false;
     }
@@ -995,6 +998,8 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
 
     private static bool IsTaskLike(ITypeSymbol type)
     {
+        // By name, not by assembly (#250): this list refuses what it matches, so a type of another assembly that has one of
+        // these names is refused too, which is only stricter; .NET's own types are matched either way.
         var full = type.OriginalDefinition.ToDisplayString();
         return full is
             "System.Threading.Tasks.Task" or
@@ -1005,6 +1010,8 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
 
     internal static bool IsNondeterministicType(ITypeSymbol type)
     {
+        // By name, not by assembly (#250): this list refuses what it matches, so a type of another assembly that has one of
+        // these names is refused too, which is only stricter; .NET's own types are matched either way.
         var full = type.OriginalDefinition.ToDisplayString();
         return full is
             "System.Random" or
@@ -1015,6 +1022,8 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
 
     private static bool IsReflectionSymbol(ISymbol symbol)
     {
+        // By name, not by assembly (#250): this list refuses what it matches, so a type of another assembly that has one of
+        // these names is refused too, which is only stricter; .NET's own types are matched either way.
         var ns = symbol.ContainingNamespace?.ToDisplayString() ?? string.Empty;
         return ns == "System.Reflection" || ns.StartsWith("System.Reflection.", StringComparison.Ordinal);
     }
@@ -1164,7 +1173,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
         if (op is IConversionOperation { Conversion.IsUserDefined: false, OperatorMethod: null, Type: { } spanTarget, Operand.Type: { } spanSource } &&
             Smt.SmtTypeSystem.IsSpanOrMemory(spanTarget) && !SymbolEqualityComparer.Default.Equals(spanSource, spanTarget) &&
             !(spanSource.SpecialType == SpecialType.System_String && Smt.SmtTypeSystem.IsCharSpanOrMemory(spanTarget) &&
-              spanTarget.OriginalDefinition.ToDisplayString() == "System.ReadOnlySpan<T>"))
+              string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(spanTarget), "System.ReadOnlySpan<T>", StringComparison.Ordinal)))
         {
             context.ReportDiagnostic(VerifiableDescriptors.CreateScoped(
                 VerifiableDescriptors.UnverifiedCallOrDynamic,
@@ -1191,7 +1200,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
         }
 
         var display = $"{method.ContainingType?.Name}.{method.Name}(...)";
-        var calleeLoc = method.Locations.FirstOrDefault(l => l.IsInSource);
+        var calleeLoc = method.Locations.FirstOrDefault(l => l.IsInSource && context.Compilation.ContainsSyntaxTree(l.SourceTree));
         context.ReportDiagnostic(VerifiableDescriptors.CreateScopedWithContext(
             VerifiableDescriptors.UnverifiedCallOrDynamic,
             op.Syntax.GetLocation(),
@@ -1247,7 +1256,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
             }
 
             var display = $"{formattedType.Name}.ToString(...)";
-            var calleeLoc = toString?.Locations.FirstOrDefault(l => l.IsInSource);
+            var calleeLoc = toString?.Locations.FirstOrDefault(l => l.IsInSource && context.Compilation.ContainsSyntaxTree(l.SourceTree));
             context.ReportDiagnostic(VerifiableDescriptors.CreateScopedWithContext(
                 VerifiableDescriptors.UnverifiedCallOrDynamic,
                 formatted.Syntax.GetLocation(),

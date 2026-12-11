@@ -44,7 +44,7 @@ internal sealed partial class CfgSsaLowerer
     {
         result = default!;
         var method = inv.TargetMethod;
-        var containing = method.ContainingType?.OriginalDefinition.ToDisplayString();
+        var containing = Verifiable.Shared.CheckedCodeRules.FrameworkName(method.ContainingType);
         if (containing is not ("System.Linq.Enumerable" or "System.Linq.ImmutableArrayExtensions"))
         {
             return false;
@@ -277,7 +277,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         if (cur is IInvocationOperation inv &&
-            inv.TargetMethod.ContainingType?.OriginalDefinition.ToDisplayString() is
+            Verifiable.Shared.CheckedCodeRules.FrameworkName(inv.TargetMethod.ContainingType) is
                 "System.Linq.Enumerable" or "System.Linq.ImmutableArrayExtensions")
         {
             var name = inv.TargetMethod.Name;
@@ -397,8 +397,8 @@ internal sealed partial class CfgSsaLowerer
         }
 
         if (cur is IInvocationOperation inv &&
-            inv.TargetMethod.ContainingType?.OriginalDefinition.ToDisplayString() == "System.Linq.Enumerable" &&
-            inv.TargetMethod.Name == "GroupBy" &&
+            string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(inv.TargetMethod.ContainingType?.OriginalDefinition), "System.Linq.Enumerable", StringComparison.Ordinal) &&
+            string.Equals(inv.TargetMethod.Name, "GroupBy", StringComparison.Ordinal) &&
             inv.Arguments.Length == 2)
         {
             source = GetOrderedArgOp(inv, 0);
@@ -587,8 +587,8 @@ internal sealed partial class CfgSsaLowerer
         }
 
         if (cur is IInvocationOperation inv &&
-            inv.TargetMethod.ContainingType?.OriginalDefinition.ToDisplayString() == "System.Linq.Enumerable" &&
-            inv.TargetMethod.Name == "Count" &&
+            string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(inv.TargetMethod.ContainingType?.OriginalDefinition), "System.Linq.Enumerable", StringComparison.Ordinal) &&
+            string.Equals(inv.TargetMethod.Name, "Count", StringComparison.Ordinal) &&
             inv.Arguments.Length == 1)
         {
             var arg = inv.Arguments[0].Value;

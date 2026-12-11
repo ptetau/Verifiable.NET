@@ -109,6 +109,41 @@ internal static class VerifiableDescriptors
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
 
+    public static readonly DiagnosticDescriptor HandWrittenContractMetadata = new(
+        id: "VER108",
+        title: "Contract metadata is written by hand",
+        messageFormat: "[VerifiableContractMetadata] is written only by the Verifiable generators; this one, written in source, would tell other assemblies what to believe about this one (#250)",
+        category: GatekeeperCategory,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        customTags: WellKnownDiagnosticTags.CompilationEnd);
+
+    /// <summary>
+    /// <c>VER108</c> as <c>VerifiedBuildGenerator</c> reports it (#250): a file in the source at the path a Verifiable
+    /// generator's output has. A generator sees no generator's output, so it was written by hand, to pass as generated
+    /// code (which the analyzers leave out, and whose <c>[VerifiableContractMetadata]</c> they believe).
+    /// </summary>
+    public static readonly DiagnosticDescriptor FileAtGeneratorOutputPath = new(
+        id: "VER108",
+        title: "Contract metadata is written by hand",
+        messageFormat: "'{0}' is at the output path of a Verifiable generator, but no generator wrote it: a file written by hand that poses as generated code is not analyzed and may carry [VerifiableContractMetadata] other assemblies would believe (#250); move or rename it",
+        category: GatekeeperCategory,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    /// <summary>
+    /// <c>VER108</c> as <c>VerifiedBuildGenerator</c> reports it (#250): an assembly built under the name of the
+    /// <c>Verifiable.Contracts</c> library, whose types the analyzers give their meaning by that name. Its own
+    /// <c>Spec</c>, <c>Result</c> or attributes would pass for the library's.
+    /// </summary>
+    public static readonly DiagnosticDescriptor AssemblyNamedLikeContracts = new(
+        id: "VER108",
+        title: "Contract metadata is written by hand",
+        messageFormat: "This assembly is named '{0}', the name of the Verifiable contracts library: the analyzers give the library's Spec, Result, Unit and attributes their meaning by that name, so this assembly's own types would pass for them (#250); rename the assembly",
+        category: GatekeeperCategory,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
     public static readonly DiagnosticDescriptor SmtSolverUnknown = new(
         id: "VER103",
         title: "SMT solver returned unknown or timed out",

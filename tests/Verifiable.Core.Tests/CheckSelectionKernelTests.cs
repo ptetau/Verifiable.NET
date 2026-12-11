@@ -6,18 +6,17 @@ namespace Verifiable.Core.Tests;
 
 /// <summary>
 /// Runtime checks of <see cref="CheckSelectionKernel"/> against a plain reference, over every input that
-/// matters: no obligations, one, several, with and without a lowering failure and a known obligation source.
+/// matters: no obligations, one, several, with and without a lowering failure (and the obligation-source flag, which no longer decides anything).
 /// </summary>
 public class CheckSelectionKernelTests
 {
-    private static MethodCheck Reference(int obligationCount, bool loweringFailed, bool knownObligationSource) =>
-        (loweringFailed, obligationCount > 0, knownObligationSource) switch
+    private static MethodCheck Reference(int obligationCount, bool loweringFailed) =>
+        (loweringFailed, obligationCount > 0) switch
         {
-            (false, false, _) => MethodCheck.NothingToProve,
-            (false, true, _) => MethodCheck.Prove,
-            (true, true, _) => MethodCheck.UnsupportedError,
-            (true, false, true) => MethodCheck.UnsupportedError,
-            (true, false, false) => MethodCheck.UnsupportedWarning
+            (false, false) => MethodCheck.NothingToProve,
+            (false, true) => MethodCheck.Prove,
+            // A method that was not checked is an error whatever it holds (#250): the obligation-source flag decides nothing.
+            (true, _) => MethodCheck.UnsupportedError
         };
 
     [Fact]
@@ -27,7 +26,7 @@ public class CheckSelectionKernelTests
             foreach (var failed in new[] { false, true })
                 foreach (var known in new[] { false, true })
                 {
-                    Assert.Equal(Reference(count, failed, known), CheckSelectionKernel.Select(count, failed, known));
+                    Assert.Equal(Reference(count, failed), CheckSelectionKernel.Select(count, failed, known));
                 }
     }
 

@@ -82,7 +82,7 @@ internal sealed partial class CfgSsaLowerer
         foreach (var statement in statements)
         {
             if (statement is IExpressionStatementOperation { Operation: IInvocationOperation inv } &&
-                inv.TargetMethod.ContainingType?.ToDisplayString() == VerifiableSymbolHelpers.SpecTypeName)
+                string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(inv.TargetMethod.ContainingType), VerifiableSymbolHelpers.SpecTypeName, StringComparison.Ordinal))
             {
                 result.Add(inv.Syntax);
                 continue;
@@ -140,6 +140,8 @@ internal sealed partial class CfgSsaLowerer
         if (block.ConditionalSuccessor is not null ||
             block.FallThroughSuccessor is not { Semantics: ControlFlowBranchSemantics.Throw } ||
             block.BranchValue is not IObjectCreationOperation { IsImplicit: true } created ||
+            // By name, not by assembly: the compiler throws the type of this name it finds, a polyfill in source included,
+            // and this obligation must be emitted for every such throw (a match here only adds an obligation).
             created.Type?.ToDisplayString() != "System.Runtime.CompilerServices.SwitchExpressionException")
         {
             return false;
@@ -343,7 +345,7 @@ internal sealed partial class CfgSsaLowerer
 
                 IMethodSymbol? target = op switch
                 {
-                    IInvocationOperation inv when inv.TargetMethod.ContainingType?.ToDisplayString() != VerifiableSymbolHelpers.SpecTypeName => inv.TargetMethod,
+                    IInvocationOperation inv when !string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(inv.TargetMethod.ContainingType), VerifiableSymbolHelpers.SpecTypeName, StringComparison.Ordinal) => inv.TargetMethod,
                     IPropertyReferenceOperation prop => prop.Property.GetMethod,
                     IBinaryOperation bin => bin.OperatorMethod,
                     IUnaryOperation un => un.OperatorMethod,
@@ -370,7 +372,7 @@ internal sealed partial class CfgSsaLowerer
         for (var parent = op.Parent; parent is not null; parent = parent.Parent)
         {
             if (parent is IInvocationOperation inv &&
-                inv.TargetMethod.ContainingType?.ToDisplayString() == VerifiableSymbolHelpers.SpecTypeName)
+                string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(inv.TargetMethod.ContainingType), VerifiableSymbolHelpers.SpecTypeName, StringComparison.Ordinal))
             {
                 return true;
             }

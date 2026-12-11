@@ -34,17 +34,22 @@ internal static class VerifiableSymbolHelpers
     public const string GeneratedCodeAttr = "System.CodeDom.Compiler.GeneratedCodeAttribute";
     public const string SpecTypeName = "Verifiable.Contracts.Spec";
 
+    /// <summary>
+    /// Whether <paramref name="symbol"/> has the attribute. An attribute of namespace <c>Verifiable.Contracts</c> counts only
+    /// when the <c>Verifiable.Contracts</c> assembly declares it (#250): a look-alike declared in source or in another
+    /// assembly is no <c>[Verifiable]</c>, <c>[Unverifiable]</c>, <c>[PureAxiom]</c>, <c>[Ghost]</c> or <c>[Invariant]</c>.
+    /// </summary>
     public static bool HasAttribute(ISymbol symbol, string metadataFullName) =>
-        symbol.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == metadataFullName);
+        symbol.GetAttributes().Any(a => a.AttributeClass is { } c && string.Equals(c.ToDisplayString(), metadataFullName, StringComparison.Ordinal) &&
+            (!metadataFullName.StartsWith("Verifiable.Contracts.", StringComparison.Ordinal) || Verifiable.Shared.CheckedCodeRules.IsContracts(c)));
 
-    public static bool IsSpecCall(IMethodSymbol method, string specMethodName) =>
-        method.ContainingType?.ToDisplayString() == SpecTypeName && method.Name == specMethodName;
+    public static bool IsSpecCall(IMethodSymbol method, string specMethodName) => string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(method.ContainingType), SpecTypeName, StringComparison.Ordinal) && string.Equals(method.Name, specMethodName, StringComparison.Ordinal);
 
     /// <summary>True if <paramref name="call"/> binds to a <c>Verifiable.Contracts.Spec</c> method.</summary>
     public static bool BindsToSpec(SemanticModel model, InvocationExpressionSyntax call) =>
         model.SyntaxTree == call.SyntaxTree &&
         model.GetSymbolInfo(call).Symbol is IMethodSymbol { ContainingType: { } type } &&
-        type.ToDisplayString() == SpecTypeName;
+        string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(type), SpecTypeName, StringComparison.Ordinal);
 
     /// <summary>
     /// True if this <c>Spec.Requires</c> / <c>Spec.RequiresWhen</c> call is a precondition: it sits in its member's
@@ -57,14 +62,14 @@ internal static class VerifiableSymbolHelpers
     public static bool IsImmutableArrayType(ITypeSymbol? type) =>
         type is INamedTypeSymbol named &&
         named.IsGenericType &&
-        named.OriginalDefinition.ToDisplayString() == "System.Collections.Immutable.ImmutableArray<T>";
+        string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(named.OriginalDefinition), "System.Collections.Immutable.ImmutableArray<T>", StringComparison.Ordinal);
 
     public static bool IsNonDefaultParameter(IParameterSymbol param, bool globalNonDefault) =>
         IsImmutableArrayType(param.Type) && (globalNonDefault || HasAttribute(param, NonDefaultAttr));
 
     public static bool IsNonDefaultReturn(IMethodSymbol method, bool globalNonDefault) =>
         IsImmutableArrayType(method.ReturnType) &&
-        (globalNonDefault || method.GetReturnTypeAttributes().Any(a => a.AttributeClass?.ToDisplayString() == NonDefaultAttr));
+        (globalNonDefault || method.GetReturnTypeAttributes().Any(a => string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(a.AttributeClass), NonDefaultAttr, StringComparison.Ordinal)));
 
     public static bool IsNonDefaultMember(ISymbol member, INamedTypeSymbol? containingType, bool globalNonDefault)
     {
@@ -115,7 +120,7 @@ internal static class VerifiableSymbolHelpers
         {
             if (attr.AttributeClass is { IsGenericType: true } ac)
             {
-                var defName = ac.ConstructedFrom.ToDisplayString();
+                var defName = Verifiable.Shared.CheckedCodeRules.ContractsName(ac.ConstructedFrom);
                 if (defName is "Verifiable.Contracts.TypeAliasAttribute<TUnderlying>" or "Verifiable.Contracts.RefinedAttribute<TUnderlying>")
                 {
                     return true;
@@ -231,6 +236,7 @@ internal static class VerifiableSymbolHelpers
             return false;
         }
 
+        // By name, as the compiler recognizes this attribute (#250): it gives a type of this name the same meaning wherever it is declared.
         return !strippedAtRunTime || method.GetAttributes().Any(a =>
             a.AttributeClass?.ToDisplayString() == "System.Diagnostics.ConditionalAttribute" &&
             a.ConstructorArguments.Length == 1 && a.ConstructorArguments[0].Value is "VERIFIABLE_SPEC");
@@ -385,6 +391,31 @@ internal static class VerifiableSymbolHelpers
         return false;
     }
 
+    /// <summary>
+    /// Whether <paramref name="tree"/> is the file <c>VerifiedBuildGenerator</c> (in the analyzers' assembly, or its
+    /// bootstrap copy that proves Verifiable.Core) added:
+    /// <c>&lt;base&gt;/Verifiable.Analyzers/Verifiable.Analyzers.VerifiedBuildGenerator/VerifiableCheckedBuild.g.cs</c>,
+    /// with a valid marker.
+    /// </summary>
+    internal static bool IsVerifiedBuildOutput(SyntaxTree? tree)
+    {
+        if (tree is null)
+        {
+            return false;
+        }
+
+        var parts = tree.FilePath.Split('/', '\\');
+        if (parts.Length < 3 ||
+            !string.Equals(parts[parts.Length - 1], "VerifiableCheckedBuild.g.cs", StringComparison.Ordinal) ||
+            !string.Equals(parts[parts.Length - 2], "Verifiable.Analyzers." + nameof(VerifiedBuildGenerator), StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return parts[parts.Length - 3] is "Verifiable.Analyzers" or "Verifiable.Analyzers.Bootstrap" &&
+            StampChecks.GetValue(tree, t => new StrongBox<bool>(GeneratorOutputMarker.HasValidStamp(t.GetText().ToString()))).Value;
+    }
+
     /// <summary>Whether <paramref name="symbol"/> is declared in a file the Verifiable generators added (see <see cref="IsVerifiableGeneratorOutput"/>).</summary>
     public static bool IsGeneratedByVerifiableGenerators(ISymbol symbol)
     {
@@ -418,6 +449,8 @@ internal static class VerifiableSymbolHelpers
 
         if (type is INamedTypeSymbol named)
         {
+            // By name, not by assembly (#250): this list refuses what it matches, so a type of another assembly that has one of
+            // these names is refused too, which is only stricter; .NET's own types are matched either way.
             var full = named.OriginalDefinition.ToDisplayString();
             if (full is
                 "System.Collections.Generic.List<T>" or
@@ -473,6 +506,8 @@ internal static class VerifiableSymbolHelpers
 
         if (type is INamedTypeSymbol named)
         {
+            // By name, not by assembly (#250): this list refuses what it matches, so a type of another assembly that has one of
+            // these names is refused too, which is only stricter; .NET's own types are matched either way.
             var ns = named.ContainingNamespace?.ToDisplayString() ?? string.Empty;
             var full = named.OriginalDefinition.ToDisplayString();
             if (full is "System.Lazy<T>" or "System.Lazy<T, TMetadata>" ||
@@ -508,7 +543,7 @@ internal static class VerifiableSymbolHelpers
             IAssignmentOperation assignment when InitializesNewObject(assignment) => false,
             IAssignmentOperation or ICoalesceAssignmentOperation or IIncrementOrDecrementOperation or IDeclarationExpressionOperation => true,
             IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out } => true,
-            IInvocationOperation call => !string.Equals(call.TargetMethod.ContainingType?.ToDisplayString(), SpecTypeName, StringComparison.Ordinal) && IsEffectfulCall(call.TargetMethod),
+            IInvocationOperation call => !string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(call.TargetMethod.ContainingType), SpecTypeName, StringComparison.Ordinal) && IsEffectfulCall(call.TargetMethod),
             _ => false,
         });
 
@@ -548,30 +583,7 @@ internal static class VerifiableSymbolHelpers
     /// must not be decided from the defining part. Decided from the syntax, because the Roslyn this analyzer is built
     /// against predates partial properties (<c>IPropertySymbol.PartialImplementationPart</c>).
     /// </summary>
-    public static bool IsPartialMember(ISymbol member)
-    {
-        if (member is IMethodSymbol { AssociatedSymbol: { } owner })
-        {
-            member = owner;
-        }
-
-        if (member is IMethodSymbol { IsPartialDefinition: true } or IMethodSymbol { PartialDefinitionPart: not null })
-        {
-            return true;
-        }
-
-        foreach (var reference in member.OriginalDefinition.DeclaringSyntaxReferences)
-        {
-            // A primary constructor is declared by its type's declaration, whose `partial` is the type's, not the constructor's.
-            if (reference.GetSyntax() is MemberDeclarationSyntax declaration and not BaseTypeDeclarationSyntax &&
-                declaration.Modifiers.Any(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PartialKeyword))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    public static bool IsPartialMember(ISymbol member) => Verifiable.Shared.CheckedCodeRules.IsPartialMember(member);
 
     /// <summary>
     /// The implementing declaration of a partial method that <paramref name="method"/> (a call's target, which binds to
@@ -718,7 +730,7 @@ internal static class VerifiableSymbolHelpers
     private static bool IsFrameworkConstruction(ITypeSymbol type, IMethodSymbol? ctor, out Bcl.BclEntry? entry)
     {
         entry = null;
-        if (!IsFrameworkNamespace(type) || !type.OriginalDefinition.DeclaringSyntaxReferences.IsDefaultOrEmpty)
+        if (!IsFrameworkType(type) || !type.OriginalDefinition.DeclaringSyntaxReferences.IsDefaultOrEmpty)
         {
             return false;
         }
@@ -737,7 +749,7 @@ internal static class VerifiableSymbolHelpers
     /// <summary><c>new ValueTuple&lt;T1, ..., Tn&gt;(item1, ..., itemn)</c> with up to seven items: it stores each argument in its field.</summary>
     public static bool IsModelledTupleConstructor(ITypeSymbol type, IMethodSymbol ctor) =>
         type is INamedTypeSymbol { IsTupleType: true } tuple &&
-        tuple.ContainingNamespace?.ToDisplayString() == "System" && tuple.Name == "ValueTuple" &&
+        string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkNamespace(tuple), "System", StringComparison.Ordinal) && string.Equals(tuple.Name, "ValueTuple", StringComparison.Ordinal) &&
         tuple.TupleElements.Length == ctor.Parameters.Length && ctor.Parameters.Length <= 7 &&
         ctor.Parameters.Select((p, i) => p.Name == "item" + (i + 1) && tuple.TupleElements[i].CorrespondingTupleField?.Name == "Item" + (i + 1)).All(ok => ok);
 
@@ -752,13 +764,13 @@ internal static class VerifiableSymbolHelpers
     };
 
     /// <summary>
-    /// Whether <paramref name="method"/> is a framework member (declared in metadata in a <c>System</c> or
-    /// <c>Microsoft</c> namespace) that the prover has no model for, so that a call would otherwise be an unchecked fresh
+    /// Whether <paramref name="method"/> is a framework member (declared in metadata by an assembly of .NET, see
+    /// <see cref="IsFrameworkType"/>) that the prover has no model for, so that a call would otherwise be an unchecked fresh
     /// value (#131): not <c>[PureAxiom]</c> and not on the list of total members.
     /// </summary>
     public static bool IsUnmodelledFrameworkMember(IMethodSymbol method) =>
         method.DeclaringSyntaxReferences.Length == 0 &&
-        method.ContainingType is { } containing && IsFrameworkNamespace(containing) &&
+        method.ContainingType is { } containing && IsFrameworkType(containing) &&
         !HasAttribute(method, PureAxiomAttr) &&
         !TotalUnmodelledFrameworkMembers.Contains(method.OriginalDefinition.GetDocumentationCommentId() ?? string.Empty);
 
@@ -804,7 +816,12 @@ internal static class VerifiableSymbolHelpers
             return false;
         }
 
-        if (IsConstrainedStruct(containingType))
+        // The members the Verifiable generators write for a constrained type (#250: only those, not a member the project
+        // writes in its own part, which is trusted only as [Verifiable] code, above). One read from metadata is trusted
+        // only when its assembly records it as checked, which the lowerer requires wherever it is used.
+        if (IsConstrainedStruct(containingType) &&
+            (method.DeclaringSyntaxReferences.IsDefaultOrEmpty ||
+             method.DeclaringSyntaxReferences.All(r => IsVerifiableGeneratorOutput(r.SyntaxTree))))
         {
             return true;
         }
@@ -828,8 +845,8 @@ internal static class VerifiableSymbolHelpers
                Bcl.BclTrust.IsTrusted(method, inSpecification ? Bcl.BclUse.Spec : Bcl.BclUse.Code, site);
     }
 
-    /// <summary>Whether <paramref name="type"/> is declared in a <c>System</c> or <c>Microsoft</c> namespace.</summary>
-    public static bool IsFrameworkNamespace(ITypeSymbol type) => Bcl.BclTrust.IsFrameworkNamespace(type);
+    /// <summary>Whether <paramref name="type"/> is declared in .NET, by its assembly's identity (see <see cref="Bcl.BclTrust.IsFrameworkType"/>).</summary>
+    public static bool IsFrameworkType(ITypeSymbol type) => Bcl.BclTrust.IsFrameworkType(type);
 
     /// <summary>
     /// Whether <paramref name="method"/> is declared <c>extern</c> (a <c>[DllImport]</c> P/Invoke, an <c>InternalCall</c>):
@@ -839,6 +856,8 @@ internal static class VerifiableSymbolHelpers
 
     public static bool IsNondeterministicMember(ISymbol symbol, out string display)
     {
+        // By name, not by assembly (#250): this list refuses what it matches, so a type of another assembly that has one of
+        // these names is refused too, which is only stricter; .NET's own types are matched either way.
         var containing = symbol.ContainingType?.OriginalDefinition.ToDisplayString() ?? string.Empty;
         var name = symbol.Name;
 
@@ -887,6 +906,13 @@ internal static class VerifiableSymbolHelpers
     }
 
     /// <summary>
+    /// A getter of a <c>[Verifiable]</c> property that is checked itself: not <c>[Unverifiable]</c> or <c>[Effects]</c>
+    /// on its own (#250), which <c>GetScope(prop)</c> does not see.
+    /// </summary>
+    private static bool IsVerifiedGetter(IPropertySymbol prop, IMethodSymbol getter) =>
+        GetScope(prop) == VerificationScope.Verifiable && !HasAttribute(getter, UnverifiableAttr) && !HasAttribute(getter, EffectsAttr);
+
+    /// <summary>
     /// Whether verified code may read <paramref name="prop"/>: <c>[PureAxiom]</c>, <c>[Verifiable]</c> code, a trusted
     /// getter (<see cref="IsTrustedPureMethod(IMethodSymbol, IOperation?, bool)"/>: for a framework property, the manifest decides), the members of
     /// <c>Verifiable.Contracts.Unit</c> and <c>Result</c>, and an auto-property outside the framework.
@@ -905,8 +931,8 @@ internal static class VerifiableSymbolHelpers
             return false;
         }
 
-        if (IsTrustedPureMethod(getter, null, inSpecification) || HasAttribute(prop, PureAxiomAttr) ||
-            GetScope(prop) == VerificationScope.Verifiable)
+        // An [Unverifiable] getter of a [Verifiable] property is not checked (#250): GetScope(prop) does not see it.
+        if (IsTrustedPureMethod(getter, null, inSpecification) || HasAttribute(prop, PureAxiomAttr) || IsVerifiedGetter(prop, getter))
         {
             return true;
         }
@@ -924,7 +950,7 @@ internal static class VerifiableSymbolHelpers
             return false;
         }
 
-        var orig = containingType.OriginalDefinition.ToDisplayString();
+        var orig = Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(containingType);
         if (orig is "Verifiable.Contracts.Unit" or "Verifiable.Contracts.Result<T, TError>")
         {
             return true;
@@ -953,7 +979,8 @@ internal static class VerifiableSymbolHelpers
             return false;
         }
 
-        // Metadata properties with [CompilerGenerated] getter (auto-properties / positional records).
-        return getter.GetAttributes().Any(a => a.AttributeClass?.Name == "CompilerGeneratedAttribute");
+        // A metadata property whose getter its assembly records as written by the compiler (an auto-property, a
+        // positional record property; #250: not [CompilerGenerated], which anyone can write).
+        return Verifiable.Shared.CheckedCodeRules.IsRecordedCompilerWritten(getter);
     }
 }
