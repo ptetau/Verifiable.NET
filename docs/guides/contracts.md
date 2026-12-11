@@ -312,6 +312,8 @@ public static class Fees
 
 `Net` does not look inside `Percent`. It uses the contract: the fee is at most `amount`, so the difference is not negative.
 
+The same holds for a read of an indexer, which calls its getter with the arguments (see [indexers](../reference/language.md#indexers)), and for an `in` argument, which the callee reads as a value.
+
 A call to code that is not verified is refused (`VER006`). See [Scope and adoption](scope-and-adoption.md).
 
 ## Where type rules are assumed and checked

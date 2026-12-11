@@ -39,8 +39,8 @@ For every `[Verifiable]` method, for **every** input that meets its precondition
 | Strings | Length, indexing, ordinal search and comparison, common transforms, regular expressions, invariant-culture parsing and formatting | [Strings](../guides/strings.md) |
 | Collections | `ImmutableArray`, `ImmutableList`, `ImmutableDictionary`, `ImmutableHashSet`, stacks, queues, sorted collections, a set of LINQ operators, read-only spans | [Collections](../guides/collections.md) |
 | Dates and times | `DateOnly`, `TimeOnly`, `DateTime`, `DateTimeOffset`, `TimeSpan` as pure values | [Dates and times](../guides/dates-and-times.md) |
-| Language | `if`, `switch`, patterns, `with`, constructors, static methods, annotated loops, recursion with a measure, generics, a derived record or class passed as its base class, members hidden with `new` | [Language reference](language.md), [Generics](../guides/generics.md), [Base classes](language.md#a-derived-class-used-as-its-base-class), [Members of the same name](language.md#members-of-the-same-name) |
-| Other assemblies | Verified libraries export their contracts | [Cross-assembly contracts](../guides/cross-assembly.md) |
+| Language | `if`, `switch`, patterns, `with`, constructors, static methods, annotated loops, recursion with a measure, generics, a derived record or class passed as its base class, members hidden with `new`, indexers whose contract or body reads their arguments | [Language reference](language.md), [Generics](../guides/generics.md), [Base classes](language.md#a-derived-class-used-as-its-base-class), [Members of the same name](language.md#members-of-the-same-name), [Indexers](language.md#indexers) |
+| Other assemblies | Verified libraries export their contracts, also those of methods with `in` parameters | [Cross-assembly contracts](../guides/cross-assembly.md) |
 
 The exact list of .NET members is [Framework members](../framework-members.md). **A member that is not listed there is refused.**
 

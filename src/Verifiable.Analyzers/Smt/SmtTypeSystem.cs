@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -1291,13 +1292,7 @@ internal sealed class SmtTypeSystem
                 if (md.Body is { Statements.Count: > 0 } body &&
                     body.Statements.Last() is ReturnStatementSyntax ret &&
                     (body.Statements.Count == 1 || (allowLeadingContracts &&
-                        body.Statements.Take(body.Statements.Count - 1).All(s =>
-                            s is ExpressionStatementSyntax stmt &&
-                            model.GetOperation(stmt.Expression) is IInvocationOperation inv &&
-                            (VerifiableSymbolHelpers.IsSpecCall(inv.TargetMethod, "Requires") ||
-                             VerifiableSymbolHelpers.IsSpecCall(inv.TargetMethod, "RequiresWhen") ||
-                             VerifiableSymbolHelpers.IsSpecCall(inv.TargetMethod, "Ensures") ||
-                             VerifiableSymbolHelpers.IsSpecCall(inv.TargetMethod, "EnsuresWhen"))))) &&
+                        body.Statements.Take(body.Statements.Count - 1).All(s => IsLeadingContract(s, model)))) &&
                     model.GetOperation(ret) is IReturnOperation returnOperation)
                 {
                     returnOp = returnOperation.ReturnedValue;
@@ -1307,6 +1302,11 @@ internal sealed class SmtTypeSystem
                         return true;
                     }
                 }
+            }
+            else if (IndexerGetterReturn(syn, model, allowLeadingContracts) is { } indexerReturn)
+            {
+                returnOp = indexerReturn;
+                return true;
             }
             else if (syn is PropertyDeclarationSyntax pd)
             {
@@ -1347,6 +1347,33 @@ internal sealed class SmtTypeSystem
         returnOp = null;
         return false;
     }
+
+    /// <summary>
+    /// What the getter of an indexer returns (#271), from the getter method's own declaration: <c>this[int i] =&gt; e</c>,
+    /// <c>get =&gt; e</c>, or a <c>get</c> block of one <see langword="return"/> (after leading contracts, when
+    /// <paramref name="allowLeadingContracts"/>). Its parameter references are the getter's, which a call binds to the
+    /// arguments. Null for any other declaration.
+    /// </summary>
+    private static IOperation? IndexerGetterReturn(SyntaxNode syn, SemanticModel model, bool allowLeadingContracts) => syn switch
+    {
+        ArrowExpressionClauseSyntax { Parent: IndexerDeclarationSyntax } arrow => model.GetOperation(arrow.Expression),
+        AccessorDeclarationSyntax { Parent.Parent: IndexerDeclarationSyntax, ExpressionBody.Expression: { } getArrow } getter
+            when getter.IsKind(SyntaxKind.GetAccessorDeclaration) => model.GetOperation(getArrow),
+        AccessorDeclarationSyntax { Parent.Parent: IndexerDeclarationSyntax, Body: { Statements.Count: > 0 } body } getter
+            when getter.IsKind(SyntaxKind.GetAccessorDeclaration) && body.Statements.Last() is ReturnStatementSyntax { Expression: { } returned } &&
+                 body.Statements.Take(body.Statements.Count - 1).All(statement => allowLeadingContracts && IsLeadingContract(statement, model)) =>
+            model.GetOperation(returned),
+        _ => null,
+    };
+
+    /// <summary>A statement that is a <c>Spec.Requires</c>, <c>RequiresWhen</c>, <c>Ensures</c> or <c>EnsuresWhen</c> call.</summary>
+    private static bool IsLeadingContract(StatementSyntax statement, SemanticModel model) =>
+        statement is ExpressionStatementSyntax stmt &&
+        model.GetOperation(stmt.Expression) is IInvocationOperation inv &&
+        (VerifiableSymbolHelpers.IsSpecCall(inv.TargetMethod, "Requires") ||
+         VerifiableSymbolHelpers.IsSpecCall(inv.TargetMethod, "RequiresWhen") ||
+         VerifiableSymbolHelpers.IsSpecCall(inv.TargetMethod, "Ensures") ||
+         VerifiableSymbolHelpers.IsSpecCall(inv.TargetMethod, "EnsuresWhen"));
 
     private List<SmtFieldInfo> ExtractStoredFields(INamedTypeSymbol symbol, string dtSort)
     {

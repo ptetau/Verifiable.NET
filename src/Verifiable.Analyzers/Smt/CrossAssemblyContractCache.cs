@@ -1044,7 +1044,8 @@ internal sealed class CrossAssemblyContractCache
 
             foreach (var p in method.Parameters)
             {
-                if (p.RefKind != RefKind.None)
+                // An `in` parameter is a value to the contract, which only reads it (#271): the stub takes it by value.
+                if (p.RefKind is not (RefKind.None or RefKind.In))
                 {
                     return false;
                 }

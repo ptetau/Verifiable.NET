@@ -483,7 +483,7 @@ A type in the project derives from a generated effects union. The shell's `Handl
 
 A precondition of a member other assemblies can call, a type rule of a type they can construct, or a computed property's value cannot be written into the contract metadata. The calls, constructions or reads from other assemblies that need it are refused with `VER006` either way.
 
-**Fix:** make every helper the contract uses public (or internal with `[InternalsVisibleTo]`), or write the condition inline. For a property accessor, or a method with `ref` / `in` / `out` parameters, put the precondition on a plain public `[Verifiable]` method. See [Cross-assembly contracts](../guides/cross-assembly.md#contracts-that-cannot-be-exported).
+**Fix:** make every helper the contract uses public (or internal with `[InternalsVisibleTo]`), or write the condition inline. For a property accessor (an indexer's too), a method with `ref` / `out` parameters, or a constructor with `ref` / `in` / `out` parameters, put the precondition on a plain public `[Verifiable]` method. See [Cross-assembly contracts](../guides/cross-assembly.md#contracts-that-cannot-be-exported).
 
 ### VER212
 

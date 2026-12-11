@@ -353,9 +353,11 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
             MethodKind.Constructor => null,
             // #203: generic methods, members of generic types and operators are exported; the importing analyzer
             // compiles each contract as a stub generic over the same type parameters, a hidden one renamed (#228).
+            // An `in` parameter is read like a value parameter: the callee cannot write through it, and its contract reads
+            // the value the caller passed (#271). `ref`, `out` and a ref return can change the caller's variables.
             MethodKind.Ordinary or MethodKind.UserDefinedOperator or MethodKind.Conversion
-                when method.ReturnsByRef || method.ReturnsByRefReadonly || method.Parameters.Any(p => p.RefKind != RefKind.None) =>
-                "the contracts of methods with ref, in or out parameters or a ref return are not exported",
+                when method.ReturnsByRef || method.ReturnsByRefReadonly || method.Parameters.Any(p => p.RefKind is not (RefKind.None or RefKind.In)) =>
+                "the contracts of methods with ref or out parameters or a ref return are not exported",
             MethodKind.Ordinary or MethodKind.UserDefinedOperator or MethodKind.Conversion => null,
             _ => "the contracts of this kind of member are not exported"
         };
