@@ -368,17 +368,27 @@ public sealed partial class CliCharacterisationTests
     //    how the OS resolves the temp folder (on macOS /var is a link to /private/var); only the file name is kept.
     //  - "smtHash": a hash of the SMT query together with the identity (SHA-256) of the Z3 executable, so it changes
     //    with the Z3 build.
+    //  - "platform" and "sha256" in `tools status`: the runtime identifier and the pinned Z3 download for it.
     [GeneratedRegex("(?<key>\"file\": ?\")(?:[^\"/]*/)*(?<name>[^\"/]+\")", RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 5000)]
     private static partial Regex FileValue { get; }
 
     [GeneratedRegex("(?<key>\"smtHash\": \")[0-9a-f]+\"", RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 5000)]
     private static partial Regex SmtHashValue { get; }
 
+    [GeneratedRegex("(?<key>\"(platform|sha256)\": \")[^\"]+\"", RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 5000)]
+    private static partial Regex PlatformValue { get; }
+
     private static string Normalise(string text, string dir)
     {
         // A Windows checkout can turn the CLI's raw-string help text, or the golden file, into CRLF: compare with LF.
-        var plain = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace(dir, "<DIR>", StringComparison.Ordinal).Replace('\\', '/');
-        return SmtHashValue.Replace(FileValue.Replace(plain, "${key}${name}"), "${key}<HASH>\"");
+        // JSON output escapes each backslash of a Windows path as two.
+        var plain = text.Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace(dir.Replace("\\", "\\\\", StringComparison.Ordinal), "<DIR>", StringComparison.Ordinal)
+            .Replace(dir, "<DIR>", StringComparison.Ordinal)
+            .Replace("\\\\", "/", StringComparison.Ordinal)
+            .Replace('\\', '/');
+        var hashed = SmtHashValue.Replace(FileValue.Replace(plain, "${key}${name}"), "${key}<HASH>\"");
+        return PlatformValue.Replace(hashed, "${key}<PLATFORM>\"");
     }
 
     private static string GoldenPath()

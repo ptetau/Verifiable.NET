@@ -3984,7 +3984,7 @@ exit: 0
   "command": "tools status",
   "status": "proved",
   "exitCode": 0,
-  "platform": "linux-x64",
+  "platform": "<PLATFORM>",
   "alreadyInstalled": null,
   "error": null,
   "tools": [
@@ -3992,7 +3992,7 @@ exit: 0
       "name": "z3",
       "purpose": "SMT solver that proves contracts at build time and in every verifiable-query command.",
       "pinnedVersion": "5.3.3",
-      "sha256": "d56f60b06f432f33de5810f7f1a384a339131f361e2d54d08ea83eea14326880",
+      "sha256": "<PLATFORM>",
       "installed": true,
       "installedVersion": "5.3.3",
       "versionMatches": true,
