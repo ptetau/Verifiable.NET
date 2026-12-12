@@ -72,7 +72,7 @@ internal static class RefinedStructEmitter
         // but the template and the type's proved IsValid runs in them (#332). Otherwise they are plain unproved code:
         // no [PureAxiom] and no Generated entry, and callers refuse to rely on them.
         var templateUserCode = Verifiable.Shared.GeneratedCodeExemptions.TemplateUserCodeReason(
-            symbol, underlyingType, static _ => false, ContractMetadataGenerator.IsVerifiedScope);
+            symbol, underlyingType, static _ => false, ContractMetadataGenerator.IsVerifiedScope, spc.CancellationToken);
         var pureAxiom = templateUserCode is null
             ? "[global::Verifiable.Contracts.PureAxiom]"
             : "// Not a [PureAxiom]: " + templateUserCode.Replace('\n', ' ') + " (#332).";

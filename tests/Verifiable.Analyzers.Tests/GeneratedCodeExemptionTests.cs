@@ -165,9 +165,10 @@ public class GeneratedCodeExemptionTests
         {
             foreach (var symbol in DocumentationCommentId.GetSymbolsForDeclarationId(id, compilation))
             {
-                if (symbol is IMethodSymbol method && !CheckedCodeRules.IsTrivialCompilerWritten(method) &&
-                    VerifiableSymbolHelpers.GeneratedExemption(method) is not null ||
-                    symbol is INamedTypeSymbol type && VerifiableSymbolHelpers.GeneratedExemption(type) is not null)
+                var exempt = symbol is IMethodSymbol method
+                    ? !CheckedCodeRules.IsTrivialCompilerWritten(method) && VerifiableSymbolHelpers.GeneratedExemption(method) is not null
+                    : symbol is INamedTypeSymbol && VerifiableSymbolHelpers.GeneratedExemption(symbol) is not null;
+                if (exempt)
                 {
                     offenders.Add(id);
                 }

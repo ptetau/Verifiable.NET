@@ -242,8 +242,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
             .DescendantNodes()
             .Where(static n => n is BaseMethodDeclarationSyntax or BasePropertyDeclarationSyntax or TypeDeclarationSyntax)
             .SelectMany(n => ExtractEntries(model, n, checkedOnlyIn: tree).Entries)
-            .Where(e => (!checkedOnly || e.Kind is CheckedKind or CompilerWrittenKind) &&
-                        (unproved is null || e.Kind != CheckedKind || !unproved.Contains(e.MemberId)))
+            .Where(e => (!checkedOnly || e.Kind is CheckedKind or CompilerWrittenKind) && !IsUnprovedChecked(e, unproved))
             .Concat(generatedType is null ? [] : GeneratedEntries(model, tree, generatedType, cancellationToken));
         // Its own members are recorded as checked when the code they run is (CheckedEntries) and the analyzers prove
         // the file: the generator is not trusted, its output is checked like the project's own code.
@@ -251,6 +250,10 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
         // that wrote the code owns any report about it, so the problems are not reported here.
         return Format(entries);
     }
+
+    /// <summary>Whether <paramref name="entry"/> records as checked a member of exempt output (<paramref name="unproved"/>).</summary>
+    private static bool IsUnprovedChecked(ExportedEntry entry, HashSet<string>? unproved) =>
+        unproved is not null && entry.Kind == CheckedKind && unproved.Contains(entry.MemberId);
 
     /// <summary>
     /// The documentation IDs of the methods <paramref name="tree"/> declares that run code written there: its methods,

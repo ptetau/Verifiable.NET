@@ -167,17 +167,13 @@ internal static class GeneratedCodeExemptions
             return null;
         }
 
-        foreach (var reference in member.DeclaringSyntaxReferences)
-        {
-            if (!isTemplate(reference.SyntaxTree) &&
-                reference.GetSyntax(cancellationToken) is VariableDeclaratorSyntax { Initializer: not null } or PropertyDeclarationSyntax { Initializer: not null })
-            {
-                return $"the initializer of '{member.Name}' in the project's part runs in the generated positional constructor, which From and TryFrom call";
-            }
-        }
-
-        return null;
+        return member.DeclaringSyntaxReferences.Any(r => !isTemplate(r.SyntaxTree) && HasInitializer(r.GetSyntax(cancellationToken)))
+            ? $"the initializer of '{member.Name}' in the project's part runs in the generated positional constructor, which From and TryFrom call"
+            : null;
     }
+
+    private static bool HasInitializer(SyntaxNode declaration) =>
+        declaration is VariableDeclaratorSyntax { Initializer: not null } or PropertyDeclarationSyntax { Initializer: not null };
 
     /// <summary>Whether <paramref name="type"/> and every type argument and element type in it are .NET's.</summary>
     private static bool IsFrameworkThroughout(ITypeSymbol type) => type switch
