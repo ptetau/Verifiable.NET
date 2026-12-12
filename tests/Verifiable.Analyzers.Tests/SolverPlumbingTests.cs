@@ -143,6 +143,30 @@ public class SolverPlumbingTests
         Assert.Equal("7", sat.Model["v"]);
     }
 
+    // A double product that cannot pass 2^63, beside an unrelated Int. The Int keeps Z3 off its floating-point tactic, and
+    // plain (check-sat) and the preprocessing retry both run out of budget; the floating-point retry decides it (#311).
+    private const string MixedFloatScript = """
+        (declare-const n Int)
+        (declare-const x Float64)
+        (declare-const y Float64)
+        (define-fun L () Float64 (fp #b0 #b10000111110 #b0000000000000000000000000000000000000000000000000000))
+        (assert (and (<= 0 n) (<= n 100)))
+        (assert (fp.leq (fp.abs x) L))
+        (assert (fp.leq (fp.abs y) ((_ to_fp 11 53) RNE 1.0)))
+        (assert (not (fp.leq (fp.abs (fp.mul RNE x y)) L)))
+        """;
+
+    [Fact]
+    public void AQueryThatMixesFloatsAndInts_IsDecidedByTheFloatingPointRetry()
+    {
+        Assert.True(Z3SolverRunner.UsesFloatingPoint(MixedFloatScript));
+        Assert.False(Z3SolverRunner.UsesFloatingPoint(UnsatScript));
+        Assert.False(Z3SolverRunner.UsesFloatingPoint(MixedSortsScript));
+
+        var mixed = Z3SolverRunner.Execute($"; {Guid.NewGuid():N}\n" + MixedFloatScript);
+        Assert.Equal(SmtStatus.Unsat, mixed.Status);
+    }
+
     private const string UnsatScript = "(declare-const x Int)\n(assert (> x 5))\n(assert (< x 3))";
 
     /// <summary>A stand-in solver that goes silent on its first <paramref name="silentStarts"/> starts, then runs the real one.</summary>
