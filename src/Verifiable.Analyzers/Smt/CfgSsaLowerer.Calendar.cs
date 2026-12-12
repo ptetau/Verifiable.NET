@@ -434,6 +434,11 @@ internal sealed partial class CfgSsaLowerer
     private static bool OnlyFirstArgumentGiven(IInvocationOperation inv) =>
         inv.Arguments.Length >= 1 && inv.Arguments.Skip(1).All(a => a.ArgumentKind == ArgumentKind.DefaultValue);
 
+    /// <summary>
+    /// Lowers a call on a calendar type: <c>Equals</c> and <c>CompareTo</c> first, then the members of the receiver's type, each
+    /// in its own method (which returns null for a member the model does not cover). A framework member the manifest lists but
+    /// no method covers in that shape is refused, never left unconstrained.
+    /// </summary>
     private bool TryLowerCalendarInvocation(
         IInvocationOperation inv,
         SmtTypedTerm? recvTerm,
@@ -450,323 +455,25 @@ internal sealed partial class CfgSsaLowerer
         if (kind == CalendarTypeKind.None) return false;
 
         var loc = inv.Syntax.GetLocation();
-        var intType = _compilation.GetSpecialType(SpecialType.System_Int32);
-        var longType = _compilation.GetSpecialType(SpecialType.System_Int64);
-        var boolType = _compilation.GetSpecialType(SpecialType.System_Boolean);
 
-        if (method.Name is "Equals" or "CompareTo" && recvTerm is not null && argValues.Count == 1)
+        if (TryLowerCalendarComparison(inv, recvTerm, argValues, kind, out result))
         {
-            var other = argValues[0];
-            if (method.Parameters[0].Type.SpecialType == SpecialType.System_Object)
-            {
-                // Equals(object) / CompareTo(object): the argument is a boxed value, so only its static type tells what it is.
-                var inner = GetOrderedArgOp(inv, 0);
-                while (inner is IConversionOperation boxing && boxing.Type?.SpecialType == SpecialType.System_Object)
-                {
-                    inner = boxing.Operand;
-                }
-
-                if (SymbolEqualityComparer.Default.Equals(inner.Type, method.ContainingType))
-                {
-                    other = argValues[0]; // the same type: exactly the strongly typed overload
-                }
-                else if (inner.ConstantValue.HasValue && inner.ConstantValue.Value is null)
-                {
-                    // null: never equal, and sorts before everything (CompareTo returns 1).
-                    result = method.Name == "Equals"
-                        ? new SmtTypedTerm("false", boolType)
-                        : _translator.ConvertTo(new SmtTypedTerm("1", intType), intType);
-                    return true;
-                }
-                else if (method.Name == "Equals" && IsKnownOtherNonNullType(inner.Type, method.ContainingType))
-                {
-                    result = new SmtTypedTerm("false", boolType); // a boxed value of another type is never equal
-                    return true;
-                }
-                else
-                {
-                    throw new ContractLoweringException(
-                        $"'{method.ContainingType.Name}.{method.Name}(object)' is only modeled for an argument of type {method.ContainingType.Name} or null (CompareTo throws for another type); pass a {method.ContainingType.Name} to use the typed overload.");
-                }
-            }
-            else if (!SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, method.ContainingType))
-            {
-                throw new ContractLoweringException($"Unsupported overload '{method.ToDisplayString()}'.");
-            }
-
-            if (method.Name == "Equals")
-            {
-                result = kind == CalendarTypeKind.DateTimeOffset
-                    ? new SmtTypedTerm($"(= (dto_utc_ticks {recvTerm.Term}) (dto_utc_ticks {other.Term}))", boolType)
-                    : new SmtTypedTerm($"(= {recvTerm.Term} {other.Term})", boolType);
-                return true;
-            }
-
-            var l = kind == CalendarTypeKind.DateTimeOffset ? $"(dto_utc_ticks {recvTerm.Term})" : recvTerm.Term;
-            var r = kind == CalendarTypeKind.DateTimeOffset ? $"(dto_utc_ticks {other.Term})" : other.Term;
-            var cmp = $"(ite (< {l} {r}) (- 1) (ite (> {l} {r}) 1 0))";
-            result = _translator.ConvertTo(new SmtTypedTerm(cmp, intType), intType);
             return true;
         }
 
-        switch (kind)
+        var lowered = kind switch
         {
-            case CalendarTypeKind.DateOnly:
-                if (method.Name == "FromDayNumber" && argValues.Count == 1)
-                {
-                    var dn = _translator.IntTermForIndex(argValues[0]);
-                    EmitDateOnlyRangeObligation(dn, $"DateOnly.FromDayNumber out of range in '{inv.Syntax}'", loc, gamma);
-                    result = new SmtTypedTerm(dn, method.ReturnType);
-                    return true;
-                }
-                if (method.Name == "AddDays" && recvTerm is not null && argValues.Count == 1)
-                {
-                    var delta = _translator.IntTermForIndex(argValues[0]);
-                    var next = $"(+ {recvTerm.Term} {delta})";
-                    EmitDateOnlyRangeObligation(next, $"DateOnly.AddDays out of valid calendar range in '{inv.Syntax}'", loc, gamma);
-                    result = new SmtTypedTerm(next, method.ReturnType);
-                    return true;
-                }
-                if (method.Name is "AddMonths" or "AddYears" && recvTerm is not null && argValues.Count == 1 && IsInt32Parameter(method, 0))
-                {
-                    result = new SmtTypedTerm(LowerAddMonthsOrYears(recvTerm.Term, _translator.IntTermForIndex(argValues[0]), method.Name, "DateOnly", inv.Syntax, loc, gamma), method.ReturnType);
-                    return true;
-                }
-                if (method.Name == "FromDateTime" && method.IsStatic && argValues.Count == 1 && CalendarArithmetic.Classify(method.Parameters[0].Type) == CalendarTypeKind.DateTime)
-                {
-                    result = new SmtTypedTerm(DayOfTicks(argValues[0].Term), method.ReturnType);
-                    return true;
-                }
-                if (method.Name == "ToDateTime" && recvTerm is not null && argValues.Count == 1 && CalendarArithmetic.Classify(method.Parameters[0].Type) == CalendarTypeKind.TimeOnly)
-                {
-                    // The DateTime is of kind Unspecified; the model of DateTime has no kind, and nothing it models reads one.
-                    result = new SmtTypedTerm(TicksOf(recvTerm.Term, argValues[0].Term), method.ReturnType);
-                    return true;
-                }
-                break;
-
-            case CalendarTypeKind.TimeOnly:
-                if (TryLowerTimeOnlyInvocation(inv, recvTerm, argValues, gamma, env, emitObligations, inlineDepth, loc, out result))
-                {
-                    return true;
-                }
-                break;
-
-            case CalendarTypeKind.DateTime:
-                if (method.Name is "AddMonths" or "AddYears" && recvTerm is not null && argValues.Count == 1 && IsInt32Parameter(method, 0))
-                {
-                    var day = DayOfTicks(recvTerm.Term);
-                    var newDay = LowerAddMonthsOrYears(day, _translator.IntTermForIndex(argValues[0]), method.Name, "DateTime", inv.Syntax, loc, gamma);
-                    result = new SmtTypedTerm(TicksOf(newDay, TimeOfDayOfTicks(recvTerm.Term)), method.ReturnType);
-                    return true;
-                }
-                if (method.IsStatic && method.Name == "IsLeapYear" && argValues.Count == 1 && IsInt32Parameter(method, 0))
-                {
-                    var year = _translator.IntTermForIndex(argValues[0]);
-                    _types.EnsureGregorianFunctions();
-                    EmitSafetyObligation("Precondition", $"DateTime.IsLeapYear year must be 1..9999 in '{inv.Syntax}'", loc, gamma, $"(and (<= 1 {year}) (<= {year} 9999))");
-                    result = new SmtTypedTerm($"(ver-cal-leap {year})", boolType);
-                    return true;
-                }
-                if (method.IsStatic && method.Name == "DaysInMonth" && argValues.Count == 2 && IsInt32Parameter(method, 0) && IsInt32Parameter(method, 1))
-                {
-                    var year = _translator.IntTermForIndex(argValues[0]);
-                    var month = _translator.IntTermForIndex(argValues[1]);
-                    _types.EnsureGregorianFunctions();
-                    EmitSafetyObligation("Precondition", $"DateTime.DaysInMonth month must be 1..12 in '{inv.Syntax}'", loc, gamma, $"(and (<= 1 {month}) (<= {month} 12))");
-                    EmitSafetyObligation("Precondition", $"DateTime.DaysInMonth year must be 1..9999 in '{inv.Syntax}'", loc, gamma, $"(and (<= 1 {year}) (<= {year} 9999))");
-                    result = _translator.ConvertTo(new SmtTypedTerm($"(ver-cal-days-in-month {year} {month})", intType), intType);
-                    return true;
-                }
-                if (recvTerm is not null && argValues.Count == 1)
-                {
-                    string? deltaTicks = method.Name switch
-                    {
-                        "AddDays" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerDay, DateTimeAdd, gamma, env, emitObligations, inlineDepth),
-                        "AddHours" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerHour, DateTimeAdd, gamma, env, emitObligations, inlineDepth),
-                        "AddMinutes" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerMinute, DateTimeAdd, gamma, env, emitObligations, inlineDepth),
-                        "AddSeconds" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerSecond, DateTimeAdd, gamma, env, emitObligations, inlineDepth),
-                        "AddMilliseconds" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerMillisecond, DateTimeAdd, gamma, env, emitObligations, inlineDepth),
-                        "AddTicks" => _translator.IntTermForIndex(argValues[0]),
-                        "Add" when CalendarArithmetic.Classify(argValues[0].Type) == CalendarTypeKind.TimeSpan => argValues[0].Term,
-                        "Subtract" when CalendarArithmetic.Classify(argValues[0].Type) == CalendarTypeKind.TimeSpan => $"(- {argValues[0].Term})",
-                        _ => null
-                    };
-
-                    if (deltaTicks is not null)
-                    {
-                        var next = $"(+ {recvTerm.Term} {deltaTicks})";
-                        EmitDateTimeRangeObligation(next, $"DateTime.{method.Name} out of valid calendar range in '{inv.Syntax}'", loc, gamma);
-                        result = new SmtTypedTerm(next, method.ReturnType);
-                        return true;
-                    }
-
-                    if (method.Name == "Subtract" && CalendarArithmetic.Classify(argValues[0].Type) == CalendarTypeKind.DateTime)
-                    {
-                        result = new SmtTypedTerm($"(- {recvTerm.Term} {argValues[0].Term})", method.ReturnType);
-                        return true;
-                    }
-                }
-                break;
-
-            case CalendarTypeKind.DateTimeOffset:
-                if (method.IsStatic && method.Name is "FromUnixTimeSeconds" or "FromUnixTimeMilliseconds" && argValues.Count == 1 &&
-                    method.Parameters[0].Type.SpecialType == SpecialType.System_Int64)
-                {
-                    var seconds = method.Name == "FromUnixTimeSeconds";
-                    var count = _translator.IntTermForIndex(argValues[0]);
-                    var (min, max) = seconds
-                        ? (CalendarArithmetic.UnixSecondsMin, CalendarArithmetic.UnixSecondsMax)
-                        : (CalendarArithmetic.UnixMillisecondsMin, CalendarArithmetic.UnixMillisecondsMax);
-                    EmitSafetyObligation("Overflow", $"DateTimeOffset.{method.Name} argument out of range in '{inv.Syntax}'", loc, gamma,
-                        $"(and (>= {count} {CalendarArithmetic.FormatLongInt(min)}) (<= {count} {max}))");
-                    var unit = seconds ? CalendarArithmetic.TicksPerSecond : CalendarArithmetic.TicksPerMillisecond;
-                    result = new SmtTypedTerm($"(mk-VerDateTimeOffset (+ (* {count} {unit}) {CalendarArithmetic.UnixEpochTicks}) 0)", method.ReturnType);
-                    return true;
-                }
-                if (recvTerm is not null && method.Name is "AddMonths" or "AddYears" && argValues.Count == 1 && IsInt32Parameter(method, 0))
-                {
-                    // The clock time gets the months or years (as DateTime.AddMonths), then the UTC time must stay in range.
-                    var off = $"(dto_offset_ticks {recvTerm.Term})";
-                    var clock = _knownClock.TryGetValue(recvTerm.Term, out var knownClock) ? knownClock : $"(+ (dto_utc_ticks {recvTerm.Term}) {off})";
-                    var day = DayOfTicks(clock);
-                    var newDay = LowerAddMonthsOrYears(day, _translator.IntTermForIndex(argValues[0]), method.Name, "DateTimeOffset", inv.Syntax, loc, gamma);
-                    var newClock = TicksOf(newDay, TimeOfDayOfTicks(clock));
-                    var newUtc = $"(- {newClock} {off})";
-                    EmitDateTimeRangeObligation(newUtc, $"DateTimeOffset.{method.Name} UTC time out of range in '{inv.Syntax}'", loc, gamma);
-                    result = new SmtTypedTerm(RecordClock($"(mk-VerDateTimeOffset {newUtc} {off})", newClock), method.ReturnType);
-                    return true;
-                }
-                if (recvTerm is not null && method.Name == "ToOffset" && argValues.Count == 1 && CalendarArithmetic.Classify(method.Parameters[0].Type) == CalendarTypeKind.TimeSpan)
-                {
-                    // new DateTimeOffset((UtcDateTime + offset).Ticks, offset): the clock time must be a DateTime, and the offset valid.
-                    var utc = $"(dto_utc_ticks {recvTerm.Term})";
-                    var offset = argValues[0].Term;
-                    EmitDateTimeRangeObligation($"(+ {utc} {offset})", $"DateTimeOffset.ToOffset clock time out of range in '{inv.Syntax}'", loc, gamma);
-                    EmitOffsetObligations(offset, "DateTimeOffset.ToOffset", inv.Syntax, loc, gamma);
-                    result = new SmtTypedTerm($"(mk-VerDateTimeOffset {utc} {offset})", method.ReturnType);
-                    return true;
-                }
-                if (recvTerm is not null)
-                {
-                    if (method.Name == "ToUnixTimeSeconds" && argValues.Count == 0)
-                    {
-                        var secs = $"(- (div (dto_utc_ticks {recvTerm.Term}) {CalendarArithmetic.TicksPerSecond}) {CalendarArithmetic.UnixEpochSeconds})";
-                        result = _translator.ConvertTo(new SmtTypedTerm(secs, longType), longType);
-                        return true;
-                    }
-                    if (method.Name == "ToUnixTimeMilliseconds" && argValues.Count == 0)
-                    {
-                        var ms = $"(- (div (dto_utc_ticks {recvTerm.Term}) {CalendarArithmetic.TicksPerMillisecond}) {CalendarArithmetic.UnixEpochMilliseconds})";
-                        result = _translator.ConvertTo(new SmtTypedTerm(ms, longType), longType);
-                        return true;
-                    }
-                    if (argValues.Count == 1)
-                    {
-                        string? deltaTicks = method.Name switch
-                        {
-                            "AddDays" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerDay, DateTimeAdd, gamma, env, emitObligations, inlineDepth),
-                            "AddHours" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerHour, DateTimeAdd, gamma, env, emitObligations, inlineDepth),
-                            "AddMinutes" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerMinute, DateTimeAdd, gamma, env, emitObligations, inlineDepth),
-                            "AddSeconds" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerSecond, DateTimeAdd, gamma, env, emitObligations, inlineDepth),
-                            "AddMilliseconds" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerMillisecond, DateTimeAdd, gamma, env, emitObligations, inlineDepth),
-                            "AddTicks" => _translator.IntTermForIndex(argValues[0]),
-                            "Add" when CalendarArithmetic.Classify(argValues[0].Type) == CalendarTypeKind.TimeSpan => argValues[0].Term,
-                            "Subtract" when CalendarArithmetic.Classify(argValues[0].Type) == CalendarTypeKind.TimeSpan => $"(- {argValues[0].Term})",
-                            _ => null
-                        };
-
-                        if (deltaTicks is not null)
-                        {
-                            var newUtc = $"(+ (dto_utc_ticks {recvTerm.Term}) {deltaTicks})";
-                            var off = $"(dto_offset_ticks {recvTerm.Term})";
-                            EmitDateTimeRangeObligation(newUtc, $"DateTimeOffset.{method.Name} UTC ticks out of range in '{inv.Syntax}'", loc, gamma);
-                            EmitDateTimeRangeObligation($"(+ {newUtc} {off})", $"DateTimeOffset.{method.Name} local ticks out of range in '{inv.Syntax}'", loc, gamma);
-                            result = new SmtTypedTerm($"(mk-VerDateTimeOffset {newUtc} {off})", method.ReturnType);
-                            return true;
-                        }
-
-                        if (method.Name == "Subtract" && CalendarArithmetic.Classify(argValues[0].Type) == CalendarTypeKind.DateTimeOffset)
-                        {
-                            result = new SmtTypedTerm($"(- (dto_utc_ticks {recvTerm.Term}) (dto_utc_ticks {argValues[0].Term}))", method.ReturnType);
-                            return true;
-                        }
-                    }
-                }
-                break;
-
-            case CalendarTypeKind.TimeSpan:
-                if (method.IsStatic && OnlyFirstArgumentGiven(inv))
-                {
-                    string? ticksTerm = method.Name switch
-                    {
-                        "FromTicks" => _translator.IntTermForIndex(argValues[0]),
-                        "FromMicroseconds" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerMicrosecond, TimeSpanFrom, gamma, env, emitObligations, inlineDepth),
-                        "FromDays" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerDay, TimeSpanFrom, gamma, env, emitObligations, inlineDepth),
-                        "FromHours" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerHour, TimeSpanFrom, gamma, env, emitObligations, inlineDepth),
-                        "FromMinutes" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerMinute, TimeSpanFrom, gamma, env, emitObligations, inlineDepth),
-                        "FromSeconds" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerSecond, TimeSpanFrom, gamma, env, emitObligations, inlineDepth),
-                        "FromMilliseconds" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerMillisecond, TimeSpanFrom, gamma, env, emitObligations, inlineDepth),
-                        _ => null
-                    };
-
-                    if (ticksTerm is not null)
-                    {
-                        EmitTimeSpanRangeObligation(ticksTerm, $"TimeSpan.{method.Name} overflow in '{inv.Syntax}'", loc, gamma);
-                        result = new SmtTypedTerm(ticksTerm, method.ReturnType);
-                        return true;
-                    }
-                }
-
-                if (method.IsStatic && method.Name is "FromDays" or "FromHours" or "FromMinutes" or "FromSeconds" or "FromMilliseconds" &&
-                    method.Parameters.Length >= 2 && method.Parameters.All(p => p.Type.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64))
-                {
-                    result = LowerMultiPartTimeSpan(inv, method, argValues, loc, gamma);
-                    return true;
-                }
-
-                if (recvTerm is not null)
-                {
-                    if (method.Name is "Multiply" or "Divide" && argValues.Count == 1 && IsDoubleTerm(argValues[0]))
-                    {
-                        result = LowerTimeSpanScale(recvTerm.Term, argValues[0].Term, method.Name == "Divide", method.ReturnType, gamma, loc);
-                        return true;
-                    }
-                    if (method.Name == "Divide" && argValues.Count == 1 && CalendarArithmetic.Classify(argValues[0].Type) == CalendarTypeKind.TimeSpan)
-                    {
-                        result = LowerTimeSpanQuotient(recvTerm.Term, argValues[0].Term, method.ReturnType);
-                        return true;
-                    }
-                    if (method.Name == "Add" && argValues.Count == 1)
-                    {
-                        var sum = $"(+ {recvTerm.Term} {argValues[0].Term})";
-                        EmitTimeSpanRangeObligation(sum, $"TimeSpan.Add overflow in '{inv.Syntax}'", loc, gamma);
-                        result = new SmtTypedTerm(sum, method.ReturnType);
-                        return true;
-                    }
-                    if (method.Name == "Subtract" && argValues.Count == 1)
-                    {
-                        var diff = $"(- {recvTerm.Term} {argValues[0].Term})";
-                        EmitTimeSpanRangeObligation(diff, $"TimeSpan.Subtract overflow in '{inv.Syntax}'", loc, gamma);
-                        result = new SmtTypedTerm(diff, method.ReturnType);
-                        return true;
-                    }
-                    if (method.Name == "Negate" && argValues.Count == 0)
-                    {
-                        EmitSafetyObligation("Overflow", $"TimeSpan.Negate overflow on TimeSpan.MinValue in '{inv.Syntax}'", loc, gamma,
-                            $"(not (= {recvTerm.Term} {CalendarArithmetic.FormatLongInt(CalendarArithmetic.TimeSpanMinTicks)}))");
-                        result = new SmtTypedTerm($"(- {recvTerm.Term})", method.ReturnType);
-                        return true;
-                    }
-                    if (method.Name == "Duration" && argValues.Count == 0)
-                    {
-                        EmitSafetyObligation("Overflow", $"TimeSpan.Duration overflow on TimeSpan.MinValue in '{inv.Syntax}'", loc, gamma,
-                            $"(not (= {recvTerm.Term} {CalendarArithmetic.FormatLongInt(CalendarArithmetic.TimeSpanMinTicks)}))");
-                        result = new SmtTypedTerm($"(ite (< {recvTerm.Term} 0) (- {recvTerm.Term}) {recvTerm.Term})", method.ReturnType);
-                        return true;
-                    }
-                }
-                break;
+            CalendarTypeKind.DateOnly => TryLowerDateOnlyInvocation(inv, recvTerm, argValues, gamma),
+            CalendarTypeKind.TimeOnly => TryLowerTimeOnlyInvocation(inv, recvTerm, argValues, gamma, env, emitObligations, inlineDepth, loc, out var timeOnly) ? timeOnly : null,
+            CalendarTypeKind.DateTime => TryLowerDateTimeInvocation(inv, recvTerm, argValues, gamma, env, emitObligations, inlineDepth),
+            CalendarTypeKind.DateTimeOffset => TryLowerDateTimeOffsetInvocation(inv, recvTerm, argValues, gamma, env, emitObligations, inlineDepth),
+            CalendarTypeKind.TimeSpan => TryLowerTimeSpanInvocation(inv, recvTerm, argValues, gamma, env, emitObligations, inlineDepth),
+            _ => null
+        };
+        if (lowered is not null)
+        {
+            result = lowered;
+            return true;
         }
 
         if (CalendarArithmetic.IsTrustedCalendarMethod(method))
@@ -776,6 +483,425 @@ internal sealed partial class CfgSsaLowerer
         }
 
         return false;
+    }
+
+    /// <summary><c>Equals</c> and <c>CompareTo</c> of a calendar type, for the strongly typed overload and for the object overload given a boxed value of the same type or <see langword="null"/>.</summary>
+    private bool TryLowerCalendarComparison(
+        IInvocationOperation inv,
+        SmtTypedTerm? recvTerm,
+        IReadOnlyList<SmtTypedTerm> argValues,
+        CalendarTypeKind kind,
+        out SmtTypedTerm result)
+    {
+        result = default!;
+        var method = inv.TargetMethod;
+        if (method.Name is not ("Equals" or "CompareTo") || recvTerm is null || argValues.Count != 1)
+        {
+            return false;
+        }
+
+        var intType = _compilation.GetSpecialType(SpecialType.System_Int32);
+        var boolType = _compilation.GetSpecialType(SpecialType.System_Boolean);
+        var other = argValues[0];
+        if (method.Parameters[0].Type.SpecialType == SpecialType.System_Object)
+        {
+            if (TryLowerBoxedCalendarComparison(inv, out result))
+            {
+                return true;
+            }
+        }
+        else if (!SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, method.ContainingType))
+        {
+            throw new ContractLoweringException($"Unsupported overload '{method.ToDisplayString()}'.");
+        }
+
+        if (method.Name == "Equals")
+        {
+            result = kind == CalendarTypeKind.DateTimeOffset
+                ? new SmtTypedTerm($"(= (dto_utc_ticks {recvTerm.Term}) (dto_utc_ticks {other.Term}))", boolType)
+                : new SmtTypedTerm($"(= {recvTerm.Term} {other.Term})", boolType);
+            return true;
+        }
+
+        var l = kind == CalendarTypeKind.DateTimeOffset ? $"(dto_utc_ticks {recvTerm.Term})" : recvTerm.Term;
+        var r = kind == CalendarTypeKind.DateTimeOffset ? $"(dto_utc_ticks {other.Term})" : other.Term;
+        var cmp = $"(ite (< {l} {r}) (- 1) (ite (> {l} {r}) 1 0))";
+        result = _translator.ConvertTo(new SmtTypedTerm(cmp, intType), intType);
+        return true;
+    }
+
+    /// <summary>
+    /// <c>Equals(object)</c> or <c>CompareTo(object)</c> of a calendar type given a boxed value: true with the verdict in
+    /// <paramref name="result"/> for <see langword="null"/> or (for <c>Equals</c>) a value of another type, false for a value of the same type (the
+    /// caller lowers it as the typed overload), and a refusal for anything else.
+    /// </summary>
+    private bool TryLowerBoxedCalendarComparison(IInvocationOperation inv, out SmtTypedTerm result)
+    {
+        result = default!;
+        var method = inv.TargetMethod;
+        var intType = _compilation.GetSpecialType(SpecialType.System_Int32);
+        var boolType = _compilation.GetSpecialType(SpecialType.System_Boolean);
+        // Equals(object) / CompareTo(object): the argument is a boxed value, so only its static type tells what it is.
+        var inner = GetOrderedArgOp(inv, 0);
+        while (inner is IConversionOperation boxing && boxing.Type?.SpecialType == SpecialType.System_Object)
+        {
+            inner = boxing.Operand;
+        }
+
+        if (SymbolEqualityComparer.Default.Equals(inner.Type, method.ContainingType))
+        {
+            // the same type: exactly the strongly typed overload, which the caller goes on to lower
+            return false;
+        }
+
+        if (inner.ConstantValue.HasValue && inner.ConstantValue.Value is null)
+        {
+            // null: never equal, and sorts before everything (CompareTo returns 1).
+            result = method.Name == "Equals"
+                ? new SmtTypedTerm("false", boolType)
+                : _translator.ConvertTo(new SmtTypedTerm("1", intType), intType);
+            return true;
+        }
+
+        if (method.Name == "Equals" && IsKnownOtherNonNullType(inner.Type, method.ContainingType))
+        {
+            result = new SmtTypedTerm("false", boolType); // a boxed value of another type is never equal
+            return true;
+        }
+
+        throw new ContractLoweringException(
+            $"'{method.ContainingType.Name}.{method.Name}(object)' is only modeled for an argument of type {method.ContainingType.Name} or null (CompareTo throws for another type); pass a {method.ContainingType.Name} to use the typed overload.");
+    }
+
+    /// <summary>The members of <c>DateOnly</c>, held as its day number: <c>FromDayNumber</c>, <c>AddDays</c>, <c>AddMonths</c>, <c>AddYears</c>, <c>FromDateTime</c> and <c>ToDateTime</c>.</summary>
+    private SmtTypedTerm? TryLowerDateOnlyInvocation(
+        IInvocationOperation inv,
+        SmtTypedTerm? recvTerm,
+        IReadOnlyList<SmtTypedTerm> argValues,
+        string gamma)
+    {
+        var method = inv.TargetMethod;
+        var loc = inv.Syntax.GetLocation();
+        if (method.Name == "FromDayNumber" && argValues.Count == 1)
+        {
+            var dn = _translator.IntTermForIndex(argValues[0]);
+            EmitDateOnlyRangeObligation(dn, $"DateOnly.FromDayNumber out of range in '{inv.Syntax}'", loc, gamma);
+            return new SmtTypedTerm(dn, method.ReturnType);
+        }
+        if (method.Name == "AddDays" && recvTerm is not null && argValues.Count == 1)
+        {
+            var delta = _translator.IntTermForIndex(argValues[0]);
+            var next = $"(+ {recvTerm.Term} {delta})";
+            EmitDateOnlyRangeObligation(next, $"DateOnly.AddDays out of valid calendar range in '{inv.Syntax}'", loc, gamma);
+            return new SmtTypedTerm(next, method.ReturnType);
+        }
+        if (method.Name is "AddMonths" or "AddYears" && recvTerm is not null && argValues.Count == 1 && IsInt32Parameter(method, 0))
+        {
+            return new SmtTypedTerm(LowerAddMonthsOrYears(recvTerm.Term, _translator.IntTermForIndex(argValues[0]), method.Name, "DateOnly", inv.Syntax, loc, gamma), method.ReturnType);
+        }
+        if (method.Name == "FromDateTime" && method.IsStatic && argValues.Count == 1 && CalendarArithmetic.Classify(method.Parameters[0].Type) == CalendarTypeKind.DateTime)
+        {
+            return new SmtTypedTerm(DayOfTicks(argValues[0].Term), method.ReturnType);
+        }
+        if (method.Name == "ToDateTime" && recvTerm is not null && argValues.Count == 1 && CalendarArithmetic.Classify(method.Parameters[0].Type) == CalendarTypeKind.TimeOnly)
+        {
+            // The DateTime is of kind Unspecified; the model of DateTime has no kind, and nothing it models reads one.
+            return new SmtTypedTerm(TicksOf(recvTerm.Term, argValues[0].Term), method.ReturnType);
+        }
+
+        return null;
+    }
+
+    /// <summary>The members of <c>DateTime</c>, held as its ticks: <c>AddMonths</c>, <c>AddYears</c>, <c>IsLeapYear</c>, <c>DaysInMonth</c>, and the tick arithmetic.</summary>
+    private SmtTypedTerm? TryLowerDateTimeInvocation(
+        IInvocationOperation inv,
+        SmtTypedTerm? recvTerm,
+        IReadOnlyList<SmtTypedTerm> argValues,
+        string gamma,
+        BlockEnv env,
+        bool emitObligations,
+        int inlineDepth)
+    {
+        var method = inv.TargetMethod;
+        var loc = inv.Syntax.GetLocation();
+        var intType = _compilation.GetSpecialType(SpecialType.System_Int32);
+        var boolType = _compilation.GetSpecialType(SpecialType.System_Boolean);
+        if (method.Name is "AddMonths" or "AddYears" && recvTerm is not null && argValues.Count == 1 && IsInt32Parameter(method, 0))
+        {
+            var day = DayOfTicks(recvTerm.Term);
+            var newDay = LowerAddMonthsOrYears(day, _translator.IntTermForIndex(argValues[0]), method.Name, "DateTime", inv.Syntax, loc, gamma);
+            return new SmtTypedTerm(TicksOf(newDay, TimeOfDayOfTicks(recvTerm.Term)), method.ReturnType);
+        }
+        if (method.IsStatic && method.Name == "IsLeapYear" && argValues.Count == 1 && IsInt32Parameter(method, 0))
+        {
+            var year = _translator.IntTermForIndex(argValues[0]);
+            _types.EnsureGregorianFunctions();
+            EmitSafetyObligation("Precondition", $"DateTime.IsLeapYear year must be 1..9999 in '{inv.Syntax}'", loc, gamma, $"(and (<= 1 {year}) (<= {year} 9999))");
+            return new SmtTypedTerm($"(ver-cal-leap {year})", boolType);
+        }
+        if (method.IsStatic && method.Name == "DaysInMonth" && argValues.Count == 2 && IsInt32Parameter(method, 0) && IsInt32Parameter(method, 1))
+        {
+            var year = _translator.IntTermForIndex(argValues[0]);
+            var month = _translator.IntTermForIndex(argValues[1]);
+            _types.EnsureGregorianFunctions();
+            EmitSafetyObligation("Precondition", $"DateTime.DaysInMonth month must be 1..12 in '{inv.Syntax}'", loc, gamma, $"(and (<= 1 {month}) (<= {month} 12))");
+            EmitSafetyObligation("Precondition", $"DateTime.DaysInMonth year must be 1..9999 in '{inv.Syntax}'", loc, gamma, $"(and (<= 1 {year}) (<= {year} 9999))");
+            return _translator.ConvertTo(new SmtTypedTerm($"(ver-cal-days-in-month {year} {month})", intType), intType);
+        }
+        if (recvTerm is not null && argValues.Count == 1)
+        {
+            return TryLowerDateTimeTickArithmetic(inv, recvTerm, argValues, gamma, env, emitObligations, inlineDepth);
+        }
+
+        return null;
+    }
+
+    /// <summary><c>AddDays</c>...<c>AddMilliseconds</c>, <c>AddTicks</c>, <c>Add(TimeSpan)</c> and <c>Subtract</c> of a <c>DateTime</c>, and the difference of two of them.</summary>
+    private SmtTypedTerm? TryLowerDateTimeTickArithmetic(
+        IInvocationOperation inv,
+        SmtTypedTerm recvTerm,
+        IReadOnlyList<SmtTypedTerm> argValues,
+        string gamma,
+        BlockEnv env,
+        bool emitObligations,
+        int inlineDepth)
+    {
+        var method = inv.TargetMethod;
+        var loc = inv.Syntax.GetLocation();
+        string? deltaTicks = TryTickDelta(inv, method, argValues, gamma, env, emitObligations, inlineDepth);
+
+        if (deltaTicks is not null)
+        {
+            var next = $"(+ {recvTerm.Term} {deltaTicks})";
+            EmitDateTimeRangeObligation(next, $"DateTime.{method.Name} out of valid calendar range in '{inv.Syntax}'", loc, gamma);
+            return new SmtTypedTerm(next, method.ReturnType);
+        }
+
+        if (method.Name == "Subtract" && CalendarArithmetic.Classify(argValues[0].Type) == CalendarTypeKind.DateTime)
+        {
+            return new SmtTypedTerm($"(- {recvTerm.Term} {argValues[0].Term})", method.ReturnType);
+        }
+
+        return null;
+    }
+
+    /// <summary>The members of <c>DateTimeOffset</c>, held as its UTC ticks and its offset: <c>FromUnixTime*</c>, <c>AddMonths</c>, <c>AddYears</c> and <c>ToOffset</c>, then the instance members.</summary>
+    private SmtTypedTerm? TryLowerDateTimeOffsetInvocation(
+        IInvocationOperation inv,
+        SmtTypedTerm? recvTerm,
+        IReadOnlyList<SmtTypedTerm> argValues,
+        string gamma,
+        BlockEnv env,
+        bool emitObligations,
+        int inlineDepth)
+    {
+        var method = inv.TargetMethod;
+        var loc = inv.Syntax.GetLocation();
+        if (method.IsStatic && method.Name is "FromUnixTimeSeconds" or "FromUnixTimeMilliseconds" && argValues.Count == 1 &&
+            method.Parameters[0].Type.SpecialType == SpecialType.System_Int64)
+        {
+            var seconds = method.Name == "FromUnixTimeSeconds";
+            var count = _translator.IntTermForIndex(argValues[0]);
+            var (min, max) = seconds
+                ? (CalendarArithmetic.UnixSecondsMin, CalendarArithmetic.UnixSecondsMax)
+                : (CalendarArithmetic.UnixMillisecondsMin, CalendarArithmetic.UnixMillisecondsMax);
+            EmitSafetyObligation("Overflow", $"DateTimeOffset.{method.Name} argument out of range in '{inv.Syntax}'", loc, gamma,
+                $"(and (>= {count} {CalendarArithmetic.FormatLongInt(min)}) (<= {count} {max}))");
+            var unit = seconds ? CalendarArithmetic.TicksPerSecond : CalendarArithmetic.TicksPerMillisecond;
+            return new SmtTypedTerm($"(mk-VerDateTimeOffset (+ (* {count} {unit}) {CalendarArithmetic.UnixEpochTicks}) 0)", method.ReturnType);
+        }
+        if (recvTerm is not null && method.Name is "AddMonths" or "AddYears" && argValues.Count == 1 && IsInt32Parameter(method, 0))
+        {
+            // The clock time gets the months or years (as DateTime.AddMonths), then the UTC time must stay in range.
+            var off = $"(dto_offset_ticks {recvTerm.Term})";
+            var clock = _knownClock.TryGetValue(recvTerm.Term, out var knownClock) ? knownClock : $"(+ (dto_utc_ticks {recvTerm.Term}) {off})";
+            var day = DayOfTicks(clock);
+            var newDay = LowerAddMonthsOrYears(day, _translator.IntTermForIndex(argValues[0]), method.Name, "DateTimeOffset", inv.Syntax, loc, gamma);
+            var newClock = TicksOf(newDay, TimeOfDayOfTicks(clock));
+            var newUtc = $"(- {newClock} {off})";
+            EmitDateTimeRangeObligation(newUtc, $"DateTimeOffset.{method.Name} UTC time out of range in '{inv.Syntax}'", loc, gamma);
+            return new SmtTypedTerm(RecordClock($"(mk-VerDateTimeOffset {newUtc} {off})", newClock), method.ReturnType);
+        }
+        if (recvTerm is not null && method.Name == "ToOffset" && argValues.Count == 1 && CalendarArithmetic.Classify(method.Parameters[0].Type) == CalendarTypeKind.TimeSpan)
+        {
+            // new DateTimeOffset((UtcDateTime + offset).Ticks, offset): the clock time must be a DateTime, and the offset valid.
+            var utc = $"(dto_utc_ticks {recvTerm.Term})";
+            var offset = argValues[0].Term;
+            EmitDateTimeRangeObligation($"(+ {utc} {offset})", $"DateTimeOffset.ToOffset clock time out of range in '{inv.Syntax}'", loc, gamma);
+            EmitOffsetObligations(offset, "DateTimeOffset.ToOffset", inv.Syntax, loc, gamma);
+            return new SmtTypedTerm($"(mk-VerDateTimeOffset {utc} {offset})", method.ReturnType);
+        }
+        if (recvTerm is not null)
+        {
+            return TryLowerDateTimeOffsetInstanceInvocation(inv, recvTerm, argValues, gamma, env, emitObligations, inlineDepth);
+        }
+
+        return null;
+    }
+
+    /// <summary><c>ToUnixTimeSeconds</c>, <c>ToUnixTimeMilliseconds</c>, the tick arithmetic and <c>Subtract</c> of a <c>DateTimeOffset</c>.</summary>
+    private SmtTypedTerm? TryLowerDateTimeOffsetInstanceInvocation(
+        IInvocationOperation inv,
+        SmtTypedTerm recvTerm,
+        IReadOnlyList<SmtTypedTerm> argValues,
+        string gamma,
+        BlockEnv env,
+        bool emitObligations,
+        int inlineDepth)
+    {
+        var method = inv.TargetMethod;
+        var loc = inv.Syntax.GetLocation();
+        var longType = _compilation.GetSpecialType(SpecialType.System_Int64);
+        if (method.Name == "ToUnixTimeSeconds" && argValues.Count == 0)
+        {
+            var secs = $"(- (div (dto_utc_ticks {recvTerm.Term}) {CalendarArithmetic.TicksPerSecond}) {CalendarArithmetic.UnixEpochSeconds})";
+            return _translator.ConvertTo(new SmtTypedTerm(secs, longType), longType);
+        }
+        if (method.Name == "ToUnixTimeMilliseconds" && argValues.Count == 0)
+        {
+            var ms = $"(- (div (dto_utc_ticks {recvTerm.Term}) {CalendarArithmetic.TicksPerMillisecond}) {CalendarArithmetic.UnixEpochMilliseconds})";
+            return _translator.ConvertTo(new SmtTypedTerm(ms, longType), longType);
+        }
+        if (argValues.Count == 1)
+        {
+            string? deltaTicks = TryTickDelta(inv, method, argValues, gamma, env, emitObligations, inlineDepth);
+
+            if (deltaTicks is not null)
+            {
+                var newUtc = $"(+ (dto_utc_ticks {recvTerm.Term}) {deltaTicks})";
+                var off = $"(dto_offset_ticks {recvTerm.Term})";
+                EmitDateTimeRangeObligation(newUtc, $"DateTimeOffset.{method.Name} UTC ticks out of range in '{inv.Syntax}'", loc, gamma);
+                EmitDateTimeRangeObligation($"(+ {newUtc} {off})", $"DateTimeOffset.{method.Name} local ticks out of range in '{inv.Syntax}'", loc, gamma);
+                return new SmtTypedTerm($"(mk-VerDateTimeOffset {newUtc} {off})", method.ReturnType);
+            }
+
+            if (method.Name == "Subtract" && CalendarArithmetic.Classify(argValues[0].Type) == CalendarTypeKind.DateTimeOffset)
+            {
+                return new SmtTypedTerm($"(- (dto_utc_ticks {recvTerm.Term}) (dto_utc_ticks {argValues[0].Term}))", method.ReturnType);
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The members of <c>TimeSpan</c>, held as its ticks: the <c>From*</c> factories, then the instance members.</summary>
+    private SmtTypedTerm? TryLowerTimeSpanInvocation(
+        IInvocationOperation inv,
+        SmtTypedTerm? recvTerm,
+        IReadOnlyList<SmtTypedTerm> argValues,
+        string gamma,
+        BlockEnv env,
+        bool emitObligations,
+        int inlineDepth)
+    {
+        var method = inv.TargetMethod;
+        var loc = inv.Syntax.GetLocation();
+        if (method.IsStatic && OnlyFirstArgumentGiven(inv))
+        {
+            string? ticksTerm = method.Name switch
+            {
+                "FromTicks" => _translator.IntTermForIndex(argValues[0]),
+                "FromMicroseconds" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerMicrosecond, TimeSpanFrom, gamma, env, emitObligations, inlineDepth),
+                "FromDays" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerDay, TimeSpanFrom, gamma, env, emitObligations, inlineDepth),
+                "FromHours" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerHour, TimeSpanFrom, gamma, env, emitObligations, inlineDepth),
+                "FromMinutes" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerMinute, TimeSpanFrom, gamma, env, emitObligations, inlineDepth),
+                "FromSeconds" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerSecond, TimeSpanFrom, gamma, env, emitObligations, inlineDepth),
+                "FromMilliseconds" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerMillisecond, TimeSpanFrom, gamma, env, emitObligations, inlineDepth),
+                _ => null
+            };
+
+            if (ticksTerm is not null)
+            {
+                EmitTimeSpanRangeObligation(ticksTerm, $"TimeSpan.{method.Name} overflow in '{inv.Syntax}'", loc, gamma);
+                return new SmtTypedTerm(ticksTerm, method.ReturnType);
+            }
+        }
+
+        if (method.IsStatic && method.Name is "FromDays" or "FromHours" or "FromMinutes" or "FromSeconds" or "FromMilliseconds" &&
+            method.Parameters.Length >= 2 && method.Parameters.All(p => p.Type.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64))
+        {
+            return LowerMultiPartTimeSpan(inv, method, argValues, loc, gamma);
+        }
+
+        if (recvTerm is not null)
+        {
+            return TryLowerTimeSpanInstanceInvocation(inv, recvTerm, argValues, gamma);
+        }
+
+        return null;
+    }
+
+    /// <summary><c>Multiply</c>, <c>Divide</c>, <c>Add</c>, <c>Subtract</c>, <c>Negate</c> and <c>Duration</c> of a <c>TimeSpan</c>.</summary>
+    private SmtTypedTerm? TryLowerTimeSpanInstanceInvocation(
+        IInvocationOperation inv,
+        SmtTypedTerm recvTerm,
+        IReadOnlyList<SmtTypedTerm> argValues,
+        string gamma)
+    {
+        var method = inv.TargetMethod;
+        var loc = inv.Syntax.GetLocation();
+        if (method.Name is "Multiply" or "Divide" && argValues.Count == 1 && IsDoubleTerm(argValues[0]))
+        {
+            return LowerTimeSpanScale(recvTerm.Term, argValues[0].Term, method.Name == "Divide", method.ReturnType, gamma, loc);
+        }
+        if (method.Name == "Divide" && argValues.Count == 1 && CalendarArithmetic.Classify(argValues[0].Type) == CalendarTypeKind.TimeSpan)
+        {
+            return LowerTimeSpanQuotient(recvTerm.Term, argValues[0].Term, method.ReturnType);
+        }
+        if (method.Name == "Add" && argValues.Count == 1)
+        {
+            var sum = $"(+ {recvTerm.Term} {argValues[0].Term})";
+            EmitTimeSpanRangeObligation(sum, $"TimeSpan.Add overflow in '{inv.Syntax}'", loc, gamma);
+            return new SmtTypedTerm(sum, method.ReturnType);
+        }
+        if (method.Name == "Subtract" && argValues.Count == 1)
+        {
+            var diff = $"(- {recvTerm.Term} {argValues[0].Term})";
+            EmitTimeSpanRangeObligation(diff, $"TimeSpan.Subtract overflow in '{inv.Syntax}'", loc, gamma);
+            return new SmtTypedTerm(diff, method.ReturnType);
+        }
+        if (method.Name == "Negate" && argValues.Count == 0)
+        {
+            EmitSafetyObligation("Overflow", $"TimeSpan.Negate overflow on TimeSpan.MinValue in '{inv.Syntax}'", loc, gamma,
+                $"(not (= {recvTerm.Term} {CalendarArithmetic.FormatLongInt(CalendarArithmetic.TimeSpanMinTicks)}))");
+            return new SmtTypedTerm($"(- {recvTerm.Term})", method.ReturnType);
+        }
+        if (method.Name == "Duration" && argValues.Count == 0)
+        {
+            EmitSafetyObligation("Overflow", $"TimeSpan.Duration overflow on TimeSpan.MinValue in '{inv.Syntax}'", loc, gamma,
+                $"(not (= {recvTerm.Term} {CalendarArithmetic.FormatLongInt(CalendarArithmetic.TimeSpanMinTicks)}))");
+            return new SmtTypedTerm($"(ite (< {recvTerm.Term} 0) (- {recvTerm.Term}) {recvTerm.Term})", method.ReturnType);
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The tick count of the delta that <c>AddDays</c>...<c>AddMilliseconds</c>, <c>AddTicks</c>, <c>Add(TimeSpan)</c> or
+    /// <c>Subtract(TimeSpan)</c> adds to a <c>DateTime</c> or a <c>DateTimeOffset</c>, or null when the method is none of these.
+    /// The caller has checked that there is one argument.
+    /// </summary>
+    private string? TryTickDelta(
+        IInvocationOperation inv,
+        IMethodSymbol method,
+        IReadOnlyList<SmtTypedTerm> argValues,
+        string gamma,
+        BlockEnv env,
+        bool emitObligations,
+        int inlineDepth)
+    {
+        return method.Name switch
+        {
+            "AddDays" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerDay, DateTimeAdd, gamma, env, emitObligations, inlineDepth),
+            "AddHours" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerHour, DateTimeAdd, gamma, env, emitObligations, inlineDepth),
+            "AddMinutes" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerMinute, DateTimeAdd, gamma, env, emitObligations, inlineDepth),
+            "AddSeconds" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerSecond, DateTimeAdd, gamma, env, emitObligations, inlineDepth),
+            "AddMilliseconds" => LowerExactTickDelta(GetOrderedArgOp(inv, 0), CalendarArithmetic.TicksPerMillisecond, DateTimeAdd, gamma, env, emitObligations, inlineDepth),
+            "AddTicks" => _translator.IntTermForIndex(argValues[0]),
+            "Add" when CalendarArithmetic.Classify(argValues[0].Type) == CalendarTypeKind.TimeSpan => argValues[0].Term,
+            "Subtract" when CalendarArithmetic.Classify(argValues[0].Type) == CalendarTypeKind.TimeSpan => $"(- {argValues[0].Term})",
+            _ => null
+        };
     }
 
     private static bool IsInt32Parameter(IMethodSymbol method, int ordinal) =>
