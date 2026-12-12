@@ -137,7 +137,7 @@ public sealed class SpecQualityAnalyzer : DiagnosticAnalyzer
                 }
 
                 // VER302: missing or blank `because` on [Verifiable] Spec.Requires/RequiresWhen/Ensures/EnsuresWhen
-                if (scope == VerificationScope.Verifiable)
+                if (VerifiableSymbolHelpers.IsProved(owner))
                 {
                     var becauseArg = FindArgumentByOrdinal(inv, becauseOrdinal);
                     if (IsMissingOrBlankBecause(becauseArg))

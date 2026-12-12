@@ -151,7 +151,8 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private void LowerFinallyOperation(IOperation op, string gamma, BlockEnv env)
     {
-        if (op is not IInvocationOperation { TargetMethod.Name: "Dispose", Arguments.Length: 0, Instance: { } instance } dispose)
+        if (op is not IInvocationOperation { TargetMethod.Name: "Dispose", Instance: { } instance } dispose ||
+            (dispose.Arguments.Length > 0 && !dispose.IsImplicit))
         {
             LowerOperation(op, gamma, env);
             return;
@@ -170,6 +171,14 @@ internal sealed partial class CfgSsaLowerer
             target = resourceType.FindImplementationForInterfaceMember(target) as IMethodSymbol ?? target;
         }
 
+        if (dispose.Arguments.Length > 0)
+        {
+            // A pattern Dispose with (optional) parameters, as a ref struct may have: the call below passes none, so it would be
+            // checked against the wrong signature. Refused, not modelled.
+            throw new ContractLoweringException(
+                $"The call of '{target.ContainingType?.Name}.Dispose' that the `using` makes on the way out cannot be verified: a Dispose with parameters is not modelled.");
+        }
+
         var shown = $"{resourceType?.Name ?? target.ContainingType?.Name}.Dispose()";
         if (resourceType is null || !(resourceType.IsValueType || resourceType.IsSealed) ||
             target.ContainingType?.TypeKind == TypeKind.Interface)
@@ -179,7 +188,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         if (target.DeclaringSyntaxReferences.Length == 0 ||
-            (VerifiableSymbolHelpers.GetScope(target) == VerificationScope.None &&
+            (!VerifiableSymbolHelpers.IsProved(target) &&
              !VerifiableSymbolHelpers.HasAttribute(target, VerifiableSymbolHelpers.PureAxiomAttr)))
         {
             throw new ContractLoweringException(

@@ -417,7 +417,7 @@ internal static class ClauseCatalog
 
     private static bool IsCheckedScope(string kind, ISymbol symbol) =>
         kind is "typeAlias" or "refined" or "definition" or "valueTable" ||
-        VerifiableSymbolHelpers.GetScope(symbol) == VerificationScope.Verifiable;
+        VerifiableSymbolHelpers.IsProved(symbol);
 
     private static string SortKey(ClauseConstruct c)
     {
@@ -463,7 +463,7 @@ internal static class ClauseCatalog
     // generators extend still has its own attributes in the author's file.
     private static bool NeedsClause(ISymbol symbol, Location where)
     {
-        if (VerifiableSymbolHelpers.GetScope(symbol) != VerificationScope.Verifiable ||
+        if (!VerifiableSymbolHelpers.IsProved(symbol) ||
             VerifiableSymbolHelpers.IsSynthesizedRecordMember(symbol))
         {
             return false;

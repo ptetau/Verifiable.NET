@@ -690,7 +690,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         // A verified member does not take an [AllowNull] parameter as not null (EmitParameterAssumptions), so it may be given null.
-        if (AllowsNull(parameter) && VerifiableSymbolHelpers.GetScope(member) == VerificationScope.Verifiable)
+        if (AllowsNull(parameter) && VerifiableSymbolHelpers.IsProved(member))
         {
             return null;
         }
