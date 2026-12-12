@@ -328,9 +328,12 @@ internal sealed partial class CfgSsaLowerer
 
             case ("Index", "GetOffset") when site.Receiver is { } recv && site.Arguments.Count == 1:
             {
-                // value, or length - value for an index from the end: no overflow, as both are non-negative.
+                // The value, or for an index from the end the CLR's unchecked _value + length + 1. length is any int (negative too), and _value is
+                // in int.MinValue..-1 there, so the sum is in -2^32..2^31-1 and wraps to 32 bits when it is below int.MinValue. In [CheckedArithmetic]
+                // IntFromInt's int2bv wraps it as well (the BCL itself is unchecked).
                 var length = _translator.IntTermForIndex(ShareTerm("length", site.Arguments[0]));
-                result = IntFromInt($"(ite (< {recv.Term} 0) (+ {length} {recv.Term} 1) {recv.Term})");
+                var fromEnd = $"(+ {length} {recv.Term} 1)";
+                result = IntFromInt($"(ite (< {recv.Term} 0) (ite (< {fromEnd} (- 2147483648)) (+ {fromEnd} 4294967296) {fromEnd}) {recv.Term})");
                 return true;
             }
 
