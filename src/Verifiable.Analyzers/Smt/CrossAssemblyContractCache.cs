@@ -555,6 +555,71 @@ internal sealed class CrossAssemblyContractCache
 
     private AssemblyContracts BuildAssemblyContracts(IAssemblySymbol assembly)
     {
+        var metadata = ReadContractMetadata(assembly);
+        var reqSet = metadata.ReqSet;
+        var checkedMembers = metadata.CheckedMembers;
+
+        var members = new Dictionary<ISymbol, MemberContracts>(SymbolEqualityComparer.Default);
+        MemberContracts For(ISymbol member)
+        {
+            if (!members.TryGetValue(member, out var mc))
+            {
+                mc = new MemberContracts();
+                members[member] = mc;
+            }
+            return mc;
+        }
+
+        ApplyAmbiguousIds(metadata.Ambiguous, assembly.Name, reqSet, For);
+
+        foreach (var (member, reason) in metadata.NotExportedEntries)
+        {
+            For(member).NotExported.Add(reason);
+        }
+
+        foreach (var (type, reason) in metadata.RulesNotExported)
+        {
+            For(type).RulesNotExported.Add(reason);
+        }
+
+        foreach (var (property, reason) in metadata.ValuesNotExported)
+        {
+            For(property).ValueNotExported.Add(reason);
+        }
+
+        ApplyTypeMarkers(metadata.TypeMarkers, For);
+
+        // The build ran the Verifiable analyzers at full strength, so its Checked entries mean what they say (#250):
+        // only when it checked by this Verifiable's rules (the same format), since what "checked" covers changes, and
+        // when it carries no other CheckedBuild entry (VerifiedBuildGenerator writes a withheld one when it is not).
+        ClearCheckedMembersUnlessTrusted(checkedMembers, metadata.CheckedBuild, metadata.CheckedBuildDistrusted);
+
+        AssemblyContracts Result() => HoldsNothing(members, checkedMembers)
+            ? AssemblyContracts.Empty
+            : new AssemblyContracts(members, metadata.BodySet, reqSet, checkedMembers);
+
+        var loadedRequires = LoadStubs(metadata.RawEntries, assembly.Name, For);
+        FailUnloadedRequires(metadata.RawEntries, loadedRequires, For);
+        return Result();
+    }
+
+    /// <summary>What an assembly's <c>VerifiableContractMetadata</c> entries say, sorted by what is done with each.</summary>
+    private sealed record ContractMetadata(
+        List<(ISymbol Member, string Kind, string Expression, string? Description, string? Field, string? Arithmetic)> RawEntries,
+        List<(ISymbol Type, string Kind, List<string> Fields)> TypeMarkers,
+        HashSet<ISymbol> BodySet,
+        HashSet<ISymbol> ReqSet,
+        List<(ISymbol Member, string Reason)> NotExportedEntries,
+        List<(ISymbol Type, string Reason)> RulesNotExported,
+        List<(ISymbol Property, string Reason)> ValuesNotExported,
+        List<(string Id, List<ISymbol> Members)> Ambiguous,
+        HashSet<ISymbol> CheckedMembers,
+        bool CheckedBuild,
+        bool CheckedBuildDistrusted);
+
+    /// <summary>Reads the contract metadata of <paramref name="assembly"/>: the entries to load, and the members it names that cannot be trusted.</summary>
+    private static ContractMetadata ReadContractMetadata(IAssemblySymbol assembly)
+    {
         var rawEntries = new List<(ISymbol Member, string Kind, string Expression, string? Description, string? Field, string? Arithmetic)>();
         var typeMarkers = new List<(ISymbol Type, string Kind, List<string> Fields)>();
         var bodySet = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
@@ -697,24 +762,24 @@ internal sealed class CrossAssemblyContractCache
             }
         }
 
-        var members = new Dictionary<ISymbol, MemberContracts>(SymbolEqualityComparer.Default);
-        MemberContracts For(ISymbol member)
-        {
-            if (!members.TryGetValue(member, out var mc))
-            {
-                mc = new MemberContracts();
-                members[member] = mc;
-            }
-            return mc;
-        }
+        return new ContractMetadata(rawEntries, typeMarkers, bodySet, reqSet, notExportedEntries, rulesNotExported,
+            valuesNotExported, ambiguous, checkedMembers, checkedBuild, checkedBuildDistrusted);
+    }
 
+    /// <summary>Fails closed each member that shares a documentation ID with another member of its assembly.</summary>
+    private static void ApplyAmbiguousIds(
+        List<(string Id, List<ISymbol> Members)> ambiguous,
+        string assemblyName,
+        HashSet<ISymbol> reqSet,
+        Func<ISymbol, MemberContracts> forMember)
+    {
         foreach (var (id, candidates) in ambiguous)
         {
             var reason = $"its contract metadata names it by the documentation ID `{id}`, which {candidates.Count} members of " +
-                         $"'{assembly.Name}' share, so its contracts cannot be told apart from theirs";
+                         $"'{assemblyName}' share, so its contracts cannot be told apart from theirs";
             foreach (var member in candidates)
             {
-                var mc = For(member.OriginalDefinition);
+                var mc = forMember(member.OriginalDefinition);
                 switch (member)
                 {
                     case IMethodSymbol:
@@ -725,7 +790,7 @@ internal sealed class CrossAssemblyContractCache
                         mc.ValueNotExported.Add(reason);
                         foreach (var accessor in new[] { prop.GetMethod, prop.SetMethod })
                         {
-                            if (accessor is not null) For(accessor.OriginalDefinition).NotExported.Add(reason);
+                            if (accessor is not null) forMember(accessor.OriginalDefinition).NotExported.Add(reason);
                         }
                         break;
                     case INamedTypeSymbol:
@@ -734,52 +799,41 @@ internal sealed class CrossAssemblyContractCache
                 }
             }
         }
+    }
 
-        foreach (var (member, reason) in notExportedEntries)
+    /// <summary>
+    /// Every precondition read from the metadata must reach the prover. One whose expression does not compile
+    /// here (it names something this compilation cannot see) would otherwise be dropped without a word, and
+    /// callers proved against a weaker contract; it fails closed instead (#101).
+    /// </summary>
+    private static void FailUnloadedRequires(
+        List<(ISymbol Member, string Kind, string Expression, string? Description, string? Field, string? Arithmetic)> rawEntries,
+        HashSet<int> loadedRequires,
+        Func<ISymbol, MemberContracts> forMember)
+    {
+        for (var i = 0; i < rawEntries.Count; i++)
         {
-            For(member).NotExported.Add(reason);
-        }
-
-        foreach (var (type, reason) in rulesNotExported)
-        {
-            For(type).RulesNotExported.Add(reason);
-        }
-
-        foreach (var (property, reason) in valuesNotExported)
-        {
-            For(property).ValueNotExported.Add(reason);
-        }
-
-        ApplyTypeMarkers(typeMarkers, For);
-
-        // Every precondition read from the metadata must reach the prover. One whose expression does not compile
-        // here (it names something this compilation cannot see) would otherwise be dropped without a word, and
-        // callers proved against a weaker contract; it fails closed instead (#101).
-        var loadedRequires = new HashSet<int>();
-        void FailUnloadedRequires()
-        {
-            for (var i = 0; i < rawEntries.Count; i++)
+            var (member, kind, expr, _, _, _) = rawEntries[i];
+            if (kind == "Requires" && !loadedRequires.Contains(i))
             {
-                var (member, kind, expr, _, _, _) = rawEntries[i];
-                if (kind == "Requires" && !loadedRequires.Contains(i))
-                {
-                    For(member).NotExported.Add($"its exported precondition `{expr}` cannot be read in this compilation");
-                }
+                forMember(member).NotExported.Add($"its exported precondition `{expr}` cannot be read in this compilation");
             }
         }
+    }
 
-        // The build ran the Verifiable analyzers at full strength, so its Checked entries mean what they say (#250):
-        // only when it checked by this Verifiable's rules (the same format), since what "checked" covers changes, and
-        // when it carries no other CheckedBuild entry (VerifiedBuildGenerator writes a withheld one when it is not).
-        ClearCheckedMembersUnlessTrusted(checkedMembers, checkedBuild, checkedBuildDistrusted);
-
-        AssemblyContracts Result() => HoldsNothing(members, checkedMembers)
-            ? AssemblyContracts.Empty
-            : new AssemblyContracts(members, bodySet, reqSet, checkedMembers);
-
+    /// <summary>
+    /// Writes each entry as a stub method, parses the stubs as one tree in this compilation and binds each into its
+    /// member's contracts; the indices of the <c>Requires</c> entries that loaded (none when no stub could be written or parsed).
+    /// </summary>
+    private HashSet<int> LoadStubs(
+        List<(ISymbol Member, string Kind, string Expression, string? Description, string? Field, string? Arithmetic)> rawEntries,
+        string assemblyName,
+        Func<ISymbol, MemberContracts> forMember)
+    {
+        var loadedRequires = new HashSet<int>();
         if (rawEntries.Count == 0)
         {
-            return Result();
+            return loadedRequires;
         }
 
         var stubPlan = new List<(int Index, string StubName, ISymbol Member, string Kind, string Expression, string? Description, string? Field)>();
@@ -787,7 +841,7 @@ internal sealed class CrossAssemblyContractCache
         sb.AppendLine("#nullable enable");
         sb.AppendLine("#pragma warning disable");
         sb.Append("internal static class __VerifiableCrossAssemblyStubs_")
-            .Append(SmtTypeSystem.SanitizeName(assembly.Name))
+            .Append(SmtTypeSystem.SanitizeName(assemblyName))
             .AppendLine();
         sb.AppendLine("{");
 
@@ -825,8 +879,7 @@ internal sealed class CrossAssemblyContractCache
 
         if (stubPlan.Count == 0)
         {
-            FailUnloadedRequires();
-            return Result();
+            return loadedRequires;
         }
 
         var parseOptions = (_compilation.SyntaxTrees.FirstOrDefault()?.Options as CSharpParseOptions)
@@ -834,17 +887,27 @@ internal sealed class CrossAssemblyContractCache
         var stubTree = CSharpSyntaxTree.ParseText(
             sb.ToString(),
             parseOptions,
-            path: $"__VerifiableCrossAssemblyStubs_{SmtTypeSystem.SanitizeName(assembly.Name)}.g.cs");
+            path: $"__VerifiableCrossAssemblyStubs_{SmtTypeSystem.SanitizeName(assemblyName)}.g.cs");
 
         if (stubTree.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error))
         {
-            FailUnloadedRequires();
-            return Result();
+            return loadedRequires;
         }
 
         StubModes.Add(stubTree, wrappingStubs);
         var stubCompilation = _compilation.AddSyntaxTrees(stubTree);
         var stubModel = stubCompilation.GetSemanticModel(stubTree);
+        return BindStubs(stubTree, stubModel, stubPlan, forMember);
+    }
+
+    /// <summary>Binds each planned stub of <paramref name="stubTree"/> into its member's contracts; the indices of the <c>Requires</c> entries that loaded.</summary>
+    private static HashSet<int> BindStubs(
+        SyntaxTree stubTree,
+        SemanticModel stubModel,
+        List<(int Index, string StubName, ISymbol Member, string Kind, string Expression, string? Description, string? Field)> stubPlan,
+        Func<ISymbol, MemberContracts> forMember)
+    {
+        var loadedRequires = new HashSet<int>();
         var methodDecls = stubTree.GetRoot()
             .DescendantNodes()
             .OfType<MethodDeclarationSyntax>()
@@ -878,7 +941,7 @@ internal sealed class CrossAssemblyContractCache
                 continue;
             }
 
-            var mc = For(member);
+            var mc = forMember(member);
             var entry = new StubEntry(retValue, stubMethod, expr, desc);
             if (stubMethod.IsGenericMethod)
             {
@@ -904,8 +967,7 @@ internal sealed class CrossAssemblyContractCache
             }
         }
 
-        FailUnloadedRequires();
-        return Result();
+        return loadedRequires;
     }
 
     /// <summary>For each tree of contract stubs: the stubs whose arithmetic may wrap (the library's [UncheckedArithmetic] code).</summary>
