@@ -70,6 +70,9 @@ internal static class TvSpanGenerators
             (Char(2).Select(e => new SpanProgram("char", e)), 2),
             (Str(2).Select(e => new SpanProgram("string", e)), 2));
 
+    /// <summary>A length argument at the edges of an int: GetOffset of an index from the end wraps when it is negative (#314).</summary>
+    private static IGen<string> LengthEdge() => Gen.Element(new[] { "int.MinValue", "(int.MinValue + 1)", "-2", "-1", "0", "int.MaxValue", "i", "j" });
+
     private static IGen<string> IntLeaf() => Gen.Element(new[] { "i", "j", "0", "1", "2", "-1", "3" });
 
     /// <summary>An Index: an int (a start), <c>^k</c>, an Index value, or one from a member.</summary>
@@ -174,6 +177,7 @@ internal static class TvSpanGenerators
             (from k in IntLeaf() select $"((^({k})).IsFromEnd ? 1 : 0)", 1),
             (from k in IntLeaf() from n in IntLeaf() select $"(^({k})).GetOffset({n})", 2),
             (from k in IntLeaf() from n in IntLeaf() select $"Index.FromStart({k}).GetOffset({n})", 1),
+            (from k in IntLeaf() from n in LengthEdge() select $"(^({k})).GetOffset({n})", 3),
             (from r in Range() select $"({r}).Start.Value", 1),
             (from r in Range() from n in IntLeaf() select $"({r}).End.GetOffset({n})", 1),
             (from x in IndexValue() from y in IndexValue() select $"(({x}).Equals({y}) ? 1 : 0)", 1));
