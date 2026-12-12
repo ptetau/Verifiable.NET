@@ -90,8 +90,9 @@ The cap is per Z3 process. Up to four Z3 processes (at most one per CPU core) ru
 
 **Second tries.** A query Z3 leaves undecided is tried again on a fresh solver, each time with half the budget (at least 1,000,000 steps, or 500 ms):
 
-1. with Z3's int-blasting bit-vector solver, when the query converts between integers and bit-vectors (for example a collection size under `[CheckedArithmetic]`);
-2. with a preprocessing tactic.
+1. with a tactic that turns floating-point terms into bits up front (as Z3 does by itself for a query with no integers), when the query has `double`, `float` or `Half` values;
+2. with Z3's int-blasting bit-vector solver, when the query converts between integers and bit-vectors (for example a collection size under `[CheckedArithmetic]`);
+3. with a preprocessing tactic.
 
 The budget is part of the cache key. Changing it re-runs the proofs.
 

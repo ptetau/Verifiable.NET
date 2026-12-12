@@ -1191,11 +1191,16 @@ internal sealed partial class CfgSsaLowerer
         return new SmtTypedTerm($"(* {total} {CalendarArithmetic.TicksPerMicrosecond})", method.ReturnType);
     }
 
-    /// <summary><c>t1 / t2</c> and <c>t1.Divide(t2)</c> of two TimeSpans: <c>t1.Ticks / (double)t2.Ticks</c>, a double (a zero divisor gives infinity or NaN).</summary>
+    /// <summary>
+    /// <c>t1 / t2</c> and <c>t1.Divide(t2)</c> of two TimeSpans: <c>t1.Ticks / (double)t2.Ticks</c>, a double (a zero divisor gives
+    /// infinity or NaN). Each tick count becomes a double through its 64-bit vector, as in <see cref="LowerTimeSpanScale"/>.
+    /// </summary>
     private SmtTypedTerm LowerTimeSpanQuotient(string dividend, string divisor, ITypeSymbol resultType)
     {
         var toDouble = SmtFloat.ToFp(SmtFloat.Double);
-        return new SmtTypedTerm($"(fp.div {SmtFloat.Rne} ({toDouble} {SmtFloat.Rne} (to_real {dividend})) ({toDouble} {SmtFloat.Rne} (to_real {divisor})))", resultType);
+        var top = ToBitVec(dividend, 64, long.MinValue, long.MaxValue);
+        var bottom = ToBitVec(divisor, 64, long.MinValue, long.MaxValue);
+        return new SmtTypedTerm($"(fp.div {SmtFloat.Rne} ({toDouble} {SmtFloat.Rne} {top}) ({toDouble} {SmtFloat.Rne} {bottom}))", resultType);
     }
 
     private bool TryLowerCalendarBinaryOperator(
@@ -1323,19 +1328,32 @@ internal sealed partial class CfgSsaLowerer
     /// throws <c>ArgumentException</c> when the factor is NaN, and <c>OverflowException</c> when the rounded value is NaN or
     /// outside the range of a long (2^63 itself passes and gives <c>TimeSpan.MaxValue</c>). Both are obligations; the result is
     /// the rounded value as ticks.
+    /// <para>
+    /// The encoding avoids the Int to floating-point bridges Z3 handles worst (#311). The tick count reaches the double through
+    /// the 64-bit vector of the long (<c>ToBitVec</c>, as every <c>(double)long</c> conversion does), and the rounded result
+    /// comes back through <c>fp.to_sbv</c> (as every double to long conversion does) rather than <c>to_int (fp.to_real ...)</c>.
+    /// No <c>fp.roundToIntegral</c> is needed. Let <c>p</c> be the unrounded double product (or quotient) and
+    /// <c>L = 2^63</c>. Every double of magnitude 2^53 or more is an integer, so rounding to an integer is monotone,
+    /// leaves <c>L</c> and every double above it unchanged, and maps <c>p</c> to <c>L</c> only when <c>p</c> is <c>L</c>:
+    /// <c>round(p) &lt;= L</c> exactly when <c>p &lt;= L</c> (both false for NaN), <c>round(p) &gt;= -L</c> exactly when
+    /// <c>p &gt;= -L</c>, and <c>round(p) = L</c> exactly when <c>p = L</c>. Below <c>L</c>, <c>fp.to_sbv</c> with
+    /// <c>RNE</c> rounds the same way <c>Math.Round</c> does (to nearest, ties to even) and is exact on the range of a long.
+    /// Where the range obligation fails the value is unspecified, which only matters on a path that is already reported.
+    /// </para>
     /// </summary>
     private SmtTypedTerm LowerTimeSpanScale(string ticks, string factor, bool divide, ITypeSymbol resultType, string gamma, Location loc)
     {
         const string sort = SmtFloat.Double;
-        var asDouble = $"({SmtFloat.ToFp(sort)} {SmtFloat.Rne} (to_real {ticks}))";
-        var rounded = $"(fp.roundToIntegral {SmtFloat.Rne} ({(divide ? "fp.div" : "fp.mul")} {SmtFloat.Rne} {asDouble} {factor}))";
+        var asDouble = $"({SmtFloat.ToFp(sort)} {SmtFloat.Rne} {ToBitVec(ticks, 64, long.MinValue, long.MaxValue)})";
+        var scaled = $"({(divide ? "fp.div" : "fp.mul")} {SmtFloat.Rne} {asDouble} {factor})";
         var limit = SmtFloat.ExactIntegerLiteral(BigInteger.One << 63, sort)!;
         EmitSafetyObligation("Precondition", $"TimeSpan {(divide ? "division" : "multiplication")} by NaN throws ArgumentException", loc, gamma,
             $"(not (fp.isNaN {factor}))");
         EmitSafetyObligation("Overflow", $"TimeSpan {(divide ? "division" : "multiplication")} result outside the TimeSpan range throws OverflowException", loc, gamma,
-            $"(or (fp.isNaN {factor}) (and (not (fp.isNaN {rounded})) (fp.leq {rounded} {limit}) (fp.geq {rounded} (fp.neg {limit}))))");
+            $"(or (fp.isNaN {factor}) (and (fp.leq {scaled} {limit}) (fp.geq {scaled} (fp.neg {limit}))))");
+        var rounded = FromBitVec($"((_ fp.to_sbv 64) {SmtFloat.Rne} {scaled})", 64, signed: true);
         return new SmtTypedTerm(
-            $"(ite (fp.eq {rounded} {limit}) {CalendarArithmetic.FormatLongInt(CalendarArithmetic.TimeSpanMaxTicks)} (to_int (fp.to_real {rounded})))", resultType);
+            $"(ite (fp.eq {scaled} {limit}) {CalendarArithmetic.FormatLongInt(CalendarArithmetic.TimeSpanMaxTicks)} {rounded})", resultType);
     }
 
     /// <summary>How .NET turns a double count of units into ticks: <c>DateTime.AddX</c> and <c>TimeSpan.FromX</c> use different arithmetic.</summary>

@@ -105,14 +105,33 @@ internal static class Z3SolverRunner
     private const int RegexBackstopTimeoutMs = 60_000;
 
     /// <summary>
-    /// The second try for a query that plain <c>(check-sat)</c> left undecided (issue #160). Under a deterministic
-    /// <c>:rlimit</c>, the tactic runs under half the query's resource budget; under an explicit wall-clock timeout
-    /// (with <c>rlimit == 0</c>), it uses <c>try-for</c> with half the timeout and at least 500 ms.
+    /// A retry with a tactic. Under a deterministic <c>:rlimit</c>, the tactic runs under half the query's resource budget;
+    /// under an explicit wall-clock timeout (with <c>rlimit == 0</c>), it uses <c>try-for</c> with half the timeout and at
+    /// least 500 ms.
     /// </summary>
-    private static string RetryCheckSat(int timeoutMs, int rlimit) =>
+    private static string RetryCheckSat(string tactic, int timeoutMs, int rlimit) =>
         rlimit > 0
-            ? "(check-sat-using (then simplify solve-eqs smt))"
-            : $"(check-sat-using (try-for (then simplify solve-eqs smt) {RetryTimeoutMs(timeoutMs).ToString(System.Globalization.CultureInfo.InvariantCulture)}))";
+            ? $"(check-sat-using {tactic})"
+            : $"(check-sat-using (try-for {tactic} {RetryTimeoutMs(timeoutMs).ToString(System.Globalization.CultureInfo.InvariantCulture)}))";
+
+    /// <summary>The last try for a query that plain <c>(check-sat)</c> left undecided (issue #160).</summary>
+    private const string PreprocessTactic = "(then simplify solve-eqs smt)";
+
+    /// <summary>
+    /// The first retry for an undecided query with floating-point terms (#311). Z3 decides a query of floating-point and
+    /// bit-vector terms alone by turning it into bits up front, but once it has an Int or a Real too, plain
+    /// <c>(check-sat)</c> leaves the floating-point terms to its lazy theory solver, which often runs out of budget on a
+    /// multiplication or a division. This tactic does what the pure case does: <c>fpa2bv</c> rewrites floating-point terms
+    /// into bit-vectors and <c>bit-blast</c> into bits, then the SMT solver works on the rest. Each step keeps the formula
+    /// equisatisfiable (and maps a model back), so a definite answer means what it means for plain <c>(check-sat)</c>.
+    /// </summary>
+    private const string FloatBlastTactic = "(then simplify solve-eqs fpa2bv simplify bit-blast smt)";
+
+    /// <summary>Whether a script has floating-point terms, which the floating-point retry is for.</summary>
+    internal static bool UsesFloatingPoint(string scriptBody) =>
+        scriptBody.Contains("(fp.", StringComparison.Ordinal) || scriptBody.Contains("(_ to_fp", StringComparison.Ordinal) ||
+        scriptBody.Contains("Float64", StringComparison.Ordinal) || scriptBody.Contains("Float32", StringComparison.Ordinal) ||
+        scriptBody.Contains("Float16", StringComparison.Ordinal) || scriptBody.Contains("FloatingPoint", StringComparison.Ordinal);
 
     private static int RetryTimeoutMs(int timeoutMs) => Math.Max(500, timeoutMs / 2);
 
@@ -1326,72 +1345,55 @@ internal static class Z3SolverRunner
                 totalRlimit += stepCount;
             }
 
-            if (status == SmtStatus.Unknown && !produceUnsatCore && !_skipIntBlastRetry && MixesIntsAndBitVectors(scriptBody))
+            // Asks again, on a fresh script, with another strategy. A definite answer replaces the undecided one; another
+            // undecided answer adds its steps and keeps the first reason. False when the worker stalled.
+            bool TryAgain(string checkSat, int scriptTimeoutMs, int bvSolver)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                WriteScript(rlimit > 0 ? 0 : RetryTimeoutMs(timeoutMs), RetryRlimit(rlimit), bvSolver: 2);
-                _stdin.WriteLine("(check-sat)");
-                _stdin.WriteLine($"(echo \"{doneSentinel}\")");
-                _stdin.Flush();
-
-                var bvOutput = ReadUntilSentinel(doneSentinel, hardWaitMs, out var bvTimedOut, cancellationToken);
-                if (bvTimedOut)
-                {
-                    shouldRecycle = true;
-                    return Stalled(hash, hardWaitMs);
-                }
-
-                var bvStatus = ParseStatus(bvOutput, out var bvError);
-                if (collectStats || bvStatus == SmtStatus.Unknown)
-                {
-                    if (!TryReadDiagnostics(bvStatus == SmtStatus.Unknown, out var bvReason, out var bvSteps, out var bvDiagTimedOut))
-                    {
-                        shouldRecycle = true;
-                        return Stalled(hash, hardWaitMs);
-                    }
-                    totalRlimit += bvSteps;
-                    unknownReason ??= bvReason;
-                }
-                if (bvStatus == SmtStatus.Sat || bvStatus == SmtStatus.Unsat)
-                {
-                    status = bvStatus;
-                    errorLine = bvError;
-                    unknownReason = null;
-                }
-            }
-
-            if (status == SmtStatus.Unknown && !produceUnsatCore)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                WriteScript(scriptRlimit: RetryRlimit(rlimit));
-                _stdin.WriteLine(RetryCheckSat(timeoutMs, rlimit));
+                WriteScript(scriptTimeoutMs, RetryRlimit(rlimit), bvSolver);
+                _stdin.WriteLine(checkSat);
                 _stdin.WriteLine($"(echo \"{doneSentinel}\")");
                 _stdin.Flush();
 
                 var retryOutput = ReadUntilSentinel(doneSentinel, hardWaitMs, out var retryTimedOut, cancellationToken);
-                if (retryTimedOut)
-                {
-                    shouldRecycle = true;
-                    return Stalled(hash, hardWaitMs);
-                }
+                if (retryTimedOut) return false;
 
                 var retryStatus = ParseStatus(retryOutput, out var retryError);
                 if (collectStats || retryStatus == SmtStatus.Unknown)
                 {
-                    if (!TryReadDiagnostics(retryStatus == SmtStatus.Unknown, out var retryReason, out var retrySteps, out var retryDiagTimedOut))
-                    {
-                        shouldRecycle = true;
-                        return Stalled(hash, hardWaitMs);
-                    }
+                    if (!TryReadDiagnostics(retryStatus == SmtStatus.Unknown, out var retryReason, out var retrySteps, out _)) return false;
                     totalRlimit += retrySteps;
                     unknownReason ??= retryReason;
                 }
-                if (retryStatus == SmtStatus.Sat || retryStatus == SmtStatus.Unsat)
+
+                if (retryStatus is SmtStatus.Sat or SmtStatus.Unsat)
                 {
                     status = retryStatus;
                     errorLine = retryError;
                     unknownReason = null;
                 }
+
+                return true;
+            }
+
+            var retry = status == SmtStatus.Unknown && !produceUnsatCore;
+            if (retry && UsesFloatingPoint(scriptBody) && !TryAgain(RetryCheckSat(FloatBlastTactic, timeoutMs, rlimit), 0, bvSolver: 0))
+            {
+                shouldRecycle = true;
+                return Stalled(hash, hardWaitMs);
+            }
+
+            if (retry && status == SmtStatus.Unknown && !_skipIntBlastRetry && MixesIntsAndBitVectors(scriptBody) &&
+                !TryAgain("(check-sat)", rlimit > 0 ? 0 : RetryTimeoutMs(timeoutMs), bvSolver: 2))
+            {
+                shouldRecycle = true;
+                return Stalled(hash, hardWaitMs);
+            }
+
+            if (retry && status == SmtStatus.Unknown && !TryAgain(RetryCheckSat(PreprocessTactic, timeoutMs, rlimit), 0, bvSolver: 0))
+            {
+                shouldRecycle = true;
+                return Stalled(hash, hardWaitMs);
             }
 
             if (status == SmtStatus.Error)
