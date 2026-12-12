@@ -177,7 +177,9 @@ public class WithRecordClassTests
     public async Task With_OnAPropertyWithAHandWrittenAccessor_IsRefused(string record)
     {
         // `with` runs the property's accessor (#131): its write must not be dropped (keyed by a name with no field) or
-        // taken for a plain store of the value (a stored property whose `init` changes it).
+        // taken for a plain store of the value (a stored property whose `init` changes it). The record is [Verifiable]:
+        // an accessor that was not checked is refused before that (#316, HiddenCallTests).
+        record = "[Verifiable] " + record;
         var inCode = await AnalyzeSmtOnly($$"""
             using Verifiable.Contracts;
             namespace Sample;

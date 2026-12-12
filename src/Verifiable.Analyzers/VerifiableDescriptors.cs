@@ -626,6 +626,10 @@ internal static class VerifiableDescriptors
                 $"`{subject}` is a `[Ghost]` member, so verified code may use it only inside a contract, or call it as a lemma.",
                 "A `[Ghost]` member exists for proofs. A lemma call is removed from the compiled code, so it costs nothing and cannot fail at run time; any other call would run proof-only code.",
                 "Use it inside `Spec.Requires`, `Spec.Ensures` or `Spec.LoopInvariant`, or make it a lemma: a `static void` method of a `[Verifiable]` type marked `[Ghost, Conditional(\"VERIFIABLE_SPEC\")]`, whose fact is its `Spec.Ensures`."),
+            "VER006_HiddenCall" => (
+                $"`{subject}` runs here though no call to it is written: {detail ?? "the compiler calls it"}.",
+                "The compiler adds calls the source does not show: the `Dispose()` of a `using`, the `ToString()` of a string concatenation, an `init` or `set` accessor, a constructor, the members a `foreach` calls, a `Deconstruct`. Each one runs code like a call written out, so a proof may rely on it only when that code was checked too (#250).",
+                "Make that code `[Verifiable]` (a `[VerifiableCandidate]` member is not proved yet), seal the type so the member that runs is known, or move this code to an `[Unverifiable]` shell."),
             "VER006_Delegate" => (
                 "Invoking an opaque delegate crosses out of the verified closed world.",
                 "Z3 cannot know what arbitrary side effects or return values an unanalyzed delegate might produce.",

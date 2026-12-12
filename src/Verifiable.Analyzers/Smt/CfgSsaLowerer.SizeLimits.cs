@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -214,6 +216,14 @@ internal sealed partial class CfgSsaLowerer
             _ => ((IOperation?)null, (IOperation?)null),
         };
         var formattedOp = leftIsText ? rightOp : leftOp;
+        // A ToString of the program is called where the operand is lowered (LowerConcatenatedOperand); one that reaches here
+        // without that call is refused rather than left unchecked (#316).
+        if (formattedOp is not null && !_formattedByCheckedCall.Contains(formattedOp) && ExecutedCalls.FormattedType(formattedOp) is { } formattedType &&
+            (ExecutedCalls.FindToString(formattedType) is not { } formattedToString || !IsFrameworkMethod(formattedToString)))
+        {
+            throw new ContractLoweringException(
+                $"The string concatenation '{syntax}' formats a '{formattedType.ToDisplayString()}' with a ToString() that is not .NET's, which is not followed here.");
+        }
         var textLength = textOperand.Type.SpecialType == SpecialType.System_String ? $"(str.len {TextOrEmptyIfNull(textOperand.Term)})" : "0";
         var formattedLength = FormattableString.Invariant($"ssa_{++_ssaCounter}_fmtlen");
         _decls.Add($"(declare-const {formattedLength} Int)");
@@ -237,6 +247,70 @@ internal sealed partial class CfgSsaLowerer
 
         return strSsa;
     }
+
+    /// <summary>
+    /// An operand of <paramref name="concatenation"/> as lowered: when it is a string concatenation (<c>"a" + x</c>,
+    /// <c>s += x</c>) and C# formats the operand with a <c>ToString()</c> that is not .NET's, that call is made here like a
+    /// written one (#316): its code must be checked, its <c>Spec.Requires</c> hold, its receiver keep its type's rules, and a
+    /// cycle through it needs a measure (<see cref="LowerHelperCallOnce"/>). It is not called for a null object, which is
+    /// formatted as "". The text it returns is modelled as any other formatted text (<see cref="LowerStringConcatenation"/>:
+    /// a string of any length), so the operand stays the value itself. A <c>ToString</c> chosen at run
+    /// time (a type that may have subclasses, an interface, a type parameter, <see langword="object"/>) is refused. A value
+    /// .NET formats (a number, a char, an enum) is lowered as it is, and its text bounded in <see cref="LowerStringConcatenation"/>.
+    /// </summary>
+    private SmtTypedTerm LowerConcatenatedOperand(IOperation concatenation, IOperation operand, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
+    {
+        if (!ExecutedCalls.ConcatenatedOperands(concatenation).Any() || ExecutedCalls.FormattedType(operand) is not { } formattedType)
+        {
+            return LowerExpression(operand, gamma, env, emitObligations, inlineDepth);
+        }
+
+        var toString = ExecutedCalls.FindToString(formattedType);
+        if (toString is not null && IsFrameworkMethod(toString))
+        {
+            return LowerExpression(operand, gamma, env, emitObligations, inlineDepth);
+        }
+
+        var shown = $"'{operand.Syntax}'";
+        if (toString is null)
+        {
+            throw new ContractLoweringException(
+                $"The string concatenation '{concatenation.Syntax}' formats {shown} with its ToString(), and which ToString runs is chosen at run time " +
+                $"('{formattedType.ToDisplayString()}' may be a subclass, an interface or a type parameter), so it cannot be checked. Seal the type, or format a value whose ToString is known.");
+        }
+
+        var formatted = operand;
+        while (formatted is IConversionOperation { IsImplicit: true } conv)
+        {
+            formatted = conv.Operand;
+        }
+
+        if (formatted.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T })
+        {
+            throw new ContractLoweringException(
+                $"The string concatenation '{concatenation.Syntax}' formats the nullable value {shown} with '{formattedType.Name}.ToString()' when it has one, which is not modelled. Format its Value after a null check.");
+        }
+
+        var receiver = LowerExpression(formatted, gamma, env, emitObligations, inlineDepth);
+        var loc = formatted.Syntax.GetLocation();
+        if (!receiver.Type.IsReferenceType)
+        {
+            LowerHelperCallOnce(toString, receiver, [], gamma, loc, emitObligations, inlineDepth);
+        }
+        else
+        {
+            // string.Concat formats a null object as "", without calling its ToString.
+            receiver = ShareTerm("fmt", receiver);
+            var isNull = $"(= {receiver.Term} {(_types.TryGetNullTerm(receiver.Type, out var nullTerm) ? nullTerm : GetOrDeclareNullRefTerm(receiver.Type))})";
+            LowerHelperCallOnce(toString, receiver, [], CombineAnd(gamma, $"(not {isNull})"), loc, emitObligations, inlineDepth);
+        }
+
+        _formattedByCheckedCall.Add(operand);
+        return receiver;
+    }
+
+    /// <summary>The operands of string concatenations whose ToString <see cref="LowerConcatenatedOperand"/> called.</summary>
+    private readonly HashSet<IOperation> _formattedByCheckedCall = [];
 
     /// <summary>
     /// The longest text the <c>ToString()</c> of the operand of a string concatenation can return, under the implicit conversions

@@ -617,14 +617,29 @@ internal static class CheckedCodeRules
         return None(out why);
     }
 
-    /// <summary>A record's <c>Deconstruct</c> reads the property each of its parameters is named after.</summary>
+    /// <summary>
+    /// A record's <c>Deconstruct</c> reads the property each of its parameters is named after: its own, or one it inherits
+    /// when the parameter is passed on to the base record (<c>record D(int X) : B(X)</c>). One that a subclass may override
+    /// is chosen at run time.
+    /// </summary>
     private static bool TryAddDeconstructCallees(IMethodSymbol method, INamedTypeSymbol type, ImmutableArray<IMethodSymbol>.Builder builder, out string why)
     {
         foreach (var name in method.Parameters.Select(parameter => parameter.Name))
         {
-            if (type.GetMembers(name).OfType<IPropertySymbol>().FirstOrDefault() is not { GetMethod: { } getter })
+            IPropertySymbol? property = null;
+            for (var declaring = type; declaring is not null && property is null; declaring = declaring.BaseType)
+            {
+                property = declaring.GetMembers(name).OfType<IPropertySymbol>().FirstOrDefault();
+            }
+
+            if (property is not { GetMethod: { } getter })
             {
                 return Unknown($"the property '{name}' of '{type.Name}' cannot be found", out why);
+            }
+
+            if ((getter.IsVirtual || getter.IsAbstract || getter.IsOverride) && !getter.IsSealed && !type.IsSealed && !type.IsValueType)
+            {
+                return Unknown($"the property '{name}' of '{type.Name}' may be overridden, so which one runs is chosen at run time", out why);
             }
 
             builder.Add(getter);

@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
@@ -495,6 +496,7 @@ public class EqualityModelTests
             using Verifiable.Contracts;
             namespace Sample;
 
+            [Verifiable]
             public sealed record Doubled(int X)
             {
                 public int X { get; } = X * 2;
@@ -520,6 +522,7 @@ public class EqualityModelTests
             using Verifiable.Contracts;
             namespace Sample;
 
+            [Verifiable]
             public readonly struct Clamped
             {
                 public readonly int N;
@@ -563,6 +566,7 @@ public class EqualityModelTests
             using Verifiable.Contracts;
             namespace Sample;
 
+            [Verifiable]
             public readonly struct Positive
             {
                 public readonly int N;
@@ -620,8 +624,11 @@ public class EqualityModelTests
     }
 
     [Fact]
-    public async Task ComputedPropertyDivision_IsCheckedAtTheAccess()
+    public async Task ComputedPropertyOfAnUncheckedType_IsRefusedEvenWhenGuarded()
     {
+        // The getter is code that was not checked (Ratio is not [Verifiable]), so nothing relies on it (#250), not even
+        // where its division would be safe: the gatekeeper refuses the read (VER006), and so does the prover on its own
+        // (#315), which used to follow the getter's body. A [Verifiable] getter is proved where it is declared.
         const string template = """
             using Verifiable.Contracts;
             namespace Sample;
@@ -643,30 +650,14 @@ public class EqualityModelTests
             """;
 
         var unguarded = await Analyze(template.Replace("GUARD", "Spec.Ensures<int>(x => true);"));
-        Assert.Contains(unguarded, d => d.Id == "VER102" && d.GetMessage().Contains("ivi"));
         Assert.Contains(unguarded, d => d.Id == "VER006");
 
-        var smtClean1 = await AnalyzerTestHarness.AnalyzeAsync(template.Replace("GUARD", "Spec.Requires(r.B > 0);"), new VerifiableSmtAnalyzer());
-        Assert.True(smtClean1.All(d => d.Id != "AD0001" && d.Id != "VER104" && d.Severity != DiagnosticSeverity.Error),
-            string.Join("\n", smtClean1.Select(d => $"{d.Id}: {d.GetMessage()}")));
-
-        var smtClean2 = await AnalyzerTestHarness.AnalyzeAsync("""
-            using Verifiable.Contracts;
-            namespace Sample;
-
-            public readonly record struct Ratio(int A, int B)
-            {
-                public int Quotient => A / B;
-            }
-
-            [Verifiable]
-            public static class Ratios
-            {
-                public static int Safe(Ratio r) => r.B > 0 ? r.Quotient : 0;
-            }
-            """, new VerifiableSmtAnalyzer());
-        Assert.True(smtClean2.All(d => d.Id != "AD0001" && d.Id != "VER104" && d.Severity != DiagnosticSeverity.Error),
-            string.Join("\n", smtClean2.Select(d => $"{d.Id}: {d.GetMessage()}")));
+        foreach (var guard in new[] { "Spec.Ensures<int>(x => true);", "Spec.Requires(r.B > 0);" })
+        {
+            var smtOnly = await AnalyzerTestHarness.AnalyzeAsync(template.Replace("GUARD", guard), new VerifiableSmtAnalyzer());
+            Assert.True(smtOnly.Any(d => d.Id == "VER101" && d.GetMessage().Contains("'Ratio.Quotient.get' is not [Verifiable] code", StringComparison.Ordinal)),
+                string.Join("\n", smtOnly.Select(d => $"{d.Id}: {d.GetMessage()}")));
+        }
     }
 
     private const string UnsealedHierarchy = """

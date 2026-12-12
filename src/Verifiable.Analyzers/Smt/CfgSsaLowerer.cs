@@ -400,6 +400,13 @@ internal sealed partial class CfgSsaLowerer
                          cfg.OriginalOperation is IConstructorBodyOperation or IMethodBodyOperation or IBlockOperation;
         _entryThis = null;
 
+        // A call of a static member or a constructor from anywhere first runs the static initialization of its type: when
+        // nothing checked it, the method can throw before its first line, whatever its body proves (#315).
+        if ((_method.IsStatic || _method.MethodKind == MethodKind.Constructor) && _method.MethodKind != MethodKind.StaticConstructor)
+        {
+            RequireCheckedStaticInitialization(_method.ContainingType);
+        }
+
         if (!_method.IsStatic && _method.ContainingType is { } recvType)
         {
             var sort = _types.GetSort(recvType);
@@ -3301,8 +3308,8 @@ internal sealed partial class CfgSsaLowerer
         bool emitObligations,
         int inlineDepth)
     {
-        var curTarget = LowerExpression(ca.Target, gamma, env, emitObligations, inlineDepth);
-        var rhsVal = LowerExpression(ca.Value, gamma, env, emitObligations, inlineDepth);
+        var curTarget = LowerConcatenatedOperand(ca, ca.Target, gamma, env, emitObligations, inlineDepth);
+        var rhsVal = LowerConcatenatedOperand(ca, ca.Value, gamma, env, emitObligations, inlineDepth);
         var combined = TryLowerOperatorOverload(ca.OperatorMethod, new[] { curTarget, rhsVal }, ca, gamma, emitObligations, inlineDepth)
             ?? LowerBuiltInCompound(ca, curTarget, rhsVal, gamma, emitObligations);
         var combinedSsa = BindSsaValue("assign", combined);
@@ -3427,8 +3434,8 @@ internal sealed partial class CfgSsaLowerer
             var rOr = LowerConditionalOperand(bin.RightOperand, gamma, $"(not {lOr.Term})", env, emitObligations, inlineDepth);
             return new SmtTypedTerm($"(or {lOr.Term} {rOr.Term})", _compilation.GetSpecialType(SpecialType.System_Boolean));
         }
-        var lhs = LowerExpression(bin.LeftOperand, gamma, env, emitObligations, inlineDepth);
-        var rhs = LowerExpression(bin.RightOperand, gamma, env, emitObligations, inlineDepth);
+        var lhs = LowerConcatenatedOperand(bin, bin.LeftOperand, gamma, env, emitObligations, inlineDepth);
+        var rhs = LowerConcatenatedOperand(bin, bin.RightOperand, gamma, env, emitObligations, inlineDepth);
         // Unlike the unary and compound chains, a user ==/!= is tried between the wide-integer and the user operator.
         if (TryLowerHalfOperator(bin.OperatorMethod, new[] { lhs, rhs }, bin.Type!, gamma, bin.Syntax.GetLocation(), emitObligations, bin.Syntax.ToString(), out var halfBin))
             return halfBin;

@@ -515,6 +515,14 @@ internal static class InitializerProjection
     }
 
     /// <summary>
+    /// True when an instance field or property of <paramref name="type"/> itself has an initializer: code the type's
+    /// constructors run (#315). Initializers of a base type run in the base constructor, which is followed on its own.
+    /// </summary>
+    internal static bool HasInstanceMemberInitializers(INamedTypeSymbol type) =>
+        type.GetMembers().Any(m => m is IFieldSymbol { IsStatic: false } or IPropertySymbol { IsStatic: false } &&
+            m.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is PropertyDeclarationSyntax { Initializer: not null } or VariableDeclaratorSyntax { Initializer: not null }));
+
+    /// <summary>
     /// <see cref="HasNonDefaultMemberInitializer(ISymbol)"/> for the slot <paramref name="field"/> of a value of
     /// <paramref name="type"/>: its own member's initializer, or for a slot the model made up, the initializer of a member of
     /// that name.

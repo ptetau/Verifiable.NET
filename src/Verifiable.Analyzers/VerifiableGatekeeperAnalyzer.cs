@@ -488,7 +488,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
     {
         ReportUnexportedPrecondition(context, op, isCandidate);
         ReportUntrustedOperator(context, op, isCandidate);
-        ReportImplicitToString(context, op, isCandidate);
+        ReportHiddenCalls(context, op, isCandidate);
         ReportUnsafeOperation(context, op, isCandidate);
         ReportStaticInitialization(context, op, isCandidate);
 
@@ -1119,15 +1119,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        var (reads, writes) = propRef.Parent switch
-        {
-            ISimpleAssignmentOperation sa when ReferenceEquals(sa.Target, propRef) => (false, true),
-            ICompoundAssignmentOperation ca when ReferenceEquals(ca.Target, propRef) => (true, true),
-            ICoalesceAssignmentOperation co when ReferenceEquals(co.Target, propRef) => (true, true),
-            IIncrementOrDecrementOperation => (true, true),
-            IDeconstructionAssignmentOperation => (false, true),
-            _ => (true, false)
-        };
+        var (reads, writes) = ExecutedCalls.AccessOf(propRef);
 
         var reasons = new List<string>();
         if (reads && prop.GetMethod is { } getter &&
@@ -1212,24 +1204,58 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>
-    /// <c>"text" + x</c> (and <c>s += x</c>) calls <c>x.ToString()</c> when <c>x</c> is not a string. That call is checked
-    /// as if it were written out (#146): an unverified <c>ToString</c> (a class's own, a <c>double</c>'s culture-dependent
-    /// one, <c>object</c>'s virtual one) is <c>VER006</c>, a <c>char</c> or a verified type's is fine.
+    /// The calls the compiler adds that are not written as a call (#315, #316, #317), from the one list of what an
+    /// operation runs (<see cref="ExecutedCalls.Of"/>): the constructor of <c>new T(...)</c>, the <c>Dispose()</c> of a
+    /// <c>using</c>, the <c>ToString()</c> of a string concatenation or interpolation (#146), an <c>init</c>/<c>set</c>
+    /// accessor, the members a <c>foreach</c> calls, a <c>Deconstruct</c>, a record's clone, the members of a list pattern.
+    /// Each is checked as if it were written out: one that runs code that was not checked (not <c>[Verifiable]</c>,
+    /// <c>[Unverifiable]</c>, <c>[VerifiableCandidate]</c>) or whose member is chosen at run time is <c>VER006</c>. A framework
+    /// member is left to the manifest: a <c>ToString</c> here (a <c>double</c>'s culture-dependent one is refused), the
+    /// others where the prover models them (the prover refuses the rest). The calls written as calls are checked where they
+    /// are written (the call, the operator, the property read).
     /// </summary>
-    private static void ReportImplicitToString(OperationBlockAnalysisContext context, IOperation op, bool isCandidate)
+    private static void ReportHiddenCalls(OperationBlockAnalysisContext context, IOperation op, bool isCandidate)
     {
-        var (kind, left, right, type) = op switch
+        foreach (var call in ExecutedCalls.Of(op))
         {
-            IBinaryOperation bin => (bin.OperatorKind, bin.LeftOperand, bin.RightOperand, bin.Type),
-            ICompoundAssignmentOperation ca => (ca.OperatorKind, ca.Target, ca.Value, ca.Type),
-            _ => (BinaryOperatorKind.None, null, null, null)
-        };
-        if (kind != BinaryOperatorKind.Add || type?.SpecialType != SpecialType.System_String || left is null || right is null)
-        {
-            return;
-        }
+            if (call.IsWrittenCall || IsReliedOnHiddenCall(context, call))
+            {
+                continue;
+            }
 
-        foreach (var operand in new[] { left, right })
+            var isToString = call.Kind == ExecutedCallKind.ToString;
+            var shown = call.Method is { } m && m.MethodKind != MethodKind.Constructor ? FormatHiddenCallee(m) : call.Shown;
+            var calleeLoc = call.Method?.Locations.FirstOrDefault(l => l.IsInSource && context.Compilation.ContainsSyntaxTree(l.SourceTree));
+            var heading = calleeLoc is null
+                ? null
+                : isToString
+                    ? $"`{call.Shown}`, called by the string concatenation, is declared here (not `[Verifiable]`):"
+                    : $"`{shown}` is declared here (not `[Verifiable]`):";
+            var location = isToString && op is not IInterpolationOperation ? FormattedOperandLocation(op, call) : op.Syntax.GetLocation();
+            var detail = call.Method is null || IsDispatchedAtRunTime(call)
+                ? $"{call.Why}, and which member runs is chosen at run time, so it cannot be checked; seal the type, or use a struct"
+                : $"{call.Why}, and that code was not checked";
+            context.ReportDiagnostic(VerifiableDescriptors.CreateScopedWithContext(
+                VerifiableDescriptors.UnverifiedCallOrDynamic,
+                location,
+                isCandidate,
+                ImmutableDictionary<string, string?>.Empty.Add("FixKind", isToString ? "VER006_UnverifiedCall" : "VER006_HiddenCall"),
+                calleeLoc,
+                heading,
+                isToString ? call.Shown : shown,
+                detail));
+        }
+    }
+
+    private static string FormatHiddenCallee(IMethodSymbol method) =>
+        method.AssociatedSymbol is IPropertySymbol property
+            ? $"{method.ContainingType?.Name}.{property.Name}{(method.MethodKind == MethodKind.PropertySet ? (method.IsInitOnly ? " (init)" : " (set)") : string.Empty)}"
+            : $"{method.ContainingType?.Name}.{method.Name}(...)";
+
+    /// <summary>The operand of a string concatenation whose <c>ToString</c> <paramref name="call"/> is, for the report.</summary>
+    private static Location FormattedOperandLocation(IOperation op, ExecutedCall call)
+    {
+        foreach (var operand in ExecutedCalls.ConcatenatedOperands(op))
         {
             var formatted = operand;
             while (formatted is IConversionOperation { IsImplicit: true } conv)
@@ -1237,35 +1263,76 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
                 formatted = conv.Operand;
             }
 
-            var formattedType = formatted.Type;
-            if (formattedType is null || formattedType.SpecialType == SpecialType.System_String)
+            if (ExecutedCalls.FormattedType(operand) is { } type && string.Equals($"{type.Name}.ToString(...)", call.Shown, StringComparison.Ordinal))
             {
-                continue; // a null literal or a string: no ToString call
+                return formatted.Syntax.GetLocation();
             }
-
-            if (formattedType is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
-            {
-                formattedType = nullable.TypeArguments[0];
-            }
-
-            var toString = FindToString(formattedType);
-            if (toString is not null &&
-                VerifiableSymbolHelpers.IsTrustedPureMethod(toString, null, IsSpecificationUse(op, context.OwningSymbol)))
-            {
-                continue;
-            }
-
-            var display = $"{formattedType.Name}.ToString(...)";
-            var calleeLoc = toString?.Locations.FirstOrDefault(l => l.IsInSource && context.Compilation.ContainsSyntaxTree(l.SourceTree));
-            context.ReportDiagnostic(VerifiableDescriptors.CreateScopedWithContext(
-                VerifiableDescriptors.UnverifiedCallOrDynamic,
-                formatted.Syntax.GetLocation(),
-                isCandidate,
-                ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER006_UnverifiedCall"),
-                calleeLoc,
-                calleeLoc is not null ? $"`{display}`, called by the string concatenation, is declared here (not `[Verifiable]`):" : null,
-                display));
         }
+
+        return op.Syntax.GetLocation();
+    }
+
+    /// <summary>
+    /// Whether verified code may make the hidden call <paramref name="call"/>: its member is known and is code verified code
+    /// may call (<see cref="VerifiableSymbolHelpers.IsTrustedPureMethod(IMethodSymbol, IOperation?, bool)"/>, as a written
+    /// call), or code the prover relies on as checked (<see cref="Smt.CfgSsaLowerer.UncheckedCodeReason(Compilation, IMethodSymbol)"/>,
+    /// the one rule it applies wherever it uses code: an accessor or a constructor the compiler wrote that runs no code
+    /// anyone wrote, a member of <c>Verifiable.Contracts</c>, a member another assembly records as checked). A member of
+    /// .NET is decided by the manifest for a <c>ToString</c>, and otherwise where the prover models it (it refuses the
+    /// rest); a constructor of .NET by the construction's own rule, and the object a <c>throw</c> makes by the throw's (VER005).
+    /// </summary>
+    private static bool IsReliedOnHiddenCall(OperationBlockAnalysisContext context, ExecutedCall call)
+    {
+        if (call.Kind == ExecutedCallKind.Construction && IsThrownException(call.Site))
+        {
+            return true;
+        }
+
+        if (call.Method is not { } method)
+        {
+            // Chosen at run time: refused for a type of the program; a framework type's members are the prover's to model or refuse.
+            return call.Kind != ExecutedCallKind.ToString && IsFrameworkSite(call);
+        }
+
+        var inSpecification = IsSpecificationUse(call.Site, context.OwningSymbol);
+        if (Bcl.BclTrust.IsFrameworkMember(method))
+        {
+            return call.Kind != ExecutedCallKind.ToString || VerifiableSymbolHelpers.IsTrustedPureMethod(method, null, inSpecification);
+        }
+
+        if (IsDispatchedAtRunTime(call))
+        {
+            // The member that runs is the object's own, which may be any override or implementation: not checked here.
+            return false;
+        }
+
+        // The ToString of a concatenation keeps the rule it had before (#146): verified code only.
+        return VerifiableSymbolHelpers.IsTrustedPureMethod(method, null, inSpecification) ||
+            call.Kind != ExecutedCallKind.ToString && Smt.CfgSsaLowerer.UncheckedCodeReason(context.Compilation, method) is null;
+    }
+
+    /// <summary>
+    /// A hidden call of an abstract, virtual or interface member that <see cref="ExecutedCalls"/> could not resolve to the
+    /// member that runs (<see cref="ExecutedCall.KnownExactly"/>): the object's own override runs. A constructor always runs
+    /// its own code.
+    /// </summary>
+    private static bool IsDispatchedAtRunTime(ExecutedCall call) =>
+        !call.KnownExactly && call.Method is { } method && method.MethodKind != MethodKind.Constructor && !method.IsStatic &&
+        (method.IsAbstract || method.ContainingType?.TypeKind == TypeKind.Interface ||
+         (method.IsVirtual || method.IsOverride) && !method.IsSealed && method.ContainingType is { IsSealed: false, IsValueType: false });
+
+    /// <summary>A call chosen at run time on a value of a .NET type: a <c>foreach</c> over a framework collection, say.</summary>
+    private static bool IsFrameworkSite(ExecutedCall call) =>
+        call.Site is IForEachLoopOperation forEach && FrameworkCollection(forEach.Collection);
+
+    private static bool FrameworkCollection(IOperation collection)
+    {
+        while (collection is IConversionOperation { IsImplicit: true } conv)
+        {
+            collection = conv.Operand;
+        }
+
+        return collection.Type is null || collection.Type is IArrayTypeSymbol || Bcl.BclTrust.IsFrameworkType(collection.Type);
     }
 
     /// <summary>An <c>unsafe</c> block, an address-of (<c>&amp;x</c>) or a call through a function pointer (#146).</summary>
@@ -1326,44 +1393,6 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
             cctor,
             cctor is not null ? $"The static constructor of `{type.Name}` is declared here (not `[Verifiable]`):" : null,
             $"{type.Name}.{member.Name}"));
-    }
-
-    /// <summary>True for <c>object.ToString</c> and the methods that override it, directly or through other overrides.</summary>
-    private static bool OverridesObjectToString(IMethodSymbol method)
-    {
-        var m = method;
-        while (m.OverriddenMethod is { } overridden)
-        {
-            m = overridden;
-        }
-
-        return m.ContainingType?.SpecialType == SpecialType.System_Object;
-    }
-
-    /// <summary>The parameterless <c>ToString</c> a value of <paramref name="type"/> runs, or null when it is not known.</summary>
-    private static IMethodSymbol? FindToString(ITypeSymbol type)
-    {
-        if (type is ITypeParameterSymbol || type.TypeKind == TypeKind.Interface)
-        {
-            return null; // dispatched at run time
-        }
-
-        for (var cur = type; cur is not null; cur = cur.BaseType)
-        {
-            // Only a method in the override chain of object.ToString runs: a `new string ToString()` (or a `new virtual`
-            // one and its overrides) hides the name but not the virtual call the concatenation makes (#249).
-            var found = cur.GetMembers("ToString").OfType<IMethodSymbol>()
-                .FirstOrDefault(m => !m.IsStatic && m.Parameters.Length == 0 && OverridesObjectToString(m));
-            if (found is not null)
-            {
-                // A virtual ToString of a type that may have subclasses can be overridden by code not seen here.
-                return found.IsVirtual || found.IsAbstract || (found.IsOverride && !found.IsSealed && !type.IsSealed && !type.IsValueType)
-                    ? null
-                    : found;
-            }
-        }
-
-        return null;
     }
 
     /// <summary>
