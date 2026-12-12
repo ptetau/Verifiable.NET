@@ -67,6 +67,27 @@ public class TimeSpanScaleTests
         var diags = await Analyze($"public static long M() {{ Spec.Ensures<long>(r => r == {expected}, \"Rounded to even.\"); return (new TimeSpan({ticks}) {op} {factor}).Ticks; }}");
         Assert.True(diags.All(d => d.Severity != DiagnosticSeverity.Error), Show(diags));
     }
+
+    /// <summary>Symbolic ticks and factor: Z3 used to give up on these (VER103); now it finds the overflow.</summary>
+    [Theory]
+    [InlineData("*")]
+    [InlineData("/")]
+    public async Task ScalingBySymbolicFactor_GetsACounterexample(string op)
+    {
+        var diags = await Analyze($"public static TimeSpan M(TimeSpan t, double f) {{ Spec.Requires(!double.IsNaN(f)); return t {op} f; }}");
+        Assert.Contains(diags, d => d.Id == "VER102" && d.GetMessage().Contains("outside the TimeSpan range", System.StringComparison.Ordinal));
+        Assert.DoesNotContain(diags, d => d.Id == "VER103");
+    }
+
+    [Theory]
+    [InlineData("f >= 0.0 && f <= 1000.0", "*")]
+    [InlineData("f >= 1.0 && f <= 1000.0", "/")]
+    public async Task ScalingBoundedInputs_IsProved(string factorBounds, string op)
+    {
+        var diags = await Analyze(
+            $"public static TimeSpan M(TimeSpan t, double f) {{ Spec.Requires(t.Ticks >= -1000000000000L && t.Ticks <= 1000000000000L && {factorBounds}); return t {op} f; }}");
+        Assert.True(diags.All(d => d.Severity != DiagnosticSeverity.Error), Show(diags));
+    }
 }
 
 /// <summary>
@@ -112,44 +133,5 @@ public class TimeSpanScaleEncodingTests
         var result = Z3SolverRunner.Execute(
             $"(declare-const b (_ BitVec 64))\n(define-fun d () Float64 ((_ to_fp 11 53) RNE b))\n(assert (not (and (fp.leq d {Limit}) (fp.geq d (fp.neg {Limit})))))");
         Assert.Equal(SmtStatus.Unsat, result.Status);
-    }
-
-    private static async Task<Diagnostic[]> Analyze(string body)
-    {
-        var source = $$"""
-            using System;
-            using Verifiable.Contracts;
-            namespace Sample;
-
-            [Verifiable]
-            public static class C
-            {
-                {{body}}
-            }
-            """;
-        return (await AnalyzerTestHarness.AnalyzeAsync(source, new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer())).ToArray();
-    }
-
-    private static string Show(Diagnostic[] d) => string.Join("\n", d.Select(x => $"{x.Id}: {x.GetMessage()}"));
-
-    /// <summary>Symbolic ticks and factor: Z3 used to give up on these (VER103); now it finds the overflow.</summary>
-    [Theory]
-    [InlineData("*")]
-    [InlineData("/")]
-    public async Task ScalingBySymbolicFactor_GetsACounterexample(string op)
-    {
-        var diags = await Analyze($"public static TimeSpan M(TimeSpan t, double f) {{ Spec.Requires(!double.IsNaN(f)); return t {op} f; }}");
-        Assert.Contains(diags, d => d.Id == "VER102" && d.GetMessage().Contains("outside the TimeSpan range"));
-        Assert.DoesNotContain(diags, d => d.Id == "VER103");
-    }
-
-    [Theory]
-    [InlineData("f >= 0.0 && f <= 1000.0", "*")]
-    [InlineData("f >= 1.0 && f <= 1000.0", "/")]
-    public async Task ScalingBoundedInputs_IsProved(string factorBounds, string op)
-    {
-        var diags = await Analyze(
-            $"public static TimeSpan M(TimeSpan t, double f) {{ Spec.Requires(t.Ticks >= -1000000000000L && t.Ticks <= 1000000000000L && {factorBounds}); return t {op} f; }}");
-        Assert.True(diags.All(d => d.Severity != DiagnosticSeverity.Error), Show(diags));
     }
 }
