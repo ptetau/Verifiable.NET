@@ -87,7 +87,7 @@ public sealed partial class VerifiableSmtAnalyzer
             if ((initializer ? InitializingConstructor(opCtx) : opCtx.OwningSymbol) is not IMethodSymbol method) return null;
             if (initializer &&
                 (VerifiableSymbolHelpers.IsExemptGeneratedCode(opCtx.OwningSymbol) ||
-                 VerifiableSymbolHelpers.GetScope(opCtx.OwningSymbol) != VerificationScope.Verifiable))
+                 !VerifiableSymbolHelpers.IsProved(opCtx.OwningSymbol)))
             {
                 return null;
             }
@@ -100,7 +100,7 @@ public sealed partial class VerifiableSmtAnalyzer
                 return null;
             }
 
-            if (VerifiableSymbolHelpers.GetScope(method) != VerificationScope.Verifiable)
+            if (!VerifiableSymbolHelpers.IsProved(method))
             {
                 return null;
             }

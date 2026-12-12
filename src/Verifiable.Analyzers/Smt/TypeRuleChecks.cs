@@ -113,7 +113,7 @@ internal sealed class TypeRuleChecks
             // Only a [Verifiable] field type counts, as in CoversMethod: a report at any other type is in a file the
             // suppression audit (VER107) does not watch, so it could be switched off unseen (#146).
             if (FieldTypes(type).Any(f => f is INamedTypeSymbol nf && !SymbolEqualityComparer.Default.Equals(nf, type) &&
-                                          VerifiableSymbolHelpers.GetScope(nf) == VerificationScope.Verifiable &&
+                                          VerifiableSymbolHelpers.IsProved(nf) &&
                                           Outcome(nf, ctx.CancellationToken) is { CacheMiss: false, Status: SmtStatus.Unsat }))
             {
                 return;
@@ -154,7 +154,7 @@ internal sealed class TypeRuleChecks
         }
 
         if (depth > MaxFieldDepth || type is not INamedTypeSymbol named || !visited.Add(named)) return false;
-        if (VerifiableSymbolHelpers.GetScope(named) == VerificationScope.Verifiable &&
+        if (VerifiableSymbolHelpers.IsProved(named) &&
             Outcome(named, cancellationToken) is { CacheMiss: false, Status: SmtStatus.Unsat })
         {
             return true;
@@ -212,7 +212,9 @@ internal sealed class TypeRuleChecks
             }
         }
 
-        return VerifiableSymbolHelpers.GetScope(symbol) == VerificationScope.Candidate;
+        // An assembly-level [VerifiableCandidate]: the rule checks report errors, which candidate code is spared (warnings only).
+        return symbol.ContainingAssembly is { } asm &&
+               VerifiableSymbolHelpers.HasAttribute(asm, VerifiableSymbolHelpers.VerifiableCandidateAttr);
     }
 
     private static bool IsAuthorSource(Location location) =>

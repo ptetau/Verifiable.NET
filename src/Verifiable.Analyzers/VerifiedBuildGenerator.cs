@@ -242,7 +242,7 @@ public sealed class VerifiedBuildGenerator : IIncrementalGenerator
                     break;
                 // By name, as the compiler recognizes this attribute (#250): it gives a type of this name the same meaning wherever it is declared.
                 case IMethodSymbol method when method.GetAttributes().Any(a => string.Equals(a.AttributeClass?.ToDisplayString(), "System.Runtime.CompilerServices.ModuleInitializerAttribute", StringComparison.Ordinal)):
-                    if (VerifiableSymbolHelpers.GetScope(method) != VerificationScope.Verifiable)
+                    if (!VerifiableSymbolHelpers.IsProved(method))
                     {
                         return true;
                     }

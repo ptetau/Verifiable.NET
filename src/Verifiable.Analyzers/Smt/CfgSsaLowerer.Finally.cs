@@ -179,7 +179,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         if (target.DeclaringSyntaxReferences.Length == 0 ||
-            (VerifiableSymbolHelpers.GetScope(target) == VerificationScope.None &&
+            (!VerifiableSymbolHelpers.IsProved(target) &&
              !VerifiableSymbolHelpers.HasAttribute(target, VerifiableSymbolHelpers.PureAxiomAttr)))
         {
             throw new ContractLoweringException(

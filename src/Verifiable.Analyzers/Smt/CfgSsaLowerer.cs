@@ -3497,7 +3497,7 @@ internal sealed partial class CfgSsaLowerer
                 }
                 return BindSsaValue("sprop", new SmtTypedTerm(_types.GetDefaultTerm(prop.Type), prop.Type), isFreshFreeSymbol: true);
             }
-            if (prop.GetMethod is { } staticGetter && VerifiableSymbolHelpers.GetScope(staticGetter) == VerificationScope.Verifiable)
+            if (prop.GetMethod is { } staticGetter && VerifiableSymbolHelpers.IsProved(staticGetter))
             {
                 if (!_expandingCalls.Add(staticGetter.OriginalDefinition))
                 {
@@ -3830,7 +3830,7 @@ internal sealed partial class CfgSsaLowerer
             return LowerPropertyBody(prop, bodyOp!, receiver, gamma, emitObligations, inlineDepth);
         }
 
-        if (prop?.GetMethod is { } instGetter && VerifiableSymbolHelpers.GetScope(instGetter) == VerificationScope.Verifiable)
+        if (prop?.GetMethod is { } instGetter && VerifiableSymbolHelpers.IsProved(instGetter))
         {
             if (!_expandingCalls.Add(instGetter.OriginalDefinition))
             {
@@ -3950,7 +3950,7 @@ internal sealed partial class CfgSsaLowerer
 
         // The getter that runs, of another assembly, is relied on only when that assembly recorded it as checked (#250).
         RequireCheckedCode(indexer.GetMethod);
-        if (indexer.GetMethod is not { } getter || VerifiableSymbolHelpers.GetScope(getter) != VerificationScope.Verifiable)
+        if (indexer.GetMethod is not { } getter || !VerifiableSymbolHelpers.IsProved(getter))
         {
             throw new ContractLoweringException($"The indexer of '{receiver.Type.Name}' is not [Verifiable], so what it returns is not known.");
         }
@@ -5102,7 +5102,7 @@ internal sealed partial class CfgSsaLowerer
 
         var calleeRequires = CheckMethodRequires(method, specs, calleeEnv, gamma, loc);
 
-        var definitional = VerifiableSymbolHelpers.GetScope(method) == VerificationScope.Verifiable &&
+        var definitional = VerifiableSymbolHelpers.IsProved(method) &&
             !VerifiableSymbolHelpers.HasAttribute(method, VerifiableSymbolHelpers.GhostAttr);
         SmtTypedTerm? definition = null;
         if ((!implementationCall || definitional) && !method.ReturnsVoid &&
@@ -5429,7 +5429,7 @@ internal sealed partial class CfgSsaLowerer
     private void AssumeNonNullTypeParameterReturn(IMethodSymbol method, SmtTypedTerm retTerm)
     {
         if ((method.ReducedFrom ?? method).OriginalDefinition.ReturnType is ITypeParameterSymbol { NullableAnnotation: NullableAnnotation.NotAnnotated } &&
-            VerifiableSymbolHelpers.GetScope(method) == VerificationScope.Verifiable)
+            VerifiableSymbolHelpers.IsProved(method))
         {
             AssumeTypeParameterValueNotNull("true", retTerm);
         }

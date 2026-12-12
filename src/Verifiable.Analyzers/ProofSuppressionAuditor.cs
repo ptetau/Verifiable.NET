@@ -234,7 +234,7 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
         System.Threading.CancellationToken ct,
         bool everySymbol = false)
     {
-        if (VerifiableSymbolHelpers.GetScope(symbol) == VerificationScope.Verifiable &&
+        if (VerifiableSymbolHelpers.IsProved(symbol) &&
             (symbol is INamedTypeSymbol || !VerifiableSymbolHelpers.IsExemptGeneratedCode(symbol)))
         {
             // A type's own diagnostics are reported at its first declaration; its members add their own files. So a
@@ -290,7 +290,7 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
     /// <summary>Whether a <c>[SuppressMessage]</c> on this symbol could hide a proof diagnostic.</summary>
     private static bool ContainsVerifiableCode(ISymbol symbol)
     {
-        if (VerifiableSymbolHelpers.GetScope(symbol) == VerificationScope.Verifiable)
+        if (VerifiableSymbolHelpers.IsProved(symbol))
         {
             return true;
         }

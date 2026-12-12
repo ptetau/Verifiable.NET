@@ -385,7 +385,7 @@ public sealed partial class ContractMetadataGenerator
                 PropertyDeclarationSyntax { Initializer: not null }));
 
     /// <summary>
-    /// <c>VerifiableSymbolHelpers.GetScope(symbol) == VerificationScope.Verifiable</c>, written again here (the generators
+    /// <c>VerifiableSymbolHelpers.IsProved(symbol)</c>, written again here (the generators
     /// do not reference the analyzers). <c>UncheckedCalleeTests.GeneratorScope_AgreesWithTheAnalyzersScope</c> checks that
     /// the two agree. A <c>[Refined&lt;T&gt;]</c> or <c>[TypeAlias&lt;T&gt;]</c> type counts as <c>[Verifiable]</c>: the
     /// generator that completes it marks its generated part so, which this generator does not see.

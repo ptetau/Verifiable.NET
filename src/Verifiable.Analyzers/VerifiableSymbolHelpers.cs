@@ -230,7 +230,7 @@ internal static class VerifiableSymbolHelpers
     {
         method = method.ReducedFrom ?? method;
         if (method is not { MethodKind: MethodKind.Ordinary, IsStatic: true, ReturnsVoid: true } ||
-            !HasAttribute(method, GhostAttr) || GetScope(method) != VerificationScope.Verifiable ||
+            !HasAttribute(method, GhostAttr) || !IsProved(method) ||
             method.Parameters.Any(p => p.RefKind != RefKind.None))
         {
             return false;
@@ -241,6 +241,13 @@ internal static class VerifiableSymbolHelpers
             a.AttributeClass?.ToDisplayString() == "System.Diagnostics.ConditionalAttribute" &&
             a.ConstructorArguments.Length == 1 && a.ConstructorArguments[0].Value is "VERIFIABLE_SPEC");
     }
+
+    /// <summary>
+    /// Whether the prover checks <paramref name="symbol"/> (<c>[Verifiable]</c>, directly or by an enclosing type or assembly).
+    /// This is the only scope question code outside the gatekeeper may ask: <c>[VerifiableCandidate]</c> code is not proved,
+    /// so nothing may trust it, exempt it or assume it holds (#334). Only the gatekeeper tells Candidate from None.
+    /// </summary>
+    public static bool IsProved(ISymbol symbol) => GetScope(symbol) == VerificationScope.Verifiable;
 
     public static VerificationScope GetScope(ISymbol symbol)
     {
@@ -804,7 +811,7 @@ internal static class VerifiableSymbolHelpers
             return true;
         }
 
-        if (GetScope(method) == VerificationScope.Verifiable)
+        if (IsProved(method))
         {
             // An extern method (P/Invoke, InternalCall) has no body to prove: it runs native code (#146).
             return !IsExternMethod(method);
@@ -910,7 +917,7 @@ internal static class VerifiableSymbolHelpers
     /// on its own (#250), which <c>GetScope(prop)</c> does not see.
     /// </summary>
     private static bool IsVerifiedGetter(IPropertySymbol prop, IMethodSymbol getter) =>
-        GetScope(prop) == VerificationScope.Verifiable && !HasAttribute(getter, UnverifiableAttr) && !HasAttribute(getter, EffectsAttr);
+        IsProved(prop) && !HasAttribute(getter, UnverifiableAttr) && !HasAttribute(getter, EffectsAttr);
 
     /// <summary>
     /// Whether verified code may read <paramref name="prop"/>: <c>[PureAxiom]</c>, <c>[Verifiable]</c> code, a trusted

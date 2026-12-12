@@ -132,6 +132,37 @@ public class FinallyRegionTests
         Assert.Contains(diags, d => d.Id == "VER101" && d.GetMessage().Contains("Dispose"));
     }
 
+    [Theory]
+    [InlineData("[VerifiableCandidate]")]
+    [InlineData("[Unverifiable]")]
+    public async Task ADisposeThatIsNotProvedIsRefused(string attribute)
+    {
+        // #334: a [VerifiableCandidate] Dispose is not proved, so the finally of a `using` must not trust it (like [Unverifiable]).
+        var diags = await Run($$"""
+            using System;
+            using Verifiable.Contracts;
+            [Verifiable] public readonly struct BadResource : IDisposable
+            {
+                {{attribute}}
+                public void Dispose()
+                {
+                    var z = 0;
+                    _ = 1 / z;
+                }
+            }
+            [Verifiable] public static class C
+            {
+                public static int Run()
+                {
+                    Spec.Ensures<int>(r => r == 0, "Returns zero.");
+                    using var r = new BadResource();
+                    return 0;
+                }
+            }
+            """);
+        Assert.Contains(diags, d => d.Id == "VER101" && d.GetMessage().Contains("Dispose"));
+    }
+
     [Fact]
     public async Task ADisposeOnAnUnsealedClassIsRefused()
     {
