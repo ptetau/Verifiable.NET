@@ -2261,7 +2261,7 @@ exit: 0
       "symbol": "Calc.Half",
       "obligation": "DivisionByZero",
       "contract": "Divisor must be non-zero",
-      "file": "c/Calc.cs",
+      "file": "Calc.cs",
       "line": 15,
       "status": "unsat",
       "source": "memory",
@@ -2272,7 +2272,7 @@ exit: 0
       "symbol": "Calc.Half",
       "obligation": "Overflow",
       "contract": "MinValue / -1 throws OverflowException",
-      "file": "c/Calc.cs",
+      "file": "Calc.cs",
       "line": 15,
       "status": "unsat",
       "source": "memory",
@@ -2283,7 +2283,7 @@ exit: 0
       "symbol": "Calc.Twice",
       "obligation": "Overflow",
       "contract": "Arithmetic overflow check (Multiply)",
-      "file": "c/Calc.cs",
+      "file": "Calc.cs",
       "line": 9,
       "status": "unsat",
       "source": "memory",
@@ -2294,7 +2294,7 @@ exit: 0
       "symbol": "Counter.Make",
       "obligation": "TypeInvariant",
       "contract": "[Invariant] Counter.NonNegative",
-      "file": "c/Calc.cs",
+      "file": "Calc.cs",
       "line": 25,
       "status": "unsat",
       "source": "memory",
@@ -2337,7 +2337,7 @@ exit: 3
       "severity": "error",
       "clause": null,
       "symbol": null,
-      "file": "b/Broken.cs",
+      "file": "Broken.cs",
       "line": 1,
       "column": 55,
       "obligation": null,
@@ -2533,9 +2533,9 @@ exit: 0
       "status": "proved",
       "vacuous": false,
       "pathsChecked": 1,
-      "file": "c/Calc.cs",
+      "file": "Calc.cs",
       "line": 6,
-      "smtHash": "85645b9a4e2a",
+      "smtHash": "<HASH>",
       "reasons": [
         {
           "kind": "Requires",
@@ -2606,9 +2606,9 @@ exit: 1
       "status": "refuted",
       "vacuous": false,
       "pathsChecked": 1,
-      "file": "c/Calc.cs",
+      "file": "Calc.cs",
       "line": 12,
-      "smtHash": "00c83eaefc11",
+      "smtHash": "<HASH>",
       "reasons": [],
       "counterexamples": [
         {
@@ -2738,9 +2738,9 @@ exit: 0
       "status": "proved",
       "vacuous": false,
       "pathsChecked": 1,
-      "file": "c/Calc.cs",
+      "file": "Calc.cs",
       "line": 22,
-      "smtHash": "7b724916019d",
+      "smtHash": "<HASH>",
       "reasons": [
         {
           "kind": "Requires",
@@ -2777,9 +2777,9 @@ exit: 1
       "status": "refuted",
       "vacuous": false,
       "pathsChecked": 1,
-      "file": "c/Calc.cs",
+      "file": "Calc.cs",
       "line": 22,
-      "smtHash": "a3e26fd2b62c",
+      "smtHash": "<HASH>",
       "reasons": [],
       "counterexamples": [
         {
@@ -2839,7 +2839,7 @@ exit: 3
 === pack --file {calc} --target Calc.Twice
 exit: 0
 --- stdout
-{"schema":"verifiable-query/pack@1","command":"pack","status":"proved","exitCode":0,"maxTokens":null,"packs":[{"symbol":"Calc.Twice","signature":"public static int Twice(int x)","file":"c/Calc.cs","line":6,"contracts":["Spec.Requires(x > 0 && x < 1000, /"Small and positive./")"],"clauses":[],"types":[{"name":"Calc","kind":"class","depth":0,"file":"c/Calc.cs","line":3,"source":"[Verifiable]/npublic static class Calc/n{/n}","rules":[]}],"helpers":[{"symbol":"Calc.Half","signature":"public static int Half(int x)","rank":1,"file":"c/Calc.cs","line":12,"contracts":["Spec.Requires(x > 0, /"Positive./")"]},{"symbol":"Counter.Make","signature":"public static Counter Make(int count)","rank":3,"file":"c/Calc.cs","line":21,"contracts":["Spec.Requires(count >= 0, /"Not negative./")"]}],"callers":[],"omitted":[]}],"page":{"offset":0,"limit":50,"returned":1,"total":1,"nextCursor":null}}
+{"schema":"verifiable-query/pack@1","command":"pack","status":"proved","exitCode":0,"maxTokens":null,"packs":[{"symbol":"Calc.Twice","signature":"public static int Twice(int x)","file":"Calc.cs","line":6,"contracts":["Spec.Requires(x > 0 && x < 1000, /"Small and positive./")"],"clauses":[],"types":[{"name":"Calc","kind":"class","depth":0,"file":"Calc.cs","line":3,"source":"[Verifiable]/npublic static class Calc/n{/n}","rules":[]}],"helpers":[{"symbol":"Calc.Half","signature":"public static int Half(int x)","rank":1,"file":"Calc.cs","line":12,"contracts":["Spec.Requires(x > 0, /"Positive./")"]},{"symbol":"Counter.Make","signature":"public static Counter Make(int count)","rank":3,"file":"Calc.cs","line":21,"contracts":["Spec.Requires(count >= 0, /"Not negative./")"]}],"callers":[],"omitted":[]}],"page":{"offset":0,"limit":50,"returned":1,"total":1,"nextCursor":null}}
 --- stderr
 === pack --file {calc} --target Calc.Twice,Calc.Half --format json
 exit: 0
@@ -2854,7 +2854,7 @@ exit: 0
     {
       "symbol": "Calc.Half",
       "signature": "public static int Half(int x)",
-      "file": "c/Calc.cs",
+      "file": "Calc.cs",
       "line": 12,
       "contracts": [
         "Spec.Requires(x > 0, /"Positive./")"
@@ -2865,7 +2865,7 @@ exit: 0
           "name": "Calc",
           "kind": "class",
           "depth": 0,
-          "file": "c/Calc.cs",
+          "file": "Calc.cs",
           "line": 3,
           "source": "[Verifiable]/npublic static class Calc/n{/n}",
           "rules": []
@@ -2876,7 +2876,7 @@ exit: 0
           "symbol": "Calc.Twice",
           "signature": "public static int Twice(int x)",
           "rank": 1,
-          "file": "c/Calc.cs",
+          "file": "Calc.cs",
           "line": 6,
           "contracts": [
             "Spec.Requires(x > 0 && x < 1000, /"Small and positive./")"
@@ -2886,7 +2886,7 @@ exit: 0
           "symbol": "Counter.Make",
           "signature": "public static Counter Make(int count)",
           "rank": 3,
-          "file": "c/Calc.cs",
+          "file": "Calc.cs",
           "line": 21,
           "contracts": [
             "Spec.Requires(count >= 0, /"Not negative./")"
@@ -2899,7 +2899,7 @@ exit: 0
     {
       "symbol": "Calc.Twice",
       "signature": "public static int Twice(int x)",
-      "file": "c/Calc.cs",
+      "file": "Calc.cs",
       "line": 6,
       "contracts": [
         "Spec.Requires(x > 0 && x < 1000, /"Small and positive./")"
@@ -2910,7 +2910,7 @@ exit: 0
           "name": "Calc",
           "kind": "class",
           "depth": 0,
-          "file": "c/Calc.cs",
+          "file": "Calc.cs",
           "line": 3,
           "source": "[Verifiable]/npublic static class Calc/n{/n}",
           "rules": []
@@ -2921,7 +2921,7 @@ exit: 0
           "symbol": "Calc.Half",
           "signature": "public static int Half(int x)",
           "rank": 1,
-          "file": "c/Calc.cs",
+          "file": "Calc.cs",
           "line": 12,
           "contracts": [
             "Spec.Requires(x > 0, /"Positive./")"
@@ -2931,7 +2931,7 @@ exit: 0
           "symbol": "Counter.Make",
           "signature": "public static Counter Make(int count)",
           "rank": 3,
-          "file": "c/Calc.cs",
+          "file": "Calc.cs",
           "line": 21,
           "contracts": [
             "Spec.Requires(count >= 0, /"Not negative./")"
@@ -2964,7 +2964,7 @@ exit: 0
     {
       "symbol": "Calc.Half",
       "signature": "public static int Half(int x)",
-      "file": "c/Calc.cs",
+      "file": "Calc.cs",
       "line": 12,
       "contracts": [
         "Spec.Requires(x > 0, /"Positive./")"
@@ -2975,7 +2975,7 @@ exit: 0
           "name": "Calc",
           "kind": "class",
           "depth": 0,
-          "file": "c/Calc.cs",
+          "file": "Calc.cs",
           "line": 3,
           "source": "[Verifiable]/npublic static class Calc/n{/n}",
           "rules": []
@@ -3017,7 +3017,7 @@ exit: 0
     {
       "symbol": "Calc.Twice",
       "signature": "public static int Twice(int x)",
-      "file": "c/Calc.cs",
+      "file": "Calc.cs",
       "line": 6,
       "contracts": [
         "Spec.Requires(x > 0 && x < 1000, /"Small and positive./")"
@@ -3028,7 +3028,7 @@ exit: 0
           "name": "Calc",
           "kind": "class",
           "depth": 0,
-          "file": "c/Calc.cs",
+          "file": "Calc.cs",
           "line": 3,
           "source": "[Verifiable]/npublic static class Calc/n{/n}",
           "rules": []
@@ -3039,7 +3039,7 @@ exit: 0
           "symbol": "Calc.Half",
           "signature": "public static int Half(int x)",
           "rank": 1,
-          "file": "c/Calc.cs",
+          "file": "Calc.cs",
           "line": 12,
           "contracts": [
             "Spec.Requires(x > 0, /"Positive./")"
@@ -3049,7 +3049,7 @@ exit: 0
           "symbol": "Counter.Make",
           "signature": "public static Counter Make(int count)",
           "rank": 3,
-          "file": "c/Calc.cs",
+          "file": "Calc.cs",
           "line": 21,
           "contracts": [
             "Spec.Requires(count >= 0, /"Not negative./")"
@@ -3102,7 +3102,7 @@ Fix: Run `verifiable-query list` to see what exists.
 === pack --file {calc} --manifest {nosarif} --target Calc.Twice
 exit: 0
 --- stdout
-{"schema":"verifiable-query/pack@1","command":"pack","status":"proved","exitCode":0,"maxTokens":null,"packs":[{"symbol":"Calc.Twice","signature":"public static int Twice(int x)","file":"c/Calc.cs","line":6,"contracts":["Spec.Requires(x > 0 && x < 1000, /"Small and positive./")"],"clauses":[],"types":[{"name":"Calc","kind":"class","depth":0,"file":"c/Calc.cs","line":3,"source":"[Verifiable]/npublic static class Calc/n{/n}","rules":[]}],"helpers":[{"symbol":"Calc.Half","signature":"public static int Half(int x)","rank":1,"file":"c/Calc.cs","line":12,"contracts":["Spec.Requires(x > 0, /"Positive./")"]},{"symbol":"Counter.Make","signature":"public static Counter Make(int count)","rank":3,"file":"c/Calc.cs","line":21,"contracts":["Spec.Requires(count >= 0, /"Not negative./")"]}],"callers":[],"omitted":[]}],"page":{"offset":0,"limit":50,"returned":1,"total":1,"nextCursor":null}}
+{"schema":"verifiable-query/pack@1","command":"pack","status":"proved","exitCode":0,"maxTokens":null,"packs":[{"symbol":"Calc.Twice","signature":"public static int Twice(int x)","file":"Calc.cs","line":6,"contracts":["Spec.Requires(x > 0 && x < 1000, /"Small and positive./")"],"clauses":[],"types":[{"name":"Calc","kind":"class","depth":0,"file":"Calc.cs","line":3,"source":"[Verifiable]/npublic static class Calc/n{/n}","rules":[]}],"helpers":[{"symbol":"Calc.Half","signature":"public static int Half(int x)","rank":1,"file":"Calc.cs","line":12,"contracts":["Spec.Requires(x > 0, /"Positive./")"]},{"symbol":"Counter.Make","signature":"public static Counter Make(int count)","rank":3,"file":"Calc.cs","line":21,"contracts":["Spec.Requires(count >= 0, /"Not negative./")"]}],"callers":[],"omitted":[]}],"page":{"offset":0,"limit":50,"returned":1,"total":1,"nextCursor":null}}
 --- stderr
 === fix --file {calc}
 exit: 0
@@ -3532,7 +3532,7 @@ exit: 0
       "kind": "invariant",
       "symbol": "Counter.NonNegative",
       "because": "The count is not negative.",
-      "file": "c/Calc.cs",
+      "file": "Calc.cs",
       "line": 28
     }
   ],
@@ -3615,7 +3615,7 @@ exit: 0
           "value": "0"
         }
       },
-      "file": "c/Calc.cs",
+      "file": "Calc.cs",
       "line": 14
     },
     {
@@ -3658,7 +3658,7 @@ exit: 0
           }
         }
       },
-      "file": "c/Calc.cs",
+      "file": "Calc.cs",
       "line": 8
     },
     {
@@ -3683,7 +3683,7 @@ exit: 0
           "value": "0"
         }
       },
-      "file": "c/Calc.cs",
+      "file": "Calc.cs",
       "line": 24
     },
     {
@@ -3708,7 +3708,7 @@ exit: 0
           "value": "0"
         }
       },
-      "file": "c/Calc.cs",
+      "file": "Calc.cs",
       "line": 28
     }
   ],
