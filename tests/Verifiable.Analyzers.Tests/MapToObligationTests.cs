@@ -157,6 +157,8 @@ public class MapToObligationTests
     [InlineData("public sealed class Dto { public Box<Square?> S { get; set; } = new(null); }", "Box<Square> S", "may be null")]
     [InlineData("public sealed class Dto { public Square?[] S { get; set; } = []; }", "Square[] S", "may be null")]
     [InlineData("public sealed class Dto { public (Square?, int) S { get; set; } }", "(Square, int) S", "may be null")]
+    [InlineData("public sealed class Dto { public int? S { get; set; } }", "object S", "boxes to null")]
+    [InlineData("public sealed class Dto { public int? S { get; set; } }", "System.IComparable S", "boxes to null")]
     public async Task MemberThatMayHoldANull_IsRefused(string dto, string targetMember, string fragment)
     {
         var source = $$"""

@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Threading;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Verifiable.Shared;
 
@@ -28,8 +31,13 @@ internal static class GeneratedCodeExemptions
         /// <c>IsValid</c>, the widening and the relational operators read <c>Value</c>, the positional constructor requires
         /// <c>IsValid</c>), and their bodies use what verified code may not: the run-time guard throws
         /// (<c>__CheckValid</c>), <c>ReadUnchecked</c> reads through <c>Unsafe.Add</c>, the nested JSON converter calls
-        /// System.Text.Json. Only names, the underlying type and the project's own <c>IsValid</c> (which is proved where it
-        /// is written) vary. Other assemblies rely on these members through their <c>Generated</c> entries, never <c>Checked</c>.
+        /// System.Text.Json. That is sound only while no code but the template and the type's own proved <c>IsValid</c>
+        /// runs in them, and the underlying type is .NET's (<see cref="TemplateUserCodeReason"/>): an instance initializer of
+        /// the project's part runs in the positional constructor, and the template's <c>CompareTo</c>, <c>ToString</c> and
+        /// converter call the underlying type's members. When code of the project does run in them, they are still not
+        /// proved and are not modelled either: verified code may not rely on them, and the generator writes no
+        /// <c>[PureAxiom]</c> and no <c>Generated</c> entry for them. Other assemblies rely on these members only through
+        /// their <c>Generated</c> entries, never <c>Checked</c> ones.
         /// </summary>
         ConstrainedStructTemplate,
 
@@ -98,6 +106,86 @@ internal static class GeneratedCodeExemptions
             ? null
             : Exempt.FirstOrDefault(e => name.EndsWith(e.HintSuffix, StringComparison.Ordinal));
     }
+
+    /// <summary>
+    /// Why code that is not the template's runs inside the template members of the constrained struct
+    /// <paramref name="type"/> over <paramref name="underlying"/> (#332), or null when only the template and the type's own
+    /// proved <c>IsValid</c> do. Then the members are not the generator's fixed template: the analyzer does not model them
+    /// by their meaning, and the generator records no <c>Generated</c> entry and no <c>[PureAxiom]</c> for them.
+    /// <list type="bullet">
+    /// <item>The underlying type, or a type argument of it, is not .NET's: the generated <c>CompareTo</c>, <c>ToString</c>
+    /// and its format overloads, the compiler's <c>Equals</c> and <c>GetHashCode</c> and the JSON converter call its members.</item>
+    /// <item>An <c>IsValid</c> is not proved (<paramref name="isProved"/>): <c>From</c>, <c>TryFrom</c> and the positional
+    /// constructor run it.</item>
+    /// <item>A part the project wrote (a declaration not in <paramref name="isTemplate"/>) gives an instance field or
+    /// property an initializer: in a record struct, every instance initializer runs in the positional constructor, which
+    /// the template declares, so <c>From</c>, <c>TryFrom</c> and <c>new T(value)</c> run it.</item>
+    /// <item>A part the project wrote implements <c>IComparable&lt;T&gt;.CompareTo</c> explicitly, so a call through the
+    /// interface the template declares runs it instead of the template's <c>CompareTo</c>.</item>
+    /// </list>
+    /// </summary>
+    internal static string? TemplateUserCodeReason(
+        INamedTypeSymbol type,
+        ITypeSymbol underlying,
+        Func<SyntaxTree, bool> isTemplate,
+        Func<ISymbol, bool> isProved,
+        CancellationToken cancellationToken = default)
+    {
+        if (!IsFrameworkThroughout(underlying))
+        {
+            return $"its underlying type '{underlying.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}' is not .NET's, and the " +
+                "generated CompareTo and ToString, the compiler's Equals and GetHashCode and the JSON converter run its members, which are not proved there";
+        }
+
+        foreach (var member in type.GetMembers())
+        {
+            if (member.Name == "IsValid" && member is IMethodSymbol && !isProved(member))
+            {
+                return "its IsValid is not proved, and From, TryFrom and the generated constructor run it";
+            }
+
+            if (UserCodeOfMember(member, isTemplate, cancellationToken) is { } reason)
+            {
+                return reason;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The user code of <paramref name="member"/> (a part not in <paramref name="isTemplate"/>) that runs inside a template member.</summary>
+    private static string? UserCodeOfMember(ISymbol member, Func<SyntaxTree, bool> isTemplate, CancellationToken cancellationToken)
+    {
+        if (member is IMethodSymbol method &&
+            method.ExplicitInterfaceImplementations.Any(i => i.ContainingType.OriginalDefinition.ToDisplayString() == "System.IComparable<T>"))
+        {
+            return $"the project's part implements '{method.Name}' explicitly, which runs instead of the generated CompareTo through IComparable";
+        }
+
+        if (member.IsStatic)
+        {
+            return null;
+        }
+
+        foreach (var reference in member.DeclaringSyntaxReferences)
+        {
+            if (!isTemplate(reference.SyntaxTree) &&
+                reference.GetSyntax(cancellationToken) is VariableDeclaratorSyntax { Initializer: not null } or PropertyDeclarationSyntax { Initializer: not null })
+            {
+                return $"the initializer of '{member.Name}' in the project's part runs in the generated positional constructor, which From and TryFrom call";
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Whether <paramref name="type"/> and every type argument and element type in it are .NET's.</summary>
+    private static bool IsFrameworkThroughout(ITypeSymbol type) => type switch
+    {
+        IArrayTypeSymbol array => IsFrameworkThroughout(array.ElementType),
+        INamedTypeSymbol named => CheckedCodeRules.IsFramework(named) && named.TypeArguments.All(IsFrameworkThroughout),
+        _ => false,
+    };
 
     private static ImmutableArray<string> ExemptHintSuffixes()
     {

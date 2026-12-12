@@ -254,7 +254,8 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
 
     /// <summary>
     /// The documentation IDs of the methods <paramref name="tree"/> declares that run code written there: its methods,
-    /// operators, constructors (a record's positional one and a class's implicit one too) and accessors with a body, at any depth of nesting. An
+    /// operators, constructors (a record's positional one and a class's implicit one too) and accessors with a body, at any depth of nesting,
+    /// and the types declared only there (whose static initialization their <c>T:</c> entry stands for). An
     /// auto-property's accessor runs no code (<see cref="CheckedCodeRules.IsTrivialCompilerWritten"/>), and what the
     /// compiler writes for a type is decided from its own callees, so neither is listed.
     /// </summary>
@@ -270,6 +271,15 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
                 {
                     ids.Add(id);
                 }
+            }
+
+            // A type declared only here: its static initialization (the T: entry) is written here too.
+            if (node is TypeDeclarationSyntax &&
+                model.GetDeclaredSymbol(node, cancellationToken) is INamedTypeSymbol whole &&
+                whole.DeclaringSyntaxReferences.All(r => r.SyntaxTree == tree) &&
+                whole.GetDocumentationCommentId() is { Length: > 0 } typeId)
+            {
+                ids.Add(typeId);
             }
 
             // A class's implicit constructor runs the instance initializers written in the file.

@@ -526,13 +526,22 @@ internal sealed class CrossAssemblyContractCache
     private static bool HoldsNothing(Dictionary<ISymbol, MemberContracts> members, HashSet<ISymbol> checkedMembers) =>
         members.Count == 0 && checkedMembers.Count == 0;
 
-    private static void ApplyTypeMarkers(List<(ISymbol Type, string Kind, List<string> Fields)> typeMarkers, Func<ISymbol, MemberContracts> forMember)
+    /// <summary>
+    /// Applies the type-level markers. An <c>Equality</c> marker (whose <c>Equals</c> compares exactly these fields) is
+    /// believed only from a checked build of this format (<paramref name="checkedBuild"/>, #332), as <c>Checked</c> and
+    /// <c>Generated</c> entries are: anyone can write the attribute, and a constrained struct is compared as its
+    /// <c>Value</c> on its word.
+    /// </summary>
+    private static void ApplyTypeMarkers(List<(ISymbol Type, string Kind, List<string> Fields)> typeMarkers, Func<ISymbol, MemberContracts> forMember, bool checkedBuild)
     {
         foreach (var (type, kind, fields) in typeMarkers)
         {
             if (kind == "Equality")
             {
-                forMember(type).EqualityFields = new HashSet<string>(fields, StringComparer.Ordinal);
+                if (checkedBuild)
+                {
+                    forMember(type).EqualityFields = new HashSet<string>(fields, StringComparer.Ordinal);
+                }
             }
             else if (kind == "Deconstruct")
             {
@@ -587,7 +596,7 @@ internal sealed class CrossAssemblyContractCache
             For(property).ValueNotExported.Add(reason);
         }
 
-        ApplyTypeMarkers(metadata.TypeMarkers, For);
+        ApplyTypeMarkers(metadata.TypeMarkers, For, metadata.CheckedBuild && !metadata.CheckedBuildDistrusted);
 
         // The build ran the Verifiable analyzers at full strength, so its Checked entries mean what they say (#250):
         // only when it checked by this Verifiable's rules (the same format), since what "checked" covers changes, and

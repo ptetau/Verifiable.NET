@@ -166,7 +166,8 @@ public class GeneratedCodeExemptionTests
             foreach (var symbol in DocumentationCommentId.GetSymbolsForDeclarationId(id, compilation))
             {
                 if (symbol is IMethodSymbol method && !CheckedCodeRules.IsTrivialCompilerWritten(method) &&
-                    VerifiableSymbolHelpers.GeneratedExemption(method) is not null)
+                    VerifiableSymbolHelpers.GeneratedExemption(method) is not null ||
+                    symbol is INamedTypeSymbol type && VerifiableSymbolHelpers.GeneratedExemption(type) is not null)
                 {
                     offenders.Add(id);
                 }
@@ -174,6 +175,7 @@ public class GeneratedCodeExemptionTests
         }
 
         Assert.Empty(offenders);
+        Assert.DoesNotContain("T:Lib.Slot.SlotJsonConverter", checkedIds);
 
         // The proved output is recorded as checked, and the template's members as the generator's.
         Assert.Contains("M:Lib.PointDtoMappings.ToPoint(Lib.PointDto)", checkedIds);

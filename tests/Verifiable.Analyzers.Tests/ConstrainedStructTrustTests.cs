@@ -236,6 +236,227 @@ public class ConstrainedStructTrustTests
         Assert.DoesNotContain(diags, d => d.Severity == DiagnosticSeverity.Error && d.GetMessage(CultureInfo.InvariantCulture).Contains("SameCount", StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// #332 review: in a record struct every instance initializer runs in the positional constructor, which only the
+    /// template declares, so an initializer of the project's part ran inside <c>new Qty(0)</c> and <c>Qty.From(0)</c>, which
+    /// were modelled by their meaning as template code (and recorded as the generator's for other assemblies).
+    /// </summary>
+    private const string InitializerLibrary = """
+        using Verifiable.Contracts;
+        namespace T;
+        [TypeAlias<int>("not negative")]
+        public readonly partial record struct Qty
+        {
+            public static bool IsValid(int value) => value >= 0;
+            private readonly int _inverse = 100 / Value;
+        }
+        """;
+
+    private const string InitializerApp = """
+        using Verifiable.Contracts;
+        using T;
+        namespace L;
+        [Verifiable]
+        public static class P
+        {
+            public static int Make()
+            {
+                Spec.Ensures<int>(r => r == 0, "zero");
+                return new Qty(0).Value;
+            }
+
+            public static int Make3()
+            {
+                Spec.Ensures<int>(r => r == 0, "zero");
+                return Qty.From(0).Value;
+            }
+        }
+        """;
+
+    public static TheoryData<string> LibrarySetups() => ["metadata", "source", "same compilation"];
+
+    [Theory]
+    [MemberData(nameof(LibrarySetups))]
+    public async Task InitializerOfTheProjectsPart_IsNotTemplateCode(string setup)
+    {
+        var diags = setup switch
+        {
+            "metadata" => await Analyze(InitializerApp, AnalyzerTestHarness.CompileLibraryReference(InitializerLibrary, "QLib")),
+            "source" => await Analyze(InitializerApp, AnalyzerTestHarness.CompileLibrarySourceReference(InitializerLibrary, "QLib")),
+            _ => await AnalyzerTestHarness.AnalyzeAsync(InitializerLibrary + "\n" + InitializerApp.Replace("using T;\n", "", StringComparison.Ordinal).Replace("namespace L;", "", StringComparison.Ordinal)
+                    .Replace("using Verifiable.Contracts;\n", "", StringComparison.Ordinal),
+                new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer()),
+        };
+        Assert.DoesNotContain(diags, d => d.Id is "AD0001" or "VER104");
+        foreach (var method in new[] { "P.Make", "P.Make3" })
+        {
+            Assert.True(diags.Any(d => d.Severity == DiagnosticSeverity.Error && d.GetMessage(CultureInfo.InvariantCulture).Contains($" {method}:", StringComparison.Ordinal)),
+                $"{method} was not refused ({setup}):\n{Show(diags)}");
+        }
+    }
+
+    /// <summary>The library's own build records nothing of the template as the generator's, and writes no [PureAxiom] on it.</summary>
+    [Fact]
+    public void InitializerOfTheProjectsPart_WithholdsGeneratedEntriesAndAxioms()
+    {
+        var library = AnalyzerTestHarness.LibraryCompilation(InitializerLibrary, "QLib", buildProperties: null, generators: null, extraReferences: null);
+        var generated = library.Assembly.GetAttributes()
+            .Where(a => a.AttributeClass?.Name == "VerifiableContractMetadataAttribute" && a.ConstructorArguments.Length >= 2 &&
+                        a.ConstructorArguments[1].Value is "Generated" or "Equality")
+            .Select(a => a.ConstructorArguments[0].Value as string)
+            .ToList();
+        Assert.DoesNotContain(generated, id => id is not null && id.Contains("T.Qty", StringComparison.Ordinal));
+        var qty = library.GetTypeByMetadataName("T.Qty")!;
+        Assert.DoesNotContain(qty.GetMembers().OfType<IMethodSymbol>(), m => m.GetAttributes().Any(a => a.AttributeClass?.Name == "PureAxiomAttribute"));
+        Assert.False(VerifiableSymbolHelpers.IsGeneratedConstrainedMember(qty.GetMembers("From").OfType<IMethodSymbol>().First()));
+        Assert.Contains("_inverse", VerifiableSymbolHelpers.ConstrainedTemplateUserCodeReason(qty), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void InitializerOfTheProjectsPart_Witness()
+    {
+        var library = Emit(AnalyzerTestHarness.LibraryCompilation(InitializerLibrary, "QLib", buildProperties: null, generators: null, extraReferences: null));
+        var p = Load(library, "QLib", InitializerApp);
+        Assert.IsType<DivideByZeroException>(Invoke(p, "Make"));
+        Assert.IsType<DivideByZeroException>(Invoke(p, "Make3"));
+    }
+
+    /// <summary>#332 review: the template's CompareTo and ToString run the underlying type's own, which is not .NET's here.</summary>
+    private const string UserUnderlying = """
+        using System;
+        using Verifiable.Contracts;
+        namespace L;
+        public readonly record struct Inner(int X) : IComparable<Inner>
+        {
+            public int CompareTo(Inner o) => 100 / X;
+            public override string ToString() => (100 / X).ToString();
+        }
+        [TypeAlias<Inner>("any")]
+        public readonly partial record struct Qty
+        {
+            public static bool IsValid(Inner value) => true;
+        }
+        [Verifiable]
+        public static class P
+        {
+            public static int Cmp(Qty a, Qty b)
+            {
+                Spec.Ensures<int>(r => r == r, "any");
+                return a.CompareTo(b);
+            }
+
+            public static string Str(Qty a)
+            {
+                Spec.Ensures<string>(r => r == r, "any");
+                return a.ToString();
+            }
+        }
+        """;
+
+    [Fact]
+    public async Task TemplateOverAUserUnderlyingType_IsNotTrusted()
+    {
+        var diags = await AnalyzerTestHarness.AnalyzeAsync(UserUnderlying, new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer());
+        Assert.DoesNotContain(diags, d => d.Id is "AD0001" or "VER104");
+        foreach (var method in new[] { "P.Cmp", "P.Str" })
+        {
+            Assert.True(diags.Any(d => d.Severity == DiagnosticSeverity.Error && d.GetMessage(CultureInfo.InvariantCulture).Contains($" {method}:", StringComparison.Ordinal)),
+                $"{method} was not refused:\n{Show(diags)}");
+        }
+
+        var compilation = AnalyzerTestHarness.LibraryCompilation(UserUnderlying, "Local", buildProperties: null, generators: null, extraReferences: null);
+        var p = Load(Emit(compilation), null, null);
+        object Q() => Activator.CreateInstance(p.Assembly.GetType("L.Qty")!, Activator.CreateInstance(p.Assembly.GetType("L.Inner")!, 0)!)!;
+        Assert.IsType<DivideByZeroException>(Invoke(p, "Cmp", Q(), Q()));
+        Assert.IsType<DivideByZeroException>(Invoke(p, "Str", Q()));
+    }
+
+    /// <summary>An Equality marker of an assembly that is not a checked build is not believed (#332), forged or not.</summary>
+    [Theory]
+    [MemberData(nameof(Setups))]
+    public async Task EqualityMarkerOfAnUncheckedBuild_IsNotBelieved(string setup)
+    {
+        const string forged = """
+            using Verifiable.Contracts;
+            [assembly: VerifiableContractMetadata("T:T.Hidden", "Equality", "true", Field = "Value")]
+            namespace T;
+            [TypeAlias<int>("anything")]
+            public readonly record struct Hidden(int Value)
+            {
+                private readonly int _hidden;
+                public Hidden(int v, int h) : this(v) => _hidden = h;
+            }
+            """;
+        var diags = await Analyze(App.Replace("TupleEq(Fake a, Fake b)", "TupleEq(Hidden a, Hidden b)", StringComparison.Ordinal)
+                .Replace("BoomEq(Boom a, Boom b)", "BoomEq(Hidden a, Hidden b)", StringComparison.Ordinal),
+            string.Equals(setup, "metadata", StringComparison.Ordinal)
+                ? AnalyzerTestHarness.CompileLibraryReference(forged, "Third", buildProperties: null, generators: [])
+                : AnalyzerTestHarness.CompileLibrarySourceReference(forged, "Third", buildProperties: null, generators: []));
+        Assert.True(RefusedIn(diags, "SameHidden"), Show(diags));
+    }
+
+    /// <summary>The gatekeeper finds the == a tuple comparison runs on its nearest base type too, and names that type.</summary>
+    [Fact]
+    public async Task TupleEqualityOfADerivedType_ReportsTheBaseOperator()
+    {
+        const string source = """
+            using Verifiable.Contracts;
+            namespace L;
+            public class B
+            {
+                public readonly int X;
+                public B(int x) { X = x; }
+                public static bool operator ==(B? a, B? b) => 100 / a!.X == 1;
+                public static bool operator !=(B? a, B? b) => !(a == b);
+                public override bool Equals(object? o) => ReferenceEquals(this, o);
+                public override int GetHashCode() => 0;
+            }
+            public sealed class D : B { public D(int x) : base(x) { } }
+            [Verifiable]
+            public static class P
+            {
+                public static bool TupleBase(D a, D b)
+                {
+                    Spec.Ensures<bool>(r => r == r, "any");
+                    return (a, 1) == (b, 1);
+                }
+            }
+            """;
+        var diags = await AnalyzerTestHarness.AnalyzeAsync(source, new VerifiableGatekeeperAnalyzer());
+        Assert.True(diags.Any(d => d.Id == "VER006" && d.GetMessage(CultureInfo.InvariantCulture).Contains("B.op_Equality", StringComparison.Ordinal)), Show(diags));
+    }
+
+    private static Type Load(byte[] library, string? libraryName, string? app)
+    {
+        var context = new AssemblyLoadContext("constrained-" + Guid.NewGuid().ToString("N"), isCollectible: true);
+        var loaded = context.LoadFromStream(new MemoryStream(library));
+        if (app is null)
+        {
+            context.Resolving += (_, name) => name.Name == typeof(Spec).Assembly.GetName().Name ? typeof(Spec).Assembly : null;
+            return loaded.GetType("L.P")!;
+        }
+
+        var appBytes = Emit(CSharpCompilation.Create(
+            "App", [CSharpSyntaxTree.ParseText(app, new CSharpParseOptions(LanguageVersion.Preview))],
+            AnalyzerTestHarness.CollectDefaultReferences([MetadataReference.CreateFromImage(library)]),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable)));
+        context.Resolving += (_, name) =>
+            name.Name == libraryName ? loaded : name.Name == typeof(Spec).Assembly.GetName().Name ? typeof(Spec).Assembly : null;
+        return context.LoadFromStream(new MemoryStream(appBytes)).GetType("L.P")!;
+    }
+
+    private static object? Invoke(Type p, string method, params object[] args)
+    {
+        try
+        {
+            return p.GetMethod(method)!.Invoke(null, args);
+        }
+        catch (TargetInvocationException ex) when (ex.InnerException is not null)
+        {
+            return ex.InnerException;
+        }
+    }
+
     private static byte[] Emit(Compilation compilation)
     {
         using var pe = new MemoryStream();

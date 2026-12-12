@@ -392,10 +392,59 @@ internal static class VerifiableSymbolHelpers
 
         if (!member.DeclaringSyntaxReferences.IsDefaultOrEmpty)
         {
-            return member.DeclaringSyntaxReferences.All(r => IsConstrainedStructTemplateOutput(r.SyntaxTree));
+            return member.DeclaringSyntaxReferences.All(r => IsConstrainedStructTemplateOutput(r.SyntaxTree)) &&
+                ConstrainedTemplateUserCodeReason(type) is null;
         }
 
         return !member.Locations.Any(l => l.IsInSource) && Verifiable.Shared.CheckedCodeRules.IsRecordedGenerated(member);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="method"/> is a member of a constrained struct written by its generator that is not the fixed
+    /// template (<see cref="IsGeneratedConstrainedMember"/>, #332): in this compilation, one in template output whose code
+    /// runs other code; from metadata, a <c>[PureAxiom]</c> member its assembly does not record as the generator's.
+    /// </summary>
+    internal static bool IsUnprovedTemplateMember(IMethodSymbol method)
+    {
+        if (method.ContainingType is not { } type || !IsConstrainedStruct(type) || IsGeneratedConstrainedMember(method))
+        {
+            return false;
+        }
+
+        return GeneratedExemption(method) is { Kind: Verifiable.Shared.GeneratedCodeExemptions.ExemptionKind.ConstrainedStructTemplate } ||
+            !method.Locations.Any(l => l.IsInSource) && HasAttribute(method, PureAxiomAttr);
+    }
+
+    private static readonly ConditionalWeakTable<INamedTypeSymbol, StrongBox<string?>> TemplateUserCodeReasons = new();
+
+    /// <summary>
+    /// For a constrained struct declared in this compilation: why code that is not the generator's template runs inside
+    /// its template members (<see cref="Verifiable.Shared.GeneratedCodeExemptions.TemplateUserCodeReason"/>, #332), so
+    /// that they are not modelled by their meaning, or null when none does. Its generator withholds the <c>Generated</c>
+    /// entries and <c>[PureAxiom]</c> for the same reasons, so another assembly decides the same from metadata.
+    /// </summary>
+    internal static string? ConstrainedTemplateUserCodeReason(INamedTypeSymbol type) =>
+        TemplateUserCodeReasons.GetValue(type, static t => new StrongBox<string?>(ComputeTemplateUserCodeReason(t))).Value;
+
+    private static string? ComputeTemplateUserCodeReason(INamedTypeSymbol type) =>
+        ConstrainedUnderlyingType(type) is { } underlying
+            ? Verifiable.Shared.GeneratedCodeExemptions.TemplateUserCodeReason(
+                type, underlying, IsConstrainedStructTemplateOutput, static m => GetScope(m) == VerificationScope.Verifiable)
+            : "it has no underlying type";
+
+    /// <summary>The <c>T</c> of a <c>[TypeAlias&lt;T&gt;]</c> / <c>[Refined&lt;T&gt;]</c> struct, or null.</summary>
+    internal static ITypeSymbol? ConstrainedUnderlyingType(INamedTypeSymbol type)
+    {
+        foreach (var attr in type.GetAttributes())
+        {
+            if (attr.AttributeClass is { IsGenericType: true, TypeArguments.Length: 1 } ac &&
+                Verifiable.Shared.CheckedCodeRules.ContractsName(ac.ConstructedFrom) is "Verifiable.Contracts.TypeAliasAttribute<TUnderlying>" or "Verifiable.Contracts.RefinedAttribute<TUnderlying>")
+            {
+                return ac.TypeArguments[0];
+            }
+        }
+
+        return null;
     }
 
     /// <summary>The name Roslyn gives the folder of the Verifiable generators' output: the generator assembly's name.</summary>
@@ -857,6 +906,13 @@ internal static class VerifiableSymbolHelpers
     /// </summary>
     public static bool IsTrustedPureMethod(IMethodSymbol method, IOperation? site, bool inSpecification)
     {
+        // Template code of a constrained struct is not proved, though its type is [Verifiable] and the generator marks
+        // some of it [PureAxiom]: it is relied on only as the generator's fixed template (#332).
+        if (IsUnprovedTemplateMember(method))
+        {
+            return false;
+        }
+
         if (HasAttribute(method, PureAxiomAttr))
         {
             return true;

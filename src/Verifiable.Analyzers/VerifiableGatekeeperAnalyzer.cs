@@ -1162,14 +1162,10 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>
-    /// A user-defined operator or conversion is a call like any other: one that is not verified (its type is not
-    /// <c>[Verifiable]</c>, it is <c>[Unverifiable]</c>, or it comes from an assembly that is not verified) runs unproved
-    /// code, so it is refused (#146). The ones the compiler writes for records stay trusted; a framework operator only when the manifest lists it (#131).
-    /// </summary>
-    /// <summary>
     /// Reports the element operators a tuple <c>==</c> or <c>!=</c> runs that verified code may not call: for each pair of
-    /// elements, at any depth, the user-defined operator of that kind its type declares, unless it is trusted. Element
-    /// types with no such operator are compared by the language (a built-in or a lifted operator) or refused by the prover.
+    /// elements, at any depth, the user-defined operator of that kind its type or its nearest base type declares, unless it
+    /// is trusted. Element types with no such operator are compared by the language (a built-in or a lifted operator, after
+    /// any user conversion, which is an operation of its own and checked as one) or refused by the prover.
     /// </summary>
     private static void ReportUntrustedTupleElementOperators(OperationBlockAnalysisContext context, ITupleBinaryOperation tupleBin, bool isCandidate)
     {
@@ -1177,15 +1173,14 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
         foreach (var type in TupleLeafTypes(tupleBin.LeftOperand.Type).Concat(TupleLeafTypes(tupleBin.RightOperand.Type)))
         {
             var element = type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable ? nullable.TypeArguments[0] : type;
-            foreach (var method in element.GetMembers(name).OfType<IMethodSymbol>())
+            foreach (var method in NearestUserOperators(element, name))
             {
-                if (method.MethodKind != MethodKind.UserDefinedOperator ||
-                    VerifiableSymbolHelpers.IsTrustedPureMethod(method, tupleBin, IsSpecificationUse(tupleBin, context.OwningSymbol)))
+                if (VerifiableSymbolHelpers.IsTrustedPureMethod(method, tupleBin, IsSpecificationUse(tupleBin, context.OwningSymbol)))
                 {
                     continue;
                 }
 
-                var display = $"{element.Name}.{method.Name}(...)";
+                var display = $"{method.ContainingType.Name}.{method.Name}(...)";
                 var calleeLoc = method.Locations.FirstOrDefault(l => l.IsInSource && context.Compilation.ContainsSyntaxTree(l.SourceTree));
                 context.ReportDiagnostic(VerifiableDescriptors.CreateScopedWithContext(
                     VerifiableDescriptors.UnverifiedCallOrDynamic,
@@ -1198,6 +1193,21 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
                 return;
             }
         }
+    }
+
+    /// <summary>The user-defined operators named <paramref name="name"/> of <paramref name="type"/>, or of its nearest base type that declares one.</summary>
+    private static IEnumerable<IMethodSymbol> NearestUserOperators(ITypeSymbol type, string name)
+    {
+        for (var cur = type; cur is not null; cur = cur.BaseType)
+        {
+            var declared = cur.GetMembers(name).OfType<IMethodSymbol>().Where(m => m.MethodKind == MethodKind.UserDefinedOperator).ToList();
+            if (declared.Count > 0)
+            {
+                return declared;
+            }
+        }
+
+        return [];
     }
 
     /// <summary>The types of the elements of a tuple type, at any depth of nesting; a type that is no tuple is its own leaf.</summary>
@@ -1224,6 +1234,11 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
         yield return type;
     }
 
+    /// <summary>
+    /// A user-defined operator or conversion is a call like any other: one that is not verified (its type is not
+    /// <c>[Verifiable]</c>, it is <c>[Unverifiable]</c>, or it comes from an assembly that is not verified) runs unproved
+    /// code, so it is refused (#146). The ones the compiler writes for records stay trusted; a framework operator only when the manifest lists it (#131).
+    /// </summary>
     private static void ReportUntrustedOperator(OperationBlockAnalysisContext context, IOperation op, bool isCandidate)
     {
         // The conversions the language gives a span (an array to a ReadOnlySpan<T>, say) are not calls, but they hand over an array that the

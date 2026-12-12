@@ -577,7 +577,12 @@ public class UncheckedCalleeTests
         else
         {
             AssertNotProved(diags, "App.Op", "App.Eq", "App.Ne");
-            Assert.Contains(diags, d => string.Equals(d.Id, "VER101", StringComparison.Ordinal) && d.GetMessage(CultureInfo.InvariantCulture).Contains("does not record it as checked", StringComparison.Ordinal));
+            // The Equality marker of a build that is not checked is not believed either (#332), so the refusal may come
+            // from that before it reaches the code that is not recorded as checked.
+            Assert.Contains(diags, d => string.Equals(d.Id, "VER101", StringComparison.Ordinal) &&
+                d.GetMessage(CultureInfo.InvariantCulture) is var message &&
+                (message.Contains("does not record it as checked", StringComparison.Ordinal) ||
+                 message.Contains("its Equals is not known to compare exactly the fields visible here", StringComparison.Ordinal)));
         }
     }
 

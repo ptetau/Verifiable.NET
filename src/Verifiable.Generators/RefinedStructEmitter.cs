@@ -68,6 +68,15 @@ internal static class RefinedStructEmitter
 
         var memberIndent = indent + "    ";
 
+        // The template's members are axioms (their meaning, not their bodies, is what callers rely on) only when no code
+        // but the template and the type's proved IsValid runs in them (#332). Otherwise they are plain unproved code:
+        // no [PureAxiom] and no Generated entry, and callers refuse to rely on them.
+        var templateUserCode = Verifiable.Shared.GeneratedCodeExemptions.TemplateUserCodeReason(
+            symbol, underlyingType, static _ => false, ContractMetadataGenerator.IsVerifiedScope);
+        var pureAxiom = templateUserCode is null
+            ? "[global::Verifiable.Contracts.PureAxiom]"
+            : "// Not a [PureAxiom]: " + templateUserCode.Replace('\n', ' ') + " (#332).";
+
         var validCheckExpr = underlyingType.IsReferenceType && !acceptsNullableParam
             ? "value is not null && IsValid(value)"
             : "IsValid(value)";
@@ -100,7 +109,7 @@ internal static class RefinedStructEmitter
         sb.AppendLine();
 
         // Implicit widening conversion to TUnderlying
-        sb.Append(memberIndent).AppendLine("[global::Verifiable.Contracts.PureAxiom]");
+        sb.Append(memberIndent).AppendLine(pureAxiom);
         sb.Append(memberIndent).Append("public static implicit operator ").Append(underlyingGlobal)
             .Append('(').Append(typeName).AppendLine(" alias) => alias.Value;");
         sb.AppendLine();
@@ -129,20 +138,20 @@ internal static class RefinedStructEmitter
         if (SupportsRelationalOperators(underlyingType))
         {
             sb.AppendLine();
-            sb.Append(memberIndent).AppendLine("[global::Verifiable.Contracts.PureAxiom]");
+            sb.Append(memberIndent).AppendLine(pureAxiom);
             sb.Append(memberIndent).Append("public static bool operator <(").Append(typeName).Append(" left, ").Append(typeName).AppendLine(" right) => left.Value < right.Value;");
-            sb.Append(memberIndent).AppendLine("[global::Verifiable.Contracts.PureAxiom]");
+            sb.Append(memberIndent).AppendLine(pureAxiom);
             sb.Append(memberIndent).Append("public static bool operator <=(").Append(typeName).Append(" left, ").Append(typeName).AppendLine(" right) => left.Value <= right.Value;");
-            sb.Append(memberIndent).AppendLine("[global::Verifiable.Contracts.PureAxiom]");
+            sb.Append(memberIndent).AppendLine(pureAxiom);
             sb.Append(memberIndent).Append("public static bool operator >(").Append(typeName).Append(" left, ").Append(typeName).AppendLine(" right) => left.Value > right.Value;");
-            sb.Append(memberIndent).AppendLine("[global::Verifiable.Contracts.PureAxiom]");
+            sb.Append(memberIndent).AppendLine(pureAxiom);
             sb.Append(memberIndent).Append("public static bool operator >=(").Append(typeName).Append(" left, ").Append(typeName).AppendLine(" right) => left.Value >= right.Value;");
         }
 
         sb.AppendLine();
 
         // From
-        sb.Append(memberIndent).AppendLine("[global::Verifiable.Contracts.PureAxiom]");
+        sb.Append(memberIndent).AppendLine(pureAxiom);
         sb.Append(memberIndent).Append("public static ").Append(typeName).Append(" From(").Append(underlyingGlobal).AppendLine(" value)");
         sb.Append(memberIndent).AppendLine("{");
         if (cleanDescription is not null)
@@ -216,7 +225,7 @@ internal static class RefinedStructEmitter
             sb.AppendLine();
             sb.Append(memberIndent).Append("public const int UpperBoundExclusive = ").Append(upperBound).AppendLine(";");
             sb.AppendLine();
-            sb.Append(memberIndent).AppendLine("[global::Verifiable.Contracts.PureAxiom]");
+            sb.Append(memberIndent).AppendLine(pureAxiom);
             sb.Append(memberIndent).AppendLine("public T ReadUnchecked<T>(global::System.ReadOnlySpan<T> buffer)");
             sb.Append(memberIndent).AppendLine("{");
             sb.Append(memberIndent).Append("    global::Verifiable.Contracts.Spec.Requires(buffer.Length >= ").Append(upperBound).AppendLine(");");
@@ -248,15 +257,15 @@ internal static class RefinedStructEmitter
         spc.AddSource(hintName, Verifiable.Shared.GeneratorOutputMarker.Stamp(sb.ToString()));
 
         // The analyzers leave this file out of proof (an audited exemption, GeneratedCodeExemptions, #332), so none of
-        // the members written here is recorded as Checked. They are recorded as the generator's (Generated, #305) when
-        // the code they run besides this template is checked: the type's own IsValid, and members of the underlying type,
-        // which must be .NET's. A caller in another assembly relies on them, and models From, the widening and the
+        // the members written here is recorded as Checked. They are recorded as the generator's (Generated, #305) only
+        // when no code runs in them besides this template and checked code: the type's own proved IsValid, and members of
+        // an underlying type that is .NET's; no initializer of the project's part, which runs in the positional
+        // constructor (GeneratedCodeExemptions.TemplateUserCodeReason, #332). A caller in another assembly relies on them, and models From, the widening and the
         // relational operators by their meaning, only with that entry, never from a signature or the attribute. The
         // compiler's Equals is recorded as comparing Value (Equality) only when the project's part adds no stored field
         // and no equality member (#318). The members the project writes in its own part are recorded, or not, from that part.
         if (compilation is not null &&
-            Verifiable.Shared.CheckedCodeRules.IsFramework(underlyingType) &&
-            symbol.GetMembers("IsValid").All(ContractMetadataGenerator.IsVerifiedScope) &&
+            templateUserCode is null &&
             ContractMetadataGenerator.ForGeneratedSource(compilation, sb.ToString(), hintName, checkedOnly: true, symbol.GetDocumentationCommentId(), spc.CancellationToken) is { } metadata)
         {
             // The hint keeps the generator's own suffix, so the analyzer recognises the file as Verifiable's output.

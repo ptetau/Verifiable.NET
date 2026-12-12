@@ -156,7 +156,18 @@ internal sealed partial class CfgSsaLowerer
     private static string? UncheckedCodeReason(Compilation compilation, IMethodSymbol member, HashSet<IMethodSymbol> visiting)
     {
         var method = (member.ReducedFrom ?? member).OriginalDefinition;
-        if (method.ContainingType is not { } type || NeedsNoCheck(compilation, method, type))
+        if (method.ContainingType is not { } type)
+        {
+            return null;
+        }
+
+        // Before [PureAxiom] lets it through: the generator writes that attribute on template members for the project.
+        if (UnprovedTemplateReason(method, type) is { } templateReason)
+        {
+            return templateReason;
+        }
+
+        if (NeedsNoCheck(compilation, method, type))
         {
             return null;
         }
@@ -181,6 +192,34 @@ internal sealed partial class CfgSsaLowerer
             _ => $"'{method.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)}'",
         };
         return $"{char.ToUpperInvariant(shown[0])}{shown.Substring(1)} {UncheckedTail(method.ContainingAssembly)}";
+    }
+
+    /// <summary>
+    /// Why <paramref name="method"/>, a member the generator writes for the constrained struct <paramref name="type"/>,
+    /// cannot be relied on, or null (#332). Template code is not proved: it is relied on only as the generator's fixed
+    /// template (<see cref="VerifiableSymbolHelpers.IsGeneratedConstrainedMember"/>). In this compilation, a member in the
+    /// template's output whose code runs other code (an initializer of the project's part, an underlying type that is not
+    /// .NET's) is not that. From another assembly, a <c>[PureAxiom]</c> member of a constrained struct (the generator writes
+    /// the attribute on the template's <c>From</c> and operators) is relied on only with its <c>Generated</c> entry, which
+    /// the generator withholds for the same reasons, since metadata does not tell the template's members from the project's.
+    /// </summary>
+    private static string? UnprovedTemplateReason(IMethodSymbol method, INamedTypeSymbol type)
+    {
+        if (!VerifiableSymbolHelpers.IsUnprovedTemplateMember(method))
+        {
+            return null;
+        }
+
+        var shown = method.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat);
+        if (VerifiableSymbolHelpers.GeneratedExemption(method) is { Kind: GeneratedCodeExemptions.ExemptionKind.ConstrainedStructTemplate })
+        {
+            var why = VerifiableSymbolHelpers.ConstrainedTemplateUserCodeReason(type) ?? "it is not the generator's fixed template";
+            return $"'{shown}' is code the generator writes for '{type.Name}', which is not proved, and it is not the fixed template the " +
+                $"prover models by its meaning: {why} (#332). Move that code out of '{type.Name}', or wrap the value in a type of your own.";
+        }
+
+        return $"'{shown}', a [PureAxiom] member of the constrained struct '{type.Name}' that its assembly does not record as the generator's " +
+               $"(Generated, #332), {UncheckedTail(method.ContainingAssembly)}";
     }
 
     /// <summary>

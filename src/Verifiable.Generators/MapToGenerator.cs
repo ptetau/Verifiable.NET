@@ -624,6 +624,13 @@ public sealed class MapToGenerator : IIncrementalGenerator
     /// </summary>
     internal static string? NullabilityNarrowing(ITypeSymbol source, ITypeSymbol target)
     {
+        // A Nullable<T> boxes to null when it has no value, so `int?` to `object` or `IComparable` narrows too.
+        if (target.IsReferenceType && target.NullableAnnotation == NullableAnnotation.NotAnnotated &&
+            source is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T })
+        {
+            return $"`{source.ToDisplayString(NullableMinimalFormat)}` boxes to null when it has no value, where `{target.ToDisplayString(NullableMinimalFormat)}` may not be null";
+        }
+
         if (target.IsReferenceType && target.NullableAnnotation == NullableAnnotation.NotAnnotated &&
             !source.IsValueType && source.NullableAnnotation != NullableAnnotation.NotAnnotated)
         {
