@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Linq;
 using Microsoft.CodeAnalysis;
@@ -407,20 +408,54 @@ internal sealed partial class CfgSsaLowerer
     }
 
     /// <summary>
+    /// How many parts deep <see cref="CheckNestedNonNull"/> follows a value (a field of an element of a field ...). A
+    /// type that holds a value of itself (<c>Node&lt;T&gt;(T Value, Node&lt;T&gt;? Next)</c>) has no last level, so a
+    /// value whose parts still differ from the target's past this depth is refused (<see cref="RefuseUncheckedPart"/>).
+    /// </summary>
+    private const int MaxNestedNonNullDepth = 8;
+
+    /// <summary>Where a goal of <see cref="WalkNestedNonNull"/> goes: the path condition it holds under, the goal, and what to call it.</summary>
+    private delegate void NestedNonNullSink(string gamma, string goal, NonNullTarget what);
+
+    /// <summary>One walk of <see cref="WalkNestedNonNull"/>: where the value is handed on, what it is, and where its goals go.</summary>
+    private readonly record struct NestedNonNullWalk(Location Loc, NonNullTarget What, NestedNonNullSink Emit);
+
+    /// <summary>The items of a collection, as one quantified part: the bound variable, its sort, which values of it are items, and the item.</summary>
+    private readonly record struct NestedItems(string Binder, string Sort, string InRange, SmtTypedTerm Item, ITypeSymbol Target, string Name);
+
+    /// <summary>
     /// A value whose type differs from the type it goes to only in the nullable annotations of its parts (a
     /// <c>Box&lt;Square?&gt;</c> passed as a <c>Box&lt;Square&gt;</c>, an <c>ImmutableList&lt;Square?&gt;</c> as an
     /// <c>ImmutableList&lt;Square&gt;</c>, a <c>(Square?, int)</c> as a <c>(Square, int)</c>: C# only warns, and <c>!</c>
     /// silences it) holds its parts as they are, but the reader of the target type assumes each part it says is not null
-    /// is not (EmitTypeAssumptions walks fields, tuple elements and the elements of a sequence). So each part the target
-    /// type makes non-null, and the source type does not, must be proved not null: a field or tuple element of a record
-    /// or class type always, one of a type without a null case where it may be null (its source type says so), and the
-    /// elements of a sequence all at once.
+    /// is not (EmitTypeAssumptions walks fields, tuple elements, the payload of a <c>Nullable&lt;T&gt;</c>, and the items of
+    /// a collection, each read afresh at any depth). So each part the target type makes non-null, and the source type
+    /// does not, must be proved not null: a field or tuple element of a record or class type always, one of a type
+    /// without a null case where it may be null (its source type says so), and the items of a collection all at once,
+    /// with the parts of each (#319). A part this cannot follow is refused (<see cref="RefuseUncheckedPart"/>).
     /// </summary>
-    private void CheckNestedNonNull(SmtTypedTerm value, ITypeSymbol source, ITypeSymbol target, string gamma, Location loc, NonNullTarget what, int depth)
+    private void CheckNestedNonNull(SmtTypedTerm value, ITypeSymbol source, ITypeSymbol target, string gamma, Location loc, NonNullTarget what, int depth) =>
+        WalkNestedNonNull(new NestedNonNullWalk(loc, what, (g, goal, w) => EmitNonNullGoal(goal, g, loc, w)), value, source, target, gamma, depth);
+
+    private void WalkNestedNonNull(NestedNonNullWalk walk, SmtTypedTerm value, ITypeSymbol source, ITypeSymbol target, string gamma, int depth)
     {
-        if (depth > 3 || SymbolEqualityComparer.IncludeNullability.Equals(source, target))
+        if (SymbolEqualityComparer.IncludeNullability.Equals(source, target) || !PartsAskMore(source, target, 0))
         {
             return;
+        }
+
+        if (depth > MaxNestedNonNullDepth)
+        {
+            RefuseUncheckedPart($"that the parts of {walk.What.Subject} are not null", walk.Loc,
+                $"a '{Shown(source)}' is used as a '{Shown(target)}', whose parts are not null where the other's may be, and its parts nest more than {MaxNestedNonNullDepth} levels deep (a type that holds a value of itself has no last level)",
+                "Fix: Build the value with the non-nullable type from the start, so there is nothing to convert, or keep the nullable type.");
+            return;
+        }
+
+        // A value seen as its Nullable<T> payload (`(S)n` of an `S?`) has the payload's parts.
+        if (NullablePayload(source) is { } sourcePayload && NullablePayload(target) is null)
+        {
+            source = sourcePayload;
         }
 
         // A part is read only from a value that is not null.
@@ -429,72 +464,173 @@ internal sealed partial class CfgSsaLowerer
             gamma = CombineAnd(gamma, $"(not (= {value.Term} {valueNull}))");
         }
 
-        if (!TryCheckNestedElements(value, source, target, gamma, loc, what) && IsSameTypeButForAnnotations(source, target))
+        if (TryWalkNullablePayload(walk, value, source, target, gamma, depth) || TryWalkItems(walk, value, source, target, gamma, depth))
         {
-            CheckNestedParts(value, source, target, gamma, loc, what, depth);
+            return;
         }
+
+        if (IsSameTypeButForAnnotations(source, target) && _types.TryGetComposite(value.Type, out var composite) && composite is not null)
+        {
+            WalkNestedParts(walk, value, composite, source, target, gamma, depth);
+            return;
+        }
+
+        RefuseUncheckedPart($"that the parts of {walk.What.Subject} are not null", walk.Loc,
+            $"a '{Shown(source)}' is used as a '{Shown(target)}', whose parts are not null where the other's may be, and the parts of such a value are not followed",
+            "Fix: Build the value with the non-nullable type from the start, so there is nothing to convert, or keep the nullable type.");
     }
 
-    /// <summary>
-    /// For a sequence passed as itself or as an interface it implements (<c>IEnumerable&lt;Square&gt;</c>, which C#'s
-    /// variance allows), the goal of <see cref="CheckNestedNonNull"/> that each element of <paramref name="value"/> is not
-    /// null, when the target's element type says so and the source's does not. False when the value is not such a sequence.
-    /// </summary>
-    private bool TryCheckNestedElements(SmtTypedTerm value, ITypeSymbol source, ITypeSymbol target, string gamma, Location loc, NonNullTarget what)
+    /// <summary>The payload of a <c>Nullable&lt;T&gt;</c> (#319): it is read only when there is one, and has the parts of its own type.</summary>
+    private bool TryWalkNullablePayload(NestedNonNullWalk walk, SmtTypedTerm value, ITypeSymbol source, ITypeSymbol target, string gamma, int depth)
     {
-        if (target is not INamedTypeSymbol { TypeArguments.Length: 1 } targetSequence ||
-            !_types.TryGetSequenceInfo(source, out _, out var seqId, out _) || SourceElement(source, targetSequence) is not { } sourceElement)
+        if (NullablePayload(target) is not { } targetPayload || !_types.TryGetNullableInfo(value.Type, out _, out var optId, out var inner))
         {
             return false;
         }
 
-        var element = targetSequence.TypeArguments[0];
-        if (sourceElement.NullableAnnotation == NullableAnnotation.NotAnnotated)
+        var payload = new SmtTypedTerm($"(opt-val-{optId} {value.Term})", inner!);
+        WalkNestedNonNull(walk, payload, NullablePayload(source) ?? source, targetPayload, CombineAnd(gamma, $"(not (= {value.Term} opt-none-{optId}))"), depth + 1);
+        return true;
+    }
+
+    private static ITypeSymbol? NullablePayload(ITypeSymbol type) =>
+        type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T, TypeArguments.Length: 1 } nullable ? nullable.TypeArguments[0] : null;
+
+    /// <summary>
+    /// For a collection passed as itself or as an interface it implements (<c>IEnumerable&lt;Square&gt;</c>, which C#'s
+    /// variance allows), the goals of <see cref="CheckNestedNonNull"/> for its items: the elements of a list, an array, a
+    /// stack or a queue, the members of a set, and the keys and values of a dictionary, each with its own parts (#319).
+    /// False when the value is not such a collection.
+    /// </summary>
+    private bool TryWalkItems(NestedNonNullWalk walk, SmtTypedTerm value, ITypeSymbol source, ITypeSymbol target, string gamma, int depth)
+    {
+        if (target is not INamedTypeSymbol targetNamed || SourceTypeArguments(source, targetNamed.OriginalDefinition) is not { IsDefault: false } sourceArguments ||
+            sourceArguments.Length != targetNamed.TypeArguments.Length)
         {
+            return false;
+        }
+
+        var binder = "__ver_nn_" + (++_quantifierCounter).ToString(CultureInfo.InvariantCulture);
+        var v = value.Term;
+        if (targetNamed.TypeArguments.Length == 1)
+        {
+            var sourceItem = sourceArguments[0];
+            var targetItem = targetNamed.TypeArguments[0];
+            NestedItems items;
+            if (_types.TryGetSequenceInfo(source, out _, out var seqId, out _))
+            {
+                items = new NestedItems(binder, "Int", $"(and (>= {binder} 0) (< {binder} (seq_count_{seqId} {v})))",
+                    new SmtTypedTerm($"(select (seq_elems_{seqId} {v}) {binder})", sourceItem), targetItem, "every element");
+            }
+            else if (_types.TryGetStackQueueInfo(source, out _, out var sqId, out _, out _))
+            {
+                items = new NestedItems(binder, "Int", $"(and (>= {binder} 0) (< {binder} (sq_count_{sqId} {v})))",
+                    new SmtTypedTerm($"(select (sq_elems_{sqId} {v}) {binder})", sourceItem), targetItem, "every element");
+            }
+            else if (_types.TryGetSetInfo(source, out _, out var setId, out var setItem))
+            {
+                items = new NestedItems(binder, _types.GetSort(setItem!), $"(select (set_has_{setId} {v}) {binder})",
+                    new SmtTypedTerm(binder, sourceItem), targetItem, "every member");
+            }
+            else
+            {
+                return false;
+            }
+
+            WalkItems(walk, items, source, target, gamma, depth);
             return true;
         }
 
-        var index = "__ver_nn_" + (++_quantifierCounter).ToString(CultureInfo.InvariantCulture);
-        var id = seqId.ToString(CultureInfo.InvariantCulture);
-        var item = new SmtTypedTerm($"(select (seq_elems_{id} {value.Term}) {index})", sourceElement);
-        if (NestedPartGoal(item, element) is { } notNull)
+        if (targetNamed.TypeArguments.Length == 2 && _types.TryGetDictionaryInfo(source, out _, out var dictId, out var keyType, out _))
         {
-            EmitNonNullGoal(
-                $"(forall (({index} Int)) (=> (and (>= {index} 0) (< {index} (seq_count_{id} {value.Term}))) {notNull}))",
-                gamma, loc, NestedTarget(what, "every element", source, targetSequence));
+            var present = $"(select (map_has_{dictId} {v}) {binder})";
+            var keySort = _types.GetSort(keyType!);
+            WalkItems(walk, new NestedItems(binder, keySort, present, new SmtTypedTerm(binder, sourceArguments[0]), targetNamed.TypeArguments[0], "every key"),
+                source, target, gamma, depth);
+            WalkItems(walk, new NestedItems(binder, keySort, present, new SmtTypedTerm($"(select (map_data_{dictId} {v}) {binder})", sourceArguments[1]), targetNamed.TypeArguments[1], "every value"),
+                source, target, gamma, depth);
+            return true;
         }
 
-        return true;
+        return false;
+    }
+
+    /// <summary>
+    /// The goal that each of <paramref name="items"/> is not null where the target says so, and the goals of its parts,
+    /// each quantified over the items under <paramref name="gamma"/>.
+    /// </summary>
+    private void WalkItems(NestedNonNullWalk walk, NestedItems items, ITypeSymbol source, ITypeSymbol target, string gamma, int depth)
+    {
+        string Quantified(string itemGamma, string goal) =>
+            $"(forall (({items.Binder} {items.Sort})) (=> {CombineAnd(items.InRange, itemGamma)} {goal}))";
+
+        if (items.Item.Type.NullableAnnotation != NullableAnnotation.NotAnnotated && NestedPartGoal(items.Item, items.Target) is { } notNull)
+        {
+            walk.Emit(gamma, Quantified("true", notNull), NestedTarget(walk.What, items.Name, source, target));
+        }
+
+        var outer = walk;
+        var inner = new NestedNonNullWalk(walk.Loc, walk.What with { Subject = $"{items.Name} of {walk.What.Subject}" },
+            (itemGamma, goal, what) => outer.Emit(gamma, Quantified(itemGamma, goal), what));
+        WalkNestedNonNull(inner, items.Item, items.Item.Type, items.Target, "true", depth + 1);
     }
 
     /// <summary>
     /// The goals of <see cref="CheckNestedNonNull"/> for each slot of <paramref name="value"/>, and for the parts of each: the
     /// value's own slots (a tuple with other element names is a datatype of its own), read as the target's parts.
     /// </summary>
-    private void CheckNestedParts(SmtTypedTerm value, ITypeSymbol source, ITypeSymbol target, string gamma, Location loc, NonNullTarget what, int depth)
+    private void WalkNestedParts(NestedNonNullWalk walk, SmtTypedTerm value, SmtCompositeInfo composite, ITypeSymbol source, ITypeSymbol target, string gamma, int depth)
     {
-        if (!_types.TryGetComposite(value.Type, out var composite) || composite is null)
-        {
-            return;
-        }
-
         for (var i = 0; i < composite.Fields.Count; i++)
         {
             var field = composite.Fields[i];
             if (PartType(target, field, i) is not { } targetPart || PartType(source, field, i) is not { } sourcePart)
             {
+                // A slot the model makes up (a constrained type's Value) has the same type in both, unless the type is generic.
+                if (target is INamedTypeSymbol { TypeArguments.Length: > 0 })
+                {
+                    RefuseUncheckedPart($"that the parts of {walk.What.Subject} are not null", walk.Loc,
+                        $"a '{Shown(source)}' is used as a '{Shown(target)}', whose parts are not null where the other's may be, and the type of its part '{field.Name}' is not known",
+                        "Fix: Build the value with the non-nullable type from the start, so there is nothing to convert, or keep the nullable type.");
+                }
+
                 continue;
             }
 
             var part = new SmtTypedTerm($"({field.AccessorName} {value.Term})", field.Type);
+            var partGamma = ResultSlotGuard(composite, field, value, target) is { } guard ? CombineAnd(gamma, guard) : gamma;
             if (sourcePart.NullableAnnotation != NullableAnnotation.NotAnnotated && NestedPartGoal(part, targetPart) is { } notNull)
             {
-                EmitNonNullGoal(notNull, gamma, loc, NestedTarget(what, field.Name, source, target));
+                walk.Emit(partGamma, notNull, NestedTarget(walk.What, field.Name, source, target));
             }
 
-            CheckNestedNonNull(part, sourcePart, targetPart, gamma, loc, what, depth + 1);
+            WalkNestedNonNull(walk, part, sourcePart, targetPart, partGamma, depth + 1);
         }
     }
+
+    /// <summary>
+    /// A <c>Result</c>'s <c>Value</c> is read only when it succeeded, and its <c>Error</c> only when it failed: the other
+    /// is <see langword="default"/> whatever its type says.
+    /// </summary>
+    private static string? ResultSlotGuard(SmtCompositeInfo composite, SmtFieldInfo field, SmtTypedTerm value, ITypeSymbol target)
+    {
+        if (field.Member is not null || !IsResultType(target) || composite.Fields.FirstOrDefault(f => f.Name == "IsSuccess") is not { } isSuccess)
+        {
+            return null;
+        }
+
+        var succeeded = $"({isSuccess.AccessorName} {value.Term})";
+        return field.Name switch
+        {
+            "Value" => succeeded,
+            "Error" => $"(not {succeeded})",
+            _ => null,
+        };
+    }
+
+    private static bool IsResultType(ITypeSymbol type) =>
+        type is INamedTypeSymbol { TypeArguments.Length: 2 } named &&
+        string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(named), "Verifiable.Contracts.Result<T, TError>", StringComparison.Ordinal);
 
     /// <summary>
     /// The goal that <paramref name="part"/>, a part of a value, is not null as the target's part type
@@ -537,6 +673,65 @@ internal sealed partial class CfgSsaLowerer
         part is not ITypeParameterSymbol and
         { IsReferenceType: true, NullableAnnotation: NullableAnnotation.NotAnnotated, SpecialType: not SpecialType.System_String, TypeKind: not TypeKind.Delegate };
 
+    /// <summary>A part its readers take as not null: one <see cref="IsCheckedNonNullPart"/>, or a value of a type parameter declared not nullable.</summary>
+    private static bool IsAssumedNonNullPart(ITypeSymbol part) =>
+        IsCheckedNonNullPart(part) || part is ITypeParameterSymbol { NullableAnnotation: NullableAnnotation.NotAnnotated };
+
+    /// <summary>
+    /// Whether a value of type <paramref name="source"/> used as a <paramref name="target"/> has a part (a type argument,
+    /// a tuple element, an array's element, the payload of a <c>Nullable&lt;T&gt;</c>, at any depth) that the target says
+    /// is not null and the source does not (<see cref="IsAssumedNonNullPart"/>). A part the target only takes in (an
+    /// <see langword="in"/> type parameter, as of <c>IComparer&lt;T&gt;</c>) is never read from the value. Where the
+    /// source has no part that matches the target's (a cast from <see cref="object"/>), each part the target says is not
+    /// null counts. The value itself is checked apart from its parts.
+    /// </summary>
+    internal static bool PartsAskMore(ITypeSymbol? source, ITypeSymbol target, int depth)
+    {
+        if (depth > MaxTypeArgumentDepth)
+        {
+            return true;
+        }
+
+        if (NullablePayload(target) is { } targetPayload)
+        {
+            return PartAsksMore(source is null ? null : NullablePayload(source) ?? source, targetPayload, depth);
+        }
+
+        if (source is not null && NullablePayload(source) is { } sourcePayload)
+        {
+            source = sourcePayload;
+        }
+
+        switch (target)
+        {
+            case IArrayTypeSymbol targetArray:
+                return PartAsksMore((source as IArrayTypeSymbol)?.ElementType, targetArray.ElementType, depth);
+            case INamedTypeSymbol { TypeArguments.Length: > 0 } named:
+                var sourceArguments = source is null ? default : SourceTypeArguments(source, named.OriginalDefinition);
+                var known = !sourceArguments.IsDefault && sourceArguments.Length == named.TypeArguments.Length;
+                for (var i = 0; i < named.TypeArguments.Length; i++)
+                {
+                    if (i < named.OriginalDefinition.TypeParameters.Length && named.OriginalDefinition.TypeParameters[i].Variance == VarianceKind.In)
+                    {
+                        continue;
+                    }
+
+                    if (PartAsksMore(known ? sourceArguments[i] : null, named.TypeArguments[i], depth))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>A part of <see cref="PartsAskMore"/>: the target says it is not null and the source does not, or so of one of its own parts.</summary>
+    private static bool PartAsksMore(ITypeSymbol? source, ITypeSymbol target, int depth) =>
+        (IsAssumedNonNullPart(target) && source?.NullableAnnotation != NullableAnnotation.NotAnnotated) || PartsAskMore(source, target, depth + 1);
+
     /// <summary>The goal of <see cref="CheckNestedNonNull"/> for the part <paramref name="part"/> of <paramref name="outer"/>'s value.</summary>
     private static NonNullTarget NestedTarget(NonNullTarget outer, string part, ITypeSymbol source, ITypeSymbol target) =>
         outer with
@@ -546,20 +741,21 @@ internal sealed partial class CfgSsaLowerer
         };
 
     /// <summary>
-    /// The element type <paramref name="source"/> has as a <paramref name="target"/>: its own type argument when it is a
-    /// construction of the same type, or the type argument of the interface of that type it implements.
+    /// The type arguments <paramref name="source"/> has as a <paramref name="definition"/>: its own when it is a
+    /// construction of that type, or those of the base class or the interface of that type it derives from or implements.
+    /// Default when it is none of these.
     /// </summary>
-    private static ITypeSymbol? SourceElement(ITypeSymbol source, INamedTypeSymbol target)
+    private static ImmutableArray<ITypeSymbol> SourceTypeArguments(ITypeSymbol source, INamedTypeSymbol definition)
     {
-        var definition = target.OriginalDefinition;
-        if (source is INamedTypeSymbol { TypeArguments.Length: 1 } named && SymbolEqualityComparer.Default.Equals(named.OriginalDefinition, definition))
+        for (var type = source as INamedTypeSymbol; type is not null; type = type.BaseType)
         {
-            return named.TypeArguments[0];
+            if (SymbolEqualityComparer.Default.Equals(type.OriginalDefinition, definition))
+            {
+                return type.TypeArguments;
+            }
         }
 
-        return source.AllInterfaces.FirstOrDefault(i => SymbolEqualityComparer.Default.Equals(i.OriginalDefinition, definition)) is { TypeArguments.Length: 1 } implemented
-            ? implemented.TypeArguments[0]
-            : null;
+        return source.AllInterfaces.FirstOrDefault(i => SymbolEqualityComparer.Default.Equals(i.OriginalDefinition, definition))?.TypeArguments ?? default;
     }
 
     /// <summary>The type <paramref name="type"/> gives the slot <paramref name="field"/> (the <paramref name="index"/>th): a tuple element's, or its member's.</summary>
@@ -572,7 +768,15 @@ internal sealed partial class CfgSsaLowerer
 
         if (field.Member is not { } member)
         {
-            return null;
+            // The slots of a Result are its payloads (#319).
+            return IsResultType(type) && type is INamedTypeSymbol result
+                ? field.Name switch
+                {
+                    "Value" => result.TypeArguments[0],
+                    "Error" => result.TypeArguments[1],
+                    _ => field.Type,
+                }
+                : null;
         }
 
         for (var t = type; t is not null; t = t.BaseType)

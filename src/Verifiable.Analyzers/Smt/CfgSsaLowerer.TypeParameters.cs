@@ -206,9 +206,10 @@ internal sealed partial class CfgSsaLowerer
 
     private static bool MentionsDelegate(ITypeSymbol type, int depth)
     {
-        if (depth > 8)
+        // Past this depth the type is not looked into: it may mention one (#319).
+        if (depth > MaxTypeArgumentDepth)
         {
-            return false;
+            return true;
         }
 
         return type switch
@@ -226,8 +227,14 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private static void ThrowIfForged(ISymbol member, ITypeSymbol declared, ITypeSymbol used, int depth)
     {
-        if (depth > 8)
+        // Past this depth the type is not looked into: a part of it that could be forged is refused, not passed over (#319).
+        if (depth > MaxTypeArgumentDepth)
         {
+            if (declared is ITypeParameterSymbol or IArrayTypeSymbol or INamedTypeSymbol { IsGenericType: true })
+            {
+                throw new ContractLoweringException(TooDeepToCheck(member.ContainingType?.Name + "." + member.Name, used));
+            }
+
             return;
         }
 
@@ -283,8 +290,14 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private void CheckTypeNotNullable(ITypeSymbol? type, int depth)
     {
-        if (depth > 8)
+        // Past this depth the type is not looked into: type arguments left there are refused, not passed over (#319).
+        if (depth > MaxTypeArgumentDepth)
         {
+            if (type is IArrayTypeSymbol || IsOrIsInGenericType(type))
+            {
+                throw new ContractLoweringException(TooDeepToCheck(type!.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat), type));
+            }
+
             return;
         }
 
@@ -308,6 +321,29 @@ internal sealed partial class CfgSsaLowerer
             }
         }
     }
+
+    /// <summary>
+    /// How deep the walks of a type's arguments here go. A type is a finite tree, so this only guards against a runaway
+    /// walk; a type nested deeper is refused where something is left to check (#319), not accepted.
+    /// </summary>
+    internal const int MaxTypeArgumentDepth = 64;
+
+    private static bool IsOrIsInGenericType(ITypeSymbol? type)
+    {
+        for (var named = type as INamedTypeSymbol; named is not null; named = named.ContainingType)
+        {
+            if (named.IsGenericType)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string TooDeepToCheck(string what, ITypeSymbol type) =>
+        $"The type arguments of '{type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}' (in '{what}') nest more than {MaxTypeArgumentDepth} levels deep, and type arguments that deep " +
+        "are not checked for a nullable argument given for a type parameter whose values are taken as not null, so the code is refused rather than proved unchecked. Nest the types less deeply.";
 
     private void CheckEachTypeArgumentNotNullable(string owner, IReadOnlyList<ITypeParameterSymbol> parameters, IReadOnlyList<ITypeSymbol> arguments)
     {

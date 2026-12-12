@@ -1847,8 +1847,20 @@ internal sealed partial class CfgSsaLowerer
 
     private void EmitValueInvariantObligations(SmtTypedTerm value, string gamma, Location loc)
     {
-        // Cycle guard: a type reaching itself through its fields is unfolded to a bounded depth only.
-        if (_typeWalkDepth >= MaxAssumptionDepth) return;
+        // Cycle guard: a type reaching itself through its fields is unfolded to a bounded depth only. A part left that has
+        // rules is refused: its readers assume them (#320).
+        if (_typeWalkDepth >= MaxAssumptionDepth)
+        {
+            if (HasValidityRule(value.Type) || SmtTypeSystem.HasAnyNonDefaultImmutableArray(value.Type, _nonDefaultImmutableArrays))
+            {
+                RefuseUncheckedPart($"that a '{value.Type.Name}' inside the value keeps the rules of its type", loc,
+                    $"it is nested more than {MaxAssumptionDepth} levels deep inside the value (a type that holds a value of itself has no last level), and parts that deep are not checked",
+                    "Fix: Nest the value less deeply, or build it in a method of its own whose result is checked where it is made.");
+            }
+
+            return;
+        }
+
         _typeWalkDepth++;
         try
         {

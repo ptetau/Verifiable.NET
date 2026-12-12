@@ -375,9 +375,17 @@ internal sealed class ContractExpressionTranslator
     /// </summary>
     public ITypeSymbol PartsAsKnown(ITypeSymbol source, ITypeSymbol target, int depth = 0)
     {
-        if (depth > 8 || SymbolEqualityComparer.IncludeNullability.Equals(source, target))
+        if (SymbolEqualityComparer.IncludeNullability.Equals(source, target))
         {
             return target;
+        }
+
+        // Past this depth the parts are not followed: the target's would be taken as known where the source says less (#319).
+        if (depth > CfgSsaLowerer.MaxTypeArgumentDepth)
+        {
+            return CfgSsaLowerer.PartsAskMore(source, target, 0)
+                ? throw new ContractLoweringException($"A '{source.ToDisplayString()}' is used as a '{target.ToDisplayString()}', whose parts nested more than {CfgSsaLowerer.MaxTypeArgumentDepth} levels deep are not null where the other's may be; parts that deep are not followed, so the conversion is refused rather than taken on trust.")
+                : target;
         }
 
         switch (source, target)

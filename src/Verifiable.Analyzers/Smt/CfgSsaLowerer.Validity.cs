@@ -56,7 +56,10 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private readonly List<(string Term, string Assertion)> _deferredSequenceAssumptions = new();
 
-    /// <summary>Bounds the nesting of arrays inside arrays (or inside recursive records) that is quantified over.</summary>
+    /// <summary>
+    /// Bounds the nesting of collections inside collections (or inside recursive records) that is quantified over. A
+    /// check that would go deeper is refused (<see cref="RefuseUncheckedPart"/>); an assumption that would is left out.
+    /// </summary>
     private int _validityNesting;
     private const int MaxValidityNesting = 3;
 
@@ -184,7 +187,15 @@ internal sealed partial class CfgSsaLowerer
     private void EmitQuantifiedValidity(SmtTypedTerm container, string binder, string binderSort, SmtTypedTerm elem, string inRange,
         string gamma, Location loc, string description, string reason)
     {
-        if (_validityNesting >= MaxValidityNesting) return;
+        // The reader of the value reads one collection at a time and assumes the rules of each item it reads, at any
+        // depth; a quantifier per level past this many is more than the solver can take (#320).
+        if (_validityNesting >= MaxValidityNesting)
+        {
+            RefuseUncheckedPart($"that {description}", loc,
+                $"it is a collection nested more than {MaxValidityNesting} collections deep inside the value, and the rules of the items of collections that deep are not checked",
+                "Fix: Nest fewer collections, for example by giving an inner collection a record type of its own whose rules say what its items must be.");
+            return;
+        }
 
         var collected = new List<string>();
         var prevObligations = _quantifierObligations;
