@@ -1854,7 +1854,7 @@ internal sealed partial class CfgSsaLowerer
             if (HasValidityRule(value.Type) || SmtTypeSystem.HasAnyNonDefaultImmutableArray(value.Type, _nonDefaultImmutableArrays))
             {
                 RefuseUncheckedPart($"that a '{value.Type.Name}' inside the value keeps the rules of its type", loc,
-                    $"it is nested more than {MaxAssumptionDepth} levels deep inside the value (a type that holds a value of itself has no last level), and parts that deep are not checked",
+                    $"it is nested more than {MaxAssumptionDepth.ToString(CultureInfo.InvariantCulture)} levels deep inside the value (a type that holds a value of itself has no last level), and parts that deep are not checked",
                     "Fix: Nest the value less deeply, or build it in a method of its own whose result is checked where it is made.");
             }
 

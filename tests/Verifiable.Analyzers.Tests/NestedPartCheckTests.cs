@@ -219,12 +219,12 @@ public class NestedPartCheckTests
     /// <summary>A chain of <paramref name="levels"/> records, each holding the next, the last a list of positions.</summary>
     private static string RecordChain(int levels, string prefix)
     {
-        var types = string.Concat(Enumerable.Range(0, levels).Select(i => $"[Verifiable] public sealed record {prefix}{i}({prefix}{i + 1} Next);\n")) +
-                    $"[Verifiable] public sealed record {prefix}{levels}(ImmutableList<Pos> Items);\n";
-        var made = $"new {prefix}{levels}(ImmutableList.Create(new Pos(n)))";
+        var types = string.Concat(Enumerable.Range(0, levels).Select(i => string.Create(CultureInfo.InvariantCulture, $"[Verifiable] public sealed record {prefix}{i}({prefix}{i + 1} Next);\n"))) +
+                    string.Create(CultureInfo.InvariantCulture, $"[Verifiable] public sealed record {prefix}{levels}(ImmutableList<Pos> Items);\n");
+        var made = string.Create(CultureInfo.InvariantCulture, $"new {prefix}{levels}(ImmutableList.Create(new Pos(n)))");
         for (var i = levels - 1; i >= 0; i--)
         {
-            made = $"new {prefix}{i}({made})";
+            made = string.Create(CultureInfo.InvariantCulture, $"new {prefix}{i}({made})");
         }
 
         return types + $$"""

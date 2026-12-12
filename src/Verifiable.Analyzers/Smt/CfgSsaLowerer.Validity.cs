@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -192,7 +193,7 @@ internal sealed partial class CfgSsaLowerer
         if (_validityNesting >= MaxValidityNesting)
         {
             RefuseUncheckedPart($"that {description}", loc,
-                $"it is a collection nested more than {MaxValidityNesting} collections deep inside the value, and the rules of the items of collections that deep are not checked",
+                $"it is a collection nested more than {MaxValidityNesting.ToString(CultureInfo.InvariantCulture)} collections deep inside the value, and the rules of the items of collections that deep are not checked",
                 "Fix: Nest fewer collections, for example by giving an inner collection a record type of its own whose rules say what its items must be.");
             return;
         }

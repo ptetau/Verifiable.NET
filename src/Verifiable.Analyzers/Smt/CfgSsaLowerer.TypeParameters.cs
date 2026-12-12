@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Operations;
@@ -342,7 +343,7 @@ internal sealed partial class CfgSsaLowerer
     }
 
     private static string TooDeepToCheck(string what, ITypeSymbol type) =>
-        $"The type arguments of '{type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}' (in '{what}') nest more than {MaxTypeArgumentDepth} levels deep, and type arguments that deep " +
+        $"The type arguments of '{type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}' (in '{what}') nest more than {MaxTypeArgumentDepth.ToString(CultureInfo.InvariantCulture)} levels deep, and type arguments that deep " +
         "are not checked for a nullable argument given for a type parameter whose values are taken as not null, so the code is refused rather than proved unchecked. Nest the types less deeply.";
 
     private void CheckEachTypeArgumentNotNullable(string owner, IReadOnlyList<ITypeParameterSymbol> parameters, IReadOnlyList<ITypeSymbol> arguments)

@@ -384,7 +384,7 @@ internal sealed class ContractExpressionTranslator
         if (depth > CfgSsaLowerer.MaxTypeArgumentDepth)
         {
             return CfgSsaLowerer.PartsAskMore(source, target, 0)
-                ? throw new ContractLoweringException($"A '{source.ToDisplayString()}' is used as a '{target.ToDisplayString()}', whose parts nested more than {CfgSsaLowerer.MaxTypeArgumentDepth} levels deep are not null where the other's may be; parts that deep are not followed, so the conversion is refused rather than taken on trust.")
+                ? throw new ContractLoweringException($"A '{source.ToDisplayString()}' is used as a '{target.ToDisplayString()}', whose parts nested more than {CfgSsaLowerer.MaxTypeArgumentDepth.ToString(CultureInfo.InvariantCulture)} levels deep are not null where the other's may be; parts that deep are not followed, so the conversion is refused rather than taken on trust.")
                 : target;
         }
 

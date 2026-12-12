@@ -421,7 +421,7 @@ internal sealed partial class CfgSsaLowerer
     private readonly record struct NestedNonNullWalk(Location Loc, NonNullTarget What, NestedNonNullSink Emit);
 
     /// <summary>The items of a collection, as one quantified part: the bound variable, its sort, which values of it are items, and the item.</summary>
-    private readonly record struct NestedItems(string Binder, string Sort, string InRange, SmtTypedTerm Item, ITypeSymbol Target, string Name);
+    private readonly record struct NestedItems(string Binder, string Sort, string Items, SmtTypedTerm Item, ITypeSymbol ItemTarget, string Name);
 
     /// <summary>
     /// A value whose type differs from the type it goes to only in the nullable annotations of its parts (a
@@ -447,7 +447,7 @@ internal sealed partial class CfgSsaLowerer
         if (depth > MaxNestedNonNullDepth)
         {
             RefuseUncheckedPart($"that the parts of {walk.What.Subject} are not null", walk.Loc,
-                $"a '{Shown(source)}' is used as a '{Shown(target)}', whose parts are not null where the other's may be, and its parts nest more than {MaxNestedNonNullDepth} levels deep (a type that holds a value of itself has no last level)",
+                $"a '{Shown(source)}' is used as a '{Shown(target)}', whose parts are not null where the other's may be, and its parts nest more than {MaxNestedNonNullDepth.ToString(CultureInfo.InvariantCulture)} levels deep (a type that holds a value of itself has no last level)",
                 "Fix: Build the value with the non-nullable type from the start, so there is nothing to convert, or keep the nullable type.");
             return;
         }
@@ -488,8 +488,8 @@ internal sealed partial class CfgSsaLowerer
             return false;
         }
 
-        var payload = new SmtTypedTerm($"(opt-val-{optId} {value.Term})", inner!);
-        WalkNestedNonNull(walk, payload, NullablePayload(source) ?? source, targetPayload, CombineAnd(gamma, $"(not (= {value.Term} opt-none-{optId}))"), depth + 1);
+        var payload = new SmtTypedTerm($"(opt-val-{optId.ToString(CultureInfo.InvariantCulture)} {value.Term})", inner!);
+        WalkNestedNonNull(walk, payload, NullablePayload(source) ?? source, targetPayload, CombineAnd(gamma, $"(not (= {value.Term} opt-none-{optId.ToString(CultureInfo.InvariantCulture)}))"), depth + 1);
         return true;
     }
 
@@ -519,17 +519,17 @@ internal sealed partial class CfgSsaLowerer
             NestedItems items;
             if (_types.TryGetSequenceInfo(source, out _, out var seqId, out _))
             {
-                items = new NestedItems(binder, "Int", $"(and (>= {binder} 0) (< {binder} (seq_count_{seqId} {v})))",
-                    new SmtTypedTerm($"(select (seq_elems_{seqId} {v}) {binder})", sourceItem), targetItem, "every element");
+                items = new NestedItems(binder, "Int", $"(and (>= {binder} 0) (< {binder} (seq_count_{seqId.ToString(CultureInfo.InvariantCulture)} {v})))",
+                    new SmtTypedTerm($"(select (seq_elems_{seqId.ToString(CultureInfo.InvariantCulture)} {v}) {binder})", sourceItem), targetItem, "every element");
             }
             else if (_types.TryGetStackQueueInfo(source, out _, out var sqId, out _, out _))
             {
-                items = new NestedItems(binder, "Int", $"(and (>= {binder} 0) (< {binder} (sq_count_{sqId} {v})))",
-                    new SmtTypedTerm($"(select (sq_elems_{sqId} {v}) {binder})", sourceItem), targetItem, "every element");
+                items = new NestedItems(binder, "Int", $"(and (>= {binder} 0) (< {binder} (sq_count_{sqId.ToString(CultureInfo.InvariantCulture)} {v})))",
+                    new SmtTypedTerm($"(select (sq_elems_{sqId.ToString(CultureInfo.InvariantCulture)} {v}) {binder})", sourceItem), targetItem, "every element");
             }
             else if (_types.TryGetSetInfo(source, out _, out var setId, out var setItem))
             {
-                items = new NestedItems(binder, _types.GetSort(setItem!), $"(select (set_has_{setId} {v}) {binder})",
+                items = new NestedItems(binder, _types.GetSort(setItem!), $"(select (set_has_{setId.ToString(CultureInfo.InvariantCulture)} {v}) {binder})",
                     new SmtTypedTerm(binder, sourceItem), targetItem, "every member");
             }
             else
@@ -543,11 +543,11 @@ internal sealed partial class CfgSsaLowerer
 
         if (targetNamed.TypeArguments.Length == 2 && _types.TryGetDictionaryInfo(source, out _, out var dictId, out var keyType, out _))
         {
-            var present = $"(select (map_has_{dictId} {v}) {binder})";
+            var present = $"(select (map_has_{dictId.ToString(CultureInfo.InvariantCulture)} {v}) {binder})";
             var keySort = _types.GetSort(keyType!);
             WalkItems(walk, new NestedItems(binder, keySort, present, new SmtTypedTerm(binder, sourceArguments[0]), targetNamed.TypeArguments[0], "every key"),
                 source, target, gamma, depth);
-            WalkItems(walk, new NestedItems(binder, keySort, present, new SmtTypedTerm($"(select (map_data_{dictId} {v}) {binder})", sourceArguments[1]), targetNamed.TypeArguments[1], "every value"),
+            WalkItems(walk, new NestedItems(binder, keySort, present, new SmtTypedTerm($"(select (map_data_{dictId.ToString(CultureInfo.InvariantCulture)} {v}) {binder})", sourceArguments[1]), targetNamed.TypeArguments[1], "every value"),
                 source, target, gamma, depth);
             return true;
         }
@@ -562,9 +562,9 @@ internal sealed partial class CfgSsaLowerer
     private void WalkItems(NestedNonNullWalk walk, NestedItems items, ITypeSymbol source, ITypeSymbol target, string gamma, int depth)
     {
         string Quantified(string itemGamma, string goal) =>
-            $"(forall (({items.Binder} {items.Sort})) (=> {CombineAnd(items.InRange, itemGamma)} {goal}))";
+            $"(forall (({items.Binder} {items.Sort})) (=> {CombineAnd(items.Items, itemGamma)} {goal}))";
 
-        if (items.Item.Type.NullableAnnotation != NullableAnnotation.NotAnnotated && NestedPartGoal(items.Item, items.Target) is { } notNull)
+        if (items.Item.Type.NullableAnnotation != NullableAnnotation.NotAnnotated && NestedPartGoal(items.Item, items.ItemTarget) is { } notNull)
         {
             walk.Emit(gamma, Quantified("true", notNull), NestedTarget(walk.What, items.Name, source, target));
         }
@@ -572,7 +572,7 @@ internal sealed partial class CfgSsaLowerer
         var outer = walk;
         var inner = new NestedNonNullWalk(walk.Loc, walk.What with { Subject = $"{items.Name} of {walk.What.Subject}" },
             (itemGamma, goal, what) => outer.Emit(gamma, Quantified(itemGamma, goal), what));
-        WalkNestedNonNull(inner, items.Item, items.Item.Type, items.Target, "true", depth + 1);
+        WalkNestedNonNull(inner, items.Item, items.Item.Type, items.ItemTarget, "true", depth + 1);
     }
 
     /// <summary>
