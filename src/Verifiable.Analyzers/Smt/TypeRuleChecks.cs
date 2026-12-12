@@ -201,21 +201,9 @@ internal sealed class TypeRuleChecks
         SmtTypeSystem.TryGetIsValidMethod(type, out _) ||
         SmtTypeSystem.GetInvariantMembers(type).Any(m => SymbolEqualityComparer.Default.Equals(m.ContainingType, type));
 
-    private static bool OptedOut(ISymbol symbol)
-    {
-        for (var cur = symbol; cur is not null and not INamespaceSymbol; cur = cur.ContainingSymbol)
-        {
-            if (VerifiableSymbolHelpers.HasAttribute(cur, VerifiableSymbolHelpers.UnverifiableAttr) ||
-                VerifiableSymbolHelpers.HasAttribute(cur, VerifiableSymbolHelpers.VerifiableCandidateAttr))
-            {
-                return true;
-            }
-        }
-
-        // An assembly-level [VerifiableCandidate]: the rule checks report errors, which candidate code is spared (warnings only).
-        return symbol.ContainingAssembly is { } asm &&
-               VerifiableSymbolHelpers.HasAttribute(asm, VerifiableSymbolHelpers.VerifiableCandidateAttr);
-    }
+    // Candidate code is spared these errors (warnings only), as is anything marked [Unverifiable] on the way up.
+    private static bool OptedOut(ISymbol symbol) =>
+        VerifiableSymbolHelpers.IsMarkedUnprovedInChain(symbol) || VerifiableSymbolHelpers.IsCandidate(symbol);
 
     private static bool IsAuthorSource(Location location) =>
         location.IsInSource && !VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(location.SourceTree);

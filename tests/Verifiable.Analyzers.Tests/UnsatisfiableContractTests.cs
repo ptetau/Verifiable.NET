@@ -210,6 +210,30 @@ public class UnsatisfiableContractTests
         Assert.Contains("[clause W2]", message);
     }
 
+    [Theory]
+    [InlineData("[assembly: VerifiableCandidate]\n[Verifiable]", true)]
+    [InlineData("[assembly: VerifiableCandidate]\n[VerifiableCandidate]", false)]
+    [InlineData("[assembly: VerifiableCandidate]\n", false)]
+    public async Task InACandidateAssembly_OnlyTypesThatAreStillProvedAreRejectedForClashingRules(string header, bool reported)
+    {
+        // #334: candidate code is spared the error; a [Verifiable] type in a candidate assembly is not candidate code.
+        var diags = await AnalyzeAsync($$"""
+            using Verifiable.Contracts;
+
+            {{header}}
+            public sealed record Pos(int X)
+            {
+                [Invariant("Positive.")]
+                public bool A => X > 0;
+
+                [Invariant("Negative.")]
+                public bool B => X < 0;
+            }
+            """);
+
+        Assert.Equal(reported, diags.Any(d => d.Id == "VER105"));
+    }
+
     [Fact]
     public async Task TypeAliasWithNoValidValue_IsRejectedAtTheType()
     {

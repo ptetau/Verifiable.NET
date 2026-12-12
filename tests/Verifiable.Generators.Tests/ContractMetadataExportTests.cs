@@ -40,6 +40,37 @@ public class ContractMetadataExportTests
     }
 
     [Fact]
+    public void ACandidateMemberOfAVerifiableTypeIsNotExported()
+    {
+        // #334: [VerifiableCandidate] code is not proved, so its contracts are not exported as checked.
+        var (metadata, _) = Run("""
+            using Verifiable.Contracts;
+
+            namespace Lib;
+
+            [Verifiable]
+            public static class Api
+            {
+                public static int Proved(int x)
+                {
+                    Spec.Requires(x < 1000, "x is small.");
+                    return x;
+                }
+
+                [VerifiableCandidate]
+                public static int Migrating(int x)
+                {
+                    Spec.Requires(x < 1000, "x is small.");
+                    return x;
+                }
+            }
+            """);
+
+        Assert.Contains("M:Lib.Api.Proved(System.Int32)", metadata);
+        Assert.DoesNotContain("M:Lib.Api.Migrating(System.Int32)", metadata);
+    }
+
+    [Fact]
     public void PrivateHelperInRequires_WritesFailClosedMarker_AndVER211()
     {
         var (metadata, diags) = Run("""

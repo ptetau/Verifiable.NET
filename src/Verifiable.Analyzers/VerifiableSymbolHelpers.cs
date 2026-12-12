@@ -249,6 +249,23 @@ internal static class VerifiableSymbolHelpers
     /// </summary>
     public static bool IsProved(ISymbol symbol) => GetScope(symbol) == VerificationScope.Verifiable;
 
+    /// <summary>Whether <paramref name="symbol"/> resolves to <c>[VerifiableCandidate]</c> scope: not proved, warnings only. Only for diagnostics that candidate code is spared; never for trusting anything.</summary>
+    public static bool IsCandidate(ISymbol symbol) => GetScope(symbol) == VerificationScope.Candidate;
+
+    /// <summary>Whether <paramref name="symbol"/> or a symbol that contains it is marked <c>[VerifiableCandidate]</c> (or <c>[Unverifiable]</c>), whatever a nearer attribute says.</summary>
+    public static bool IsMarkedUnprovedInChain(ISymbol symbol)
+    {
+        for (var cur = symbol; cur is not null and not INamespaceSymbol; cur = cur.ContainingSymbol)
+        {
+            if (HasAttribute(cur, UnverifiableAttr) || HasAttribute(cur, VerifiableCandidateAttr))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public static VerificationScope GetScope(ISymbol symbol)
     {
         for (var cur = symbol; cur is not null; cur = cur.ContainingSymbol)

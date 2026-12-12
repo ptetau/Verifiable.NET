@@ -1106,27 +1106,6 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
         return attr is not null;
     }
 
-    private static bool IsInVerifiableScope(ISymbol symbol)
-    {
-        for (var cur = symbol; cur is not null; cur = cur.ContainingSymbol)
-        {
-            if (cur is INamespaceSymbol or IModuleSymbol)
-            {
-                break;
-            }
-
-            if (HasAttribute(cur, TypeRefHelper.UnverifiableAttributeMetadataName))
-            {
-                return false;
-            }
-
-            if (HasAttribute(cur, TypeRefHelper.VerifiableAttributeMetadataName))
-            {
-                return true;
-            }
-        }
-
-        return symbol.ContainingAssembly is { } asm &&
-            HasAttribute(asm, TypeRefHelper.VerifiableAttributeMetadataName);
-    }
+    /// <summary>The same scope as <c>VerifiableSymbolHelpers.IsProved</c> (#334): [VerifiableCandidate] and [Effects] members are not in it.</summary>
+    private static bool IsInVerifiableScope(ISymbol symbol) => IsVerifiedScope(symbol);
 }
