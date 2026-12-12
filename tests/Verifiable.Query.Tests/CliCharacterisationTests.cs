@@ -263,8 +263,7 @@ public sealed partial class CliCharacterisationTests
     [Fact]
     public void EveryCommandAndOption_BehavesAsPinned()
     {
-        var dir = Path.Combine(Path.GetTempPath(), "vq-char-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(dir);
+        var dir = MakeWorkFolder();
         var map = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["{dir}"] = Path.Combine(dir, "c"),
@@ -326,6 +325,34 @@ public sealed partial class CliCharacterisationTests
             var section = act.Take(at + 1).LastOrDefault(l => l.StartsWith("=== ", StringComparison.Ordinal)) ?? "?";
             Assert.Fail($"First difference at line {(at + 1).ToString(System.Globalization.CultureInfo.InvariantCulture)} in `{section}`.\nExpected: {(at < exp.Length ? exp[at] : "<end>")}\nActual:   {(at < act.Length ? act[at] : "<end>")}");
         }
+    }
+
+    // The CLI word-wraps its reports at a fixed width before the test can put <DIR> in place of the folder, so the folder's
+    // path must have the same length on every machine, or the wrapping (and so the golden file) differs. Its path is also
+    // the real one (on macOS the temp folder is under /var, a link to /private/var), so that it equals the working directory
+    // the CLI sees and relative paths come out the same.
+    private const int WorkFolderLength = 120;
+
+    private static string MakeWorkFolder()
+    {
+        var oldCwd = Directory.GetCurrentDirectory();
+        string root;
+        try
+        {
+            Directory.SetCurrentDirectory(Path.GetTempPath());
+            root = Directory.GetCurrentDirectory();
+        }
+        finally
+        {
+            Directory.SetCurrentDirectory(oldCwd);
+        }
+
+        var name = "vq-char-" + Guid.NewGuid().ToString("N");
+        var pad = WorkFolderLength - Path.Combine(root, name).Length;
+        Assert.True(pad >= 0, $"The temp folder '{root}' is too long for the CLI golden test.");
+        var dir = Path.Combine(root, name + new string('x', pad));
+        Directory.CreateDirectory(dir);
+        return dir;
     }
 
     private static string Write(string dir, string name, string text)

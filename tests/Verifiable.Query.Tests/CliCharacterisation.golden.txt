@@ -3504,7 +3504,8 @@ exit: 3
 --- stderr
 -- UNKNOWN OPTION ------------------------------------------------------
 
-Unrecognized option `<DIR>/c`.
+Unrecognized option
+`<DIR>/c`.
 
 Fix: Run `verifiable-query --help` to see supported options.
 === clauses --file {calc} --format json
