@@ -422,7 +422,7 @@ internal sealed class StructuralModel
             return ByReferenceReason(named);
         }
 
-        if (!named.IsRecord && named.IsValueType && !IsGeneratedConstrainedRecordStruct(named) && _types.ContainsFloatingPoint(named))
+        if (MayCompareBitwise(named))
         {
             // ValueType.Equals may compare the bits of a struct, and has done so for floating-point fields on some
             // runtimes, where -0.0 and 0.0 differ and two NaNs may too.
@@ -470,6 +470,14 @@ internal sealed class StructuralModel
         VerifiableSymbolHelpers.IsConstrainedStruct(named) &&
         CrossAssemblyContractCache.IsForeign(_compilation, named) &&
         CrossAssemblyContractCache.GetEqualityFields(_compilation, named) is { Count: 1 } fields && fields.Contains("Value", StringComparer.Ordinal);
+
+    /// <summary>
+    /// Whether <paramref name="named"/> is a struct whose <c>Equals</c> may be <c>ValueType.Equals</c> over floating-point
+    /// fields: not a record (as far as this compilation can tell), nor a constrained struct of another assembly recorded
+    /// as the generator's record struct.
+    /// </summary>
+    private bool MayCompareBitwise(INamedTypeSymbol named) =>
+        !named.IsRecord && named.IsValueType && !IsGeneratedConstrainedRecordStruct(named) && _types.ContainsFloatingPoint(named);
 
     /// <summary>Whether <paramref name="constructor"/> of the constrained struct <paramref name="type"/> is the generator's or the compiler's (implicit, or a record's copy constructor).</summary>
     private static bool IsGeneratorOrCompilerConstructor(INamedTypeSymbol type, IMethodSymbol constructor)
