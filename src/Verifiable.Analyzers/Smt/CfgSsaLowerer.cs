@@ -3216,7 +3216,7 @@ internal sealed partial class CfgSsaLowerer
     }
 
     /// <summary>
-    /// A conversion of the literal <c>null</c> to a typed target, or <c>null</c> when <paramref name="conv"/> is not one
+    /// A conversion of the literal <see langword="null"/> to a typed target, or <see langword="null"/> when <paramref name="conv"/> is not one
     /// (the caller then lowers the operand as usual).
     /// </summary>
     private SmtTypedTerm? LowerNullLiteralConversion(IConversionOperation conv, bool inCoalesce)
@@ -3275,7 +3275,7 @@ internal sealed partial class CfgSsaLowerer
 
     /// <summary>
     /// The operator fallback shared by compound assignment, ++/-- and a unary operator: a Half operator, then a wide-integer
-    /// one, then a user-defined one, in that order (the first that applies wins). <c>null</c> when none applies.
+    /// one, then a user-defined one, in that order (the first that applies wins). <see langword="null"/> when none applies.
     /// </summary>
     private SmtTypedTerm? TryLowerOperatorOverload(
         IMethodSymbol? method,

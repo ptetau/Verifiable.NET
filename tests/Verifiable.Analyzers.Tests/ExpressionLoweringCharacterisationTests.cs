@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 using Verifiable.Analyzers.Smt;
@@ -55,18 +54,18 @@ public class ExpressionLoweringCharacterisationTests
                 {{methods}}
             }
             """;
-        return (await AnalyzerTestHarness.AnalyzeAsync(source, new VerifiableSmtAnalyzer()))
+        return (await AnalyzerTestHarness.AnalyzeAsync(source, new VerifiableSmtAnalyzer()).ConfigureAwait(false))
             .Where(d => d.Id.StartsWith("VER", StringComparison.Ordinal) || d.Id == "AD0001" || d.Severity == DiagnosticSeverity.Error)
             .ToArray();
     }
 
-    private static string Msg(Diagnostic d) => Regex.Replace(d.GetMessage(), @"\s+", " ");
+    private static string Msg(Diagnostic d) => string.Join(' ', d.GetMessage().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
     private static void AssertAccepted(Diagnostic[] diags) =>
-        Assert.True(diags.Length == 0, "Expected no errors, got:\n" + string.Join("\n", diags.Select(d => $"{d.Id}: {Msg(d)}")));
+        Assert.True(diags.Length == 0, "Expected no errors, got:\n" + string.Join('\n', diags.Select(d => $"{d.Id}: {Msg(d)}")));
 
     private static void AssertReported(Diagnostic[] diags, string expectedId) =>
-        Assert.True(diags.Any(d => d.Id == expectedId), $"Expected {expectedId}, got:\n" + string.Join("\n", diags.Select(d => $"{d.Id}: {Msg(d)}")));
+        Assert.True(diags.Any(d => d.Id == expectedId), $"Expected {expectedId}, got:\n" + string.Join('\n', diags.Select(d => $"{d.Id}: {Msg(d)}")));
 
     [Fact]
     public async Task UserOperator_InACompoundAssignment_IsFollowed()
