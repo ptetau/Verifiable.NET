@@ -505,7 +505,7 @@ internal sealed class CrossAssemblyContractCache
     }
 
     /// <summary>
-    /// Records a Checked entry, and passes over a compiler-written one; whether <paramref name="kind"/> was one of the two
+    /// Records a Checked entry, and passes over a compiler-written or generated one; whether <paramref name="kind"/> was one of them
     /// (the caller skips the entry then).
     /// </summary>
     private static bool TryRecordCheckedOrSkipCompilerWritten(string kind, ISymbol resolved, string? notExported, string expr, HashSet<ISymbol> checkedMembers)
@@ -519,8 +519,8 @@ internal sealed class CrossAssemblyContractCache
             return true;
         }
 
-        // Read where it is needed (CheckedCodeRules.IsRecordedCompilerWritten).
-        return string.Equals(kind, Verifiable.Shared.CheckedCodeRules.CompilerWrittenKind, StringComparison.Ordinal);
+        // Read where they are needed (CheckedCodeRules.IsRecordedCompilerWritten, IsRecordedGenerated).
+        return kind is Verifiable.Shared.CheckedCodeRules.CompilerWrittenKind or Verifiable.Shared.CheckedCodeRules.GeneratedKind;
     }
 
     private static bool HoldsNothing(Dictionary<ISymbol, MemberContracts> members, HashSet<ISymbol> checkedMembers) =>

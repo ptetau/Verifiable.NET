@@ -26,6 +26,14 @@ internal static class CheckedCodeRules
     internal const string CompilerWrittenKind = "CompilerWritten";
 
     /// <summary>
+    /// A member a Verifiable generator wrote into the library (#305): the analyzer models some of them by their meaning, not
+    /// by their bodies (a type alias's <c>From</c>, its widening and its relational operators). Written only by the
+    /// generator that emitted the member (<c>RefinedStructEmitter</c>), for exactly the members it emitted, never from a
+    /// signature. Believed only with the <see cref="CheckedBuildKind"/> entry, like <see cref="CheckedKind"/>.
+    /// </summary>
+    internal const string GeneratedKind = "Generated";
+
+    /// <summary>
     /// The library's build ran the Verifiable analyzers with every proof check at full strength, so its
     /// <see cref="CheckedKind"/> entries mean what they say. Written only by <c>VerifiedBuildGenerator</c>, which ships in
     /// the analyzers' own assembly: a build without that assembly writes none.
@@ -35,9 +43,10 @@ internal static class CheckedCodeRules
     /// <summary>
     /// The format of what a <see cref="CheckedBuildKind"/> entry promises, written as its value. A caller believes a
     /// library's <see cref="CheckedKind"/> entries only when the library's format is its own, so a library built by a
-    /// Verifiable whose rules for "checked" differ is not believed. Raise it whenever those rules change. 1: #250.
+    /// Verifiable whose rules for "checked" differ is not believed. Raise it whenever those rules change. 1: #250. 2: #305 (a weakened diagnostic anywhere in
+    /// the project withholds the entry, not only in <c>[Verifiable]</c> code; the generator's members carry <see cref="GeneratedKind"/> entries).
     /// </summary>
-    internal const string CheckedBuildFormat = "1";
+    internal const string CheckedBuildFormat = "2";
 
     /// <summary>
     /// The prefix of the value of the <see cref="CheckedBuildKind"/> entry <c>VerifiedBuildGenerator</c> writes when it
@@ -768,10 +777,23 @@ internal static class CheckedCodeRules
             CompilerWrittenByAssembly.GetValue(assembly, static a => RecordedIds(a, CompilerWrittenKind)).Contains(id);
     }
 
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IAssemblySymbol, ImmutableHashSet<string>> GeneratedByAssembly = new();
+
+    /// <summary>
+    /// Whether <paramref name="method"/>, read from another assembly's metadata, is recorded there as written by a
+    /// Verifiable generator (<see cref="GeneratedKind"/>), in a checked build. A constructed generic method is never one:
+    /// the entry names the definition, which is not what such a call runs as written.
+    /// </summary>
+    internal static bool IsRecordedGenerated(IMethodSymbol method) =>
+        !method.IsGenericMethod &&
+        method.OriginalDefinition is { ContainingAssembly: { } assembly } definition &&
+        definition.GetDocumentationCommentId() is { Length: > 0 } id &&
+        GeneratedByAssembly.GetValue(assembly, static a => RecordedIds(a, GeneratedKind)).Contains(id);
+
     /// <summary>
     /// The entries of <paramref name="kind"/> that <paramref name="assembly"/> carries, by member ID. Read from its
-    /// <c>VerifiableContractMetadata</c> attributes; <see cref="CheckedKind"/> entries count only when the assembly also
-    /// carries its <see cref="CheckedBuildKind"/> entry, of this build's <see cref="CheckedBuildFormat"/>.
+    /// <c>VerifiableContractMetadata</c> attributes; <see cref="CheckedKind"/> and <see cref="GeneratedKind"/> entries count only when the
+    /// assembly also carries its <see cref="CheckedBuildKind"/> entry, of this build's <see cref="CheckedBuildFormat"/>.
     /// </summary>
     internal static ImmutableHashSet<string> RecordedIds(IAssemblySymbol assembly, string kind)
     {
@@ -799,7 +821,7 @@ internal static class CheckedCodeRules
 
         // Checked entries need a checked build and no withheld entry beside it; a build that says it holds metadata
         // written by hand (a file posing as a generator's, #250) records nothing believable at all.
-        var believable = !string.Equals(kind, CheckedKind, StringComparison.Ordinal) || checkedBuild && !distrusted;
+        var believable = kind is not (CheckedKind or GeneratedKind) || checkedBuild && !distrusted;
         return !handWritten && believable ? ids.ToImmutable() : ImmutableHashSet<string>.Empty;
     }
 

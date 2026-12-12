@@ -213,60 +213,50 @@ internal sealed partial class CfgSsaLowerer
     /// <summary>
     /// Whether <paramref name="op"/> is an operator the Verifiable generator wrote for a <c>[TypeAlias]</c> or
     /// <c>[Refined]</c> type: its widening to the underlying type, or one of its relational operators. The lowerer models
-    /// those as the underlying value, without their bodies. In this compilation the operator's file decides (generator
-    /// output). From metadata, the operator must be one the generator writes for the type
-    /// (<see cref="IsGeneratedConstrainedMember"/>).
+    /// those as the underlying value, without their bodies. The operator must be the generator's
+    /// (<see cref="IsGeneratedConstrainedMember"/>) and have exactly the signature the generator writes.
     /// </summary>
     private bool IsGeneratedConstrainedOperator(IMethodSymbol op)
     {
-        if (!op.DeclaringSyntaxReferences.IsDefaultOrEmpty)
-        {
-            return IsGeneratedConstrainedMember(op);
-        }
-
-        if (!IsGeneratedConstrainedMember(op) || !SmtTypeSystem.TryGetConstrainedUnderlying(op.ContainingType, out var underlying))
+        if (op.ContainingType is not { } type || !SmtTypeSystem.TryGetConstrainedUnderlying(type, out var underlying) ||
+            !IsGeneratedConstrainedMember(op))
         {
             return false;
         }
 
         if (op.MethodKind == MethodKind.Conversion)
         {
-            return op.Name == "op_Implicit" && op.Parameters.Length == 1 &&
-                   SymbolEqualityComparer.Default.Equals(op.Parameters[0].Type, op.ContainingType) &&
-                   SymbolEqualityComparer.Default.Equals(op.ReturnType, underlying);
+            return op.Name == "op_Implicit" && HasGeneratedSignature(op, underlying!, type);
         }
 
         // == and != are never recognised this way. The compiler writes them for the record struct the generator
         // completes, and the assembly records them as compiler-written (IsUserDeclared), so they do not get here.
         return op.Name is "op_LessThan" or "op_LessThanOrEqual" or "op_GreaterThan" or "op_GreaterThanOrEqual" &&
                Verifiable.Shared.CheckedCodeRules.GeneratedAliasHasRelationalOperators(underlying!) &&
-               op.ReturnType.SpecialType == SpecialType.System_Boolean && op.Parameters.Length == 2 &&
-               SymbolEqualityComparer.Default.Equals(op.Parameters[0].Type, op.ContainingType) &&
-               SymbolEqualityComparer.Default.Equals(op.Parameters[1].Type, op.ContainingType);
+               HasGeneratedSignature(op, _compilation.GetSpecialType(SpecialType.System_Boolean), type, type);
     }
 
     /// <summary>
-    /// Whether <paramref name="member"/> of a <c>[TypeAlias]</c> or <c>[Refined]</c> type may be the Verifiable generator's
+    /// Whether <paramref name="member"/> of a <c>[TypeAlias]</c> or <c>[Refined]</c> type is the Verifiable generator's
     /// own, which the lowerer models by its meaning (<c>From</c> builds the value; the widening and the relational operators
     /// read it) instead of by its body. A member the project wrote is lowered as the code it is.
     /// <list type="bullet">
     /// <item>In this compilation: it is declared in the generator's output.</item>
-    /// <item>From metadata, which has no file to tell generated code by (#305): it carries the generator's
-    /// <c>[PureAxiom]</c>, and the type's assembly records the type as checked (its <c>T:</c> entry). <c>Checked</c> entries
-    /// count only in a checked build (<c>CheckedBuild</c>,
-    /// <see cref="CrossAssemblyContractCache.IsRecordedChecked(Compilation, INamedTypeSymbol)"/>). That build ran the
-    /// generators, and they fail it (<c>VER201</c>, <c>VER202</c>) on any <c>[TypeAlias]</c> or <c>[Refined]</c> type they
-    /// cannot complete. Lowering those errors withholds the <c>CheckedBuild</c> entry. C# allows one member of a given
-    /// signature, so a member with the signature the generator writes is the generator's. The caller checks that
-    /// signature.</item>
+    /// <item>From metadata, which has no file to tell generated code by (#305): the member's assembly records it as the
+    /// generator's (<c>Generated</c>, <see cref="Verifiable.Shared.CheckedCodeRules.IsRecordedGenerated"/>). The generator
+    /// writes that entry for exactly the members it emits, and it is believed only in a checked build
+    /// (<c>CheckedBuild</c>), as <c>Checked</c> entries are. A signature decides nothing: a hand-written member of the
+    /// same name, with an <c>in</c> parameter or type parameters, has its own ID and no entry.</item>
     /// </list>
+    /// The callers also require the exact signature the generator writes (<see cref="HasGeneratedSignature"/>).
     /// An assembly built without Verifiable's generators can declare a <c>[TypeAlias]</c> type with a hand-written
     /// <c>implicit operator int(Fake f) =&gt; 100 / f.Value</c>. Modelling that as <c>f.Value</c> would trust code nobody
     /// checked (#250). It is lowered as a call instead, and refused unless it is checked (<c>RequireCheckedCode</c>).
     /// </summary>
-    private bool IsGeneratedConstrainedMember(IMethodSymbol member)
+    private static bool IsGeneratedConstrainedMember(IMethodSymbol member)
     {
-        if (member.ContainingType is not { } type || !VerifiableSymbolHelpers.IsConstrainedStruct(type))
+        // The generator completes no generic type, nor one nested in a generic type: such a member is not its.
+        if (member.ContainingType is not { } type || !VerifiableSymbolHelpers.IsConstrainedStruct(type) || IsInGenericType(type))
         {
             return false;
         }
@@ -276,16 +266,50 @@ internal sealed partial class CfgSsaLowerer
             return member.DeclaringSyntaxReferences.All(r => VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(r.SyntaxTree));
         }
 
-        return VerifiableSymbolHelpers.HasAttribute(member, VerifiableSymbolHelpers.PureAxiomAttr) &&
-               CrossAssemblyContractCache.IsRecordedChecked(_compilation, type);
+        return Verifiable.Shared.CheckedCodeRules.IsRecordedGenerated(member);
+    }
+
+    private static bool IsInGenericType(INamedTypeSymbol type)
+    {
+        for (INamedTypeSymbol? cur = type; cur is not null; cur = cur.ContainingType)
+        {
+            if (cur.IsGenericType)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="method"/> is a static, non-generic method that returns <paramref name="returnType"/> by value
+    /// and takes exactly <paramref name="parameterTypes"/>, each by value: the only shape the generator writes its
+    /// <c>From</c>, widening and relational operators in (#305).
+    /// </summary>
+    private static bool HasGeneratedSignature(IMethodSymbol method, ITypeSymbol returnType, params ITypeSymbol[] parameterTypes)
+    {
+        if (!method.IsStatic || method.IsGenericMethod || method.RefKind != RefKind.None ||
+            !SymbolEqualityComparer.Default.Equals(method.ReturnType, returnType) || method.Parameters.Length != parameterTypes.Length)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < parameterTypes.Length; i++)
+        {
+            var parameter = method.Parameters[i];
+            if (parameter.RefKind != RefKind.None || parameter.IsParams || !SymbolEqualityComparer.Default.Equals(parameter.Type, parameterTypes[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>The generator's <c>From(underlying)</c> of <paramref name="type"/> (<see cref="IsGeneratedConstrainedMember"/>).</summary>
-    private bool IsGeneratedFrom(IMethodSymbol method, INamedTypeSymbol type, ITypeSymbol underlying) =>
-        method is { IsStatic: true, Parameters.Length: 1 } &&
-        SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, underlying) &&
-        SymbolEqualityComparer.Default.Equals(method.ReturnType, type) &&
-        IsGeneratedConstrainedMember(method);
+    private static bool IsGeneratedFrom(IMethodSymbol method, INamedTypeSymbol type, ITypeSymbol underlying) =>
+        method.Name == "From" && HasGeneratedSignature(method, type, underlying) && IsGeneratedConstrainedMember(method);
 
     private bool TryLowerUserOperator(
         IMethodSymbol? op,

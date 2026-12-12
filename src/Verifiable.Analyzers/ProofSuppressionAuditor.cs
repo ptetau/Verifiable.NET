@@ -161,30 +161,33 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
 
     /// <summary>
     /// Whether this build weakens any Verifiable check the way <c>VER107</c> reports, decided from the compilation
-    /// alone (for <c>VerifiedBuildGenerator</c>, which does not see analyzer results): the same audit, over every
-    /// symbol and tree of <paramref name="compilation"/>. True also when <c>VER107</c> would be reported only as a
-    /// warning, or would be hidden itself.
+    /// alone (for <c>VerifiedBuildGenerator</c>, which does not see analyzer results). True also when <c>VER107</c>
+    /// would be reported only as a warning, or would be hidden itself.
     /// </summary>
+    /// <remarks>
+    /// Stricter than <c>VER107</c>, which looks only where <c>[Verifiable]</c> code is: here every file of the project
+    /// (but the Verifiable generators' own output) and every <c>[SuppressMessage]</c> counts, also in a project with no
+    /// <c>[Verifiable]</c> code. The generators' errors guard what the <c>CheckedBuild</c> entry vouches for too: a
+    /// <c>[TypeAlias]</c> type they could not complete (<c>VER201</c>, <c>VER202</c>) can be declared anywhere (#305).
+    /// </remarks>
     internal static bool WeakensAnyCheck(Compilation compilation, AnalyzerConfigOptionsProvider options, System.Threading.CancellationToken ct)
     {
         var verifiableTrees = new ConcurrentDictionary<SyntaxTree, bool>();
         var pragmas = new ConcurrentBag<PragmaFinding>();
         var attributes = new ConcurrentBag<AttributeFinding>();
-        CollectNamespace(compilation.Assembly.GlobalNamespace, verifiableTrees, attributes, ct);
+        CollectNamespace(compilation.Assembly.GlobalNamespace, verifiableTrees, attributes, ct, everySymbol: true);
         foreach (var tree in compilation.SyntaxTrees)
         {
             CollectPragmas(tree, pragmas, ct);
         }
 
-        if (verifiableTrees.IsEmpty)
-        {
-            return false;
-        }
-
+        var auditedTrees = compilation.SyntaxTrees
+            .Where(t => !VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(t))
+            .ToImmutableHashSet();
         var found = false;
         var audit = new Audit(
             compilation, options, _ => found = true,
-            new Collected(verifiableTrees.Keys.ToImmutableHashSet(), pragmas.ToList(), attributes.ToList()), DiagnosticSeverity.Error, ct);
+            new Collected(auditedTrees, pragmas.ToList(), attributes.ToList()), DiagnosticSeverity.Error, ct);
         audit.Run();
         return found;
     }
@@ -193,26 +196,27 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
         INamespaceOrTypeSymbol container,
         ConcurrentDictionary<SyntaxTree, bool> verifiableTrees,
         ConcurrentBag<AttributeFinding> attributes,
-        System.Threading.CancellationToken ct)
+        System.Threading.CancellationToken ct,
+        bool everySymbol = false)
     {
         foreach (var member in container.GetMembers())
         {
             ct.ThrowIfCancellationRequested();
             if (member is INamespaceSymbol ns)
             {
-                CollectNamespace(ns, verifiableTrees, attributes, ct);
+                CollectNamespace(ns, verifiableTrees, attributes, ct, everySymbol);
             }
             else if (member is INamedTypeSymbol type)
             {
                 if (type.Locations.Any(l => l.IsInSource))
                 {
-                    CollectSymbol(type, verifiableTrees, attributes, ct);
-                    CollectNamespace(type, verifiableTrees, attributes, ct);
+                    CollectSymbol(type, verifiableTrees, attributes, ct, everySymbol);
+                    CollectNamespace(type, verifiableTrees, attributes, ct, everySymbol);
                 }
             }
             else if (member is IMethodSymbol or IPropertySymbol or IFieldSymbol or IEventSymbol && !member.IsImplicitlyDeclared)
             {
-                CollectSymbol(member, verifiableTrees, attributes, ct);
+                CollectSymbol(member, verifiableTrees, attributes, ct, everySymbol);
             }
         }
     }
@@ -221,7 +225,8 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
         ISymbol symbol,
         ConcurrentDictionary<SyntaxTree, bool> verifiableTrees,
         ConcurrentBag<AttributeFinding> attributes,
-        System.Threading.CancellationToken ct)
+        System.Threading.CancellationToken ct,
+        bool everySymbol = false)
     {
         if (VerifiableSymbolHelpers.GetScope(symbol) == VerificationScope.Verifiable &&
             (symbol is INamedTypeSymbol || !VerifiableSymbolHelpers.IsExemptGeneratedCode(symbol)))
@@ -245,7 +250,7 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
         {
             if (TryGetSuppressedId(attribute, out var checkId) &&
                 attribute.ApplicationSyntaxReference is { } appRef &&
-                ContainsVerifiableCode(symbol))
+                (everySymbol || ContainsVerifiableCode(symbol)))
             {
                 attributes.Add(new AttributeFinding(checkId, appRef.GetSyntax(ct).GetLocation(), symbol.ToDisplayString()));
             }
