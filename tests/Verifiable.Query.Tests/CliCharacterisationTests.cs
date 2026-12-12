@@ -342,16 +342,16 @@ public sealed partial class CliCharacterisationTests
     //  - "smtHash": a hash of the SMT query together with the identity (SHA-256) of the Z3 executable, so it changes
     //    with the Z3 build.
     [GeneratedRegex("(?<key>\"file\": ?\")(?:[^\"/]*/)*(?<name>[^\"/]+\")", RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 5000)]
-    private static partial Regex FileValue();
+    private static partial Regex FileValue { get; }
 
     [GeneratedRegex("(?<key>\"smtHash\": \")[0-9a-f]+\"", RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 5000)]
-    private static partial Regex SmtHashValue();
+    private static partial Regex SmtHashValue { get; }
 
     private static string Normalise(string text, string dir)
     {
         // A Windows checkout can turn the CLI's raw-string help text, or the golden file, into CRLF: compare with LF.
         var plain = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace(dir, "<DIR>", StringComparison.Ordinal).Replace('\\', '/');
-        return SmtHashValue().Replace(FileValue().Replace(plain, "${key}${name}"), "${key}<HASH>\"");
+        return SmtHashValue.Replace(FileValue.Replace(plain, "${key}${name}"), "${key}<HASH>\"");
     }
 
     private static string GoldenPath()
