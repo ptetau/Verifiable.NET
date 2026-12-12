@@ -1191,11 +1191,16 @@ internal sealed partial class CfgSsaLowerer
         return new SmtTypedTerm($"(* {total} {CalendarArithmetic.TicksPerMicrosecond})", method.ReturnType);
     }
 
-    /// <summary><c>t1 / t2</c> and <c>t1.Divide(t2)</c> of two TimeSpans: <c>t1.Ticks / (double)t2.Ticks</c>, a double (a zero divisor gives infinity or NaN).</summary>
+    /// <summary>
+    /// <c>t1 / t2</c> and <c>t1.Divide(t2)</c> of two TimeSpans: <c>t1.Ticks / (double)t2.Ticks</c>, a double (a zero divisor gives
+    /// infinity or NaN). Each tick count becomes a double through its 64-bit vector, as in <see cref="LowerTimeSpanScale"/>.
+    /// </summary>
     private SmtTypedTerm LowerTimeSpanQuotient(string dividend, string divisor, ITypeSymbol resultType)
     {
         var toDouble = SmtFloat.ToFp(SmtFloat.Double);
-        return new SmtTypedTerm($"(fp.div {SmtFloat.Rne} ({toDouble} {SmtFloat.Rne} (to_real {dividend})) ({toDouble} {SmtFloat.Rne} (to_real {divisor})))", resultType);
+        var top = ToBitVec(dividend, 64, long.MinValue, long.MaxValue);
+        var bottom = ToBitVec(divisor, 64, long.MinValue, long.MaxValue);
+        return new SmtTypedTerm($"(fp.div {SmtFloat.Rne} ({toDouble} {SmtFloat.Rne} {top}) ({toDouble} {SmtFloat.Rne} {bottom}))", resultType);
     }
 
     private bool TryLowerCalendarBinaryOperator(
