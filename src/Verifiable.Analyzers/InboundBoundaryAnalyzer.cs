@@ -75,7 +75,7 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
             VerifiableSymbolHelpers.IsExemptGeneratedCode(method) ||
             VerifiableSymbolHelpers.HasAttribute(method, VerifiableSymbolHelpers.PureAxiomAttr) ||
             VerifiableSymbolHelpers.HasAttribute(method, VerifiableSymbolHelpers.GhostAttr) ||
-            VerifiableSymbolHelpers.IsConstrainedStruct(method.ContainingType))
+            VerifiableSymbolHelpers.IsGeneratedConstrainedMember(method))
         {
             return;
         }

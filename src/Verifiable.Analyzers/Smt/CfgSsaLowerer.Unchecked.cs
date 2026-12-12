@@ -163,11 +163,14 @@ internal sealed partial class CfgSsaLowerer
 
         if (!CrossAssemblyContractCache.IsForeign(compilation, method))
         {
-            return UncheckedLocalCompilerWrittenReason(compilation, method, visiting);
+            return UncheckedBoundaryCodeReason(method) ?? UncheckedLocalCompilerWrittenReason(compilation, method, visiting);
         }
 
+        // A member of a constrained struct's template is relied on through its Generated entry (#332): exempt code is
+        // never recorded as Checked, and the prover models these members by their meaning.
         if (method is { MethodKind: MethodKind.Constructor, IsImplicitlyDeclared: true, Parameters.Length: 0 } && type.IsValueType ||
-            CrossAssemblyContractCache.IsRecordedChecked(compilation, method))
+            CrossAssemblyContractCache.IsRecordedChecked(compilation, method) ||
+            VerifiableSymbolHelpers.IsGeneratedConstrainedMember(method))
         {
             return null;
         }
@@ -195,6 +198,18 @@ internal sealed partial class CfgSsaLowerer
             CheckedCodeRules.IsContractsAssembly(compilation, method.ContainingAssembly) ||
             VerifiableSymbolHelpers.HasAttribute(method, VerifiableSymbolHelpers.PureAxiomAttr);
     }
+
+    /// <summary>
+    /// Why <paramref name="method"/> of this compilation cannot be relied on because a Verifiable generator wrote it as
+    /// boundary code that is not proved (<see cref="GeneratedCodeExemptions.ExemptionKind.Boundary"/>, #332): an
+    /// <c>[InboundPort]</c> gate or port, an <c>[Effects]</c> dispatcher. Null for anything else. Its <c>[PureAxiom]</c>
+    /// members (the effect factories) were let through before this.
+    /// </summary>
+    private static string? UncheckedBoundaryCodeReason(IMethodSymbol method) =>
+        VerifiableSymbolHelpers.GeneratedExemption(method) is { Kind: GeneratedCodeExemptions.ExemptionKind.Boundary } exemption
+            ? $"'{method.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)}' is boundary code that {exemption.Generator} writes, which is not " +
+              "proved, so nothing here may rely on it (#332). Call it from the shell, outside [Verifiable] code, and pass verified code the values it returns."
+            : null;
 
     /// <summary>
     /// For a member of this compilation that the compiler wrote and that runs code (a record's <c>ToString</c>,

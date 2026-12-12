@@ -222,8 +222,10 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
     /// <param name="checkedOnly">Whether to keep only the <c>Checked</c> and <c>CompilerWritten</c> entries.</param>
     /// <param name="generatedType">The documentation ID of a type whose members in the file also get their
     /// <c>Generated</c> entries (<see cref="GeneratedEntries"/>).</param>
+    /// <param name="hintName">The hint name the file is added under, which says whether the analyzers prove it
+    /// (<see cref="GeneratedCodeExemptions"/>).</param>
     /// <param name="cancellationToken">Cancels the work.</param>
-    internal static string? ForGeneratedSource(Compilation compilation, string generatedSource, bool checkedOnly = false, string? generatedType = null, System.Threading.CancellationToken cancellationToken = default)
+    internal static string? ForGeneratedSource(Compilation compilation, string generatedSource, string hintName, bool checkedOnly = false, string? generatedType = null, System.Threading.CancellationToken cancellationToken = default)
     {
         if (compilation.GetTypeByMetadataName(TypeRefHelper.ContractMetadataAttributeMetadataName) is null)
         {
@@ -233,17 +235,95 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
         var options = compilation.SyntaxTrees.FirstOrDefault()?.Options as CSharpParseOptions ?? CSharpParseOptions.Default;
         var tree = CSharpSyntaxTree.ParseText(generatedSource, options, cancellationToken: cancellationToken);
         var model = compilation.AddSyntaxTrees(tree).GetSemanticModel(tree);
+        // Code the analyzers leave out (#332) is never recorded as checked: its members get no Checked entry, only, for
+        // a constrained struct's template, the Generated entries its callers model it by.
+        var unproved = GeneratedCodeExemptions.Find(hintName) is not null ? MembersWithCode(model, tree, cancellationToken) : null;
         var entries = tree.GetRoot(cancellationToken)
             .DescendantNodes()
             .Where(static n => n is BaseMethodDeclarationSyntax or BasePropertyDeclarationSyntax or TypeDeclarationSyntax)
             .SelectMany(n => ExtractEntries(model, n, checkedOnlyIn: tree).Entries)
             .Where(e => !checkedOnly || e.Kind is CheckedKind or CompilerWrittenKind)
+            .Where(e => unproved is null || e.Kind != CheckedKind || !unproved.Contains(e.MemberId))
             .Concat(generatedType is null ? [] : GeneratedEntries(model, tree, generatedType, cancellationToken));
-        // Its own members are recorded as checked when the code they run is (CheckedEntries): generated code is trusted
-        // by construction, and the analyzer leaves it out.
+        // Its own members are recorded as checked when the code they run is (CheckedEntries) and the analyzers prove
+        // the file: the generator is not trusted, its output is checked like the project's own code.
         // A contract of generated code that cannot be exported still gets its fail-closed marker; the generator
         // that wrote the code owns any report about it, so the problems are not reported here.
         return Format(entries);
+    }
+
+    /// <summary>
+    /// The documentation IDs of the methods <paramref name="tree"/> declares that run code written there: its methods,
+    /// operators, constructors (a record's positional one and a class's implicit one too) and accessors with a body, at any depth of nesting. An
+    /// auto-property's accessor runs no code (<see cref="CheckedCodeRules.IsTrivialCompilerWritten"/>), and what the
+    /// compiler writes for a type is decided from its own callees, so neither is listed.
+    /// </summary>
+    private static HashSet<string> MembersWithCode(SemanticModel model, SyntaxTree tree, System.Threading.CancellationToken cancellationToken)
+    {
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var node in tree.GetRoot(cancellationToken).DescendantNodes())
+        {
+            foreach (var method in DeclaredMethods(model, tree, node, cancellationToken))
+            {
+                if (!CheckedCodeRules.IsTrivialCompilerWritten(method) &&
+                    method.GetDocumentationCommentId() is { Length: > 0 } id)
+                {
+                    ids.Add(id);
+                }
+            }
+
+            // A class's implicit constructor runs the instance initializers written in the file.
+            if (node is TypeDeclarationSyntax &&
+                model.GetDeclaredSymbol(node, cancellationToken) is INamedTypeSymbol { IsReferenceType: true } declared)
+            {
+                foreach (var constructor in declared.InstanceConstructors)
+                {
+                    if (constructor.IsImplicitlyDeclared && constructor.GetDocumentationCommentId() is { Length: > 0 } id)
+                    {
+                        ids.Add(id);
+                    }
+                }
+            }
+        }
+
+        return ids;
+    }
+
+    /// <summary>The methods <paramref name="node"/> of <paramref name="tree"/> declares itself (see <see cref="MembersWithCode"/>).</summary>
+    private static IEnumerable<IMethodSymbol> DeclaredMethods(SemanticModel model, SyntaxTree tree, SyntaxNode node, System.Threading.CancellationToken cancellationToken)
+    {
+        switch (node)
+        {
+            case BaseMethodDeclarationSyntax or AccessorDeclarationSyntax:
+                if (model.GetDeclaredSymbol(node, cancellationToken) is IMethodSymbol method)
+                {
+                    yield return method;
+                }
+
+                break;
+            case BasePropertyDeclarationSyntax property when model.GetDeclaredSymbol(property, cancellationToken) is IPropertySymbol { GetMethod: var getter, SetMethod: var setter }:
+                if (getter is not null)
+                {
+                    yield return getter;
+                }
+
+                if (setter is not null)
+                {
+                    yield return setter;
+                }
+
+                break;
+            case TypeDeclarationSyntax { ParameterList: not null } type when model.GetDeclaredSymbol(type, cancellationToken) is INamedTypeSymbol declared:
+                foreach (var constructor in declared.InstanceConstructors)
+                {
+                    if (constructor.DeclaringSyntaxReferences.Any(r => r.SyntaxTree == tree && r.Span == type.Span))
+                    {
+                        yield return constructor;
+                    }
+                }
+
+                break;
+        }
     }
 
     // The same expression tree `verifiable-query export` writes (one shared builder), as compact JSON.

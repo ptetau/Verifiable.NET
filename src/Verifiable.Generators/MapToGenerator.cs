@@ -328,6 +328,19 @@ public sealed class MapToGenerator : IIncrementalGenerator
         }
 
         var param = method.Parameters[0];
+        if (param.Type.IsReferenceType && param.NullableAnnotation != NullableAnnotation.NotAnnotated)
+        {
+            // The projection reads the source's members, so a null source throws (#321). An oblivious parameter
+            // (`#nullable disable`) may be null as well as a `Source?` one.
+            var shown = param.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
+            ReportMapToError(spc, item.DiagnosticLocation,
+                param.NullableAnnotation == NullableAnnotation.Annotated
+                    ? $"`[MapTo]` method `{method.Name}` takes a nullable source `{shown}`, and its projection reads the source's members, which throws on null."
+                    : $"`[MapTo]` method `{method.Name}` takes its source `{shown}` in a context without nullable annotations, so it may be null, and its projection reads the source's members, which throws on null.",
+                $"Take a non-nullable `{param.Type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}` with `#nullable enable`, and handle null in the caller.");
+            return;
+        }
+
         var paramName = EscapeIdentifier(param.Name);
         if (!TryBuildProjectionExpression(
                 item.Compilation,
@@ -581,21 +594,98 @@ public sealed class MapToGenerator : IIncrementalGenerator
             return false;
         }
 
-        if (exact.Type.IsReferenceType &&
-            exact.Type.NullableAnnotation == NullableAnnotation.Annotated &&
-            targetMemberType.IsReferenceType &&
-            targetMemberType.NullableAnnotation == NullableAnnotation.NotAnnotated)
+        if (NullabilityNarrowing(exact.Type, targetMemberType) is { } narrowed)
         {
-            var srcDisp = exact.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
-            var dstDisp = targetMemberType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
-            errorReason = $"Cannot map nullable `{sourceType.Name}.{exact.Name}` (`{srcDisp}`) to non-nullable `{targetType.Name}.{targetMemberName}` (`{dstDisp}`).";
-            fixHint = $"Make `{targetType.Name}.{targetMemberName}` nullable or validate/coalesce nulls in an explicit `[Verifiable]` method or `[InboundPort]`.";
+            // An implicit conversion ignores nullability, so `string?` (or `string` where nullable annotations are off, or
+            // `ImmutableList<Square?>`) converts to a non-nullable `string` (`ImmutableList<Square>`) and would put a null
+            // where the target promises none (#321).
+            var srcDisp = exact.Type.ToDisplayString(NullableMinimalFormat);
+            var dstDisp = targetMemberType.ToDisplayString(NullableMinimalFormat);
+            errorReason = $"Cannot map `{sourceType.Name}.{exact.Name}` (`{srcDisp}`) to `{targetType.Name}.{targetMemberName}` (`{dstDisp}`): {narrowed}.";
+            fixHint = $"Make `{targetType.Name}.{targetMemberName}` nullable at that position, annotate `{sourceType.Name}.{exact.Name}` with `#nullable enable`, or validate/coalesce nulls in an explicit `[Verifiable]` method or `[InboundPort]`.";
             return false;
         }
 
         matched = exact;
         return true;
     }
+
+    private static readonly SymbolDisplayFormat NullableMinimalFormat =
+        SymbolDisplayFormat.MinimallyQualifiedFormat.WithMiscellaneousOptions(
+            SymbolDisplayFormat.MinimallyQualifiedFormat.MiscellaneousOptions | SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
+
+    /// <summary>
+    /// Why a value of <paramref name="source"/> may hold a null where <paramref name="target"/> promises none, at any depth
+    /// (a type argument, a tuple element, an array's element), or null when it cannot (#321). A reference type that is
+    /// nullable (<c>T?</c>) or oblivious (declared where nullable annotations are off) may be null; only a not-annotated
+    /// one may not. Where the two types are not the same generic type (a conversion to a base type or an interface), the
+    /// base type or interface of <paramref name="source"/> that is the target's is compared; one that is not found (a
+    /// user-defined conversion) is refused when the target has a non-nullable reference type argument.
+    /// </summary>
+    internal static string? NullabilityNarrowing(ITypeSymbol source, ITypeSymbol target)
+    {
+        if (target.IsReferenceType && target.NullableAnnotation == NullableAnnotation.NotAnnotated &&
+            !source.IsValueType && source.NullableAnnotation != NullableAnnotation.NotAnnotated)
+        {
+            return source.NullableAnnotation == NullableAnnotation.Annotated
+                ? $"`{source.ToDisplayString(NullableMinimalFormat)}` may be null where `{target.ToDisplayString(NullableMinimalFormat)}` may not"
+                : $"`{source.ToDisplayString(NullableMinimalFormat)}` is declared without nullable annotations, so it may be null where `{target.ToDisplayString(NullableMinimalFormat)}` may not";
+        }
+
+        switch (target)
+        {
+            case IArrayTypeSymbol targetArray when source is IArrayTypeSymbol sourceArray:
+                return NullabilityNarrowing(sourceArray.ElementType, targetArray.ElementType);
+            case IArrayTypeSymbol targetArray:
+                return HasNonNullableReference(targetArray.ElementType) ? "the conversion may put a null element where the target's elements may not be null" : null;
+            case INamedTypeSymbol { TypeArguments.Length: > 0 } targetNamed:
+                var matching = MatchingGenericType(source, targetNamed);
+                if (matching is null)
+                {
+                    return targetNamed.TypeArguments.Any(HasNonNullableReference)
+                        ? "the conversion is not one whose nullability of type arguments can be compared, and the target's type arguments may not be null"
+                        : null;
+                }
+
+                for (var i = 0; i < targetNamed.TypeArguments.Length; i++)
+                {
+                    if (NullabilityNarrowing(matching.TypeArguments[i], targetNamed.TypeArguments[i]) is { } inner)
+                    {
+                        return inner;
+                    }
+                }
+
+                return null;
+            default:
+                return null;
+        }
+    }
+
+    /// <summary>The type of <paramref name="source"/>'s own, base types or interfaces (or the type in a <c>Nullable</c>) that is <paramref name="target"/>'s generic type.</summary>
+    private static INamedTypeSymbol? MatchingGenericType(ITypeSymbol source, INamedTypeSymbol target)
+    {
+        if (source is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable &&
+            target.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T)
+        {
+            source = nullable.TypeArguments[0];
+        }
+
+        for (var cur = source as INamedTypeSymbol; cur is not null; cur = cur.BaseType)
+        {
+            if (SymbolEqualityComparer.Default.Equals(cur.OriginalDefinition, target.OriginalDefinition))
+            {
+                return cur;
+            }
+        }
+
+        return source.AllInterfaces.FirstOrDefault(i => SymbolEqualityComparer.Default.Equals(i.OriginalDefinition, target.OriginalDefinition));
+    }
+
+    /// <summary>Whether <paramref name="type"/> is, or has at any depth, a reference type that may not be null.</summary>
+    private static bool HasNonNullableReference(ITypeSymbol type) =>
+        type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.NotAnnotated ||
+        type is IArrayTypeSymbol array && HasNonNullableReference(array.ElementType) ||
+        type is INamedTypeSymbol named && named.TypeArguments.Any(HasNonNullableReference);
 
     private const string NonDefaultRequiresBecause =
         "A [NonDefault] target member cannot receive default(ImmutableArray).";
@@ -641,9 +731,10 @@ public sealed class MapToGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    /// Records the generated member as checked (#250), so callers in other assemblies may rely on it. Only when
-    /// <see cref="RunsOnlyCheckedCode"/>: the projection itself is generated, but it calls a constructor, getters and
-    /// setters that may be anyone's.
+    /// Records the generated member as checked (#250), so callers in other assemblies may rely on it. The analyzers prove
+    /// the projection like the project's own code (it is not on the exempt list, #332), so the entry rests on that proof,
+    /// as a hand-written member's does; and only when <see cref="RunsOnlyCheckedCode"/>: the projection calls a
+    /// constructor, getters and setters that may be anyone's.
     /// </summary>
     private static void AppendCheckedMetadata(StringBuilder sb, string memberId) =>
         sb.Append("[assembly: global::Verifiable.Contracts.VerifiableContractMetadata(")
@@ -702,9 +793,9 @@ public sealed class MapToGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    /// A <c>[NonDefault]</c> target array is assumed initialized by every analysed caller, and generated code is not
-    /// analysed. Unless the source member is itself <c>[NonDefault]</c>, the projection therefore requires
-    /// <c>!source.Member.IsDefault</c>, which the callers of the generated method must then prove.
+    /// A <c>[NonDefault]</c> target array is assumed initialized by every analysed caller. Unless the source member is
+    /// itself <c>[NonDefault]</c>, the projection therefore requires <c>!source.Member.IsDefault</c>, which the callers of
+    /// the generated method must then prove, and which the analyzers check the projection against, as they prove it (#332).
     /// </summary>
     private static void NoteNonDefaultSource(
         INamedTypeSymbol sourceType,

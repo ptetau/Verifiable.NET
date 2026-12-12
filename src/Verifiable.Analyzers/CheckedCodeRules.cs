@@ -45,8 +45,12 @@ internal static class CheckedCodeRules
     /// library's <see cref="CheckedKind"/> entries only when the library's format is its own, so a library built by a
     /// Verifiable whose rules for "checked" differ is not believed. Raise it whenever those rules change. 1: #250. 2: #305 (a weakened diagnostic anywhere in
     /// the project withholds the entry, not only in <c>[Verifiable]</c> code; the generator's members carry <see cref="GeneratedKind"/> entries).
+    /// 3: #332 (<see cref="CheckedKind"/> is written only for code the build proved: the <c>[MapTo]</c>, <c>[EffectiveFrom]</c>
+    /// and <c>[ValueTable]</c> output is proved now, where format 2 recorded an unproved <c>[MapTo]</c> projection as checked;
+    /// a constrained struct's generated members carry <see cref="GeneratedKind"/> entries and no <see cref="CheckedKind"/>
+    /// ones, and its <c>Equality</c> entry says when its Equals compares exactly <c>Value</c>).
     /// </summary>
-    internal const string CheckedBuildFormat = "2";
+    internal const string CheckedBuildFormat = "3";
 
     /// <summary>
     /// The prefix of the value of the <see cref="CheckedBuildKind"/> entry <c>VerifiedBuildGenerator</c> writes when it

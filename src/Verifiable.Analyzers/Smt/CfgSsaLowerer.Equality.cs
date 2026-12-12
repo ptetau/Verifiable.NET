@@ -47,10 +47,7 @@ internal sealed partial class CfgSsaLowerer
 
         if (op is not null && IsUserDeclaredOperator(op))
         {
-            if (VerifiableSymbolHelpers.IsConstrainedStruct(op.ContainingType))
-            {
-                return false;
-            }
+            // A constrained struct's hand-written operator is no exception (#318): the generator writes no == or !=.
             // The verdict says whether the type's == is verified code; the call site runs the operator it binds to.
             var opVerdict = _structure.Classify(op.ContainingType).EquateViaOperator;
             if (!opVerdict.Conditional || !VerifiableSymbolHelpers.IsTrustedPureMethod(op))
@@ -253,34 +250,7 @@ internal sealed partial class CfgSsaLowerer
     /// <c>implicit operator int(Fake f) =&gt; 100 / f.Value</c>. Modelling that as <c>f.Value</c> would trust code nobody
     /// checked (#250). It is lowered as a call instead, and refused unless it is checked (<c>RequireCheckedCode</c>).
     /// </summary>
-    private static bool IsGeneratedConstrainedMember(IMethodSymbol member)
-    {
-        // The generator completes no generic type, nor one nested in a generic type: such a member is not its.
-        if (member.ContainingType is not { } type || !VerifiableSymbolHelpers.IsConstrainedStruct(type) || IsInGenericType(type))
-        {
-            return false;
-        }
-
-        if (!member.DeclaringSyntaxReferences.IsDefaultOrEmpty)
-        {
-            return member.DeclaringSyntaxReferences.All(r => VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(r.SyntaxTree));
-        }
-
-        return Verifiable.Shared.CheckedCodeRules.IsRecordedGenerated(member);
-    }
-
-    private static bool IsInGenericType(INamedTypeSymbol type)
-    {
-        for (INamedTypeSymbol? cur = type; cur is not null; cur = cur.ContainingType)
-        {
-            if (cur.IsGenericType)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    private static bool IsGeneratedConstrainedMember(IMethodSymbol member) => VerifiableSymbolHelpers.IsGeneratedConstrainedMember(member);
 
     /// <summary>
     /// Whether <paramref name="method"/> is a static, non-generic method that returns <paramref name="returnType"/> by value

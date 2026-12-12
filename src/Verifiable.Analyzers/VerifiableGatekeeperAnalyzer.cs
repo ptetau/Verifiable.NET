@@ -1166,6 +1166,64 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
     /// <c>[Verifiable]</c>, it is <c>[Unverifiable]</c>, or it comes from an assembly that is not verified) runs unproved
     /// code, so it is refused (#146). The ones the compiler writes for records stay trusted; a framework operator only when the manifest lists it (#131).
     /// </summary>
+    /// <summary>
+    /// Reports the element operators a tuple <c>==</c> or <c>!=</c> runs that verified code may not call: for each pair of
+    /// elements, at any depth, the user-defined operator of that kind its type declares, unless it is trusted. Element
+    /// types with no such operator are compared by the language (a built-in or a lifted operator) or refused by the prover.
+    /// </summary>
+    private static void ReportUntrustedTupleElementOperators(OperationBlockAnalysisContext context, ITupleBinaryOperation tupleBin, bool isCandidate)
+    {
+        var name = tupleBin.OperatorKind == BinaryOperatorKind.NotEquals ? "op_Inequality" : "op_Equality";
+        foreach (var type in TupleLeafTypes(tupleBin.LeftOperand.Type).Concat(TupleLeafTypes(tupleBin.RightOperand.Type)))
+        {
+            var element = type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable ? nullable.TypeArguments[0] : type;
+            foreach (var method in element.GetMembers(name).OfType<IMethodSymbol>())
+            {
+                if (method.MethodKind != MethodKind.UserDefinedOperator ||
+                    VerifiableSymbolHelpers.IsTrustedPureMethod(method, tupleBin, IsSpecificationUse(tupleBin, context.OwningSymbol)))
+                {
+                    continue;
+                }
+
+                var display = $"{element.Name}.{method.Name}(...)";
+                var calleeLoc = method.Locations.FirstOrDefault(l => l.IsInSource && context.Compilation.ContainsSyntaxTree(l.SourceTree));
+                context.ReportDiagnostic(VerifiableDescriptors.CreateScopedWithContext(
+                    VerifiableDescriptors.UnverifiedCallOrDynamic,
+                    tupleBin.Syntax.GetLocation(),
+                    isCandidate,
+                    ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER006_UnverifiedCall"),
+                    calleeLoc,
+                    calleeLoc is not null ? $"Operator `{display}` is declared here (not `[Verifiable]`):" : null,
+                    display));
+                return;
+            }
+        }
+    }
+
+    /// <summary>The types of the elements of a tuple type, at any depth of nesting; a type that is no tuple is its own leaf.</summary>
+    private static IEnumerable<ITypeSymbol> TupleLeafTypes(ITypeSymbol? type)
+    {
+        if (type is null)
+        {
+            yield break;
+        }
+
+        if (type is INamedTypeSymbol { IsTupleType: true } tuple)
+        {
+            foreach (var element in tuple.TupleElements)
+            {
+                foreach (var leaf in TupleLeafTypes(element.Type))
+                {
+                    yield return leaf;
+                }
+            }
+
+            yield break;
+        }
+
+        yield return type;
+    }
+
     private static void ReportUntrustedOperator(OperationBlockAnalysisContext context, IOperation op, bool isCandidate)
     {
         // The conversions the language gives a span (an array to a ReadOnlySpan<T>, say) are not calls, but they hand over an array that the
@@ -1181,6 +1239,13 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
                 isCandidate,
                 ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER006_UnverifiedCall"),
                 $"{spanTarget.OriginalDefinition.Name}.op_Implicit(...)"));
+            return;
+        }
+
+        if (op is ITupleBinaryOperation tupleBin)
+        {
+            // `(a, 1) == (b, 1)` runs each element's own == (or !=), which the operation does not name (#318).
+            ReportUntrustedTupleElementOperators(context, tupleBin, isCandidate);
             return;
         }
 
@@ -1309,7 +1374,6 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
         if (member?.ContainingType is not { } type ||
             type.TypeKind == TypeKind.Enum ||
             Bcl.BclTrust.IsFrameworkMember(member) ||
-            VerifiableSymbolHelpers.IsConstrainedStruct(type) ||
             VerifiableSymbolHelpers.GetScope(type) == VerificationScope.Verifiable ||
             VerifiableSymbolHelpers.IsExemptGeneratedCode(type) ||
             !StaticInitialization.RunsUncheckedCode(context.Compilation, type))

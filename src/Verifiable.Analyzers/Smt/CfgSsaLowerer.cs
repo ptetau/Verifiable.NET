@@ -4201,8 +4201,10 @@ internal sealed partial class CfgSsaLowerer
 
         // Verifiable.Contracts' own types (positional record structs such as ContractViolation) keep their model.
         // A ValueTuple constructor stores each argument in its field, so it binds them by name like a record (#131).
+        // A constrained struct's generated positional constructor (not merely any constructor of a type with the
+        // attribute, #318) stores Value, so it binds its argument by name.
         var isForeign = objCreate.Constructor is { } fc && CrossAssemblyContractCache.IsForeign(_compilation, fc) &&
-            !VerifiableSymbolHelpers.IsConstrainedStruct(targetType) &&
+            !VerifiableSymbolHelpers.IsGeneratedConstrainedMember(fc) &&
             !VerifiableSymbolHelpers.IsModelledTupleConstructor(targetType, fc) &&
             !Verifiable.Shared.CheckedCodeRules.IsContractsAssembly(_compilation, targetType.OriginalDefinition.ContainingAssembly);
         // The value of each slot, keyed by its accessor (#249: two slots may share a member name).
