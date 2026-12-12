@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -31,6 +32,8 @@ public sealed class SmtBuildOptionsTests
             }
         }
         """;
+
+    private static bool Sent(IEnumerable<string> lines, string line) => lines.Contains(line, StringComparer.Ordinal);
 
     private static Task<System.Collections.Immutable.ImmutableArray<Diagnostic>> RunAsync(string source, IReadOnlyDictionary<string, string>? props) =>
         AnalyzerTestHarness.AnalyzeWithOptionsAsync(source, props, new VerifiableSmtAnalyzer());
@@ -78,7 +81,7 @@ public sealed class SmtBuildOptionsTests
     [MemberData(nameof(BooleanSpellings))]
     public async Task VerifiableClosedEnums_AcceptsOneAndTrueInAnyCase(string value, bool on)
     {
-        var diags = await RunAsync(ClosedEnumSource, new Dictionary<string, string> { [Prefix + "VerifiableClosedEnums"] = value });
+        var diags = await RunAsync(ClosedEnumSource, new Dictionary<string, string>(StringComparer.Ordinal) { [Prefix + "VerifiableClosedEnums"] = value });
 
         // Closed enums prove the partition; open ones refute it.
         Assert.Equal(!on, diags.Any(d => d.Id == "VER102"));
@@ -99,13 +102,13 @@ public sealed class SmtBuildOptionsTests
         """;
 
     private static bool FirstOrZeroRefuted(IEnumerable<Diagnostic> diags) =>
-        diags.Any(d => d.Id == "VER102" && d.GetMessage().Contains("of GlobalArrayRules.FirstOrZero fails:", StringComparison.Ordinal));
+        diags.Any(d => d.Id == "VER102" && d.GetMessage(CultureInfo.InvariantCulture).Contains("of GlobalArrayRules.FirstOrZero fails:", StringComparison.Ordinal));
 
     [Theory]
     [MemberData(nameof(BooleanSpellings))]
     public async Task VerifiableNonDefaultImmutableArrays_AcceptsOneAndTrueInAnyCase(string value, bool on)
     {
-        var diags = await RunAsync(NonDefaultSource, new Dictionary<string, string> { [Prefix + "VerifiableNonDefaultImmutableArrays"] = value });
+        var diags = await RunAsync(NonDefaultSource, new Dictionary<string, string>(StringComparer.Ordinal) { [Prefix + "VerifiableNonDefaultImmutableArrays"] = value });
 
         Assert.Equal(!on, FirstOrZeroRefuted(diags));
     }
@@ -121,7 +124,7 @@ public sealed class SmtBuildOptionsTests
     [InlineData("true", "  ", true)] // so is a blank one
     public async Task PerFileNonDefaultSetting_OverridesTheProjectSetting_OnlyWhenItHasText(string project, string perFile, bool on)
     {
-        var diags = await RunAsync(NonDefaultSource, new Dictionary<string, string>
+        var diags = await RunAsync(NonDefaultSource, new Dictionary<string, string>(StringComparer.Ordinal)
         {
             [Prefix + "VerifiableNonDefaultImmutableArrays"] = project,
             ["verifiable.non_default_immutable_arrays"] = perFile
@@ -147,7 +150,7 @@ public sealed class SmtBuildOptionsTests
     [MemberData(nameof(BooleanSpellings))]
     public async Task VerifiableRequireOneAnswer_AcceptsOneAndTrueInAnyCase(string value, bool on)
     {
-        var diags = await RunAsync(OneAnswerSource, new Dictionary<string, string> { [Prefix + "VerifiableRequireOneAnswer"] = value });
+        var diags = await RunAsync(OneAnswerSource, new Dictionary<string, string>(StringComparer.Ordinal) { [Prefix + "VerifiableRequireOneAnswer"] = value });
 
         Assert.Equal(on, diags.Any(d => d.Id == "VER410"));
     }
@@ -159,7 +162,7 @@ public sealed class SmtBuildOptionsTests
         Z3SolverRunner.SimulateMissingSolver.Value = true;
         try
         {
-            var diags = await RunAsync(RefutedSource, new Dictionary<string, string> { [Prefix + "VerifiableAllowMissingZ3"] = value });
+            var diags = await RunAsync(RefutedSource, new Dictionary<string, string>(StringComparer.Ordinal) { [Prefix + "VerifiableAllowMissingZ3"] = value });
 
             var missing = Assert.Single(diags, d => d.Id == "VER104");
             Assert.Equal(on ? DiagnosticSeverity.Warning : DiagnosticSeverity.Error, missing.Severity);
@@ -174,10 +177,10 @@ public sealed class SmtBuildOptionsTests
     [MemberData(nameof(BooleanSpellings))]
     public async Task VerifiableAgent_AcceptsOneAndTrueInAnyCase(string value, bool on)
     {
-        var diags = await RunAsync(RefutedSource, new Dictionary<string, string> { [Prefix + "VerifiableAgent"] = value });
+        var diags = await RunAsync(RefutedSource, new Dictionary<string, string>(StringComparer.Ordinal) { [Prefix + "VerifiableAgent"] = value });
 
         var refuted = Assert.Single(diags, d => d.Id == "VER102");
-        Assert.Equal(on, refuted.GetMessage().Contains("<verifiable-counterexample>", StringComparison.Ordinal));
+        Assert.Equal(on, refuted.GetMessage(CultureInfo.InvariantCulture).Contains("<verifiable-counterexample>", StringComparison.Ordinal));
     }
 
     // ---- Design-time cache-only proving: DesignTimeBuild is a boolean; VerifiableIdeLiveProving is "cache-only" in any case ----
@@ -188,14 +191,14 @@ public sealed class SmtBuildOptionsTests
         var cacheDir = Path.Combine(Path.GetTempPath(), "verifiable-options-cache-" + Guid.NewGuid().ToString("N"));
         try
         {
-            var source = RefutedSource.Replace("r > 10", "r > 10 && " + (1 + new Random().Next(1, 1_000_000)) + " > 0", StringComparison.Ordinal);
-            var props = new Dictionary<string, string>
+            var source = RefutedSource.Replace("r > 10", "r > 10 && " + (1 + new Random().Next(1, 1_000_000)).ToString(CultureInfo.InvariantCulture) + " > 0", StringComparison.Ordinal);
+            var props = new Dictionary<string, string>(StringComparer.Ordinal)
             {
                 [Prefix + "DesignTimeBuild"] = designTime,
-                [Prefix + "VerifiableCacheDir"] = cacheDir
+                [Prefix + "VerifiableCacheDir"] = cacheDir,
             };
             if (ideLiveProving is not null) props[Prefix + "VerifiableIdeLiveProving"] = ideLiveProving;
-            var diags = await RunAsync(source, props);
+            var diags = await RunAsync(source, props).ConfigureAwait(false);
             return !diags.Any(d => d.Id == "VER102");
         }
         finally
@@ -261,7 +264,7 @@ public sealed class SmtBuildOptionsTests
         using var solver = new RecordingSolver();
         var props = properties(solver);
         props[Prefix + "VerifiableCacheDir"] = solver.CacheDir;
-        var diags = await RunAsync(RefutedSource, props);
+        var diags = await RunAsync(RefutedSource, props).ConfigureAwait(false);
         return (solver.Lines, diags.ToArray());
     }
 
@@ -270,9 +273,9 @@ public sealed class SmtBuildOptionsTests
     {
         if (OperatingSystem.IsWindows()) return; // the stand-in solver is a shell script
 
-        var (sent, diags) = await RunWithRecordingSolverAsync(s => new() { [Prefix + "VerifiableZ3Path"] = s.Path });
+        var (sent, diags) = await RunWithRecordingSolverAsync(s => new(StringComparer.Ordinal) { [Prefix + "VerifiableZ3Path"] = s.Path });
 
-        Assert.Contains("(set-option :model true)", sent);
+        Assert.True(Sent(sent, "(set-option :model true)"));
         Assert.Contains(diags, d => d.Id == "VER102");
     }
 
@@ -292,7 +295,7 @@ public sealed class SmtBuildOptionsTests
     {
         if (OperatingSystem.IsWindows()) return;
 
-        var (sent, _) = await RunWithRecordingSolverAsync(s => new()
+        var (sent, _) = await RunWithRecordingSolverAsync(s => new(StringComparer.Ordinal)
         {
             [Prefix + "VerifiableZ3Path"] = s.Path,
             [Prefix + "VerifiableZ3TimeoutMs"] = value
@@ -302,7 +305,7 @@ public sealed class SmtBuildOptionsTests
         Assert.NotEmpty(timeouts);
         if (used is not null)
         {
-            Assert.Contains($"(set-option :timeout {used})", timeouts);
+            Assert.True(Sent(timeouts, $"(set-option :timeout {used})"));
         }
         else
         {
@@ -324,7 +327,7 @@ public sealed class SmtBuildOptionsTests
     {
         if (OperatingSystem.IsWindows()) return;
 
-        var (sent, _) = await RunWithRecordingSolverAsync(s => new()
+        var (sent, _) = await RunWithRecordingSolverAsync(s => new(StringComparer.Ordinal)
         {
             [Prefix + "VerifiableZ3Path"] = s.Path,
             [Prefix + "VerifiableZ3Rlimit"] = value
@@ -334,12 +337,12 @@ public sealed class SmtBuildOptionsTests
         Assert.NotEmpty(rlimits);
         if (used is not null)
         {
-            Assert.Contains($"(set-option :rlimit {used})", rlimits);
+            Assert.True(Sent(rlimits, $"(set-option :rlimit {used})"));
         }
         else
         {
             Assert.DoesNotContain(rlimits, r => r.Contains("4321", StringComparison.Ordinal));
-            Assert.DoesNotContain("(set-option :rlimit 0)", sent);
+            Assert.False(Sent(sent, "(set-option :rlimit 0)"));
         }
     }
 
@@ -369,18 +372,18 @@ public sealed class SmtBuildOptionsTests
     [InlineData("", true)]
     public async Task VerifiableScope_ProvesOnlyTheMethodsItNames(string scope, bool ledgerProved)
     {
-        var diags = await RunAsync(TwoClassSource, new Dictionary<string, string> { [Prefix + "VerifiableScope"] = scope });
+        var diags = await RunAsync(TwoClassSource, new Dictionary<string, string>(StringComparer.Ordinal) { [Prefix + "VerifiableScope"] = scope });
 
-        Assert.Equal(ledgerProved, diags.Any(d => d.Id == "VER102" && d.GetMessage().Contains("Ledger.Bad", StringComparison.Ordinal)));
+        Assert.Equal(ledgerProved, diags.Any(d => d.Id == "VER102" && d.GetMessage(CultureInfo.InvariantCulture).Contains("Ledger.Bad", StringComparison.Ordinal)));
     }
 
     [Fact]
     public async Task AQueryScope_WinsOverTheVerifiableScopeProperty()
     {
-        var props = new Dictionary<string, string> { [Prefix + "VerifiableScope"] = "Other" };
+        var props = new Dictionary<string, string>(StringComparer.Ordinal) { [Prefix + "VerifiableScope"] = "Other" };
         var diags = await AnalyzerTestHarness.AnalyzeWithOptionsAsync(TwoClassSource, props, new VerifiableSmtAnalyzer(["Ledger"]));
 
-        Assert.Contains(diags, d => d.Id == "VER102" && d.GetMessage().Contains("Ledger.Bad", StringComparison.Ordinal));
+        Assert.Contains(diags, d => d.Id == "VER102" && d.GetMessage(CultureInfo.InvariantCulture).Contains("Ledger.Bad", StringComparison.Ordinal));
     }
 
     // ---- The solver-missing error is once per compilation, not once per process ----
@@ -423,7 +426,7 @@ public sealed class SmtBuildOptionsTests
 /// Settings that reach process-wide state (the VERIFIABLE_AGENT variable, the solver's stall wait), so they run alone.
 /// </summary>
 [CollectionDefinition(nameof(SmtBuildOptionsProcessGlobalTests), DisableParallelization = true)]
-public sealed class SmtBuildOptionsProcessGlobalCollection;
+public sealed class SmtBuildOptionsProcessGlobalGroup;
 
 [Collection(nameof(SmtBuildOptionsProcessGlobalTests))]
 public sealed class SmtBuildOptionsProcessGlobalTests
@@ -459,7 +462,7 @@ public sealed class SmtBuildOptionsProcessGlobalTests
             var diags = await AnalyzerTestHarness.AnalyzeAsync(RefutedSource, new VerifiableSmtAnalyzer());
 
             var refuted = Assert.Single(diags, d => d.Id == "VER102");
-            Assert.Equal(on, refuted.GetMessage().Contains("<verifiable-counterexample>", StringComparison.Ordinal));
+            Assert.Equal(on, refuted.GetMessage(CultureInfo.InvariantCulture).Contains("<verifiable-counterexample>", StringComparison.Ordinal));
         }
         finally
         {
@@ -474,11 +477,11 @@ public sealed class SmtBuildOptionsProcessGlobalTests
         Environment.SetEnvironmentVariable("VERIFIABLE_AGENT", "0");
         try
         {
-            var props = new Dictionary<string, string> { ["build_property.VerifiableAgent"] = "true" };
+            var props = new Dictionary<string, string>(StringComparer.Ordinal) { ["build_property.VerifiableAgent"] = "true" };
             var diags = await AnalyzerTestHarness.AnalyzeWithOptionsAsync(RefutedSource, props, new VerifiableSmtAnalyzer());
 
             var refuted = Assert.Single(diags, d => d.Id == "VER102");
-            Assert.Contains("<verifiable-counterexample>", refuted.GetMessage(), StringComparison.Ordinal);
+            Assert.Contains("<verifiable-counterexample>", refuted.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
         }
         finally
         {
@@ -504,16 +507,16 @@ public sealed class SmtBuildOptionsProcessGlobalTests
                 }
             }
             """;
-        var props = new Dictionary<string, string>
+        var props = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["build_property.VerifiableZ3TimeoutMs"] = "1",
-            ["build_property.VerifiableZ3Rlimit"] = "0"
+            ["build_property.VerifiableZ3Rlimit"] = "0",
         };
 
         var diags = await AnalyzerTestHarness.AnalyzeWithOptionsAsync(source, props, new VerifiableSmtAnalyzer());
 
         var undecided = Assert.Single(diags, d => d.Id == "VER103");
-        Assert.Contains("Calc.NonLinear", undecided.GetMessage(), StringComparison.Ordinal);
+        Assert.Contains("Calc.NonLinear", undecided.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
         Assert.DoesNotContain(diags, d => d.Id == "VER102");
     }
 }
