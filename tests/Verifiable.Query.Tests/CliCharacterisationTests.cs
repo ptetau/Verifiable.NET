@@ -307,8 +307,6 @@ public sealed class CliCharacterisationTests
             Directory.SetCurrentDirectory(oldCwd);
             Environment.SetEnvironmentVariable("VERIFIABLE_AGENT", old);
             Environment.SetEnvironmentVariable("NO_COLOR", oldNoColor);
-            try { Directory.Delete(dir, true); }
-            catch (IOException) { /* the temp folder is cleaned up later; the test result does not depend on it */ }
         }
 
         var golden = GoldenPath();
