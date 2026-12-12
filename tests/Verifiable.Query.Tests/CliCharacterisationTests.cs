@@ -381,8 +381,10 @@ public sealed partial class CliCharacterisationTests
     private static string Normalise(string text, string dir)
     {
         // A Windows checkout can turn the CLI's raw-string help text, or the golden file, into CRLF: compare with LF.
-        // JSON output escapes each backslash of a Windows path as two.
+        // JSON output escapes each backslash of a Windows path as two,
+        // and a Windows line break inside a JSON string as \r\n.
         var plain = text.Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace("\\r\\n", "\\n", StringComparison.Ordinal)
             .Replace(dir.Replace("\\", "\\\\", StringComparison.Ordinal), "<DIR>", StringComparison.Ordinal)
             .Replace(dir, "<DIR>", StringComparison.Ordinal)
             .Replace("\\\\", "/", StringComparison.Ordinal)
