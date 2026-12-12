@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -79,7 +80,7 @@ public class CrossAssemblyAmbiguousIdTests
     }
 
     private static string Reason(string id, int count) =>
-        $"its contract metadata names it by the documentation ID `{id}`, which {count} members of '{AssemblyName}' share, " +
+        $"its contract metadata names it by the documentation ID `{id}`, which {count.ToString(CultureInfo.InvariantCulture)} members of '{AssemblyName}' share, " +
         "so its contracts cannot be told apart from theirs";
 
     [Fact]
