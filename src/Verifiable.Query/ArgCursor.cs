@@ -21,7 +21,7 @@ internal sealed class ArgCursor
         return _index < _args.Length;
     }
 
-    /// <summary>The value after the current option, or <c>null</c> when it was the last argument.</summary>
+    /// <summary>The value after the current option, or <see langword="null"/> when it was the last argument.</summary>
     public string? NextValue() => _index + 1 < _args.Length ? _args[++_index] : null;
 
     /// <summary>Every argument after the current one.</summary>

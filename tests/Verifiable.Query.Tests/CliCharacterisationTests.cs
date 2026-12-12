@@ -264,7 +264,7 @@ public sealed class CliCharacterisationTests
     {
         var dir = Path.Combine(Path.GetTempPath(), "vq-char-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
-        var map = new Dictionary<string, string>
+        var map = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["{dir}"] = Path.Combine(dir, "c"),
             ["{calc}"] = Write(Path.Combine(dir, "c"), "Calc.cs", Calc),
