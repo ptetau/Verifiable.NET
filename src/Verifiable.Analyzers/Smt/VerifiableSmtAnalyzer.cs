@@ -19,7 +19,7 @@ namespace Verifiable.Analyzers.Smt;
 /// <c>[TypeAlias&lt;T&gt;]</c>, and <c>[CheckedArithmetic]</c> contracts inside <c>[Verifiable]</c> methods using CFG-to-SSA lowering and out-of-process Z3.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
+public sealed partial class VerifiableSmtAnalyzer : DiagnosticAnalyzer
 {
     private readonly IReadOnlyList<string>? _queryScope;
 
@@ -62,369 +62,21 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
 
         context.RegisterCompilationStartAction(compilationCtx =>
         {
-            var globalOptions = compilationCtx.Options.AnalyzerConfigOptionsProvider.GlobalOptions;
-            globalOptions.TryGetValue("build_property.VerifiableZ3Path", out var msbuildZ3Path);
-            globalOptions.TryGetValue("build_property.VerifiableAgent", out var msbuildAgent);
-            globalOptions.TryGetValue("build_property.VerifiableClosedEnums", out var msbuildClosedEnums);
-            globalOptions.TryGetValue("build_property.VerifiableNonDefaultImmutableArrays", out var msbuildNonDefaultImmArr);
-            globalOptions.TryGetValue("build_property.VerifiableAllowMissingZ3", out var msbuildAllowMissingZ3);
-            globalOptions.TryGetValue("build_property.VerifiableScope", out var msbuildScope);
-            globalOptions.TryGetValue("build_property.VerifiableZ3TimeoutMs", out var msbuildTimeout);
-            globalOptions.TryGetValue("build_property.VerifiableZ3Rlimit", out var msbuildRlimit);
-            globalOptions.TryGetValue("build_property.VerifiableZ3MemoryMB", out var msbuildMemoryMb);
-            globalOptions.TryGetValue("build_property.VerifiableCacheDir", out var msbuildCacheDir);
-            globalOptions.TryGetValue("build_property.DesignTimeBuild", out var msbuildDesignTimeBuild);
-            globalOptions.TryGetValue("build_property.VerifiableIdeLiveProving", out var msbuildIdeLiveProving);
-            var isDesignTimeBuild =
-                msbuildDesignTimeBuild == "1" || string.Equals(msbuildDesignTimeBuild, "true", StringComparison.OrdinalIgnoreCase);
-            var cacheOnly = isDesignTimeBuild &&
-                string.Equals(msbuildIdeLiveProving, "cache-only", StringComparison.OrdinalIgnoreCase);
-            var scope = _queryScope ?? ParseScope(msbuildScope);
-            var obligationTimeoutMs = int.TryParse(msbuildTimeout, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var parsedTimeout) &&
-                                      parsedTimeout >= 1 && parsedTimeout <= 600_000
-                ? parsedTimeout
-                : (int?)null;
-            var obligationRlimit = int.TryParse(msbuildRlimit, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var parsedRlimit) &&
-                                   parsedRlimit >= 0
-                ? parsedRlimit
-                : (int?)null;
-            var obligationMemoryMb = ParseMemoryMb(msbuildMemoryMb);
-            globalOptions.TryGetValue("build_property.VerifiableRequireOneAnswer", out var msbuildRequireOneAnswer);
-            var requireOneAnswer =
-                msbuildRequireOneAnswer == "1" || string.Equals(msbuildRequireOneAnswer, "true", StringComparison.OrdinalIgnoreCase);
-
-            var envAgent = Environment.GetEnvironmentVariable("VERIFIABLE_AGENT");
-            var isAgentMode =
-                envAgent == "1" || string.Equals(envAgent, "true", StringComparison.OrdinalIgnoreCase) ||
-                msbuildAgent == "1" || string.Equals(msbuildAgent, "true", StringComparison.OrdinalIgnoreCase);
-
-            var closedEnums =
-                msbuildClosedEnums == "1" || string.Equals(msbuildClosedEnums, "true", StringComparison.OrdinalIgnoreCase);
-
-            var globalNonDefaultImmArr =
-                msbuildNonDefaultImmArr == "1" || string.Equals(msbuildNonDefaultImmArr, "true", StringComparison.OrdinalIgnoreCase);
-
-            var allowMissingSolver =
-                msbuildAllowMissingZ3 == "1" || string.Equals(msbuildAllowMissingZ3, "true", StringComparison.OrdinalIgnoreCase);
-
-            var reportedUnavailable = 0;
-            var typeChecks = new TypeRuleChecks(compilationCtx.Compilation, scope, closedEnums, globalNonDefaultImmArr, msbuildZ3Path, msbuildCacheDir, cacheOnly);
+            var options = SmtBuildOptions.Read(compilationCtx.Options.AnalyzerConfigOptionsProvider.GlobalOptions, _queryScope, Environment.GetEnvironmentVariable("VERIFIABLE_AGENT"));
+            var typeChecks = new TypeRuleChecks(compilationCtx.Compilation, options.Scope, options.ClosedEnums, options.NonDefaultImmutableArrays, options.Z3Path, options.CacheDir, options.CacheOnly);
 
             // A type whose own rules admit no value: every proof that assumes one passes for nothing (#79).
             compilationCtx.RegisterSymbolAction(
                 symCtx =>
                 {
-                    Z3SolverRunner.SetMemoryBudget(obligationMemoryMb);
+                    Z3SolverRunner.SetMemoryBudget(options.ObligationMemoryMb);
                     typeChecks.Report(symCtx);
                 },
                 SymbolKind.NamedType);
 
-            compilationCtx.RegisterOperationBlockAction(opCtx =>
-            {
-                opCtx.CancellationToken.ThrowIfCancellationRequested();
-                Z3SolverRunner.SetMemoryBudget(obligationMemoryMb);
-
-                // An instance field or property initializer runs as part of construction, so it is checked like a
-                // constructor body: in the primary constructor, whose parameters it may read, or another one (#108).
-                // A static one runs as part of the type's static constructor, so it is checked there (#116).
-                var initializer = opCtx.OwningSymbol is IFieldSymbol or IPropertySymbol;
-                if ((initializer ? InitializingConstructor(opCtx) : opCtx.OwningSymbol) is not IMethodSymbol method) return;
-                if (initializer &&
-                    (VerifiableSymbolHelpers.IsExemptGeneratedCode(opCtx.OwningSymbol) ||
-                     VerifiableSymbolHelpers.GetScope(opCtx.OwningSymbol) != VerificationScope.Verifiable))
-                {
-                    return;
-                }
-
-                if (!initializer && VerifiableSymbolHelpers.IsSynthesizedRecordMember(method) ||
-                    VerifiableSymbolHelpers.IsExemptGeneratedCode(method) ||
-                    VerifiableSymbolHelpers.HasAttribute(method, VerifiableSymbolHelpers.PureAxiomAttr) ||
-                    VerifiableSymbolHelpers.TryGetGeneratedRegexAttribute(method, out _, out _))
-                {
-                    return;
-                }
-
-                if (VerifiableSymbolHelpers.GetScope(method) != VerificationScope.Verifiable)
-                {
-                    return;
-                }
-
-                if (scope is not null && !InScope(method, scope))
-                {
-                    return;
-                }
-
-                if (!initializer) MisplacedPreconditions.Report(opCtx, method);
-
-                if (!initializer && requireOneAnswer && OneAnswerCheck.IsCandidate(method))
-                {
-                    ReportOneAnswer(opCtx, method, msbuildZ3Path, closedEnums, globalNonDefaultImmArr, msbuildCacheDir, cacheOnly);
-                }
-
-                if (!initializer && (method.IsOverride || method.ContainingType?.AllInterfaces.Length > 0) &&
-                    CfgSsaLowerer.FindContractedOverriddenMethod(opCtx.Compilation, method) is { } contractedBase)
-                {
-                    opCtx.ReportDiagnostic(OverrideOfContractedMethodError(method, contractedBase));
-                }
-
-                var sourceTree = opCtx.OperationBlocks.FirstOrDefault()?.Syntax.SyntaxTree;
-                var nonDefaultImmArr = globalNonDefaultImmArr;
-                if (sourceTree is not null &&
-                    opCtx.Options.AnalyzerConfigOptionsProvider.GetOptions(sourceTree)
-                        .TryGetValue("verifiable.non_default_immutable_arrays", out var treeNonDefault) &&
-                    !string.IsNullOrWhiteSpace(treeNonDefault))
-                {
-                    nonDefaultImmArr =
-                        treeNonDefault == "1" || string.Equals(treeNonDefault, "true", StringComparison.OrdinalIgnoreCase);
-                }
-
-                // A body with a Spec.Hole is not written yet, so there is nothing to prove: no obligation is checked and
-                // nothing is reported proved. VER408 (HoleAnalyzer) fails the build for it. Its contract is still checked
-                // for being possible to meet, before anyone tries to fill the hole (#79).
-                if (HoleCatalog.ContainsHole(opCtx.OperationBlocks))
-                {
-                    CheckEntryOnly(opCtx, method, closedEnums, nonDefaultImmArr, msbuildZ3Path, sourceTree?.FilePath, typeChecks, msbuildCacheDir, cacheOnly);
-                    return;
-                }
-
-                // Every [Verifiable] method is lowered. Only what lowering finds decides whether it is checked.
-                var lowerer = new CfgSsaLowerer(
-                    opCtx.Compilation,
-                    method,
-                    closedEnums: closedEnums,
-                    nonDefaultImmutableArrays: nonDefaultImmArr);
-
-                var allObligations = new List<ProofObligation>();
-                var allErrors = new List<(string Contract, Location Location, string Error)>();
-
-                foreach (var block in opCtx.OperationBlocks)
-                {
-                    if (IsLoweredBlock(block))
-                    {
-                        var cfg = opCtx.GetControlFlowGraph(block);
-                        try
-                        {
-                            var outcome = lowerer.Lower(cfg, opCtx.OperationBlocks);
-                            allObligations.AddRange(outcome.Obligations);
-                            allErrors.AddRange(outcome.Errors);
-                        }
-                        catch (Exception ex) when (ex is not OperationCanceledException)
-                        {
-                            // A bug in the translation must not turn into an analyzer crash that leaves the method
-                            // unchecked behind a generic AD0001 warning. Treat it as untranslatable code instead.
-                            allErrors.Add((
-                                method.Name,
-                                method.Locations.FirstOrDefault() ?? Location.None,
-                                $"Internal error while translating this method ({ex.GetType().Name}: {OneLine(ex.Message)}). Please report it."));
-                        }
-                    }
-                }
-
-                // A method whose code cannot be translated was not checked, and that is an error whatever it holds (#250):
-                // callers, here or in another assembly, are proved as if each call returns normally with a value of the
-                // declared type, and a call can be reached in ways no search of the source finds (a compiler-added call
-                // such as an interpolated string handler's Append, a framework callback, reflection). The third argument
-                // decides nothing in the live kernel; it makes the frozen kernel of the bootstrap agree (CheckSelectionKernel).
-                var loweringFailed = allErrors.Count > 0;
-                var selection = CheckSelectionKernel.Select(allObligations.Count, loweringFailed, knownObligationSource: loweringFailed);
-                if (selection == MethodCheck.NothingToProve)
-                {
-                    // Nothing is proved, but preconditions no input can meet still mean the method can never be called (#79).
-                    new VacuityCheck(opCtx, method, closedEnums, nonDefaultImmArr, msbuildZ3Path, sourceTree?.FilePath, typeChecks, msbuildCacheDir, cacheOnly)
-                        .CheckEntry(lowerer);
-                    return;
-                }
-
-                foreach (var err in allErrors)
-                {
-                    opCtx.ReportDiagnostic(allObligations.Count == 0 && !HasContracts(opCtx.OperationBlocks)
-                        ? UncheckedMethodError(method, err)
-                        : UnsupportedContractError(method, err));
-                }
-
-                var reportedFailures = new HashSet<(int Start, int Length, string Kind, string Contract)>();
-                var longestRefutedPreamble = -1;
-                var hadCacheMiss = false;
-
-                foreach (var ob in allObligations)
-                {
-                    opCtx.CancellationToken.ThrowIfCancellationRequested();
-                    var script = BuildQueryScript(ob);
-                    var satEvals = SmtCounterexampleAnalyzer.BuildSatEvalExprs(ob.ResultSmtTerm, ob.GoalClauses);
-                    var span = ob.Location.GetMappedLineSpan();
-                    var symbolName = method.ContainingType is { } ct ? $"{ct.Name}.{method.Name}" : method.Name;
-                    var prevContext = Z3SolverRunner.CurrentCallContext.Value;
-                    Z3SolverRunner.CurrentCallContext.Value = new SolverCallContext(
-                        symbolName,
-                        ob.Kind,
-                        OneLine(ob.ContractText),
-                        span.Path ?? sourceTree?.FilePath ?? string.Empty,
-                        span.StartLinePosition.Line + 1);
-                    SmtQueryResult result;
-                    try
-                    {
-                        result = obligationTimeoutMs is int customTimeout
-                            ? Z3SolverRunner.Execute(script, msbuildZ3Path, sourceTree?.FilePath, timeoutMs: customTimeout, satEvalExprs: satEvals, rlimit: obligationRlimit, cacheDirectory: msbuildCacheDir, cancellationToken: opCtx.CancellationToken, cacheOnly: cacheOnly)
-                            : Z3SolverRunner.Execute(script, msbuildZ3Path, sourceTree?.FilePath, satEvalExprs: satEvals, rlimit: obligationRlimit, cacheDirectory: msbuildCacheDir, cancellationToken: opCtx.CancellationToken, cacheOnly: cacheOnly);
-                    }
-                    finally
-                    {
-                        Z3SolverRunner.CurrentCallContext.Value = prevContext;
-                    }
-                    if (result.CacheMiss)
-                    {
-                        hadCacheMiss = true;
-                        continue;
-                    }
-                    var verdict = ProofKernel.Decide(result.Status);
-
-                    if (verdict == ObligationVerdict.Proved)
-                    {
-                        continue;
-                    }
-
-                    if (verdict == ObligationVerdict.SolverMissing)
-                    {
-                        if (Interlocked.Exchange(ref reportedUnavailable, 1) == 0)
-                        {
-                            var z3Loc = method.Locations.FirstOrDefault() ?? ob.Location;
-                            var blocks = ProofKernel.BlocksBuild(verdict, allowMissingSolver);
-                            var elmMissing = ElmDiagnosticFormatter.Format(
-                                "Z3 SOLVER NOT FOUND",
-                                z3Loc,
-                                blocks
-                                    ? "The Z3 SMT solver executable could not be found, so the proofs that need it were not checked. The build stops because unchecked code must not pass as verified."
-                                    : "The Z3 SMT solver executable could not be found, so compile-time proof checks were skipped (`VerifiableAllowMissingZ3` is set).",
-                                explanation: "Checked `VERIFIABLE_Z3_PATH`, `.tools/z3`, `~/.verifiable/z3`, and `PATH`.",
-                                fixHint: blocks
-                                    ? "Run `verifiable-query tools install z3`, install the `Verifiable.Z3` NuGet package (included with `Verifiable.NET`), pass `-p:VerifiableZ3Path=...`, set `VERIFIABLE_Z3_PATH`, or install `z3` on `PATH`. To build without proofs on purpose, set `<VerifiableAllowMissingZ3>true</VerifiableAllowMissingZ3>`."
-                                    : "Run `verifiable-query tools install z3`, install the `Verifiable.Z3` NuGet package (included with `Verifiable.NET`), pass `-p:VerifiableZ3Path=...`, set `VERIFIABLE_Z3_PATH`, or install `z3` on `PATH`.",
-                                summary: blocks
-                                    ? "Z3 not found, so proofs were not checked. Install Z3 (`verifiable-query tools install z3`, Verifiable.Z3 package, scripts/install-z3, VERIFIABLE_Z3_PATH or PATH), or set <VerifiableAllowMissingZ3>true</VerifiableAllowMissingZ3> to build without proofs."
-                                    : "Z3 not found; proof checks skipped because VerifiableAllowMissingZ3 is set.");
-                            // Reported once per compilation and without a source location, so a `#pragma` or per-file
-                            // setting in whichever file happened to reach Z3 first cannot switch off the whole check.
-                            opCtx.ReportDiagnostic(Diagnostic.Create(
-                                VerifiableDescriptors.Z3SolverUnavailable,
-                                Location.None,
-                                blocks ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning,
-                                additionalLocations: null,
-                                properties: null,
-                                elmMissing));
-                        }
-                        return;
-                    }
-
-                    if (verdict == ObligationVerdict.Refuted)
-                    {
-                        longestRefutedPreamble = Math.Max(longestRefutedPreamble, ob.ScriptPreamble.Length);
-                        var dedupKey = (ob.Location.SourceSpan.Start, ob.Location.SourceSpan.Length, ob.Kind, ob.ContractText);
-                        if (!reportedFailures.Add(dedupKey))
-                        {
-                            continue;
-                        }
-
-                        var insight = SmtCounterexampleAnalyzer.Analyze(result.Model, ob.GoalClauses);
-                        var ceSummary = FormatCounterexampleSummary(ob, result.Model, insight.EvaluatedResult);
-                        var baseFixHint = GetFixHint(ob);
-                        var combinedFixHint = insight.BoundaryHint is not null
-                            ? $"{baseFixHint} {insight.BoundaryHint}"
-                            : baseFixHint;
-                        var agentPayload = isAgentMode
-                            ? BuildAgentJsonBlock(method, ob, result, combinedFixHint)
-                            : null;
-                        var failSummary =
-                            $"{ob.Kind} of {method.ContainingType?.Name}.{method.Name} fails: " +
-                            OneLine(ob.Reason ?? ob.ContractText) + "; " + OneLine(ceSummary);
-                        var elmFail = ElmDiagnosticFormatter.Format(
-                            "PROOF FAILED",
-                            ob.Location,
-                            $"Z3 found inputs that break a {FormatKindLabel(ob.Kind)} in `{method.ContainingType?.Name}.{method.Name}`.",
-                            spirit: ob.Reason,
-                            contract: $"{ob.Kind}: {ob.ContractText}",
-                            counterexample: ceSummary,
-                            explanation: insight.FailedClauseBlock,
-                            fixHint: combinedFixHint,
-                            agentPayload: agentPayload,
-                            summary: failSummary,
-                            relatedLocation: ob.ContractLocation,
-                            relatedHeading: ob.ContractLocationLabel);
-
-                        var additionalLocs = ob.ContractLocation is { IsInSource: true } cl && cl != Location.None
-                            ? new[] { cl }
-                            : null;
-
-                        opCtx.ReportDiagnostic(Diagnostic.Create(
-                            VerifiableDescriptors.ProofObligationFailed,
-                            ob.Location,
-                            additionalLocations: additionalLocs,
-                            properties: BuildAgentProperties(method, ob, combinedFixHint, BuildCounterexampleJson(ob, result)),
-                            elmFail));
-                    }
-                    else
-                    {
-                        // ObligationVerdict.Undecided: never silently treated as proved.
-                        var undecidedHint = UndecidedFixHint(ob);
-                        var unknownSummary =
-                            $"Z3 returned {result.Status} for {method.ContainingType?.Name}.{method.Name}: {OneLine(ob.ContractText)}" +
-                            (string.IsNullOrWhiteSpace(result.ErrorMessage) ? string.Empty : $" — {OneLine(result.ErrorMessage!)}");
-                        var elmUnknown = ElmDiagnosticFormatter.Format(
-                            "SOLVER COULD NOT DECIDE",
-                            ob.Location,
-                            $"Z3 returned `{result.Status}` while checking `{ob.ContractText}` in `{method.ContainingType?.Name}.{method.Name}`.",
-                            spirit: ob.Reason,
-                            explanation: string.IsNullOrWhiteSpace(result.ErrorMessage) ? null : result.ErrorMessage,
-                            fixHint: undecidedHint,
-                            summary: unknownSummary,
-                            relatedLocation: ob.ContractLocation,
-                            relatedHeading: ob.ContractLocationLabel);
-                        opCtx.ReportDiagnostic(Diagnostic.Create(
-                            VerifiableDescriptors.SmtSolverUnknown,
-                            ob.Location,
-                            additionalLocations: null,
-                            properties: BuildAgentProperties(
-                                method,
-                                ob,
-                                "Fix: " + undecidedHint,
-                                counterexampleJson: null),
-                            elmUnknown));
-                    }
-                }
-
-                // Vacuity: if the premises themselves contradict, every goal above was "proved" without meaning
-                // anything. Assertions only accumulate, so the longest preamble contains every premise of the method.
-                // A refuted goal shows its own premises are satisfiable, which settles it only if it saw all of them.
-                if (allObligations.Count > 0 && !hadCacheMiss)
-                {
-                    var vacuity = new VacuityCheck(opCtx, method, closedEnums, nonDefaultImmArr, msbuildZ3Path, sourceTree?.FilePath, typeChecks, msbuildCacheDir, cacheOnly);
-                    var allPremises = allObligations.OrderByDescending(o => o.ScriptPreamble.Length).First().ScriptPreamble;
-                    var (premises, premisesCacheMiss) = longestRefutedPreamble < allPremises.Length
-                        ? vacuity.RunCore(allPremises)
-                        : (SmtStatus.Sat, false);
-
-                    if (!premisesCacheMiss)
-                    {
-                        if (ProofKernel.PremisesContradict(premises))
-                        {
-                            // A parameter type with no valid value is reported once, at the type, not at every method using it.
-                            if (!vacuity.CoveredByTypeReport) vacuity.ReportContradictoryPremises();
-                        }
-                        else if (VacuityKernel.CheckUndecided(premises))
-                        {
-                            vacuity.Undecided.Add("whether the method's assumptions can all hold at once");
-                        }
-
-                        // Even when the premises hold as a whole (or Z3 could not decide that), a callee guarantee may
-                        // still be impossible on one path.
-                        if (VacuityKernel.ChecksEachGuarantee(premises))
-                        {
-                            vacuity.CheckCalleeGuarantees(lowerer, premises);
-                        }
-
-                        vacuity.ReportUndecided();
-                    }
-                }
-            });
+            // One prover per compilation: what it remembers is per compilation, not shared between compilations.
+            var prover = new MethodProver(options, typeChecks);
+            compilationCtx.RegisterOperationBlockAction(prover.Analyze);
         });
     }
 
@@ -470,18 +122,15 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
     private static void CheckEntryOnly(
         OperationBlockAnalysisContext opCtx,
         IMethodSymbol method,
-        bool closedEnums,
+        SmtBuildOptions options,
         bool nonDefaultImmArr,
-        string? z3Path,
         string? sourceFilePath,
-        TypeRuleChecks typeChecks,
-        string? cacheDirectory = null,
-        bool cacheOnly = false)
+        TypeRuleChecks typeChecks)
     {
         var body = opCtx.OperationBlocks.FirstOrDefault(IsLoweredBlock);
         if (body is null) return;
 
-        var lowerer = new CfgSsaLowerer(opCtx.Compilation, method, closedEnums: closedEnums, nonDefaultImmutableArrays: nonDefaultImmArr);
+        var lowerer = new CfgSsaLowerer(opCtx.Compilation, method, closedEnums: options.ClosedEnums, nonDefaultImmutableArrays: nonDefaultImmArr);
         try
         {
             var outcome = lowerer.LowerEntry(opCtx.GetControlFlowGraph(body), opCtx.OperationBlocks);
@@ -495,7 +144,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        new VacuityCheck(opCtx, method, closedEnums, nonDefaultImmArr, z3Path, sourceFilePath, typeChecks, cacheDirectory, cacheOnly).CheckEntry(lowerer);
+        new VacuityCheck(opCtx, method, options, nonDefaultImmArr, sourceFilePath, typeChecks).CheckEntry(lowerer);
     }
 
     /// <summary>
@@ -505,13 +154,9 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
     private static void ReportOneAnswer(
         OperationBlockAnalysisContext opCtx,
         IMethodSymbol method,
-        string? z3Path,
-        bool closedEnums,
-        bool nonDefaultImmArr,
-        string? cacheDirectory = null,
-        bool cacheOnly = false)
+        SmtBuildOptions options)
     {
-        var outcome = OneAnswerCheck.Check(opCtx.Compilation, method, z3Path, OneAnswerTimeoutMs, closedEnums, nonDefaultImmArr, cacheDirectory, opCtx.CancellationToken, cacheOnly);
+        var outcome = OneAnswerCheck.Check(opCtx.Compilation, method, options.Z3Path, OneAnswerTimeoutMs, options.ClosedEnums, options.NonDefaultImmutableArrays, options.CacheDir, opCtx.CancellationToken, options.CacheOnly);
         if (outcome.CacheMiss) return;
         var location = method.Locations.FirstOrDefault() ?? Location.None;
         switch (outcome.Status)
@@ -573,13 +218,10 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
     private sealed class VacuityCheck(
         OperationBlockAnalysisContext opCtx,
         IMethodSymbol method,
-        bool closedEnums,
+        SmtBuildOptions options,
         bool nonDefaultImmArr,
-        string? msbuildZ3Path,
         string? sourceFilePath,
-        TypeRuleChecks? typeChecks = null,
-        string? cacheDirectory = null,
-        bool cacheOnly = false)
+        TypeRuleChecks? typeChecks = null)
     {
         private CfgSsaLowerer? _tracking;
         private List<ProofObligation>? _trackedObligations;
@@ -591,7 +233,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
 
         /// <summary>Runs one premise check with the short timeout. Undecided scripts are remembered and not retried.</summary>
         public (SmtStatus Status, bool CacheMiss) RunCore(string script) =>
-            RunPremiseCheckCore(script, msbuildZ3Path, sourceFilePath, cacheDirectory, opCtx.CancellationToken, cacheOnly);
+            RunPremiseCheckCore(script, options.Z3Path, sourceFilePath, options.CacheDir, opCtx.CancellationToken, options.CacheOnly);
 
         /// <summary>Runs one premise check with the short timeout. Undecided scripts are remembered and not retried.</summary>
         public SmtStatus Run(string script) => RunCore(script).Status;
@@ -638,7 +280,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
                 {
                     ReportImpossibleGuarantee(i, g);
                 }
-                else if (verdict == GuaranteeVerdict.Undecided && !cacheOnly)
+                else if (verdict == GuaranteeVerdict.Undecided && !options.CacheOnly)
                 {
                     Undecided.Add($"whether `{g.Label}` can hold at the call on line {g.CallLocation.GetLineSpan().StartLinePosition.Line + 1}");
                 }
@@ -740,7 +382,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
                 opCtx.Compilation,
                 method,
                 trackProofPremises: true,
-                closedEnums: closedEnums,
+                closedEnums: options.ClosedEnums,
                 nonDefaultImmutableArrays: nonDefaultImmArr);
             _tracking.LowerEntry(opCtx.GetControlFlowGraph(body), opCtx.OperationBlocks);
             return _tracking;
@@ -755,7 +397,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
                 opCtx.Compilation,
                 method,
                 trackProofPremises: true,
-                closedEnums: closedEnums,
+                closedEnums: options.ClosedEnums,
                 nonDefaultImmutableArrays: nonDefaultImmArr);
             _trackedObligations = new List<ProofObligation>();
             foreach (var block in opCtx.OperationBlocks)
@@ -771,7 +413,7 @@ public sealed class VerifiableSmtAnalyzer : DiagnosticAnalyzer
 
         /// <summary>Names the assumptions in the unsat core of a script of named premises.</summary>
         private List<string> ExplainConflict(string namedScript) =>
-            VerifiableSmtAnalyzer.ExplainConflict(namedScript, _tracking!.Premises, msbuildZ3Path, sourceFilePath, opCtx.CancellationToken, cacheOnly);
+            VerifiableSmtAnalyzer.ExplainConflict(namedScript, _tracking!.Premises, options.Z3Path, sourceFilePath, opCtx.CancellationToken, options.CacheOnly);
     }
 
     /// <summary>
