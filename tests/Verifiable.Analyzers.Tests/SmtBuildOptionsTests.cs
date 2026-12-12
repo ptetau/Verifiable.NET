@@ -173,16 +173,6 @@ public sealed class SmtBuildOptionsTests
         }
     }
 
-    [Theory]
-    [MemberData(nameof(BooleanSpellings))]
-    public async Task VerifiableAgent_AcceptsOneAndTrueInAnyCase(string value, bool on)
-    {
-        var diags = await RunAsync(RefutedSource, new Dictionary<string, string>(StringComparer.Ordinal) { [Prefix + "VerifiableAgent"] = value });
-
-        var refuted = Assert.Single(diags, d => d.Id == "VER102");
-        Assert.Equal(on, refuted.GetMessage(CultureInfo.InvariantCulture).Contains("<verifiable-counterexample>", StringComparison.Ordinal));
-    }
-
     // ---- Design-time cache-only proving: DesignTimeBuild is a boolean; VerifiableIdeLiveProving is "cache-only" in any case ----
 
     /// <summary>Whether a design-time build with these settings skipped the solver (a cache miss reports nothing).</summary>
@@ -460,6 +450,27 @@ public sealed class SmtBuildOptionsProcessGlobalTests
         try
         {
             var diags = await AnalyzerTestHarness.AnalyzeAsync(RefutedSource, new VerifiableSmtAnalyzer());
+
+            var refuted = Assert.Single(diags, d => d.Id == "VER102");
+            Assert.Equal(on, refuted.GetMessage(CultureInfo.InvariantCulture).Contains("<verifiable-counterexample>", StringComparison.Ordinal));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("VERIFIABLE_AGENT", before);
+        }
+    }
+
+    // The build property is read beside the VERIFIABLE_AGENT variable, which CI sets for the whole run: clear it here.
+    [Theory]
+    [MemberData(nameof(SmtBuildOptionsTests.BooleanSpellings), MemberType = typeof(SmtBuildOptionsTests))]
+    public async Task VerifiableAgent_AcceptsOneAndTrueInAnyCase(string value, bool on)
+    {
+        var before = Environment.GetEnvironmentVariable("VERIFIABLE_AGENT");
+        Environment.SetEnvironmentVariable("VERIFIABLE_AGENT", null);
+        try
+        {
+            var props = new Dictionary<string, string>(StringComparer.Ordinal) { ["build_property.VerifiableAgent"] = value };
+            var diags = await AnalyzerTestHarness.AnalyzeWithOptionsAsync(RefutedSource, props, new VerifiableSmtAnalyzer());
 
             var refuted = Assert.Single(diags, d => d.Id == "VER102");
             Assert.Equal(on, refuted.GetMessage(CultureInfo.InvariantCulture).Contains("<verifiable-counterexample>", StringComparison.Ordinal));
