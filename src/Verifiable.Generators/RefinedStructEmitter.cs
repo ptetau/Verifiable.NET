@@ -73,9 +73,7 @@ internal static class RefinedStructEmitter
         // no [PureAxiom] and no Generated entry, and callers refuse to rely on them.
         var templateUserCode = Verifiable.Shared.GeneratedCodeExemptions.TemplateUserCodeReason(
             symbol, underlyingType, static _ => false, ContractMetadataGenerator.IsVerifiedScope, spc.CancellationToken);
-        var pureAxiom = templateUserCode is null
-            ? "[global::Verifiable.Contracts.PureAxiom]"
-            : "// Not a [PureAxiom]: " + templateUserCode.Replace('\n', ' ') + " (#332).";
+        var pureAxiom = PureAxiomLine(templateUserCode);
 
         var validCheckExpr = underlyingType.IsReferenceType && !acceptsNullableParam
             ? "value is not null && IsValid(value)"
@@ -272,6 +270,12 @@ internal static class RefinedStructEmitter
             spc.AddSource(hintName.Substring(0, hintName.Length - hintSuffix.Length) + ".Checked" + hintSuffix, Verifiable.Shared.GeneratorOutputMarker.Stamp(metadata));
         }
     }
+
+    /// <summary>The line written above each template member the prover models by its meaning: the attribute, or why not.</summary>
+    private static string PureAxiomLine(string? templateUserCode) =>
+        templateUserCode is null
+            ? "[global::Verifiable.Contracts.PureAxiom]"
+            : "// Not a [PureAxiom]: " + templateUserCode.Replace('\n', ' ') + " (#332).";
 
     private static bool SupportsRelationalOperators(ITypeSymbol type) =>
         Verifiable.Shared.CheckedCodeRules.GeneratedAliasHasRelationalOperators(type);
