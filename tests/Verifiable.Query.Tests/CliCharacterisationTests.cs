@@ -291,7 +291,7 @@ public sealed class CliCharacterisationTests
             Directory.SetCurrentDirectory(dir);
             foreach (var template in Cases)
             {
-                var line = order.Aggregate(template, (s, k) => s.Replace(k, map[k]));
+                var line = order.Aggregate(template, (s, k) => s.Replace(k, map[k], StringComparison.Ordinal));
                 var args = line.Length == 0 ? [] : line.Split(' ');
                 using var o = new StringWriter();
                 using var e = new StringWriter();
@@ -323,7 +323,7 @@ public sealed class CliCharacterisationTests
             var act = actual.ToString().Split('\n');
             var at = Enumerable.Range(0, Math.Min(exp.Length, act.Length)).FirstOrDefault(i => exp[i] != act[i], Math.Min(exp.Length, act.Length));
             var section = act.Take(at + 1).LastOrDefault(l => l.StartsWith("=== ", StringComparison.Ordinal)) ?? "?";
-            Assert.Fail($"First difference at line {at + 1} in `{section}`.\nExpected: {(at < exp.Length ? exp[at] : "<end>")}\nActual:   {(at < act.Length ? act[at] : "<end>")}");
+            Assert.Fail($"First difference at line {(at + 1).ToString(System.Globalization.CultureInfo.InvariantCulture)} in `{section}`.\nExpected: {(at < exp.Length ? exp[at] : "<end>")}\nActual:   {(at < act.Length ? act[at] : "<end>")}");
         }
     }
 

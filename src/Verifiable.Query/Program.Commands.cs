@@ -17,7 +17,7 @@ public static partial class Program
         ["build", "clauses", "holes", "lock", "one-answer", "export", "attest"];
 
     /// <summary>Commands that read their own arguments, before (and instead of) the shared option parser.</summary>
-    private static readonly Dictionary<string, Func<CliContext, string[], int>> ArgumentCommands = new()
+    private static readonly Dictionary<string, Func<CliContext, string[], int>> ArgumentCommands = new(StringComparer.Ordinal)
     {
         ["tools"] = (ctx, args) => RunTools(args, ctx.AgentMode, ctx.Stdout, ctx.Stderr),
         // Model Context Protocol over stdio: one JSON-RPC message per line in, one per line out.
@@ -27,7 +27,7 @@ public static partial class Program
     };
 
     /// <summary>Commands that do not load C# sources through the shared loader.</summary>
-    private static readonly Dictionary<string, Func<CliContext, QueryOptions, int>> StandaloneCommands = new()
+    private static readonly Dictionary<string, Func<CliContext, QueryOptions, int>> StandaloneCommands = new(StringComparer.Ordinal)
     {
         ["clauses"] = (ctx, o) => RunClausesCommand(ctx, o, holes: false),
         ["holes"] = (ctx, o) => RunClausesCommand(ctx, o, holes: true),
@@ -43,7 +43,7 @@ public static partial class Program
     };
 
     /// <summary>Commands that load the sources and run before the sources are required to compile.</summary>
-    private static readonly Dictionary<string, Func<CliContext, QueryOptions, WorkspaceLoadResult, int>> SourceCommands = new()
+    private static readonly Dictionary<string, Func<CliContext, QueryOptions, WorkspaceLoadResult, int>> SourceCommands = new(StringComparer.Ordinal)
     {
         ["data"] = RunData,
         ["fix"] = RunFix,
@@ -52,7 +52,7 @@ public static partial class Program
     };
 
     /// <summary>Commands that need sources that compile. <c>ask</c> is the fallback for any other command.</summary>
-    private static readonly Dictionary<string, Func<CliContext, QueryOptions, CSharpCompilation, int>> CompiledCommands = new()
+    private static readonly Dictionary<string, Func<CliContext, QueryOptions, CSharpCompilation, int>> CompiledCommands = new(StringComparer.Ordinal)
     {
         ["list"] = RunList,
         ["check-invariant"] = RunCheckInvariant,
@@ -103,7 +103,7 @@ public static partial class Program
         {
             return ErrorExit(ctx, o, "FAILED TO LOAD SOURCES", load.ErrorMessage ?? "Could not load C# sources.",
                 "Check `--project`, `--file`, or `--stdin` arguments.",
-                claim: o.AssertExpr ?? string.Empty, assume: o.AssumeExpr, because: o.Because, target: o.TypeName ?? o.Target);
+                subject: o.Subject);
         }
 
         if (SourceCommands.TryGetValue(ctx.Command, out var sourceCommand)) return sourceCommand(ctx, o, load);
@@ -112,7 +112,7 @@ public static partial class Program
         {
             var rewritten = ElmCSharpDiagnosticRewriter.Rewrite(load.Compilation, load.CompilationErrors);
             return ErrorExit(ctx, o, rewritten.Title, rewritten.Message, rewritten.FixHint,
-                claim: o.AssertExpr ?? string.Empty, assume: o.AssumeExpr, because: o.Because, target: o.TypeName ?? o.Target,
+                subject: o.Subject,
                 location: rewritten.Location);
         }
 
@@ -137,14 +137,12 @@ public static partial class Program
         string title,
         string message,
         string fix,
-        string claim = "",
-        string? assume = null,
-        string? because = null,
-        string? target = null,
+        ReportSubject? subject = null,
         Location? location = null)
     {
+        subject ??= ReportSubject.OfTarget(null);
         var report = new QueryReport(
-            ctx.Command, claim, assume, because, target, QueryOutcomeStatus.Error,
+            ctx.Command, subject.Claim, subject.Assume, subject.Because, subject.Target, QueryOutcomeStatus.Error,
             Array.Empty<MethodQueryResult>(), title, message, location ?? Location.None, fix);
         return ReportExit(ctx, o, report);
     }
@@ -190,7 +188,7 @@ public static partial class Program
 
     /// <summary>
     /// Reads every option after the command name into a <see cref="QueryOptions"/>. On a bad option it writes the error
-    /// and returns <c>false</c> with the exit code. <c>--format</c> is read first, so an error in an earlier option is
+    /// and returns <see langword="false"/> with the exit code. <c>--format</c> is read first, so an error in an earlier option is
     /// still reported in the format asked for.
     /// </summary>
     private static bool TryParseOptions(CliContext ctx, string[] args, out QueryOptions options, out int exitCode)
@@ -220,7 +218,7 @@ public static partial class Program
         return false;
     }
 
-    /// <summary>Applies the option the cursor is on. Returns the exit code when it is bad, or <c>null</c> when it is fine.</summary>
+    /// <summary>Applies the option the cursor is on. Returns the exit code when it is bad, or <see langword="null"/> when it is fine.</summary>
     private static int? ApplyOption(CliContext ctx, QueryOptions o, ArgCursor cursor)
     {
         var flag = cursor.Flag;
@@ -305,7 +303,7 @@ public static partial class Program
         }
 
         return ErrorExit(ctx, o, "UNKNOWN OPTION", $"Unrecognized option `{flag}`.", "Run `verifiable-query --help` to see supported options.",
-            claim: o.AssertExpr ?? string.Empty, assume: o.AssumeExpr, because: o.Because, target: o.TypeName ?? o.Target);
+            subject: o.Subject);
     }
 
     /// <summary>The options whose value is a number. <c>--timeout</c> ignores a value that is not a number.</summary>
@@ -340,7 +338,7 @@ public static partial class Program
                 return null;
             case "--limit":
                 if (!int.TryParse(text, None, inv, out var limit) || limit < 1 || limit > AgentOutput.MaxLimit)
-                    return InvalidOptionValue(ctx, o, $"`--limit` must be a whole number from 1 to {AgentOutput.MaxLimit}, not `{text}`.", $"Example: --limit {AgentOutput.DefaultLimit}");
+                    return InvalidOptionValue(ctx, o, $"`--limit` must be a whole number from 1 to {AgentOutput.MaxLimit.ToString(CultureInfo.InvariantCulture)}, not `{text}`.", $"Example: --limit {AgentOutput.DefaultLimit.ToString(CultureInfo.InvariantCulture)}");
                 o.Limit = limit;
                 return null;
             default:
@@ -407,7 +405,7 @@ public static partial class Program
         if (buildError is not null && buildReport.Diagnostics.Count == 0)
         {
             return ErrorExit(ctx, o, "BUILD FAILED", buildError,
-                "Review the build output above and fix the project configuration or compilation error.", target: buildTarget);
+                "Review the build output above and fix the project configuration or compilation error.", subject: ReportSubject.OfTarget(buildTarget));
         }
 
         var buildOutcome = (int)ElmCheckEngine.Classify(buildReport);
@@ -473,13 +471,13 @@ public static partial class Program
         {
             return ErrorExit(ctx, o, "CANNOT CHECK DATA", dataError,
                 "Example: verifiable-query data --project App.csproj --type Booking --rows bookings.csv --format json",
-                target: o.TypeName);
+                subject: ReportSubject.OfTarget(o.TypeName));
         }
 
         ctx.Stdout.WriteLine(o.IsJson
             ? DataCheck.ToJson(dataReport!, indented: true)
             : $"{dataReport!.FailedRows} of {dataReport.Rows} {dataReport.Type} rows fail." +
-              string.Concat(dataReport.Rules.Select(r => $"\n  {r.Count,6}  {r.Rule}{(r.Clause is null ? string.Empty : $" ({r.Clause})")}{(r.Reason is null ? string.Empty : $": {r.Reason}")}")));
+              string.Concat(dataReport.Rules.Select(r => $"\n  {r.Count.ToString(CultureInfo.InvariantCulture),6}  {r.Rule}{(r.Clause is null ? string.Empty : $" ({r.Clause})")}{(r.Reason is null ? string.Empty : $": {r.Reason}")}")));
         return dataReport!.FailedRows > 0 ? 1 : 0;
     }
 
@@ -526,13 +524,13 @@ public static partial class Program
         List<IMethodSymbol> targets;
         if (!string.IsNullOrWhiteSpace(o.ClauseFilter)) targets = ContextPacks.ForClauses(compilation, SplitSymbols(o.ClauseFilter!).ToList());
         else if (!string.IsNullOrWhiteSpace(o.Target)) targets = ContextPacks.Resolve(compilation, SplitSymbols(o.Target!).ToList());
-        else targets = new List<IMethodSymbol>();
+        else targets = [];
 
         if (targets.Count == 0)
         {
             return ErrorExit(ctx, o, "NOTHING TO PACK",
                 "`pack` needs `--target <Type.Member>` or `--clause <id>`, naming at least one method.",
-                "Run `verifiable-query list` to see what exists.", target: o.Target ?? o.ClauseFilter);
+                "Run `verifiable-query list` to see what exists.", subject: ReportSubject.OfTarget(o.Target ?? o.ClauseFilter));
         }
 
         var texts = ClauseScope.ManifestTexts(o.Project, o.Files, o.ManifestPath);
@@ -593,7 +591,7 @@ public static partial class Program
 
     /// <summary>
     /// Turns <c>--clause</c> and <c>--target</c> into the list of symbols to check. Returns the exit code when a clause or a
-    /// symbol is unknown (the error is already written), or <c>null</c> with <paramref name="scope"/> set.
+    /// symbol is unknown (the error is already written), or <see langword="null"/> with <paramref name="scope"/> set.
     /// </summary>
     private static int? ResolveCheckScope(CliContext ctx, QueryOptions o, CSharpCompilation compilation, out IReadOnlyList<string>? scope)
     {
@@ -605,7 +603,7 @@ public static partial class Program
             if (symbols.Count == 0)
             {
                 return ErrorExit(ctx, o, "UNKNOWN CLAUSE", $"No contract, type alias or invariant carries clause `{o.ClauseFilter}`.",
-                    "Run `verifiable-query clauses <project>` to see which clauses the code carries.", target: o.ClauseFilter);
+                    "Run `verifiable-query clauses <project>` to see which clauses the code carries.", subject: ReportSubject.OfTarget(o.ClauseFilter));
             }
 
             target = string.IsNullOrWhiteSpace(target) ? string.Join(",", symbols) : target + "," + string.Join(",", symbols);
@@ -619,7 +617,7 @@ public static partial class Program
         var ranked = Verifiable.Analyzers.ElmSuggest.Rank(unknown, known.Where(k => k.Count(c => c == '.') <= 1).OrderBy(k => k, StringComparer.Ordinal).ToArray(), maxResults: 3);
         return ErrorExit(ctx, o, "UNKNOWN SYMBOL", $"`--target {unknown}` names no type or member in these sources.",
             Verifiable.Analyzers.ElmSuggest.FormatDidYouMean(ranked) ?? "Run `verifiable-query list` to see the names you can check.",
-            target: unknown);
+            subject: ReportSubject.OfTarget(unknown));
     }
 
     // ---- Commands that need sources that compile -------------------------------------------------------------------
@@ -639,7 +637,7 @@ public static partial class Program
         {
             return ErrorExit(ctx, o, "MISSING REQUIRED ARGUMENTS", "`check-invariant` requires `--type <TypeName>` and `--expr <lambda>`.",
                 "Example: verifiable-query check-invariant --project App.csproj --type LedgerState --expr \"s => s.TotalDebits == s.TotalCredits\"",
-                claim: o.AssertExpr ?? string.Empty, assume: o.AssumeExpr, because: o.Because, target: o.TypeName);
+                subject: new ReportSubject(o.AssertExpr ?? string.Empty, o.AssumeExpr, o.Because, o.TypeName));
         }
 
         var report = QueryEngine.CheckInvariant(compilation, o.TypeName!, o.AssertExpr!, o.AssumeExpr, o.Because, o.Z3Path, o.TimeoutMs);
@@ -652,7 +650,7 @@ public static partial class Program
         {
             return ErrorExit(ctx, o, "MISSING QUERY CLAIM", "`ask` requires `--assert <expr>` (or `--expr <expr>`).",
                 "Example: verifiable-query ask --project App.csproj --target LedgerEngine.PostTransfer --assert \"result.State.TotalDebits == result.State.TotalCredits\"",
-                assume: o.AssumeExpr, because: o.Because, target: o.Target);
+                subject: new ReportSubject(string.Empty, o.AssumeExpr, o.Because, o.Target));
         }
 
         var askReport = QueryEngine.Ask(compilation, o.Target, o.All, o.AssertExpr!, o.AssumeExpr, o.Because, o.Z3Path, o.TimeoutMs);

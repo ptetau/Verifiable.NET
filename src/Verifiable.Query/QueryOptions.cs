@@ -12,7 +12,7 @@ namespace Verifiable.Query;
 internal sealed record QueryOptions
 {
     public string? Project { get; set; }
-    public List<string> Files { get; } = new();
+    public List<string> Files { get; } = [];
     public bool UseStdin { get; set; }
     public string? SarifPath { get; set; }
     public string? Target { get; set; }
@@ -28,7 +28,7 @@ internal sealed record QueryOptions
     public bool TimeoutGiven { get; set; }
     public string? Z3Path { get; set; }
     public bool Verbose { get; set; }
-    public List<string> ExtraBuildArgs { get; } = new();
+    public List<string> ExtraBuildArgs { get; } = [];
     public string? PositionalTarget { get; set; }
     public string? ClauseFilter { get; set; }
     public int? MaxTokens { get; set; }
@@ -48,52 +48,14 @@ internal sealed record QueryOptions
     public int Offset { get; set; }
     public string? SymbolPattern { get; set; }
     public bool LockCheck { get; set; }
-    public List<string> LockSymbols { get; } = new();
+    public List<string> LockSymbols { get; } = [];
 
     /// <summary>True when <c>--format json</c> (any casing) was asked for.</summary>
     public bool IsJson => Format.Equals("json", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>The query the options describe, for an error report that echoes it back.</summary>
+    public ReportSubject Subject => new(AssertExpr ?? string.Empty, AssumeExpr, Because, TypeName ?? Target);
+
     /// <summary>The <c>--project</c> value, or the positional path the commands that take one accept.</summary>
     public string? ProjectOrPositional => Project ?? PositionalTarget;
-}
-
-/// <summary>What one run of the CLI knows besides its options: the command, the streams and the environment.</summary>
-internal sealed record CliContext(
-    string Command,
-    bool AgentMode,
-    bool IsRedirected,
-    TextWriter Stdout,
-    TextWriter Stderr,
-    Func<string>? ReadStdin)
-{
-    /// <summary>The text for <c>--stdin</c>: the injected reader, or the process's standard input.</summary>
-    public string ReadStdinText() => ReadStdin?.Invoke() ?? Console.In.ReadToEnd();
-}
-
-/// <summary>Walks the arguments after the command name, so an option can take the value that follows it.</summary>
-internal sealed class ArgCursor
-{
-    private readonly string[] _args;
-    private int _index;
-
-    public ArgCursor(string[] args) => _args = args;
-
-    /// <summary>The option the cursor is on.</summary>
-    public string Flag => _args[_index];
-
-    /// <summary>Moves to the next argument, starting from the one after the command name.</summary>
-    public bool MoveNext()
-    {
-        _index++;
-        return _index < _args.Length;
-    }
-
-    /// <summary>The value after the current option, or <c>null</c> when it was the last argument.</summary>
-    public string? NextValue() => _index + 1 < _args.Length ? _args[++_index] : null;
-
-    /// <summary>Every argument after the current one.</summary>
-    public IEnumerable<string> Rest()
-    {
-        for (var j = _index + 1; j < _args.Length; j++) yield return _args[j];
-    }
 }
