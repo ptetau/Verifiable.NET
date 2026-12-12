@@ -217,7 +217,13 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
     /// reads that file; the generator that writes it calls this to export its members' contracts in the same format,
     /// so callers in other assemblies prove against them (#99). Null when there is nothing to export.
     /// </summary>
-    internal static string? ForGeneratedSource(Compilation compilation, string generatedSource, bool checkedOnly = false, System.Threading.CancellationToken cancellationToken = default)
+    /// <param name="compilation">The compilation the file is added to.</param>
+    /// <param name="generatedSource">The file's text.</param>
+    /// <param name="checkedOnly">Whether to keep only the <c>Checked</c> and <c>CompilerWritten</c> entries.</param>
+    /// <param name="generatedType">The documentation ID of a type whose members in the file also get their
+    /// <c>Generated</c> entries (<see cref="GeneratedEntries"/>).</param>
+    /// <param name="cancellationToken">Cancels the work.</param>
+    internal static string? ForGeneratedSource(Compilation compilation, string generatedSource, bool checkedOnly = false, string? generatedType = null, System.Threading.CancellationToken cancellationToken = default)
     {
         if (compilation.GetTypeByMetadataName(TypeRefHelper.ContractMetadataAttributeMetadataName) is null)
         {
@@ -231,7 +237,8 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
             .DescendantNodes()
             .Where(static n => n is BaseMethodDeclarationSyntax or BasePropertyDeclarationSyntax or TypeDeclarationSyntax)
             .SelectMany(n => ExtractEntries(model, n, checkedOnlyIn: tree).Entries)
-            .Where(e => !checkedOnly || e.Kind is CheckedKind or CompilerWrittenKind);
+            .Where(e => !checkedOnly || e.Kind is CheckedKind or CompilerWrittenKind)
+            .Concat(generatedType is null ? [] : GeneratedEntries(model, tree, generatedType, cancellationToken));
         // Its own members are recorded as checked when the code they run is (CheckedEntries): generated code is trusted
         // by construction, and the analyzer leaves it out.
         // A contract of generated code that cannot be exported still gets its fail-closed marker; the generator
@@ -353,9 +360,11 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
             MethodKind.Constructor => null,
             // #203: generic methods, members of generic types and operators are exported; the importing analyzer
             // compiles each contract as a stub generic over the same type parameters, a hidden one renamed (#228).
+            // An `in` parameter is read like a value parameter: the callee cannot write through it, and its contract reads
+            // the value the caller passed (#271). `ref`, `out` and a ref return can change the caller's variables.
             MethodKind.Ordinary or MethodKind.UserDefinedOperator or MethodKind.Conversion
-                when method.ReturnsByRef || method.ReturnsByRefReadonly || method.Parameters.Any(p => p.RefKind != RefKind.None) =>
-                "the contracts of methods with ref, in or out parameters or a ref return are not exported",
+                when method.ReturnsByRef || method.ReturnsByRefReadonly || method.Parameters.Any(p => p.RefKind is not (RefKind.None or RefKind.In)) =>
+                "the contracts of methods with ref or out parameters or a ref return are not exported",
             MethodKind.Ordinary or MethodKind.UserDefinedOperator or MethodKind.Conversion => null,
             _ => "the contracts of this kind of member are not exported"
         };

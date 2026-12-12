@@ -505,7 +505,7 @@ internal sealed class CrossAssemblyContractCache
     }
 
     /// <summary>
-    /// Records a Checked entry, and passes over a compiler-written one; whether <paramref name="kind"/> was one of the two
+    /// Records a Checked entry, and passes over a compiler-written or generated one; whether <paramref name="kind"/> was one of them
     /// (the caller skips the entry then).
     /// </summary>
     private static bool TryRecordCheckedOrSkipCompilerWritten(string kind, ISymbol resolved, string? notExported, string expr, HashSet<ISymbol> checkedMembers)
@@ -519,8 +519,8 @@ internal sealed class CrossAssemblyContractCache
             return true;
         }
 
-        // Read where it is needed (CheckedCodeRules.IsRecordedCompilerWritten).
-        return string.Equals(kind, Verifiable.Shared.CheckedCodeRules.CompilerWrittenKind, StringComparison.Ordinal);
+        // Read where they are needed (CheckedCodeRules.IsRecordedCompilerWritten, IsRecordedGenerated).
+        return kind is Verifiable.Shared.CheckedCodeRules.CompilerWrittenKind or Verifiable.Shared.CheckedCodeRules.GeneratedKind;
     }
 
     private static bool HoldsNothing(Dictionary<ISymbol, MemberContracts> members, HashSet<ISymbol> checkedMembers) =>
@@ -999,6 +999,12 @@ internal sealed class CrossAssemblyContractCache
         return true;
     }
 
+    /// <summary>
+    /// Whether a contract stub can take <paramref name="parameter"/> by value: a value parameter, or an <c>in</c> one, which
+    /// the contract only reads (#271). A <c>ref</c> or <c>out</c> parameter is not.
+    /// </summary>
+    private static bool IsReadAsAValue(IParameterSymbol parameter) => parameter.RefKind is RefKind.None or RefKind.In;
+
     private static bool TryAppendStubMethod(
         StringBuilder sb,
         string stubName,
@@ -1044,7 +1050,7 @@ internal sealed class CrossAssemblyContractCache
 
             foreach (var p in method.Parameters)
             {
-                if (p.RefKind != RefKind.None)
+                if (!IsReadAsAValue(p))
                 {
                     return false;
                 }

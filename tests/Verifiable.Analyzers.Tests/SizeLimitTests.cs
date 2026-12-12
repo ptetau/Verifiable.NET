@@ -188,6 +188,35 @@ public class SizeLimitTests
         }
         """, FormattedBox);
 
+    // An inner s + s that can pass the limit keeps its check, whatever encloses it: an arm of a ?: under a concatenation, the
+    // right side of +=, a concatenation with a char, and the right operand of a concatenation (review of #272/#281).
+    [Theory]
+    [InlineData("return (c ? s + s : \"\") + \"\";")]
+    [InlineData("var t = b; t += s + s; return t;")]
+    [InlineData("return (s + s) + 'x';")]
+    [InlineData("return b + (s + s);")]
+    public Task Concat_InsideAnExpression_ThatCanPassTheLimit_IsRejected(string statements) => Rejected($$"""
+        public static string M(string s, string b, bool c)
+        {
+            Spec.Requires(s != null && b != null, "in");
+            {{statements}}
+        }
+        """, StringLimit);
+
+    [Theory]
+    [InlineData("return (c ? s + s : \"\") + \"\";", "(c ? s.Length * 2 : 0)")]
+    [InlineData("var t = b; t += s + s; return t;", "b.Length + s.Length * 2")]
+    [InlineData("return (s + s) + 'x';", "s.Length * 2 + 1", "<=")]
+    [InlineData("return b + (s + s);", "b.Length + s.Length * 2")]
+    public Task Concat_InsideAnExpression_OfBoundedStrings_IsProved(string statements, string length, string relation = "==") => Proved($$"""
+        public static string M(string s, string b, bool c)
+        {
+            Spec.Requires(s != null && b != null && s.Length <= 1000 && b.Length <= 1000, "in");
+            Spec.Ensures<string>(r => r.Length {{relation}} {{length}}, "length");
+            {{statements}}
+        }
+        """);
+
     // ---- strings read from fields and carried round loops are real strings, so they fit ----
 
     [Theory]

@@ -288,7 +288,7 @@ public class CrossAssemblyUnexportedContractTests
             [assembly: VerifiableContractMetadata("M:Marked.Api.F(System.Int32)", "Requires", "false", "This precondition could not be exported.")]
             [assembly: VerifiableContractMetadata("T:Marked.Api", "Checked", "true")]
             [assembly: VerifiableContractMetadata("M:Marked.Api.F(System.Int32)", "Checked", "true")]
-            [assembly: VerifiableContractMetadata("Lib", "CheckedBuild", "1")]
+            [assembly: VerifiableContractMetadata("Lib", "CheckedBuild", "2")]
 
             namespace Marked;
 

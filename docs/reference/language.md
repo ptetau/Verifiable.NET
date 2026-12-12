@@ -25,6 +25,7 @@ Contents:
 - [`using` and `Dispose`](#using-and-dispose)
 - [Writes through references and inside expressions](#writes-through-references-and-inside-expressions)
 - [Named arguments](#named-arguments)
+- [Indexers](#indexers)
 - [Enums](#enums)
 - [Framework constructors and members](#framework-constructors-and-members)
 - [Nullable warnings the prover removes](#nullable-warnings-the-prover-removes)
@@ -390,6 +391,28 @@ Arguments are evaluated in the order they are written and then bound to their pa
 - `ImmutableArray.Create(item2: "B", item1: "A")` is `["A", "B"]`.
 
 Where a modelled framework call reads its arguments by parameter, named arguments written out of order of which one assigns a variable (`new TimeSpan(seconds: s++, hours: 0, minutes: s)`) are `VER101`. Assign the value to a local first.
+
+## Indexers
+
+Reading a verified indexer is a call of its getter (#271). Its arguments are evaluated in the order they are written, each with its own checks and, for a non-nullable reference parameter, the goal that it is not null, and bound to the getter's parameters. The getter's preconditions are goals at the read, its postconditions are assumed, and an expression body (`this[int i] => i + 1`, `get => ...`, or a `get` block of contracts and one `return`) is followed, as for a method. The value followed is the one the getter returns, after C#'s conversion to the indexer's type, as for a property (#304): `long this[int i] => N` over an `int` N gives the widened value, a `null` body of a `Square?` indexer gives the null square, and a body that goes through a hand-written `implicit operator` is not followed, so the read is known only by the getter's contract, as for a method whose body calls one.
+
+```csharp
+[Verifiable]
+public sealed record Grid(int Width)
+{
+    public int this[int row, int column]
+    {
+        get
+        {
+            Spec.Requires(row >= 0 && row < 100 && column >= 0 && column < 100, "Inside the grid.");
+            Spec.Ensures<int>(r => r == row * 100 + column, "Cells are numbered row by row.");
+            return row * 100 + column;
+        }
+    }
+}
+```
+
+`new Grid(1)[3, 4]` is proved to be `304`; `new Grid(1)[3, 100]` fails the precondition. An indexer of another assembly exports neither its contract nor its body: a precondition on it makes its reads `VER006` there, and without one the value read is only known to have its type. See [property accessors](../guides/cross-assembly.md#property-accessors).
 
 ## Enums
 

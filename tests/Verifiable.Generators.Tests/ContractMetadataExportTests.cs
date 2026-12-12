@@ -222,6 +222,43 @@ public class ContractMetadataExportTests
         Assert.Equal(0, diags.Count(x => x.Id == "VER211"));
     }
 
+    /// <summary>
+    /// #271: the contract of a method with an <c>in</c> parameter is exported, as the method reads the value the caller
+    /// passed and cannot write through it. One with a <c>ref</c> or <c>out</c> parameter is still marked.
+    /// </summary>
+    [Fact]
+    public void InParameterContracts_AreExported_RefAndOutAreMarked()
+    {
+        var (metadata, diags) = Run("""
+            using Verifiable.Contracts;
+
+            namespace Lib;
+
+            [Verifiable]
+            public static class Calc
+            {
+                public static int Inc(in int x)
+                {
+                    Spec.Requires(x < 1000, "Small.");
+                    Spec.Ensures<int>(r => r > 0, "Positive.");
+                    return x < 0 ? 1 : x + 1;
+                }
+
+                public static int Bump(ref int x)
+                {
+                    Spec.Requires(x < 1000, "Small too.");
+                    return x + 1;
+                }
+            }
+            """);
+
+        Assert.Contains("VerifiableContractMetadata(\"M:Lib.Calc.Inc(System.Int32@)\", \"Requires\", \"x < 1000\", \"Small.\"", metadata);
+        Assert.Contains("VerifiableContractMetadata(\"M:Lib.Calc.Inc(System.Int32@)\", \"Ensures\"", metadata);
+        Assert.Contains("VerifiableContractMetadata(\"M:Lib.Calc.Bump(System.Int32@)\", \"Requires\", \"false\"", metadata);
+        Assert.Contains("the contracts of methods with ref or out parameters or a ref return are not exported", metadata);
+        Assert.Equal(1, diags.Count(x => x.Id == "VER211"));
+    }
+
     [Fact]
     public void GhostLemmaPostconditions_AreExported_OtherVoidPostconditionsAreNot()
     {

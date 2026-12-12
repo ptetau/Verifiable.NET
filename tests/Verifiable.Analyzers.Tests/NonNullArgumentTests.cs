@@ -758,4 +758,120 @@ public class NonNullArgumentTests
             $"App.Unset was not refused:\n{Show(diags)}");
         AssertProved(diags, ["App.Set"]);
     }
+
+    /// <summary>
+    /// #271 item 2 (nn10 of the #254 review): a generic call given a value whose type argument is not nullable gave a Z3 sort
+    /// error (VER103) while #268 was in review. The not-null fact of the box's part comes from the model's own null term:
+    /// a <c>Box&lt;Square?&gt;</c> that holds a new square may be used as a <c>Box&lt;Square&gt;</c>, one that holds null may not.
+    /// </summary>
+    [Theory]
+    [InlineData("metadata")]
+    [InlineData("source")]
+    public async Task AGenericCallWithANonNullableTypeArgument_IsProved_InAnotherAssembly(string setup)
+    {
+        const string library = """
+            using Verifiable.Contracts;
+            namespace L;
+            [Verifiable] public sealed record Square(int Size) { public int Seven() => 7; }
+            [Verifiable] public sealed record Box<T>(T Value);
+            [Verifiable] public static class Lib
+            {
+                public static T Unwrap<T>(Box<T> b) { Spec.Requires(b is not null, "b"); return b.Value; }
+            }
+            """;
+        const string caller = """
+            using Verifiable.Contracts;
+            using L;
+            [Verifiable] public static class App
+            {
+                public static int Fresh() { Spec.Ensures<int>(r => r == 7, "x"); Box<Square> b = new Box<Square>(new Square(1)); return Lib.Unwrap<Square>(b).Seven(); }
+                public static int Passed(Box<Square> b) { Spec.Requires(b is not null, "b"); Spec.Ensures<int>(r => r == 7, "x"); return Lib.Unwrap<Square>(b).Seven(); }
+                public static int Inferred() { Spec.Ensures<int>(r => r == 1, "x"); Box<Square> b = new Box<Square>(new Square(1)); return Lib.Unwrap(b).Size; }
+                public static int Held() { Spec.Ensures<int>(r => r == 7, "x"); Box<Square?> b = new Box<Square?>(new Square(1)); return Lib.Unwrap<Square>(b!).Seven(); }
+                public static int Wrong() { Spec.Ensures<int>(r => r == 7, "x"); Box<Square?> b = new Box<Square?>(null); return Lib.Unwrap<Square>(b!).Seven(); }
+                public static int WrongSize() { Spec.Ensures<int>(r => r == 2, "Wrong."); Box<Square> b = new Box<Square>(new Square(1)); return Lib.Unwrap(b).Size; }
+            }
+            """;
+        var reference = string.Equals(setup, "source", StringComparison.Ordinal)
+            ? AnalyzerTestHarness.LibraryCompilation(library, "NnaUnwrapLib", buildProperties: null, generators: null, extraReferences: null).ToMetadataReference()
+            : AnalyzerTestHarness.CompileLibraryReference(library, "NnaUnwrapLib");
+        var diags = await AnalyzerTestHarness.AnalyzeWithReferencesAsync(caller, [reference], buildProperties: null, extraGenerators: null, Analyzers());
+        Assert.DoesNotContain(diags, d => d.Id == "VER103");
+        AssertProved(diags, ["App.Fresh", "App.Passed", "App.Inferred", "App.Held"]);
+        AssertRefused(diags, ["App.Wrong"], "may be null");
+        AssertRefused(diags, ["App.WrongSize"], "Wrong.");
+    }
+
+    /// <summary>
+    /// #271 item 3: the contract of a method with an <c>in</c> parameter was not exported, so a caller in another assembly
+    /// did not assume its postcondition and failed ("Postcondition of App.In fails"). It is exported now (the method reads
+    /// the value the caller passed), and its precondition and the not-null goal of the argument are checked at the call.
+    /// </summary>
+    [Theory]
+    [InlineData("metadata")]
+    [InlineData("source")]
+    public async Task TheContractOfAMethodWithAnInParameter_IsUsed_InAnotherAssembly(string setup)
+    {
+        const string library = """
+            using Verifiable.Contracts;
+            namespace L;
+            [Verifiable] public sealed record Square(int Size) { public int Seven() => 7; }
+            [Verifiable] public static class Lib
+            {
+                public static int InSeven(in Square s) { Spec.Ensures<int>(r => r == 7, "x"); return s.Seven(); }
+                public static int InFive(in int x) { Spec.Requires(x > 0, "Positive."); Spec.Ensures<int>(r => r == 5, "x"); return 5; }
+            }
+            """;
+        const string caller = """
+            using Verifiable.Contracts;
+            using L;
+            [Verifiable] public static class App
+            {
+                public static int In() { Spec.Ensures<int>(r => r == 7, "x"); Square q = new Square(1); return Lib.InSeven(in q); }
+                public static int Value() { Spec.Ensures<int>(r => r == 5, "x"); return Lib.InFive(3); }
+                public static int Variable() { Spec.Ensures<int>(r => r == 5, "x"); int v = 3; return Lib.InFive(in v); }
+                public static int Wrong() { Spec.Ensures<int>(r => r == 6, "Wrong."); int v = 3; return Lib.InFive(in v); }
+                public static int Zero() { Spec.Ensures<int>(r => r == 5, "x"); int v = 0; return Lib.InFive(in v); }
+                public static int Null() { Spec.Ensures<int>(r => r == 7, "x"); Square q = null!; return Lib.InSeven(in q); }
+            }
+            """;
+        var reference = string.Equals(setup, "source", StringComparison.Ordinal)
+            ? AnalyzerTestHarness.LibraryCompilation(library, "NnaInLib", buildProperties: null, generators: null, extraReferences: null).ToMetadataReference()
+            : AnalyzerTestHarness.CompileLibraryReference(library, "NnaInLib");
+        var diags = await AnalyzerTestHarness.AnalyzeWithReferencesAsync(caller, [reference], buildProperties: null, extraGenerators: null, Analyzers());
+        Assert.DoesNotContain(diags, d => d.Id is "VER006" or "VER211");
+        AssertProved(diags, ["App.In", "App.Value", "App.Variable"]);
+        AssertRefused(diags, ["App.Wrong"], "Wrong.");
+        AssertRefused(diags, ["App.Zero"], "Positive.");
+        AssertRefused(diags, ["App.Null"], "parameter 's' of 'Lib.InSeven'");
+    }
+
+    /// <summary>
+    /// #271 item 4: a <see langword="var"/> local used with <c>!</c> was taken as maybe null from its declared type (C#
+    /// declares every <see langword="var"/> local of a reference type nullable). The goal is decided from the model's own null
+    /// term, never from C#'s null-state analysis: a local that holds a new object or list proves, one that may hold null does not.
+    /// </summary>
+    [Fact]
+    public async Task AVarLocalUsedWithASuppression_IsDecidedByTheModel()
+    {
+        var diags = await Analyze("""
+                public static int Fresh() { Spec.Ensures<int>(r => r == 7, "x"); var s = new Square(1); return s!.Seven(); }
+                public static int FreshPassed() { Spec.Ensures<int>(r => r == 7, "x"); var s = new Square(1); return Lib.Seven(s!); }
+                public static int FreshList() { Spec.Ensures<int>(r => r == 1, "x"); var xs = ImmutableList<int>.Empty.Add(1); return xs!.Count; }
+                public static int FreshQuery() { Spec.Ensures<int>(r => r >= 0, "x"); var xs = ImmutableList<int>.Empty.Add(1); return xs!.Count(x => x > 0); }
+                public static int Tested(int n) { Spec.Ensures<int>(r => r == 7, "x"); var s = Maybe.Square(n); return s is null ? 7 : s!.Seven(); }
+                public static int Receiver(int n) { Spec.Ensures<int>(r => r == 7, "x"); var s = Maybe.Square(n); return s!.Seven(); }
+                public static int Passed(int n) { Spec.Ensures<int>(r => r == 7, "x"); var s = Maybe.Square(n); return Lib.Seven(s!); }
+                public static int List(int n) { Spec.Ensures<int>(r => r >= 0, "x"); var xs = Maybe.List(n); return xs!.Count; }
+            """, """
+            [Verifiable] public static class Maybe
+            {
+                public static Square? Square(int n) => n > 0 ? new Square(n) : null;
+                public static ImmutableList<int>? List(int n) => n > 0 ? ImmutableList<int>.Empty.Add(n) : null;
+            }
+            """);
+        AssertProved(diags, ["App.Fresh", "App.FreshPassed", "App.FreshList", "App.FreshQuery", "App.Tested"]);
+        AssertRefused(diags, ["App.Receiver", "App.List"], "receiver is null");
+        AssertRefused(diags, ["App.Passed"]);
+    }
 }

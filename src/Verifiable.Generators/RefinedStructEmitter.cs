@@ -250,10 +250,12 @@ internal static class RefinedStructEmitter
         // The members written here are recorded as checked for other assemblies (#250) when the code they run is: this
         // code (trusted, as the analyzer leaves it out), the type's own IsValid, and members of the underlying type,
         // which must be .NET's. The members the project writes in its own part are recorded, or not, from that part.
+        // The members written here are also recorded as the generator's (Generated, #305): a caller models From, the
+        // widening and the relational operators by their meaning only with that entry, never from a signature.
         if (compilation is not null &&
             Verifiable.Shared.CheckedCodeRules.IsFramework(underlyingType) &&
             symbol.GetMembers("IsValid").All(ContractMetadataGenerator.IsVerifiedScope) &&
-            ContractMetadataGenerator.ForGeneratedSource(compilation, sb.ToString(), checkedOnly: true, spc.CancellationToken) is { } metadata)
+            ContractMetadataGenerator.ForGeneratedSource(compilation, sb.ToString(), checkedOnly: true, symbol.GetDocumentationCommentId(), spc.CancellationToken) is { } metadata)
         {
             // The hint keeps the generator's own suffix, so the analyzer recognises the file as Verifiable's output.
             spc.AddSource(hintName.Substring(0, hintName.Length - hintSuffix.Length) + ".Checked" + hintSuffix, Verifiable.Shared.GeneratorOutputMarker.Stamp(metadata));
@@ -261,19 +263,7 @@ internal static class RefinedStructEmitter
     }
 
     private static bool SupportsRelationalOperators(ITypeSymbol type) =>
-        type.SpecialType is
-            SpecialType.System_Int32 or
-            SpecialType.System_Int64 or
-            SpecialType.System_UInt32 or
-            SpecialType.System_UInt64 or
-            SpecialType.System_Int16 or
-            SpecialType.System_UInt16 or
-            SpecialType.System_Byte or
-            SpecialType.System_SByte or
-            SpecialType.System_Decimal or
-            SpecialType.System_Single or
-            SpecialType.System_Double or
-            SpecialType.System_Char;
+        Verifiable.Shared.CheckedCodeRules.GeneratedAliasHasRelationalOperators(type);
 
     private static bool HasFormatToString(ITypeSymbol type) =>
         type.SpecialType is

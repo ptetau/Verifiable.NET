@@ -30,6 +30,9 @@ public sealed partial class ContractMetadataGenerator
     /// <summary>The entry kind of a member the compiler wrote that runs no code.</summary>
     internal const string CompilerWrittenKind = CheckedCodeRules.CompilerWrittenKind;
 
+    /// <summary>The entry kind of a member a Verifiable generator wrote (#305); see <see cref="CheckedCodeRules.GeneratedKind"/>.</summary>
+    internal const string GeneratedKind = CheckedCodeRules.GeneratedKind;
+
     private static readonly string CheckedTree = ContractJson.Write(
         new ContractJsonObject().Add("op", "const").Add("type", "bool").Add("value", "true"),
         indented: false);
@@ -78,6 +81,34 @@ public sealed partial class ContractMetadataGenerator
         }
 
         return builder.ToImmutable();
+    }
+
+    /// <summary>
+    /// The <c>Generated</c> entries (#305) of the methods, operators and conversions that <paramref name="tree"/>, the
+    /// file a Verifiable generator is adding, declares in the type <paramref name="typeId"/>: exactly the members that
+    /// generator wrote, which the analyzer of a caller models by their meaning. A member the project wrote, whatever its
+    /// signature, is in another file and gets none. Nothing is recorded where <see cref="CheckedEntries"/> records nothing.
+    /// </summary>
+    internal static IEnumerable<ExportedEntry> GeneratedEntries(SemanticModel model, SyntaxTree tree, string typeId, System.Threading.CancellationToken cancellationToken)
+    {
+        foreach (var node in tree.GetRoot(cancellationToken).DescendantNodes().OfType<BaseMethodDeclarationSyntax>())
+        {
+            if (model.GetDeclaredSymbol(node, cancellationToken) is IMethodSymbol { ContainingType: { } type } method &&
+                string.Equals(type.GetDocumentationCommentId(), typeId, System.StringComparison.Ordinal) &&
+                IsGeneratedHere(method, type, tree) &&
+                method.GetDocumentationCommentId() is { Length: > 0 } id)
+            {
+                yield return new ExportedEntry(id, GeneratedKind, "true", Description: null, 0, CheckedTree);
+            }
+        }
+    }
+
+    /// <summary>Whether <paramref name="method"/> is declared only in <paramref name="tree"/>, of a type that may be recorded.</summary>
+    private static bool IsGeneratedHere(IMethodSymbol method, INamedTypeSymbol type, SyntaxTree tree)
+    {
+        var context = new CheckContext(type.ContainingAssembly, tree);
+        return !context.HasHandWrittenMetadata && !context.IsPosingAsGenerated(type) &&
+            method.DeclaringSyntaxReferences.All(r => r.SyntaxTree == tree);
     }
 
     /// <summary>

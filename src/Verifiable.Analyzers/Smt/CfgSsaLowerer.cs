@@ -3377,7 +3377,7 @@ internal sealed partial class CfgSsaLowerer
         // A getter of another assembly runs its code there: relied on only when that assembly recorded it as checked (#250).
         RequireCheckedCode(prop.GetMethod);
 
-        if (prop.IsIndexer && propRef.Instance is not null && propRef.Arguments.Length == 1)
+        if (prop.IsIndexer && propRef.Instance is not null && propRef.Arguments.Length == 1 && IsModelledFrameworkIndexer(prop))
         {
             var recv = LowerExpression(propRef.Instance, gamma, env, emitObligations, inlineDepth);
             var arg = LowerExpression(propRef.Arguments[0].Value, gamma, env, emitObligations, inlineDepth);
@@ -3457,9 +3457,7 @@ internal sealed partial class CfgSsaLowerer
                         $"Value must be non-null for '{propRef.Syntax}'", propRef.Syntax.GetLocation(), gamma);
                 }
             }
-            return TryLowerBclPropertyRead(prop, recv, gamma, propRef.Syntax, emitObligations, inlineDepth, out var modelledRead)
-                ? modelledRead
-                : ResolveMemberAccess(recv, prop, emitObligations, inlineDepth, gamma, BaseAccessType(propRef.Instance));
+            return LowerInstancePropertyRead(propRef, recv, gamma, env, emitObligations, inlineDepth);
         }
 
         if (!emitObligations)
@@ -3728,18 +3726,11 @@ internal sealed partial class CfgSsaLowerer
         // property's type, so the read is refused like a virtual call (#250).
         if (member is IPropertySymbol { IsStatic: false } bound && IsOverridable(bound))
         {
-            var runsOn = baseType ?? (IsExactType(receiver.Type) ? receiver.Type : null);
-            if (runsOn is null)
+            if (PropertyThatRuns(receiver, bound, baseType) is not { } implementation)
             {
                 return ReadUnknownOverridableProperty(receiver, bound);
             }
 
-            // The getter that runs: an override may replace the getter alone (`override int X => 7` over an auto-property).
-            if (bound.GetMethod is not { } boundGetter ||
-                GetterImplementation(_types.Resolve(runsOn), boundGetter) is not { AssociatedSymbol: IPropertySymbol implementation })
-            {
-                throw new ContractLoweringException($"The implementation of '{bound.ContainingType?.Name}.{bound.Name}' on '{runsOn.Name}' is not known here.");
-            }
             member = implementation;
         }
 
@@ -3754,11 +3745,7 @@ internal sealed partial class CfgSsaLowerer
         if (prop is not null && inlineDepth < 8 &&
             SmtTypeSystem.TryExtractSingleReturnOperation(_compilation, prop, out _, out var bodyOp))
         {
-            using var propTypeArguments = _types.PushTypeArguments(prop);
-            var propEnv = new BlockEnv { ThisOverride = receiver };
-            // A computed property is user code run at the access: its checks (a division, an index) belong to the caller.
-            var propValue = LowerExpression(bodyOp!, gamma, propEnv, emitObligations, inlineDepth + 1);
-            return propTypeArguments is null ? propValue : new SmtTypedTerm(propValue.Term, _types.Resolve(prop.Type));
+            return LowerPropertyBody(prop, bodyOp!, receiver, gamma, emitObligations, inlineDepth);
         }
 
         if (prop?.GetMethod is { } instGetter && VerifiableSymbolHelpers.GetScope(instGetter) == VerificationScope.Verifiable)
@@ -3789,6 +3776,105 @@ internal sealed partial class CfgSsaLowerer
         }
 
         throw new ContractLoweringException($"Member '{memberName}' not found or unsupported on '{receiver.Type.Name}'.");
+    }
+
+    /// <summary>
+    /// The value of the computed property <paramref name="prop"/> on <paramref name="receiver"/>: its body, lowered as user
+    /// code run at the access (its checks, a division or an index, belong to the caller). The body is the value the getter
+    /// returns with C#'s conversion to the property's type (#304), so it has the property's type; a value of another sort is
+    /// one nothing converted, and is refused rather than read at the wrong sort.
+    /// </summary>
+    private SmtTypedTerm LowerPropertyBody(IPropertySymbol prop, IOperation body, SmtTypedTerm receiver, string gamma, bool emitObligations, int inlineDepth)
+    {
+        using var propTypeArguments = _types.PushTypeArguments(prop);
+        var propEnv = new BlockEnv { ThisOverride = receiver };
+        var propValue = LowerExpression(body, gamma, propEnv, emitObligations, inlineDepth + 1);
+        var propType = _types.Resolve(prop.Type);
+        if (!string.Equals(_types.GetSort(propValue.Type), _types.GetSort(propType), StringComparison.Ordinal))
+        {
+            throw new ContractLoweringException(
+                $"The body of '{prop.ContainingType?.Name}.{prop.Name}' gives a '{propValue.Type.Name}', not a '{propType.Name}', so its value cannot be read here.");
+        }
+
+        return propTypeArguments is null ? propValue : new SmtTypedTerm(propValue.Term, propType);
+    }
+
+    /// <summary>
+    /// The property whose getter runs when the overridable <paramref name="bound"/> is read on <paramref name="receiver"/>:
+    /// its implementation on the receiver's type when that is known exactly, or on <paramref name="baseType"/> for
+    /// <c>base.X</c>. Null when the runtime type is not known (<see cref="ReadUnknownOverridableProperty"/>).
+    /// </summary>
+    private IPropertySymbol? PropertyThatRuns(SmtTypedTerm receiver, IPropertySymbol bound, ITypeSymbol? baseType)
+    {
+        var runsOn = baseType ?? (IsExactType(receiver.Type) ? receiver.Type : null);
+        if (runsOn is null)
+        {
+            return null;
+        }
+
+        // The getter that runs: an override may replace the getter alone (`override int X => 7` over an auto-property).
+        if (bound.GetMethod is not { } boundGetter ||
+            GetterImplementation(_types.Resolve(runsOn), boundGetter) is not { AssociatedSymbol: IPropertySymbol implementation })
+        {
+            throw new ContractLoweringException($"The implementation of '{bound.ContainingType?.Name}.{bound.Name}' on '{runsOn.Name}' is not known here.");
+        }
+
+        return implementation;
+    }
+
+    /// <summary>Whether <paramref name="indexer"/> is one of the framework indexers the manifest models (<see cref="TryLowerBclIndexer"/>).</summary>
+    private static bool IsModelledFrameworkIndexer(IPropertySymbol indexer) =>
+        BclRegistry.TryResolve(indexer, out var entry, out _) && entry.Model is BclModel.ImmutableIndexer or BclModel.StringIndexer or BclModel.SpanMember;
+
+    /// <summary>The value of the instance property or indexer <paramref name="propRef"/> reads on <paramref name="recv"/>, whose null was checked.</summary>
+    private SmtTypedTerm LowerInstancePropertyRead(IPropertyReferenceOperation propRef, SmtTypedTerm recv, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
+    {
+        var prop = propRef.Property;
+        if (prop.IsIndexer)
+        {
+            return LowerIndexerRead(propRef, recv, gamma, env, emitObligations, inlineDepth);
+        }
+
+        return TryLowerBclPropertyRead(prop, recv, gamma, propRef.Syntax, emitObligations, inlineDepth, out var modelledRead)
+            ? modelledRead
+            : ResolveMemberAccess(recv, prop, emitObligations, inlineDepth, gamma, BaseAccessType(propRef.Instance));
+    }
+
+    /// <summary>
+    /// A read of an indexer the manifest does not model, a user-written one (#271): its arguments are lowered in C#'s order
+    /// (each with its own checks and its hand-off goal, <see cref="HandOffTarget"/>) and bound to the getter's parameters, as
+    /// for a method call, so the getter's contract and body read them. They used to be dropped: a contract that read one was
+    /// refused, and the arguments of an indexer with more than one parameter were never checked.
+    /// </summary>
+    private SmtTypedTerm LowerIndexerRead(IPropertyReferenceOperation propRef, SmtTypedTerm receiver, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
+    {
+        var evaluated = new List<(int Ordinal, SmtTypedTerm Value)>(propRef.Arguments.Length);
+        foreach (var arg in propRef.Arguments)
+        {
+            var value = LowerExpression(arg.Value, gamma, env, emitObligations, inlineDepth);
+            evaluated.Add((arg.Parameter?.Ordinal ?? evaluated.Count, _translator.ConvertTo(value, arg.Parameter?.Type ?? value.Type)));
+        }
+
+        var indexer = propRef.Property;
+        if (IsOverridable(indexer))
+        {
+            if (PropertyThatRuns(receiver, indexer, BaseAccessType(propRef.Instance)) is not { } implementation)
+            {
+                return ReadUnknownOverridableProperty(receiver, indexer);
+            }
+
+            indexer = implementation;
+        }
+
+        // The getter that runs, of another assembly, is relied on only when that assembly recorded it as checked (#250).
+        RequireCheckedCode(indexer.GetMethod);
+        if (indexer.GetMethod is not { } getter || VerifiableSymbolHelpers.GetScope(getter) != VerificationScope.Verifiable)
+        {
+            throw new ContractLoweringException($"The indexer of '{receiver.Type.Name}' is not [Verifiable], so what it returns is not known.");
+        }
+
+        var args = evaluated.OrderBy(a => a.Ordinal).Select(a => a.Value).ToList();
+        return LowerHelperCallOnce(getter, receiver, args, gamma, propRef.Syntax.GetLocation(), emitObligations, inlineDepth);
     }
 
     /// <summary>
@@ -4464,7 +4550,10 @@ internal sealed partial class CfgSsaLowerer
         // 1. Constrained [TypeAlias<T>] / [Refined<T>]: From(value) and IsValid(value)
         if (containing is not null && SmtTypeSystem.TryGetConstrainedUnderlying(containing, out var underlying))
         {
-            if (method.Name == "From" && argValues.Count == 1 && _types.TryGetComposite(containing, out var refComp))
+            // Only the generator's From(underlying) builds the value directly; a From the project wrote is lowered as the
+            // code it is (#305).
+            if (method.Name == "From" && argValues.Count == 1 && IsGeneratedFrom(method, containing, underlying!) &&
+                _types.TryGetComposite(containing, out var refComp))
             {
                 var arg = _translator.ConvertTo(argValues[0], underlying!);
                 if (!_expandingCalls.Add(method.OriginalDefinition))

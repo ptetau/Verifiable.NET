@@ -39,8 +39,8 @@ For every `[Verifiable]` method, for **every** input that meets its precondition
 | Strings | Length, indexing, ordinal search and comparison, common transforms, regular expressions, invariant-culture parsing and formatting | [Strings](../guides/strings.md) |
 | Collections | `ImmutableArray`, `ImmutableList`, `ImmutableDictionary`, `ImmutableHashSet`, stacks, queues, sorted collections, a set of LINQ operators, read-only spans | [Collections](../guides/collections.md) |
 | Dates and times | `DateOnly`, `TimeOnly`, `DateTime`, `DateTimeOffset`, `TimeSpan` as pure values | [Dates and times](../guides/dates-and-times.md) |
-| Language | `if`, `switch`, patterns, `with`, constructors, static methods, annotated loops, recursion with a measure, generics, a derived record or class passed as its base class, members hidden with `new` | [Language reference](language.md), [Generics](../guides/generics.md), [Base classes](language.md#a-derived-class-used-as-its-base-class), [Members of the same name](language.md#members-of-the-same-name) |
-| Other assemblies | Verified libraries export their contracts | [Cross-assembly contracts](../guides/cross-assembly.md) |
+| Language | `if`, `switch`, patterns, `with`, constructors, static methods, annotated loops, recursion with a measure, generics, a derived record or class passed as its base class, members hidden with `new`, indexers whose contract or body reads their arguments | [Language reference](language.md), [Generics](../guides/generics.md), [Base classes](language.md#a-derived-class-used-as-its-base-class), [Members of the same name](language.md#members-of-the-same-name), [Indexers](language.md#indexers) |
+| Other assemblies | Verified libraries export their contracts, also those of methods with `in` parameters | [Cross-assembly contracts](../guides/cross-assembly.md) |
 
 The exact list of .NET members is [Framework members](../framework-members.md). **A member that is not listed there is refused.**
 
@@ -93,7 +93,7 @@ These are assumed, not proved. A mistake in one of them could let a false claim 
 | `[Unverifiable]` code | Not proved. Verified code cannot call it. |
 | Values handed in by unverified code | A record with an `[Invariant]` built by the shell is assumed valid. So is a non-null reference parameter (verified callers must prove the value they pass is not null, #268; unverified ones are not checked). Guard the edge with an `[InboundPort]` or [runtime boundary checks](../guides/inbound-ports.md#runtime-boundary-checks). |
 | Collections handed in | A read-only span or memory is assumed not to change while the method runs. (An `ImmutableDictionary`, `ImmutableHashSet` or sorted collection is no longer assumed to use the default comparer: a lookup on one needs `Spec.Requires(s.KeyComparer == EqualityComparer<T>.Default)`, #267.) |
-| `Checked`, `CompilerWritten` and `CheckedBuild` metadata of other assemblies | Taken as written by Verifiable's generators in a build that passed with every check at full strength. A hand-written `[assembly: VerifiableContractMetadata]` attribute, or a file posing as a generator's, is `VER108` and makes the build write a withheld `CheckedBuild` entry, which callers believe over a positive one; in a build without the Verifiable analyzers' assembly, entries written by hand mislead the prover. |
+| `Checked`, `CompilerWritten`, `Generated` and `CheckedBuild` metadata of other assemblies | Taken as written by Verifiable's generators in a build that passed with every check at full strength. A hand-written `[assembly: VerifiableContractMetadata]` attribute, or a file posing as a generator's, is `VER108` and makes the build write a withheld `CheckedBuild` entry, which callers believe over a positive one; in a build without the Verifiable analyzers' assembly, entries written by hand mislead the prover. |
 
 **Settings that turn checks off:**
 
