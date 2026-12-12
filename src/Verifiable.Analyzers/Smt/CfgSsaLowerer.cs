@@ -2124,58 +2124,7 @@ internal sealed partial class CfgSsaLowerer
         switch (op)
         {
             case IConversionOperation conv:
-                // In the CFG the ?? arms and their conversions are separate operations;
-                // do not reinterpret unsupported conversions (e.g. boxing) as identity.
-                var inCoalesce = conv.Syntax.AncestorsAndSelf().Any(s => s.IsKind(SyntaxKind.CoalesceExpression));
-                if (inCoalesce && conv.Conversion.IsUserDefined)
-                    throw new ContractLoweringException($"Unsupported user-defined conversion in '{conv.Syntax}' under ??.");
-                if (conv.Operand is ILiteralOperation litNull && litNull.ConstantValue.HasValue && litNull.ConstantValue.Value is null)
-                {
-                    if (conv.Type is not null)
-                    {
-                        if (_types.TryGetNullableInfo(conv.Type, out _, out var optId, out _))
-                            return new SmtTypedTerm($"opt-none-{optId}", conv.Type);
-                        if (conv.Type.SpecialType == SpecialType.System_String)
-                            return new SmtTypedTerm("str-null", conv.Type);
-                        if (_types.TryGetNullTerm(conv.Type, out var modelledNull))
-                            return new SmtTypedTerm(modelledNull, conv.Type);
-                        if (inCoalesce)
-                            throw new ContractLoweringException($"No SMT null representation for '{conv.Type}'.");
-                        if (conv.Type.IsReferenceType)
-                            return new SmtTypedTerm(GetOrDeclareNullRefTerm(conv.Type), conv.Type);
-                        return new SmtTypedTerm(_types.GetDefaultTerm(conv.Type), conv.Type);
-                    }
-                }
-                var inner = LowerExpression(conv.Operand, gamma, env, emitObligations, inlineDepth);
-                if (conv.Type is { } castTarget && IsOpenSequenceInterface(inner.Type) && _types.GetSort(castTarget) != _types.GetSort(inner.Type))
-                {
-                    // A cast from IReadOnlyList<T> to a collection may throw, and what it yields is not known (#152).
-                    ThrowIfOpenSequence(inner.Type, $"The cast '{conv.Syntax}'");
-                }
-                ThrowIfUncheckedCast(conv);
-                if (conv.Conversion.IsUserDefined &&
-                    TryLowerWideIntegerOperator(conv.OperatorMethod, new[] { inner }, conv, gamma, emitObligations, out var wideConv))
-                {
-                    return wideConv;
-                }
-                if (conv.Conversion.IsUserDefined &&
-                    TryLowerUserOperator(conv.OperatorMethod, new[] { inner }, gamma, conv.Syntax.GetLocation(), emitObligations, inlineDepth, out var userConv))
-                {
-                    return userConv;
-                }
-                if (conv.Type is { } target)
-                {
-                    if (TryFoldIntegralConstant(conv, out var foldedConv))
-                        return foldedConv;
-                    if (_nativeBits is null && InvolvesNativeInteger(inner.Type, target))
-                    {
-                        // A conversion to or from nint or nuint: at each width of the process (#194).
-                        var nativeInner = inner;
-                        return AtEachNativeWidth(gamma, g => LowerConversionTail(conv, nativeInner, target, inCoalesce, g, emitObligations));
-                    }
-                    return LowerConversionTail(conv, inner, target, inCoalesce, gamma, emitObligations);
-                }
-                return inner;
+                return LowerConversion(conv, gamma, env, emitObligations, inlineDepth);
 
             case IParenthesizedOperation paren:
                 return LowerExpression(paren.Operand, gamma, env, emitObligations, inlineDepth);
@@ -2201,26 +2150,7 @@ internal sealed partial class CfgSsaLowerer
                 return new SmtTypedTerm(_types.GetDefaultTerm(op.Type!), op.Type!);
 
             case IFlowCaptureOperation cap:
-                if (TryLowerEnumeratorCapture(cap, gamma, env, emitObligations, inlineDepth, out var enumeratorStart))
-                    return enumeratorStart;
-                var capVal = LowerExpression(cap.Value, gamma, env, emitObligations, inlineDepth);
-                var capSsa = BindSsaValue("cap", capVal);
-                env.Captures[cap.Id] = capSsa;
-                env.CaptureAliasChoices.Remove(cap.Id);
-                if (cap.Value is ILocalReferenceOperation capLoc)
-                    env.CaptureAliases[cap.Id] = capLoc.Local;
-                else if (cap.Value is IParameterReferenceOperation capParam)
-                    env.CaptureAliases[cap.Id] = capParam.Parameter;
-                else if (cap.Value is IFlowCaptureReferenceOperation innerCap && env.CaptureAliases.TryGetValue(innerCap.Id, out var innerAlias))
-                    env.CaptureAliases[cap.Id] = innerAlias;
-                else if (cap.Value is IFlowCaptureReferenceOperation innerChoiceCap && env.CaptureAliasChoices.TryGetValue(innerChoiceCap.Id, out var innerChoices))
-                {
-                    env.CaptureAliases.Remove(cap.Id);
-                    env.CaptureAliasChoices[cap.Id] = innerChoices;
-                }
-                else
-                    env.CaptureAliases.Remove(cap.Id);
-                return capSsa;
+                return LowerFlowCapture(cap, gamma, env, emitObligations, inlineDepth);
 
             case IFlowCaptureReferenceOperation capRef:
                 if (env.Captures.TryGetValue(capRef.Id, out var captured)) return captured;
@@ -2245,137 +2175,16 @@ internal sealed partial class CfgSsaLowerer
                 return daRhs;
 
             case ICompoundAssignmentOperation ca:
-                var curTarget = LowerExpression(ca.Target, gamma, env, emitObligations, inlineDepth);
-                var rhsVal = LowerExpression(ca.Value, gamma, env, emitObligations, inlineDepth);
-                SmtTypedTerm combined;
-                if (TryLowerHalfOperator(ca.OperatorMethod, new[] { curTarget, rhsVal }, ca.Type!, gamma, ca.Syntax.GetLocation(), emitObligations, ca.Syntax.ToString(), out var halfCa))
-                {
-                    combined = halfCa;
-                }
-                else if (TryLowerWideIntegerOperator(ca.OperatorMethod, new[] { curTarget, rhsVal }, ca, gamma, emitObligations, out var wideCa))
-                {
-                    combined = wideCa;
-                }
-                else if (TryLowerUserOperator(ca.OperatorMethod, new[] { curTarget, rhsVal }, gamma, ca.Syntax.GetLocation(), emitObligations, inlineDepth, out var userCa))
-                {
-                    combined = userCa;
-                }
-                else
-                {
-                    var caChecked = MustNotOverflow(ca.Syntax, ca.IsChecked);
-                    SmtTypedTerm CompoundAt(string g)
-                    {
-                        if (!TryLowerIntegralUpdate(ca.OperatorKind, ca.Target.Type ?? ca.Type!, curTarget, rhsVal, ca.Value, caChecked, g, ca.Syntax.GetLocation(), emitObligations, out var c))
-                        {
-                            c = LowerCompoundOperator(ca, curTarget, rhsVal, g, emitObligations, caChecked);
-                        }
-
-                        return c;
-                    }
-
-                    combined = InvolvesNativeInteger(ca.Target.Type, ca.Type, rhsVal.Type) ? AtEachNativeWidth(gamma, CompoundAt) : CompoundAt(gamma);
-                }
-                var combinedSsa = BindSsaValue("assign", combined);
-                AssignTarget(ca.Target, combinedSsa, env);
-                return combinedSsa;
+                return LowerCompoundAssignment(ca, gamma, env, emitObligations, inlineDepth);
 
             case IIncrementOrDecrementOperation inc:
-                var prev = LowerExpression(inc.Target, gamma, env, emitObligations, inlineDepth);
-                SmtTypedTerm next;
-                if (TryLowerHalfOperator(inc.OperatorMethod, new[] { prev }, inc.Type!, gamma, inc.Syntax.GetLocation(), emitObligations, inc.Syntax.ToString(), out var halfInc))
-                {
-                    next = halfInc;
-                }
-                else if (TryLowerWideIntegerOperator(inc.OperatorMethod, new[] { prev }, inc, gamma, emitObligations, out var wideInc))
-                {
-                    next = wideInc;
-                }
-                else if (TryLowerUserOperator(inc.OperatorMethod, new[] { prev }, gamma, inc.Syntax.GetLocation(), emitObligations, inlineDepth, out var userInc))
-                {
-                    next = userInc;
-                }
-                else if (InvolvesNativeInteger(inc.Target.Type, inc.Type))
-                {
-                    // nint++ and nuint--: at each width of the process (#194).
-                    var nativeKind = inc.Kind == OperationKind.Increment ? BinaryOperatorKind.Add : BinaryOperatorKind.Subtract;
-                    var nativeChecked = MustNotOverflow(inc.Syntax, inc.IsChecked);
-                    next = AtEachNativeWidth(gamma, g =>
-                        TryLowerIntegralUpdate(nativeKind, inc.Target.Type ?? inc.Type!, prev, null, null, nativeChecked, g, inc.Syntax.GetLocation(), emitObligations, out var n)
-                            ? n
-                            : throw new ContractLoweringException($"Unsupported '{inc.Syntax}' on '{inc.Type}'."));
-                }
-                else
-                {
-                    var binKind = inc.Kind == OperationKind.Increment ? BinaryOperatorKind.Add : BinaryOperatorKind.Subtract;
-                    var incChecked = MustNotOverflow(inc.Syntax, inc.IsChecked);
-                    if (!TryLowerIntegralUpdate(binKind, inc.Target.Type ?? inc.Type!, prev, null, null, incChecked, gamma, inc.Syntax.GetLocation(), emitObligations, out next))
-                    {
-                        var incSort = _types.GetSort(inc.Type!);
-                        var one = inc.Type!.TypeKind == TypeKind.Enum
-                            ? new SmtTypedTerm("1", inc.Type)
-                            : SmtFloat.IsFloatSort(incSort)
-                                ? new SmtTypedTerm(SmtFloat.Literal(1.0, incSort), inc.Type)
-                                : incSort == "Real"
-                                    ? new SmtTypedTerm("1.0", inc.Type)
-                                    : new SmtTypedTerm(_translator.FormatIntLiteral(1, inc.Type!.SpecialType == SpecialType.System_Int64 ? 64 : 32), inc.Type);
-                        next = LowerBinaryOperator(binKind, prev, one, inc.Type, gamma, inc.Syntax.GetLocation(), emitObligations,
-                            checkOverflow: incChecked);
-                    }
-                }
-                var nextSsa = BindSsaValue("inc", next);
-                AssignTarget(inc.Target, nextSsa, env);
-                return inc.IsPostfix ? prev : nextSsa;
+                return LowerIncrementOrDecrement(inc, gamma, env, emitObligations, inlineDepth);
 
             case IUnaryOperation un:
-                var uOp = LowerExpression(un.Operand, gamma, env, emitObligations, inlineDepth);
-                if (TryFoldIntegralConstant(un, out var foldedUnary))
-                    return foldedUnary;
-                if (TryLowerHalfOperator(un.OperatorMethod, new[] { uOp }, un.Type!, gamma, un.Syntax.GetLocation(), emitObligations, un.Syntax.ToString(), out var halfUnary))
-                    return halfUnary;
-                if (TryLowerWideIntegerOperator(un.OperatorMethod, new[] { uOp }, un, gamma, emitObligations, out var wideUnary))
-                    return wideUnary;
-                if (TryLowerUserOperator(un.OperatorMethod, new[] { uOp }, gamma, un.Syntax.GetLocation(), emitObligations, inlineDepth, out var userUnary))
-                    return userUnary;
-                if (_nativeBits is null && InvolvesNativeInteger(un.Type, uOp.Type))
-                {
-                    // -x and ~x on nint and nuint: at each width of the process (#194).
-                    var nativeOperand = uOp;
-                    return AtEachNativeWidth(gamma, g => LowerBuiltInUnary(un, nativeOperand, g, emitObligations));
-                }
-                return LowerBuiltInUnary(un, uOp, gamma, emitObligations);
+                return LowerUnary(un, gamma, env, emitObligations, inlineDepth);
 
             case IBinaryOperation bin:
-                if (!bin.IsLifted && TryFoldIntegralConstant(bin, out var foldedBinary))
-                    return foldedBinary;
-                // s.KeyComparer == EqualityComparer<T>.Default: whether the collection uses the default comparer (#267).
-                if (TryLowerComparerIsDefault(bin, gamma, env, emitObligations, inlineDepth, out var comparerIsDefault))
-                    return comparerIsDefault;
-                if (bin.IsLifted)
-                    return LowerLiftedComparison(bin, gamma, env, emitObligations, inlineDepth);
-                if (bin.OperatorKind == BinaryOperatorKind.ConditionalAnd)
-                {
-                    var lAnd = LowerExpression(bin.LeftOperand, gamma, env, emitObligations, inlineDepth);
-                    var rAnd = LowerConditionalOperand(bin.RightOperand, gamma, lAnd.Term, env, emitObligations, inlineDepth);
-                    return new SmtTypedTerm($"(and {lAnd.Term} {rAnd.Term})", _compilation.GetSpecialType(SpecialType.System_Boolean));
-                }
-                if (bin.OperatorKind == BinaryOperatorKind.ConditionalOr)
-                {
-                    var lOr = LowerExpression(bin.LeftOperand, gamma, env, emitObligations, inlineDepth);
-                    var rOr = LowerConditionalOperand(bin.RightOperand, gamma, $"(not {lOr.Term})", env, emitObligations, inlineDepth);
-                    return new SmtTypedTerm($"(or {lOr.Term} {rOr.Term})", _compilation.GetSpecialType(SpecialType.System_Boolean));
-                }
-                var lhs = LowerExpression(bin.LeftOperand, gamma, env, emitObligations, inlineDepth);
-                var rhs = LowerExpression(bin.RightOperand, gamma, env, emitObligations, inlineDepth);
-                if (TryLowerHalfOperator(bin.OperatorMethod, new[] { lhs, rhs }, bin.Type!, gamma, bin.Syntax.GetLocation(), emitObligations, bin.Syntax.ToString(), out var halfBin))
-                    return halfBin;
-                if (TryLowerWideIntegerOperator(bin.OperatorMethod, new[] { lhs, rhs }, bin, gamma, emitObligations, out var wideBin))
-                    return wideBin;
-                if (bin.OperatorKind is BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals &&
-                    TryLowerUserEquality(bin, lhs, rhs, gamma, emitObligations, inlineDepth, out var userEq))
-                    return userEq;
-                if (TryLowerUserOperator(bin.OperatorMethod, new[] { lhs, rhs }, gamma, bin.Syntax.GetLocation(), emitObligations, inlineDepth, out var userBin))
-                    return userBin;
-                return LowerBinaryOperation(bin, lhs, rhs, gamma, emitObligations);
+                return LowerBinary(bin, gamma, env, emitObligations, inlineDepth);
 
             case ITupleBinaryOperation tupleBin:
                 return LowerTupleBinary(tupleBin, gamma, env, emitObligations, inlineDepth);
@@ -3358,6 +3167,279 @@ internal sealed partial class CfgSsaLowerer
             clauses.Add(LowerGuardedPattern(parts[i], subpatterns[i], AllOf(earlier.Concat(clauses).ToList()), gamma, env, emitObligations, inlineDepth).Term);
         }
         return clauses;
+    }
+
+    private SmtTypedTerm LowerConversion(
+        IConversionOperation conv,
+        string gamma,
+        BlockEnv env,
+        bool emitObligations,
+        int inlineDepth)
+    {
+        // In the CFG the ?? arms and their conversions are separate operations;
+        // do not reinterpret unsupported conversions (e.g. boxing) as identity.
+        var inCoalesce = conv.Syntax.AncestorsAndSelf().Any(s => s.IsKind(SyntaxKind.CoalesceExpression));
+        if (inCoalesce && conv.Conversion.IsUserDefined)
+            throw new ContractLoweringException($"Unsupported user-defined conversion in '{conv.Syntax}' under ??.");
+        if (LowerNullLiteralConversion(conv, inCoalesce) is { } nullLiteral)
+            return nullLiteral;
+        var inner = LowerExpression(conv.Operand, gamma, env, emitObligations, inlineDepth);
+        if (conv.Type is { } castTarget && IsOpenSequenceInterface(inner.Type) && _types.GetSort(castTarget) != _types.GetSort(inner.Type))
+        {
+            // A cast from IReadOnlyList<T> to a collection may throw, and what it yields is not known (#152).
+            ThrowIfOpenSequence(inner.Type, $"The cast '{conv.Syntax}'");
+        }
+        ThrowIfUncheckedCast(conv);
+        if (conv.Conversion.IsUserDefined &&
+            TryLowerWideIntegerOperator(conv.OperatorMethod, new[] { inner }, conv, gamma, emitObligations, out var wideConv))
+        {
+            return wideConv;
+        }
+        if (conv.Conversion.IsUserDefined &&
+            TryLowerUserOperator(conv.OperatorMethod, new[] { inner }, gamma, conv.Syntax.GetLocation(), emitObligations, inlineDepth, out var userConv))
+        {
+            return userConv;
+        }
+        if (conv.Type is { } target)
+        {
+            if (TryFoldIntegralConstant(conv, out var foldedConv))
+                return foldedConv;
+            if (_nativeBits is null && InvolvesNativeInteger(inner.Type, target))
+            {
+                // A conversion to or from nint or nuint: at each width of the process (#194).
+                var nativeInner = inner;
+                return AtEachNativeWidth(gamma, g => LowerConversionTail(conv, nativeInner, target, inCoalesce, g, emitObligations));
+            }
+            return LowerConversionTail(conv, inner, target, inCoalesce, gamma, emitObligations);
+        }
+        return inner;
+    }
+
+    /// <summary>
+    /// A conversion of the literal <see langword="null"/> to a typed target, or <see langword="null"/> when <paramref name="conv"/> is not one
+    /// (the caller then lowers the operand as usual).
+    /// </summary>
+    private SmtTypedTerm? LowerNullLiteralConversion(IConversionOperation conv, bool inCoalesce)
+    {
+        if (conv.Operand is not ILiteralOperation litNull || !litNull.ConstantValue.HasValue || litNull.ConstantValue.Value is not null)
+            return null;
+        if (conv.Type is null)
+            return null;
+        if (_types.TryGetNullableInfo(conv.Type, out _, out var optId, out _))
+            return new SmtTypedTerm($"opt-none-{optId}", conv.Type);
+        if (conv.Type.SpecialType == SpecialType.System_String)
+            return new SmtTypedTerm("str-null", conv.Type);
+        if (_types.TryGetNullTerm(conv.Type, out var modelledNull))
+            return new SmtTypedTerm(modelledNull, conv.Type);
+        if (inCoalesce)
+            throw new ContractLoweringException($"No SMT null representation for '{conv.Type}'.");
+        if (conv.Type.IsReferenceType)
+            return new SmtTypedTerm(GetOrDeclareNullRefTerm(conv.Type), conv.Type);
+        return new SmtTypedTerm(_types.GetDefaultTerm(conv.Type), conv.Type);
+    }
+
+    private SmtTypedTerm LowerFlowCapture(
+        IFlowCaptureOperation cap,
+        string gamma,
+        BlockEnv env,
+        bool emitObligations,
+        int inlineDepth)
+    {
+        if (TryLowerEnumeratorCapture(cap, gamma, env, emitObligations, inlineDepth, out var enumeratorStart))
+            return enumeratorStart;
+        var capVal = LowerExpression(cap.Value, gamma, env, emitObligations, inlineDepth);
+        var capSsa = BindSsaValue("cap", capVal);
+        env.Captures[cap.Id] = capSsa;
+        env.CaptureAliasChoices.Remove(cap.Id);
+        RecordCaptureAlias(cap, env);
+        return capSsa;
+    }
+
+    /// <summary>What a capture of <paramref name="cap"/> stands for: the local or parameter it copies, or the choice of them.</summary>
+    private static void RecordCaptureAlias(IFlowCaptureOperation cap, BlockEnv env)
+    {
+        if (cap.Value is ILocalReferenceOperation capLoc)
+            env.CaptureAliases[cap.Id] = capLoc.Local;
+        else if (cap.Value is IParameterReferenceOperation capParam)
+            env.CaptureAliases[cap.Id] = capParam.Parameter;
+        else if (cap.Value is IFlowCaptureReferenceOperation innerCap && env.CaptureAliases.TryGetValue(innerCap.Id, out var innerAlias))
+            env.CaptureAliases[cap.Id] = innerAlias;
+        else if (cap.Value is IFlowCaptureReferenceOperation innerChoiceCap && env.CaptureAliasChoices.TryGetValue(innerChoiceCap.Id, out var innerChoices))
+        {
+            env.CaptureAliases.Remove(cap.Id);
+            env.CaptureAliasChoices[cap.Id] = innerChoices;
+        }
+        else
+            env.CaptureAliases.Remove(cap.Id);
+    }
+
+    /// <summary>
+    /// The operator fallback shared by compound assignment, ++/-- and a unary operator: a Half operator, then a wide-integer
+    /// one, then a user-defined one, in that order (the first that applies wins). <see langword="null"/> when none applies.
+    /// </summary>
+    private SmtTypedTerm? TryLowerOperatorOverload(
+        IMethodSymbol? method,
+        IReadOnlyList<SmtTypedTerm> operands,
+        IOperation op,
+        string gamma,
+        bool emitObligations,
+        int inlineDepth)
+    {
+        if (TryLowerHalfOperator(method, operands, op.Type!, gamma, op.Syntax.GetLocation(), emitObligations, op.Syntax.ToString(), out var half))
+            return half;
+        if (TryLowerWideIntegerOperator(method, operands, op, gamma, emitObligations, out var wide))
+            return wide;
+        if (TryLowerUserOperator(method, operands, gamma, op.Syntax.GetLocation(), emitObligations, inlineDepth, out var user))
+            return user;
+        return null;
+    }
+
+    private SmtTypedTerm LowerCompoundAssignment(
+        ICompoundAssignmentOperation ca,
+        string gamma,
+        BlockEnv env,
+        bool emitObligations,
+        int inlineDepth)
+    {
+        var curTarget = LowerExpression(ca.Target, gamma, env, emitObligations, inlineDepth);
+        var rhsVal = LowerExpression(ca.Value, gamma, env, emitObligations, inlineDepth);
+        var combined = TryLowerOperatorOverload(ca.OperatorMethod, new[] { curTarget, rhsVal }, ca, gamma, emitObligations, inlineDepth)
+            ?? LowerBuiltInCompound(ca, curTarget, rhsVal, gamma, emitObligations);
+        var combinedSsa = BindSsaValue("assign", combined);
+        AssignTarget(ca.Target, combinedSsa, env);
+        return combinedSsa;
+    }
+
+    private SmtTypedTerm LowerBuiltInCompound(
+        ICompoundAssignmentOperation ca,
+        SmtTypedTerm curTarget,
+        SmtTypedTerm rhsVal,
+        string gamma,
+        bool emitObligations)
+    {
+        var caChecked = MustNotOverflow(ca.Syntax, ca.IsChecked);
+        SmtTypedTerm CompoundAt(string g)
+        {
+            if (!TryLowerIntegralUpdate(ca.OperatorKind, ca.Target.Type ?? ca.Type!, curTarget, rhsVal, ca.Value, caChecked, g, ca.Syntax.GetLocation(), emitObligations, out var c))
+            {
+                c = LowerCompoundOperator(ca, curTarget, rhsVal, g, emitObligations, caChecked);
+            }
+
+            return c;
+        }
+
+        return InvolvesNativeInteger(ca.Target.Type, ca.Type, rhsVal.Type) ? AtEachNativeWidth(gamma, CompoundAt) : CompoundAt(gamma);
+    }
+
+    private SmtTypedTerm LowerIncrementOrDecrement(
+        IIncrementOrDecrementOperation inc,
+        string gamma,
+        BlockEnv env,
+        bool emitObligations,
+        int inlineDepth)
+    {
+        var prev = LowerExpression(inc.Target, gamma, env, emitObligations, inlineDepth);
+        var next = TryLowerOperatorOverload(inc.OperatorMethod, new[] { prev }, inc, gamma, emitObligations, inlineDepth);
+        if (next is null)
+        {
+            next = InvolvesNativeInteger(inc.Target.Type, inc.Type)
+                ? LowerNativeIncrement(inc, prev, gamma, emitObligations)
+                : LowerBuiltInIncrement(inc, prev, gamma, emitObligations);
+        }
+        var nextSsa = BindSsaValue("inc", next);
+        AssignTarget(inc.Target, nextSsa, env);
+        return inc.IsPostfix ? prev : nextSsa;
+    }
+
+    /// <summary>nint++ and nuint--: at each width of the process (#194).</summary>
+    private SmtTypedTerm LowerNativeIncrement(IIncrementOrDecrementOperation inc, SmtTypedTerm prev, string gamma, bool emitObligations)
+    {
+        var nativeKind = inc.Kind == OperationKind.Increment ? BinaryOperatorKind.Add : BinaryOperatorKind.Subtract;
+        var nativeChecked = MustNotOverflow(inc.Syntax, inc.IsChecked);
+        return AtEachNativeWidth(gamma, g =>
+            TryLowerIntegralUpdate(nativeKind, inc.Target.Type ?? inc.Type!, prev, null, null, nativeChecked, g, inc.Syntax.GetLocation(), emitObligations, out var n)
+                ? n
+                : throw new ContractLoweringException($"Unsupported '{inc.Syntax}' on '{inc.Type}'."));
+    }
+
+    private SmtTypedTerm LowerBuiltInIncrement(IIncrementOrDecrementOperation inc, SmtTypedTerm prev, string gamma, bool emitObligations)
+    {
+        var binKind = inc.Kind == OperationKind.Increment ? BinaryOperatorKind.Add : BinaryOperatorKind.Subtract;
+        var incChecked = MustNotOverflow(inc.Syntax, inc.IsChecked);
+        if (TryLowerIntegralUpdate(binKind, inc.Target.Type ?? inc.Type!, prev, null, null, incChecked, gamma, inc.Syntax.GetLocation(), emitObligations, out var next))
+            return next;
+        var incSort = _types.GetSort(inc.Type!);
+        var one = inc.Type!.TypeKind == TypeKind.Enum
+            ? new SmtTypedTerm("1", inc.Type)
+            : SmtFloat.IsFloatSort(incSort)
+                ? new SmtTypedTerm(SmtFloat.Literal(1.0, incSort), inc.Type)
+                : incSort == "Real"
+                    ? new SmtTypedTerm("1.0", inc.Type)
+                    : new SmtTypedTerm(_translator.FormatIntLiteral(1, inc.Type!.SpecialType == SpecialType.System_Int64 ? 64 : 32), inc.Type);
+        return LowerBinaryOperator(binKind, prev, one, inc.Type, gamma, inc.Syntax.GetLocation(), emitObligations,
+            checkOverflow: incChecked);
+    }
+
+    private SmtTypedTerm LowerUnary(
+        IUnaryOperation un,
+        string gamma,
+        BlockEnv env,
+        bool emitObligations,
+        int inlineDepth)
+    {
+        var uOp = LowerExpression(un.Operand, gamma, env, emitObligations, inlineDepth);
+        if (TryFoldIntegralConstant(un, out var foldedUnary))
+            return foldedUnary;
+        if (TryLowerOperatorOverload(un.OperatorMethod, new[] { uOp }, un, gamma, emitObligations, inlineDepth) is { } overloaded)
+            return overloaded;
+        if (_nativeBits is null && InvolvesNativeInteger(un.Type, uOp.Type))
+        {
+            // -x and ~x on nint and nuint: at each width of the process (#194).
+            var nativeOperand = uOp;
+            return AtEachNativeWidth(gamma, g => LowerBuiltInUnary(un, nativeOperand, g, emitObligations));
+        }
+        return LowerBuiltInUnary(un, uOp, gamma, emitObligations);
+    }
+
+    private SmtTypedTerm LowerBinary(
+        IBinaryOperation bin,
+        string gamma,
+        BlockEnv env,
+        bool emitObligations,
+        int inlineDepth)
+    {
+        if (!bin.IsLifted && TryFoldIntegralConstant(bin, out var foldedBinary))
+            return foldedBinary;
+        // s.KeyComparer == EqualityComparer<T>.Default: whether the collection uses the default comparer (#267).
+        if (TryLowerComparerIsDefault(bin, gamma, env, emitObligations, inlineDepth, out var comparerIsDefault))
+            return comparerIsDefault;
+        if (bin.IsLifted)
+            return LowerLiftedComparison(bin, gamma, env, emitObligations, inlineDepth);
+        if (bin.OperatorKind == BinaryOperatorKind.ConditionalAnd)
+        {
+            var lAnd = LowerExpression(bin.LeftOperand, gamma, env, emitObligations, inlineDepth);
+            var rAnd = LowerConditionalOperand(bin.RightOperand, gamma, lAnd.Term, env, emitObligations, inlineDepth);
+            return new SmtTypedTerm($"(and {lAnd.Term} {rAnd.Term})", _compilation.GetSpecialType(SpecialType.System_Boolean));
+        }
+        if (bin.OperatorKind == BinaryOperatorKind.ConditionalOr)
+        {
+            var lOr = LowerExpression(bin.LeftOperand, gamma, env, emitObligations, inlineDepth);
+            var rOr = LowerConditionalOperand(bin.RightOperand, gamma, $"(not {lOr.Term})", env, emitObligations, inlineDepth);
+            return new SmtTypedTerm($"(or {lOr.Term} {rOr.Term})", _compilation.GetSpecialType(SpecialType.System_Boolean));
+        }
+        var lhs = LowerExpression(bin.LeftOperand, gamma, env, emitObligations, inlineDepth);
+        var rhs = LowerExpression(bin.RightOperand, gamma, env, emitObligations, inlineDepth);
+        // Unlike the unary and compound chains, a user ==/!= is tried between the wide-integer and the user operator.
+        if (TryLowerHalfOperator(bin.OperatorMethod, new[] { lhs, rhs }, bin.Type!, gamma, bin.Syntax.GetLocation(), emitObligations, bin.Syntax.ToString(), out var halfBin))
+            return halfBin;
+        if (TryLowerWideIntegerOperator(bin.OperatorMethod, new[] { lhs, rhs }, bin, gamma, emitObligations, out var wideBin))
+            return wideBin;
+        if (bin.OperatorKind is BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals &&
+            TryLowerUserEquality(bin, lhs, rhs, gamma, emitObligations, inlineDepth, out var userEq))
+            return userEq;
+        if (TryLowerUserOperator(bin.OperatorMethod, new[] { lhs, rhs }, gamma, bin.Syntax.GetLocation(), emitObligations, inlineDepth, out var userBin))
+            return userBin;
+        return LowerBinaryOperation(bin, lhs, rhs, gamma, emitObligations);
     }
 
     private SmtTypedTerm LowerPropertyReference(
