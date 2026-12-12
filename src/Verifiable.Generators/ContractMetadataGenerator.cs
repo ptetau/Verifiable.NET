@@ -242,8 +242,8 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
             .DescendantNodes()
             .Where(static n => n is BaseMethodDeclarationSyntax or BasePropertyDeclarationSyntax or TypeDeclarationSyntax)
             .SelectMany(n => ExtractEntries(model, n, checkedOnlyIn: tree).Entries)
-            .Where(e => !checkedOnly || e.Kind is CheckedKind or CompilerWrittenKind)
-            .Where(e => unproved is null || e.Kind != CheckedKind || !unproved.Contains(e.MemberId))
+            .Where(e => (!checkedOnly || e.Kind is CheckedKind or CompilerWrittenKind) &&
+                        (unproved is null || e.Kind != CheckedKind || !unproved.Contains(e.MemberId)))
             .Concat(generatedType is null ? [] : GeneratedEntries(model, tree, generatedType, cancellationToken));
         // Its own members are recorded as checked when the code they run is (CheckedEntries) and the analyzers prove
         // the file: the generator is not trusted, its output is checked like the project's own code.
@@ -314,12 +314,9 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
 
                 break;
             case TypeDeclarationSyntax { ParameterList: not null } type when model.GetDeclaredSymbol(type, cancellationToken) is INamedTypeSymbol declared:
-                foreach (var constructor in declared.InstanceConstructors)
+                foreach (var constructor in declared.InstanceConstructors.Where(c => c.DeclaringSyntaxReferences.Any(r => r.SyntaxTree == tree && r.Span == type.Span)))
                 {
-                    if (constructor.DeclaringSyntaxReferences.Any(r => r.SyntaxTree == tree && r.Span == type.Span))
-                    {
-                        yield return constructor;
-                    }
+                    yield return constructor;
                 }
 
                 break;

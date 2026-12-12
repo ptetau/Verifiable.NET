@@ -469,7 +469,18 @@ internal sealed class StructuralModel
     private bool IsGeneratedConstrainedRecordStruct(INamedTypeSymbol named) =>
         VerifiableSymbolHelpers.IsConstrainedStruct(named) &&
         CrossAssemblyContractCache.IsForeign(_compilation, named) &&
-        CrossAssemblyContractCache.GetEqualityFields(_compilation, named) is { Count: 1 } fields && fields.Contains("Value");
+        CrossAssemblyContractCache.GetEqualityFields(_compilation, named) is { Count: 1 } fields && fields.Contains("Value", StringComparer.Ordinal);
+
+    /// <summary>Whether <paramref name="constructor"/> of the constrained struct <paramref name="type"/> is the generator's or the compiler's (implicit, or a record's copy constructor).</summary>
+    private static bool IsGeneratorOrCompilerConstructor(INamedTypeSymbol type, IMethodSymbol constructor)
+    {
+        if (constructor.IsImplicitlyDeclared || VerifiableSymbolHelpers.IsGeneratedConstrainedMember(constructor))
+        {
+            return true;
+        }
+
+        return type.IsRecord && constructor.Parameters.Length == 1 && SymbolEqualityComparer.Default.Equals(constructor.Parameters[0].Type, type);
+    }
 
     /// <summary>
     /// Why the equality of a record or struct of another assembly is not structural equality over the fields seen
@@ -864,9 +875,7 @@ internal sealed class StructuralModel
         }
         // A constrained struct is built by the generator's constructors, modelled by their meaning; one the project or
         // another assembly wrote is followed or refused like any other (#318).
-        if (VerifiableSymbolHelpers.IsConstrainedStruct(type) &&
-            type.InstanceConstructors.All(c => c.IsImplicitlyDeclared || VerifiableSymbolHelpers.IsGeneratedConstrainedMember(c) ||
-                                               type.IsRecord && c.Parameters.Length == 1 && SymbolEqualityComparer.Default.Equals(c.Parameters[0].Type, type)))
+        if (VerifiableSymbolHelpers.IsConstrainedStruct(type) && type.InstanceConstructors.All(c => IsGeneratorOrCompilerConstructor(type, c)))
         {
             return OperationVerdict.Modelled;
         }

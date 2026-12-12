@@ -108,7 +108,7 @@ public class GeneratedCodeExemptionTests
             ],
             actual);
         Assert.Equal([".MapTo.g.cs", ".Dated.g.cs", ".ValueTable.g.cs"], GeneratedCodeExemptions.ProvedHintSuffixes.ToArray());
-        Assert.Empty(GeneratedCodeExemptions.Exempt.Select(e => e.HintSuffix).Intersect(GeneratedCodeExemptions.ProvedHintSuffixes));
+        Assert.Empty(GeneratedCodeExemptions.Exempt.Select(e => e.HintSuffix).Intersect(GeneratedCodeExemptions.ProvedHintSuffixes, StringComparer.Ordinal));
     }
 
     /// <summary>Every file a generator writes is stamped, at a generator's path, and either exempt, proved or metadata only.</summary>

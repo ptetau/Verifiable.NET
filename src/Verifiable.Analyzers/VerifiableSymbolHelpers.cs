@@ -344,7 +344,7 @@ internal static class VerifiableSymbolHelpers
             }
 
             if (!IsVerifiableGeneratorOutput(loc.SourceTree) ||
-                Verifiable.Shared.GeneratedCodeExemptions.Find(loc.SourceTree!.FilePath) is not { } exemption ||
+                Verifiable.Shared.GeneratedCodeExemptions.Find(loc.SourceTree?.FilePath) is not { } exemption ||
                 found is not null && found.Kind != exemption.Kind)
             {
                 return null;

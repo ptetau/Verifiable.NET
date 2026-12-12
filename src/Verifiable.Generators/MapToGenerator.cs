@@ -682,10 +682,20 @@ public sealed class MapToGenerator : IIncrementalGenerator
     }
 
     /// <summary>Whether <paramref name="type"/> is, or has at any depth, a reference type that may not be null.</summary>
-    private static bool HasNonNullableReference(ITypeSymbol type) =>
-        type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.NotAnnotated ||
-        type is IArrayTypeSymbol array && HasNonNullableReference(array.ElementType) ||
-        type is INamedTypeSymbol named && named.TypeArguments.Any(HasNonNullableReference);
+    private static bool HasNonNullableReference(ITypeSymbol type)
+    {
+        if (type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.NotAnnotated)
+        {
+            return true;
+        }
+
+        return type switch
+        {
+            IArrayTypeSymbol array => HasNonNullableReference(array.ElementType),
+            INamedTypeSymbol named => named.TypeArguments.Any(HasNonNullableReference),
+            _ => false,
+        };
+    }
 
     private const string NonDefaultRequiresBecause =
         "A [NonDefault] target member cannot receive default(ImmutableArray).";

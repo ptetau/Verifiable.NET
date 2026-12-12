@@ -105,10 +105,18 @@ public class ConstrainedStructTrustTests
         var method = tree.GetRoot().DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax>()
             .First(m => m.Identifier.ValueText == name);
         var lines = tree.GetLineSpan(method.Span);
-        return diags.Any(d => d.Severity == DiagnosticSeverity.Error && d.Id.StartsWith("VER", StringComparison.Ordinal) &&
-                              d.Location.IsInSource && d.Location.SourceTree!.FilePath == "TestInput.cs" &&
-                              d.Location.GetLineSpan().StartLinePosition.Line >= lines.StartLinePosition.Line &&
-                              d.Location.GetLineSpan().StartLinePosition.Line <= lines.EndLinePosition.Line);
+        bool Inside(Location location)
+        {
+            if (location.SourceTree is not { FilePath: "TestInput.cs" })
+            {
+                return false;
+            }
+
+            var line = location.GetLineSpan().StartLinePosition.Line;
+            return line >= lines.StartLinePosition.Line && line <= lines.EndLinePosition.Line;
+        }
+
+        return diags.Any(d => d.Severity == DiagnosticSeverity.Error && d.Id.StartsWith("VER", StringComparison.Ordinal) && Inside(d.Location));
     }
 
     [Theory]
@@ -154,7 +162,7 @@ public class ConstrainedStructTrustTests
         // `(a, 1) == (b, 1)` runs Fake's own ==, which divides by Value.
         Assert.IsType<DivideByZeroException>(Run("TupleEq", Make("Fake", 0), Make("Fake", 0)));
         // Equal values, a hidden field that differs: Equals is false.
-        Assert.Equal(false, Run("SameHidden", Make("Hidden", 1, 0), Make("Hidden", 1, 2)));
+        Assert.False(Assert.IsType<bool>(Run("SameHidden", Make("Hidden", 1, 0), Make("Hidden", 1, 2))));
         // The record's == runs the static constructor first, which throws.
         Assert.IsType<TypeInitializationException>(Run("BoomEq", Activator.CreateInstance(thirdAssembly.GetType("T.Boom")!)!, Activator.CreateInstance(thirdAssembly.GetType("T.Boom")!)!));
     }

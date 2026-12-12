@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Immutable;
+using System.Linq;
 
 namespace Verifiable.Shared;
 
@@ -87,20 +88,15 @@ internal static class GeneratedCodeExemptions
     /// <summary>The exemption of the generator file at <paramref name="path"/>, by the end of its name, or null when it is proved.</summary>
     internal static Exemption? Find(string? path)
     {
-        if (string.IsNullOrEmpty(path) || path!.EndsWith(MetadataHintSuffix, StringComparison.Ordinal))
+        if (string.IsNullOrEmpty(path))
         {
             return null;
         }
 
-        foreach (var exemption in Exempt)
-        {
-            if (path.EndsWith(exemption.HintSuffix, StringComparison.Ordinal))
-            {
-                return exemption;
-            }
-        }
-
-        return null;
+        var name = path!;
+        return name.EndsWith(MetadataHintSuffix, StringComparison.Ordinal)
+            ? null
+            : Exempt.FirstOrDefault(e => name.EndsWith(e.HintSuffix, StringComparison.Ordinal));
     }
 
     private static ImmutableArray<string> ExemptHintSuffixes()
