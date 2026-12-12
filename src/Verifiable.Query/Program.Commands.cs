@@ -309,8 +309,6 @@ public static partial class Program
     /// <summary>The options whose value is a number. <c>--timeout</c> ignores a value that is not a number.</summary>
     private static int? ApplyNumericOption(CliContext ctx, QueryOptions o, string flag, string? text)
     {
-        const NumberStyles None = NumberStyles.None;
-        var inv = CultureInfo.InvariantCulture;
         switch (flag)
         {
             case "--timeout":
@@ -322,22 +320,22 @@ public static partial class Program
 
                 return null;
             case "--offset":
-                if (!int.TryParse(text, None, inv, out var offset))
+                if (!TryWholeNumber(text, 0, int.MaxValue, out var offset))
                     return InvalidOptionValue(ctx, o, $"`--offset` must be a whole number from 0, not `{text}`.", "Example: --offset 50");
                 o.Offset = offset;
                 return null;
             case "--max-tokens":
-                if (!int.TryParse(text, None, inv, out var maxTokens) || maxTokens < 1)
+                if (!TryWholeNumber(text, 1, int.MaxValue, out var maxTokens))
                     return InvalidOptionValue(ctx, o, $"`--max-tokens` must be a positive whole number, not `{text}`.", "Example: --max-tokens 4000");
                 o.MaxTokens = maxTokens;
                 return null;
             case "--rlimit":
-                if (!int.TryParse(text, None, inv, out var rlimit) || rlimit < 0)
+                if (!TryWholeNumber(text, 0, int.MaxValue, out var rlimit))
                     return InvalidOptionValue(ctx, o, $"`--rlimit` must be a whole number from 0, not `{text}`.", "Example: --rlimit 15000000");
                 o.Rlimit = rlimit;
                 return null;
             case "--limit":
-                if (!int.TryParse(text, None, inv, out var limit) || limit < 1 || limit > AgentOutput.MaxLimit)
+                if (!TryWholeNumber(text, 1, AgentOutput.MaxLimit, out var limit))
                     return InvalidOptionValue(ctx, o, $"`--limit` must be a whole number from 1 to {AgentOutput.MaxLimit.ToString(CultureInfo.InvariantCulture)}, not `{text}`.", $"Example: --limit {AgentOutput.DefaultLimit.ToString(CultureInfo.InvariantCulture)}");
                 o.Limit = limit;
                 return null;
@@ -348,6 +346,10 @@ public static partial class Program
                 return null;
         }
     }
+
+    /// <summary>An unsigned whole number (no sign, no spaces) within the bounds.</summary>
+    private static bool TryWholeNumber(string? text, int min, int max, out int value) =>
+        int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out value) && value >= min && value <= max;
 
     // ---- Commands that read their own arguments --------------------------------------------------------------------
 
