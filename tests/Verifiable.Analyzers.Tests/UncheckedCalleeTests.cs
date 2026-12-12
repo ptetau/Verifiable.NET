@@ -401,7 +401,9 @@ public class UncheckedCalleeTests
                 public static int G(int x) => F.Api.Next(x);
             }
             """, library);
-        Assert.Equal(believed, !diags.Any(d => string.Equals(d.Id, "VER101", StringComparison.Ordinal) && d.GetMessage(CultureInfo.InvariantCulture).Contains("does not record it as checked", StringComparison.Ordinal)));
+        // "true" records nothing; a number is another format, which the message says (#306).
+        var refusal = int.TryParse(format, NumberStyles.None, CultureInfo.InvariantCulture, out _) ? "format " + format : "does not record it as checked";
+        Assert.Equal(believed, !diags.Any(d => string.Equals(d.Id, "VER101", StringComparison.Ordinal) && d.GetMessage(CultureInfo.InvariantCulture).Contains(refusal, StringComparison.Ordinal)));
         Assert.Equal(believed ? 2 : 0, RecordedChecked(library).Count);
     }
 

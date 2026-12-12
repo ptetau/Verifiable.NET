@@ -103,6 +103,10 @@ internal static class RuleCatalog
             "Other assemblies believe a library's [VerifiableContractMetadata] entries: its contracts, and which members its build checked. Only the Verifiable generators write them; one written in source, or a file in source at a generator's output path posing as generated code, could say anything, so it is refused, and a build with one records none of its members as checked and tells other assemblies to believe none of its entries. An assembly named Verifiable.Contracts is refused too: its own types would pass for the contracts library's.",
             "Remove the attribute, move or rename the file, or rename the assembly. The generators write the entries from the code's own Spec.Requires and Spec.Ensures.",
             Bad: null, Good: null),
+        ["VER109"] = new(
+            "The library's own build wrote a withheld CheckedBuild entry (withheld:<reason>), so projects that use it believe nothing its metadata records about its members and report VER101 at each use. This warning is the library's only notice: the weakening may be in a file with no [Verifiable] code (a vendored file's #pragma warning disable, an .editorconfig severity, a [SuppressMessage]), where VER107 stays silent.",
+            "Remove the setting, file or property the message names, so the build is a checked build again.",
+            Bad: null, Good: null),
         ["VER112"] = new(
             "A migration must give every valid old value a new value, or some old records would be lost; the prover can only show that for a static, verified mapping that always returns and assumes nothing but the old types' rules. A precondition would be assumed, so old values outside it would have no proved mapping.",
             "Make the migration static, keep it in [Verifiable] code, return the new type itself (not nullable, not Result), and remove any Spec.Requires / Spec.RequiresWhen or [NonDefault]: handle every old value in the mapping.",

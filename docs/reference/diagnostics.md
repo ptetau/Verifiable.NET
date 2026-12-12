@@ -7,7 +7,7 @@ Every Verifiable diagnostic, with what it means and the usual fix.
 - [How to read a message](#how-to-read-a-message)
 - [Summary table](#summary-table)
 - [Gatekeeper: `VER001`–`VER008`](#gatekeeper-ver001ver008)
-- [Proofs: `VER101`–`VER108`](#proofs-ver101ver108)
+- [Proofs: `VER101`–`VER109`](#proofs-ver101ver109)
 - [Migrations: `VER112`–`VER114`](#migrations-ver112ver114)
 - [Generators: `VER201`–`VER212`](#generators-ver201ver212)
 - [Contract quality: `VER301`, `VER302`](#contract-quality-ver301-ver302)
@@ -97,6 +97,7 @@ This is the output of `verifiable-query check`. The parts are always the same:
 | [`VER106`](#ver106) | warning | `VACUITY CHECK UNDECIDED` | Could not tell whether the assumptions can hold. |
 | [`VER107`](#ver107) | error | `PROOF CHECK WEAKENED` | A setting suppresses or lowers a check. |
 | [`VER108`](#ver108) | error | Contract metadata is written by hand | A `[VerifiableContractMetadata]`, or a file at a generator's output path, in source. |
+| [`VER109`](#ver109) | warning | This build is not recorded as checked | The build withheld its `CheckedBuild` entry, so projects that use it get `VER101`. |
 | [`VER112`](#ver112) | error | Migration cannot be proved total | A `[Migration]` has the wrong shape. |
 | [`VER113`](#ver113) | error | Migration drops a field without naming it | An old field is neither read nor in `Drops`. |
 | [`VER114`](#ver114) | error | Migration `Drops` list is wrong | A `Drops` entry is read or does not exist. |
@@ -238,7 +239,7 @@ Unverified code called an `[InboundPort]` method or a `Spec.Requires`-guarded `[
 
 **Fix:** route the call through `<Type>Port.<Method>`, or validate with `<Type>Gate.TryMarshal(...)`. A code fix rewrites direct port calls. See [Boundaries](../guides/inbound-ports.md#enforce-the-boundary-ver008).
 
-## Proofs: `VER101`–`VER108`
+## Proofs: `VER101`–`VER109`
 
 ### VER101
 
@@ -374,6 +375,20 @@ Other assemblies believe a library's `[VerifiableContractMetadata]` entries: its
 It is also reported for an assembly built under the name `Verifiable.Contracts`. The analyzers give the contracts library's `Spec`, `Result`, `Unit` and attributes their meaning by that assembly's name, so that assembly's own types would pass for them. Its build writes a withheld `CheckedBuild` entry too.
 
 **Fix:** remove the attribute, move or rename the file, or rename the assembly. The generators write the entries from the code's own contracts.
+
+### VER109
+
+**This build is not recorded as checked. Warning.**
+
+The library's own build wrote a withheld `CheckedBuild` entry (`withheld:<reason>`), so no project that uses it believes anything its metadata says about its members: each use is `VER101` ("not recorded as checked") there, and nothing in this build said so before (#306). The message names the reason and, where it can, the setting, diagnostic ID or file responsible:
+
+- `diagnostics-weakened`: a Verifiable diagnostic is lowered or switched off anywhere in the project, by `<NoWarn>`, a ruleset, an `.editorconfig` or `.globalconfig` severity, a `#pragma warning disable` or a `[SuppressMessage]`. Unlike `VER107`, this looks at every file, also vendored or generated ones with no `[Verifiable]` code. The message names the first one found (with its file and line, when it has one) and how many more there are.
+- `analyzers-skipped`, `proofs-weakened`, `caller-assumptions`, `module-initializer`, `hidden-property:<name>`: the build property or the method that does it.
+- `file-at-generator-path`, `hand-written-metadata`, `contracts-assembly-name`: also `VER108`.
+
+It is a warning, so it breaks no build, and it is not reported by a design-time (IDE) build, which ships nothing. A normal checked build does not report it.
+
+**Fix:** remove what the message names. A library that is not meant to be checked can set `<NoWarn>VER109</NoWarn>`; its callers still get `VER101`.
 
 ## Migrations: `VER112`–`VER114`
 

@@ -170,7 +170,15 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
     /// <c>[Verifiable]</c> code. The generators' errors guard what the <c>CheckedBuild</c> entry vouches for too: a
     /// <c>[TypeAlias]</c> type they could not complete (<c>VER201</c>, <c>VER202</c>) can be declared anywhere (#305).
     /// </remarks>
-    internal static bool WeakensAnyCheck(Compilation compilation, AnalyzerConfigOptionsProvider options, System.Threading.CancellationToken ct)
+    internal static bool WeakensAnyCheck(Compilation compilation, AnalyzerConfigOptionsProvider options, System.Threading.CancellationToken ct) =>
+        FirstWeakening(compilation, options, ct) is not null;
+
+    /// <summary>
+    /// What <see cref="WeakensAnyCheck"/> found first, in words that name the setting, diagnostic ID and file responsible
+    /// (and how many more there are), or null when nothing is weakened (#306). For the warning that tells a library's
+    /// author why its build is not recorded as checked.
+    /// </summary>
+    internal static string? FirstWeakening(Compilation compilation, AnalyzerConfigOptionsProvider options, System.Threading.CancellationToken ct)
     {
         var verifiableTrees = new ConcurrentDictionary<SyntaxTree, bool>();
         var pragmas = new ConcurrentBag<PragmaFinding>();
@@ -184,12 +192,10 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
         var auditedTrees = compilation.SyntaxTrees
             .Where(t => !VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(t))
             .ToImmutableHashSet();
-        var found = false;
         var audit = new Audit(
-            compilation, options, _ => found = true,
-            new Collected(auditedTrees, pragmas.ToList(), attributes.ToList()), DiagnosticSeverity.Error, ct);
+            compilation, options, _ => { }, new Collected(auditedTrees, pragmas.ToList(), attributes.ToList()), DiagnosticSeverity.Error, ct);
         audit.Run();
-        return found;
+        return audit.DescribeFirst();
     }
 
     private static void CollectNamespace(
@@ -437,6 +443,28 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
                     summary: finding.Summary);
                 _report(Diagnostic.Create(ProofCheckWeakened, finding.ReportAt, _severity, additionalLocations: null, properties: null, message));
             }
+        }
+
+        /// <summary>The first finding (in report order) as a sentence, with the file when it is in source; null when there is none.</summary>
+        public string? DescribeFirst()
+        {
+            var ordered = _findings.OrderBy(f => f.SortKey, StringComparer.Ordinal).ToList();
+            if (ordered.Count == 0)
+            {
+                return null;
+            }
+
+            const string prefix = "Proof check weakened: ";
+            var first = ordered[0];
+            var text = first.Summary.StartsWith(prefix, StringComparison.Ordinal) ? first.Summary.Substring(prefix.Length) : first.Summary;
+            if (first.ShowAt.IsInSource && !text.Contains(Where(first.ShowAt)))
+            {
+                text += " (at " + Where(first.ShowAt) + ")";
+            }
+
+            return ordered.Count == 1
+                ? text
+                : text + " (" + (ordered.Count - 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + " more weakened)";
         }
 
         private void Add(Location showAt, Location reportAt, string sortKey, string summary, string intro, string fix) =>
