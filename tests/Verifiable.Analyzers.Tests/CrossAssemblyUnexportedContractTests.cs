@@ -277,6 +277,59 @@ public class CrossAssemblyUnexportedContractTests
     }
 
     [Fact]
+    public async Task OlderMetadata_PreconditionThatDoesNotParse_IsRefused()
+    {
+        // No stub can be written for an expression that is not C#, so nothing is parsed or bound; the precondition
+        // still fails closed rather than being dropped.
+        const string library = """
+            using Verifiable.Contracts;
+
+            [assembly: VerifiableContractMetadata("M:Old.Api.F(System.Int32)", "Requires", "x >", "x is checked.")]
+
+            namespace Old;
+
+            [Verifiable]
+            public static class Api
+            {
+                public static int F(int x) => x;
+            }
+            """;
+
+        var diags = await AnalyzeAsync("""
+                public static int Use() => Old.Api.F(0);
+            """, library);
+
+        AssertRefused(diags, "Api.F(...)", "x >", "cannot be read in this compilation");
+    }
+
+    [Fact]
+    public async Task OlderMetadata_RequiresKeyedOnAType_IsIgnored()
+    {
+        // A Requires entry belongs to a method or a property; one keyed on a type names neither, so it is passed over
+        // and the method it sits beside keeps only its own contract.
+        const string library = """
+            using Verifiable.Contracts;
+
+            [assembly: VerifiableContractMetadata("T:Old.Api", "Requires", "false", "Keyed on the type.")]
+
+            namespace Old;
+
+            [Verifiable]
+            public static class Api
+            {
+                public static int F(int x) => x;
+            }
+            """;
+
+        var diags = await AnalyzeAsync("""
+                public static int Use() => Old.Api.F(0);
+            """, library);
+
+        Assert.DoesNotContain(diags, d => d.Id is "AD0001" or "VER104" or "VER006");
+        Assert.DoesNotContain(diags, d => d.GetMessage().Contains("Keyed on the type."));
+    }
+
+    [Fact]
     public async Task NotExportedMarker_WithoutItsReason_StillRefusesTheCall()
     {
         // An analyzer that does not know `NotExported` reads the marker as a plain `Requires(false)`: no call can be
