@@ -98,6 +98,39 @@ internal static class CheckedCodeRules
     }
 
     /// <summary>
+    /// The checked-build format of <paramref name="assembly"/>'s own <see cref="CheckedBuildKind"/> entry when it is a
+    /// number other than <see cref="CheckedBuildFormat"/> (a library built by another version of Verifiable), else null.
+    /// Used only to word the refusal (#306): such an entry is distrusted all the same (<see cref="ReadCheckedBuildEntry"/>).
+    /// </summary>
+    internal static string? OtherCheckedBuildFormat(IAssemblySymbol assembly)
+    {
+        string? other = null;
+        foreach (var attribute in assembly.GetAttributes())
+        {
+            var arguments = attribute.ConstructorArguments;
+            if (!IsMetadataEntry(attribute) || arguments[1].Value is not CheckedBuildKind ||
+                !string.Equals(arguments[0].Value as string, assembly.Name, StringComparison.Ordinal) ||
+                arguments[2].Value is not string value)
+            {
+                continue;
+            }
+
+            // Beside its own positive entry, another one is not an outdated build: it is the other entry that is wrong.
+            if (string.Equals(value, CheckedBuildFormat, StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            if (value.Length > 0 && value.All(c => c is >= '0' and <= '9'))
+            {
+                other = value;
+            }
+        }
+
+        return other;
+    }
+
+    /// <summary>
     /// Whether <paramref name="path"/> has the shape of a file a Verifiable generator adds to a compilation
     /// (<c>&lt;base&gt;/&lt;assembly&gt;/&lt;generator type&gt;/&lt;hint&gt;</c>, the assembly <c>Verifiable.Generators</c>,
     /// <c>Verifiable.Analyzers</c> or <c>Verifiable.Analyzers.Bootstrap</c> and the type in a <c>Verifiable</c> namespace).

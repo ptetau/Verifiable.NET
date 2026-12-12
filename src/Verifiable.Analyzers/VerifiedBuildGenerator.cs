@@ -81,6 +81,7 @@ public sealed class VerifiedBuildGenerator : IIncrementalGenerator
             // A build that is not checked says so (#250): a caller distrusts an assembly with this entry even beside a
             // positive one, which a file written by hand could carry (CheckedCodeRules.WithheldPrefix).
             var withheld = WithheldReason(compilation, options, spc.CancellationToken);
+            ReportWithheld(spc, compilation, options, withheld);
             spc.AddSource(
                 "VerifiableCheckedBuild.g.cs",
                 GeneratorOutputMarker.Stamp(
@@ -89,6 +90,49 @@ public sealed class VerifiedBuildGenerator : IIncrementalGenerator
                     Literal(name) + ", \"" + CheckedCodeRules.CheckedBuildKind + "\", " +
                     Literal(withheld is null ? CheckedCodeRules.CheckedBuildFormat : CheckedCodeRules.WithheldPrefix + withheld) + ")]\n"));
         });
+    }
+
+    /// <summary>
+    /// Tells the library's author that this build is not recorded as checked (<c>VER109</c>, a warning, #306): every
+    /// project that uses the library gets <c>VER101</c> at each use, and nothing in this build would otherwise say why.
+    /// Not for a design-time build (an IDE's, which ships nothing).
+    /// </summary>
+    private static void ReportWithheld(SourceProductionContext spc, Compilation compilation, AnalyzerConfigOptionsProvider options, string? withheld)
+    {
+        if (withheld is null || IsSet(options.GlobalOptions, "DesignTimeBuild", value: true))
+        {
+            return;
+        }
+
+        var (cause, fix) = DescribeWithheld(withheld, compilation, options, spc.CancellationToken);
+        spc.ReportDiagnostic(Diagnostic.Create(
+            VerifiableDescriptors.CheckedBuildWithheld,
+            Location.None,
+            $"This build is not recorded as checked (CheckedBuild = withheld:{withheld}): {cause}. Projects that use '{compilation.AssemblyName}' " +
+            $"get VER101 at every use of it, since they believe none of its entries. {fix}"));
+    }
+
+    /// <summary>What the <paramref name="reason"/> means for this build, and how to undo it.</summary>
+    private static (string Cause, string Fix) DescribeWithheld(string reason, Compilation compilation, AnalyzerConfigOptionsProvider options, System.Threading.CancellationToken ct)
+    {
+        const string RemoveFix = "Remove it to get the checked status back.";
+        return reason switch
+        {
+            "diagnostics-weakened" => (
+                ProofSuppressionAuditor.FirstWeakening(compilation, options, ct) ?? "a Verifiable diagnostic is lowered or switched off",
+                "Remove the setting (VER107 reports it only in files with [Verifiable] code; this check looks at every file, also vendored or generated ones)."),
+            "analyzers-skipped" => ("the Verifiable analyzers did not run (RunAnalyzers or RunAnalyzersDuringBuild is false, or _SkipAnalyzers is true)", RemoveFix),
+            "proofs-weakened" => ("VerifiableAllowWeakenedProofs, VerifiableAllowMissingZ3 or VerifiableScope is set", RemoveFix),
+            "caller-assumptions" => ("VerifiableClosedEnums, VerifiableNonDefaultImmutableArrays or verifiable.non_default_immutable_arrays adds an assumption about callers", RemoveFix),
+            "module-initializer" => ("a [ModuleInitializer] method is not [Verifiable], and it runs before any code that other assemblies call", "Mark it [Verifiable]."),
+            CheckedCodeRules.WithheldForFileAtGeneratorPath => (
+                "a file in the source is at the output path of a Verifiable generator (VER108)", "Move or rename the file."),
+            CheckedCodeRules.WithheldForHandWrittenMetadata => (
+                "the source holds a [VerifiableContractMetadata] written by hand (VER108)", "Remove the attribute."),
+            CheckedCodeRules.WithheldForContractsAssemblyName => (
+                "the assembly is named like the Verifiable contracts library (VER108)", "Rename the assembly."),
+            _ => ($"the property '{reason.Substring(reason.IndexOf(':') + 1)}' does not reach the compiler, so the build cannot be told checked", "Add it back to CompilerVisibleProperty (Verifiable.NET.props lists it)."),
+        };
     }
 
     /// <summary>

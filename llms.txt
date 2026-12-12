@@ -151,6 +151,7 @@ Severity is error unless noted. Full text: `docs/reference/diagnostics.md` or `v
 | `VER106` | Warning: could not tell whether premises can hold | Simplify the contracts |
 | `VER107` | A check was suppressed or lowered | Remove the setting; use `[Unverifiable]` to leave code out |
 | `VER108` | `[VerifiableContractMetadata]`, or a file at a Verifiable generator's output path, written in source | Remove it, or move or rename the file; only the generators write contract metadata |
+| `VER109` | The library's build is not recorded as checked (`CheckedBuild = withheld:<reason>`), so its users get `VER101` | Remove the setting, file or property the message names |
 | `VER112`–`VER114` | `[Migration]` shape, undeclared dropped field, wrong `Drops` entry | See `docs/guides/changing-rules.md` |
 | `VER201`–`VER203` | Bad `[TypeAlias<T>]` declaration, missing `IsValid`, bad `[MapTo]` | Fix the declaration |
 | `VER204`–`VER207` | `[ValueTable]` gap, overlap, unreadable table; bad `[EffectiveFrom]` versions | Fix the rows or versions |

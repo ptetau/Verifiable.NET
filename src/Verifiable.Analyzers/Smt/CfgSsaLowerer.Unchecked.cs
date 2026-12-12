@@ -116,11 +116,26 @@ internal sealed partial class CfgSsaLowerer
         type.TypeKind is not (TypeKind.Enum or TypeKind.Delegate or TypeKind.Interface);
 
     private static string UncheckedTail(IAssemblySymbol assembly) =>
-        $"is code of the assembly '{assembly.Name}', whose contract metadata does not record it as checked, so nothing here may rely on it: " +
-        "it may throw, or give a value its type does not promise (#250). Code of another assembly is trusted only when its own build checked " +
+        (CheckedCodeRules.OtherCheckedBuildFormat(assembly) is { } format
+            ? $"is code of the assembly '{assembly.Name}', which was {OtherFormatSentence(format)} "
+            : $"is code of the assembly '{assembly.Name}', whose contract metadata does not record it as checked, so nothing here may rely on it: " +
+              "it may throw, or give a value its type does not promise (#250). ") +
+        "Code of another assembly is trusted only when its own build checked " +
         "it: make it [Verifiable] code that its build checks, and build that assembly with this version of Verifiable and its analyzers, " +
         "with no Verifiable diagnostic lowered or switched off, without VerifiableAllowWeakenedProofs, VerifiableAllowMissingZ3, VerifiableScope, " +
         "VerifiableClosedEnums or VerifiableNonDefaultImmutableArrays, and with no [VerifiableContractMetadata] or file at a generator's output path written by hand.";
+
+    /// <summary>
+    /// What the library's <c>CheckedBuild</c> entry of another checked-build format means for the caller (#306): its
+    /// <c>Checked</c> entries are not believed, but the reason is that its build is not this Verifiable's, not that it
+    /// records nothing.
+    /// </summary>
+    private static string OtherFormatSentence(string format) =>
+        int.TryParse(format, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number) &&
+        int.TryParse(CheckedCodeRules.CheckedBuildFormat, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var current) &&
+        number > current
+            ? $"built with a newer Verifiable (checked-build format {format}, this version needs {CheckedCodeRules.CheckedBuildFormat}), so none of it is believed here: update Verifiable here, or rebuild that assembly with this version. "
+            : $"built with an older Verifiable (checked-build format {format}, this version needs {CheckedCodeRules.CheckedBuildFormat}), so none of it is believed here: rebuild it with this version. ";
 
     /// <summary>
     /// Why the code of <paramref name="member"/> cannot be relied on here, or null when it can:

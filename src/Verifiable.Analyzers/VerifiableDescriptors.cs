@@ -144,6 +144,19 @@ internal static class VerifiableDescriptors
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 
+    /// <summary>
+    /// <c>VER109</c> (#306), reported by <c>VerifiedBuildGenerator</c> in the library's own build whenever it writes a
+    /// withheld <c>CheckedBuild</c> entry: callers refuse every member of this assembly (<c>VER101</c> at each use) and
+    /// nothing in this build would otherwise say so. A warning, so no existing build breaks.
+    /// </summary>
+    public static readonly DiagnosticDescriptor CheckedBuildWithheld = new(
+        id: "VER109",
+        title: "This build is not recorded as checked",
+        messageFormat: "{0}",
+        category: GatekeeperCategory,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
+
     public static readonly DiagnosticDescriptor SmtSolverUnknown = new(
         id: "VER103",
         title: "SMT solver returned unknown or timed out",
