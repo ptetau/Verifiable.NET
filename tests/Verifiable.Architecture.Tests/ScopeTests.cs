@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using Xunit;
 
 namespace Verifiable.Architecture.Tests;
@@ -8,7 +7,7 @@ namespace Verifiable.Architecture.Tests;
 /// everything that trusts, exempts or assumes asks <c>VerifiableSymbolHelpers.IsProved</c>, which has two answers. A file that
 /// names <c>VerificationScope.None</c> or <c>VerificationScope.Candidate</c> must be one of the two below or be justified on the list.
 /// </summary>
-public sealed partial class ScopeTests
+public sealed class ScopeTests
 {
     private static readonly string[] Owners =
     [
@@ -22,13 +21,13 @@ public sealed partial class ScopeTests
         ["SpecQualityAnalyzer.cs"] = "Chooses which advisory spec-quality warnings to report: [VerifiableCandidate] code gets them as migration guidance, unannotated code does not; nothing is trusted or assumed.",
     };
 
-    [GeneratedRegex(@"VerificationScope\s*\.\s*(None|Candidate)\b")]
-    private static partial Regex Banned();
+    private static readonly string[] Banned = ["VerificationScope.None", "VerificationScope.Candidate"];
 
     [Fact]
     public void Only_the_gatekeeper_and_the_justified_list_name_the_unproved_scopes()
     {
-        var offenders = Referencing().Where(f => !Owners.Contains(Path.GetFileName(f)) && !Justified.ContainsKey(Path.GetFileName(f)))
+        var offenders = Referencing()
+            .Where(f => !Owners.Contains(Path.GetFileName(f)) && !Justified.ContainsKey(Path.GetFileName(f)))
             .Select(f => Path.GetRelativePath(SourceRoot(), f)).ToArray();
         Assert.True(offenders.Length == 0,
             "These files name VerificationScope.None or VerificationScope.Candidate: " + string.Join(", ", offenders) +
@@ -46,8 +45,8 @@ public sealed partial class ScopeTests
     private static string[] Referencing() =>
         Directory.EnumerateFiles(SourceRoot(), "*.cs", SearchOption.AllDirectories)
             .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}") &&
-                        !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"))
-            .Where(f => File.ReadLines(f).Any(l => Banned().IsMatch(CodeOnly(l))))
+                        !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}") &&
+                        File.ReadLines(f).Select(CodeOnly).Any(l => Banned.Any(b => l.Contains(b, StringComparison.Ordinal))))
             .ToArray();
 
     private static string CodeOnly(string line)
