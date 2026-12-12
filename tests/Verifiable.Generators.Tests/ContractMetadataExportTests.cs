@@ -66,8 +66,8 @@ public class ContractMetadataExportTests
             }
             """);
 
-        Assert.Contains("M:Lib.Api.Proved(System.Int32)", metadata);
-        Assert.DoesNotContain("M:Lib.Api.Migrating(System.Int32)", metadata);
+        Assert.Contains("M:Lib.Api.Proved(System.Int32)", metadata, StringComparison.Ordinal);
+        Assert.DoesNotContain("M:Lib.Api.Migrating(System.Int32)", metadata, StringComparison.Ordinal);
     }
 
     [Fact]

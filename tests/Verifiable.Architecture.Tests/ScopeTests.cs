@@ -80,8 +80,8 @@ public sealed class ScopeTests
 
     private static string[] Referencing() =>
         Directory.EnumerateFiles(SourceRoot(), "*.cs", SearchOption.AllDirectories)
-            .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}") &&
-                        !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}") &&
+            .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal) &&
+                        !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal) &&
                         Mentions(File.ReadAllText(f)))
             .ToArray();
 
@@ -89,33 +89,55 @@ public sealed class ScopeTests
     private static string CodeOnly(string source)
     {
         var code = new StringBuilder();
-        for (var i = 0; i < source.Length; i++)
+        var i = 0;
+        while (i < source.Length)
         {
             var c = source[i];
-            if (c == '/' && i + 1 < source.Length && source[i + 1] == '/')
+            var next = i + 1 < source.Length ? source[i + 1] : '\0';
+            if (c == '/' && next == '/')
             {
-                while (i < source.Length && source[i] != '\n') i++;
+                i = LineEnd(source, i);
             }
-            else if (c == '/' && i + 1 < source.Length && source[i + 1] == '*')
+            else if (c == '/' && next == '*')
             {
                 var end = source.IndexOf("*/", i + 2, StringComparison.Ordinal);
-                i = end < 0 ? source.Length : end + 1;
+                i = end < 0 ? source.Length : end + 2;
             }
             else if (c is '"' or '\'')
             {
-                // Content is dropped; an escaped quote stays inside. (A verbatim or raw string toggles the same way.)
-                for (i++; i < source.Length && source[i] != c; i++)
-                {
-                    if (source[i] == '\\' && c == '"') i++;
-                }
+                i = LiteralEnd(source, i);
             }
-            else if (!char.IsWhiteSpace(c))
+            else
             {
-                code.Append(c);
+                if (!char.IsWhiteSpace(c))
+                {
+                    code.Append(c);
+                }
+
+                i++;
             }
         }
 
         return code.ToString();
+    }
+
+    private static int LineEnd(string source, int from)
+    {
+        var end = source.IndexOf('\n', from);
+        return end < 0 ? source.Length : end;
+    }
+
+    /// <summary>The index after the literal that opens at <paramref name="open"/>. A verbatim or raw string ends on the same quote the same way.</summary>
+    private static int LiteralEnd(string source, int open)
+    {
+        var quote = source[open];
+        var i = open + 1;
+        while (i < source.Length && source[i] != quote)
+        {
+            i += source[i] == '\\' && quote == '"' ? 2 : 1;
+        }
+
+        return i + 1;
     }
 
     private static string SourceRoot()

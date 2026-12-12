@@ -160,7 +160,7 @@ public class FinallyRegionTests
                 }
             }
             """);
-        Assert.Contains(diags, d => d.Id == "VER101" && d.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("Dispose"));
+        Assert.Contains(diags, d => d.Id == "VER101" && d.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("Dispose", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -188,7 +188,7 @@ public class FinallyRegionTests
                 }
             }
             """);
-        Assert.Contains(diags, d => d.Id == "VER101" && d.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("Dispose"));
+        Assert.Contains(diags, d => d.Id == "VER101" && d.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("Dispose", StringComparison.Ordinal));
     }
 
     [Fact]

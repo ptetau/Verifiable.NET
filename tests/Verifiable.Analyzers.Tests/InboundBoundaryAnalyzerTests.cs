@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -115,7 +116,7 @@ public class InboundBoundaryAnalyzerTests
             }
             """;
         var diags = await AnalyzerTestHarness.AnalyzeWithOptionsAsync(source, EnforceOpts, new InboundBoundaryAnalyzer());
-        Assert.Equal(reported, diags.Any(d => d.Id == "VER008" && d.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("Ledger.Half")));
+        Assert.Equal(reported, diags.Any(d => d.Id == "VER008" && d.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("Ledger.Half", StringComparison.Ordinal)));
     }
 
     [Fact]
@@ -148,7 +149,7 @@ public class InboundBoundaryAnalyzerTests
         var diags = await AnalyzerTestHarness.AnalyzeWithOptionsAsync(source, EnforceOpts, new InboundBoundaryAnalyzer());
         var ver008 = diags.Where(d => d.Id == "VER008").ToList();
         Assert.Single(ver008);
-        Assert.Contains("Half", ver008[0].GetMessage(System.Globalization.CultureInfo.InvariantCulture));
+        Assert.Contains("Half", ver008[0].GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
     [Fact]
