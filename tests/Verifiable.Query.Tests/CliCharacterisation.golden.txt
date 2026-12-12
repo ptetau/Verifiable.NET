@@ -1,0 +1,4003 @@
+=== --help
+exit: 0
+--- stdout
+Verifiable.Query — Ask formal yes/no questions and render Elm-style C# / Z3 diagnostics
+
+Usage:
+  verifiable-query ask --project <path> --target <Type.Method|Type> --assert <expr> [options]
+  verifiable-query check-invariant --project <path> --type <TypeName> --expr <lambda> [options]
+  verifiable-query check --project <path> | --file <path> | --stdin | --sarif <build.sarif> [options]
+  verifiable-query build <project-or-sln> [options] [-- <extra dotnet build args>]
+  verifiable-query list --project <path> [options]
+  verifiable-query clauses <project-or-dir> [--manifest <path>] [--out <file>]
+  verifiable-query pack --project <path> (--target <symbols> | --clause <ids>) [--max-tokens <n>]
+  verifiable-query fix --project <path> [--rule <id>] [--target <symbols>] [--apply]
+  verifiable-query explain [<rule id>...]
+  verifiable-query describe
+  verifiable-query data --project <path> --type <TypeName> (--rows <file.csv|.json> | --sql <query> --connection <cs>)
+  verifiable-query mcp
+  verifiable-query tools status [z3] | tools install [z3] [--to <dir>] [--force]
+  verifiable-query impact --old <export.json> (--new <export.json> | --project <path>)
+  verifiable-query one-answer <project-or-dir> [--out <file>] [--symbol <pattern>] [--timeout <ms>]
+  verifiable-query lock <project-or-dir> [--out <file>] [--symbols <pattern>] [--check]
+  verifiable-query export <project-or-dir> [--out <file>] [--limit <n>] [--offset <n> | --cursor <c>]
+  verifiable-query holes <project-or-dir> [--manifest <path>] [--out <file>]
+  verifiable-query attest <project-or-sln> [--out <file>] [--z3 <path>] [--rlimit <n>]
+
+Commands:
+  ask               Prove or refute a boolean C# claim on a method or all methods in a type/project.
+  check-invariant   Verify an invariant across every [Verifiable] method producing a given domain type.
+  check             Compile & run all Verifiable analyzers + Z3 (or present a SARIF 2.1 log) with full Elm formatting.
+  build             Run `dotnet build` with SARIF capture and present CS*/VER* diagnostics in Elm format.
+  list              List queryable [Verifiable] methods, [Invariant] members, and [TypeAlias<T>] types.
+  clauses           Map spec clause IDs to the contracts and rules that carry them, and report gaps.
+  pack              Everything an agent needs to fill one method: contracts, clause text, types, helpers, callers.
+  fix               Run the code fixes from the command line and return JSON text edits (--apply writes them).
+  explain           Explain a rule: why it exists, how to fix it, and an example.
+  describe          List every command, its options and its output schema.
+  data              Run the current IsValid rules and invariants over existing rows; count failures by rule and clause.
+  mcp               Serve every command as an MCP tool over stdio (same JSON in and out).
+  tools             Show or install the pinned native tools (Z3) with checked SHA-256 checksums.
+  impact            Compare two contract exports: widened / narrowed / changed, and the proofs each change breaks.
+  one-answer        Report whether each procedure's contract fixes one answer: fixed, open (with an input and two results), openAllowed, inconclusive, or noContract.
+                    Exit 0 when nothing is open and unmarked, 1 when something is, 3 on a load error.
+  lock              Write or refresh verifiable.lock.json (a hash of each member's contract); `--check` reports differences (schema verifiable-query/lock@1).
+  export            Print every contract, type rule and invariant as JSON expression trees (schema verifiable-query/export@1).
+  holes             Print every Spec.Hole (schema verifiable-query/holes@1) (signature, contracts, clause text): the work list of unwritten bodies. Exit 1 if there are any.
+  attest            Verify with every check forced on (whatever the build's RunAnalyzers, NoWarn or suppressors say) and write a
+                    deterministic attestation (schema verifiable-query/attest@1). Exit non-zero on any suppression, hole, lock
+                    change, uncovered clause, refuted or undecided proof.
+
+Options:
+  --project <path>  Path to a .csproj file or directory containing C# sources.
+  --file <path>     Path to a standalone .cs file (may be repeated).
+  --stdin           Read C# source code directly from standard input.
+  --sarif <path>    Path to a SARIF 2.1 log from `dotnet build -p:ErrorLog=build.sarif,version=2.1` (`check`).
+  --target <name>   Target method (`LedgerEngine.PostTransfer`) or type (`LedgerEngine`).
+                    With `check`, proves only these (comma-separated) symbols; alias `--symbol`.
+  --all             Query every [Verifiable] method in scope (`ask` only).
+  --type <name>     Domain type name for `check-invariant` (e.g. `LedgerState`, `TodoBoard`).
+  --assert <expr>   Boolean C# expression or lambda (e.g. `result => result.State.TotalDebits == result.State.TotalCredits`).
+  --expr <expr>     Alias for `--assert` (typically `s => s.TotalDebits == s.TotalCredits`).
+  --assume <expr>   Extra assumption C# expression (e.g. `result.IsSuccess`).
+  --because <text>  Human-readable note explaining why you are asking this question.
+  --format <mode>   Output format: `elm` (default) or `json`.
+  --color <mode>    ANSI terminal colors: `auto` (default), `always`, or `never` (honors `NO_COLOR`).
+  --no-warnings     Hide warnings in `check` / `build` output.
+  --timeout <ms>    Per-path Z3 timeout in milliseconds (default: 5000; `check` default: 2500).
+  --rows <file>     With `data`, rows as CSV (with a header) or a JSON array.
+  --sql <query>     With `data`, read rows from SQLite (with --connection).
+  --rule <id>       With `fix`, only fixes for this rule.
+  --apply           With `fix`, write the fixes to disk.
+  --max-tokens <n>  With `pack`, drop the least relevant parts until each pack fits; dropped parts are listed.
+  --clause <ids>    With `check`, prove only the symbols that carry these clauses (comma-separated).
+  --stats           With `check`, add timing and proof-cache counts (not byte-stable).
+  --z3 <path>       Explicit path to z3 / z3.exe executable.
+  --manifest <path> Clause manifest for `clauses` and `holes` (default: verifiable.clauses.json in the project directory, if present).
+  --out <file>      Write the `clauses`, `holes`, `export` or `attest` JSON to a file instead of standard output. For `lock`: the lock file
+                    (default: verifiable.lock.json in the project directory), written, or read with `--check`.
+  --symbols <pat>   `lock`: only members whose documentation ID or display name matches (`*` is a wildcard; repeatable).
+  --check           `lock`: compare the source with the lock and print a JSON report; exit 1 on any difference.
+  --verbose         Include internal SSA trace steps in proof core output.
+  --limit <n>       Most items per JSON page (default: 50, max: 1000).
+  --cursor <c>      Continue from `page.nextCursor` of the previous JSON result.
+  -h, --help        Show this help message.
+
+Environment Variables:
+  VERIFIABLE_AGENT=1  Append machine-readable `<verifiable-*-result>{...}</verifiable-*-result>` JSON (disables ANSI colors).
+  VERIFIABLE_Z3_PATH  Override Z3 executable discovery.
+  VERIFIABLE_TOOLS_MIRROR  Download base for `tools install` (an https mirror or file:// folder).
+  NO_COLOR            Disable ANSI colors when `--color auto` is active.
+
+Exit Codes (the same on every command; JSON `status` gives the same word):
+  0  proved        Claim holds / check passed cleanly.
+  1  refuted       Claim refuted / proof or rule errors reported.
+  2  undecided     Solver returned unknown, and nothing was refuted.
+  3  input_error   Usage, source compilation, or query expression error.
+  4  tool_missing  Z3 executable could not be found.
+--- stderr
+=== -h
+exit: 0
+--- stdout
+Verifiable.Query — Ask formal yes/no questions and render Elm-style C# / Z3 diagnostics
+
+Usage:
+  verifiable-query ask --project <path> --target <Type.Method|Type> --assert <expr> [options]
+  verifiable-query check-invariant --project <path> --type <TypeName> --expr <lambda> [options]
+  verifiable-query check --project <path> | --file <path> | --stdin | --sarif <build.sarif> [options]
+  verifiable-query build <project-or-sln> [options] [-- <extra dotnet build args>]
+  verifiable-query list --project <path> [options]
+  verifiable-query clauses <project-or-dir> [--manifest <path>] [--out <file>]
+  verifiable-query pack --project <path> (--target <symbols> | --clause <ids>) [--max-tokens <n>]
+  verifiable-query fix --project <path> [--rule <id>] [--target <symbols>] [--apply]
+  verifiable-query explain [<rule id>...]
+  verifiable-query describe
+  verifiable-query data --project <path> --type <TypeName> (--rows <file.csv|.json> | --sql <query> --connection <cs>)
+  verifiable-query mcp
+  verifiable-query tools status [z3] | tools install [z3] [--to <dir>] [--force]
+  verifiable-query impact --old <export.json> (--new <export.json> | --project <path>)
+  verifiable-query one-answer <project-or-dir> [--out <file>] [--symbol <pattern>] [--timeout <ms>]
+  verifiable-query lock <project-or-dir> [--out <file>] [--symbols <pattern>] [--check]
+  verifiable-query export <project-or-dir> [--out <file>] [--limit <n>] [--offset <n> | --cursor <c>]
+  verifiable-query holes <project-or-dir> [--manifest <path>] [--out <file>]
+  verifiable-query attest <project-or-sln> [--out <file>] [--z3 <path>] [--rlimit <n>]
+
+Commands:
+  ask               Prove or refute a boolean C# claim on a method or all methods in a type/project.
+  check-invariant   Verify an invariant across every [Verifiable] method producing a given domain type.
+  check             Compile & run all Verifiable analyzers + Z3 (or present a SARIF 2.1 log) with full Elm formatting.
+  build             Run `dotnet build` with SARIF capture and present CS*/VER* diagnostics in Elm format.
+  list              List queryable [Verifiable] methods, [Invariant] members, and [TypeAlias<T>] types.
+  clauses           Map spec clause IDs to the contracts and rules that carry them, and report gaps.
+  pack              Everything an agent needs to fill one method: contracts, clause text, types, helpers, callers.
+  fix               Run the code fixes from the command line and return JSON text edits (--apply writes them).
+  explain           Explain a rule: why it exists, how to fix it, and an example.
+  describe          List every command, its options and its output schema.
+  data              Run the current IsValid rules and invariants over existing rows; count failures by rule and clause.
+  mcp               Serve every command as an MCP tool over stdio (same JSON in and out).
+  tools             Show or install the pinned native tools (Z3) with checked SHA-256 checksums.
+  impact            Compare two contract exports: widened / narrowed / changed, and the proofs each change breaks.
+  one-answer        Report whether each procedure's contract fixes one answer: fixed, open (with an input and two results), openAllowed, inconclusive, or noContract.
+                    Exit 0 when nothing is open and unmarked, 1 when something is, 3 on a load error.
+  lock              Write or refresh verifiable.lock.json (a hash of each member's contract); `--check` reports differences (schema verifiable-query/lock@1).
+  export            Print every contract, type rule and invariant as JSON expression trees (schema verifiable-query/export@1).
+  holes             Print every Spec.Hole (schema verifiable-query/holes@1) (signature, contracts, clause text): the work list of unwritten bodies. Exit 1 if there are any.
+  attest            Verify with every check forced on (whatever the build's RunAnalyzers, NoWarn or suppressors say) and write a
+                    deterministic attestation (schema verifiable-query/attest@1). Exit non-zero on any suppression, hole, lock
+                    change, uncovered clause, refuted or undecided proof.
+
+Options:
+  --project <path>  Path to a .csproj file or directory containing C# sources.
+  --file <path>     Path to a standalone .cs file (may be repeated).
+  --stdin           Read C# source code directly from standard input.
+  --sarif <path>    Path to a SARIF 2.1 log from `dotnet build -p:ErrorLog=build.sarif,version=2.1` (`check`).
+  --target <name>   Target method (`LedgerEngine.PostTransfer`) or type (`LedgerEngine`).
+                    With `check`, proves only these (comma-separated) symbols; alias `--symbol`.
+  --all             Query every [Verifiable] method in scope (`ask` only).
+  --type <name>     Domain type name for `check-invariant` (e.g. `LedgerState`, `TodoBoard`).
+  --assert <expr>   Boolean C# expression or lambda (e.g. `result => result.State.TotalDebits == result.State.TotalCredits`).
+  --expr <expr>     Alias for `--assert` (typically `s => s.TotalDebits == s.TotalCredits`).
+  --assume <expr>   Extra assumption C# expression (e.g. `result.IsSuccess`).
+  --because <text>  Human-readable note explaining why you are asking this question.
+  --format <mode>   Output format: `elm` (default) or `json`.
+  --color <mode>    ANSI terminal colors: `auto` (default), `always`, or `never` (honors `NO_COLOR`).
+  --no-warnings     Hide warnings in `check` / `build` output.
+  --timeout <ms>    Per-path Z3 timeout in milliseconds (default: 5000; `check` default: 2500).
+  --rows <file>     With `data`, rows as CSV (with a header) or a JSON array.
+  --sql <query>     With `data`, read rows from SQLite (with --connection).
+  --rule <id>       With `fix`, only fixes for this rule.
+  --apply           With `fix`, write the fixes to disk.
+  --max-tokens <n>  With `pack`, drop the least relevant parts until each pack fits; dropped parts are listed.
+  --clause <ids>    With `check`, prove only the symbols that carry these clauses (comma-separated).
+  --stats           With `check`, add timing and proof-cache counts (not byte-stable).
+  --z3 <path>       Explicit path to z3 / z3.exe executable.
+  --manifest <path> Clause manifest for `clauses` and `holes` (default: verifiable.clauses.json in the project directory, if present).
+  --out <file>      Write the `clauses`, `holes`, `export` or `attest` JSON to a file instead of standard output. For `lock`: the lock file
+                    (default: verifiable.lock.json in the project directory), written, or read with `--check`.
+  --symbols <pat>   `lock`: only members whose documentation ID or display name matches (`*` is a wildcard; repeatable).
+  --check           `lock`: compare the source with the lock and print a JSON report; exit 1 on any difference.
+  --verbose         Include internal SSA trace steps in proof core output.
+  --limit <n>       Most items per JSON page (default: 50, max: 1000).
+  --cursor <c>      Continue from `page.nextCursor` of the previous JSON result.
+  -h, --help        Show this help message.
+
+Environment Variables:
+  VERIFIABLE_AGENT=1  Append machine-readable `<verifiable-*-result>{...}</verifiable-*-result>` JSON (disables ANSI colors).
+  VERIFIABLE_Z3_PATH  Override Z3 executable discovery.
+  VERIFIABLE_TOOLS_MIRROR  Download base for `tools install` (an https mirror or file:// folder).
+  NO_COLOR            Disable ANSI colors when `--color auto` is active.
+
+Exit Codes (the same on every command; JSON `status` gives the same word):
+  0  proved        Claim holds / check passed cleanly.
+  1  refuted       Claim refuted / proof or rule errors reported.
+  2  undecided     Solver returned unknown, and nothing was refuted.
+  3  input_error   Usage, source compilation, or query expression error.
+  4  tool_missing  Z3 executable could not be found.
+--- stderr
+=== check --help
+exit: 0
+--- stdout
+Verifiable.Query — Ask formal yes/no questions and render Elm-style C# / Z3 diagnostics
+
+Usage:
+  verifiable-query ask --project <path> --target <Type.Method|Type> --assert <expr> [options]
+  verifiable-query check-invariant --project <path> --type <TypeName> --expr <lambda> [options]
+  verifiable-query check --project <path> | --file <path> | --stdin | --sarif <build.sarif> [options]
+  verifiable-query build <project-or-sln> [options] [-- <extra dotnet build args>]
+  verifiable-query list --project <path> [options]
+  verifiable-query clauses <project-or-dir> [--manifest <path>] [--out <file>]
+  verifiable-query pack --project <path> (--target <symbols> | --clause <ids>) [--max-tokens <n>]
+  verifiable-query fix --project <path> [--rule <id>] [--target <symbols>] [--apply]
+  verifiable-query explain [<rule id>...]
+  verifiable-query describe
+  verifiable-query data --project <path> --type <TypeName> (--rows <file.csv|.json> | --sql <query> --connection <cs>)
+  verifiable-query mcp
+  verifiable-query tools status [z3] | tools install [z3] [--to <dir>] [--force]
+  verifiable-query impact --old <export.json> (--new <export.json> | --project <path>)
+  verifiable-query one-answer <project-or-dir> [--out <file>] [--symbol <pattern>] [--timeout <ms>]
+  verifiable-query lock <project-or-dir> [--out <file>] [--symbols <pattern>] [--check]
+  verifiable-query export <project-or-dir> [--out <file>] [--limit <n>] [--offset <n> | --cursor <c>]
+  verifiable-query holes <project-or-dir> [--manifest <path>] [--out <file>]
+  verifiable-query attest <project-or-sln> [--out <file>] [--z3 <path>] [--rlimit <n>]
+
+Commands:
+  ask               Prove or refute a boolean C# claim on a method or all methods in a type/project.
+  check-invariant   Verify an invariant across every [Verifiable] method producing a given domain type.
+  check             Compile & run all Verifiable analyzers + Z3 (or present a SARIF 2.1 log) with full Elm formatting.
+  build             Run `dotnet build` with SARIF capture and present CS*/VER* diagnostics in Elm format.
+  list              List queryable [Verifiable] methods, [Invariant] members, and [TypeAlias<T>] types.
+  clauses           Map spec clause IDs to the contracts and rules that carry them, and report gaps.
+  pack              Everything an agent needs to fill one method: contracts, clause text, types, helpers, callers.
+  fix               Run the code fixes from the command line and return JSON text edits (--apply writes them).
+  explain           Explain a rule: why it exists, how to fix it, and an example.
+  describe          List every command, its options and its output schema.
+  data              Run the current IsValid rules and invariants over existing rows; count failures by rule and clause.
+  mcp               Serve every command as an MCP tool over stdio (same JSON in and out).
+  tools             Show or install the pinned native tools (Z3) with checked SHA-256 checksums.
+  impact            Compare two contract exports: widened / narrowed / changed, and the proofs each change breaks.
+  one-answer        Report whether each procedure's contract fixes one answer: fixed, open (with an input and two results), openAllowed, inconclusive, or noContract.
+                    Exit 0 when nothing is open and unmarked, 1 when something is, 3 on a load error.
+  lock              Write or refresh verifiable.lock.json (a hash of each member's contract); `--check` reports differences (schema verifiable-query/lock@1).
+  export            Print every contract, type rule and invariant as JSON expression trees (schema verifiable-query/export@1).
+  holes             Print every Spec.Hole (schema verifiable-query/holes@1) (signature, contracts, clause text): the work list of unwritten bodies. Exit 1 if there are any.
+  attest            Verify with every check forced on (whatever the build's RunAnalyzers, NoWarn or suppressors say) and write a
+                    deterministic attestation (schema verifiable-query/attest@1). Exit non-zero on any suppression, hole, lock
+                    change, uncovered clause, refuted or undecided proof.
+
+Options:
+  --project <path>  Path to a .csproj file or directory containing C# sources.
+  --file <path>     Path to a standalone .cs file (may be repeated).
+  --stdin           Read C# source code directly from standard input.
+  --sarif <path>    Path to a SARIF 2.1 log from `dotnet build -p:ErrorLog=build.sarif,version=2.1` (`check`).
+  --target <name>   Target method (`LedgerEngine.PostTransfer`) or type (`LedgerEngine`).
+                    With `check`, proves only these (comma-separated) symbols; alias `--symbol`.
+  --all             Query every [Verifiable] method in scope (`ask` only).
+  --type <name>     Domain type name for `check-invariant` (e.g. `LedgerState`, `TodoBoard`).
+  --assert <expr>   Boolean C# expression or lambda (e.g. `result => result.State.TotalDebits == result.State.TotalCredits`).
+  --expr <expr>     Alias for `--assert` (typically `s => s.TotalDebits == s.TotalCredits`).
+  --assume <expr>   Extra assumption C# expression (e.g. `result.IsSuccess`).
+  --because <text>  Human-readable note explaining why you are asking this question.
+  --format <mode>   Output format: `elm` (default) or `json`.
+  --color <mode>    ANSI terminal colors: `auto` (default), `always`, or `never` (honors `NO_COLOR`).
+  --no-warnings     Hide warnings in `check` / `build` output.
+  --timeout <ms>    Per-path Z3 timeout in milliseconds (default: 5000; `check` default: 2500).
+  --rows <file>     With `data`, rows as CSV (with a header) or a JSON array.
+  --sql <query>     With `data`, read rows from SQLite (with --connection).
+  --rule <id>       With `fix`, only fixes for this rule.
+  --apply           With `fix`, write the fixes to disk.
+  --max-tokens <n>  With `pack`, drop the least relevant parts until each pack fits; dropped parts are listed.
+  --clause <ids>    With `check`, prove only the symbols that carry these clauses (comma-separated).
+  --stats           With `check`, add timing and proof-cache counts (not byte-stable).
+  --z3 <path>       Explicit path to z3 / z3.exe executable.
+  --manifest <path> Clause manifest for `clauses` and `holes` (default: verifiable.clauses.json in the project directory, if present).
+  --out <file>      Write the `clauses`, `holes`, `export` or `attest` JSON to a file instead of standard output. For `lock`: the lock file
+                    (default: verifiable.lock.json in the project directory), written, or read with `--check`.
+  --symbols <pat>   `lock`: only members whose documentation ID or display name matches (`*` is a wildcard; repeatable).
+  --check           `lock`: compare the source with the lock and print a JSON report; exit 1 on any difference.
+  --verbose         Include internal SSA trace steps in proof core output.
+  --limit <n>       Most items per JSON page (default: 50, max: 1000).
+  --cursor <c>      Continue from `page.nextCursor` of the previous JSON result.
+  -h, --help        Show this help message.
+
+Environment Variables:
+  VERIFIABLE_AGENT=1  Append machine-readable `<verifiable-*-result>{...}</verifiable-*-result>` JSON (disables ANSI colors).
+  VERIFIABLE_Z3_PATH  Override Z3 executable discovery.
+  VERIFIABLE_TOOLS_MIRROR  Download base for `tools install` (an https mirror or file:// folder).
+  NO_COLOR            Disable ANSI colors when `--color auto` is active.
+
+Exit Codes (the same on every command; JSON `status` gives the same word):
+  0  proved        Claim holds / check passed cleanly.
+  1  refuted       Claim refuted / proof or rule errors reported.
+  2  undecided     Solver returned unknown, and nothing was refuted.
+  3  input_error   Usage, source compilation, or query expression error.
+  4  tool_missing  Z3 executable could not be found.
+--- stderr
+=== --version
+exit: 0
+--- stdout
+0.5.0
+--- stderr
+=== 
+exit: 0
+--- stdout
+Verifiable.Query — Ask formal yes/no questions and render Elm-style C# / Z3 diagnostics
+
+Usage:
+  verifiable-query ask --project <path> --target <Type.Method|Type> --assert <expr> [options]
+  verifiable-query check-invariant --project <path> --type <TypeName> --expr <lambda> [options]
+  verifiable-query check --project <path> | --file <path> | --stdin | --sarif <build.sarif> [options]
+  verifiable-query build <project-or-sln> [options] [-- <extra dotnet build args>]
+  verifiable-query list --project <path> [options]
+  verifiable-query clauses <project-or-dir> [--manifest <path>] [--out <file>]
+  verifiable-query pack --project <path> (--target <symbols> | --clause <ids>) [--max-tokens <n>]
+  verifiable-query fix --project <path> [--rule <id>] [--target <symbols>] [--apply]
+  verifiable-query explain [<rule id>...]
+  verifiable-query describe
+  verifiable-query data --project <path> --type <TypeName> (--rows <file.csv|.json> | --sql <query> --connection <cs>)
+  verifiable-query mcp
+  verifiable-query tools status [z3] | tools install [z3] [--to <dir>] [--force]
+  verifiable-query impact --old <export.json> (--new <export.json> | --project <path>)
+  verifiable-query one-answer <project-or-dir> [--out <file>] [--symbol <pattern>] [--timeout <ms>]
+  verifiable-query lock <project-or-dir> [--out <file>] [--symbols <pattern>] [--check]
+  verifiable-query export <project-or-dir> [--out <file>] [--limit <n>] [--offset <n> | --cursor <c>]
+  verifiable-query holes <project-or-dir> [--manifest <path>] [--out <file>]
+  verifiable-query attest <project-or-sln> [--out <file>] [--z3 <path>] [--rlimit <n>]
+
+Commands:
+  ask               Prove or refute a boolean C# claim on a method or all methods in a type/project.
+  check-invariant   Verify an invariant across every [Verifiable] method producing a given domain type.
+  check             Compile & run all Verifiable analyzers + Z3 (or present a SARIF 2.1 log) with full Elm formatting.
+  build             Run `dotnet build` with SARIF capture and present CS*/VER* diagnostics in Elm format.
+  list              List queryable [Verifiable] methods, [Invariant] members, and [TypeAlias<T>] types.
+  clauses           Map spec clause IDs to the contracts and rules that carry them, and report gaps.
+  pack              Everything an agent needs to fill one method: contracts, clause text, types, helpers, callers.
+  fix               Run the code fixes from the command line and return JSON text edits (--apply writes them).
+  explain           Explain a rule: why it exists, how to fix it, and an example.
+  describe          List every command, its options and its output schema.
+  data              Run the current IsValid rules and invariants over existing rows; count failures by rule and clause.
+  mcp               Serve every command as an MCP tool over stdio (same JSON in and out).
+  tools             Show or install the pinned native tools (Z3) with checked SHA-256 checksums.
+  impact            Compare two contract exports: widened / narrowed / changed, and the proofs each change breaks.
+  one-answer        Report whether each procedure's contract fixes one answer: fixed, open (with an input and two results), openAllowed, inconclusive, or noContract.
+                    Exit 0 when nothing is open and unmarked, 1 when something is, 3 on a load error.
+  lock              Write or refresh verifiable.lock.json (a hash of each member's contract); `--check` reports differences (schema verifiable-query/lock@1).
+  export            Print every contract, type rule and invariant as JSON expression trees (schema verifiable-query/export@1).
+  holes             Print every Spec.Hole (schema verifiable-query/holes@1) (signature, contracts, clause text): the work list of unwritten bodies. Exit 1 if there are any.
+  attest            Verify with every check forced on (whatever the build's RunAnalyzers, NoWarn or suppressors say) and write a
+                    deterministic attestation (schema verifiable-query/attest@1). Exit non-zero on any suppression, hole, lock
+                    change, uncovered clause, refuted or undecided proof.
+
+Options:
+  --project <path>  Path to a .csproj file or directory containing C# sources.
+  --file <path>     Path to a standalone .cs file (may be repeated).
+  --stdin           Read C# source code directly from standard input.
+  --sarif <path>    Path to a SARIF 2.1 log from `dotnet build -p:ErrorLog=build.sarif,version=2.1` (`check`).
+  --target <name>   Target method (`LedgerEngine.PostTransfer`) or type (`LedgerEngine`).
+                    With `check`, proves only these (comma-separated) symbols; alias `--symbol`.
+  --all             Query every [Verifiable] method in scope (`ask` only).
+  --type <name>     Domain type name for `check-invariant` (e.g. `LedgerState`, `TodoBoard`).
+  --assert <expr>   Boolean C# expression or lambda (e.g. `result => result.State.TotalDebits == result.State.TotalCredits`).
+  --expr <expr>     Alias for `--assert` (typically `s => s.TotalDebits == s.TotalCredits`).
+  --assume <expr>   Extra assumption C# expression (e.g. `result.IsSuccess`).
+  --because <text>  Human-readable note explaining why you are asking this question.
+  --format <mode>   Output format: `elm` (default) or `json`.
+  --color <mode>    ANSI terminal colors: `auto` (default), `always`, or `never` (honors `NO_COLOR`).
+  --no-warnings     Hide warnings in `check` / `build` output.
+  --timeout <ms>    Per-path Z3 timeout in milliseconds (default: 5000; `check` default: 2500).
+  --rows <file>     With `data`, rows as CSV (with a header) or a JSON array.
+  --sql <query>     With `data`, read rows from SQLite (with --connection).
+  --rule <id>       With `fix`, only fixes for this rule.
+  --apply           With `fix`, write the fixes to disk.
+  --max-tokens <n>  With `pack`, drop the least relevant parts until each pack fits; dropped parts are listed.
+  --clause <ids>    With `check`, prove only the symbols that carry these clauses (comma-separated).
+  --stats           With `check`, add timing and proof-cache counts (not byte-stable).
+  --z3 <path>       Explicit path to z3 / z3.exe executable.
+  --manifest <path> Clause manifest for `clauses` and `holes` (default: verifiable.clauses.json in the project directory, if present).
+  --out <file>      Write the `clauses`, `holes`, `export` or `attest` JSON to a file instead of standard output. For `lock`: the lock file
+                    (default: verifiable.lock.json in the project directory), written, or read with `--check`.
+  --symbols <pat>   `lock`: only members whose documentation ID or display name matches (`*` is a wildcard; repeatable).
+  --check           `lock`: compare the source with the lock and print a JSON report; exit 1 on any difference.
+  --verbose         Include internal SSA trace steps in proof core output.
+  --limit <n>       Most items per JSON page (default: 50, max: 1000).
+  --cursor <c>      Continue from `page.nextCursor` of the previous JSON result.
+  -h, --help        Show this help message.
+
+Environment Variables:
+  VERIFIABLE_AGENT=1  Append machine-readable `<verifiable-*-result>{...}</verifiable-*-result>` JSON (disables ANSI colors).
+  VERIFIABLE_Z3_PATH  Override Z3 executable discovery.
+  VERIFIABLE_TOOLS_MIRROR  Download base for `tools install` (an https mirror or file:// folder).
+  NO_COLOR            Disable ANSI colors when `--color auto` is active.
+
+Exit Codes (the same on every command; JSON `status` gives the same word):
+  0  proved        Claim holds / check passed cleanly.
+  1  refuted       Claim refuted / proof or rule errors reported.
+  2  undecided     Solver returned unknown, and nothing was refuted.
+  3  input_error   Usage, source compilation, or query expression error.
+  4  tool_missing  Z3 executable could not be found.
+--- stderr
+=== frobnicate
+exit: 3
+--- stdout
+--- stderr
+-- UNKNOWN COMMAND -----------------------------------------------------
+
+Unknown subcommand `frobnicate`.
+
+Fix: Use `ask`, `check-invariant`, `check`, `build`, `list`, `clauses`,
+`holes`, `lock`, `attest`, `one-answer`, `export`, `impact`, `pack`, `data`,
+`fix`, `explain`, `describe`, `tools`, or `mcp` (run
+`verifiable-query --help`).
+=== frobnicate --format json
+exit: 3
+--- stdout
+{
+  "schema": "verifiable-query/query@1",
+  "command": "frobnicate",
+  "status": "input_error",
+  "exitCode": 3,
+  "claim": "",
+  "assume": null,
+  "because": null,
+  "target": null,
+  "error": {
+    "title": "UNKNOWN COMMAND",
+    "message": "Unknown subcommand `frobnicate`.",
+    "fix": "Use `ask`, `check-invariant`, `check`, `build`, `list`, `clauses`, `holes`, `lock`, `attest`, `one-answer`, `export`, `impact`, `pack`, `data`, `fix`, `explain`, `describe`, `tools`, or `mcp` (run `verifiable-query --help`)."
+  },
+  "results": []
+}
+--- stderr
+=== chek
+exit: 3
+--- stdout
+--- stderr
+-- UNKNOWN COMMAND -----------------------------------------------------
+
+Unknown subcommand `chek`.
+
+Fix: Did you mean `check`? Supported subcommands are `ask`, `check-invariant`,
+`check`, `build`, `list`, `clauses`, `holes`, `lock`, `attest`, `one-answer`,
+`export`, `impact`, `pack`, `data`, `fix`, `explain`, `describe`, `tools`, and
+`mcp`.
+=== describe
+exit: 0
+--- stdout
+ask              Prove or refute a boolean claim about a method's result.  (schema verifiable-query/query@1)
+check-invariant  Check an invariant across every method that produces a type.  (schema verifiable-query/query@1)
+check            Compile, run every analyzer and prove with Z3, in-process.  (schema verifiable-query/check@1)
+build            Run dotnet build and present its diagnostics.  (schema verifiable-query/check@1)
+list             List queryable methods, invariants and constrained types.  (schema verifiable-query/list@1)
+clauses          Map spec clause IDs to the contracts, types and [Clause] records that carry them (R1), and report gaps. Contracts marked `Spec.Technical` are listed separately as technical.  (schema verifiable-query/clauses@1)
+holes            List every Spec.Hole: the work list of unwritten bodies (R4). Refuted while any remain.  (schema verifiable-query/holes@1)
+lock             Write verifiable.lock.json, or with --check report contracts that changed since it was written (R3).  (schema verifiable-query/lock@1)
+attest           Verify with every check forced on, whatever the build's own settings, and write a deterministic attestation; refuted on any suppression, hole, lock change, uncovered clause or unproved obligation.  (schema verifiable-query/attest@1)
+one-answer       Report whether each procedure's contract fixes one answer (R5).  (schema verifiable-query/one-answer@1)
+export           Every contract, type rule and invariant as JSON expression trees (R2).  (schema verifiable-query/export@1)
+impact           Compare two contract exports and list the proofs each change breaks.  (schema verifiable-query/impact@1)
+pack             Everything an agent needs to work on one method.  (schema verifiable-query/pack@1)
+data             Check existing rows against the current rules.  (schema verifiable-query/data@1)
+fix              Run the code fixes and return them as text edits.  (schema verifiable-query/fix@1)
+explain          Explain a rule: why it exists, how to fix it, and an example.  (schema verifiable-query/explain@1)
+describe         List every command, its options and its output schema.  (schema verifiable-query/describe@1)
+tools            Show or install the pinned native tools.  (schema verifiable-query/tools@1)
+mcp              Serve the other commands (all but build) as Model Context Protocol tools over stdio (JSON-RPC 2.0); each call returns the same JSON as --format json.  (MCP over stdio, no JSON result)
+--- stderr
+=== describe --format json
+exit: 0
+--- stdout
+{
+  "schema": "verifiable-query/describe@1",
+  "command": "describe",
+  "status": "proved",
+  "exitCode": 0,
+  "exitCodes": {
+    "0": "proved",
+    "1": "refuted",
+    "2": "undecided",
+    "3": "input_error",
+    "4": "tool_missing"
+  },
+  "commands": [
+    {
+      "name": "ask",
+      "summary": "Prove or refute a boolean claim about a method's result.",
+      "outputSchema": "verifiable-query/query@1",
+      "schemaFile": "schemas/query.v1.schema.json",
+      "options": [
+        {
+          "flag": "--project",
+          "value": "<path>",
+          "description": "A .csproj file or a directory of C# sources."
+        },
+        {
+          "flag": "--file",
+          "value": "<path>",
+          "description": "A standalone .cs file; may be repeated."
+        },
+        {
+          "flag": "--stdin",
+          "value": null,
+          "description": "Read C# source from standard input."
+        },
+        {
+          "flag": "--target",
+          "value": "<symbols>",
+          "description": "Type or Type.Member names, comma-separated (alias --symbol)."
+        },
+        {
+          "flag": "--all",
+          "value": null,
+          "description": "Ask about every [Verifiable] method."
+        },
+        {
+          "flag": "--assert",
+          "value": "<expr>",
+          "description": "A boolean C# claim (alias --expr)."
+        },
+        {
+          "flag": "--assume",
+          "value": "<expr>",
+          "description": "An extra assumption for the claim."
+        },
+        {
+          "flag": "--because",
+          "value": "<text>",
+          "description": "Why the question is asked."
+        },
+        {
+          "flag": "--timeout",
+          "value": "<ms>",
+          "description": "Per-obligation solver wall-clock timeout."
+        },
+        {
+          "flag": "--z3",
+          "value": "<path>",
+          "description": "An explicit Z3 executable."
+        },
+        {
+          "flag": "--format",
+          "value": "json|elm",
+          "description": "Output format; agents use json."
+        },
+        {
+          "flag": "--verbose",
+          "value": null,
+          "description": "Include internal SSA trace steps."
+        }
+      ]
+    },
+    {
+      "name": "check-invariant",
+      "summary": "Check an invariant across every method that produces a type.",
+      "outputSchema": "verifiable-query/query@1",
+      "schemaFile": "schemas/query.v1.schema.json",
+      "options": [
+        {
+          "flag": "--project",
+          "value": "<path>",
+          "description": "A .csproj file or a directory of C# sources."
+        },
+        {
+          "flag": "--file",
+          "value": "<path>",
+          "description": "A standalone .cs file; may be repeated."
+        },
+        {
+          "flag": "--stdin",
+          "value": null,
+          "description": "Read C# source from standard input."
+        },
+        {
+          "flag": "--type",
+          "value": "<name>",
+          "description": "The domain type for check-invariant."
+        },
+        {
+          "flag": "--assert",
+          "value": "<expr>",
+          "description": "A boolean C# claim (alias --expr)."
+        },
+        {
+          "flag": "--assume",
+          "value": "<expr>",
+          "description": "An extra assumption for the claim."
+        },
+        {
+          "flag": "--because",
+          "value": "<text>",
+          "description": "Why the question is asked."
+        },
+        {
+          "flag": "--timeout",
+          "value": "<ms>",
+          "description": "Per-obligation solver wall-clock timeout."
+        },
+        {
+          "flag": "--z3",
+          "value": "<path>",
+          "description": "An explicit Z3 executable."
+        },
+        {
+          "flag": "--format",
+          "value": "json|elm",
+          "description": "Output format; agents use json."
+        }
+      ]
+    },
+    {
+      "name": "check",
+      "summary": "Compile, run every analyzer and prove with Z3, in-process.",
+      "outputSchema": "verifiable-query/check@1",
+      "schemaFile": "schemas/check.v1.schema.json",
+      "options": [
+        {
+          "flag": "--project",
+          "value": "<path>",
+          "description": "A .csproj file or a directory of C# sources."
+        },
+        {
+          "flag": "--file",
+          "value": "<path>",
+          "description": "A standalone .cs file; may be repeated."
+        },
+        {
+          "flag": "--stdin",
+          "value": null,
+          "description": "Read C# source from standard input."
+        },
+        {
+          "flag": "--sarif",
+          "value": "<file>",
+          "description": "Present a SARIF 2.1 log from dotnet build."
+        },
+        {
+          "flag": "--target",
+          "value": "<symbols>",
+          "description": "Type or Type.Member names, comma-separated (alias --symbol)."
+        },
+        {
+          "flag": "--clause",
+          "value": "<ids>",
+          "description": "Spec clause IDs, comma-separated."
+        },
+        {
+          "flag": "--timeout",
+          "value": "<ms>",
+          "description": "Per-obligation solver wall-clock timeout."
+        },
+        {
+          "flag": "--rlimit",
+          "value": "<n>",
+          "description": "Deterministic per-obligation Z3 resource limit."
+        },
+        {
+          "flag": "--stats",
+          "value": null,
+          "description": "Add timing and proof-cache counts (not byte-stable)."
+        },
+        {
+          "flag": "--profile",
+          "value": null,
+          "description": "Add per-obligation Z3 rlimit counts and cache sources."
+        },
+        {
+          "flag": "--z3",
+          "value": "<path>",
+          "description": "An explicit Z3 executable."
+        },
+        {
+          "flag": "--no-warnings",
+          "value": null,
+          "description": "Hide warnings."
+        },
+        {
+          "flag": "--format",
+          "value": "json|elm",
+          "description": "Output format; agents use json."
+        },
+        {
+          "flag": "--limit",
+          "value": "<n>",
+          "description": "Most items per JSON page (default 50, max 1000)."
+        },
+        {
+          "flag": "--cursor",
+          "value": "<c>",
+          "description": "Continue from page.nextCursor of the previous result."
+        },
+        {
+          "flag": "--color",
+          "value": "auto|always|never",
+          "description": "ANSI colour for people; never under VERIFIABLE_AGENT=1."
+        }
+      ]
+    },
+    {
+      "name": "build",
+      "summary": "Run dotnet build and present its diagnostics.",
+      "outputSchema": "verifiable-query/check@1",
+      "schemaFile": "schemas/check.v1.schema.json",
+      "options": [
+        {
+          "flag": "--project",
+          "value": "<path>",
+          "description": "A .csproj file or a directory of C# sources."
+        },
+        {
+          "flag": "--no-warnings",
+          "value": null,
+          "description": "Hide warnings."
+        },
+        {
+          "flag": "--format",
+          "value": "json|elm",
+          "description": "Output format; agents use json."
+        },
+        {
+          "flag": "--limit",
+          "value": "<n>",
+          "description": "Most items per JSON page (default 50, max 1000)."
+        },
+        {
+          "flag": "--cursor",
+          "value": "<c>",
+          "description": "Continue from page.nextCursor of the previous result."
+        },
+        {
+          "flag": "--color",
+          "value": "auto|always|never",
+          "description": "ANSI colour for people; never under VERIFIABLE_AGENT=1."
+        }
+      ]
+    },
+    {
+      "name": "list",
+      "summary": "List queryable methods, invariants and constrained types.",
+      "outputSchema": "verifiable-query/list@1",
+      "schemaFile": "schemas/list.v1.schema.json",
+      "options": [
+        {
+          "flag": "--project",
+          "value": "<path>",
+          "description": "A .csproj file or a directory of C# sources."
+        },
+        {
+          "flag": "--file",
+          "value": "<path>",
+          "description": "A standalone .cs file; may be repeated."
+        },
+        {
+          "flag": "--stdin",
+          "value": null,
+          "description": "Read C# source from standard input."
+        },
+        {
+          "flag": "--format",
+          "value": "json|elm",
+          "description": "Output format; agents use json."
+        },
+        {
+          "flag": "--limit",
+          "value": "<n>",
+          "description": "Most items per JSON page (default 50, max 1000)."
+        },
+        {
+          "flag": "--cursor",
+          "value": "<c>",
+          "description": "Continue from page.nextCursor of the previous result."
+        }
+      ]
+    },
+    {
+      "name": "clauses",
+      "summary": "Map spec clause IDs to the contracts, types and [Clause] records that carry them (R1), and report gaps. Contracts marked `Spec.Technical` are listed separately as technical.",
+      "outputSchema": "verifiable-query/clauses@1",
+      "schemaFile": "schemas/clauses.v1.schema.json",
+      "options": [
+        {
+          "flag": "--project",
+          "value": "<path>",
+          "description": "A .csproj file or a directory of C# sources."
+        },
+        {
+          "flag": "--manifest",
+          "value": "<path>",
+          "description": "The clause manifest (default: verifiable.clauses.json beside the project)."
+        },
+        {
+          "flag": "--out",
+          "value": "<file>",
+          "description": "Where to write a report file."
+        }
+      ]
+    },
+    {
+      "name": "holes",
+      "summary": "List every Spec.Hole: the work list of unwritten bodies (R4). Refuted while any remain.",
+      "outputSchema": "verifiable-query/holes@1",
+      "schemaFile": "schemas/holes.v1.schema.json",
+      "options": [
+        {
+          "flag": "--project",
+          "value": "<path>",
+          "description": "A .csproj file or a directory of C# sources."
+        },
+        {
+          "flag": "--file",
+          "value": "<path>",
+          "description": "A standalone .cs file; may be repeated."
+        },
+        {
+          "flag": "--manifest",
+          "value": "<path>",
+          "description": "The clause manifest (default: verifiable.clauses.json beside the project)."
+        },
+        {
+          "flag": "--out",
+          "value": "<file>",
+          "description": "Where to write a report file."
+        }
+      ]
+    },
+    {
+      "name": "lock",
+      "summary": "Write verifiable.lock.json, or with --check report contracts that changed since it was written (R3).",
+      "outputSchema": "verifiable-query/lock@1",
+      "schemaFile": "schemas/lock.v1.schema.json",
+      "options": [
+        {
+          "flag": "--project",
+          "value": "<path>",
+          "description": "A .csproj file or a directory of C# sources."
+        },
+        {
+          "flag": "--file",
+          "value": "<path>",
+          "description": "A standalone .cs file; may be repeated."
+        },
+        {
+          "flag": "--out",
+          "value": "<file>",
+          "description": "Where to write a report file."
+        },
+        {
+          "flag": "--symbols",
+          "value": "<pattern>",
+          "description": "lock: only members whose documentation ID or display name matches (`*` is a wildcard; repeatable)."
+        },
+        {
+          "flag": "--check",
+          "value": null,
+          "description": "lock: compare the source with the lock and report differences instead of writing."
+        }
+      ]
+    },
+    {
+      "name": "attest",
+      "summary": "Verify with every check forced on, whatever the build's own settings, and write a deterministic attestation; refuted on any suppression, hole, lock change, uncovered clause or unproved obligation.",
+      "outputSchema": "verifiable-query/attest@1",
+      "schemaFile": "schemas/attest.v1.schema.json",
+      "options": [
+        {
+          "flag": "--project",
+          "value": "<path>",
+          "description": "A .csproj file or a directory of C# sources."
+        },
+        {
+          "flag": "--out",
+          "value": "<file>",
+          "description": "Where to write a report file."
+        },
+        {
+          "flag": "--z3",
+          "value": "<path>",
+          "description": "An explicit Z3 executable."
+        },
+        {
+          "flag": "--rlimit",
+          "value": "<n>",
+          "description": "Deterministic per-obligation Z3 resource limit."
+        }
+      ]
+    },
+    {
+      "name": "one-answer",
+      "summary": "Report whether each procedure's contract fixes one answer (R5).",
+      "outputSchema": "verifiable-query/one-answer@1",
+      "schemaFile": "schemas/one-answer.v1.schema.json",
+      "options": [
+        {
+          "flag": "--project",
+          "value": "<path>",
+          "description": "A .csproj file or a directory of C# sources."
+        },
+        {
+          "flag": "--file",
+          "value": "<path>",
+          "description": "A standalone .cs file; may be repeated."
+        },
+        {
+          "flag": "--out",
+          "value": "<file>",
+          "description": "Where to write a report file."
+        },
+        {
+          "flag": "--symbol",
+          "value": "<pattern>",
+          "description": "one-answer: only procedures whose name matches a substring or a `*` glob."
+        },
+        {
+          "flag": "--timeout",
+          "value": "<ms>",
+          "description": "Per-obligation solver wall-clock timeout."
+        },
+        {
+          "flag": "--z3",
+          "value": "<path>",
+          "description": "An explicit Z3 executable."
+        }
+      ]
+    },
+    {
+      "name": "export",
+      "summary": "Every contract, type rule and invariant as JSON expression trees (R2).",
+      "outputSchema": "verifiable-query/export@1",
+      "schemaFile": "schemas/export.v1.schema.json",
+      "options": [
+        {
+          "flag": "--project",
+          "value": "<path>",
+          "description": "A .csproj file or a directory of C# sources."
+        },
+        {
+          "flag": "--file",
+          "value": "<path>",
+          "description": "A standalone .cs file; may be repeated."
+        },
+        {
+          "flag": "--out",
+          "value": "<file>",
+          "description": "Where to write a report file."
+        },
+        {
+          "flag": "--limit",
+          "value": "<n>",
+          "description": "Most items per JSON page (default 50, max 1000)."
+        },
+        {
+          "flag": "--offset",
+          "value": "<n>",
+          "description": "Start the JSON page at this item (an alternative to --cursor)."
+        },
+        {
+          "flag": "--cursor",
+          "value": "<c>",
+          "description": "Continue from page.nextCursor of the previous result."
+        }
+      ]
+    },
+    {
+      "name": "impact",
+      "summary": "Compare two contract exports and list the proofs each change breaks.",
+      "outputSchema": "verifiable-query/impact@1",
+      "schemaFile": "schemas/impact.v1.schema.json",
+      "options": [
+        {
+          "flag": "--old",
+          "value": "<file>",
+          "description": "impact: the export from before the change."
+        },
+        {
+          "flag": "--new",
+          "value": "<file>",
+          "description": "impact: the export from after the change."
+        },
+        {
+          "flag": "--project",
+          "value": "<path>",
+          "description": "A .csproj file or a directory of C# sources."
+        },
+        {
+          "flag": "--file",
+          "value": "<path>",
+          "description": "A standalone .cs file; may be repeated."
+        },
+        {
+          "flag": "--z3",
+          "value": "<path>",
+          "description": "An explicit Z3 executable."
+        },
+        {
+          "flag": "--format",
+          "value": "json|elm",
+          "description": "Output format; agents use json."
+        }
+      ]
+    },
+    {
+      "name": "pack",
+      "summary": "Everything an agent needs to work on one method.",
+      "outputSchema": "verifiable-query/pack@1",
+      "schemaFile": "schemas/pack.v1.schema.json",
+      "options": [
+        {
+          "flag": "--project",
+          "value": "<path>",
+          "description": "A .csproj file or a directory of C# sources."
+        },
+        {
+          "flag": "--file",
+          "value": "<path>",
+          "description": "A standalone .cs file; may be repeated."
+        },
+        {
+          "flag": "--stdin",
+          "value": null,
+          "description": "Read C# source from standard input."
+        },
+        {
+          "flag": "--target",
+          "value": "<symbols>",
+          "description": "Type or Type.Member names, comma-separated (alias --symbol)."
+        },
+        {
+          "flag": "--clause",
+          "value": "<ids>",
+          "description": "Spec clause IDs, comma-separated."
+        },
+        {
+          "flag": "--max-tokens",
+          "value": "<n>",
+          "description": "Trim each pack to about this many tokens."
+        },
+        {
+          "flag": "--format",
+          "value": "json|elm",
+          "description": "Output format; agents use json."
+        },
+        {
+          "flag": "--limit",
+          "value": "<n>",
+          "description": "Most items per JSON page (default 50, max 1000)."
+        },
+        {
+          "flag": "--cursor",
+          "value": "<c>",
+          "description": "Continue from page.nextCursor of the previous result."
+        }
+      ]
+    },
+    {
+      "name": "data",
+      "summary": "Check existing rows against the current rules.",
+      "outputSchema": "verifiable-query/data@1",
+      "schemaFile": "schemas/data.v1.schema.json",
+      "options": [
+        {
+          "flag": "--project",
+          "value": "<path>",
+          "description": "A .csproj file or a directory of C# sources."
+        },
+        {
+          "flag": "--file",
+          "value": "<path>",
+          "description": "A standalone .cs file; may be repeated."
+        },
+        {
+          "flag": "--type",
+          "value": "<name>",
+          "description": "The domain type for check-invariant."
+        },
+        {
+          "flag": "--rows",
+          "value": "<file>",
+          "description": "data: rows as CSV with a header, or a JSON array."
+        },
+        {
+          "flag": "--sql",
+          "value": "<query>",
+          "description": "data: a SQLite query that returns the rows."
+        },
+        {
+          "flag": "--connection",
+          "value": "<cs>",
+          "description": "data: the SQLite connection string."
+        },
+        {
+          "flag": "--format",
+          "value": "json|elm",
+          "description": "Output format; agents use json."
+        }
+      ]
+    },
+    {
+      "name": "fix",
+      "summary": "Run the code fixes and return them as text edits.",
+      "outputSchema": "verifiable-query/fix@1",
+      "schemaFile": "schemas/fix.v1.schema.json",
+      "options": [
+        {
+          "flag": "--project",
+          "value": "<path>",
+          "description": "A .csproj file or a directory of C# sources."
+        },
+        {
+          "flag": "--file",
+          "value": "<path>",
+          "description": "A standalone .cs file; may be repeated."
+        },
+        {
+          "flag": "--stdin",
+          "value": null,
+          "description": "Read C# source from standard input."
+        },
+        {
+          "flag": "--rule",
+          "value": "<id>",
+          "description": "Only this rule."
+        },
+        {
+          "flag": "--target",
+          "value": "<symbols>",
+          "description": "Type or Type.Member names, comma-separated (alias --symbol)."
+        },
+        {
+          "flag": "--apply",
+          "value": null,
+          "description": "Write the fixes to disk."
+        },
+        {
+          "flag": "--format",
+          "value": "json|elm",
+          "description": "Output format; agents use json."
+        },
+        {
+          "flag": "--limit",
+          "value": "<n>",
+          "description": "Most items per JSON page (default 50, max 1000)."
+        },
+        {
+          "flag": "--cursor",
+          "value": "<c>",
+          "description": "Continue from page.nextCursor of the previous result."
+        }
+      ]
+    },
+    {
+      "name": "explain",
+      "summary": "Explain a rule: why it exists, how to fix it, and an example.",
+      "outputSchema": "verifiable-query/explain@1",
+      "schemaFile": "schemas/explain.v1.schema.json",
+      "options": [
+        {
+          "flag": "--format",
+          "value": "json|elm",
+          "description": "Output format; agents use json."
+        }
+      ]
+    },
+    {
+      "name": "describe",
+      "summary": "List every command, its options and its output schema.",
+      "outputSchema": "verifiable-query/describe@1",
+      "schemaFile": "schemas/describe.v1.schema.json",
+      "options": [
+        {
+          "flag": "--format",
+          "value": "json|elm",
+          "description": "Output format; agents use json."
+        }
+      ]
+    },
+    {
+      "name": "tools",
+      "summary": "Show or install the pinned native tools.",
+      "outputSchema": "verifiable-query/tools@1",
+      "schemaFile": "schemas/tools.v1.schema.json",
+      "options": [
+        {
+          "flag": "--to",
+          "value": "<dir>",
+          "description": "tools install: where to install."
+        },
+        {
+          "flag": "--force",
+          "value": null,
+          "description": "tools install: reinstall even if present."
+        },
+        {
+          "flag": "--z3",
+          "value": "<path>",
+          "description": "An explicit Z3 executable."
+        },
+        {
+          "flag": "--format",
+          "value": "json|elm",
+          "description": "Output format; agents use json."
+        }
+      ]
+    },
+    {
+      "name": "mcp",
+      "summary": "Serve the other commands (all but build) as Model Context Protocol tools over stdio (JSON-RPC 2.0); each call returns the same JSON as --format json.",
+      "outputSchema": null,
+      "schemaFile": null,
+      "options": []
+    }
+  ]
+}
+--- stderr
+=== explain VER102
+exit: 0
+--- stdout
+VER102  SMT verification obligation failed
+
+Why: Z3 found concrete inputs that break a contract, an invariant, or a safety check such as overflow. The counterexample shows them.
+
+Fix: Strengthen the preconditions or correct the body so the contract holds on every path.
+
+Before:
+public static int Discount(int price)
+{
+    Spec.Requires(price >= 0 && price <= 1000, "Small prices.");
+    Spec.Ensures<int>(r => r < price, "Always cheaper.");
+    return price - price / 10;
+}
+
+After:
+public static int Discount(int price)
+{
+    Spec.Requires(price >= 0 && price <= 1000, "Small prices.");
+    Spec.Ensures<int>(r => r <= price, "Never dearer.");
+    return price - price / 10;
+}
+--- stderr
+=== explain VER102 --format json
+exit: 0
+--- stdout
+{
+  "schema": "verifiable-query/explain@1",
+  "command": "explain",
+  "status": "proved",
+  "exitCode": 0,
+  "rules": [
+    {
+      "id": "VER102",
+      "title": "SMT verification obligation failed",
+      "category": "Verifiable.SMT",
+      "severity": "error",
+      "why": "Z3 found concrete inputs that break a contract, an invariant, or a safety check such as overflow. The counterexample shows them.",
+      "fix": "Strengthen the preconditions or correct the body so the contract holds on every path.",
+      "example": {
+        "before": "public static int Discount(int price)/n{/n    Spec.Requires(price >= 0 && price <= 1000, /"Small prices./");/n    Spec.Ensures<int>(r => r < price, /"Always cheaper./");/n    return price - price / 10;/n}",
+        "after": "public static int Discount(int price)/n{/n    Spec.Requires(price >= 0 && price <= 1000, /"Small prices./");/n    Spec.Ensures<int>(r => r <= price, /"Never dearer./");/n    return price - price / 10;/n}"
+      },
+      "codeFixes": [
+        "AddOverflowPreconditionCodeFixProvider"
+      ]
+    }
+  ]
+}
+--- stderr
+=== explain NOPE999
+exit: 3
+--- stdout
+--- stderr
+-- UNKNOWN RULE --------------------------------------------------------
+
+There is no rule `NOPE999`.
+
+Fix: Run `verifiable-query explain` to list every rule.
+=== explain NOPE999 --format json
+exit: 3
+--- stdout
+{
+  "schema": "verifiable-query/query@1",
+  "command": "explain",
+  "status": "input_error",
+  "exitCode": 3,
+  "claim": "",
+  "assume": null,
+  "because": null,
+  "target": "NOPE999",
+  "error": {
+    "title": "UNKNOWN RULE",
+    "message": "There is no rule `NOPE999`.",
+    "fix": "Run `verifiable-query explain` to list every rule."
+  },
+  "results": []
+}
+--- stderr
+=== check --bogus
+exit: 3
+--- stdout
+--- stderr
+-- UNKNOWN OPTION ------------------------------------------------------
+
+Unrecognized option `--bogus`.
+
+Fix: Run `verifiable-query --help` to see supported options.
+=== check --bogus --format json
+exit: 3
+--- stdout
+{
+  "schema": "verifiable-query/query@1",
+  "command": "check",
+  "status": "input_error",
+  "exitCode": 3,
+  "claim": "",
+  "assume": null,
+  "because": null,
+  "target": null,
+  "error": {
+    "title": "UNKNOWN OPTION",
+    "message": "Unrecognized option `--bogus`.",
+    "fix": "Run `verifiable-query --help` to see supported options."
+  },
+  "results": []
+}
+--- stderr
+=== check stray
+exit: 3
+--- stdout
+--- stderr
+-- UNKNOWN OPTION ------------------------------------------------------
+
+Unrecognized option `stray`.
+
+Fix: Run `verifiable-query --help` to see supported options.
+=== list --file {calc} --bogus
+exit: 3
+--- stdout
+--- stderr
+-- UNKNOWN OPTION ------------------------------------------------------
+
+Unrecognized option `--bogus`.
+
+Fix: Run `verifiable-query --help` to see supported options.
+=== list --file {calc} --format xml
+exit: 3
+--- stdout
+--- stderr
+-- INVALID OPTION VALUE ------------------------------------------------
+
+`--format` must be `json` or `elm`, not `xml`.
+
+Fix: Agents should pass `--format json`.
+=== list --file {calc} --format
+exit: 0
+--- stdout
+-- VERIFIABLE SYMBOLS --------------------------------------------------
+
+Constrained types (0):
+
+Invariants (1):
+  Counter.NonNegative  (Calc.cs:29)  -- "The count is not negative."
+
+Verifiable methods (3):
+  Calc.Twice(int x) -> int  [req=1, ens=0]  (Calc.cs:6)
+  Calc.Half(int x) -> int  [req=1, ens=0]  (Calc.cs:12)
+  Counter.Make(int count) -> Counter  [req=1, ens=0]  (Calc.cs:21)
+--- stderr
+=== list --file {calc} --format JSON
+exit: 0
+--- stdout
+{
+  "schema": "verifiable-query/list@1",
+  "command": "list",
+  "status": "proved",
+  "exitCode": 0,
+  "constrainedTypes": [],
+  "invariants": [
+    {
+      "type": "Counter",
+      "member": "NonNegative",
+      "description": "The count is not negative.",
+      "file": "Calc.cs",
+      "line": 29
+    }
+  ],
+  "methods": [
+    {
+      "name": "Calc.Twice",
+      "signature": "Calc.Twice(int x)",
+      "returnType": "int",
+      "isInboundPort": false,
+      "requiresCount": 1,
+      "ensuresCount": 0,
+      "file": "Calc.cs",
+      "line": 6
+    },
+    {
+      "name": "Calc.Half",
+      "signature": "Calc.Half(int x)",
+      "returnType": "int",
+      "isInboundPort": false,
+      "requiresCount": 1,
+      "ensuresCount": 0,
+      "file": "Calc.cs",
+      "line": 12
+    },
+    {
+      "name": "Counter.Make",
+      "signature": "Counter.Make(int count)",
+      "returnType": "Counter",
+      "isInboundPort": false,
+      "requiresCount": 1,
+      "ensuresCount": 0,
+      "file": "Calc.cs",
+      "line": 21
+    }
+  ],
+  "page": {
+    "offset": 0,
+    "limit": 50,
+    "returned": 4,
+    "total": 4,
+    "nextCursor": null
+  }
+}
+--- stderr
+=== list --file {calc} --offset abc
+exit: 3
+--- stdout
+--- stderr
+-- INVALID OPTION VALUE ------------------------------------------------
+
+`--offset` must be a whole number from 0, not `abc`.
+
+Fix: Example: --offset 50
+=== list --file {calc} --offset -1
+exit: 3
+--- stdout
+--- stderr
+-- INVALID OPTION VALUE ------------------------------------------------
+
+`--offset` must be a whole number from 0, not `-1`.
+
+Fix: Example: --offset 50
+=== list --file {calc} --offset
+exit: 3
+--- stdout
+--- stderr
+-- INVALID OPTION VALUE ------------------------------------------------
+
+`--offset` must be a whole number from 0, not ``.
+
+Fix: Example: --offset 50
+=== list --file {calc} --offset abc --format json
+exit: 3
+--- stdout
+{
+  "schema": "verifiable-query/query@1",
+  "command": "list",
+  "status": "input_error",
+  "exitCode": 3,
+  "claim": "",
+  "assume": null,
+  "because": null,
+  "target": null,
+  "error": {
+    "title": "INVALID OPTION VALUE",
+    "message": "`--offset` must be a whole number from 0, not `abc`.",
+    "fix": "Example: --offset 50"
+  },
+  "results": []
+}
+--- stderr
+=== list --file {calc} --max-tokens 0
+exit: 3
+--- stdout
+--- stderr
+-- INVALID OPTION VALUE ------------------------------------------------
+
+`--max-tokens` must be a positive whole number, not `0`.
+
+Fix: Example: --max-tokens 4000
+=== list --file {calc} --max-tokens x --format json
+exit: 3
+--- stdout
+{
+  "schema": "verifiable-query/query@1",
+  "command": "list",
+  "status": "input_error",
+  "exitCode": 3,
+  "claim": "",
+  "assume": null,
+  "because": null,
+  "target": null,
+  "error": {
+    "title": "INVALID OPTION VALUE",
+    "message": "`--max-tokens` must be a positive whole number, not `x`.",
+    "fix": "Example: --max-tokens 4000"
+  },
+  "results": []
+}
+--- stderr
+=== list --file {calc} --rlimit -1
+exit: 3
+--- stdout
+--- stderr
+-- INVALID OPTION VALUE ------------------------------------------------
+
+`--rlimit` must be a whole number from 0, not `-1`.
+
+Fix: Example: --rlimit 15000000
+=== list --file {calc} --rlimit x
+exit: 3
+--- stdout
+--- stderr
+-- INVALID OPTION VALUE ------------------------------------------------
+
+`--rlimit` must be a whole number from 0, not `x`.
+
+Fix: Example: --rlimit 15000000
+=== list --file {calc} --limit 0
+exit: 3
+--- stdout
+--- stderr
+-- INVALID OPTION VALUE ------------------------------------------------
+
+`--limit` must be a whole number from 1 to 1000, not `0`.
+
+Fix: Example: --limit 50
+=== list --file {calc} --limit 100000
+exit: 3
+--- stdout
+--- stderr
+-- INVALID OPTION VALUE ------------------------------------------------
+
+`--limit` must be a whole number from 1 to 1000, not `100000`.
+
+Fix: Example: --limit 50
+=== list --file {calc} --limit abc --format json
+exit: 3
+--- stdout
+{
+  "schema": "verifiable-query/query@1",
+  "command": "list",
+  "status": "input_error",
+  "exitCode": 3,
+  "claim": "",
+  "assume": null,
+  "because": null,
+  "target": null,
+  "error": {
+    "title": "INVALID OPTION VALUE",
+    "message": "`--limit` must be a whole number from 1 to 1000, not `abc`.",
+    "fix": "Example: --limit 50"
+  },
+  "results": []
+}
+--- stderr
+=== list --file {calc} --cursor garbage
+exit: 3
+--- stdout
+--- stderr
+-- INVALID OPTION VALUE ------------------------------------------------
+
+`--cursor` value `garbage` was not made by this tool.
+
+Fix: Pass the `page.nextCursor` value from the previous JSON result,
+unchanged.
+=== list --file {calc} --cursor garbage --format json
+exit: 3
+--- stdout
+{
+  "schema": "verifiable-query/query@1",
+  "command": "list",
+  "status": "input_error",
+  "exitCode": 3,
+  "claim": "",
+  "assume": null,
+  "because": null,
+  "target": null,
+  "error": {
+    "title": "INVALID OPTION VALUE",
+    "message": "`--cursor` value `garbage` was not made by this tool.",
+    "fix": "Pass the `page.nextCursor` value from the previous JSON result, unchanged."
+  },
+  "results": []
+}
+--- stderr
+=== list --file {calc} --timeout abc
+exit: 0
+--- stdout
+-- VERIFIABLE SYMBOLS --------------------------------------------------
+
+Constrained types (0):
+
+Invariants (1):
+  Counter.NonNegative  (Calc.cs:29)  -- "The count is not negative."
+
+Verifiable methods (3):
+  Calc.Twice(int x) -> int  [req=1, ens=0]  (Calc.cs:6)
+  Calc.Half(int x) -> int  [req=1, ens=0]  (Calc.cs:12)
+  Counter.Make(int count) -> Counter  [req=1, ens=0]  (Calc.cs:21)
+--- stderr
+=== list --file {calc} --no-warnings -v --color never
+exit: 0
+--- stdout
+-- VERIFIABLE SYMBOLS --------------------------------------------------
+
+Constrained types (0):
+
+Invariants (1):
+  Counter.NonNegative  (Calc.cs:29)  -- "The count is not negative."
+
+Verifiable methods (3):
+  Calc.Twice(int x) -> int  [req=1, ens=0]  (Calc.cs:6)
+  Calc.Half(int x) -> int  [req=1, ens=0]  (Calc.cs:12)
+  Counter.Make(int count) -> Counter  [req=1, ens=0]  (Calc.cs:21)
+--- stderr
+=== list --file {calc} --color always
+exit: 0
+--- stdout
+[36m[1m-- VERIFIABLE SYMBOLS --------------------------------------------------[0m
+
+Constrained types (0):
+
+Invariants (1):
+  Counter.NonNegative  (Calc.cs:29)  -- "The count is not negative."
+
+Verifiable methods (3):
+  Calc.Twice(int x) -> int  [req=1, ens=0]  (Calc.cs:6)
+  Calc.Half(int x) -> int  [req=1, ens=0]  (Calc.cs:12)
+  Counter.Make(int count) -> Counter  [req=1, ens=0]  (Calc.cs:21)
+--- stderr
+=== list --file {calc} --color sometimes
+exit: 0
+--- stdout
+-- VERIFIABLE SYMBOLS --------------------------------------------------
+
+Constrained types (0):
+
+Invariants (1):
+  Counter.NonNegative  (Calc.cs:29)  -- "The count is not negative."
+
+Verifiable methods (3):
+  Calc.Twice(int x) -> int  [req=1, ens=0]  (Calc.cs:6)
+  Calc.Half(int x) -> int  [req=1, ens=0]  (Calc.cs:12)
+  Counter.Make(int count) -> Counter  [req=1, ens=0]  (Calc.cs:21)
+--- stderr
+=== list --file {calc} -f
+exit: 0
+--- stdout
+-- VERIFIABLE SYMBOLS --------------------------------------------------
+
+Constrained types (0):
+
+Invariants (1):
+  Counter.NonNegative  (Calc.cs:29)  -- "The count is not negative."
+
+Verifiable methods (3):
+  Calc.Twice(int x) -> int  [req=1, ens=0]  (Calc.cs:6)
+  Calc.Half(int x) -> int  [req=1, ens=0]  (Calc.cs:12)
+  Counter.Make(int count) -> Counter  [req=1, ens=0]  (Calc.cs:21)
+--- stderr
+=== list --file {calc} --file {calc2}
+exit: 0
+--- stdout
+-- VERIFIABLE SYMBOLS --------------------------------------------------
+
+Constrained types (0):
+
+Invariants (1):
+  Counter.NonNegative  (Calc.cs:29)  -- "The count is not negative."
+
+Verifiable methods (3):
+  Calc.Twice(int x) -> int  [req=1, ens=0]  (Calc.cs:6)
+  Calc.Half(int x) -> int  [req=1, ens=0]  (Calc.cs:12)
+  Counter.Make(int count) -> Counter  [req=1, ens=0]  (Calc.cs:21)
+--- stderr
+=== list --file {calc} --check
+exit: 3
+--- stdout
+--- stderr
+-- UNKNOWN OPTION ------------------------------------------------------
+
+Unrecognized option `--check`.
+
+Fix: Run `verifiable-query --help` to see supported options.
+=== list --file {calc} --symbols x
+exit: 3
+--- stdout
+--- stderr
+-- UNKNOWN OPTION ------------------------------------------------------
+
+Unrecognized option `--symbols`.
+
+Fix: Run `verifiable-query --help` to see supported options.
+=== list --file {calc} --symbol x
+exit: 0
+--- stdout
+-- VERIFIABLE SYMBOLS --------------------------------------------------
+
+Constrained types (0):
+
+Invariants (1):
+  Counter.NonNegative  (Calc.cs:29)  -- "The count is not negative."
+
+Verifiable methods (3):
+  Calc.Twice(int x) -> int  [req=1, ens=0]  (Calc.cs:6)
+  Calc.Half(int x) -> int  [req=1, ens=0]  (Calc.cs:12)
+  Counter.Make(int count) -> Counter  [req=1, ens=0]  (Calc.cs:21)
+--- stderr
+=== list --file {calc} -t x
+exit: 0
+--- stdout
+-- VERIFIABLE SYMBOLS --------------------------------------------------
+
+Constrained types (0):
+
+Invariants (1):
+  Counter.NonNegative  (Calc.cs:29)  -- "The count is not negative."
+
+Verifiable methods (3):
+  Calc.Twice(int x) -> int  [req=1, ens=0]  (Calc.cs:6)
+  Calc.Half(int x) -> int  [req=1, ens=0]  (Calc.cs:12)
+  Counter.Make(int count) -> Counter  [req=1, ens=0]  (Calc.cs:21)
+--- stderr
+=== list --file {calc} --target x --type y --all --assert a --assume b --because c --z3 z --manifest m --out o --clause c --rule r --old o --new n --rows r --sql s --connection c --apply --stats --profile
+exit: 0
+--- stdout
+-- VERIFIABLE SYMBOLS --------------------------------------------------
+
+Constrained types (0):
+
+Invariants (1):
+  Counter.NonNegative  (Calc.cs:29)  -- "The count is not negative."
+
+Verifiable methods (3):
+  Calc.Twice(int x) -> int  [req=1, ens=0]  (Calc.cs:6)
+  Calc.Half(int x) -> int  [req=1, ens=0]  (Calc.cs:12)
+  Counter.Make(int count) -> Counter  [req=1, ens=0]  (Calc.cs:21)
+--- stderr
+=== list --file {missing}
+exit: 3
+--- stdout
+--- stderr
+-- FAILED TO LOAD SOURCES ----------------------------------------------
+
+Source file not found:
+'<DIR>/does-not-exist'.
+
+Fix: Check `--project`, `--file`, or `--stdin` arguments.
+=== list --file {missing} --format json
+exit: 3
+--- stdout
+{
+  "schema": "verifiable-query/query@1",
+  "command": "list",
+  "status": "input_error",
+  "exitCode": 3,
+  "claim": "",
+  "assume": null,
+  "because": null,
+  "target": null,
+  "error": {
+    "title": "FAILED TO LOAD SOURCES",
+    "message": "Source file not found: '<DIR>/does-not-exist'.",
+    "fix": "Check `--project`, `--file`, or `--stdin` arguments."
+  },
+  "results": []
+}
+--- stderr
+=== list --project {missing}
+exit: 3
+--- stdout
+--- stderr
+-- FAILED TO LOAD SOURCES ----------------------------------------------
+
+Project or directory not found:
+'<DIR>/does-not-exist'.
+
+Fix: Check `--project`, `--file`, or `--stdin` arguments.
+=== list --stdin
+exit: 0
+--- stdout
+-- VERIFIABLE SYMBOLS --------------------------------------------------
+
+Constrained types (0):
+
+Invariants (1):
+  Counter.NonNegative  (StdinInput.cs:29)  -- "The count is not negative."
+
+Verifiable methods (3):
+  Calc.Twice(int x) -> int  [req=1, ens=0]  (StdinInput.cs:6)
+  Calc.Half(int x) -> int  [req=1, ens=0]  (StdinInput.cs:12)
+  Counter.Make(int count) -> Counter  [req=1, ens=0]  (StdinInput.cs:21)
+--- stderr
+=== check --stdin --format json
+exit: 0
+--- stdout
+{
+  "schema": "verifiable-query/check@1",
+  "command": "check",
+  "status": "proved",
+  "exitCode": 0,
+  "errors": 0,
+  "warnings": 0,
+  "suppressedNullableWarnings": 0,
+  "diagnostics": [],
+  "page": {
+    "offset": 0,
+    "limit": 50,
+    "returned": 0,
+    "total": 0,
+    "nextCursor": null
+  },
+  "stats": null
+}
+--- stderr
+=== impact --stdin --old {missing}
+exit: 3
+--- stdout
+--- stderr
+-- BAD IMPACT INPUT ----------------------------------------------------
+
+Export file not found:
+`<DIR>/does-not-exist`.
+
+Fix: Example: verifiable-query impact --old before.export.json --project
+App.csproj --format json
+=== check --file {missing}
+exit: 3
+--- stdout
+--- stderr
+-- FAILED TO LOAD SOURCES ----------------------------------------------
+
+Source file not found:
+'<DIR>/does-not-exist'.
+
+Fix: Check `--project`, `--file`, or `--stdin` arguments.
+=== ask --file {missing} --assert true
+exit: 3
+--- stdout
+--- stderr
+-- FAILED TO LOAD SOURCES ----------------------------------------------
+
+Source file not found:
+'<DIR>/does-not-exist'.
+
+Fix: Check `--project`, `--file`, or `--stdin` arguments.
+=== list --file {calc}
+exit: 0
+--- stdout
+-- VERIFIABLE SYMBOLS --------------------------------------------------
+
+Constrained types (0):
+
+Invariants (1):
+  Counter.NonNegative  (Calc.cs:29)  -- "The count is not negative."
+
+Verifiable methods (3):
+  Calc.Twice(int x) -> int  [req=1, ens=0]  (Calc.cs:6)
+  Calc.Half(int x) -> int  [req=1, ens=0]  (Calc.cs:12)
+  Counter.Make(int count) -> Counter  [req=1, ens=0]  (Calc.cs:21)
+--- stderr
+=== list --file {calc} --format json
+exit: 0
+--- stdout
+{
+  "schema": "verifiable-query/list@1",
+  "command": "list",
+  "status": "proved",
+  "exitCode": 0,
+  "constrainedTypes": [],
+  "invariants": [
+    {
+      "type": "Counter",
+      "member": "NonNegative",
+      "description": "The count is not negative.",
+      "file": "Calc.cs",
+      "line": 29
+    }
+  ],
+  "methods": [
+    {
+      "name": "Calc.Twice",
+      "signature": "Calc.Twice(int x)",
+      "returnType": "int",
+      "isInboundPort": false,
+      "requiresCount": 1,
+      "ensuresCount": 0,
+      "file": "Calc.cs",
+      "line": 6
+    },
+    {
+      "name": "Calc.Half",
+      "signature": "Calc.Half(int x)",
+      "returnType": "int",
+      "isInboundPort": false,
+      "requiresCount": 1,
+      "ensuresCount": 0,
+      "file": "Calc.cs",
+      "line": 12
+    },
+    {
+      "name": "Counter.Make",
+      "signature": "Counter.Make(int count)",
+      "returnType": "Counter",
+      "isInboundPort": false,
+      "requiresCount": 1,
+      "ensuresCount": 0,
+      "file": "Calc.cs",
+      "line": 21
+    }
+  ],
+  "page": {
+    "offset": 0,
+    "limit": 50,
+    "returned": 4,
+    "total": 4,
+    "nextCursor": null
+  }
+}
+--- stderr
+=== list --file {calc} --format json --limit 2
+exit: 0
+--- stdout
+{
+  "schema": "verifiable-query/list@1",
+  "command": "list",
+  "status": "proved",
+  "exitCode": 0,
+  "constrainedTypes": [],
+  "invariants": [
+    {
+      "type": "Counter",
+      "member": "NonNegative",
+      "description": "The count is not negative.",
+      "file": "Calc.cs",
+      "line": 29
+    }
+  ],
+  "methods": [
+    {
+      "name": "Calc.Twice",
+      "signature": "Calc.Twice(int x)",
+      "returnType": "int",
+      "isInboundPort": false,
+      "requiresCount": 1,
+      "ensuresCount": 0,
+      "file": "Calc.cs",
+      "line": 6
+    }
+  ],
+  "page": {
+    "offset": 0,
+    "limit": 2,
+    "returned": 2,
+    "total": 4,
+    "nextCursor": "o2"
+  }
+}
+--- stderr
+=== list --file {calc} --format json --offset 1 --limit 2
+exit: 0
+--- stdout
+{
+  "schema": "verifiable-query/list@1",
+  "command": "list",
+  "status": "proved",
+  "exitCode": 0,
+  "constrainedTypes": [],
+  "invariants": [],
+  "methods": [
+    {
+      "name": "Calc.Twice",
+      "signature": "Calc.Twice(int x)",
+      "returnType": "int",
+      "isInboundPort": false,
+      "requiresCount": 1,
+      "ensuresCount": 0,
+      "file": "Calc.cs",
+      "line": 6
+    },
+    {
+      "name": "Calc.Half",
+      "signature": "Calc.Half(int x)",
+      "returnType": "int",
+      "isInboundPort": false,
+      "requiresCount": 1,
+      "ensuresCount": 0,
+      "file": "Calc.cs",
+      "line": 12
+    }
+  ],
+  "page": {
+    "offset": 1,
+    "limit": 2,
+    "returned": 2,
+    "total": 4,
+    "nextCursor": "o3"
+  }
+}
+--- stderr
+=== list --file {calc} -p {dir}
+exit: 0
+--- stdout
+-- VERIFIABLE SYMBOLS --------------------------------------------------
+
+Constrained types (0):
+
+Invariants (1):
+  Counter.NonNegative  (Calc.cs:29)  -- "The count is not negative."
+
+Verifiable methods (3):
+  Calc.Twice(int x) -> int  [req=1, ens=0]  (Calc.cs:6)
+  Calc.Half(int x) -> int  [req=1, ens=0]  (Calc.cs:12)
+  Counter.Make(int count) -> Counter  [req=1, ens=0]  (Calc.cs:21)
+--- stderr
+=== list --project {dir}
+exit: 0
+--- stdout
+-- VERIFIABLE SYMBOLS --------------------------------------------------
+
+Constrained types (0):
+
+Invariants (1):
+  Counter.NonNegative  (Calc.cs:29)  -- "The count is not negative."
+
+Verifiable methods (3):
+  Calc.Twice(int x) -> int  [req=1, ens=0]  (Calc.cs:6)
+  Calc.Half(int x) -> int  [req=1, ens=0]  (Calc.cs:12)
+  Counter.Make(int count) -> Counter  [req=1, ens=0]  (Calc.cs:21)
+--- stderr
+=== list --file {broken}
+exit: 3
+--- stdout
+--- stderr
+-- TYPE MISMATCH --------------------------------------------- Broken.cs
+
+This expression has type `string`, but the surrounding context expects `int`.
+
+  |
+1 | public static class Broken { public static int F() => "text"; }
+  |                                                       ^^^^^^
+
+Fix: Parse the `string` into `int` at an `[InboundPort]` boundary (or with
+`int.TryParse(...)`).
+=== list --file {broken} --format json
+exit: 3
+--- stdout
+{
+  "schema": "verifiable-query/query@1",
+  "command": "list",
+  "status": "input_error",
+  "exitCode": 3,
+  "claim": "",
+  "assume": null,
+  "because": null,
+  "target": null,
+  "error": {
+    "title": "TYPE MISMATCH",
+    "message": "This expression has type `string`, but the surrounding context expects `int`.",
+    "fix": "Parse the `string` into `int` at an `[InboundPort]` boundary (or with `int.TryParse(...)`)."
+  },
+  "results": []
+}
+--- stderr
+=== check --file {calc}
+exit: 0
+--- stdout
+-- CHECK PASSED --------------------------------------------------------
+
+All C# compilation, Gatekeeper, Linear Obligation, and Z3 SMT proof checks passed with 0 errors.
+--- stderr
+=== check --file {calc} --format json
+exit: 0
+--- stdout
+{
+  "schema": "verifiable-query/check@1",
+  "command": "check",
+  "status": "proved",
+  "exitCode": 0,
+  "errors": 0,
+  "warnings": 0,
+  "suppressedNullableWarnings": 0,
+  "diagnostics": [],
+  "page": {
+    "offset": 0,
+    "limit": 50,
+    "returned": 0,
+    "total": 0,
+    "nextCursor": null
+  },
+  "stats": null
+}
+--- stderr
+=== check --file {calc} --target Calc.Twice
+exit: 0
+--- stdout
+-- CHECK PASSED --------------------------------------------------------
+
+All C# compilation, Gatekeeper, Linear Obligation, and Z3 SMT proof checks passed with 0 errors.
+--- stderr
+=== check --file {calc} --target Calc.Twice;Calc.Half --format json
+exit: 0
+--- stdout
+{
+  "schema": "verifiable-query/check@1",
+  "command": "check",
+  "status": "proved",
+  "exitCode": 0,
+  "errors": 0,
+  "warnings": 0,
+  "suppressedNullableWarnings": 0,
+  "diagnostics": [],
+  "page": {
+    "offset": 0,
+    "limit": 50,
+    "returned": 0,
+    "total": 0,
+    "nextCursor": null
+  },
+  "stats": null
+}
+--- stderr
+=== check --file {calc} --target Calc.Nope
+exit: 3
+--- stdout
+--- stderr
+-- UNKNOWN SYMBOL ------------------------------------------------------
+
+`--target Calc.Nope` names no type or member in these sources.
+
+Fix: Run `verifiable-query list` to see the names you can check.
+=== check --file {calc} --target Calc.Nope --format json
+exit: 3
+--- stdout
+{
+  "schema": "verifiable-query/query@1",
+  "command": "check",
+  "status": "input_error",
+  "exitCode": 3,
+  "claim": "",
+  "assume": null,
+  "because": null,
+  "target": "Calc.Nope",
+  "error": {
+    "title": "UNKNOWN SYMBOL",
+    "message": "`--target Calc.Nope` names no type or member in these sources.",
+    "fix": "Run `verifiable-query list` to see the names you can check."
+  },
+  "results": []
+}
+--- stderr
+=== check --file {calc} --target Nope
+exit: 3
+--- stdout
+--- stderr
+-- UNKNOWN SYMBOL ------------------------------------------------------
+
+`--target Nope` names no type or member in these sources.
+
+Fix: Run `verifiable-query list` to see the names you can check.
+=== check --file {calc} --clause C9
+exit: 0
+--- stdout
+-- CHECK PASSED --------------------------------------------------------
+
+All C# compilation, Gatekeeper, Linear Obligation, and Z3 SMT proof checks passed with 0 errors.
+--- stderr
+=== check --file {calc} --clause C404
+exit: 3
+--- stdout
+--- stderr
+-- UNKNOWN CLAUSE ------------------------------------------------------
+
+No contract, type alias or invariant carries clause `C404`.
+
+Fix: Run `verifiable-query clauses <project>` to see which clauses the code
+carries.
+=== check --file {calc} --clause C404 --format json
+exit: 3
+--- stdout
+{
+  "schema": "verifiable-query/query@1",
+  "command": "check",
+  "status": "input_error",
+  "exitCode": 3,
+  "claim": "",
+  "assume": null,
+  "because": null,
+  "target": "C404",
+  "error": {
+    "title": "UNKNOWN CLAUSE",
+    "message": "No contract, type alias or invariant carries clause `C404`.",
+    "fix": "Run `verifiable-query clauses <project>` to see which clauses the code carries."
+  },
+  "results": []
+}
+--- stderr
+=== check --file {calc} --no-warnings --format json
+exit: 0
+--- stdout
+{
+  "schema": "verifiable-query/check@1",
+  "command": "check",
+  "status": "proved",
+  "exitCode": 0,
+  "errors": 0,
+  "warnings": 0,
+  "suppressedNullableWarnings": 0,
+  "diagnostics": [],
+  "page": {
+    "offset": 0,
+    "limit": 50,
+    "returned": 0,
+    "total": 0,
+    "nextCursor": null
+  },
+  "stats": null
+}
+--- stderr
+=== check --file {calc} --timeout 3000 --rlimit 1000000 --format json
+exit: 0
+--- stdout
+{
+  "schema": "verifiable-query/check@1",
+  "command": "check",
+  "status": "proved",
+  "exitCode": 0,
+  "errors": 0,
+  "warnings": 0,
+  "suppressedNullableWarnings": 0,
+  "diagnostics": [],
+  "page": {
+    "offset": 0,
+    "limit": 50,
+    "returned": 0,
+    "total": 0,
+    "nextCursor": null
+  },
+  "stats": null
+}
+--- stderr
+=== check --file {calc} --profile --format json
+exit: 0
+--- stdout
+{
+  "schema": "verifiable-query/check@1",
+  "command": "check",
+  "status": "proved",
+  "exitCode": 0,
+  "errors": 0,
+  "warnings": 0,
+  "suppressedNullableWarnings": 0,
+  "diagnostics": [],
+  "page": {
+    "offset": 0,
+    "limit": 50,
+    "returned": 0,
+    "total": 0,
+    "nextCursor": null
+  },
+  "stats": null,
+  "profile": [
+    {
+      "symbol": "Calc.Half",
+      "obligation": "DivisionByZero",
+      "contract": "Divisor must be non-zero",
+      "file": "c/Calc.cs",
+      "line": 15,
+      "status": "unsat",
+      "source": "memory",
+      "rlimitCount": 0,
+      "reasonUnknown": null
+    },
+    {
+      "symbol": "Calc.Half",
+      "obligation": "Overflow",
+      "contract": "MinValue / -1 throws OverflowException",
+      "file": "c/Calc.cs",
+      "line": 15,
+      "status": "unsat",
+      "source": "memory",
+      "rlimitCount": 0,
+      "reasonUnknown": null
+    },
+    {
+      "symbol": "Calc.Twice",
+      "obligation": "Overflow",
+      "contract": "Arithmetic overflow check (Multiply)",
+      "file": "c/Calc.cs",
+      "line": 9,
+      "status": "unsat",
+      "source": "memory",
+      "rlimitCount": 0,
+      "reasonUnknown": null
+    },
+    {
+      "symbol": "Counter.Make",
+      "obligation": "TypeInvariant",
+      "contract": "[Invariant] Counter.NonNegative",
+      "file": "c/Calc.cs",
+      "line": 25,
+      "status": "unsat",
+      "source": "memory",
+      "rlimitCount": 0,
+      "reasonUnknown": null
+    }
+  ]
+}
+--- stderr
+=== check --file {broken}
+exit: 3
+--- stdout
+--- stderr
+-- TYPE MISMATCH --------------------------------------------- Broken.cs
+
+This expression has type `string`, but the surrounding context expects `int`.
+
+  |
+1 | public static class Broken { public static int F() => "text"; }
+  |                                                       ^^^^^^
+
+Fix: Parse the `string` into `int` at an `[InboundPort]` boundary (or with
+`int.TryParse(...)`).
+
+Summary: 1 error.
+=== check --file {broken} --format json
+exit: 3
+--- stdout
+{
+  "schema": "verifiable-query/check@1",
+  "command": "check",
+  "status": "input_error",
+  "exitCode": 3,
+  "errors": 1,
+  "warnings": 0,
+  "suppressedNullableWarnings": 0,
+  "diagnostics": [
+    {
+      "rule": "CS0029",
+      "severity": "error",
+      "clause": null,
+      "symbol": null,
+      "file": "b/Broken.cs",
+      "line": 1,
+      "column": 55,
+      "obligation": null,
+      "contract": null,
+      "reason": null,
+      "counterexample": null,
+      "fix": "Parse the `string` into `int` at an `[InboundPort]` boundary (or with `int.TryParse(...)`).",
+      "summary": "This expression has type `string`, but the surrounding context expects `int`."
+    }
+  ],
+  "page": {
+    "offset": 0,
+    "limit": 50,
+    "returned": 1,
+    "total": 1,
+    "nextCursor": null
+  },
+  "stats": null
+}
+--- stderr
+=== check --file {calc} --sarif {nosarif}
+exit: 3
+--- stdout
+--- stderr
+-- SARIF FILE NOT FOUND ------------------------------------------------
+
+SARIF file not found:
+`<DIR>/absent.file`.
+
+Fix: Generate one with
+`dotnet build MyProject.csproj -p:ErrorLog=build.sarif,version=2.1`.
+=== check --file {calc} --sarif {nosarif} --format json
+exit: 3
+--- stdout
+{
+  "schema": "verifiable-query/query@1",
+  "command": "check",
+  "status": "input_error",
+  "exitCode": 3,
+  "claim": "",
+  "assume": null,
+  "because": null,
+  "target": null,
+  "error": {
+    "title": "SARIF FILE NOT FOUND",
+    "message": "SARIF file not found: `<DIR>/absent.file`.",
+    "fix": "Generate one with `dotnet build MyProject.csproj -p:ErrorLog=build.sarif,version=2.1`."
+  },
+  "results": []
+}
+--- stderr
+=== check --sarif {sarif}
+exit: 0
+--- stdout
+-- CHECK PASSED --------------------------------------------------------
+
+All C# compilation, Gatekeeper, Linear Obligation, and Z3 SMT proof checks passed with 0 errors.
+--- stderr
+=== check --sarif {sarif} --format json
+exit: 0
+--- stdout
+{
+  "schema": "verifiable-query/check@1",
+  "command": "sarif",
+  "status": "proved",
+  "exitCode": 0,
+  "errors": 0,
+  "warnings": 0,
+  "suppressedNullableWarnings": 0,
+  "diagnostics": [],
+  "page": {
+    "offset": 0,
+    "limit": 50,
+    "returned": 0,
+    "total": 0,
+    "nextCursor": null
+  },
+  "stats": null
+}
+--- stderr
+=== check --sarif {sarif} --file {calc} --format json
+exit: 0
+--- stdout
+{
+  "schema": "verifiable-query/check@1",
+  "command": "sarif",
+  "status": "proved",
+  "exitCode": 0,
+  "errors": 0,
+  "warnings": 0,
+  "suppressedNullableWarnings": 0,
+  "diagnostics": [],
+  "page": {
+    "offset": 0,
+    "limit": 50,
+    "returned": 0,
+    "total": 0,
+    "nextCursor": null
+  },
+  "stats": null
+}
+--- stderr
+=== check --sarif {sarif} --project {dir}
+exit: 0
+--- stdout
+-- CHECK PASSED --------------------------------------------------------
+
+All C# compilation, Gatekeeper, Linear Obligation, and Z3 SMT proof checks passed with 0 errors.
+--- stderr
+=== check --sarif {sarif} --stdin
+exit: 0
+--- stdout
+-- CHECK PASSED --------------------------------------------------------
+
+All C# compilation, Gatekeeper, Linear Obligation, and Z3 SMT proof checks passed with 0 errors.
+--- stderr
+=== check --sarif
+exit: 3
+--- stdout
+--- stderr
+-- FAILED TO LOAD SOURCES ----------------------------------------------
+
+No C# source files were provided. Pass `--project <path.csproj>`,
+`--file <file.cs>`, or `--stdin`.
+
+Fix: Check `--project`, `--file`, or `--stdin` arguments.
+=== ask --file {calc}
+exit: 3
+--- stdout
+--- stderr
+-- MISSING QUERY CLAIM -------------------------------------------------
+
+`ask` requires `--assert <expr>` (or `--expr <expr>`).
+
+Fix: Example: verifiable-query ask --project App.csproj --target
+LedgerEngine.PostTransfer --assert "result.State.TotalDebits ==
+result.State.TotalCredits"
+=== ask --file {calc} --format json
+exit: 3
+--- stdout
+{
+  "schema": "verifiable-query/query@1",
+  "command": "ask",
+  "status": "input_error",
+  "exitCode": 3,
+  "claim": "",
+  "assume": null,
+  "because": null,
+  "target": null,
+  "error": {
+    "title": "MISSING QUERY CLAIM",
+    "message": "`ask` requires `--assert <expr>` (or `--expr <expr>`).",
+    "fix": "Example: verifiable-query ask --project App.csproj --target LedgerEngine.PostTransfer --assert /"result.State.TotalDebits == result.State.TotalCredits/""
+  },
+  "results": []
+}
+--- stderr
+=== ask --file {calc} --target Calc.Twice --assert result>=0
+exit: 0
+--- stdout
+-- QUERY HOLDS ------------------------------------------------- Calc.cs
+
+Proved for all reachable execution paths (1 checked) in `Calc.Twice`.
+
+  |
+6 |     public static int Twice(int x)
+  |                       ^^^^^
+
+Claim:
+    result>=0
+
+Why it holds (from Z3 proof core):
+    1. [Requires] Spec.Requires(x > 0 && x < 1000, "Small and positive.")  (Calc.cs:8)
+       Spirit: "Small and positive."
+--- stderr
+=== ask --file {calc} --target Calc.Twice --expr result>=0 --format json
+exit: 0
+--- stdout
+{
+  "schema": "verifiable-query/query@1",
+  "command": "ask",
+  "status": "proved",
+  "exitCode": 0,
+  "claim": "result>=0",
+  "assume": null,
+  "because": null,
+  "target": null,
+  "error": null,
+  "results": [
+    {
+      "method": "Calc.Twice",
+      "returnType": "int",
+      "status": "proved",
+      "vacuous": false,
+      "pathsChecked": 1,
+      "file": "c/Calc.cs",
+      "line": 6,
+      "smtHash": "85645b9a4e2a",
+      "reasons": [
+        {
+          "kind": "Requires",
+          "label": "Spec.Requires(x > 0 && x < 1000, /"Small and positive./")",
+          "spirit": "Small and positive.",
+          "file": "Calc.cs",
+          "line": 8
+        }
+      ],
+      "counterexamples": [],
+      "error": null,
+      "fix": null
+    }
+  ]
+}
+--- stderr
+=== ask --file {calc} --target Calc.Half --assert result>0 --assume x>0 --because Positive
+exit: 1
+--- stdout
+-- QUERY REFUTED ----------------------------------------------- Calc.cs
+
+Z3 found inputs where your claim is false in `Calc.Half`.
+
+   |
+15 |         return x / 2;
+   |                ^^^^^
+
+Why this question matters:
+    Positive
+
+Claim:
+    result>0
+
+Assumed:
+    x>0
+
+Counterexample (reaching Calc.cs:15):
+    x = 1
+    result = 0
+
+Why the check failed for `result>0`:
+    Left  (result):  0
+    Right (0): 0
+    Expected `0 > 0`, which is false.
+
+Fix: Strengthen `Spec.Requires(...)` / `--assume`, enforce a `[TypeAlias<T>]`
+/ `[Invariant]`, or fix the implementation. Boundary hit: both sides evaluate
+to `0` on a strict `>` check. Check whether `>=` or a stricter precondition is
+intended.
+--- stderr
+=== ask --file {calc} --target Calc.Half --assert result>0 --format json
+exit: 1
+--- stdout
+{
+  "schema": "verifiable-query/query@1",
+  "command": "ask",
+  "status": "refuted",
+  "exitCode": 1,
+  "claim": "result>0",
+  "assume": null,
+  "because": null,
+  "target": null,
+  "error": null,
+  "results": [
+    {
+      "method": "Calc.Half",
+      "returnType": "int",
+      "status": "refuted",
+      "vacuous": false,
+      "pathsChecked": 1,
+      "file": "c/Calc.cs",
+      "line": 12,
+      "smtHash": "00c83eaefc11",
+      "reasons": [],
+      "counterexamples": [
+        {
+          "file": "Calc.cs",
+          "line": 15,
+          "values": {
+            "result": "0",
+            "x": "1"
+          }
+        }
+      ],
+      "error": null,
+      "fix": "Strengthen `Spec.Requires(...)` / `--assume`, enforce a `[TypeAlias<T>]` / `[Invariant]`, or fix the implementation. Boundary hit: both sides evaluate to `0` on a strict `>` check. Check whether `>=` or a stricter precondition is intended."
+    }
+  ]
+}
+--- stderr
+=== ask --file {calc} --target Calc.Nope --assert result>0
+exit: 3
+--- stdout
+--- stderr
+-- TARGET NOT FOUND ----------------------------------------------------
+
+No `[Verifiable]` method or class named `Calc.Nope` was found.
+
+Fix: Available methods include: Calc.Twice, Calc.Half, Counter.Make. Run
+`verifiable-query list` to see all targets.
+=== ask --file {broken} --assert true
+exit: 3
+--- stdout
+--- stderr
+-- TYPE MISMATCH --------------------------------------------- Broken.cs
+
+This expression has type `string`, but the surrounding context expects `int`.
+
+  |
+1 | public static class Broken { public static int F() => "text"; }
+  |                                                       ^^^^^^
+
+Fix: Parse the `string` into `int` at an `[InboundPort]` boundary (or with
+`int.TryParse(...)`).
+=== check-invariant --file {calc}
+exit: 3
+--- stdout
+--- stderr
+-- MISSING REQUIRED ARGUMENTS ------------------------------------------
+
+`check-invariant` requires `--type <TypeName>` and `--expr <lambda>`.
+
+Fix: Example: verifiable-query check-invariant --project App.csproj --type
+LedgerState --expr "s => s.TotalDebits == s.TotalCredits"
+=== check-invariant --file {calc} --type Counter --format json
+exit: 3
+--- stdout
+{
+  "schema": "verifiable-query/query@1",
+  "command": "check-invariant",
+  "status": "input_error",
+  "exitCode": 3,
+  "claim": "",
+  "assume": null,
+  "because": null,
+  "target": "Counter",
+  "error": {
+    "title": "MISSING REQUIRED ARGUMENTS",
+    "message": "`check-invariant` requires `--type <TypeName>` and `--expr <lambda>`.",
+    "fix": "Example: verifiable-query check-invariant --project App.csproj --type LedgerState --expr /"s => s.TotalDebits == s.TotalCredits/""
+  },
+  "results": []
+}
+--- stderr
+=== check-invariant --file {calc} --expr c=>c.Count>=0 --format json
+exit: 3
+--- stdout
+{
+  "schema": "verifiable-query/query@1",
+  "command": "check-invariant",
+  "status": "input_error",
+  "exitCode": 3,
+  "claim": "c=>c.Count>=0",
+  "assume": null,
+  "because": null,
+  "target": null,
+  "error": {
+    "title": "MISSING REQUIRED ARGUMENTS",
+    "message": "`check-invariant` requires `--type <TypeName>` and `--expr <lambda>`.",
+    "fix": "Example: verifiable-query check-invariant --project App.csproj --type LedgerState --expr /"s => s.TotalDebits == s.TotalCredits/""
+  },
+  "results": []
+}
+--- stderr
+=== check-invariant --file {calc} --type Counter --expr c=>c.Count>=0
+exit: 0
+--- stdout
+-- QUERY HOLDS ------------------------------------------------- Calc.cs
+
+Proved for all reachable execution paths (1 checked) in `Counter.Make`.
+
+   |
+22 |     public static Counter Make(int count)
+   |                           ^^^^
+
+Claim:
+    result => ((result).Count>=0)
+
+Why it holds (from Z3 proof core):
+    1. [Requires] Spec.Requires(count >= 0, "Not negative.")  (Calc.cs:24)
+       Spirit: "Not negative."
+--- stderr
+=== check-invariant --file {calc} --type Counter --expr c=>c.Count>=0 --format json
+exit: 0
+--- stdout
+{
+  "schema": "verifiable-query/query@1",
+  "command": "check-invariant",
+  "status": "proved",
+  "exitCode": 0,
+  "claim": "c=>c.Count>=0",
+  "assume": null,
+  "because": null,
+  "target": "Counter",
+  "error": null,
+  "results": [
+    {
+      "method": "Counter.Make",
+      "returnType": "Counter",
+      "status": "proved",
+      "vacuous": false,
+      "pathsChecked": 1,
+      "file": "c/Calc.cs",
+      "line": 22,
+      "smtHash": "7b724916019d",
+      "reasons": [
+        {
+          "kind": "Requires",
+          "label": "Spec.Requires(count >= 0, /"Not negative./")",
+          "spirit": "Not negative.",
+          "file": "Calc.cs",
+          "line": 24
+        }
+      ],
+      "counterexamples": [],
+      "error": null,
+      "fix": null
+    }
+  ]
+}
+--- stderr
+=== check-invariant --file {calc} --type Counter --expr c=>c.Count>0 --assume count>=0 --because why --format json
+exit: 1
+--- stdout
+{
+  "schema": "verifiable-query/query@1",
+  "command": "check-invariant",
+  "status": "refuted",
+  "exitCode": 1,
+  "claim": "c=>c.Count>0",
+  "assume": "count>=0",
+  "because": "why",
+  "target": "Counter",
+  "error": null,
+  "results": [
+    {
+      "method": "Counter.Make",
+      "returnType": "Counter",
+      "status": "refuted",
+      "vacuous": false,
+      "pathsChecked": 1,
+      "file": "c/Calc.cs",
+      "line": 22,
+      "smtHash": "a3e26fd2b62c",
+      "reasons": [],
+      "counterexamples": [
+        {
+          "file": "Calc.cs",
+          "line": 25,
+          "values": {
+            "count": "0",
+            "result": "Counter_1(0)"
+          }
+        }
+      ],
+      "error": null,
+      "fix": "Strengthen `Spec.Requires(...)` / `--assume`, enforce a `[TypeAlias<T>]` / `[Invariant]`, or fix the implementation. Boundary hit: both sides evaluate to `0` on a strict `>` check. Check whether `>=` or a stricter precondition is intended."
+    }
+  ]
+}
+--- stderr
+=== check-invariant --file {calc} --type Nope --expr c=>true
+exit: 3
+--- stdout
+--- stderr
+-- TYPE NOT FOUND ------------------------------------------------------
+
+Type `Nope` was not found in the supplied sources.
+
+Fix: Check the type name with `verifiable-query list`.
+=== pack --file {calc}
+exit: 3
+--- stdout
+--- stderr
+-- NOTHING TO PACK -----------------------------------------------------
+
+`pack` needs `--target <Type.Member>` or `--clause <id>`, naming at least one
+method.
+
+Fix: Run `verifiable-query list` to see what exists.
+=== pack --file {calc} --format json
+exit: 3
+--- stdout
+{
+  "schema": "verifiable-query/query@1",
+  "command": "pack",
+  "status": "input_error",
+  "exitCode": 3,
+  "claim": "",
+  "assume": null,
+  "because": null,
+  "target": null,
+  "error": {
+    "title": "NOTHING TO PACK",
+    "message": "`pack` needs `--target <Type.Member>` or `--clause <id>`, naming at least one method.",
+    "fix": "Run `verifiable-query list` to see what exists."
+  },
+  "results": []
+}
+--- stderr
+=== pack --file {calc} --target Calc.Twice
+exit: 0
+--- stdout
+{"schema":"verifiable-query/pack@1","command":"pack","status":"proved","exitCode":0,"maxTokens":null,"packs":[{"symbol":"Calc.Twice","signature":"public static int Twice(int x)","file":"c/Calc.cs","line":6,"contracts":["Spec.Requires(x > 0 && x < 1000, /"Small and positive./")"],"clauses":[],"types":[{"name":"Calc","kind":"class","depth":0,"file":"c/Calc.cs","line":3,"source":"[Verifiable]/npublic static class Calc/n{/n}","rules":[]}],"helpers":[{"symbol":"Calc.Half","signature":"public static int Half(int x)","rank":1,"file":"c/Calc.cs","line":12,"contracts":["Spec.Requires(x > 0, /"Positive./")"]},{"symbol":"Counter.Make","signature":"public static Counter Make(int count)","rank":3,"file":"c/Calc.cs","line":21,"contracts":["Spec.Requires(count >= 0, /"Not negative./")"]}],"callers":[],"omitted":[]}],"page":{"offset":0,"limit":50,"returned":1,"total":1,"nextCursor":null}}
+--- stderr
+=== pack --file {calc} --target Calc.Twice,Calc.Half --format json
+exit: 0
+--- stdout
+{
+  "schema": "verifiable-query/pack@1",
+  "command": "pack",
+  "status": "proved",
+  "exitCode": 0,
+  "maxTokens": null,
+  "packs": [
+    {
+      "symbol": "Calc.Half",
+      "signature": "public static int Half(int x)",
+      "file": "c/Calc.cs",
+      "line": 12,
+      "contracts": [
+        "Spec.Requires(x > 0, /"Positive./")"
+      ],
+      "clauses": [],
+      "types": [
+        {
+          "name": "Calc",
+          "kind": "class",
+          "depth": 0,
+          "file": "c/Calc.cs",
+          "line": 3,
+          "source": "[Verifiable]/npublic static class Calc/n{/n}",
+          "rules": []
+        }
+      ],
+      "helpers": [
+        {
+          "symbol": "Calc.Twice",
+          "signature": "public static int Twice(int x)",
+          "rank": 1,
+          "file": "c/Calc.cs",
+          "line": 6,
+          "contracts": [
+            "Spec.Requires(x > 0 && x < 1000, /"Small and positive./")"
+          ]
+        },
+        {
+          "symbol": "Counter.Make",
+          "signature": "public static Counter Make(int count)",
+          "rank": 3,
+          "file": "c/Calc.cs",
+          "line": 21,
+          "contracts": [
+            "Spec.Requires(count >= 0, /"Not negative./")"
+          ]
+        }
+      ],
+      "callers": [],
+      "omitted": []
+    },
+    {
+      "symbol": "Calc.Twice",
+      "signature": "public static int Twice(int x)",
+      "file": "c/Calc.cs",
+      "line": 6,
+      "contracts": [
+        "Spec.Requires(x > 0 && x < 1000, /"Small and positive./")"
+      ],
+      "clauses": [],
+      "types": [
+        {
+          "name": "Calc",
+          "kind": "class",
+          "depth": 0,
+          "file": "c/Calc.cs",
+          "line": 3,
+          "source": "[Verifiable]/npublic static class Calc/n{/n}",
+          "rules": []
+        }
+      ],
+      "helpers": [
+        {
+          "symbol": "Calc.Half",
+          "signature": "public static int Half(int x)",
+          "rank": 1,
+          "file": "c/Calc.cs",
+          "line": 12,
+          "contracts": [
+            "Spec.Requires(x > 0, /"Positive./")"
+          ]
+        },
+        {
+          "symbol": "Counter.Make",
+          "signature": "public static Counter Make(int count)",
+          "rank": 3,
+          "file": "c/Calc.cs",
+          "line": 21,
+          "contracts": [
+            "Spec.Requires(count >= 0, /"Not negative./")"
+          ]
+        }
+      ],
+      "callers": [],
+      "omitted": []
+    }
+  ],
+  "page": {
+    "offset": 0,
+    "limit": 50,
+    "returned": 2,
+    "total": 2,
+    "nextCursor": null
+  }
+}
+--- stderr
+=== pack --file {calc} --target Calc.Half --max-tokens 50 --format json
+exit: 0
+--- stdout
+{
+  "schema": "verifiable-query/pack@1",
+  "command": "pack",
+  "status": "proved",
+  "exitCode": 0,
+  "maxTokens": 50,
+  "packs": [
+    {
+      "symbol": "Calc.Half",
+      "signature": "public static int Half(int x)",
+      "file": "c/Calc.cs",
+      "line": 12,
+      "contracts": [
+        "Spec.Requires(x > 0, /"Positive./")"
+      ],
+      "clauses": [],
+      "types": [
+        {
+          "name": "Calc",
+          "kind": "class",
+          "depth": 0,
+          "file": "c/Calc.cs",
+          "line": 3,
+          "source": "[Verifiable]/npublic static class Calc/n{/n}",
+          "rules": []
+        }
+      ],
+      "helpers": [],
+      "callers": [],
+      "omitted": [
+        {
+          "section": "helpers",
+          "name": "Calc.Twice"
+        },
+        {
+          "section": "helpers",
+          "name": "Counter.Make"
+        }
+      ]
+    }
+  ],
+  "page": {
+    "offset": 0,
+    "limit": 50,
+    "returned": 1,
+    "total": 1,
+    "nextCursor": null
+  }
+}
+--- stderr
+=== pack --file {calc} --target Calc.Twice,Calc.Half --limit 1 --offset 1 --format json
+exit: 0
+--- stdout
+{
+  "schema": "verifiable-query/pack@1",
+  "command": "pack",
+  "status": "proved",
+  "exitCode": 0,
+  "maxTokens": null,
+  "packs": [
+    {
+      "symbol": "Calc.Twice",
+      "signature": "public static int Twice(int x)",
+      "file": "c/Calc.cs",
+      "line": 6,
+      "contracts": [
+        "Spec.Requires(x > 0 && x < 1000, /"Small and positive./")"
+      ],
+      "clauses": [],
+      "types": [
+        {
+          "name": "Calc",
+          "kind": "class",
+          "depth": 0,
+          "file": "c/Calc.cs",
+          "line": 3,
+          "source": "[Verifiable]/npublic static class Calc/n{/n}",
+          "rules": []
+        }
+      ],
+      "helpers": [
+        {
+          "symbol": "Calc.Half",
+          "signature": "public static int Half(int x)",
+          "rank": 1,
+          "file": "c/Calc.cs",
+          "line": 12,
+          "contracts": [
+            "Spec.Requires(x > 0, /"Positive./")"
+          ]
+        },
+        {
+          "symbol": "Counter.Make",
+          "signature": "public static Counter Make(int count)",
+          "rank": 3,
+          "file": "c/Calc.cs",
+          "line": 21,
+          "contracts": [
+            "Spec.Requires(count >= 0, /"Not negative./")"
+          ]
+        }
+      ],
+      "callers": [],
+      "omitted": []
+    }
+  ],
+  "page": {
+    "offset": 1,
+    "limit": 1,
+    "returned": 1,
+    "total": 2,
+    "nextCursor": null
+  }
+}
+--- stderr
+=== pack --file {calc} --target Calc.Nope
+exit: 3
+--- stdout
+--- stderr
+-- NOTHING TO PACK -----------------------------------------------------
+
+`pack` needs `--target <Type.Member>` or `--clause <id>`, naming at least one
+method.
+
+Fix: Run `verifiable-query list` to see what exists.
+=== pack --file {calc} --clause C9
+exit: 3
+--- stdout
+--- stderr
+-- NOTHING TO PACK -----------------------------------------------------
+
+`pack` needs `--target <Type.Member>` or `--clause <id>`, naming at least one
+method.
+
+Fix: Run `verifiable-query list` to see what exists.
+=== pack --file {calc} --clause C404
+exit: 3
+--- stdout
+--- stderr
+-- NOTHING TO PACK -----------------------------------------------------
+
+`pack` needs `--target <Type.Member>` or `--clause <id>`, naming at least one
+method.
+
+Fix: Run `verifiable-query list` to see what exists.
+=== pack --file {calc} --manifest {nosarif} --target Calc.Twice
+exit: 0
+--- stdout
+{"schema":"verifiable-query/pack@1","command":"pack","status":"proved","exitCode":0,"maxTokens":null,"packs":[{"symbol":"Calc.Twice","signature":"public static int Twice(int x)","file":"c/Calc.cs","line":6,"contracts":["Spec.Requires(x > 0 && x < 1000, /"Small and positive./")"],"clauses":[],"types":[{"name":"Calc","kind":"class","depth":0,"file":"c/Calc.cs","line":3,"source":"[Verifiable]/npublic static class Calc/n{/n}","rules":[]}],"helpers":[{"symbol":"Calc.Half","signature":"public static int Half(int x)","rank":1,"file":"c/Calc.cs","line":12,"contracts":["Spec.Requires(x > 0, /"Positive./")"]},{"symbol":"Counter.Make","signature":"public static Counter Make(int count)","rank":3,"file":"c/Calc.cs","line":21,"contracts":["Spec.Requires(count >= 0, /"Not negative./")"]}],"callers":[],"omitted":[]}],"page":{"offset":0,"limit":50,"returned":1,"total":1,"nextCursor":null}}
+--- stderr
+=== fix --file {calc}
+exit: 0
+--- stdout
+Found 0 fixes.
+--- stderr
+=== fix --file {calc} --format json
+exit: 0
+--- stdout
+{
+  "schema": "verifiable-query/fix@1",
+  "command": "fix",
+  "status": "proved",
+  "exitCode": 0,
+  "applied": false,
+  "fixes": [],
+  "page": {
+    "offset": 0,
+    "limit": 50,
+    "returned": 0,
+    "total": 0,
+    "nextCursor": null
+  }
+}
+--- stderr
+=== fix --file {calc} --target Calc.Twice --rule VER001
+exit: 0
+--- stdout
+Found 0 fixes.
+--- stderr
+=== fix --file {calc} --apply
+exit: 0
+--- stdout
+Applied 0 fixes.
+--- stderr
+=== fix --file {calc} --apply --format json --limit 1
+exit: 0
+--- stdout
+{
+  "schema": "verifiable-query/fix@1",
+  "command": "fix",
+  "status": "proved",
+  "exitCode": 0,
+  "applied": true,
+  "fixes": [],
+  "page": {
+    "offset": 0,
+    "limit": 1,
+    "returned": 0,
+    "total": 0,
+    "nextCursor": null
+  }
+}
+--- stderr
+=== fix --file {broken}
+exit: 0
+--- stdout
+Found 0 fixes.
+--- stderr
+=== data --file {domain}
+exit: 3
+--- stdout
+--- stderr
+-- CANNOT CHECK DATA ---------------------------------------------------
+
+`data` needs `--type <TypeName>`: the constrained type or record the rows
+hold.
+
+Fix: Example: verifiable-query data --project App.csproj --type Booking --rows
+bookings.csv --format json
+=== data --file {domain} --type Booking
+exit: 3
+--- stdout
+--- stderr
+-- CANNOT CHECK DATA ---------------------------------------------------
+
+`data` needs `--rows <file.csv|file.json>` or
+`--sql <query> --connection <sqlite connection string>`.
+
+Fix: Example: verifiable-query data --project App.csproj --type Booking --rows
+bookings.csv --format json
+=== data --file {domain} --type Booking --format json
+exit: 3
+--- stdout
+{
+  "schema": "verifiable-query/query@1",
+  "command": "data",
+  "status": "input_error",
+  "exitCode": 3,
+  "claim": "",
+  "assume": null,
+  "because": null,
+  "target": "Booking",
+  "error": {
+    "title": "CANNOT CHECK DATA",
+    "message": "`data` needs `--rows <file.csv|file.json>` or `--sql <query> --connection <sqlite connection string>`.",
+    "fix": "Example: verifiable-query data --project App.csproj --type Booking --rows bookings.csv --format json"
+  },
+  "results": []
+}
+--- stderr
+=== data --file {domain} --type Booking --rows {nosarif}
+exit: 3
+--- stdout
+--- stderr
+-- CANNOT CHECK DATA ---------------------------------------------------
+
+Rows file not found:
+`<DIR>/absent.file`.
+
+Fix: Example: verifiable-query data --project App.csproj --type Booking --rows
+bookings.csv --format json
+=== data --file {domain} --type Booking --rows {rowscsv}
+exit: 1
+--- stdout
+1 of 2 Booking rows fail.
+       1  Nights.IsValid (C1): Stays are 1 to 30 nights.
+--- stderr
+=== data --file {domain} --type Booking --rows {rowscsv} --format json
+exit: 1
+--- stdout
+{
+  "schema": "verifiable-query/data@1",
+  "command": "data",
+  "status": "refuted",
+  "exitCode": 1,
+  "type": "Booking",
+  "rows": 2,
+  "failedRows": 1,
+  "rules": [
+    {
+      "rule": "Nights.IsValid",
+      "kind": "isValid",
+      "clause": "C1",
+      "reason": "Stays are 1 to 30 nights.",
+      "failures": 1,
+      "samples": [
+        {
+          "row": 2,
+          "values": {
+            "End": "2",
+            "Nights": "40",
+            "Start": "5"
+          }
+        }
+      ]
+    }
+  ]
+}
+--- stderr
+=== data --file {domain} --type Booking --rows {rowsjson}
+exit: 1
+--- stdout
+1 of 1 Booking rows fail.
+       1  Nights.IsValid (C1): Stays are 1 to 30 nights.
+--- stderr
+=== data --file {domain} --type Booking --rows {rowscsvgood}
+exit: 0
+--- stdout
+0 of 2 Booking rows fail.
+--- stderr
+=== data --file {domain} --type Booking --rows {rowscsvgood} --format json
+exit: 0
+--- stdout
+{
+  "schema": "verifiable-query/data@1",
+  "command": "data",
+  "status": "proved",
+  "exitCode": 0,
+  "type": "Booking",
+  "rows": 2,
+  "failedRows": 0,
+  "rules": []
+}
+--- stderr
+=== data --file {domain} --type Booking --sql select
+exit: 3
+--- stdout
+--- stderr
+-- CANNOT CHECK DATA ---------------------------------------------------
+
+`--sql` needs `--connection`.
+
+Fix: Example: verifiable-query data --project App.csproj --type Booking --rows
+bookings.csv --format json
+=== data --file {domain} --type Booking --connection Data:Source=:memory:
+exit: 3
+--- stdout
+--- stderr
+-- CANNOT CHECK DATA ---------------------------------------------------
+
+`data` needs `--rows <file.csv|file.json>` or
+`--sql <query> --connection <sqlite connection string>`.
+
+Fix: Example: verifiable-query data --project App.csproj --type Booking --rows
+bookings.csv --format json
+=== data --file {domain} --type Nope --rows {rowscsv}
+exit: 3
+--- stdout
+--- stderr
+-- CANNOT CHECK DATA ---------------------------------------------------
+
+There is no type `Nope` in these sources.
+
+Fix: Example: verifiable-query data --project App.csproj --type Booking --rows
+bookings.csv --format json
+=== data --file {domain} --type Booking --rows {rowscsv} --sql select --connection x
+exit: 1
+--- stdout
+1 of 2 Booking rows fail.
+       1  Nights.IsValid (C1): Stays are 1 to 30 nights.
+--- stderr
+=== data --file {broken} --type Booking --rows {rowscsv}
+exit: 3
+--- stdout
+--- stderr
+-- CANNOT CHECK DATA ---------------------------------------------------
+
+The project could not be compiled to run its rules: CS0029 Cannot implicitly
+convert type 'string' to 'int'
+
+Fix: Example: verifiable-query data --project App.csproj --type Booking --rows
+bookings.csv --format json
+=== build
+exit: 3
+--- stdout
+--- stderr
+-- MISSING BUILD TARGET ------------------------------------------------
+
+`build` requires a `.csproj` or `.sln` path.
+
+Fix: Example: verifiable-query build MyProject.csproj
+=== build --format json
+exit: 3
+--- stdout
+{
+  "schema": "verifiable-query/query@1",
+  "command": "build",
+  "status": "input_error",
+  "exitCode": 3,
+  "claim": "",
+  "assume": null,
+  "because": null,
+  "target": null,
+  "error": {
+    "title": "MISSING BUILD TARGET",
+    "message": "`build` requires a `.csproj` or `.sln` path.",
+    "fix": "Example: verifiable-query build MyProject.csproj"
+  },
+  "results": []
+}
+--- stderr
+=== build --project
+exit: 3
+--- stdout
+--- stderr
+-- MISSING BUILD TARGET ------------------------------------------------
+
+`build` requires a `.csproj` or `.sln` path.
+
+Fix: Example: verifiable-query build MyProject.csproj
+=== build --no-warnings -- -c Release
+exit: 3
+--- stdout
+--- stderr
+-- MISSING BUILD TARGET ------------------------------------------------
+
+`build` requires a `.csproj` or `.sln` path.
+
+Fix: Example: verifiable-query build MyProject.csproj
+=== build -- -c Release
+exit: 3
+--- stdout
+--- stderr
+-- MISSING BUILD TARGET ------------------------------------------------
+
+`build` requires a `.csproj` or `.sln` path.
+
+Fix: Example: verifiable-query build MyProject.csproj
+=== build extra --format json
+exit: 3
+--- stdout
+{
+  "schema": "verifiable-query/query@1",
+  "command": "build",
+  "status": "input_error",
+  "exitCode": 3,
+  "claim": "",
+  "assume": null,
+  "because": null,
+  "target": "extra",
+  "error": {
+    "title": "BUILD FAILED",
+    "message": "MSBUILD : error MSB1009: Project file does not exist./nSwitch: extra",
+    "fix": "Review the build output above and fix the project configuration or compilation error."
+  },
+  "results": []
+}
+--- stderr
+=== clauses {dir}
+exit: 0
+--- stdout
+{
+  "schema": "verifiable-query/clauses@1",
+  "command": "clauses",
+  "status": "proved",
+  "exitCode": 0,
+  "clauses": [
+    {
+      "id": "C9",
+      "text": null,
+      "constructs": []
+    }
+  ],
+  "unknownClauses": [],
+  "uncoveredClauses": [],
+  "unfilledClauses": [],
+  "constructsWithoutClause": [],
+  "technical": [],
+  "unchecked": [
+    {
+      "kind": "invariant",
+      "symbol": "Counter.NonNegative",
+      "because": "The count is not negative.",
+      "file": "Calc.cs",
+      "line": 28
+    }
+  ],
+  "invalidClauses": []
+}
+--- stderr
+=== clauses {dir} --format json
+exit: 0
+--- stdout
+{
+  "schema": "verifiable-query/clauses@1",
+  "command": "clauses",
+  "status": "proved",
+  "exitCode": 0,
+  "clauses": [
+    {
+      "id": "C9",
+      "text": null,
+      "constructs": []
+    }
+  ],
+  "unknownClauses": [],
+  "uncoveredClauses": [],
+  "unfilledClauses": [],
+  "constructsWithoutClause": [],
+  "technical": [],
+  "unchecked": [
+    {
+      "kind": "invariant",
+      "symbol": "Counter.NonNegative",
+      "because": "The count is not negative.",
+      "file": "Calc.cs",
+      "line": 28
+    }
+  ],
+  "invalidClauses": []
+}
+--- stderr
+=== clauses --project {dir} {dir}
+exit: 0
+--- stdout
+{
+  "schema": "verifiable-query/clauses@1",
+  "command": "clauses",
+  "status": "proved",
+  "exitCode": 0,
+  "clauses": [
+    {
+      "id": "C9",
+      "text": null,
+      "constructs": []
+    }
+  ],
+  "unknownClauses": [],
+  "uncoveredClauses": [],
+  "unfilledClauses": [],
+  "constructsWithoutClause": [],
+  "technical": [],
+  "unchecked": [
+    {
+      "kind": "invariant",
+      "symbol": "Counter.NonNegative",
+      "because": "The count is not negative.",
+      "file": "Calc.cs",
+      "line": 28
+    }
+  ],
+  "invalidClauses": []
+}
+--- stderr
+=== clauses {dir} {dir}
+exit: 3
+--- stdout
+--- stderr
+-- UNKNOWN OPTION ------------------------------------------------------
+
+Unrecognized option `<DIR>/c`.
+
+Fix: Run `verifiable-query --help` to see supported options.
+=== clauses --file {calc} --format json
+exit: 0
+--- stdout
+{
+  "schema": "verifiable-query/clauses@1",
+  "command": "clauses",
+  "status": "proved",
+  "exitCode": 0,
+  "clauses": [
+    {
+      "id": "C9",
+      "text": null,
+      "constructs": []
+    }
+  ],
+  "unknownClauses": [],
+  "uncoveredClauses": [],
+  "unfilledClauses": [],
+  "constructsWithoutClause": [],
+  "technical": [],
+  "unchecked": [
+    {
+      "kind": "invariant",
+      "symbol": "Counter.NonNegative",
+      "because": "The count is not negative.",
+      "file": "c/Calc.cs",
+      "line": 28
+    }
+  ],
+  "invalidClauses": []
+}
+--- stderr
+=== clauses {missing} --format json
+exit: 3
+--- stdout
+{
+  "schema": "verifiable-query/query@1",
+  "command": "clauses",
+  "status": "input_error",
+  "exitCode": 3,
+  "claim": "",
+  "assume": null,
+  "because": null,
+  "target": null,
+  "error": {
+    "title": "INPUT ERROR",
+    "message": "Project or directory not found: '<DIR>/does-not-exist'.",
+    "fix": "Check the arguments (run `verifiable-query clauses --help`)."
+  },
+  "results": []
+}
+--- stderr
+=== holes {dir}
+exit: 0
+--- stdout
+{
+  "schema": "verifiable-query/holes@1",
+  "command": "holes",
+  "status": "proved",
+  "exitCode": 0,
+  "count": 0,
+  "holes": []
+}
+--- stderr
+=== holes --file {calc} --format json
+exit: 0
+--- stdout
+{
+  "schema": "verifiable-query/holes@1",
+  "command": "holes",
+  "status": "proved",
+  "exitCode": 0,
+  "count": 0,
+  "holes": []
+}
+--- stderr
+=== export --file {calc} --format json
+exit: 0
+--- stdout
+{
+  "schema": "verifiable-query/export@1",
+  "command": "export",
+  "status": "proved",
+  "exitCode": 0,
+  "file": null,
+  "contracts": [
+    {
+      "symbol": "Calc.Half(int)",
+      "kind": "requires",
+      "clause": null,
+      "reason": "Positive.",
+      "text": "Spec.Requires(x > 0, /"Positive./")",
+      "result": null,
+      "guard": null,
+      "expr": {
+        "op": "gt",
+        "type": "bool",
+        "left": {
+          "op": "param",
+          "type": "int",
+          "name": "x"
+        },
+        "right": {
+          "op": "const",
+          "type": "int",
+          "value": "0"
+        }
+      },
+      "file": "c/Calc.cs",
+      "line": 14
+    },
+    {
+      "symbol": "Calc.Twice(int)",
+      "kind": "requires",
+      "clause": null,
+      "reason": "Small and positive.",
+      "text": "Spec.Requires(x > 0 && x < 1000, /"Small and positive./")",
+      "result": null,
+      "guard": null,
+      "expr": {
+        "op": "and",
+        "type": "bool",
+        "left": {
+          "op": "gt",
+          "type": "bool",
+          "left": {
+            "op": "param",
+            "type": "int",
+            "name": "x"
+          },
+          "right": {
+            "op": "const",
+            "type": "int",
+            "value": "0"
+          }
+        },
+        "right": {
+          "op": "lt",
+          "type": "bool",
+          "left": {
+            "op": "param",
+            "type": "int",
+            "name": "x"
+          },
+          "right": {
+            "op": "const",
+            "type": "int",
+            "value": "1000"
+          }
+        }
+      },
+      "file": "c/Calc.cs",
+      "line": 8
+    },
+    {
+      "symbol": "Counter.Make(int)",
+      "kind": "requires",
+      "clause": null,
+      "reason": "Not negative.",
+      "text": "Spec.Requires(count >= 0, /"Not negative./")",
+      "result": null,
+      "guard": null,
+      "expr": {
+        "op": "ge",
+        "type": "bool",
+        "left": {
+          "op": "param",
+          "type": "int",
+          "name": "count"
+        },
+        "right": {
+          "op": "const",
+          "type": "int",
+          "value": "0"
+        }
+      },
+      "file": "c/Calc.cs",
+      "line": 24
+    },
+    {
+      "symbol": "Counter.NonNegative",
+      "kind": "invariant",
+      "clause": "C9",
+      "reason": "The count is not negative.",
+      "text": "[Invariant(/"The count is not negative./", Clause = /"C9/")] public bool NonNegative => Count >= 0;",
+      "result": null,
+      "guard": null,
+      "expr": {
+        "op": "ge",
+        "type": "bool",
+        "left": {
+          "op": "member",
+          "type": "int",
+          "name": "Count"
+        },
+        "right": {
+          "op": "const",
+          "type": "int",
+          "value": "0"
+        }
+      },
+      "file": "c/Calc.cs",
+      "line": 28
+    }
+  ],
+  "page": {
+    "offset": 0,
+    "limit": 50,
+    "returned": 4,
+    "total": 4,
+    "nextCursor": null
+  }
+}
+--- stderr
+=== export {dir} --format json --limit 1 --offset 1
+exit: 0
+--- stdout
+{
+  "schema": "verifiable-query/export@1",
+  "command": "export",
+  "status": "proved",
+  "exitCode": 0,
+  "file": null,
+  "contracts": [
+    {
+      "symbol": "Calc.Twice(int)",
+      "kind": "requires",
+      "clause": null,
+      "reason": "Small and positive.",
+      "text": "Spec.Requires(x > 0 && x < 1000, /"Small and positive./")",
+      "result": null,
+      "guard": null,
+      "expr": {
+        "op": "and",
+        "type": "bool",
+        "left": {
+          "op": "gt",
+          "type": "bool",
+          "left": {
+            "op": "param",
+            "type": "int",
+            "name": "x"
+          },
+          "right": {
+            "op": "const",
+            "type": "int",
+            "value": "0"
+          }
+        },
+        "right": {
+          "op": "lt",
+          "type": "bool",
+          "left": {
+            "op": "param",
+            "type": "int",
+            "name": "x"
+          },
+          "right": {
+            "op": "const",
+            "type": "int",
+            "value": "1000"
+          }
+        }
+      },
+      "file": "Calc.cs",
+      "line": 8
+    }
+  ],
+  "page": {
+    "offset": 1,
+    "limit": 1,
+    "returned": 1,
+    "total": 4,
+    "nextCursor": "o2"
+  }
+}
+--- stderr
+=== export {missing} --format json
+exit: 3
+--- stdout
+{
+  "schema": "verifiable-query/query@1",
+  "command": "export",
+  "status": "input_error",
+  "exitCode": 3,
+  "claim": "",
+  "assume": null,
+  "because": null,
+  "target": null,
+  "error": {
+    "title": "INPUT ERROR",
+    "message": "Project or directory not found: '<DIR>/does-not-exist'.",
+    "fix": "Check the arguments (run `verifiable-query export --help`)."
+  },
+  "results": []
+}
+--- stderr
+=== lock --file {calc} --check --format json
+exit: 3
+--- stdout
+{
+  "schema": "verifiable-query/query@1",
+  "command": "lock",
+  "status": "input_error",
+  "exitCode": 3,
+  "claim": "",
+  "assume": null,
+  "because": null,
+  "target": null,
+  "error": {
+    "title": "INPUT ERROR",
+    "message": "Contract lock not found: '<DIR>/verifiable.lock.json'.",
+    "fix": "Check the arguments (run `verifiable-query lock --help`)."
+  },
+  "results": []
+}
+--- stderr
+=== lock {dir} --check --symbols Calc.Twice
+exit: 3
+--- stdout
+--- stderr
+Contract lock not found: '<DIR>/c/verifiable.lock.json'.
+=== lock {missing} --format json
+exit: 3
+--- stdout
+{
+  "schema": "verifiable-query/query@1",
+  "command": "lock",
+  "status": "input_error",
+  "exitCode": 3,
+  "claim": "",
+  "assume": null,
+  "because": null,
+  "target": null,
+  "error": {
+    "title": "INPUT ERROR",
+    "message": "Project or directory not found: '<DIR>/does-not-exist'.",
+    "fix": "Check the arguments (run `verifiable-query lock --help`)."
+  },
+  "results": []
+}
+--- stderr
+=== one-answer --file {calc} --symbol Calc.Twice --format json
+exit: 0
+--- stdout
+{
+  "schema": "verifiable-query/one-answer@1",
+  "command": "one-answer",
+  "status": "proved",
+  "exitCode": 0,
+  "procedures": [
+    {
+      "symbol": "Calc.Twice",
+      "status": "noContract",
+      "reason": "The method has no postcondition about its result."
+    }
+  ]
+}
+--- stderr
+=== one-answer --file {calc} --symbol Calc.Nope
+exit: 0
+--- stdout
+{
+  "schema": "verifiable-query/one-answer@1",
+  "command": "one-answer",
+  "status": "proved",
+  "exitCode": 0,
+  "procedures": []
+}
+--- stderr
+=== one-answer {missing}
+exit: 3
+--- stdout
+--- stderr
+Project or directory not found: '<DIR>/does-not-exist'.
+=== attest {missing}
+exit: 3
+--- stdout
+{
+  "schema": "verifiable-query/attest@1",
+  "command": "attest",
+  "status": "input_error",
+  "exitCode": 3,
+  "error": {
+    "message": "Project, solution or directory not found: '<DIR>/does-not-exist'."
+  }
+}
+--- stderr
+Project, solution or directory not found: '<DIR>/does-not-exist'.
+=== impact
+exit: 3
+--- stdout
+--- stderr
+-- BAD IMPACT INPUT ----------------------------------------------------
+
+`impact` needs `--old <export.json>`.
+
+Fix: Example: verifiable-query impact --old before.export.json --project
+App.csproj --format json
+=== impact --old {missing} --new {missing}
+exit: 3
+--- stdout
+--- stderr
+-- BAD IMPACT INPUT ----------------------------------------------------
+
+Export file not found:
+`<DIR>/does-not-exist`.
+
+Fix: Example: verifiable-query impact --old before.export.json --project
+App.csproj --format json
+=== impact --old {missing} --new {missing} --format json
+exit: 3
+--- stdout
+{
+  "schema": "verifiable-query/query@1",
+  "command": "impact",
+  "status": "input_error",
+  "exitCode": 3,
+  "claim": "",
+  "assume": null,
+  "because": null,
+  "target": null,
+  "error": {
+    "title": "BAD IMPACT INPUT",
+    "message": "Export file not found: `<DIR>/does-not-exist`.",
+    "fix": "Example: verifiable-query impact --old before.export.json --project App.csproj --format json"
+  },
+  "results": []
+}
+--- stderr
+=== impact --stdin --format json
+exit: 3
+--- stdout
+{
+  "schema": "verifiable-query/query@1",
+  "command": "impact",
+  "status": "input_error",
+  "exitCode": 3,
+  "claim": "",
+  "assume": null,
+  "because": null,
+  "target": null,
+  "error": {
+    "title": "BAD IMPACT INPUT",
+    "message": "`impact` needs `--old <export.json>`.",
+    "fix": "Example: verifiable-query impact --old before.export.json --project App.csproj --format json"
+  },
+  "results": []
+}
+--- stderr
+=== tools
+exit: 3
+--- stdout
+--- stderr
+-- TOOLS INPUT_ERROR --
+
+`tools` needs `status` or `install`.
+
+Fix: Usage: verifiable-query tools status [name] | tools install [name] [--to <dir>] [--force]
+=== tools bogus
+exit: 3
+--- stdout
+--- stderr
+-- TOOLS INPUT_ERROR --
+
+Unknown `tools` subcommand `bogus`.
+
+Fix: Usage: verifiable-query tools status [name] | tools install [name] [--to <dir>] [--force]
+=== tools status --format json
+exit: 0
+--- stdout
+{
+  "schema": "verifiable-query/tools@1",
+  "command": "tools status",
+  "status": "proved",
+  "exitCode": 0,
+  "platform": "linux-x64",
+  "alreadyInstalled": null,
+  "error": null,
+  "tools": [
+    {
+      "name": "z3",
+      "purpose": "SMT solver that proves contracts at build time and in every verifiable-query command.",
+      "pinnedVersion": "5.3.3",
+      "sha256": "d56f60b06f432f33de5810f7f1a384a339131f361e2d54d08ea83eea14326880",
+      "installed": true,
+      "installedVersion": "5.3.3",
+      "versionMatches": true,
+      "location": "managed",
+      "installCommand": "verifiable-query tools install z3"
+    }
+  ]
+}
+--- stderr
