@@ -50,7 +50,7 @@ public class TupleConversionTests
 
     private static string Show(ImmutableArray<Diagnostic> diags) =>
         string.Join('\n', diags.Where(d => d.Id.StartsWith("VER", StringComparison.Ordinal) || string.Equals(d.Id, "AD0001", StringComparison.Ordinal))
-            .Select(d => string.Create(CultureInfo.InvariantCulture, $"{d.Id} {d.Severity}: {d.GetMessage(CultureInfo.InvariantCulture).Split('\n')[0]}")));
+            .Select(d => $"{d.Id} {d.Severity}: {d.GetMessage(CultureInfo.InvariantCulture).Split('\n')[0]}"));
 
     private static bool IsError(Diagnostic d) => d.Severity == DiagnosticSeverity.Error && !string.Equals(d.Id, "VER104", StringComparison.Ordinal);
 

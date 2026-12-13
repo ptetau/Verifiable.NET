@@ -178,14 +178,11 @@ internal static class ExecutedCalls
     /// (#349): a conversion of a tuple, or of a <c>Nullable</c> of one, converts each element on its own, and C# shows no
     /// operation for an element's conversion, nor for those of a tuple inside it. Each element is converted as C# classifies it,
     /// so an element with a user-defined conversion runs that operator, and a <see langword="checked"/> context may run its
-    /// <c>checked</c> form, which is listed too.
+    /// <see langword="checked"/> form, which is listed too.
     /// </summary>
     public static IEnumerable<IMethodSymbol> ElementConversions(Compilation compilation, ITypeSymbol? from, ITypeSymbol? to)
     {
-        if (from is null || to is null ||
-            Smt.StructuralModel.UnwrapNullable(from) is not INamedTypeSymbol { IsTupleType: true } fromTuple ||
-            Smt.StructuralModel.UnwrapNullable(to) is not INamedTypeSymbol { IsTupleType: true } toTuple ||
-            fromTuple.TupleElements.Length != toTuple.TupleElements.Length)
+        if (TupleOf(from) is not { } fromTuple || TupleOf(to) is not { } toTuple || fromTuple.TupleElements.Length != toTuple.TupleElements.Length)
         {
             yield break;
         }
@@ -202,9 +199,13 @@ internal static class ExecutedCalls
         }
     }
 
+    /// <summary>The tuple type <paramref name="type"/> is, or is a <c>Nullable</c> of; null for any other type.</summary>
+    public static INamedTypeSymbol? TupleOf(ITypeSymbol? type) =>
+        type is not null && Smt.StructuralModel.UnwrapNullable(type) is INamedTypeSymbol { IsTupleType: true } tuple ? tuple : null;
+
     /// <summary>
     /// The user-defined conversions <paramref name="conversion"/> from <paramref name="from"/> to <paramref name="to"/> runs: its
-    /// own operator (and its <c>checked</c> form, which a checked context runs instead), or those of the elements of a tuple.
+    /// own operator (and its <see langword="checked"/> form, which a checked context runs instead), or those of the elements of a tuple.
     /// </summary>
     public static IEnumerable<IMethodSymbol> ConversionMethods(Compilation compilation, Conversion conversion, ITypeSymbol? from, ITypeSymbol? to)
     {

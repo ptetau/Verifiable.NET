@@ -1,3 +1,4 @@
+using System;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Operations;
@@ -27,9 +28,7 @@ internal sealed partial class CfgSsaLowerer
         out SmtTypedTerm result)
     {
         result = default!;
-        if (conv.Conversion.IsUserDefined || conv.Type is not { } target || conv.Operand.Type is not { } source ||
-            UnwrapNullable(source) is not INamedTypeSymbol { IsTupleType: true } ||
-            UnwrapNullable(target) is not INamedTypeSymbol { IsTupleType: true })
+        if (conv.Conversion.IsUserDefined || ExecutedCalls.TupleOf(conv.Operand.Type) is null || ExecutedCalls.TupleOf(conv.Type) is null)
         {
             return false;
         }
@@ -40,7 +39,7 @@ internal sealed partial class CfgSsaLowerer
             return false;
         }
 
-        result = ConvertPart(inner, target, conversion, new ElementConversionSite(conv.Syntax, IsConversionChecked(conv, _compilation)), gamma, emitObligations, inlineDepth);
+        result = ConvertPart(inner, conv.Type!, conversion, new ElementConversionSite(conv.Syntax, IsConversionChecked(conv, _compilation)), gamma, emitObligations, inlineDepth);
         return true;
     }
 
@@ -89,10 +88,8 @@ internal sealed partial class CfgSsaLowerer
     /// <summary>Each element of the tuple <paramref name="value"/> converted to the type of the same element of <paramref name="target"/>.</summary>
     private SmtTypedTerm ConvertTupleElements(SmtTypedTerm value, ITypeSymbol target, ElementConversionSite site, string gamma, bool emitObligations, int inlineDepth)
     {
-        if (value.Type is not INamedTypeSymbol { IsTupleType: true } fromTuple || target is not INamedTypeSymbol { IsTupleType: true } toTuple ||
-            !_types.TryGetComposite(fromTuple, out var fromComposite) || !_types.TryGetComposite(toTuple, out var toComposite) ||
-            fromComposite!.Fields.Count != toComposite!.Fields.Count || fromTuple.TupleElements.Length != fromComposite.Fields.Count ||
-            toTuple.TupleElements.Length != toComposite.Fields.Count)
+        if (TupleWithParts(value.Type) is not var (fromTuple, fromComposite) || TupleWithParts(target) is not var (toTuple, toComposite) ||
+            fromComposite.Fields.Count != toComposite.Fields.Count)
         {
             throw RefusedPart(value.Type, target, site, "is not modelled");
         }
@@ -115,10 +112,17 @@ internal sealed partial class CfgSsaLowerer
         return new SmtTypedTerm($"({toComposite.ConstructorName} {string.Join(" ", elements)})", target);
     }
 
+    /// <summary>The tuple type <paramref name="type"/> and its model, with one field for each element; null when it is not one.</summary>
+    private (INamedTypeSymbol Tuple, SmtCompositeInfo Composite)? TupleWithParts(ITypeSymbol type) =>
+        type is INamedTypeSymbol { IsTupleType: true } tuple && _types.TryGetComposite(tuple, out var composite) &&
+        composite!.Fields.Count == tuple.TupleElements.Length
+            ? (tuple, composite)
+            : null;
+
     /// <summary>
     /// A user-defined conversion of an element: a call of its operator (<see cref="TryLowerUserOperator"/>, which refuses one
     /// that is not <c>[Verifiable]</c> and checks its precondition), or the generator's widening of a <c>[TypeAlias]</c> or
-    /// <c>[Refined]</c> value to its underlying value. In a checked context C# runs the <c>checked</c> form of an explicit
+    /// <c>[Refined]</c> value to its underlying value. In a checked context C# runs the <see langword="checked"/> form of an explicit
     /// operator when the type declares one.
     /// </summary>
     private SmtTypedTerm ConvertPartWithOperator(SmtTypedTerm value, ITypeSymbol target, Conversion conversion, ElementConversionSite site, string gamma,
@@ -150,7 +154,7 @@ internal sealed partial class CfgSsaLowerer
         throw RefusedPart(value.Type, target, site, $"runs the operator '{method.ContainingType?.Name}.{method.Name}', which is not modelled there");
     }
 
-    /// <summary>A value put in a <c>Nullable</c> (<c>int</c> to <c>long?</c>): its own conversion, then the wrapping. A conversion from a <c>Nullable</c> is refused.</summary>
+    /// <summary>A value put in a <c>Nullable</c> (a number widened into a <c>Nullable</c> of a wider type): its own conversion, then the wrapping. A conversion from a <c>Nullable</c> is refused.</summary>
     private SmtTypedTerm WrapPartInNullable(SmtTypedTerm value, ITypeSymbol target, Conversion conversion, ElementConversionSite site, string gamma,
         bool emitObligations, int inlineDepth)
     {
@@ -162,14 +166,14 @@ internal sealed partial class CfgSsaLowerer
 
         var payloadConversion = ((CSharpCompilation)_compilation).ClassifyConversion(value.Type, payloadType);
         var payload = ConvertPart(value, payloadType, payloadConversion, site, gamma, emitObligations, inlineDepth);
-        return new SmtTypedTerm($"(opt-some-{id} {payload.Term})", target);
+        return new SmtTypedTerm(FormattableString.Invariant($"(opt-some-{id} {payload.Term})"), target);
     }
 
     /// <summary>
     /// A number converted as an element: between integer and enum types with C#'s checks (<see cref="TryLowerIntegralOrEnumConversion"/>:
     /// an overflow goal in a checked context, the wrap otherwise), and an integer widened to a floating-point type or to
     /// <see langword="decimal"/>. Any other conversion of a number in a tuple (from <see langword="decimal"/>, <see langword="double"/> or
-    /// <see langword="float"/>, or of <c>nint</c>) is refused.
+    /// <see langword="float"/>, or of <see langword="nint"/>) is refused.
     /// </summary>
     private SmtTypedTerm ConvertNumericPart(SmtTypedTerm value, ITypeSymbol target, Conversion conversion, ElementConversionSite site, string gamma)
     {
