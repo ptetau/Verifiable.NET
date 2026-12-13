@@ -714,27 +714,31 @@ internal sealed partial class CfgSsaLowerer
             case IArrayTypeSymbol targetArray:
                 return PartAsksMore((source as IArrayTypeSymbol)?.ElementType, targetArray.ElementType, depth);
             case INamedTypeSymbol named when AllTypeArguments(named) is { IsEmpty: false } targetArguments:
-                // The type arguments of the types it is nested in are parts too (`Outer<Square>.Inner`, #342).
-                var sourceArguments = source is null ? default : SourceTypeArguments(source, named.OriginalDefinition);
-                var known = !sourceArguments.IsDefault && sourceArguments.Length == targetArguments.Length;
-                var parameters = AllTypeParameters(named.OriginalDefinition);
-                for (var i = 0; i < targetArguments.Length; i++)
-                {
-                    if (i < parameters.Length && parameters[i].Variance == VarianceKind.In)
-                    {
-                        continue;
-                    }
-
-                    if (PartAsksMore(known ? sourceArguments[i] : null, targetArguments[i], depth))
-                    {
-                        return true;
-                    }
-                }
-
-                return false;
+                return TypeArgumentsAskMore(source, named, targetArguments, depth);
             default:
                 return false;
         }
+    }
+
+    /// <summary>
+    /// The type arguments of <paramref name="named"/> in <see cref="PartsAskMore"/>, with those of the types it is nested
+    /// in, which are parts too (<c>Outer&lt;Square&gt;.Inner</c>, #342).
+    /// </summary>
+    private static bool TypeArgumentsAskMore(ITypeSymbol? source, INamedTypeSymbol named, ImmutableArray<ITypeSymbol> targetArguments, int depth)
+    {
+        var sourceArguments = source is null ? default : SourceTypeArguments(source, named.OriginalDefinition);
+        var known = !sourceArguments.IsDefault && sourceArguments.Length == targetArguments.Length;
+        var parameters = AllTypeParameters(named.OriginalDefinition);
+        for (var i = 0; i < targetArguments.Length; i++)
+        {
+            var takenInOnly = i < parameters.Length && parameters[i].Variance == VarianceKind.In;
+            if (!takenInOnly && PartAsksMore(known ? sourceArguments[i] : null, targetArguments[i], depth))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>A part of <see cref="PartsAskMore"/>: the target says it is not null and the source does not, or so of one of its own parts.</summary>
