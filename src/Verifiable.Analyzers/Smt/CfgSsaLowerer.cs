@@ -36,7 +36,8 @@ internal sealed record ProofObligation(
     Location? ContractLocation = null,
     string? ContractLocationLabel = null,
     string? ResultSmtTerm = null,
-    IReadOnlyList<GoalClauseInfo>? GoalClauses = null);
+    IReadOnlyList<GoalClauseInfo>? GoalClauses = null,
+    bool OfStaticInitialization = false);
 
 internal sealed record NamedPremise(
     string Id,
@@ -2060,7 +2061,10 @@ internal sealed partial class CfgSsaLowerer
         bool emitObligations = true,
         int inlineDepth = 0)
     {
+        var outerSite = _site;
+        _site = op.Syntax;
         var result = LowerTrackedExpression(op, gamma, env, emitObligations, inlineDepth);
+        _site = outerSite;
         CheckNonNullHandOff(op, result, gamma, emitObligations);
         CheckCastKeepsParts(op, result, gamma, emitObligations);
         CheckTypeArgumentsNotNullable(op);
@@ -2185,7 +2189,7 @@ internal sealed partial class CfgSsaLowerer
 
             case IDeconstructionAssignmentOperation da:
                 var daRhs = LowerExpression(da.Value, gamma, env, emitObligations, inlineDepth);
-                AssignDeconstruction(da.Target, daRhs, env, DeconstructionInfoOf(da), da.Value, da.Syntax, gamma, emitObligations);
+                AssignDeconstruction(da.Target, daRhs, env, DeconstructionInfoOf(da), da.Value, da.Syntax, gamma, emitObligations, inlineDepth);
                 return daRhs;
 
             case ICompoundAssignmentOperation ca:
@@ -3230,6 +3234,10 @@ internal sealed partial class CfgSsaLowerer
             ThrowIfOpenSequence(inner.Type, $"The cast '{conv.Syntax}'");
         }
         ThrowIfUncheckedCast(conv);
+        if (TryLowerTupleConversion(conv, inner, gamma, emitObligations, inlineDepth, out var tupleConverted))
+        {
+            return tupleConverted;
+        }
         if (conv.Conversion.IsUserDefined &&
             TryLowerWideIntegerOperator(conv.OperatorMethod, new[] { inner }, conv, gamma, emitObligations, out var wideConv))
         {
@@ -6431,7 +6439,7 @@ internal sealed partial class CfgSsaLowerer
     /// such as <c>DateOnly.Deconstruct</c>) is code the model does not follow, so it is refused.
     /// </summary>
     private void AssignDeconstruction(IOperation target, SmtTypedTerm rhs, BlockEnv env, DeconstructionInfo info, IOperation? valueOp,
-        SyntaxNode syntax, string gamma, bool emitObligations)
+        SyntaxNode syntax, string gamma, bool emitObligations, int inlineDepth)
     {
         // `var (a, b) = ...` wraps the tuple of targets in a declaration expression.
         while (target is IDeclarationExpressionOperation { Expression: ITupleOperation inner })
@@ -6496,10 +6504,16 @@ internal sealed partial class CfgSsaLowerer
             {
                 // `var ((a, b), c) = ...`: the part is deconstructed in turn.
                 var nested = i < info.Nested.Length ? info.Nested[i] : default;
-                AssignDeconstruction(elemTarget, parts[i], env, nested, null, syntax, gamma, emitObligations);
+                AssignDeconstruction(elemTarget, parts[i], env, nested, null, syntax, gamma, emitObligations, inlineDepth);
             }
             else
             {
+                // The part is converted to the type of its target, which may run a user-defined conversion (#349). A
+                // deconstruction converts implicitly only, and no implicit conversion has a checked form.
+                if (i < info.Nested.Length && info.Nested[i].Conversion is { IsIdentity: false } partConversion && elemTarget.Type is { } partType)
+                {
+                    parts[i] = ConvertPart(parts[i], partType, partConversion, new ElementConversionSite(syntax, IsChecked: false), gamma, emitObligations, inlineDepth);
+                }
                 CheckDeconstructedStore(elemTarget, parts[i], (valueOp as ITupleOperation)?.Elements.ElementAtOrDefault(i), gamma, emitObligations);
                 AssignTarget(elemTarget, parts[i], env);
             }

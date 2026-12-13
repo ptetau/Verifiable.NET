@@ -38,7 +38,12 @@ public sealed partial class VerifiableSmtAnalyzer
         /// </summary>
         public bool NoteRefuted(ProofObligation ob)
         {
-            LongestRefutedPreamble = Math.Max(LongestRefutedPreamble, ob.ScriptPreamble.Length);
+            if (!ob.OfStaticInitialization)
+            {
+                // A goal of a type's static initialization was lowered on its own: its premises are not this method's.
+                LongestRefutedPreamble = Math.Max(LongestRefutedPreamble, ob.ScriptPreamble.Length);
+            }
+
             var dedupKey = (ob.Location.SourceSpan.Start, ob.Location.SourceSpan.Length, ob.Kind, ob.ContractText);
             return _reportedFailures.Add(dedupKey);
         }
@@ -412,7 +417,16 @@ public sealed partial class VerifiableSmtAnalyzer
             int longestRefutedPreamble)
         {
             var vacuity = NewVacuityCheck(t);
-            var allPremises = allObligations.OrderByDescending(o => o.ScriptPreamble.Length).First().ScriptPreamble;
+            // The goals of a static initialization the method relies on (#350) were lowered on their own, with premises of
+            // their own: the method's premises are those of its own goals.
+            var own = allObligations.Where(o => !o.OfStaticInitialization).ToList();
+            if (own.Count == 0)
+            {
+                vacuity.CheckEntry(lowerer);
+                return;
+            }
+
+            var allPremises = own.OrderByDescending(o => o.ScriptPreamble.Length).First().ScriptPreamble;
             var (premises, premisesCacheMiss) = longestRefutedPreamble < allPremises.Length
                 ? vacuity.RunCore(allPremises)
                 : (SmtStatus.Sat, false);

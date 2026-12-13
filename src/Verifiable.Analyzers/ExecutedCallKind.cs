@@ -11,7 +11,8 @@ internal enum ExecutedCallKind
 
     /// <summary>
     /// A user-defined operator or conversion that runs though its operator is not written (#330): the <c>operator true</c>/<see langword="false"/>
-    /// of <c>&amp;&amp;</c>/<c>||</c>, a conversion of a compound assignment or of the value of <c>??</c>.
+    /// of <c>&amp;&amp;</c>/<c>||</c>, a conversion of a compound assignment or of the value of <c>??</c>, the conversion of each item of a
+    /// <see langword="foreach"/>, and a conversion of an element of a tuple or of a deconstructed part (#349).
     /// </summary>
     ImplicitOperator,
 

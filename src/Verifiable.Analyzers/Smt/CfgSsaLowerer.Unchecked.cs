@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.FlowAnalysis;
+using Microsoft.CodeAnalysis.Operations;
 using Verifiable.Shared;
 
 namespace Verifiable.Analyzers.Smt;
@@ -114,7 +117,7 @@ internal sealed partial class CfgSsaLowerer
         {
             if (UncheckedLocalStaticInitializationReason(_compilation, definition) is not { } localReason)
             {
-                return null;
+                return ProveStaticInitialization(definition, used);
             }
 
             var first = isUsedType ? "" : $" (it runs before '{used.Name}' is first used)";
@@ -130,6 +133,100 @@ internal sealed partial class CfgSsaLowerer
         return $"The static initialization of '{definition.ToDisplayString()}' (its static constructor and static field initializers, which run {before}) " +
                UncheckedTail(definition.ContainingAssembly);
     }
+
+    /// <summary>The site of the operation being lowered, where a use of a type runs its static initialization.</summary>
+    private SyntaxNode? _site;
+
+    /// <summary>
+    /// The types whose static initialization is being lowered (#350), outermost first: this lowerer proves the static
+    /// initialization of the last of them, for the method that relies on it.
+    /// </summary>
+    private ImmutableList<INamedTypeSymbol> _initializing = ImmutableList<INamedTypeSymbol>.Empty;
+
+    /// <summary>The types whose static initialization this method's goals already include.</summary>
+    private readonly HashSet<INamedTypeSymbol> _staticInitializationIncluded = new(SymbolEqualityComparer.Default);
+
+    /// <summary>
+    /// Proves the static initialization of <paramref name="definition"/>, a type of this compilation whose static
+    /// initialization only computes values (<see cref="StaticInitialization.RunsUncheckedCode"/>) but is not all
+    /// <c>[Verifiable]</c> (#350). That code can still throw: a division by zero, an argument a .NET member does not accept
+    /// (<c>"ab".Substring(5)</c>), a dereference of null, an overflow in a checked context. Each static initializer and
+    /// static constructor body nothing proved is lowered as a <c>[Verifiable]</c> type's is (with its static constructor
+    /// as the method), and its goals become goals of this method, reported where this method relies on it. Code the
+    /// lowering refuses is a refusal here, returned as the reason. Null when nothing is left to prove here.
+    /// </summary>
+    private string? ProveStaticInitialization(INamedTypeSymbol definition, INamedTypeSymbol used)
+    {
+        if (_initializing.Contains(definition, SymbolEqualityComparer.Default))
+        {
+            // Its own static members, used while it is being initialized, do not run it again. A type whose initialization
+            // is already running further out is used before it is done: its static fields may still hold their defaults.
+            return SymbolEqualityComparer.Default.Equals(definition, _initializing[_initializing.Count - 1])
+                ? null
+                : $"The static initialization of '{definition.ToDisplayString()}' uses '{_initializing[_initializing.Count - 1].ToDisplayString()}', whose own " +
+                  $"static initialization uses '{definition.ToDisplayString()}' while it is still running, so it may read static fields before they are set. " +
+                  "Break the cycle, or make the types [Verifiable].";
+        }
+
+        if (VerifiableSymbolHelpers.IsConstrainedStruct(definition) || VerifiableSymbolHelpers.IsExemptGeneratedCode(definition) ||
+            !_staticInitializationIncluded.Add(definition))
+        {
+            return null;
+        }
+
+        var cctor = definition.StaticConstructors.FirstOrDefault();
+        var site = _site?.GetLocation() ?? _method.Locations.FirstOrDefault(l => l.IsInSource) ?? Location.None;
+        foreach (var (member, code) in StaticInitialization.Code(definition))
+        {
+            if (VerifiableSymbolHelpers.IsProved(member))
+            {
+                continue; // proved where it is declared
+            }
+
+            if (cctor is null || !_compilation.ContainsSyntaxTree(code.SyntaxTree) ||
+                _compilation.GetSemanticModel(code.SyntaxTree).GetOperation(code) is not { } operation ||
+                StaticInitializationGraph(operation) is not { } graph)
+            {
+                return $"The static initialization of '{definition.ToDisplayString()}' (its static constructor and static field initializers) is not " +
+                       "[Verifiable] code and could not be checked here, so nothing may rely on it: it may throw. Make the type [Verifiable].";
+            }
+
+            var lowerer = new CfgSsaLowerer(_compilation, cctor, closedEnums: _closedEnums, nonDefaultImmutableArrays: _nonDefaultImmutableArrays)
+            {
+                _initializing = _initializing.Add(definition),
+            };
+            var outcome = lowerer.Lower(graph, [operation]);
+            if (outcome.Errors.Count > 0)
+            {
+                return $"The static initialization of '{definition.ToDisplayString()}' is not [Verifiable] code, and checking it failed at '{code}': " +
+                       $"{outcome.Errors[0].Error} Nothing may rely on it, since it may throw. Make the type [Verifiable], or initialize it with constants.";
+            }
+
+            var before = SymbolEqualityComparer.Default.Equals(definition, used.OriginalDefinition) ? "before it is first used" : $"before '{used.Name}' is first used";
+            foreach (var goal in outcome.Obligations)
+            {
+                _obligations.Add(goal with
+                {
+                    Location = site,
+                    ContractText = $"{goal.ContractText} (in the static initialization of '{definition.Name}', which runs {before})",
+                    ContractLocation = goal.Location,
+                    ContractLocationLabel = $"The static initialization of `{definition.Name}` (not `[Verifiable]`) runs this:",
+                    OfStaticInitialization = true,
+                });
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The control-flow graph of one static initializer or static constructor body, or null for any other operation.</summary>
+    private static ControlFlowGraph? StaticInitializationGraph(IOperation operation) => operation switch
+    {
+        IFieldInitializerOperation field => ControlFlowGraph.Create(field),
+        IPropertyInitializerOperation property => ControlFlowGraph.Create(property),
+        IConstructorBodyOperation body => ControlFlowGraph.Create(body),
+        _ => null,
+    };
 
     /// <summary>
     /// Why the static initialization of <paramref name="type"/>, or of a type that contains it, cannot be relied on: it is

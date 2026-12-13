@@ -50,7 +50,7 @@ public class OperationKindCoverageTests
         [OperationKind.Block] = (Route.NoOwnCode, "its statements"),
         [OperationKind.VariableDeclarationGroup] = (Route.NoOwnCode, "its declarations"),
         [OperationKind.Switch] = (Route.NoOwnCode, "its value and its cases"),
-        [OperationKind.Loop] = (Route.Routed, "foreach: GetEnumerator, MoveNext, Current, Dispose; for and while run their children"),
+        [OperationKind.Loop] = (Route.Routed, "foreach: GetEnumerator, MoveNext, Current, Dispose, the conversion of each item (#349); for and while run their children"),
         [OperationKind.Labeled] = (Route.NoOwnCode, "its statement"),
         [OperationKind.Branch] = (Route.NoOwnCode, "a jump"),
         [OperationKind.Empty] = (Route.NoOwnCode, "nothing"),
@@ -66,7 +66,7 @@ public class OperationKindCoverageTests
         [OperationKind.End] = (Route.NotCSharp, "Visual Basic"),
         [OperationKind.RaiseEvent] = (Route.NotCSharp, "Visual Basic"),
         [OperationKind.Literal] = (Route.NoOwnCode, "a constant"),
-        [OperationKind.Conversion] = (Route.Routed, "a user-defined conversion"),
+        [OperationKind.Conversion] = (Route.Routed, "a user-defined conversion, also of an element of a tuple (#349)"),
         [OperationKind.Invocation] = (Route.Routed, "the call"),
         [OperationKind.ArrayElementReference] = (Route.NoOwnCode, "an array element"),
         [OperationKind.LocalReference] = (Route.NoOwnCode, "a local"),
@@ -78,7 +78,7 @@ public class OperationKindCoverageTests
         [OperationKind.Unary] = (Route.Routed, "a user-defined operator"),
         [OperationKind.Binary] = (Route.Routed, "a user-defined operator, operator true/false, a concatenation's ToString"),
         [OperationKind.Conditional] = (Route.NoOwnCode, "its condition and branches"),
-        [OperationKind.Coalesce] = (Route.Routed, "a user-defined conversion of its value"),
+        [OperationKind.Coalesce] = (Route.Routed, "a user-defined conversion of its value, also of an element of a tuple (#349)"),
         [OperationKind.AnonymousFunction] = (Route.NoOwnCode, "makes a function; its body runs when it is invoked"),
         [OperationKind.ObjectCreation] = (Route.Routed, "the constructor"),
         [OperationKind.TypeParameterObjectCreation] = (Route.Refused, "new T() runs a constructor chosen at run time"),
@@ -113,7 +113,7 @@ public class OperationKindCoverageTests
         [OperationKind.Increment] = (Route.Routed, "a user-defined operator"),
         [OperationKind.Throw] = (Route.NoOwnCode, "its exception, made by an ObjectCreation"),
         [OperationKind.Decrement] = (Route.Routed, "a user-defined operator"),
-        [OperationKind.DeconstructionAssignment] = (Route.Routed, "Deconstruct"),
+        [OperationKind.DeconstructionAssignment] = (Route.Routed, "Deconstruct, and the conversion of each part to its target (#349)"),
         [OperationKind.DeclarationExpression] = (Route.NoOwnCode, "declares a local"),
         [OperationKind.OmittedArgument] = (Route.NoOwnCode, "nothing"),
         [OperationKind.FieldInitializer] = (Route.NoOwnCode, "its value; a static one is checked by the static-initialization rule"),
@@ -208,6 +208,7 @@ public class OperationKindCoverageTests
             public static B operator |(B a, B b) => a;
         }
         public readonly struct A { public static implicit operator C(A a) => default; }
+        public readonly struct TW { public static implicit operator TW(int v) => default; }
         public readonly struct C { }
         public sealed record RC(int X);
         public sealed class L
@@ -253,6 +254,9 @@ public class OperationKindCoverageTests
                 acc--;
                 C c = a ?? default(C);
                 Bag bag = [];
+                (int, int) pair = (1, 2);
+                (TW, int) converted = pair;
+                (TW first, int second) = pair;
                 return "x" + r;
             }
         }
@@ -275,6 +279,50 @@ public class OperationKindCoverageTests
                 call.Method is { ContainingType: { } type } && !type.DeclaringSyntaxReferences.IsDefaultOrEmpty)))
             .ToArray();
         Assert.True(notListed.Length == 0, "ExecutedCalls.Of lists no call of the program's code for: " + string.Join(", ", notListed));
+    }
+
+    // #349: each statement runs TW's conversion, though C# shows no conversion operation that is user-defined for it.
+    private const string HiddenConversionProgram = """
+        using System.Collections.Immutable;
+        public readonly struct TW { public static implicit operator TW(int v) => default; }
+        public static class U
+        {
+            public static void M((int, int) pair, (int, (int, int)) nested, (int, int)? maybe, ImmutableArray<int> items, ImmutableArray<(int, int)> pairs)
+            {
+                (TW, int) converted = pair;
+                var cast = ((TW, int))pair;
+                (TW, int)? lifted = pair;
+                (TW, int)? liftedBoth = maybe;
+                (TW, (TW, int)) inner = nested;
+                (TW first, int second) = pair;
+                (int a, (TW b, int c)) = nested;
+                (int d, (TW, int) e) = nested;
+                (TW, int) fallback = maybe ?? default((TW, int));
+                foreach (TW item in items) { }
+                foreach ((TW, int) p in pairs) { }
+                foreach ((TW f, int g) in pairs) { }
+            }
+        }
+        """;
+
+    [Fact]
+    public async Task Conversions_inside_tuples_and_deconstructions_are_listed()
+    {
+        var compilation = CSharpCompilation.Create("t",
+            [CSharpSyntaxTree.ParseText(HiddenConversionProgram)],
+            AnalyzerTestHarness.CollectDefaultReferences(null),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        var tree = compilation.SyntaxTrees[0];
+        var model = compilation.GetSemanticModel(tree);
+        var body = (await tree.GetRootAsync()).DescendantNodes().OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.Text == "M").Body!;
+
+        var missed = body.Statements
+            .Where(statement => !model.GetOperation(statement)!.DescendantsAndSelf().Any(op => ExecutedCalls.Of(op).Any(call =>
+                call.Kind == ExecutedCallKind.ImplicitOperator && call.Method is { Name: "op_Implicit", ContainingType.Name: "TW" })))
+            .Select(statement => statement.ToString())
+            .ToArray();
+        Assert.True(missed.Length == 0, "ExecutedCalls.Of does not list TW's conversion in: " + string.Join(" | ", missed));
     }
 
     // A [Verifiable] method that uses each refused kind (the kinds that build only as unsafe code or with errors are not run).

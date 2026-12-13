@@ -660,6 +660,23 @@ internal static class CorpusRunner
             return visited.Body is not null ? visited.WithBody(WithFrame(visited.Body, key, parameters)) : visited;
         }
 
+        // An operator with a body is a callee like a method (#349): its precondition is the caller's to meet.
+        public override SyntaxNode? VisitConversionOperatorDeclaration(ConversionOperatorDeclarationSyntax node)
+        {
+            var key = MethodKey(node);
+            var parameters = SnapshotParameters(node.ParameterList);
+            var visited = (ConversionOperatorDeclarationSyntax)base.VisitConversionOperatorDeclaration(node)!;
+            return visited.Body is not null ? visited.WithBody(WithFrame(visited.Body, key, parameters)) : visited;
+        }
+
+        public override SyntaxNode? VisitOperatorDeclaration(OperatorDeclarationSyntax node)
+        {
+            var key = MethodKey(node);
+            var parameters = SnapshotParameters(node.ParameterList);
+            var visited = (OperatorDeclarationSyntax)base.VisitOperatorDeclaration(node)!;
+            return visited.Body is not null ? visited.WithBody(WithFrame(visited.Body, key, parameters)) : visited;
+        }
+
         public override SyntaxNode? VisitLocalFunctionStatement(LocalFunctionStatementSyntax node)
         {
             var owner = node.Ancestors().OfType<BaseMethodDeclarationSyntax>().FirstOrDefault();
