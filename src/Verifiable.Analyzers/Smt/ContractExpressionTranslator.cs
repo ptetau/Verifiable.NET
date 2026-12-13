@@ -12,7 +12,7 @@ internal sealed class ContractLoweringException(string message) : Exception(mess
 
 internal sealed record SmtTypedTerm(string Term, ITypeSymbol Type);
 
-internal sealed class ContractExpressionTranslator
+internal sealed partial class ContractExpressionTranslator
 {
     private readonly Compilation _compilation;
     private readonly SmtTypeSystem _types;
@@ -364,74 +364,6 @@ internal sealed class ContractExpressionTranslator
         return term;
     }
 
-    /// <summary>
-    /// <paramref name="target"/>, but with each part (a type argument, a tuple element, an array's element, at any depth)
-    /// that <paramref name="source"/> does not say is not null taken as <paramref name="source"/> has it. A value converted
-    /// to a type that differs only in the annotations of its parts (an <c>ImmutableList&lt;Square&gt;</c> from code where
-    /// annotations are off, or an <c>ImmutableList&lt;Square?&gt;</c> under <c>!</c>, stored in an
-    /// <c>ImmutableList&lt;Square&gt;</c>) still holds its parts as they are, and the type of a term is what the rules
-    /// assumed of its parts come from (#268): so a part is not null by its type only where the type it was made with says
-    /// so. Where it goes to a member, a parameter or a return, the goals of <c>CheckNestedNonNull</c> prove each such part.
-    /// </summary>
-    public ITypeSymbol PartsAsKnown(ITypeSymbol source, ITypeSymbol target, int depth = 0)
-    {
-        if (SymbolEqualityComparer.IncludeNullability.Equals(source, target))
-        {
-            return target;
-        }
-
-        // Past this depth the parts are not followed: the target's would be taken as known where the source says less (#319).
-        if (depth > CfgSsaLowerer.MaxTypeArgumentDepth)
-        {
-            return CfgSsaLowerer.PartsAskMore(source, target, 0)
-                ? throw new ContractLoweringException($"A '{source.ToDisplayString()}' is used as a '{target.ToDisplayString()}', whose parts nested more than {CfgSsaLowerer.MaxTypeArgumentDepth.ToString(CultureInfo.InvariantCulture)} levels deep are not null where the other's may be; parts that deep are not followed, so the conversion is refused rather than taken on trust.")
-                : target;
-        }
-
-        switch (source, target)
-        {
-            case (IArrayTypeSymbol sourceArray, IArrayTypeSymbol targetArray):
-                var element = PartAsKnown(sourceArray.ElementType, targetArray.ElementType, depth);
-                return ReferenceEquals(element, targetArray.ElementType)
-                    ? target
-                    : _compilation.CreateArrayTypeSymbol(element, targetArray.Rank, element.NullableAnnotation).WithNullableAnnotation(target.NullableAnnotation);
-            case (INamedTypeSymbol { IsTupleType: true } sourceTuple, INamedTypeSymbol { IsTupleType: true } targetTuple)
-                when sourceTuple.TupleElements.Length == targetTuple.TupleElements.Length:
-                var elements = targetTuple.TupleElements.Select((e, i) => PartAsKnown(sourceTuple.TupleElements[i].Type, e.Type, depth)).ToImmutableArray();
-                if (elements.Select((e, i) => ReferenceEquals(e, targetTuple.TupleElements[i].Type)).All(same => same))
-                {
-                    return target;
-                }
-
-                return _compilation.CreateTupleTypeSymbol(
-                    elements,
-                    targetTuple.TupleElements.Select(e => e.IsExplicitlyNamedTupleElement ? e.Name : null).ToImmutableArray(),
-                    elementNullableAnnotations: elements.Select(e => e.NullableAnnotation).ToImmutableArray()).WithNullableAnnotation(target.NullableAnnotation);
-            case (INamedTypeSymbol { TypeArguments.Length: > 0, ContainingType: null } sourceNamed, INamedTypeSymbol { TypeArguments.Length: > 0, ContainingType: null } targetNamed)
-                when sourceNamed.TypeArguments.Length == targetNamed.TypeArguments.Length &&
-                     SymbolEqualityComparer.Default.Equals(sourceNamed.OriginalDefinition, targetNamed.OriginalDefinition):
-                var arguments = targetNamed.TypeArguments.Select((a, i) => PartAsKnown(sourceNamed.TypeArguments[i], a, depth)).ToImmutableArray();
-                if (arguments.Select((a, i) => ReferenceEquals(a, targetNamed.TypeArguments[i])).All(same => same))
-                {
-                    return target;
-                }
-
-                return targetNamed.OriginalDefinition.Construct(arguments, arguments.Select(a => a.NullableAnnotation).ToImmutableArray())
-                    .WithNullableAnnotation(target.NullableAnnotation);
-            default:
-                return target;
-        }
-    }
-
-    /// <summary>A part of <see cref="PartsAsKnown"/>: the target's, unless the target says it is not null and the source does not.</summary>
-    private ITypeSymbol PartAsKnown(ITypeSymbol source, ITypeSymbol target, int depth)
-    {
-        var inner = PartsAsKnown(source, target, depth + 1);
-        return !inner.IsValueType && inner.NullableAnnotation == NullableAnnotation.NotAnnotated && source.NullableAnnotation != NullableAnnotation.NotAnnotated
-            ? inner.WithNullableAnnotation(source.NullableAnnotation)
-            : inner;
-    }
-
     public SmtTypedTerm ConvertTo(SmtTypedTerm value, ITypeSymbol targetType)
     {
         // A span or a memory is converted only from a string (to ReadOnlySpan<char>: a null string gives the empty span) or as itself (#203).
@@ -458,7 +390,8 @@ internal sealed class ContractExpressionTranslator
         // A class seen as one of its base classes (#243): null stays null, and an object keeps the base class's fields.
         if (_types.IsProperBaseClass(value.Type, targetType))
         {
-            return new SmtTypedTerm(_types.Upcast(value.Term, value.Type, targetType), targetType);
+            // Its parts are the derived class's arguments as the base class has them (a Derived<Square?> is a Base<Square?>), #342.
+            return new SmtTypedTerm(_types.Upcast(value.Term, value.Type, targetType), PartsAsKnown(value.Type, targetType, 0));
         }
 
         // A cast to a derived class tests the runtime type and throws when it is something else; the model of a value of
@@ -493,7 +426,7 @@ internal sealed class ContractExpressionTranslator
                 return new SmtTypedTerm($"opt-none-{optId}", targetType);
             }
             var inner = ConvertTo(value, innerType!);
-            return new SmtTypedTerm($"(opt-some-{optId} {inner.Term})", targetType);
+            return new SmtTypedTerm($"(opt-some-{optId} {inner.Term})", PartsAsKnown(inner.Type, targetType, 0));
         }
 
         if (SmtTypeSystem.TryGetConstrainedUnderlying(value.Type, out _))
@@ -576,10 +509,10 @@ internal sealed class ContractExpressionTranslator
                 elems.Add(ConvertTo(new SmtTypedTerm($"({src.AccessorName} {value.Term})", src.Type), dstTuple.Fields[i].Type).Term);
             }
 
-            return new SmtTypedTerm($"({dstTuple.ConstructorName} {string.Join(" ", elems)})", targetType);
+            return new SmtTypedTerm($"({dstTuple.ConstructorName} {string.Join(" ", elems)})", PartsAsKnown(value.Type, targetType, 0));
         }
 
-        return new SmtTypedTerm(value.Term, targetType);
+        return new SmtTypedTerm(value.Term, PartsAsKnown(value.Type, targetType, 0));
     }
 
     public (string Left, string Right, ITypeSymbol UnifiedType) UnifyNumericPair(SmtTypedTerm left, SmtTypedTerm right)
