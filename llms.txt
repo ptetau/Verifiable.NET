@@ -2,7 +2,7 @@
 
 Verifiable.NET proves C# contracts at build time. It is a Roslyn analyzer, a source generator and a CLI (`verifiable-query`), with Z3 as the solver. Projects target .NET 8 to 11. Contract calls are removed from the compiled code.
 
-Install: `dotnet add package Verifiable.NET` (includes Z3). CLI: `dotnet tool install -g Verifiable.Query`.
+Install: not on NuGet.org yet; put the release `.nupkg` files in a folder, `dotnet nuget add source <folder>`, then `dotnet add package Verifiable.NET` (includes Z3; Linux needs glibc 2.38+). CLI: `dotnet tool install -g Verifiable.Query`.
 
 Full docs: https://github.com/ptetau/Verifiable.NET/tree/main/docs (in a checkout: `docs/README.md`). Paths below are relative to the repository root.
 
@@ -202,4 +202,4 @@ More: `docs/agents.md`, `docs/troubleshooting.md`.
 
 ## Packages
 
-`Verifiable.NET` (contracts, generators, analyzers, code fixes, Z3), `Verifiable.Z3`, `Verifiable.Query` (the CLI) are on NuGet.org. `Verifiable.Contracts`, `Verifiable.Generators`, `Verifiable.Analyzers`, `Verifiable.CodeFixes` and `Verifiable.Testing` are attached to each GitHub release.
+No package is on NuGet.org yet. `Verifiable.NET` (contracts, generators, analyzers, code fixes, Z3), `Verifiable.Z3`, `Verifiable.Query` (the CLI), `Verifiable.Contracts`, `Verifiable.Generators`, `Verifiable.Analyzers`, `Verifiable.CodeFixes` and `Verifiable.Testing` are attached to each GitHub release.

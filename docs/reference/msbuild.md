@@ -140,6 +140,6 @@ The package adds these files from the project folder to `AdditionalFiles`, unles
 | `Verifiable.Query` | The `verifiable-query` command-line tool (`dotnet tool install -g Verifiable.Query`). Not part of `Verifiable.NET`. |
 | `Verifiable.Testing` | Test helpers: GalaxyCheck generators, `DomainModel` for model-versus-database tests, fault-injected persistence helpers. Not part of `Verifiable.NET`. |
 
-`Verifiable.NET`, `Verifiable.Z3` and `Verifiable.Query` are on NuGet.org. Every package, including the components, is attached to each GitHub release.
+No package is on NuGet.org yet. Every package, including the components, is attached to each GitHub release.
 
 Projects can target .NET 8, 9, 10 or 11.
