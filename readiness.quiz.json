@@ -1,0 +1,224 @@
+{
+  "title": "Define Ready for Verifiable.NET",
+  "task": "The bar that Verifiable.NET must clear before we call it ready for prime time",
+  "intro": "Eight choices set the bar. Each option shows the claim, the gate, or the measure that it gives, so pick what you see.",
+  "questions": [
+    {
+      "id": "audience",
+      "label": "Audience",
+      "question": "Who must Verifiable.NET be ready for first?",
+      "options": [
+        {
+          "id": "agents", "label": "Coding agents",
+          "text": "Agent users get the tool where it is strongest today, but human teams still see a preview.",
+          "preview": {"kind": "sample", "frame": "card", "from": "README", "title": "Built for coding agents",
+            "body": ["Contracts, counterexamples and fixes come back as JSON.", "An agent loops on dotnet build until every contract holds."],
+            "action": "Run the agent quick start"}
+        },
+        {
+          "id": "early", "label": "Early adopters",
+          "text": "Early adopters accept rough edges, so the bar is low and fast to reach, but the claim stays small.",
+          "preview": {"kind": "sample", "frame": "card", "from": "README", "title": "Preview: try it on your next library",
+            "body": ["Every proof is sound, but much ordinary C# is refused.", "Expect to change some code to fit."],
+            "action": "Try the preview"}
+        },
+        {
+          "id": "teams", "label": "Production teams",
+          "text": "Production teams are the real market and the strongest claim, but the bar on refusals, build time and support is high.",
+          "preview": {"kind": "sample", "frame": "card", "from": "README", "title": "Ready for production C#",
+            "body": ["Stable contract API on .NET 8 to 11.", "Every proved result is backed by a seeded-bug corpus and a verified kernel."],
+            "action": "Add it to your solution"}
+        },
+        {
+          "id": "regulated", "label": "Regulated teams",
+          "text": "Regulated teams get evidence that an auditor can read, but the bar needs an outside review and written trust limits.",
+          "preview": {"kind": "sample", "frame": "card", "from": "README", "title": "Evidence your auditor can read",
+            "body": ["Each build writes a signed proof report.", "An outside review checked the kernel and the C# to SMT translation."],
+            "action": "Download the evidence pack"}
+        }
+      ]
+    },
+    {
+      "id": "soundness",
+      "label": "Soundness",
+      "question": "What evidence proves that Verifiable.NET does not report a false proved result?",
+      "options": [
+        {
+          "id": "corpus", "label": "Bug corpus",
+          "text": "A seeded-bug corpus catches false proofs directly and is cheap to grow, but it only finds bugs that we thought to seed.",
+          "preview": {"kind": "code", "language": "yaml", "code": "soundness:\n  corpus: tests/Soundness/Seeded\n  buggy_methods: 500\n  must_refute: 100%\n  correct_twins_must_prove: 95%"}
+        },
+        {
+          "id": "corpus-mutation", "label": "Corpus and mutants",
+          "text": "Mutation testing adds checks that the tests can fail, on the code that decides verdicts, but mutation runs are slow.",
+          "preview": {"kind": "code", "language": "yaml", "code": "soundness:\n  corpus: tests/Soundness/Seeded\n  buggy_methods: 500\n  must_refute: 100%\n  correct_twins_must_prove: 95%\n  mutation:\n    src/Verifiable.Core: 100% killed\n    translator: \">= 85% killed\""}
+        },
+        {
+          "id": "corpus-mutation-audit", "label": "Plus outside audit",
+          "text": "An outside review finds blind spots that our own tests share, but it costs money and weeks of a specialist's time.",
+          "preview": {"kind": "code", "language": "yaml", "code": "soundness:\n  corpus: tests/Soundness/Seeded\n  buggy_methods: 500\n  must_refute: 100%\n  correct_twins_must_prove: 95%\n  mutation:\n    src/Verifiable.Core: 100% killed\n    translator: \">= 85% killed\"\n  outside_review:\n    scope: [kernel, C# to SMT translation]\n    open_findings: 0"}
+        }
+      ]
+    },
+    {
+      "id": "refusals",
+      "label": "Refusals",
+      "question": "How much real C# must Verifiable.NET accept before it is ready?",
+      "options": [
+        {
+          "id": "ninety", "label": "90% accepted",
+          "text": "Nine in ten methods of outside projects are accepted, which feels usable, but the analyser needs many more models of .NET members.",
+          "preview": {"kind": "svg", "alt": "A bar that is 90 percent green for accepted methods and 10 percent red for refused methods.",
+            "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox='0 0 260 80'><text x='10' y='18' font-size='11' fill='#222'>Methods in 3 outside projects</text><rect x='10' y='28' width='216' height='22' fill='#2e8b57'/><rect x='226' y='28' width='24' height='22' fill='#c0392b'/><text x='10' y='68' font-size='11' fill='#222'>90% accepted, 10% refused (VER101)</text></svg>"}
+        },
+        {
+          "id": "seventy", "label": "70% accepted",
+          "text": "Seven in ten is reachable sooner and honest for a strict tool, but users rewrite three methods in ten.",
+          "preview": {"kind": "svg", "alt": "A bar that is 70 percent green for accepted methods and 30 percent red for refused methods.",
+            "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox='0 0 260 80'><text x='10' y='18' font-size='11' fill='#222'>Methods in 3 outside projects</text><rect x='10' y='28' width='168' height='22' fill='#2e8b57'/><rect x='178' y='28' width='72' height='22' fill='#c0392b'/><text x='10' y='68' font-size='11' fill='#222'>70% accepted, 30% refused (VER101)</text></svg>"}
+        },
+        {
+          "id": "measure", "label": "Measure only",
+          "text": "A published number with no target keeps the release unblocked, but readiness then rests on soundness alone.",
+          "preview": {"kind": "svg", "alt": "A grey bar with a question mark, because no target is set.",
+            "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox='0 0 260 80'><text x='10' y='18' font-size='11' fill='#222'>Methods in 3 outside projects</text><rect x='10' y='28' width='240' height='22' fill='#bbbbbb'/><text x='126' y='44' font-size='13' fill='#222'>?</text><text x='10' y='68' font-size='11' fill='#222'>Share published, no target</text></svg>"}
+        }
+      ]
+    },
+    {
+      "id": "build-cost",
+      "label": "Build cost",
+      "question": "How much slower can a verified build be than a plain dotnet build?",
+      "options": [
+        {
+          "id": "x1-5", "label": "At most 1.5 times",
+          "text": "A small overhead keeps proofs on every build, but slow proofs must move to a cache or a split.",
+          "preview": {"kind": "svg", "alt": "Two bars: a plain build of 40 seconds and a verified build of 60 seconds.",
+            "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox='0 0 260 80'><text x='10' y='22' font-size='11' fill='#222'>Plain</text><rect x='70' y='12' width='60' height='14' fill='#7f8c8d'/><text x='136' y='23' font-size='11' fill='#222'>40 s</text><text x='10' y='52' font-size='11' fill='#222'>Verified</text><rect x='70' y='42' width='90' height='14' fill='#2c3e50'/><text x='166' y='53' font-size='11' fill='#222'>60 s</text></svg>"}
+        },
+        {
+          "id": "x3-cached", "label": "3 times, cached",
+          "text": "A cold build can take three times as long if a cached rebuild is fast, but the first build in CI is slow.",
+          "preview": {"kind": "svg", "alt": "Three bars: a plain build of 40 seconds, a cold verified build of 120 seconds, and a cached verified build of 45 seconds.",
+            "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox='0 0 260 80'><text x='10' y='18' font-size='11' fill='#222'>Plain</text><rect x='70' y='8' width='40' height='12' fill='#7f8c8d'/><text x='116' y='18' font-size='11' fill='#222'>40 s</text><text x='10' y='42' font-size='11' fill='#222'>Cold</text><rect x='70' y='32' width='120' height='12' fill='#2c3e50'/><text x='196' y='42' font-size='11' fill='#222'>120 s</text><text x='10' y='66' font-size='11' fill='#222'>Cached</text><rect x='70' y='56' width='45' height='12' fill='#2c3e50'/><text x='121' y='66' font-size='11' fill='#222'>45 s</text></svg>"}
+        },
+        {
+          "id": "no-limit", "label": "No limit",
+          "text": "Correct results matter more than speed, so no limit applies, but slow builds make teams switch the proofs off.",
+          "preview": {"kind": "svg", "alt": "Two bars: a plain build of 40 seconds and a verified build with no limit.",
+            "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox='0 0 260 80'><text x='10' y='22' font-size='11' fill='#222'>Plain</text><rect x='70' y='12' width='40' height='14' fill='#7f8c8d'/><text x='116' y='23' font-size='11' fill='#222'>40 s</text><text x='10' y='52' font-size='11' fill='#222'>Verified</text><rect x='70' y='42' width='180' height='14' fill='#2c3e50'/><text x='190' y='53' font-size='11' fill='#ffffff'>any</text></svg>"}
+        }
+      ]
+    },
+    {
+      "id": "usability",
+      "label": "Usability",
+      "question": "How do we prove that the tool works in the hands of its users?",
+      "options": [
+        {
+          "id": "agent-bench", "label": "Agent benchmark",
+          "text": "A fixed agent benchmark is repeatable and runs in CI, but it says nothing about human developers.",
+          "preview": {"kind": "flow", "orientation": "column", "steps": [
+            {"label": "50 method specs", "who": "staff"},
+            {"label": "Agent writes C# and contracts", "who": "system"},
+            {"label": "dotnet build returns VER102 JSON", "who": "system"},
+            {"label": "At least 80% proved within 5 tries", "who": "system", "emphasis": true}]}
+        },
+        {
+          "id": "human-trial", "label": "Human trial",
+          "text": "Outside developers on their own code show the real friction, but the trial is slow and hard to repeat.",
+          "preview": {"kind": "flow", "orientation": "column", "steps": [
+            {"label": "3 developers, 3 outside projects", "who": "staff"},
+            {"label": "Add [VerifiableCandidate]", "who": "user"},
+            {"label": "Fix warnings, promote to [Verifiable]", "who": "user"},
+            {"label": "Time log and interview", "who": "staff", "emphasis": true}]}
+        },
+        {
+          "id": "both", "label": "Both",
+          "text": "Both tests cover agents and humans, but the human trial sets the release date.",
+          "preview": {"kind": "flow", "orientation": "column", "steps": [
+            {"label": "Agent benchmark in CI", "who": "system", "emphasis": true},
+            {"label": "3 developers, 3 outside projects", "who": "staff"},
+            {"label": "Fix warnings, promote to [Verifiable]", "who": "user"},
+            {"label": "Time log and interview", "who": "staff", "emphasis": true}]}
+        }
+      ]
+    },
+    {
+      "id": "release",
+      "label": "Release",
+      "question": "What release promise comes with ready?",
+      "options": [
+        {
+          "id": "stable", "label": "1.0 stable",
+          "text": "A stable contract API lets teams adopt it safely, but every later change to Spec waits for 2.0.",
+          "preview": {"kind": "sample", "frame": "card", "from": "Release notes", "title": "Verifiable.NET 1.0",
+            "body": ["The contract API (Spec, [Invariant], [TypeAlias]) is stable.", "Breaking changes wait for 2.0. Supported on .NET 8 to 11."],
+            "action": "Upgrade to 1.0"}
+        },
+        {
+          "id": "preview", "label": "0.x preview",
+          "text": "A preview keeps the freedom to change contracts, but production teams will not adopt it.",
+          "preview": {"kind": "sample", "frame": "card", "from": "Release notes", "title": "Verifiable.NET 0.9 preview",
+            "body": ["Contracts can change between minor versions.", "Pin your version."],
+            "action": "Try 0.9"}
+        },
+        {
+          "id": "lts", "label": "1.0 with LTS",
+          "text": "Long-term support matches how teams pick .NET versions, but it commits us to three years of fixes.",
+          "preview": {"kind": "sample", "frame": "card", "from": "Release notes", "title": "Verifiable.NET 1.0 LTS",
+            "body": ["Supported for 3 years, together with .NET 10 LTS.", "Soundness and security fixes only."],
+            "action": "Upgrade to 1.0 LTS"}
+        }
+      ]
+    },
+    {
+      "id": "debt",
+      "label": "Code debt",
+      "question": "What must happen to the 9,925 findings in baseline.json before release?",
+      "options": [
+        {
+          "id": "zero", "label": "Zero findings",
+          "text": "A clean baseline shows discipline to reviewers, but much of the work is style rules that do not change behaviour.",
+          "preview": {"kind": "svg", "alt": "A line that falls from 9,925 findings today to zero at release.",
+            "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox='0 0 260 90'><line x1='20' y1='70' x2='250' y2='70' stroke='#999'/><polyline points='20,15 130,45 240,70' fill='none' stroke='#2c3e50' stroke-width='3'/><text x='20' y='10' font-size='11' fill='#222'>9,925 today</text><text x='190' y='86' font-size='11' fill='#222'>0 at release</text></svg>"}
+        },
+        {
+          "id": "falling", "label": "Falling, none new",
+          "text": "No new findings and a falling count keep the cost low, but old findings stay in shipped code.",
+          "preview": {"kind": "svg", "alt": "A line that falls slowly from 9,925 findings today to about 6,000 at release.",
+            "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox='0 0 260 90'><line x1='20' y1='70' x2='250' y2='70' stroke='#999'/><polyline points='20,15 130,24 240,35' fill='none' stroke='#2c3e50' stroke-width='3'/><text x='20' y='10' font-size='11' fill='#222'>9,925 today</text><text x='160' y='52' font-size='11' fill='#222'>about 6,000 at release</text></svg>"}
+        },
+        {
+          "id": "ignore", "label": "Not a release gate",
+          "text": "Release ignores the count because the ratchet already blocks new findings, but reviewers can read the count as neglect.",
+          "preview": {"kind": "svg", "alt": "A flat line at 9,925 findings.",
+            "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox='0 0 260 90'><line x1='20' y1='70' x2='250' y2='70' stroke='#999'/><polyline points='20,15 240,15' fill='none' stroke='#2c3e50' stroke-width='3'/><text x='20' y='35' font-size='11' fill='#222'>9,925 today and at release</text></svg>"}
+        }
+      ]
+    },
+    {
+      "id": "output",
+      "label": "Output",
+      "question": "What do we build from these answers?",
+      "evidence": "You asked for the best way to prove that verifiable.net is ready for prime time.",
+      "options": [
+        {
+          "id": "ci-gate", "label": "Readiness gate in CI", "recommended": true,
+          "text": "A gate script checks each criterion on every run, so ready is a fact, but each measure needs a script first.",
+          "preview": {"kind": "code", "language": "bash", "code": "build/quality/readiness.sh\n# soundness   PASS  500/500 refuted\n# refusals    FAIL  81% accepted (target 90%)\n# build-cost  PASS  1.4x\n# usability   PASS  84% within 5 tries\n# exit 1: not ready (1 criterion failed)"}
+        },
+        {
+          "id": "doc", "label": "Readiness document",
+          "text": "A written checklist is quick to agree and easy to read, but people tick its boxes by hand.",
+          "preview": {"kind": "code", "language": "markdown", "code": "# docs/readiness.md\n\n- [x] Soundness: 500 seeded bugs refuted\n- [ ] Refusals: 90% of methods accepted\n- [x] Build cost: at most 1.5 times\n- [x] Usability: agent benchmark 80%"}
+        },
+        {
+          "id": "plan", "label": "Plan of work",
+          "text": "A step-by-step plan orders the work to reach the bar, but it does not check the bar.",
+          "preview": {"kind": "code", "language": "markdown", "code": "# readiness.plan.md\n\n1. Build the seeded-bug corpus\n2. Measure refusals on 3 outside projects\n3. Add the agent benchmark\n4. Tag 1.0"}
+        }
+      ]
+    }
+  ]
+}
