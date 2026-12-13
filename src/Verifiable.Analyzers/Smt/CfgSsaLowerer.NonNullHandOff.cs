@@ -764,9 +764,14 @@ internal sealed partial class CfgSsaLowerer
             }
         }
 
-        return source.AllInterfaces.FirstOrDefault(i => SymbolEqualityComparer.Default.Equals(i.OriginalDefinition, definition)) is { } implemented
-            ? AllTypeArguments(implemented)
-            : default;
+        var implemented = source.AllInterfaces.FirstOrDefault(i => SymbolEqualityComparer.Default.Equals(i.OriginalDefinition, definition));
+        ImmutableArray<ITypeSymbol> arguments = default;
+        if (implemented is not null)
+        {
+            arguments = AllTypeArguments(implemented);
+        }
+
+        return arguments;
     }
 
     /// <summary>
