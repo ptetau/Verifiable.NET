@@ -113,7 +113,7 @@ internal sealed class TypeRuleChecks
             // Only a [Verifiable] field type counts, as in CoversMethod: a report at any other type is in a file the
             // suppression audit (VER107) does not watch, so it could be switched off unseen (#146).
             if (FieldTypes(type).Any(f => f is INamedTypeSymbol nf && !SymbolEqualityComparer.Default.Equals(nf, type) &&
-                                          VerifiableSymbolHelpers.GetScope(nf) == VerificationScope.Verifiable &&
+                                          VerifiableSymbolHelpers.IsProved(nf) &&
                                           Outcome(nf, ctx.CancellationToken) is { CacheMiss: false, Status: SmtStatus.Unsat }))
             {
                 return;
@@ -154,7 +154,7 @@ internal sealed class TypeRuleChecks
         }
 
         if (depth > MaxFieldDepth || type is not INamedTypeSymbol named || !visited.Add(named)) return false;
-        if (VerifiableSymbolHelpers.GetScope(named) == VerificationScope.Verifiable &&
+        if (VerifiableSymbolHelpers.IsProved(named) &&
             Outcome(named, cancellationToken) is { CacheMiss: false, Status: SmtStatus.Unsat })
         {
             return true;
@@ -201,19 +201,9 @@ internal sealed class TypeRuleChecks
         SmtTypeSystem.TryGetIsValidMethod(type, out _) ||
         SmtTypeSystem.GetInvariantMembers(type).Any(m => SymbolEqualityComparer.Default.Equals(m.ContainingType, type));
 
-    private static bool OptedOut(ISymbol symbol)
-    {
-        for (var cur = symbol; cur is not null and not INamespaceSymbol; cur = cur.ContainingSymbol)
-        {
-            if (VerifiableSymbolHelpers.HasAttribute(cur, VerifiableSymbolHelpers.UnverifiableAttr) ||
-                VerifiableSymbolHelpers.HasAttribute(cur, VerifiableSymbolHelpers.VerifiableCandidateAttr))
-            {
-                return true;
-            }
-        }
-
-        return VerifiableSymbolHelpers.GetScope(symbol) == VerificationScope.Candidate;
-    }
+    // Candidate code is spared these errors (warnings only), as is anything marked [Unverifiable] on the way up.
+    private static bool OptedOut(ISymbol symbol) =>
+        VerifiableSymbolHelpers.IsMarkedUnprovedInChain(symbol) || VerifiableSymbolHelpers.IsCandidate(symbol);
 
     private static bool IsAuthorSource(Location location) =>
         location.IsInSource && !VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(location.SourceTree);

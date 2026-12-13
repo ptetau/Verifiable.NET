@@ -24,6 +24,7 @@
     <Compile Include="..\Verifiable.Analyzers\SpecCallArguments.cs" Link="Shared\SpecCallArguments.cs" />
     <Compile Include="..\Verifiable.Analyzers\ContractTree.cs" Link="Shared\ContractTree.cs" />
     <Compile Include="..\Verifiable.Analyzers\GeneratorOutputMarker.cs" Link="Shared\GeneratorOutputMarker.cs" />
+    <Compile Include="..\Verifiable.Analyzers\GeneratedCodeExemptions.cs" Link="Shared\GeneratedCodeExemptions.cs" />
     <Compile Include="..\Verifiable.Analyzers\Bcl\BclManifest.cs" Link="Shared\Bcl\BclManifest.cs" />
     <Compile Include="..\Verifiable.Analyzers\Bcl\BclManifest.*.cs" Link="Shared\Bcl\%(Filename)%(Extension)" />
     <Compile Include="..\Verifiable.Analyzers\Bcl\BclTrust.cs" Link="Shared\Bcl\BclTrust.cs" />
@@ -33,6 +34,7 @@
   <ItemGroup>
     <None Include="$(OutputPath)\$(AssemblyName).dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
     <None Include="..\..\llms.txt" Pack="true" PackagePath="\" Visible="false" />
+    <None Include="..\..\LICENSE" Pack="true" PackagePath="\" Visible="false" />
   </ItemGroup>
 
 </Project>

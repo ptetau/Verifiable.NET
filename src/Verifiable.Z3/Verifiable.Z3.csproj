@@ -17,6 +17,18 @@
     <None Include="tools\**\*" Pack="true" PackagePath="tools\" Visible="false" Condition="Exists('tools')" />
     <None Include="..\..\README.md" Pack="true" PackagePath="\" Visible="false" />
     <None Include="..\..\llms.txt" Pack="true" PackagePath="\" Visible="false" />
+    <None Include="..\..\LICENSE" Pack="true" PackagePath="\" Visible="false" />
+    <None Include="..\..\THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="\" Visible="false" />
   </ItemGroup>
+
+  <!-- A package with no Z3 inside is useless, so packing without the staged binaries is an error. Stage them with
+       scripts/prepare-z3-nupkg.sh (or .ps1). -->
+  <Target Name="VerifiableCheckZ3Staged" BeforeTargets="_GetPackageFiles;GenerateNuspec">
+    <ItemGroup>
+      <_ExpectedZ3 Include="tools\win-x64\z3.exe;tools\win-arm64\z3.exe;tools\linux-x64\z3;tools\linux-arm64\z3;tools\osx-x64\z3;tools\osx-arm64\z3" />
+      <_MissingZ3 Include="@(_ExpectedZ3)" Condition="!Exists('%(Identity)')" />
+    </ItemGroup>
+    <Error Condition="'@(_MissingZ3)' != ''" Text="Verifiable.Z3 cannot be packed: these Z3 binaries are missing under $(MSBuildProjectDirectory): @(_MissingZ3, ', '). Run scripts/prepare-z3-nupkg.sh first." />
+  </Target>
 
 </Project>

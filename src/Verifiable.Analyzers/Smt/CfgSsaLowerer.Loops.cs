@@ -270,7 +270,7 @@ internal sealed partial class CfgSsaLowerer
         // A partial method is one node: its implementing declaration, whose body makes the calls (#252).
         var target = CallGraphNode(_method);
         var start = CallGraphNode(callee);
-        if (VerifiableSymbolHelpers.GetScope(start) != VerificationScope.Verifiable)
+        if (!VerifiableSymbolHelpers.IsProved(start))
         {
             return false;
         }
@@ -298,7 +298,7 @@ internal sealed partial class CfgSsaLowerer
                     return true;
                 }
 
-                if (VerifiableSymbolHelpers.GetScope(next) == VerificationScope.Verifiable)
+                if (VerifiableSymbolHelpers.IsProved(next))
                 {
                     stack.Push(next);
                 }

@@ -44,6 +44,8 @@
     <None Include="build\Verifiable.NET.props" Pack="true" PackagePath="buildTransitive\Verifiable.NET.props" />
     <None Include="..\..\README.md" Pack="true" PackagePath="\" Visible="false" />
     <None Include="..\..\llms.txt" Pack="true" PackagePath="\" Visible="false" />
+    <None Include="..\..\LICENSE" Pack="true" PackagePath="\" Visible="false" />
+    <None Include="..\..\THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="\" Visible="false" />
   </ItemGroup>
 
   <Target Name="IncludeVerifiableContractsInPackage">

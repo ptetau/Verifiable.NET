@@ -47,7 +47,7 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
             VerifiableSymbolHelpers.IsExemptGeneratedCode(owner) ||
             VerifiableSymbolHelpers.HasAttribute(owner, VerifiableSymbolHelpers.PureAxiomAttr) ||
             VerifiableSymbolHelpers.HasAttribute(owner, VerifiableSymbolHelpers.GhostAttr) ||
-            VerifiableSymbolHelpers.GetScope(owner) != VerificationScope.None)
+            VerifiableSymbolHelpers.IsProved(owner))
         {
             return;
         }
@@ -75,7 +75,7 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
             VerifiableSymbolHelpers.IsExemptGeneratedCode(method) ||
             VerifiableSymbolHelpers.HasAttribute(method, VerifiableSymbolHelpers.PureAxiomAttr) ||
             VerifiableSymbolHelpers.HasAttribute(method, VerifiableSymbolHelpers.GhostAttr) ||
-            VerifiableSymbolHelpers.IsConstrainedStruct(method.ContainingType))
+            VerifiableSymbolHelpers.IsGeneratedConstrainedMember(method))
         {
             return;
         }
@@ -107,7 +107,7 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        if (VerifiableSymbolHelpers.GetScope(method) == VerificationScope.Verifiable &&
+        if (VerifiableSymbolHelpers.IsProved(method) &&
             CfgSsaLowerer.MethodHasSpecRequires(ctx.Compilation, method.OriginalDefinition))
         {
             var props = ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER008_RequiresBypass");

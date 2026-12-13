@@ -731,7 +731,7 @@ internal static class QueryEngine
     {
         if (m.MethodKind != MethodKind.Ordinary || m.ReturnsVoid || m.IsAbstract) return false;
         if (VerifiableSymbolHelpers.HasAttribute(m, VerifiableSymbolHelpers.PureAxiomAttr)) return false;
-        if (VerifiableSymbolHelpers.GetScope(m) != VerificationScope.Verifiable) return false;
+        if (!VerifiableSymbolHelpers.IsProved(m)) return false;
         if (VerifiableSymbolHelpers.HasAttribute(m, VerifiableSymbolHelpers.InvariantAttr)) return false;
         return m.DeclaringSyntaxReferences.Any(sr => sr.GetSyntax() is MethodDeclarationSyntax md && (md.Body is not null || md.ExpressionBody is not null));
     }

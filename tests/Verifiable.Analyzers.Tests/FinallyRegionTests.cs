@@ -132,6 +132,65 @@ public class FinallyRegionTests
         Assert.Contains(diags, d => d.Id == "VER101" && d.GetMessage().Contains("Dispose"));
     }
 
+    [Theory]
+    [InlineData("[VerifiableCandidate]")]
+    [InlineData("[Unverifiable]")]
+    public async Task ADisposeThatIsNotProvedIsRefused(string attribute)
+    {
+        // #334: a [VerifiableCandidate] Dispose is not proved, so the finally of a `using` must not trust it (like [Unverifiable]).
+        var diags = await Run($$"""
+            using System;
+            using Verifiable.Contracts;
+            [Verifiable] public readonly struct BadResource : IDisposable
+            {
+                {{attribute}}
+                public void Dispose()
+                {
+                    var z = 0;
+                    _ = 1 / z;
+                }
+            }
+            [Verifiable] public static class C
+            {
+                public static int Run()
+                {
+                    Spec.Ensures<int>(r => r == 0, "Returns zero.");
+                    using var r = new BadResource();
+                    return 0;
+                }
+            }
+            """);
+        Assert.Contains(diags, d => d.Id == "VER101" && d.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("Dispose", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("[Unverifiable]")]
+    [InlineData("[VerifiableCandidate]")]
+    [InlineData("")]
+    [InlineData("[Verifiable]")]
+    public async Task APatternDisposeWithAParameterIsRefused(string attribute)
+    {
+        // #315: a ref struct's `Dispose(int k = 0)` reaches the finally region with an argument; it used to skip the scope check.
+        var diags = await Run($$"""
+            using Verifiable.Contracts;
+            [Verifiable] public readonly ref struct R
+            {
+                {{attribute}}
+                public void Dispose(int k = 0) { var z = k; _ = 1 / z; }
+            }
+            [Verifiable] public static class C
+            {
+                public static int Run()
+                {
+                    Spec.Ensures<int>(r => r == 0, "Returns zero.");
+                    using var r = new R();
+                    return 0;
+                }
+            }
+            """);
+        Assert.Contains(diags, d => d.Id == "VER101" && d.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("Dispose", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task ADisposeOnAnUnsealedClassIsRefused()
     {

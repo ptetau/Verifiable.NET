@@ -526,10 +526,43 @@ internal sealed class CrossAssemblyContractCache
     private static bool HoldsNothing(Dictionary<ISymbol, MemberContracts> members, HashSet<ISymbol> checkedMembers) =>
         members.Count == 0 && checkedMembers.Count == 0;
 
-    private static void ApplyTypeMarkers(List<(ISymbol Type, string Kind, List<string> Fields)> typeMarkers, Func<ISymbol, MemberContracts> forMember)
+    /// <summary>
+    /// Applies the type-level markers. Each one is believed only from a checked build of this format
+    /// (<paramref name="checkedBuild"/>, #332, #343), as <c>Checked</c> and <c>Generated</c> entries are: anyone can write
+    /// the attribute, and each grants trust. <c>Equality</c> compares a type field by field (a constrained struct as its
+    /// <c>Value</c>), <c>Deconstruct</c> reads its out parameters as stored properties, and <c>Copy</c> models <c>with</c>
+    /// as a field-by-field copy. A type with two markers of one kind that disagree gets neither (fail closed): which
+    /// one the library meant cannot be told.
+    /// </summary>
+    private static void ApplyTypeMarkers(List<(ISymbol Type, string Kind, List<string> Fields)> typeMarkers, Func<ISymbol, MemberContracts> forMember, bool checkedBuild)
     {
+        if (!checkedBuild)
+        {
+            return;
+        }
+
+        var seen = new Dictionary<(ISymbol Type, string Kind), List<string>?>(TypeKindComparer.Instance);
         foreach (var (type, kind, fields) in typeMarkers)
         {
+            var key = (type, kind);
+            if (!seen.TryGetValue(key, out var earlier))
+            {
+                seen[key] = fields;
+            }
+            else if (earlier is not null && !earlier.SequenceEqual(fields, StringComparer.Ordinal))
+            {
+                seen[key] = null;
+            }
+        }
+
+        foreach (var pair in seen)
+        {
+            if (pair.Value is not { } fields)
+            {
+                continue;
+            }
+
+            var (type, kind) = pair.Key;
             if (kind == "Equality")
             {
                 forMember(type).EqualityFields = new HashSet<string>(fields, StringComparer.Ordinal);
@@ -543,6 +576,17 @@ internal sealed class CrossAssemblyContractCache
                 forMember(type).FieldwiseCopy = true;
             }
         }
+    }
+
+    private sealed class TypeKindComparer : IEqualityComparer<(ISymbol Type, string Kind)>
+    {
+        public static readonly TypeKindComparer Instance = new();
+
+        public bool Equals((ISymbol Type, string Kind) x, (ISymbol Type, string Kind) y) =>
+            SymbolEqualityComparer.Default.Equals(x.Type, y.Type) && string.Equals(x.Kind, y.Kind, StringComparison.Ordinal);
+
+        public int GetHashCode((ISymbol Type, string Kind) obj) =>
+            (SymbolEqualityComparer.Default.GetHashCode(obj.Type) * 397) ^ StringComparer.Ordinal.GetHashCode(obj.Kind);
     }
 
     private static void ClearCheckedMembersUnlessTrusted(HashSet<ISymbol> checkedMembers, bool checkedBuild, bool checkedBuildDistrusted)
@@ -587,7 +631,7 @@ internal sealed class CrossAssemblyContractCache
             For(property).ValueNotExported.Add(reason);
         }
 
-        ApplyTypeMarkers(metadata.TypeMarkers, For);
+        ApplyTypeMarkers(metadata.TypeMarkers, For, metadata.CheckedBuild && !metadata.CheckedBuildDistrusted);
 
         // The build ran the Verifiable analyzers at full strength, so its Checked entries mean what they say (#250):
         // only when it checked by this Verifiable's rules (the same format), since what "checked" covers changes, and

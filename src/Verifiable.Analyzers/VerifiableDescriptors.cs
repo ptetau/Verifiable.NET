@@ -145,6 +145,21 @@ internal static class VerifiableDescriptors
         isEnabledByDefault: true);
 
     /// <summary>
+    /// <c>VER108</c> as <c>ContractMetadataAuthorAnalyzer</c> reports it (#339): a <c>[TypeAlias]</c>/<c>[Refined]</c>
+    /// struct with a part the Verifiable generator did not see, because another source generator added it. The generator
+    /// decides from the parts it sees whether its template runs only its own code, and writes <c>[PureAxiom]</c>,
+    /// <c>Generated</c> and <c>Equality</c> entries that other assemblies believe; an error keeps such a build from passing
+    /// as checked (lowering it withholds <c>CheckedBuild</c>).
+    /// </summary>
+    public static readonly DiagnosticDescriptor ConstrainedStructPartNotSeenByGenerator = new(
+        id: "VER108",
+        title: "Contract metadata is written by hand",
+        messageFormat: "{0} (#339)",
+        category: GatekeeperCategory,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    /// <summary>
     /// <c>VER109</c> (#306), reported by <c>VerifiedBuildGenerator</c> in the library's own build whenever it writes a
     /// withheld <c>CheckedBuild</c> entry: callers refuse every member of this assembly (<c>VER101</c> at each use) and
     /// nothing in this build would otherwise say so. A warning, so no existing build breaks.

@@ -134,7 +134,7 @@ internal sealed partial class CfgSsaLowerer
 
         var notChecked = type.GetMembers().Any(m =>
             m is IFieldSymbol { IsStatic: true, IsConst: false } or IPropertySymbol { IsStatic: true } or IMethodSymbol { MethodKind: MethodKind.StaticConstructor, IsImplicitlyDeclared: false } &&
-            VerifiableSymbolHelpers.GetScope(m) != VerificationScope.Verifiable);
+            !VerifiableSymbolHelpers.IsProved(m));
         return notChecked && StaticInitialization.RunsUncheckedCode(compilation, type)
             ? $"The static initialization of '{type.ToDisplayString()}' (its static constructor and static field initializers, which run before it is first used) " +
               "is not [Verifiable] code, so it was not checked, and nothing here may rely on it: it may throw (#250). Make the type [Verifiable], or initialize it with constants"
@@ -192,20 +192,35 @@ internal sealed partial class CfgSsaLowerer
     private static string? UncheckedCodeReason(Compilation compilation, IMethodSymbol member, HashSet<IMethodSymbol> visiting)
     {
         var method = (member.ReducedFrom ?? member).OriginalDefinition;
-        if (method.ContainingType is not { } type || NeedsNoCheck(compilation, method, type))
+        if (method.ContainingType is not { } type)
+        {
+            return null;
+        }
+
+        // Before [PureAxiom] lets it through: the generator writes that attribute on template members for the project.
+        if (UnprovedTemplateReason(method, type) is { } templateReason)
+        {
+            return templateReason;
+        }
+
+        if (NeedsNoCheck(compilation, method, type))
         {
             return null;
         }
 
         if (!CrossAssemblyContractCache.IsForeign(compilation, method))
         {
-            return method.IsImplicitlyDeclared
-                ? UncheckedLocalCompilerWrittenReason(compilation, method, visiting)
-                : UncheckedLocalSourceReason(compilation, method, visiting);
+            return UncheckedBoundaryCodeReason(method) ??
+                   (method.IsImplicitlyDeclared
+                       ? UncheckedLocalCompilerWrittenReason(compilation, method, visiting)
+                       : UncheckedLocalSourceReason(compilation, method, visiting));
         }
 
+        // A member of a constrained struct's template is relied on through its Generated entry (#332): exempt code is
+        // never recorded as Checked, and the prover models these members by their meaning.
         if (method is { MethodKind: MethodKind.Constructor, IsImplicitlyDeclared: true, Parameters.Length: 0 } && type.IsValueType ||
-            CrossAssemblyContractCache.IsRecordedChecked(compilation, method))
+            CrossAssemblyContractCache.IsRecordedChecked(compilation, method) ||
+            VerifiableSymbolHelpers.IsGeneratedConstrainedMember(method))
         {
             return null;
         }
@@ -216,6 +231,34 @@ internal sealed partial class CfgSsaLowerer
             _ => $"'{method.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)}'",
         };
         return $"{char.ToUpperInvariant(shown[0])}{shown.Substring(1)} {UncheckedTail(method.ContainingAssembly)}";
+    }
+
+    /// <summary>
+    /// Why <paramref name="method"/>, a member the generator writes for the constrained struct <paramref name="type"/>,
+    /// cannot be relied on, or null (#332). Template code is not proved: it is relied on only as the generator's fixed
+    /// template (<see cref="VerifiableSymbolHelpers.IsGeneratedConstrainedMember"/>). In this compilation, a member in the
+    /// template's output whose code runs other code (an initializer of the project's part, an underlying type that is not
+    /// .NET's) is not that. From another assembly, a <c>[PureAxiom]</c> member of a constrained struct (the generator writes
+    /// the attribute on the template's <c>From</c> and operators) is relied on only with its <c>Generated</c> entry, which
+    /// the generator withholds for the same reasons, since metadata does not tell the template's members from the project's.
+    /// </summary>
+    private static string? UnprovedTemplateReason(IMethodSymbol method, INamedTypeSymbol type)
+    {
+        if (!VerifiableSymbolHelpers.IsUnprovedTemplateMember(method))
+        {
+            return null;
+        }
+
+        var shown = method.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat);
+        if (VerifiableSymbolHelpers.GeneratedExemption(method) is { Kind: GeneratedCodeExemptions.ExemptionKind.ConstrainedStructTemplate })
+        {
+            var why = VerifiableSymbolHelpers.ConstrainedTemplateUserCodeReason(type) ?? "it is not the generator's fixed template";
+            return $"'{shown}' is code the generator writes for '{type.Name}', which is not proved, and it is not the fixed template the " +
+                $"prover models by its meaning: {why} (#332). Move that code out of '{type.Name}', or wrap the value in a type of your own.";
+        }
+
+        return $"'{shown}', a [PureAxiom] member of the constrained struct '{type.Name}' that its assembly does not record as the generator's " +
+               $"(Generated, #332), {UncheckedTail(method.ContainingAssembly)}";
     }
 
     /// <summary>
@@ -235,6 +278,18 @@ internal sealed partial class CfgSsaLowerer
     }
 
     /// <summary>
+    /// Why <paramref name="method"/> of this compilation cannot be relied on because a Verifiable generator wrote it as
+    /// boundary code that is not proved (<see cref="GeneratedCodeExemptions.ExemptionKind.Boundary"/>, #332): an
+    /// <c>[InboundPort]</c> gate or port, an <c>[Effects]</c> dispatcher. Null for anything else. Its <c>[PureAxiom]</c>
+    /// members (the effect factories) were let through before this.
+    /// </summary>
+    private static string? UncheckedBoundaryCodeReason(IMethodSymbol method) =>
+        VerifiableSymbolHelpers.GeneratedExemption(method) is { Kind: GeneratedCodeExemptions.ExemptionKind.Boundary } exemption
+            ? $"'{method.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)}' is boundary code that {exemption.Generator} writes, which is not " +
+              "proved, so nothing here may rely on it (#332). Call it from the shell, outside [Verifiable] code, and pass verified code the values it returns."
+            : null;
+
+    /// <summary>
     /// For a member of this compilation that the compiler wrote and that runs code (a record's <c>ToString</c>,
     /// <c>PrintMembers</c>, <c>GetHashCode</c>, <c>Equals</c>, <c>Deconstruct</c>, clone, a class's implicit constructor):
     /// why it cannot be relied on, when a member it calls cannot be, or when what it calls cannot be named. An implicit
@@ -249,7 +304,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         if (method.MethodKind == MethodKind.Constructor && method.ContainingType is { } created &&
-            VerifiableSymbolHelpers.GetScope(created) != VerificationScope.Verifiable && !IsCopyConstructor(method) &&
+            !VerifiableSymbolHelpers.IsProved(created) && !IsCopyConstructor(method) &&
             InitializerProjection.HasInstanceMemberInitializers(created))
         {
             return $"The constructor of '{created.ToDisplayString()}', which the compiler wrote, runs its member initializers, which are not [Verifiable] code, so they were not checked (#250). Make the type [Verifiable].";
@@ -310,9 +365,9 @@ internal sealed partial class CfgSsaLowerer
             return null;
         }
 
-        var scope = VerifiableSymbolHelpers.GetScope(method) switch
+        var scope = method switch
         {
-            VerificationScope.Candidate => "is [VerifiableCandidate] code, which is not proved yet",
+            _ when VerifiableSymbolHelpers.IsCandidate(method) => "is [VerifiableCandidate] code, which is not proved yet",
             _ when VerifiableSymbolHelpers.IsExternMethod(method) => "is extern: it runs native code",
             _ when VerifiableSymbolHelpers.HasAttribute(method, VerifiableSymbolHelpers.UnverifiableAttr) => "is [Unverifiable]",
             _ => "is not [Verifiable] code",
@@ -421,5 +476,5 @@ internal sealed partial class CfgSsaLowerer
 
     private static bool IsCheckedHere(IMethodSymbol method) =>
         CheckedCodeRules.IsTrivialCompilerWritten(method) ||
-        !method.IsAbstract && VerifiableSymbolHelpers.GetScope(method) == VerificationScope.Verifiable && !VerifiableSymbolHelpers.IsExemptGeneratedCode(method);
+        !method.IsAbstract && VerifiableSymbolHelpers.IsProved(method) && !VerifiableSymbolHelpers.IsExemptGeneratedCode(method);
 }

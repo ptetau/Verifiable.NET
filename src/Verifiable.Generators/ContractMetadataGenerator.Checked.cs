@@ -91,16 +91,59 @@ public sealed partial class ContractMetadataGenerator
     /// </summary>
     internal static IEnumerable<ExportedEntry> GeneratedEntries(SemanticModel model, SyntaxTree tree, string typeId, System.Threading.CancellationToken cancellationToken)
     {
-        foreach (var node in tree.GetRoot(cancellationToken).DescendantNodes().OfType<BaseMethodDeclarationSyntax>())
+        INamedTypeSymbol? generatedType = null;
+        foreach (var node in tree.GetRoot(cancellationToken).DescendantNodes().Where(static n => n is BaseMethodDeclarationSyntax or TypeDeclarationSyntax))
         {
-            if (model.GetDeclaredSymbol(node, cancellationToken) is IMethodSymbol { ContainingType: { } type } method &&
-                string.Equals(type.GetDocumentationCommentId(), typeId, System.StringComparison.Ordinal) &&
-                IsGeneratedHere(method, type, tree) &&
-                method.GetDocumentationCommentId() is { Length: > 0 } id)
+            // Its methods, operators and conversions, and (#332) its positional constructor, which other assemblies now
+            // rely on through this entry: code the analyzers leave out is never recorded as Checked.
+            foreach (var method in DeclaredMethods(model, tree, node, cancellationToken))
             {
-                yield return new ExportedEntry(id, GeneratedKind, "true", Description: null, 0, CheckedTree);
+                if (method.ContainingType is { } type &&
+                    string.Equals(type.GetDocumentationCommentId(), typeId, System.StringComparison.Ordinal) &&
+                    IsGeneratedHere(method, type, tree) &&
+                    method.GetDocumentationCommentId() is { Length: > 0 } id)
+                {
+                    generatedType = type;
+                    yield return new ExportedEntry(id, GeneratedKind, "true", Description: null, 0, CheckedTree);
+                }
             }
         }
+
+        if (generatedType is not null && ConstrainedEqualityFields(generatedType) is { } fields)
+        {
+            yield return new ExportedEntry(typeId, EqualityKind, MarkerExpression, null, 0, CheckedTree, null, fields);
+        }
+    }
+
+    /// <summary>
+    /// The <c>Equality</c> entry's field list of a constrained struct the generator completes (#318): <c>Value</c>, when
+    /// the compiler's <c>Equals</c> of the record struct compares exactly that. The project's part may add a stored field
+    /// (which the compiler's <c>Equals</c> also compares) or its own equality members; then there is no entry, and other
+    /// assemblies compare the type only through its members, never as its underlying value.
+    /// </summary>
+    private static string? ConstrainedEqualityFields(INamedTypeSymbol type)
+    {
+        if (!type.IsValueType || !TypeRefHelper.TryGetConstrainedUnderlyingType(type, out _, out _))
+        {
+            return null;
+        }
+
+        foreach (var member in type.GetMembers())
+        {
+            switch (member)
+            {
+                case IFieldSymbol { IsStatic: false } field when field.AssociatedSymbol is not IPropertySymbol { Name: "Value" }:
+                    return null;
+                case IMethodSymbol { IsImplicitlyDeclared: false } method when
+                    method.Name is "Equals" or "GetHashCode" or "op_Equality" or "op_Inequality" ||
+                    method.ExplicitInterfaceImplementations.Any(i => i.Name == "Equals"):
+                    return null;
+                case IPropertySymbol { IsImplicitlyDeclared: false, Name: "EqualityContract" }:
+                    return null;
+            }
+        }
+
+        return "Value";
     }
 
     /// <summary>Whether <paramref name="method"/> is declared only in <paramref name="tree"/>, of a type that may be recorded.</summary>
@@ -385,7 +428,7 @@ public sealed partial class ContractMetadataGenerator
                 PropertyDeclarationSyntax { Initializer: not null }));
 
     /// <summary>
-    /// <c>VerifiableSymbolHelpers.GetScope(symbol) == VerificationScope.Verifiable</c>, written again here (the generators
+    /// <c>VerifiableSymbolHelpers.IsProved(symbol)</c>, written again here (the generators
     /// do not reference the analyzers). <c>UncheckedCalleeTests.GeneratorScope_AgreesWithTheAnalyzersScope</c> checks that
     /// the two agree. A <c>[Refined&lt;T&gt;]</c> or <c>[TypeAlias&lt;T&gt;]</c> type counts as <c>[Verifiable]</c>: the
     /// generator that completes it marks its generated part so, which this generator does not see.

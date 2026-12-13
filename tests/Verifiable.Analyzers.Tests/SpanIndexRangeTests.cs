@@ -13,7 +13,7 @@ namespace Verifiable.Analyzers.Tests;
 /// </summary>
 public class SpanIndexRangeTests
 {
-    private static async Task<Diagnostic[]> RunAsync(string body, bool gatekeeper = true)
+    private static async Task<Diagnostic[]> RunAsync(string body, bool gatekeeper = true, string attributes = "")
     {
         var source = $$"""
             #nullable enable
@@ -27,6 +27,7 @@ public class SpanIndexRangeTests
             public sealed record Holder(ReadOnlyMemory<int> Items);
 
             [Verifiable]
+            {{attributes}}
             public static class C
             {
                 {{body}}
@@ -281,6 +282,29 @@ public class SpanIndexRangeTests
                 return i.GetOffset(n);
             }
             """), "VER102");
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("[UncheckedArithmetic]")]
+    [InlineData("[CheckedArithmetic]")]
+    public async Task GetOffsetFromTheEnd_WrapsTo32Bits_ForANegativeLength(string mode)
+    {
+        string Method(string post, string pre) => $$"""
+            public static int F(int length)
+            {
+                Spec.Requires({{pre}}, "x");
+                Spec.Ensures<int>(r => {{post}}, "x");
+                return Index.FromEnd(1).GetOffset(length);
+            }
+            """;
+
+        AssertRejected(await RunAsync(Method("r < 0", "length < 0"), attributes: mode), "VER102");
+        AssertRejected(await RunAsync(Method("r < 0", "length == int.MinValue"), attributes: mode), "VER102");
+        AssertRejected(await RunAsync(Method("r == length - 1L", "length == int.MinValue"), attributes: mode), "VER102");
+        AssertProved(await RunAsync(Method("r == int.MaxValue", "length == int.MinValue"), attributes: mode));
+        AssertProved(await RunAsync(Method("r == length - 1", "length >= 0 && length <= 100"), attributes: mode));
+        AssertProved(await RunAsync(Method("r >= 0 && r < length", "length >= 1 && length <= 100"), attributes: mode));
     }
 
     // ---- what is refused

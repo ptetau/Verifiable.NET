@@ -123,7 +123,7 @@ public sealed class DatedRulesGenerator : IIncrementalGenerator
     private static void AddWithContracts(SourceProductionContext spc, Compilation compilation, string hintName, string source)
     {
         spc.AddSource(hintName + ".g.cs", GeneratorOutputMarker.Stamp(source));
-        if (ContractMetadataGenerator.ForGeneratedSource(compilation, source, cancellationToken: spc.CancellationToken) is { } metadata)
+        if (ContractMetadataGenerator.ForGeneratedSource(compilation, source, hintName + ".g.cs", cancellationToken: spc.CancellationToken) is { } metadata)
         {
             spc.AddSource(hintName + ".ContractMetadata.g.cs", GeneratorOutputMarker.Stamp(metadata));
         }
@@ -310,8 +310,8 @@ public sealed class DatedRulesGenerator : IIncrementalGenerator
             var reserved = new HashSet<string>(names) { dateName };
 
             // The dispatcher's contract: the date is covered, and each version's Requires and Ensures, guarded by
-            // its date range. Callers prove against it; its body calls exactly the version whose range holds, so
-            // the contract holds by construction (like the value-table lookup, generated code is not analysed).
+            // its date range. Callers prove against it; its body calls exactly the version whose range holds, and the
+            // analyzers prove that it does, like the value-table lookup: generated code is checked, not trusted (#332).
             var contract = new List<string>();
             var usings = new List<string>();
             var nsUsings = new List<string>();

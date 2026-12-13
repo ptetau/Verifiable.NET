@@ -4,11 +4,16 @@
 
 Verifiable.NET is a Roslyn analyzer and source generator for C# (.NET 8 to 11). You write contracts as ordinary C# (`Spec.Requires`, `Spec.Ensures`, `[Invariant]`). At build time the [Z3](https://github.com/Z3Prover/z3) solver proves them, or shows you inputs that break them. The contracts are removed from the compiled code, so they cost nothing at run time.
 
+Not on NuGet.org yet. Download the `.nupkg` files from the [latest GitHub release](https://github.com/ptetau/Verifiable.NET/releases) into a folder and add it as a package source:
+
 ```bash
+dotnet nuget add source ./packages --name verifiable-local
 dotnet add package Verifiable.NET
 ```
 
-The package includes Z3 for Windows, Linux and macOS (x64 and Arm64). Nothing else to install.
+Verifiable.NET is a 0.x preview: contracts can change between minor versions, so pin your version. [Readiness](docs/readiness.md) gives the bar for calling it ready, and where it stands.
+
+The package includes Z3 for Windows, Linux and macOS (x64 and Arm64). Nothing else to install. On Linux the bundled Z3 needs glibc 2.38 or newer (Ubuntu 24.04, Debian 13, Fedora 39); on an older distribution, [bring your own Z3](docs/guides/ci.md#bring-your-own-z3).
 
 ## A first example
 
@@ -127,6 +132,8 @@ dotnet add package Verifiable.NET            # in the project with your domain c
 dotnet tool install -g Verifiable.Query      # optional: the verifiable-query command-line tool
 ```
 
+Until the packages are on NuGet.org, first add the folder holding the release `.nupkg` files as a source: `dotnet nuget add source ./packages --name verifiable-local` (for the tool, add `--add-source ./packages` to `dotnet tool install`).
+
 Then put `[Verifiable]` on a class (or `[assembly: Verifiable]` in one file) and run `dotnet build`.
 
 | Package | Contents |
@@ -137,7 +144,7 @@ Then put `[Verifiable]` on a class (or `[assembly: Verifiable]` in one file) and
 | `Verifiable.Contracts`, `Verifiable.Analyzers`, `Verifiable.Generators`, `Verifiable.CodeFixes` | The parts of `Verifiable.NET`, for builds that [bring their own Z3](docs/guides/ci.md#bring-your-own-z3). |
 | `Verifiable.Testing` | Test helpers, including model-versus-database tests. |
 
-`Verifiable.NET`, `Verifiable.Z3` and `Verifiable.Query` are on NuGet.org. Every package is attached to each GitHub release.
+No package is on NuGet.org yet. Every package is attached to each GitHub release.
 
 ## Documentation
 

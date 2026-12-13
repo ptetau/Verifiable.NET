@@ -136,16 +136,15 @@ public class AliasOperatorProvenanceTests
             Assert.True(diags.Any(d => IsErrorFor(d, method)), $"{method} was not refused ({setup}):\n{Show(diags)}");
         }
 
-        if (string.Equals(setup, "metadata", StringComparison.Ordinal))
-        {
-            // The reason is the one for any code of another assembly that is not recorded as checked (#250).
-            Assert.Contains(diags, d => d.Id == "VER101" && d.GetMessage(CultureInfo.InvariantCulture).Contains(
-                "'Fake.implicit operator int(Fake)' is code of the assembly 'Third', whose contract metadata does not record it as checked", StringComparison.Ordinal));
-            Assert.Contains(diags, d => d.Id == "VER101" && d.GetMessage(CultureInfo.InvariantCulture).Contains(
-                "'Fake.operator <(Fake, Fake)' is code of the assembly 'Third'", StringComparison.Ordinal));
-            Assert.Contains(diags, d => d.Id == "VER101" && d.GetMessage(CultureInfo.InvariantCulture).Contains(
-                "'Odd.operator ==(Odd, Odd)' is code of the assembly 'Third'", StringComparison.Ordinal));
-        }
+        // #332: no Generated entry says these members are the generator's, so they are hand-written operators of a type of
+        // another assembly, refused as on any other type (before, a member of a constrained struct read from metadata was
+        // trusted as pure, and refused later as code not recorded as checked).
+        Assert.True(diags.Any(d => d.Id == "VER101" && d.GetMessage(CultureInfo.InvariantCulture).Contains(
+            "The user-defined 'Fake' operator 'op_Implicit' is not [Verifiable]", StringComparison.Ordinal)), Show(diags));
+        Assert.True(diags.Any(d => d.Id == "VER101" && d.GetMessage(CultureInfo.InvariantCulture).Contains(
+            "The user-defined 'Fake' operator 'op_LessThan' is not [Verifiable]", StringComparison.Ordinal)), Show(diags));
+        Assert.True(diags.Any(d => d.Id == "VER101" && d.GetMessage(CultureInfo.InvariantCulture).Contains(
+            "'Odd' declares its own operator ==, which is not [Verifiable]", StringComparison.Ordinal)), Show(diags));
     }
 
     /// <summary>Controls: the generator's own operators and <c>From</c> of a checked alias are still modelled; a hand-written <c>From</c> is not.</summary>

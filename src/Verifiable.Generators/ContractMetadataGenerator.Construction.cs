@@ -97,6 +97,7 @@ public sealed partial class ContractMetadataGenerator
         }
 
         if (type.IsRecord &&
+            !TypeRefHelper.TryGetConstrainedUnderlyingType(type, out _, out _) &&
             (type.IsValueType || type.IsSealed) &&
             type.BaseType?.SpecialType is SpecialType.System_Object or SpecialType.System_ValueType)
         {
