@@ -1036,9 +1036,12 @@ internal sealed partial class CfgSsaLowerer
             AssumeCollectionStaysNonNull(header, sym, smtVar, preEnv, headerLoc);
             if (!carried) _withoutTypeRules++;
             // A local the loop assigns may hold null whatever its declared type says (`x = y!`), so non-null is not assumed
-            // here. A non-nullable class or record local is non-null at the header when it is on entry and after each
-            // iteration: an implicit loop invariant, checked like one (#150).
-            _withoutNonNullAnnotations++;
+            // of it here. A non-nullable class or record local is non-null at the header when it is on entry and after each
+            // iteration: an implicit loop invariant, checked like one (#150). Its parts are not null where the head's type
+            // says so: the type takes them from the value on entry, and each pass is checked to keep them
+            // (CheckLoopCarriedParts, #342), so they are assumed like a parameter's (#347).
+            var outerMayBeNull = _mayBeNullTerm;
+            _mayBeNullTerm = smtVar.Term;
             try
             {
                 EmitTypeAssumptions(smtVar, headerLoc);
@@ -1046,7 +1049,7 @@ internal sealed partial class CfgSsaLowerer
             }
             finally
             {
-                _withoutNonNullAnnotations--;
+                _mayBeNullTerm = outerMayBeNull;
                 if (!carried) _withoutTypeRules--;
             }
             if (preEnv.Vars.TryGetValue(sym, out var preValue) &&
@@ -3865,7 +3868,8 @@ internal sealed partial class CfgSsaLowerer
             return direct;
         }
 
-        var prop = member as IPropertySymbol;
+        // A member of a generic type has the type arguments of the receiver's value, not of its static type (#347).
+        var prop = member is IPropertySymbol property ? _translator.MemberAsKnownOn(property, receiver.Type) : null;
         // The getter that runs, of another assembly, is relied on only when that assembly recorded it as checked (#250).
         RequireCheckedCode(prop?.GetMethod);
         if (prop is not null && inlineDepth < 8 &&
@@ -3922,7 +3926,9 @@ internal sealed partial class CfgSsaLowerer
                 $"The body of '{prop.ContainingType?.Name}.{prop.Name}' gives a '{propValue.Type.Name}', not a '{propType.Name}', so its value cannot be read here.");
         }
 
-        return propTypeArguments is null ? propValue : new SmtTypedTerm(propValue.Term, propType);
+        // The property's type with its type arguments, which are the receiver's value's (#347), and no part the body's value
+        // does not have.
+        return propTypeArguments is null ? propValue : new SmtTypedTerm(propValue.Term, _translator.PartsAsKnown(propValue.Type, propType));
     }
 
     /// <summary>
@@ -4013,8 +4019,10 @@ internal sealed partial class CfgSsaLowerer
         // value of its type that nothing is known about, its body and contract unused.
         if (Verifiable.Shared.CheckedCodeRules.IsFramework(bound))
         {
+            // Of the type the receiver's value has as the property's type, not its static type (#347).
+            var read = _translator.MemberAsKnownOn(bound, receiver.Type).Type;
             return BindSsaValue("virt_" + SmtTypeSystem.SymbolPart(bound.Name),
-                new SmtTypedTerm(_types.GetDefaultTerm(bound.Type), bound.Type), isFreshFreeSymbol: true);
+                new SmtTypedTerm(_types.GetDefaultTerm(read), read), isFreshFreeSymbol: true);
         }
 
         var shown = receiver.Type is ITypeParameterSymbol tp ? $"type parameter '{tp.Name}'" : $"unsealed type '{receiver.Type.Name}'";
@@ -4035,8 +4043,9 @@ internal sealed partial class CfgSsaLowerer
         {
             throw new ContractLoweringException($"'with' on '{shown}' is not modelled.");
         }
-        // A fresh object with the same field values (the model has no object identity: reference equality on records is refused elsewhere).
-        return new SmtTypedTerm(recv.Term, type);
+        // A fresh object with the same field values (the model has no object identity: reference equality on records is refused elsewhere),
+        // so the same parts: a part is not null only where the copied value's type says so, not where the static type does (#347).
+        return new SmtTypedTerm(recv.Term, _translator.PartsAsKnown(recv.Type, type));
     }
 
     /// <summary>
@@ -4135,9 +4144,12 @@ internal sealed partial class CfgSsaLowerer
             }
         }
 
+        // The copy has the fields of the value it copies except those the initializer sets, so a part is not null only
+        // where that value's type says so (#347): a part the copy leaves as it was may still be null.
+        var copyType = _translator.PartsAsKnown(baseVal.Type, withOp.Type!);
         if (comp!.Fields.Count == 0)
         {
-            return new SmtTypedTerm(comp.ConstructorName, withOp.Type!);
+            return new SmtTypedTerm(comp.ConstructorName, copyType);
         }
 
         var fieldTerms = new List<string>(comp.Fields.Count);
@@ -4166,7 +4178,7 @@ internal sealed partial class CfgSsaLowerer
             }
         }
 
-        var constructed = new SmtTypedTerm($"({comp.ConstructorName} {string.Join(" ", fieldTerms)})", withOp.Type!);
+        var constructed = new SmtTypedTerm($"({comp.ConstructorName} {string.Join(" ", fieldTerms)})", copyType);
         return BindSsaValue("with", constructed);
     }
 
@@ -4877,8 +4889,10 @@ internal sealed partial class CfgSsaLowerer
     {
         // A partial member of a constructed generic type (G<int>.F) has no implementing part of its own: the generic one's
         // code is lowered, under the type arguments of the member called.
-        var called = method;
-        method = PartialCallTarget(method);
+        // A member of a generic type has the type arguments of the receiver's value, not of its static type (#347): its
+        // contract, body and result are expanded with the parts the value has.
+        var called = receiver is null ? method : _translator.MemberAsKnownOn(method, receiver.Type);
+        method = PartialCallTarget(called);
         using var typeArguments = GenericMemberScope(called);
         var result = LowerHelperCallCore(method, receiver, args, gamma, loc, implementationCall, inlineDepth);
         return typeArguments is null ? result : new SmtTypedTerm(result.Term, _types.Resolve(result.Type));
@@ -5544,6 +5558,16 @@ internal sealed partial class CfgSsaLowerer
     /// <summary>While positive, <see cref="EmitTypeAssumptions"/> does not assume non-nullable references are non-null.</summary>
     private int _withoutNonNullAnnotations;
 
+    /// <summary>
+    /// The term of a variable a loop carries round while its type's rules are assumed at the loop's head: it may be null
+    /// whatever its type says, but its parts and fields are not null where their types say so (#347).
+    /// </summary>
+    private string? _mayBeNullTerm;
+
+    /// <summary>Whether <paramref name="value"/> may be null whatever its type says (<see cref="_withoutNonNullAnnotations"/>, <see cref="_mayBeNullTerm"/>).</summary>
+    private bool MayBeNullWhateverItsType(SmtTypedTerm value) =>
+        _withoutNonNullAnnotations > 0 || string.Equals(value.Term, _mayBeNullTerm, StringComparison.Ordinal);
+
     /// <summary>Can a derived type or an implementation replace this member? (Interface members are virtual or abstract.)</summary>
     internal static bool IsOverridable(ISymbol member) =>
         !member.IsStatic && !member.IsSealed &&
@@ -5662,7 +5686,7 @@ internal sealed partial class CfgSsaLowerer
         // A value that comes in from outside (a parameter, a field of one, a call's result) with a non-nullable reference
         // type is taken to be non-null, as the nullable annotations say (#150). A constructor's own object is excluded:
         // its fields are still null until it stores them.
-        if (IsAnnotatedNonNullReference(value.Type) && _withoutTypeRules == 0 && _withoutNonNullAnnotations == 0)
+        if (IsAnnotatedNonNullReference(value.Type) && _withoutTypeRules == 0 && !MayBeNullWhateverItsType(value))
         {
             AssumeNotNull(value, loc);
         }
@@ -6411,6 +6435,7 @@ internal sealed partial class CfgSsaLowerer
             }
             else
             {
+                CheckDeconstructedStore(elemTarget, parts[i], (valueOp as ITupleOperation)?.Elements.ElementAtOrDefault(i), gamma, emitObligations);
                 AssignTarget(elemTarget, parts[i], env);
             }
         }

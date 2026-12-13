@@ -88,11 +88,17 @@ internal sealed partial class CfgSsaLowerer
             return new SmtTypedTerm(value.Term, resultType);
         }
 
-        _types.TryGetSequenceInfo(value.Type, out _, out var id, out _, out _);
+        _types.TryGetSequenceInfo(value.Type, out _, out var id, out var sourceElement, out _);
         if (!_types.TryGetSequenceInfo(resultType, out var toSort, out _, out _, out var toImmArr))
         {
             throw new ContractLoweringException($"A '{value.Type.Name}' as a '{resultType.Name}' is not modelled.");
         }
+
+        // The same items, so an item is not null only where the value's own element type says so (#347): the span of an
+        // ImmutableArray<Square?> stored in an ImmutableArray<Square> is a ReadOnlySpan<Square?>.
+        resultType = resultType is INamedTypeSymbol { TypeArguments.Length: 1 } sequence && sourceElement is not null
+            ? _translator.PartsAsKnown(sequence.OriginalDefinition.Construct([sourceElement], [sourceElement.NullableAnnotation]), resultType)
+            : _translator.PartsAsKnown(value.Type, resultType);
 
         var built = new SmtTypedTerm(_types.BuildSequenceTerm(toSort, $"(seq_elems_{id} {value.Term})", count ?? $"(seq_count_{id} {value.Term})", toImmArr,
             identity: toImmArr ? null : NewCollectionIdentity()), resultType);

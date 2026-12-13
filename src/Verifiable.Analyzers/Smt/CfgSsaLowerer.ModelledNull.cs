@@ -87,7 +87,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         var nonNull = $"(not (= {value.Term} {GetOrDeclareNullRefTerm(value.Type)}))";
-        if (value.Type.NullableAnnotation != NullableAnnotation.NotAnnotated || _withoutTypeRules > 0 || _withoutNonNullAnnotations > 0)
+        if (value.Type.NullableAnnotation != NullableAnnotation.NotAnnotated || _withoutTypeRules > 0 || MayBeNullWhateverItsType(value))
         {
             return nonNull;
         }
@@ -262,7 +262,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         // Nothing is assumed of the object a constructor builds, of a value a loop changes, or inside a quantifier.
-        if (_withoutTypeRules > 0 || _withoutNonNullAnnotations > 0 || _inSpecQuantifierDepth > 0)
+        if (_withoutTypeRules > 0 || MayBeNullWhateverItsType(value) || _inSpecQuantifierDepth > 0)
         {
             return;
         }

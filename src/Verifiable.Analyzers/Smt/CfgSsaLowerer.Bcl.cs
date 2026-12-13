@@ -959,7 +959,8 @@ internal sealed partial class CfgSsaLowerer
             {
                 // `new T?(v)` holds v (#131): it used to be the default, null.
                 var payload = _translator.ConvertTo(LowerExpression(creation.Arguments[0].Value, site.Gamma, site.Env!, site.EmitObligations, site.InlineDepth), newPayload!);
-                result = new SmtTypedTerm($"(opt-some-{newOptId} {payload.Term})", targetType);
+                // The payload's parts as its value has them (#347).
+                result = new SmtTypedTerm($"(opt-some-{newOptId} {payload.Term})", _translator.PartsAsKnown(payload.Type, targetType));
                 return true;
             }
 
@@ -1071,7 +1072,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 converted = _translator.ConvertTo(payload, dstType!);
             }
-            result = new SmtTypedTerm($"(ite (= {inner.Term} opt-none-{srcId}) opt-none-{dstId} (opt-some-{dstId} {converted.Term}))", target);
+            result = new SmtTypedTerm($"(ite (= {inner.Term} opt-none-{srcId}) opt-none-{dstId} (opt-some-{dstId} {converted.Term}))", _translator.PartsAsKnown(converted.Type, target));
             return true;
         }
 

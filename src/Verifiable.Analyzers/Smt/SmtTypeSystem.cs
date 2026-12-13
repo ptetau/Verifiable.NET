@@ -921,7 +921,10 @@ internal sealed class SmtTypeSystem
         {
             sortName = entry.SortName;
             id = int.Parse(sortName.Substring("Opt_".Length));
-            innerType = entry.InnerType;
+            // The payload as this type has it, not as the construction the sort was first made for (#347): a sort is
+            // shared by `S<Square>?` and `S<Square?>?`, so the first one's payload would say a part is not null that this
+            // one's may hold.
+            innerType = TypeArgumentAsUsed(type, 0, entry.InnerType);
             return true;
         }
 
