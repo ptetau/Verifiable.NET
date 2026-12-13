@@ -8,6 +8,8 @@ Verifiable.NET is a Roslyn analyzer and source generator for C# (.NET 8 to 11). 
 dotnet add package Verifiable.NET
 ```
 
+Verifiable.NET is a 0.x preview: contracts can change between minor versions, so pin your version. [Readiness](docs/readiness.md) gives the bar for calling it ready, and where it stands.
+
 The package includes Z3 for Windows, Linux and macOS (x64 and Arm64). Nothing else to install.
 
 ## A first example
