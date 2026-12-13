@@ -1018,10 +1018,13 @@ internal sealed partial class CfgSsaLowerer
         var nonNullLoopVars = new List<ISymbol>();
         _nonNullLoopVars[header] = nonNullLoopVars;
         var ruleChecked = new List<ISymbol>();
+        var partsChecked = new List<(ISymbol Symbol, ITypeSymbol HeadType)>();
+        _loopCarriedParts[header] = partsChecked;
         foreach (var sym in modifiedVars)
         {
             var type = GetSymbolType(sym);
-            var smtVar = BindSsaValue("loop_" + SmtTypeSystem.SymbolPart(sym.Name), new SmtTypedTerm(_types.GetDefaultTerm(type), type), isFreshFreeSymbol: true);
+            var headType = LoopHeadType(sym, type, preEnv, partsChecked);
+            var smtVar = BindSsaValue("loop_" + SmtTypeSystem.SymbolPart(sym.Name), new SmtTypedTerm(_types.GetDefaultTerm(type), headType), isFreshFreeSymbol: true);
             loopEnv.Vars[sym] = smtVar;
             // A value carried round the loop is assumed to keep its type's rules at the head, so it is checked on entry
             // and after every pass (#145); a local declared in the body is assigned before it is read, so nothing is
@@ -1334,6 +1337,7 @@ internal sealed partial class CfgSsaLowerer
             }
 
             CheckCollectionStaysNonNull(header, env, edgeGamma, header.BranchValue?.Syntax.GetLocation() ?? Location.None);
+            CheckLoopCarriedParts(header, env, edgeGamma);
 
             if (_loopCarriedRuleVars.TryGetValue(header, out var carriedVars))
             {
@@ -1847,8 +1851,20 @@ internal sealed partial class CfgSsaLowerer
 
     private void EmitValueInvariantObligations(SmtTypedTerm value, string gamma, Location loc)
     {
-        // Cycle guard: a type reaching itself through its fields is unfolded to a bounded depth only.
-        if (_typeWalkDepth >= MaxAssumptionDepth) return;
+        // Cycle guard: a type reaching itself through its fields is unfolded to a bounded depth only. A part left that has
+        // rules is refused: its readers assume them (#320).
+        if (_typeWalkDepth >= MaxAssumptionDepth)
+        {
+            if (HasValidityRule(value.Type) || SmtTypeSystem.HasAnyNonDefaultImmutableArray(value.Type, _nonDefaultImmutableArrays))
+            {
+                RefuseUncheckedPart($"that a '{value.Type.Name}' inside the value keeps the rules of its type", loc,
+                    $"it is nested more than {MaxAssumptionDepth.ToString(CultureInfo.InvariantCulture)} levels deep inside the value (a type that holds a value of itself has no last level), and parts that deep are not checked",
+                    "Fix: Nest the value less deeply, or build it in a method of its own whose result is checked where it is made.");
+            }
+
+            return;
+        }
+
         _typeWalkDepth++;
         try
         {
@@ -2209,12 +2225,16 @@ internal sealed partial class CfgSsaLowerer
                 present = ConvertNullableValue(present, coalesceType);
                 var fallback = LowerConditionalOperand(coalesce.WhenNull, gamma, nullTest, env, emitObligations, inlineDepth);
                 fallback = ConvertNullableValue(fallback, coalesceType);
-                return new SmtTypedTerm($"(ite {nullTest} {fallback.Term} {present.Term})", coalesceType);
+                // Either value: a part is not null by the type only where it is so in both (#342).
+                return new SmtTypedTerm($"(ite {nullTest} {fallback.Term} {present.Term})",
+                    _translator.PartsKnownOfAll([_translator.PartsAsKnown(present.Type, coalesceType), _translator.PartsAsKnown(fallback.Type, coalesceType)]));
 
             case IConditionalOperation cond:
                 var cTerm = LowerExpression(cond.Condition, gamma, env, emitObligations, inlineDepth);
                 var (tTerm, fTerm) = LowerConditionalArms(cond.WhenTrue, cond.WhenFalse!, gamma, cTerm.Term, env, emitObligations, inlineDepth);
                 var (pt, pf, uType) = _translator.UnifyForComparison(tTerm, fTerm);
+                // Either arm: a part is not null by the type only where it is so in both (#342).
+                uType = _translator.PartsKnownOfAll([_translator.PartsAsKnown(tTerm.Type, uType), _translator.PartsAsKnown(fTerm.Type, uType)]);
                 return new SmtTypedTerm($"(ite {cTerm.Term} {pt} {pf})", uType);
 
             case IIsPatternOperation isPat:
@@ -2614,10 +2634,32 @@ internal sealed partial class CfgSsaLowerer
             return ConvertNullableValue(inner, target);
         if (TryWidenIntToBitVec(inner, target, out var widened))
             return widened;
+        if (CastKeepingValue(conv, inner, target) is { } kept)
+            return kept;
         var plainConverted = _translator.ConvertTo(inner, target);
         if (target.SpecialType == SpecialType.System_Decimal && inner.Type.TypeKind != TypeKind.Enum)
             RecordConvertedIntegerShape(plainConverted.Term, inner.Type);
         return plainConverted;
+    }
+
+    /// <summary>
+    /// An explicit reference cast (<c>(Box&lt;Square&gt;)(object)b</c>) keeps its value, through any conversion to
+    /// <see cref="object"/> or an interface on the way, so it keeps that value's parts (#342): its type says a part is not
+    /// null only where the type of the value's own term does (<see cref="ContractExpressionTranslator.PartsAsKnown"/>).
+    /// The cast's goals for the parts its target says are not null are set apart (<see cref="CheckCastKeepsParts"/>).
+    /// Null when the value is not one of the same model.
+    /// </summary>
+    private SmtTypedTerm? CastKeepingValue(IConversionOperation conv, SmtTypedTerm inner, ITypeSymbol target)
+    {
+        if (conv.IsImplicit || !conv.Conversion.IsReference || !target.IsReferenceType)
+        {
+            return null;
+        }
+
+        var own = OwnTypedValue(conv, inner);
+        return string.Equals(_types.GetSort(own.Type), _types.GetSort(target), StringComparison.Ordinal)
+            ? new SmtTypedTerm(inner.Term, _translator.PartsAsKnown(own.Type, target))
+            : null;
     }
 
     /// <summary>
@@ -3497,7 +3539,7 @@ internal sealed partial class CfgSsaLowerer
                 }
                 return BindSsaValue("sprop", new SmtTypedTerm(_types.GetDefaultTerm(prop.Type), prop.Type), isFreshFreeSymbol: true);
             }
-            if (prop.GetMethod is { } staticGetter && VerifiableSymbolHelpers.GetScope(staticGetter) == VerificationScope.Verifiable)
+            if (prop.GetMethod is { } staticGetter && VerifiableSymbolHelpers.IsProved(staticGetter))
             {
                 if (!_expandingCalls.Add(staticGetter.OriginalDefinition))
                 {
@@ -3830,7 +3872,7 @@ internal sealed partial class CfgSsaLowerer
             return LowerPropertyBody(prop, bodyOp!, receiver, gamma, emitObligations, inlineDepth);
         }
 
-        if (prop?.GetMethod is { } instGetter && VerifiableSymbolHelpers.GetScope(instGetter) == VerificationScope.Verifiable)
+        if (prop?.GetMethod is { } instGetter && VerifiableSymbolHelpers.IsProved(instGetter))
         {
             if (!_expandingCalls.Add(instGetter.OriginalDefinition))
             {
@@ -3950,7 +3992,7 @@ internal sealed partial class CfgSsaLowerer
 
         // The getter that runs, of another assembly, is relied on only when that assembly recorded it as checked (#250).
         RequireCheckedCode(indexer.GetMethod);
-        if (indexer.GetMethod is not { } getter || VerifiableSymbolHelpers.GetScope(getter) != VerificationScope.Verifiable)
+        if (indexer.GetMethod is not { } getter || !VerifiableSymbolHelpers.IsProved(getter))
         {
             throw new ContractLoweringException($"The indexer of '{receiver.Type.Name}' is not [Verifiable], so what it returns is not known.");
         }
@@ -5104,7 +5146,7 @@ internal sealed partial class CfgSsaLowerer
 
         var calleeRequires = CheckMethodRequires(method, specs, calleeEnv, gamma, loc);
 
-        var definitional = VerifiableSymbolHelpers.GetScope(method) == VerificationScope.Verifiable &&
+        var definitional = VerifiableSymbolHelpers.IsProved(method) &&
             !VerifiableSymbolHelpers.HasAttribute(method, VerifiableSymbolHelpers.GhostAttr);
         SmtTypedTerm? definition = null;
         if ((!implementationCall || definitional) && !method.ReturnsVoid &&
@@ -5431,7 +5473,7 @@ internal sealed partial class CfgSsaLowerer
     private void AssumeNonNullTypeParameterReturn(IMethodSymbol method, SmtTypedTerm retTerm)
     {
         if ((method.ReducedFrom ?? method).OriginalDefinition.ReturnType is ITypeParameterSymbol { NullableAnnotation: NullableAnnotation.NotAnnotated } &&
-            VerifiableSymbolHelpers.GetScope(method) == VerificationScope.Verifiable)
+            VerifiableSymbolHelpers.IsProved(method))
         {
             AssumeTypeParameterValueNotNull("true", retTerm);
         }
@@ -6031,7 +6073,7 @@ internal sealed partial class CfgSsaLowerer
             if (values.Count == 0) continue;
             if (values.All(v => v.Val.Term == values[0].Val.Term))
             {
-                mergedEnv.Vars[sym] = values[0].Val;
+                mergedEnv.Vars[sym] = WithPartsKnownOfAll(values[0].Val, values.Select(v => v.Val).ToList());
                 continue;
             }
             if (MergeOfDifferentSequenceKinds(values.Select(v => v.Val).ToList(), GetSymbolType(sym)) is { } opaqueVar)
@@ -6040,7 +6082,8 @@ internal sealed partial class CfgSsaLowerer
                 continue;
             }
 
-            var type = values[0].Val.Type;
+            // A part of the merged value is not null by its type only where it is so on every edge (#342).
+            var type = _translator.PartsKnownOfAll(values.Select(v => v.Val.Type).ToList());
             var iteExpr = values[values.Count - 1].Val.Term;
             for (var i = values.Count - 2; i >= 0; i--)
             {
@@ -6067,7 +6110,7 @@ internal sealed partial class CfgSsaLowerer
             if (values.Count == 0) continue;
             if (values.All(v => v.Val.Term == values[0].Val.Term))
             {
-                mergedEnv.Captures[cap] = values[0].Val;
+                mergedEnv.Captures[cap] = WithPartsKnownOfAll(values[0].Val, values.Select(v => v.Val).ToList());
                 continue;
             }
             if (values.Select(v => v.Val.Type).FirstOrDefault(IsOpenSequenceInterface) is { } openType &&
@@ -6077,7 +6120,7 @@ internal sealed partial class CfgSsaLowerer
                 continue;
             }
 
-            var type = values[0].Val.Type;
+            var type = _translator.PartsKnownOfAll(values.Select(v => v.Val.Type).ToList());
             var iteExpr = values[values.Count - 1].Val.Term;
             for (var i = values.Count - 2; i >= 0; i--)
             {
@@ -6089,6 +6132,20 @@ internal sealed partial class CfgSsaLowerer
         }
 
         return (gamma, mergedEnv);
+    }
+
+    /// <summary>
+    /// <paramref name="value"/>, the one term every edge in <paramref name="values"/> gives a variable, with a type that
+    /// says a part is not null only where each edge's does (<see cref="ContractExpressionTranslator.PartsKnownOfAll"/>).
+    /// </summary>
+    private SmtTypedTerm WithPartsKnownOfAll(SmtTypedTerm value, IReadOnlyList<SmtTypedTerm> values)
+    {
+        if (values.All(v => SymbolEqualityComparer.IncludeNullability.Equals(v.Type, value.Type)))
+        {
+            return value;
+        }
+
+        return value with { Type = _translator.PartsKnownOfAll(values.Select(v => v.Type).ToList()) };
     }
 
     /// <summary>

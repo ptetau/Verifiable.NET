@@ -200,7 +200,7 @@ internal static class ContextPacks
             if (inContracts.Contains(m)) rank = 0;
             else if (SymbolEqualityComparer.Default.Equals(m.ContainingType, target.ContainingType)) rank = 1;
             else if (m.ContainingType is not null && packTypes.Contains(m.ContainingType.OriginalDefinition)) rank = 2;
-            else if (contracts.Count > 0 && m.IsStatic && VerifiableSymbolHelpers.GetScope(m) == VerificationScope.Verifiable) rank = 3;
+            else if (contracts.Count > 0 && m.IsStatic && VerifiableSymbolHelpers.IsProved(m)) rank = 3;
             else continue;
             if (IsRuleMember(m)) continue; // already shown with its type
             var (file, line) = Where(mDecl);

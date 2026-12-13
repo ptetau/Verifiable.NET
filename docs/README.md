@@ -50,6 +50,7 @@ Day-to-day use, with examples you can copy.
 | Page | What it covers |
 | --- | --- |
 | [The Trusted Core](trusted-core.md) | Which code decides "proved", how it is checked, and what is still trusted. |
+| [Readiness](readiness.md) | The bar Verifiable.NET must meet before it is called ready, and the gate that checks it. |
 | [Agent guide](agents.md) | Using the tool from an AI agent or a pipeline: agent mode, JSON payloads, context packs, MCP. |
 | [`llms.txt`](../llms.txt) | A single-file summary for language models. |
 | [Samples](../samples/README.md) | Three complete applications. |

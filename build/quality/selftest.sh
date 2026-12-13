@@ -62,6 +62,11 @@ fi
 if want scaling; then
   expect_fail scaling "$Q/scaling.sh" --canary
 fi
+if want readiness; then
+  # A corpus floor that no corpus can meet must fail; the real floor must pass.
+  expect_fail readiness "$Q/readiness.sh" --targets "$C/readiness/targets.json" --only corpus-size
+  expect_pass readiness-floor "$Q/readiness.sh" --only corpus-size
+fi
 if want hook; then
   # The agent hook must reject a badly formatted C# file (exit 2 = message to the agent).
   hook_canary() {

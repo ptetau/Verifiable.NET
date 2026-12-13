@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -84,6 +85,71 @@ public class InboundBoundaryAnalyzerTests
         Assert.Contains(ver008, d => d.GetMessage().Contains("Ledger.Deposit") && d.GetMessage().Contains("LedgerPort.Deposit"));
         Assert.Contains(ver008, d => d.GetMessage().Contains("Ledger.Half"));
         Assert.Contains(ver008, d => d.GetMessage().Contains("AccountGate.TryMarshal"));
+    }
+
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("[VerifiableCandidate]", true)]
+    [InlineData("[Verifiable]", false)]
+    public async Task WhenEnforced_OnlyProvedCallersAreExemptFromVer008(string callerAttribute, bool reported)
+    {
+        // #334: [VerifiableCandidate] code is not proved, so it is held to the boundary like unannotated code.
+        var source = $$"""
+            using Verifiable.Contracts;
+
+            namespace App;
+
+            [Verifiable]
+            public static class Ledger
+            {
+                public static decimal Half(decimal value)
+                {
+                    Spec.Requires(value >= 0m);
+                    return value / 2m;
+                }
+            }
+
+            {{callerAttribute}}
+            public static class Caller
+            {
+                public static decimal Go(decimal x) => Ledger.Half(x);
+            }
+            """;
+        var diags = await AnalyzerTestHarness.AnalyzeWithOptionsAsync(source, EnforceOpts, new InboundBoundaryAnalyzer());
+        Assert.Equal(reported, diags.Any(d => d.Id == "VER008" && d.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("Ledger.Half", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task WhenEnforced_AVerifiableCandidateMethodInAVerifiableClassReportsVer008()
+    {
+        const string source = """
+            using Verifiable.Contracts;
+
+            namespace App;
+
+            [Verifiable]
+            public static class Ledger
+            {
+                public static decimal Half(decimal value)
+                {
+                    Spec.Requires(value >= 0m);
+                    return value / 2m;
+                }
+
+                [VerifiableCandidate]
+                public static decimal Migrating(decimal x) => Half(x);
+
+                public static decimal Proved(decimal x)
+                {
+                    Spec.Requires(x >= 0m);
+                    return Half(x);
+                }
+            }
+            """;
+        var diags = await AnalyzerTestHarness.AnalyzeWithOptionsAsync(source, EnforceOpts, new InboundBoundaryAnalyzer());
+        var ver008 = diags.Where(d => d.Id == "VER008").ToList();
+        Assert.Single(ver008);
+        Assert.Contains("Half", ver008[0].GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
     [Fact]

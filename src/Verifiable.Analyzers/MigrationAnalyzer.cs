@@ -54,7 +54,7 @@ public sealed class MigrationAnalyzer : DiagnosticAnalyzer
         if (!method.IsStatic) Invalid("must be static: a mapping from old values only.");
         if (method.Parameters.Length == 0) Invalid("must take the old value (or values, for a merge) as parameters.");
         if (method.ReturnsVoid) Invalid("must return the new value.");
-        if (VerifiableSymbolHelpers.GetScope(method) != VerificationScope.Verifiable) Invalid("must be in [Verifiable] code, so the prover checks it.");
+        if (!VerifiableSymbolHelpers.IsProved(method)) Invalid("must be in [Verifiable] code, so the prover checks it.");
         var ret = method.ReturnType;
         if (ret.NullableAnnotation == NullableAnnotation.Annotated || ret.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
             Invalid("must return a value for every old value, not a nullable one.");

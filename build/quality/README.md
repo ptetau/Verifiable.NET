@@ -29,6 +29,7 @@ message says how to install it). Logs and reports go to `artifacts/quality/`.
 | architecture | `tests/Verifiable.Architecture.Tests` | Assembly layering, kernel immutability, sealed analyzers, no namespace cycles | blocking (runs in ci.yml) |
 | scaling | `scaling.sh` | The verifier's solver queries and Z3 work grow no faster with program size than `scaling-baseline.json` allows | advisory |
 | mutation | `mutation.sh` | Mutation score of changed files in `Verifiable.Core` >= 75, counting a mutant the kernel's proof rejects as killed | advisory |
+| readiness | `readiness.sh` | Every criterion in `docs/readiness.md` passed (`--run` measures first). Not on pull requests: `readiness.yml` runs it weekly, by hand and on a release tag | advisory |
 
 ## Analyzers and the ratchet
 

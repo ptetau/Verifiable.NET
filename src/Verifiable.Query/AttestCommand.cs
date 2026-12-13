@@ -397,7 +397,7 @@ internal static class AttestCommand
                 if (member is not (IMethodSymbol or IPropertySymbol)) continue;
                 Classify(member);
                 if (VerifiableSymbolHelpers.HasAttribute(member, VerifiableSymbolHelpers.PureAxiomAttr) || member is not IMethodSymbol) continue;
-                if (VerifiableSymbolHelpers.GetScope(member) == VerificationScope.Verifiable && !VerifiableSymbolHelpers.IsExemptGeneratedCode(member))
+                if (VerifiableSymbolHelpers.IsProved(member) && !VerifiableSymbolHelpers.IsExemptGeneratedCode(member))
                 {
                     Add(verified, member);
                 }

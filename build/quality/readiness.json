@@ -1,0 +1,16 @@
+{
+  "audience": "regulated",
+  "release": "0.x preview",
+  "criteria": {
+    "corpus-run": { "max_failed": 0 },
+    "corpus-size": { "min_rejected": 880, "min_proved": 347, "max_known_bugs": 0 },
+    "mutation-core": { "min_score": 100.0 },
+    "mutation-translator": { "min_score": 85.0 },
+    "refusals": { "min_accepted_share": 0.90, "min_projects": 3 },
+    "build-cost": { "max_ratio": 1.5 },
+    "agent-bench": { "min_pass_share": 0.80, "max_tries": 5, "min_tasks": 50 },
+    "debt": { "max_findings": 0 },
+    "release": { "max_major": 0, "readme_link": "docs/readiness.md" },
+    "evidence": { "attest_exit": 0 }
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "criteria": {
+    "corpus-size": { "min_rejected": 1000000, "min_proved": 1000000, "max_known_bugs": 0 }
+  }
+}

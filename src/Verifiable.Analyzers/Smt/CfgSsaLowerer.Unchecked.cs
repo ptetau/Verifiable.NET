@@ -302,5 +302,5 @@ internal sealed partial class CfgSsaLowerer
 
     private static bool IsCheckedHere(IMethodSymbol method) =>
         CheckedCodeRules.IsTrivialCompilerWritten(method) ||
-        !method.IsAbstract && VerifiableSymbolHelpers.GetScope(method) == VerificationScope.Verifiable && !VerifiableSymbolHelpers.IsExemptGeneratedCode(method);
+        !method.IsAbstract && VerifiableSymbolHelpers.IsProved(method) && !VerifiableSymbolHelpers.IsExemptGeneratedCode(method);
 }
