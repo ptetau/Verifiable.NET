@@ -109,67 +109,61 @@ internal static class ExecutedCalls
     /// (<c>x += y</c> converting <c>x</c> and back) and the conversion of the value of <c>a ?? b</c>; and the conversions of
     /// the elements of a tuple conversion and of the parts of a deconstruction (#349), which C# shows as no operation.
     /// </summary>
-    private static IEnumerable<(IMethodSymbol Method, string Why)> ImplicitOperatorsOf(IOperation op)
+    private static IEnumerable<(IMethodSymbol Method, string Why)> ImplicitOperatorsOf(IOperation op) => op switch
     {
-        switch (op)
+        IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.ConditionalOr, OperatorMethod: { } logical } bin =>
+            TruthOperator(bin, logical),
+        ICompoundAssignmentOperation compound => CompoundAssignmentConversions(compound),
+        ICoalesceOperation { ValueConversion: { IsUserDefined: true, MethodSymbol: { } valueConversion } } =>
+            [(valueConversion, "the '??' converts its left value with it")],
+        ICoalesceOperation coalesce => Why(ElementConversions(CompilationOf(op), coalesce.Value.Type, coalesce.Type),
+            "the '??' converts an element of its left value with it"),
+        IConversionOperation { Conversion.IsUserDefined: false } conversion => Why(ElementConversions(CompilationOf(op), conversion.Operand.Type, conversion.Type),
+            "the conversion of the tuple converts an element with it"),
+        IDeconstructionAssignmentOperation deconstruction => Why(DeconstructionConversions(deconstruction), "the deconstruction converts a part with it"),
+        _ => [],
+    };
+
+    private static IEnumerable<(IMethodSymbol Method, string Why)> Why(IEnumerable<IMethodSymbol> methods, string why) =>
+        methods.Select(method => (method, why));
+
+    /// <summary>
+    /// The <c>operator true</c> or <see langword="false"/> that <c>a &amp;&amp; b</c> or <c>a || b</c> tests its left operand with:
+    /// the language requires both on the type that declares the <c>&amp;</c> or <c>|</c> (C# 12.15.3).
+    /// </summary>
+    private static IEnumerable<(IMethodSymbol Method, string Why)> TruthOperator(IBinaryOperation bin, IMethodSymbol logical)
+    {
+        var name = bin.OperatorKind == BinaryOperatorKind.ConditionalAnd ? "op_False" : "op_True";
+        for (var type = logical.ContainingType; type is not null; type = type.BaseType)
         {
-            case IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.ConditionalOr, OperatorMethod: { } logical } bin:
-                // The language requires operator true and operator false on the type that declares the & or | (C# 12.15.3).
-                var name = bin.OperatorKind == BinaryOperatorKind.ConditionalAnd ? "op_False" : "op_True";
-                for (var type = logical.ContainingType; type is not null; type = type.BaseType)
-                {
-                    if (type.GetMembers(name).OfType<IMethodSymbol>().FirstOrDefault(m => m.MethodKind == MethodKind.UserDefinedOperator && m.Parameters.Length == 1) is { } truth)
-                    {
-                        yield return (truth, "the short-circuit operator tests its left operand with it");
-                        break;
-                    }
-                }
+            if (type.GetMembers(name).OfType<IMethodSymbol>().FirstOrDefault(m => m.MethodKind == MethodKind.UserDefinedOperator && m.Parameters.Length == 1) is { } truth)
+            {
+                return [(truth, "the short-circuit operator tests its left operand with it")];
+            }
+        }
 
-                break;
+        return [];
+    }
 
-            case ICompoundAssignmentOperation compound:
-                if (compound.InConversion is { IsUserDefined: true, MethodSymbol: { } inConversion })
-                {
-                    yield return (inConversion, "the compound assignment converts its target with it");
-                }
+    /// <summary>The conversions of a compound assignment: of its target to the operator's operand, and of the result back.</summary>
+    private static IEnumerable<(IMethodSymbol Method, string Why)> CompoundAssignmentConversions(ICompoundAssignmentOperation compound)
+    {
+        if (compound.InConversion is { IsUserDefined: true, MethodSymbol: { } inConversion })
+        {
+            yield return (inConversion, "the compound assignment converts its target with it");
+        }
 
-                if (compound.OutConversion is { IsUserDefined: true, MethodSymbol: { } outConversion })
-                {
-                    yield return (outConversion, "the compound assignment converts its result back with it");
-                }
-
-                break;
-
-            case ICoalesceOperation { ValueConversion: { IsUserDefined: true, MethodSymbol: { } valueConversion } }:
-                yield return (valueConversion, "the '??' converts its left value with it");
-                break;
-
-            case ICoalesceOperation coalesce when CompilationOf(op) is { } compilation:
-                foreach (var element in ElementConversions(compilation, coalesce.Value.Type, coalesce.Type))
-                {
-                    yield return (element, "the '??' converts an element of its left value with it");
-                }
-
-                break;
-
-            case IConversionOperation { Conversion.IsUserDefined: false } conversion when CompilationOf(op) is { } compilation:
-                foreach (var element in ElementConversions(compilation, conversion.Operand.Type, conversion.Type))
-                {
-                    yield return (element, "the conversion of the tuple converts an element with it");
-                }
-
-                break;
-
-            case IDeconstructionAssignmentOperation deconstruction when CompilationOf(op) is { } compilation &&
-                                                                       DeconstructionInfoOf(deconstruction.SemanticModel, deconstruction.Syntax) is { } info:
-                foreach (var part in DeconstructionConversions(compilation, info, deconstruction.Target, deconstruction.Value.Type))
-                {
-                    yield return (part, "the deconstruction converts a part with it");
-                }
-
-                break;
+        if (compound.OutConversion is { IsUserDefined: true, MethodSymbol: { } outConversion })
+        {
+            yield return (outConversion, "the compound assignment converts its result back with it");
         }
     }
+
+    /// <summary>The user-defined conversions a deconstruction runs on its parts (<see cref="DeconstructionConversions(Compilation, DeconstructionInfo, IOperation?, ITypeSymbol?)"/>).</summary>
+    private static IEnumerable<IMethodSymbol> DeconstructionConversions(IDeconstructionAssignmentOperation deconstruction) =>
+        CompilationOf(deconstruction) is { } compilation && DeconstructionInfoOf(deconstruction.SemanticModel, deconstruction.Syntax) is { } info
+            ? DeconstructionConversions(compilation, info, deconstruction.Target, deconstruction.Value.Type)
+            : [];
 
     private static Compilation? CompilationOf(IOperation op) => op.SemanticModel?.Compilation;
 
@@ -180,9 +174,9 @@ internal static class ExecutedCalls
     /// so an element with a user-defined conversion runs that operator, and a <see langword="checked"/> context may run its
     /// <see langword="checked"/> form, which is listed too.
     /// </summary>
-    public static IEnumerable<IMethodSymbol> ElementConversions(Compilation compilation, ITypeSymbol? from, ITypeSymbol? to)
+    public static IEnumerable<IMethodSymbol> ElementConversions(Compilation? compilation, ITypeSymbol? from, ITypeSymbol? to)
     {
-        if (TupleOf(from) is not { } fromTuple || TupleOf(to) is not { } toTuple || fromTuple.TupleElements.Length != toTuple.TupleElements.Length)
+        if (compilation is null || TupleOf(from) is not { } fromTuple || TupleOf(to) is not { } toTuple || fromTuple.TupleElements.Length != toTuple.TupleElements.Length)
         {
             yield break;
         }
