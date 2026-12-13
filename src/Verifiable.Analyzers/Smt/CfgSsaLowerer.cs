@@ -189,12 +189,19 @@ internal sealed partial class CfgSsaLowerer
         public SmtTypedTerm? ThisOverride { get; set; }
         public SmtTypedTerm? SpecResult { get; set; }
 
+        /// <summary>
+        /// True in the constructor's own code, where <c>this</c> is the object being built (not in a body or contract of
+        /// another member lowered at a call, whose <c>this</c> is that call's receiver).
+        /// </summary>
+        public bool BuildsThis { get; set; }
+
         public BlockEnv Clone()
         {
             var copy = new BlockEnv
             {
                 ThisOverride = ThisOverride,
-                SpecResult = SpecResult
+                SpecResult = SpecResult,
+                BuildsThis = BuildsThis,
             };
             foreach (var kv in Vars) copy.Vars[kv.Key] = kv.Value;
             foreach (var kv in Captures) copy.Captures[kv.Key] = kv.Value;
@@ -391,7 +398,7 @@ internal sealed partial class CfgSsaLowerer
     private LoweringOutcome LowerCore(ControlFlowGraph cfg, ImmutableArray<IOperation> rawOperationBlocks)
     {
         var methodLoc = _method.Locations.FirstOrDefault() ?? Location.None;
-        var entryEnv = new BlockEnv();
+        var entryEnv = new BlockEnv { BuildsThis = BuildsThis };
         _entryParamVars.Clear();
         _cfg = cfg;
         // A void method's or constructor's postconditions are checked where its body ends, not where an initializer
@@ -1034,24 +1041,7 @@ internal sealed partial class CfgSsaLowerer
             var carried = sym is IParameterSymbol || preEnv.Vars.ContainsKey(sym);
             if (carried && HasValidityRule(type)) ruleChecked.Add(sym);
             AssumeCollectionStaysNonNull(header, sym, smtVar, preEnv, headerLoc);
-            if (!carried) _withoutTypeRules++;
-            // A local the loop assigns may hold null whatever its declared type says (`x = y!`), so non-null is not assumed
-            // of it here. A non-nullable class or record local is non-null at the header when it is on entry and after each
-            // iteration: an implicit loop invariant, checked like one (#150). Its parts are not null where the head's type
-            // says so: the type takes them from the value on entry, and each pass is checked to keep them
-            // (CheckLoopCarriedParts, #342), so they are assumed like a parameter's (#347).
-            var outerMayBeNull = _mayBeNullTerm;
-            _mayBeNullTerm = smtVar.Term;
-            try
-            {
-                EmitTypeAssumptions(smtVar, headerLoc);
-                AssumeStringReadInFits(smtVar, "true", headerLoc);
-            }
-            finally
-            {
-                _mayBeNullTerm = outerMayBeNull;
-                if (!carried) _withoutTypeRules--;
-            }
+            AssumeLoopHeadValue(smtVar, carried, headerLoc);
             if (preEnv.Vars.TryGetValue(sym, out var preValue) &&
                 (IsAnnotatedNonNullReference(type) || HoldsNewObjectOnEntry(sym, preValue)))
             {
@@ -1653,6 +1643,8 @@ internal sealed partial class CfgSsaLowerer
             try
             {
                 var ensEnv = postEnv.Clone();
+                // A postcondition is read of the finished object, and does not run.
+                ensEnv.BuildsThis = false;
                 foreach (var kv in _entryParamVars)
                 {
                     ensEnv.Vars[kv.Key] = kv.Value;
@@ -2166,6 +2158,7 @@ internal sealed partial class CfgSsaLowerer
                 return EntryParameter(pr.Parameter);
 
             case IInstanceReferenceOperation inst when inst.ReferenceKind == InstanceReferenceKind.ContainingTypeInstance:
+                RefuseEscapeOfObjectBeingBuilt(inst, env);
                 if (env.ThisOverride is not null) return env.ThisOverride;
                 if (_entryThis is not null) return _entryThis;
                 return new SmtTypedTerm(_types.GetDefaultTerm(op.Type!), op.Type!);
@@ -6091,7 +6084,8 @@ internal sealed partial class CfgSsaLowerer
         var mergedEnv = new BlockEnv
         {
             ThisOverride = MergeThis(edges),
-            SpecResult = edges[0].Env.SpecResult
+            SpecResult = edges[0].Env.SpecResult,
+            BuildsThis = edges.Exists(e => e.Env.BuildsThis),
         };
         MergeCaptureAliases(edges, mergedEnv);
         var allSyms = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
@@ -6224,8 +6218,79 @@ internal sealed partial class CfgSsaLowerer
         }
     }
 
+    /// <summary>
+    /// What a loop's head assumes of a variable the loop assigns. A local the loop assigns may hold null whatever its
+    /// declared type says (`x = y!`), so non-null is not assumed of it here. A non-nullable class or record local is
+    /// non-null at the header when it is on entry and after each iteration: an implicit loop invariant, checked like one
+    /// (#150). Its parts are not null where the head's type says so: the type takes them from the value on entry, and
+    /// each pass is checked to keep them (CheckLoopCarriedParts, #342), so they are assumed like a parameter's (#347).
+    /// In a constructor, nothing of the object being built may be held in a variable (RefuseEscapeOfObjectBeingBuilt),
+    /// but no part of a loop variable is assumed there either, as before #347. A local declared in the body is
+    /// assigned before it is read, so no rule is assumed of it.
+    /// </summary>
+    private void AssumeLoopHeadValue(SmtTypedTerm smtVar, bool carried, Location headerLoc)
+    {
+        var outerMayBeNull = _mayBeNullTerm;
+        var withoutAnnotations = BuildsThis ? 1 : 0;
+        var withoutRules = carried ? 0 : 1;
+        _mayBeNullTerm = smtVar.Term;
+        _withoutNonNullAnnotations += withoutAnnotations;
+        _withoutTypeRules += withoutRules;
+        try
+        {
+            EmitTypeAssumptions(smtVar, headerLoc);
+            AssumeStringReadInFits(smtVar, "true", headerLoc);
+        }
+        finally
+        {
+            _mayBeNullTerm = outerMayBeNull;
+            _withoutNonNullAnnotations -= withoutAnnotations;
+            _withoutTypeRules -= withoutRules;
+        }
+    }
+
     /// <summary>True while lowering a constructor: the only member whose body stores the fields of <c>this</c>.</summary>
     private bool BuildsThis => _method.MethodKind == MethodKind.Constructor && !_method.IsStatic;
+
+    /// <summary>
+    /// In a constructor, <c>this</c> is an object that is not finished: a field it has not stored yet holds null whatever
+    /// its type says, its rules need not hold, and a field it stores later changes what every copy of the reference sees,
+    /// while the model's value of a copy keeps what was stored when it was made. Code given the object (a call's argument
+    /// or receiver, a variable or tuple that holds it, a loop that carries it, a copy made by <c>with</c>) takes its
+    /// type's rules on trust (#347), so the constructor's own code may only read and store its stored fields, and call
+    /// another constructor on it (<c>: this(...)</c>, <c>: base(...)</c>). Anything else is refused. Outside the
+    /// constructor's own code (<see cref="BlockEnv.BuildsThis"/>) nothing is.
+    /// </summary>
+    private void RefuseEscapeOfObjectBeingBuilt(IInstanceReferenceOperation inst, BlockEnv env)
+    {
+        if (!env.BuildsThis) return;
+        var allowed = inst.Parent switch
+        {
+            IMemberReferenceOperation { Member: IFieldSymbol or IPropertySymbol { IsIndexer: false } } member when ReferenceEquals(member.Instance, inst) =>
+                IsStoredMemberOf(env.ThisOverride ?? _entryThis, member.Member),
+            IInvocationOperation { TargetMethod.MethodKind: MethodKind.Constructor } chained => ReferenceEquals(chained.Instance, inst),
+            // The receiver of `: base(...)` or `: this(...)`, which the graph captures before arguments that branch.
+            IFlowCaptureOperation => inst.IsImplicit && inst.Syntax is ConstructorInitializerSyntax or PrimaryConstructorBaseTypeSyntax,
+            _ => false,
+        };
+        if (!allowed)
+        {
+            IOperation shown = inst;
+            while (shown.Parent is { } around && around.Syntax.Span == inst.Syntax.Span)
+            {
+                shown = around;
+            }
+
+            throw new ContractLoweringException(
+                $"The constructor of '{_method.ContainingType?.Name}' uses 'this' as a value in '{(shown.Parent ?? shown).Syntax}' while it builds the object: " +
+                "a field it has not stored yet is null whatever its type says, and one it stores later changes what every copy of the reference sees, " +
+                "while the code given the object relies on its type's rules. Fix: Read and store the object's fields directly here, and use the object once the constructor has returned.");
+        }
+    }
+
+    /// <summary>Whether <paramref name="member"/> is a field <paramref name="self"/>'s type stores, whose read is the stored value.</summary>
+    private bool IsStoredMemberOf(SmtTypedTerm? self, ISymbol member) =>
+        self is not null && _types.TryGetComposite(self.Type, out var comp) && comp!.SlotOf(member) is not null;
 
     /// <summary>
     /// The object a constructor builds after a store the model does not follow: any value of its type's shape, with

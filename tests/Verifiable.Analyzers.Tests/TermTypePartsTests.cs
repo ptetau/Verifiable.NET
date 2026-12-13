@@ -73,6 +73,16 @@ public class TermTypePartsTests
             }
             """, extraReferences: null, buildProperties: null, extraGenerators: null, Analyzers());
 
+    private static Task<ImmutableArray<Diagnostic>> AnalyzeWithTypes(string types) =>
+        AnalyzerTestHarness.AnalyzeWithReferencesAsync($$"""
+            using System.Collections.Generic;
+            using System.Collections.Immutable;
+            using System.Linq;
+            using Verifiable.Contracts;
+            {{Types}}
+            {{types}}
+            """, extraReferences: null, buildProperties: null, extraGenerators: null, Analyzers());
+
     private static string Show(ImmutableArray<Diagnostic> diags) =>
         string.Join('\n', diags.Where(d => d.Id.StartsWith("VER", StringComparison.Ordinal) || string.Equals(d.Id, "AD0001", StringComparison.Ordinal) || d.Severity == DiagnosticSeverity.Error)
             .Select(d => string.Create(CultureInfo.InvariantCulture, $"{d.Id} {d.Severity} L{d.Location.GetLineSpan().StartLinePosition.Line + 1}: {d.GetMessage(CultureInfo.InvariantCulture).Split('\n')[0]}")));
@@ -288,6 +298,47 @@ public class TermTypePartsTests
                 public static int TupleBox(int n) { Spec.Requires(n >= 0, "p"); Spec.Ensures<int>(r => r == 7, "x"); (Box<Square> A, int B) t = (new Box<Square>(new Square(1)), 0); var k = n; while (k > 0) { Spec.Decreases(k, "k down"); t = (new Box<Square?>(null)!, k); k--; } return t.A.Value.Seven(); }
             """);
         AssertRejected(bad, ["App.TupleNull", "App.TupleStore", "App.BoxPass", "App.BoxEntry", "App.StructPass", "App.TupleBox"]);
+    }
+
+    /// <summary>
+    /// #347 (review of #351): in a constructor <c>this</c> is not finished. A field not stored yet is null whatever its
+    /// type says, and code given the object (a variable, a tuple or a loop that holds it, a call's argument or receiver,
+    /// a <c>with</c> copy) takes its type's rules on trust, so such a use is refused. Reading and storing the object's
+    /// stored fields, and a chained constructor call, are not.
+    /// </summary>
+    [Fact]
+    public async Task ObjectBeingBuilt_DoesNotEscapeItsConstructor()
+    {
+        var diags = await AnalyzeWithTypes("""
+                [Verifiable] public sealed record HLoop { public Square S { get; } public HLoop(int n) { Spec.Requires(n >= 1 && n <= 3, "p"); var me = this; var k = n; var r = 7; while (k > 0) { Spec.Decreases(k, "k"); r = me.S.Seven(); if (k == 1000) { me = this; } k--; } S = new Square(r); } }
+                [Verifiable] public sealed record HTuple { public Square S { get; } public HTuple(int n) { Spec.Requires(n >= 1 && n <= 3, "p"); (HTuple H, int K) t = (this, n); var r = 7; while (t.K > 0) { Spec.Decreases(t.K, "k"); r = t.H.S.Seven(); t = (t.H, t.K - 1); } S = new Square(r); } }
+                [Verifiable] public sealed record HPass { public Square S { get; } public HPass(int n) { var me = this; S = new Square(Reader.Read(me)); } }
+                [Verifiable] public sealed record HArg { public Square S { get; } public HArg(int n) { S = new Square(n); var r = Reader.ReadArg(this); } }
+                [Verifiable] public sealed record HCall { public Square S { get; } public HCall(int n) { var r = Get(); S = new Square(r); } public int Get() { Spec.Ensures<int>(r => r == 7, "x"); return S.Seven(); } }
+                [Verifiable] public sealed record HInline { public Square S { get; } public HInline(int n) { var r = GetE(); S = new Square(r); } public int GetE() => S.Seven(); }
+                [Verifiable] public sealed record HWith { public Square S { get; } public int K { get; init; } public HWith(int n) { var c = this with { K = 1 }; S = new Square(Reader.ReadWith(c)); } }
+                [Verifiable] public static class Reader
+                {
+                    public static int Read(HPass h) { Spec.Ensures<int>(r => r == 7, "x"); return h.S.Seven(); }
+                    public static int ReadArg(HArg h) { Spec.Ensures<int>(r => r == 7, "x"); return h.S.Seven(); }
+                    public static int ReadWith(HWith h) { Spec.Ensures<int>(r => r == 7, "x"); return h.S.Seven(); }
+                }
+                [Verifiable] public sealed record HOk { public Square S { get; } public int N { get; } public HOk(int n) { Spec.Requires(n >= 1 && n <= 3, "p"); Spec.Ensures(N == 7, "seven"); var k = n; var r = 7; while (k > 0) { Spec.Decreases(k, "k"); r = new Square(k).Seven(); k--; } S = new Square(r); N = this.S.Seven(); } }
+                [Verifiable] public sealed record HChained(Square S, int N) { public HChained(int n) : this(new Square(n), n > 0 ? n : 1) { } }
+                [Verifiable] public sealed record HFields { public Square S { get; } public int N { get; } public HFields(int n) { S = new Square(n); N = S.Seven() + this.S.Seven(); } }
+            """);
+        foreach (var type in new[] { "HLoop", "HTuple", "HPass", "HArg", "HCall", "HInline", "HWith" })
+        {
+            Assert.True(diags.Any(d => d.Severity == DiagnosticSeverity.Error && d.Id == "VER101" &&
+                                       d.GetMessage(CultureInfo.InvariantCulture).Contains($"The constructor of '{type}' uses 'this' as a value", StringComparison.Ordinal)),
+                $"{type} was not refused:\n{Show(diags)}");
+        }
+
+        foreach (var type in new[] { "HOk", "HChained", "HFields" })
+        {
+            Assert.False(diags.Any(d => d.Severity == DiagnosticSeverity.Error && d.GetMessage(CultureInfo.InvariantCulture).Contains(type, StringComparison.Ordinal)),
+                $"{type} was refused:\n{Show(diags)}");
+        }
     }
 
     /// <summary>The same code with values that have the parts their types say still proves: nothing is refused for being merged, carried or upcast.</summary>
