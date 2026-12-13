@@ -1286,11 +1286,11 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
     /// <summary>
     /// The calls the compiler adds that are not written as a call (#315, #316, #317), from the one list of what an
     /// operation runs (<see cref="ExecutedCalls.Of"/>): the constructor of <c>new T(...)</c>, the <c>Dispose()</c> of a
-    /// <c>using</c>, the <c>ToString()</c> of a string concatenation or interpolation (#146), an <c>init</c>/<c>set</c>
-    /// accessor, the members a <c>foreach</c> calls, a <c>Deconstruct</c>, a record's clone, the members of a list pattern.
-    /// Each is checked as if it were written out: one that runs code that was not checked (not <c>[Verifiable]</c>,
-    /// <c>[Unverifiable]</c>, <c>[VerifiableCandidate]</c>) or whose member is chosen at run time is <c>VER006</c>. A framework
-    /// member is left to the manifest: a <c>ToString</c> here (a <c>double</c>'s culture-dependent one is refused), the
+    /// <see langword="using"/>, the <c>ToString()</c> of a string concatenation or interpolation (#146), an <see langword="init"/>/<see langword="set"/>
+    /// accessor, the members a <see langword="foreach"/> calls, a <c>Deconstruct</c>, a record's clone, the members of a list pattern.
+    /// Each is checked as if it were written out: one that runs code that was not checked (not <c>[Verifiable]</c>, or
+    /// only a candidate) or whose member is chosen at run time is <c>VER006</c>. A framework
+    /// member is left to the manifest: a <c>ToString</c> here (a <see langword="double"/>'s culture-dependent one is refused), the
     /// others where the prover models them (the prover refuses the rest). The calls written as calls are checked where they
     /// are written (the call, the operator, the property read).
     /// </summary>
@@ -1306,11 +1306,10 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
             var isToString = call.Kind == ExecutedCallKind.ToString;
             var shown = call.Method is { } m && m.MethodKind != MethodKind.Constructor ? FormatHiddenCallee(m) : call.Shown;
             var calleeLoc = call.Method?.Locations.FirstOrDefault(l => l.IsInSource && context.Compilation.ContainsSyntaxTree(l.SourceTree));
-            var heading = calleeLoc is null
-                ? null
-                : isToString
-                    ? $"`{call.Shown}`, called by the string concatenation, is declared here (not `[Verifiable]`):"
-                    : $"`{shown}` is declared here (not `[Verifiable]`):";
+            var declaredHere = isToString
+                ? $"`{call.Shown}`, called by the string concatenation, is declared here (not `[Verifiable]`):"
+                : $"`{shown}` is declared here (not `[Verifiable]`):";
+            var heading = calleeLoc is null ? null : declaredHere;
             var location = isToString && op is not IInterpolationOperation ? FormattedOperandLocation(op, call) : op.Syntax.GetLocation();
             var detail = call.Method is null || IsDispatchedAtRunTime(call)
                 ? $"{call.Why}, and which member runs is chosen at run time, so it cannot be checked; seal the type, or use a struct"
@@ -1329,8 +1328,15 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
 
     private static string FormatHiddenCallee(IMethodSymbol method) =>
         method.AssociatedSymbol is IPropertySymbol property
-            ? $"{method.ContainingType?.Name}.{property.Name}{(method.MethodKind == MethodKind.PropertySet ? (method.IsInitOnly ? " (init)" : " (set)") : string.Empty)}"
+            ? $"{method.ContainingType?.Name}.{property.Name}{AccessorSuffix(method)}"
             : $"{method.ContainingType?.Name}.{method.Name}(...)";
+
+    private static string AccessorSuffix(IMethodSymbol accessor) => accessor switch
+    {
+        { MethodKind: MethodKind.PropertySet, IsInitOnly: true } => " (init)",
+        { MethodKind: MethodKind.PropertySet } => " (set)",
+        _ => string.Empty,
+    };
 
     /// <summary>The operand of a string concatenation whose <c>ToString</c> <paramref name="call"/> is, for the report.</summary>
     private static Location FormattedOperandLocation(IOperation op, ExecutedCall call)
@@ -1359,7 +1365,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
     /// the one rule it applies wherever it uses code: an accessor or a constructor the compiler wrote that runs no code
     /// anyone wrote, a member of <c>Verifiable.Contracts</c>, a member another assembly records as checked). A member of
     /// .NET is decided by the manifest for a <c>ToString</c>, and otherwise where the prover models it (it refuses the
-    /// rest); a constructor of .NET by the construction's own rule, and the object a <c>throw</c> makes by the throw's (VER005).
+    /// rest); a constructor of .NET by the construction's own rule, and the object a <see langword="throw"/> makes by the throw's (VER005).
     /// </summary>
     private static bool IsReliedOnHiddenCall(OperationBlockAnalysisContext context, ExecutedCall call)
     {
@@ -1401,7 +1407,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
         (method.IsAbstract || method.ContainingType?.TypeKind == TypeKind.Interface ||
          (method.IsVirtual || method.IsOverride) && !method.IsSealed && method.ContainingType is { IsSealed: false, IsValueType: false });
 
-    /// <summary>A call chosen at run time on a value of a .NET type: a <c>foreach</c> over a framework collection, say.</summary>
+    /// <summary>A call chosen at run time on a value of a .NET type: a <see langword="foreach"/> over a framework collection, say.</summary>
     private static bool IsFrameworkSite(ExecutedCall call) =>
         call.Site is IForEachLoopOperation forEach && FrameworkCollection(forEach.Collection);
 

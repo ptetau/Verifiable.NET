@@ -45,6 +45,18 @@ internal sealed partial class CfgSsaLowerer
     }
 
     /// <summary>
+    /// A call of a static member or a constructor from anywhere first runs the static initialization of its type: when
+    /// nothing checked it, the method being proved can throw before its first line, whatever its body proves (#315).
+    /// </summary>
+    private void RequireCheckedStaticInitializationOnEntry()
+    {
+        if ((_method.IsStatic || _method.MethodKind == MethodKind.Constructor) && _method.MethodKind != MethodKind.StaticConstructor)
+        {
+            RequireCheckedStaticInitialization(_method.ContainingType);
+        }
+    }
+
+    /// <summary>
     /// Refuses a use of a static member of <paramref name="type"/> (or of anything that runs its static constructor) when
     /// that type, a base type of it or a type that contains it is in another assembly that does not record its static
     /// initialization as checked: a throw there fails the use. The record is on the type (<c>T:...</c>), because metadata
@@ -68,22 +80,9 @@ internal sealed partial class CfgSsaLowerer
                 continue;
             }
 
-            if (!CrossAssemblyContractCache.IsForeign(_compilation, definition) && IsUserType(_compilation, definition) &&
-                UncheckedLocalStaticInitializationReason(_compilation, definition) is { } localReason)
+            if (StaticInitializationRefusal(definition, type!) is { } refusal)
             {
-                var first = SymbolEqualityComparer.Default.Equals(definition, type!.OriginalDefinition) ? "" : $" (it runs before '{type.Name}' is first used)";
-                throw new ContractLoweringException($"{localReason}{first}.");
-            }
-
-            if (CrossAssemblyContractCache.IsForeign(_compilation, definition) && IsUserType(_compilation, definition) &&
-                !CrossAssemblyContractCache.IsRecordedChecked(_compilation, definition))
-            {
-                var before = SymbolEqualityComparer.Default.Equals(definition, type!.OriginalDefinition)
-                    ? "before it is first used"
-                    : $"before '{type.Name}' is first used";
-                throw new ContractLoweringException(
-                    $"The static initialization of '{definition.ToDisplayString()}' (its static constructor and static field initializers, which run {before}) " +
-                    UncheckedTail(definition.ContainingAssembly));
+                throw new ContractLoweringException(refusal);
             }
 
             if (definition.BaseType is { } baseType)
@@ -96,6 +95,40 @@ internal sealed partial class CfgSsaLowerer
                 pending.Push(outer);
             }
         }
+    }
+
+    /// <summary>
+    /// Why the static initialization of <paramref name="definition"/> (<paramref name="used"/> itself, or a base or containing
+    /// type of it) cannot be relied on, or null when it can: of this compilation, when it is not checked
+    /// (<see cref="UncheckedLocalStaticInitializationReason"/>); of another assembly, when that assembly does not record it.
+    /// </summary>
+    private string? StaticInitializationRefusal(INamedTypeSymbol definition, INamedTypeSymbol used)
+    {
+        if (!IsUserType(_compilation, definition))
+        {
+            return null;
+        }
+
+        var isUsedType = SymbolEqualityComparer.Default.Equals(definition, used.OriginalDefinition);
+        if (!CrossAssemblyContractCache.IsForeign(_compilation, definition))
+        {
+            if (UncheckedLocalStaticInitializationReason(_compilation, definition) is not { } localReason)
+            {
+                return null;
+            }
+
+            var first = isUsedType ? "" : $" (it runs before '{used.Name}' is first used)";
+            return $"{localReason}{first}.";
+        }
+
+        if (CrossAssemblyContractCache.IsRecordedChecked(_compilation, definition))
+        {
+            return null;
+        }
+
+        var before = isUsedType ? "before it is first used" : $"before '{used.Name}' is first used";
+        return $"The static initialization of '{definition.ToDisplayString()}' (its static constructor and static field initializers, which run {before}) " +
+               UncheckedTail(definition.ContainingAssembly);
     }
 
     /// <summary>
@@ -303,9 +336,7 @@ internal sealed partial class CfgSsaLowerer
             return null;
         }
 
-        if (method.MethodKind == MethodKind.Constructor && method.ContainingType is { } created &&
-            !VerifiableSymbolHelpers.IsProved(created) && !IsCopyConstructor(method) &&
-            InitializerProjection.HasInstanceMemberInitializers(created))
+        if (method.ContainingType is { } created && RunsUnprovedMemberInitializers(method, created))
         {
             return $"The constructor of '{created.ToDisplayString()}', which the compiler wrote, runs its member initializers, which are not [Verifiable] code, so they were not checked (#250). Make the type [Verifiable].";
         }
@@ -349,7 +380,7 @@ internal sealed partial class CfgSsaLowerer
     /// <summary>
     /// Why a member written in source in this compilation cannot be relied on (#315), or null when it can: it is checked
     /// here (<see cref="VerifiableSymbolHelpers.IsTrustedPureMethod(IMethodSymbol)"/>: <c>[Verifiable]</c> code that is not
-    /// <c>extern</c>, a <c>[PureAxiom]</c>, a member a Verifiable generator wrote for a constrained type, a <c>[GeneratedRegex]</c>
+    /// <see langword="extern"/>, a <c>[PureAxiom]</c>, a member a Verifiable generator wrote for a constrained type, a <c>[GeneratedRegex]</c>
     /// factory), or it is an accessor the compiler wrote, or a constructor that only stores its parameters
     /// (<see cref="IsStoringPrimaryConstructor"/>, <see cref="IsStoringConstructorBody"/>). The gatekeeper refuses a written call of anything else (<c>VER006</c>),
     /// but a call the compiler adds (a constructor, a <c>Dispose</c>, a <c>ToString</c>, an accessor, the override a call
@@ -359,8 +390,12 @@ internal sealed partial class CfgSsaLowerer
     {
         // An abstract member runs no code of its own: the implementation that runs is checked where the call is resolved
         // to it, and a call that cannot be resolved is refused there (a virtual call on a type not known exactly).
-        if (method.IsAbstract || CheckedCodeRules.IsTrivialCompilerWritten(method) || VerifiableSymbolHelpers.IsTrustedPureMethod(method) ||
-            IsStoringPrimaryConstructor(compilation, method, visiting) || IsStoringConstructorBody(compilation, method))
+        if (method.IsAbstract || CheckedCodeRules.IsTrivialCompilerWritten(method) || VerifiableSymbolHelpers.IsTrustedPureMethod(method))
+        {
+            return null;
+        }
+
+        if (IsStoringPrimaryConstructor(compilation, method, visiting) || IsStoringConstructorBody(compilation, method))
         {
             return null;
         }
@@ -382,16 +417,19 @@ internal sealed partial class CfgSsaLowerer
     /// <summary>
     /// A primary constructor (<c>record R(int X)</c>, <c>class C(int x)</c>) whose code the compiler wrote and that runs
     /// nothing anyone wrote: it stores its parameters, its type has no instance member initializers, and the base
-    /// constructor it calls is <c>object</c>'s or <c>ValueType</c>'s, or one that can be relied on, called with parameters
+    /// constructor it calls is <see langword="object"/>'s or <c>ValueType</c>'s, or one that can be relied on, called with parameters
     /// as they are (<c>: B(X)</c>). A boundary DTO declared this way may be built by verified code without being
     /// <c>[Verifiable]</c>, as before #315.
     /// </summary>
     private static bool IsStoringPrimaryConstructor(Compilation compilation, IMethodSymbol ctor, HashSet<IMethodSymbol> visiting)
     {
-        if (ctor.MethodKind != MethodKind.Constructor || ctor.IsStatic || ctor.ContainingType is not { } type ||
-            ctor.DeclaringSyntaxReferences.Length != 1 ||
-            ctor.DeclaringSyntaxReferences[0].GetSyntax() is not Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax { ParameterList: not null } declaration ||
-            InitializerProjection.HasInstanceMemberInitializers(type) || !visiting.Add(ctor))
+        if (SingleDeclaration(ctor) is not Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax { ParameterList: not null } declaration ||
+            ctor.ContainingType is not { } type)
+        {
+            return false;
+        }
+
+        if (InitializerProjection.HasInstanceMemberInitializers(type) || !visiting.Add(ctor))
         {
             return false;
         }
@@ -424,19 +462,26 @@ internal sealed partial class CfgSsaLowerer
 
     /// <summary>
     /// A constructor written in source whose body only stores values into the object's own fields and auto-properties
-    /// (<c>A = a; this.B = 7;</c>): each value a parameter, a constant or <c>default</c>, through no conversion but a built-in
+    /// (<c>A = a; this.B = 7;</c>): each value a parameter, a constant or <see langword="default"/>, through no conversion but a built-in
     /// implicit one. It has no <c>: base(...)</c> or <c>: this(...)</c>, its type no instance member initializers and no base
-    /// type but <c>object</c> or <c>ValueType</c>. Such a body cannot throw and states nothing, so it is the stores the prover
-    /// follows when it lowers the <c>new</c>; anything more (a contract, a call, a condition) needs the constructor checked.
+    /// type but <see langword="object"/> or <c>ValueType</c>. Such a body cannot throw and states nothing, so it is the stores the prover
+    /// follows when it lowers the <see langword="new"/>; anything more (a contract, a call, a condition) needs the constructor checked.
     /// </summary>
     private static bool IsStoringConstructorBody(Compilation compilation, IMethodSymbol ctor)
     {
-        if (ctor.MethodKind != MethodKind.Constructor || ctor.IsStatic || ctor.ContainingType is not { } type ||
-            type.BaseType is { SpecialType: not (SpecialType.System_Object or SpecialType.System_ValueType) } ||
-            ctor.DeclaringSyntaxReferences.Length != 1 ||
-            ctor.DeclaringSyntaxReferences[0].GetSyntax() is not Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax { Initializer: null } declaration ||
-            !compilation.ContainsSyntaxTree(declaration.SyntaxTree) || InitializerProjection.HasInstanceMemberInitializers(type) ||
-            compilation.GetSemanticModel(declaration.SyntaxTree).GetOperation(declaration) is not Microsoft.CodeAnalysis.Operations.IConstructorBodyOperation body)
+        if (SingleDeclaration(ctor) is not Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax { Initializer: null } declaration ||
+            ctor.ContainingType is not { } type || !compilation.ContainsSyntaxTree(declaration.SyntaxTree))
+        {
+            return false;
+        }
+
+        if (type.BaseType is { SpecialType: not (SpecialType.System_Object or SpecialType.System_ValueType) } ||
+            InitializerProjection.HasInstanceMemberInitializers(type))
+        {
+            return false;
+        }
+
+        if (compilation.GetSemanticModel(declaration.SyntaxTree).GetOperation(declaration) is not Microsoft.CodeAnalysis.Operations.IConstructorBodyOperation body)
         {
             return false;
         }
@@ -445,11 +490,17 @@ internal sealed partial class CfgSsaLowerer
             .Where(b => b is not null)
             .SelectMany(b => b!.Operations)
             .ToList();
-        return statements.All(statement => statement is Microsoft.CodeAnalysis.Operations.IExpressionStatementOperation
+        return statements.TrueForAll(statement => statement is Microsoft.CodeAnalysis.Operations.IExpressionStatementOperation
         {
             Operation: Microsoft.CodeAnalysis.Operations.ISimpleAssignmentOperation { IsRef: false } store,
         } && IsOwnStoredMember(store.Target, type) && IsStoredValue(store.Value, ctor));
     }
+
+    /// <summary>The one declaration of instance constructor <paramref name="ctor"/>, or null for any other member or more than one.</summary>
+    private static SyntaxNode? SingleDeclaration(IMethodSymbol ctor) =>
+        ctor is { MethodKind: MethodKind.Constructor, IsStatic: false, DeclaringSyntaxReferences.Length: 1 }
+            ? ctor.DeclaringSyntaxReferences[0].GetSyntax()
+            : null;
 
     private static bool IsOwnStoredMember(Microsoft.CodeAnalysis.IOperation target, INamedTypeSymbol type) => target switch
     {
@@ -470,6 +521,20 @@ internal sealed partial class CfgSsaLowerer
             conversion.Conversion is { IsImplicit: true, IsUserDefined: false } && IsStoredValue(conversion.Operand, ctor),
         _ => false,
     };
+
+    /// <summary>
+    /// A constructor the compiler wrote for a type that is not <c>[Verifiable]</c> and has instance member initializers,
+    /// which it runs (a copy constructor copies instead).
+    /// </summary>
+    private static bool RunsUnprovedMemberInitializers(IMethodSymbol method, INamedTypeSymbol created)
+    {
+        if (method.MethodKind != MethodKind.Constructor || VerifiableSymbolHelpers.IsProved(created))
+        {
+            return false;
+        }
+
+        return !IsCopyConstructor(method) && InitializerProjection.HasInstanceMemberInitializers(created);
+    }
 
     private static bool IsCopyConstructor(IMethodSymbol method) =>
         method.Parameters.Length == 1 && SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type.OriginalDefinition, method.ContainingType.OriginalDefinition);

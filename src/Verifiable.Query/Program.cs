@@ -245,7 +245,7 @@ public static partial class Program
             var err = new QueryReport("impact", string.Empty, null, null, null, QueryOutcomeStatus.Error,
                 Array.Empty<MethodQueryResult>(), title, message, Location.None, hint);
             WriteOutput("impact", err, format, colorMode, agentMode, verbose, isRedirected, stdout, stderr);
-            return ResolveExitCode(QueryOutcomeStatus.Error);
+            return QueryPolicy.ResolveExitCode(QueryOutcomeStatus.Error);
         }
 
         const string Example = "Example: verifiable-query impact --old before.export.json --project App.csproj --format json";
@@ -534,29 +534,6 @@ public static partial class Program
         }
 
         return (int)outcome;
-    }
-
-    [Verifiable]
-    internal static QueryTimeoutMs NormalizeTimeoutMs(int requestedMs)
-    {
-        if (requestedMs < 1) return QueryTimeoutMs.From(5000);
-        if (requestedMs > 600_000) return QueryTimeoutMs.From(600_000);
-        return QueryTimeoutMs.From(requestedMs);
-    }
-
-    [Verifiable]
-    internal static int ResolveExitCode(QueryOutcomeStatus status)
-    {
-        Spec.Ensures<int>(
-            result => result >= 0 && result <= 4,
-            "verifiable-query exit codes must be in 0..4.");
-
-        if (status == QueryOutcomeStatus.Proved) return 0;
-        if (status == QueryOutcomeStatus.Refuted) return 1;
-        if (status == QueryOutcomeStatus.Inconclusive) return 2;
-        if (status == QueryOutcomeStatus.Error) return 3;
-        if (status == QueryOutcomeStatus.Z3NotFound) return 4;
-        return 3;
     }
 
     private static void WriteOutput(

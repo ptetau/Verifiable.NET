@@ -219,7 +219,7 @@ internal sealed partial class CfgSsaLowerer
         // A ToString of the program is called where the operand is lowered (LowerConcatenatedOperand); one that reaches here
         // without that call is refused rather than left unchecked (#316).
         if (formattedOp is not null && !_formattedByCheckedCall.Contains(formattedOp) && ExecutedCalls.FormattedType(formattedOp) is { } formattedType &&
-            (ExecutedCalls.FindToString(formattedType) is not { } formattedToString || !IsFrameworkMethod(formattedToString)))
+            !IsFormattedByDotNet(formattedType))
         {
             throw new ContractLoweringException(
                 $"The string concatenation '{syntax}' formats a '{formattedType.ToDisplayString()}' with a ToString() that is not .NET's, which is not followed here.");
@@ -247,6 +247,10 @@ internal sealed partial class CfgSsaLowerer
 
         return strSsa;
     }
+
+    /// <summary>Whether the <c>ToString()</c> a value of <paramref name="type"/> is formatted with is known and is .NET's.</summary>
+    private static bool IsFormattedByDotNet(ITypeSymbol type) =>
+        ExecutedCalls.FindToString(type) is { } toString && IsFrameworkMethod(toString);
 
     /// <summary>
     /// An operand of <paramref name="concatenation"/> as lowered: when it is a string concatenation (<c>"a" + x</c>,

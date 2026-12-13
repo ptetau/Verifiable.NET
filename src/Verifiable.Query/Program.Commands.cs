@@ -127,7 +127,7 @@ public static partial class Program
     private static int ReportExit(CliContext ctx, QueryOptions o, QueryReport report)
     {
         WriteOutput(ctx.Command, report, o.Format, o.ColorMode, ctx.AgentMode, o.Verbose, ctx.IsRedirected, ctx.Stdout, ctx.Stderr);
-        return ResolveExitCode(report.Status);
+        return QueryPolicy.ResolveExitCode(report.Status);
     }
 
     /// <summary>The one place an error report is built: write it and return the error exit code (3).</summary>
@@ -174,7 +174,7 @@ public static partial class Program
             ctx.Stderr.WriteLine(QueryFormatter.FormatReport(errReport, "elm", ctx.AgentMode, false));
         }
 
-        return ResolveExitCode(QueryOutcomeStatus.Error);
+        return QueryPolicy.ResolveExitCode(QueryOutcomeStatus.Error);
     }
 
     // ---- Option parsing --------------------------------------------------------------------------------------------
@@ -314,7 +314,7 @@ public static partial class Program
             case "--timeout":
                 if (int.TryParse(text, out var parsedTimeout))
                 {
-                    o.TimeoutMs = NormalizeTimeoutMs(parsedTimeout);
+                    o.TimeoutMs = QueryPolicy.NormalizeTimeoutMs(parsedTimeout);
                     o.TimeoutGiven = true;
                 }
 
@@ -376,7 +376,7 @@ public static partial class Program
                 Array.Empty<MethodQueryResult>(), "UNKNOWN RULE", $"There is no rule `{missing[0]}`.", Location.None,
                 Verifiable.Analyzers.ElmSuggest.FormatDidYouMean(ranked) ?? "Run `verifiable-query explain` to list every rule.");
             WriteOutput(ctx.Command, eErr, fmt, ElmColorMode.Never, ctx.AgentMode, false, true, ctx.Stdout, ctx.Stderr);
-            return ResolveExitCode(QueryOutcomeStatus.Error);
+            return QueryPolicy.ResolveExitCode(QueryOutcomeStatus.Error);
         }
 
         ctx.Stdout.WriteLine(wantJson ? CommandCatalog.ExplainJson(picked, true)

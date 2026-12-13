@@ -315,7 +315,7 @@ internal sealed partial class CfgSsaLowerer
     /// <summary>
     /// The methods with source in this compilation that <paramref name="method"/>'s body calls (not counting its contracts):
     /// every call the body makes as it runs, written or not (<see cref="ExecutedCalls.Of"/>: the <c>Dispose()</c> of a
-    /// <c>using</c>, the <c>ToString()</c> of a concatenation, an <c>init</c> accessor, the members a <c>foreach</c> calls,
+    /// <see langword="using"/>, the <c>ToString()</c> of a concatenation, an <see langword="init"/> accessor, the members a <see langword="foreach"/> calls,
     /// ...; #317), and for a call of a virtual or interface member, each override or implementation it may run. A member the
     /// compiler wrote (a record's <c>ToString</c>, <c>Equals</c>) calls the members it is known to call.
     /// </summary>

@@ -492,6 +492,14 @@ internal static class InitializerProjection
     }
 
     /// <summary>
+    /// True when an instance field or property of <paramref name="type"/> itself has an initializer: code the type's
+    /// constructors run (#315). Initializers of a base type run in the base constructor, which is followed on its own.
+    /// </summary>
+    internal static bool HasInstanceMemberInitializers(INamedTypeSymbol type) =>
+        type.GetMembers().Any(m => m is IFieldSymbol { IsStatic: false } or IPropertySymbol { IsStatic: false } &&
+            m.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is PropertyDeclarationSyntax { Initializer: not null } or VariableDeclaratorSyntax { Initializer: not null }));
+
+    /// <summary>
     /// True when the declaration of <paramref name="member"/> (a field or a property) has an initializer that is not the
     /// default value: a construction that does not assign the member stores that value, which the projection does not model.
     /// </summary>
@@ -513,14 +521,6 @@ internal static class InitializerProjection
 
         return false;
     }
-
-    /// <summary>
-    /// True when an instance field or property of <paramref name="type"/> itself has an initializer: code the type's
-    /// constructors run (#315). Initializers of a base type run in the base constructor, which is followed on its own.
-    /// </summary>
-    internal static bool HasInstanceMemberInitializers(INamedTypeSymbol type) =>
-        type.GetMembers().Any(m => m is IFieldSymbol { IsStatic: false } or IPropertySymbol { IsStatic: false } &&
-            m.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is PropertyDeclarationSyntax { Initializer: not null } or VariableDeclaratorSyntax { Initializer: not null }));
 
     /// <summary>
     /// <see cref="HasNonDefaultMemberInitializer(ISymbol)"/> for the slot <paramref name="field"/> of a value of

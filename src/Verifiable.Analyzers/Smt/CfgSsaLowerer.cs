@@ -400,12 +400,7 @@ internal sealed partial class CfgSsaLowerer
                          cfg.OriginalOperation is IConstructorBodyOperation or IMethodBodyOperation or IBlockOperation;
         _entryThis = null;
 
-        // A call of a static member or a constructor from anywhere first runs the static initialization of its type: when
-        // nothing checked it, the method can throw before its first line, whatever its body proves (#315).
-        if ((_method.IsStatic || _method.MethodKind == MethodKind.Constructor) && _method.MethodKind != MethodKind.StaticConstructor)
-        {
-            RequireCheckedStaticInitialization(_method.ContainingType);
-        }
+        RequireCheckedStaticInitializationOnEntry();
 
         if (!_method.IsStatic && _method.ContainingType is { } recvType)
         {
@@ -4481,6 +4476,17 @@ internal sealed partial class CfgSsaLowerer
     private SmtTypedTerm LowerCollectionExpression(ICollectionExpressionOperation colExpr, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
     {
         var t = colExpr.Type!;
+        // The collection is built by a member the expression does not name (#330): a [CollectionBuilder] method, or the
+        // type's parameterless constructor before its Add calls. Of this program, that is code the empty-value model below
+        // knows nothing of, so it is refused whether it was checked or not; of .NET, the model is the collection's own.
+        if (colExpr.ConstructMethod is IMethodSymbol construct && !IsFrameworkMethod(construct))
+        {
+            throw new ContractLoweringException(
+                $"Collection expression '{colExpr.Syntax}' builds '{t.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)}' by calling " +
+                $"'{construct.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)}', code of this program that the prover does not model here. " +
+                "Call it by name, or build a collection of .NET.");
+        }
+
         if (_types.TryGetSequenceInfo(t, out var seqSort, out var seqId, out var elemType, out var isImmArr))
         {
             var cur = new SmtTypedTerm(_types.GetEmptySequenceTerm(t), t);

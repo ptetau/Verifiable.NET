@@ -645,7 +645,7 @@ internal static class CheckedCodeRules
                 return Unknown($"the property '{name}' of '{type.Name}' cannot be found", out why);
             }
 
-            if ((getter.IsVirtual || getter.IsAbstract || getter.IsOverride) && !getter.IsSealed && !type.IsSealed && !type.IsValueType)
+            if (MayRunAnotherOverride(getter, type))
             {
                 return Unknown($"the property '{name}' of '{type.Name}' may be overridden, so which one runs is chosen at run time", out why);
             }
@@ -654,6 +654,14 @@ internal static class CheckedCodeRules
         }
 
         return None(out why);
+    }
+
+    /// <summary>Whether a subclass of <paramref name="type"/> may override <paramref name="member"/>, so another body may run for it.</summary>
+    private static bool MayRunAnotherOverride(IMethodSymbol member, ITypeSymbol type)
+    {
+        var dispatched = member.IsVirtual || member.IsAbstract || member.IsOverride;
+        var exact = member.IsSealed || type.IsSealed || type.IsValueType;
+        return dispatched && !exact;
     }
 
     private static IMethodSymbol? FindMember(INamedTypeSymbol type, string name, int parameters) =>

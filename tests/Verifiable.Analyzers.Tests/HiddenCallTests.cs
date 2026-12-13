@@ -355,7 +355,7 @@ public class HiddenCallTests
             }
             """;
         var diags = await Analyze(source);
-        Assert.True(diags.Count(IsError) >= 2, Show(diags));
+        Assert.True(diags.Where(IsError).Skip(1).Any(), Show(diags));
     }
 
     /// <summary>
@@ -401,7 +401,7 @@ public class HiddenCallTests
             AnalyzerTestHarness.CreateDefaultGenerators(extraGenerators: null));
         var diags = await Analyze(app, reference);
         AssertRefused(diags, app, "ShowTag(Tag t)");
-        Assert.True(diags.Count(d => IsError(d) && d.GetMessage(CultureInfo.InvariantCulture).Contains("UncheckedFormatLib", StringComparison.Ordinal)) >= 2, Show(diags));
+        Assert.True(diags.Where(d => IsError(d) && d.GetMessage(CultureInfo.InvariantCulture).Contains("UncheckedFormatLib", StringComparison.Ordinal)).Skip(1).Any(), Show(diags));
     }
 
     // ---- #317: cycles through calls that are not written ----
@@ -663,6 +663,139 @@ public class HiddenCallTests
         AssertRefused(await Analyze(source), source, "Boom");
     }
 
+    [Fact]
+    public async Task InitAccessorRecursion_NeedsAMeasure()
+    {
+        const string source = """
+            using Verifiable.Contracts;
+            [Verifiable]
+            public sealed record Box
+            {
+                private readonly int _v;
+                public int V { get => _v; init => _v = Demo.Make(value).V; }
+            }
+            [Verifiable]
+            public static class Demo
+            {
+                public static Box Make(int x)
+                {
+                    Spec.Ensures<Box>(r => r.V == 0 || r.V != 0, "Wrong: Make never returns.");
+                    return new Box { V = x };
+                }
+            }
+            """;
+        var diags = await Analyze(source);
+        // The init accessor is refused for its own reasons too (it stores a field, and the prover does not follow an
+        // accessor that is not an auto one); the cycle through it must be found on its own.
+        Assert.True(diags.Any(d => string.Equals(d.Id, "VER101", StringComparison.Ordinal) &&
+            d.GetMessage(CultureInfo.InvariantCulture).Contains("Spec.Decreases", StringComparison.Ordinal)), Show(diags));
+    }
+
+    // ---- #330: collection expressions and static initializers ----
+
+    [Fact]
+    public async Task CollectionExpression_UnverifiedBuilder_IsRefused()
+    {
+        const string source = """
+            using System;
+            using System.Collections;
+            using System.Collections.Generic;
+            using System.Runtime.CompilerServices;
+            using Verifiable.Contracts;
+            [CollectionBuilder(typeof(BagBuilder), nameof(BagBuilder.Create))]
+            public readonly struct Bag : IEnumerable<int>
+            {
+                public IEnumerator<int> GetEnumerator() => throw new InvalidOperationException();
+                IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+            }
+            public static class BagBuilder { public static Bag Create(ReadOnlySpan<int> items) { var z = items.Length; _ = 1 / z; return default; } }
+            [Verifiable]
+            public static class Demo
+            {
+                public static int Make()
+                {
+                    Spec.Ensures<int>(r => r == 1, "Wrong: the builder divides by zero.");
+                    Bag b = [];
+                    return 1;
+                }
+            }
+            """;
+        var diags = await Analyze(source);
+        Assert.Contains(diags, d => string.Equals(d.Id, "VER006", StringComparison.Ordinal) && IsError(d));
+        AssertRefused(diags, source, "Make()");
+    }
+
+    [Fact]
+    public async Task CollectionExpression_UnverifiedConstructor_IsRefused()
+    {
+        const string source = """
+            using System;
+            using System.Collections;
+            using System.Collections.Generic;
+            using Verifiable.Contracts;
+            public sealed class Bag : IEnumerable<int>
+            {
+                public Bag() { var z = 0; _ = 1 / z; }
+                public void Add(int x) { }
+                public IEnumerator<int> GetEnumerator() => throw new InvalidOperationException();
+                IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+            }
+            [Verifiable]
+            public static class Demo
+            {
+                public static int Make()
+                {
+                    Spec.Ensures<int>(r => r == 1, "Wrong: the constructor divides by zero.");
+                    Bag b = [];
+                    return 1;
+                }
+            }
+            """;
+        var diags = await Analyze(source);
+        Assert.Contains(diags, d => string.Equals(d.Id, "VER006", StringComparison.Ordinal) && IsError(d));
+        AssertRefused(diags, source, "Make()");
+    }
+
+    [Fact]
+    public async Task StaticInitializer_CallingVerifiedCodeAgainstItsPrecondition_IsRefused()
+    {
+        const string source = """
+            using Verifiable.Contracts;
+            public static class Holder { public static readonly int X = H.Div(0); }
+            [Verifiable] public static class H { public static int Div(int d) { Spec.Requires(d != 0, "nz"); return 10 / d; } }
+            [Verifiable]
+            public static class Demo
+            {
+                public static int F()
+                {
+                    Spec.Ensures<int>(r => r == 1, "Wrong: reading Holder.X divides by zero.");
+                    return Holder.X > 0 ? 1 : 1;
+                }
+            }
+            """;
+        AssertRefused(await Analyze(source), source, "F()");
+    }
+
+    [Fact]
+    public async Task StaticInitializer_CallingVerifiedCodeWithNothingToCheck_Proves()
+    {
+        const string source = """
+            using Verifiable.Contracts;
+            public static class Holder { public static readonly int X = H.Clamp(4) + 1; }
+            [Verifiable] public static class H { public static int Clamp(int d) { Spec.Ensures<int>(r => r >= 0, "nn"); return d < 0 ? 0 : d; } }
+            [Verifiable]
+            public static class Demo
+            {
+                public static int F()
+                {
+                    Spec.Ensures<int>(r => r == 1, "One.");
+                    return Holder.X > 0 ? 1 : 1;
+                }
+            }
+            """;
+        AssertProved(await Analyze(source));
+    }
+
     // ---- the shared list of calls ----
 
     [Fact]
@@ -687,7 +820,7 @@ public class HiddenCallTests
             new Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         var tree = compilation.SyntaxTrees[0];
         var model = compilation.GetSemanticModel(tree);
-        var method = tree.GetRoot().DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax>().Single(m => m.Identifier.Text == "M");
+        var method = (await tree.GetRootAsync()).DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax>().Single(m => m.Identifier.Text == "M");
         var calls = model.GetOperation(method)!.DescendantsAndSelf().SelectMany(op => ExecutedCalls.Of(op)).ToList();
         Assert.Contains(calls, c => c.Kind == ExecutedCallKind.Dispose && c.Method?.Name == "Dispose");
         Assert.Contains(calls, c => c.Kind == ExecutedCallKind.ToString && c.Method?.Name == "ToString");

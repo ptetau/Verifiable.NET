@@ -24,7 +24,7 @@ internal sealed record QueryOptions
     public string Format { get; set; } = "elm";
     public ElmColorMode ColorMode { get; set; } = ElmColorMode.Auto;
     public bool IncludeWarnings { get; set; } = true;
-    public QueryTimeoutMs TimeoutMs { get; set; } = Program.NormalizeTimeoutMs(5000);
+    public QueryTimeoutMs TimeoutMs { get; set; } = QueryPolicy.NormalizeTimeoutMs(5000);
     public bool TimeoutGiven { get; set; }
     public string? Z3Path { get; set; }
     public bool Verbose { get; set; }

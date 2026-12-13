@@ -10,64 +10,10 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Verifiable.Analyzers;
 
-/// <summary>What makes an <see cref="ExecutedCall"/>.</summary>
-internal enum ExecutedCallKind
-{
-    /// <summary>A call written in the source (<c>F(x)</c>, <c>x.M()</c>), including the <c>Add</c> of a collection initializer.</summary>
-    Invocation,
-
-    /// <summary>A user-defined operator or conversion (<c>a + b</c>, <c>(T)x</c>, <c>x++</c>, <c>x += y</c>).</summary>
-    Operator,
-
-    /// <summary>The <c>get</c> accessor of a property or indexer that is read.</summary>
-    Getter,
-
-    /// <summary>The constructor that <c>new T(...)</c> runs.</summary>
-    Construction,
-
-    /// <summary>The <c>set</c>/<c>init</c> accessor of a property or indexer that is assigned: an assignment, an object or <c>with</c> initializer, <c>x.P += 1</c>, <c>x.P++</c>, a deconstruction into it.</summary>
-    Setter,
-
-    /// <summary>The <c>Dispose()</c> a <c>using</c> statement or declaration calls on the way out.</summary>
-    Dispose,
-
-    /// <summary>The <c>ToString()</c> of an operand of a string concatenation (<c>"a" + x</c>, <c>s += x</c>) or of an interpolation hole.</summary>
-    ToString,
-
-    /// <summary>The <c>GetEnumerator()</c>, <c>MoveNext()</c>, <c>Current</c> and <c>Dispose()</c> a <c>foreach</c> calls.</summary>
-    Enumeration,
-
-    /// <summary>The <c>Deconstruct</c> a deconstruction (<c>var (a, b) = x</c>) or a positional pattern (<c>x is (1, 2)</c>) calls.</summary>
-    Deconstruct,
-
-    /// <summary>The clone method a <c>with</c> expression on a record class calls.</summary>
-    Clone,
-
-    /// <summary>The length, indexer and <c>Slice</c> members a list pattern or an index with <c>^</c> or a range calls.</summary>
-    PatternMember,
-}
-
-/// <summary>
-/// One call the program makes when it runs an operation (#315, #316, #317): a call written in the source, or one the
-/// compiler adds that is not written as a call. <see cref="Method"/> is the member that runs, or null when it cannot be
-/// named because it is chosen at run time (a virtual member of a type that may have subclasses, a member of an interface or
-/// a type parameter); <see cref="Shown"/> names it then. <see cref="Why"/> says what makes the call, for a diagnostic.
-/// <see cref="KnownExactly"/> says that <see cref="Method"/> is the member that runs even when it is virtual: the type of
-/// the object is known exactly (a struct, a sealed class, the object a <c>new</c> creates), or the call is through <c>base.</c>.
-/// </summary>
-internal readonly record struct ExecutedCall(ExecutedCallKind Kind, IMethodSymbol? Method, IOperation Site, string Shown, string Why, bool KnownExactly = false)
-{
-    /// <summary>
-    /// A call written as one, which the gatekeeper already checks where it is written (the call, the operator, the property
-    /// read). Every other kind is a call the source does not show, checked through this list.
-    /// </summary>
-    public bool IsWrittenCall => Kind is ExecutedCallKind.Invocation or ExecutedCallKind.Operator or ExecutedCallKind.Getter;
-}
-
 /// <summary>
 /// Every call an operation makes as the program runs it, written or not (#315, #316, #317). The C# compiler runs code that
-/// is never written as a call: the <c>Dispose()</c> of a <c>using</c>, the <c>ToString()</c> of a string concatenation, the
-/// <c>init</c> accessor of an object initializer, the members a <c>foreach</c> calls, a <c>Deconstruct</c>, a record's clone.
+/// is never written as a call: the <c>Dispose()</c> of a <see langword="using"/>, the <c>ToString()</c> of a string concatenation, the
+/// <see langword="init"/> accessor of an object initializer, the members a <see langword="foreach"/> calls, a <c>Deconstruct</c>, a record's clone.
 /// Each such call must get every check a written call gets, so the checks take their calls from this one list: the
 /// gatekeeper (<c>VER006</c> for a call to code that was not checked), the call graph that finds recursion
 /// (<c>CfgSsaLowerer.CalledSourceMethods</c>), and the lowerer, which models each one as a call or refuses it. A new kind of
@@ -79,121 +25,122 @@ internal static class ExecutedCalls
     /// The calls <paramref name="op"/> itself makes (not those of the operations inside it, which are listed for them). A
     /// call of a <c>Spec</c> member is not listed: a contract is a fact the prover reads, not code that runs.
     /// </summary>
-    public static IEnumerable<ExecutedCall> Of(IOperation op)
+    public static IEnumerable<ExecutedCall> Of(IOperation op) =>
+        OwnCalls(op).Concat(OperatorCalls(op)).Concat(ConcatenationCalls(op));
+
+    /// <summary>The calls that make up <paramref name="op"/> itself: the call, the constructor, the accessor, the <c>Dispose()</c>, ...</summary>
+    private static IEnumerable<ExecutedCall> OwnCalls(IOperation op) => op switch
     {
-        switch (op)
+        IInvocationOperation inv => IsSpecMember(inv.TargetMethod)
+            ? []
+            : [new(ExecutedCallKind.Invocation, inv.TargetMethod, op, Show(inv.TargetMethod), "the call")],
+        IObjectCreationOperation { Constructor: { } ctor } =>
+            [new(ExecutedCallKind.Construction, ctor, op, $"new {Show(ctor.ContainingType)}(...)", "the construction runs its constructor")],
+        ICollectionExpressionOperation { ConstructMethod: IMethodSymbol construct } =>
+            [new(ExecutedCallKind.Construction, construct, op,
+                construct.MethodKind == MethodKind.Constructor ? $"new {Show(construct.ContainingType)}()" : Show(construct),
+                "the collection expression builds the collection with it")],
+        IPropertyReferenceOperation prop => AccessorCalls(prop),
+        IWithOperation { CloneMethod: { } clone } =>
+            [new(ExecutedCallKind.Clone, clone, op, Show(clone), "the 'with' expression copies the record with its clone method")],
+        IUsingOperation usingOp => DisposeCalls(usingOp, usingOp.Resources, usingOp.IsAsynchronous),
+        IUsingDeclarationOperation usingDecl => DisposeCalls(usingDecl, usingDecl.DeclarationGroup, usingDecl.IsAsynchronous),
+        IForEachLoopOperation forEach => EnumerationCalls(forEach),
+        IDeconstructionAssignmentOperation deconstruction when DeconstructionInfoOf(deconstruction.SemanticModel, deconstruction.Syntax) is { } info =>
+            DeconstructMethods(info).Select(method => new ExecutedCall(ExecutedCallKind.Deconstruct, method, op, Show(method), "the deconstruction calls Deconstruct")),
+        IRecursivePatternOperation { DeconstructSymbol: IMethodSymbol deconstruct } =>
+            [new(ExecutedCallKind.Deconstruct, deconstruct, op, Show(deconstruct), "the positional pattern calls Deconstruct")],
+        IListPatternOperation listPattern => PatternMemberCalls(op, listPattern.LengthSymbol, listPattern.IndexerSymbol, "the list pattern"),
+        ISlicePatternOperation { SliceSymbol: { } slice } => PatternMemberCalls(op, slice, null, "the slice pattern"),
+        IImplicitIndexerReferenceOperation implicitIndexer =>
+            PatternMemberCalls(op, implicitIndexer.LengthSymbol, implicitIndexer.IndexerSymbol, "the index with '^' or a range"),
+        IInterpolationOperation hole => ToStringCall(op, hole.Expression, "the interpolated string formats it with its ToString()") is { } holeCall
+            ? [holeCall]
+            : [],
+        _ => [],
+    };
+
+    /// <summary>The accessors a property reference runs: its <see langword="get"/> when it is read, its <see langword="set"/> or <see langword="init"/> when it is assigned.</summary>
+    private static IEnumerable<ExecutedCall> AccessorCalls(IPropertyReferenceOperation prop)
+    {
+        var (reads, writes) = AccessOf(prop);
+        if (reads && prop.Property.GetMethod is { } getter)
         {
-            case IInvocationOperation inv:
-                if (!IsSpecMember(inv.TargetMethod))
-                {
-                    yield return new(ExecutedCallKind.Invocation, inv.TargetMethod, op, Show(inv.TargetMethod), "the call");
-                }
-
-                break;
-
-            case IObjectCreationOperation { Constructor: { } ctor }:
-                yield return new(ExecutedCallKind.Construction, ctor, op, $"new {Show(ctor.ContainingType)}(...)", "the construction runs its constructor");
-                break;
-
-            case IPropertyReferenceOperation prop:
-                var (reads, writes) = AccessOf(prop);
-                if (reads && prop.Property.GetMethod is { } getter)
-                {
-                    yield return new(ExecutedCallKind.Getter, getter, op, Show(getter), "the read of the property runs its 'get' accessor");
-                }
-
-                if (writes && prop.Property.SetMethod is { } written && SetterThatRuns(prop, written) is var (setter, exactly))
-                {
-                    yield return new(ExecutedCallKind.Setter, setter, op, Show(setter),
-                        $"the assignment of '{prop.Property.Name}' runs its '{(setter.IsInitOnly ? "init" : "set")}' accessor", exactly);
-                }
-
-                break;
-
-            case IWithOperation { CloneMethod: { } clone }:
-                yield return new(ExecutedCallKind.Clone, clone, op, Show(clone), "the 'with' expression copies the record with its clone method");
-                break;
-
-            case IUsingOperation usingOp:
-                foreach (var call in DisposeCalls(usingOp, usingOp.Resources, usingOp.IsAsynchronous))
-                {
-                    yield return call;
-                }
-
-                break;
-
-            case IUsingDeclarationOperation usingDecl:
-                foreach (var call in DisposeCalls(usingDecl, usingDecl.DeclarationGroup, usingDecl.IsAsynchronous))
-                {
-                    yield return call;
-                }
-
-                break;
-
-            case IForEachLoopOperation forEach:
-                foreach (var call in EnumerationCalls(forEach))
-                {
-                    yield return call;
-                }
-
-                break;
-
-            case IDeconstructionAssignmentOperation deconstruction when DeconstructionInfoOf(deconstruction.SemanticModel, deconstruction.Syntax) is { } info:
-                foreach (var method in DeconstructMethods(info))
-                {
-                    yield return new(ExecutedCallKind.Deconstruct, method, op, Show(method), "the deconstruction calls Deconstruct");
-                }
-
-                break;
-
-            case IRecursivePatternOperation { DeconstructSymbol: IMethodSymbol deconstruct }:
-                yield return new(ExecutedCallKind.Deconstruct, deconstruct, op, Show(deconstruct), "the positional pattern calls Deconstruct");
-                break;
-
-            case IListPatternOperation listPattern:
-                foreach (var call in PatternMemberCalls(op, listPattern.LengthSymbol, listPattern.IndexerSymbol, "the list pattern"))
-                {
-                    yield return call;
-                }
-
-                break;
-
-            case ISlicePatternOperation { SliceSymbol: { } slice }:
-                foreach (var call in PatternMemberCalls(op, slice, null, "the slice pattern"))
-                {
-                    yield return call;
-                }
-
-                break;
-
-            case IImplicitIndexerReferenceOperation implicitIndexer:
-                foreach (var call in PatternMemberCalls(op, implicitIndexer.LengthSymbol, implicitIndexer.IndexerSymbol, "the index with '^' or a range"))
-                {
-                    yield return call;
-                }
-
-                break;
-
-            case IInterpolationOperation hole:
-                if (ToStringCall(op, hole.Expression, "the interpolated string formats it with its ToString()") is { } holeCall)
-                {
-                    yield return holeCall;
-                }
-
-                break;
+            yield return new(ExecutedCallKind.Getter, getter, prop, Show(getter), "the read of the property runs its 'get' accessor");
         }
 
+        if (writes && prop.Property.SetMethod is { } written && SetterThatRuns(prop, written) is var (setter, exactly))
+        {
+            yield return new(ExecutedCallKind.Setter, setter, prop, Show(setter),
+                $"the assignment of '{prop.Property.Name}' runs its '{(setter.IsInitOnly ? "init" : "set")}' accessor", exactly);
+        }
+    }
+
+    /// <summary>The user-defined operators and conversions <paramref name="op"/> runs, written or not.</summary>
+    private static IEnumerable<ExecutedCall> OperatorCalls(IOperation op)
+    {
         if (OperatorMethodOf(op) is { MethodKind: MethodKind.UserDefinedOperator or MethodKind.Conversion } operatorMethod)
         {
             yield return new(ExecutedCallKind.Operator, operatorMethod, op, Show(operatorMethod), "the operator");
         }
 
+        foreach (var (method, why) in ImplicitOperatorsOf(op))
+        {
+            yield return new(ExecutedCallKind.ImplicitOperator, method, op, Show(method), why);
+        }
+    }
+
+    /// <summary>The <c>ToString()</c> of each operand of a string concatenation <paramref name="op"/> that is not a string.</summary>
+    private static IEnumerable<ExecutedCall> ConcatenationCalls(IOperation op)
+    {
         foreach (var operand in ConcatenatedOperands(op))
         {
             if (ToStringCall(op, operand, "the string concatenation formats it with its ToString()") is { } concatCall)
             {
                 yield return concatCall;
             }
+        }
+    }
+
+    /// <summary>
+    /// The user-defined operators <paramref name="op"/> runs besides its own (#330): the <c>operator true</c>/<see langword="false"/> of
+    /// <c>a &amp;&amp; b</c> or <c>a || b</c> on a type that defines <c>&amp;</c>/<c>|</c>, the conversions of a compound assignment
+    /// (<c>x += y</c> converting <c>x</c> and back) and the conversion of the value of <c>a ?? b</c>.
+    /// </summary>
+    private static IEnumerable<(IMethodSymbol Method, string Why)> ImplicitOperatorsOf(IOperation op)
+    {
+        switch (op)
+        {
+            case IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.ConditionalOr, OperatorMethod: { } logical } bin:
+                // The language requires operator true and operator false on the type that declares the & or | (C# 12.15.3).
+                var name = bin.OperatorKind == BinaryOperatorKind.ConditionalAnd ? "op_False" : "op_True";
+                for (var type = logical.ContainingType; type is not null; type = type.BaseType)
+                {
+                    if (type.GetMembers(name).OfType<IMethodSymbol>().FirstOrDefault(m => m.MethodKind == MethodKind.UserDefinedOperator && m.Parameters.Length == 1) is { } truth)
+                    {
+                        yield return (truth, "the short-circuit operator tests its left operand with it");
+                        break;
+                    }
+                }
+
+                break;
+
+            case ICompoundAssignmentOperation compound:
+                if (compound.InConversion is { IsUserDefined: true, MethodSymbol: { } inConversion })
+                {
+                    yield return (inConversion, "the compound assignment converts its target with it");
+                }
+
+                if (compound.OutConversion is { IsUserDefined: true, MethodSymbol: { } outConversion })
+                {
+                    yield return (outConversion, "the compound assignment converts its result back with it");
+                }
+
+                break;
+
+            case ICoalesceOperation { ValueConversion: { IsUserDefined: true, MethodSymbol: { } valueConversion } }:
+                yield return (valueConversion, "the '??' converts its left value with it");
+                break;
         }
     }
 
@@ -205,12 +152,12 @@ internal static class ExecutedCalls
         IConversionOperation { Conversion.IsUserDefined: true } conv => conv.OperatorMethod,
         ICompoundAssignmentOperation ca => ca.OperatorMethod,
         IIncrementOrDecrementOperation inc => inc.OperatorMethod,
-        _ => null
+        _ => null,
     };
 
     /// <summary>
     /// Whether <paramref name="prop"/> is read, written or both: the target of an assignment (or of a deconstruction, or of
-    /// an object or <c>with</c> initializer) is written, of a compound assignment, <c>??=</c>, <c>++</c> or <c>--</c> read and
+    /// an object or <see langword="with"/> initializer) is written, of a compound assignment, <c>??=</c>, <c>++</c> or <c>--</c> read and
     /// written; anything else read.
     /// </summary>
     public static (bool Reads, bool Writes) AccessOf(IPropertyReferenceOperation prop) => prop.Parent switch
@@ -221,7 +168,7 @@ internal static class ExecutedCalls
         IIncrementOrDecrementOperation => (true, true),
         IDeconstructionAssignmentOperation => (false, true),
         ITupleOperation tuple when IsDeconstructionTarget(tuple) => (false, true),
-        _ => (true, false)
+        _ => (true, false),
     };
 
     /// <summary>A tuple that is (part of) the target of a deconstruction: <c>(x.P, y) = value</c>.</summary>
@@ -246,7 +193,7 @@ internal static class ExecutedCalls
         {
             IBinaryOperation bin => (bin.OperatorKind, bin.LeftOperand, bin.RightOperand, bin.Type),
             ICompoundAssignmentOperation ca => (ca.OperatorKind, ca.Target, ca.Value, ca.Type),
-            _ => (BinaryOperatorKind.None, null, null, null)
+            _ => (BinaryOperatorKind.None, null, null, null),
         };
         if (kind != BinaryOperatorKind.Add || type?.SpecialType != SpecialType.System_String || left is null || right is null)
         {
@@ -319,9 +266,7 @@ internal static class ExecutedCalls
             if (found is not null)
             {
                 // A virtual ToString of a type that may have subclasses can be overridden by code not seen here.
-                return found.IsVirtual || found.IsAbstract || (found.IsOverride && !found.IsSealed && !type.IsSealed && !type.IsValueType)
-                    ? null
-                    : found;
+                return MayBeOverriddenBelow(found, type) ? null : found;
             }
         }
 
@@ -329,7 +274,7 @@ internal static class ExecutedCalls
     }
 
     /// <summary>
-    /// The <c>Dispose()</c> calls of a <c>using</c>: one for each resource, on the type of the resource. It is known for a
+    /// The <c>Dispose()</c> calls of a <see langword="using"/>: one for each resource, on the type of the resource. It is known for a
     /// struct or a sealed class; for any other type the runtime object's own <c>Dispose</c> runs.
     /// </summary>
     private static IEnumerable<ExecutedCall> DisposeCalls(IOperation site, IOperation resources, bool isAsynchronous)
@@ -368,7 +313,7 @@ internal static class ExecutedCalls
     }
 
     /// <summary>
-    /// The <c>Dispose()</c> a <c>using</c> runs on a resource of <paramref name="type"/>: a ref struct's own (the pattern), or
+    /// The <c>Dispose()</c> a <see langword="using"/> runs on a resource of <paramref name="type"/>: a ref struct's own (the pattern), or
     /// the type's implementation of <c>IDisposable.Dispose</c>. Null when the runtime object's type decides it.
     /// </summary>
     public static IMethodSymbol? DisposeOf(ITypeSymbol type)
@@ -395,7 +340,7 @@ internal static class ExecutedCalls
     }
 
     /// <summary>
-    /// The members a <c>foreach</c> calls: <c>GetEnumerator()</c>, <c>MoveNext()</c>, the <c>Current</c> getter and, for a
+    /// The members a <see langword="foreach"/> calls: <c>GetEnumerator()</c>, <c>MoveNext()</c>, the <c>Current</c> getter and, for a
     /// disposable enumerator, <c>Dispose()</c>, and the <c>Deconstruct</c> of a deconstructing loop variable. Each is the
     /// member the compiler bound, or, where that is an interface's, the implementation a struct or sealed class has.
     /// </summary>
@@ -441,8 +386,8 @@ internal static class ExecutedCalls
 
     /// <summary>
     /// The accessor an assignment of <paramref name="prop"/> runs: the written one through <c>base.</c> (no virtual call), the
-    /// created type's own in the initializer of a <c>new</c> (its type is exact), and otherwise the override of the receiver's
-    /// type when that type is exact (<see cref="Exact"/>). A <c>with</c> copies the runtime type, which may be a subclass.
+    /// created type's own in the initializer of a <see langword="new"/> (its type is exact), and otherwise the override of the receiver's
+    /// type when that type is exact (<see cref="Exact"/>). A <see langword="with"/> copies the runtime type, which may be a subclass.
     /// </summary>
     private static (IMethodSymbol Setter, bool KnownExactly) SetterThatRuns(IPropertyReferenceOperation prop, IMethodSymbol setter)
     {
@@ -462,14 +407,41 @@ internal static class ExecutedCalls
 
     private static bool IsExactType(ITypeSymbol? type) => type is not null and not ITypeParameterSymbol && (type.IsValueType || type.IsSealed);
 
+    /// <summary>Whether a subclass of <paramref name="type"/> may override <paramref name="method"/>, so another body may run.</summary>
+    private static bool MayBeOverriddenBelow(IMethodSymbol method, ITypeSymbol type)
+    {
+        if (method.IsVirtual || method.IsAbstract)
+        {
+            return true;
+        }
+
+        var typeIsExact = type.IsSealed || type.IsValueType;
+        return method.IsOverride && !method.IsSealed && !typeIsExact;
+    }
+
+    /// <summary>Whether a call of <paramref name="member"/> runs the member the object's type chooses: an interface's, a virtual, abstract or override member.</summary>
+    private static bool IsDispatched(IMethodSymbol member)
+    {
+        if (member.ContainingType?.TypeKind == TypeKind.Interface)
+        {
+            return true;
+        }
+
+        return member.IsVirtual || member.IsAbstract || member.IsOverride;
+    }
+
     /// <summary>
     /// The member of <paramref name="type"/> that runs for <paramref name="member"/> when it is an interface's or virtual and
     /// <paramref name="type"/> is a struct or a sealed class; <paramref name="member"/> itself otherwise.
     /// </summary>
     private static IMethodSymbol? Exact(ITypeSymbol? type, IMethodSymbol? member)
     {
-        if (member is null || type is null || !(type.IsValueType || type.IsSealed) ||
-            !(member.ContainingType?.TypeKind == TypeKind.Interface || member.IsVirtual || member.IsAbstract || member.IsOverride))
+        if (member is null || type is null)
+        {
+            return member;
+        }
+
+        if (!(type.IsValueType || type.IsSealed) || !IsDispatched(member))
         {
             return member;
         }
@@ -481,7 +453,7 @@ internal static class ExecutedCalls
     {
         ({ } m, AssignmentExpressionSyntax assignment) => m.GetDeconstructionInfo(assignment),
         ({ } m, ForEachVariableStatementSyntax forEach) => m.GetDeconstructionInfo(forEach),
-        _ => null
+        _ => null,
     };
 
     private static IEnumerable<IMethodSymbol> DeconstructMethods(DeconstructionInfo info)
@@ -508,7 +480,7 @@ internal static class ExecutedCalls
             {
                 IPropertySymbol property => property.GetMethod,
                 IMethodSymbol m => m,
-                _ => null
+                _ => null,
             };
             if (method is not null)
             {
@@ -569,28 +541,34 @@ internal static class ExecutedCalls
 
         foreach (var type in SourceTypes(compilation.Assembly.GlobalNamespace))
         {
-            foreach (var member in type.GetMembers().OfType<IMethodSymbol>())
+            foreach (var (key, implementation) in ImplementedMembers(type))
             {
-                for (var overridden = member.OverriddenMethod; overridden is not null; overridden = overridden.OverriddenMethod)
-                {
-                    Add(overridden, member);
-                }
-            }
-
-            foreach (var iface in type.AllInterfaces)
-            {
-                foreach (var interfaceMember in iface.GetMembers().OfType<IMethodSymbol>())
-                {
-                    if (type.FindImplementationForInterfaceMember(interfaceMember) is IMethodSymbol implementation &&
-                        !implementation.DeclaringSyntaxReferences.IsDefaultOrEmpty)
-                    {
-                        Add(interfaceMember, implementation.OriginalDefinition);
-                    }
-                }
+                Add(key, implementation);
             }
         }
 
         return new ConcurrentDictionary<IMethodSymbol, List<IMethodSymbol>>(index, SymbolEqualityComparer.Default);
+    }
+
+    /// <summary>Each member of <paramref name="type"/> paired with what it overrides or implements: a base member, at any depth, or an interface member.</summary>
+    private static IEnumerable<(IMethodSymbol Key, IMethodSymbol Implementation)> ImplementedMembers(INamedTypeSymbol type)
+    {
+        foreach (var member in type.GetMembers().OfType<IMethodSymbol>())
+        {
+            for (var overridden = member.OverriddenMethod; overridden is not null; overridden = overridden.OverriddenMethod)
+            {
+                yield return (overridden, member);
+            }
+        }
+
+        foreach (var interfaceMember in type.AllInterfaces.SelectMany(i => i.GetMembers().OfType<IMethodSymbol>()))
+        {
+            if (type.FindImplementationForInterfaceMember(interfaceMember) is IMethodSymbol implementation &&
+                !implementation.DeclaringSyntaxReferences.IsDefaultOrEmpty)
+            {
+                yield return (interfaceMember, implementation.OriginalDefinition);
+            }
+        }
     }
 
     private static IEnumerable<INamedTypeSymbol> SourceTypes(INamespaceSymbol ns)
