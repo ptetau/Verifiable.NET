@@ -1,0 +1,56 @@
+# The readiness gate: is Verifiable.NET ready, by the bar in docs/readiness.md? It measures what has a tool today, then
+# checks every criterion in build/quality/readiness.json. It fails until the bar is met, so it never runs on pull
+# requests: it runs weekly, by hand, and on a release tag, and the job summary shows the table.
+name: Readiness
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 1"
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+  DOTNET_NOLOGO: true
+  VERIFIABLE_AGENT: "1"
+  GALAXYCHECK_AGENT: "1"
+
+jobs:
+  readiness:
+    name: readiness (docs/readiness.md)
+    runs-on: ubuntu-latest
+    container:
+      image: mcr.microsoft.com/dotnet/sdk:11.0
+    timeout-minutes: 120
+    env:
+      DOTNET_ROLL_FORWARD: Major
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+      - name: Mark the checkout safe for git
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Cache Z3
+        uses: actions/cache@v4
+        with:
+          path: ~/.verifiable/z3
+          key: z3-linux-${{ hashFiles('scripts/install-z3.sh') }}
+      - name: Install Z3 and tools
+        run: |
+          # The SDK image lacks unzip (Z3 archive) and python3 (the gate scripts' report helpers).
+          apt-get update && apt-get install -y --no-install-recommends unzip python3
+          bash scripts/install-z3.sh
+      - name: Readiness
+        run: build/quality/readiness.sh --run
+      - name: Upload the reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: readiness
+          path: artifacts/quality/readiness/
