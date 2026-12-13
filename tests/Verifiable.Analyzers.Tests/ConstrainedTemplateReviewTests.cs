@@ -110,7 +110,7 @@ public class ConstrainedTemplateReviewTests
         """;
 
     private static string SameCompilation(string library, string app) =>
-        library + "\n" + app.Replace("using Verifiable.Contracts;\n", "", StringComparison.Ordinal)
+        library + "\n" + app.ReplaceLineEndings("\n").Replace("using Verifiable.Contracts;\n", "", StringComparison.Ordinal)
             .Replace("using T;\n", "", StringComparison.Ordinal).Replace("namespace L;\n", "", StringComparison.Ordinal);
 
     /// <summary>In one compilation the analyzer sees the other generator's parts: VER108 on each type, and the template is not trusted.</summary>
