@@ -1,5 +1,5 @@
 using System;
-using System.Collections.Generic;
+using System.Linq;
 using Microsoft.CodeAnalysis;
 
 namespace Verifiable.Analyzers.Smt;
@@ -14,9 +14,6 @@ namespace Verifiable.Analyzers.Smt;
 // CheckNestedNonNull (the non-null parts), EmitQuantifiedValidity and EmitValueInvariantObligations (the type rules).
 internal sealed partial class CfgSsaLowerer
 {
-    /// <summary>The refusals made at each place, so that one place is refused once for one reason.</summary>
-    private readonly HashSet<string> _uncheckedPartRefusals = new(StringComparer.Ordinal);
-
     /// <summary>
     /// Refuses (<c>VER101</c>) the value at <paramref name="loc"/>: a part of it that its readers assume something of
     /// could not be checked, for <paramref name="reason"/>. Proving the code without the check would prove every reader
@@ -25,7 +22,9 @@ internal sealed partial class CfgSsaLowerer
     private void RefuseUncheckedPart(string subject, Location loc, string reason, string fix)
     {
         var message = $"Verifiable cannot check {subject}: {reason}. The code that reads the value relies on this for every part, at any depth, so the value is refused rather than handed on unchecked. {fix}";
-        if (_uncheckedPartRefusals.Add($"{loc.SourceSpan}\n{message}"))
+        // One place is refused once for one reason. The refusals made are read from the errors themselves, so that one
+        // an enclosing step took back (EmitQuantifiedAssumptions rolls back its errors) is made again when it recurs.
+        if (!_errors.Any(e => e.Location == loc && string.Equals(e.Error, message, StringComparison.Ordinal)))
         {
             _errors.Add((subject, loc, message));
         }

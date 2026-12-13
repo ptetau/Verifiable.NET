@@ -510,6 +510,9 @@ internal sealed partial class CfgSsaLowerer
             return false;
         }
 
+        // A collection known through an interface (an ImmutableList<Square?> stored in an IReadOnlyList<Square?>) is still
+        // that collection: its term has the collection's shape (#342).
+        var shape = IsModelledCollection(source) ? source : value.Type;
         var binder = "__ver_nn_" + (++_quantifierCounter).ToString(CultureInfo.InvariantCulture);
         var v = value.Term;
         if (targetNamed.TypeArguments.Length == 1)
@@ -517,17 +520,17 @@ internal sealed partial class CfgSsaLowerer
             var sourceItem = sourceArguments[0];
             var targetItem = targetNamed.TypeArguments[0];
             NestedItems items;
-            if (_types.TryGetSequenceInfo(source, out _, out var seqId, out _))
+            if (_types.TryGetSequenceInfo(shape, out _, out var seqId, out _))
             {
                 items = new NestedItems(binder, "Int", $"(and (>= {binder} 0) (< {binder} (seq_count_{seqId.ToString(CultureInfo.InvariantCulture)} {v})))",
                     new SmtTypedTerm($"(select (seq_elems_{seqId.ToString(CultureInfo.InvariantCulture)} {v}) {binder})", sourceItem), targetItem, "every element");
             }
-            else if (_types.TryGetStackQueueInfo(source, out _, out var sqId, out _, out _))
+            else if (_types.TryGetStackQueueInfo(shape, out _, out var sqId, out _, out _))
             {
                 items = new NestedItems(binder, "Int", $"(and (>= {binder} 0) (< {binder} (sq_count_{sqId.ToString(CultureInfo.InvariantCulture)} {v})))",
                     new SmtTypedTerm($"(select (sq_elems_{sqId.ToString(CultureInfo.InvariantCulture)} {v}) {binder})", sourceItem), targetItem, "every element");
             }
-            else if (_types.TryGetSetInfo(source, out _, out var setId, out var setItem))
+            else if (_types.TryGetSetInfo(shape, out _, out var setId, out var setItem))
             {
                 items = new NestedItems(binder, _types.GetSort(setItem!), $"(select (set_has_{setId.ToString(CultureInfo.InvariantCulture)} {v}) {binder})",
                     new SmtTypedTerm(binder, sourceItem), targetItem, "every member");
@@ -541,7 +544,7 @@ internal sealed partial class CfgSsaLowerer
             return true;
         }
 
-        if (targetNamed.TypeArguments.Length == 2 && _types.TryGetDictionaryInfo(source, out _, out var dictId, out var keyType, out _))
+        if (targetNamed.TypeArguments.Length == 2 && _types.TryGetDictionaryInfo(shape, out _, out var dictId, out var keyType, out _))
         {
             var present = $"(select (map_has_{dictId.ToString(CultureInfo.InvariantCulture)} {v}) {binder})";
             var keySort = _types.GetSort(keyType!);
@@ -554,6 +557,10 @@ internal sealed partial class CfgSsaLowerer
 
         return false;
     }
+
+    private bool IsModelledCollection(ITypeSymbol type) =>
+        _types.TryGetSequenceInfo(type, out _, out _, out _) || _types.TryGetStackQueueInfo(type, out _, out _, out _, out _) ||
+        _types.TryGetSetInfo(type, out _, out _, out _) || _types.TryGetDictionaryInfo(type, out _, out _, out _, out _);
 
     /// <summary>
     /// The goal that each of <paramref name="items"/> is not null where the target says so, and the goals of its parts,
@@ -706,17 +713,19 @@ internal sealed partial class CfgSsaLowerer
         {
             case IArrayTypeSymbol targetArray:
                 return PartAsksMore((source as IArrayTypeSymbol)?.ElementType, targetArray.ElementType, depth);
-            case INamedTypeSymbol { TypeArguments.Length: > 0 } named:
+            case INamedTypeSymbol named when AllTypeArguments(named) is { IsEmpty: false } targetArguments:
+                // The type arguments of the types it is nested in are parts too (`Outer<Square>.Inner`, #342).
                 var sourceArguments = source is null ? default : SourceTypeArguments(source, named.OriginalDefinition);
-                var known = !sourceArguments.IsDefault && sourceArguments.Length == named.TypeArguments.Length;
-                for (var i = 0; i < named.TypeArguments.Length; i++)
+                var known = !sourceArguments.IsDefault && sourceArguments.Length == targetArguments.Length;
+                var parameters = AllTypeParameters(named.OriginalDefinition);
+                for (var i = 0; i < targetArguments.Length; i++)
                 {
-                    if (i < named.OriginalDefinition.TypeParameters.Length && named.OriginalDefinition.TypeParameters[i].Variance == VarianceKind.In)
+                    if (i < parameters.Length && parameters[i].Variance == VarianceKind.In)
                     {
                         continue;
                     }
 
-                    if (PartAsksMore(known ? sourceArguments[i] : null, named.TypeArguments[i], depth))
+                    if (PartAsksMore(known ? sourceArguments[i] : null, targetArguments[i], depth))
                     {
                         return true;
                     }
@@ -745,18 +754,31 @@ internal sealed partial class CfgSsaLowerer
     /// construction of that type, or those of the base class or the interface of that type it derives from or implements.
     /// Default when it is none of these.
     /// </summary>
-    private static ImmutableArray<ITypeSymbol> SourceTypeArguments(ITypeSymbol source, INamedTypeSymbol definition)
+    internal static ImmutableArray<ITypeSymbol> SourceTypeArguments(ITypeSymbol source, INamedTypeSymbol definition)
     {
         for (var type = source as INamedTypeSymbol; type is not null; type = type.BaseType)
         {
             if (SymbolEqualityComparer.Default.Equals(type.OriginalDefinition, definition))
             {
-                return type.TypeArguments;
+                return AllTypeArguments(type);
             }
         }
 
-        return source.AllInterfaces.FirstOrDefault(i => SymbolEqualityComparer.Default.Equals(i.OriginalDefinition, definition))?.TypeArguments ?? default;
+        return source.AllInterfaces.FirstOrDefault(i => SymbolEqualityComparer.Default.Equals(i.OriginalDefinition, definition)) is { } implemented
+            ? AllTypeArguments(implemented)
+            : default;
     }
+
+    /// <summary>
+    /// The type arguments of <paramref name="type"/> and of the types it is nested in, outermost first: each is a part of
+    /// a value of the type (a member of <c>Outer&lt;T&gt;.Inner</c> can be a <c>T</c>).
+    /// </summary>
+    internal static ImmutableArray<ITypeSymbol> AllTypeArguments(INamedTypeSymbol type) =>
+        type.ContainingType is { } outer ? AllTypeArguments(outer).AddRange(type.TypeArguments) : type.TypeArguments;
+
+    /// <summary>The type parameters of <paramref name="definition"/> and of the types it is nested in, in the order of <see cref="AllTypeArguments"/>.</summary>
+    private static ImmutableArray<ITypeParameterSymbol> AllTypeParameters(INamedTypeSymbol definition) =>
+        definition.ContainingType is { } outer ? AllTypeParameters(outer).AddRange(definition.TypeParameters) : definition.TypeParameters;
 
     /// <summary>The type <paramref name="type"/> gives the slot <paramref name="field"/> (the <paramref name="index"/>th): a tuple element's, or its member's.</summary>
     private static ITypeSymbol? PartType(ITypeSymbol type, SmtFieldInfo field, int index)
