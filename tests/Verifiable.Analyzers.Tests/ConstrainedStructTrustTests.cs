@@ -143,8 +143,7 @@ public class ConstrainedStructTrustTests
 
         var context = new AssemblyLoadContext("constrained-" + Guid.NewGuid().ToString("N"), isCollectible: true);
         var thirdAssembly = context.LoadFromStream(new MemoryStream(third));
-        context.Resolving += (_, name) =>
-            name.Name == "Third" ? thirdAssembly : name.Name == typeof(Spec).Assembly.GetName().Name ? typeof(Spec).Assembly : null;
+        context.Resolving += (_, name) => Resolve(name, "Third", thirdAssembly);
         var p = context.LoadFromStream(new MemoryStream(app)).GetType("L.P")!;
         object Make(string type, params object[] args) => Activator.CreateInstance(thirdAssembly.GetType("T." + type)!, args)!;
         object? Run(string method, params object[] args)
@@ -440,9 +439,19 @@ public class ConstrainedStructTrustTests
             "App", [CSharpSyntaxTree.ParseText(app, new CSharpParseOptions(LanguageVersion.Preview))],
             AnalyzerTestHarness.CollectDefaultReferences([MetadataReference.CreateFromImage(library)]),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable)));
-        context.Resolving += (_, name) =>
-            name.Name == libraryName ? loaded : name.Name == typeof(Spec).Assembly.GetName().Name ? typeof(Spec).Assembly : null;
+        context.Resolving += (_, name) => Resolve(name, libraryName, loaded);
         return context.LoadFromStream(new MemoryStream(appBytes)).GetType("L.P")!;
+    }
+
+    /// <summary>The library under its name, and the contracts library, to a load context that asks for them.</summary>
+    private static Assembly? Resolve(AssemblyName name, string? libraryName, Assembly library)
+    {
+        if (string.Equals(name.Name, libraryName, StringComparison.Ordinal))
+        {
+            return library;
+        }
+
+        return string.Equals(name.Name, typeof(Spec).Assembly.GetName().Name, StringComparison.Ordinal) ? typeof(Spec).Assembly : null;
     }
 
     private static object? Invoke(Type p, string method, params object[] args)
@@ -461,7 +470,7 @@ public class ConstrainedStructTrustTests
     {
         using var pe = new MemoryStream();
         var result = compilation.Emit(pe);
-        Assert.True(result.Success, string.Join("\n", result.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)));
+        Assert.True(result.Success, string.Join('\n', result.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)));
         return pe.ToArray();
     }
 }

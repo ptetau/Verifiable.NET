@@ -452,8 +452,8 @@ internal static class VerifiableSymbolHelpers
 
     private static string? ComputeTemplateUserCodeReason(INamedTypeSymbol type) =>
         ConstrainedUnderlyingType(type) is { } underlying
-            ? Verifiable.Shared.GeneratedCodeExemptions.TemplateUserCodeReason(
-                type, underlying, IsConstrainedStructTemplateOutput, static m => GetScope(m) == VerificationScope.Verifiable)
+            ? Verifiable.Shared.GeneratedCodeExemptions.UnseenPartsReason(type, IsConstrainedStructTemplateOutput) ??
+              Verifiable.Shared.GeneratedCodeExemptions.TemplateUserCodeReason(type, underlying, IsConstrainedStructTemplateOutput, IsProved)
             : "it has no underlying type";
 
     /// <summary>The <c>T</c> of a <c>[TypeAlias&lt;T&gt;]</c> / <c>[Refined&lt;T&gt;]</c> struct, or null.</summary>

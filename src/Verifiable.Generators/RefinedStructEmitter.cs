@@ -60,6 +60,9 @@ internal static class RefinedStructEmitter
             indent += "    ";
         }
 
+        // How many declarations of the type this generator sees: only the project's source, never another generator's
+        // output. The analyzer, which sees every part, refuses the type when it has more (#339).
+        sb.Append(indent).AppendLine(Verifiable.Shared.GeneratedCodeExemptions.TemplatePartsLine(symbol));
         sb.Append(indent).AppendLine("[global::Verifiable.Contracts.Verifiable]");
         sb.Append(indent).Append("[global::System.Text.Json.Serialization.JsonConverter(typeof(").Append(typeName).AppendLine("JsonConverter))]");
         sb.Append(indent).Append(accessibilityModifier).Append("readonly partial record struct ").Append(typeName)
@@ -256,8 +259,9 @@ internal static class RefinedStructEmitter
 
         // The analyzers leave this file out of proof (an audited exemption, GeneratedCodeExemptions, #332), so none of
         // the members written here is recorded as Checked. They are recorded as the generator's (Generated, #305) only
-        // when no code runs in them besides this template and checked code: the type's own proved IsValid, and members of
-        // an underlying type that is .NET's; no initializer of the project's part, which runs in the positional
+        // when no code runs in them besides this template and checked code: the type's own proved IsValid (not a
+        // [PureAxiom] or extern one), and members of an underlying type the template is built for (#343); no initializer of
+        // the project's part, which runs in the positional
         // constructor (GeneratedCodeExemptions.TemplateUserCodeReason, #332). A caller in another assembly relies on them, and models From, the widening and the
         // relational operators by their meaning, only with that entry, never from a signature or the attribute. The
         // compiler's Equals is recorded as comparing Value (Equality) only when the project's part adds no stored field

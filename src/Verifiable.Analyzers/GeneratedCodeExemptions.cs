@@ -32,7 +32,8 @@ internal static class GeneratedCodeExemptions
         /// <c>IsValid</c>), and their bodies use what verified code may not: the run-time guard throws
         /// (<c>__CheckValid</c>), <c>ReadUnchecked</c> reads through <c>Unsafe.Add</c>, the nested JSON converter calls
         /// System.Text.Json. That is sound only while no code but the template and the type's own proved <c>IsValid</c>
-        /// runs in them, and the underlying type is .NET's (<see cref="TemplateUserCodeReason"/>): an instance initializer of
+        /// runs in them, the underlying type is one the template is built for, and the generator saw every part of the type
+        /// (<see cref="TemplateUserCodeReason"/>, <see cref="UnseenPartsReason"/>): an instance initializer of
         /// the project's part runs in the positional constructor, and the template's <c>CompareTo</c>, <c>ToString</c> and
         /// converter call the underlying type's members. When code of the project does run in them, they are still not
         /// proved and are not modelled either: verified code may not rely on them, and the generator writes no
@@ -115,8 +116,12 @@ internal static class GeneratedCodeExemptions
     /// <list type="bullet">
     /// <item>The underlying type, or a type argument of it, is not .NET's: the generated <c>CompareTo</c>, <c>ToString</c>
     /// and its format overloads, the compiler's <c>Equals</c> and <c>GetHashCode</c> and the JSON converter call its members.</item>
-    /// <item>An <c>IsValid</c> is not proved (<paramref name="isProved"/>): <c>From</c>, <c>TryFrom</c> and the positional
-    /// constructor run it.</item>
+    /// <item>The underlying type is .NET's but not one the template is built for (<see cref="IsTemplateUnderlyingType"/>,
+    /// #343): <c>Comparer&lt;T&gt;.Default</c> throws for a type that is not comparable (<c>ImmutableList&lt;int&gt;</c>), and
+    /// over a type that is not sealed (<c>Exception</c>) <c>CompareTo</c>, <c>ToString</c>, <c>Equals</c> and
+    /// <c>GetHashCode</c> run a derived type's overrides.</item>
+    /// <item>An <c>IsValid</c> is not proved (<paramref name="isProved"/>), or is a <c>[PureAxiom]</c> or <see langword="extern"/>, whose
+    /// body nothing checks (#343): <c>From</c>, <c>TryFrom</c> and the positional constructor run it.</item>
     /// <item>A part the project wrote (a declaration not in <paramref name="isTemplate"/>) gives an instance field or
     /// property an initializer: in a record struct, every instance initializer runs in the positional constructor, which
     /// the template declares, so <c>From</c>, <c>TryFrom</c> and <c>new T(value)</c> run it.</item>
@@ -137,11 +142,18 @@ internal static class GeneratedCodeExemptions
                 "generated CompareTo and ToString, the compiler's Equals and GetHashCode and the JSON converter run its members, which are not proved there";
         }
 
+        if (!IsTemplateUnderlyingType(underlying))
+        {
+            return $"its underlying type '{underlying.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}' is not one the template is built for " +
+                "(a number, char, bool, string, Guid or a date or time type): the generated CompareTo may throw for it, and CompareTo, ToString, Equals and " +
+                "GetHashCode may run a derived type's code (#343)";
+        }
+
         foreach (var member in type.GetMembers())
         {
-            if (member.Name == "IsValid" && member is IMethodSymbol && !isProved(member))
+            if (member.Name == "IsValid" && member is IMethodSymbol isValid && (!isProved(member) || IsAssumed(isValid)))
             {
-                return "its IsValid is not proved, and From, TryFrom and the generated constructor run it";
+                return "its IsValid is not proved (a [PureAxiom] or extern one is assumed, not proved), and From, TryFrom and the generated constructor run it";
             }
 
             if (UserCodeOfMember(member, isTemplate, cancellationToken) is { } reason)
@@ -171,6 +183,88 @@ internal static class GeneratedCodeExemptions
             ? $"the initializer of '{member.Name}' in the project's part runs in the generated positional constructor, which From and TryFrom call"
             : null;
     }
+
+    /// <summary>
+    /// The prefix of the line in the template output that says how many declarations of the type the generator saw
+    /// (<see cref="TemplatePartsLine"/>): the generator sees only the project's source, not another generator's output.
+    /// </summary>
+    internal const string TemplatePartsPrefix = "// Verifiable: declarations of this type the generator saw: ";
+
+    /// <summary>
+    /// The line <c>RefinedStructEmitter</c> writes into the template output of <paramref name="type"/>, as the generator
+    /// sees it: how many declarations the type has there (#339). A part another generator adds is invisible to the
+    /// generator, which decides from what it sees whether the template runs only its own code and the proved
+    /// <c>IsValid</c>, and which <c>Generated</c>/<c>Equality</c> entries and <c>[PureAxiom]</c>s it writes. The analyzer
+    /// sees every part, and refuses the type when it has more than this line says (<see cref="UnseenPartsReason"/>).
+    /// </summary>
+    internal static string TemplatePartsLine(INamedTypeSymbol type) =>
+        TemplatePartsPrefix + type.DeclaringSyntaxReferences.Length.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// Why the constrained struct <paramref name="type"/>, as the analyzer sees it (every part, from every generator), has
+    /// a part its template's generator did not see, or null when it has none (#339). Each declaration is either in
+    /// template output (<paramref name="isTemplate"/>) or counted among those the generator saw; a type with no template
+    /// output is not the generator's, and nothing of it is trusted, so it has no reason here.
+    /// </summary>
+    internal static string? UnseenPartsReason(INamedTypeSymbol type, Func<SyntaxTree, bool> isTemplate, CancellationToken cancellationToken = default)
+    {
+        var templates = type.DeclaringSyntaxReferences.Select(r => r.SyntaxTree).Where(isTemplate).Distinct().ToList();
+        if (templates.Count == 0)
+        {
+            return null;
+        }
+
+        if (templates.Count > 1)
+        {
+            return $"'{type.Name}' is declared in {templates.Count} files that pass for the Verifiable template output, and only one is the generator's";
+        }
+
+        var others = type.DeclaringSyntaxReferences.Count(r => !isTemplate(r.SyntaxTree));
+        var seen = SeenParts(templates[0].GetText(cancellationToken).ToString());
+        return seen == others
+            ? null
+            : $"'{type.Name}' has a part the Verifiable generator did not see (it saw {seen?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "none"}, " +
+              $"the compilation has {others.ToString(System.Globalization.CultureInfo.InvariantCulture)}): " +
+              "another source generator added it, and its code may run in the generated members, which the generator modelled and recorded for other assemblies without it; " +
+              "declare the whole type in the project's own source, or do not make it a [TypeAlias]/[Refined] type";
+    }
+
+    private static int? SeenParts(string templateText)
+    {
+        foreach (var line in templateText.Split('\n'))
+        {
+            var trimmed = line.Trim();
+            if (trimmed.StartsWith(TemplatePartsPrefix, StringComparison.Ordinal) &&
+                int.TryParse(trimmed.Substring(TemplatePartsPrefix.Length), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var count))
+            {
+                return count;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Whether <paramref name="method"/>'s body is assumed rather than proved: a <c>[PureAxiom]</c> (by name, as the gatekeeper skips it) or <see langword="extern"/>.</summary>
+    private static bool IsAssumed(IMethodSymbol method) =>
+        method.IsExtern ||
+        method.GetAttributes().Any(a => string.Equals(a.AttributeClass?.ToDisplayString(), "Verifiable.Contracts.PureAxiomAttribute", StringComparison.Ordinal));
+
+    /// <summary>
+    /// Whether the template is built for <paramref name="underlying"/> (#343): a .NET number, <see langword="char"/>,
+    /// <see langword="bool"/>, <see langword="string"/>, <c>Guid</c>, or a date or time type. Each is sealed (a struct, or
+    /// <see langword="string"/>), and comparable, so <c>Comparer&lt;T&gt;.Default</c>, <c>ToString</c>, <c>Equals</c> and
+    /// <c>GetHashCode</c> run .NET's own code for it.
+    /// </summary>
+    internal static bool IsTemplateUnderlyingType(ITypeSymbol underlying) =>
+        TemplateSpecialTypes.Contains(underlying.SpecialType) || TemplateFrameworkTypes.Contains(CheckedCodeRules.FrameworkName(underlying));
+
+    private static readonly ImmutableHashSet<SpecialType> TemplateSpecialTypes = ImmutableHashSet.Create(
+        SpecialType.System_Boolean, SpecialType.System_Char, SpecialType.System_SByte, SpecialType.System_Byte, SpecialType.System_Int16,
+        SpecialType.System_UInt16, SpecialType.System_Int32, SpecialType.System_UInt32, SpecialType.System_Int64, SpecialType.System_UInt64,
+        SpecialType.System_Decimal, SpecialType.System_Single, SpecialType.System_Double, SpecialType.System_String, SpecialType.System_DateTime);
+
+    private static readonly ImmutableHashSet<string> TemplateFrameworkTypes = ImmutableHashSet.Create(
+        StringComparer.Ordinal, "System.Guid", "System.DateTimeOffset", "System.DateOnly", "System.TimeOnly", "System.TimeSpan");
 
     private static bool HasInitializer(SyntaxNode declaration) =>
         declaration is VariableDeclaratorSyntax { Initializer: not null } or PropertyDeclarationSyntax { Initializer: not null };

@@ -469,7 +469,22 @@ internal sealed class StructuralModel
     private bool IsGeneratedConstrainedRecordStruct(INamedTypeSymbol named) =>
         VerifiableSymbolHelpers.IsConstrainedStruct(named) &&
         CrossAssemblyContractCache.IsForeign(_compilation, named) &&
-        CrossAssemblyContractCache.GetEqualityFields(_compilation, named) is { Count: 1 } fields && fields.Contains("Value", StringComparer.Ordinal);
+        IsRecordedAsComparingValue(named);
+
+    /// <summary>Whether the <c>Equality</c> entry of <paramref name="named"/> names exactly <c>Value</c>, and its instance fields are only <c>Value</c>'s (<see cref="StoresOnlyValue"/>).</summary>
+    private bool IsRecordedAsComparingValue(INamedTypeSymbol named) =>
+        CrossAssemblyContractCache.GetEqualityFields(_compilation, named) is { Count: 1 } fields && fields.Contains("Value", StringComparer.Ordinal) && StoresOnlyValue(named);
+
+    /// <summary>
+    /// Whether every instance field of the constrained struct <paramref name="named"/>, as this compilation sees it (its
+    /// metadata, or its library's source), is <c>Value</c>'s (#339). The model of a constrained struct holds only
+    /// <c>Value</c>, so its <c>Equality</c> entry is checked against the type's own fields, as a record's is against the
+    /// fields the model holds: a part its library's generator did not see may have added one, which the compiler's
+    /// <c>Equals</c> compares too.
+    /// </summary>
+    private static bool StoresOnlyValue(INamedTypeSymbol named) =>
+        named.GetMembers().OfType<IFieldSymbol>().Where(f => !f.IsStatic && !f.IsConst)
+            .All(f => f.AssociatedSymbol is IPropertySymbol { Name: "Value" } || string.Equals(f.Name, "<Value>k__BackingField", StringComparison.Ordinal));
 
     /// <summary>
     /// Whether <paramref name="named"/> is a struct whose <c>Equals</c> may be <c>ValueType.Equals</c> over floating-point
@@ -516,7 +531,8 @@ internal sealed class StructuralModel
 
         var marked = CrossAssemblyContractCache.GetEqualityFields(_compilation, named);
         if (marked is not null && _types.TryGetComposite(named, out var comp) && comp is not null &&
-            !comp.HasSharedNames && comp.Fields.Count == marked.Count && comp.Fields.All(f => marked.Contains(f.Name)))
+            !comp.HasSharedNames && comp.Fields.Count == marked.Count && comp.Fields.All(f => marked.Contains(f.Name)) &&
+            (!VerifiableSymbolHelpers.IsConstrainedStruct(named) || StoresOnlyValue(named)))
         {
             // The comparison runs the type's Equals (and == its operators). They are the compiler's (a hand-written one is
             // refused above), and what they call, each field's Equals, is vetted here for this instantiation, below, as

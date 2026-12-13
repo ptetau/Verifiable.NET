@@ -96,7 +96,7 @@ This is the output of `verifiable-query check`. The parts are always the same:
 | [`VER105`](#ver105) | error | `CONTRADICTORY PREMISES` | Assumptions that can never hold. |
 | [`VER106`](#ver106) | warning | `VACUITY CHECK UNDECIDED` | Could not tell whether the assumptions can hold. |
 | [`VER107`](#ver107) | error | `PROOF CHECK WEAKENED` | A setting suppresses or lowers a check. |
-| [`VER108`](#ver108) | error | Contract metadata is written by hand | A `[VerifiableContractMetadata]`, or a file at a generator's output path, in source. |
+| [`VER108`](#ver108) | error | Contract metadata is written by hand | A `[VerifiableContractMetadata]`, or a file at a generator's output path, in source; a constrained struct with a part another generator added. |
 | [`VER109`](#ver109) | warning | This build is not recorded as checked | The build withheld its `CheckedBuild` entry, so projects that use it get `VER101`. |
 | [`VER112`](#ver112) | error | Migration cannot be proved total | A `[Migration]` has the wrong shape. |
 | [`VER113`](#ver113) | error | Migration drops a field without naming it | An old field is neither read nor in `Drops`. |
@@ -374,7 +374,9 @@ Other assemblies believe a library's `[VerifiableContractMetadata]` entries: its
 
 It is also reported for an assembly built under the name `Verifiable.Contracts`. The analyzers give the contracts library's `Spec`, `Result`, `Unit` and attributes their meaning by that assembly's name, so that assembly's own types would pass for them. Its build writes a withheld `CheckedBuild` entry too.
 
-**Fix:** remove the attribute, move or rename the file, or rename the assembly. The generators write the entries from the code's own contracts.
+It is also reported for a `[TypeAlias]` or `[Refined]` struct with a part that another source generator added (#339). The Verifiable generator that completes the struct sees only the project's source. It decides from that source whether its generated members run any code but their own, and it records them for other assemblies. A part it did not see could add a field or an initializer that runs inside those members.
+
+**Fix:** remove the attribute, move or rename the file, or rename the assembly. The generators write the entries from the code's own contracts. For a constrained struct, declare all of it in the project's own source, or stop the other generator from adding to it.
 
 ### VER109
 

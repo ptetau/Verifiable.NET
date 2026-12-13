@@ -49,8 +49,12 @@ internal static class CheckedCodeRules
     /// and <c>[ValueTable]</c> output is proved now, where format 2 recorded an unproved <c>[MapTo]</c> projection as checked;
     /// a constrained struct's generated members carry <see cref="GeneratedKind"/> entries and no <see cref="CheckedKind"/>
     /// ones, and its <c>Equality</c> entry says when its Equals compares exactly <c>Value</c>).
+    /// 4: #339, #343 (a constrained struct's <see cref="GeneratedKind"/> entries are written only when the template runs no
+    /// code of the project: no initializer of the project's part, an underlying type the template is built for, an
+    /// <c>IsValid</c> that is proved and not a <c>[PureAxiom]</c>, and no part another generator added; format 3 was
+    /// written by builds that recorded such members as the generator's).
     /// </summary>
-    internal const string CheckedBuildFormat = "3";
+    internal const string CheckedBuildFormat = "4";
 
     /// <summary>
     /// The prefix of the value of the <see cref="CheckedBuildKind"/> entry <c>VerifiedBuildGenerator</c> writes when it
@@ -785,19 +789,12 @@ internal static class CheckedCodeRules
     /// over any other type, an operator of that shape is the project's own.
     /// </summary>
     internal static bool GeneratedAliasHasRelationalOperators(ITypeSymbol underlying) =>
-        underlying.SpecialType is
-            SpecialType.System_Int32 or
-            SpecialType.System_Int64 or
-            SpecialType.System_UInt32 or
-            SpecialType.System_UInt64 or
-            SpecialType.System_Int16 or
-            SpecialType.System_UInt16 or
-            SpecialType.System_Byte or
-            SpecialType.System_SByte or
-            SpecialType.System_Decimal or
-            SpecialType.System_Single or
-            SpecialType.System_Double or
-            SpecialType.System_Char;
+        RelationalAliasTypes.Contains(underlying.SpecialType);
+
+    private static readonly ImmutableHashSet<SpecialType> RelationalAliasTypes = ImmutableHashSet.Create(
+        SpecialType.System_Int32, SpecialType.System_Int64, SpecialType.System_UInt32, SpecialType.System_UInt64, SpecialType.System_Int16,
+        SpecialType.System_UInt16, SpecialType.System_Byte, SpecialType.System_SByte, SpecialType.System_Decimal, SpecialType.System_Single,
+        SpecialType.System_Double, SpecialType.System_Char);
 
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IAssemblySymbol, ImmutableHashSet<string>> CompilerWrittenByAssembly = new();
 
