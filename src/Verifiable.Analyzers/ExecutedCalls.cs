@@ -120,7 +120,7 @@ internal static class ExecutedCalls
             "the '??' converts an element of its left value with it"),
         IConversionOperation { Conversion.IsUserDefined: false } conversion => Why(ElementConversions(CompilationOf(op), conversion.Operand.Type, conversion.Type),
             "the conversion of the tuple converts an element with it"),
-        IDeconstructionAssignmentOperation deconstruction => Why(DeconstructionConversions(deconstruction), "the deconstruction converts a part with it"),
+        IDeconstructionAssignmentOperation deconstruction => Why(PartConversions(deconstruction), "the deconstruction converts a part with it"),
         _ => [],
     };
 
@@ -160,7 +160,7 @@ internal static class ExecutedCalls
     }
 
     /// <summary>The user-defined conversions a deconstruction runs on its parts (<see cref="DeconstructionConversions(Compilation, DeconstructionInfo, IOperation?, ITypeSymbol?)"/>).</summary>
-    private static IEnumerable<IMethodSymbol> DeconstructionConversions(IDeconstructionAssignmentOperation deconstruction) =>
+    private static IEnumerable<IMethodSymbol> PartConversions(IDeconstructionAssignmentOperation deconstruction) =>
         CompilationOf(deconstruction) is { } compilation && DeconstructionInfoOf(deconstruction.SemanticModel, deconstruction.Syntax) is { } info
             ? DeconstructionConversions(compilation, info, deconstruction.Target, deconstruction.Value.Type)
             : [];
