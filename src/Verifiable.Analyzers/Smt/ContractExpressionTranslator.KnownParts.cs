@@ -33,6 +33,39 @@ internal sealed partial class ContractExpressionTranslator
             $"A '{source.ToDisplayString()}' is used as a '{target.ToDisplayString()}', whose parts are not null where the other's may be, and the parts of such a value are not followed (nested more than {CfgSsaLowerer.MaxTypeArgumentDepth.ToString(CultureInfo.InvariantCulture)} levels deep, or of a kind of type this does not match up), so the conversion is refused rather than taken on trust. Fix: Build the value with the non-nullable type from the start, so there is nothing to convert, or keep the nullable type.");
 
     /// <summary>
+    /// <paramref name="member"/>, bound by the compiler on the static type of a receiver, as a member of the type the
+    /// receiver's value has (#347): its containing type's arguments are <see cref="PartsAsKnown"/> of the receiver's type
+    /// as that type. A member of a generic type read on a <c>GBox&lt;Box&lt;Square?&gt;&gt;</c> stored in a
+    /// <c>GBox&lt;Box&lt;Square&gt;&gt;</c> returns a <c>Box&lt;Square?&gt;</c>, so its result, its body and its contract
+    /// are expanded with the parts the value has, never with the static type's. The member itself where the receiver's
+    /// type says as much as the member's containing type, or the member is static or of a type with no type arguments.
+    /// </summary>
+    public TMember MemberAsKnownOn<TMember>(TMember member, ITypeSymbol receiverType)
+        where TMember : class, ISymbol
+    {
+        if (member.IsStatic || member.ContainingType is not { } containing || CfgSsaLowerer.AllTypeArguments(containing).IsEmpty)
+        {
+            return member;
+        }
+
+        if (PartsAsKnown(receiverType, containing) is not INamedTypeSymbol known || SymbolEqualityComparer.IncludeNullability.Equals(known, containing))
+        {
+            return member;
+        }
+
+        var definition = member.OriginalDefinition;
+        var onKnown = known.GetMembers(member.Name).FirstOrDefault(m => SymbolEqualityComparer.Default.Equals(m.OriginalDefinition, definition)) ??
+            throw new ContractLoweringException(
+                $"'{containing.Name}.{member.Name}' is read on a '{receiverType.ToDisplayString()}', whose parts may be null where '{containing.ToDisplayString()}' says they are not, and the member is not found on '{known.ToDisplayString()}', so the read is refused rather than taking the parts on trust. Fix: Keep the nullable type for the receiver.");
+        if (onKnown is IMethodSymbol { IsGenericMethod: true } generic && member is IMethodSymbol constructed)
+        {
+            onKnown = generic.Construct(constructed.TypeArguments, constructed.TypeArgumentNullableAnnotations);
+        }
+
+        return (TMember)onKnown;
+    }
+
+    /// <summary>
     /// The type of a value that is any one of values of <paramref name="types"/> (where branches meet, or what a loop
     /// carries round): each part is not null only where every one of them says so. Refused (VER101) when the types are of
     /// shapes whose parts are not followed and none of them says no more than all the others.

@@ -329,6 +329,30 @@ internal sealed partial class CfgSsaLowerer
         }
     }
 
+    /// <summary>
+    /// The goals of <see cref="CheckNonNullHandOff"/> for a part of a deconstruction stored in a field or property
+    /// (<c>(t.A, t.B) = (s!, 1)</c>, or <c>(X, Y) = (x, y)</c> in a constructor), which goes to the member as an
+    /// assignment's value does but is no operation of its own (#347). The member's type says the part is not null, and so
+    /// does the term of the value it is stored in afterwards, which its readers and its hand-offs take on trust.
+    /// <paramref name="written"/> is the expression written for the part, when the value is a tuple literal.
+    /// </summary>
+    private void CheckDeconstructedStore(IOperation elemTarget, SmtTypedTerm part, IOperation? written, string gamma, bool emitObligations)
+    {
+        if (!ChecksThrowingOperations(emitObligations) || elemTarget is not IMemberReferenceOperation { Member: IPropertySymbol or IFieldSymbol } member)
+        {
+            return;
+        }
+
+        var target = MemberTarget(member.Member);
+        var location = (written ?? elemTarget).Syntax.GetLocation();
+        CheckNestedNonNull(part, part.Type, target.Type, gamma, location, target, depth: 0);
+        // Without the expression written for the part, nothing rules out a null.
+        if (NonNullGoal(part, target.Type, () => written is null || MayGiveNull(location, written.SemanticModel)) is { } goal)
+        {
+            EmitNonNullGoal(goal, gamma, location, target);
+        }
+    }
+
     private void EmitNonNullGoal(string goal, string gamma, Location loc, NonNullTarget target)
     {
         var key = gamma + "\n" + goal;
