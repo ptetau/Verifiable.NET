@@ -37,6 +37,7 @@
   <ItemGroup>
     <None Include="..\..\README.md" Pack="true" PackagePath="\" Visible="false" />
     <None Include="..\..\llms.txt" Pack="true" PackagePath="\" Visible="false" />
+    <None Include="..\..\LICENSE" Pack="true" PackagePath="\" Visible="false" />
     <None Include="..\..\docs\schemas\*.schema.json" Pack="true" PackagePath="schemas" Visible="false" />
   </ItemGroup>
 

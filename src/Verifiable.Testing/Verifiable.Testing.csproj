@@ -6,6 +6,7 @@
     <Description>GalaxyCheck property generators, differential stateful persistence harnesses, and crash/duplicate fault injection helpers for Verifiable.NET.</Description>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <IsPackable>true</IsPackable>
+    <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);IncludeGalaxyCheckInPackage</TargetsForTfmSpecificContentInPackage>
   </PropertyGroup>
 
   <ItemGroup>
@@ -14,7 +15,10 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Verifiable.Contracts\Verifiable.Contracts.csproj" />
-    <ProjectReference Include="..\..\external\GalaxyCheck\src\GalaxyCheck\GalaxyCheck.csproj" />
+    <!-- GalaxyCheck 1.0.0 (the fork) is on no public feed, so its assembly ships inside this package (lib/, below) and the package
+         has no dependency on it. GalaxyCheck's own dependency, System.Linq.Async, stays a normal package reference. -->
+    <ProjectReference Include="..\..\external\GalaxyCheck\src\GalaxyCheck\GalaxyCheck.csproj" PrivateAssets="all" />
+    <PackageReference Include="System.Linq.Async" Version="7.0.1" />
     <ProjectReference Include="..\Verifiable.Generators\Verifiable.Generators.csproj"
                       OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false"
@@ -31,6 +35,16 @@
 
   <ItemGroup>
     <None Include="..\..\llms.txt" Pack="true" PackagePath="\" Visible="false" />
+    <None Include="..\..\LICENSE" Pack="true" PackagePath="\" Visible="false" />
+    <None Include="..\..\THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="\" Visible="false" />
   </ItemGroup>
+
+  <Target Name="IncludeGalaxyCheckInPackage">
+    <ItemGroup>
+      <_GalaxyCheckRef Include="@(ReferencePath)" Condition="'%(Filename)' == 'GalaxyCheck'" />
+      <TfmSpecificPackageFile Include="@(_GalaxyCheckRef)" PackagePath="lib/$(TargetFramework)" />
+    </ItemGroup>
+    <Error Condition="'@(_GalaxyCheckRef)' == ''" Text="GalaxyCheck.dll was not found among the references, so it cannot be bundled into Verifiable.Testing." />
+  </Target>
 
 </Project>

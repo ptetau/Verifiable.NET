@@ -6,7 +6,10 @@ This page takes you from an empty project to a passing proof, then to a failing 
 
 You need the .NET SDK. The project can target .NET 8, 9, 10 or 11.
 
+The packages are not on NuGet.org yet. Download the `.nupkg` files from the [latest GitHub release](https://github.com/ptetau/Verifiable.NET/releases) into a folder such as `~/packages`, then:
+
 ```bash
+dotnet nuget add source ~/packages --name verifiable-local
 dotnet new classlib -n Bank
 cd Bank
 dotnet add package Verifiable.NET
@@ -22,7 +25,7 @@ dotnet add package Verifiable.NET
 | Code fixes | IDE fixes for the migration rules. |
 | `Verifiable.Z3` | The Z3 solver for `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64` and `osx-arm64`. |
 
-Nothing else needs installing. If your build machines already have Z3, see [Bring your own Z3](guides/ci.md#bring-your-own-z3).
+Nothing else needs installing. On Linux the bundled Z3 needs glibc 2.38 or newer (Ubuntu 24.04, Debian 13, Fedora 39). If your build machines run an older distribution, or already have Z3, see [Bring your own Z3](guides/ci.md#bring-your-own-z3).
 
 ## 2. Write a method with a contract
 
