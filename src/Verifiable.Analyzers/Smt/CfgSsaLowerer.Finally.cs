@@ -146,8 +146,8 @@ internal sealed partial class CfgSsaLowerer
     /// <summary>
     /// One operation of a <c>finally</c> region. The compiler's <c>IDisposable.Dispose()</c> call is the call of the
     /// resource type's own <c>Dispose</c>: its preconditions are checked and its postconditions assumed, as for any
-    /// call. The gatekeeper never sees this call (it is not in the source), so a <c>Dispose</c> that is not verified
-    /// is refused here.
+    /// call: its code must be checked, and a cycle through it needs a measure (<see cref="ExecutedCalls"/> lists it for the
+    /// call graph and the gatekeeper, #317). A <c>Dispose</c> that is not verified is refused here too.
     /// </summary>
     private void LowerFinallyOperation(IOperation op, string gamma, BlockEnv env)
     {
@@ -187,6 +187,7 @@ internal sealed partial class CfgSsaLowerer
                 $"The call of '{shown}' that '{dispose.Syntax}' makes on the way out cannot be verified: the resource's type must be a struct or a sealed class whose Dispose is [Verifiable].");
         }
 
+        // Checked code only (#315): a [VerifiableCandidate] Dispose is not proved yet, so it is refused like an unverified one.
         if (target.DeclaringSyntaxReferences.Length == 0 ||
             (!VerifiableSymbolHelpers.IsProved(target) &&
              !VerifiableSymbolHelpers.HasAttribute(target, VerifiableSymbolHelpers.PureAxiomAttr)))

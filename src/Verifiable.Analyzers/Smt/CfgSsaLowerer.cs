@@ -400,6 +400,8 @@ internal sealed partial class CfgSsaLowerer
                          cfg.OriginalOperation is IConstructorBodyOperation or IMethodBodyOperation or IBlockOperation;
         _entryThis = null;
 
+        RequireCheckedStaticInitializationOnEntry();
+
         if (!_method.IsStatic && _method.ContainingType is { } recvType)
         {
             var sort = _types.GetSort(recvType);
@@ -3343,8 +3345,8 @@ internal sealed partial class CfgSsaLowerer
         bool emitObligations,
         int inlineDepth)
     {
-        var curTarget = LowerExpression(ca.Target, gamma, env, emitObligations, inlineDepth);
-        var rhsVal = LowerExpression(ca.Value, gamma, env, emitObligations, inlineDepth);
+        var curTarget = LowerConcatenatedOperand(ca, ca.Target, gamma, env, emitObligations, inlineDepth);
+        var rhsVal = LowerConcatenatedOperand(ca, ca.Value, gamma, env, emitObligations, inlineDepth);
         var combined = TryLowerOperatorOverload(ca.OperatorMethod, new[] { curTarget, rhsVal }, ca, gamma, emitObligations, inlineDepth)
             ?? LowerBuiltInCompound(ca, curTarget, rhsVal, gamma, emitObligations);
         var combinedSsa = BindSsaValue("assign", combined);
@@ -3469,8 +3471,8 @@ internal sealed partial class CfgSsaLowerer
             var rOr = LowerConditionalOperand(bin.RightOperand, gamma, $"(not {lOr.Term})", env, emitObligations, inlineDepth);
             return new SmtTypedTerm($"(or {lOr.Term} {rOr.Term})", _compilation.GetSpecialType(SpecialType.System_Boolean));
         }
-        var lhs = LowerExpression(bin.LeftOperand, gamma, env, emitObligations, inlineDepth);
-        var rhs = LowerExpression(bin.RightOperand, gamma, env, emitObligations, inlineDepth);
+        var lhs = LowerConcatenatedOperand(bin, bin.LeftOperand, gamma, env, emitObligations, inlineDepth);
+        var rhs = LowerConcatenatedOperand(bin, bin.RightOperand, gamma, env, emitObligations, inlineDepth);
         // Unlike the unary and compound chains, a user ==/!= is tried between the wide-integer and the user operator.
         if (TryLowerHalfOperator(bin.OperatorMethod, new[] { lhs, rhs }, bin.Type!, gamma, bin.Syntax.GetLocation(), emitObligations, bin.Syntax.ToString(), out var halfBin))
             return halfBin;
@@ -4474,6 +4476,17 @@ internal sealed partial class CfgSsaLowerer
     private SmtTypedTerm LowerCollectionExpression(ICollectionExpressionOperation colExpr, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
     {
         var t = colExpr.Type!;
+        // The collection is built by a member the expression does not name (#330): a [CollectionBuilder] method, or the
+        // type's parameterless constructor before its Add calls. Of this program, that is code the empty-value model below
+        // knows nothing of, so it is refused whether it was checked or not; of .NET, the model is the collection's own.
+        if (colExpr.ConstructMethod is IMethodSymbol construct && !IsFrameworkMethod(construct))
+        {
+            throw new ContractLoweringException(
+                $"Collection expression '{colExpr.Syntax}' builds '{t.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)}' by calling " +
+                $"'{construct.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)}', code of this program that the prover does not model here. " +
+                "Call it by name, or build a collection of .NET.");
+        }
+
         if (_types.TryGetSequenceInfo(t, out var seqSort, out var seqId, out var elemType, out var isImmArr))
         {
             var cur = new SmtTypedTerm(_types.GetEmptySequenceTerm(t), t);

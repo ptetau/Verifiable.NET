@@ -96,7 +96,6 @@ public class StructuralModelTests
     private const string OtherAssembly = "is declared in another assembly";
     private const string OwnDeconstruct = "which is not modelled: only a tuple and a record's own Deconstruct are";
     private const string CustomCtor = "has custom logic and cannot be lowered as a pure projection";
-    private const string NotStored = "it is not a stored field, so its accessor's effect is not known";
     private const string UnverifiedEquals = "'R' declares its own Equals, which is not [Verifiable], so its body is not proved";
     private const string RunsOnlyDirectly = "'R' declares its own Equals, which the prover runs only where it is called directly";
 
@@ -104,6 +103,15 @@ public class StructuralModelTests
     private const string FollowedBody =
         "Classify judges the type by its constructors and refuses one that is not a pure projection, with a conditional verdict; " +
         "the lowerer then follows the body of the constructor this `new` calls, which is plain assignments";
+
+    /// <summary>
+    /// A hand-written constructor of a type that is not <c>[Verifiable]</c>, and whose body does more than store its
+    /// parameters, is code that was not checked, so nothing may rely on it (#315): the <c>new</c> is refused.
+    /// </summary>
+    private const string UncheckedCtor = "The constructor 'R.R(int, int)' is not [Verifiable] code, so it was not checked";
+
+    /// <summary>A hand-written accessor of a type that is not <c>[Verifiable]</c> (#316).</summary>
+    private static string UncheckedAccessor(string accessor) => $"'R.B.{accessor}' is not [Verifiable] code, so it was not checked";
 
     /// <summary>A verified hand-written Equals, which a direct call runs.</summary>
     private const string CalledDirectly =
@@ -191,10 +199,12 @@ public class StructuralModelTests
         new("HandWrittenInit",
             "public sealed record R(int A) { private int _b; public int B { get => _b; init => _b = Math.Max(0, value); } }",
             "R", "new R(a) { B = b }",
-            Row(Differs(NotStored, Ok, "the check is on the member being assigned (see StructuralModel's remarks), so the verdict on the type is ok"),
+            Row(Differs(UncheckedAccessor("init"), Ok, "the check is on the member being assigned (see StructuralModel's remarks), so the verdict on the type is ok"),
                 Yes, Yes,
-                Differs(NotStored, Ok, "as for Construct: `with` assigns the member, and the verdict is on the type"),
-                No, Yes, Yes),
+                Differs(UncheckedAccessor("init"), Ok, "as for Construct: `with` assigns the member, and the verdict is on the type"),
+                No,
+                Differs(UncheckedAccessor("get"), Ok, "the pattern reads the member through its hand-written getter, which was not checked (#250)"),
+                Yes),
             Member: "B"),
 
         new("ConstructorBodyClass",
@@ -203,7 +213,7 @@ public class StructuralModelTests
 
         new("ConstructorBranchClass",
             "public sealed class R { public int A { get; } public int B { get; } public R(int a, int b) { if (a > b) { A = b; B = a; } else { A = a; B = b; } } }", "R", "new R(a, b)",
-            Row(Refused("A constructor is followed only when its body is plain", classify: CustomCtor), Refused(ByReference), Refused(ByReference), No, No, Yes, Yes)),
+            Row(Refused(UncheckedCtor, classify: CustomCtor), Refused(ByReference), Refused(ByReference), No, No, Yes, Yes)),
 
         new("StructConstructorBody",
             "public struct R { public int A { get; } public int B { get; } public R(int a, int b) { A = a; B = b; } }", "R", "new R(a, b)",
@@ -211,7 +221,7 @@ public class StructuralModelTests
 
         new("StructConstructorBranch",
             "public struct R { public int A { get; } public int B { get; } public R(int a, int b) { if (a > b) { A = b; B = a; } else { A = a; B = b; } } }", "R", "new R(a, b)",
-            Row(Refused("A constructor is followed only when its body is plain", classify: CustomCtor), Yes, No, No, No, Yes, Yes)),
+            Row(Refused(UncheckedCtor, classify: CustomCtor), Yes, No, No, No, Yes, Yes)),
 
         // The base call passes A through to the base parameter of the same name, so every field is the argument named like it.
         new("DerivedRecord", "public record Base(int A); public sealed record R(int A, int B) : Base(A);", "R", "new R(a, b)",

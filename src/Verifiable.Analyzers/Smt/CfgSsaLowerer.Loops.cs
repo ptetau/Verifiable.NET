@@ -312,7 +312,13 @@ internal sealed partial class CfgSsaLowerer
     private static IMethodSymbol CallGraphNode(IMethodSymbol method) =>
         VerifiableSymbolHelpers.PartialImplementation(method.OriginalDefinition) ?? method.OriginalDefinition;
 
-    /// <summary>The methods with source in this compilation that <paramref name="method"/>'s body calls (not counting its contracts).</summary>
+    /// <summary>
+    /// The methods with source in this compilation that <paramref name="method"/>'s body calls (not counting its contracts):
+    /// every call the body makes as it runs, written or not (<see cref="ExecutedCalls.Of"/>: the <c>Dispose()</c> of a
+    /// <see langword="using"/>, the <c>ToString()</c> of a concatenation, an <see langword="init"/> accessor, the members a <see langword="foreach"/> calls,
+    /// ...; #317), and for a call of a virtual or interface member, each override or implementation it may run. A member the
+    /// compiler wrote (a record's <c>ToString</c>, <c>Equals</c>) calls the members it is known to call.
+    /// </summary>
     private List<IMethodSymbol> CalledSourceMethods(IMethodSymbol method)
     {
         var graph = CallGraphs.GetValue(_compilation, _ => new(SymbolEqualityComparer.Default));
@@ -322,6 +328,27 @@ internal sealed partial class CfgSsaLowerer
         }
 
         var called = new List<IMethodSymbol>();
+        void Add(IMethodSymbol target)
+        {
+            if (CallGraphNode(target) is { } orig && !orig.DeclaringSyntaxReferences.IsDefaultOrEmpty)
+            {
+                called.Add(orig);
+            }
+
+            foreach (var implementation in ExecutedCalls.SourceImplementations(_compilation, target))
+            {
+                called.Add(CallGraphNode(implementation));
+            }
+        }
+
+        if (method.IsImplicitlyDeclared && Verifiable.Shared.CheckedCodeRules.TryGetSynthesizedCallees(method, out var synthesized, out _))
+        {
+            foreach (var callee in synthesized)
+            {
+                Add(callee);
+            }
+        }
+
         foreach (var synRef in VerifiableSymbolHelpers.CodeSyntaxReferences(method))
         {
             var syntax = synRef.GetSyntax();
@@ -343,23 +370,12 @@ internal sealed partial class CfgSsaLowerer
                     continue;
                 }
 
-                IMethodSymbol? target = op switch
+                foreach (var call in ExecutedCalls.Of(op))
                 {
-                    IInvocationOperation inv when !string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(inv.TargetMethod.ContainingType), VerifiableSymbolHelpers.SpecTypeName, StringComparison.Ordinal) => inv.TargetMethod,
-                    IPropertyReferenceOperation prop => prop.Property.GetMethod,
-                    IBinaryOperation bin => bin.OperatorMethod,
-                    IUnaryOperation un => un.OperatorMethod,
-                    IConversionOperation conv => conv.OperatorMethod,
-                    ICompoundAssignmentOperation ca => ca.OperatorMethod,
-                    IIncrementOrDecrementOperation inc => inc.OperatorMethod,
-                    IObjectCreationOperation obj => obj.Constructor,
-                    _ => null
-                };
-
-                if (target is not null && CallGraphNode(target) is { } orig &&
-                    !orig.DeclaringSyntaxReferences.IsDefaultOrEmpty)
-                {
-                    called.Add(orig);
+                    if (call.Method is { } target)
+                    {
+                        Add(target);
+                    }
                 }
             }
         }

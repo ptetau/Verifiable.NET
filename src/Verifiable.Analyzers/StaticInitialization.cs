@@ -12,11 +12,21 @@ namespace Verifiable.Analyzers;
 /// </summary>
 internal static class StaticInitialization
 {
+    /// <summary>The types whose every value is valid: no type rule, no null.</summary>
+    private static readonly System.Collections.Generic.HashSet<SpecialType> PlainValueTypes =
+    [
+        SpecialType.System_Boolean, SpecialType.System_Char, SpecialType.System_SByte, SpecialType.System_Byte,
+        SpecialType.System_Int16, SpecialType.System_UInt16, SpecialType.System_Int32, SpecialType.System_UInt32,
+        SpecialType.System_Int64, SpecialType.System_UInt64, SpecialType.System_Single, SpecialType.System_Double,
+        SpecialType.System_Decimal,
+    ];
+
     /// <summary>
     /// Whether first use of <paramref name="type"/> runs code that may do more than compute values: its static
     /// constructor and its static field and property initializers may only use constants, the type's own static fields,
     /// built-in operators, and the framework fields, properties, constructors and calls the manifest lists (as verified code
-    /// may use them, #131), plus <c>new Regex(constant)</c> for a static regex field. Anything else (an
+    /// may use them, #131), verified members of the program with nothing to check at the call
+    /// (<see cref="HasNothingToCheckAtTheCall"/>), plus <c>new Regex(constant)</c> for a static regex field. Anything else (an
     /// unverified call, a clock read, a <c>throw</c>, ...) counts. For a type of another assembly any static constructor
     /// counts, since metadata does not show its code.
     /// </summary>
@@ -50,7 +60,7 @@ internal static class StaticInitialization
                 }
 
                 var operation = compilation.GetSemanticModel(code.SyntaxTree).GetOperation(code);
-                if (operation is null || operation.DescendantsAndSelf().Any(o => !IsPlain(o, type)))
+                if (operation is null || operation.DescendantsAndSelf().Any(o => !IsPlain(compilation, o, type)))
                 {
                     return true;
                 }
@@ -61,7 +71,7 @@ internal static class StaticInitialization
     }
 
     /// <summary>One operation of static initialization code that only computes a value (see <see cref="RunsUncheckedCode"/>).</summary>
-    private static bool IsPlain(IOperation op, INamedTypeSymbol type) => op switch
+    private static bool IsPlain(Compilation compilation, IOperation op, INamedTypeSymbol type) => op switch
     {
         IFieldInitializerOperation or IPropertyInitializerOperation or IConstructorBodyOperation or IMethodBodyOperation or
             IBlockOperation or IExpressionStatementOperation or IArgumentOperation or ILiteralOperation or
@@ -78,14 +88,26 @@ internal static class StaticInitialization
                             (f.IsReadOnly && Bcl.BclTrust.IsFrameworkMember(f) && Bcl.BclTrust.IsListed(f, Bcl.BclUse.Code)))),
         IPropertyReferenceOperation { Property: var p } =>
             (!p.IsStatic || SymbolEqualityComparer.Default.Equals(p.ContainingType, type) || Bcl.BclTrust.IsFrameworkMember(p)) &&
-            !VerifiableSymbolHelpers.IsNondeterministicMember(p, out _) && VerifiableSymbolHelpers.IsTrustedPropertyGetter(p),
+            !VerifiableSymbolHelpers.IsNondeterministicMember(p, out _) && VerifiableSymbolHelpers.IsTrustedPropertyGetter(p) &&
+            (Bcl.BclTrust.IsFrameworkMember(p) || p.GetMethod is { } getter && HasNothingToCheckAtTheCall(compilation, getter)),
         IObjectCreationOperation { Constructor: { } ctor, Type: { } created } creation =>
             Bcl.BclTrust.IsFrameworkMember(ctor) && !VerifiableGatekeeperAnalyzer.IsNondeterministicType(created) &&
             (VerifiableSymbolHelpers.IsModelledFrameworkConstruction(creation) || IsConstantRegex(creation)),
         IInvocationOperation inv =>
-            !VerifiableSymbolHelpers.IsNondeterministicMember(inv.TargetMethod, out _) && VerifiableGatekeeperAnalyzer.IsTrustedInvocation(inv),
+            !VerifiableSymbolHelpers.IsNondeterministicMember(inv.TargetMethod, out _) && VerifiableGatekeeperAnalyzer.IsTrustedInvocation(inv) &&
+            (Bcl.BclTrust.IsFrameworkMember(inv.TargetMethod) || HasNothingToCheckAtTheCall(compilation, inv.TargetMethod)),
         _ => false
     };
+
+    /// <summary>
+    /// A member of the program that static initialization may call: nothing checks a call there (no precondition, no type
+    /// rule of an argument or of the receiver), and a <c>[Verifiable]</c> member is proved only for calls that meet those
+    /// (#315). So it is static, states no <c>Spec.Requires</c>, and takes only numbers, <see langword="char"/>s and <see langword="bool"/>s by value
+    /// with no contract attribute: a call of it runs code that was proved for every argument it can get.
+    /// </summary>
+    private static bool HasNothingToCheckAtTheCall(Compilation compilation, IMethodSymbol method) =>
+        method.IsStatic && !Smt.CfgSsaLowerer.MethodHasSpecRequires(compilation, method.OriginalDefinition) &&
+        method.Parameters.All(p => p.RefKind == RefKind.None && p.GetAttributes().IsEmpty && PlainValueTypes.Contains(p.Type.SpecialType));
 
     /// <summary>
     /// <c>new Regex(pattern[, options])</c> with constant arguments: the value of a static readonly <c>Regex</c> field, which is
