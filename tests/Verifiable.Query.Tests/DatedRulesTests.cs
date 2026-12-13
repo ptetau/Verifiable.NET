@@ -118,9 +118,17 @@ public sealed class DatedRulesTests
     {
         var (code, root) = Check(Setup(Fees.Replace("return 10 * nights;", "return 11 * nights;")));
         Assert.Equal(1, code);
-        var failure = Assert.Single(root.GetProperty("diagnostics").EnumerateArray());
-        Assert.Equal("VER102", failure.GetProperty("rule").GetString());
+        var diagnostics = root.GetProperty("diagnostics").EnumerateArray().ToList();
+        var failure = Assert.Single(diagnostics, d => d.GetProperty("rule").GetString() == "VER102");
         Assert.Equal("Fees.CleaningV2", failure.GetProperty("symbol").GetString());
+        // The dispatcher is proved too (#332), and the broken version's guarantee cannot hold where it calls it: that is
+        // the same fault, reported where it is relied on.
+        Assert.All(diagnostics.Where(d => d.GetProperty("rule").GetString() != "VER102"), d =>
+        {
+            Assert.Equal("VER105", d.GetProperty("rule").GetString());
+            Assert.Equal("Fees.Cleaning", d.GetProperty("symbol").GetString());
+            Assert.Contains("Guarantee Fees.CleaningV2", d.GetProperty("summary").GetString(), StringComparison.Ordinal);
+        });
     }
 
     [Fact]

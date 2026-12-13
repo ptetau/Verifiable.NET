@@ -60,6 +60,9 @@ internal static class RefinedStructEmitter
             indent += "    ";
         }
 
+        // How many declarations of the type this generator sees: only the project's source, never another generator's
+        // output. The analyzer, which sees every part, refuses the type when it has more (#339).
+        sb.Append(indent).AppendLine(Verifiable.Shared.GeneratedCodeExemptions.TemplatePartsLine(symbol));
         sb.Append(indent).AppendLine("[global::Verifiable.Contracts.Verifiable]");
         sb.Append(indent).Append("[global::System.Text.Json.Serialization.JsonConverter(typeof(").Append(typeName).AppendLine("JsonConverter))]");
         sb.Append(indent).Append(accessibilityModifier).Append("readonly partial record struct ").Append(typeName)
@@ -67,6 +70,13 @@ internal static class RefinedStructEmitter
         sb.Append(indent).AppendLine("{");
 
         var memberIndent = indent + "    ";
+
+        // The template's members are axioms (their meaning, not their bodies, is what callers rely on) only when no code
+        // but the template and the type's proved IsValid runs in them (#332). Otherwise they are plain unproved code:
+        // no [PureAxiom] and no Generated entry, and callers refuse to rely on them.
+        var templateUserCode = Verifiable.Shared.GeneratedCodeExemptions.TemplateUserCodeReason(
+            symbol, underlyingType, static _ => false, ContractMetadataGenerator.IsVerifiedScope, spc.CancellationToken);
+        var pureAxiom = PureAxiomLine(templateUserCode);
 
         var validCheckExpr = underlyingType.IsReferenceType && !acceptsNullableParam
             ? "value is not null && IsValid(value)"
@@ -100,7 +110,7 @@ internal static class RefinedStructEmitter
         sb.AppendLine();
 
         // Implicit widening conversion to TUnderlying
-        sb.Append(memberIndent).AppendLine("[global::Verifiable.Contracts.PureAxiom]");
+        sb.Append(memberIndent).AppendLine(pureAxiom);
         sb.Append(memberIndent).Append("public static implicit operator ").Append(underlyingGlobal)
             .Append('(').Append(typeName).AppendLine(" alias) => alias.Value;");
         sb.AppendLine();
@@ -129,20 +139,20 @@ internal static class RefinedStructEmitter
         if (SupportsRelationalOperators(underlyingType))
         {
             sb.AppendLine();
-            sb.Append(memberIndent).AppendLine("[global::Verifiable.Contracts.PureAxiom]");
+            sb.Append(memberIndent).AppendLine(pureAxiom);
             sb.Append(memberIndent).Append("public static bool operator <(").Append(typeName).Append(" left, ").Append(typeName).AppendLine(" right) => left.Value < right.Value;");
-            sb.Append(memberIndent).AppendLine("[global::Verifiable.Contracts.PureAxiom]");
+            sb.Append(memberIndent).AppendLine(pureAxiom);
             sb.Append(memberIndent).Append("public static bool operator <=(").Append(typeName).Append(" left, ").Append(typeName).AppendLine(" right) => left.Value <= right.Value;");
-            sb.Append(memberIndent).AppendLine("[global::Verifiable.Contracts.PureAxiom]");
+            sb.Append(memberIndent).AppendLine(pureAxiom);
             sb.Append(memberIndent).Append("public static bool operator >(").Append(typeName).Append(" left, ").Append(typeName).AppendLine(" right) => left.Value > right.Value;");
-            sb.Append(memberIndent).AppendLine("[global::Verifiable.Contracts.PureAxiom]");
+            sb.Append(memberIndent).AppendLine(pureAxiom);
             sb.Append(memberIndent).Append("public static bool operator >=(").Append(typeName).Append(" left, ").Append(typeName).AppendLine(" right) => left.Value >= right.Value;");
         }
 
         sb.AppendLine();
 
         // From
-        sb.Append(memberIndent).AppendLine("[global::Verifiable.Contracts.PureAxiom]");
+        sb.Append(memberIndent).AppendLine(pureAxiom);
         sb.Append(memberIndent).Append("public static ").Append(typeName).Append(" From(").Append(underlyingGlobal).AppendLine(" value)");
         sb.Append(memberIndent).AppendLine("{");
         if (cleanDescription is not null)
@@ -216,7 +226,7 @@ internal static class RefinedStructEmitter
             sb.AppendLine();
             sb.Append(memberIndent).Append("public const int UpperBoundExclusive = ").Append(upperBound).AppendLine(";");
             sb.AppendLine();
-            sb.Append(memberIndent).AppendLine("[global::Verifiable.Contracts.PureAxiom]");
+            sb.Append(memberIndent).AppendLine(pureAxiom);
             sb.Append(memberIndent).AppendLine("public T ReadUnchecked<T>(global::System.ReadOnlySpan<T> buffer)");
             sb.Append(memberIndent).AppendLine("{");
             sb.Append(memberIndent).Append("    global::Verifiable.Contracts.Spec.Requires(buffer.Length >= ").Append(upperBound).AppendLine(");");
@@ -247,20 +257,29 @@ internal static class RefinedStructEmitter
             string.IsNullOrEmpty(targetNamespace) ? typeName : $"{targetNamespace}.{typeName}") + hintSuffix;
         spc.AddSource(hintName, Verifiable.Shared.GeneratorOutputMarker.Stamp(sb.ToString()));
 
-        // The members written here are recorded as checked for other assemblies (#250) when the code they run is: this
-        // code (trusted, as the analyzer leaves it out), the type's own IsValid, and members of the underlying type,
-        // which must be .NET's. The members the project writes in its own part are recorded, or not, from that part.
-        // The members written here are also recorded as the generator's (Generated, #305): a caller models From, the
-        // widening and the relational operators by their meaning only with that entry, never from a signature.
+        // The analyzers leave this file out of proof (an audited exemption, GeneratedCodeExemptions, #332), so none of
+        // the members written here is recorded as Checked. They are recorded as the generator's (Generated, #305) only
+        // when no code runs in them besides this template and checked code: the type's own proved IsValid (not a
+        // [PureAxiom] or extern one), and members of an underlying type the template is built for (#343); no initializer of
+        // the project's part, which runs in the positional
+        // constructor (GeneratedCodeExemptions.TemplateUserCodeReason, #332). A caller in another assembly relies on them, and models From, the widening and the
+        // relational operators by their meaning, only with that entry, never from a signature or the attribute. The
+        // compiler's Equals is recorded as comparing Value (Equality) only when the project's part adds no stored field
+        // and no equality member (#318). The members the project writes in its own part are recorded, or not, from that part.
         if (compilation is not null &&
-            Verifiable.Shared.CheckedCodeRules.IsFramework(underlyingType) &&
-            symbol.GetMembers("IsValid").All(ContractMetadataGenerator.IsVerifiedScope) &&
-            ContractMetadataGenerator.ForGeneratedSource(compilation, sb.ToString(), checkedOnly: true, symbol.GetDocumentationCommentId(), spc.CancellationToken) is { } metadata)
+            templateUserCode is null &&
+            ContractMetadataGenerator.ForGeneratedSource(compilation, sb.ToString(), hintName, checkedOnly: true, symbol.GetDocumentationCommentId(), spc.CancellationToken) is { } metadata)
         {
             // The hint keeps the generator's own suffix, so the analyzer recognises the file as Verifiable's output.
             spc.AddSource(hintName.Substring(0, hintName.Length - hintSuffix.Length) + ".Checked" + hintSuffix, Verifiable.Shared.GeneratorOutputMarker.Stamp(metadata));
         }
     }
+
+    /// <summary>The line written above each template member the prover models by its meaning: the attribute, or why not.</summary>
+    private static string PureAxiomLine(string? templateUserCode) =>
+        templateUserCode is null
+            ? "[global::Verifiable.Contracts.PureAxiom]"
+            : "// Not a [PureAxiom]: " + templateUserCode.Replace('\n', ' ') + " (#332).";
 
     private static bool SupportsRelationalOperators(ITypeSymbol type) =>
         Verifiable.Shared.CheckedCodeRules.GeneratedAliasHasRelationalOperators(type);

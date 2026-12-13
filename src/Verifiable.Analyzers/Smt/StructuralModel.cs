@@ -352,11 +352,15 @@ internal sealed class StructuralModel
             return TupleEqualityReason(named, viaOperator, seen);
         }
 
-        if (VerifiableSymbolHelpers.IsConstrainedStruct(named))
+        // A [TypeAlias<T>] / [Refined<T>] struct is compared as its underlying value when the compiler's Equals of the
+        // record struct the generator completes does exactly that. One that declares its own Equals, GetHashCode or
+        // IEquatable implementation runs it. The attribute only adds this requirement (#318): every check below applies
+        // too, so a hand-written operator ==, a stored field the model does not hold, a type of another assembly whose
+        // Equals is not recorded as comparing exactly Value, and unchecked static initialization are refused as for any
+        // struct.
+        if (VerifiableSymbolHelpers.IsConstrainedStruct(named) && ConstrainedStructEqualityReason(named) is { } constrainedReason)
         {
-            // A [TypeAlias<T>] / [Refined<T>] struct is compared as its underlying value: the compiler's Equals of a record
-            // struct does exactly that. One that declares its own Equals, GetHashCode or IEquatable implementation runs it.
-            return ConstrainedStructEqualityReason(named);
+            return constrainedReason;
         }
 
         if (IsFrameworkType(named))
@@ -418,7 +422,7 @@ internal sealed class StructuralModel
             return ByReferenceReason(named);
         }
 
-        if (!named.IsRecord && named.IsValueType && _types.ContainsFloatingPoint(named))
+        if (MayCompareBitwise(named))
         {
             // ValueType.Equals may compare the bits of a struct, and has done so for floating-point fields on some
             // runtimes, where -0.0 and 0.0 differ and two NaNs may too.
@@ -457,6 +461,51 @@ internal sealed class StructuralModel
     }
 
     /// <summary>
+    /// Whether <paramref name="named"/> is a constrained struct of another assembly whose generator recorded that its
+    /// <c>Equals</c> is the compiler's for the record struct it completes, comparing exactly <c>Value</c> (#318): metadata
+    /// does not mark a record struct as a record, and its <c>Equals</c> compares the value with
+    /// <c>EqualityComparer&lt;T&gt;.Default</c>, not bit by bit as <c>ValueType.Equals</c> may.
+    /// </summary>
+    private bool IsGeneratedConstrainedRecordStruct(INamedTypeSymbol named) =>
+        VerifiableSymbolHelpers.IsConstrainedStruct(named) &&
+        CrossAssemblyContractCache.IsForeign(_compilation, named) &&
+        IsRecordedAsComparingValue(named);
+
+    /// <summary>Whether the <c>Equality</c> entry of <paramref name="named"/> names exactly <c>Value</c>, and its instance fields are only <c>Value</c>'s (<see cref="StoresOnlyValue"/>).</summary>
+    private bool IsRecordedAsComparingValue(INamedTypeSymbol named) =>
+        CrossAssemblyContractCache.GetEqualityFields(_compilation, named) is { Count: 1 } fields && fields.Contains("Value", StringComparer.Ordinal) && StoresOnlyValue(named);
+
+    /// <summary>
+    /// Whether every instance field of the constrained struct <paramref name="named"/>, as this compilation sees it (its
+    /// metadata, or its library's source), is <c>Value</c>'s (#339). The model of a constrained struct holds only
+    /// <c>Value</c>, so its <c>Equality</c> entry is checked against the type's own fields, as a record's is against the
+    /// fields the model holds: a part its library's generator did not see may have added one, which the compiler's
+    /// <c>Equals</c> compares too.
+    /// </summary>
+    private static bool StoresOnlyValue(INamedTypeSymbol named) =>
+        named.GetMembers().OfType<IFieldSymbol>().Where(f => !f.IsStatic && !f.IsConst)
+            .All(f => f.AssociatedSymbol is IPropertySymbol { Name: "Value" } || string.Equals(f.Name, "<Value>k__BackingField", StringComparison.Ordinal));
+
+    /// <summary>
+    /// Whether <paramref name="named"/> is a struct whose <c>Equals</c> may be <c>ValueType.Equals</c> over floating-point
+    /// fields: not a record (as far as this compilation can tell), nor a constrained struct of another assembly recorded
+    /// as the generator's record struct.
+    /// </summary>
+    private bool MayCompareBitwise(INamedTypeSymbol named) =>
+        !named.IsRecord && named.IsValueType && !IsGeneratedConstrainedRecordStruct(named) && _types.ContainsFloatingPoint(named);
+
+    /// <summary>Whether <paramref name="constructor"/> of the constrained struct <paramref name="type"/> is the generator's or the compiler's (implicit, or a record's copy constructor).</summary>
+    private static bool IsGeneratorOrCompilerConstructor(INamedTypeSymbol type, IMethodSymbol constructor)
+    {
+        if (constructor.IsImplicitlyDeclared || VerifiableSymbolHelpers.IsGeneratedConstrainedMember(constructor))
+        {
+            return true;
+        }
+
+        return type.IsRecord && constructor.Parameters.Length == 1 && SymbolEqualityComparer.Default.Equals(constructor.Parameters[0].Type, type);
+    }
+
+    /// <summary>
     /// Why the equality of a record or struct of another assembly is not structural equality over the fields seen
     /// here, or null when it is (#114). Its <c>Equals</c> is IL this compilation cannot read: the compiler's one also
     /// compares private fields, and a hand-written one may do anything. Only a <c>[Verifiable]</c> library that
@@ -482,7 +531,8 @@ internal sealed class StructuralModel
 
         var marked = CrossAssemblyContractCache.GetEqualityFields(_compilation, named);
         if (marked is not null && _types.TryGetComposite(named, out var comp) && comp is not null &&
-            !comp.HasSharedNames && comp.Fields.Count == marked.Count && comp.Fields.All(f => marked.Contains(f.Name)))
+            !comp.HasSharedNames && comp.Fields.Count == marked.Count && comp.Fields.All(f => marked.Contains(f.Name)) &&
+            (!VerifiableSymbolHelpers.IsConstrainedStruct(named) || StoresOnlyValue(named)))
         {
             // The comparison runs the type's Equals (and == its operators). They are the compiler's (a hand-written one is
             // refused above), and what they call, each field's Equals, is vetted here for this instantiation, below, as
@@ -789,7 +839,11 @@ internal sealed class StructuralModel
     public string? ConstructionReason(IObjectCreationOperation objCreate)
     {
         var targetType = objCreate.Type!;
-        if (targetType.DeclaringSyntaxReferences.Length == 0 || VerifiableSymbolHelpers.IsConstrainedStruct(targetType))
+        // The generator's positional constructor of a constrained struct is modelled by its meaning (it stores Value after
+        // checking IsValid). A constructor the project wrote in its own part is code like any other (#318): the attribute
+        // alone skips nothing.
+        if (targetType.DeclaringSyntaxReferences.Length == 0 ||
+            objCreate.Constructor is { } ctor && VerifiableSymbolHelpers.IsGeneratedConstrainedMember(ctor))
         {
             return null;
         }
@@ -843,7 +897,9 @@ internal sealed class StructuralModel
             }
             return OperationVerdict.Modelled;
         }
-        if (VerifiableSymbolHelpers.IsConstrainedStruct(type))
+        // A constrained struct is built by the generator's constructors, modelled by their meaning; one the project or
+        // another assembly wrote is followed or refused like any other (#318).
+        if (VerifiableSymbolHelpers.IsConstrainedStruct(type) && type.InstanceConstructors.All(c => IsGeneratorOrCompilerConstructor(type, c)))
         {
             return OperationVerdict.Modelled;
         }

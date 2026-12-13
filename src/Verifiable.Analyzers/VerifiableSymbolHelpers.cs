@@ -335,13 +335,15 @@ internal static class VerifiableSymbolHelpers
     }
 
     /// <summary>
-    /// Whether the analyzers leave <paramref name="symbol"/> out as generated code: it is declared in the Verifiable
-    /// generators' own output (<see cref="IsVerifiableGeneratorOutput"/>), or it is a <c>[GeneratedRegex]</c> member, whose
-    /// body the Regex generator writes (a hand-written body does not compile) and which the prover models as the regex.
+    /// Whether the analyzers leave <paramref name="symbol"/> out of proof as generated code: every declaration of it is in
+    /// Verifiable generator output that the one exempt list names (<see cref="Verifiable.Shared.GeneratedCodeExemptions"/>,
+    /// #332), or it is a <c>[GeneratedRegex]</c> member, whose body the Regex generator writes (a hand-written body does not
+    /// compile) and which the prover models as the regex. Other generator output (<c>[MapTo]</c>, <c>[EffectiveFrom]</c>,
+    /// <c>[ValueTable]</c>) is proved like the project's code; a type with a part the project wrote is analysed too.
     /// </summary>
     public static bool IsExemptGeneratedCode(ISymbol symbol)
     {
-        if (IsGeneratedByVerifiableGenerators(symbol))
+        if (GeneratedExemption(symbol) is not null)
         {
             return true;
         }
@@ -350,15 +352,130 @@ internal static class VerifiableSymbolHelpers
         return TryGetGeneratedRegexAttribute(target, out _, out _);
     }
 
+    /// <summary>
+    /// The exemption (<see cref="Verifiable.Shared.GeneratedCodeExemptions"/>) of the generator output that declares
+    /// <paramref name="symbol"/>: every declaration of it is in a stamped Verifiable generator file of one exempt kind.
+    /// Null for a symbol with no source, one the project declares (in part), or one in generator output that is proved.
+    /// </summary>
+    internal static Verifiable.Shared.GeneratedCodeExemptions.Exemption? GeneratedExemption(ISymbol symbol)
+    {
+        Verifiable.Shared.GeneratedCodeExemptions.Exemption? found = null;
+        foreach (var loc in symbol.Locations)
+        {
+            if (!loc.IsInSource)
+            {
+                continue;
+            }
+
+            if (!IsVerifiableGeneratorOutput(loc.SourceTree) ||
+                Verifiable.Shared.GeneratedCodeExemptions.Find(loc.SourceTree?.FilePath) is not { } exemption ||
+                found is not null && found.Kind != exemption.Kind)
+            {
+                return null;
+            }
+
+            found = exemption;
+        }
+
+        return found;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="tree"/> is the <c>RefinedStructEmitter</c>'s output for a <c>[TypeAlias&lt;T&gt;]</c> or
+    /// <c>[Refined&lt;T&gt;]</c> struct (a stamped file of the exempt kind
+    /// <see cref="Verifiable.Shared.GeneratedCodeExemptions.ExemptionKind.ConstrainedStructTemplate"/>): the members the
+    /// prover models by their meaning are those declared there, never ones the project wrote, nor other generators' output.
+    /// </summary>
+    internal static bool IsConstrainedStructTemplateOutput(SyntaxTree? tree) =>
+        tree is not null && IsVerifiableGeneratorOutput(tree) &&
+        Verifiable.Shared.GeneratedCodeExemptions.Find(tree.FilePath) is { Kind: Verifiable.Shared.GeneratedCodeExemptions.ExemptionKind.ConstrainedStructTemplate };
+
+    /// <summary>
+    /// Whether <paramref name="member"/> of a <c>[TypeAlias&lt;T&gt;]</c> or <c>[Refined&lt;T&gt;]</c> struct is one of the
+    /// fixed members the Verifiable generator writes for it (#305, #332), which the prover models by their meaning:
+    /// in this compilation, it is declared only in that generator's output
+    /// (<see cref="IsConstrainedStructTemplateOutput"/>); from metadata, its assembly records it as the generator's
+    /// (<c>Generated</c>), believed only in a checked build. The attribute alone decides nothing: a member the project
+    /// wrote, or one of an assembly built without the generators, is code like any other.
+    /// </summary>
+    internal static bool IsGeneratedConstrainedMember(IMethodSymbol member)
+    {
+        // The generator completes no generic type, nor one nested in a generic type: such a member is not its.
+        if (member.ContainingType is not { } type || !IsConstrainedStruct(type))
+        {
+            return false;
+        }
+
+        for (INamedTypeSymbol? cur = type; cur is not null; cur = cur.ContainingType)
+        {
+            if (cur.IsGenericType)
+            {
+                return false;
+            }
+        }
+
+        if (!member.DeclaringSyntaxReferences.IsDefaultOrEmpty)
+        {
+            return member.DeclaringSyntaxReferences.All(r => IsConstrainedStructTemplateOutput(r.SyntaxTree)) &&
+                ConstrainedTemplateUserCodeReason(type) is null;
+        }
+
+        return !member.Locations.Any(l => l.IsInSource) && Verifiable.Shared.CheckedCodeRules.IsRecordedGenerated(member);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="method"/> is a member of a constrained struct written by its generator that is not the fixed
+    /// template (<see cref="IsGeneratedConstrainedMember"/>, #332): in this compilation, one in template output whose code
+    /// runs other code; from metadata, a <c>[PureAxiom]</c> member its assembly does not record as the generator's.
+    /// </summary>
+    internal static bool IsUnprovedTemplateMember(IMethodSymbol method)
+    {
+        if (method.ContainingType is not { } type || !IsConstrainedStruct(type) || IsGeneratedConstrainedMember(method))
+        {
+            return false;
+        }
+
+        return GeneratedExemption(method) is { Kind: Verifiable.Shared.GeneratedCodeExemptions.ExemptionKind.ConstrainedStructTemplate } ||
+            !method.Locations.Any(l => l.IsInSource) && HasAttribute(method, PureAxiomAttr);
+    }
+
+    private static readonly ConditionalWeakTable<INamedTypeSymbol, StrongBox<string?>> TemplateUserCodeReasons = new();
+
+    /// <summary>
+    /// For a constrained struct declared in this compilation: why code that is not the generator's template runs inside
+    /// its template members (<see cref="Verifiable.Shared.GeneratedCodeExemptions.TemplateUserCodeReason"/>, #332), so
+    /// that they are not modelled by their meaning, or null when none does. Its generator withholds the <c>Generated</c>
+    /// entries and <c>[PureAxiom]</c> for the same reasons, so another assembly decides the same from metadata.
+    /// </summary>
+    internal static string? ConstrainedTemplateUserCodeReason(INamedTypeSymbol type) =>
+        TemplateUserCodeReasons.GetValue(type, static t => new StrongBox<string?>(ComputeTemplateUserCodeReason(t))).Value;
+
+    private static string? ComputeTemplateUserCodeReason(INamedTypeSymbol type) =>
+        ConstrainedUnderlyingType(type) is { } underlying
+            ? Verifiable.Shared.GeneratedCodeExemptions.UnseenPartsReason(type, IsConstrainedStructTemplateOutput) ??
+              Verifiable.Shared.GeneratedCodeExemptions.TemplateUserCodeReason(type, underlying, IsConstrainedStructTemplateOutput, IsProved)
+            : "it has no underlying type";
+
+    /// <summary>The <c>T</c> of a <c>[TypeAlias&lt;T&gt;]</c> / <c>[Refined&lt;T&gt;]</c> struct, or null.</summary>
+    internal static ITypeSymbol? ConstrainedUnderlyingType(INamedTypeSymbol type)
+    {
+        foreach (var attr in type.GetAttributes())
+        {
+            if (attr.AttributeClass is { IsGenericType: true, TypeArguments.Length: 1 } ac &&
+                Verifiable.Shared.CheckedCodeRules.ContractsName(ac.ConstructedFrom) is "Verifiable.Contracts.TypeAliasAttribute<TUnderlying>" or "Verifiable.Contracts.RefinedAttribute<TUnderlying>")
+            {
+                return ac.TypeArguments[0];
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>The name Roslyn gives the folder of the Verifiable generators' output: the generator assembly's name.</summary>
     internal const string GeneratorAssemblyName = "Verifiable.Generators";
 
-    /// <summary>The ends of the hint names the Verifiable generators give their files.</summary>
-    private static readonly string[] GeneratorHintSuffixes =
-    [
-        ".Refined.g.cs", ".TypeAlias.g.cs", ".Gate.g.cs", ".Dated.g.cs", ".ValueTable.g.cs", ".Effects.g.cs",
-        ".InboundPort.g.cs", ".MapTo.g.cs", ".ContractMetadata.g.cs"
-    ];
+    /// <summary>The ends of the hint names the Verifiable generators give their files (<see cref="Verifiable.Shared.GeneratedCodeExemptions.AllHintSuffixes"/>).</summary>
+    private static readonly System.Collections.Immutable.ImmutableArray<string> GeneratorHintSuffixes = Verifiable.Shared.GeneratedCodeExemptions.AllHintSuffixes;
 
     /// <summary>
     /// Whether <paramref name="tree"/> is a file one of the Verifiable generators added to the compilation. Roslyn
@@ -813,6 +930,13 @@ internal static class VerifiableSymbolHelpers
     /// </summary>
     public static bool IsTrustedPureMethod(IMethodSymbol method, IOperation? site, bool inSpecification)
     {
+        // Template code of a constrained struct is not proved, though its type is [Verifiable] and the generator marks
+        // some of it [PureAxiom]: it is relied on only as the generator's fixed template (#332).
+        if (IsUnprovedTemplateMember(method))
+        {
+            return false;
+        }
+
         if (HasAttribute(method, PureAxiomAttr))
         {
             return true;
@@ -840,12 +964,10 @@ internal static class VerifiableSymbolHelpers
             return false;
         }
 
-        // The members the Verifiable generators write for a constrained type (#250: only those, not a member the project
-        // writes in its own part, which is trusted only as [Verifiable] code, above). One read from metadata is trusted
-        // only when its assembly records it as checked, which the lowerer requires wherever it is used.
-        if (IsConstrainedStruct(containingType) &&
-            (method.DeclaringSyntaxReferences.IsDefaultOrEmpty ||
-             method.DeclaringSyntaxReferences.All(r => IsVerifiableGeneratorOutput(r.SyntaxTree))))
+        // The members the Verifiable generator writes for a constrained type (#250: only those, not a member the project
+        // writes in its own part, which is trusted only as [Verifiable] code, above). One read from metadata is the
+        // generator's only when its checked build records it so (#332): the attribute alone trusts nothing.
+        if (IsGeneratedConstrainedMember(method))
         {
             return true;
         }
