@@ -373,7 +373,7 @@ public class SoundnessHarnessTests
             }
             """;
 
-        var (failures, _, _) = CorpusRunner.RunWithoutAnalyzer(source, new HashSet<string> { "W.explicit operator long(W)" });
+        var (failures, _, _) = CorpusRunner.RunWithoutAnalyzer(source, new HashSet<string>(StringComparer.Ordinal) { "W.explicit operator long(W)" });
         Assert.Contains(failures, f => f.Contains("positive", StringComparison.Ordinal));
 
         var keys = Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(source).GetRoot().DescendantNodes()

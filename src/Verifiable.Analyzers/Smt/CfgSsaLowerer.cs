@@ -6942,11 +6942,7 @@ internal sealed partial class CfgSsaLowerer
         options = RegexModel.OptNone;
         error = null;
 
-        // A conversion the language makes keeps the object; a user-defined one runs code that may return another (#350 review).
-        var cur = instance;
-        while (cur is IConversionOperation { Conversion.IsUserDefined: false } c) cur = c.Operand;
-
-        if (RegexSourceReason(cur) is { } sourceReason)
+        if (RegexSourceReason(instance, out var cur) is { } sourceReason)
         {
             error = sourceReason;
             return false;
@@ -7005,13 +7001,20 @@ internal sealed partial class CfgSsaLowerer
     }
 
     /// <summary>
-    /// Why the Regex that <paramref name="source"/> reads cannot be taken from its declaration, or null when it can. The
-    /// receiver is not lowered, so what reading it runs is required here: a static member runs the static
-    /// initialization of its type first, which must be checked like any other read of it (#350); an instance member is
-    /// read only through <see langword="this"/>, which is never null.
+    /// Why the Regex that <paramref name="instance"/> reads cannot be taken from its declaration, or null when it can, with
+    /// the <paramref name="source"/> it reads. A conversion the language makes keeps the object; a user-defined one runs
+    /// code that may return another, so it is not stepped over. The receiver is not lowered, so what reading it runs is
+    /// required here: a static member runs the static initialization of its type first, which must be checked like any
+    /// other read of it (#350); an instance member is read only through <see langword="this"/>, which is never null.
     /// </summary>
-    private string? RegexSourceReason(IOperation source)
+    private string? RegexSourceReason(IOperation instance, out IOperation source)
     {
+        source = instance;
+        while (source is IConversionOperation { Conversion.IsUserDefined: false } conversion)
+        {
+            source = conversion.Operand;
+        }
+
         var (member, receiver) = source switch
         {
             IInvocationOperation invocation => ((ISymbol?)invocation.TargetMethod, invocation.Instance),
