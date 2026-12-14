@@ -382,8 +382,10 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
             ContractTreeBuilder.Implies(ContractTreeBuilder.Build(model, guard), ContractTreeBuilder.Build(model, body, resultParam?.Name)),
             indented: false);
 
+#if !VERIFIABLE_ANALYZERS
     private static ExtractResult ExtractEntries(GeneratorSyntaxContext context) =>
         ExtractEntries(context.SemanticModel, context.Node);
+#endif
 
     private static ExtractResult ExtractEntries(SemanticModel model, SyntaxNode node, SyntaxTree? checkedOnlyIn = null)
     {
