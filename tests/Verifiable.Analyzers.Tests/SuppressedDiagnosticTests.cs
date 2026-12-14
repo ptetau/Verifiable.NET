@@ -14,7 +14,7 @@ using Xunit;
 namespace Verifiable.Analyzers.Tests;
 
 /// <summary>
-/// #358. Another source generator can add <c>[assembly: SuppressMessage("V", "VER102")]</c> (or a pragma) to the build, and
+/// #358. Another source generator can add an assembly-level suppression of <c>VER102</c> (or a pragma) to the build, and
 /// <c>VerifiedBuildGenerator</c>, which cannot see generators' output, would still write a positive <c>CheckedBuild</c>
 /// entry. <c>VER110</c> is reported by the analyzers, which see the whole compilation, as an error that no setting, pragma or suppressor can hide (an <c>[assembly: SuppressMessage]</c> that names <c>VER110</c> itself still can: Roslyn applies it to any diagnostic; that is deliberate and out of scope, docs/trusted-core.md), so the build fails and nothing is exported as checked.
 /// pragma, attribute or suppressor can hide, so the build fails and nothing is exported as checked.
@@ -151,13 +151,13 @@ public class SuppressedDiagnosticTests
 
     [Fact]
     public async Task DiagnosticSuppressor_CannotHideVer110() =>
-        Ver110(await Run(generated: Suppress, extraAnalyzer: new HideVerSuppressor()));
+        Ver110(await Run(generated: Suppress, extraAnalyzer: HideVerSuppressor()));
 
     /// <summary>Roslyn does not let a suppressor hide an error: the unproved <c>VER102</c> stays, with or without one.</summary>
     [Fact]
     public async Task DiagnosticSuppressor_CannotHideVer102Error()
     {
-        var diagnostics = await Run(extraAnalyzer: new HideVerSuppressor(), smt: true);
+        var diagnostics = await Run(extraAnalyzer: HideVerSuppressor(), smt: true);
         var ver102 = Assert.Single(diagnostics, d => string.Equals(d.Id, "VER102", StringComparison.Ordinal));
         Assert.False(ver102.IsSuppressed);
     }
@@ -193,21 +193,45 @@ public class SuppressedDiagnosticTests
         }
     }
 
-    // Built by hand for the test, never loaded by the compiler, so the analyzer-project rules do not apply.
-#pragma warning disable RS1001, RS1041
-    private sealed class HideVerSuppressor : DiagnosticSuppressor
-    {
-        private static readonly SuppressionDescriptor Hide110 = new("HIDE110", "VER110", "test");
-        private static readonly SuppressionDescriptor Hide102 = new("HIDE102", "VER102", "test");
-        public override ImmutableArray<SuppressionDescriptor> SupportedSuppressions { get; } = [Hide110, Hide102];
+    /// <summary>
+    /// A <c>DiagnosticSuppressor</c> that hides <c>VER102</c> and <c>VER110</c>, compiled and loaded at run time: the compiler
+    /// loads a suppressor from an analyzer assembly, and the analyzer-project rules do not apply to this test project.
+    /// </summary>
+    private static readonly Lazy<Type> HideVerType = new(LoadHideVer);
 
-        public override void ReportSuppressions(SuppressionAnalysisContext context)
-        {
-            foreach (var d in context.ReportedDiagnostics)
+    private static DiagnosticAnalyzer HideVerSuppressor() => (DiagnosticAnalyzer)Activator.CreateInstance(HideVerType.Value)!;
+
+    private static Type LoadHideVer()
+    {
+        const string code = """
+            using System.Collections.Immutable;
+            using Microsoft.CodeAnalysis;
+            using Microsoft.CodeAnalysis.Diagnostics;
+            [DiagnosticAnalyzer(LanguageNames.CSharp)]
+            public sealed class HideVer : DiagnosticSuppressor
             {
-                context.ReportSuppression(Suppression.Create(string.Equals(d.Id, "VER110", StringComparison.Ordinal) ? Hide110 : Hide102, d));
+                private static readonly SuppressionDescriptor Hide110 = new("HIDE110", "VER110", "test");
+                private static readonly SuppressionDescriptor Hide102 = new("HIDE102", "VER102", "test");
+                public override ImmutableArray<SuppressionDescriptor> SupportedSuppressions { get; } = ImmutableArray.Create(Hide110, Hide102);
+                public override void ReportSuppressions(SuppressionAnalysisContext context)
+                {
+                    foreach (var d in context.ReportedDiagnostics)
+                    {
+                        context.ReportSuppression(Suppression.Create(d.Id == "VER110" ? Hide110 : Hide102, d));
+                    }
+                }
             }
-        }
+            """;
+        var compilation = CSharpCompilation.Create(
+            "HideVerSuppressor",
+            [CSharpSyntaxTree.ParseText(code)],
+            AnalyzerTestHarness.CollectDefaultReferences(extraReferences: null),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var stream = new System.IO.MemoryStream();
+        var emitted = compilation.Emit(stream);
+        Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics));
+        stream.Position = 0;
+        var assembly = System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromStream(stream);
+        return assembly.GetType("HideVer")!;
     }
-#pragma warning restore RS1001, RS1041
 }
