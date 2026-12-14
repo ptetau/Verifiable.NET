@@ -97,24 +97,42 @@ A caller that is not verified (a controller, another assembly, a test, reflectio
 </PropertyGroup>
 ```
 
-With this property:
+With this property (the build defines `VERIFIABLE_RUNTIME_CHECKS`), every fact of the cage entry contract a proof assumes where a proved member starts is checked there at run time:
 
-- each `Spec.Requires` and `Spec.RequiresWhen` becomes a run-time check at the start of its method (the build defines `VERIFIABLE_RUNTIME_CHECKS`);
-- a call that breaks one throws `PreconditionViolationException`, an `ArgumentException` that names the `because` text and the clause;
-- every method that states a precondition is checked, public or not, and nothing else.
+- each `Spec.Requires` and `Spec.RequiresWhen` becomes a check at the start of its method;
+- every other fact the proof assumes of the receiver and the parameters, and of every part of them (fields, elements, keys and values, the payload of a `Nullable<T>`, tuple elements, at any depth), is checked by the member's **entry guard**: that a non-nullable reference is not `null`, that a closed enum holds a declared member, that a `[NonDefault]` array (or any `ImmutableArray` with `VerifiableNonDefaultImmutableArrays`) is not `default`, that a `TypeAlias` or `Refined` value meets `IsValid` (a `default` one included), and that an `[Invariant]` type holds its invariants;
+- a call that breaks one throws `PreconditionViolationException`, an `ArgumentException` that names the value (`order.Lines[i]`), the fact and the member.
 
-Verified callers are proved to meet every precondition, so only code that is not verified can trip a check.
+The entry guard is generated. A proved member calls its own as its first statement, before its contracts, and its type (and every type it is nested in) is `partial`:
 
-Off (the default), the compiler removes the calls. The output is the same bytes as before and the checks cost nothing.
+```csharp
+[Verifiable]
+public sealed partial record Account(decimal Balance)
+{
+    [Invariant("Balance cannot be negative.")]
+    public bool NonNegative => Balance >= 0m;
+
+    public Account Withdraw(Money amount)
+    {
+        VerifiableEntry.Withdraw(this, amount);
+        Spec.Requires(amount.Value <= Balance, "Cannot overdraw.");
+        return this with { Balance = Balance - amount.Value };
+    }
+}
+```
+
+The generator writes a private nested `VerifiableEntry` class with one guard per such member, named after it (`Constructor` for a constructor), taking the receiver (for an instance member that is not a constructor) and the parameters (but `out` ones). With the property on, `VER009` reports a proved member that assumes a fact and does not start with its guard, and its message gives the call to add. An expression-bodied member needs a block body. A guard checks a value it reaches twice, or through a cycle, once; a rule (`IsValid`, an `[Invariant]` member) that throws counts as broken. It walks the whole value each time the member is called, so this is a mode for testing and for boundaries that need it, not free.
+
+Verified callers are proved to meet every fact, so only code that is not verified can trip a check. The prover takes the guard call for a check that changes nothing. In every build `VER009` checks that a leading `VerifiableEntry` call is the generated guard of its own member, and that each guard file is exactly what the generator writes for the code that is proved.
+
+Off (the default), the guards and the `Spec.Requires` calls carry `[Conditional("VERIFIABLE_RUNTIME_CHECKS")]`, so the compiler removes every call. The guard file is the same text either way and its body compiles to nothing, so the checks cost nothing.
 
 **What it does not check:**
 
-- the facts a method assumes without a `Spec.Requires`;
-- that a non-nullable reference parameter is not `null`;
-- that a `[NonDefault]` array is not `default`;
-- that a record passed in, or built by `new` or `with` in code that is not verified, meets its `[Invariant]`.
-
-A source generator cannot add code to a method body it did not write, or to the constructor and `with` of a record. To check one of these at run time, state it: `Spec.Requires(order is not null)`, `Spec.Requires(!items.IsDefault)`, `Spec.Requires(account.IsValid)`. Or build such values through an `[InboundPort]` gate.
+- members the compiler declares (a record's `Equals`, a default constructor), and members the Verifiable generators write (`MapTo`, `[Dated]` dispatchers), which cannot start with a guard;
+- a primary constructor: it has no body, so one whose member initializers or base-constructor arguments rely on a fact is `VER009` (write an explicit constructor);
+- a value whose type the guard cannot name or whose field it cannot read, and a primary-constructor parameter a class keeps: `VER009` names them;
+- a record built by `new` or `with` in code that is not verified is not checked where it is built, only where it reaches a proved member (`VER008` reports where it is built).
 
 ## Enforce the boundary: `VER008`
 

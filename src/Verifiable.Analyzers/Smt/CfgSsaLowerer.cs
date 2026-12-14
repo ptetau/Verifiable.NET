@@ -2019,9 +2019,20 @@ internal sealed partial class CfgSsaLowerer
         _currentSpecs.AnnotationCalls.Count != 0 &&
         op.Syntax.AncestorsAndSelf().Any(_currentSpecs.AnnotationCalls.Contains);
 
+    // An entry guard call (#323) checks at run time the facts this proof assumes where it starts, and changes nothing.
+    private static bool IsEntryGuardCall(IOperation op) => op switch
+    {
+        IExpressionStatementOperation { Operation: IInvocationOperation guard } => VerifiableSymbolHelpers.IsEntryGuardCode(guard.TargetMethod),
+        IInvocationOperation guard => VerifiableSymbolHelpers.IsEntryGuardCode(guard.TargetMethod),
+        _ => false,
+    };
+
+    // An operation that is not executed as a body statement: an annotation fragment or an entry guard call.
+    private bool IsNotLowered(IOperation op) => IsAnnotationFragment(op) || IsEntryGuardCall(op);
+
     private void LowerOperation(IOperation op, string gamma, BlockEnv env)
     {
-        if (IsAnnotationFragment(op)) return;
+        if (IsNotLowered(op)) return;
 
         switch (op)
         {

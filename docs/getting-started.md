@@ -20,7 +20,7 @@ dotnet add package Verifiable.NET
 | Part | What it does |
 | --- | --- |
 | Contracts library | `Spec.*`, `[Verifiable]`, `[TypeAlias<T>]`, `Result<T, TError>` and the other attributes. |
-| Analyzers | The rules `VER001`–`VER008` and the Z3 proofs `VER101`–`VER107`. |
+| Analyzers | The rules `VER001`–`VER009` and the Z3 proofs `VER101`–`VER107`. |
 | Source generators | Constrained types, `[InboundPort]` gates, `[MapTo]` projections and more. |
 | Code fixes | IDE fixes for the migration rules. |
 | `Verifiable.Z3` | The Z3 solver for `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64` and `osx-arm64`. |

@@ -397,7 +397,9 @@ internal static class AnalyzerTestHarness
             new ContractMetadataGenerator().AsSourceGenerator(),
             // Dated rules (R6) and effects (R10), so corpus programs can use [ValueTable], [EffectiveFrom] and [Effects].
             new DatedRulesGenerator().AsSourceGenerator(),
-            new EffectsGenerator().AsSourceGenerator()
+            new EffectsGenerator().AsSourceGenerator(),
+            // The entry guards (#323), which ship in the analyzers' assembly, as every build that runs the analyzers has them.
+            new EntryGuardGenerator().AsSourceGenerator()
         };
         if (extraGenerators is not null)
         {

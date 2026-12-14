@@ -30,7 +30,11 @@ namespace Verifiable.Analyzers;
 /// whose default breaks none of them (<see cref="IsEnforcedByConstruction"/>), otherwise at every crossing, unless the value
 /// passed is certain to keep them (<see cref="CertainValues"/>).</item>
 /// </list>
-/// The run-time half of the contract (#323) is not here yet.
+/// The run-time half (#323): with <c>VerifiableRuntimeBoundaryChecks</c>, each proved member that relies on these facts starts
+/// with a call of its generated entry guard (<see cref="EntryGuardEmitter"/>, <c>VER009</c>), which checks every fact of
+/// <see cref="Facts"/> but <see cref="CageEntryFact.Requires"/> (each <c>Spec.Requires</c> checks itself then) of its receiver and
+/// parameters and of all their parts, the way <see cref="Describe"/> lists them, and throws <c>PreconditionViolationException</c>
+/// when one does not hold (<see cref="RuntimeCheckOf"/>).
 /// </summary>
 internal static class CageEntryContract
 {
@@ -84,6 +88,22 @@ internal static class CageEntryContract
     internal static IEnumerable<CageEntryFact> Facts =>
         AssumptionKinds.Values.Where(v => v.HasValue).Select(v => v!.Value).Distinct();
 
+    /// <summary>
+    /// How the run-time half of the contract (#323, <c>VerifiableRuntimeBoundaryChecks</c>) checks each fact where a member
+    /// starts, or null for a fact it does not check. Every fact of <see cref="Facts"/> must have one
+    /// (<c>RuntimeEntryGuardTests</c>): a fact the prover is allowed to assume is a fact the run-time checks check.
+    /// </summary>
+    internal static RuntimeEntryCheck? RuntimeCheckOf(CageEntryFact fact) => fact switch
+    {
+        CageEntryFact.Requires => RuntimeEntryCheck.SpecRequiresCall,
+        CageEntryFact.NonNull => RuntimeEntryCheck.EntryGuard,
+        CageEntryFact.NonDefaultArray => RuntimeEntryCheck.EntryGuard,
+        CageEntryFact.ClosedEnum => RuntimeEntryCheck.EntryGuard,
+        CageEntryFact.TypeRule => RuntimeEntryCheck.EntryGuard,
+        CageEntryFact.Invariant => RuntimeEntryCheck.EntryGuard,
+        _ => null,
+    };
+
     /// <summary>The settings that apply to members declared in <paramref name="tree"/> (null for metadata: another assembly's checked build has neither).</summary>
     internal static CageEntrySettings SettingsFor(Microsoft.CodeAnalysis.Diagnostics.AnalyzerOptions options, SyntaxTree? tree)
     {
@@ -92,11 +112,17 @@ internal static class CageEntryContract
             return default;
         }
 
-        var global = options.AnalyzerConfigOptionsProvider.GlobalOptions;
+        return SettingsFor(options.AnalyzerConfigOptionsProvider, tree);
+    }
+
+    /// <summary>The settings that apply to members declared in <paramref name="tree"/>, from the build's options as a generator sees them.</summary>
+    internal static CageEntrySettings SettingsFor(Microsoft.CodeAnalysis.Diagnostics.AnalyzerConfigOptionsProvider provider, SyntaxTree tree)
+    {
+        var global = provider.GlobalOptions;
         global.TryGetValue("build_property.VerifiableClosedEnums", out var closedEnums);
         global.TryGetValue("build_property.VerifiableNonDefaultImmutableArrays", out var nonDefault);
         var nonDefaultArrays = SmtBuildOptions.IsTrue(nonDefault);
-        if (options.AnalyzerConfigOptionsProvider.GetOptions(tree).TryGetValue("verifiable.non_default_immutable_arrays", out var treeNonDefault) &&
+        if (provider.GetOptions(tree).TryGetValue("verifiable.non_default_immutable_arrays", out var treeNonDefault) &&
             !string.IsNullOrWhiteSpace(treeNonDefault))
         {
             nonDefaultArrays = SmtBuildOptions.IsTrue(treeNonDefault);
@@ -262,7 +288,7 @@ internal static class CageEntryContract
         walker.Value(parameter.Type, parameter.OriginalDefinition.Type, parameter.Name, aboutAPart: false, allowsNull: AllowsNull(parameter));
         if (!settings.NonDefaultArrays && VerifiableSymbolHelpers.IsNonDefaultParameter(parameter, globalNonDefault: false))
         {
-            walker.Add(CageEntryFact.NonDefaultArray, $"`{parameter.Name}` is not a default ImmutableArray ([NonDefault])", aboutAPart: false);
+            walker.Add(CageEntryFact.NonDefaultArray, Statement(CageEntryFact.NonDefaultArray, parameter.Name, parameter.Type, fromMember: true), aboutAPart: false);
         }
 
         return walker.Collected;
@@ -277,8 +303,7 @@ internal static class CageEntryContract
         var walker = new FactWalker(settings);
         if (!IsEnforcedByConstruction(receiverType, settings))
         {
-            walker.OwnRules(receiverType, "this", aboutAPart: false);
-            walker.Parts(receiverType, "this");
+            walker.Shape(receiverType, Describe(receiverType, settings), "this", aboutAPart: false);
         }
 
         return walker.Collected;
@@ -388,7 +413,169 @@ internal static class CageEntryContract
         type is INamedTypeSymbol named &&
         string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(named), "Verifiable.Contracts.Result<T, TError>", StringComparison.Ordinal);
 
-    /// <summary>Walks a value's type the way the prover's entry assumptions do, collecting the facts they make.</summary>
+    /// <summary>
+    /// What a value of <paramref name="type"/> is assumed to keep, one level deep: the facts of the type itself
+    /// (<see cref="ValueShape.Own"/>), and the parts a reader of the value reads next (<see cref="ValueShape.Parts"/>), each
+    /// with the facts of its own type in turn. The prover assumes them level by level; the static walk below (for
+    /// <c>VER008</c>) and the run-time entry guards (<see cref="EntryGuardEmitter"/>, #323) both follow this one description,
+    /// so they cannot drift apart. That a value is not null is a fact of the place that holds it, not of its type
+    /// (<see cref="IsNonNull"/>); so is a member's <c>[NonDefault]</c> (<see cref="ValuePart.NonDefaultMember"/>).
+    /// </summary>
+    internal static ValueShape Describe(ITypeSymbol type, CageEntrySettings settings)
+    {
+        var shape = new ValueShape();
+        if (DescribeLeaf(type, settings, shape))
+        {
+            return shape;
+        }
+
+        shape.KeptByConstructionApplies = true;
+        if (SmtTypeSystem.TryGetConstrainedUnderlying(type, out _))
+        {
+            shape.Own.Add(CageEntryFact.TypeRule);
+        }
+
+        if (SmtTypeSystem.GetInvariantMembers(type).Count > 0)
+        {
+            shape.Own.Add(CageEntryFact.Invariant);
+        }
+
+        DescribeParts(type, settings, shape.Parts);
+        return shape;
+    }
+
+    /// <summary>
+    /// Describes a value that is not a composite (a nullable, an enum, an <c>ImmutableArray</c>, a type parameter or a
+    /// delegate) into <paramref name="shape"/>; false for a composite, which <see cref="Describe"/> goes on with.
+    /// </summary>
+    private static bool DescribeLeaf(ITypeSymbol type, CageEntrySettings settings, ValueShape shape)
+    {
+        if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
+        {
+            shape.Parts.Add(new ValuePart(ValuePartKind.Payload, nullable.TypeArguments[0], nullable.TypeArguments[0], string.Empty, AllowsNull: true));
+            return true;
+        }
+
+        if (type.TypeKind == TypeKind.Enum)
+        {
+            if (ClosedEnumValues(type, settings.ClosedEnums) is not null)
+            {
+                shape.Own.Add(CageEntryFact.ClosedEnum);
+            }
+
+            return true;
+        }
+
+        if (VerifiableSymbolHelpers.IsImmutableArrayType(type) && type is INamedTypeSymbol array)
+        {
+            if (settings.NonDefaultArrays)
+            {
+                shape.Own.Add(CageEntryFact.NonDefaultArray);
+            }
+
+            shape.Parts.Add(new ValuePart(ValuePartKind.Element, array.TypeArguments[0], array.TypeArguments[0], "[i]"));
+            return true;
+        }
+
+        return type is ITypeParameterSymbol || type.TypeKind == TypeKind.Delegate;
+    }
+
+    /// <summary>The parts of a value of <paramref name="type"/> (not a nullable, an enum, an <c>ImmutableArray</c>, a type parameter or a delegate).</summary>
+    private static void DescribeParts(ITypeSymbol type, CageEntrySettings settings, List<ValuePart> parts)
+    {
+        if (type is INamedTypeSymbol { IsTupleType: true } tuple)
+        {
+            DescribeTupleElements(tuple, parts);
+            return;
+        }
+
+        if (Bcl.BclTrust.IsFrameworkType(type))
+        {
+            DescribeFrameworkItems(type, parts);
+            return;
+        }
+
+        if (type is IArrayTypeSymbol arrayType)
+        {
+            parts.Add(new ValuePart(ValuePartKind.Element, arrayType.ElementType, arrayType.ElementType, "[i]"));
+            return;
+        }
+
+        if (type.TypeKind == TypeKind.Interface)
+        {
+            return;
+        }
+
+        // A type alias's value is its generated Value, the same part in every compilation that sees the type (the
+        // generator's own declaration of it is left out below, so the walk does not depend on whether it is seen).
+        if (SmtTypeSystem.TryGetConstrainedUnderlying(type, out var underlying) && underlying is not null)
+        {
+            parts.Add(new ValuePart(ValuePartKind.AliasValue, underlying, underlying, ".Value"));
+        }
+
+        foreach (var field in InstanceFields(type))
+        {
+            if (IsConstrainedTemplateField(field))
+            {
+                continue;
+            }
+
+            parts.Add(new ValuePart(
+                ValuePartKind.Field, field.Type, field.OriginalDefinition.Type, "." + FieldName(field),
+                NonDefaultMember: !settings.NonDefaultArrays && IsNonDefaultField(field), Member: field));
+        }
+    }
+
+    /// <summary>The elements of a tuple, each a part.</summary>
+    private static void DescribeTupleElements(INamedTypeSymbol tuple, List<ValuePart> parts)
+    {
+        for (var i = 0; i < tuple.TupleElements.Length; i++)
+        {
+            var element = tuple.TupleElements[i];
+            parts.Add(new ValuePart(ValuePartKind.TupleElement, element.Type, element.CorrespondingTupleField?.OriginalDefinition.Type ?? element.Type, "." + element.Name, Index: i, Member: element));
+        }
+    }
+
+    /// <summary>A framework collection's elements, keys and values, which keep their types' rules: one part per type argument.</summary>
+    private static void DescribeFrameworkItems(ITypeSymbol type, List<ValuePart> parts)
+    {
+        if (type is not INamedTypeSymbol { IsGenericType: true } generic)
+        {
+            return;
+        }
+
+        for (var i = 0; i < generic.TypeArguments.Length; i++)
+        {
+            parts.Add(new ValuePart(ValuePartKind.FrameworkItem, generic.TypeArguments[i], generic.TypeArguments[i], "[i]", Index: i));
+        }
+    }
+
+    /// <summary>A field the constrained-type template declares (the storage of <c>Value</c>), which <see cref="ValuePartKind.AliasValue"/> stands for.</summary>
+    private static bool IsConstrainedTemplateField(IFieldSymbol field) =>
+        (field.AssociatedSymbol ?? field).Locations.Any(l => l.IsInSource && VerifiableSymbolHelpers.IsConstrainedStructTemplateOutput(l.SourceTree));
+
+    /// <summary>The name a field is known by: the property an auto-property's backing field stores.</summary>
+    internal static string FieldName(IFieldSymbol field) => field.AssociatedSymbol?.Name ?? field.Name;
+
+    /// <summary>
+    /// The statement of <paramref name="fact"/> about the value at <paramref name="path"/> (of type <paramref name="type"/>):
+    /// what a <c>VER008</c> report says, and what a run-time guard says when the value breaks it.
+    /// </summary>
+    internal static string Statement(CageEntryFact fact, string path, ITypeSymbol type, bool fromMember = false) =>
+        "`" + path + "` " + StatementTail(fact, type, fromMember);
+
+    /// <summary>The words of <see cref="Statement"/> after the path.</summary>
+    internal static string StatementTail(CageEntryFact fact, ITypeSymbol type, bool fromMember = false) => fact switch
+    {
+        CageEntryFact.NonNull => "is not null",
+        CageEntryFact.NonDefaultArray => fromMember ? "is not a default ImmutableArray ([NonDefault])" : "is not a default ImmutableArray",
+        CageEntryFact.ClosedEnum => $"is a declared member of `{type.Name}`",
+        CageEntryFact.TypeRule => $"meets `{type.Name}.IsValid`",
+        CageEntryFact.Invariant => $"keeps the `[Invariant]` rules of `{type.Name}`",
+        _ => "meets the member's `Spec.Requires`",
+    };
+
+    /// <summary>Walks a value's type the way the prover's entry assumptions do (<see cref="Describe"/>), collecting the facts they make.</summary>
     private sealed class FactWalker(CageEntrySettings settings)
     {
         private readonly HashSet<ITypeSymbol> _visiting = [with(SymbolEqualityComparer.IncludeNullability)];
@@ -416,7 +603,18 @@ internal static class CageEntryContract
             _depth++;
             try
             {
-                ValueCore(type, declared, path, aboutAPart, allowsNull);
+                if (!allowsNull && IsNonNull(type, declared))
+                {
+                    Add(CageEntryFact.NonNull, Statement(CageEntryFact.NonNull, path, type), aboutAPart);
+                }
+
+                // The rules of a type alias, of an [Invariant] type and of the parts of a type made only by checked code hold by
+                // construction, unless the type's default may break them.
+                var shape = Describe(type, settings);
+                if (!shape.KeptByConstructionApplies || !IsEnforcedByConstruction(type, settings))
+                {
+                    Shape(type, shape, path, aboutAPart);
+                }
             }
             finally
             {
@@ -425,131 +623,24 @@ internal static class CageEntryContract
             }
         }
 
-        private void ValueCore(ITypeSymbol type, ITypeSymbol declared, string path, bool aboutAPart, bool allowsNull)
+        /// <summary>The facts of the type of a value called <paramref name="path"/>, and of its parts, but not that it is not null.</summary>
+        public void Shape(ITypeSymbol type, ValueShape shape, string path, bool aboutAPart)
         {
-            if (!allowsNull && IsNonNull(type, declared))
+            foreach (var fact in shape.Own)
             {
-                Add(CageEntryFact.NonNull, $"`{path}` is not null", aboutAPart);
+                Add(fact, Statement(fact, path, type), aboutAPart);
             }
 
-            if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
+            foreach (var part in shape.Parts)
             {
-                Value(nullable.TypeArguments[0], nullable.TypeArguments[0], path, aboutAPart, allowsNull: true);
-                return;
-            }
-
-            if (type.TypeKind == TypeKind.Enum)
-            {
-                EnumFacts(type, path, aboutAPart);
-                return;
-            }
-
-            if (VerifiableSymbolHelpers.IsImmutableArrayType(type) && type is INamedTypeSymbol array)
-            {
-                ArrayFacts(array, path, aboutAPart);
-                return;
-            }
-
-            // The rules of a type alias, of an [Invariant] type and of the parts of a type made only by checked code hold by
-            // construction, unless the type's default may break them.
-            if (type is ITypeParameterSymbol || type.TypeKind == TypeKind.Delegate || IsEnforcedByConstruction(type, settings))
-            {
-                return;
-            }
-
-            OwnRules(type, path, aboutAPart);
-
-            if (type is INamedTypeSymbol { IsTupleType: true } tuple)
-            {
-                foreach (var element in tuple.TupleElements)
+                var partPath = path + part.Suffix;
+                var partIsAPart = aboutAPart || part.Kind != ValuePartKind.Payload;
+                if (part.NonDefaultMember)
                 {
-                    Value(element.Type, element.CorrespondingTupleField?.OriginalDefinition.Type ?? element.Type, $"{path}.{element.Name}", aboutAPart: true, allowsNull: false);
+                    Add(CageEntryFact.NonDefaultArray, Statement(CageEntryFact.NonDefaultArray, partPath, part.Type, fromMember: true), partIsAPart);
                 }
 
-                return;
-            }
-
-            if (Bcl.BclTrust.IsFrameworkType(type))
-            {
-                FrameworkItems(type, path);
-                return;
-            }
-
-            if (type is IArrayTypeSymbol arrayType)
-            {
-                Value(arrayType.ElementType, arrayType.ElementType, $"{path}[i]", aboutAPart: true, allowsNull: false);
-                return;
-            }
-
-            Parts(type, path);
-        }
-
-        /// <summary>The rules of a type alias or a type with <c>[Invariant]</c> members, of a value of it called <paramref name="path"/>.</summary>
-        public void OwnRules(ITypeSymbol type, string path, bool aboutAPart)
-        {
-            if (SmtTypeSystem.TryGetConstrainedUnderlying(type, out _))
-            {
-                Add(CageEntryFact.TypeRule, $"`{path}` meets `{type.Name}.IsValid`", aboutAPart);
-            }
-
-            if (SmtTypeSystem.GetInvariantMembers(type).Count > 0)
-            {
-                Add(CageEntryFact.Invariant, $"`{path}` keeps the `[Invariant]` rules of `{type.Name}`", aboutAPart);
-            }
-        }
-
-        private void EnumFacts(ITypeSymbol type, string path, bool aboutAPart)
-        {
-            if (ClosedEnumValues(type, settings.ClosedEnums) is not null)
-            {
-                Add(CageEntryFact.ClosedEnum, $"`{path}` is a declared member of `{type.Name}`", aboutAPart);
-            }
-        }
-
-        private void ArrayFacts(INamedTypeSymbol array, string path, bool aboutAPart)
-        {
-            if (settings.NonDefaultArrays)
-            {
-                Add(CageEntryFact.NonDefaultArray, $"`{path}` is not a default ImmutableArray", aboutAPart);
-            }
-
-            Value(array.TypeArguments[0], array.TypeArguments[0], $"{path}[i]", aboutAPart: true, allowsNull: false);
-        }
-
-        /// <summary>A framework collection's elements, keys and values keep their types' rules.</summary>
-        private void FrameworkItems(ITypeSymbol type, string path)
-        {
-            if (type is not INamedTypeSymbol { IsGenericType: true } generic)
-            {
-                return;
-            }
-
-            foreach (var argument in generic.TypeArguments)
-            {
-                Value(argument, argument, $"{path}[i]", aboutAPart: true, allowsNull: false);
-            }
-        }
-
-        /// <summary>The name a field is known by: the property an auto-property's backing field stores.</summary>
-        private static string FieldName(IFieldSymbol field) => field.AssociatedSymbol?.Name ?? field.Name;
-
-        /// <summary>The facts of the fields of a value of <paramref name="type"/>, called <paramref name="path"/>.</summary>
-        public void Parts(ITypeSymbol type, string path)
-        {
-            if (type.TypeKind is TypeKind.Enum or TypeKind.Delegate or TypeKind.Interface || type is ITypeParameterSymbol || Bcl.BclTrust.IsFrameworkType(type))
-            {
-                return;
-            }
-
-            foreach (var field in InstanceFields(type))
-            {
-                var fieldPath = $"{path}.{FieldName(field)}";
-                if (!settings.NonDefaultArrays && IsNonDefaultField(field))
-                {
-                    Add(CageEntryFact.NonDefaultArray, $"`{fieldPath}` is not a default ImmutableArray ([NonDefault])", aboutAPart: true);
-                }
-
-                Value(field.Type, field.OriginalDefinition.Type, fieldPath, aboutAPart: true, allowsNull: false);
+                Value(part.Type, part.Declared, partPath, partIsAPart, part.AllowsNull);
             }
         }
     }

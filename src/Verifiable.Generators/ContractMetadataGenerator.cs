@@ -962,7 +962,8 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
             return getter.ExpressionBody.Expression;
         }
 
-        return getter?.Body is { Statements.Count: 1 } gBody && gBody.Statements[0] is ReturnStatementSyntax gRet
+        return getter?.Body is { } gBody && LeadingContractBlock.StatementsAfterEntryGuard(gBody).ToList() is { Count: 1 } gStatements &&
+               gStatements[0] is ReturnStatementSyntax gRet
             ? gRet.Expression
             : null;
     }
@@ -1153,11 +1154,12 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
             return true;
         }
 
-        if (md.Body is { Statements.Count: > 0 } body &&
-            body.Statements.Last() is ReturnStatementSyntax ret &&
+        // The entry guard (#323) changes nothing the body computes, so it is not part of what is exported.
+        if (LeadingContractBlock.StatementsAfterEntryGuardOrNull(md.Body) is { Count: > 0 } statements &&
+            statements[statements.Count - 1] is ReturnStatementSyntax ret &&
             ret.Expression is not null)
         {
-            if (body.Statements.Count == 1)
+            if (statements.Count == 1)
             {
                 expr = ret.Expression;
                 return true;
@@ -1165,9 +1167,9 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
 
             if (allowLeadingSpecs)
             {
-                for (var i = 0; i < body.Statements.Count - 1; i++)
+                for (var i = 0; i < statements.Count - 1; i++)
                 {
-                    if (body.Statements[i] is not ExpressionStatementSyntax exprStmt ||
+                    if (statements[i] is not ExpressionStatementSyntax exprStmt ||
                         exprStmt.Expression is not InvocationExpressionSyntax inv ||
                         model.GetSymbolInfo(inv).Symbol is not IMethodSymbol target ||
                         !string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(target.ContainingType), "Verifiable.Contracts.Spec", StringComparison.Ordinal) ||

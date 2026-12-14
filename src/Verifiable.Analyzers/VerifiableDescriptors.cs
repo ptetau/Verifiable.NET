@@ -77,6 +77,14 @@ internal static class VerifiableDescriptors
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 
+    public static readonly DiagnosticDescriptor EntryNotGuarded = new(
+        id: "VER009",
+        title: "The facts a proof assumes where a member starts are not checked at run time",
+        messageFormat: "{0}",
+        category: GatekeeperCategory,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
     public static readonly DiagnosticDescriptor InvalidContractExpression = new(
         id: "VER101",
         title: "Invalid or unsupported contract specification",

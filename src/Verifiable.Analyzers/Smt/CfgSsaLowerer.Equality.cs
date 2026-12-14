@@ -606,10 +606,12 @@ internal sealed partial class CfgSsaLowerer
             throw new ContractLoweringException($"{why} {baseReason}");
         }
 
-        var statements = decl.Body is not null
-            ? decl.Body.Statements.OfType<Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax>().Select(s => s.Expression).ToList()
+        // The entry guard (#323) checks at run time what the caller here proves, so it is not part of what is inlined.
+        var bodyStatements = Verifiable.Shared.LeadingContractBlock.StatementsAfterEntryGuardOrNull(decl.Body);
+        var statements = bodyStatements is not null
+            ? bodyStatements.OfType<Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax>().Select(s => s.Expression).ToList()
             : new List<Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax> { decl.ExpressionBody!.Expression };
-        if (decl.Body is not null && statements.Count != decl.Body.Statements.Count)
+        if (bodyStatements is not null && statements.Count != bodyStatements.Count)
         {
             throw new ContractLoweringException(refusal);
         }

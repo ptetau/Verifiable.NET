@@ -16,7 +16,7 @@ namespace Verifiable.Analyzers.Tests;
 /// <summary>
 /// The cage entry contract (#333): the prover assumes of a value that enters a <c>[Verifiable]</c> member only the facts
 /// <see cref="CageEntryContract"/> lists, and each of them is enforced by <c>VER008</c> for callers that are not proved
-/// (and proved by the prover for callers that are). The run-time half (#323) is not here yet.
+/// (and proved by the prover for callers that are). The run-time half (#323) is in <c>RuntimeEntryGuardTests</c>.
 /// </summary>
 public class CageEntryContractTests
 {

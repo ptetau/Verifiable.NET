@@ -449,10 +449,11 @@ internal static class ContractDependencies
         {
             return arrow.Expression;
         }
-        if (decl.Body is { Statements.Count: > 0 } body && body.Statements.Last() is ReturnStatementSyntax ret)
+        if (decl.Body is { } body && LeadingContractBlock.StatementsAfterEntryGuard(body).ToList() is { Count: > 0 } statements &&
+            statements[statements.Count - 1] is ReturnStatementSyntax ret)
         {
             var leading = LeadingContractBlock.GetLeadingSpecCalls(decl, binder.IsSpecCall).Count;
-            if (body.Statements.Count == leading + 1)
+            if (statements.Count == leading + 1)
             {
                 return ret;
             }
@@ -481,7 +482,8 @@ internal static class ContractDependencies
         {
             return gArrow.Expression;
         }
-        if (getter?.Body is { Statements.Count: 1 } gBody && gBody.Statements[0] is ReturnStatementSyntax ret)
+        if (getter?.Body is { } gBody && LeadingContractBlock.StatementsAfterEntryGuard(gBody).ToList() is { Count: 1 } statements &&
+            statements[0] is ReturnStatementSyntax ret)
         {
             return ret;
         }
@@ -489,11 +491,16 @@ internal static class ContractDependencies
     }
 
     /// <summary>The <see langword="return"/> of an indexer's <c>get</c> block that is its leading contract block and that one statement.</summary>
-    private static ReturnStatementSyntax? IndexerGetterAfterContracts(AccessorDeclarationSyntax? getter, ContractBinder binder) =>
-        getter?.Body is { Statements.Count: > 1 } body && body.Statements.Last() is ReturnStatementSyntax ret &&
-        body.Statements.Count == LeadingContractBlock.GetLeadingSpecCalls(getter, binder.IsSpecCall).Count + 1
-            ? ret
-            : null;
+    private static ReturnStatementSyntax? IndexerGetterAfterContracts(AccessorDeclarationSyntax? getter, ContractBinder binder)
+    {
+        if (getter?.Body is not { } body || LeadingContractBlock.StatementsAfterEntryGuard(body).ToList() is not { Count: > 1 } statements)
+        {
+            return null;
+        }
+
+        var contracts = LeadingContractBlock.GetLeadingSpecCalls(getter, binder.IsSpecCall).Count;
+        return statements[statements.Count - 1] is ReturnStatementSyntax ret && statements.Count == contracts + 1 ? ret : null;
+    }
 
     /// <summary>The attributes that change how <paramref name="symbol"/> is checked, as text.</summary>
     private static IEnumerable<string> CheckingAttributes(ISymbol symbol, bool includeContainers)

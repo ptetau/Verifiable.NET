@@ -74,6 +74,9 @@ public sealed partial class VerifiableSmtAnalyzer : DiagnosticAnalyzer
                 },
                 SymbolKind.NamedType);
 
+            // An [Invariant] over the items of a view of memory holds only until the array under it changes (#323).
+            compilationCtx.RegisterSymbolAction(InvariantViewCheck.Report, SymbolKind.NamedType);
+
             // One prover per compilation: what it remembers is per compilation, not shared between compilations.
             var prover = new MethodProver(options, typeChecks);
             compilationCtx.RegisterOperationBlockAction(prover.Analyze);

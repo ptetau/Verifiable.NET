@@ -6,7 +6,7 @@ Every Verifiable diagnostic, with what it means and the usual fix.
 
 - [How to read a message](#how-to-read-a-message)
 - [Summary table](#summary-table)
-- [Gatekeeper: `VER001`–`VER008`](#gatekeeper-ver001ver008)
+- [Gatekeeper: `VER001`–`VER009`](#gatekeeper-ver001ver009)
 - [Proofs: `VER101`–`VER110`](#proofs-ver101ver110)
 - [Migrations: `VER112`–`VER114`](#migrations-ver112ver114)
 - [Generators: `VER201`–`VER212`](#generators-ver201ver212)
@@ -89,6 +89,7 @@ This is the output of `verifiable-query check`. The parts are always the same:
 | [`VER006`](#ver006) | error | `UNVERIFIED CALL` | A call the prover cannot see into. |
 | [`VER007`](#ver007) | error | `UNCONSUMED OBLIGATION` and others | A `[MustConsume]` token dropped or used twice. |
 | [`VER008`](#ver008) | error (opt-in) | `UNCHECKED BOUNDARY CALL` | The shell bypassed a port or gate. |
+| [`VER009`](#ver009) | error | The facts a proof assumes where a member starts are not checked at run time | With `VerifiableRuntimeBoundaryChecks`, a proved member does not start with its generated entry guard, or the guard cannot reach every part; in any build, a guard call or file is not the generated one. |
 | [`VER101`](#ver101) | error | `UNSUPPORTED CONTRACT`, `METHOD NOT CHECKED`, `OVERRIDE OF A CONTRACTED METHOD` | Code or a contract the prover cannot model. |
 | [`VER102`](#ver102) | error | `PROOF FAILED` | Z3 found a counterexample. |
 | [`VER103`](#ver103) | error | `SOLVER COULD NOT DECIDE` | Z3 ran out of budget. |
@@ -128,7 +129,7 @@ This is the output of `verifiable-query check`. The parts are always the same:
 
 In `[VerifiableCandidate]` code, `VER001`–`VER006` are warnings. See [Adopting step by step](../guides/scope-and-adoption.md#adopting-step-by-step-verifiablecandidate).
 
-## Gatekeeper: `VER001`–`VER008`
+## Gatekeeper: `VER001`–`VER009`
 
 These rules keep verified code deterministic and visible to the prover. They do not need Z3.
 
@@ -248,6 +249,21 @@ Calls, constructors, `with`, property and indexer access, user operators and con
 
 **Fix:** route the call through `<Type>Port.<Method>`, or validate with `<Type>Gate.TryMarshal(...)`. A code fix rewrites direct port calls. See [Boundaries](../guides/inbound-ports.md#enforce-the-boundary-ver008).
 
+### VER009
+
+**The facts a proof assumes where a member starts are not checked at run time. Error.**
+
+With `<VerifiableRuntimeBoundaryChecks>true</VerifiableRuntimeBoundaryChecks>` the build checks, where each proved member starts, every fact of the cage entry contract its proof assumes about its receiver and parameters and about every part of them: non-null references, declared members of closed enums, non-default `[NonDefault]` arrays, `IsValid` of type aliases (a `default` one too) and the `[Invariant]` rules. The checks are a generated entry guard, which the member calls as its first statement: `VerifiableEntry.Withdraw(this, amount);`. A broken fact throws `PreconditionViolationException`, as a broken `Spec.Requires` does. It is reported when, with the property on:
+
+- a proved member that assumes such a fact does not start with its guard (an expression-bodied one needs a block body);
+- the type, or a type it is nested in, is not `partial`, so the generator cannot add the guard class to it;
+- a part the proof relies on cannot be reached by the guard (a type it cannot name, a field it cannot read, a framework collection it cannot enumerate, a primary-constructor parameter kept by the compiler);
+- a primary constructor relies on the facts in member initializers or base-constructor arguments: it has no body to start with a guard.
+
+In every build it is reported when a leading `VerifiableEntry.Name(...)` call is not the guard generated for its member, given the member's own receiver and parameters in order, or when a guard file is not exactly what the generator writes for the compilation that is proved (another generator wrote or changed it, or changed the types it checks): the prover takes a leading guard call for a check that changes nothing.
+
+**Fix:** make the type `partial` and add the call the message gives as the member's first statement. Without the property the calls are removed by the compiler and the guards compile to nothing. See [Run-time boundary checks](../guides/inbound-ports.md#runtime-boundary-checks).
+
 ## Proofs: `VER101`–`VER110`
 
 ### VER101
@@ -266,6 +282,7 @@ The prover could not turn a contract or some code into a formula. It refuses rat
 | A language feature or framework member with no model | See the guides for [what is supported](../README.md#guides), or move the code to a helper outside verification. |
 | Equality, `is null` or virtual calls on a value of a type parameter | See [Generics](../guides/generics.md). |
 | A read through a getter with preconditions, or an assignment through an accessor with a body | Put the check on a constructor or method. |
+| `INVARIANT OVER MUTABLE MEMORY`: an `[Invariant]` that reads the items of a `ReadOnlyMemory<T>`, `Memory<T>`, span, array or `ArraySegment<T>`, or hands one to code it cannot see (#323) | Store the items in an `ImmutableArray<T>` and state the invariant over that. Code outside the verified code can change the array under a view after the value is checked. Its `Length` and `IsEmpty` are fine. |
 | Code of another assembly that its metadata does not record as checked: a method, accessor, operator or constructor of a library that is not `[Verifiable]`, was built without the Verifiable analyzers (or with any check weakened: `VerifiableAllowWeakenedProofs`, `VerifiableAllowMissingZ3`, `VerifiableScope`, a Verifiable diagnostic lowered or switched off), or was built before #250; a record member the compiler wrote that calls such code; or the static initialization of such a type or of a base type of it | Make that code `[Verifiable]` and rebuild the library with this version, or move the use to code outside verification. See [Cross-assembly contracts](../guides/cross-assembly.md#code-the-library-checked). |
 
 **Severity.** Always an error (#250). Callers, in this assembly or another, are proved as if each call returns normally with a value of its declared type, and a method that was not checked has not earned that (`private static Square Down(object o) => (Square)o;` throws, `s is Square q ? q : null!` gives `null`). A call can be reached in ways no search of the source finds (the compiler calls an interpolated string handler's `AppendFormatted`, a query expression's `Select`, a collection builder), so whether anything calls the method does not matter. A method with no contracts whose code cannot be translated is reported as `METHOD NOT CHECKED`. Rewrite it with supported code, or mark it `[Unverifiable]` if it needs no proof: callers in verified code are then refused (`VER006`). Before #250 such a method was a warning when nothing in the project seemed to call it.
