@@ -273,11 +273,15 @@ internal sealed partial class CfgSsaLowerer
         {
             _typeParameterValuePremises.Add(premise);
         }
+
+        if (_entryAssumptionDepth > 0)
+        {
+            RecordEntryAssumption("NonNullReference", Location.None);
+        }
     }
 
     /// <summary>Whether <paramref name="parameter"/> is <c>[AllowNull]</c>: its value may be null whatever its type says.</summary>
-    private static bool AllowsNull(IParameterSymbol parameter) =>
-        parameter.GetAttributes().Any(a => a.AttributeClass is { Name: "AllowNullAttribute", ContainingNamespace: { Name: "CodeAnalysis", ContainingNamespace.Name: "Diagnostics" } });
+    private static bool AllowsNull(IParameterSymbol parameter) => CageEntryContract.AllowsNull(parameter);
 
     private string? NonNullGoalCore(SmtTypedTerm value, ITypeSymbol destination, Func<bool> mayGiveNull)
     {

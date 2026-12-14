@@ -65,8 +65,8 @@ internal static class RuleCatalog
             "Consume every [MustConsume] value exactly once on every path, or pass it to a method marked [ConsumesObligation].",
             null, null),
         ["VER008"] = new(
-            "Unverified code that calls verified preconditions directly or constructs [Invariant] records bypasses compile-time checks, so invalid external input can corrupt domain state.",
-            "Route external calls through a generated [InboundPort] wrapper (`*Port`) or validate payloads with `*Gate.TryMarshal(...)`.",
+            "A proved member is proved as if its inputs keep the cage entry contract (its preconditions, non-null references, valid aliased and [Invariant] values, closed enums, non-default arrays). Unproved code that may break it lets invalid input reach proved code.",
+            "Route external calls through a generated [InboundPort] wrapper (`*Port`) or validate payloads with `*Gate.TryMarshal(...)`, and pass values that certainly keep the contract.",
             null, null),
         ["VER101"] = new(
             "A contract the prover cannot translate would be silently ignored, so it is reported instead.",

@@ -126,11 +126,19 @@ A source generator cannot add code to a method body it did not write, or to the 
 </PropertyGroup>
 ```
 
+The prover assumes a fixed set of facts when a proved method starts: the cage entry contract. They are its `Spec.Requires`, non-null references, values that follow their `TypeAlias` or `Refined` rules, `[Invariant]` types that hold their invariant, closed enums that hold a declared member (with `VerifiableClosedEnums`), and `ImmutableArray` values that are not `default` (with `VerifiableNonDefaultImmutableArrays`). `VER008` checks that every caller that is not proved keeps that contract. Candidate, `[PureAxiom]` and `[Ghost]` code counts as not proved.
+
 It is then reported when unverified shell code:
 
 - calls an `[InboundPort]` method directly;
-- calls a `[Verifiable]` method guarded by `Spec.Requires` directly;
-- constructs or mutates an `[Invariant]` type outside the generated `*Gate` / `*Port` wrappers.
+- calls a member guarded by `Spec.Requires` directly, including generated members such as `ReadUnchecked`;
+- passes a value into a proved member that may break an entry fact, such as `null`, an enum value with no declared member, a `default` `ImmutableArray`, or a type alias or struct whose `default` breaks its rules and that was not just made by its constructor;
+- constructs or mutates an `[Invariant]` type outside the generated `*Gate` / `*Port` wrappers;
+- turns a proved member into a delegate or method group;
+- makes a `default` value, or an array of `default` values, of a type whose `default` breaks its rules;
+- declares a field or auto-property of such a type that is not set on every path.
+
+Every way of reaching a proved member counts: calls, constructors, `with`, property and indexer access, user operators and conversions, and calls the compiler inserts (`foreach`, `using`, deconstruction, patterns, interpolation).
 
 Fix: route the call through `<Type>Port.<Method>` or validate with `<Type>Gate.TryMarshal(...)`. A code fix ("Route call through `<Type>Port.<Method>`") rewrites direct `[InboundPort]` calls.
 

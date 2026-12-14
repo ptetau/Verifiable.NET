@@ -118,6 +118,19 @@ internal sealed partial class CfgSsaLowerer
 
     /// <summary>The kind of each assertion in <see cref="_assertions"/> (<c>CalleeEnsures</c>, <c>DecimalRounding</c>, ...), kept in step with it.</summary>
     private readonly List<string> _assertionKinds = new();
+
+    /// <summary>
+    /// While positive, the assertions made are facts assumed of a value the method did not compute (a parameter, the
+    /// receiver, a part of one, a precondition): each kind must be one the cage entry contract lists
+    /// (<see cref="CageEntryContract.AssumptionKinds"/>), which <c>VER008</c> enforces for callers that are not proved (#333).
+    /// </summary>
+    private int _entryAssumptionDepth;
+
+    /// <summary>The kinds of the entry assumptions made (<see cref="_entryAssumptionDepth"/>), for <c>CageEntryContractTests</c>.</summary>
+    private readonly HashSet<string> _entryAssumptionKinds = [with(StringComparer.Ordinal)];
+
+    /// <summary>The kinds of the facts this lowering assumed of values it did not compute: each one is in <see cref="CageEntryContract.AssumptionKinds"/>.</summary>
+    internal IReadOnlyCollection<string> EntryAssumptionKinds => _entryAssumptionKinds;
     private readonly List<ProofObligation> _obligations = new();
     private readonly List<NamedPremise> _premises = new();
     private readonly List<CalleeGuarantee> _calleeGuarantees = new();
@@ -421,6 +434,7 @@ internal sealed partial class CfgSsaLowerer
             AssumeNotNull(thisTerm, methodLoc);
             _entryThis = thisTerm;
             entryEnv.ThisOverride = thisTerm;
+            _entryAssumptionDepth++;
             if (_method.MethodKind == MethodKind.Constructor)
             {
                 // The object a constructor builds does not keep its type's rules yet: its fields hold defaults, then what
@@ -439,6 +453,8 @@ internal sealed partial class CfgSsaLowerer
             {
                 EmitTypeAssumptions(thisTerm, methodLoc);
             }
+
+            _entryAssumptionDepth--;
         }
 
         CheckTypeNotNullable(_method.ReturnType, 0);
@@ -453,6 +469,7 @@ internal sealed partial class CfgSsaLowerer
             entryEnv.Vars[p] = pTerm;
             _entryParamVars[p] = pTerm;
             var pLoc = p.Locations.FirstOrDefault() ?? methodLoc;
+            _entryAssumptionDepth++;
             EmitParameterAssumptions(p, pTerm, pLoc);
             AssumeStringReadInFits(pTerm, "true", pLoc);
             if (!_nonDefaultImmutableArrays &&
@@ -462,6 +479,8 @@ internal sealed partial class CfgSsaLowerer
             {
                 AddAssertion($"(not (seq_is_default_{pSeqId} {pTerm.Term}))", "NonDefault", $"[NonDefault] parameter '{p.Name}'", pLoc);
             }
+
+            _entryAssumptionDepth--;
         }
 
         _currentSpecs = ExtractMethodSpecs(_compilation, _method, rawOperationBlocks);
@@ -491,6 +510,7 @@ internal sealed partial class CfgSsaLowerer
 
         // Method Spec.Requires / Spec.RequiresWhen entry assumptions
         var unguardedRequires = new List<string>();
+        _entryAssumptionDepth++;
         foreach (var req in _currentSpecs.Requires)
         {
             try
@@ -513,6 +533,8 @@ internal sealed partial class CfgSsaLowerer
                 _errors.Add((req.DisplayText, req.Location, ex.Message));
             }
         }
+
+        _entryAssumptionDepth--;
 
         // Every unguarded precondition holds on every path: what they say of a decimal's places and size (#163).
         if (unguardedRequires.Count > 0)
@@ -5941,12 +5963,14 @@ internal sealed partial class CfgSsaLowerer
         // Cycle guard: bounded depth, so a self-referential element type cannot unfold forever.
         if (_typeWalkDepth >= MaxAssumptionDepth) return;
         _typeWalkDepth++;
+        _entryAssumptionDepth++;
         try
         {
             EmitOnDemandElementAssumptionsCore(guardCond, element, loc);
         }
         finally
         {
+            _entryAssumptionDepth--;
             _typeWalkDepth--;
         }
     }
@@ -6720,47 +6744,18 @@ internal sealed partial class CfgSsaLowerer
         return true;
     }
 
+    /// <summary>Whether <paramref name="type"/> is a closed enum of the cage entry contract (<see cref="CageEntryContract.ClosedEnumValues"/>), and its declared values.</summary>
     private bool IsClosedEnum(ITypeSymbol type, out INamedTypeSymbol? enumType, out IReadOnlyList<BigInteger> distinctValues)
     {
         enumType = null;
         distinctValues = Array.Empty<BigInteger>();
-        if (type is not INamedTypeSymbol nt || nt.TypeKind != TypeKind.Enum)
+        if (CageEntryContract.ClosedEnumValues(type, _closedEnums) is not { } values)
         {
             return false;
         }
 
-        // By name (#250): a match only gives up the closed set of values, which is stricter.
-        if (nt.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.FlagsAttribute"))
-        {
-            return false;
-        }
-
-        if (!_closedEnums && !VerifiableSymbolHelpers.HasAttribute(nt, VerifiableSymbolHelpers.VerifiableAttr))
-        {
-            return false;
-        }
-
-        var seen = new HashSet<BigInteger>();
-        var list = new List<BigInteger>();
-        foreach (var f in nt.GetMembers().OfType<IFieldSymbol>())
-        {
-            if (f.IsConst && f.HasConstantValue && f.ConstantValue is not null)
-            {
-                var bi = ConvertToBigInteger(f.ConstantValue);
-                if (seen.Add(bi))
-                {
-                    list.Add(bi);
-                }
-            }
-        }
-
-        if (list.Count == 0)
-        {
-            return false;
-        }
-
-        enumType = nt;
-        distinctValues = list;
+        enumType = (INamedTypeSymbol)type;
+        distinctValues = values;
         return true;
     }
 
@@ -6835,7 +6830,7 @@ internal sealed partial class CfgSsaLowerer
         }
     }
 
-    private static BigInteger ConvertToBigInteger(object value) => value switch
+    internal static BigInteger ConvertToBigInteger(object value) => value switch
     {
         sbyte v => new BigInteger(v),
         byte v => new BigInteger(v),
@@ -7150,6 +7145,11 @@ internal sealed partial class CfgSsaLowerer
         }
 
         _assertionKinds.Add(kind);
+        if (_entryAssumptionDepth > 0)
+        {
+            RecordEntryAssumption(kind, loc);
+        }
+
         if (!_trackProofPremises)
         {
             _assertions.Add($"(assert {smtFormula})");
@@ -7160,6 +7160,20 @@ internal sealed partial class CfgSsaLowerer
         var (filePath, line) = ExtractFileAndLine(loc);
         _premises.Add(new NamedPremise(id, kind, label, reason, filePath, line, smtFormula, clause));
         _assertions.Add($"(assert (! {smtFormula} :named {id}))");
+    }
+
+    /// <summary>
+    /// Records the kind of an entry assumption. One the cage entry contract does not list is refused (<c>VER101</c>): the
+    /// prover may assume of a value that comes in only what <c>VER008</c> enforces for callers that are not proved (#333).
+    /// </summary>
+    private void RecordEntryAssumption(string kind, Location loc)
+    {
+        _entryAssumptionKinds.Add(kind);
+        if (!CageEntryContract.AssumptionKinds.ContainsKey(kind))
+        {
+            _errors.Add((kind, loc,
+                $"The prover would assume a fact of kind '{kind}' of a value that comes into '{_method.Name}', and the cage entry contract (CageEntryContract.AssumptionKinds) does not list it, so VER008 would not enforce it for callers that are not proved. This is a bug in Verifiable.NET; please report it."));
+        }
     }
 
     private static (string? FilePath, int Line) ExtractFileAndLine(Location loc)
