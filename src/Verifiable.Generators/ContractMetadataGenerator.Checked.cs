@@ -98,9 +98,12 @@ public sealed partial class ContractMetadataGenerator
             // rely on through this entry: code the analyzers leave out is never recorded as Checked.
             foreach (var method in DeclaredMethods(model, tree, node, cancellationToken))
             {
+                // A template member the template does not vouch for (a ToString that may throw, #343) gets none.
                 if (method.ContainingType is { } type &&
                     string.Equals(type.GetDocumentationCommentId(), typeId, System.StringComparison.Ordinal) &&
                     IsGeneratedHere(method, type, tree) &&
+                    (!TypeRefHelper.TryGetConstrainedUnderlyingType(type, out var underlying, out _) ||
+                     GeneratedCodeExemptions.UntrustedTemplateMemberReason(method, underlying!) is null) &&
                     method.GetDocumentationCommentId() is { Length: > 0 } id)
                 {
                     generatedType = type;

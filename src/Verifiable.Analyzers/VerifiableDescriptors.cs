@@ -160,6 +160,21 @@ internal static class VerifiableDescriptors
         isEnabledByDefault: true);
 
     /// <summary>
+    /// <c>VER108</c> as <c>ContractMetadataAuthorAnalyzer</c> reports it (#348): a type the metadata generator wrote
+    /// <c>Equality</c>, <c>Copy</c>, <c>Deconstruct</c> or <c>Construct</c> entries for, with a part that may shape its state
+    /// (a field, an initializer, a constructor) which the generator did not see, because another source generator added it.
+    /// Other assemblies believe those entries; an error keeps such a build from passing as checked.
+    /// </summary>
+    public static readonly DiagnosticDescriptor TypeStatePartNotSeenByGenerator = new(
+        id: "VER108",
+        title: "Contract metadata is written by hand",
+        messageFormat: "{0} (#348)",
+        category: GatekeeperCategory,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        customTags: WellKnownDiagnosticTags.CompilationEnd);
+
+    /// <summary>
     /// <c>VER109</c> (#306), reported by <c>VerifiedBuildGenerator</c> in the library's own build whenever it writes a
     /// withheld <c>CheckedBuild</c> entry: callers refuse every member of this assembly (<c>VER101</c> at each use) and
     /// nothing in this build would otherwise say so. A warning, so no existing build breaks.

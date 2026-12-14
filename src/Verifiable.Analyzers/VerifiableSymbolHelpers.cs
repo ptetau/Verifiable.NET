@@ -414,6 +414,13 @@ internal static class VerifiableSymbolHelpers
             }
         }
 
+        // A template member the template does not vouch for (a ToString that may throw, #343) is not the generator's
+        // fixed template, wherever it is declared and whatever its assembly records.
+        if (TemplateMemberReason(member) is not null)
+        {
+            return false;
+        }
+
         if (!member.DeclaringSyntaxReferences.IsDefaultOrEmpty)
         {
             return member.DeclaringSyntaxReferences.All(r => IsConstrainedStructTemplateOutput(r.SyntaxTree)) &&
@@ -438,6 +445,15 @@ internal static class VerifiableSymbolHelpers
         return GeneratedExemption(method) is { Kind: Verifiable.Shared.GeneratedCodeExemptions.ExemptionKind.ConstrainedStructTemplate } ||
             !method.Locations.Any(l => l.IsInSource) && HasAttribute(method, PureAxiomAttr);
     }
+
+    /// <summary>
+    /// Why <paramref name="member"/> of a constrained struct, though the generator writes it, is not one its template
+    /// vouches for (<see cref="Verifiable.Shared.GeneratedCodeExemptions.UntrustedTemplateMemberReason"/>, #343), or null.
+    /// </summary>
+    internal static string? TemplateMemberReason(IMethodSymbol member) =>
+        member.ContainingType is { } type && ConstrainedUnderlyingType(type) is { } underlying
+            ? Verifiable.Shared.GeneratedCodeExemptions.UntrustedTemplateMemberReason(member, underlying)
+            : null;
 
     private static readonly ConditionalWeakTable<INamedTypeSymbol, StrongBox<string?>> TemplateUserCodeReasons = new();
 

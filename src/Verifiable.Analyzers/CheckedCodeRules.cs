@@ -53,8 +53,12 @@ internal static class CheckedCodeRules
     /// code of the project: no initializer of the project's part, an underlying type the template is built for, an
     /// <c>IsValid</c> that is proved and not a <c>[PureAxiom]</c>, and no part another generator added; format 3 was
     /// written by builds that recorded such members as the generator's).
+    /// 5: #343, #348 (a constrained struct's <c>ToString(format)</c> and <c>ToString(format, provider)</c>, and its
+    /// <c>ToString()</c> unless the underlying one is modelled as total, carry no <see cref="GeneratedKind"/> entry; a type with
+    /// <c>Equality</c>, <c>Copy</c>, <c>Deconstruct</c> or <c>Construct</c> entries and a part that may shape its state which
+    /// the generator did not see fails its build with <c>VER108</c>; format 4 was written by builds that recorded both).
     /// </summary>
-    internal const string CheckedBuildFormat = "4";
+    internal const string CheckedBuildFormat = "5";
 
     /// <summary>
     /// The prefix of the value of the <see cref="CheckedBuildKind"/> entry <c>VerifiedBuildGenerator</c> writes when it

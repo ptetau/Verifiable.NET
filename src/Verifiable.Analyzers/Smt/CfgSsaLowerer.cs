@@ -2762,6 +2762,18 @@ internal sealed partial class CfgSsaLowerer
                 throw new ContractLoweringException(
                     $"Equality on '{refType.Name}' cannot be modeled: {StructuralModel.ByReferenceReason(refType)}.");
             }
+            if (IsConstrainedFloatingOperand(left) || IsConstrainedFloatingOperand(right))
+            {
+                // A constrained struct's == is the compiler's record ==, which calls its Equals: it compares Value with
+                // EqualityComparer<double>.Default, so NaN equals NaN (#348). It is not the underlying IEEE ==.
+                if (!SymbolEqualityComparer.Default.Equals(left.Type, right.Type))
+                {
+                    throw new ContractLoweringException(
+                        $"Equality of '{left.Type.ToDisplayString()}' and '{right.Type.ToDisplayString()}' cannot be modeled: a constrained struct over a floating-point type is compared by its record ==, which needs both sides of its type.");
+                }
+
+                return LowerStructuralEquality(kind, left, right);
+            }
             if (IsFloatOperand(left) || IsFloatOperand(right))
             {
                 // `==` on double and float is IEEE equality: NaN equals nothing, -0.0 equals 0.0 (#127).

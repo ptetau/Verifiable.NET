@@ -28,6 +28,13 @@ public sealed partial class ContractMetadataGenerator
     internal const string CopyKind = "Copy";
     internal const string DeconstructKind = "Deconstruct";
 
+    /// <summary>
+    /// Not an entry: the line <see cref="Format"/> writes as a comment, saying how many declarations of a type that may
+    /// shape its state the generator saw when it wrote the type's construction entries (#348,
+    /// <see cref="GeneratedCodeExemptions.StatePartsLine"/>). The analyzer, which sees every part, reports a type with more (VER108).
+    /// </summary>
+    internal const string StatePartsKind = "StateParts";
+
     /// <summary>The expression of an <c>Equality</c> or <c>Copy</c> entry; the members are in <c>Field</c>.</summary>
     internal const string MarkerExpression = "true";
 
@@ -46,7 +53,8 @@ public sealed partial class ContractMetadataGenerator
         SemanticModel model,
         TypeDeclarationSyntax td,
         INamedTypeSymbol type,
-        bool allowInternal)
+        bool allowInternal,
+        SyntaxTree? generatedTree = null)
     {
         var compilation = model.Compilation;
         if (type.TypeKind is not (TypeKind.Class or TypeKind.Struct) ||
@@ -127,6 +135,14 @@ public sealed partial class ContractMetadataGenerator
             {
                 builder.Add(new ExportedEntry(typeId, CopyKind, MarkerExpression, null, 0, TrueTree(), null, fields));
             }
+        }
+
+        // The entries describe the type as this generator sees it: the project's source, never another generator's output,
+        // which may add a field, an initializer or a constructor (#348). The analyzer checks the count against every part.
+        if (builder.Count > 0)
+        {
+            var seen = type.DeclaringSyntaxReferences.Count(r => r.SyntaxTree != generatedTree && GeneratedCodeExemptions.MayShapeState(r.GetSyntax()));
+            builder.Add(new ExportedEntry(typeId, StatePartsKind, seen.ToString(System.Globalization.CultureInfo.InvariantCulture), null, 0, string.Empty));
         }
 
         return builder.ToImmutable();

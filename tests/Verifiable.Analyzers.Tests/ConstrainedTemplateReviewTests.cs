@@ -27,7 +27,7 @@ namespace Verifiable.Analyzers.Tests;
 /// <item>#343.3: type markers (<c>Equality</c>, <c>Copy</c>, <c>Deconstruct</c>) need a checked build, and two that disagree count as none.</item>
 /// </list>
 /// </summary>
-public class ConstrainedTemplateReviewTests
+public partial class ConstrainedTemplateReviewTests
 {
     private static DiagnosticAnalyzer[] Analyzers() =>
         [new ContractMetadataAuthorAnalyzer(), new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer()];

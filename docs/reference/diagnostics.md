@@ -96,7 +96,7 @@ This is the output of `verifiable-query check`. The parts are always the same:
 | [`VER105`](#ver105) | error | `CONTRADICTORY PREMISES` | Assumptions that can never hold. |
 | [`VER106`](#ver106) | warning | `VACUITY CHECK UNDECIDED` | Could not tell whether the assumptions can hold. |
 | [`VER107`](#ver107) | error | `PROOF CHECK WEAKENED` | A setting suppresses or lowers a check. |
-| [`VER108`](#ver108) | error | Contract metadata is written by hand | A `[VerifiableContractMetadata]`, or a file at a generator's output path, in source; a constrained struct with a part another generator added. |
+| [`VER108`](#ver108) | error | Contract metadata is written by hand | A `[VerifiableContractMetadata]`, or a file at a generator's output path, in source; a constrained struct, or a type recorded by its state, with a part another generator added. |
 | [`VER109`](#ver109) | warning | This build is not recorded as checked | The build withheld its `CheckedBuild` entry, so projects that use it get `VER101`. |
 | [`VER112`](#ver112) | error | Migration cannot be proved total | A `[Migration]` has the wrong shape. |
 | [`VER113`](#ver113) | error | Migration drops a field without naming it | An old field is neither read nor in `Drops`. |
@@ -374,9 +374,11 @@ Other assemblies believe a library's `[VerifiableContractMetadata]` entries: its
 
 It is also reported for an assembly built under the name `Verifiable.Contracts`. The analyzers give the contracts library's `Spec`, `Result`, `Unit` and attributes their meaning by that assembly's name, so that assembly's own types would pass for them. Its build writes a withheld `CheckedBuild` entry too.
 
-It is also reported for a `[TypeAlias]` or `[Refined]` struct with a part that another source generator added (#339). The Verifiable generator that completes the struct sees only the project's source. It decides from that source whether its generated members run any code but their own, and it records them for other assemblies. A part it did not see could add a field or an initializer that runs inside those members.
+It is also reported for a `[TypeAlias]` or `[Refined]` struct with a part that another source generator added (#339). The Verifiable generator that completes the struct sees only the project's source. It decides from that source whether its generated members run any code but their own, and it records them for other assemblies. A part it did not see could add a field or an initializer that runs inside those members. An alias nested in another alias is not reported: the inner alias's generated file declares the outer one only as a wrapper around it (#348).
 
-**Fix:** remove the attribute, move or rename the file, or rename the assembly. The generators write the entries from the code's own contracts. For a constrained struct, declare all of it in the project's own source, or stop the other generator from adding to it.
+It is also reported for any type the generator records for other assemblies by its state (`Equality`, `Copy`, `Deconstruct` or `Construct` entries: which fields `Equals` compares, how `with` copies, how it deconstructs, what each constructor stores) when another source generator added a part to it that may change that state (#348): an instance field, property or event, a constructor or operator, an `Equals`, `GetHashCode`, `Deconstruct` or `PrintMembers`, an explicit interface member, attributes, a base list or a parameter list. A part with only other methods, static fields and properties and nested types (what `[GeneratedRegex]` or `[LoggerMessage]` add) is not reported.
+
+**Fix:** remove the attribute, move or rename the file, or rename the assembly. The generators write the entries from the code's own contracts. For a constrained struct, or a type with a part another generator adds, declare all of its state in the project's own source, or stop the other generator from adding to it.
 
 ### VER109
 

@@ -413,7 +413,8 @@ internal sealed partial class CfgSsaLowerer
         var shown = method.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat);
         if (VerifiableSymbolHelpers.GeneratedExemption(method) is { Kind: GeneratedCodeExemptions.ExemptionKind.ConstrainedStructTemplate })
         {
-            var why = VerifiableSymbolHelpers.ConstrainedTemplateUserCodeReason(type) ?? "it is not the generator's fixed template";
+            var why = VerifiableSymbolHelpers.ConstrainedTemplateUserCodeReason(type) ??
+                (VerifiableSymbolHelpers.TemplateMemberReason(method) is { } memberReason ? memberReason + " (#343)" : "it is not the generator's fixed template");
             return $"'{shown}' is code the generator writes for '{type.Name}', which is not proved, and it is not the fixed template the " +
                 $"prover models by its meaning: {why} (#332). Move that code out of '{type.Name}', or wrap the value in a type of your own.";
         }

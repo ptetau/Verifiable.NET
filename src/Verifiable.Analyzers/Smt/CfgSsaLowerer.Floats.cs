@@ -41,6 +41,10 @@ internal sealed partial class CfgSsaLowerer
     private bool IsFloatOperand(SmtTypedTerm term) =>
         SmtFloat.IsFloatSort(_types.GetSort(_translator.UnwrapRefinedIfApplicable(term).Type));
 
+    /// <summary>Whether <paramref name="term"/> is a value of a constrained struct (<c>[TypeAlias]</c>, <c>[Refined]</c>) over <see langword="double"/>, <see langword="float"/> or <c>Half</c>.</summary>
+    private static bool IsConstrainedFloatingOperand(SmtTypedTerm term) =>
+        SmtTypeSystem.TryGetConstrainedUnderlying(term.Type, out var underlying) && SmtFloat.IsFloatingPointType(underlying!);
+
     private void DeclareOnce(string declaration)
     {
         if (!_decls.Contains(declaration))

@@ -182,6 +182,12 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
         sb.AppendLine("#nullable enable");
         foreach (var entry in all)
         {
+            if (entry.Kind == StatePartsKind)
+            {
+                sb.AppendLine(GeneratedCodeExemptions.StatePartsLine(entry.MemberId, int.Parse(entry.Expression, System.Globalization.CultureInfo.InvariantCulture)));
+                continue;
+            }
+
             sb.Append("[assembly: global::Verifiable.Contracts.VerifiableContractMetadata(")
                 .Append(TypeRefHelper.EscapeStringLiteral(entry.MemberId))
                 .Append(", ")
@@ -368,7 +374,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
     private static ExportedEntry WithArithmeticMode(Compilation compilation, ExportedEntry entry)
     {
         // A marker entry (a model's shape, or which members the build checked) holds no arithmetic.
-        if (entry.Kind is "Equality" or "Copy" or "Deconstruct" || IsCheckedCodeKind(entry.Kind))
+        if (entry.Kind is "Equality" or "Copy" or "Deconstruct" or StatePartsKind || IsCheckedCodeKind(entry.Kind))
         {
             return entry;
         }
@@ -429,7 +435,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
             }
 
             var rules = ExtractTypeRuleEntries(model, td, type, allowInternal);
-            var construction = ExtractConstructionEntries(model, td, type, allowInternal);
+            var construction = ExtractConstructionEntries(model, td, type, allowInternal, checkedOnlyIn);
             var checkedEntries = CheckedEntries(type, allowInternal, checkedOnlyIn);
             return construction.IsDefaultOrEmpty && checkedEntries.IsEmpty
                 ? rules
