@@ -17,7 +17,6 @@ namespace Verifiable.Analyzers.Tests;
 /// #358. Another source generator can add an assembly-level suppression of <c>VER102</c> (or a pragma) to the build, and
 /// <c>VerifiedBuildGenerator</c>, which cannot see generators' output, would still write a positive <c>CheckedBuild</c>
 /// entry. <c>VER110</c> is reported by the analyzers, which see the whole compilation, as an error that no setting, pragma or suppressor can hide (an <c>[assembly: SuppressMessage]</c> that names <c>VER110</c> itself still can: Roslyn applies it to any diagnostic; that is deliberate and out of scope, docs/trusted-core.md), so the build fails and nothing is exported as checked.
-/// pragma, attribute or suppressor can hide, so the build fails and nothing is exported as checked.
 /// </summary>
 public class SuppressedDiagnosticTests
 {
@@ -31,15 +30,9 @@ public class SuppressedDiagnosticTests
         }
         """;
 
-    private const string Suppress = """
-        [assembly: System.Diagnostics.CodeAnalysis.SuppressMessage("V", "VER102")]
+    private const string Suppress = "[assembly: System.Diagnostics.CodeAnalysis.SuppressMessage(\"V\", \"VER102\")]\n";
 
-        """;
-
-    private const string SuppressVer107 = """
-        [assembly: System.Diagnostics.CodeAnalysis.SuppressMessage("V", "VER107")]
-
-        """;
+    private const string SuppressVer107 = "[assembly: System.Diagnostics.CodeAnalysis.SuppressMessage(\"V\", \"VER107\")]\n";
 
     private static async Task<ImmutableArray<Diagnostic>> Run(
         string? generated = null,
@@ -65,8 +58,8 @@ public class SuppressedDiagnosticTests
         var compilation = CSharpCompilation.Create(
             "SuppressedLib",
             extraSource is { } extra
-                ? [CSharpSyntaxTree.ParseText(source, parse, path: "Lib.cs"), CSharpSyntaxTree.ParseText(extra.Text, parse, path: extra.Path)]
-                : [CSharpSyntaxTree.ParseText(source, parse, path: "Lib.cs")],
+                ? new[] { CSharpSyntaxTree.ParseText(source, parse, path: "Lib.cs"), CSharpSyntaxTree.ParseText(extra.Text, parse, path: extra.Path) }
+                : new[] { CSharpSyntaxTree.ParseText(source, parse, path: "Lib.cs") },
             AnalyzerTestHarness.CollectDefaultReferences(extraReferences: null),
             options);
         var generators = AnalyzerTestHarness.CreateLibraryGenerators();
@@ -208,14 +201,22 @@ public class SuppressedDiagnosticTests
         Assert.Equal(DiagnosticSeverity.Error, Ver110(diagnostics).Severity);
     }
 
-    private sealed class AddsSource(string text) : IIncrementalGenerator
+    private sealed class AddsSource : IIncrementalGenerator
     {
+        private readonly string text;
+
+        public AddsSource(string text) => this.text = text;
+
         public void Initialize(IncrementalGeneratorInitializationContext context) =>
             context.RegisterPostInitializationOutput(c => c.AddSource("Other.g.cs", SourceText.From(text, System.Text.Encoding.UTF8)));
     }
 
-    private sealed class FixedTreeOptions(ReportDiagnostic level) : SyntaxTreeOptionsProvider
+    private sealed class FixedTreeOptions : SyntaxTreeOptionsProvider
     {
+        private readonly ReportDiagnostic level;
+
+        public FixedTreeOptions(ReportDiagnostic level) => this.level = level;
+
         public override GeneratedKind IsGenerated(SyntaxTree tree, CancellationToken cancellationToken) => GeneratedKind.Unknown;
 
         public override bool TryGetDiagnosticValue(SyntaxTree tree, string diagnosticId, CancellationToken cancellationToken, out ReportDiagnostic severity)
