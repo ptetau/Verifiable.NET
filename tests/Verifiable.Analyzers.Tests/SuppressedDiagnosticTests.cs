@@ -31,7 +31,15 @@ public class SuppressedDiagnosticTests
         }
         """;
 
-    private const string Suppress = "[assembly: System.Diagnostics.CodeAnalysis.SuppressMessage(\"V\", \"VER102\")]\n";
+    private const string Suppress = """
+        [assembly: System.Diagnostics.CodeAnalysis.SuppressMessage("V", "VER102")]
+
+        """;
+
+    private const string SuppressVer107 = """
+        [assembly: System.Diagnostics.CodeAnalysis.SuppressMessage("V", "VER107")]
+
+        """;
 
     private static async Task<ImmutableArray<Diagnostic>> Run(
         string? generated = null,
@@ -114,7 +122,7 @@ public class SuppressedDiagnosticTests
 
     [Fact]
     public async Task GeneratorAddsAssemblySuppressMessage_AlsoSuppressingVer107_IsStillReported() =>
-        Ver110(await Run(generated: Suppress + "[assembly: System.Diagnostics.CodeAnalysis.SuppressMessage(\"V\", \"VER107\")]\n"));
+        Ver110(await Run(generated: Suppress + SuppressVer107));
 
     [Fact]
     public async Task GeneratorAddsPragma_IsReported() =>
@@ -127,7 +135,7 @@ public class SuppressedDiagnosticTests
     [Fact]
     public async Task SourceSuppressMessageOnType_IsReported()
     {
-        var source = Library.Replace("[Verifiable] public static class Lib", "[Verifiable, System.Diagnostics.CodeAnalysis.SuppressMessage(\"V\", \"VER102\")] public static class Lib", StringComparison.Ordinal);
+        var source = Library.Replace("[Verifiable] public static class Lib", """[Verifiable, System.Diagnostics.CodeAnalysis.SuppressMessage("V", "VER102")] public static class Lib""", StringComparison.Ordinal);
         Ver110(await Run(source: source));
     }
 
@@ -229,7 +237,7 @@ public class SuppressedDiagnosticTests
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         using var stream = new System.IO.MemoryStream();
         var emitted = compilation.Emit(stream);
-        Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics));
+        Assert.True(emitted.Success, string.Join('\n', emitted.Diagnostics));
         stream.Position = 0;
         var assembly = System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromStream(stream);
         return assembly.GetType("HideVer")!;
