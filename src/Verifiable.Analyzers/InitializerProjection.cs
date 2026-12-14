@@ -386,7 +386,7 @@ internal static class InitializerProjection
                     return false;
                 }
 
-                if (cd.Body is { Statements.Count: 0 })
+                if (Verifiable.Shared.LeadingContractBlock.IsEmptyAfterEntryGuard(cd.Body))
                 {
                     return true;
                 }

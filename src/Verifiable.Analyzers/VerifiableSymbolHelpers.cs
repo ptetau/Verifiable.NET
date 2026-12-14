@@ -590,6 +590,62 @@ internal static class VerifiableSymbolHelpers
             StampChecks.GetValue(tree, t => new StrongBox<bool>(GeneratorOutputMarker.HasValidStamp(t.GetText().ToString()))).Value;
     }
 
+    /// <summary>
+    /// Whether <paramref name="tree"/> has the path and the valid marker of a file <c>EntryGuardGenerator</c> (in the analyzers'
+    /// assembly, or its bootstrap copy) adds, the entry guards of one type (#323):
+    /// <c>&lt;base&gt;/Verifiable.Analyzers/Verifiable.Analyzers.EntryGuardGenerator/&lt;type&gt;.EntryGuard.g.cs</c>. That a file
+    /// claims this is not enough to trust it: <c>EntryGuardAnalyzer</c> fails the build (<c>VER009</c>) unless its text is
+    /// exactly what the generator writes for the compilation.
+    /// </summary>
+    internal static bool IsEntryGuardOutput(SyntaxTree? tree)
+    {
+        if (tree is null)
+        {
+            return false;
+        }
+
+        var parts = tree.FilePath.Split('/', '\\');
+        if (parts.Length < 3 ||
+            !parts[parts.Length - 1].EndsWith(EntryGuardEmitter.HintSuffix, StringComparison.Ordinal) ||
+            !string.Equals(parts[parts.Length - 2], "Verifiable.Analyzers." + nameof(EntryGuardGenerator), StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return parts[parts.Length - 3] is "Verifiable.Analyzers" or "Verifiable.Analyzers.Bootstrap" &&
+            StampChecks.GetValue(tree, t => new StrongBox<bool>(GeneratorOutputMarker.HasValidStamp(t.GetText().ToString()))).Value;
+    }
+
+    /// <summary>Whether <paramref name="symbol"/> (or the member a lambda in it belongs to) is declared only in entry guard files (<see cref="IsEntryGuardOutput"/>).</summary>
+    internal static bool IsEntryGuardCode(ISymbol? symbol)
+    {
+        for (var cur = symbol; cur is not null and not INamespaceSymbol; cur = cur.ContainingSymbol)
+        {
+            if (cur is INamedTypeSymbol { Name: EntryGuardEmitter.ClassName } type)
+            {
+                return type.Locations.Length > 0 && type.Locations.All(l => l.IsInSource && IsEntryGuardOutput(l.SourceTree));
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="invocation"/> is the one call of entry guard code the prover and the obligation walk skip (#323):
+    /// the first statement of a member's block body, given nothing but the member's receiver and parameters as they are, so
+    /// skipping it skips no effect (<c>VER009</c> holds it to the guard generated for that member). A guard call anywhere else,
+    /// or with any other argument, is not skipped: it is refused (<c>VER009</c>, and the prover).
+    /// </summary>
+    internal static bool IsLeadingEntryGuardCall(IInvocationOperation invocation) =>
+        IsEntryGuardCode(invocation.TargetMethod) &&
+        invocation.Syntax is InvocationExpressionSyntax syntax &&
+        LeadingContractBlock.IsMemberLeadingEntryGuard(syntax) &&
+        invocation.Arguments.All(IsPlainEntryArgument);
+
+    private static bool IsPlainEntryArgument(IArgumentOperation argument) =>
+        argument.ArgumentKind == ArgumentKind.Explicit &&
+        argument.Value is IParameterReferenceOperation or IInstanceReferenceOperation;
+
     /// <summary>Whether <paramref name="symbol"/> is declared in a file the Verifiable generators added (see <see cref="IsVerifiableGeneratorOutput"/>).</summary>
     public static bool IsGeneratedByVerifiableGenerators(ISymbol symbol)
     {

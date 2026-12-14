@@ -76,7 +76,8 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
     /// </summary>
     internal static bool IsUncheckedCaller(ISymbol? owner)
     {
-        if (owner is null || VerifiableSymbolHelpers.IsExemptGeneratedCode(owner))
+        // An entry guard (#323) reads the values its member is given, to check them: it is the check, not a crossing.
+        if (owner is null || VerifiableSymbolHelpers.IsExemptGeneratedCode(owner) || VerifiableSymbolHelpers.IsEntryGuardCode(owner))
         {
             return false;
         }

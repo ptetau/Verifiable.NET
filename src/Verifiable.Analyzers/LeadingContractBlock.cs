@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
@@ -31,7 +32,9 @@ internal enum ContractPlacement
 /// The leading contract block of a method, constructor, operator or accessor: its top-level statements before
 /// the first statement that is not a <c>Spec.*</c> call. A <c>Spec.Requires</c> / <c>Spec.RequiresWhen</c> is a
 /// precondition only if it is in this block. <c>Spec.Ensures</c> and <c>Spec.Requires</c> may come in any order
-/// inside it. An expression-bodied member whose body is one <c>Spec.*</c> call counts as a block of one.
+/// inside it. An expression-bodied member whose body is one <c>Spec.*</c> call counts as a block of one. The member's
+/// entry guard (<c>VerifiableEntry.Member(...)</c>, #323), when it is the first statement, is not part of the block and does
+/// not end it: it checks the facts the proof assumes before the preconditions are checked.
 /// </summary>
 /// <remarks>
 /// This one file is compiled into both Verifiable.Analyzers and Verifiable.Generators, so the prover, the
@@ -55,7 +58,7 @@ internal static class LeadingContractBlock
 
         if (body is not null)
         {
-            foreach (var stmt in body.Statements)
+            foreach (var stmt in StatementsAfterEntryGuard(body))
             {
                 if (!IsSpecStatement(stmt, isSpecCall, out var call))
                 {
@@ -141,7 +144,7 @@ internal static class LeadingContractBlock
             return ContractPlacement.Nested;
         }
 
-        foreach (var stmt in body.Statements)
+        foreach (var stmt in StatementsAfterEntryGuard(body))
         {
             if (stmt == topLevel)
             {
@@ -157,6 +160,50 @@ internal static class LeadingContractBlock
 
         return ContractPlacement.Leading;
     }
+
+    /// <summary>The name of the class that holds a type's entry guards (#323).</summary>
+    public const string EntryGuardClass = "VerifiableEntry";
+
+    /// <summary>
+    /// Whether <paramref name="invocation"/> has the shape of an entry guard call, <c>VerifiableEntry.Name(...)</c> (#323).
+    /// The shape only: the analyzers check that it binds to the guard generated for its member.
+    /// </summary>
+    public static bool IsEntryGuardCallShape(InvocationExpressionSyntax invocation) =>
+        invocation.Expression is MemberAccessExpressionSyntax { Expression: IdentifierNameSyntax { Identifier.ValueText: EntryGuardClass } };
+
+    /// <summary>Whether <paramref name="statement"/> is a call shaped like an entry guard call, as a statement of its own.</summary>
+    public static bool IsEntryGuardStatement(StatementSyntax statement) =>
+        statement is ExpressionStatementSyntax { Expression: InvocationExpressionSyntax invocation } && IsEntryGuardCallShape(invocation);
+
+    /// <summary>The entry guard call that is the first statement of <paramref name="body"/>, or null.</summary>
+    public static ExpressionStatementSyntax? LeadingEntryGuard(BlockSyntax body) =>
+        body.Statements.Count > 0 && IsEntryGuardStatement(body.Statements[0]) ? (ExpressionStatementSyntax)body.Statements[0] : null;
+
+    /// <summary>
+    /// Whether <paramref name="invocation"/> is the leading entry guard call of a member: the first statement of the block body
+    /// of a method, constructor, operator or accessor (not of a local function or a lambda). The shape and place only.
+    /// </summary>
+    public static bool IsMemberLeadingEntryGuard(InvocationExpressionSyntax invocation) =>
+        invocation.Parent is ExpressionStatementSyntax statement &&
+        statement.Parent is BlockSyntax { Parent: BaseMethodDeclarationSyntax or AccessorDeclarationSyntax } block &&
+        LeadingEntryGuard(block) == statement;
+
+    /// <summary>The statements of <paramref name="body"/> after its leading entry guard call, if it has one: all of them otherwise.</summary>
+    public static IEnumerable<StatementSyntax> StatementsAfterEntryGuard(BlockSyntax body)
+    {
+        for (var i = LeadingEntryGuard(body) is null ? 0 : 1; i < body.Statements.Count; i++)
+        {
+            yield return body.Statements[i];
+        }
+    }
+
+    /// <summary>The statements of <paramref name="body"/> after its leading entry guard call, or null when there is no body.</summary>
+    public static List<StatementSyntax>? StatementsAfterEntryGuardOrNull(BlockSyntax? body) =>
+        body is null ? null : StatementsAfterEntryGuard(body).ToList();
+
+    /// <summary>Whether <paramref name="body"/> is a block with no statement but its leading entry guard call, if it has one.</summary>
+    public static bool IsEmptyAfterEntryGuard(BlockSyntax? body) =>
+        body is not null && body.Statements.Count == (LeadingEntryGuard(body) is null ? 0 : 1);
 
     private static bool IsSpecStatement(
         StatementSyntax stmt,

@@ -3,8 +3,10 @@ using System;
 namespace Verifiable.Contracts;
 
 /// <summary>
-/// Thrown at run time when a <see cref="Spec.Requires"/> or <see cref="Spec.RequiresWhen"/> precondition does not hold,
-/// in a build with <c>&lt;VerifiableRuntimeBoundaryChecks&gt;true&lt;/VerifiableRuntimeBoundaryChecks&gt;</c>.
+/// Thrown at run time when a <see cref="Spec.Requires"/> or <see cref="Spec.RequiresWhen"/> precondition does not hold, or
+/// when a fact a proved member assumes where it starts does not (a parameter that is null, a <c>[TypeAlias]</c> value that
+/// breaks its <c>IsValid</c>, ...: its generated entry guard checks them, <see cref="EntryCheck"/>), in a build with
+/// <c>&lt;VerifiableRuntimeBoundaryChecks&gt;true&lt;/VerifiableRuntimeBoundaryChecks&gt;</c>.
 /// </summary>
 /// <remarks>
 /// Verified callers are proved to meet every precondition, so this is thrown only when code that is not verified (the
@@ -18,6 +20,17 @@ public sealed class PreconditionViolationException : ArgumentException
     /// <param name="clause">The precondition's spec clause ID, if any.</param>
     public PreconditionViolationException(string? because, string? clause)
         : base(Describe(because, clause))
+    {
+        Because = because;
+        Clause = clause;
+    }
+
+    /// <summary>Creates the exception for a precondition whose check threw <paramref name="innerException"/>.</summary>
+    /// <param name="because">The precondition's <c>because</c> text, if any.</param>
+    /// <param name="clause">The precondition's spec clause ID, if any.</param>
+    /// <param name="innerException">What the check threw.</param>
+    public PreconditionViolationException(string? because, string? clause, Exception? innerException)
+        : base(Describe(because, clause), innerException)
     {
         Because = because;
         Clause = clause;

@@ -53,7 +53,7 @@ Every contract call takes an optional `because` string and an optional `clause` 
 
 The helpers that return a value (`Spec.Implies`, `Spec.ForAll`, `Spec.Exists`, `Spec.Sum`, `Spec.Result<T>()`) are ordinary methods. Inside a contract they are removed with it. Called from ordinary code they run. `Spec.Hole` always throws.
 
-To keep preconditions as run-time checks for unverified callers, see [Runtime boundary checks](inbound-ports.md#runtime-boundary-checks).
+To keep preconditions as run-time checks for unverified callers, see [Runtime boundary checks](inbound-ports.md#runtime-boundary-checks). With them on, a proved member starts with its generated entry guard, `VerifiableEntry.Member(this, a, b);`, which checks the other facts its proof assumes where it starts. The guard call comes before the leading contract block and is not part of it: the `Spec.*` calls after it still count as the member's contracts.
 
 ## Where contracts go
 

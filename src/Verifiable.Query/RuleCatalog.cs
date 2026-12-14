@@ -68,6 +68,10 @@ internal static class RuleCatalog
             "A proved member is proved as if its inputs keep the cage entry contract (its preconditions, non-null references, valid aliased and [Invariant] values, closed enums, non-default arrays). Unproved code that may break it lets invalid input reach proved code.",
             "Route external calls through a generated [InboundPort] wrapper (`*Port`) or validate payloads with `*Gate.TryMarshal(...)`, and pass values that certainly keep the contract.",
             null, null),
+        ["VER009"] = new(
+            "With VerifiableRuntimeBoundaryChecks, the build promises that the facts a proof assumes where a proved member starts (non-null references, declared enum members, non-default [NonDefault] arrays, valid aliased values and [Invariant] rules, of every part) are checked there at run time, by the member's generated entry guard. A member without its guard, or with a call that is not the generated guard, would run on facts nobody checked.",
+            "Make the type partial and start the member with the call the message gives (`VerifiableEntry.Member(this, a, b);`); give an expression-bodied member a block body. The guard is generated, and its calls are removed from builds without the property.",
+            Bad: null, Good: null),
         ["VER101"] = new(
             "A contract the prover cannot translate would be silently ignored, so it is reported instead.",
             "Rewrite the contract with supported pure expressions, move a misplaced Spec.Requires to the top of the method, or split it into helpers.",

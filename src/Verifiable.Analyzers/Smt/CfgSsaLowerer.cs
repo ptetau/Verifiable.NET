@@ -2019,9 +2019,32 @@ internal sealed partial class CfgSsaLowerer
         _currentSpecs.AnnotationCalls.Count != 0 &&
         op.Syntax.AncestorsAndSelf().Any(_currentSpecs.AnnotationCalls.Contains);
 
+    // A member's leading entry guard call (#323) checks at run time the facts this proof assumes where it starts, and
+    // changes nothing: it is skipped. Any other call of guard code is refused: its arguments run only in a build with the
+    // run-time checks, so no one model of it holds in every build.
+    private static bool IsLeadingEntryGuardCall(IOperation op)
+    {
+        var call = op is IExpressionStatementOperation { Operation: IInvocationOperation inner } ? inner : op as IInvocationOperation;
+        if (call is null || !VerifiableSymbolHelpers.IsEntryGuardCode(call.TargetMethod))
+        {
+            return false;
+        }
+
+        if (VerifiableSymbolHelpers.IsLeadingEntryGuardCall(call))
+        {
+            return true;
+        }
+
+        throw new ContractLoweringException(
+            $"'{call.Syntax}' calls an entry guard, which may only be called as the first statement of the member it was generated for, given that member's receiver and parameters: its arguments run only in a build with VerifiableRuntimeBoundaryChecks.");
+    }
+
+    // An operation that is not executed as a body statement: an annotation fragment or the leading entry guard call.
+    private bool IsNotLowered(IOperation op) => IsAnnotationFragment(op) || IsLeadingEntryGuardCall(op);
+
     private void LowerOperation(IOperation op, string gamma, BlockEnv env)
     {
-        if (IsAnnotationFragment(op)) return;
+        if (IsNotLowered(op)) return;
 
         switch (op)
         {

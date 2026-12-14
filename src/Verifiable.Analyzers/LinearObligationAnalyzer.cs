@@ -2031,6 +2031,13 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
 
         private void WalkInvocation(IInvocationOperation inv)
         {
+            // A member's leading entry guard call (#323) is given only the member's receiver and parameters, and only reads
+            // them: a token passed to it stays with the caller. Any other guard call is walked as a call (and is VER009).
+            if (VerifiableSymbolHelpers.IsLeadingEntryGuardCall(inv))
+            {
+                return;
+            }
+
             CheckTemporary(inv);
 
             var target = inv.TargetMethod;
@@ -2039,14 +2046,7 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
             if (inv.Instance is not null)
             {
                 var instance = UnwrapConversion(inv.Instance);
-                var instanceSinks = consumesArgs;
-                if (!instanceSinks && IsToken(instance.Type) && target.ContainingType.TypeKind == TypeKind.Interface)
-                {
-                    // `using` calls `IDisposable.Dispose`; what counts is the token type's own implementation.
-                    instanceSinks = instance.Type!.FindImplementationForInterfaceMember(target) is IMethodSymbol impl &&
-                        VerifiableSymbolHelpers.HasAttribute(impl, VerifiableSymbolHelpers.ConsumesObligationAttr);
-                }
-
+                var instanceSinks = consumesArgs || InterfaceCallSinks(target, instance);
                 if (instanceSinks && IsToken(instance.Type) && TryResolve(instance, out var self))
                 {
                     // A `[ConsumesObligation]` method on the token itself (such as `Dispose`) takes the token over.
@@ -2092,6 +2092,21 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
                     $"was passed to the async method `{target.Name}`, but the returned task is not awaited or returned, so nothing shows the obligation was discharged",
                     $"`await {target.Name}(...)` the call, or return its task to the caller.");
             }
+        }
+
+        /// <summary>
+        /// Whether a call of the interface method <paramref name="target"/> on the token <paramref name="instance"/> takes it
+        /// over: <see langword="using"/> calls <c>IDisposable.Dispose</c>, and what counts is the token type's own implementation.
+        /// </summary>
+        private static bool InterfaceCallSinks(IMethodSymbol target, IOperation instance)
+        {
+            if (!IsToken(instance.Type) || target.ContainingType.TypeKind != TypeKind.Interface)
+            {
+                return false;
+            }
+
+            return instance.Type!.FindImplementationForInterfaceMember(target) is IMethodSymbol impl &&
+                VerifiableSymbolHelpers.HasAttribute(impl, VerifiableSymbolHelpers.ConsumesObligationAttr);
         }
 
         private void WalkObjectCreation(IObjectCreationOperation creation)

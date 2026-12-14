@@ -490,8 +490,8 @@ internal static class CheckedCodeRules
             case "Equals" when method.Parameters.Length == 1:
             case "op_Equality":
             case "op_Inequality":
-                // `==`, `!=` and Equals(object) call the virtual Equals(T): on a record that is not sealed, a derived
-                // record's may run.
+                // The equality operators and the object overload of Equals call the virtual typed Equals: on a record
+                // that is not sealed, a derived record's may run.
                 if (!type.IsValueType && !type.IsSealed)
                 {
                     return Unknown($"'{type.Name}' is not sealed, so a derived record's Equals may run", out why);

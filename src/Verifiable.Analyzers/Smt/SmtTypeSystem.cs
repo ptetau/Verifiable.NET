@@ -1323,9 +1323,10 @@ internal sealed class SmtTypeSystem
             return arrowReturn;
         }
 
-        return md.Body is { Statements.Count: > 0 } body &&
-               body.Statements.Last() is ReturnStatementSyntax ret &&
-               (body.Statements.Count == 1 || (allowLeadingContracts && body.Statements.Take(body.Statements.Count - 1).All(s => IsLeadingContract(s, model)))) &&
+        var statements = md.Body is { } body ? Statements(body) : [];
+        return statements.Count > 0 &&
+               statements[statements.Count - 1] is ReturnStatementSyntax ret &&
+               (statements.Count == 1 || (allowLeadingContracts && statements.Take(statements.Count - 1).All(s => IsLeadingContract(s, model)))) &&
                model.GetOperation(ret) is IReturnOperation returnOperation
             ? returnOperation.ReturnedValue
             : null;
@@ -1343,9 +1344,10 @@ internal sealed class SmtTypeSystem
         ArrowExpressionClauseSyntax { Parent: IndexerDeclarationSyntax } arrow => ArrowReturn(arrow, model),
         AccessorDeclarationSyntax { Parent.Parent: IndexerDeclarationSyntax, ExpressionBody: { } getArrow } getter
             when getter.IsKind(SyntaxKind.GetAccessorDeclaration) => ArrowReturn(getArrow, model),
-        AccessorDeclarationSyntax { Parent.Parent: IndexerDeclarationSyntax, Body: { Statements.Count: > 0 } body } getter
-            when getter.IsKind(SyntaxKind.GetAccessorDeclaration) && body.Statements.Last() is ReturnStatementSyntax returned &&
-                 body.Statements.Take(body.Statements.Count - 1).All(statement => allowLeadingContracts && IsLeadingContract(statement, model)) =>
+        AccessorDeclarationSyntax { Parent.Parent: IndexerDeclarationSyntax, Body: { } body } getter
+            when getter.IsKind(SyntaxKind.GetAccessorDeclaration) && Statements(body) is { Count: > 0 } statements &&
+                 statements[statements.Count - 1] is ReturnStatementSyntax returned &&
+                 statements.Take(statements.Count - 1).All(statement => allowLeadingContracts && IsLeadingContract(statement, model)) =>
             StatementReturn(returned, model),
         _ => null,
     };
@@ -1367,10 +1369,17 @@ internal sealed class SmtTypeSystem
             return ArrowReturn(getArrow, model);
         }
 
-        return getter?.Body is { Statements.Count: 1 } getBody && getBody.Statements[0] is ReturnStatementSyntax returned
+        return getter?.Body is { } getBody && Statements(getBody) is { Count: 1 } statements && statements[0] is ReturnStatementSyntax returned
             ? StatementReturn(returned, model)
             : null;
     }
+
+    /// <summary>
+    /// The statements of <paramref name="body"/> after its entry guard call (#323), which checks at run time what the proof
+    /// assumes and changes nothing the body computes.
+    /// </summary>
+    private static List<StatementSyntax> Statements(BlockSyntax body) =>
+        Verifiable.Shared.LeadingContractBlock.StatementsAfterEntryGuard(body).ToList();
 
     /// <summary>
     /// The value an expression body returns, as the member returns it: <see cref="IReturnOperation.ReturnedValue"/>, which
