@@ -41,6 +41,27 @@ internal sealed partial class CfgSsaLowerer
     private bool IsFloatOperand(SmtTypedTerm term) =>
         SmtFloat.IsFloatSort(_types.GetSort(_translator.UnwrapRefinedIfApplicable(term).Type));
 
+    /// <summary>
+    /// <c>==</c> or <c>!=</c> where a side is a constrained struct over a floating-point type, or null when neither is. Its
+    /// <c>==</c> is the compiler's record <c>==</c>, which calls its <c>Equals</c>: that compares <c>Value</c> with
+    /// <c>EqualityComparer&lt;double&gt;.Default</c>, so NaN equals NaN (#348). It is not the underlying IEEE <c>==</c>.
+    /// </summary>
+    private SmtTypedTerm? LowerConstrainedFloatEquality(BinaryOperatorKind kind, SmtTypedTerm left, SmtTypedTerm right)
+    {
+        if (!IsConstrainedFloatingOperand(left) && !IsConstrainedFloatingOperand(right))
+        {
+            return null;
+        }
+
+        if (!SymbolEqualityComparer.Default.Equals(left.Type, right.Type))
+        {
+            throw new ContractLoweringException(
+                $"Equality of '{left.Type.ToDisplayString()}' and '{right.Type.ToDisplayString()}' cannot be modeled: a constrained struct over a floating-point type is compared by its record ==, which needs both sides of its type.");
+        }
+
+        return LowerStructuralEquality(kind, left, right);
+    }
+
     /// <summary>Whether <paramref name="term"/> is a value of a constrained struct (<c>[TypeAlias]</c>, <c>[Refined]</c>) over <see langword="double"/>, <see langword="float"/> or <c>Half</c>.</summary>
     private static bool IsConstrainedFloatingOperand(SmtTypedTerm term) =>
         SmtTypeSystem.TryGetConstrainedUnderlying(term.Type, out var underlying) && SmtFloat.IsFloatingPointType(underlying!);

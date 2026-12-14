@@ -526,6 +526,16 @@ internal sealed class CrossAssemblyContractCache
     private static bool HoldsNothing(Dictionary<ISymbol, MemberContracts> members, HashSet<ISymbol> checkedMembers) =>
         members.Count == 0 && checkedMembers.Count == 0;
 
+    /// <summary>Whether two markers of one kind name the same members; one with none (<c>NotExported</c>) never does.</summary>
+    private static bool SameFields(List<string> earlier, List<string>? fields) =>
+        fields is not null && earlier.SequenceEqual(fields, StringComparer.Ordinal);
+
+    /// <summary>The members a type marker names, or null when the library marked it <c>NotExported</c> (#348).</summary>
+    private static List<string>? MarkerFields(AttributeData attr, string? notExported) =>
+        notExported is null
+            ? (RawNamedString(attr, "Field") ?? string.Empty).Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).ToList()
+            : null;
+
     /// <summary>
     /// Applies the type-level markers. Each one is believed only from a checked build of this format
     /// (<paramref name="checkedBuild"/>, #332, #343), as <c>Checked</c> and <c>Generated</c> entries are: anyone can write
@@ -550,7 +560,7 @@ internal sealed class CrossAssemblyContractCache
             {
                 seen[key] = fields;
             }
-            else if (earlier is not null && (fields is null || !earlier.SequenceEqual(fields, StringComparer.Ordinal)))
+            else if (earlier is not null && !SameFields(earlier, fields))
             {
                 seen[key] = null;
             }
@@ -754,9 +764,7 @@ internal sealed class CrossAssemblyContractCache
             // marker of its kind (no fields, #348), so the type has none.
             if (resolved is INamedTypeSymbol && kind is "Equality" or "Copy" or "Deconstruct")
             {
-                var names = RawNamedString(attr, "Field") ?? string.Empty;
-                typeMarkers.Add((resolved.OriginalDefinition, kind,
-                    notExported is null ? names.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).ToList() : null));
+                typeMarkers.Add((resolved.OriginalDefinition, kind, MarkerFields(attr, notExported)));
                 continue;
             }
 
