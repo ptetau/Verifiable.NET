@@ -415,6 +415,8 @@ Why it exists: `VerifiedBuildGenerator` cannot see other generators' output, so 
 
 `VER110` is tagged `NotConfigurable`: `<NoWarn>`, severity settings, `#pragma` and diagnostic suppressors cannot hide it. An `[assembly: SuppressMessage]` that names `VER110` itself can, because Roslyn applies such an attribute to any diagnostic. That is deliberate evasion, which the [trust model](../trusted-core.md#trust-model-generators-analyzers-and-build-tasks) does not defend against.
 
+A bare `#pragma warning disable` (no IDs) counts in every file that is not generated, because some errors (`VER008`, `VER006`) are reported in code that is not proved. In a generated file it counts only when the file holds proved code or calls, constructs or names proved code; the Regex generator's files do not.
+
 A suppression found in the project's own source also makes `VER109` say `withheld:diagnostics-weakened`. A suppression added by another generator is found only by this error.
 
 **Fix:** remove the suppression the message names. Keep the generator from adding it.
