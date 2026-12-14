@@ -25,8 +25,10 @@ namespace Verifiable.Analyzers;
 /// genuine files' (they all share one root, the folder Roslyn puts generated files in), and no Verifiable generator
 /// writes it, so it is reported either way.</item>
 /// </list>
-/// The contract metadata generator's own file is replayed member by member (<see cref="MetadataReplay"/>), since that
-/// generator also describes other generators' members when it sees them. A <c>VerifiedBuildGenerator</c> file is checked
+/// The contract metadata generator's own file must be exactly what that generator writes, on the whole compilation, for
+/// the members the file names: it also describes other generators' members when it sees them, and those have no entries
+/// in the file it wrote. <see cref="MetadataReplay"/> reports which members' entries differ. Two files at one path are
+/// reported too: only one of them can be the generator's. A <c>VerifiedBuildGenerator</c> file is checked
 /// to hold exactly the one <c>CheckedBuild</c> entry that generator writes: a withheld entry beside it wins over a positive
 /// one (<see cref="CheckedCodeRules.WithheldPrefix"/>), so a second one changes nothing a caller believes.
 /// </summary>
@@ -50,14 +52,24 @@ internal static class GeneratorOutputReplay
         // Roslyn puts every generator's files in one folder, <root>/<generator assembly>/<generator type>/<hint name>, and
         // the Verifiable generators' hint names have no '/'. A file with more parts sits in another generator's folder.
         var root = ours.Select(t => Root(t.FilePath)).OrderBy(r => r.Length).First();
-        var replayed = new System.Lazy<Dictionary<(string Generator, string HintName), string>>(
-            () => Replay(compilation.RemoveSyntaxTrees(ours), cancellationToken));
+        var seen = new System.Lazy<Compilation>(() => compilation.RemoveSyntaxTrees(ours));
+        var replay = new Replayed(
+            new System.Lazy<Dictionary<(string Generator, string HintName), string>>(() => Replay(seen.Value, cancellationToken)),
+            new System.Lazy<List<ContractMetadataGenerator.ExportedEntry>?>(() => ContractMetadataGenerator.EntriesFor(seen.Value, cancellationToken)?.ToList()));
+
+        // Paths compare as Windows compares them: a file there differing only in case is the same file.
+        var shared = ours.GroupBy(t => t.FilePath, System.StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Skip(1).Any())
+            .SelectMany(g => g)
+            .ToList();
         foreach (var tree in ours)
         {
             var generator = VerifiableSymbolHelpers.VerifiableGeneratorOf(tree.FilePath) ?? nameof(VerifiedBuildGenerator);
             var problem = !string.Equals(Root(tree.FilePath), root, System.StringComparison.Ordinal)
                 ? "its path has more parts than the other Verifiable generator files' (a hint name with '/' in it), so another generator wrote it"
-                : ProblemOf(compilation, tree, generator, replayed, cancellationToken);
+                : shared.Contains(tree)
+                    ? "another file has the same path, so another generator wrote one of them"
+                    : ProblemOf(compilation, tree, generator, replay, cancellationToken);
             if (problem is not null)
             {
                 findings.Add(new Finding(tree, generator, problem));
@@ -67,9 +79,16 @@ internal static class GeneratorOutputReplay
         return findings;
     }
 
+    /// <summary>
+    /// What the Verifiable generators write for the compilation without their output, computed when first needed: the
+    /// files of the generators replayed as a whole, and the contract metadata generator's entries.
+    /// </summary>
+    private sealed record Replayed(
+        System.Lazy<Dictionary<(string Generator, string HintName), string>> Files,
+        System.Lazy<List<ContractMetadataGenerator.ExportedEntry>?> MetadataEntries);
+
     private static string? ProblemOf(
-        Compilation compilation, SyntaxTree tree, string generator,
-        System.Lazy<Dictionary<(string Generator, string HintName), string>> replayed, CancellationToken cancellationToken)
+        Compilation compilation, SyntaxTree tree, string generator, Replayed replay, CancellationToken cancellationToken)
     {
         var text = tree.GetText(cancellationToken).ToString();
         var hintName = tree.FilePath.Substring(tree.FilePath.LastIndexOfAny(['/', '\\']) + 1);
@@ -78,12 +97,12 @@ internal static class GeneratorOutputReplay
             case nameof(VerifiedBuildGenerator):
                 return IsCheckedBuildFile(compilation, text) ? null : "it is not the one CheckedBuild entry that generator writes";
             case nameof(ContractMetadataGenerator):
-                // Its entries are replayed member by member (MetadataReplay), since in the whole compilation the generator
-                // also describes other generators' members; here only that the file holds nothing else.
-                return HoldsOnlyMetadata(text) ? null : "it holds more than the [VerifiableContractMetadata] entries that generator writes";
+                return HoldsOnlyMetadata(text)
+                    ? MetadataProblem(text, replay.MetadataEntries.Value)
+                    : "it holds more than the [VerifiableContractMetadata] entries that generator writes";
         }
 
-        if (!replayed.Value.TryGetValue((generator, hintName), out var expected))
+        if (!replay.Files.Value.TryGetValue((generator, hintName), out var expected))
         {
             return "that generator writes no such file for this compilation";
         }
@@ -147,6 +166,39 @@ internal static class GeneratorOutputReplay
         return (string.Equals(stated, CheckedCodeRules.CheckedBuildFormat, System.StringComparison.Ordinal) ||
                 stated.StartsWith(CheckedCodeRules.WithheldPrefix, System.StringComparison.Ordinal)) &&
             string.Equals(text, GeneratorOutputMarker.Stamp(VerifiedBuildGenerator.Source(name, stated)), System.StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Why <paramref name="text"/>, a file of <c>[assembly: VerifiableContractMetadata]</c> attributes only, is not what
+    /// <c>ContractMetadataGenerator</c> writes for the members it names, given the <paramref name="entries"/> the generator
+    /// gives for the whole compilation; null when it is exactly that. The whole text is compared, so an entry the
+    /// generator's own format would not write (on a line of its own, from its start) cannot pass beside the genuine ones.
+    /// Members only other generators declare are left out: the generator never saw them, and writes nothing for them.
+    /// </summary>
+    private static string? MetadataProblem(string text, List<ContractMetadataGenerator.ExportedEntry>? entries)
+    {
+        var named = new HashSet<string>(System.StringComparer.Ordinal);
+        foreach (var attribute in CSharpSyntaxTree.ParseText(text).GetRoot().DescendantNodes().OfType<AttributeSyntax>())
+        {
+            if (attribute.ArgumentList?.Arguments.FirstOrDefault()?.Expression is not LiteralExpressionSyntax id ||
+                !id.IsKind(SyntaxKind.StringLiteralExpression))
+            {
+                return "an entry in it names no member the way that generator writes it";
+            }
+
+            named.Add(id.Token.ValueText);
+        }
+
+        var expected = entries is null ? null : ContractMetadataGenerator.Format(entries.Where(e => named.Contains(e.MemberId)));
+        if (expected is null)
+        {
+            return "that generator writes no entries for the members it names";
+        }
+
+        var stamped = GeneratorOutputMarker.Stamp(expected);
+        return string.Equals(stamped, text, System.StringComparison.Ordinal)
+            ? null
+            : "it is not what that generator writes for the members it names, so it holds entries the generator did not write (" + FirstDifference(text, stamped) + ")";
     }
 
     /// <summary>Whether <paramref name="text"/> declares nothing but <c>[assembly: VerifiableContractMetadata]</c> attributes.</summary>
