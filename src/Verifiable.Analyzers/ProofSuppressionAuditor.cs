@@ -217,7 +217,7 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
         {
             // A bare pragma covers only its own file. Another generator's file with one (the Regex generator writes one)
             // hides nothing in code that is proved, so it is not a suppression of a Verifiable diagnostic there.
-            pragmas = new ConcurrentBag<PragmaFinding>(pragmas.Where(p => !p.IsBare || verifiableTrees.ContainsKey(p.Tree)));
+            pragmas = [.. pragmas.Where(p => !p.IsBare || verifiableTrees.ContainsKey(p.Tree))];
         }
 
         var audit = new Audit(

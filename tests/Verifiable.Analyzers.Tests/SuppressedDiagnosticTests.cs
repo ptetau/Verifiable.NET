@@ -81,7 +81,7 @@ public class SuppressedDiagnosticTests
         var analyzers = list.ToImmutableArray();
         var withAnalyzers = updated.WithAnalyzers(analyzers, new CompilationWithAnalyzersOptions(
             new AnalyzerOptions(ImmutableArray<AdditionalText>.Empty), onAnalyzerException: null, concurrentAnalysis: false, logAnalyzerExecutionTime: false, reportSuppressedDiagnostics: true));
-        var all = await withAnalyzers.GetAllDiagnosticsAsync();
+        var all = await withAnalyzers.GetAllDiagnosticsAsync(CancellationToken.None).ConfigureAwait(false);
         return all.AddRange(generatorDiagnostics);
     }
 

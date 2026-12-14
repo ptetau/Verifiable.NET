@@ -218,7 +218,10 @@ internal static class VerifiableDescriptors
         category: GatekeeperCategory,
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        customTags: [WellKnownDiagnosticTags.CompilationEnd, WellKnownDiagnosticTags.NotConfigurable]);
+        description: null,
+        helpLinkUri: null,
+        WellKnownDiagnosticTags.CompilationEnd,
+        WellKnownDiagnosticTags.NotConfigurable);
 
     public static readonly DiagnosticDescriptor SmtSolverUnknown = new(
         id: "VER103",
