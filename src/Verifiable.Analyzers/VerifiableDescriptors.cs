@@ -205,6 +205,21 @@ internal static class VerifiableDescriptors
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
 
+    /// <summary>
+    /// <c>VER110</c> (#358): a Verifiable diagnostic is suppressed or lowered somewhere in the compilation, also in a file
+    /// another source generator added, which <c>VerifiedBuildGenerator</c> cannot see. Reported from the whole compilation
+    /// and tagged <c>NotConfigurable</c>, so no setting, pragma or diagnostic suppressor can hide it (an <c>[assembly: SuppressMessage]</c> naming <c>VER110</c> itself can: Roslyn applies it to any diagnostic, and a generator that does that is out of scope, docs/trusted-core.md); being an error, it
+    /// keeps the build from producing an assembly that carries a positive <c>CheckedBuild</c> entry.
+    /// </summary>
+    public static readonly DiagnosticDescriptor VerifiableDiagnosticSuppressed = new(
+        id: "VER110",
+        title: "A Verifiable diagnostic is suppressed",
+        messageFormat: "{0}. A build in which a Verifiable diagnostic can be hidden is not checked, whoever added the suppression (a generated file included); remove it (#358).",
+        category: GatekeeperCategory,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        customTags: [WellKnownDiagnosticTags.CompilationEnd, WellKnownDiagnosticTags.NotConfigurable]);
+
     public static readonly DiagnosticDescriptor SmtSolverUnknown = new(
         id: "VER103",
         title: "SMT solver returned unknown or timed out",

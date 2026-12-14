@@ -116,7 +116,7 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
         "the result without changing it: the code still has not been proved.";
 
     /// <inheritdoc />
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = [ProofCheckWeakened];
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = [ProofCheckWeakened, VerifiableDescriptors.VerifiableDiagnosticSuppressed];
 
     /// <inheritdoc />
     public override void Initialize(AnalysisContext context)
@@ -140,6 +140,7 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
 
             start.RegisterCompilationEndAction(endCtx =>
             {
+                ReportSuppression(endCtx);
                 if (verifiableTrees.IsEmpty)
                 {
                     return;
@@ -157,6 +158,26 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
                 audit.Run();
             });
         });
+    }
+
+    /// <summary>
+    /// <c>VER110</c> (#358): reports any suppression of a Verifiable diagnostic in the whole compilation, generated files
+    /// included. <c>VerifiedBuildGenerator</c> sees only the project's own source, so a generator that adds
+    /// <c>[assembly: SuppressMessage]</c> would otherwise leave a positive <c>CheckedBuild</c> entry in a build that hides
+    /// its errors. The diagnostic is <c>NotConfigurable</c>, so it cannot be hidden the same way, and as an error it keeps
+    /// the assembly from being built.
+    /// </summary>
+    private static void ReportSuppression(CompilationAnalysisContext context)
+    {
+        if (context.Compilation.GetTypeByMetadataName("Verifiable.Contracts.VerifiableContractMetadataAttribute") is null)
+        {
+            return;
+        }
+
+        if (FirstWeakening(context.Compilation, context.Options.AnalyzerConfigOptionsProvider, context.CancellationToken, bareInVerifiableFilesOnly: true) is { } found)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(VerifiableDescriptors.VerifiableDiagnosticSuppressed, Location.None, found));
+        }
     }
 
     /// <summary>
@@ -178,7 +199,7 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
     /// (and how many more there are), or null when nothing is weakened (#306). For the warning that tells a library's
     /// author why its build is not recorded as checked.
     /// </summary>
-    internal static string? FirstWeakening(Compilation compilation, AnalyzerConfigOptionsProvider options, System.Threading.CancellationToken ct)
+    internal static string? FirstWeakening(Compilation compilation, AnalyzerConfigOptionsProvider options, System.Threading.CancellationToken ct, bool bareInVerifiableFilesOnly = false)
     {
         var verifiableTrees = new ConcurrentDictionary<SyntaxTree, bool>();
         var pragmas = new ConcurrentBag<PragmaFinding>();
@@ -192,6 +213,13 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
         var auditedTrees = compilation.SyntaxTrees
             .Where(t => !VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(t))
             .ToImmutableHashSet();
+        if (bareInVerifiableFilesOnly)
+        {
+            // A bare pragma covers only its own file. Another generator's file with one (the Regex generator writes one)
+            // hides nothing in code that is proved, so it is not a suppression of a Verifiable diagnostic there.
+            pragmas = new ConcurrentBag<PragmaFinding>(pragmas.Where(p => !p.IsBare || verifiableTrees.ContainsKey(p.Tree)));
+        }
+
         var audit = new Audit(
             compilation, options, _ => { }, new Collected(auditedTrees, pragmas.ToList(), attributes.ToList()), DiagnosticSeverity.Error, ct);
         audit.Run();
