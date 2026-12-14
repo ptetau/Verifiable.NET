@@ -107,6 +107,10 @@ internal static class RuleCatalog
             "The library's own build wrote a withheld CheckedBuild entry (withheld:<reason>), so projects that use it believe nothing its metadata records about its members and report VER101 at each use. This warning is the library's only notice: the weakening may be in a file with no [Verifiable] code (a vendored file's #pragma warning disable, an .editorconfig severity, a [SuppressMessage]), where VER107 stays silent.",
             "Remove the setting, file or property the message names, so the build is a checked build again.",
             Bad: null, Good: null),
+        ["VER110"] = new(
+            "A Verifiable error is switched off or lowered somewhere in the compilation, in any file (also one another source generator added), by a [SuppressMessage], a #pragma warning disable, <NoWarn>, or an .editorconfig, .globalconfig or ruleset severity. A build in which a Verifiable error can be hidden is not checked. Settings, pragmas and diagnostic suppressors cannot hide this error.",
+            "Remove the suppression the message names, and keep any source generator from adding one.",
+            Bad: null, Good: null),
         ["VER112"] = new(
             "A migration must give every valid old value a new value, or some old records would be lost; the prover can only show that for a static, verified mapping that always returns and assumes nothing but the old types' rules. A precondition would be assumed, so old values outside it would have no proved mapping.",
             "Make the migration static, keep it in [Verifiable] code, return the new type itself (not nullable, not Result), and remove any Spec.Requires / Spec.RequiresWhen or [NonDefault]: handle every old value in the mapping.",

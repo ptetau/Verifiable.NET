@@ -7,7 +7,7 @@ Every Verifiable diagnostic, with what it means and the usual fix.
 - [How to read a message](#how-to-read-a-message)
 - [Summary table](#summary-table)
 - [Gatekeeper: `VER001`–`VER008`](#gatekeeper-ver001ver008)
-- [Proofs: `VER101`–`VER109`](#proofs-ver101ver109)
+- [Proofs: `VER101`–`VER110`](#proofs-ver101ver110)
 - [Migrations: `VER112`–`VER114`](#migrations-ver112ver114)
 - [Generators: `VER201`–`VER212`](#generators-ver201ver212)
 - [Contract quality: `VER301`, `VER302`](#contract-quality-ver301-ver302)
@@ -98,6 +98,7 @@ This is the output of `verifiable-query check`. The parts are always the same:
 | [`VER107`](#ver107) | error | `PROOF CHECK WEAKENED` | A setting suppresses or lowers a check. |
 | [`VER108`](#ver108) | error | Contract metadata is written by hand | A `[VerifiableContractMetadata]`, or a file at a generator's output path, in source; a constrained struct with a part another generator added; an entry or a generated file another generator's output makes wrong, or a file another generator wrote at a Verifiable generator's path. |
 | [`VER109`](#ver109) | warning | This build is not recorded as checked | The build withheld its `CheckedBuild` entry, so projects that use it get `VER101`. |
+| [`VER110`](#ver110) | error | A Verifiable diagnostic is suppressed | Any Verifiable error is suppressed or lowered anywhere in the compilation, generated files included. |
 | [`VER112`](#ver112) | error | Migration cannot be proved total | A `[Migration]` has the wrong shape. |
 | [`VER113`](#ver113) | error | Migration drops a field without naming it | An old field is neither read nor in `Drops`. |
 | [`VER114`](#ver114) | error | Migration `Drops` list is wrong | A `Drops` entry is read or does not exist. |
@@ -247,7 +248,7 @@ Calls, constructors, `with`, property and indexer access, user operators and con
 
 **Fix:** route the call through `<Type>Port.<Method>`, or validate with `<Type>Gate.TryMarshal(...)`. A code fix rewrites direct port calls. See [Boundaries](../guides/inbound-ports.md#enforce-the-boundary-ver008).
 
-## Proofs: `VER101`–`VER109`
+## Proofs: `VER101`–`VER110`
 
 ### VER101
 
@@ -378,7 +379,7 @@ Limits are listed in [CI: Weakened checks](../guides/ci.md#weakened-checks-ver10
 
 **Contract metadata is written by hand. Error.**
 
-Other assemblies believe a library's `[VerifiableContractMetadata]` entries: its members' contracts, and which members its build checked (see [Code the library checked](../guides/cross-assembly.md)). Only the Verifiable generators write them. One written in source is reported here. So is any file in the source at the output path of a Verifiable generator (`<assembly>/Verifiable.Generators/Verifiable.Generators.<generator>/...` or `.../Verifiable.Analyzers/Verifiable.Analyzers.<generator>/...`), with or without a stamp: a generator never sees another generator's output, so such a file was written by hand to pass as generated code. The build then records none of its members as checked and writes a withheld `CheckedBuild` entry in place of the positive one, and other assemblies believe nothing it records, even if this error is suppressed.
+Other assemblies believe a library's `[VerifiableContractMetadata]` entries: its members' contracts, and which members its build checked (see [Code the library checked](../guides/cross-assembly.md)). Only the Verifiable generators write them. One written in source is reported here. So is any file in the source at the output path of a Verifiable generator (`<assembly>/Verifiable.Generators/Verifiable.Generators.<generator>/...` or `.../Verifiable.Analyzers/Verifiable.Analyzers.<generator>/...`), with or without a stamp: a generator never sees another generator's output, so such a file was written by hand, or by a generator that happens to choose such a path. The build then records none of its members as checked and writes a withheld `CheckedBuild` entry in place of the positive one, and other assemblies believe nothing it records, even if this error is suppressed.
 
 It is also reported for an assembly built under the name `Verifiable.Contracts`. The analyzers give the contracts library's `Spec`, `Result`, `Unit` and attributes their meaning by that assembly's name, so that assembly's own types would pass for them. Its build writes a withheld `CheckedBuild` entry too.
 
@@ -386,7 +387,7 @@ It is also reported for a `[TypeAlias]` or `[Refined]` struct with a part that a
 
 It is also reported for any member whose entries the metadata generator wrote are not the ones the whole compilation gives (#348). That generator sees only the project's source; another source generator's output can add a field or a constructor to a type, or a constant, a nested type, a type in a nearer namespace or a constructor overload that changes what a name or a call in the project's code binds to. The analyzer recomputes the entries with that output and reports each member whose entries differ. A part that only adds members the project's code does not use (what `[GeneratedRegex]` or `[LoggerMessage]` add) changes no entry and is not reported.
 
-It is also reported for any file at a Verifiable generator's output path that is not exactly what that generator writes for the whole compilation (#354, #355). The analyzer runs the Verifiable generators again, from their own code, on the project's source plus every other generator's output, and compares each file with the one the build has. A file differs when another generator's output changes what the generated code means: a better constructor overload for a `[MapTo]` projection, a constant that the contracts an `[EffectiveFrom]` dispatcher repeats bind to, a part of a `[TypeAlias]` struct. A file no Verifiable generator writes, or one whose path has an extra part (another generator gave it a hint name with `/` in it, so that its path ends like a Verifiable one), was written by another generator to pass as theirs; its stamp proves nothing, since anyone can compute it. A file of `VerifiedBuildGenerator` must hold just its one `CheckedBuild` entry. The metadata generator's file must be exactly what that generator writes, on the whole compilation, for the members it names, so an entry it did not write (with a space before it, over two lines) fails the build; it leaves out members only other generators declare, which it never saw. Two files at one generated path are reported too: another generator with the same assembly and type names as a Verifiable one writes to the same path.
+It is also reported for any file at a Verifiable generator's output path that is not exactly what that generator writes for the whole compilation (#354, #355). The analyzer runs the Verifiable generators again, from their own code, on the project's source plus every other generator's output, and compares each file with the one the build has. A file differs when another generator's output changes what the generated code means: a better constructor overload for a `[MapTo]` projection, a constant that the contracts an `[EffectiveFrom]` dispatcher repeats bind to, a part of a `[TypeAlias]` struct. A file no Verifiable generator writes, or one whose path has an extra part (another generator gave it a hint name with `/` in it, so that its path ends like a Verifiable one), was written by another generator at a path that looks like theirs; its stamp proves nothing, since anyone can compute it. A file of `VerifiedBuildGenerator` must hold just its one `CheckedBuild` entry. The metadata generator's file must be exactly what that generator writes, on the whole compilation, for the members it names, so an entry it did not write (with a space before it, over two lines) fails the build; it leaves out members only other generators declare, which it never saw. Two files at one generated path are reported too: another generator with the same assembly and type names as a Verifiable one writes to the same path.
 
 **Fix:** remove the attribute, move or rename the file, or rename the assembly. The generators write the entries from the code's own contracts. For a constrained struct, declare it whole in the project's own source. For an entry or a file another generator's output changes, stop that generator from adding to the type or from declaring names the project's `[Verifiable]` code uses. Remove a generator that writes files at the Verifiable generators' paths. The Verifiable analyzers and generators must come from the same version (the `Verifiable.NET` package keeps them together): the analyzers compare the generators' files with their own copy of the generators' code.
 
@@ -403,6 +404,22 @@ The library's own build wrote a withheld `CheckedBuild` entry (`withheld:<reason
 It is a warning, so it breaks no build, and it is not reported by a design-time (IDE) build, which ships nothing. A normal checked build does not report it.
 
 **Fix:** remove what the message names. A library that is not meant to be checked can set `<NoWarn>VER109</NoWarn>`; its callers still get `VER101`.
+
+### VER110
+
+**A Verifiable diagnostic is suppressed. Error.**
+
+A Verifiable error is switched off or lowered somewhere in the compilation (#358). The message names the first one found. It looks at every file, including files that another source generator added, and at the whole project's settings: `[SuppressMessage]` and `[assembly: SuppressMessage]`, `#pragma warning disable`, `<NoWarn>`, `.editorconfig` and `.globalconfig` severities, and a ruleset. `<WarningsNotAsErrors>` cannot lower an error, so it is not a route. A `DiagnosticSuppressor` cannot hide a Verifiable error either (Roslyn does not let one suppress an error; a test checks it). It is reported only in a project that uses `Verifiable.Contracts`.
+
+Why it exists: `VerifiedBuildGenerator` cannot see other generators' output, so it cannot tell that a generated `[assembly: SuppressMessage("V", "VER102")]` hides the errors. The analyzers see the whole compilation. This error fails the build, so no assembly ships with a positive `CheckedBuild` entry from it.
+
+`VER110` is tagged `NotConfigurable`: `<NoWarn>`, severity settings, `#pragma` and diagnostic suppressors cannot hide it. An `[assembly: SuppressMessage]` that names `VER110` itself can, because Roslyn applies such an attribute to any diagnostic. That is deliberate evasion, which the [trust model](../trusted-core.md#trust-model-generators-analyzers-and-build-tasks) does not defend against.
+
+A bare `#pragma warning disable` (no IDs) counts in every file that is not generated, because some errors (`VER008`, `VER006`) are reported in code that is not proved. In a generated file it counts only when the file holds proved code or calls, constructs or names proved code; the Regex generator's files do not.
+
+A suppression found in the project's own source also makes `VER109` say `withheld:diagnostics-weakened`. A suppression added by another generator is found only by this error.
+
+**Fix:** remove the suppression the message names. Keep the generator from adding it.
 
 ## Migrations: `VER112`–`VER114`
 
