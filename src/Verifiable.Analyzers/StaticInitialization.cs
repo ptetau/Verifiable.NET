@@ -37,6 +37,24 @@ internal static class StaticInitialization
             return !type.StaticConstructors.IsDefaultOrEmpty;
         }
 
+        foreach (var (_, code) in Code(type))
+        {
+            var operation = compilation.GetSemanticModel(code.SyntaxTree).GetOperation(code);
+            if (operation is null || operation.DescendantsAndSelf().Any(o => !IsPlain(compilation, o, type)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The code first use of <paramref name="type"/> runs, with the member it belongs to: each static field and property
+    /// initializer, and the body of a static constructor written in source.
+    /// </summary>
+    public static IEnumerable<(ISymbol Member, SyntaxNode Code)> Code(INamedTypeSymbol type)
+    {
         foreach (var member in type.GetMembers())
         {
             if (member is not (IFieldSymbol { IsStatic: true, IsConst: false } or IPropertySymbol { IsStatic: true } or
@@ -54,20 +72,12 @@ internal static class StaticInitialization
                     ConstructorDeclarationSyntax c => c,
                     _ => null
                 };
-                if (code is null)
+                if (code is not null)
                 {
-                    continue;
-                }
-
-                var operation = compilation.GetSemanticModel(code.SyntaxTree).GetOperation(code);
-                if (operation is null || operation.DescendantsAndSelf().Any(o => !IsPlain(compilation, o, type)))
-                {
-                    return true;
+                    yield return (member, code);
                 }
             }
         }
-
-        return false;
     }
 
     /// <summary>One operation of static initialization code that only computes a value (see <see cref="RunsUncheckedCode"/>).</summary>
@@ -115,7 +125,7 @@ internal static class StaticInitialization
     /// <c>Regex.IsMatch(string)</c>). It is not a construction verified code may make (VER006 there): only static
     /// initialization may run it, and only when the regex model can then read its constants.
     /// </summary>
-    private static bool IsConstantRegex(IObjectCreationOperation creation) => string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(creation.Type?.OriginalDefinition), "System.Text.RegularExpressions.Regex", StringComparison.Ordinal) &&
+    internal static bool IsConstantRegex(IObjectCreationOperation creation) => string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(creation.Type?.OriginalDefinition), "System.Text.RegularExpressions.Regex", StringComparison.Ordinal) &&
         creation.Arguments.Length is 1 or 2 && creation.Arguments.All(a => a.Value.ConstantValue.HasValue) &&
         creation.Arguments[0].Value.ConstantValue.Value is string;
 }

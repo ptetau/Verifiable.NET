@@ -36,7 +36,8 @@ internal sealed record ProofObligation(
     Location? ContractLocation = null,
     string? ContractLocationLabel = null,
     string? ResultSmtTerm = null,
-    IReadOnlyList<GoalClauseInfo>? GoalClauses = null);
+    IReadOnlyList<GoalClauseInfo>? GoalClauses = null,
+    bool OfStaticInitialization = false);
 
 internal sealed record NamedPremise(
     string Id,
@@ -2060,7 +2061,10 @@ internal sealed partial class CfgSsaLowerer
         bool emitObligations = true,
         int inlineDepth = 0)
     {
+        var outerSite = _site;
+        _site = op.Syntax;
         var result = LowerTrackedExpression(op, gamma, env, emitObligations, inlineDepth);
+        _site = outerSite;
         CheckNonNullHandOff(op, result, gamma, emitObligations);
         CheckCastKeepsParts(op, result, gamma, emitObligations);
         CheckTypeArgumentsNotNullable(op);
@@ -2185,7 +2189,7 @@ internal sealed partial class CfgSsaLowerer
 
             case IDeconstructionAssignmentOperation da:
                 var daRhs = LowerExpression(da.Value, gamma, env, emitObligations, inlineDepth);
-                AssignDeconstruction(da.Target, daRhs, env, DeconstructionInfoOf(da), da.Value, da.Syntax, gamma, emitObligations);
+                AssignDeconstruction(da.Target, daRhs, env, DeconstructionInfoOf(da), da.Value, da.Syntax, gamma, emitObligations, inlineDepth);
                 return daRhs;
 
             case ICompoundAssignmentOperation ca:
@@ -3230,6 +3234,10 @@ internal sealed partial class CfgSsaLowerer
             ThrowIfOpenSequence(inner.Type, $"The cast '{conv.Syntax}'");
         }
         ThrowIfUncheckedCast(conv);
+        if (TryLowerTupleConversion(conv, inner, gamma, emitObligations, inlineDepth, out var tupleConverted))
+        {
+            return tupleConverted;
+        }
         if (conv.Conversion.IsUserDefined &&
             TryLowerWideIntegerOperator(conv.OperatorMethod, new[] { inner }, conv, gamma, emitObligations, out var wideConv))
         {
@@ -3780,8 +3788,6 @@ internal sealed partial class CfgSsaLowerer
             {
                 return new SmtTypedTerm(_types.GetDefaultTerm(field.Type), field.Type);
             }
-            // Reading it runs the type's static constructor first (#250).
-            RequireCheckedStaticInitialization(field.ContainingType);
             return LowerOpaqueStaticField(field, fieldRef.Syntax.GetLocation(), emitObligations);
         }
 
@@ -4185,6 +4191,11 @@ internal sealed partial class CfgSsaLowerer
         // A constructor of another assembly runs its code there (field initializers too): relied on only when that
         // assembly recorded it as checked (#250).
         RequireCheckedCode(objCreate.Constructor);
+
+        if (TryLowerStaticInitializationRegex(objCreate, out var regex))
+        {
+            return regex;
+        }
 
         if (!VerifiableSymbolHelpers.IsModelledFrameworkConstruction(objCreate.Type!, objCreate.Constructor))
         {
@@ -6431,7 +6442,7 @@ internal sealed partial class CfgSsaLowerer
     /// such as <c>DateOnly.Deconstruct</c>) is code the model does not follow, so it is refused.
     /// </summary>
     private void AssignDeconstruction(IOperation target, SmtTypedTerm rhs, BlockEnv env, DeconstructionInfo info, IOperation? valueOp,
-        SyntaxNode syntax, string gamma, bool emitObligations)
+        SyntaxNode syntax, string gamma, bool emitObligations, int inlineDepth)
     {
         // `var (a, b) = ...` wraps the tuple of targets in a declaration expression.
         while (target is IDeclarationExpressionOperation { Expression: ITupleOperation inner })
@@ -6496,10 +6507,16 @@ internal sealed partial class CfgSsaLowerer
             {
                 // `var ((a, b), c) = ...`: the part is deconstructed in turn.
                 var nested = i < info.Nested.Length ? info.Nested[i] : default;
-                AssignDeconstruction(elemTarget, parts[i], env, nested, null, syntax, gamma, emitObligations);
+                AssignDeconstruction(elemTarget, parts[i], env, nested, null, syntax, gamma, emitObligations, inlineDepth);
             }
             else
             {
+                // The part is converted to the type of its target, which may run a user-defined conversion (#349). A
+                // deconstruction converts implicitly only, and no implicit conversion has a checked form.
+                if (i < info.Nested.Length && info.Nested[i].Conversion is { IsIdentity: false } partConversion && elemTarget.Type is { } partType)
+                {
+                    parts[i] = ConvertPart(parts[i], partType, partConversion, new ElementConversionSite(syntax, IsChecked: false), gamma, emitObligations, inlineDepth);
+                }
                 CheckDeconstructedStore(elemTarget, parts[i], (valueOp as ITupleOperation)?.Elements.ElementAtOrDefault(i), gamma, emitObligations);
                 AssignTarget(elemTarget, parts[i], env);
             }
@@ -6930,8 +6947,11 @@ internal sealed partial class CfgSsaLowerer
         options = RegexModel.OptNone;
         error = null;
 
-        var cur = instance;
-        while (cur is IConversionOperation c) cur = c.Operand;
+        if (RegexSourceReason(instance, out var cur) is { } sourceReason)
+        {
+            error = sourceReason;
+            return false;
+        }
 
         if (cur is IInvocationOperation factoryInv &&
             VerifiableSymbolHelpers.TryGetGeneratedRegexAttribute(factoryInv.TargetMethod, out pattern, out options))
@@ -6983,6 +7003,38 @@ internal sealed partial class CfgSsaLowerer
 
         error = "Instance Regex.IsMatch requires a [GeneratedRegex] method/property or a static readonly Regex field initialized with a constant pattern.";
         return false;
+    }
+
+    /// <summary>
+    /// Why the Regex that <paramref name="instance"/> reads cannot be taken from its declaration, or null when it can, with
+    /// the <paramref name="source"/> it reads. A conversion the language makes keeps the object; a user-defined one runs
+    /// code that may return another, so it is not stepped over. The receiver is not lowered, so what reading it runs is
+    /// required here: a static member runs the static initialization of its type first, which must be checked like any
+    /// other read of it (#350); an instance member is read only through <see langword="this"/>, which is never null.
+    /// </summary>
+    private string? RegexSourceReason(IOperation instance, out IOperation source)
+    {
+        source = instance;
+        while (source is IConversionOperation { Conversion.IsUserDefined: false } conversion)
+        {
+            source = conversion.Operand;
+        }
+
+        var (member, receiver) = source switch
+        {
+            IInvocationOperation invocation => ((ISymbol?)invocation.TargetMethod, invocation.Instance),
+            IMemberReferenceOperation reference => (reference.Member, reference.Instance),
+            _ => (null, null),
+        };
+        if (member is { IsStatic: true })
+        {
+            RequireCheckedStaticInitialization(member.ContainingType);
+            return null;
+        }
+
+        return receiver is null or IInstanceReferenceOperation
+            ? null
+            : $"The Regex of '{source.Syntax}' is read through '{receiver.Syntax}', which is not checked here; make the member static or read it on 'this'.";
     }
 
     /// <summary>

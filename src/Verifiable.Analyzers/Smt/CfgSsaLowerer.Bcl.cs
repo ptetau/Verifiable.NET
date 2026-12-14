@@ -897,10 +897,13 @@ internal sealed partial class CfgSsaLowerer
 
     /// <summary>
     /// A static field with no constant value is a value the model knows nothing about: the same on every read of a <c>static readonly</c> one
-    /// (it never changes after its initializer), a fresh one for another. Not available in a specification.
+    /// (it never changes after its initializer), a fresh one for another. Not available in a specification. Reading it
+    /// runs the static initialization of its type first, so that must be checked (#250, #350); every read of a static
+    /// field that is not a constant comes here.
     /// </summary>
     private SmtTypedTerm LowerOpaqueStaticField(IFieldSymbol field, Location loc, bool emitObligations)
     {
+        RequireCheckedStaticInitialization(field.ContainingType);
         if (!emitObligations)
             throw new ContractLoweringException($"Unsupported static field '{field.Name}' in specification.");
         if (field.IsReadOnly && _inQuantifierDepth == 0)

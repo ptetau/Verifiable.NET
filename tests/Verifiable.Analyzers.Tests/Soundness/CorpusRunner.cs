@@ -186,7 +186,12 @@ internal static class CorpusRunner
         return keys;
     }
 
-    /// <summary>A name for a method that survives the rewrite: its containing types, name and parameter list.</summary>
+    /// <summary>
+    /// A name for a method that survives the rewrite: its containing types, name and parameter list. An operator is named
+    /// by its token, its <see langword="checked"/> form and its return type too, so that <c>implicit operator int(W)</c> and
+    /// <c>explicit operator long(W)</c>, or <c>W + W</c> and <c>W - W</c>, are not one method: a rejection of one must
+    /// not set aside the runs through the other.
+    /// </summary>
     internal static string MethodKey(BaseMethodDeclarationSyntax method)
     {
         var types = method.Ancestors().OfType<BaseTypeDeclarationSyntax>().Select(t => t.Identifier.Text).Reverse();
@@ -194,11 +199,15 @@ internal static class CorpusRunner
         {
             MethodDeclarationSyntax m => m.Identifier.Text,
             ConstructorDeclarationSyntax c => ".ctor:" + c.Identifier.Text,
+            ConversionOperatorDeclarationSyntax c => Words(c.ImplicitOrExplicitKeyword.Text, c.CheckedKeyword.Text, "operator", c.Type.ToString()),
+            OperatorDeclarationSyntax o => Words(o.ReturnType.ToString(), "operator", o.CheckedKeyword.Text, o.OperatorToken.Text),
             _ => method.Kind().ToString(),
         };
         var parameters = string.Join(",", method.ParameterList.Parameters.Select(p => p.Type?.ToString() ?? "?"));
         return $"{string.Join(".", types)}.{name}({parameters})";
     }
+
+    private static string Words(params string[] words) => string.Join(" ", words.Where(w => w.Length > 0));
 
     internal static bool IsContractCall(InvocationExpressionSyntax invocation, out string name)
     {
@@ -657,6 +666,23 @@ internal static class CorpusRunner
             var key = MethodKey(node);
             var parameters = SnapshotParameters(node.ParameterList);
             var visited = (ConstructorDeclarationSyntax)base.VisitConstructorDeclaration(node)!;
+            return visited.Body is not null ? visited.WithBody(WithFrame(visited.Body, key, parameters)) : visited;
+        }
+
+        // An operator with a body is a callee like a method (#349): its precondition is the caller's to meet.
+        public override SyntaxNode? VisitConversionOperatorDeclaration(ConversionOperatorDeclarationSyntax node)
+        {
+            var key = MethodKey(node);
+            var parameters = SnapshotParameters(node.ParameterList);
+            var visited = (ConversionOperatorDeclarationSyntax)base.VisitConversionOperatorDeclaration(node)!;
+            return visited.Body is not null ? visited.WithBody(WithFrame(visited.Body, key, parameters)) : visited;
+        }
+
+        public override SyntaxNode? VisitOperatorDeclaration(OperatorDeclarationSyntax node)
+        {
+            var key = MethodKey(node);
+            var parameters = SnapshotParameters(node.ParameterList);
+            var visited = (OperatorDeclarationSyntax)base.VisitOperatorDeclaration(node)!;
             return visited.Body is not null ? visited.WithBody(WithFrame(visited.Body, key, parameters)) : visited;
         }
 

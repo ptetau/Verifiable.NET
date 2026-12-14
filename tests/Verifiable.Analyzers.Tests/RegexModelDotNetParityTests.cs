@@ -50,11 +50,22 @@ public class RegexModelDotNetParityTests
         Assert.Contains("ECMAScript", error);
     }
 
+    // .NET refuses a NonBacktracking pattern over its automaton size limit, which the model does not follow (review of #352).
+    [Theory]
+    [InlineData("a", false)]
+    [InlineData("(a{100}){100}", true)]
+    public void NonBacktracking_IsRefused(string pattern, bool dotNetRefuses)
+    {
+        var refused = Record.Exception(() => new Regex(pattern, (RegexOptions)1024));
+        Assert.Equal(dotNetRefuses, refused is NotSupportedException);
+        Assert.False(RegexModel.TryTranslate(pattern, 1024, out _, out _));
+        Assert.False(RegexModel.TryTranslate(pattern, 1024 | 16, out _, out _));
+    }
+
     [Theory]
     [InlineData(256 | 8)]
     [InlineData(256 | 512)]
     [InlineData(16 | 4 | 8)]
-    [InlineData(1024 | 16)]
     public void ValidOptionCombinations_AreStillAccepted(int options)
     {
         _ = new Regex("a", (RegexOptions)options);
@@ -204,7 +215,7 @@ public class RegexModelDotNetParityTests
     ];
 
     public static IEnumerable<object[]> AnchoredOptionSets() =>
-        new[] { 0, 16, 4, 8, 512, 1024, 16 | 4 | 8 | 512 }.Select(o => new object[] { o });
+        new[] { 0, 16, 4, 8, 512, 16 | 4 | 8 | 512 }.Select(o => new object[] { o });
 
     private static string SmtText(string text) => ContractExpressionTranslator.EscapeSmtString(text);
 

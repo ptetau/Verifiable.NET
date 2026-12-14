@@ -22,8 +22,10 @@ internal static class RegexModel
     public const int OptCultureInvariant = 512;
     public const int OptNonBacktracking = 1024;
 
+    // NonBacktracking is not supported: .NET refuses (NotSupportedException) a pattern whose automaton is over an internal
+    // size limit, `(a{100}){100}` for one, and the model does not follow that limit (review of #352).
     private const int SupportedOptionsMask =
-        OptExplicitCapture | OptCompiled | OptSingleline | OptECMAScript | OptCultureInvariant | OptNonBacktracking;
+        OptExplicitCapture | OptCompiled | OptSingleline | OptECMAScript | OptCultureInvariant;
 
     public const string WhitespaceCharRegex =
         "(re.union " +
@@ -61,7 +63,7 @@ internal static class RegexModel
 
         if ((options & ~SupportedOptionsMask) != 0)
         {
-            error = $"Unsupported RegexOptions flags (0x{options:X}); supported flags are None, Compiled, CultureInvariant, ExplicitCapture, Singleline, ECMAScript, and NonBacktracking.";
+            error = $"Unsupported RegexOptions flags (0x{options:X}); supported flags are None, Compiled, CultureInvariant, ExplicitCapture, Singleline and ECMAScript (with NonBacktracking, .NET may refuse a pattern that is too large).";
             return false;
         }
 
@@ -89,7 +91,7 @@ internal static class RegexModel
     }
 
     private const int AnchoredLiteralOptionsMask =
-        OptExplicitCapture | OptCompiled | OptSingleline | OptCultureInvariant | OptNonBacktracking;
+        OptExplicitCapture | OptCompiled | OptSingleline | OptCultureInvariant;
 
     /// <summary>
     /// A pattern made only of top-level alternatives of the form <c>[^|\A] literal [$|\z|\Z]</c> (literal text, with

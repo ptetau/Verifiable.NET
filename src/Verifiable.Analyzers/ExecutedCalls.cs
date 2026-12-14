@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
@@ -105,43 +106,176 @@ internal static class ExecutedCalls
     /// <summary>
     /// The user-defined operators <paramref name="op"/> runs besides its own (#330): the <c>operator true</c>/<see langword="false"/> of
     /// <c>a &amp;&amp; b</c> or <c>a || b</c> on a type that defines <c>&amp;</c>/<c>|</c>, the conversions of a compound assignment
-    /// (<c>x += y</c> converting <c>x</c> and back) and the conversion of the value of <c>a ?? b</c>.
+    /// (<c>x += y</c> converting <c>x</c> and back) and the conversion of the value of <c>a ?? b</c>; and the conversions of
+    /// the elements of a tuple conversion and of the parts of a deconstruction (#349), which C# shows as no operation.
     /// </summary>
-    private static IEnumerable<(IMethodSymbol Method, string Why)> ImplicitOperatorsOf(IOperation op)
+    private static IEnumerable<(IMethodSymbol Method, string Why)> ImplicitOperatorsOf(IOperation op) => op switch
     {
-        switch (op)
+        IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.ConditionalOr, OperatorMethod: { } logical } bin =>
+            TruthOperator(bin, logical),
+        ICompoundAssignmentOperation compound => CompoundAssignmentConversions(compound),
+        ICoalesceOperation { ValueConversion: { IsUserDefined: true, MethodSymbol: { } valueConversion } } =>
+            [(valueConversion, "the '??' converts its left value with it")],
+        ICoalesceOperation coalesce => Why(ElementConversions(CompilationOf(op), coalesce.Value.Type, coalesce.Type),
+            "the '??' converts an element of its left value with it"),
+        IConversionOperation { Conversion.IsUserDefined: false } conversion => Why(ElementConversions(CompilationOf(op), conversion.Operand.Type, conversion.Type),
+            "the conversion of the tuple converts an element with it"),
+        IDeconstructionAssignmentOperation deconstruction => Why(PartConversions(deconstruction), "the deconstruction converts a part with it"),
+        _ => [],
+    };
+
+    private static IEnumerable<(IMethodSymbol Method, string Why)> Why(IEnumerable<IMethodSymbol> methods, string why) =>
+        methods.Select(method => (method, why));
+
+    /// <summary>
+    /// The <c>operator true</c> or <see langword="false"/> that <c>a &amp;&amp; b</c> or <c>a || b</c> tests its left operand with:
+    /// the language requires both on the type that declares the <c>&amp;</c> or <c>|</c> (C# 12.15.3).
+    /// </summary>
+    private static IEnumerable<(IMethodSymbol Method, string Why)> TruthOperator(IBinaryOperation bin, IMethodSymbol logical)
+    {
+        var name = bin.OperatorKind == BinaryOperatorKind.ConditionalAnd ? "op_False" : "op_True";
+        for (var type = logical.ContainingType; type is not null; type = type.BaseType)
         {
-            case IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.ConditionalOr, OperatorMethod: { } logical } bin:
-                // The language requires operator true and operator false on the type that declares the & or | (C# 12.15.3).
-                var name = bin.OperatorKind == BinaryOperatorKind.ConditionalAnd ? "op_False" : "op_True";
-                for (var type = logical.ContainingType; type is not null; type = type.BaseType)
-                {
-                    if (type.GetMembers(name).OfType<IMethodSymbol>().FirstOrDefault(m => m.MethodKind == MethodKind.UserDefinedOperator && m.Parameters.Length == 1) is { } truth)
-                    {
-                        yield return (truth, "the short-circuit operator tests its left operand with it");
-                        break;
-                    }
-                }
-
-                break;
-
-            case ICompoundAssignmentOperation compound:
-                if (compound.InConversion is { IsUserDefined: true, MethodSymbol: { } inConversion })
-                {
-                    yield return (inConversion, "the compound assignment converts its target with it");
-                }
-
-                if (compound.OutConversion is { IsUserDefined: true, MethodSymbol: { } outConversion })
-                {
-                    yield return (outConversion, "the compound assignment converts its result back with it");
-                }
-
-                break;
-
-            case ICoalesceOperation { ValueConversion: { IsUserDefined: true, MethodSymbol: { } valueConversion } }:
-                yield return (valueConversion, "the '??' converts its left value with it");
-                break;
+            if (type.GetMembers(name).OfType<IMethodSymbol>().FirstOrDefault(m => m.MethodKind == MethodKind.UserDefinedOperator && m.Parameters.Length == 1) is { } truth)
+            {
+                return [(truth, "the short-circuit operator tests its left operand with it")];
+            }
         }
+
+        return [];
+    }
+
+    /// <summary>The conversions of a compound assignment: of its target to the operator's operand, and of the result back.</summary>
+    private static IEnumerable<(IMethodSymbol Method, string Why)> CompoundAssignmentConversions(ICompoundAssignmentOperation compound)
+    {
+        if (compound.InConversion is { IsUserDefined: true, MethodSymbol: { } inConversion })
+        {
+            yield return (inConversion, "the compound assignment converts its target with it");
+        }
+
+        if (compound.OutConversion is { IsUserDefined: true, MethodSymbol: { } outConversion })
+        {
+            yield return (outConversion, "the compound assignment converts its result back with it");
+        }
+    }
+
+    /// <summary>The user-defined conversions a deconstruction runs on its parts (<see cref="DeconstructionConversions(Compilation, DeconstructionInfo, IOperation?, ITypeSymbol?)"/>).</summary>
+    private static IEnumerable<IMethodSymbol> PartConversions(IDeconstructionAssignmentOperation deconstruction) =>
+        CompilationOf(deconstruction) is { } compilation && DeconstructionInfoOf(deconstruction.SemanticModel, deconstruction.Syntax) is { } info
+            ? DeconstructionConversions(compilation, info, deconstruction.Target, deconstruction.Value.Type)
+            : [];
+
+    private static Compilation? CompilationOf(IOperation op) => op.SemanticModel?.Compilation;
+
+    /// <summary>
+    /// The user-defined conversions that a conversion from <paramref name="from"/> to <paramref name="to"/> runs inside a tuple
+    /// (#349): a conversion of a tuple, or of a <c>Nullable</c> of one, converts each element on its own, and C# shows no
+    /// operation for an element's conversion, nor for those of a tuple inside it. Each element is converted as C# classifies it,
+    /// so an element with a user-defined conversion runs that operator, and a <see langword="checked"/> context may run its
+    /// <see langword="checked"/> form, which is listed too.
+    /// </summary>
+    public static IEnumerable<IMethodSymbol> ElementConversions(Compilation? compilation, ITypeSymbol? from, ITypeSymbol? to)
+    {
+        if (compilation is null || TupleOf(from) is not { } fromTuple || TupleOf(to) is not { } toTuple || fromTuple.TupleElements.Length != toTuple.TupleElements.Length)
+        {
+            yield break;
+        }
+
+        for (var i = 0; i < fromTuple.TupleElements.Length; i++)
+        {
+            var elementFrom = fromTuple.TupleElements[i].Type;
+            var elementTo = toTuple.TupleElements[i].Type;
+            var conversion = ((CSharpCompilation)compilation).ClassifyConversion(elementFrom, elementTo);
+            foreach (var method in ConversionMethods(compilation, conversion, elementFrom, elementTo))
+            {
+                yield return method;
+            }
+        }
+    }
+
+    /// <summary>The tuple type <paramref name="type"/> is, or is a <c>Nullable</c> of; null for any other type.</summary>
+    public static INamedTypeSymbol? TupleOf(ITypeSymbol? type) =>
+        type is not null && Smt.StructuralModel.UnwrapNullable(type) is INamedTypeSymbol { IsTupleType: true } tuple ? tuple : null;
+
+    /// <summary>
+    /// The user-defined conversions <paramref name="conversion"/> from <paramref name="from"/> to <paramref name="to"/> runs: its
+    /// own operator (and its <see langword="checked"/> form, which a checked context runs instead), or those of the elements of a tuple.
+    /// </summary>
+    public static IEnumerable<IMethodSymbol> ConversionMethods(Compilation compilation, Conversion conversion, ITypeSymbol? from, ITypeSymbol? to)
+    {
+        if (conversion.IsUserDefined)
+        {
+            if (conversion.MethodSymbol is { } method)
+            {
+                yield return method;
+                if (CheckedForm(method) is { } checkedForm)
+                {
+                    yield return checkedForm;
+                }
+            }
+
+            yield break;
+        }
+
+        if (conversion.IsIdentity)
+        {
+            yield break;
+        }
+
+        foreach (var element in ElementConversions(compilation, from, to))
+        {
+            yield return element;
+        }
+    }
+
+    /// <summary>The <c>explicit operator checked</c> declared beside the explicit conversion <paramref name="method"/>, if any.</summary>
+    public static IMethodSymbol? CheckedForm(IMethodSymbol method) =>
+        string.Equals(method.Name, WellKnownMemberNames.ExplicitConversionName, StringComparison.Ordinal) && method.ContainingType is { } type
+            ? type.GetMembers(WellKnownMemberNames.CheckedExplicitConversionName).OfType<IMethodSymbol>().FirstOrDefault(m =>
+                m.Parameters.Length == 1 &&
+                SymbolEqualityComparer.Default.Equals(m.Parameters[0].Type, method.Parameters[0].Type) &&
+                SymbolEqualityComparer.Default.Equals(m.ReturnType, method.ReturnType))
+            : null;
+
+    /// <summary>
+    /// The user-defined conversions a deconstruction runs on its parts (#349): each part the deconstruction stores is converted
+    /// to its target's type (<c>(W a, int b) = pair</c> runs <c>W</c>'s conversion on the first item), and a part that is a tuple
+    /// may convert its elements. <paramref name="source"/> is the type of the value deconstructed.
+    /// </summary>
+    private static IEnumerable<IMethodSymbol> DeconstructionConversions(Compilation compilation, DeconstructionInfo info, IOperation? target, ITypeSymbol? source)
+    {
+        while (target is IDeclarationExpressionOperation declaration)
+        {
+            target = declaration.Expression;
+        }
+
+        var targets = (target as ITupleOperation)?.Elements ?? ImmutableArray<IOperation>.Empty;
+        var sources = DeconstructedPartTypes(info, source);
+        for (var i = 0; i < info.Nested.Length; i++)
+        {
+            var part = info.Nested[i];
+            var partTarget = i < targets.Length ? targets[i] : null;
+            var partSource = i < sources.Count ? sources[i] : null;
+            var methods = part.Method is not null || !part.Nested.IsDefaultOrEmpty
+                ? DeconstructionConversions(compilation, part, partTarget, partSource)
+                : part.Conversion is { } conversion ? ConversionMethods(compilation, conversion, partSource, partTarget?.Type) : [];
+            foreach (var method in methods)
+            {
+                yield return method;
+            }
+        }
+    }
+
+    /// <summary>The types of the parts a deconstruction takes from a value of <paramref name="source"/>: a tuple's element types, or the out parameters of its <c>Deconstruct</c>.</summary>
+    private static List<ITypeSymbol> DeconstructedPartTypes(DeconstructionInfo info, ITypeSymbol? source)
+    {
+        if (info.Method is { } deconstruct)
+        {
+            var skip = deconstruct.IsExtensionMethod && deconstruct.MethodKind != MethodKind.ReducedExtension ? 1 : 0;
+            return deconstruct.Parameters.Skip(skip).Select(p => p.Type).ToList();
+        }
+
+        return source is INamedTypeSymbol { IsTupleType: true } tuple ? tuple.TupleElements.Select(e => e.Type).ToList() : [];
     }
 
     /// <summary>The user-defined operator or conversion <paramref name="op"/> calls, if any.</summary>
@@ -381,7 +515,36 @@ internal static class ExecutedCalls
             {
                 yield return new(ExecutedCallKind.Deconstruct, method, forEach, Show(method), "the 'foreach' deconstructs each item with Deconstruct");
             }
+
+            var target = (forEach.LoopControlVariable as IDeclarationExpressionOperation)?.Expression ?? forEach.LoopControlVariable;
+            foreach (var method in DeconstructionConversions(model.Compilation, deconstruction, target, info.ElementType))
+            {
+                yield return new(ExecutedCallKind.ImplicitOperator, method, forEach, Show(method), "the 'foreach' converts a part of each item with it");
+            }
         }
+
+        foreach (var method in ItemConversions(model.Compilation, forEach, info))
+        {
+            yield return new(ExecutedCallKind.ImplicitOperator, method, forEach, Show(method), "the 'foreach' converts each item with it");
+        }
+    }
+
+    /// <summary>
+    /// The user-defined conversions a <see langword="foreach"/> runs on each item (#349): <c>Current</c> to the element type, then the
+    /// element type to the loop variable's type (<c>foreach (W w in ints)</c> runs <c>W</c>'s conversion). C# shows neither as
+    /// an operation in the loop.
+    /// </summary>
+    private static IEnumerable<IMethodSymbol> ItemConversions(Compilation compilation, IForEachLoopOperation forEach, ForEachStatementInfo info)
+    {
+        var current = info.CurrentProperty?.Type;
+        var variable = forEach.LoopControlVariable switch
+        {
+            IVariableDeclaratorOperation declarator => declarator.Symbol.Type,
+            { } other => other.Type,
+            null => null,
+        };
+        return ConversionMethods(compilation, info.CurrentConversion, current, info.ElementType)
+            .Concat(ConversionMethods(compilation, info.ElementConversion, info.ElementType, variable));
     }
 
     /// <summary>

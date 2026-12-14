@@ -337,6 +337,53 @@ public class SoundnessHarnessTests
     }
 
     [Fact]
+    public void OperatorsOfOneType_AreNotOneMethod()
+    {
+        // A rejection of the explicit conversion must not set aside a broken precondition of the implicit one, which
+        // has the same parameter list (#352 review).
+        const string source = """
+            using Verifiable.Contracts;
+            namespace H;
+            [Verifiable]
+            public readonly struct W
+            {
+                public W(int v) { V = v; }
+                public int V { get; }
+                public static implicit operator int(W w)
+                {
+                    Spec.Requires(w.V > 0, "positive");
+                    return w.V;
+                }
+                public static explicit operator long(W w)
+                {
+                    Spec.Requires(w.V > 1, "above one");
+                    return w.V;
+                }
+                public static W operator +(W a, W b) => new(a.V + b.V);
+                public static W operator -(W a, W b) => new(a.V - b.V);
+            }
+            [Verifiable]
+            public static class P
+            {
+                public static int Caller(int x)
+                {
+                    Spec.Ensures<int>(r => r == x, "same");
+                    return new W(x);
+                }
+            }
+            """;
+
+        var (failures, _, _) = CorpusRunner.RunWithoutAnalyzer(source, new HashSet<string>(StringComparer.Ordinal) { "W.explicit operator long(W)" });
+        Assert.Contains(failures, f => f.Contains("positive", StringComparison.Ordinal));
+
+        var keys = Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(source).GetRoot().DescendantNodes()
+            .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.BaseMethodDeclarationSyntax>()
+            .Select(CorpusRunner.MethodKey)
+            .ToList();
+        Assert.Equal(keys.Count, keys.Distinct(StringComparer.Ordinal).Count());
+    }
+
+    [Fact]
     public void Postconditions_ThatCallAContractedMethod_CheckItsPrecondition()
     {
         var (_, _, outcomes) = CorpusRunner.RunWithoutAnalyzer(Header + """
