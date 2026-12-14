@@ -5,7 +5,11 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Verifiable.Shared;
 
+#if VERIFIABLE_ANALYZERS
+namespace Verifiable.Analyzers.GeneratorReplay;
+#else
 namespace Verifiable.Generators;
+#endif
 
 /// <summary>
 /// The <c>Checked</c> and <c>CompilerWritten</c> entries (#250): which members of this assembly a caller in another
@@ -22,7 +26,7 @@ namespace Verifiable.Generators;
 /// <c>CompilerWritten</c> marks a member the compiler wrote that runs no code (an auto-property's accessor), decided from
 /// the source's shape (<see cref="CheckedCodeRules.IsTrivialCompilerWritten"/>), never from <c>[CompilerGenerated]</c>.
 /// </remarks>
-public sealed partial class ContractMetadataGenerator
+partial class ContractMetadataGenerator
 {
     /// <summary>The entry kind; the analyzer reads it through <see cref="CheckedCodeRules.CheckedKind"/>.</summary>
     internal const string CheckedKind = CheckedCodeRules.CheckedKind;

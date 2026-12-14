@@ -96,7 +96,7 @@ This is the output of `verifiable-query check`. The parts are always the same:
 | [`VER105`](#ver105) | error | `CONTRADICTORY PREMISES` | Assumptions that can never hold. |
 | [`VER106`](#ver106) | warning | `VACUITY CHECK UNDECIDED` | Could not tell whether the assumptions can hold. |
 | [`VER107`](#ver107) | error | `PROOF CHECK WEAKENED` | A setting suppresses or lowers a check. |
-| [`VER108`](#ver108) | error | Contract metadata is written by hand | A `[VerifiableContractMetadata]`, or a file at a generator's output path, in source; a constrained struct, or a type recorded by its state, with a part another generator added. |
+| [`VER108`](#ver108) | error | Contract metadata is written by hand | A `[VerifiableContractMetadata]`, or a file at a generator's output path, in source; a constrained struct with a part another generator added; an entry another generator's output makes wrong. |
 | [`VER109`](#ver109) | warning | This build is not recorded as checked | The build withheld its `CheckedBuild` entry, so projects that use it get `VER101`. |
 | [`VER112`](#ver112) | error | Migration cannot be proved total | A `[Migration]` has the wrong shape. |
 | [`VER113`](#ver113) | error | Migration drops a field without naming it | An old field is neither read nor in `Drops`. |
@@ -376,9 +376,9 @@ It is also reported for an assembly built under the name `Verifiable.Contracts`.
 
 It is also reported for a `[TypeAlias]` or `[Refined]` struct with a part that another source generator added (#339). The Verifiable generator that completes the struct sees only the project's source. It decides from that source whether its generated members run any code but their own, and it records them for other assemblies. A part it did not see could add a field or an initializer that runs inside those members. An alias nested in another alias is not reported: the inner alias's generated file declares the outer one only as a wrapper around it (#348).
 
-It is also reported for any type the generator records for other assemblies by its state (`Equality`, `Copy`, `Deconstruct` or `Construct` entries: which fields `Equals` compares, how `with` copies, how it deconstructs, what each constructor stores) when another source generator added a part to it that may change that state (#348): an instance field, property or event, a constructor or operator, an `Equals`, `GetHashCode`, `Deconstruct` or `PrintMembers`, an explicit interface member, attributes, a base list or a parameter list. A part with only other methods, static fields and properties and nested types (what `[GeneratedRegex]` or `[LoggerMessage]` add) is not reported.
+It is also reported for any member whose entries the metadata generator wrote are not the ones the whole compilation gives (#348). That generator sees only the project's source; another source generator's output can add a field or a constructor to a type, or a constant, a nested type, a type in a nearer namespace or a constructor overload that changes what a name or a call in the project's code binds to. The analyzer recomputes the entries with that output and reports each member whose entries differ. A part that only adds members the project's code does not use (what `[GeneratedRegex]` or `[LoggerMessage]` add) changes no entry and is not reported.
 
-**Fix:** remove the attribute, move or rename the file, or rename the assembly. The generators write the entries from the code's own contracts. For a constrained struct, or a type with a part another generator adds, declare all of its state in the project's own source, or stop the other generator from adding to it.
+**Fix:** remove the attribute, move or rename the file, or rename the assembly. The generators write the entries from the code's own contracts. For a constrained struct, declare it whole in the project's own source. For an entry another generator's output changes, stop that generator from adding to the type or from declaring names the project's `[Verifiable]` code uses.
 
 ### VER109
 

@@ -7,7 +7,11 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Verifiable.Shared;
 
+#if VERIFIABLE_ANALYZERS
+namespace Verifiable.Analyzers.GeneratorReplay;
+#else
 namespace Verifiable.Generators;
+#endif
 
 internal static class TypeRefHelper
 {

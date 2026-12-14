@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using Microsoft.CodeAnalysis;
@@ -17,8 +16,8 @@ namespace Verifiable.Analyzers;
 /// there is <c>VerifiedBuildGenerator</c>'s to report (also <c>VER108</c>), since a generator sees only the source.
 /// It also reports (<c>VER108</c>, #339) a <c>[TypeAlias]</c>/<c>[Refined]</c> struct with a part another source generator
 /// added, which the Verifiable generator that completes it, and records it for other assemblies, did not see; and (#348)
-/// any type the metadata generator wrote <c>Equality</c>, <c>Copy</c>, <c>Deconstruct</c> or <c>Construct</c> entries for,
-/// with a part that may shape its state which that generator did not see.
+/// any member whose entries the metadata generator wrote differently from what the whole compilation, other generators'
+/// output included, gives.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ContractMetadataAuthorAnalyzer : DiagnosticAnalyzer
@@ -29,7 +28,7 @@ public sealed class ContractMetadataAuthorAnalyzer : DiagnosticAnalyzer
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
         [VerifiableDescriptors.HandWrittenContractMetadata, VerifiableDescriptors.ConstrainedStructPartNotSeenByGenerator,
-         VerifiableDescriptors.TypeStatePartNotSeenByGenerator];
+         VerifiableDescriptors.ContractMetadataNotSeenByGenerator];
 
     /// <inheritdoc />
     public override void Initialize(AnalysisContext context)
@@ -53,99 +52,28 @@ public sealed class ContractMetadataAuthorAnalyzer : DiagnosticAnalyzer
                     Location.Create(reference.SyntaxTree, reference.Span)));
             }
 
-            ReportUnseenStateParts(ctx);
+            ReportReplayedMetadata(ctx);
         });
         context.RegisterSymbolAction(static ctx => ReportUnseenParts(ctx), SymbolKind.NamedType);
     }
 
-    /// <summary>The kinds of entry that describe a type's state and construction as the metadata generator saw it (#348).</summary>
-    private static bool IsStateEntryKind(string? kind) => kind is "Equality" or "Copy" or "Deconstruct" or "Construct";
-
     /// <summary>
-    /// Reports each type of this assembly that the Verifiable generators wrote <c>Equality</c>, <c>Copy</c>,
-    /// <c>Deconstruct</c> or <c>Construct</c> entries for, with a part that may shape its state which the metadata
-    /// generator did not see (#348, <see cref="Verifiable.Shared.GeneratedCodeExemptions.UnseenStatePartsReason"/>): another
-    /// generator's output may add a field the compiler's <c>Equals</c> compares, or an initializer a constructor runs.
+    /// Reports each member whose entries in <c>ContractMetadataGenerator</c>'s file are not the ones it gives for the whole
+    /// compilation (#348, <see cref="MetadataReplay.Replay"/>): another generator's output changed what the project's code
+    /// means, and the generator, which never sees that output, wrote entries other assemblies would believe.
     /// </summary>
-    private static void ReportUnseenStateParts(CompilationAnalysisContext ctx)
+    private static void ReportReplayedMetadata(CompilationAnalysisContext ctx)
     {
-        var compilation = ctx.Compilation;
-        var seen = new Dictionary<string, int?>(StringComparer.Ordinal);
-        foreach (var tree in compilation.SyntaxTrees)
+        foreach (var (memberId, kinds) in MetadataReplay.Replay(ctx.Compilation, ctx.CancellationToken))
         {
-            if (!VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(tree))
-            {
-                continue;
-            }
-
-            foreach (var (typeId, count) in Verifiable.Shared.GeneratedCodeExemptions.StatePartsLines(tree.GetText(ctx.CancellationToken).ToString()))
-            {
-                // Two lines for one type that disagree count as none (fail closed).
-                seen[typeId] = seen.TryGetValue(typeId, out var earlier) && earlier != count ? null : count;
-            }
-        }
-
-        foreach (var type in TypesWithStateEntries(compilation))
-        {
-            int? count = null;
-            if (type.GetDocumentationCommentId() is { } typeId && !seen.TryGetValue(typeId, out count) && VerifiableSymbolHelpers.IsConstrainedStruct(type))
-            {
-                // A constrained struct's Equality entry is written with its template, whose own line ReportUnseenParts checks.
-                continue;
-            }
-
-            if (Verifiable.Shared.GeneratedCodeExemptions.UnseenStatePartsReason(type, count, VerifiableSymbolHelpers.IsVerifiableGeneratorOutput, ctx.CancellationToken) is not { } reason)
-            {
-                continue;
-            }
-
-            var location = type.DeclaringSyntaxReferences
+            var member = DocumentationCommentId.GetFirstSymbolForDeclarationId(memberId, ctx.Compilation);
+            var location = member?.DeclaringSyntaxReferences
                 .FirstOrDefault(r => !VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(r.SyntaxTree)) is { } part
                 ? Location.Create(part.SyntaxTree, part.Span)
-                : type.Locations.FirstOrDefault() ?? Location.None;
-            ctx.ReportDiagnostic(Diagnostic.Create(VerifiableDescriptors.TypeStatePartNotSeenByGenerator, location, reason));
+                : Location.None;
+            ctx.ReportDiagnostic(Diagnostic.Create(VerifiableDescriptors.ContractMetadataNotSeenByGenerator, location,
+                member?.ToDisplayString() ?? memberId, kinds));
         }
-    }
-
-    /// <summary>The member id of <paramref name="attribute"/> when it is a state entry (<see cref="IsStateEntryKind"/>) a Verifiable generator wrote, or null.</summary>
-    private static string? StateEntryId(AttributeData attribute)
-    {
-        if (!string.Equals(attribute.AttributeClass?.ToDisplayString(), AttributeName, StringComparison.Ordinal) ||
-            attribute.ConstructorArguments.Length < 2 ||
-            !IsStateEntryKind(attribute.ConstructorArguments[1].Value as string))
-        {
-            return null;
-        }
-
-        return attribute.ApplicationSyntaxReference is { } reference && VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(reference.SyntaxTree)
-            ? attribute.ConstructorArguments[0].Value as string
-            : null;
-    }
-
-    /// <summary>The types of this assembly that an entry the Verifiable generators wrote describes the state or construction of (<see cref="IsStateEntryKind"/>).</summary>
-    private static IEnumerable<INamedTypeSymbol> TypesWithStateEntries(Compilation compilation)
-    {
-        var types = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-        foreach (var attribute in compilation.Assembly.GetAttributes())
-        {
-            if (StateEntryId(attribute) is not { } id)
-            {
-                continue;
-            }
-
-            var type = DocumentationCommentId.GetFirstSymbolForDeclarationId(id, compilation) switch
-            {
-                INamedTypeSymbol named => named,
-                IMethodSymbol method => method.ContainingType,
-                _ => null,
-            };
-            if (type is not null && SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, compilation.Assembly))
-            {
-                types.Add(type);
-            }
-        }
-
-        return types;
     }
 
     /// <summary>

@@ -8,15 +8,24 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Verifiable.Shared;
 
+#if VERIFIABLE_ANALYZERS
+namespace Verifiable.Analyzers.GeneratorReplay;
+#else
 namespace Verifiable.Generators;
+#endif
 
 /// <summary>
 /// Exports canonical contract metadata (<c>[assembly: VerifiableContractMetadata(...)]</c>) for externally
 /// accessible <c>[Verifiable]</c>, <c>[Ghost]</c>, <c>[Invariant]</c>, and <c>[TypeAlias&lt;T&gt;]</c> members
 /// so referencing compilations can verify helper predicates, specifications, and invariants across assembly boundaries.
 /// </summary>
+#if VERIFIABLE_ANALYZERS
+// The analyzers compile this file too, to recompute the entries on the whole compilation (#348): there it is no generator.
+internal sealed partial class ContractMetadataGenerator
+#else
 [Generator(LanguageNames.CSharp)]
 public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
+#endif
 {
     internal sealed record ExportedEntry(
         string MemberId,
@@ -105,6 +114,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
         "Call it only from this assembly, or call it through a public [Verifiable] method with ordinary " +
         "parameters whose preconditions say the same thing.";
 
+#if !VERIFIABLE_ANALYZERS
     /// <inheritdoc />
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
@@ -112,7 +122,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
             comp.GetTypeByMetadataName(TypeRefHelper.ContractMetadataAttributeMetadataName) is not null);
 
         var memberEntries = context.SyntaxProvider.CreateSyntaxProvider(
-            predicate: static (node, _) => node is BaseMethodDeclarationSyntax or BasePropertyDeclarationSyntax or TypeDeclarationSyntax,
+            predicate: static (node, _) => IsEntrySource(node),
             transform: static (ctx, _) => ExtractEntries(ctx))
             .Where(static r => !r.Entries.IsDefaultOrEmpty || !r.Problems.IsDefaultOrEmpty)
             .Collect();
@@ -138,7 +148,34 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
                 return;
             }
 
-            spc.AddSource("Verifiable.ContractMetadata.g.cs", GeneratorOutputMarker.Stamp(source));
+            spc.AddSource(HintName, GeneratorOutputMarker.Stamp(source));
+        });
+    }
+#endif
+
+    /// <summary>The hint name of the file this generator adds.</summary>
+    internal const string HintName = "Verifiable.ContractMetadata.g.cs";
+
+    /// <summary>Whether this generator extracts entries from <paramref name="node"/> (the syntax provider's predicate).</summary>
+    internal static bool IsEntrySource(SyntaxNode node) =>
+        node is BaseMethodDeclarationSyntax or BasePropertyDeclarationSyntax or TypeDeclarationSyntax;
+
+    /// <summary>
+    /// The entries this generator writes for <paramref name="compilation"/>, as the generator collects them:
+    /// the analyzers recompute them on the whole compilation, other generators' output included, and report entries that
+    /// differ from the ones this generator wrote without seeing it (#348). Null when the compilation has no metadata attribute.
+    /// </summary>
+    internal static IEnumerable<ExportedEntry>? EntriesFor(Compilation compilation, System.Threading.CancellationToken cancellationToken)
+    {
+        if (compilation.GetTypeByMetadataName(TypeRefHelper.ContractMetadataAttributeMetadataName) is null)
+        {
+            return null;
+        }
+
+        return compilation.SyntaxTrees.SelectMany(tree =>
+        {
+            var model = compilation.GetSemanticModel(tree);
+            return tree.GetRoot(cancellationToken).DescendantNodes().Where(IsEntrySource).SelectMany(node => ExtractEntries(model, node).Entries);
         });
     }
 
@@ -182,12 +219,6 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
         sb.AppendLine("#nullable enable");
         foreach (var entry in all)
         {
-            if (entry.Kind == StatePartsKind)
-            {
-                sb.AppendLine(GeneratedCodeExemptions.StatePartsLine(entry.MemberId, int.Parse(entry.Expression, System.Globalization.CultureInfo.InvariantCulture)));
-                continue;
-            }
-
             sb.Append("[assembly: global::Verifiable.Contracts.VerifiableContractMetadata(")
                 .Append(TypeRefHelper.EscapeStringLiteral(entry.MemberId))
                 .Append(", ")
@@ -374,7 +405,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
     private static ExportedEntry WithArithmeticMode(Compilation compilation, ExportedEntry entry)
     {
         // A marker entry (a model's shape, or which members the build checked) holds no arithmetic.
-        if (entry.Kind is "Equality" or "Copy" or "Deconstruct" or StatePartsKind || IsCheckedCodeKind(entry.Kind))
+        if (entry.Kind is "Equality" or "Copy" or "Deconstruct" || IsCheckedCodeKind(entry.Kind))
         {
             return entry;
         }
@@ -435,7 +466,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
             }
 
             var rules = ExtractTypeRuleEntries(model, td, type, allowInternal);
-            var construction = ExtractConstructionEntries(model, td, type, allowInternal, checkedOnlyIn);
+            var construction = ExtractConstructionEntries(model, td, type, allowInternal);
             var checkedEntries = CheckedEntries(type, allowInternal, checkedOnlyIn);
             return construction.IsDefaultOrEmpty && checkedEntries.IsEmpty
                 ? rules
@@ -768,6 +799,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
          (!method.IsStatic && method.MethodKind == MethodKind.Ordinary && method.Parameters.Length == 0 &&
           TryGetInvariantDescription(method, out _)));
 
+#if !VERIFIABLE_ANALYZERS
     private static Diagnostic ProblemDiagnostic(ExportProblem problem)
     {
         var descriptor = problem.IsRefusal
@@ -808,6 +840,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
         };
         return Diagnostic.Create(descriptor, problem.Location, message);
     }
+#endif
 
     private static string PropertyDisplay(IPropertySymbol prop) =>
         prop.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat);

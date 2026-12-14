@@ -7,7 +7,11 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Verifiable.Shared;
 
+#if VERIFIABLE_ANALYZERS
+namespace Verifiable.Analyzers.GeneratorReplay;
+#else
 namespace Verifiable.Generators;
+#endif
 
 /// <summary>
 /// Construction projections (#114). Another assembly sees a type's constructors only as signatures: it cannot see the
@@ -21,19 +25,12 @@ namespace Verifiable.Generators;
 /// <c>Deconstruct</c> entry (its parameters in order) when its <c>Deconstruct</c> is the compiler's and reads positional
 /// properties others see.
 /// </summary>
-public sealed partial class ContractMetadataGenerator
+partial class ContractMetadataGenerator
 {
     internal const string ConstructKind = "Construct";
     internal const string EqualityKind = "Equality";
     internal const string CopyKind = "Copy";
     internal const string DeconstructKind = "Deconstruct";
-
-    /// <summary>
-    /// Not an entry: the line <see cref="Format"/> writes as a comment, saying how many declarations of a type that may
-    /// shape its state the generator saw when it wrote the type's construction entries (#348,
-    /// <see cref="GeneratedCodeExemptions.StatePartsLine"/>). The analyzer, which sees every part, reports a type with more (VER108).
-    /// </summary>
-    internal const string StatePartsKind = "StateParts";
 
     /// <summary>The expression of an <c>Equality</c> or <c>Copy</c> entry; the members are in <c>Field</c>.</summary>
     internal const string MarkerExpression = "true";
@@ -53,8 +50,7 @@ public sealed partial class ContractMetadataGenerator
         SemanticModel model,
         TypeDeclarationSyntax td,
         INamedTypeSymbol type,
-        bool allowInternal,
-        SyntaxTree? generatedTree = null)
+        bool allowInternal)
     {
         var compilation = model.Compilation;
         if (type.TypeKind is not (TypeKind.Class or TypeKind.Struct) ||
@@ -135,14 +131,6 @@ public sealed partial class ContractMetadataGenerator
             {
                 builder.Add(new ExportedEntry(typeId, CopyKind, MarkerExpression, null, 0, TrueTree(), null, fields));
             }
-        }
-
-        // The entries describe the type as this generator sees it: the project's source, never another generator's output,
-        // which may add a field, an initializer or a constructor (#348). The analyzer checks the count against every part.
-        if (builder.Count > 0)
-        {
-            var seen = type.DeclaringSyntaxReferences.Count(r => r.SyntaxTree != generatedTree && GeneratedCodeExemptions.MayShapeState(r.GetSyntax()));
-            builder.Add(new ExportedEntry(typeId, StatePartsKind, seen.ToString(System.Globalization.CultureInfo.InvariantCulture), null, 0, string.Empty));
         }
 
         return builder.ToImmutable();

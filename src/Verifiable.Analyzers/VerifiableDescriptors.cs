@@ -160,15 +160,16 @@ internal static class VerifiableDescriptors
         isEnabledByDefault: true);
 
     /// <summary>
-    /// <c>VER108</c> as <c>ContractMetadataAuthorAnalyzer</c> reports it (#348): a type the metadata generator wrote
-    /// <c>Equality</c>, <c>Copy</c>, <c>Deconstruct</c> or <c>Construct</c> entries for, with a part that may shape its state
-    /// (a field, an initializer, a constructor) which the generator did not see, because another source generator added it.
-    /// Other assemblies believe those entries; an error keeps such a build from passing as checked.
+    /// <c>VER108</c> (#348): an entry <c>ContractMetadataGenerator</c> wrote that the whole compilation does not give. That
+    /// generator sees the project's source and no other generator's output; another generator's output can add a member
+    /// or a constructor, or a type that changes what a name or an overload in the project's code binds to. The analyzer,
+    /// which sees it all, recomputes the entries and reports each member whose entries differ. Other assemblies believe
+    /// those entries; an error keeps such a build from passing as checked.
     /// </summary>
-    public static readonly DiagnosticDescriptor TypeStatePartNotSeenByGenerator = new(
+    public static readonly DiagnosticDescriptor ContractMetadataNotSeenByGenerator = new(
         id: "VER108",
         title: "Contract metadata is written by hand",
-        messageFormat: "{0} (#348)",
+        messageFormat: "The contract metadata the Verifiable generator wrote for '{0}' is not what the whole compilation gives ({1}): another source generator's output changes what the project's code means (a member, a constructor or a name it binds to), and other assemblies would rely on the generator's version; keep that generator from adding to or shadowing what the project's [Verifiable] code uses (#348)",
         category: GatekeeperCategory,
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,

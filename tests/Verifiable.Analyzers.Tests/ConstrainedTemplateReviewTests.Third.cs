@@ -331,7 +331,7 @@ public partial class ConstrainedTemplateReviewTests
         Assert.Contains(GeneratedIds(library), id => string.Equals(id, "T:T.Sq", StringComparison.Ordinal));
         var diags = await library.WithAnalyzers([new ContractMetadataAuthorAnalyzer()]).GetAnalyzerDiagnosticsAsync();
         Assert.Single(diags, d => d.Id == "VER108" && d.Severity == DiagnosticSeverity.Error &&
-            d.GetMessage(CultureInfo.InvariantCulture).Contains("'Sq' has a part the Verifiable generator did not see that may add state or code", StringComparison.Ordinal));
+            d.GetMessage(CultureInfo.InvariantCulture).Contains("for 'T.Sq' is not what the whole compilation gives (Equality entries)", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -358,7 +358,9 @@ public partial class ConstrainedTemplateReviewTests
         var library = AnalyzerTestHarness.LibraryCompilation("using Verifiable.Contracts;\nnamespace T;\n" + declaration, "StateLib", buildProperties: null,
             [.. AnalyzerTestHarness.CreateLibraryGenerators(), Other("namespace T;\n" + otherPart)], extraReferences: null);
         var diags = await library.WithAnalyzers([new ContractMetadataAuthorAnalyzer()]).GetAnalyzerDiagnosticsAsync();
-        Assert.Single(diags, d => d.Id == "VER108" && d.GetMessage(CultureInfo.InvariantCulture).Contains($"'{name}' has a part", StringComparison.Ordinal));
+        Assert.Contains(diags, d => d.Id == "VER108" && d.Severity == DiagnosticSeverity.Error &&
+            d.GetMessage(CultureInfo.InvariantCulture).Contains($"for 'T.{name}", StringComparison.Ordinal) &&
+            d.GetMessage(CultureInfo.InvariantCulture).Contains("is not what the whole compilation gives", StringComparison.Ordinal));
     }
 
     /// <summary>
@@ -379,7 +381,7 @@ public partial class ConstrainedTemplateReviewTests
         Assert.False(HasError(diags), Show(diags));
     }
 
-    /// <summary>Control: without another generator, every type with state entries has its line and no VER108.</summary>
+    /// <summary>Control: without another generator, the entries are the ones the whole compilation gives, and there is no VER108.</summary>
     [Fact]
     public async Task TypesWithStateEntries_WithoutAnotherGenerator_AreAccepted()
     {
@@ -399,6 +401,121 @@ public partial class ConstrainedTemplateReviewTests
         var library = AnalyzerTestHarness.LibraryCompilation(source, "StateLib", buildProperties: null, generators: null, extraReferences: null);
         var diags = await library.WithAnalyzers([new ContractMetadataAuthorAnalyzer()]).GetAnalyzerDiagnosticsAsync();
         Assert.DoesNotContain(diags, d => d.Id is "VER108" or "AD0001");
+    }
+
+    // ----- #348.2: another generator's output changes what a name or an overload binds to --------------------------------
+
+    private const string BindingApp = """
+        using Verifiable.Contracts;
+        using T;
+        namespace L;
+        [Verifiable]
+        public static class P
+        {
+            public static int Get()
+            {
+                Spec.Ensures<int>(r => r == 1, "one");
+                return new Box(0).V;
+            }
+        }
+        """;
+
+    private const string SeedLibrary = """
+        using Verifiable.Contracts;
+        using static T.Cfg;
+        namespace T;
+        public static class Cfg { public const int Seed = 1; }
+        [Verifiable] public readonly partial struct Box { public int V { get; } public Box(int v) { V = Seed; } }
+        """;
+
+    private const string QualifiedSeedLibrary = """
+        using Verifiable.Contracts;
+        namespace T;
+        public static class Cfg { public const int Seed = 1; }
+        [Verifiable] public readonly partial struct Box { public int V { get; } public Box(int v) { V = Cfg.Seed; } }
+        """;
+
+    private const string InitializerSeedLibrary = """
+        using Verifiable.Contracts;
+        using static T.Cfg;
+        namespace T;
+        public static class Cfg { public const int Seed = 1; }
+        [Verifiable] public readonly partial struct Box { public int V { get; } = Seed; public Box(int v) { } }
+        """;
+
+    private const string BaseOverloadLibrary = """
+        using Verifiable.Contracts;
+        namespace T;
+        [Verifiable] public abstract partial record B { public int V { get; } protected B(long v) { V = 1; } }
+        [Verifiable] public sealed record Box : B { public Box(int v) : base(0) { } }
+        """;
+
+    private const string NamespaceLibrary = """
+        using Verifiable.Contracts;
+        using Ext;
+        namespace Ext
+        {
+            public static class Cfg { public const int Seed = 1; }
+        }
+        namespace T
+        {
+            [Verifiable] public readonly partial struct Box { public int V { get; } public Box(int v) { V = Cfg.Seed; } }
+        }
+        """;
+
+    /// <summary>The six ways (#348 review) another generator's output changes what the project's code means without a field of its own.</summary>
+    public static TheoryData<string, string, string> BindingCases => new()
+    {
+        { "const in the type", SeedLibrary, "namespace T;\npublic readonly partial struct Box { private const int Seed = 2; }" },
+        { "static field in the type", SeedLibrary, "namespace T;\npublic readonly partial struct Box { private static readonly int Seed = 2; }" },
+        { "nested type", QualifiedSeedLibrary, "namespace T;\npublic readonly partial struct Box { private static class Cfg { public const int Seed = 2; } }" },
+        { "property initializer", InitializerSeedLibrary, "namespace T;\npublic readonly partial struct Box { private const int Seed = 2; }" },
+        { "base constructor overload", BaseOverloadLibrary, "namespace T;\npublic abstract partial record B { protected B(int v) { V = 2; } }" },
+        { "nearer namespace", NamespaceLibrary, "namespace T { public static class Cfg { public const int Seed = 2; } }" },
+    };
+
+    /// <summary>
+    /// The metadata generator binds the project's code without the other generator's output, so it records that
+    /// <c>new Box(0)</c> stores 1 in <c>V</c>; with that output the code binds to another constant, field, type or overload,
+    /// and stores 2. A caller in another assembly would prove <c>Get() == 1</c>. The analyzer recomputes the entries on the
+    /// whole compilation and fails the library's build (VER108).
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(BindingCases))]
+    public async Task OutputThatChangesWhatTheCodeBindsTo_FailsTheLibrarysBuild(string name, string library, string otherPart)
+    {
+        var compilation = AnalyzerTestHarness.LibraryCompilation(library, "BoxLib", buildProperties: null,
+            [.. AnalyzerTestHarness.CreateLibraryGenerators(), Other(otherPart)], extraReferences: null);
+        var diags = await compilation.WithAnalyzers([new ContractMetadataAuthorAnalyzer()]).GetAnalyzerDiagnosticsAsync();
+        Assert.True(diags.Any(d => d.Id == "VER108" && d.Severity == DiagnosticSeverity.Error &&
+            d.GetMessage(CultureInfo.InvariantCulture).Contains("is not what the whole compilation gives", StringComparison.Ordinal)), name + ":\n" + Show(diags));
+    }
+
+    [Theory]
+    [MemberData(nameof(BindingCases))]
+    public void OutputThatChangesWhatTheCodeBindsTo_Witness(string name, string library, string otherPart)
+    {
+        var bytes = Emit(AnalyzerTestHarness.LibraryCompilation(library, "BoxLib", buildProperties: null,
+            [.. AnalyzerTestHarness.CreateLibraryGenerators(), Other(otherPart)], extraReferences: null));
+        Assert.True(Invoke(Load(bytes, "BoxLib", BindingApp), "Get") is 2, name);
+    }
+
+    /// <summary>Control: without the other generator each library is accepted, and a caller proves <c>Get() == 1</c>, which holds.</summary>
+    [Theory]
+    [MemberData(nameof(BindingCases))]
+    public async Task WithoutTheOtherGenerator_TheEntriesHold(string name, string library, string otherPart)
+    {
+        Assert.NotEmpty(otherPart);
+        var own = await AnalyzerTestHarness.LibraryCompilation(library, "BoxLib", buildProperties: null, generators: null, extraReferences: null)
+            .WithAnalyzers([new ContractMetadataAuthorAnalyzer()]).GetAnalyzerDiagnosticsAsync();
+        Assert.False(own.Any(d => d.Id is "VER108" or "AD0001"), name + ":\n" + Show(own));
+
+        var reference = AnalyzerTestHarness.CompileLibraryReference(library, "BoxLib", buildProperties: null, AnalyzerTestHarness.CreateLibraryGenerators());
+        var diags = await AnalyzerTestHarness.AnalyzeWithReferencesAsync(BindingApp, [reference], buildProperties: null, extraGenerators: null,
+            new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer());
+        Assert.False(HasError(diags), name + ":\n" + Show(diags));
+        var bytes = Emit(AnalyzerTestHarness.LibraryCompilation(library, "BoxLib", buildProperties: null, generators: null, extraReferences: null));
+        Assert.True(Invoke(Load(bytes, "BoxLib", BindingApp), "Get") is 1, name);
     }
 
     // ----- #348.3: an alias nested in an alias -----------------------------------------------------------------------------
