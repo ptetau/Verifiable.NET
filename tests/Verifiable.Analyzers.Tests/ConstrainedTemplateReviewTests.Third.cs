@@ -545,8 +545,8 @@ public partial class ConstrainedTemplateReviewTests
         var library = Emit(AnalyzerTestHarness.LibraryCompilation(MarshalLibrary, "MarshalLib", buildProperties: null, generators: null, extraReferences: null));
         var p = Load(library, "MarshalLib", MarshalApp);
         var early = new DateTime(1999, 1, 2, 3, 4, 5, DateTimeKind.Utc);
-        Assert.Equal(false, InCulture(BrokenPatterns(), () => Invoke(p, "V", early)));
-        Assert.Equal(true, InCulture(BrokenPatterns(), () => Invoke(p, "V", new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc))));
+        Assert.False(Assert.IsType<bool>(InCulture(BrokenPatterns(), () => Invoke(p, "V", early))));
+        Assert.True(Assert.IsType<bool>(InCulture(BrokenPatterns(), () => Invoke(p, "V", new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc)))));
     }
 
     // ----- helpers ------------------------------------------------------------------------------------------------------
