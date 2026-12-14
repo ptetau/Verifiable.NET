@@ -5,7 +5,11 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Verifiable.Shared;
 
+#if VERIFIABLE_ANALYZERS
+namespace Verifiable.Analyzers.GeneratorReplay;
+#else
 namespace Verifiable.Generators;
+#endif
 
 /// <summary>
 /// The <c>Checked</c> and <c>CompilerWritten</c> entries (#250): which members of this assembly a caller in another
@@ -22,7 +26,7 @@ namespace Verifiable.Generators;
 /// <c>CompilerWritten</c> marks a member the compiler wrote that runs no code (an auto-property's accessor), decided from
 /// the source's shape (<see cref="CheckedCodeRules.IsTrivialCompilerWritten"/>), never from <c>[CompilerGenerated]</c>.
 /// </remarks>
-public sealed partial class ContractMetadataGenerator
+partial class ContractMetadataGenerator
 {
     /// <summary>The entry kind; the analyzer reads it through <see cref="CheckedCodeRules.CheckedKind"/>.</summary>
     internal const string CheckedKind = CheckedCodeRules.CheckedKind;
@@ -84,6 +88,21 @@ public sealed partial class ContractMetadataGenerator
     }
 
     /// <summary>
+    /// Whether <paramref name="tree"/> declares <paramref name="method"/> (<see cref="IsGeneratedHere"/>) and the template
+    /// vouches for it: anything but a constrained struct's member it does not (#343).
+    /// </summary>
+    private static bool IsGeneratedAndVouchedFor(IMethodSymbol method, INamedTypeSymbol type, SyntaxTree tree)
+    {
+        if (!IsGeneratedHere(method, type, tree))
+        {
+            return false;
+        }
+
+        return !TypeRefHelper.TryGetConstrainedUnderlyingType(type, out var underlying, out _) ||
+            GeneratedCodeExemptions.UntrustedTemplateMemberReason(method, underlying!) is null;
+    }
+
+    /// <summary>
     /// The <c>Generated</c> entries (#305) of the methods, operators and conversions that <paramref name="tree"/>, the
     /// file a Verifiable generator is adding, declares in the type <paramref name="typeId"/>: exactly the members that
     /// generator wrote, which the analyzer of a caller models by their meaning. A member the project wrote, whatever its
@@ -98,9 +117,10 @@ public sealed partial class ContractMetadataGenerator
             // rely on through this entry: code the analyzers leave out is never recorded as Checked.
             foreach (var method in DeclaredMethods(model, tree, node, cancellationToken))
             {
+                // A template member the template does not vouch for (a ToString that may throw, #343) gets none.
                 if (method.ContainingType is { } type &&
                     string.Equals(type.GetDocumentationCommentId(), typeId, System.StringComparison.Ordinal) &&
-                    IsGeneratedHere(method, type, tree) &&
+                    IsGeneratedAndVouchedFor(method, type, tree) &&
                     method.GetDocumentationCommentId() is { Length: > 0 } id)
                 {
                     generatedType = type;

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
@@ -208,7 +209,24 @@ internal static class GeneratedCodeExemptions
     /// </summary>
     internal static string? UnseenPartsReason(INamedTypeSymbol type, Func<SyntaxTree, bool> isTemplate, CancellationToken cancellationToken = default)
     {
-        var templates = type.DeclaringSyntaxReferences.Select(r => r.SyntaxTree).Where(isTemplate).Distinct().ToList();
+        // The template of the type itself is the one whose declaration of the type carries the parts line. Another
+        // template file may declare the type too, as a plain wrapper around a constrained struct nested in it (#348): the
+        // generator writes nothing into that declaration but the nested type, so it is neither this type's template nor
+        // a part the project wrote.
+        var templates = new List<int?>();
+        var others = 0;
+        foreach (var reference in type.DeclaringSyntaxReferences)
+        {
+            if (!isTemplate(reference.SyntaxTree))
+            {
+                others++;
+            }
+            else if (DeclaredPartsLine(reference.GetSyntax(cancellationToken), TemplatePartsPrefix) is var line && line.Found)
+            {
+                templates.Add(line.Count);
+            }
+        }
+
         if (templates.Count == 0)
         {
             return null;
@@ -219,8 +237,7 @@ internal static class GeneratedCodeExemptions
             return $"'{type.Name}' is declared in {templates.Count} files that pass for the Verifiable template output, and only one is the generator's";
         }
 
-        var others = type.DeclaringSyntaxReferences.Count(r => !isTemplate(r.SyntaxTree));
-        var seen = SeenParts(templates[0].GetText(cancellationToken).ToString());
+        var seen = templates[0];
         return seen == others
             ? null
             : $"'{type.Name}' has a part the Verifiable generator did not see (it saw {seen?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "none"}, " +
@@ -229,20 +246,67 @@ internal static class GeneratedCodeExemptions
               "declare the whole type in the project's own source, or do not make it a [TypeAlias]/[Refined] type";
     }
 
-    private static int? SeenParts(string templateText)
+    /// <summary>
+    /// The parts line (a comment starting with <paramref name="prefix"/>) that leads <paramref name="declaration"/>, the
+    /// declaration of a type, and the count it gives (null when the count does not parse); not found when there is none.
+    /// </summary>
+    private static (bool Found, int? Count) DeclaredPartsLine(SyntaxNode declaration, string prefix)
     {
-        foreach (var line in templateText.Split('\n'))
+        foreach (var trivia in declaration.GetLeadingTrivia())
         {
-            var trimmed = line.Trim();
-            if (trimmed.StartsWith(TemplatePartsPrefix, StringComparison.Ordinal) &&
-                int.TryParse(trimmed.Substring(TemplatePartsPrefix.Length), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var count))
+            var text = trivia.ToString().Trim();
+            if (text.StartsWith(prefix, StringComparison.Ordinal))
             {
-                return count;
+                return (true, ParseCount(text.Substring(prefix.Length)));
             }
         }
 
-        return null;
+        return (false, null);
     }
+
+    private static int? ParseCount(string text) =>
+        int.TryParse(text.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var count) ? count : null;
+
+    /// <summary>
+    /// Why the template member <paramref name="method"/> of a constrained struct over <paramref name="underlying"/> is not
+    /// one the template vouches for, though the generator wrote it, or null when it is (#343). Its <c>ToString</c>s call the
+    /// underlying type's, which may throw where a direct call is refused:
+    /// <list type="bullet">
+    /// <item><c>ToString(string?)</c> and <c>ToString(string?, IFormatProvider?)</c> pass on a format the underlying type
+    /// may not know (<c>FormatException</c>, <c>"Z"</c> for an <see langword="int"/>) and a provider whose code runs.</item>
+    /// <item><c>ToString()</c> formats by the current culture, whose patterns may make it throw (a <c>DateTime</c>'s
+    /// <c>ShortDatePattern</c> of <c>"'"</c>), unless the underlying type's <c>ToString()</c> is modelled as total: the
+    /// manifest lists it with no argument gate and nothing it throws (<see langword="bool"/>, <see langword="char"/>,
+    /// <c>Guid</c>, <c>TimeSpan</c>). A <see langword="string"/> alias's returns <c>Value</c> and calls nothing.</item>
+    /// </list>
+    /// Such a member gets no <c>Generated</c> entry, and verified code may not rely on it; it calls <c>Value</c>'s own
+    /// members instead, which the prover models or refuses.
+    /// </summary>
+    internal static string? UntrustedTemplateMemberReason(IMethodSymbol method, ITypeSymbol underlying)
+    {
+        if (method.IsStatic || !string.Equals(method.Name, "ToString", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var shown = underlying.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
+        if (method.Parameters.Length > 0)
+        {
+            return $"the generated '{method.Name}' with a format passes it on to '{shown}.ToString', which throws FormatException for a format it does not know " +
+                "and runs the format provider's code; format 'Value' instead, with a format and provider the prover models";
+        }
+
+        return underlying.SpecialType == SpecialType.System_String || HasTotalToString(underlying)
+            ? null
+            : $"the generated ToString() calls '{shown}.ToString()', which formats by the current culture and is not modelled as total (a culture's " +
+              "patterns can make it throw); format 'Value' instead, with CultureInfo.InvariantCulture";
+    }
+
+    /// <summary>Whether the parameterless <c>ToString()</c> of <paramref name="type"/> is in the manifest with no argument gate and nothing it throws.</summary>
+    private static bool HasTotalToString(ITypeSymbol type) =>
+        type.GetMembers("ToString").OfType<IMethodSymbol>().FirstOrDefault(m => !m.IsStatic && m.Parameters.Length == 0) is { } toString &&
+        Verifiable.Analyzers.Bcl.BclManifest.Find(toString) is { ArgumentGate: null, Throws.Length: 0 } entry &&
+        entry.Use != Verifiable.Analyzers.Bcl.BclUse.Spec;
 
     /// <summary>Whether <paramref name="method"/>'s body is assumed rather than proved: a <c>[PureAxiom]</c> (by name, as the gatekeeper skips it) or <see langword="extern"/>.</summary>
     private static bool IsAssumed(IMethodSymbol method) =>

@@ -15,7 +15,9 @@ namespace Verifiable.Analyzers;
 /// analyzers see generated files too and cannot tell such a file from one a generator wrote. A file written by hand
 /// there is <c>VerifiedBuildGenerator</c>'s to report (also <c>VER108</c>), since a generator sees only the source.
 /// It also reports (<c>VER108</c>, #339) a <c>[TypeAlias]</c>/<c>[Refined]</c> struct with a part another source generator
-/// added, which the Verifiable generator that completes it, and records it for other assemblies, did not see.
+/// added, which the Verifiable generator that completes it, and records it for other assemblies, did not see; and (#348)
+/// any member whose entries the metadata generator wrote differently from what the whole compilation, other generators'
+/// output included, gives.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ContractMetadataAuthorAnalyzer : DiagnosticAnalyzer
@@ -25,7 +27,8 @@ public sealed class ContractMetadataAuthorAnalyzer : DiagnosticAnalyzer
 
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
-        [VerifiableDescriptors.HandWrittenContractMetadata, VerifiableDescriptors.ConstrainedStructPartNotSeenByGenerator];
+        [VerifiableDescriptors.HandWrittenContractMetadata, VerifiableDescriptors.ConstrainedStructPartNotSeenByGenerator,
+         VerifiableDescriptors.ContractMetadataNotSeenByGenerator];
 
     /// <inheritdoc />
     public override void Initialize(AnalysisContext context)
@@ -48,8 +51,29 @@ public sealed class ContractMetadataAuthorAnalyzer : DiagnosticAnalyzer
                     VerifiableDescriptors.HandWrittenContractMetadata,
                     Location.Create(reference.SyntaxTree, reference.Span)));
             }
+
+            ReportReplayedMetadata(ctx);
         });
         context.RegisterSymbolAction(static ctx => ReportUnseenParts(ctx), SymbolKind.NamedType);
+    }
+
+    /// <summary>
+    /// Reports each member whose entries in <c>ContractMetadataGenerator</c>'s file are not the ones it gives for the whole
+    /// compilation (#348, <see cref="MetadataReplay.Replay"/>): another generator's output changed what the project's code
+    /// means, and the generator, which never sees that output, wrote entries other assemblies would believe.
+    /// </summary>
+    private static void ReportReplayedMetadata(CompilationAnalysisContext ctx)
+    {
+        foreach (var (memberId, kinds) in MetadataReplay.Replay(ctx.Compilation, ctx.CancellationToken))
+        {
+            var member = DocumentationCommentId.GetFirstSymbolForDeclarationId(memberId, ctx.Compilation);
+            var location = member?.DeclaringSyntaxReferences
+                .FirstOrDefault(r => !VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(r.SyntaxTree)) is { } part
+                ? Location.Create(part.SyntaxTree, part.Span)
+                : Location.None;
+            ctx.ReportDiagnostic(Diagnostic.Create(VerifiableDescriptors.ContractMetadataNotSeenByGenerator, location,
+                member?.ToDisplayString() ?? memberId, kinds));
+        }
     }
 
     /// <summary>

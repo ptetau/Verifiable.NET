@@ -526,15 +526,25 @@ internal sealed class CrossAssemblyContractCache
     private static bool HoldsNothing(Dictionary<ISymbol, MemberContracts> members, HashSet<ISymbol> checkedMembers) =>
         members.Count == 0 && checkedMembers.Count == 0;
 
+    /// <summary>Whether two markers of one kind name the same members; one with none (<c>NotExported</c>) never does.</summary>
+    private static bool SameFields(List<string> earlier, List<string>? fields) =>
+        fields is not null && earlier.SequenceEqual(fields, StringComparer.Ordinal);
+
+    /// <summary>The members a type marker names, or null when the library marked it <c>NotExported</c> (#348).</summary>
+    private static List<string>? MarkerFields(AttributeData attr, string? notExported) =>
+        notExported is null
+            ? (RawNamedString(attr, "Field") ?? string.Empty).Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).ToList()
+            : null;
+
     /// <summary>
     /// Applies the type-level markers. Each one is believed only from a checked build of this format
     /// (<paramref name="checkedBuild"/>, #332, #343), as <c>Checked</c> and <c>Generated</c> entries are: anyone can write
     /// the attribute, and each grants trust. <c>Equality</c> compares a type field by field (a constrained struct as its
     /// <c>Value</c>), <c>Deconstruct</c> reads its out parameters as stored properties, and <c>Copy</c> models <c>with</c>
     /// as a field-by-field copy. A type with two markers of one kind that disagree gets neither (fail closed): which
-    /// one the library meant cannot be told.
+    /// one the library meant cannot be told. A marker the library marked <c>NotExported</c> disagrees with any (#348).
     /// </summary>
-    private static void ApplyTypeMarkers(List<(ISymbol Type, string Kind, List<string> Fields)> typeMarkers, Func<ISymbol, MemberContracts> forMember, bool checkedBuild)
+    private static void ApplyTypeMarkers(List<(ISymbol Type, string Kind, List<string>? Fields)> typeMarkers, Func<ISymbol, MemberContracts> forMember, bool checkedBuild)
     {
         if (!checkedBuild)
         {
@@ -544,12 +554,13 @@ internal sealed class CrossAssemblyContractCache
         var seen = new Dictionary<(ISymbol Type, string Kind), List<string>?>(TypeKindComparer.Instance);
         foreach (var (type, kind, fields) in typeMarkers)
         {
+            // A marker with no fields is one the library marked NotExported: it counts as a conflict.
             var key = (type, kind);
             if (!seen.TryGetValue(key, out var earlier))
             {
                 seen[key] = fields;
             }
-            else if (earlier is not null && !earlier.SequenceEqual(fields, StringComparer.Ordinal))
+            else if (earlier is not null && !SameFields(earlier, fields))
             {
                 seen[key] = null;
             }
@@ -650,7 +661,7 @@ internal sealed class CrossAssemblyContractCache
     /// <summary>What an assembly's <c>VerifiableContractMetadata</c> entries say, sorted by what is done with each.</summary>
     private sealed record ContractMetadata(
         List<(ISymbol Member, string Kind, string Expression, string? Description, string? Field, string? Arithmetic)> RawEntries,
-        List<(ISymbol Type, string Kind, List<string> Fields)> TypeMarkers,
+        List<(ISymbol Type, string Kind, List<string>? Fields)> TypeMarkers,
         HashSet<ISymbol> BodySet,
         HashSet<ISymbol> ReqSet,
         List<(ISymbol Member, string Reason)> NotExportedEntries,
@@ -665,7 +676,7 @@ internal sealed class CrossAssemblyContractCache
     private static ContractMetadata ReadContractMetadata(IAssemblySymbol assembly)
     {
         var rawEntries = new List<(ISymbol Member, string Kind, string Expression, string? Description, string? Field, string? Arithmetic)>();
-        var typeMarkers = new List<(ISymbol Type, string Kind, List<string> Fields)>();
+        var typeMarkers = new List<(ISymbol Type, string Kind, List<string>? Fields)>();
         var bodySet = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
         var reqSet = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
         var notExportedEntries = new List<(ISymbol Member, string Reason)>();
@@ -749,11 +760,11 @@ internal sealed class CrossAssemblyContractCache
             }
 
             // A record's equality, copy (#114) or deconstruction (#131) marker, keyed on the type; an older analyzer skips it.
-            if (resolved is INamedTypeSymbol && kind is "Equality" or "Copy" or "Deconstruct" && notExported is null)
+            // One marked NotExported says the library could not describe the type that way: it conflicts with any other
+            // marker of its kind (no fields, #348), so the type has none.
+            if (resolved is INamedTypeSymbol && kind is "Equality" or "Copy" or "Deconstruct")
             {
-                var names = RawNamedString(attr, "Field") ?? string.Empty;
-                typeMarkers.Add((resolved.OriginalDefinition, kind,
-                    names.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).ToList()));
+                typeMarkers.Add((resolved.OriginalDefinition, kind, MarkerFields(attr, notExported)));
                 continue;
             }
 

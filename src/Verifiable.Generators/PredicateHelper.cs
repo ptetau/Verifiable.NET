@@ -4,7 +4,11 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
+#if VERIFIABLE_ANALYZERS
+namespace Verifiable.Analyzers.GeneratorReplay;
+#else
 namespace Verifiable.Generators;
+#endif
 
 internal static class PredicateHelper
 {

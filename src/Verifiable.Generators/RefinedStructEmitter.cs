@@ -206,16 +206,18 @@ internal static class RefinedStructEmitter
         sb.Append(memberIndent).Append("        return global::Verifiable.Contracts.MarshalResult<").Append(typeName).Append(">.Ok(new ").Append(typeName).AppendLine("(value));");
         sb.Append(memberIndent).AppendLine("    }");
         sb.Append(memberIndent).Append("    return global::Verifiable.Contracts.MarshalResult<").Append(typeName).AppendLine(">.Fail(");
+        // The message formats the value with the invariant culture: the current one's patterns can make a date's
+        // formatting throw (#343), and TryMarshal and TryFrom are relied on not to.
         if (cleanDescription is not null)
         {
             sb.Append(memberIndent).Append("        new global::Verifiable.Contracts.ContractViolation(fieldName, ").Append(isValidPredicateName).Append(", ")
-                .Append("$\"Value '{value}' failed ").Append(typeName).Append(".IsValid: \" + ")
+                .Append("global::System.FormattableString.Invariant($\"Value '{value}' failed ").Append(typeName).Append(".IsValid: \") + ")
                 .Append(TypeRefHelper.EscapeStringLiteral(cleanDescription)).AppendLine("));");
         }
         else
         {
             sb.Append(memberIndent).Append("        new global::Verifiable.Contracts.ContractViolation(fieldName, ").Append(isValidPredicateName).Append(", ")
-                .Append("$\"Value '{value}' failed ").Append(typeName).AppendLine(".IsValid.\"));");
+                .Append("global::System.FormattableString.Invariant($\"Value '{value}' failed ").Append(typeName).AppendLine(".IsValid.\")));");
         }
         sb.Append(memberIndent).AppendLine("}");
 

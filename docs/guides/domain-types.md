@@ -53,7 +53,8 @@ public static class Todos
 | `TryMarshal(value, fieldName = "value")` | Returns `MarshalResult<T>` with the field name in the violation. The `[InboundPort]` gates use it. |
 | Implicit conversion to `TUnderlying` | `int raw = todoId;` works, so existing arithmetic and formatting stay simple. |
 | `IComparable<T>` and `<`, `<=`, `>`, `>=` | For numeric underlying types. |
-| `.Length` and `ToString()` | For `string`. |
+| `.Length` | For `string`. |
+| `ToString()`, and `ToString(format)` and `ToString(format, provider)` for numbers and `Guid` | Formats `Value`. Verified code may call `ToString()` only where the underlying type's own is total and culture-free: `string`, `bool`, `char`, `Guid` and `TimeSpan`. A number's or a date's formats by the current culture, and a format string or provider can make it throw, so those are `VER006`/`VER101` (#343): format `Value` instead, as a direct call is checked. |
 | `<Name>JsonConverter` | A validating `System.Text.Json` converter. It handles JSON values and dictionary keys, and throws `JsonException` with your description for invalid wire data. |
 | `UpperBoundExclusive` and `ReadUnchecked<T>(ReadOnlySpan<T>)` | Only for `int` types whose rule is a bound `0 <= value < N`. |
 
@@ -63,7 +64,7 @@ Things to know:
 - **The generated members are not analysed.** `From`, the conversion and comparison operators and `ReadUnchecked` are `[PureAxiom]`, so verified code uses them through their contracts. The generator is trusted to write code that meets them. See [The Trusted Core](../trusted-core.md#what-is-still-trusted-not-proved).
 - **Declaration errors.** A type that is not a `readonly partial record struct` is `VER201`. A missing or wrong `public static bool IsValid(T value)` is `VER202` (with a "Did you mean ...?" suggestion for a typo).
 - **Impossible rules.** A type whose rules admit no value is `VER105`, even when no method uses it.
-- **Equality is the underlying value's.** The generator writes no `Equals` or `GetHashCode`: the compiler's record-struct members compare and hash `Value`, and the prover models them so. A type that declares its own `Equals`, `GetHashCode` or `IEquatable<T>` implementation is `VER101` wherever it is compared or used as a hashed key.
+- **Equality is the underlying value's.** The generator writes no `Equals` or `GetHashCode`: the compiler's record-struct members compare and hash `Value`, and the prover models them so. That includes `==` and `!=`, which call `Equals`: over `double` or `float`, `a == a` is true for NaN and `0.0` equals `-0.0` (`EqualityComparer<double>.Default`), unlike `a.Value == a.Value` (#348). A type that declares its own `Equals`, `GetHashCode` or `IEquatable<T>` implementation is `VER101` wherever it is compared or used as a hashed key.
 
 ## Multi-field rules: `[Invariant]`
 

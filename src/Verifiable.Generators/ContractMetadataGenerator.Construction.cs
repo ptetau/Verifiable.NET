@@ -7,7 +7,11 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Verifiable.Shared;
 
+#if VERIFIABLE_ANALYZERS
+namespace Verifiable.Analyzers.GeneratorReplay;
+#else
 namespace Verifiable.Generators;
+#endif
 
 /// <summary>
 /// Construction projections (#114). Another assembly sees a type's constructors only as signatures: it cannot see the
@@ -21,7 +25,7 @@ namespace Verifiable.Generators;
 /// <c>Deconstruct</c> entry (its parameters in order) when its <c>Deconstruct</c> is the compiler's and reads positional
 /// properties others see.
 /// </summary>
-public sealed partial class ContractMetadataGenerator
+partial class ContractMetadataGenerator
 {
     internal const string ConstructKind = "Construct";
     internal const string EqualityKind = "Equality";

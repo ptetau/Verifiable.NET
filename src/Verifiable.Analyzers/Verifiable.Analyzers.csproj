@@ -51,6 +51,18 @@
     <Compile Include="..\Verifiable.Generators\GeneratorDescriptors.cs" Link="Shared\GeneratorDescriptors.cs" />
   </ItemGroup>
 
+  <!--
+    The contract-metadata generator's extraction, so ContractMetadataAuthorAnalyzer can recompute its entries on the whole
+    compilation, other generators' output included, and report entries that differ (#348). Compiled here in the namespace
+    Verifiable.Analyzers.GeneratorReplay and without the [Generator] attribute. Bootstrap links the same files.
+  -->
+  <PropertyGroup>
+    <DefineConstants>$(DefineConstants);VERIFIABLE_ANALYZERS</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\Verifiable.Generators\ContractMetadataGenerator.cs;..\Verifiable.Generators\ContractMetadataGenerator.*.cs;..\Verifiable.Generators\ContractExpressionCanonicalizer.cs;..\Verifiable.Generators\TypeRefHelper.cs;..\Verifiable.Generators\PredicateHelper.cs" Link="MetadataReplay\%(Filename)%(Extension)" />
+  </ItemGroup>
+
   <ItemGroup>
     <None Include="$(OutputPath)\$(AssemblyName).dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
     <None Include="..\Verifiable.NET\build\Verifiable.NET.props" Pack="true" PackagePath="build\Verifiable.Analyzers.props;buildTransitive\Verifiable.Analyzers.props" Visible="false" />
