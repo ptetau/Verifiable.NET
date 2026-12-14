@@ -83,6 +83,16 @@ public class StaticInitializationProofTests
             Show(diags));
     }
 
+    // A constant pattern the regex model reads builds without throwing; any other may throw ArgumentException.
+    [Theory]
+    [InlineData("^a\\\\z", false)]
+    [InlineData("(", true)]
+    public async Task ConstantRegexInAStaticInitializer_IsTrustedOnlyWithAPatternTheModelReads(string pattern, bool refused)
+    {
+        var diags = await Analyze($"public static readonly System.Text.RegularExpressions.Regex Re = new(\"{pattern}\"); public static readonly int K = 1;");
+        Assert.True(refused == diags.Any(IsError), Show(diags));
+    }
+
     [Fact]
     public async Task StaticInitializerThatCannotFail_Proves()
     {

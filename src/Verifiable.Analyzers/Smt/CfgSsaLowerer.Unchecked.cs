@@ -134,6 +134,29 @@ internal sealed partial class CfgSsaLowerer
                UncheckedTail(definition.ContainingAssembly);
     }
 
+    /// <summary>
+    /// <c>new Regex(pattern[, options])</c> with constants the regex model supports, met while proving the static
+    /// initialization of a type that is not <c>[Verifiable]</c> (the only place it is allowed, see
+    /// <see cref="StaticInitialization.IsConstantRegex"/>): .NET builds it without throwing, as the gate of the manifest's
+    /// <c>Regex.IsMatch(string, string)</c> relies on too, and its value is not known here (<c>Field.IsMatch(s)</c> reads
+    /// the pattern from the field's declaration).
+    /// </summary>
+    private bool TryLowerStaticInitializationRegex(IObjectCreationOperation creation, out SmtTypedTerm regex)
+    {
+        regex = default!;
+        var options = RegexModel.OptNone;
+        if (_initializing.IsEmpty || creation.Type is not { } type || !StaticInitialization.IsConstantRegex(creation) ||
+            ExtractConstantStringArg(ArgumentFor(creation.Arguments, 0).Value) is not { } pattern ||
+            creation.Arguments.Length == 2 && !TryGetConstantInt(ArgumentFor(creation.Arguments, 1).Value, out options) ||
+            !RegexModel.TryTranslate(pattern, options, out _, out _))
+        {
+            return false;
+        }
+
+        regex = BindSsaValue("rx", new SmtTypedTerm(_types.GetDefaultTerm(type), type), isFreshFreeSymbol: true);
+        return true;
+    }
+
     /// <summary>The site of the operation being lowered, where a use of a type runs its static initialization.</summary>
     private SyntaxNode? _site;
 

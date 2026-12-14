@@ -4192,6 +4192,11 @@ internal sealed partial class CfgSsaLowerer
         // assembly recorded it as checked (#250).
         RequireCheckedCode(objCreate.Constructor);
 
+        if (TryLowerStaticInitializationRegex(objCreate, out var regex))
+        {
+            return regex;
+        }
+
         if (!VerifiableSymbolHelpers.IsModelledFrameworkConstruction(objCreate.Type!, objCreate.Constructor))
         {
             // Before #131 such a construction was its type's default value (null for `new string('a', 3)`, 0 for
