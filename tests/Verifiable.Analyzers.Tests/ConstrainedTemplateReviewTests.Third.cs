@@ -499,6 +499,56 @@ public partial class ConstrainedTemplateReviewTests
         Assert.False(HasError(proved), Show(proved));
     }
 
+    private const string MarshalLibrary = """
+        using Verifiable.Contracts;
+        namespace T;
+        [TypeAlias<System.DateTime>("after 2000")]
+        public readonly partial record struct Stamp
+        {
+            public static bool IsValid(System.DateTime value) => value.Ticks > 630822816000000000;
+        }
+        """;
+
+    private const string MarshalApp = """
+        using Verifiable.Contracts;
+        using T;
+        namespace L;
+        [Verifiable]
+        public static class P
+        {
+            public static bool V(System.DateTime d)
+            {
+                Spec.Ensures<bool>(r => r == r, "any");
+                return Stamp.TryFrom(d).IsValid;
+            }
+        }
+        """;
+
+    /// <summary>
+    /// The template's <c>TryFrom</c>/<c>TryMarshal</c> is trusted not to throw. Its failure message formats the value,
+    /// and for a date that once used the current culture, whose patterns can make it throw (#343). It now formats with
+    /// the invariant culture, so the trust holds whatever the current culture is.
+    /// </summary>
+    [Theory]
+    [InlineData("same")]
+    [InlineData("metadata")]
+    public async Task TryFromOfADateAlias_IsTrusted(string setup)
+    {
+        var diags = await AnalyzeAppAsync(MarshalLibrary, MarshalApp, setup);
+        Assert.DoesNotContain(diags, d => d.Id is "AD0001");
+        Assert.False(ErrorIn(diags, "P.V"), Show(diags));
+    }
+
+    [Fact]
+    public void TryFromOfADateAlias_DoesNotDependOnTheCulture()
+    {
+        var library = Emit(AnalyzerTestHarness.LibraryCompilation(MarshalLibrary, "MarshalLib", buildProperties: null, generators: null, extraReferences: null));
+        var p = Load(library, "MarshalLib", MarshalApp);
+        var early = new DateTime(1999, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+        Assert.Equal(false, InCulture(BrokenPatterns(), () => Invoke(p, "V", early)));
+        Assert.Equal(true, InCulture(BrokenPatterns(), () => Invoke(p, "V", new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc))));
+    }
+
     // ----- helpers ------------------------------------------------------------------------------------------------------
 
     /// <summary>
