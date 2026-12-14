@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
+using System.Linq;
 using System.Runtime.CompilerServices;
 
 namespace Verifiable.Contracts;
@@ -20,12 +21,14 @@ public sealed class EntryCheck
 {
     /// <summary>
     /// The state of the checks of the guards running on this thread: the outermost one, and those that run inside it (the
-    /// guards of the <c>[Invariant]</c> members and rules it evaluates), which carry on the same walk. Each object is checked
-    /// once per checker however many guards reach it, and an object whose checks are under way is not checked again from
-    /// inside them (a cycle, or a rule that hands its own value to a guarded member). Forgotten when the outermost guard ends.
+    /// guards of the <c>[Invariant]</c> members and rules it evaluates), which carry on the same walk. Each object found to
+    /// keep its facts is checked once per checker however many guards reach it. A guard that meets an object its own checks
+    /// have under way (a cycle) does not check it again; a guard that meets one another guard's checks have under way (a
+    /// rule that hands its own value, or a value that reaches it, to a guarded member) fails, since the member would run on
+    /// facts not checked yet. Forgotten when the outermost guard ends.
     /// </summary>
     /// <remarks>
-    /// Sharing is sound because nothing a guard runs can change what was checked: the guard reads fields, the items of
+    /// Sharing what was found to hold is sound because nothing a guard runs can change what was checked: the guard reads fields, the items of
     /// framework collections whose enumeration runs no code of the program, and calls only rules that are proved (an
     /// <c>[Invariant]</c> member, an <c>IsValid</c>), and proved code writes no state (<c>VER001</c>) and calls nothing that
     /// is not proved (<c>VER006</c>). The generator reports any other part as a gap (<c>VER009</c>).
@@ -37,6 +40,15 @@ public sealed class EntryCheck
     private readonly Type _holder;
     private readonly Shared _shared;
 
+    /// <summary>The depth the walk was at when this guard started.</summary>
+    private readonly int _start;
+
+    /// <summary>
+    /// Objects this guard checked whose checks reached an object its own checks had under way (a cycle). They are not
+    /// checked again by this guard, but another guard checks them, since what they rest on may still be under way.
+    /// </summary>
+    private readonly HashSet<Visit> _finished = [];
+
     /// <summary>Starts the checks of the member <paramref name="member"/> (<c>Type.Member</c>), by the checkers of <paramref name="holder"/>.</summary>
     /// <param name="member">The member whose entry is checked, for the message.</param>
     /// <param name="holder">The generated class whose checkers run: checker numbers are its own.</param>
@@ -45,10 +57,29 @@ public sealed class EntryCheck
         _member = member;
         _holder = holder;
         _shared = Join();
+        _start = _shared.Depth;
     }
 
-    /// <summary>Ends this run of the guard (in a <see langword="finally"/>, so also when a check fails).</summary>
-    public void End() => Leave(_shared);
+    /// <summary>
+    /// Ends this run of the guard (in a <see langword="finally"/>, so also when a check fails): whatever it left under way
+    /// when a check threw is dropped, so it can never be taken for checked or under way later.
+    /// </summary>
+    public void End()
+    {
+        var shared = _shared;
+        foreach (var stale in shared.UnderWay.Where(e => ReferenceEquals(e.Value.Guard, this)).Select(e => e.Key).ToList())
+        {
+            shared.UnderWay.Remove(stale);
+        }
+
+        shared.Depth = _start;
+        if (shared.Lowest >= _start)
+        {
+            shared.Lowest = int.MaxValue;
+        }
+
+        Leave(shared);
+    }
 
     /// <summary>The state of the guards running on this thread, with one more guard running.</summary>
     private static Shared Join()
@@ -70,12 +101,14 @@ public sealed class EntryCheck
     /// <summary>
     /// Whether the object <paramref name="value"/> is still to be checked by the checker numbered <paramref name="checker"/>:
     /// not checked by it yet by the guards running on this thread, and not under way. Each <see langword="true"/> is followed
-    /// by <see cref="Exit"/> once its checks are done.
+    /// by <see cref="Exit"/> once its checks are done. An object another guard's checks have under way fails.
     /// </summary>
     /// <param name="value">An object the guard reached.</param>
     /// <param name="checker">Which checks reach it (those of a declared type, under the facts of its place).</param>
     /// <returns><see langword="true"/> the first time, then <see langword="false"/>.</returns>
-    /// <exception cref="PreconditionViolationException">When the value nests too deep to check on this thread's stack.</exception>
+    /// <exception cref="PreconditionViolationException">
+    /// When the value nests too deep to check on this thread's stack, or another guard's checks have it under way.
+    /// </exception>
     public bool Enter(object value, int checker)
     {
         Step();
@@ -86,20 +119,27 @@ public sealed class EntryCheck
             return false;
         }
 
-        if (shared.Finished.Contains(visit))
+        if (shared.UnderWay.TryGetValue(visit, out var under))
+        {
+            if (!ReferenceEquals(under.Guard, this))
+            {
+                throw new PreconditionViolationException(
+                    "a rule checked by an outer guard reached `" + _member + "` with a value whose checks are still under way, so its proof would rest on facts not checked yet",
+                    clause: null);
+            }
+
+            shared.Lowest = Math.Min(shared.Lowest, under.Depth);
+            return false;
+        }
+
+        if (_finished.Contains(visit))
         {
             // It rests on an object that was under way when it was checked: so does whatever reaches it now.
             shared.Lowest = -1;
             return false;
         }
 
-        if (shared.UnderWay.TryGetValue(visit, out var depth))
-        {
-            shared.Lowest = Math.Min(shared.Lowest, depth);
-            return false;
-        }
-
-        shared.UnderWay[visit] = shared.Depth;
+        shared.UnderWay[visit] = (shared.Depth, this);
         shared.Depth++;
         return true;
     }
@@ -127,7 +167,7 @@ public sealed class EntryCheck
         }
         else
         {
-            shared.Finished.Add(visit);
+            _finished.Add(visit);
         }
     }
 
@@ -173,11 +213,8 @@ public sealed class EntryCheck
         /// <summary>Objects found to keep every fact of a checker.</summary>
         public HashSet<Visit> Done { get; } = [];
 
-        /// <summary>Objects checked whose checks reached an object still under way above them (a cycle).</summary>
-        public HashSet<Visit> Finished { get; } = [];
-
-        /// <summary>The objects whose checks are under way, and the depth each is at.</summary>
-        public Dictionary<Visit, int> UnderWay { get; } = [];
+        /// <summary>The objects whose checks are under way, the depth each is at, and the guard checking it.</summary>
+        public Dictionary<Visit, (int Depth, EntryCheck Guard)> UnderWay { get; } = [];
 
         /// <summary>How many objects' checks are under way.</summary>
         public int Depth { get; set; }

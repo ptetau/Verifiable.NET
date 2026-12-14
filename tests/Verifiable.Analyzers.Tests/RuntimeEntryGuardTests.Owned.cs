@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
+using Verifiable.Contracts;
 using Xunit;
 
 namespace Verifiable.Analyzers.Tests;
@@ -159,7 +160,7 @@ public partial class RuntimeEntryGuardTests
     }
 
     [Fact]
-    public void On_AnInvariantThatHandsItsValueToAGuardedMember_AndACycle_End()
+    public void On_AnInvariantThatHandsItsValueToAGuardedMember_FailsInsteadOfRecursing()
     {
         const string source = """
             using Verifiable.Contracts;
@@ -195,6 +196,102 @@ public partial class RuntimeEntryGuardTests
             """;
         var run = Load(Emit(Compile(source, Symbol)));
 
-        Assert.Equal(1, run());
+        // Check.Ok(b) would run on a, whose rules are still being checked: the proof would rest on facts not checked yet.
+        var thrown = Assert.Throws<PreconditionViolationException>(() => run());
+        Assert.Contains("still under way", thrown.Because, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task On_AnInvariantMemberThatASealedTypeOverridesOrHides_IsVer009()
+    {
+        const string source = """
+            using Verifiable.Contracts;
+            [Verifiable]
+            public abstract record Base(int Size)
+            {
+                [Invariant("Positive.")]
+                public virtual bool Positive => Size > 0;
+            }
+            [Verifiable]
+            public sealed partial record Derived(int Size) : Base(Size)
+            {
+                public override bool Positive
+                {
+                    [Unverifiable]
+                    get => Probe.Hit();
+                }
+            }
+            [Verifiable]
+            public record Plain(int Size)
+            {
+                [Invariant("Positive.")]
+                public bool Positive => Size > 0;
+            }
+            [Verifiable]
+            public sealed record Hiding(int Size) : Plain(Size)
+            {
+                [Unverifiable]
+                public new bool Positive => Probe.Hit();
+            }
+            [Unverifiable]
+            public static class Probe
+            {
+                public static bool Hit() => true;
+            }
+            [Verifiable]
+            public static partial class Target
+            {
+                public static int Use(Derived derived)
+                {
+                    VerifiableEntry.Use(derived);
+                    return 0;
+                }
+
+                public static int Hidden(Hiding hiding)
+                {
+                    VerifiableEntry.Hidden(hiding);
+                    return 0;
+                }
+            }
+            """;
+        var diagnostics = await Analyze(source, Symbol);
+        var gaps = diagnostics.Where(d => d.Id == "VER009").Select(d => d.GetMessage(CultureInfo.InvariantCulture)).ToList();
+        Assert.Contains(gaps, m => m.Contains("the `Positive` of `Derived`, which overrides or hides", StringComparison.Ordinal));
+        Assert.Contains(gaps, m => m.Contains("the `Positive` of `Hiding`, which overrides or hides", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task On_AnAliasWhoseIsValidIsNotProved_IsVer009()
+    {
+        const string source = """
+            using Verifiable.Contracts;
+            [Unverifiable]
+            public static class Probe
+            {
+                public static void Hit()
+                {
+                }
+            }
+            [TypeAlias<int>("An id.")]
+            public readonly partial record struct EntryId
+            {
+                public static bool IsValid(int value)
+                {
+                    Probe.Hit();
+                    return true;
+                }
+            }
+            [Verifiable]
+            public static partial class Target
+            {
+                public static int Use(EntryId id)
+                {
+                    VerifiableEntry.Use(id);
+                    return 0;
+                }
+            }
+            """;
+        var diagnostics = await Analyze(source, Symbol);
+        Assert.Contains(diagnostics, d => d.Id == "VER009" && d.GetMessage(CultureInfo.InvariantCulture).Contains("`EntryId.IsValid`, which is not proved", StringComparison.Ordinal));
     }
 }

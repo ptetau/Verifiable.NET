@@ -156,7 +156,7 @@ public partial class RuntimeEntryGuardTests
     }
 
     [Fact]
-    public void NestedGuards_ShareWhatTheyChecked_AndWhatIsUnderWay()
+    public void NestedGuards_ShareWhatTheyChecked_AndFailOnWhatIsUnderWay()
     {
         var shared = new object();
         var outer = new EntryCheck("Outer.Member", typeof(string));
@@ -191,8 +191,7 @@ public partial class RuntimeEntryGuardTests
                 other.End();
             }
 
-            // a -> b -> a: b's checks reached a while a's were under way. Neither is checked again in this walk, by this
-            // guard or one that runs inside it (an [Invariant] member's that is handed a, say), which ends the cycle.
+            // a -> b -> a: b's checks reached a while a's were under way, so b is not taken for checked by another guard.
             var a = new object();
             var b = new object();
             Assert.True(outer.Enter(a, 3));
@@ -202,12 +201,26 @@ public partial class RuntimeEntryGuardTests
             var during = new EntryCheck("During.Member", typeof(string));
             try
             {
-                Assert.False(during.Enter(a, 3));
-                Assert.False(during.Enter(b, 3));
+                // A rule of a hands a, or a value that reaches it, to a guarded member, whose proof would rest on a: it fails.
+                Assert.Throws<PreconditionViolationException>(() => during.Enter(a, 3));
+                Assert.True(during.Enter(b, 3));
+                Assert.Throws<PreconditionViolationException>(() => during.Enter(a, 3));
             }
             finally
             {
                 during.End();
+            }
+
+            // What the failed guard left under way is dropped: b is neither under way nor taken for checked.
+            var after = new EntryCheck("After.Member", typeof(string));
+            try
+            {
+                Assert.True(after.Enter(b, 3));
+                after.Exit(b, 3);
+            }
+            finally
+            {
+                after.End();
             }
 
             outer.Exit(a, 3);

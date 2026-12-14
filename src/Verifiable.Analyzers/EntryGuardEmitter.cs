@@ -499,7 +499,7 @@ internal static class EntryGuardEmitter
         /// </summary>
         private static string? RuleProblem(ITypeSymbol type, CageEntryFact fact)
         {
-            if (fact == CageEntryFact.Invariant && SmtTypeSystem.GetInvariantMembers(type).FirstOrDefault(m => !VerifiableSymbolHelpers.IsProved(m)) is { } unproved)
+            if (fact == CageEntryFact.Invariant && SmtTypeSystem.GetInvariantMembers(type).FirstOrDefault(m => !IsProvedRule(m)) is { } unproved)
             {
                 return $"the guard would run `{type.Name}.{unproved.Name}`, an `[Invariant]` member that is not proved, which may change what the guard checked";
             }
@@ -509,13 +509,41 @@ internal static class EntryGuardEmitter
                 return $"the guard would run `{type.Name}.{open.Name}`, an `[Invariant]` member a derived type may override with code that is not proved";
             }
 
+            if (fact == CageEntryFact.Invariant && SmtTypeSystem.GetInvariantMembers(type).FirstOrDefault(m => !BindsTo(type, m)) is { } replaced)
+            {
+                return $"the guard would run the `{replaced.Name}` of `{type.Name}`, which overrides or hides the `[Invariant]` member `{replaced.ContainingType.Name}.{replaced.Name}`";
+            }
+
             if (fact == CageEntryFact.TypeRule && SmtTypeSystem.TryGetIsValidMethod(type, out var isValid) && isValid is not null &&
-                VerifiableSymbolHelpers.IsMarkedUnprovedInChain(isValid))
+                !VerifiableSymbolHelpers.IsProved(isValid))
             {
                 return $"the guard would run `{type.Name}.IsValid`, which is not proved, and which may change what the guard checked";
             }
 
             return null;
+        }
+
+        /// <summary>Whether the rule <paramref name="member"/> is proved, the getter of a property included.</summary>
+        private static bool IsProvedRule(ISymbol member) =>
+            VerifiableSymbolHelpers.IsProved(member) && (member is not IPropertySymbol { GetMethod: { } getter } || VerifiableSymbolHelpers.IsProved(getter));
+
+        /// <summary>
+        /// Whether a call of <paramref name="member"/> by its name on a value of <paramref name="type"/> runs that member: the
+        /// first member of that name from <paramref name="type"/> up its base types is <paramref name="member"/> itself, not
+        /// an override (which a value of a sealed type runs) or a member that hides it.
+        /// </summary>
+        private static bool BindsTo(ITypeSymbol type, ISymbol member)
+        {
+            for (var cur = type as INamedTypeSymbol; cur is not null; cur = cur.BaseType)
+            {
+                var found = cur.GetMembers(member.Name).FirstOrDefault(m => !m.IsStatic && m.Kind == member.Kind && m is not IMethodSymbol { Parameters.IsEmpty: false });
+                if (found is not null)
+                {
+                    return SymbolEqualityComparer.Default.Equals(found.OriginalDefinition, member.OriginalDefinition);
+                }
+            }
+
+            return false;
         }
 
         /// <summary>Whether a call of <paramref name="member"/> on a value of <paramref name="type"/> may run an override.</summary>
