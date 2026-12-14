@@ -275,13 +275,13 @@ public partial class ConstrainedTemplateReviewTests
         new OtherGenerator(hintName, Verifiable.Shared.GeneratorOutputMarker.Stamp(
             "namespace T;\npublic readonly partial struct Box { private const int Seed = 2; }\n")).AsSourceGenerator();
 
-    public static TheoryData<string> SpoofedHints => new()
-    {
+    public static TheoryData<string> SpoofedHints =>
+    [
         "Verifiable.Generators/Verifiable.Generators.TypeAliasGenerator/Spoof.Refined.g.cs",
         "Verifiable.Generators/Verifiable.Generators.MapToGenerator/Spoof.MapTo.g.cs",
         "Verifiable.Generators/Verifiable.Generators.ContractMetadataGenerator/Verifiable.ContractMetadata.g.cs",
         "Verifiable.Analyzers/Verifiable.Analyzers.VerifiedBuildGenerator/VerifiableCheckedBuild.g.cs",
-    };
+    ];
 
     /// <summary>
     /// A file another generator adds at a Verifiable generator's path, with a stamp it computed, is not what any Verifiable
@@ -376,7 +376,7 @@ public partial class ConstrainedTemplateReviewTests
             """;
         var library = AnalyzerTestHarness.LibraryCompilation(source, "AllLib", buildProperties: null,
             [.. AnalyzerTestHarness.CreateLibraryGenerators(), Other("namespace Elsewhere;\npublic static class Unrelated { public const int Seed = 2; }")], extraReferences: null);
-        Assert.True(library.SyntaxTrees.Count(VerifiableSymbolHelpers.IsVerifiableGeneratorOutput) >= 10,
+        Assert.True(library.SyntaxTrees.Where(VerifiableSymbolHelpers.IsVerifiableGeneratorOutput).Skip(9).Any(),
             string.Join("\n", library.SyntaxTrees.Select(t => t.FilePath)));
         var diags = await library.WithAnalyzers([new ContractMetadataAuthorAnalyzer()]).GetAnalyzerDiagnosticsAsync();
         Assert.False(diags.Any(d => d.Id is "VER108" or "AD0001"), Show(diags));

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using Microsoft.CodeAnalysis;
@@ -178,7 +179,7 @@ internal static class GeneratorOutputReplay
             var y = i < b.Length ? b[i].TrimEnd('\r') : string.Empty;
             if (!string.Equals(x, y, System.StringComparison.Ordinal))
             {
-                return $"line {i + 1}: '{Short(x)}' where it writes '{Short(y)}'";
+                return $"line {(i + 1).ToString(CultureInfo.InvariantCulture)}: '{Short(x)}' where it writes '{Short(y)}'";
             }
         }
 

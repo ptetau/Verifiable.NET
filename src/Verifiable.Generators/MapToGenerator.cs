@@ -830,7 +830,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
         var constructor = touched[0];
         if (!SameMember(model.GetSymbolInfo(creation, cancellationToken).Symbol, constructor))
         {
-            return $"The projection `{creation}` binds to {Shown(model.GetSymbolInfo(creation, cancellationToken).Symbol)}, not to the constructor `{constructor.ToDisplayString()}` it was built for, so its code and the contract it exports would describe different constructors.";
+            return $"The projection `{creation.ToString()}` binds to {Shown(model.GetSymbolInfo(creation, cancellationToken).Symbol)}, not to the constructor `{constructor.ToDisplayString()}` it was built for, so its code and the contract it exports would describe different constructors.";
         }
 
         var parts = (creation.ArgumentList?.Arguments.Select(a => a.Expression) ?? [])
@@ -842,13 +842,13 @@ public sealed class MapToGenerator : IIncrementalGenerator
             var symbol = model.GetSymbolInfo(parts[i], cancellationToken).Symbol;
             if (i >= bound.Count || !SameMember(symbol, bound[i]))
             {
-                return $"`{parts[i]}` in the projection binds to {Shown(symbol)}, not to the member it was built for.";
+                return $"`{parts[i].ToString()}` in the projection binds to {Shown(symbol)}, not to the member it was built for.";
             }
 
             if (model.GetConversion(parts[i], cancellationToken) is { IsUserDefined: true, MethodSymbol: { } conversion } &&
                 !touchedIds.Contains(conversion.OriginalDefinition.GetDocumentationCommentId() ?? string.Empty))
             {
-                return $"`{parts[i]}` in the projection converts through `{conversion.ToDisplayString()}`, which it was not built for.";
+                return $"`{parts[i].ToString()}` in the projection converts through `{conversion.ToDisplayString()}`, which it was not built for.";
             }
         }
 
@@ -865,7 +865,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
     private static bool OnlyPublicMembers(List<IMethodSymbol> touched, List<ISymbol> bound) =>
         touched.Cast<ISymbol>().Concat(bound).All(static member =>
         {
-            for (var cur = member; cur is not null && cur is not INamespaceSymbol and not IModuleSymbol; cur = cur.ContainingSymbol)
+            for (var cur = member; cur is not null and not INamespaceSymbol and not IModuleSymbol; cur = cur.ContainingSymbol)
             {
                 if (cur.DeclaredAccessibility != Accessibility.Public)
                 {
@@ -1150,7 +1150,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
     private static Accessibility GetEffectiveTopLevelAccessibility(ISymbol symbol)
     {
         var effective = Accessibility.Public;
-        for (var cur = symbol; cur is not null && cur is not INamespaceSymbol and not IModuleSymbol; cur = cur.ContainingSymbol)
+        for (var cur = symbol; cur is not null and not INamespaceSymbol and not IModuleSymbol; cur = cur.ContainingSymbol)
         {
             if (cur.DeclaredAccessibility is Accessibility.Private or Accessibility.Protected or Accessibility.ProtectedAndInternal)
             {
