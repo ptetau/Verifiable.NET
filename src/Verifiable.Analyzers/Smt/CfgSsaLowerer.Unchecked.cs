@@ -144,17 +144,25 @@ internal sealed partial class CfgSsaLowerer
     private bool TryLowerStaticInitializationRegex(IObjectCreationOperation creation, out SmtTypedTerm regex)
     {
         regex = default!;
-        var options = RegexModel.OptNone;
-        if (_initializing.IsEmpty || creation.Type is not { } type || !StaticInitialization.IsConstantRegex(creation) ||
-            ExtractConstantStringArg(ArgumentFor(creation.Arguments, 0).Value) is not { } pattern ||
-            creation.Arguments.Length == 2 && !TryGetConstantInt(ArgumentFor(creation.Arguments, 1).Value, out options) ||
-            !RegexModel.TryTranslate(pattern, options, out _, out _))
+        if (_initializing.IsEmpty || creation.Type is not { } type || !IsModelledConstantRegex(creation))
         {
             return false;
         }
 
         regex = BindSsaValue("rx", new SmtTypedTerm(_types.GetDefaultTerm(type), type), isFreshFreeSymbol: true);
         return true;
+    }
+
+    private static bool IsModelledConstantRegex(IObjectCreationOperation creation)
+    {
+        var options = RegexModel.OptNone;
+        if (!StaticInitialization.IsConstantRegex(creation) || ExtractConstantStringArg(ArgumentFor(creation.Arguments, 0).Value) is not { } pattern)
+        {
+            return false;
+        }
+
+        return (creation.Arguments.Length == 1 || TryGetConstantInt(ArgumentFor(creation.Arguments, 1).Value, out options)) &&
+               RegexModel.TryTranslate(pattern, options, out _, out _);
     }
 
     /// <summary>The site of the operation being lowered, where a use of a type runs its static initialization.</summary>
