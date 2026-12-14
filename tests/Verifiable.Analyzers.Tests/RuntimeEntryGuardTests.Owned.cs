@@ -233,6 +233,11 @@ public partial class RuntimeEntryGuardTests
                 [Unverifiable]
                 public new bool Positive => Probe.Hit();
             }
+            [Verifiable]
+            public sealed record FieldHiding(int Size) : Plain(Size)
+            {
+                public new readonly bool Positive = true;
+            }
             [Unverifiable]
             public static class Probe
             {
@@ -241,6 +246,12 @@ public partial class RuntimeEntryGuardTests
             [Verifiable]
             public static partial class Target
             {
+                public static int Field(FieldHiding hiding)
+                {
+                    VerifiableEntry.Field(hiding);
+                    return 0;
+                }
+
                 public static int Use(Derived derived)
                 {
                     VerifiableEntry.Use(derived);
@@ -258,6 +269,7 @@ public partial class RuntimeEntryGuardTests
         var gaps = diagnostics.Where(d => d.Id == "VER009").Select(d => d.GetMessage(CultureInfo.InvariantCulture)).ToList();
         Assert.Contains(gaps, m => m.Contains("the `Positive` of `Derived`, which overrides or hides", StringComparison.Ordinal));
         Assert.Contains(gaps, m => m.Contains("the `Positive` of `Hiding`, which overrides or hides", StringComparison.Ordinal));
+        Assert.Contains(gaps, m => m.Contains("the `Positive` of `FieldHiding`, which overrides or hides", StringComparison.Ordinal));
     }
 
     [Fact]

@@ -530,13 +530,13 @@ internal static class EntryGuardEmitter
         /// <summary>
         /// Whether a call of <paramref name="member"/> by its name on a value of <paramref name="type"/> runs that member: the
         /// first member of that name from <paramref name="type"/> up its base types is <paramref name="member"/> itself, not
-        /// an override (which a value of a sealed type runs) or a member that hides it.
+        /// an override (which a value of a sealed type runs) or a member of any kind that hides it (a field, a static member).
         /// </summary>
         private static bool BindsTo(ITypeSymbol type, ISymbol member)
         {
             for (var cur = type as INamedTypeSymbol; cur is not null; cur = cur.BaseType)
             {
-                var found = cur.GetMembers(member.Name).FirstOrDefault(m => !m.IsStatic && m.Kind == member.Kind && m is not IMethodSymbol { Parameters.IsEmpty: false });
+                var found = cur.GetMembers(member.Name).FirstOrDefault(m => m is not IMethodSymbol { Parameters.IsEmpty: false });
                 if (found is not null)
                 {
                     return SymbolEqualityComparer.Default.Equals(found.OriginalDefinition, member.OriginalDefinition);
