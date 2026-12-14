@@ -52,11 +52,12 @@ public class RegexModelDotNetParityTests
 
     // .NET refuses a NonBacktracking pattern over its automaton size limit, which the model does not follow (review of #352).
     [Theory]
-    [InlineData("a")]
-    [InlineData("(a{100}){100}")]
-    public void NonBacktracking_IsRefused(string pattern)
+    [InlineData("a", false)]
+    [InlineData("(a{100}){100}", true)]
+    public void NonBacktracking_IsRefused(string pattern, bool dotNetRefuses)
     {
-        Assert.Throws<NotSupportedException>(() => new Regex("(a{100}){100}", RegexOptions.NonBacktracking));
+        var refused = Record.Exception(() => new Regex(pattern, (RegexOptions)1024));
+        Assert.Equal(dotNetRefuses, refused is NotSupportedException);
         Assert.False(RegexModel.TryTranslate(pattern, 1024, out _, out _));
         Assert.False(RegexModel.TryTranslate(pattern, 1024 | 16, out _, out _));
     }
