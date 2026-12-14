@@ -141,6 +141,11 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
                 case IObjectCreationOperation creation when creation.Type is INamedTypeSymbol createdType:
                     AnalyzeInvariantMutation(ctx, createdType, creation.Syntax.GetLocation());
                     AnalyzeImplicitStructConstruction(ctx, creation);
+                    AnalyzeConstructedTypeArguments(ctx, createdType, creation.Syntax.GetLocation());
+                    break;
+
+                case IInvocationOperation invocation:
+                    AnalyzeConstructedTypeArguments(ctx, invocation.TargetMethod, invocation.Syntax.GetLocation());
                     break;
 
                 case IWithOperation withOp when withOp.Type is INamedTypeSymbol withType:
@@ -163,6 +168,7 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
             }
 
             var method = reference.Method;
+            AnalyzeConstructedTypeArguments(ctx, method, reference.Syntax.GetLocation());
             foreach (var target in Targets(method, exactly: !reference.IsVirtual || !CfgSsaLowerer.IsOverridable(method)))
             {
                 if (DelegateReason(target, method) is { } why)
@@ -186,7 +192,7 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
                 return "declares `Spec.Requires`";
             }
 
-            if (!VerifiableSymbolHelpers.IsProved(target))
+            if (!ProofReliesOnEntry(target))
             {
                 return null;
             }
@@ -298,7 +304,7 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
                     return;
                 }
 
-                if (VerifiableSymbolHelpers.IsProved(target) && UncertainFacts(target, method, arguments) is { Count: > 0 } facts)
+                if (ProofReliesOnEntry(target) && UncertainFacts(target, method, arguments) is { Count: > 0 } facts)
                 {
                     Report(ctx, site.Syntax.GetLocation(), "VER008_EntryFacts", target, JoinFacts(facts));
                     return;
@@ -328,6 +334,32 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
         }
 
         /// <summary>
+        /// Whether a proof relies on what <paramref name="target"/> assumes on entry: it is proved and runs a body the prover
+        /// checked. Not a <c>[PureAxiom]</c> or <see langword="extern"/> member (no proof of its body; a <c>[PureAxiom]</c>'s own calls are
+        /// crossings, #340), a member of the generator's constrained-type template (it reads <c>Value</c> and calls
+        /// <c>IsValid</c> on the underlying value), or the getter of an auto-property (it reads a field). Its preconditions
+        /// count all the same (<see cref="CheckCall"/>).
+        /// </summary>
+        private static bool ProofReliesOnEntry(IMethodSymbol target) =>
+            VerifiableSymbolHelpers.IsProved(target) &&
+            !target.IsExtern &&
+            !VerifiableSymbolHelpers.HasAttribute(target, VerifiableSymbolHelpers.PureAxiomAttr) &&
+            !VerifiableSymbolHelpers.IsGeneratedConstrainedMember(target) &&
+            !IsCompilerMemberOfTemplate(target) &&
+            !StorageAnalysis.IsAutoGetter(target);
+
+        /// <summary>
+        /// A member the compiler writes for a constrained struct whose template is the generator's (its <c>==</c>,
+        /// <c>Equals</c>, <c>GetHashCode</c>): it only calls members of the underlying .NET type
+        /// (<see cref="VerifiableSymbolHelpers.ConstrainedTemplateUserCodeReason"/>).
+        /// </summary>
+        private static bool IsCompilerMemberOfTemplate(IMethodSymbol target) =>
+            target is { IsImplicitlyDeclared: true, ContainingType: { IsGenericType: false, ContainingType: null } type } &&
+            VerifiableSymbolHelpers.IsConstrainedStruct(type) &&
+            type.Locations.Any(l => l.IsInSource) &&
+            VerifiableSymbolHelpers.ConstrainedTemplateUserCodeReason(type) is null;
+
+        /// <summary>
         /// The facts <paramref name="target"/> assumes on entry that the values passed (<paramref name="arguments"/>, by
         /// parameter; a missing one is not known) and its receiver may break. <paramref name="called"/> is the member as
         /// the call sees it, whose parameter types carry the call's type arguments.
@@ -341,7 +373,7 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
             {
                 var argument = i < arguments.Length ? arguments[i] : null;
                 facts.AddRange(CageEntryContract.ParameterFacts(parameters[i], settings)
-                    .Where(fact => fact.AboutAPart || argument is null || !CertainValues.Meets(fact.Fact, argument)));
+                    .Where(fact => argument is null || !CertainValues.Meets(fact, argument)));
             }
 
             if (!target.IsStatic && target.MethodKind != MethodKind.Constructor && target.ContainingType is { } receiverType)
@@ -470,6 +502,33 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
                     : StorageAnalysis.LeavesUnsafeDefault(type, creation.Initializer, settings))
             {
                 ctx.ReportDiagnostic(DefaultDiagnostic(creation.Syntax.GetLocation(), type, "a value with `new()` and no constructor (its parts start as `default`)"));
+            }
+        }
+
+        /// <summary>
+        /// A type argument with <c>[Invariant]</c> members given for a type parameter with the <see langword="new"/>() constraint:
+        /// the generic code can then run <c>new T()</c>, a construction of the type that no rule sees. (A struct's
+        /// <c>new T()</c> is its <see langword="default"/>, whose facts are checked where it crosses.)
+        /// </summary>
+        private static void AnalyzeConstructedTypeArguments(OperationAnalysisContext ctx, ISymbol member, Location loc)
+        {
+            var pairs = new List<(ITypeParameterSymbol Parameter, ITypeSymbol Argument)>();
+            if (member is IMethodSymbol method)
+            {
+                pairs.AddRange(method.TypeParameters.Zip(method.TypeArguments, (p, a) => (p, a)));
+            }
+
+            for (var type = member as INamedTypeSymbol ?? member.ContainingType; type is not null; type = type.ContainingType)
+            {
+                pairs.AddRange(type.TypeParameters.Zip(type.TypeArguments, (p, a) => (p, a)));
+            }
+
+            foreach (var (parameter, argument) in pairs)
+            {
+                if (parameter.HasConstructorConstraint && argument is INamedTypeSymbol named && !SymbolEqualityComparer.Default.Equals(parameter, argument))
+                {
+                    AnalyzeInvariantMutation(ctx, named, loc);
+                }
             }
         }
 

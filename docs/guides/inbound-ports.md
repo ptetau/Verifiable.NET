@@ -132,7 +132,7 @@ It is then reported when unverified shell code:
 
 - calls an `[InboundPort]` method directly;
 - calls a member guarded by `Spec.Requires` directly, including generated members such as `ReadUnchecked`;
-- passes a value into a proved member that may break an entry fact, such as `null`, an enum value with no declared member, or a `default` `ImmutableArray`;
+- passes a value into a proved member that may break an entry fact, such as `null`, an enum value with no declared member, a `default` `ImmutableArray`, or a type alias or struct whose `default` breaks its rules and that was not just made by its constructor;
 - constructs or mutates an `[Invariant]` type outside the generated `*Gate` / `*Port` wrappers;
 - turns a proved member into a delegate or method group;
 - makes a `default` value, or an array of `default` values, of a type whose `default` breaks its rules;

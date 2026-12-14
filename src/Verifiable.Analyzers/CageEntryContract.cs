@@ -23,11 +23,12 @@ namespace Verifiable.Analyzers;
 /// at every crossing, unless the value passed cannot break it (<see langword="new"/>, a literal, a declared member, a non-null result a
 /// proved member returns).</item>
 /// <item><see cref="CageEntryFact.TypeRule"/> and <see cref="CageEntryFact.Invariant"/> where values are made: a type alias's
-/// constructor checks <c>IsValid</c> at run time, every <see langword="new"/>, <see langword="with"/> and member write of an <c>[Invariant]</c> type in code
-/// that is not proved is <c>VER008</c>, and so is every <see langword="default"/> value, array and field of a type whose default
-/// value may break a fact (<see cref="IsNonDefaultable"/>).</item>
+/// constructor checks <c>IsValid</c> at run time, and every <see langword="new"/>, <see langword="with"/> and member write of an <c>[Invariant]</c> type in code
+/// that is not proved is <c>VER008</c>. A <see langword="default"/> of a struct can be made where no rule sees it, so for a
+/// type whose default may break a fact (<see cref="IsNonDefaultable"/>) these facts are also checked at every crossing.</item>
 /// <item>The facts of the parts of a value: by construction where the value's type is made only by checked code
-/// (<see cref="IsEnforcedByConstruction"/>), otherwise at every crossing, where they are never certain.</item>
+/// whose default breaks none of them (<see cref="IsEnforcedByConstruction"/>), otherwise at every crossing, unless the value
+/// passed is certain to keep them (<see cref="CertainValues"/>).</item>
 /// </list>
 /// The run-time half of the contract (#323) is not here yet.
 /// </summary>
@@ -169,13 +170,24 @@ internal static class CageEntryContract
     }
 
     /// <summary>
-    /// Whether every value of <paramref name="type"/> is made by checked code, so the rules of its parts hold by construction
-    /// and need not be checked again where it is passed: a type alias (its constructor checks <c>IsValid</c> at run time), a
-    /// type with <c>[Invariant]</c> members (every <see langword="new"/>, <see langword="with"/> and member write outside proved code is <c>VER008</c>), or a
-    /// proved type whose every constructor, and base type, is proved (so each construction is a crossing). A <see langword="default"/>
-    /// value of such a struct is <c>VER008</c> where it is made, when it may break a fact (<see cref="IsNonDefaultable"/>).
+    /// Whether every value of <paramref name="type"/> keeps its rules and its parts' rules by construction, so they need not
+    /// be checked again where it is passed: it is made only by checked code (<see cref="IsMadeByCheckedCode"/>) and its
+    /// <see langword="default"/> breaks no fact (<see cref="IsNonDefaultable"/>). A default is made in places no rule can see
+    /// (generic code's <see langword="default"/> and <c>new T()</c>, arrays the framework allocates, a builder's
+    /// <c>Count</c>, <c>Array.Find</c> that finds nothing), so a struct whose default may break a fact has its facts
+    /// checked at every crossing like any other value (#359 review).
     /// </summary>
-    internal static bool IsEnforcedByConstruction(ITypeSymbol type)
+    internal static bool IsEnforcedByConstruction(ITypeSymbol type, CageEntrySettings settings) =>
+        IsMadeByCheckedCode(type) && !IsNonDefaultable(type, settings);
+
+    /// <summary>
+    /// Whether every value of <paramref name="type"/> other than its <see langword="default"/> is made by checked code: a
+    /// type alias (its constructor checks <c>IsValid</c> at run time), a type with <c>[Invariant]</c> members (every
+    /// <see langword="new"/>, <see langword="with"/> and member write outside proved code is <c>VER008</c>), or a proved type
+    /// whose every constructor, and base type, is proved (so each construction is a crossing). So a value an explicit
+    /// constructor of the type has just made keeps its rules and its parts' rules.
+    /// </summary>
+    internal static bool IsMadeByCheckedCode(ITypeSymbol type)
     {
         if (type is not INamedTypeSymbol named || type is ITypeParameterSymbol)
         {
@@ -232,8 +244,9 @@ internal static class CageEntryContract
     internal static List<EntryFact> ReceiverFacts(ITypeSymbol receiverType, CageEntrySettings settings)
     {
         var walker = new FactWalker(settings);
-        if (!IsEnforcedByConstruction(receiverType))
+        if (!IsEnforcedByConstruction(receiverType, settings))
         {
+            walker.OwnRules(receiverType, "this", aboutAPart: false);
             walker.Parts(receiverType, "this");
         }
 
@@ -406,11 +419,14 @@ internal static class CageEntryContract
                 return;
             }
 
-            // The rules of a type alias, of an [Invariant] type and of the parts of a type made only by checked code hold by construction.
-            if (type is ITypeParameterSymbol || type.TypeKind == TypeKind.Delegate || IsEnforcedByConstruction(type))
+            // The rules of a type alias, of an [Invariant] type and of the parts of a type made only by checked code hold by
+            // construction, unless the type's default may break them.
+            if (type is ITypeParameterSymbol || type.TypeKind == TypeKind.Delegate || IsEnforcedByConstruction(type, settings))
             {
                 return;
             }
+
+            OwnRules(type, path, aboutAPart);
 
             if (type is INamedTypeSymbol { IsTupleType: true } tuple)
             {
@@ -435,6 +451,20 @@ internal static class CageEntryContract
             }
 
             Parts(type, path);
+        }
+
+        /// <summary>The rules of a type alias or a type with <c>[Invariant]</c> members, of a value of it called <paramref name="path"/>.</summary>
+        public void OwnRules(ITypeSymbol type, string path, bool aboutAPart)
+        {
+            if (SmtTypeSystem.TryGetConstrainedUnderlying(type, out _))
+            {
+                Add(CageEntryFact.TypeRule, $"`{path}` meets `{type.Name}.IsValid`", aboutAPart);
+            }
+
+            if (SmtTypeSystem.GetInvariantMembers(type).Count > 0)
+            {
+                Add(CageEntryFact.Invariant, $"`{path}` keeps the `[Invariant]` rules of `{type.Name}`", aboutAPart);
+            }
         }
 
         private void EnumFacts(ITypeSymbol type, string path, bool aboutAPart)

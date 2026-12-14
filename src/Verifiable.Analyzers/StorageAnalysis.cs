@@ -27,6 +27,15 @@ internal static class StorageAnalysis
         property.ContainingType?.GetMembers().OfType<IFieldSymbol>().Any(f => SymbolEqualityComparer.Default.Equals(f.AssociatedSymbol, property)) == true;
 
     /// <summary>
+    /// Whether <paramref name="method"/> is the getter of an auto-property, which only reads its backing field: the property
+    /// stores a field and the getter has no body of its own (not a <c>get =&gt; field ...</c> one).
+    /// </summary>
+    internal static bool IsAutoGetter(IMethodSymbol method) =>
+        method is { MethodKind: MethodKind.PropertyGet, AssociatedSymbol: IPropertySymbol property } &&
+        IsAutoProperty(property) &&
+        !method.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is AccessorDeclarationSyntax { Body: not null } or AccessorDeclarationSyntax { ExpressionBody: not null } or ArrowExpressionClauseSyntax);
+
+    /// <summary>
     /// Whether <paramref name="symbol"/> is set before anything can read it: it is <see langword="required"/>, has an
     /// initializer, is a positional record's parameter, or is set by a top-level assignment in every constructor of its type
     /// that does not call another of them. A struct without constructors of its own is made by <c>new()</c> or <see langword="default"/>,

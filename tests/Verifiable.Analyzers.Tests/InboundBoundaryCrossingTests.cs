@@ -52,6 +52,17 @@ public class InboundBoundaryCrossingTests
         public readonly record struct Pair(Customer Left, int Count);
 
         [Verifiable]
+        public readonly record struct Tint(Color C);
+
+        public sealed record Ruled
+        {
+            public int X { get; init; } = 1;
+
+            [Invariant("X is positive.")]
+            public bool Positive => X > 0;
+        }
+
+        [Verifiable]
         public sealed record Account(decimal Balance)
         {
             [Invariant("Balance cannot be negative.")]
@@ -134,6 +145,7 @@ public class InboundBoundaryCrossingTests
             public static int Twice(int x) => x;
             public static Customer Make() => new Customer("made");
             public static int Left(Pair p) => p.Count;
+            public static int UseTint(Tint t) => (int)t.C;
         }
 
         """;
@@ -157,6 +169,12 @@ public class InboundBoundaryCrossingTests
                 {{body}}
                 return null;
             }
+
+            private static T Def<T>() => default!;
+            private static T[] Arr<T>(int n) => new T[n];
+            private static T New<T>() where T : struct => new T();
+            private static T Make<T>() where T : new() => new T();
+            private static void Touch<T>(ref T value) { }
         }
         """;
 
@@ -192,6 +210,22 @@ public class InboundBoundaryCrossingTests
     [InlineData("_ = default(Pair);", "Pair")]
     [InlineData("Span<Slot> s = stackalloc Slot[4];", "Slot")]
     [InlineData("_ = new Account(-1m);", "Account")]
+    [InlineData("_ = Core.Id(id);", "`id` meets `TodoId.IsValid`")]
+    [InlineData("_ = Core.Left(pair);", "`p.Left` is not null")]
+    [InlineData("_ = Core.Count(items.ToImmutableArray());", "`items` is not a default ImmutableArray")]
+    [InlineData("_ = Core.Count(default(ImmutableArray<int>).ToImmutableArray());", "`items` is not a default ImmutableArray")]
+    [InlineData("_ = Core.Left(Def<Pair>());", "`p.Left` is not null")]
+    [InlineData("_ = Core.Left(New<Pair>());", "`p.Left` is not null")]
+    [InlineData("_ = Core.Id(Def<TodoId>());", "`id` meets `TodoId.IsValid`")]
+    [InlineData("_ = Core.UseTint(Def<Tint>());", "`t.C` is a declared member of `Color`")]
+    [InlineData("_ = Core.Left(Arr<Pair>(1)[0]);", "`p.Left` is not null")]
+    [InlineData("_ = Core.Left(Array.Find(Array.Empty<Pair>(), _ => true));", "`p.Left` is not null")]
+    [InlineData("var bld = ImmutableArray.CreateBuilder<Pair>(); bld.Count = 1; _ = Core.Left(bld[0]);", "`p.Left` is not null")]
+    [InlineData("_ = Core.Left(GC.AllocateArray<Pair>(1)[0]);", "`p.Left` is not null")]
+    [InlineData("_ = Make<Ruled>();", "Ruled")]
+    [InlineData("var xs = ImmutableArray.Create(1); xs = items; _ = Core.Count(xs);", "`items` is not a default ImmutableArray")]
+    [InlineData("var c2 = new Customer(\"a\"); Touch(ref c2); _ = Core.NameLength(c2);", "`c` is not null")]
+    [InlineData("var c2 = new Customer(\"a\"); Action reset = () => c2 = null!; _ = Core.NameLength(c2);", "`c` is not null")]
     public async Task UnprovedCrossing_ReportsVer008(string body, string expected)
     {
         var ver008 = await Ver008Async(Shell(body));
@@ -201,8 +235,13 @@ public class InboundBoundaryCrossingTests
     /// <summary>Shell code that respects the contract, or passes values that cannot break it, is left alone.</summary>
     [Theory]
     [InlineData("_ = Core.Plain(x, null!);")]
-    [InlineData("_ = Core.Id(id);")]
-    [InlineData("_ = Core.Left(pair);")]
+    [InlineData("_ = Core.Id(new TodoId(1));")]
+    [InlineData("_ = Core.Left(new Pair(new Customer(\"a\"), 1));")]
+    [InlineData("var t = new TodoId(1); _ = Core.Id(t);")]
+    [InlineData("var xs = ImmutableArray.Create(1); _ = Core.Count(xs);")]
+    [InlineData("var c2 = new Customer(\"a\"); var c3 = c2; _ = Core.NameLength(c3);")]
+    [InlineData("_ = Core.Count(ImmutableArray.CreateBuilder<int>().ToImmutable());")]
+    [InlineData("_ = Core.Count(ImmutableArray.CreateBuilder<int>().ToImmutableArray());")]
     [InlineData("_ = Core.NameLength(new Customer(\"a\"));")]
     [InlineData("_ = Core.NameLength(Core.Make());")]
     [InlineData("_ = Core.Shade(Color.Red);")]

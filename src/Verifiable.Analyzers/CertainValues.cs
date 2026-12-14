@@ -1,5 +1,6 @@
 using System.Linq;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
 using Verifiable.Analyzers.Smt;
 
@@ -12,14 +13,129 @@ namespace Verifiable.Analyzers;
 /// </summary>
 internal static class CertainValues
 {
+    /// <summary>How many locals deep <see cref="SoleValue"/> follows a value back to where it was made.</summary>
+    private const int MaxLocalDepth = 4;
+
     /// <summary>Whether <paramref name="value"/>, passed where <paramref name="fact"/> is assumed of it, meets it.</summary>
-    internal static bool Meets(CageEntryFact fact, IOperation value) => fact switch
+    internal static bool Meets(EntryFact fact, IOperation value) => Holds(fact.Fact, fact.AboutAPart, value, 0);
+
+    private static bool Holds(CageEntryFact fact, bool aboutAPart, IOperation value, int depth)
     {
-        CageEntryFact.NonNull => IsNotNull(Strip(value)),
-        CageEntryFact.ClosedEnum => IsDeclaredMember(value),
-        CageEntryFact.NonDefaultArray => IsNonDefaultArray(Strip(value)),
-        _ => false,
-    };
+        var op = Strip(value);
+        if (depth < MaxLocalDepth && SoleValue(op) is { } initial)
+        {
+            return Holds(fact, aboutAPart, initial, depth + 1);
+        }
+
+        if (aboutAPart)
+        {
+            return IsCheckedConstruction(op);
+        }
+
+        return fact switch
+        {
+            CageEntryFact.NonNull => IsNotNull(op, depth),
+            CageEntryFact.ClosedEnum => IsDeclaredMember(op),
+            CageEntryFact.NonDefaultArray => IsNonDefaultArray(op),
+            CageEntryFact.TypeRule or CageEntryFact.Invariant => IsCheckedConstruction(op),
+            _ => false,
+        };
+    }
+
+    /// <summary>
+    /// A value an explicit constructor of a type made only by checked code has just made
+    /// (<see cref="CageEntryContract.IsMadeByCheckedCode"/>): the constructor call is itself a crossing, so the value keeps
+    /// its own rules and its parts'. A type alias's constructor counts only when it is the generator's, which checks
+    /// <c>IsValid</c>. An implicit parameterless constructor makes a <see langword="default"/>, which counts as nothing.
+    /// </summary>
+    private static bool IsCheckedConstruction(IOperation op)
+    {
+        if (op is not IObjectCreationOperation { Constructor: { IsImplicitlyDeclared: false } constructor, Type: { } type } ||
+            !CageEntryContract.IsMadeByCheckedCode(type))
+        {
+            return false;
+        }
+
+        return !SmtTypeSystem.TryGetConstrainedUnderlying(type, out _) || VerifiableSymbolHelpers.IsGeneratedConstrainedMember(constructor);
+    }
+
+    /// <summary>
+    /// The value a local always holds where it is read: a local declared with an initializer that nothing else writes, of a
+    /// type whose value cannot change in place (a reference, an enum, a <see langword="readonly"/> struct). It is never
+    /// assigned again, passed by <see langword="ref"/>, <see langword="out"/> or <see langword="in"/>, deconstructed into,
+    /// or referred to by <see langword="ref"/> or address, anywhere in the member, its lambdas and its local functions.
+    /// </summary>
+    private static IOperation? SoleValue(IOperation op)
+    {
+        if (op is not ILocalReferenceOperation { Local: { RefKind: RefKind.None, IsConst: false } local } || !IsUnchangedInPlace(local.Type))
+        {
+            return null;
+        }
+
+        var root = op;
+        while (root.Parent is not null)
+        {
+            root = root.Parent;
+        }
+
+        if (root is not IMethodBodyBaseOperation)
+        {
+            return null;
+        }
+
+        IOperation? initial = null;
+        foreach (var node in root.Descendants())
+        {
+            if (node is IVariableDeclaratorOperation declarator && SymbolEqualityComparer.Default.Equals(declarator.Symbol, local))
+            {
+                if (initial is not null || declarator.GetVariableInitializer() is not { Value: var value })
+                {
+                    return null;
+                }
+
+                initial = value;
+            }
+            else if (node is ILocalReferenceOperation reference && SymbolEqualityComparer.Default.Equals(reference.Local, local) && MayChange(reference))
+            {
+                return null;
+            }
+        }
+
+        return initial;
+    }
+
+    private static bool IsUnchangedInPlace(ITypeSymbol type) =>
+        type is not ITypeParameterSymbol && (type.IsReferenceType || type.TypeKind == TypeKind.Enum || (type.IsValueType && type.IsReadOnly));
+
+    /// <summary>Whether a use of a local may write it, or let other code write it.</summary>
+    private static bool MayChange(ILocalReferenceOperation reference)
+    {
+        if (reference.IsDeclaration || reference.Syntax.Parent is RefExpressionSyntax or MakeRefExpressionSyntax)
+        {
+            return true;
+        }
+
+        return reference.Parent switch
+        {
+            IAssignmentOperation assignment => ReferenceEquals(assignment.Target, reference) ||
+                                               (assignment is ISimpleAssignmentOperation { IsRef: true } && ReferenceEquals(assignment.Value, reference)),
+            IIncrementOrDecrementOperation or IAddressOfOperation or IDeclarationExpressionOperation => true,
+            IArgumentOperation argument => argument.Parameter is not { RefKind: RefKind.None },
+            ITupleOperation tuple => IsDeconstructionTarget(tuple),
+            _ => false,
+        };
+    }
+
+    private static bool IsDeconstructionTarget(ITupleOperation tuple)
+    {
+        IOperation top = tuple;
+        while (top.Parent is ITupleOperation outer)
+        {
+            top = outer;
+        }
+
+        return top.Parent is IDeconstructionAssignmentOperation deconstruction && ReferenceEquals(deconstruction.Target, top);
+    }
 
     /// <summary>The value under the implicit conversions C# adds that keep it (not a user-defined one, which is a call).</summary>
     private static IOperation Strip(IOperation op)
@@ -37,7 +153,7 @@ internal static class CertainValues
     /// interpolation or <c>+</c>, <see langword="this"/>, <see langword="typeof"/>, <see langword="nameof"/>, a <see langword="throw"/>, a <c>??</c> or <c>?:</c> of such
     /// values, and what a proved member returns where its return type is not nullable (#250 proves that at its exits).
     /// </summary>
-    private static bool IsNotNull(IOperation op)
+    private static bool IsNotNull(IOperation op, int depth)
     {
         if (op.ConstantValue is { HasValue: true, Value: not null })
         {
@@ -46,7 +162,8 @@ internal static class CertainValues
 
         return op switch
         {
-            IObjectCreationOperation => true,
+            // `new int?()` is null.
+            IObjectCreationOperation { Type.OriginalDefinition.SpecialType: not SpecialType.System_Nullable_T } => true,
             IAnonymousObjectCreationOperation => true,
             IArrayCreationOperation => true,
             IDelegateCreationOperation => true,
@@ -55,12 +172,14 @@ internal static class CertainValues
             ITypeOfOperation => true,
             INameOfOperation => true,
             IThrowOperation => true,
-            ITypeParameterObjectCreationOperation => true,
+            // `new T()` is null when T is a Nullable<U>, unless T is known to be a class.
+            ITypeParameterObjectCreationOperation { Type: ITypeParameterSymbol { HasReferenceTypeConstraint: true } } => true,
             ICollectionExpressionOperation => true,
             IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } => true,
             IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, OperatorMethod: null, Type.SpecialType: SpecialType.System_String } => true,
-            ICoalesceOperation coalesce => IsNotNull(Strip(coalesce.WhenNull)),
-            IConditionalOperation { WhenFalse: { } whenFalse } conditional => IsNotNull(Strip(conditional.WhenTrue)) && IsNotNull(Strip(whenFalse)),
+            ICoalesceOperation coalesce => Holds(CageEntryFact.NonNull, aboutAPart: false, coalesce.WhenNull, depth),
+            IConditionalOperation { WhenFalse: { } whenFalse } conditional =>
+                Holds(CageEntryFact.NonNull, aboutAPart: false, conditional.WhenTrue, depth) && Holds(CageEntryFact.NonNull, aboutAPart: false, whenFalse, depth),
             IInvocationOperation invocation => ReturnsProvedNonNull(invocation.TargetMethod, exactly: !invocation.IsVirtual),
             IPropertyReferenceOperation { Property.GetMethod: { } getter } => ReturnsProvedNonNull(getter, exactly: false),
             _ => false,
@@ -70,7 +189,8 @@ internal static class CertainValues
     /// <summary>
     /// Whether <paramref name="method"/> is proved to return a value that is not null: a proved, synchronous member with a
     /// non-nullable reference return type whose body is checked (not a <c>[PureAxiom]</c>, <see langword="extern"/> or abstract one), that is
-    /// the member that runs.
+    /// the member that runs. The return type is read from the member's definition, so a type parameter that a call fills
+    /// with a class does not count. Its proof assumed its own entry facts, which the call, a crossing, is checked for.
     /// </summary>
     private static bool ReturnsProvedNonNull(IMethodSymbol method, bool exactly)
     {
@@ -80,7 +200,7 @@ internal static class CertainValues
         }
 
         if (method is not { IsAsync: false, ReturnsByRef: false, ReturnsByRefReadonly: false, IsExtern: false, IsAbstract: false } ||
-            method.ReturnType is not ({ IsReferenceType: true, NullableAnnotation: NullableAnnotation.NotAnnotated } and not ITypeParameterSymbol))
+            (method.ReducedFrom ?? method).OriginalDefinition.ReturnType is not ({ IsReferenceType: true, NullableAnnotation: NullableAnnotation.NotAnnotated } and not ITypeParameterSymbol))
         {
             return false;
         }
@@ -104,9 +224,13 @@ internal static class CertainValues
     }
 
     /// <summary>
-    /// An <c>ImmutableArray&lt;T&gt;</c> that is not <see langword="default"/>: a collection expression, <c>ImmutableArray&lt;T&gt;.Empty</c>, or
-    /// what .NET's <c>ImmutableArray.Create</c>, <c>CreateRange</c>, <c>ToImmutableArray</c> and a builder's <c>ToImmutable</c>,
-    /// <c>MoveToImmutable</c> and <c>DrainToImmutable</c> return.
+    /// An <c>ImmutableArray&lt;T&gt;</c> that is not <see langword="default"/>: a collection expression (built by
+    /// <c>ImmutableArray.Create(ReadOnlySpan)</c>), <c>ImmutableArray&lt;T&gt;.Empty</c>, or what .NET returns from
+    /// <c>ImmutableArray.Create</c> of items, an array or a span, <c>ToImmutableArray</c> of a builder or a span, and a
+    /// builder's <c>ToImmutable</c>, <c>MoveToImmutable</c> and <c>DrainToImmutable</c>, each of which makes a new array or
+    /// returns <c>Empty</c>. Not <c>ToImmutableArray</c> of an <c>IEnumerable&lt;T&gt;</c>, which returns a boxed
+    /// <c>ImmutableArray&lt;T&gt;</c> as it is, default too (#359 review), nor an overload that takes an <c>ImmutableArray&lt;T&gt;</c>
+    /// or an <c>IEnumerable&lt;T&gt;</c> (<c>CreateRange</c>).
     /// </summary>
     private static bool IsNonDefaultArray(IOperation op)
     {
@@ -117,16 +241,48 @@ internal static class CertainValues
             case IFieldReferenceOperation { Field: { IsStatic: true, Name: "Empty" } field }:
                 return VerifiableSymbolHelpers.IsImmutableArrayType(field.ContainingType) && Bcl.BclTrust.IsFrameworkMember(field);
             case IInvocationOperation { TargetMethod: var method } when Bcl.BclTrust.IsFrameworkMember(method):
-                var type = (method.ReducedFrom ?? method).ContainingType;
-                return IsArrayFactory(type, method.Name) || IsBuilderResult(type, method.Name);
+                var definition = (method.ReducedFrom ?? method).OriginalDefinition;
+                return IsArrayFactory(definition) || IsBuilderResult(definition.ContainingType, definition.Name);
             default:
                 return false;
         }
     }
 
-    /// <summary><c>ImmutableArray.Create</c>, <c>CreateRange</c> and <c>ToImmutableArray</c>.</summary>
-    private static bool IsArrayFactory(INamedTypeSymbol type, string name) =>
-        type is { Name: "ImmutableArray", IsGenericType: false } && name is "Create" or "CreateRange" or "ToImmutableArray";
+    /// <summary>
+    /// <c>ImmutableArray.Create</c> with no argument, items, an array or a span, and <c>ToImmutableArray</c> of a builder or a
+    /// span: every parameter is an item, an array, a span, a builder or an index.
+    /// </summary>
+    private static bool IsArrayFactory(IMethodSymbol method)
+    {
+        if (method.ContainingType is not { Name: "ImmutableArray", IsGenericType: false } || method.Name is not ("Create" or "ToImmutableArray"))
+        {
+            return false;
+        }
+
+        var item = method.TypeParameters.FirstOrDefault();
+        return item is not null && method.Parameters.All(p => IsSafeFactoryInput(p.Type, item, method.Name == "ToImmutableArray"));
+    }
+
+    private static bool IsSafeFactoryInput(ITypeSymbol type, ITypeParameterSymbol item, bool toImmutable)
+    {
+        if (type is IArrayTypeSymbol { ElementType: ITypeParameterSymbol element })
+        {
+            return !toImmutable && SymbolEqualityComparer.Default.Equals(element, item);
+        }
+
+        if (type is INamedTypeSymbol { Name: "Builder", ContainingType: { } array } && VerifiableSymbolHelpers.IsImmutableArrayType(array))
+        {
+            return SymbolEqualityComparer.Default.Equals(array.TypeArguments[0], item);
+        }
+
+        if (type is INamedTypeSymbol { IsGenericType: true } named && named.TypeArguments.Length == 1 &&
+            SymbolEqualityComparer.Default.Equals(named.TypeArguments[0], item))
+        {
+            return named.OriginalDefinition.ToDisplayString() is "System.ReadOnlySpan<T>" or "System.Span<T>";
+        }
+
+        return !toImmutable && (SymbolEqualityComparer.Default.Equals(type, item) || type.SpecialType == SpecialType.System_Int32);
+    }
 
     /// <summary>An <c>ImmutableArray&lt;T&gt;.Builder</c>'s <c>ToImmutable</c>, <c>MoveToImmutable</c> and <c>DrainToImmutable</c>.</summary>
     private static bool IsBuilderResult(INamedTypeSymbol type, string name) =>

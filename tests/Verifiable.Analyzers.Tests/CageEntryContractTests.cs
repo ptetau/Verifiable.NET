@@ -276,7 +276,10 @@ public class CageEntryContractTests
         Assert.True(missing.Count == 0, "Facts with no end-to-end case: " + string.Join(", ", missing));
     }
 
-    /// <summary>A type whose every value is made by checked code keeps its parts' rules by construction; one built by shell code does not.</summary>
+    /// <summary>
+    /// A type whose every value is made by checked code keeps its parts' rules by construction; one built by shell code does
+    /// not, and neither does a struct whose default may break a fact, since generic code and .NET make defaults no rule sees.
+    /// </summary>
     [Fact]
     public void EnforcedByConstruction_FollowsWhoMakesTheValues()
     {
@@ -289,13 +292,24 @@ public class CageEntryContractTests
             [Verifiable] public sealed record Escaped(string Name) { [Unverifiable] public Escaped() : this("x") { } }
             public sealed record Shell(string Name);
             public sealed record Ruled(int X) { [Invariant("x")] public bool Ok => X > 0; }
+            public readonly record struct RuledValue(int X) { [Invariant("x")] public bool Ok => X > 0; }
+            [Verifiable] public readonly record struct Count(int N);
+            [Verifiable] public readonly record struct Named(Proved P);
             """;
         var compilation = AnalyzerTestHarness.LibraryCompilation(source, "Enforced", null, null, null);
         INamedTypeSymbol Type(string name) => compilation.GetTypeByMetadataName("App." + name)!;
-        Assert.True(CageEntryContract.IsEnforcedByConstruction(Type("Id")));
-        Assert.True(CageEntryContract.IsEnforcedByConstruction(Type("Proved")));
-        Assert.True(CageEntryContract.IsEnforcedByConstruction(Type("Ruled")));
-        Assert.False(CageEntryContract.IsEnforcedByConstruction(Type("Escaped")));
-        Assert.False(CageEntryContract.IsEnforcedByConstruction(Type("Shell")));
+        var settings = new CageEntrySettings(ClosedEnums: false, NonDefaultArrays: false);
+        Assert.True(CageEntryContract.IsEnforcedByConstruction(Type("Proved"), settings));
+        Assert.True(CageEntryContract.IsEnforcedByConstruction(Type("Ruled"), settings));
+        Assert.True(CageEntryContract.IsEnforcedByConstruction(Type("Count"), settings));
+        Assert.False(CageEntryContract.IsEnforcedByConstruction(Type("Escaped"), settings));
+        Assert.False(CageEntryContract.IsEnforcedByConstruction(Type("Shell"), settings));
+
+        // Made by checked code, but a default of it breaks a fact.
+        foreach (var name in new[] { "Id", "RuledValue", "Named" })
+        {
+            Assert.True(CageEntryContract.IsMadeByCheckedCode(Type(name)), name);
+            Assert.False(CageEntryContract.IsEnforcedByConstruction(Type(name), settings), name);
+        }
     }
 }
