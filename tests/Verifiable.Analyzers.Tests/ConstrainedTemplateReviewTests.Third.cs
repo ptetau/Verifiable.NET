@@ -75,7 +75,7 @@ public partial class ConstrainedTemplateReviewTests
 
         var library = AnalyzerTestHarness.LibraryCompilation(FormatLibrary, "FormatLib", buildProperties: null, generators: null, extraReferences: null);
         var generated = GeneratedIds(library);
-        Assert.Contains("M:T.QI.From(System.Int32)", generated);
+        Assert.Contains(generated, id => string.Equals(id, "M:T.QI.From(System.Int32)", StringComparison.Ordinal));
         Assert.DoesNotContain(generated, id => id.StartsWith("M:T.QI.ToString", StringComparison.Ordinal));
     }
 
@@ -180,7 +180,7 @@ public partial class ConstrainedTemplateReviewTests
         Assert.False(ErrorIn(diags, "P.S"), Show(diags));
         // The concatenation is still refused, for the length of its result, which nothing bounds: not for the ToString it runs.
         Assert.False(ToStringRefused(diags), Show(diags));
-        Assert.Contains("M:T.A.ToString", GeneratedIds(AnalyzerTestHarness.LibraryCompilation(ToStringLibrary(underlying), "ToStringLib", buildProperties: null, generators: null, extraReferences: null)));
+        Assert.Contains(GeneratedIds(AnalyzerTestHarness.LibraryCompilation(ToStringLibrary(underlying), "ToStringLib", buildProperties: null, generators: null, extraReferences: null)), id => string.Equals(id, "M:T.A.ToString", StringComparison.Ordinal));
     }
 
     // ----- #348.1: == of an alias over double ------------------------------------------------------------------------------
@@ -328,7 +328,7 @@ public partial class ConstrainedTemplateReviewTests
     {
         var library = AnalyzerTestHarness.LibraryCompilation(RecordPartsLibrary, "RecordLib", buildProperties: null,
             [.. AnalyzerTestHarness.CreateLibraryGenerators(), Other(RecordOtherParts)], extraReferences: null);
-        Assert.Contains("T:T.Sq", GeneratedIds(library));
+        Assert.Contains(GeneratedIds(library), id => string.Equals(id, "T:T.Sq", StringComparison.Ordinal));
         var diags = await library.WithAnalyzers([new ContractMetadataAuthorAnalyzer()]).GetAnalyzerDiagnosticsAsync();
         Assert.Single(diags, d => d.Id == "VER108" && d.Severity == DiagnosticSeverity.Error &&
             d.GetMessage(CultureInfo.InvariantCulture).Contains("'Sq' has a part the Verifiable generator did not see that may add state or code", StringComparison.Ordinal));
@@ -446,8 +446,8 @@ public partial class ConstrainedTemplateReviewTests
         Assert.False(HasError(diags), Show(diags));
 
         var library = AnalyzerTestHarness.LibraryCompilation(NestedAliases, "Nested", buildProperties: null, generators: null, extraReferences: null);
-        Assert.Contains("M:L.Outer.From(System.Int32)", GeneratedIds(library));
-        Assert.Contains("M:L.Outer.Inner.From(System.Int32)", GeneratedIds(library));
+        Assert.Contains(GeneratedIds(library), id => string.Equals(id, "M:L.Outer.From(System.Int32)", StringComparison.Ordinal));
+        Assert.Contains(GeneratedIds(library), id => string.Equals(id, "M:L.Outer.Inner.From(System.Int32)", StringComparison.Ordinal));
         Assert.Null(VerifiableSymbolHelpers.ConstrainedTemplateUserCodeReason(library.GetTypeByMetadataName("L.Outer")!));
     }
 
@@ -479,9 +479,12 @@ public partial class ConstrainedTemplateReviewTests
     [InlineData("Deconstruct", "X,Y")]
     public async Task NotExportedMarker_CountsAsAConflict(string kind, string fields)
     {
-        var (library, app, type, refused) = string.Equals(kind, "Equality", StringComparison.Ordinal)
-            ? (RecordLibrary, EqualityApp, "T:L.Square", new[] { "App.Op", "App.Eq" })
-            : (ShapeLibrary, ShapeApp, "T:L.Pt", new[] { string.Equals(kind, "Copy", StringComparison.Ordinal) ? "App.With" : "App.Split" });
+        var (library, app, type, refused) = kind switch
+        {
+            "Equality" => (RecordLibrary, EqualityApp, "T:L.Square", new[] { "App.Op", "App.Eq" }),
+            "Copy" => (ShapeLibrary, ShapeApp, "T:L.Pt", new[] { "App.With" }),
+            _ => (ShapeLibrary, ShapeApp, "T:L.Pt", new[] { "App.Split" }),
+        };
         var marker = $$"""[assembly: Verifiable.Contracts.VerifiableContractMetadata("{{type}}", "{{kind}}", "true", Field = "{{fields}}", NotExported = "not described")]""";
         var reference = AnalyzerTestHarness.CompileLibraryReference(library, "MarkLib", buildProperties: null,
             [.. AnalyzerTestHarness.CreateLibraryGenerators(), Other(marker)]);
@@ -573,7 +576,8 @@ public partial class ConstrainedTemplateReviewTests
     /// <summary>Whether an error (other than a missing Z3) names <paramref name="method"/>, and not a longer name that starts with it.</summary>
     private static bool ErrorIn(System.Collections.Immutable.ImmutableArray<Diagnostic> diags, string method) =>
         diags.Any(d => d.Severity == DiagnosticSeverity.Error && !string.Equals(d.Id, "VER104", StringComparison.Ordinal) &&
-            System.Text.RegularExpressions.Regex.IsMatch(d.GetMessage(CultureInfo.InvariantCulture), System.Text.RegularExpressions.Regex.Escape(method) + @"\b"));
+            System.Text.RegularExpressions.Regex.IsMatch(d.GetMessage(CultureInfo.InvariantCulture), System.Text.RegularExpressions.Regex.Escape(method) + @"\b",
+                System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(5)));
 
     /// <summary>Whether an error refuses the <c>ToString()</c> an alias runs (a call, or one a string concatenation adds).</summary>
     private static bool ToStringRefused(System.Collections.Immutable.ImmutableArray<Diagnostic> diags) =>

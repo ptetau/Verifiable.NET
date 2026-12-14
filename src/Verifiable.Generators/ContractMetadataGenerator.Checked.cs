@@ -83,6 +83,11 @@ public sealed partial class ContractMetadataGenerator
         return builder.ToImmutable();
     }
 
+    /// <summary>Whether the template vouches for <paramref name="method"/>: anything but a constrained struct's member it does not (#343).</summary>
+    private static bool IsVouchedFor(IMethodSymbol method, INamedTypeSymbol type) =>
+        !TypeRefHelper.TryGetConstrainedUnderlyingType(type, out var underlying, out _) ||
+        GeneratedCodeExemptions.UntrustedTemplateMemberReason(method, underlying!) is null;
+
     /// <summary>
     /// The <c>Generated</c> entries (#305) of the methods, operators and conversions that <paramref name="tree"/>, the
     /// file a Verifiable generator is adding, declares in the type <paramref name="typeId"/>: exactly the members that
@@ -102,8 +107,7 @@ public sealed partial class ContractMetadataGenerator
                 if (method.ContainingType is { } type &&
                     string.Equals(type.GetDocumentationCommentId(), typeId, System.StringComparison.Ordinal) &&
                     IsGeneratedHere(method, type, tree) &&
-                    (!TypeRefHelper.TryGetConstrainedUnderlyingType(type, out var underlying, out _) ||
-                     GeneratedCodeExemptions.UntrustedTemplateMemberReason(method, underlying!) is null) &&
+                    IsVouchedFor(method, type) &&
                     method.GetDocumentationCommentId() is { Length: > 0 } id)
                 {
                     generatedType = type;

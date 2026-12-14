@@ -301,15 +301,7 @@ internal static class GeneratedCodeExemptions
             return true;
         }
 
-        foreach (var member in type.Members)
-        {
-            if (MemberMayShapeState(member))
-            {
-                return true;
-            }
-        }
-
-        return false;
+        return type.Members.Any(MemberMayShapeState);
     }
 
     private static bool MemberMayShapeState(MemberDeclarationSyntax member) => member switch
@@ -335,9 +327,13 @@ internal static class GeneratedCodeExemptions
     internal static string? UnseenStatePartsReason(INamedTypeSymbol type, int? seen, Func<SyntaxTree, bool> isVerifiableOutput, CancellationToken cancellationToken = default)
     {
         var shaping = type.DeclaringSyntaxReferences.Count(r => !isVerifiableOutput(r.SyntaxTree) && MayShapeState(r.GetSyntax(cancellationToken)));
-        return seen == shaping
-            ? null
-            : $"'{type.Name}' has a part the Verifiable generator did not see that may add state or code ({(seen is { } n ? $"it saw {n.ToString(System.Globalization.CultureInfo.InvariantCulture)}" : "it recorded none")}, " +
+        if (seen == shaping)
+        {
+            return null;
+        }
+
+        var saw = seen is { } n ? "it saw " + n.ToString(System.Globalization.CultureInfo.InvariantCulture) : "it recorded none";
+        return $"'{type.Name}' has a part the Verifiable generator did not see that may add state or code ({saw}, " +
               $"the compilation has {shaping.ToString(System.Globalization.CultureInfo.InvariantCulture)}): another source generator added it, and the generator recorded for other assemblies " +
               "which fields its Equals compares, how 'with' copies it, how it deconstructs and what its constructors store without it; " +
               "declare the whole type in the project's own source, or keep the other generator's part to static members and nested types";

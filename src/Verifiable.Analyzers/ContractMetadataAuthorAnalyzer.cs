@@ -107,18 +107,28 @@ public sealed class ContractMetadataAuthorAnalyzer : DiagnosticAnalyzer
         }
     }
 
+    /// <summary>The member id of <paramref name="attribute"/> when it is a state entry (<see cref="IsStateEntryKind"/>) a Verifiable generator wrote, or null.</summary>
+    private static string? StateEntryId(AttributeData attribute)
+    {
+        if (!string.Equals(attribute.AttributeClass?.ToDisplayString(), AttributeName, StringComparison.Ordinal) ||
+            attribute.ConstructorArguments.Length < 2 ||
+            !IsStateEntryKind(attribute.ConstructorArguments[1].Value as string))
+        {
+            return null;
+        }
+
+        return attribute.ApplicationSyntaxReference is { } reference && VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(reference.SyntaxTree)
+            ? attribute.ConstructorArguments[0].Value as string
+            : null;
+    }
+
     /// <summary>The types of this assembly that an entry the Verifiable generators wrote describes the state or construction of (<see cref="IsStateEntryKind"/>).</summary>
     private static IEnumerable<INamedTypeSymbol> TypesWithStateEntries(Compilation compilation)
     {
         var types = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
         foreach (var attribute in compilation.Assembly.GetAttributes())
         {
-            if (!string.Equals(attribute.AttributeClass?.ToDisplayString(), AttributeName, StringComparison.Ordinal) ||
-                attribute.ConstructorArguments.Length < 2 ||
-                attribute.ConstructorArguments[0].Value is not string id ||
-                !IsStateEntryKind(attribute.ConstructorArguments[1].Value as string) ||
-                attribute.ApplicationSyntaxReference is not { } reference ||
-                !VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(reference.SyntaxTree))
+            if (StateEntryId(attribute) is not { } id)
             {
                 continue;
             }
