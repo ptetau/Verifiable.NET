@@ -83,7 +83,7 @@ public partial class ConstrainedTemplateReviewTests
     [Fact]
     public void MapToWhoseProjectionBindsToAnotherConstructor_IsRefusedByTheGenerator()
     {
-        var source = MapToLibrary + "\n" + MapToOtherPart.Replace("namespace T;\n", "", StringComparison.Ordinal);
+        var source = MapToLibrary + "\n" + MapToOtherPart.Replace("namespace T;", "", StringComparison.Ordinal);
         var (updated, diagnostics) = RunMapTo(source);
         Assert.Contains(diagnostics, d => d.Severity == DiagnosticSeverity.Error &&
             d.GetMessage(CultureInfo.InvariantCulture).Contains("binds to `T.Out2.Out2(int, bool)`", StringComparison.Ordinal));
@@ -293,7 +293,7 @@ public partial class ConstrainedTemplateReviewTests
     {
         var library = AnalyzerTestHarness.LibraryCompilation(SeedLibrary, "BoxLib", buildProperties: null,
             [.. AnalyzerTestHarness.CreateLibraryGenerators(), Spoof(hint)], extraReferences: null);
-        Assert.Contains(library.SyntaxTrees, t => t.FilePath.EndsWith("/" + hint, StringComparison.Ordinal));
+        Assert.Contains(library.SyntaxTrees, t => IsAt(t, hint));
         var diags = await library.WithAnalyzers([new ContractMetadataAuthorAnalyzer()]).GetAnalyzerDiagnosticsAsync();
         Assert.True(diags.Any(d => d.Id == "VER108" && d.Severity == DiagnosticSeverity.Error), hint + ":\n" + Show(diags));
     }
@@ -314,12 +314,68 @@ public partial class ConstrainedTemplateReviewTests
     {
         var library = AnalyzerTestHarness.LibraryCompilation(SeedLibrary, "BoxLib", buildProperties: null,
             [.. AnalyzerTestHarness.CreateLibraryGenerators(), Spoof(hint)], extraReferences: null);
-        var spoofed = library.SyntaxTrees.Single(t => t.FilePath.EndsWith("/" + hint, StringComparison.Ordinal));
-        Assert.True(VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(spoofed) || VerifiableSymbolHelpers.IsVerifiedBuildOutput(spoofed));
+        await AssertReportedForItsPath(library, hint);
+    }
+
+    /// <summary>
+    /// The same with the paths Roslyn writes on Windows: a drive, '\' between the folders, and the hint's own '/' kept as
+    /// written or turned into '\' too. Either way the spoofed file has more parts than the genuine files.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(SpoofedHintsOnWindows))]
+    public async Task OutputPosingAsAVerifiableGenerators_IsReportedForItsWindowsPath(string hint, bool hintSeparatorsToo)
+    {
+        var library = AnalyzerTestHarness.LibraryCompilation(SeedLibrary, "BoxLib", buildProperties: null,
+            [.. AnalyzerTestHarness.CreateLibraryGenerators(), Spoof(hint)], extraReferences: null);
+        var onWindows = OnWindows(library, hintSeparatorsToo);
+        Assert.All(onWindows.SyntaxTrees, t => Assert.StartsWith(@"C:\Src\Lib\obj\generated\", t.FilePath, StringComparison.Ordinal));
+        await AssertReportedForItsPath(onWindows, hint);
+    }
+
+    public static TheoryData<string, bool> SpoofedHintsOnWindows
+    {
+        get
+        {
+            var data = new TheoryData<string, bool>();
+            foreach (var hint in SpoofedHints)
+            {
+                data.Add(hint, false);
+                data.Add(hint, true);
+            }
+
+            return data;
+        }
+    }
+
+    private static async Task AssertReportedForItsPath(Compilation library, string hint)
+    {
+        var spoofed = library.SyntaxTrees.Single(t => IsAt(t, hint));
+        Assert.True(VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(spoofed) || VerifiableSymbolHelpers.IsVerifiedBuildOutput(spoofed), spoofed.FilePath);
         var diags = await library.WithAnalyzers([new ContractMetadataAuthorAnalyzer()]).GetAnalyzerDiagnosticsAsync();
         Assert.Single(diags, d => d.Id == "VER108" && d.Location.SourceTree == spoofed &&
             d.GetMessage(CultureInfo.InvariantCulture).Contains("its path has more parts than the other Verifiable generator files'", StringComparison.Ordinal));
     }
+
+    /// <summary>
+    /// Whether <paramref name="tree"/> is the file <see cref="OtherGenerator"/> added under <paramref name="hint"/>, in its
+    /// own folder, whichever separators its path has.
+    /// </summary>
+    private static bool IsAt(SyntaxTree tree, string hint) =>
+        tree.FilePath.Replace('\\', '/').EndsWith(typeof(OtherGenerator).FullName + "/" + hint, StringComparison.Ordinal);
+
+    /// <summary>
+    /// <paramref name="library"/> with the generated files' paths as Roslyn writes them on Windows: under a drive's folder,
+    /// with '\' between the folders (Path.Combine) and, when <paramref name="hintSeparatorsToo"/>, in the hint name too.
+    /// </summary>
+    private static Compilation OnWindows(Compilation library, bool hintSeparatorsToo) =>
+        library.RemoveAllSyntaxTrees().AddSyntaxTrees(library.SyntaxTrees.Select(t =>
+        {
+            var parts = t.FilePath.Split('/');
+            var path = parts.Length < 3 || hintSeparatorsToo
+                ? string.Join('\\', parts)
+                : parts[0] + "\\" + parts[1] + "\\" + string.Join('/', parts.Skip(2));
+            return t.WithFilePath(@"C:\Src\Lib\obj\generated\" + path);
+        }));
 
     /// <summary>
     /// Each generator's folder takes only its own kinds of file (#355), and together they are every kind the exemption list
@@ -346,8 +402,12 @@ public partial class ConstrainedTemplateReviewTests
     /// Control: every file the Verifiable generators write for a project that uses them all is what the analyzer's replay
     /// gives, so a normal build has no VER108, and another generator's unrelated output changes nothing.
     /// </summary>
-    [Fact]
-    public async Task EveryVerifiableGenerator_ReplaysToTheSameText()
+    [Theory]
+    [InlineData("\n", false)]
+    [InlineData("\r\n", false)]
+    [InlineData("\n", true)]
+    [InlineData("\r\n", true)]
+    public async Task EveryVerifiableGenerator_ReplaysToTheSameText(string lineEnd, bool onWindowsPaths)
     {
         const string source = """
             using System.Threading.Tasks;
@@ -374,8 +434,9 @@ public partial class ConstrainedTemplateReviewTests
                 public static int FeeV2(int x) { Spec.Requires(x >= 0 && x <= 1000, "small"); Spec.Ensures<int>(r => r == x + 2, "plus two"); return x + 2; }
             }
             """;
-        var library = AnalyzerTestHarness.LibraryCompilation(source, "AllLib", buildProperties: null,
+        var library = AnalyzerTestHarness.LibraryCompilation(source.ReplaceLineEndings(lineEnd), "AllLib", buildProperties: null,
             [.. AnalyzerTestHarness.CreateLibraryGenerators(), Other("namespace Elsewhere;\npublic static class Unrelated { public const int Seed = 2; }")], extraReferences: null);
+        library = onWindowsPaths ? OnWindows(library, hintSeparatorsToo: false) : library;
         Assert.True(library.SyntaxTrees.Where(VerifiableSymbolHelpers.IsVerifiableGeneratorOutput).Skip(9).Any(),
             string.Join("\n", library.SyntaxTrees.Select(t => t.FilePath)));
         var diags = await library.WithAnalyzers([new ContractMetadataAuthorAnalyzer()]).GetAnalyzerDiagnosticsAsync();

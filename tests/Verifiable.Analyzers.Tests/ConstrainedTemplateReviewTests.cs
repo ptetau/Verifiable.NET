@@ -164,7 +164,7 @@ public partial class ConstrainedTemplateReviewTests
         foreach (var type in new[] { "T.Inv.", "T.Qty." })
         {
             Assert.Contains(diags, d => d.Id == "VER108" && d.Severity == DiagnosticSeverity.Error &&
-                d.GetMessage(CultureInfo.InvariantCulture).Contains("/" + type, StringComparison.Ordinal) &&
+                d.GetMessage(CultureInfo.InvariantCulture).Replace('\\', '/').Contains("/" + type, StringComparison.Ordinal) &&
                 d.GetMessage(CultureInfo.InvariantCulture).Contains("Verifiable generator TypeAliasGenerator, but that generator writes it differently", StringComparison.Ordinal));
         }
     }
