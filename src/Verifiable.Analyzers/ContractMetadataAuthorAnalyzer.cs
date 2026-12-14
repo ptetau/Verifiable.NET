@@ -17,7 +17,8 @@ namespace Verifiable.Analyzers;
 /// It also reports (<c>VER108</c>, #339) a <c>[TypeAlias]</c>/<c>[Refined]</c> struct with a part another source generator
 /// added, which the Verifiable generator that completes it, and records it for other assemblies, did not see; and (#348)
 /// any member whose entries the metadata generator wrote differently from what the whole compilation, other generators'
-/// output included, gives.
+/// output included, gives; and (#354, #355) any file at a Verifiable generator's output path that is not what that
+/// generator writes for the whole compilation (<see cref="GeneratorOutputReplay"/>).
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ContractMetadataAuthorAnalyzer : DiagnosticAnalyzer
@@ -28,7 +29,7 @@ public sealed class ContractMetadataAuthorAnalyzer : DiagnosticAnalyzer
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
         [VerifiableDescriptors.HandWrittenContractMetadata, VerifiableDescriptors.ConstrainedStructPartNotSeenByGenerator,
-         VerifiableDescriptors.ContractMetadataNotSeenByGenerator];
+         VerifiableDescriptors.ContractMetadataNotSeenByGenerator, VerifiableDescriptors.GeneratorOutputNotReplayed];
 
     /// <inheritdoc />
     public override void Initialize(AnalysisContext context)
@@ -53,6 +54,7 @@ public sealed class ContractMetadataAuthorAnalyzer : DiagnosticAnalyzer
             }
 
             ReportReplayedMetadata(ctx);
+            ReportReplayedOutput(ctx);
         });
         context.RegisterSymbolAction(static ctx => ReportUnseenParts(ctx), SymbolKind.NamedType);
     }
@@ -73,6 +75,21 @@ public sealed class ContractMetadataAuthorAnalyzer : DiagnosticAnalyzer
                 : Location.None;
             ctx.ReportDiagnostic(Diagnostic.Create(VerifiableDescriptors.ContractMetadataNotSeenByGenerator, location,
                 member?.ToDisplayString() ?? memberId, kinds));
+        }
+    }
+
+    /// <summary>
+    /// Reports each file at a Verifiable generator's output path that is not what the generator writes for the whole
+    /// compilation (#354, #355, <see cref="GeneratorOutputReplay.Check"/>): another generator's output changed what it
+    /// means, or another generator wrote it to pass as Verifiable's.
+    /// </summary>
+    private static void ReportReplayedOutput(CompilationAnalysisContext ctx)
+    {
+        foreach (var finding in GeneratorOutputReplay.Check(ctx.Compilation, ctx.CancellationToken))
+        {
+            ctx.ReportDiagnostic(Diagnostic.Create(VerifiableDescriptors.GeneratorOutputNotReplayed,
+                Location.Create(finding.Tree, new Microsoft.CodeAnalysis.Text.TextSpan(0, 0)),
+                finding.Tree.FilePath, finding.Generator, finding.Problem));
         }
     }
 

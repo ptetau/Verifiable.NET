@@ -271,6 +271,6 @@ You do not need this to use the feature. It helps when reading a library's attri
 - A property marker is a `Body` entry whose expression compiles nowhere, with `NotExported`. An older analyzer does not mistake the property for a stored field because of it.
 - Constructions are `Construct` entries; `Equality`, `Copy` and `Deconstruct` are markers on the type.
 - Code the library checked is a `Checked` entry with the expression `true`, keyed on the member (`M:...`), or on the type (`T:...`) for its static initialization.
-- The build that checked it is a `CheckedBuild` entry keyed on the assembly's name, whose expression is the checked-build format (`2`; `1` was the format before #305). It is raised whenever the rules for what a build checks change. A build that is not checked has a `CheckedBuild` entry whose expression is `withheld:<reason>` instead.
+- The build that checked it is a `CheckedBuild` entry keyed on the assembly's name, whose expression is the checked-build format (`6` since #354 and #355; a library built with an earlier format is refused until it is rebuilt). It is raised whenever the rules for what a build checks change. A build that is not checked has a `CheckedBuild` entry whose expression is `withheld:<reason>` instead.
 
 To read a project's contracts as JSON, use [`verifiable-query export`](../reference/cli.md#export).

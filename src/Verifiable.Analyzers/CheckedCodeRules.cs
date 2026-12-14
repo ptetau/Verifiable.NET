@@ -57,8 +57,13 @@ internal static class CheckedCodeRules
     /// <c>ToString()</c> unless the underlying one is modelled as total, carry no <see cref="GeneratedKind"/> entry; a type with
     /// <c>Equality</c>, <c>Copy</c>, <c>Deconstruct</c> or <c>Construct</c> entries and a part that may shape its state which
     /// the generator did not see fails its build with <c>VER108</c>; format 4 was written by builds that recorded both).
+    /// 6: #354, #355 (a <c>[MapTo]</c> mapping exports entries only when its projection binds to the constructor and members
+    /// it was built from, all public for a public mapping; every file of the Verifiable generators, the metadata the
+    /// <c>[MapTo]</c>, <c>[EffectiveFrom]</c>, <c>[ValueTable]</c> and constrained-type generators write for their own files
+    /// included, is what they write for the whole compilation, or the build fails with <c>VER108</c>; format 5 was written by
+    /// builds that could record entries another generator's output, or an overload callers do not see, made wrong).
     /// </summary>
-    internal const string CheckedBuildFormat = "5";
+    internal const string CheckedBuildFormat = "6";
 
     /// <summary>
     /// The prefix of the value of the <see cref="CheckedBuildKind"/> entry <c>VerifiedBuildGenerator</c> writes when it

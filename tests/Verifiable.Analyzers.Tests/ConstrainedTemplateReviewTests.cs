@@ -157,7 +157,16 @@ public partial class ConstrainedTemplateReviewTests
         Assert.Contains(entries, e => e is { Id: "T:T.Qty", Kind: "Equality" });
 
         var diags = await library.WithAnalyzers([new ContractMetadataAuthorAnalyzer()]).GetAnalyzerDiagnosticsAsync();
-        Assert.Equal(2, diags.Count(d => d.Id == "VER108" && d.Severity == DiagnosticSeverity.Error));
+        Assert.Equal(2, diags.Count(d => d.Id == "VER108" && d.Severity == DiagnosticSeverity.Error &&
+            d.GetMessage(CultureInfo.InvariantCulture).EndsWith("(#339)", StringComparison.Ordinal)));
+
+        // The replay of the alias generator (#354) sees the parts too: it writes another template, and other entries, for each.
+        foreach (var type in new[] { "T.Inv.", "T.Qty." })
+        {
+            Assert.Contains(diags, d => d.Id == "VER108" && d.Severity == DiagnosticSeverity.Error &&
+                d.GetMessage(CultureInfo.InvariantCulture).Replace('\\', '/').Contains("/" + type, StringComparison.Ordinal) &&
+                d.GetMessage(CultureInfo.InvariantCulture).Contains("Verifiable generator TypeAliasGenerator, but that generator writes it differently", StringComparison.Ordinal));
+        }
     }
 
     /// <summary>

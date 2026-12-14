@@ -7,13 +7,23 @@ using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
+#if VERIFIABLE_ANALYZERS
+namespace Verifiable.Analyzers.GeneratorReplay;
+#else
 namespace Verifiable.Generators;
+#endif
 
 /// <summary>
 /// Generates raw I/O DTOs, invariant marshaling gates, and checked port wrappers for <c>[InboundPort]</c> methods.
 /// </summary>
+#if VERIFIABLE_ANALYZERS
+// The analyzers compile this file too, to replay the generator on the whole compilation (#354, #355): there it is no
+// generator the compiler loads, only one ContractMetadataAuthorAnalyzer runs.
+internal sealed class InboundPortGenerator : IIncrementalGenerator
+#else
 [Generator(LanguageNames.CSharp)]
 public sealed class InboundPortGenerator : IIncrementalGenerator
+#endif
 {
     private readonly struct EquatableArray<T>(ImmutableArray<T> array) : IEquatable<EquatableArray<T>>, IReadOnlyList<T>
         where T : IEquatable<T>

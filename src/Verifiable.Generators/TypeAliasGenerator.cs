@@ -4,14 +4,26 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
+#if VERIFIABLE_ANALYZERS
+namespace Verifiable.Analyzers.GeneratorReplay;
+
+using Verifiable.Generators;
+#else
 namespace Verifiable.Generators;
+#endif
 
 /// <summary>
 /// Generates zero-allocation constrained types, implicit widening, JSON converters, and checked/unchecked accessors
 /// for <c>[TypeAlias&lt;T&gt;]</c> and <c>[Refined&lt;T&gt;]</c> structs declaring <c>public static bool IsValid(T value)</c>.
 /// </summary>
+#if VERIFIABLE_ANALYZERS
+// The analyzers compile this file too, to replay the generator on the whole compilation (#354, #355): there it is no
+// generator the compiler loads, only one ContractMetadataAuthorAnalyzer runs.
+internal sealed class TypeAliasGenerator : IIncrementalGenerator
+#else
 [Generator(LanguageNames.CSharp)]
 public sealed class TypeAliasGenerator : IIncrementalGenerator
+#endif
 {
     private sealed record ConstrainedTarget(
         INamedTypeSymbol Symbol,

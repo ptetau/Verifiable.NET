@@ -6,7 +6,13 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
+#if VERIFIABLE_ANALYZERS
+namespace Verifiable.Analyzers.GeneratorReplay;
+
+using Verifiable.Generators;
+#else
 namespace Verifiable.Generators;
+#endif
 
 /// <summary>
 /// Requirement R10: effects for the outer shell. A partial interface marked <c>[Effects]</c> lists the
@@ -18,8 +24,14 @@ namespace Verifiable.Generators;
 /// deriving, its copy constructor (which C# requires to be protected) refuses any type but the generated cases, and
 /// <c>EffectsUnionAnalyzer</c> reports a type in the same project that derives from it (VER209).
 /// </summary>
+#if VERIFIABLE_ANALYZERS
+// The analyzers compile this file too, to replay the generator on the whole compilation (#354, #355): there it is no
+// generator the compiler loads, only one ContractMetadataAuthorAnalyzer runs.
+internal sealed class EffectsGenerator : IIncrementalGenerator
+#else
 [Generator(LanguageNames.CSharp)]
 public sealed class EffectsGenerator : IIncrementalGenerator
+#endif
 {
     /// <inheritdoc />
     public void Initialize(IncrementalGeneratorInitializationContext context)

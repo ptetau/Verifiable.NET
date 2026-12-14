@@ -7,14 +7,26 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
+#if VERIFIABLE_ANALYZERS
+namespace Verifiable.Analyzers.GeneratorReplay;
+
+using Verifiable.Generators;
+#else
 namespace Verifiable.Generators;
+#endif
 
 /// <summary>
 /// Generates verified 1:1 field/property projection methods for <c>[MapTo(typeof(TargetType))]</c>
 /// on source types and <c>[MapTo]</c> on <c>static partial</c> projection methods.
 /// </summary>
+#if VERIFIABLE_ANALYZERS
+// The analyzers compile this file too, to replay the generator on the whole compilation (#354, #355): there it is no
+// generator the compiler loads, only one ContractMetadataAuthorAnalyzer runs.
+internal sealed class MapToGenerator : IIncrementalGenerator
+#else
 [Generator(LanguageNames.CSharp)]
 public sealed class MapToGenerator : IIncrementalGenerator
+#endif
 {
     private static readonly SymbolDisplayFormat NullableGlobalFormat =
         SymbolDisplayFormat.FullyQualifiedFormat.WithMiscellaneousOptions(
@@ -197,6 +209,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
                 out var projectionExpr,
                 out var sourceRequires,
                 out var touched,
+                out var bound,
                 out var errorReason,
                 out var fixHint))
         {
@@ -218,7 +231,8 @@ public sealed class MapToGenerator : IIncrementalGenerator
         sb.AppendLine("#nullable enable");
         sb.AppendLine("#pragma warning disable CS1591");
 
-        if (CanExportMetadata(item.Compilation, methodVisibility))
+        if (CanExportMetadata(item.Compilation, methodVisibility) &&
+            (methodVisibility != "public" || OnlyPublicMembers(touched, bound)))
         {
             var nsPrefix = string.IsNullOrEmpty(targetNs) ? string.Empty : targetNs + ".";
             var paramDocId = FormatDocIdType(item.SourceType);
@@ -253,16 +267,33 @@ public sealed class MapToGenerator : IIncrementalGenerator
 
         var hintName = TypeRefHelper.SanitizeHintName(
             $"{(string.IsNullOrEmpty(targetNs) ? "Global" : targetNs)}.{mappingsClassName}.{methodName}.MapTo.g.cs");
-        spc.AddSource(hintName, Verifiable.Shared.GeneratorOutputMarker.Stamp(sb.ToString()));
+        AddBoundSource(spc, item.Compilation, item.DiagnosticLocation, hintName, sb.ToString(), touched, bound);
+    }
+
+    /// <summary>
+    /// Adds the mapping file, or, when its projection binds to other members than those it was built from and exports a
+    /// contract for (#354), reports that instead.
+    /// </summary>
+    private static void AddBoundSource(SourceProductionContext spc, Compilation compilation, Location location, string hintName,
+        string source, List<IMethodSymbol> touched, List<ISymbol> bound)
+    {
+        if (ProjectionBindingProblem(compilation, source, touched, bound, spc.CancellationToken) is { } bindingProblem)
+        {
+            ReportMapToError(spc, location, bindingProblem, BindingFix);
+            return;
+        }
+
+        spc.AddSource(hintName, Verifiable.Shared.GeneratorOutputMarker.Stamp(source));
     }
 
     private static void AppendMethodMappingMetadata(StringBuilder sb, MethodMapWorkItem item, INamedTypeSymbol targetType,
-        string projectionExpr, List<string> sourceRequires, List<IMethodSymbol> touched)
+        string projectionExpr, List<string> sourceRequires, List<IMethodSymbol> touched, List<ISymbol> bound)
     {
         var method = item.Method;
         var methodVis = GetEffectiveTopLevelAccessibility(method);
         if (CanExportMetadata(item.Compilation, methodVis == Accessibility.Public ? "public" : "internal") &&
-            methodVis != Accessibility.Private)
+            methodVis != Accessibility.Private &&
+            (methodVis != Accessibility.Public || OnlyPublicMembers(touched, bound)))
         {
             var memberId = method.GetDocumentationCommentId();
             if (!string.IsNullOrEmpty(memberId))
@@ -350,6 +381,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
                 out var projectionExpr,
                 out var sourceRequires,
                 out var touched,
+                out var bound,
                 out var errorReason,
                 out var fixHint))
         {
@@ -368,7 +400,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
         sb.AppendLine("#nullable enable");
         sb.AppendLine("#pragma warning disable CS1591");
 
-        AppendMethodMappingMetadata(sb, item, targetType, projectionExpr!, sourceRequires, touched);
+        AppendMethodMappingMetadata(sb, item, targetType, projectionExpr!, sourceRequires, touched, bound);
 
         sb.AppendLine();
 
@@ -404,7 +436,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
 
         var hintName = TypeRefHelper.SanitizeHintName(
             $"{(string.IsNullOrEmpty(ns) ? "Global" : ns)}.{method.ContainingType.Name}.{method.Name}.MapTo.g.cs");
-        spc.AddSource(hintName, Verifiable.Shared.GeneratorOutputMarker.Stamp(sb.ToString()));
+        AddBoundSource(spc, item.Compilation, item.DiagnosticLocation, hintName, sb.ToString(), touched, bound);
     }
 
     private static bool TryBuildProjectionExpression(
@@ -415,10 +447,12 @@ public sealed class MapToGenerator : IIncrementalGenerator
         out string? projectionExpr,
         out List<string> sourceRequires,
         out List<IMethodSymbol> touched,
+        out List<ISymbol> bound,
         out string? errorReason,
         out string? fixHint)
     {
         touched = [];
+        bound = [];
         projectionExpr = null;
         sourceRequires = new List<string>();
         errorReason = null;
@@ -474,6 +508,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
                 NoteTouched(compilation, matched!, p.Type, touched);
 
                 ctorArgs.Add($"{sourceParamExpr}.{EscapeIdentifier(matched!.Name)}");
+                bound.Add(matched.Symbol);
                 NoteNonDefaultSource(sourceType, targetType, p.Name, matched.Name, sourceParamExpr, sourceRequires);
                 coveredNames.Add(p.Name);
             }
@@ -526,6 +561,8 @@ public sealed class MapToGenerator : IIncrementalGenerator
             }
 
             initAssignments.Add($"{EscapeIdentifier(tm.Name)} = {sourceParamExpr}.{EscapeIdentifier(matched!.Name)}");
+            bound.Add(tm.Symbol);
+            bound.Add(matched.Symbol);
             NoteNonDefaultSource(sourceType, targetType, tm.Name, matched.Name, sourceParamExpr, sourceRequires);
             coveredNames.Add(tm.Name);
         }
@@ -771,6 +808,84 @@ public sealed class MapToGenerator : IIncrementalGenerator
             ContractMetadataGenerator.IsStaticInitializationChecked(targetType, context) &&
             touched.TrueForAll(m => ContractMetadataGenerator.IsCheckedOrTrusted(m, context));
     }
+
+    private const string BindingFix =
+        "Give the target one constructor (and members) the projection binds to unambiguously, or write an explicit `[Verifiable]` mapping method.";
+
+    /// <summary>
+    /// Why the projection in <paramref name="generatedSource"/>, once the file is added to <paramref name="compilation"/>,
+    /// does not run what it was built from (#354), or null: the object creation must bind to the constructor chosen
+    /// (the first of <paramref name="touched"/>), each argument and initializer to the member in <paramref name="bound"/>
+    /// at its place, and a user-defined conversion only to one in <paramref name="touched"/>. The projection is written
+    /// as text, and the file's code and its <c>Body</c> entry are that text: overload resolution, not this generator,
+    /// decides what it calls. A better constructor overload (a constructor of the project, or of another generator's output
+    /// when the analyzer replays this generator on the whole compilation) would run code the entries do not describe.
+    /// </summary>
+    private static string? ProjectionBindingProblem(Compilation compilation, string generatedSource, List<IMethodSymbol> touched, List<ISymbol> bound, System.Threading.CancellationToken cancellationToken)
+    {
+        var options = compilation.SyntaxTrees.FirstOrDefault()?.Options as CSharpParseOptions ?? CSharpParseOptions.Default;
+        var tree = CSharpSyntaxTree.ParseText(generatedSource, options, cancellationToken: cancellationToken);
+        var model = compilation.AddSyntaxTrees(tree).GetSemanticModel(tree);
+        if (tree.GetRoot(cancellationToken).DescendantNodes().OfType<BaseObjectCreationExpressionSyntax>().FirstOrDefault() is not { } creation)
+        {
+            return "The generated projection creates no object.";
+        }
+
+        var constructor = touched[0];
+        if (!SameMember(model.GetSymbolInfo(creation, cancellationToken).Symbol, constructor))
+        {
+            return $"The projection `{creation.ToString()}` binds to {Shown(model.GetSymbolInfo(creation, cancellationToken).Symbol)}, not to the constructor `{constructor.ToDisplayString()}` it was built for, so its code and the contract it exports would describe different constructors.";
+        }
+
+        var parts = (creation.ArgumentList?.Arguments.Select(a => a.Expression) ?? [])
+            .Concat(creation.Initializer?.Expressions.OfType<AssignmentExpressionSyntax>().SelectMany(a => new[] { a.Left, a.Right }) ?? [])
+            .ToList();
+        var touchedIds = new HashSet<string>(touched.Select(m => m.OriginalDefinition.GetDocumentationCommentId() ?? string.Empty), StringComparer.Ordinal);
+        for (var i = 0; i < parts.Count; i++)
+        {
+            var symbol = model.GetSymbolInfo(parts[i], cancellationToken).Symbol;
+            if (i >= bound.Count || !SameMember(symbol, bound[i]))
+            {
+                return $"`{parts[i].ToString()}` in the projection binds to {Shown(symbol)}, not to the member it was built for.";
+            }
+
+            if (model.GetConversion(parts[i], cancellationToken) is { IsUserDefined: true, MethodSymbol: { } conversion } &&
+                !touchedIds.Contains(conversion.OriginalDefinition.GetDocumentationCommentId() ?? string.Empty))
+            {
+                return $"`{parts[i].ToString()}` in the projection converts through `{conversion.ToDisplayString()}`, which it was not built for.";
+            }
+        }
+
+        return parts.Count == bound.Count ? null : "The generated projection does not read the members it was built for.";
+    }
+
+    /// <summary>
+    /// Whether every member the projection binds (<paramref name="touched"/>, <paramref name="bound"/>) is public, in public
+    /// types: only then does its <c>Body</c> entry bind to the same members in every assembly that can call a public
+    /// mapping (#354). A caller sees fewer members than the generated code does, so where the code binds to an internal
+    /// constructor or member, the caller would bind the same text to a public overload, or to nothing. With such a member
+    /// the mapping exports no entries, and other assemblies treat it as unchecked.
+    /// </summary>
+    private static bool OnlyPublicMembers(List<IMethodSymbol> touched, List<ISymbol> bound) =>
+        touched.Cast<ISymbol>().Concat(bound).All(static member =>
+        {
+            for (var cur = member; cur is not null and not INamespaceSymbol and not IModuleSymbol; cur = cur.ContainingSymbol)
+            {
+                if (cur.DeclaredAccessibility != Accessibility.Public)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        });
+
+    /// <summary>Whether <paramref name="bound"/> (of one compilation) is the member <paramref name="expected"/> (of another).</summary>
+    private static bool SameMember(ISymbol? bound, ISymbol expected) =>
+        bound?.OriginalDefinition.GetDocumentationCommentId() is { Length: > 0 } id &&
+        string.Equals(id, expected.OriginalDefinition.GetDocumentationCommentId(), StringComparison.Ordinal);
+
+    private static string Shown(ISymbol? symbol) => symbol is null ? "nothing" : $"`{symbol.ToDisplayString()}`";
 
     /// <summary>Notes the members reading <paramref name="source"/> as a <paramref name="targetType"/> runs: its getter and a user-defined conversion.</summary>
     private static void NoteTouched(Compilation compilation, SourceMember source, ITypeSymbol targetType, List<IMethodSymbol> touched)
@@ -1039,7 +1154,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
     private static Accessibility GetEffectiveTopLevelAccessibility(ISymbol symbol)
     {
         var effective = Accessibility.Public;
-        for (var cur = symbol; cur is not null && cur is not INamespaceSymbol and not IModuleSymbol; cur = cur.ContainingSymbol)
+        for (var cur = symbol; cur is not null and not INamespaceSymbol and not IModuleSymbol; cur = cur.ContainingSymbol)
         {
             if (cur.DeclaredAccessibility is Accessibility.Private or Accessibility.Protected or Accessibility.ProtectedAndInternal)
             {
