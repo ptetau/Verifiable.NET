@@ -493,8 +493,8 @@ internal static class VerifiableSymbolHelpers
     /// <summary>
     /// The Verifiable generators (the type names Roslyn gives the folders of their output, after
     /// <see cref="GeneratorAssemblyName"/> and a dot) and the ends of the hint names each gives its files
-    /// (<see cref="Verifiable.Shared.GeneratedCodeExemptions"/>). The contract metadata generator writes one file, named
-    /// in full. A file at any other generator's folder, or with another end, is not theirs (#355).
+    /// (<see cref="Verifiable.Shared.GeneratedCodeExemptions"/>), each starting with a dot. The contract metadata generator
+    /// writes one file, named in full. A file at any other generator's folder, or with another end, is not theirs (#355).
     /// </summary>
     internal static readonly System.Collections.Immutable.ImmutableArray<(string Generator, System.Collections.Immutable.ImmutableArray<string> HintEnds)> GeneratorHintEnds =
     [
@@ -503,7 +503,7 @@ internal static class VerifiableSymbolHelpers
         ("EffectsGenerator", [".Effects.g.cs"]),
         ("MapToGenerator", [".MapTo.g.cs"]),
         ("DatedRulesGenerator", [".Dated.g.cs", ".ValueTable.g.cs", ".Dated" + Verifiable.Shared.GeneratedCodeExemptions.MetadataHintSuffix, ".ValueTable" + Verifiable.Shared.GeneratedCodeExemptions.MetadataHintSuffix]),
-        ("ContractMetadataGenerator", ["/" + Verifiable.Analyzers.GeneratorReplay.ContractMetadataGenerator.HintName]),
+        ("ContractMetadataGenerator", [Verifiable.Analyzers.GeneratorReplay.ContractMetadataGenerator.HintName]),
     ];
 
     /// <summary>
@@ -552,11 +552,11 @@ internal static class VerifiableSymbolHelpers
             return null;
         }
 
-        var file = "/" + parts[parts.Length - 1];
+        var file = parts[parts.Length - 1];
         foreach (var (generator, ends) in GeneratorHintEnds)
         {
             if (string.Equals(parts[parts.Length - 2], GeneratorAssemblyName + "." + generator, StringComparison.Ordinal) &&
-                ends.Any(end => file.EndsWith(end, StringComparison.Ordinal)))
+                ends.Any(end => end[0] == '.' ? file.EndsWith(end, StringComparison.Ordinal) : string.Equals(file, end, StringComparison.Ordinal)))
             {
                 return generator;
             }
