@@ -490,17 +490,34 @@ internal static class VerifiableSymbolHelpers
     /// <summary>The name Roslyn gives the folder of the Verifiable generators' output: the generator assembly's name.</summary>
     internal const string GeneratorAssemblyName = "Verifiable.Generators";
 
-    /// <summary>The ends of the hint names the Verifiable generators give their files (<see cref="Verifiable.Shared.GeneratedCodeExemptions.AllHintSuffixes"/>).</summary>
-    private static readonly System.Collections.Immutable.ImmutableArray<string> GeneratorHintSuffixes = Verifiable.Shared.GeneratedCodeExemptions.AllHintSuffixes;
+    /// <summary>
+    /// The Verifiable generators (the type names Roslyn gives the folders of their output, after
+    /// <see cref="GeneratorAssemblyName"/> and a dot) and the ends of the hint names each gives its files
+    /// (<see cref="Verifiable.Shared.GeneratedCodeExemptions"/>). The contract metadata generator writes one file, named
+    /// in full. A file at any other generator's folder, or with another end, is not theirs (#355).
+    /// </summary>
+    internal static readonly System.Collections.Immutable.ImmutableArray<(string Generator, System.Collections.Immutable.ImmutableArray<string> HintEnds)> GeneratorHintEnds =
+    [
+        ("TypeAliasGenerator", [".Refined.g.cs", ".TypeAlias.g.cs"]),
+        ("InboundPortGenerator", [".InboundPort.g.cs", ".Gate.g.cs"]),
+        ("EffectsGenerator", [".Effects.g.cs"]),
+        ("MapToGenerator", [".MapTo.g.cs"]),
+        ("DatedRulesGenerator", [".Dated.g.cs", ".ValueTable.g.cs", ".Dated" + Verifiable.Shared.GeneratedCodeExemptions.MetadataHintSuffix, ".ValueTable" + Verifiable.Shared.GeneratedCodeExemptions.MetadataHintSuffix]),
+        ("ContractMetadataGenerator", ["/" + Verifiable.Analyzers.GeneratorReplay.ContractMetadataGenerator.HintName]),
+    ];
 
     /// <summary>
     /// Whether <paramref name="tree"/> is a file one of the Verifiable generators added to the compilation. Roslyn
     /// names a generated file <c>&lt;base&gt;/Verifiable.Generators/Verifiable.Generators.&lt;Generator&gt;/&lt;hint name&gt;</c>,
-    /// and the generators' hint names end in a known suffix (<c>.Refined.g.cs</c>, <c>.ValueTable.g.cs</c>, ...). A path
+    /// and each generator's hint names end in a known suffix (<see cref="GeneratorHintEnds"/>). A path
     /// can be chosen by hand, so the file must also start with the marker the generators write
     /// (<see cref="GeneratorOutputMarker"/>), whose hash matches the file's own text (#146). Only such files are left out
     /// of analysis; any other file is analysed, even one named <c>*.g.cs</c>, headed <c>// &lt;auto-generated/&gt;</c>,
     /// placed at a generator's path, or copied from generated code and edited.
+    /// The path and the marker only say what a file claims to be: another generator can add a file whose hint name has
+    /// <c>/</c> in it, so that its path ends like this, and compute the marker. <c>ContractMetadataAuthorAnalyzer</c>
+    /// replays the Verifiable generators and fails the build (<c>VER108</c>) unless every such file is exactly what they
+    /// write, at the same root as the others (<see cref="GeneratorOutputReplay"/>, #355).
     /// </summary>
     public static bool IsVerifiableGeneratorOutput(SyntaxTree? tree)
     {
@@ -515,37 +532,37 @@ internal static class VerifiableSymbolHelpers
     private static readonly ConditionalWeakTable<SyntaxTree, StrongBox<bool>> StampChecks = new();
 
     /// <summary>Whether <paramref name="path"/> has the shape of a path Roslyn gives a Verifiable generator's file.</summary>
-    internal static bool HasVerifiableGeneratorPath(string? path)
+    internal static bool HasVerifiableGeneratorPath(string? path) => VerifiableGeneratorOf(path) is not null;
+
+    /// <summary>
+    /// The Verifiable generator (its type name, without the namespace) whose file <paramref name="path"/> is shaped like:
+    /// <c>Verifiable.Generators/Verifiable.Generators.&lt;Generator&gt;/&lt;hint name&gt;</c> at its end, with a hint name
+    /// that generator gives (<see cref="GeneratorHintEnds"/>). Null for any other path.
+    /// </summary>
+    internal static string? VerifiableGeneratorOf(string? path)
     {
         if (string.IsNullOrEmpty(path))
         {
-            return false;
+            return null;
         }
 
         var parts = path!.Split('/', '\\');
-        if (parts.Length < 3)
+        if (parts.Length < 3 || !string.Equals(parts[parts.Length - 3], GeneratorAssemblyName, StringComparison.Ordinal))
         {
-            return false;
+            return null;
         }
 
-        var file = parts[parts.Length - 1];
-        var generator = parts[parts.Length - 2];
-        var assembly = parts[parts.Length - 3];
-        if (!string.Equals(assembly, GeneratorAssemblyName, StringComparison.Ordinal) ||
-            !generator.StartsWith(GeneratorAssemblyName + ".", StringComparison.Ordinal))
+        var file = "/" + parts[parts.Length - 1];
+        foreach (var (generator, ends) in GeneratorHintEnds)
         {
-            return false;
-        }
-
-        foreach (var suffix in GeneratorHintSuffixes)
-        {
-            if (file.EndsWith(suffix, StringComparison.Ordinal))
+            if (string.Equals(parts[parts.Length - 2], GeneratorAssemblyName + "." + generator, StringComparison.Ordinal) &&
+                ends.Any(end => file.EndsWith(end, StringComparison.Ordinal)))
             {
-                return true;
+                return generator;
             }
         }
 
-        return false;
+        return null;
     }
 
     /// <summary>
@@ -563,7 +580,7 @@ internal static class VerifiableSymbolHelpers
 
         var parts = tree.FilePath.Split('/', '\\');
         if (parts.Length < 3 ||
-            !string.Equals(parts[parts.Length - 1], "VerifiableCheckedBuild.g.cs", StringComparison.Ordinal) ||
+            !string.Equals(parts[parts.Length - 1], VerifiedBuildGenerator.HintName, StringComparison.Ordinal) ||
             !string.Equals(parts[parts.Length - 2], "Verifiable.Analyzers." + nameof(VerifiedBuildGenerator), StringComparison.Ordinal))
         {
             return false;

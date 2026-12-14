@@ -27,8 +27,10 @@ internal static class MetadataReplay
     /// <summary>The member ids whose entries differ, each with the kinds of entry that differ.</summary>
     internal static IEnumerable<(string MemberId, string Kinds)> Replay(Compilation compilation, CancellationToken cancellationToken)
     {
-        var written = compilation.SyntaxTrees.FirstOrDefault(IsMetadataGeneratorOutput);
-        if (written is null)
+        // Every file at the generator's path, not only the first: another generator could add one there (#355), and
+        // GeneratorOutputReplay reports it as well when its path has an extra part.
+        var written = compilation.SyntaxTrees.Where(IsMetadataGeneratorOutput).ToList();
+        if (written.Count == 0)
         {
             return [];
         }
@@ -39,13 +41,13 @@ internal static class MetadataReplay
         var seen = compilation.RemoveSyntaxTrees(verifiableOutput);
         var entries = ContractMetadataGenerator.EntriesFor(seen, cancellationToken)?.ToList() ?? [];
         var recomputed = ContractMetadataGenerator.Format(entries);
-        var writtenText = written.GetText(cancellationToken).ToString();
-        if (recomputed is not null && string.Equals(GeneratorOutputMarker.Stamp(recomputed), writtenText, System.StringComparison.Ordinal))
-        {
-            return [];
-        }
-
-        return Differences(LinesByMember(writtenText), LinesByMember(recomputed ?? string.Empty));
+        var recomputedLines = new System.Lazy<Dictionary<string, List<(string Kind, string Line)>>>(() => LinesByMember(recomputed ?? string.Empty));
+        return written
+            .Select(tree => tree.GetText(cancellationToken).ToString())
+            .Where(text => recomputed is null || !string.Equals(GeneratorOutputMarker.Stamp(recomputed), text, System.StringComparison.Ordinal))
+            .SelectMany(text => Differences(LinesByMember(text), recomputedLines.Value))
+            .Distinct()
+            .ToList();
     }
 
     private static IEnumerable<(string MemberId, string Kinds)> Differences(

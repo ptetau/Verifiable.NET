@@ -10,7 +10,13 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Text;
 using Verifiable.Shared;
 
+#if VERIFIABLE_ANALYZERS
+namespace Verifiable.Analyzers.GeneratorReplay;
+
+using Verifiable.Generators;
+#else
 namespace Verifiable.Generators;
+#endif
 
 /// <summary>
 /// Requirement R6: rules and values that change on a date.
@@ -26,8 +32,14 @@ namespace Verifiable.Generators;
 /// are VER207.</item>
 /// </list>
 /// </summary>
+#if VERIFIABLE_ANALYZERS
+// The analyzers compile this file too, to replay the generator on the whole compilation (#354, #355): there it is no
+// generator the compiler loads, only one ContractMetadataAuthorAnalyzer runs.
+internal sealed class DatedRulesGenerator : IIncrementalGenerator
+#else
 [Generator(LanguageNames.CSharp)]
 public sealed class DatedRulesGenerator : IIncrementalGenerator
+#endif
 {
     private static readonly string[] SupportedTypes = ["int", "long", "decimal", "double", "bool", "string"];
 

@@ -3,7 +3,11 @@ using System.Collections.Generic;
 using System.Text;
 using Microsoft.CodeAnalysis;
 
+#if VERIFIABLE_ANALYZERS
+namespace Verifiable.Analyzers.GeneratorReplay;
+#else
 namespace Verifiable.Generators;
+#endif
 
 internal static class ElmGeneratorFormatter
 {

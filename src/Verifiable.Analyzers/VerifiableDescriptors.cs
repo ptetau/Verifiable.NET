@@ -176,6 +176,23 @@ internal static class VerifiableDescriptors
         customTags: WellKnownDiagnosticTags.CompilationEnd);
 
     /// <summary>
+    /// <c>VER108</c> (#354, #355): a file at a Verifiable generator's output path that is not what the generator writes for
+    /// the whole compilation. The analyzers replay the generators on the compilation without their output (what they saw,
+    /// plus other generators' output): a file whose text differs was written from a view in which another generator's
+    /// output did not change what it means, and a file none of them writes, or one whose path has an extra part (a hint
+    /// name with <c>/</c>), was written by another generator to pass as theirs. The analyzers leave such files out of proof
+    /// or prove them as the generator's, and other assemblies believe their entries; an error keeps the build from passing.
+    /// </summary>
+    public static readonly DiagnosticDescriptor GeneratorOutputNotReplayed = new(
+        id: "VER108",
+        title: "Contract metadata is written by hand",
+        messageFormat: "The file '{0}' is at the output path of the Verifiable generator {1}, but {2}. The analyzers take that file for the generator's own, and other assemblies believe its entries, so it must be exactly what the generator writes for the whole compilation; keep other source generators from adding to or shadowing what the Verifiable generators use, and from writing files at their paths (#354, #355).",
+        category: GatekeeperCategory,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        customTags: WellKnownDiagnosticTags.CompilationEnd);
+
+    /// <summary>
     /// <c>VER109</c> (#306), reported by <c>VerifiedBuildGenerator</c> in the library's own build whenever it writes a
     /// withheld <c>CheckedBuild</c> entry: callers refuse every member of this assembly (<c>VER101</c> at each use) and
     /// nothing in this build would otherwise say so. A warning, so no existing build breaks.

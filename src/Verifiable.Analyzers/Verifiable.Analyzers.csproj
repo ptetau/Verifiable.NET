@@ -52,15 +52,17 @@
   </ItemGroup>
 
   <!--
-    The contract-metadata generator's extraction, so ContractMetadataAuthorAnalyzer can recompute its entries on the whole
-    compilation, other generators' output included, and report entries that differ (#348). Compiled here in the namespace
-    Verifiable.Analyzers.GeneratorReplay and without the [Generator] attribute. Bootstrap links the same files.
+    The Verifiable generators' own code, so ContractMetadataAuthorAnalyzer can replay them on the whole compilation, other
+    generators' output included, and report a file or an entry that differs from what they wrote (#348, #354), or a file
+    at their output path that none of them writes (#355). Compiled here in the namespace
+    Verifiable.Analyzers.GeneratorReplay, internal and without the [Generator] attribute, so the compiler does not load
+    them from this assembly as generators. Bootstrap links the same files.
   -->
   <PropertyGroup>
     <DefineConstants>$(DefineConstants);VERIFIABLE_ANALYZERS</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\Verifiable.Generators\ContractMetadataGenerator.cs;..\Verifiable.Generators\ContractMetadataGenerator.*.cs;..\Verifiable.Generators\ContractExpressionCanonicalizer.cs;..\Verifiable.Generators\TypeRefHelper.cs;..\Verifiable.Generators\PredicateHelper.cs" Link="MetadataReplay\%(Filename)%(Extension)" />
+    <Compile Include="..\Verifiable.Generators\*.cs" Exclude="..\Verifiable.Generators\GeneratorDescriptors.cs;..\Verifiable.Generators\IsExternalInit.cs" Link="MetadataReplay\%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>

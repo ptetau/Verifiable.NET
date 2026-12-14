@@ -37,7 +37,7 @@
              Exclude="..\Verifiable.Analyzers\obj\**;..\Verifiable.Analyzers\bin\**"
              Link="Analyzer\%(RecursiveDir)%(Filename)%(Extension)" />
     <Compile Include="..\Verifiable.Generators\GeneratorDescriptors.cs" Link="Analyzer\Shared\GeneratorDescriptors.cs" />
-    <Compile Include="..\Verifiable.Generators\ContractMetadataGenerator.cs;..\Verifiable.Generators\ContractMetadataGenerator.*.cs;..\Verifiable.Generators\ContractExpressionCanonicalizer.cs;..\Verifiable.Generators\TypeRefHelper.cs;..\Verifiable.Generators\PredicateHelper.cs" Link="Analyzer\MetadataReplay\%(Filename)%(Extension)" />
+    <Compile Include="..\Verifiable.Generators\*.cs" Exclude="..\Verifiable.Generators\GeneratorDescriptors.cs;..\Verifiable.Generators\IsExternalInit.cs" Link="Analyzer\MetadataReplay\%(Filename)%(Extension)" />
     <Using Include="Verifiable.Analyzers.KernelShim.Spec" Alias="Spec" />
     <Using Include="Verifiable.Analyzers.KernelShim.VerifiableAttribute" Alias="VerifiableAttribute" />
   </ItemGroup>
