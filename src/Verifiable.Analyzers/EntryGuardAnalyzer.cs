@@ -55,6 +55,8 @@ public sealed class EntryGuardAnalyzer : DiagnosticAnalyzer
         {
             var state = new GuardState(start.Compilation, start.Options);
             start.RegisterSyntaxTreeAction(state.AnalyzeGuardFile);
+            start.RegisterSyntaxTreeAction(AnalyzeDirectives);
+            start.RegisterOperationAction(AnalyzeGuardCall, OperationKind.Invocation);
             start.RegisterSyntaxNodeAction(state.AnalyzeMember, MemberKinds);
             start.RegisterSyntaxNodeAction(state.AnalyzePrimaryConstructor, TypeKinds);
         });
@@ -63,6 +65,60 @@ public sealed class EntryGuardAnalyzer : DiagnosticAnalyzer
     /// <summary>Whether the run-time checks are on for <paramref name="tree"/>: <c>VERIFIABLE_RUNTIME_CHECKS</c> is defined.</summary>
     internal static bool RuntimeChecksOn(SyntaxTree tree) =>
         tree.Options.PreprocessorSymbolNames.Contains(EntryGuardEmitter.Symbol, StringComparer.Ordinal);
+
+    /// <summary>
+    /// Reports a <c>#define</c> or <c>#undef</c> of <c>VERIFIABLE_RUNTIME_CHECKS</c>. The symbol is the build's
+    /// (<c>VerifiableRuntimeBoundaryChecks</c>): the analyzers read it from the build, while the compiler keeps or drops each
+    /// guard call and <c>Spec.Requires</c> call by its state where the call is written, so a file that changes it would drop
+    /// the checks this build promises, unseen.
+    /// </summary>
+    private static void AnalyzeDirectives(SyntaxTreeAnalysisContext ctx)
+    {
+        var root = ctx.Tree.GetRoot(ctx.CancellationToken);
+        if (!root.ContainsDirectives)
+        {
+            return;
+        }
+
+        for (var directive = root.GetFirstDirective(); directive is not null; directive = directive.GetNextDirective())
+        {
+            var name = directive switch
+            {
+                DefineDirectiveTriviaSyntax define => define.Name.ValueText,
+                UndefDirectiveTriviaSyntax undefine => undefine.Name.ValueText,
+                _ => null,
+            };
+            if (directive.IsActive && string.Equals(name, EntryGuardEmitter.Symbol, StringComparison.Ordinal))
+            {
+                ctx.ReportDiagnostic(GuardState.Create(
+                    directive.GetLocation(),
+                    $"`{directive.ToString().Trim()}` changes `{EntryGuardEmitter.Symbol}` in this file.",
+                    "The symbol says whether the build checks the facts proofs assume where proved members start (`VerifiableRuntimeBoundaryChecks`). The compiler keeps or drops each entry guard call and `Spec.Requires` check by the symbol's state where the call is written, while the analyzers hold the code to the build's setting, so a file that changes it would drop the checks the build promises without anyone seeing it.",
+                    $"Remove the directive, and set `<VerifiableRuntimeBoundaryChecks>` in the project instead."));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Reports a call of entry guard code that is not a member's leading guard call (<see cref="LeadingContractBlock.IsMemberLeadingEntryGuard"/>,
+    /// which <c>AnalyzeMember</c> checks): its arguments run only in a build with the run-time checks, and nothing would check
+    /// that it changes nothing.
+    /// </summary>
+    private static void AnalyzeGuardCall(OperationAnalysisContext ctx)
+    {
+        var call = (Microsoft.CodeAnalysis.Operations.IInvocationOperation)ctx.Operation;
+        if (!VerifiableSymbolHelpers.IsEntryGuardCode(call.TargetMethod) || VerifiableSymbolHelpers.IsEntryGuardCode(ctx.ContainingSymbol) ||
+            (call.Syntax is InvocationExpressionSyntax syntax && LeadingContractBlock.IsMemberLeadingEntryGuard(syntax)))
+        {
+            return;
+        }
+
+        ctx.ReportDiagnostic(GuardState.Create(
+            call.Syntax.GetLocation(),
+            $"`{call.Syntax}` calls an entry guard, but not as the first statement of the member it was generated for.",
+            "The prover takes a member's leading `VerifiableEntry` call for a check that changes nothing. Anywhere else a guard call (and its arguments) runs only in a build with `VerifiableRuntimeBoundaryChecks`, so no proof can say what it does in every build.",
+            "Remove the call: each member's own guard call goes first in its body, given its receiver and parameters."));
+    }
 
     /// <summary>Whether <paramref name="path"/> is where <see cref="EntryGuardGenerator"/> puts a file (its marker aside).</summary>
     internal static bool IsGuardPath(string? path)
@@ -183,6 +239,48 @@ public sealed class EntryGuardAnalyzer : DiagnosticAnalyzer
             {
                 ReportGaps(ctx, member, plan, location);
             }
+
+            ReportCodeBeforeTheGuard(ctx, member, body, location);
+        }
+
+        /// <summary>
+        /// Reports code a proof follows that runs before the member's guard, or a guard that does not run where the member is
+        /// called: a constructor initializer that computes with the parameters (it runs first), and an iterator (its body, the
+        /// guard included, runs only when the sequence is first enumerated).
+        /// </summary>
+        private static void ReportCodeBeforeTheGuard(SyntaxNodeAnalysisContext ctx, IMethodSymbol member, BlockSyntax? body, Location location)
+        {
+            if (ctx.Node is ConstructorDeclarationSyntax { Initializer: { } initializer } &&
+                initializer.ArgumentList.Arguments.FirstOrDefault(a => ComputesWithParameters(ctx.SemanticModel, member, a.Expression, ctx.CancellationToken)) is { } early)
+            {
+                ctx.ReportDiagnostic(Create(
+                    early.GetLocation(),
+                    $"The argument `{early.ToString()}` of the `{initializer.ThisOrBaseKeyword.ValueText}(...)` call of `{member.ToDisplayString()}` computes with its parameters, but it runs before the constructor's entry guard checks them.",
+                    Spirit,
+                    "Pass the parameters to `" + initializer.ThisOrBaseKeyword.ValueText + "(...)` as they are, and compute in the constructor body, after the guard; or make a static factory method that starts with its own guard."));
+            }
+
+            if (body is not null && body.DescendantNodes(n => n is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)).OfType<YieldStatementSyntax>().Any())
+            {
+                ctx.ReportDiagnostic(Create(
+                    location,
+                    $"`{member.ToDisplayString()}` is an iterator: its body, its entry guard included, runs only when the sequence is first enumerated, not where it is called, so the facts its proof assumes are not checked where they are given.",
+                    Spirit,
+                    "Return an `ImmutableArray<T>` built in the member instead of yielding the items."));
+            }
+        }
+
+        /// <summary>Whether <paramref name="expression"/> reads a parameter of <paramref name="member"/>, other than by being one.</summary>
+        private static bool ComputesWithParameters(SemanticModel model, IMethodSymbol member, ExpressionSyntax expression, CancellationToken cancellationToken)
+        {
+            if (expression is IdentifierNameSyntax)
+            {
+                return false;
+            }
+
+            return expression.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>().Any(identifier =>
+                model.GetSymbolInfo(identifier, cancellationToken).Symbol is IParameterSymbol parameter &&
+                SymbolEqualityComparer.Default.Equals(parameter.ContainingSymbol, member));
         }
 
         /// <summary>
@@ -330,7 +428,7 @@ public sealed class EntryGuardAnalyzer : DiagnosticAnalyzer
         private const string Spirit =
             "A proof assumes the facts of the cage entry contract (non-null references, declared enum members, non-default arrays, type rules and `[Invariant]` rules of every part) about what a member is given. With `VerifiableRuntimeBoundaryChecks`, the build promises they are checked where a proved member starts, so a caller that is not proved cannot break them unseen.";
 
-        private static Diagnostic Create(Location location, string intro, string spirit, string fix) =>
+        internal static Diagnostic Create(Location location, string intro, string spirit, string fix) =>
             Diagnostic.Create(
                 VerifiableDescriptors.EntryNotGuarded,
                 location,

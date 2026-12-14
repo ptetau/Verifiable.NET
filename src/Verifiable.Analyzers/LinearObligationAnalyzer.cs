@@ -2031,8 +2031,9 @@ public sealed class LinearObligationAnalyzer : DiagnosticAnalyzer
 
         private void WalkInvocation(IInvocationOperation inv)
         {
-            // An entry guard (#323) only reads the values it checks: a token passed to it stays with the caller.
-            if (VerifiableSymbolHelpers.IsEntryGuardCode(inv.TargetMethod))
+            // A member's leading entry guard call (#323) is given only the member's receiver and parameters, and only reads
+            // them: a token passed to it stays with the caller. Any other guard call is walked as a call (and is VER009).
+            if (VerifiableSymbolHelpers.IsLeadingEntryGuardCall(inv))
             {
                 return;
             }

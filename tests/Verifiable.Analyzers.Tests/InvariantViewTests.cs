@@ -103,4 +103,73 @@ public class InvariantViewTests
             """;
         Assert.Empty(await Refusals(source));
     }
+
+    [Fact]
+    public async Task AnInvariantThatReadsAMemoryThroughATypeOfAnotherAssembly_IsRefused()
+    {
+        // The library's record keeps its values in a private backing field, which another assembly does not import.
+        var library = AnalyzerTestHarness.CompileLibraryReference("""
+            using System;
+            using Verifiable.Contracts;
+            [Verifiable]
+            public sealed record Inner(ReadOnlyMemory<int> Values)
+            {
+                public bool StartsHigh() => Values.Length > 0 && Values.Span[0] > 5;
+            }
+            [Verifiable]
+            public sealed record Plain(int Count)
+            {
+                public bool Positive() => Count > 0;
+            }
+            """, "ViewLibrary");
+        const string source = """
+            using Verifiable.Contracts;
+            [Verifiable]
+            public sealed record Outer(Inner Part)
+            {
+                [Invariant("The part starts high.")]
+                public bool High => Part.StartsHigh();
+            }
+            [Verifiable]
+            public sealed record Counted(Plain Part)
+            {
+                [Invariant("The part is positive.")]
+                public bool Positive => Part.Positive();
+            }
+            [Verifiable]
+            public static class Use
+            {
+                public static bool High(Outer outer) => outer.High;
+            }
+            """;
+        var diagnostics = await AnalyzerTestHarness.AnalyzeWithReferencesAsync(source, new[] { library }, buildProperties: null, extraGenerators: null, new VerifiableSmtAnalyzer());
+        var refused = Assert.Single(diagnostics.Where(d => d.Id == "VER101" && d.GetMessage(CultureInfo.InvariantCulture).Contains(Title, StringComparison.Ordinal)));
+        Assert.Contains("`High` of `Outer`", refused.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnInvariantThatReadsAMemoryInAPartialMember_IsRefused()
+    {
+        const string source = """
+            using System;
+            using Verifiable.Contracts;
+            [Verifiable]
+            public sealed partial record Readings(ReadOnlyMemory<int> Values)
+            {
+                [Invariant("The first reading is positive.")]
+                public bool FirstPositive => StartsPositive() && Positive;
+
+                private partial bool StartsPositive();
+
+                private partial bool Positive { get; }
+            }
+            public sealed partial record Readings
+            {
+                private partial bool StartsPositive() => Values.Length > 0;
+
+                private partial bool Positive => Values.Length > 0 && Values.Span[0] > 0;
+            }
+            """;
+        Assert.Single(await Refusals(source));
+    }
 }

@@ -2,8 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -77,7 +80,7 @@ internal static class InvariantViewCheck
             {
                 foreach (var operation in body.DescendantsAndSelf())
                 {
-                    if (ViewRead(operation, pending) is { } read)
+                    if (ViewRead(compilation, operation, pending) is { } read)
                     {
                         return read;
                     }
@@ -91,20 +94,19 @@ internal static class InvariantViewCheck
     /// <summary>Whether <paramref name="syntax"/> is code that is written: a method, an accessor with a body, an arrow clause or a local function.</summary>
     private static bool IsWrittenCode(SyntaxNode syntax) => syntax switch
     {
-        Microsoft.CodeAnalysis.CSharp.Syntax.BaseMethodDeclarationSyntax => true,
-        Microsoft.CodeAnalysis.CSharp.Syntax.AccessorDeclarationSyntax accessor => accessor.Body is not null || accessor.ExpressionBody is not null,
-        Microsoft.CodeAnalysis.CSharp.Syntax.ArrowExpressionClauseSyntax => true,
-        Microsoft.CodeAnalysis.CSharp.Syntax.LocalFunctionStatementSyntax => true,
+        BaseMethodDeclarationSyntax => true,
+        AccessorDeclarationSyntax accessor => accessor.Body is not null || accessor.ExpressionBody is not null,
+        ArrowExpressionClauseSyntax => true,
+        LocalFunctionStatementSyntax => true,
         _ => false,
     };
 
     /// <summary>The operation trees of <paramref name="method"/>'s declarations in this compilation.</summary>
     private static IEnumerable<IOperation> Bodies(Compilation compilation, IMethodSymbol method, CancellationToken cancellationToken)
     {
-        foreach (var reference in method.DeclaringSyntaxReferences)
+        foreach (var syntax in Declarations(method, cancellationToken))
         {
             // Code that is written: an auto-property's accessor or a record's positional parameter only stores a value.
-            var syntax = reference.GetSyntax(cancellationToken);
             if (!IsWrittenCode(syntax) || !compilation.ContainsSyntaxTree(syntax.SyntaxTree))
             {
                 continue;
@@ -118,10 +120,61 @@ internal static class InvariantViewCheck
     }
 
     /// <summary>
+    /// The declarations of <paramref name="method"/>: its own, and those of the part that implements it when it is a partial
+    /// method or an accessor of a partial property, where its code is written.
+    /// </summary>
+    private static IEnumerable<SyntaxNode> Declarations(IMethodSymbol method, CancellationToken cancellationToken)
+    {
+        var parts = method.PartialImplementationPart is { } implementation ? new[] { method, implementation } : new[] { method };
+        foreach (var reference in parts.SelectMany(p => p.DeclaringSyntaxReferences))
+        {
+            var syntax = reference.GetSyntax(cancellationToken);
+            yield return syntax;
+            if (syntax is AccessorDeclarationSyntax { Body: null, ExpressionBody: null } accessor &&
+                accessor.Parent?.Parent is BasePropertyDeclarationSyntax property && property.Modifiers.Any(SyntaxKind.PartialKeyword))
+            {
+                foreach (var implemented in ImplementingAccessors(method.ContainingType, property, accessor.Kind(), cancellationToken))
+                {
+                    yield return implemented;
+                }
+            }
+        }
+    }
+
+    /// <summary>The code of the accessor of kind <paramref name="kind"/> in the other declarations of the partial property <paramref name="property"/>.</summary>
+    private static IEnumerable<SyntaxNode> ImplementingAccessors(INamedTypeSymbol type, BasePropertyDeclarationSyntax property, SyntaxKind kind, CancellationToken cancellationToken)
+    {
+        var others = type.DeclaringSyntaxReferences
+            .Select(r => r.GetSyntax(cancellationToken))
+            .OfType<TypeDeclarationSyntax>()
+            .SelectMany(t => t.Members.OfType<BasePropertyDeclarationSyntax>())
+            .Where(p => p != property && p.Modifiers.Any(SyntaxKind.PartialKeyword) && SameProperty(p, property));
+        foreach (var other in others)
+        {
+            if (other is PropertyDeclarationSyntax { ExpressionBody: { } arrow } && kind == SyntaxKind.GetAccessorDeclaration)
+            {
+                yield return arrow;
+            }
+
+            foreach (var accessor in other.AccessorList?.Accessors.Where(a => a.IsKind(kind)) ?? [])
+            {
+                yield return accessor;
+            }
+        }
+    }
+
+    private static bool SameProperty(BasePropertyDeclarationSyntax a, BasePropertyDeclarationSyntax b) => (a, b) switch
+    {
+        (PropertyDeclarationSyntax x, PropertyDeclarationSyntax y) => string.Equals(x.Identifier.ValueText, y.Identifier.ValueText, StringComparison.Ordinal),
+        (IndexerDeclarationSyntax, IndexerDeclarationSyntax) => true,
+        _ => false,
+    };
+
+    /// <summary>
     /// Whether <paramref name="operation"/> reads a view's items (null when it does not), queueing the source members it
     /// calls in <paramref name="pending"/>.
     /// </summary>
-    private static IOperation? ViewRead(IOperation operation, Stack<IMethodSymbol> pending)
+    private static IOperation? ViewRead(Compilation compilation, IOperation operation, Stack<IMethodSymbol> pending)
     {
         if (operation.Type is { } type && IsView(type) && !IsLengthRead(operation))
         {
@@ -155,7 +208,7 @@ internal static class InvariantViewCheck
         }
 
         // A member whose body is not seen here (another assembly, or the framework) reads what it is given unseen.
-        return values.FirstOrDefault(v => v?.Type is { } t && HoldsView(t, 0, NewVisitedSet()));
+        return values.FirstOrDefault(v => v?.Type is { } t && HoldsView(compilation, t, 0, NewVisitedSet()));
     }
 
     /// <summary>Whether <paramref name="operation"/> is the receiver of a view's <c>Length</c>, <c>IsEmpty</c> or <c>Count</c>.</summary>
@@ -181,15 +234,15 @@ internal static class InvariantViewCheck
         return set;
     }
 
-    /// <summary>Whether a value of <paramref name="type"/> is or holds a view (in a type argument or a field, at any depth).</summary>
-    private static bool HoldsView(ITypeSymbol type, int depth, HashSet<ITypeSymbol> visited)
+    /// <summary>
+    /// Whether a value of <paramref name="type"/> is or holds a view (in a type argument or a field, at any depth). The fields
+    /// of a type of another assembly are read from its metadata with every member imported (<see cref="FullFields"/>): the
+    /// compilation imports only what it may use, which leaves out the private fields a record's properties are stored in. A
+    /// type whose fields cannot be read that way is taken to hold one.
+    /// </summary>
+    private static bool HoldsView(Compilation compilation, ITypeSymbol type, int depth, HashSet<ITypeSymbol> visited)
     {
-        if (IsView(type))
-        {
-            return true;
-        }
-
-        if (depth > MaxDepth)
+        if (IsView(type) || depth > MaxDepth)
         {
             return true;
         }
@@ -199,13 +252,59 @@ internal static class InvariantViewCheck
             return false;
         }
 
+        if (named.TypeArguments.Any(a => HoldsView(compilation, a, depth + 1, visited)))
+        {
+            return true;
+        }
+
         // A framework type's own storage (an ImmutableArray's array) is its business: only what it is given counts.
         if (Bcl.BclTrust.IsFrameworkType(named))
         {
-            return named.TypeArguments.Any(a => HoldsView(a, depth + 1, visited));
+            return false;
         }
 
-        return named.TypeArguments.Any(a => HoldsView(a, depth + 1, visited)) ||
-            named.GetMembers().OfType<IFieldSymbol>().Any(f => !f.IsStatic && HoldsView(f.Type, depth + 1, visited));
+        var fields = named.OriginalDefinition.DeclaringSyntaxReferences.IsEmpty ? FullFields(compilation, named) : named.GetMembers().OfType<IFieldSymbol>();
+        return fields is null || fields.Any(f => !f.IsStatic && HoldsView(compilation, f.Type, depth + 1, visited));
+    }
+
+    /// <summary>The compilations with every member of metadata imported, made once for each compilation that asks.</summary>
+    private static readonly ConditionalWeakTable<Compilation, Compilation> FullImports = new();
+
+    /// <summary>
+    /// The fields of the metadata type <paramref name="type"/>, private ones included, as its assembly declares them; null when
+    /// they cannot be read (the type is not found in its assembly with every member imported).
+    /// </summary>
+    private static IEnumerable<IFieldSymbol>? FullFields(Compilation compilation, INamedTypeSymbol type)
+    {
+        if (compilation.Options.MetadataImportOptions == MetadataImportOptions.All)
+        {
+            return type.GetMembers().OfType<IFieldSymbol>();
+        }
+
+        var full = FullImports.GetValue(compilation, c => c.WithOptions(((CSharpCompilationOptions)c.Options).WithMetadataImportOptions(MetadataImportOptions.All)));
+        var identity = type.ContainingAssembly?.Identity;
+        foreach (var reference in full.References)
+        {
+            if (full.GetAssemblyOrModuleSymbol(reference) is IAssemblySymbol assembly && assembly.Identity.Equals(identity) &&
+                assembly.GetTypeByMetadataName(MetadataName(type.OriginalDefinition)) is { } declared)
+            {
+                return declared.GetMembers().OfType<IFieldSymbol>();
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The name <paramref name="type"/> has in metadata: <c>Namespace.Outer+Inner`1</c>.</summary>
+    private static string MetadataName(INamedTypeSymbol type)
+    {
+        var names = new List<string>();
+        for (INamedTypeSymbol? cur = type; cur is not null; cur = cur.ContainingType)
+        {
+            names.Insert(0, cur.MetadataName);
+        }
+
+        var name = string.Join("+", names);
+        return type.ContainingNamespace is { IsGlobalNamespace: false } ns ? ns.ToDisplayString() + "." + name : name;
     }
 }

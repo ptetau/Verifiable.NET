@@ -179,6 +179,15 @@ internal static class LeadingContractBlock
     public static ExpressionStatementSyntax? LeadingEntryGuard(BlockSyntax body) =>
         body.Statements.Count > 0 && IsEntryGuardStatement(body.Statements[0]) ? (ExpressionStatementSyntax)body.Statements[0] : null;
 
+    /// <summary>
+    /// Whether <paramref name="invocation"/> is the leading entry guard call of a member: the first statement of the block body
+    /// of a method, constructor, operator or accessor (not of a local function or a lambda). The shape and place only.
+    /// </summary>
+    public static bool IsMemberLeadingEntryGuard(InvocationExpressionSyntax invocation) =>
+        invocation.Parent is ExpressionStatementSyntax statement &&
+        statement.Parent is BlockSyntax { Parent: BaseMethodDeclarationSyntax or AccessorDeclarationSyntax } block &&
+        LeadingEntryGuard(block) == statement;
+
     /// <summary>The statements of <paramref name="body"/> after its leading entry guard call, if it has one: all of them otherwise.</summary>
     public static IEnumerable<StatementSyntax> StatementsAfterEntryGuard(BlockSyntax body)
     {

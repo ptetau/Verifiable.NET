@@ -89,7 +89,7 @@ This is the output of `verifiable-query check`. The parts are always the same:
 | [`VER006`](#ver006) | error | `UNVERIFIED CALL` | A call the prover cannot see into. |
 | [`VER007`](#ver007) | error | `UNCONSUMED OBLIGATION` and others | A `[MustConsume]` token dropped or used twice. |
 | [`VER008`](#ver008) | error (opt-in) | `UNCHECKED BOUNDARY CALL` | The shell bypassed a port or gate. |
-| [`VER009`](#ver009) | error | The facts a proof assumes where a member starts are not checked at run time | With `VerifiableRuntimeBoundaryChecks`, a proved member does not start with its generated entry guard, or the guard cannot reach every part; in any build, a guard call or file is not the generated one. |
+| [`VER009`](#ver009) | error | The facts a proof assumes where a member starts are not checked at run time | With `VerifiableRuntimeBoundaryChecks`, a proved member does not start with its generated entry guard, the guard cannot reach every part, or code runs before it; in any build, a guard call or file is not the generated one, a guard is called anywhere but first, or a file defines or undefines `VERIFIABLE_RUNTIME_CHECKS`. |
 | [`VER101`](#ver101) | error | `UNSUPPORTED CONTRACT`, `METHOD NOT CHECKED`, `OVERRIDE OF A CONTRACTED METHOD` | Code or a contract the prover cannot model. |
 | [`VER102`](#ver102) | error | `PROOF FAILED` | Z3 found a counterexample. |
 | [`VER103`](#ver103) | error | `SOLVER COULD NOT DECIDE` | Z3 ran out of budget. |
@@ -258,9 +258,18 @@ With `<VerifiableRuntimeBoundaryChecks>true</VerifiableRuntimeBoundaryChecks>` t
 - a proved member that assumes such a fact does not start with its guard (an expression-bodied one needs a block body);
 - the type, or a type it is nested in, is not `partial`, so the generator cannot add the guard class to it;
 - a part the proof relies on cannot be reached by the guard (a type it cannot name, a field it cannot read, a framework collection it cannot enumerate, a primary-constructor parameter kept by the compiler);
-- a primary constructor relies on the facts in member initializers or base-constructor arguments: it has no body to start with a guard.
+- a primary constructor relies on the facts in member initializers or base-constructor arguments: it has no body to start with a guard;
+- an argument of a constructor's `base(...)` or `this(...)` call computes with the constructor's parameters (it runs before the guard; passing a parameter as it is is fine);
+- the member is an iterator: its body, the guard included, runs only when the sequence is first enumerated.
 
-In every build it is reported when a leading `VerifiableEntry.Name(...)` call is not the guard generated for its member, given the member's own receiver and parameters in order, or when a guard file is not exactly what the generator writes for the compilation that is proved (another generator wrote or changed it, or changed the types it checks): the prover takes a leading guard call for a check that changes nothing.
+In every build it is reported when:
+
+- a leading `VerifiableEntry.Name(...)` call is not the guard generated for its member, given the member's own receiver and parameters in order;
+- a guard is called anywhere else (not as the first statement of a member, or inside an expression): its arguments run only with the property on, so the prover refuses such a call too;
+- a file has `#define` or `#undef VERIFIABLE_RUNTIME_CHECKS`: the compiler keeps or drops each guard call and `Spec.Requires` check by the symbol where it is written, so the build's setting must hold in every file;
+- a guard file is not exactly what the generator writes for the compilation that is proved (another generator wrote or changed it, or changed the types it checks).
+
+The prover takes a member's leading guard call for a check that changes nothing, so all of these must hold for that to be true.
 
 **Fix:** make the type `partial` and add the call the message gives as the member's first statement. Without the property the calls are removed by the compiler and the guards compile to nothing. See [Run-time boundary checks](../guides/inbound-ports.md#runtime-boundary-checks).
 

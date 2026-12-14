@@ -23,7 +23,7 @@ namespace Verifiable.Analyzers.Tests;
 /// parts, and throws <see cref="PreconditionViolationException"/> when one does not hold. The static contract
 /// (<see cref="CageEntryContract.Facts"/>) and the run-time checks come from one list, and every fact in it has a check.
 /// </summary>
-public class RuntimeEntryGuardTests
+public partial class RuntimeEntryGuardTests
 {
     private const string Symbol = "VERIFIABLE_RUNTIME_CHECKS";
 

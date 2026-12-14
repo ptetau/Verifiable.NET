@@ -630,6 +630,22 @@ internal static class VerifiableSymbolHelpers
         return false;
     }
 
+    /// <summary>
+    /// Whether <paramref name="invocation"/> is the one call of entry guard code the prover and the obligation walk skip (#323):
+    /// the first statement of a member's block body, given nothing but the member's receiver and parameters as they are, so
+    /// skipping it skips no effect (<c>VER009</c> holds it to the guard generated for that member). A guard call anywhere else,
+    /// or with any other argument, is not skipped: it is refused (<c>VER009</c>, and the prover).
+    /// </summary>
+    internal static bool IsLeadingEntryGuardCall(IInvocationOperation invocation) =>
+        IsEntryGuardCode(invocation.TargetMethod) &&
+        invocation.Syntax is InvocationExpressionSyntax syntax &&
+        LeadingContractBlock.IsMemberLeadingEntryGuard(syntax) &&
+        invocation.Arguments.All(IsPlainEntryArgument);
+
+    private static bool IsPlainEntryArgument(IArgumentOperation argument) =>
+        argument.ArgumentKind == ArgumentKind.Explicit &&
+        argument.Value is IParameterReferenceOperation or IInstanceReferenceOperation;
+
     /// <summary>Whether <paramref name="symbol"/> is declared in a file the Verifiable generators added (see <see cref="IsVerifiableGeneratorOutput"/>).</summary>
     public static bool IsGeneratedByVerifiableGenerators(ISymbol symbol)
     {

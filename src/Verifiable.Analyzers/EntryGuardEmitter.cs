@@ -371,13 +371,15 @@ internal static class EntryGuardEmitter
             if (calls.Count > 0)
             {
                 _guards.Append("#if ").Append(Symbol).Append('\n')
-                    .Append("            var w = new ").Append(CheckType).Append('(').Append(Literal(MemberName(member))).Append(");\n");
+                    .Append("            var w = new ").Append(CheckType).Append('(').Append(Literal(MemberName(member))).Append(", typeof(").Append(ClassName).Append("));\n")
+                    .Append("            try\n            {\n");
                 foreach (var call in calls)
                 {
-                    _guards.Append("            ").Append(call).Append('\n');
+                    _guards.Append("                ").Append(call).Append('\n');
                 }
 
-                _guards.Append("#endif\n");
+                _guards.Append("            }\n            finally\n            {\n                w.End();\n            }\n")
+                    .Append("#endif\n");
             }
 
             _guards.Append("        }\n\n");
@@ -616,8 +618,8 @@ internal static class EntryGuardEmitter
             "                ? (bool)declaring.GetProperty(name, global::System.Reflection.BindingFlags.Instance | global::System.Reflection.BindingFlags.Public | global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.DeclaredOnly)!.GetValue(owner)!\n" +
             "                : (bool)declaring.GetMethod(name, global::System.Reflection.BindingFlags.Instance | global::System.Reflection.BindingFlags.Public | global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.DeclaredOnly, global::System.Type.EmptyTypes)!.Invoke(owner, null)!;\n" +
             "        " + Axiom + "\n" +
-            "        private static bool IsValid(global::System.Type alias, object? value) =>\n" +
-            "            (bool)alias.GetMethod(\"IsValid\", global::System.Reflection.BindingFlags.Static | global::System.Reflection.BindingFlags.Public | global::System.Reflection.BindingFlags.NonPublic)!.Invoke(null, new[] { value })!;\n";
+            "        private static bool IsValid(global::System.Type alias, global::System.Type underlying, object? value) =>\n" +
+            "            (bool)alias.GetMethod(\"IsValid\", global::System.Reflection.BindingFlags.Static | global::System.Reflection.BindingFlags.Public | global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.DeclaredOnly, null, new[] { underlying }, null)!.Invoke(null, new[] { value })!;\n";
 
         /// <summary>Writes the checker method of <paramref name="checker"/>.</summary>
         private void WriteChecker(StringBuilder text, Checker checker)
@@ -644,6 +646,11 @@ internal static class EntryGuardEmitter
             foreach (var fact in checker.Own.Where(f => f is CageEntryFact.TypeRule or CageEntryFact.Invariant))
             {
                 WriteRule(text, fact, type);
+            }
+
+            if (key.Type.IsReferenceType)
+            {
+                text.Append("            w.Exit(v, ").Append(checker.Number.ToString(CultureInfo.InvariantCulture)).Append(");\n");
             }
 
             text.Append("        }\n\n");
@@ -696,12 +703,14 @@ internal static class EntryGuardEmitter
                 case ValuePartKind.Payload:
                     text.Append("            if (v.HasValue) { ").Append(call).Append("(v.GetValueOrDefault(), p, w); }\n");
                     break;
+                case ValuePartKind.Element when VerifiableSymbolHelpers.IsImmutableArrayType(type):
+                    var number = checker.Number.ToString(CultureInfo.InvariantCulture);
+                    text.Append("            if (!v.IsDefault && w.Enter(global::System.Runtime.InteropServices.ImmutableCollectionsMarshal.AsArray(v)!, ").Append(number).Append(")) { ")
+                        .Append("var q = ").Append(path).Append("; foreach (var e in v) { ").Append(call).Append("(e, q, w); } ")
+                        .Append("w.Exit(global::System.Runtime.InteropServices.ImmutableCollectionsMarshal.AsArray(v)!, ").Append(number).Append("); }\n");
+                    break;
                 case ValuePartKind.Element:
-                    text.Append(VerifiableSymbolHelpers.IsImmutableArrayType(type)
-                            ? "            if (!v.IsDefault && w.Enter(global::System.Runtime.InteropServices.ImmutableCollectionsMarshal.AsArray(v)!, " +
-                              checker.Number.ToString(CultureInfo.InvariantCulture) + ")) { "
-                            : "            { ")
-                        .Append("var q = ").Append(path).Append("; foreach (var e in v) { ").Append(call).Append("(e, q, w); } }\n");
+                    text.Append("            { var q = ").Append(path).Append("; foreach (var e in v) { ").Append(call).Append("(e, q, w); } }\n");
                     break;
                 case ValuePartKind.TupleElement:
                     text.Append("            ").Append(call).Append("(v.Item").Append((part.Index + 1).ToString(CultureInfo.InvariantCulture)).Append(", ").Append(path).Append(", w);\n");
@@ -760,12 +769,21 @@ internal static class EntryGuardEmitter
                 .Append("            catch (global::System.Exception e) { w.Fail(p, ").Append(tail).Append(", e); }\n");
         }
 
+        /// <summary>
+        /// The call of the type rule of <paramref name="type"/>: its <c>IsValid</c> that takes the underlying value, directly, or
+        /// through reflection by that exact signature (another <c>IsValid</c> may overload it) when the guard may not call it.
+        /// </summary>
         private string IsValidCall(ITypeSymbol type)
         {
             var display = type.ToDisplayString(TypeFormat);
-            return SmtTypeSystem.TryGetIsValidMethod(type, out var isValid) && isValid is not null && compilation.IsSymbolAccessibleWithin(isValid, holder)
-                ? display + ".IsValid(v.Value)"
-                : "IsValid(typeof(" + display + "), v.Value)";
+            if (SmtTypeSystem.TryGetIsValidMethod(type, out var isValid) && isValid is not null && compilation.IsSymbolAccessibleWithin(isValid, holder))
+            {
+                return display + ".IsValid(v.Value)";
+            }
+
+            SmtTypeSystem.TryGetConstrainedUnderlying(type, out var underlying);
+            var signature = underlying is not null && IsNameable(underlying) ? "typeof(" + underlying.ToDisplayString(TypeFormat) + ")" : "v.Value.GetType()";
+            return "IsValid(typeof(" + display + "), " + signature + ", v.Value)";
         }
 
         private string InvariantCall(ITypeSymbol type, ISymbol member)
