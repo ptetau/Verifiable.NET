@@ -216,6 +216,37 @@ internal static class CageEntryContract
     }
 
     /// <summary>
+    /// Whether a proof relies on what <paramref name="target"/> assumes on entry: it is proved and runs a body the prover
+    /// checked. Not a <c>[PureAxiom]</c> or <see langword="extern"/> member (no proof of its body; a <c>[PureAxiom]</c>'s own calls are
+    /// crossings, #340), a member of the generator's constrained-type template (it reads <c>Value</c> and calls
+    /// <c>IsValid</c> on the underlying value), or the getter of an auto-property (it reads a field). Its preconditions
+    /// count all the same (<c>InboundBoundaryAnalyzer</c>). A call of a member exempt here is not checked for its entry facts,
+    /// so what it returns is certain only where its receiver is (<see cref="CertainValues"/>).
+    /// </summary>
+    internal static bool ProofReliesOnEntry(IMethodSymbol target)
+    {
+        if (!VerifiableSymbolHelpers.IsProved(target) || target.IsExtern || VerifiableSymbolHelpers.HasAttribute(target, VerifiableSymbolHelpers.PureAxiomAttr))
+        {
+            return false;
+        }
+
+        return !VerifiableSymbolHelpers.IsGeneratedConstrainedMember(target) &&
+               !IsCompilerMemberOfTemplate(target) &&
+               !StorageAnalysis.IsAutoGetter(target);
+    }
+
+    /// <summary>
+    /// A member the compiler writes for a constrained struct whose template is the generator's (its <c>==</c>,
+    /// <c>Equals</c>, <c>GetHashCode</c>): it only calls members of the underlying .NET type
+    /// (<see cref="VerifiableSymbolHelpers.ConstrainedTemplateUserCodeReason"/>).
+    /// </summary>
+    private static bool IsCompilerMemberOfTemplate(IMethodSymbol target) =>
+        target is { IsImplicitlyDeclared: true, ContainingType: { IsGenericType: false, ContainingType: null } type } &&
+        VerifiableSymbolHelpers.IsConstrainedStruct(type) &&
+        type.Locations.Any(l => l.IsInSource) &&
+        VerifiableSymbolHelpers.ConstrainedTemplateUserCodeReason(type) is null;
+
+    /// <summary>
     /// The facts a crossing into a proved member assumes of the value passed for <paramref name="parameter"/> (its type
     /// as the call sees it), less those its type keeps by construction. An <see langword="out"/> parameter has none: its value
     /// is set before it is read.

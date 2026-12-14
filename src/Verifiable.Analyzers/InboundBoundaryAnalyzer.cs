@@ -192,7 +192,7 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
                 return "declares `Spec.Requires`";
             }
 
-            if (!ProofReliesOnEntry(target))
+            if (!CageEntryContract.ProofReliesOnEntry(target))
             {
                 return null;
             }
@@ -304,7 +304,7 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
                     return;
                 }
 
-                if (ProofReliesOnEntry(target) && UncertainFacts(target, method, arguments) is { Count: > 0 } facts)
+                if (CageEntryContract.ProofReliesOnEntry(target) && UncertainFacts(target, method, arguments) is { Count: > 0 } facts)
                 {
                     Report(ctx, site.Syntax.GetLocation(), "VER008_EntryFacts", target, JoinFacts(facts));
                     return;
@@ -332,32 +332,6 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
                 }
             }
         }
-
-        /// <summary>
-        /// Whether a proof relies on what <paramref name="target"/> assumes on entry: it is proved and runs a body the prover
-        /// checked. Not a <c>[PureAxiom]</c> or <see langword="extern"/> member (no proof of its body; a <c>[PureAxiom]</c>'s own calls are
-        /// crossings, #340), a member of the generator's constrained-type template (it reads <c>Value</c> and calls
-        /// <c>IsValid</c> on the underlying value), or the getter of an auto-property (it reads a field). Its preconditions
-        /// count all the same (<see cref="CheckCall"/>).
-        /// </summary>
-        private static bool ProofReliesOnEntry(IMethodSymbol target) =>
-            VerifiableSymbolHelpers.IsProved(target) &&
-            !target.IsExtern &&
-            !VerifiableSymbolHelpers.HasAttribute(target, VerifiableSymbolHelpers.PureAxiomAttr) &&
-            !VerifiableSymbolHelpers.IsGeneratedConstrainedMember(target) &&
-            !IsCompilerMemberOfTemplate(target) &&
-            !StorageAnalysis.IsAutoGetter(target);
-
-        /// <summary>
-        /// A member the compiler writes for a constrained struct whose template is the generator's (its <c>==</c>,
-        /// <c>Equals</c>, <c>GetHashCode</c>): it only calls members of the underlying .NET type
-        /// (<see cref="VerifiableSymbolHelpers.ConstrainedTemplateUserCodeReason"/>).
-        /// </summary>
-        private static bool IsCompilerMemberOfTemplate(IMethodSymbol target) =>
-            target is { IsImplicitlyDeclared: true, ContainingType: { IsGenericType: false, ContainingType: null } type } &&
-            VerifiableSymbolHelpers.IsConstrainedStruct(type) &&
-            type.Locations.Any(l => l.IsInSource) &&
-            VerifiableSymbolHelpers.ConstrainedTemplateUserCodeReason(type) is null;
 
         /// <summary>
         /// The facts <paramref name="target"/> assumes on entry that the values passed (<paramref name="arguments"/>, by

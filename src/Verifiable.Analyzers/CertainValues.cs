@@ -104,8 +104,13 @@ internal static class CertainValues
         return initial;
     }
 
-    private static bool IsUnchangedInPlace(ITypeSymbol type) =>
-        type is not ITypeParameterSymbol && (type.IsReferenceType || type.TypeKind == TypeKind.Enum || (type.IsValueType && type.IsReadOnly));
+    private static bool IsUnchangedInPlace(ITypeSymbol type) => type switch
+    {
+        ITypeParameterSymbol => false,
+        { IsReferenceType: true } => true,
+        { TypeKind: TypeKind.Enum } => true,
+        _ => type.IsValueType && type.IsReadOnly,
+    };
 
     /// <summary>Whether a use of a local may write it, or let other code write it.</summary>
     private static bool MayChange(ILocalReferenceOperation reference)
@@ -181,7 +186,8 @@ internal static class CertainValues
             IConditionalOperation { WhenFalse: { } whenFalse } conditional =>
                 Holds(CageEntryFact.NonNull, aboutAPart: false, conditional.WhenTrue, depth) && Holds(CageEntryFact.NonNull, aboutAPart: false, whenFalse, depth),
             IInvocationOperation invocation => ReturnsProvedNonNull(invocation.TargetMethod, exactly: !invocation.IsVirtual),
-            IPropertyReferenceOperation { Property.GetMethod: { } getter } => ReturnsProvedNonNull(getter, exactly: false),
+            IPropertyReferenceOperation { Property.GetMethod: { } getter } property =>
+                ReturnsProvedNonNull(getter, exactly: false) || ReadsCheckedPart(getter, property.Instance, depth),
             _ => false,
         };
     }
@@ -194,7 +200,9 @@ internal static class CertainValues
     /// </summary>
     private static bool ReturnsProvedNonNull(IMethodSymbol method, bool exactly)
     {
-        if (!VerifiableSymbolHelpers.IsProved(method) || (!exactly && CfgSsaLowerer.IsOverridable(method)))
+        // Only a call that is checked for its entry facts where it is made: one whose proof relies on them. A member
+        // exempt from that (an auto-property getter, ...) returns what its receiver holds, which may be a default.
+        if (!CageEntryContract.ProofReliesOnEntry(method) || (!exactly && CfgSsaLowerer.IsOverridable(method)))
         {
             return false;
         }
@@ -207,6 +215,22 @@ internal static class CertainValues
 
         return !VerifiableSymbolHelpers.HasAttribute(method, VerifiableSymbolHelpers.PureAxiomAttr) &&
                !VerifiableSymbolHelpers.IsExemptGeneratedCode(method);
+    }
+
+    /// <summary>
+    /// An auto-property read of a receiver that an explicit constructor of a type made only by checked code has just made
+    /// (<see cref="IsCheckedConstruction"/>, through a local that holds it): the parts of such a value keep their rules, so
+    /// a part whose type says it is not null is not. Never a value whose receiver may be a <see langword="default"/>.
+    /// </summary>
+    private static bool ReadsCheckedPart(IMethodSymbol getter, IOperation? receiver, int depth)
+    {
+        if (receiver is null || !StorageAnalysis.IsAutoGetter(getter) || getter.AssociatedSymbol is not IPropertySymbol property)
+        {
+            return false;
+        }
+
+        return CageEntryContract.IsNonNull(property.Type, property.OriginalDefinition.Type) &&
+               Holds(CageEntryFact.NonNull, aboutAPart: true, receiver, depth);
     }
 
     /// <summary>A constant that is one of its enum's declared members, or a <c>?:</c> of such constants.</summary>
