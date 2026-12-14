@@ -265,15 +265,25 @@ public sealed class MapToGenerator : IIncrementalGenerator
             sb.AppendLine("}");
         }
 
-        if (ProjectionBindingProblem(item.Compilation, sb.ToString(), touched, bound, spc.CancellationToken) is { } bindingProblem)
+        var hintName = TypeRefHelper.SanitizeHintName(
+            $"{(string.IsNullOrEmpty(targetNs) ? "Global" : targetNs)}.{mappingsClassName}.{methodName}.MapTo.g.cs");
+        AddBoundSource(spc, item.Compilation, item.DiagnosticLocation, hintName, sb.ToString(), touched, bound);
+    }
+
+    /// <summary>
+    /// Adds the mapping file, or, when its projection binds to other members than those it was built from and exports a
+    /// contract for (#354), reports that instead.
+    /// </summary>
+    private static void AddBoundSource(SourceProductionContext spc, Compilation compilation, Location location, string hintName,
+        string source, List<IMethodSymbol> touched, List<ISymbol> bound)
+    {
+        if (ProjectionBindingProblem(compilation, source, touched, bound, spc.CancellationToken) is { } bindingProblem)
         {
-            ReportMapToError(spc, item.DiagnosticLocation, bindingProblem, BindingFix);
+            ReportMapToError(spc, location, bindingProblem, BindingFix);
             return;
         }
 
-        var hintName = TypeRefHelper.SanitizeHintName(
-            $"{(string.IsNullOrEmpty(targetNs) ? "Global" : targetNs)}.{mappingsClassName}.{methodName}.MapTo.g.cs");
-        spc.AddSource(hintName, Verifiable.Shared.GeneratorOutputMarker.Stamp(sb.ToString()));
+        spc.AddSource(hintName, Verifiable.Shared.GeneratorOutputMarker.Stamp(source));
     }
 
     private static void AppendMethodMappingMetadata(StringBuilder sb, MethodMapWorkItem item, INamedTypeSymbol targetType,
@@ -424,15 +434,9 @@ public sealed class MapToGenerator : IIncrementalGenerator
             sb.AppendLine("}");
         }
 
-        if (ProjectionBindingProblem(item.Compilation, sb.ToString(), touched, bound, spc.CancellationToken) is { } bindingProblem)
-        {
-            ReportMapToError(spc, item.DiagnosticLocation, bindingProblem, BindingFix);
-            return;
-        }
-
         var hintName = TypeRefHelper.SanitizeHintName(
             $"{(string.IsNullOrEmpty(ns) ? "Global" : ns)}.{method.ContainingType.Name}.{method.Name}.MapTo.g.cs");
-        spc.AddSource(hintName, Verifiable.Shared.GeneratorOutputMarker.Stamp(sb.ToString()));
+        AddBoundSource(spc, item.Compilation, item.DiagnosticLocation, hintName, sb.ToString(), touched, bound);
     }
 
     private static bool TryBuildProjectionExpression(
