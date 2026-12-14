@@ -2755,13 +2755,7 @@ internal sealed partial class CfgSsaLowerer
 
         if (kind is BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals)
         {
-            if (InitializerProjection.UsesReferenceEquality(left.Type) || InitializerProjection.UsesReferenceEquality(right.Type))
-            {
-                // A class of this program is named by TryLowerUserEquality; what reaches here is seen as object.
-                var refType = InitializerProjection.UsesReferenceEquality(left.Type) ? left.Type : right.Type;
-                throw new ContractLoweringException(
-                    $"Equality on '{refType.Name}' cannot be modeled: {StructuralModel.ByReferenceReason(refType)}.");
-            }
+            RefuseReferenceEquality(left, right);
             if (LowerConstrainedFloatEquality(kind, left, right) is { } constrainedEquality)
             {
                 return constrainedEquality;

@@ -41,6 +41,17 @@ internal sealed partial class CfgSsaLowerer
     private bool IsFloatOperand(SmtTypedTerm term) =>
         SmtFloat.IsFloatSort(_types.GetSort(_translator.UnwrapRefinedIfApplicable(term).Type));
 
+    /// <summary>Refuses <c>==</c> or <c>!=</c> on a reference type: a class of this program is named by <c>TryLowerUserEquality</c>, so what reaches the operator is seen as <see langword="object"/>.</summary>
+    private static void RefuseReferenceEquality(SmtTypedTerm left, SmtTypedTerm right)
+    {
+        if (InitializerProjection.UsesReferenceEquality(left.Type) || InitializerProjection.UsesReferenceEquality(right.Type))
+        {
+            var refType = InitializerProjection.UsesReferenceEquality(left.Type) ? left.Type : right.Type;
+            throw new ContractLoweringException(
+                $"Equality on '{refType.Name}' cannot be modeled: {StructuralModel.ByReferenceReason(refType)}.");
+        }
+    }
+
     /// <summary>
     /// <c>==</c> or <c>!=</c> where a side is a constrained struct over a floating-point type, or null when neither is. Its
     /// <c>==</c> is the compiler's record <c>==</c>, which calls its <c>Equals</c>: that compares <c>Value</c> with
