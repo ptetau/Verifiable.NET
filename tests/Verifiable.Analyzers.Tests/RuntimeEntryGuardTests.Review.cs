@@ -156,7 +156,7 @@ public partial class RuntimeEntryGuardTests
     }
 
     [Fact]
-    public void NestedGuards_ShareWhatTheyChecked_AndACycleIsNotTakenForChecked()
+    public void NestedGuards_ShareWhatTheyChecked_AndWhatIsUnderWay()
     {
         var shared = new object();
         var outer = new EntryCheck("Outer.Member", typeof(string));
@@ -191,7 +191,8 @@ public partial class RuntimeEntryGuardTests
                 other.End();
             }
 
-            // a -> b -> a: b's checks reached a while a's were under way, so b is not checked for good until a is.
+            // a -> b -> a: b's checks reached a while a's were under way. Neither is checked again in this walk, by this
+            // guard or one that runs inside it (an [Invariant] member's that is handed a, say), which ends the cycle.
             var a = new object();
             var b = new object();
             Assert.True(outer.Enter(a, 3));
@@ -201,8 +202,8 @@ public partial class RuntimeEntryGuardTests
             var during = new EntryCheck("During.Member", typeof(string));
             try
             {
-                Assert.True(during.Enter(b, 3));
-                during.Exit(b, 3);
+                Assert.False(during.Enter(a, 3));
+                Assert.False(during.Enter(b, 3));
             }
             finally
             {
@@ -210,6 +211,8 @@ public partial class RuntimeEntryGuardTests
             }
 
             outer.Exit(a, 3);
+            Assert.False(outer.Enter(a, 3));
+            Assert.False(outer.Enter(b, 3));
         }
         finally
         {

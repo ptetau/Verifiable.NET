@@ -147,6 +147,86 @@ public class InvariantViewTests
         Assert.Contains("`High` of `Outer`", refused.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnInvariantThatReadsAMemoryKeptByABaseType_IsRefused(bool baseInLibrary)
+    {
+        // Inner keeps nothing itself: the memory is in Base's backing field.
+        const string types = """
+            [Verifiable]
+            public record Base(ReadOnlyMemory<int> Values);
+            [Verifiable]
+            public sealed record Inner(ReadOnlyMemory<int> Values) : Base(Values)
+            {
+                public bool StartsHigh() => Values.Length > 0 && Values.Span[0] > 5;
+            }
+            """;
+        const string outer = """
+            [Verifiable]
+            public sealed record Outer(Inner Part)
+            {
+                [Invariant("The part starts high.")]
+                public bool High => Part.StartsHigh();
+            }
+            [Verifiable]
+            public static class Use
+            {
+                public static bool High(Outer outer) => outer.High;
+            }
+            """;
+        const string usings = "using System;\nusing Verifiable.Contracts;\n";
+        var diagnostics = baseInLibrary
+            ? await AnalyzerTestHarness.AnalyzeWithReferencesAsync(
+                usings + outer, new[] { AnalyzerTestHarness.CompileLibraryReference(usings + types, "BaseViewLibrary") }, buildProperties: null, extraGenerators: null, new VerifiableSmtAnalyzer())
+            : await AnalyzerTestHarness.AnalyzeAsync(usings + types + "\n" + outer, new VerifiableSmtAnalyzer());
+        var refused = Assert.Single(diagnostics.Where(d => d.Id == "VER101" && d.GetMessage(CultureInfo.InvariantCulture).Contains(Title, StringComparison.Ordinal)));
+        Assert.Contains("`High` of `Outer`", refused.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnInvariantThatReadsAMemoryInAFieldTypedByATypeParameterOfAnotherAssembly_IsRefused()
+    {
+        var library = AnalyzerTestHarness.CompileLibraryReference("""
+            using System;
+            using Verifiable.Contracts;
+            [Verifiable]
+            public static class Pool<T>
+            {
+                public sealed record Slot(T Value);
+            }
+            [Verifiable]
+            public static class Reader
+            {
+                public static bool High(Pool<ReadOnlyMemory<int>>.Slot slot) => slot.Value.Length > 0 && slot.Value.Span[0] > 5;
+            }
+            """, "PoolLibrary");
+        const string source = """
+            using System;
+            using Verifiable.Contracts;
+            [Verifiable]
+            public sealed record Outer(Pool<ReadOnlyMemory<int>>.Slot Part)
+            {
+                [Invariant("The part starts high.")]
+                public bool High => Reader.High(Part);
+            }
+            [Verifiable]
+            public sealed record Counted(Pool<int>.Slot Part)
+            {
+                [Invariant("The part is positive.")]
+                public bool Positive => Part.Value > 0;
+            }
+            [Verifiable]
+            public static class Use
+            {
+                public static bool High(Outer outer) => outer.High;
+            }
+            """;
+        var diagnostics = await AnalyzerTestHarness.AnalyzeWithReferencesAsync(source, new[] { library }, buildProperties: null, extraGenerators: null, new VerifiableSmtAnalyzer());
+        var refused = Assert.Single(diagnostics.Where(d => d.Id == "VER101" && d.GetMessage(CultureInfo.InvariantCulture).Contains(Title, StringComparison.Ordinal)));
+        Assert.Contains("`High` of `Outer`", refused.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task AnInvariantThatReadsAMemoryInAPartialMember_IsRefused()
     {

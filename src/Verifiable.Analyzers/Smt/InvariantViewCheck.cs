@@ -235,10 +235,11 @@ internal static class InvariantViewCheck
     }
 
     /// <summary>
-    /// Whether a value of <paramref name="type"/> is or holds a view (in a type argument or a field, at any depth). The fields
-    /// of a type of another assembly are read from its metadata with every member imported (<see cref="FullFields"/>): the
-    /// compilation imports only what it may use, which leaves out the private fields a record's properties are stored in. A
-    /// type whose fields cannot be read that way is taken to hold one.
+    /// Whether a value of <paramref name="type"/> is or holds a view: in a type argument (of the type or of a type it is
+    /// nested in, which covers every field typed by a type parameter), or in a field of the type or of a base type, at any
+    /// depth. The fields of a type of another assembly are read from its metadata with every member imported
+    /// (<see cref="FullFields"/>): the compilation imports only what it may use, which leaves out the private fields a
+    /// record's properties are stored in. A type whose fields cannot be read that way is taken to hold one.
     /// </summary>
     private static bool HoldsView(Compilation compilation, ITypeSymbol type, int depth, HashSet<ITypeSymbol> visited)
     {
@@ -252,19 +253,41 @@ internal static class InvariantViewCheck
             return false;
         }
 
-        if (named.TypeArguments.Any(a => HoldsView(compilation, a, depth + 1, visited)))
+        for (var cur = named; cur is not null && cur.SpecialType == SpecialType.None; cur = cur.BaseType)
         {
-            return true;
+            if (TypeArgumentsHoldView(compilation, cur, depth, visited))
+            {
+                return true;
+            }
+
+            // A framework type's own storage (an ImmutableArray's array) is its business: only what it is given counts.
+            if (Bcl.BclTrust.IsFrameworkType(cur))
+            {
+                return false;
+            }
+
+            var fields = cur.OriginalDefinition.DeclaringSyntaxReferences.IsEmpty ? FullFields(compilation, cur) : cur.GetMembers().OfType<IFieldSymbol>();
+            if (fields is null || fields.Any(f => !f.IsStatic && HoldsView(compilation, f.Type, depth + 1, visited)))
+            {
+                return true;
+            }
         }
 
-        // A framework type's own storage (an ImmutableArray's array) is its business: only what it is given counts.
-        if (Bcl.BclTrust.IsFrameworkType(named))
+        return false;
+    }
+
+    /// <summary>Whether a type argument of <paramref name="type"/>, or of a type it is nested in, is or holds a view.</summary>
+    private static bool TypeArgumentsHoldView(Compilation compilation, INamedTypeSymbol type, int depth, HashSet<ITypeSymbol> visited)
+    {
+        for (INamedTypeSymbol? cur = type; cur is not null; cur = cur.ContainingType)
         {
-            return false;
+            if (cur.TypeArguments.Any(a => HoldsView(compilation, a, depth + 1, visited)))
+            {
+                return true;
+            }
         }
 
-        var fields = named.OriginalDefinition.DeclaringSyntaxReferences.IsEmpty ? FullFields(compilation, named) : named.GetMembers().OfType<IFieldSymbol>();
-        return fields is null || fields.Any(f => !f.IsStatic && HoldsView(compilation, f.Type, depth + 1, visited));
+        return false;
     }
 
     /// <summary>The compilations with every member of metadata imported, made once for each compilation that asks.</summary>

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Linq;
 using System.Text;
@@ -473,6 +474,11 @@ internal static class EntryGuardEmitter
                 gaps.Add($"`{path}`: the guard has no check of the fact `{fact}` of `{checker.Key.Type.ToDisplayString()}`");
             }
 
+            foreach (var rule in checker.Own.Select(f => RuleProblem(checker.Key.Type, f)).OfType<string>())
+            {
+                gaps.Add($"`{path}`: {rule}");
+            }
+
             foreach (var (part, child) in checker.Parts.Where(p => p.Child.NonEmpty))
             {
                 var partPath = path + part.Suffix;
@@ -484,6 +490,37 @@ internal static class EntryGuardEmitter
                 CollectGaps(child, partPath, visited, gaps);
             }
         }
+
+        /// <summary>
+        /// Why the guard may not run the rule of <paramref name="fact"/> of <paramref name="type"/>, or null when it may. A guard
+        /// runs no code it does not own but proved rules: proved code writes no state (<c>VER001</c>) and calls nothing that is
+        /// not proved (<c>VER006</c>), so a rule cannot change what the guard has checked. An <c>[Invariant]</c> member must be
+        /// proved; an <c>IsValid</c> is checked as the type's rule unless it is marked as not proved.
+        /// </summary>
+        private static string? RuleProblem(ITypeSymbol type, CageEntryFact fact)
+        {
+            if (fact == CageEntryFact.Invariant && SmtTypeSystem.GetInvariantMembers(type).FirstOrDefault(m => !VerifiableSymbolHelpers.IsProved(m)) is { } unproved)
+            {
+                return $"the guard would run `{type.Name}.{unproved.Name}`, an `[Invariant]` member that is not proved, which may change what the guard checked";
+            }
+
+            if (fact == CageEntryFact.Invariant && SmtTypeSystem.GetInvariantMembers(type).FirstOrDefault(m => MayBeOverridden(type, m)) is { } open)
+            {
+                return $"the guard would run `{type.Name}.{open.Name}`, an `[Invariant]` member a derived type may override with code that is not proved";
+            }
+
+            if (fact == CageEntryFact.TypeRule && SmtTypeSystem.TryGetIsValidMethod(type, out var isValid) && isValid is not null &&
+                VerifiableSymbolHelpers.IsMarkedUnprovedInChain(isValid))
+            {
+                return $"the guard would run `{type.Name}.IsValid`, which is not proved, and which may change what the guard checked";
+            }
+
+            return null;
+        }
+
+        /// <summary>Whether a call of <paramref name="member"/> on a value of <paramref name="type"/> may run an override.</summary>
+        private static bool MayBeOverridden(ITypeSymbol type, ISymbol member) =>
+            (member.IsVirtual || member.IsAbstract || member.IsOverride) && !member.IsSealed && !type.IsSealed && !type.IsValueType;
 
         /// <summary>Whether the guard writes a check of <paramref name="fact"/> of a value's type (<see cref="WriteChecker"/>).</summary>
         private static bool IsWritten(CageEntryFact fact) =>
@@ -500,7 +537,7 @@ internal static class EntryGuardEmitter
 
             if (part.Kind == ValuePartKind.FrameworkItem && FrameworkItemsOf((INamedTypeSymbol)type, part.Index) == FrameworkItemsRead.None)
             {
-                return $"the guard cannot read the items of `{type.ToDisplayString()}`";
+                return $"the guard cannot read the items of `{type.ToDisplayString()}` without running code that is not its own (an interface's or a wrapper's enumerator, a memory manager)";
             }
 
             if (part is { Kind: ValuePartKind.Field, Member: IFieldSymbol field } && FieldRead(type, field) is null)
@@ -735,7 +772,6 @@ internal static class EntryGuardEmitter
         {
             FrameworkItemsRead.PairPart => "            " + call + "(v." + (index == 0 ? "Key" : "Value") + ", " + path + ", w);\n",
             FrameworkItemsRead.EachPair => "            { var q = " + path + "; foreach (var e in v) { " + call + "(e." + (index == 0 ? "Key" : "Value") + ", q, w); } }\n",
-            FrameworkItemsRead.EachOfSpan => "            { var q = " + path + "; foreach (var e in v.Span) { " + call + "(e, q, w); } }\n",
             FrameworkItemsRead.Each => "            { var q = " + path + "; foreach (var e in v) { " + call + "(e, q, w); } }\n",
             _ => string.Empty,
         };
@@ -743,8 +779,10 @@ internal static class EntryGuardEmitter
         /// <summary>The expression that reads <paramref name="field"/> of <c>v</c>, a value of <paramref name="type"/>, or null when it cannot be read.</summary>
         private string? FieldRead(ITypeSymbol type, IFieldSymbol field)
         {
+            // Through the property only when its getter is the compiler's (it returns the field): a getter with a body is code
+            // the guard does not own, so the field is read directly.
             if (field.AssociatedSymbol is IPropertySymbol { IsIndexer: false, IsVirtual: false, IsOverride: false, IsAbstract: false, GetMethod: { } getter } property &&
-                compilation.IsSymbolAccessibleWithin(getter, holder, type))
+                IsCompilerGetter(getter) && compilation.IsSymbolAccessibleWithin(getter, holder, type))
             {
                 return "v." + Identifier(property.Name);
             }
@@ -758,6 +796,11 @@ internal static class EntryGuardEmitter
                 ? "Field<" + field.Type.ToDisplayString(TypeFormat) + ">(v, typeof(" + field.ContainingType.ToDisplayString(TypeFormat) + "), " + Literal(field.MetadataName) + ")"
                 : null;
         }
+
+        /// <summary>Whether <paramref name="getter"/> is written by the compiler: an auto-property's <c>get;</c> or a record's positional property.</summary>
+        private static bool IsCompilerGetter(IMethodSymbol getter) =>
+            getter.DeclaringSyntaxReferences.Length > 0 &&
+            getter.DeclaringSyntaxReferences.All(r => r.GetSyntax() is ParameterSyntax or AccessorDeclarationSyntax { Body: null, ExpressionBody: null });
 
         /// <summary>A rule of the type (its <c>IsValid</c>, its <c>[Invariant]</c> members), after its parts: a rule that throws does not hold.</summary>
         private void WriteRule(StringBuilder text, CageEntryFact fact, ITypeSymbol type)
@@ -860,9 +903,6 @@ internal static class EntryGuardEmitter
             /// <summary>The <c>Key</c> or <c>Value</c> of each pair a dictionary enumerates.</summary>
             EachPair,
 
-            /// <summary>Each item of a <c>ReadOnlyMemory&lt;T&gt;</c> or <c>Memory&lt;T&gt;</c>, through its <c>Span</c>.</summary>
-            EachOfSpan,
-
             /// <summary>Each item the collection enumerates (a span, a list, a set, a stack, a queue).</summary>
             Each,
         }
@@ -875,25 +915,45 @@ internal static class EntryGuardEmitter
                 return FrameworkItemsRead.PairPart;
             }
 
+            // Only collections whose enumeration runs no code of the program: a guard must not call a user's GetEnumerator
+            // (an interface, a wrapper over a user's list) or a memory manager's GetSpan (Memory<T>.Span), which could change
+            // what it has checked. Other collections are gaps.
+            if (definition is null || !OwnedEnumerations.Contains(definition))
+            {
+                return FrameworkItemsRead.None;
+            }
+
             if (type.TypeArguments.Length == 2 && Enumerates(type, PairOf(type)))
             {
                 return FrameworkItemsRead.EachPair;
             }
 
-            if (type.TypeArguments.Length != 1 || index != 0)
-            {
-                return FrameworkItemsRead.None;
-            }
-
-            if (definition is "System.ReadOnlyMemory<T>" or "System.Memory<T>")
-            {
-                return FrameworkItemsRead.EachOfSpan;
-            }
-
-            return definition is "System.ReadOnlySpan<T>" or "System.Span<T>" || Enumerates(type, type.TypeArguments[0])
+            return type.TypeArguments.Length == 1 && index == 0 && (definition is "System.ReadOnlySpan<T>" or "System.Span<T>" || Enumerates(type, type.TypeArguments[0]))
                 ? FrameworkItemsRead.Each
                 : FrameworkItemsRead.None;
         }
+
+        /// <summary>
+        /// The framework collections whose own non-virtual <c>GetEnumerator</c> reads their storage and runs no code of the
+        /// program (no comparer, no user collection under them), so a guard may enumerate them.
+        /// </summary>
+        private static readonly ImmutableHashSet<string> OwnedEnumerations = ImmutableHashSet.Create(
+            StringComparer.Ordinal,
+            "System.ReadOnlySpan<T>",
+            "System.Span<T>",
+            "System.ArraySegment<T>",
+            "System.Collections.Generic.List<T>",
+            "System.Collections.Generic.HashSet<T>",
+            "System.Collections.Generic.Queue<T>",
+            "System.Collections.Generic.Stack<T>",
+            "System.Collections.Generic.Dictionary<TKey, TValue>",
+            "System.Collections.Immutable.ImmutableList<T>",
+            "System.Collections.Immutable.ImmutableHashSet<T>",
+            "System.Collections.Immutable.ImmutableSortedSet<T>",
+            "System.Collections.Immutable.ImmutableQueue<T>",
+            "System.Collections.Immutable.ImmutableStack<T>",
+            "System.Collections.Immutable.ImmutableDictionary<TKey, TValue>",
+            "System.Collections.Immutable.ImmutableSortedDictionary<TKey, TValue>");
 
         /// <summary>The <c>KeyValuePair</c> of the two type arguments of <paramref name="type"/>, as a dictionary enumerates them.</summary>
         private static ITypeSymbol? PairOf(INamedTypeSymbol type) =>
