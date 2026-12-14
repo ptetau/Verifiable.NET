@@ -1,7 +1,12 @@
 using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Linq;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 using Verifiable.Analyzers.Smt;
@@ -9,13 +14,29 @@ using Verifiable.Analyzers.Smt;
 namespace Verifiable.Analyzers;
 
 /// <summary>
-/// Opt-in boundary enforcement analyzer (<c>VerifiableEnforceInboundBoundary=true</c>): reports <c>VER008</c>
-/// when unverified shell code calls <c>[InboundPort]</c> or <c>Spec.Requires</c>-guarded <c>[Verifiable]</c>
-/// methods directly, or constructs/mutates types declaring <c>[Invariant]</c> outside generated boundary gates.
+/// Opt-in boundary enforcement analyzer (<c>VerifiableEnforceInboundBoundary=true</c>): reports <c>VER008</c> wherever code
+/// that is not proved (<see cref="VerifiableSymbolHelpers.IsProved"/>; generated boundary code aside) could break a fact the
+/// prover assumes where a value enters <c>[Verifiable]</c> code, the cage entry contract (<see cref="CageEntryContract"/>, #333):
+/// a call of an <c>[InboundPort]</c> method, or of a member with <c>Spec.Requires</c>; a value passed into proved code that
+/// may break a fact the member assumes of it; a delegate made from such a member; a <see langword="new"/>, <see langword="with"/> or member write
+/// of an <c>[Invariant]</c> type; and a <see langword="default"/> value, array or field of a type whose default may break a fact. A
+/// crossing is any call the code makes, written or not (<see cref="ExecutedCalls"/>): methods, constructors, accessors,
+/// indexers, operators and conversions, and the calls the compiler adds.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
 {
+    /// <summary>The operations <see cref="ExecutedCalls.Of"/> lists calls for, and event accessors.</summary>
+    private static readonly ImmutableArray<OperationKind> CrossingKinds =
+    [
+        OperationKind.Invocation, OperationKind.ObjectCreation, OperationKind.With, OperationKind.PropertyReference,
+        OperationKind.CollectionExpression, OperationKind.Using, OperationKind.UsingDeclaration, OperationKind.Loop,
+        OperationKind.DeconstructionAssignment, OperationKind.RecursivePattern, OperationKind.ListPattern, OperationKind.SlicePattern,
+        OperationKind.ImplicitIndexerReference, OperationKind.Interpolation, OperationKind.Binary, OperationKind.Unary,
+        OperationKind.Conversion, OperationKind.CompoundAssignment, OperationKind.Increment, OperationKind.Decrement,
+        OperationKind.Coalesce, OperationKind.EventAssignment,
+    ];
+
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
         [VerifiableDescriptors.UncheckedBoundaryCall];
@@ -31,60 +52,454 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
             if (!startCtx.Options.AnalyzerConfigOptionsProvider.GlobalOptions.TryGetValue(
                     "build_property.VerifiableEnforceInboundBoundary",
                     out var enforceVal) ||
-                !(enforceVal == "1" || string.Equals(enforceVal, "true", StringComparison.OrdinalIgnoreCase)))
+                !SmtBuildOptions.IsTrue(enforceVal))
             {
                 return;
             }
 
-            startCtx.RegisterOperationAction(AnalyzeOperation, OperationKind.Invocation, OperationKind.ObjectCreation, OperationKind.With);
+            var boundary = new Boundary(startCtx.Compilation, startCtx.Options);
+            startCtx.RegisterOperationAction(boundary.AnalyzeCrossing, CrossingKinds);
+            startCtx.RegisterOperationAction(boundary.AnalyzeMethodReference, OperationKind.MethodReference);
+            startCtx.RegisterOperationAction(boundary.AnalyzeDefaultValue, OperationKind.DefaultValue);
+            startCtx.RegisterOperationAction(boundary.AnalyzeArrayCreation, OperationKind.ArrayCreation);
+            startCtx.RegisterOperationAction(boundary.AnalyzeFieldWrite, OperationKind.FieldReference);
+            startCtx.RegisterSyntaxNodeAction(boundary.AnalyzeStackAlloc, SyntaxKind.StackAllocArrayCreationExpression);
+            startCtx.RegisterSymbolAction(boundary.AnalyzeStorage, SymbolKind.Field, SymbolKind.Property);
         });
     }
 
-    private static void AnalyzeOperation(OperationAnalysisContext ctx)
+    /// <summary>
+    /// Whether code owned by <paramref name="owner"/> is held to the boundary: its body is not proved (#334, #340: a
+    /// <c>[VerifiableCandidate]</c> or <c>[Ghost]</c> member is held to it like any other unless it is proved, and a
+    /// <c>[PureAxiom]</c> body is assumed, never proved, wherever it is), and it is not generated boundary code (a port, a
+    /// gate, a constrained type's template), which checks its inputs.
+    /// </summary>
+    internal static bool IsUncheckedCaller(ISymbol? owner)
     {
-        var owner = ctx.ContainingSymbol;
-        if (owner is null ||
-            VerifiableSymbolHelpers.IsExemptGeneratedCode(owner) ||
-            VerifiableSymbolHelpers.HasAttribute(owner, VerifiableSymbolHelpers.PureAxiomAttr) ||
-            VerifiableSymbolHelpers.HasAttribute(owner, VerifiableSymbolHelpers.GhostAttr) ||
-            VerifiableSymbolHelpers.IsProved(owner))
+        if (owner is null || VerifiableSymbolHelpers.IsExemptGeneratedCode(owner))
         {
-            return;
+            return false;
         }
 
-        switch (ctx.Operation)
+        if (!VerifiableSymbolHelpers.IsProved(owner))
         {
-            case IInvocationOperation inv:
-                AnalyzeInvocation(ctx, inv);
-                break;
-
-            case IObjectCreationOperation creation when creation.Type is INamedTypeSymbol createdType:
-                AnalyzeInvariantMutation(ctx, createdType, creation.Syntax.GetLocation());
-                break;
-
-            case IWithOperation withOp when withOp.Type is INamedTypeSymbol withType:
-                AnalyzeInvariantMutation(ctx, withType, withOp.Syntax.GetLocation());
-                break;
+            return true;
         }
+
+        // A lambda or local function is proved with the member it is written in, and so is not proved inside a [PureAxiom].
+        for (var cur = owner; cur is not null and not INamedTypeSymbol; cur = cur.ContainingSymbol)
+        {
+            if (VerifiableSymbolHelpers.HasAttribute(cur, VerifiableSymbolHelpers.PureAxiomAttr) || cur is IMethodSymbol { IsExtern: true })
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
-    private static void AnalyzeInvocation(OperationAnalysisContext ctx, IInvocationOperation inv)
+    /// <summary>The per-compilation state: the settings by file and the proved implementations of overridable members.</summary>
+    private sealed class Boundary(Compilation compilation, AnalyzerOptions options)
     {
-        var method = inv.TargetMethod;
-        if (method.ContainingType is null ||
-            VerifiableSymbolHelpers.IsExemptGeneratedCode(method) ||
-            VerifiableSymbolHelpers.HasAttribute(method, VerifiableSymbolHelpers.PureAxiomAttr) ||
-            VerifiableSymbolHelpers.HasAttribute(method, VerifiableSymbolHelpers.GhostAttr) ||
-            VerifiableSymbolHelpers.IsGeneratedConstrainedMember(method))
+        private readonly ConcurrentDictionary<SyntaxTree, CageEntrySettings> _settings = new();
+        private readonly Lazy<Dictionary<IMethodSymbol, List<IMethodSymbol>>> _provedImplementations =
+            new(() => ProvedImplementations(compilation), System.Threading.LazyThreadSafetyMode.ExecutionAndPublication);
+
+        /// <summary>The settings that apply to the member <paramref name="target"/> (those of the file that declares it).</summary>
+        private CageEntrySettings SettingsOf(IMethodSymbol target)
         {
-            return;
+            var tree = target.Locations.FirstOrDefault(l => l.IsInSource)?.SourceTree;
+            return tree is null || !compilation.ContainsSyntaxTree(tree) ? default : SettingsOf(tree);
         }
 
-        var loc = inv.Syntax.GetLocation();
-        var methodDisplay = $"{method.ContainingType.Name}.{method.Name}";
+        private CageEntrySettings SettingsOf(SyntaxTree tree) =>
+            _settings.GetOrAdd(tree, t => CageEntryContract.SettingsFor(options, t));
 
-        if (VerifiableSymbolHelpers.HasAttribute(method, VerifiableSymbolHelpers.InboundPortAttr))
+        public void AnalyzeCrossing(OperationAnalysisContext ctx)
         {
+            if (!IsUncheckedCaller(ctx.ContainingSymbol))
+            {
+                return;
+            }
+
+            if (ctx.Operation is IEventAssignmentOperation { EventReference: IEventReferenceOperation { Event: { } evt } } eventAssignment &&
+                (eventAssignment.Adds ? evt.AddMethod : evt.RemoveMethod) is { } accessor)
+            {
+                CheckCall(ctx, accessor, ctx.Operation, [eventAssignment.HandlerValue], exactly: false);
+            }
+
+            foreach (var call in ExecutedCalls.Of(ctx.Operation))
+            {
+                if (call.Method is { } method)
+                {
+                    CheckCall(ctx, method, call.Site, ArgumentsOf(call), call.KnownExactly || IsNonVirtualCall(call));
+                }
+            }
+
+            switch (ctx.Operation)
+            {
+                case IObjectCreationOperation creation when creation.Type is INamedTypeSymbol createdType:
+                    AnalyzeInvariantMutation(ctx, createdType, creation.Syntax.GetLocation());
+                    AnalyzeImplicitStructConstruction(ctx, creation);
+                    break;
+
+                case IWithOperation withOp when withOp.Type is INamedTypeSymbol withType:
+                    AnalyzeInvariantMutation(ctx, withType, withOp.Syntax.GetLocation());
+                    break;
+
+                case IPropertyReferenceOperation propRef when ExecutedCalls.AccessOf(propRef).Writes && IsMemberWriteOfAnotherValue(ctx, propRef.Instance):
+                    AnalyzeInvariantMutation(ctx, propRef.Property.ContainingType, propRef.Syntax.GetLocation());
+                    break;
+            }
+        }
+
+        /// <summary>A delegate or function pointer made from a member: whoever calls it can pass any values.</summary>
+        public void AnalyzeMethodReference(OperationAnalysisContext ctx)
+        {
+            var reference = (IMethodReferenceOperation)ctx.Operation;
+            if (!IsUncheckedCaller(ctx.ContainingSymbol) || IsInNameOf(reference))
+            {
+                return;
+            }
+
+            var method = reference.Method;
+            foreach (var target in Targets(method, exactly: !reference.IsVirtual || !CfgSsaLowerer.IsOverridable(method)))
+            {
+                if (DelegateReason(target, method) is { } why)
+                {
+                    Report(ctx, reference.Syntax.GetLocation(), "VER008_Delegate", target, why);
+                    return;
+                }
+            }
+        }
+
+        /// <summary>Why a delegate to <paramref name="target"/> (as <paramref name="method"/>) crosses into checked code, or null.</summary>
+        private string? DelegateReason(IMethodSymbol target, IMethodSymbol method)
+        {
+            if (VerifiableSymbolHelpers.HasAttribute(target, VerifiableSymbolHelpers.InboundPortAttr))
+            {
+                return "is an `[InboundPort]` method, whose generated port checks its inputs";
+            }
+
+            if (CageEntryContract.HasRequires(compilation, target))
+            {
+                return "declares `Spec.Requires`";
+            }
+
+            if (!VerifiableSymbolHelpers.IsProved(target))
+            {
+                return null;
+            }
+
+            var facts = UncertainFacts(target, method, ImmutableArray<IOperation?>.Empty);
+            return facts.Count > 0 ? "assumes on entry that " + JoinFacts(facts) : null;
+        }
+
+        public void AnalyzeDefaultValue(OperationAnalysisContext ctx)
+        {
+            var op = (IDefaultValueOperation)ctx.Operation;
+            if (!IsUncheckedCaller(ctx.ContainingSymbol) || op.Type is not { } type || IsComparedOnly(op) ||
+                !CageEntryContract.IsNonDefaultable(type, SettingsOf(op.Syntax.SyntaxTree)))
+            {
+                return;
+            }
+
+            ctx.ReportDiagnostic(DefaultDiagnostic(op.Syntax.GetLocation(), type, "a `default` value"));
+        }
+
+        public void AnalyzeArrayCreation(OperationAnalysisContext ctx)
+        {
+            var op = (IArrayCreationOperation)ctx.Operation;
+            if (!IsUncheckedCaller(ctx.ContainingSymbol) || op.Initializer is not null || op.Type is not IArrayTypeSymbol { ElementType: var element })
+            {
+                return;
+            }
+
+            if (op.DimensionSizes.All(d => d.ConstantValue is { HasValue: true, Value: 0 }) ||
+                !CageEntryContract.IsNonDefaultable(element, SettingsOf(op.Syntax.SyntaxTree)))
+            {
+                return;
+            }
+
+            ctx.ReportDiagnostic(DefaultDiagnostic(op.Syntax.GetLocation(), element, "an array whose elements start as `default`"));
+        }
+
+        public void AnalyzeStackAlloc(SyntaxNodeAnalysisContext ctx)
+        {
+            var node = (StackAllocArrayCreationExpressionSyntax)ctx.Node;
+            if (node.Initializer is not null || !IsUncheckedCaller(ctx.ContainingSymbol) || node.Type is not ArrayTypeSyntax { ElementType: var elementSyntax })
+            {
+                return;
+            }
+
+            if (ctx.SemanticModel.GetTypeInfo(elementSyntax, ctx.CancellationToken).Type is not { } element ||
+                !CageEntryContract.IsNonDefaultable(element, SettingsOf(node.SyntaxTree)))
+            {
+                return;
+            }
+
+            ctx.ReportDiagnostic(DefaultDiagnostic(node.GetLocation(), element, "a `stackalloc` buffer whose elements start as `default`"));
+        }
+
+        /// <summary>A write to a field of an <c>[Invariant]</c> type, outside the initializer or constructor of the value being made.</summary>
+        public void AnalyzeFieldWrite(OperationAnalysisContext ctx)
+        {
+            var fieldRef = (IFieldReferenceOperation)ctx.Operation;
+            if (!IsUncheckedCaller(ctx.ContainingSymbol) || fieldRef.Field.IsStatic || !IsWritten(fieldRef) ||
+                !IsMemberWriteOfAnotherValue(ctx, fieldRef.Instance))
+            {
+                return;
+            }
+
+            AnalyzeInvariantMutation(ctx, fieldRef.Field.ContainingType, fieldRef.Syntax.GetLocation());
+        }
+
+        /// <summary>A field or auto-property of a type whose default may break a fact, which code that is not proved may leave at its default.</summary>
+        public void AnalyzeStorage(SymbolAnalysisContext ctx)
+        {
+            if (!IsUncheckedCaller(ctx.Symbol) || ctx.Symbol.IsImplicitlyDeclared || StorageAnalysis.StoredType(ctx.Symbol) is not { } type)
+            {
+                return;
+            }
+
+            if (ctx.Symbol.Locations.FirstOrDefault(l => l.IsInSource) is not { SourceTree: { } tree } location ||
+                !CageEntryContract.IsNonDefaultable(type, SettingsOf(tree)) ||
+                StorageAnalysis.IsAlwaysSet(ctx.Symbol, ctx.CancellationToken))
+            {
+                return;
+            }
+
+            ctx.ReportDiagnostic(VerifiableDescriptors.CreateScopedWithContext(
+                VerifiableDescriptors.UncheckedBoundaryCall,
+                location,
+                isCandidate: false,
+                ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER008_DefaultStorage"),
+                relatedLocation: null,
+                relatedHeading: null,
+                $"{ctx.Symbol.ContainingType?.Name}.{ctx.Symbol.Name}",
+                type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)));
+        }
+
+        private void CheckCall(OperationAnalysisContext ctx, IMethodSymbol method, IOperation site, ImmutableArray<IOperation?> arguments, bool exactly)
+        {
+            if (VerifiableSymbolHelpers.HasAttribute(method, VerifiableSymbolHelpers.InboundPortAttr))
+            {
+                ReportInboundPort(ctx, method, site);
+                return;
+            }
+
+            foreach (var target in Targets(method, exactly))
+            {
+                // A precondition counts whoever relies on it: a proved member, a [PureAxiom] or a generated template member
+                // (ReadUnchecked's bounds, #322) alike. Nothing is exempt for being an intrinsic.
+                if (CageEntryContract.HasRequires(compilation, target))
+                {
+                    ReportRequires(ctx, target, site);
+                    return;
+                }
+
+                if (VerifiableSymbolHelpers.IsProved(target) && UncertainFacts(target, method, arguments) is { Count: > 0 } facts)
+                {
+                    Report(ctx, site.Syntax.GetLocation(), "VER008_EntryFacts", target, JoinFacts(facts));
+                    return;
+                }
+            }
+        }
+
+        /// <summary>
+        /// The members a call of <paramref name="method"/> may run whose entry contract counts: the member itself, and when
+        /// another implementation may run, every proved override or implementation in this compilation.
+        /// </summary>
+        private IEnumerable<IMethodSymbol> Targets(IMethodSymbol method, bool exactly)
+        {
+            yield return method;
+            if (exactly || !(CfgSsaLowerer.IsOverridable(method) || method is { IsStatic: true, IsAbstract: true } or { IsStatic: true, IsVirtual: true }))
+            {
+                yield break;
+            }
+
+            if (_provedImplementations.Value.TryGetValue(method.OriginalDefinition, out var implementations))
+            {
+                foreach (var implementation in implementations)
+                {
+                    yield return implementation;
+                }
+            }
+        }
+
+        /// <summary>
+        /// The facts <paramref name="target"/> assumes on entry that the values passed (<paramref name="arguments"/>, by
+        /// parameter; a missing one is not known) and its receiver may break. <paramref name="called"/> is the member as
+        /// the call sees it, whose parameter types carry the call's type arguments.
+        /// </summary>
+        private List<EntryFact> UncertainFacts(IMethodSymbol target, IMethodSymbol called, ImmutableArray<IOperation?> arguments)
+        {
+            var settings = SettingsOf(target);
+            var facts = new List<EntryFact>();
+            var parameters = SymbolEqualityComparer.Default.Equals(target.OriginalDefinition, called.OriginalDefinition) ? called.Parameters : target.Parameters;
+            for (var i = 0; i < parameters.Length; i++)
+            {
+                var argument = i < arguments.Length ? arguments[i] : null;
+                facts.AddRange(CageEntryContract.ParameterFacts(parameters[i], settings)
+                    .Where(fact => fact.AboutAPart || argument is null || !CertainValues.Meets(fact.Fact, argument)));
+            }
+
+            if (!target.IsStatic && target.MethodKind != MethodKind.Constructor && target.ContainingType is { } receiverType)
+            {
+                facts.AddRange(CageEntryContract.ReceiverFacts(receiverType, settings));
+            }
+
+            return facts;
+        }
+
+        /// <summary>The values passed for each parameter of the member a call runs, where they are known.</summary>
+        private static ImmutableArray<IOperation?> ArgumentsOf(ExecutedCall call) => call.Kind switch
+        {
+            ExecutedCallKind.Invocation when call.Site is IInvocationOperation inv => ByParameter(call.Method!, inv.Arguments),
+            ExecutedCallKind.Construction when call.Site is IObjectCreationOperation creation => ByParameter(call.Method!, creation.Arguments),
+            ExecutedCallKind.Getter when call.Site is IPropertyReferenceOperation prop => ByParameter(call.Method!, prop.Arguments),
+            ExecutedCallKind.Setter when call.Site is IPropertyReferenceOperation prop => SetterArguments(call.Method!, prop),
+            ExecutedCallKind.Operator => OperandsOf(call.Site),
+            _ => ImmutableArray<IOperation?>.Empty,
+        };
+
+        private static ImmutableArray<IOperation?> ByParameter(IMethodSymbol method, ImmutableArray<IArgumentOperation> arguments)
+        {
+            var values = new IOperation?[method.Parameters.Length];
+            foreach (var argument in arguments)
+            {
+                if (argument.Parameter is { Ordinal: var ordinal } && ordinal < values.Length && argument.ArgumentKind != ArgumentKind.ParamArray)
+                {
+                    values[ordinal] = argument.Value;
+                }
+            }
+
+            return [.. values];
+        }
+
+        /// <summary>The indexer's arguments and the value assigned (only that of a simple assignment is known).</summary>
+        private static ImmutableArray<IOperation?> SetterArguments(IMethodSymbol setter, IPropertyReferenceOperation prop)
+        {
+            var values = ByParameter(setter, prop.Arguments).ToBuilder();
+            if (values.Count > 0)
+            {
+                values[values.Count - 1] = prop.Parent is ISimpleAssignmentOperation assignment && ReferenceEquals(assignment.Target, prop) ? assignment.Value : null;
+            }
+
+            return values.ToImmutable();
+        }
+
+        private static ImmutableArray<IOperation?> OperandsOf(IOperation site) => site switch
+        {
+            IBinaryOperation bin => [bin.LeftOperand, bin.RightOperand],
+            IUnaryOperation un => [un.Operand],
+            IConversionOperation conv => [conv.Operand],
+            _ => ImmutableArray<IOperation?>.Empty,
+        };
+
+        /// <summary>A call that runs the member it names: not dispatched at run time (<c>base.M()</c>, a struct's or sealed type's member, a static one).</summary>
+        private static bool IsNonVirtualCall(ExecutedCall call) => call.Site switch
+        {
+            IInvocationOperation inv when call.Kind == ExecutedCallKind.Invocation => !inv.IsVirtual,
+            _ => call.Method is { } method && !CfgSsaLowerer.IsOverridable(method),
+        };
+
+        /// <summary>
+        /// Whether a member write changes a value other than the one an object or <see langword="with"/> initializer, or the
+        /// type's own constructor, is making (those are checked where the value is made).
+        /// </summary>
+        private static bool IsMemberWriteOfAnotherValue(OperationAnalysisContext ctx, IOperation? instance) =>
+            instance is not IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ImplicitReceiver } &&
+            !(instance is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } &&
+              ctx.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.Constructor });
+
+        private static bool IsWritten(IFieldReferenceOperation fieldRef) => fieldRef.Parent switch
+        {
+            IAssignmentOperation assignment => ReferenceEquals(assignment.Target, fieldRef),
+            IIncrementOrDecrementOperation => true,
+            IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out } => true,
+            _ => false,
+        };
+
+        private static bool IsInNameOf(IOperation op)
+        {
+            for (var cur = op.Parent; cur is not null; cur = cur.Parent)
+            {
+                if (cur is INameOfOperation)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// A <see langword="default"/> only compared with, by the built-in or the compiler's or template's equality, or in a pattern:
+        /// the value goes nowhere. A hand-written operator is a crossing like any other.
+        /// </summary>
+        private static bool IsComparedOnly(IDefaultValueOperation op)
+        {
+            var parent = op.Parent;
+            while (parent is IConversionOperation { IsImplicit: true, Conversion.IsUserDefined: false })
+            {
+                parent = parent.Parent;
+            }
+
+            return parent switch
+            {
+                IPatternOperation => true,
+                IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals } bin =>
+                    bin.OperatorMethod is null || bin.OperatorMethod.IsImplicitlyDeclared || VerifiableSymbolHelpers.IsExemptGeneratedCode(bin.OperatorMethod),
+                _ => false,
+            };
+        }
+
+        /// <summary>A struct made with its implicit parameterless constructor is its <see langword="default"/>, less what an initializer sets.</summary>
+        private void AnalyzeImplicitStructConstruction(OperationAnalysisContext ctx, IObjectCreationOperation creation)
+        {
+            if (creation.Type is not { IsValueType: true } type || creation.Constructor is not { IsImplicitlyDeclared: true, Parameters.Length: 0 } ||
+                SmtTypeSystem.GetInvariantMembers(type).Count > 0)
+            {
+                return;
+            }
+
+            var settings = SettingsOf(creation.Syntax.SyntaxTree);
+            if (creation.Initializer is null
+                    ? CageEntryContract.IsNonDefaultable(type, settings)
+                    : StorageAnalysis.LeavesUnsafeDefault(type, creation.Initializer, settings))
+            {
+                ctx.ReportDiagnostic(DefaultDiagnostic(creation.Syntax.GetLocation(), type, "a value with `new()` and no constructor (its parts start as `default`)"));
+            }
+        }
+
+        private static void AnalyzeInvariantMutation(OperationAnalysisContext ctx, INamedTypeSymbol targetType, Location loc)
+        {
+            if (VerifiableSymbolHelpers.IsExemptGeneratedCode(targetType) ||
+                SmtTypeSystem.GetInvariantMembers(targetType).Count == 0)
+            {
+                return;
+            }
+
+            var gateShortName = targetType.ContainingType is null
+                ? $"{targetType.Name}Gate"
+                : $"{targetType.ContainingType.Name}_{targetType.Name}Gate";
+            var props = ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER008_InvariantBypass");
+            var typeLoc = targetType.Locations.FirstOrDefault(static l => l.IsInSource);
+            ctx.ReportDiagnostic(VerifiableDescriptors.CreateScopedWithContext(
+                VerifiableDescriptors.UncheckedBoundaryCall,
+                loc,
+                isCandidate: false,
+                props,
+                typeLoc,
+                typeLoc is not null ? $"`{targetType.Name}` declares `[Invariant]` rules here:" : null,
+                targetType.Name,
+                gateShortName));
+        }
+
+        private static void ReportInboundPort(OperationAnalysisContext ctx, IMethodSymbol method, IOperation site)
+        {
+            var methodDisplay = Display(method);
             var portTypeName = method.ContainingType.Name + "Port";
             var portMethodDisplay = $"{portTypeName}.{method.Name}(...)";
             var props = ImmutableDictionary<string, string?>.Empty
@@ -97,53 +512,146 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
             var targetLoc = method.Locations.FirstOrDefault(static l => l.IsInSource);
             ctx.ReportDiagnostic(VerifiableDescriptors.CreateScopedWithContext(
                 VerifiableDescriptors.UncheckedBoundaryCall,
-                loc,
+                site.Syntax.GetLocation(),
                 isCandidate: false,
                 props,
                 targetLoc,
                 targetLoc is not null ? $"`{methodDisplay}` is marked `[InboundPort]` here:" : null,
                 methodDisplay,
                 portMethodDisplay));
-            return;
         }
 
-        if (VerifiableSymbolHelpers.IsProved(method) &&
-            CfgSsaLowerer.MethodHasSpecRequires(ctx.Compilation, method.OriginalDefinition))
+        private static void ReportRequires(OperationAnalysisContext ctx, IMethodSymbol target, IOperation site)
         {
+            var methodDisplay = Display(target);
             var props = ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER008_RequiresBypass");
-            var targetLoc = method.Locations.FirstOrDefault(static l => l.IsInSource);
+            var targetLoc = target.Locations.FirstOrDefault(static l => l.IsInSource);
             ctx.ReportDiagnostic(VerifiableDescriptors.CreateScopedWithContext(
                 VerifiableDescriptors.UncheckedBoundaryCall,
-                loc,
+                site.Syntax.GetLocation(),
                 isCandidate: false,
                 props,
                 targetLoc,
                 targetLoc is not null ? $"`{methodDisplay}` declares `Spec.Requires` here:" : null,
                 methodDisplay));
         }
-    }
 
-    private static void AnalyzeInvariantMutation(OperationAnalysisContext ctx, INamedTypeSymbol targetType, Location loc)
-    {
-        if (VerifiableSymbolHelpers.IsExemptGeneratedCode(targetType) ||
-            SmtTypeSystem.GetInvariantMembers(targetType).Count == 0)
+        private static void Report(OperationAnalysisContext ctx, Location location, string fixKind, IMethodSymbol target, string detail)
         {
-            return;
+            var methodDisplay = Display(target);
+            var targetLoc = target.Locations.FirstOrDefault(static l => l.IsInSource);
+            ctx.ReportDiagnostic(VerifiableDescriptors.CreateScopedWithContext(
+                VerifiableDescriptors.UncheckedBoundaryCall,
+                location,
+                isCandidate: false,
+                ImmutableDictionary<string, string?>.Empty.Add("FixKind", fixKind),
+                targetLoc,
+                targetLoc is not null ? $"`{methodDisplay}` is declared here:" : null,
+                methodDisplay,
+                detail));
         }
 
-        var gateShortName = targetType.ContainingType is null
-            ? $"{targetType.Name}Gate"
-            : $"{targetType.ContainingType.Name}_{targetType.Name}Gate";
-        var props = ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER008_InvariantBypass");
-        var typeLoc = targetType.Locations.FirstOrDefault(static l => l.IsInSource);
-        ctx.ReportDiagnostic(VerifiableDescriptors.CreateScopedWithContext(
-            VerifiableDescriptors.UncheckedBoundaryCall,
-            loc,
-            isCandidate: false,
-            props,
-            typeLoc,
-            typeLoc is not null ? $"`{targetType.Name}` declares `[Invariant]` rules here:" : null,
-            targetType.Name,
-            gateShortName));
+        private static Diagnostic DefaultDiagnostic(Location location, ITypeSymbol type, string what)
+        {
+            var typeLoc = type.Locations.FirstOrDefault(static l => l.IsInSource);
+            return VerifiableDescriptors.CreateScopedWithContext(
+                VerifiableDescriptors.UncheckedBoundaryCall,
+                location,
+                isCandidate: false,
+                ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER008_DefaultValue"),
+                typeLoc,
+                typeLoc is not null ? $"`{type.Name}` is declared here:" : null,
+                type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                what);
+        }
+
+        private static string JoinFacts(List<EntryFact> facts)
+        {
+            const int Shown = 3;
+            var statements = facts.Select(f => f.Statement).Distinct(StringComparer.Ordinal).ToList();
+            var text = string.Join("; ", statements.Take(Shown));
+            return statements.Count > Shown ? $"{text}; and {(statements.Count - Shown).ToString(CultureInfo.InvariantCulture)} more" : text;
+        }
+
+        private static string Display(IMethodSymbol method) => method switch
+        {
+            { MethodKind: MethodKind.Constructor } => $"new {method.ContainingType.Name}(...)",
+            { AssociatedSymbol: IPropertySymbol property } => $"{method.ContainingType.Name}.{property.Name}",
+            { AssociatedSymbol: IEventSymbol evt } => $"{method.ContainingType.Name}.{evt.Name}",
+            _ => $"{method.ContainingType.Name}.{method.Name}",
+        };
+
+        /// <summary>For each overridable member, the proved members in this compilation that override or implement it.</summary>
+        private static Dictionary<IMethodSymbol, List<IMethodSymbol>> ProvedImplementations(Compilation compilation)
+        {
+            Dictionary<IMethodSymbol, List<IMethodSymbol>> map = [with(SymbolEqualityComparer.Default)];
+            foreach (var type in AllTypes(compilation.Assembly.GlobalNamespace))
+            {
+                AddProvedImplementations(map, type);
+            }
+
+            return map;
+        }
+
+        private static void AddProvedImplementations(Dictionary<IMethodSymbol, List<IMethodSymbol>> map, INamedTypeSymbol type)
+        {
+            foreach (var method in type.GetMembers().OfType<IMethodSymbol>().Where(VerifiableSymbolHelpers.IsProved))
+            {
+                for (var overridden = method.OverriddenMethod; overridden is not null; overridden = overridden.OverriddenMethod)
+                {
+                    AddImplementation(map, overridden, method);
+                }
+
+                foreach (var explicitImplementation in method.ExplicitInterfaceImplementations)
+                {
+                    AddImplementation(map, explicitImplementation, method);
+                }
+            }
+
+            foreach (var member in type.AllInterfaces.SelectMany(i => i.GetMembers().OfType<IMethodSymbol>()))
+            {
+                if (type.FindImplementationForInterfaceMember(member) is IMethodSymbol implementation && VerifiableSymbolHelpers.IsProved(implementation))
+                {
+                    AddImplementation(map, member, implementation);
+                }
+            }
+        }
+
+        private static void AddImplementation(Dictionary<IMethodSymbol, List<IMethodSymbol>> map, IMethodSymbol overridden, IMethodSymbol implementation)
+        {
+            var key = overridden.OriginalDefinition;
+            if (!map.TryGetValue(key, out var list))
+            {
+                list = [];
+                map[key] = list;
+            }
+
+            if (!list.Contains(implementation, SymbolEqualityComparer.Default))
+            {
+                list.Add(implementation);
+            }
+        }
+
+        private static IEnumerable<INamedTypeSymbol> AllTypes(INamespaceOrTypeSymbol container)
+        {
+            foreach (var member in container.GetMembers())
+            {
+                if (member is INamespaceSymbol ns)
+                {
+                    foreach (var type in AllTypes(ns))
+                    {
+                        yield return type;
+                    }
+                }
+                else if (member is INamedTypeSymbol type)
+                {
+                    yield return type;
+                    foreach (var nested in AllTypes(type))
+                    {
+                        yield return nested;
+                    }
+                }
+            }
+        }
     }
 }

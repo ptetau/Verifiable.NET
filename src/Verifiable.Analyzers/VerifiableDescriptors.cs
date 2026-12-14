@@ -447,9 +447,25 @@ internal static class VerifiableDescriptors
                 "Calling an `[InboundPort]` method directly skips the generated DTO validation, `[TypeAlias<T>]` checks, `[Invariant]` gates, and leading `Spec.Requires` checks.",
                 $"Call `{secondary}` instead to marshal and validate untrusted inputs at the boundary."),
             "VER008_RequiresBypass" => (
-                $"Unverified code calls verified method `{subject}` directly, bypassing its `Spec.Requires` preconditions.",
-                "Compile-time `Spec.Requires` contracts are only proved at verified call sites; unverified callers can violate them at run time unless marshaled at a boundary port.",
+                $"Unverified code calls `{subject}` directly, bypassing its `Spec.Requires` preconditions.",
+                "Compile-time `Spec.Requires` contracts are only proved at verified call sites; unverified callers can violate them at run time unless marshaled at a boundary port. This holds for a `[PureAxiom]` or generated member too (such as `ReadUnchecked`, whose bounds check is its precondition).",
                 "Expose this entry point with `[InboundPort]` and call the generated `*Port` wrapper, or invoke it from a `[Verifiable]` caller that satisfies its preconditions."),
+            "VER008_EntryFacts" => (
+                $"Unverified code passes values into verified `{subject}`, which assumes on entry that {secondary}, and nothing here guarantees it.",
+                "The proof of a `[Verifiable]` member assumes the facts of the cage entry contract about every value that comes in: non-null references, declared enum members, non-default `[NonDefault]` arrays, and the rules of the parts of a value whose type is not built only by checked code. Verified callers prove them; unverified callers can break them at run time.",
+                "Call it from `[Verifiable]` code, route the input through an `[InboundPort]` and its generated `*Port`, or pass a value that cannot break the fact (`new ...`, a literal, a declared enum member, or a non-null result of a verified member)."),
+            "VER008_Delegate" => (
+                $"Unverified code makes a delegate from verified `{subject}`, which {secondary}.",
+                "Whoever calls the delegate can pass any values, and nothing checks them against what the member assumes on entry.",
+                "Make the delegate in `[Verifiable]` code, or call the member through an `[InboundPort]` and its generated `*Port`."),
+            "VER008_DefaultValue" => (
+                $"Unverified code makes {secondary} of type `{subject}`, and a `default` `{subject}` may break the rules verified code assumes of every `{subject}`.",
+                "Verified code assumes every value of this type keeps its rules (`IsValid`, `[Invariant]`, declared enum members, non-null parts). A `default` value never went through the checks that make one.",
+                $"Make each `{subject}` with its constructor, `TryFrom`/`*Gate.TryMarshal(...)` or a `[Verifiable]` factory, and give arrays an initializer."),
+            "VER008_DefaultStorage" => (
+                $"`{subject}`, of type `{secondary}`, can be read before anything sets it, so it holds a `default` `{secondary}`.",
+                $"Verified code assumes every `{secondary}` keeps its rules, and a `default` one never went through the checks that make one.",
+                "Give it an initializer, make it `required`, or set it in every constructor."),
             "VER008_InvariantBypass" => (
                 $"Unverified code directly constructs or mutates `{subject}`, which declares `[Invariant]` rules.",
                 "Records with `[Invariant]` attributes rely on verified construction or `[InboundPort]` gates; constructing or modifying them in unverified code does not enforce their invariants.",

@@ -27,7 +27,7 @@ Set these in the project file, in `Directory.Build.props`, or on the command lin
 | `VerifiableNonDefaultImmutableArrays` | off | `true`: assume `ImmutableArray<T>` values are never `default`, and check that none is passed or returned. See [`[NonDefault]`](../guides/domain-types.md). |
 | `VerifiableRequireOneAnswer` | off | `true`: run the [one-answer check](../guides/spec-traceability.md#the-one-answer-check) in the build (`VER410`, `VER411`). |
 | `VerifiableMaxSpecClauses` | `3` | How many top-level `&&` clauses a contract may have before `VER301`. |
-| `VerifiableEnforceInboundBoundary` | off | `true`: report `VER008` when the shell bypasses a generated port or gate. See [Boundaries](../guides/inbound-ports.md#enforce-the-boundary-ver008). |
+| `VerifiableEnforceInboundBoundary` | off | `true`: report `VER008` when unproved code may break the facts a proved member assumes at entry, for example by bypassing a generated port or gate. See [Boundaries](../guides/inbound-ports.md#enforce-the-boundary-ver008). |
 | `VerifiableRuntimeBoundaryChecks` | off | `true`: keep `Spec.Requires` and `Spec.RequiresWhen` in the compiled code as run-time checks (the build defines `VERIFIABLE_RUNTIME_CHECKS`). See [Runtime boundary checks](../guides/inbound-ports.md#runtime-boundary-checks). |
 
 ### Opt-outs (each weakens the build's guarantee)
