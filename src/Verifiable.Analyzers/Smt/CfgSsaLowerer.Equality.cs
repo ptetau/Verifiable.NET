@@ -551,7 +551,9 @@ internal sealed partial class CfgSsaLowerer
 
     private TupleNode TupleOperands(IOperation operand, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
     {
-        while (operand is IConversionOperation { IsImplicit: true } conv && conv.Operand.Type is { IsTupleType: true })
+        // A conversion that only widens or renames elements compares the same; one that runs an element's operator
+        // (`a == a` with `(W, int) a`, which compares W's conversions to int) is lowered with it (#349).
+        while (operand is IConversionOperation { IsImplicit: true } conv && conv.Operand.Type is { IsTupleType: true } && !RunsElementConversion(conv))
         {
             operand = conv.Operand;
         }

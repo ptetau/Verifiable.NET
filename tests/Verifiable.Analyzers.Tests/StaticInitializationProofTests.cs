@@ -71,6 +71,18 @@ public class StaticInitializationProofTests
         AssertRefutedAtTheUse(diags);
     }
 
+    // IsMatch on a static Regex reads its pattern from the declaration, not by lowering the read (review of #352).
+    [Fact]
+    public async Task ThrowingStaticInitializer_BeforeARegexOfItsType_IsRefused()
+    {
+        var diags = await Analyze(
+            "public static readonly int Z = 0; public static readonly int K = 10 / Z; public static readonly System.Text.RegularExpressions.Regex Re = new(\"^a\\\\z\");",
+            "return Holder.Re.IsMatch(\"a\") ? 1 : 1;");
+        Assert.True(diags.Any(d => IsError(d) && d.Location.GetLineSpan().StartLinePosition.Line >= 9 &&
+                                   d.GetMessage(CultureInfo.InvariantCulture).Contains("static initialization of 'Holder'", StringComparison.Ordinal)),
+            Show(diags));
+    }
+
     [Fact]
     public async Task StaticInitializerThatCannotFail_Proves()
     {

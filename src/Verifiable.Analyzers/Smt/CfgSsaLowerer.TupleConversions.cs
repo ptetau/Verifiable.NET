@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Operations;
@@ -19,6 +20,13 @@ internal sealed partial class CfgSsaLowerer
     {
         public Location Location => Syntax.GetLocation();
     }
+
+    /// <summary>
+    /// True when <paramref name="conv"/> converts a tuple whose elements go through a user-defined conversion that the
+    /// operation does not name (#349). Such a conversion is lowered, never stepped over: the element's operator runs.
+    /// </summary>
+    private bool RunsElementConversion(IConversionOperation conv) =>
+        !conv.Conversion.IsUserDefined && ExecutedCalls.ElementConversions(_compilation, conv.Operand.Type, conv.Type).Any();
 
     /// <summary>
     /// A conversion of a tuple, or of a <c>Nullable</c> of one, that converts its elements (#349): <c>(W, int) u = pair</c>,

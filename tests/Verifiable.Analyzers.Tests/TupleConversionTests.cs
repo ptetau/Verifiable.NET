@@ -39,6 +39,17 @@ public class TupleConversionTests
             }
         }
         [Verifiable]
+        public readonly struct Q
+        {
+            public Q(int v) { V = v; }
+            public int V { get; }
+            public static implicit operator int(Q q)
+            {
+                Spec.Requires(q.V > 0, "positive");
+                return q.V;
+            }
+        }
+        [Verifiable]
         public static class Demo
         {
 
@@ -116,6 +127,15 @@ public class TupleConversionTests
                 }
             """));
     }
+
+    // A tuple comparison compares Q's elements as ints, converting each with Q's operator (review of #352).
+    [Theory]
+    [InlineData("(Q, int) a = (new Q(x), 1); var e = a == a;")]
+    [InlineData("(Q, int) a = (new Q(x), 1); var e = a != (0, 1);")]
+    [InlineData("(Q, int) a = (new Q(x), 1); var e = (0, 1) == a;")]
+    [InlineData("(int, (Q, int)) a = (1, (new Q(x), 1)); var e = a == (1, (0, 1));")]
+    public async Task VerifiedOperatorOfAnElementInAComparison_ChecksItsPrecondition(string statements) =>
+        await VerifiedOperatorOfAnElement_ChecksItsPrecondition(statements);
 
     [Fact]
     public async Task VerifiedOperatorOfAnElement_GivesItsResult()

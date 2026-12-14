@@ -590,7 +590,7 @@ internal sealed partial class CfgSsaLowerer
         return statements.TrueForAll(statement => statement is Microsoft.CodeAnalysis.Operations.IExpressionStatementOperation
         {
             Operation: Microsoft.CodeAnalysis.Operations.ISimpleAssignmentOperation { IsRef: false } store,
-        } && IsOwnStoredMember(store.Target, type) && IsStoredValue(store.Value, ctor));
+        } && IsOwnStoredMember(store.Target, type) && IsStoredValue(compilation, store.Value, ctor));
     }
 
     /// <summary>The one declaration of instance constructor <paramref name="ctor"/>, or null for any other member or more than one.</summary>
@@ -610,12 +610,15 @@ internal sealed partial class CfgSsaLowerer
         _ => false,
     };
 
-    private static bool IsStoredValue(Microsoft.CodeAnalysis.IOperation value, IMethodSymbol ctor) => value switch
+    // A tuple conversion is built in, but may convert an element with a user-defined operator (#349).
+    private static bool IsStoredValue(Compilation compilation, Microsoft.CodeAnalysis.IOperation value, IMethodSymbol ctor) => value switch
     {
         Microsoft.CodeAnalysis.Operations.IParameterReferenceOperation parameter => SymbolEqualityComparer.Default.Equals(parameter.Parameter.ContainingSymbol, ctor),
         Microsoft.CodeAnalysis.Operations.ILiteralOperation or Microsoft.CodeAnalysis.Operations.IDefaultValueOperation => true,
         Microsoft.CodeAnalysis.Operations.IConversionOperation { IsImplicit: true, OperatorMethod: null } conversion =>
-            conversion.Conversion is { IsImplicit: true, IsUserDefined: false } && IsStoredValue(conversion.Operand, ctor),
+            conversion.Conversion is { IsImplicit: true, IsUserDefined: false } &&
+            !ExecutedCalls.ElementConversions(compilation, conversion.Operand.Type, conversion.Type).Any() &&
+            IsStoredValue(compilation, conversion.Operand, ctor),
         _ => false,
     };
 

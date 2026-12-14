@@ -3788,8 +3788,6 @@ internal sealed partial class CfgSsaLowerer
             {
                 return new SmtTypedTerm(_types.GetDefaultTerm(field.Type), field.Type);
             }
-            // Reading it runs the type's static constructor first (#250).
-            RequireCheckedStaticInitialization(field.ContainingType);
             return LowerOpaqueStaticField(field, fieldRef.Syntax.GetLocation(), emitObligations);
         }
 
@@ -6944,8 +6942,15 @@ internal sealed partial class CfgSsaLowerer
         options = RegexModel.OptNone;
         error = null;
 
+        // A conversion the language makes keeps the object; a user-defined one runs code that may return another (#350 review).
         var cur = instance;
-        while (cur is IConversionOperation c) cur = c.Operand;
+        while (cur is IConversionOperation { Conversion.IsUserDefined: false } c) cur = c.Operand;
+
+        if (RegexSourceReason(cur) is { } sourceReason)
+        {
+            error = sourceReason;
+            return false;
+        }
 
         if (cur is IInvocationOperation factoryInv &&
             VerifiableSymbolHelpers.TryGetGeneratedRegexAttribute(factoryInv.TargetMethod, out pattern, out options))
@@ -6997,6 +7002,31 @@ internal sealed partial class CfgSsaLowerer
 
         error = "Instance Regex.IsMatch requires a [GeneratedRegex] method/property or a static readonly Regex field initialized with a constant pattern.";
         return false;
+    }
+
+    /// <summary>
+    /// Why the Regex that <paramref name="source"/> reads cannot be taken from its declaration, or null when it can. The
+    /// receiver is not lowered, so what reading it runs is required here: a static member runs the static
+    /// initialization of its type first, which must be checked like any other read of it (#350); an instance member is
+    /// read only through <see langword="this"/>, which is never null.
+    /// </summary>
+    private string? RegexSourceReason(IOperation source)
+    {
+        var (member, receiver) = source switch
+        {
+            IInvocationOperation invocation => ((ISymbol?)invocation.TargetMethod, invocation.Instance),
+            IMemberReferenceOperation reference => (reference.Member, reference.Instance),
+            _ => (null, null),
+        };
+        if (member is { IsStatic: true })
+        {
+            RequireCheckedStaticInitialization(member.ContainingType);
+            return null;
+        }
+
+        return receiver is null or IInstanceReferenceOperation
+            ? null
+            : $"The Regex of '{source.Syntax}' is read through '{receiver.Syntax}', which is not checked here; make the member static or read it on 'this'.";
     }
 
     /// <summary>
