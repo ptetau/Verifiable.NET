@@ -1350,10 +1350,7 @@ internal static class Z3SolverRunner
                     return Stalled(hash, hardWaitMs);
                 }
                 totalRlimit += stepCount;
-                if (modelRejected)
-                {
-                    unknownReason = ModelRejectedReason;
-                }
+                unknownReason = ReasonUndecided(modelRejected, unknownReason);
             }
 
             // Asks again, on a fresh script, with another strategy. A definite answer replaces the undecided one; another
@@ -1374,7 +1371,7 @@ internal static class Z3SolverRunner
                 {
                     if (!TryReadDiagnostics(retryStatus == SmtStatus.Unknown, out var retryReason, out var retrySteps, out _)) return false;
                     totalRlimit += retrySteps;
-                    unknownReason ??= retryRejected ? ModelRejectedReason : retryReason;
+                    unknownReason ??= ReasonUndecided(retryRejected, retryReason);
                 }
 
                 if (retryStatus is SmtStatus.Sat or SmtStatus.Unsat)
@@ -1701,6 +1698,10 @@ internal static class Z3SolverRunner
         {
             return Array.Exists(output.Split('\n'), line => string.Equals(line.Trim(), MemoryOutLine, StringComparison.OrdinalIgnoreCase));
         }
+
+        /// <summary>Why a check is undecided: Z3's own reason, unless the answer was one Z3 flagged (#326).</summary>
+        private static string? ReasonUndecided(bool modelRejected, string? reported) =>
+            modelRejected ? ModelRejectedReason : reported;
 
         private static SmtStatus ParseStatus(string output, out string? error, out bool modelRejected)
         {
