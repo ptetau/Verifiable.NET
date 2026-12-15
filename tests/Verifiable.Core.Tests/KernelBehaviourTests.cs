@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using GalaxyCheck;
@@ -120,6 +121,49 @@ public class KernelBehaviourTests
     {
         var lines = ImmutableArray.Create("(error \"line 4 column 10: unknown constant y\")", "unsat");
         Assert.Equal(SmtStatus.Error, ProofKernel.ReadCheckSatAnswer(lines));
+    }
+
+    [Fact]
+    public void ReportsError_IsExactlySomeErrorLine()
+    {
+        // Every reply of up to three lines drawn from the samples.
+        var replies = new List<ImmutableArray<string>> { ImmutableArray<string>.Empty };
+        for (var start = 0; replies[start].Length < 3; start++)
+        {
+            foreach (var line in OutputLineSamples)
+            {
+                replies.Add(replies[start].Add(line));
+            }
+        }
+
+        foreach (var lines in replies)
+        {
+            var expected = lines.Any(l => l.StartsWith("(error", StringComparison.Ordinal));
+            Assert.Equal(expected, ModelValidationKernel.ReportsError(lines));
+        }
+    }
+
+    [Fact]
+    public void Confirm_ADefiniteAnswerWithAnError_IsUndecided()
+    {
+        foreach (var answer in new[] { SmtStatus.Unsat, SmtStatus.Sat, SmtStatus.Unknown, SmtStatus.SolverUnavailable, SmtStatus.Error })
+        {
+            var definite = answer is SmtStatus.Sat or SmtStatus.Unsat;
+
+            Assert.Equal(answer, ModelValidationKernel.Confirm(answer, replyReportsError: false));
+            Assert.Equal(definite ? SmtStatus.Unknown : answer, ModelValidationKernel.Confirm(answer, replyReportsError: true));
+        }
+    }
+
+    [Fact]
+    public void ASatWhoseModelZ3FoundInvalid_IsNotActedOn()
+    {
+        // What Z3 5.3.3 prints for the query in #326 with model validation on.
+        var lines = ImmutableArray.Create("sat", "(error \"line 5 column 10: an invalid model was generated\")");
+        var read = ProofKernel.ReadCheckSatAnswer(lines);
+
+        Assert.Equal(SmtStatus.Sat, read);
+        Assert.Equal(SmtStatus.Unknown, ModelValidationKernel.Confirm(read, ModelValidationKernel.ReportsError(lines)));
     }
 
     [Fact]
