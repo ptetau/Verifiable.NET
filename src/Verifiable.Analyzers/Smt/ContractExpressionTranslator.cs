@@ -205,7 +205,7 @@ internal sealed partial class ContractExpressionTranslator
                 if (memberName == "TotalMicroseconds")
                     return new SmtTypedTerm(TicksOver(receiver.Term, CalendarArithmetic.TicksPerMicrosecond), doubleType);
                 if (memberName == "TotalNanoseconds")
-                    return new SmtTypedTerm($"(fp.mul {SmtFloat.Rne} ({SmtFloat.ToFp(SmtFloat.Double)} {SmtFloat.Rne} (to_real {receiver.Term})) {SmtFloat.Literal(100.0)})", doubleType);
+                    return new SmtTypedTerm($"(fp.mul {SmtFloat.Rne} {LongToFloat(receiver.Term, SmtFloat.Double)} {SmtFloat.Literal(100.0)})", doubleType);
                 break;
         }
 
@@ -327,7 +327,14 @@ internal sealed partial class ContractExpressionTranslator
 
     /// <summary><c>TimeSpan.TotalDays</c> and the like: <c>(double)ticks / TicksPerUnit</c>, each step rounded.</summary>
     private static string TicksOver(string ticks, long ticksPerUnit) =>
-        $"(fp.div {SmtFloat.Rne} ({SmtFloat.ToFp(SmtFloat.Double)} {SmtFloat.Rne} (to_real {ticks})) {SmtFloat.Literal((double)ticksPerUnit)})";
+        $"(fp.div {SmtFloat.Rne} {LongToFloat(ticks, SmtFloat.Double)} {SmtFloat.Literal((double)ticksPerUnit)})";
+
+    /// <summary>
+    /// A long-sized Int rounded to nearest in a floating-point sort, through its 64-bit vector and not through Reals:
+    /// Z3 5.3.3 can answer <c>sat</c> wrongly on <c>(to_fp (to_real i))</c> (#326).
+    /// </summary>
+    private static string LongToFloat(string intTerm, string dstSort, bool unsigned = false) =>
+        $"({(unsigned ? SmtFloat.ToFp(dstSort).Replace("to_fp", "to_fp_unsigned") : SmtFloat.ToFp(dstSort))} {SmtFloat.Rne} ((_ int2bv 64) {intTerm}))";
 
     /// <summary><c>TimeSpan.TotalMilliseconds</c>: as <see cref="TicksOver"/>, clamped to +-922337203685477 (long.MaxValue / 10000).</summary>
     private static string TotalMilliseconds(string ticks)
@@ -742,6 +749,14 @@ internal sealed partial class ContractExpressionTranslator
     }
 
     /// <summary>
+    /// Whether every value of the integer type fits in 64 bits, so it can go to a float through its bits.
+    /// <c>Char</c> to <c>UInt64</c> are consecutive <see cref="SpecialType"/> values.
+    /// </summary>
+    private static bool FitsSixtyFourBits(ITypeSymbol type) =>
+        type.SpecialType is >= SpecialType.System_Char and <= SpecialType.System_UInt64
+            or SpecialType.System_IntPtr or SpecialType.System_UIntPtr;
+
+    /// <summary>
     /// A conversion to or from <c>double</c>/<c>float</c> that needs no check: from an integer (rounded to nearest, so
     /// exact for an int to double, rounded for a long past 2^53 or an int to float past 2^24) and between the two
     /// (float to double is exact, double to float rounds). Conversions that throw or have a value only within bounds
@@ -753,6 +768,8 @@ internal sealed partial class ContractExpressionTranslator
         {
             if (SmtFloat.IsFloatSort(srcSort))
                 return $"({SmtFloat.ToFp(dstSort)} {SmtFloat.Rne} {term})";
+            if (srcSort == "Int" && FitsSixtyFourBits(srcType))
+                return LongToFloat(term, dstSort, unsigned: srcType.SpecialType is SpecialType.System_UInt64 or SpecialType.System_UIntPtr);
             if (srcSort == "Int")
                 return $"({SmtFloat.ToFp(dstSort)} {SmtFloat.Rne} (to_real {term}))";
             if (IsBitVecSort(srcSort))

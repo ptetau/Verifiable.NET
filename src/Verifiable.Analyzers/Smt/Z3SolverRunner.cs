@@ -96,6 +96,9 @@ internal static class Z3SolverRunner
     /// <summary>Text Z3 prints when a process passes its <c>-memory</c> cap; the process exits right after.</summary>
     private const string MemoryOutLine = "(error \"out of memory\")";
 
+    /// <summary>The reason given when Z3 flagged its own answer (#326): the answer is not acted on.</summary>
+    internal const string ModelRejectedReason = "Z3 gave an answer that failed its own model check";
+
     /// <summary>The <c>:reason-unknown</c> Z3 gives when a tactic stops on its memory limit.</summary>
     private const string MemoryOutReason = "memout";
 
@@ -525,6 +528,9 @@ internal static class Z3SolverRunner
         {
             budget += ";memory=" + memoryMb.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
+
+        // Answers cached before Z3 was asked to check its models (#326) must not be read back as checked ones.
+        budget += ";model_validate";
 
         return SolverPlumbingKernel.CacheKeyMaterial(
             solverIdentity,
@@ -1286,6 +1292,7 @@ internal static class Z3SolverRunner
                 _stdin.WriteLine($"(set-option :rlimit {appliedRlimit.ToString(System.Globalization.CultureInfo.InvariantCulture)})");
                 _stdin.WriteLine($"(set-option :timeout {(scriptTimeoutMs > 0 ? scriptTimeoutMs : timeoutMs).ToString(System.Globalization.CultureInfo.InvariantCulture)})");
                 _stdin.WriteLine("(set-option :model true)");
+                _stdin.WriteLine(ModelValidationKernel.ValidateModelOption);
                 if (produceUnsatCore)
                 {
                     _stdin.WriteLine("(set-option :produce-unsat-cores true)");
@@ -1331,7 +1338,7 @@ internal static class Z3SolverRunner
                 return Stalled(hash, hardWaitMs);
             }
 
-            var status = ParseStatus(checkOutput, out var errorLine);
+            var status = ParseStatus(checkOutput, out var errorLine, out var modelRejected);
             string? unknownReason = null;
             long totalRlimit = 0;
 
@@ -1343,6 +1350,7 @@ internal static class Z3SolverRunner
                     return Stalled(hash, hardWaitMs);
                 }
                 totalRlimit += stepCount;
+                unknownReason = ReasonUndecided(modelRejected, unknownReason);
             }
 
             // Asks again, on a fresh script, with another strategy. A definite answer replaces the undecided one; another
@@ -1358,12 +1366,12 @@ internal static class Z3SolverRunner
                 var retryOutput = ReadUntilSentinel(doneSentinel, hardWaitMs, out var retryTimedOut, cancellationToken);
                 if (retryTimedOut) return false;
 
-                var retryStatus = ParseStatus(retryOutput, out var retryError);
+                var retryStatus = ParseStatus(retryOutput, out var retryError, out var retryRejected);
                 if (collectStats || retryStatus == SmtStatus.Unknown)
                 {
                     if (!TryReadDiagnostics(retryStatus == SmtStatus.Unknown, out var retryReason, out var retrySteps, out _)) return false;
                     totalRlimit += retrySteps;
-                    unknownReason ??= retryReason;
+                    unknownReason ??= ReasonUndecided(retryRejected, retryReason);
                 }
 
                 if (retryStatus is SmtStatus.Sat or SmtStatus.Unsat)
@@ -1691,11 +1699,18 @@ internal static class Z3SolverRunner
             return Array.Exists(output.Split('\n'), line => string.Equals(line.Trim(), MemoryOutLine, StringComparison.OrdinalIgnoreCase));
         }
 
-        private static SmtStatus ParseStatus(string output, out string? error)
+        /// <summary>Why a check is undecided: Z3's own reason, unless the answer was one Z3 flagged (#326).</summary>
+        private static string? ReasonUndecided(bool modelRejected, string? reported) =>
+            modelRejected ? ModelRejectedReason : reported;
+
+        private static SmtStatus ParseStatus(string output, out string? error, out bool modelRejected)
         {
-            // Utility: split Z3's output into trimmed lines. Core: decide which line is the answer.
+            // Utility: split Z3's output into trimmed lines. Core: decide which line is the answer, and whether an
+            // answer that Z3 reported an error with (a model that failed its own check, #326) may be acted on.
             var lines = ImmutableArrayOfTrimmedLines(output);
-            var status = ProofKernel.ReadCheckSatAnswer(lines);
+            var read = ProofKernel.ReadCheckSatAnswer(lines);
+            var status = ModelValidationKernel.Confirm(read, ModelValidationKernel.ReportsError(lines));
+            modelRejected = status != read;
 
             error = null;
             if (status == SmtStatus.Error)
