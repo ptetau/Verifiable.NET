@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>[PLAN] Verifiable.NET — Production blockers and fixes</title>
+  <script type="module">
+    try {
+      const { default: mermaid } = await import('https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs');
+      mermaid.initialize({ startOnLoad: false, theme: 'neutral', securityLevel: 'loose' });
+      await mermaid.run();
+    } catch (err) {
+      document.documentElement.classList.add('mermaid-offline');
+    }
+  </script>
+  <script>
+    function toggleTraceIds() {
+      const root = document.documentElement;
+      const active = root.classList.toggle('show-trace');
+      const btn = document.getElementById('trace-toggle');
+      if (btn) btn.textContent = active ? 'Trace IDs: ON' : 'Trace IDs: OFF';
+    }
+    function copyTraceId(el, id) {
+      const done = () => { const orig = el.dataset.id || id; el.textContent = 'Copied!'; setTimeout(() => { el.textContent = orig; }, 900); };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(id).then(done).catch(() => fallbackCopy(id, done));
+      } else { fallbackCopy(id, done); }
+    }
+    function fallbackCopy(text, cb) {
+      const ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch (e) {} document.body.removeChild(ta); cb();
+    }
+    document.addEventListener('keydown', (e) => {
+      if (e.key.toLowerCase() === 'i' && !e.ctrlKey && !e.metaKey && !e.altKey && !['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) toggleTraceIds();
+    });
+  </script>
+  <style>
+    :root {
+      --bg: #0f1117; --surface: #171a23; --surface-2: #1f2430;
+      --border: #2c3344; --text: #e6e9ef; --muted: #9aa4b8;
+      --accent: #5b9cf6; --ok: #3fb950; --warn: #d29922; --bad: #f85149;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 24px; background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.5; }
+    .container { max-width: 1180px; margin: 0 auto; display: grid; gap: 18px; }
+    .header, section { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 18px 22px; }
+    .top-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; flex-wrap: wrap; }
+    .meta { display: flex; flex-wrap: wrap; gap: 8px; font-size: 12px; font-family: var(--mono); align-items: center; }
+    .badge { padding: 3px 8px; border-radius: 5px; background: var(--surface-2); border: 1px solid var(--border); color: var(--muted); }
+    .badge.mode { color: var(--accent); border-color: var(--accent); font-weight: 700; }
+    .trace-btn { padding: 4px 10px; border-radius: 6px; background: var(--surface-2); border: 1px solid var(--border); color: var(--muted); font-family: var(--mono); font-size: 11px; cursor: pointer; }
+    .trace-btn:hover { border-color: var(--accent); color: var(--text); }
+    html.show-trace .trace-btn { background: rgba(91,156,246,0.16); border-color: var(--accent); color: var(--accent); font-weight: 700; }
+    .trace-id { display: none; align-items: center; padding: 2px 7px; border-radius: 4px; background: rgba(91,156,246,0.16); border: 1px solid rgba(91,156,246,0.45); color: var(--accent); font-family: var(--mono); font-size: 11px; font-weight: 700; cursor: pointer; }
+    html.show-trace .trace-id { display: inline-flex; }
+    .sec-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+    h1 { margin: 0 0 12px; font-size: 20px; }
+    h2 { margin: 0; font-size: 14px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+    h3 { margin: 18px 0 8px; font-size: 15px; display: flex; gap: 10px; align-items: center; }
+    p.lede { margin: 0 0 12px; color: var(--muted); font-size: 14px; }
+    .action-box { background: rgba(91,156,246,0.1); border-left: 4px solid var(--accent); padding: 12px 14px; border-radius: 6px; }
+    .action-box strong { color: var(--accent); display: block; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 4px; }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-top: 14px; }
+    .kpi { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+    .kpi b { display: block; font-size: 22px; }
+    .kpi span { color: var(--muted); font-size: 12px; }
+    .mermaid { white-space: pre; }
+    .diagram-wrap { background: #ffffff; color: #111827; border-radius: 8px; padding: 16px; overflow-x: auto; margin-bottom: 12px; }
+    html.mermaid-offline .diagram-wrap { background: var(--surface-2); color: var(--text); font-family: var(--mono); white-space: pre; font-size: 13px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: var(--muted); font-size: 11.5px; text-transform: uppercase; }
+    td.id { font-family: var(--mono); white-space: nowrap; color: var(--muted); }
+    code { font-family: var(--mono); font-size: 12.5px; background: var(--surface-2); padding: 1px 4px; border-radius: 3px; }
+    .pill { display: inline-block; padding: 2px 7px; border-radius: 4px; font-size: 11px; font-family: var(--mono); font-weight: 600; white-space: nowrap; }
+    .pill.ok { background: rgba(63,185,80,.15); color: var(--ok); }
+    .pill.warn { background: rgba(210,153,34,.15); color: var(--warn); }
+    .pill.bad { background: rgba(248,81,73,.15); color: var(--bad); }
+    .pill.rec { background: rgba(91,156,246,.2); color: var(--accent); }
+    .pill.mute { background: var(--surface-2); color: var(--muted); }
+    .opt-grid { display: grid; gap: 10px; }
+    .opt-card { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; display: grid; grid-template-columns: 32px 1fr auto; gap: 12px; align-items: start; }
+    .opt-card.recommended { border-color: var(--accent); }
+    .opt-key { width: 28px; height: 28px; border-radius: 6px; background: var(--surface); border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; font-family: var(--mono); font-weight: 700; color: var(--accent); }
+    .opt-card p { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
+    pre { background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 12px; overflow-x: auto; font-family: var(--mono); font-size: 13px; margin: 8px 0 0; }
+    .note { color: var(--muted); font-size: 12.5px; margin-top: 8px; }
+    @media print {
+      body { background: #fff; color: #111827; padding: 0; }
+      .header, section { background: #fff; border: 1px solid #d1d5db; break-inside: avoid; }
+      .badge, .opt-card, pre, .kpi, code { background: #f3f4f6; color: #111827; border-color: #d1d5db; }
+      .trace-btn { display: none; }
+      th, td { border-color: #d1d5db; }
+    }
+  </style>
+</head>
+<body>
+<div class="container">
+
+  <!-- H01 -->
+  <div class="header">
+    <div class="top-row">
+      <div class="meta">
+        <button type="button" class="trace-id" data-id="H01" onclick="copyTraceId(this,'H01')">H01</button>
+        <span class="badge mode">PLAN</span>
+        <span class="badge">ptetau/Verifiable.NET</span>
+        <span class="badge">main @ 538aa02 (v0.5.0)</span>
+        <span class="badge">2026-12-07</span>
+      </div>
+      <button type="button" id="trace-toggle" class="trace-btn" onclick="toggleTraceIds()">Trace IDs: OFF</button>
+    </div>
+    <h1>Verifiable.NET: what blocks production use, and the fixes in order</h1>
+    <p class="lede">I combined the 4 known open issues with a search of three areas: false proofs, packaging and release, and day-to-day running. The search found 32 more problems, and 29 of them are not tracked by any issue. "Unconfirmed" means the problem was found by reading the code and not reproduced.</p>
+    <div class="action-box">
+      <strong>Decision needed</strong>
+      Pick the release path in <b>O01</b> (A, B or C). Also say whether I should log the untracked findings as GitHub issues, one per item, with the phase labels below.
+    </div>
+    <div class="kpis">
+      <div class="kpi"><b style="color:var(--bad)">10</b><span>ways to get a false or silent "proved" (P0)</span></div>
+      <div class="kpi"><b style="color:var(--bad)">5</b><span>legal and packaging blockers (P2)</span></div>
+      <div class="kpi"><b style="color:var(--warn)">12</b><span>day-to-day running problems (P1)</span></div>
+      <div class="kpi"><b>0</b><span>packages on nuget.org (the README says they are)</span></div>
+      <div class="kpi"><b style="color:var(--ok)">207/207</b><span>kernel mutants killed by tests (sound core)</span></div>
+    </div>
+  </div>
+
+  <!-- D01 -->
+  <section>
+    <div class="sec-head"><h2>1. Where the blockers sit</h2>
+      <button type="button" class="trace-id" data-id="D01" onclick="copyTraceId(this,'D01')">D01</button></div>
+    <div class="diagram-wrap"><div class="mermaid">
+flowchart LR
+  subgraph HOST["Build host: dotnet build, compiler server, IDE"]
+    SRC["User C# + contracts"]
+    CFG["Settings: .editorconfig, MSBuild props, env vars"]
+    AN["Analyzer: lowering and inlining"]
+    KER["Proof kernel (proved, 207/207)"]
+    RUN["Z3 runner: process pool"]
+    MC["Memory cache"]
+    DC["Disk cache (HMAC)"]
+  end
+  Z3["z3 binary"]
+  LIB["Referenced library + exported metadata"]
+  PKG["NuGet packages"]
+  REL["Release workflow"]
+  FEED["nuget.org"]
+
+  SRC --> AN
+  CFG -->|"P0: per-file flags, cache-only mode"| AN
+  LIB -->|"P0: #250, #268, closed enums, default arrays"| AN
+  AN -->|"P1: no size budget, can OOM"| KER
+  KER --> RUN
+  RUN -->|"P1: no memory cap #283, stderr dropped"| Z3
+  RUN --> MC
+  RUN --> DC
+  MC -.->|"P1: never evicted"| MC
+  Z3 -.->|"P0/P1: path not pinned, glibc 2.38+"| PKG
+  PKG -->|"P2: no LICENSE, no Z3 notice, 77-107 MB"| REL
+  REL -->|"P3: --skip-duplicate hides failure"| FEED
+
+  classDef bad fill:#fde2e1,stroke:#c0392b,color:#111;
+  classDef warn fill:#fdf1d6,stroke:#b7791f,color:#111;
+  classDef ok fill:#dff3e4,stroke:#2f855a,color:#111;
+  class AN,LIB,CFG bad;
+  class RUN,MC,DC,Z3 warn;
+  class PKG,REL,FEED bad;
+  class KER ok;
+    </div></div>
+
+    <div class="sec-head"><h2>Order of work</h2>
+      <button type="button" class="trace-id" data-id="D02" onclick="copyTraceId(this,'D02')">D02</button></div>
+    <div class="diagram-wrap"><div class="mermaid">
+flowchart LR
+  P0["P0 Soundness: no false or silent proofs"] --> G0{"Adversarial re-review clean?"}
+  G0 -->|"yes"| P1["P1 Operability: bounded memory, clear failures, IDE default"]
+  G0 -->|"no"| P0
+  P0 -.->|"in parallel"| P2["P2 Legal and packaging: LICENSE, notices, checksums, split"]
+  P1 --> P3["P3 Release: honest publish, smoke matrix, compat page"]
+  P2 --> P3
+  P3 --> P4["P4 Pilot: one internal service for 4+ weeks"]
+  P4 --> G4{"No false proofs found, build time acceptable?"}
+  G4 -->|"yes"| V1["1.0"]
+  G4 -->|"no"| P0
+    </div></div>
+  </section>
+
+  <!-- Blocker register -->
+  <section>
+    <div class="sec-head"><h2>2. Blocker register and fixes</h2>
+      <button type="button" class="trace-id" data-id="C02" onclick="copyTraceId(this,'C02')">C02</button></div>
+    <p class="lede">The "Tracked" column names the issue or PR that already covers an item. "new" means no issue covers it yet.</p>
+
+    <h3>P0 Soundness: the build says "proved" when the code can fail <span class="pill bad">BLOCKS 1.0</span></h3>
+    <table>
+      <thead><tr><th>ID</th><th>Problem</th><th>Effect</th><th>Fix</th><th>Tracked</th></tr></thead>
+      <tbody>
+        <tr><td class="id">P0-1</td><td>A method the analyzer could not check, with no contracts, is still trusted by callers. Only a warning when it is public and no caller is found in the same compilation. Callers in other assemblies trust it.</td><td><span class="pill bad">FALSE PROOF</span></td><td>Land draft PR #254 (<code>CheckedBuild</code>, <code>RequireCheckedCode</code>): trust a library only if its metadata says it was checked.</td><td>#250 · PR #254 (draft, +5.4k)</td></tr>
+        <tr><td class="id">P0-2</td><td>A null passed for a non-nullable parameter is never checked at the call site, but the callee's proof assumes it is not null.</td><td><span class="pill bad">FALSE PROOF</span></td><td>Land draft PR #280: an obligation at the call for every argument that may be null.</td><td>#268 · PR #280 (draft, +4.0k)</td></tr>
+        <tr><td class="id">P0-3</td><td>Whether an <code>ImmutableArray</code> may be <code>default</code> is set per file (<code>.editorconfig</code>). A callee assumes "not default" while its caller, under a different setting, never proves it. The setting is not exported to other assemblies. Evidence: <code>VerifiableSmtAnalyzer.cs:166</code> and <code>CfgSsaLowerer.cs:4681, :5257</code>. Unconfirmed.</td><td><span class="pill bad">FALSE PROOF</span></td><td>Decide by the callee's declaration and export the flag in contract metadata, or allow only a <code>[NonDefault]</code> attribute.</td><td>new</td></tr>
+        <tr><td class="id">P0-4</td><td>A library built with <code>VerifiableClosedEnums</code> assumes enum arguments are declared members. A consumer built without it never checks, so <code>(Color)42</code> gets through (<code>CfgSsaLowerer.cs:6099</code>). Unconfirmed.</td><td><span class="pill bad">FALSE PROOF</span></td><td>Export closedness per enum in metadata, or require <code>[Verifiable]</code> on the enum.</td><td>new</td></tr>
+        <tr><td class="id">P0-5</td><td>Every <code>static readonly</code> field read is assumed set and not null, even inside static initialization. With <code>A = B; B = new(...)</code>, A is null at run time (<code>CfgSsaLowerer.Bcl.cs:902</code>). Unconfirmed.</td><td><span class="pill bad">FALSE PROOF</span></td><td>In static initializers, model fields declared later as <code>default</code>. Refuse forward reads and cycles between types.</td><td>new (same kind as #280)</td></tr>
+        <tr><td class="id">P0-6</td><td><code>ImmutableArray.Add</code>/<code>Insert</code> produce <code>count + 1</code> with no maximum-length check (<code>Bcl.Collections.cs:325</code>).</td><td><span class="pill warn">FALSE PROOF, rare</span></td><td>Add the same maximum-length obligation that strings got in #272. Check LINQ <code>Concat</code>/<code>Append</code> too.</td><td>new (follows #272)</td></tr>
+        <tr><td class="id">P0-7</td><td>A real build run with <code>DesignTimeBuild=true</code> and <code>VerifiableIdeLiveProving=cache-only</code> silently skips every cache miss, including when Z3 is missing. The build is green with nothing proved.</td><td><span class="pill bad">SILENT SKIP</span></td><td>Report the count of skipped obligations. The suppression audit should flag cache-only mode whenever the compiler writes an output assembly.</td><td>partly #254</td></tr>
+        <tr><td class="id">P0-8</td><td><code>NoWarn VER102;VER107</code>, <code>RunAnalyzers=false</code> or <code>RunAnalyzersDuringBuild=false</code> give a green build. Only <code>verifiable-query attest</code> detects it (trusted-core.md:110).</td><td><span class="pill bad">SILENT SKIP</span></td><td>A build-time marker that proofs ran, checked by a <code>buildTransitive</code> target that the analyzer cannot be switched off from. Document <code>attest</code> as the required CI step.</td><td>new (documented)</td></tr>
+        <tr><td class="id">P0-9</td><td>The Z3 binary is not authenticated. <code>VERIFIABLE_Z3_PATH</code>, <code>.tools/z3</code> up to 7 parent folders up, or PATH can run a fake solver that always says <code>unsat</code>. Different files in one compilation can use different binaries.</td><td><span class="pill bad">FALSE PROOF (hostile)</span></td><td>Use the packaged path first, check the pinned SHA-256 when the pool starts, resolve the path once per compilation, and warn on a custom path.</td><td>new</td></tr>
+        <tr><td class="id">P0-10</td><td>The contract lock ignores settings that change implicit preconditions: closed enums, default arrays, <code>CheckForOverflowUnderflow</code>. <code>VER106</code> (undecided vacuity check) is only a warning, so a self-contradicting trusted fact can pass.</td><td><span class="pill warn">WEAKENS SAFETY NET</span></td><td>Include these settings in <code>ContractFingerprint</code>. Make VER106 an error in <code>[Verifiable]</code> code.</td><td>new</td></tr>
+      </tbody>
+    </table>
+
+    <h3>P1 Operability: safe to run on every build and in the IDE <span class="pill bad">BLOCKS PILOT</span></h3>
+    <table>
+      <thead><tr><th>ID</th><th>Problem</th><th>Severity</th><th>Fix</th><th>Tracked</th></tr></thead>
+      <tbody>
+        <tr><td class="id">P1-1</td><td>Z3 has no memory cap. One long-string query can use all the machine's memory. With <code>min(cores,4)</code> workers per pool, and separate pools for the IDE, compiler server and CLI, it multiplies.</td><td><span class="pill bad">BLOCKER</span></td><td>Pass <code>memory_max_size</code> to Z3; a <code>VerifiableZ3MemoryMB</code> property (about 2 GB); report a hit as VER103; add <code>VerifiableZ3MaxWorkers</code>.</td><td>#283</td></tr>
+        <tr><td class="id">P1-2</td><td>The analyzer itself can run out of memory. Inlining is capped by depth 8 but not by size (trusted-core.md:79 says so). This kills the compiler server or the IDE.</td><td><span class="pill bad">BLOCKER</span></td><td>A formula-size budget that refuses with a VER101-style message.</td><td>new (documented)</td></tr>
+        <tr><td class="id">P1-3</td><td>A Z3 that cannot start (wrong glibc, not executable) gives one empty VER103 per obligation and starts a new process for each. stderr is dropped (<code>Z3SolverRunner.cs:1013</code>).</td><td><span class="pill bad">BLOCKER</span></td><td>Run <code>z3 -version</code> once per pool, keep the stderr tail, and report a single VER104-style error.</td><td>new</td></tr>
+        <tr><td class="id">P1-4</td><td>Settings are read from environment variables inside the long-lived compiler server or IDE (RS1035 is switched off), so builds can use stale values from whichever process started first. Unconfirmed.</td><td><span class="pill warn">MAJOR</span></td><td>Pass every setting through <code>CompilerVisibleProperty</code> only.</td><td>new</td></tr>
+        <tr><td class="id">P1-5</td><td>Proving runs in the IDE by default and restarts Z3 on every keystroke. In cache-only mode a miss shows nothing, so code that was never proved looks clean.</td><td><span class="pill warn">MAJOR</span></td><td>Default to cache-only and show an info diagnostic: "not yet proved; build to check".</td><td>new</td></tr>
+        <tr><td class="id">P1-6</td><td>Caches never shrink: the in-memory cache is static, and the disk cache is one flat folder that keeps every entry. Undecided answers are never cached, so a VER103 costs the full budget plus 2 retries on every build.</td><td><span class="pill warn">MAJOR</span></td><td>An LRU memory cache limited by size, a sharded disk cache with <code>cache prune</code>, and a cached "unknown at rlimit N" answer.</td><td>new</td></tr>
+        <tr><td class="id">P1-7</td><td>The script is written to Z3's stdin before stdout is read, and cancellation does not cover the write. If Z3 prints many errors, the build thread can hang. Unconfirmed.</td><td><span class="pill warn">MAJOR</span></td><td>Start the reader first, and write asynchronously with the cancellation token.</td><td>new</td></tr>
+        <tr><td class="id">P1-8</td><td>Crashes in re-lowering, query building or counterexample analysis surface only as AD0001, a warning, and the vacuity check is then skipped.</td><td><span class="pill warn">MAJOR</span></td><td>Wrap the whole action and report a VER error. Make AD0001 an error for Verifiable analyzers in the package props.</td><td>new</td></tr>
+        <tr><td class="id">P1-9</td><td>No proof profiling in <code>dotnet build</code>; only the CLI has <code>--stats --profile</code>. Teams cannot find slow proofs from a binlog.</td><td><span class="pill warn">MAJOR</span></td><td>A <code>VerifiableProfile</code> property that writes JSON with time and rlimit per obligation.</td><td>new</td></tr>
+        <tr><td class="id">P1-10</td><td>No disk cache on .NET Framework hosts (no ACL API), so builds there may re-prove everything every time. Whether Visual Studio's compiler host is affected is unconfirmed.</td><td><span class="pill warn">MAJOR</span></td><td>Fall back to <code>DirectorySecurity</code> on .NET Framework.</td><td>new</td></tr>
+        <tr><td class="id">P1-11</td><td>Cost grows faster than program size: chains of branches grow Z3 work with k≈1.9, and the 15M rlimit gives VER103 on long branchy methods.</td><td><span class="pill mute">MINOR</span></td><td>Split paths at merge points. The scaling gate (advisory) tracks it.</td><td>scaling gate</td></tr>
+        <tr><td class="id">P1-12</td><td>No stack-depth guard on recursive lowering, file-system checks repeated on every query, Z3 processes leaked after a Z3 upgrade, and one obligation can hold a worker for more than 80 s.</td><td><span class="pill mute">MINOR</span></td><td>Add <code>EnsureSufficientExecutionStack</code>, resolve per compilation, and dispose old pools.</td><td>new</td></tr>
+      </tbody>
+    </table>
+
+    <h3>P2 Legal and packaging <span class="pill bad">BLOCKS PUBLISHING</span></h3>
+    <table>
+      <thead><tr><th>ID</th><th>Problem</th><th>Severity</th><th>Fix</th><th>Tracked</th></tr></thead>
+      <tbody>
+        <tr><td class="id">P2-1</td><td>No LICENSE file in the repository or in <code>external/GalaxyCheck</code>, although the packages declare MIT. Confirmed with <code>git ls-files</code>.</td><td><span class="pill bad">BLOCKER</span></td><td>Add LICENSE at the root and pack it. Confirm GalaxyCheck's upstream licence.</td><td>new</td></tr>
+        <tr><td class="id">P2-2</td><td>The packaged Z3 has no MIT notice from Z3, and <code>prepare-z3-nupkg.sh</code> downloads it with no SHA-256 check (unlike <code>install-z3.sh</code>).</td><td><span class="pill bad">BLOCKER</span></td><td>Pin and verify SHA-256 values; add <code>THIRD-PARTY-NOTICES.txt</code>.</td><td>new</td></tr>
+        <tr><td class="id">P2-3</td><td>The Linux Z3 is the glibc 2.39 (x64) and 2.38 (arm64) build. That likely excludes Ubuntu 22.04, Debian 12 (the <code>sdk:8.0</code> image), RHEL 8/9 and Alpine. Confirmed in <code>prepare-z3-nupkg.sh:34</code>; the run failure is unconfirmed.</td><td><span class="pill bad">BLOCKER</span></td><td>Bundle an older-glibc or static build; add musl and win-x86 RIDs or document them as unsupported.</td><td>new</td></tr>
+        <tr><td class="id">P2-4</td><td><code>Verifiable.Testing</code> depends on <code>GalaxyCheck 1.0.0</code>, which no public feed has (nuget.org's newest is 0.8.0-preview.16).</td><td><span class="pill bad">BLOCKER</span></td><td>Bundle the fork, publish it under its own ID, or stop shipping Testing.</td><td>new</td></tr>
+        <tr><td class="id">P2-5</td><td>The <code>Verifiable.Z3</code> package can be packed with no Z3 inside (a 14 KB package was produced locally).</td><td><span class="pill bad">BLOCKER</span></td><td>Fail the pack unless all six binaries are present.</td><td>new</td></tr>
+        <tr><td class="id">P2-6</td><td>The runtime library is mixed with build tooling: <code>Verifiable.NET</code> puts <code>Contracts.dll</code> in <code>lib/</code> and pulls in 77 MB of Z3 for every consumer of a library that uses it. <code>Verifiable.Query</code> is 107 MB.</td><td><span class="pill warn">MAJOR</span></td><td>A separate <code>Verifiable.Contracts</code> runtime package; the rest as a development dependency; Z3 split per RID.</td><td>new</td></tr>
+        <tr><td class="id">P2-7</td><td>No SourceLink, symbols, <code>ContinuousIntegrationBuild</code>, SBOM or build provenance.</td><td><span class="pill warn">MAJOR</span></td><td>Add SourceLink and an snupkg; add <code>attest-build-provenance</code> and an SBOM step.</td><td>new</td></tr>
+      </tbody>
+    </table>
+
+    <h3>P3 Release and support <span class="pill bad">BLOCKS ADOPTION</span></h3>
+    <table>
+      <thead><tr><th>ID</th><th>Problem</th><th>Severity</th><th>Fix</th><th>Tracked</th></tr></thead>
+      <tbody>
+        <tr><td class="id">P3-1</td><td>The release job reports success while nothing reaches nuget.org. NuGet answered <code>Conflict ... already exists</code>, and <code>--skip-duplicate</code> hid it (<code>release.yml:201</code>). The likely cause, deleted or rejected versions, is unconfirmed.</td><td><span class="pill bad">BLOCKER</span></td><td>Drop <code>--skip-duplicate</code>, check the package is visible on nuget.org after pushing, and publish a fresh version.</td><td>new</td></tr>
+        <tr><td class="id">P3-2</td><td>The README and getting-started guide tell users to install from nuget.org (<code>README.md:8, :126, :140</code>). Every install command fails today.</td><td><span class="pill bad">BLOCKER</span></td><td>Fix P3-1, or change the docs to GitHub release assets until then.</td><td>new</td></tr>
+        <tr><td class="id">P3-3</td><td>Platform testing is thin: the package is smoke-tested only on linux-x64 with SDK 11. Never tested: SDK 8, 9 or 10, Visual Studio or .NET Framework MSBuild, Rider, the package on Windows or macOS, arm64, or a build that should fail.</td><td><span class="pill warn">MAJOR</span></td><td>A package smoke matrix (OS × SDK × IDE host), including one build that must fail.</td><td>new</td></tr>
+        <tr><td class="id">P3-4</td><td>No compatibility page. The minimums are probably VS 17.10 and SDK 8.0.3xx (from Roslyn 4.10). The <code>verifiable-query</code> tool targets only net10 and net11.</td><td><span class="pill warn">MAJOR</span></td><td>A compatibility page.</td><td>new</td></tr>
+        <tr><td class="id">P3-5</td><td>No stability policy. Missing: CHANGELOG, a semver policy, an upgrade guide, PublicAPI baselines and <code>EnablePackageValidation</code>. Five 0.x releases came out in 10 days.</td><td><span class="pill warn">MAJOR</span></td><td>Add the policy documents and baselines. Treat a verdict change as a breaking change.</td><td>new</td></tr>
+        <tr><td class="id">P3-6</td><td>No SECURITY.md, CONTRIBUTING or Dependabot, and one maintainer owns everything (CODEOWNERS). Secret scanning is off.</td><td><span class="pill warn">MAJOR</span></td><td>Add a security policy and Dependabot; the owner turns on secret scanning.</td><td>#291 (owner)</td></tr>
+        <tr><td class="id">P3-7</td><td>Correct code is refused: indexer parameters, a generic sort error, <code>in</code> arguments, and <code>var</code> with <code>!</code>.</td><td><span class="pill mute">MINOR</span></td><td>The fixes listed in the issue.</td><td>#271</td></tr>
+      </tbody>
+    </table>
+
+    <h3>P4 Pilot <span class="pill warn">EVIDENCE FOR 1.0</span></h3>
+    <table>
+      <tbody>
+        <tr><td class="id">P4-1</td><td>The project is 12 days old and its only users are the 3 sample apps (about 2.9k lines, built through project references, not the package).</td><td>Run it on one real internal service for at least 4 weeks from the package. Record build-time cost, VER103 rate, false refusals, and every false proof found. Adopt through <code>[VerifiableCandidate]</code>.</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- C01 -->
+  <section>
+    <div class="sec-head"><h2>3. Invariants that must hold across phases</h2>
+      <button type="button" class="trace-id" data-id="C01" onclick="copyTraceId(this,'C01')">C01</button></div>
+    <table>
+      <thead><tr><th>Boundary</th><th>Invariant</th><th>Today</th></tr></thead>
+      <tbody>
+        <tr><td>Kernel</td><td>"Proved" comes only from <code>unsat</code> accepted by <code>ProofKernel</code>. Unknown or timeout is VER103, an error.</td><td><span class="pill ok">HOLDS</span></td></tr>
+        <tr><td>Cache</td><td>Only signed <code>sat</code>/<code>unsat</code> answers are reused.</td><td><span class="pill ok">HOLDS</span></td></tr>
+        <tr><td>Caller and callee</td><td>Every fact a callee assumes about its inputs is either proved at each call site or recorded in exported metadata that the caller checks. This includes non-null, non-default, closed enum and checked status.</td><td><span class="pill bad">BROKEN</span> P0-1 to P0-5</td></tr>
+        <tr><td>Green build</td><td>A green build means every obligation was decided by Z3 or the signed cache. Anything else is reported.</td><td><span class="pill bad">BROKEN</span> P0-7, P0-8</td></tr>
+        <tr><td>Solver identity</td><td>One authenticated Z3 binary per compilation, with its identity in the cache key.</td><td><span class="pill bad">BROKEN</span> P0-9</td></tr>
+        <tr><td>Resources</td><td>The analyzer and Z3 use bounded memory and threads, and never hang the host.</td><td><span class="pill bad">BROKEN</span> P1-1 to P1-7</td></tr>
+        <tr><td>Contract lock</td><td>Any change that alters a method's implicit preconditions changes its fingerprint.</td><td><span class="pill warn">PARTIAL</span> P0-10</td></tr>
+        <tr><td>Kernel change process</td><td>A rule that decides a verdict lives in <code>Verifiable.Core</code> with a <code>Spec.Ensures</code> and a matching break in <code>KernelSelfVerificationTests</code>. Promotion to the frozen kernel happens in its own PR.</td><td><span class="pill ok">HOLDS</span> (constraint on P0)</td></tr>
+        <tr><td>Gates</td><td>Changes to gate files need the label <code>quality-gate-change</code>. Counts in <code>baseline.json</code> are never raised.</td><td><span class="pill ok">HOLDS</span></td></tr>
+        <tr><td>Distribution</td><td>Each published package installs from a public feed, carries every licence notice, and contains a verified Z3 for every RID it claims.</td><td><span class="pill bad">BROKEN</span> P2, P3-1</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- R01 -->
+  <section>
+    <div class="sec-head"><h2>4. Risks, trade-offs and rollback per phase</h2>
+      <button type="button" class="trace-id" data-id="R01" onclick="copyTraceId(this,'R01')">R01</button></div>
+    <table>
+      <thead><tr><th>Phase</th><th>Risk or trade-off</th><th>Mitigation and rollback</th></tr></thead>
+      <tbody>
+        <tr><td>P0</td><td><span class="pill warn">RISK</span> Each soundness fix adds obligations, so correct user code that passed before may now fail. PRs #254 and #280 are large (+9.4k lines) and conflict risk between them is high.</td><td>Merge #254 first, then rebase #280. Run an adversarial re-review on each, as done for #254. Report new failures with VER codes in release notes. Rollback: revert the PR. No flag to switch soundness off.</td></tr>
+        <tr><td>P0</td><td><span class="pill warn">TRADE-OFF</span> Exporting settings (P0-3, P0-4) changes the metadata format, so older libraries have no flag.</td><td>Treat a missing flag as the strict reading: arrays may be default, enums are open. Bump the metadata schema version.</td></tr>
+        <tr><td>P0-9</td><td><span class="pill warn">TRADE-OFF</span> Checking the Z3 hash breaks teams that use their own Z3.</td><td>Allow a custom path with a warning and record it in <code>attest</code>. Rollback: change the warning to info.</td></tr>
+        <tr><td>P1-5</td><td><span class="pill warn">TRADE-OFF</span> A cache-only IDE default means slower feedback while typing.</td><td>The info diagnostic shows that proving is pending. The property switches live proving back on.</td></tr>
+        <tr><td>P1-1</td><td><span class="pill warn">RISK</span> A memory cap turns some proofs that pass today into VER103.</td><td>Start with a generous default (2 GB) and measure on the samples and the pilot.</td></tr>
+        <tr><td>P2-6</td><td><span class="pill warn">RISK</span> Splitting packages breaks the single <code>dotnet add package</code> install.</td><td>Keep <code>Verifiable.NET</code> as a metapackage that pulls in the parts.</td></tr>
+        <tr><td>P3-1</td><td><span class="pill bad">IRREVERSIBLE</span> A version published on nuget.org can be unlisted but never deleted or re-used.</td><td>Publish only after P0, P2 and the smoke matrix pass. Use a <code>-preview</code> version first. The first real publish needs your yes.</td></tr>
+        <tr><td>All</td><td><span class="pill warn">RISK</span> Seven P0 to P1 findings are unconfirmed (from reading code).</td><td>Each issue starts with a failing repro test. Close it as "not a bug" if none can be built.</td></tr>
+      </tbody>
+    </table>
+
+    <h3>Checked and ruled out</h3>
+    <table>
+      <thead><tr><th>Hypothesis</th><th>Evidence</th></tr></thead>
+      <tbody>
+        <tr><td>Z3 unknown or timeout counted as proved</td><td>VER103 is an error; the kernel proves "proved" only for unsat; retries accept only sat or unsat.</td></tr>
+        <tr><td>Cache poisoning</td><td>HMAC-signed entries; owner-only folder; <code>ProofKernel.AcceptCachedAnswer</code>.</td></tr>
+        <tr><td>Unsupported constructs silently trusted</td><td>Virtual calls on unsealed receivers, async, try/catch, throw, unsafe, arrays, mutable statics and iterator postconditions are all refused.</td></tr>
+        <tr><td>Overflow mode ignored</td><td><code>CheckForOverflowUnderflow</code> honoured and exported across assemblies.</td></tr>
+        <tr><td>Weak kernel tests</td><td>207 of 207 shipped kernel mutants killed (PR #284).</td></tr>
+        <tr><td>Broken documentation links</td><td>Scripted check of README, AGENTS.md, docs/ and sample READMEs found none.</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- O01 -->
+  <section>
+    <div class="sec-head"><h2>5. Decision: release path</h2>
+      <button type="button" class="trace-id" data-id="O01" onclick="copyTraceId(this,'O01')">O01</button></div>
+    <div class="opt-grid">
+      <div class="opt-card recommended">
+        <div class="opt-key">A</div>
+        <div><strong>Soundness first, then a preview package, then a pilot</strong> <span class="pill rec">RECOMMENDED</span>
+          <p><strong>Rationale:</strong> A tool that is wrong about "proved" loses trust for good, so P0 must land before anyone outside depends on it. P2 legal work runs in parallel, then a <code>-preview</code> package goes out for the pilot. This is the slowest route to a public package, but the safest.</p></div>
+        <button type="button" class="trace-id" data-id="O01" onclick="copyTraceId(this,'O01')">O01</button>
+      </div>
+      <div class="opt-card">
+        <div class="opt-key">B</div>
+        <div><strong>Fix packaging now and publish 0.6.0-preview with a "known false proofs" notice</strong>
+          <p><strong>Rationale:</strong> Users and feedback come sooner, but any early adopter who hits P0-1 to P0-5 sees a green build that is wrong. The notice reduces the harm but does not remove it.</p></div>
+        <button type="button" class="trace-id" data-id="O02" onclick="copyTraceId(this,'O02')">O02</button>
+      </div>
+      <div class="opt-card">
+        <div class="opt-key">C</div>
+        <div><strong>Internal-only pilot from GitHub release assets, with no public package until 1.0</strong>
+          <p><strong>Rationale:</strong> No irreversible nuget.org versions, and the pilot starts immediately. But the pilot does not test the real install path, and the P2 and P3 blockers stay hidden until the end.</p></div>
+        <button type="button" class="trace-id" data-id="O03" onclick="copyTraceId(this,'O03')">O03</button>
+      </div>
+    </div>
+    <p class="note">Sources: open issues #250, #268, #271, #283, #291; draft PRs #254 and #280; three read-only searches of main at d830921 (soundness, packaging and release, operations); locally built nupkgs; release run 47484055231.</p>
+  </section>
+
+</div>
+</body>
+</html>
