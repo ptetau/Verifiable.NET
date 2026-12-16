@@ -23,9 +23,9 @@ dotnet run --project samples/DeckSim/DeckSim -c Release -- trace upgraded --seed
 Sample output (1,000 paired seeds):
 
 ```text
-Terra stock (illustrative)      F 0.021   TTK40 8.38   kill rate 43 %
-Terra upgraded (illustrative)   F 0.083   TTK40 8.28   kill rate 50 %
-Paired over 1000 seeds: ΔF = +0.062, ΔTTK = -0.11 turns
+Terra stock (illustrative)      F 0.022   TTK40 8.40   kill rate 42 %
+Terra upgraded (illustrative)   F 0.087   TTK40 8.29   kill rate 49 %
+Paired over 1000 seeds: ΔF = +0.065, ΔTTK = -0.11 turns
 ```
 
 ## Deck files
@@ -75,7 +75,7 @@ The spec leaves some formulas and policies open. These are the choices, all in o
 | S_close | Half for speed, (T_max + 1 − TTK) / T_max, plus half for reach, min(P, 40) / 40. It is 0 exactly when the deck deals no damage. |
 | S_int | Mean resilience of the checks faced; 1 when a trial faced none. |
 | F | S_syn × S_close × S_int, each in [0, 1]. |
-| Disruption pool | After each of turns 1 to 7: 60 % chance of one event; threat 50 %, wipe 25 %, graveyard hate 25 %. It uses its own random stream, so paired decks face the same events. |
+| Disruption pool | After each of turns 1 to 7: 60 % chance of one event; threat 50 %, wipe 25 %, graveyard hate 25 %. It uses its own random stream, so paired decks face the same events. Both streams use a small SplitMix64 generator (`SeededRng`), so a seed replays the same trial on any .NET version. |
 | Held interaction | Instant and sorcery removal or protection is not cast in the main phase. It is cast from hand in answer to a threat or wipe, with the mana left open (INV-4). |
 | Mill and loot size | `mill` mills 3, `loot` draws 2 and discards 2 (Terra targets first). Creatures with `mill` also mill when they attack. |
 | Haste from the graveyard | A `haste_enabler` that is a creature (Anger) counts from the graveyard. |

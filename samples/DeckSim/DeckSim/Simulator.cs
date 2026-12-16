@@ -20,7 +20,7 @@ public sealed record DisruptionProfile(double EventChance, double ThreatWeight, 
     public static DisruptionProfile Benchmark { get; } = new(0.6, 0.5, 0.25, 0.25);
     public static DisruptionProfile None { get; } = new(0.0, 1.0, 0.0, 0.0);
 
-    public DisruptionKind? Sample(Random rng)
+    public DisruptionKind? Sample(SeededRng rng)
     {
         if (rng.NextDouble() >= EventChance)
         {
@@ -80,8 +80,8 @@ public sealed class Simulator
 
     private readonly Deck deck;
     private readonly SimOptions options;
-    private readonly Random shuffleRng;
-    private readonly Random disruptionRng;
+    private readonly SeededRng shuffleRng;
+    private readonly SeededRng disruptionRng;
     private readonly Action<string>? trace;
 
     private readonly List<Card> library = [];
@@ -114,8 +114,8 @@ public sealed class Simulator
     {
         this.deck = deck;
         this.options = options ?? new SimOptions();
-        shuffleRng = new Random(seed);
-        disruptionRng = new Random(unchecked((seed * 7919) + 104_729));
+        shuffleRng = SeededRng.ForStream(seed, stream: 1);
+        disruptionRng = SeededRng.ForStream(seed, stream: 2);
         this.trace = trace;
     }
 
