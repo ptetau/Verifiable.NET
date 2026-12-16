@@ -30,6 +30,8 @@
       <Aliases>AccountingSrv</Aliases>
     </ProjectReference>
     <ProjectReference Include="..\..\samples\InventoryPricing\InventoryPricing.csproj" />
+    <ProjectReference Include="..\..\samples\DeckSim\DeckSim.Kernel\DeckSim.Kernel.csproj" />
+    <ProjectReference Include="..\..\samples\DeckSim\DeckSim\DeckSim.csproj" />
   </ItemGroup>
 
 </Project>

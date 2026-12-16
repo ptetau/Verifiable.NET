@@ -5,6 +5,8 @@
       "samples\\AccountingApp\\AccountingApp.Client\\AccountingApp.Client.csproj",
       "samples\\AccountingApp\\AccountingApp.Server\\AccountingApp.Server.csproj",
       "samples\\AccountingApp\\AccountingApp.Shared\\AccountingApp.Shared.csproj",
+      "samples\\DeckSim\\DeckSim.Kernel\\DeckSim.Kernel.csproj",
+      "samples\\DeckSim\\DeckSim\\DeckSim.csproj",
       "samples\\InventoryPricing\\InventoryPricing.csproj",
       "samples\\TodoApp\\TodoApp.Client\\TodoApp.Client.csproj",
       "samples\\TodoApp\\TodoApp.Server\\TodoApp.Server.csproj",

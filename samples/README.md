@@ -1,12 +1,13 @@
 # Verifiable.NET Worked Samples
 
-Three full worked examples showing how Verifiable.NET proves business rules at compile time with Z3, enforces UI-to-database obligations (`[MustConsume]`), validates external boundaries (`[InboundPort]`), tests runtime invariants and crash recovery with **GalaxyCheck**, and answers live verification questions with **`verifiable-query`**.
+Four worked examples showing how Verifiable.NET proves business rules at compile time with Z3, enforces UI-to-database obligations (`[MustConsume]`), validates external boundaries (`[InboundPort]`), tests runtime invariants and crash recovery with **GalaxyCheck**, and answers live verification questions with **`verifiable-query`**.
 
 | Sample | Domain & Stack | Key Verifiable.NET Features |
 | --- | --- | --- |
 | [**TodoApp**](TodoApp/README.md) | Todo workflow manager — Shared core + Blazor Wasm + ASP.NET Core + SQLite | `[assembly: Verifiable]`, `[TypeAlias<T>]` spirit rules, `[Invariant]`, `[InboundPort]`, `[MustConsume]` UI/API/DB protocol, `Spec.LoopInvariant` + `Spec.Decreases`, idempotent SQLite replay |
 | [**AccountingApp**](AccountingApp/README.md) | Double-entry ledger — Shared core + Blazor Wasm + ASP.NET Core + SQLite | `TotalDebits == TotalCredits` proved across `OpenAccount`, `PostTransfer`, 3-leg `PostFeeSplitTransfer`, multi-line `PostBalancedEntry`, `ReverseEntry`, and `ComputeTrialBalance` |
 | [**InventoryPricing**](InventoryPricing/README.md) | Warehouse stock & cart pricing — Pure verified domain library | Overflow/underflow proofs (checked by default; `[CheckedArithmetic]` for the 32-bit bit-vector model), `Result<T, PricingError>`, `BasisPoints` share bounds, `WarehouseBin.ReadUnchecked` fixed-buffer bounds |
+| [**DeckSim**](DeckSim/README.md) | Monte Carlo Commander deck simulator — proved scoring kernel + unverified simulation shell + CLI | Sandwich pattern: `Spec.ForAll` first-lethal-turn search, proved zero-fitness boundary (VC-4), `Result<T, TError>` mana payment, run-time zone invariants |
 
 ## Running Everything Together
 

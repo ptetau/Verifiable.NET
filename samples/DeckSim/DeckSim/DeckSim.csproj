@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <AssemblyName>decksim</AssemblyName>
+    <RootNamespace>DeckSim</RootNamespace>
+  </PropertyGroup>
+
+  <!-- The simulation shell is ordinary C#. Every rule that decides a number lives in the proved DeckSim.Kernel. -->
+  <ItemGroup>
+    <ProjectReference Include="..\DeckSim.Kernel\DeckSim.Kernel.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="Decks\*.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,595 @@
+{
+ "name": "Terra upgraded (illustrative)",
+ "commander": {
+  "name": "Terra, Herald of Hope",
+  "mv": 3,
+  "type": "Creature",
+  "power": 3,
+  "tags": [
+   "evasion"
+  ]
+ },
+ "cards": [
+  {
+   "name": "Mountain",
+   "count": 9,
+   "type": "Land"
+  },
+  {
+   "name": "Plains",
+   "count": 9,
+   "type": "Land"
+  },
+  {
+   "name": "Swamp",
+   "count": 9,
+   "type": "Land"
+  },
+  {
+   "name": "Command Tower",
+   "type": "Land"
+  },
+  {
+   "name": "Exotic Orchard",
+   "type": "Land"
+  },
+  {
+   "name": "Nomad Outpost",
+   "type": "Land"
+  },
+  {
+   "name": "Savai Triome",
+   "type": "Land"
+  },
+  {
+   "name": "Battlefield Forge",
+   "type": "Land"
+  },
+  {
+   "name": "Caves of Koilos",
+   "type": "Land"
+  },
+  {
+   "name": "Sulfurous Springs",
+   "type": "Land"
+  },
+  {
+   "name": "Scoured Barrens",
+   "type": "Land"
+  },
+  {
+   "name": "Smoldering Marsh",
+   "type": "Land"
+  },
+  {
+   "name": "Temple of Silence",
+   "type": "Land"
+  },
+  {
+   "name": "Sol Ring",
+   "mv": 1,
+   "type": "Artifact",
+   "tags": [
+    "ramp"
+   ]
+  },
+  {
+   "name": "Arcane Signet",
+   "mv": 2,
+   "type": "Artifact",
+   "tags": [
+    "ramp"
+   ]
+  },
+  {
+   "name": "Talisman of Conviction",
+   "mv": 2,
+   "type": "Artifact",
+   "tags": [
+    "ramp"
+   ]
+  },
+  {
+   "name": "Talisman of Hierarchy",
+   "mv": 2,
+   "type": "Artifact",
+   "tags": [
+    "ramp"
+   ]
+  },
+  {
+   "name": "Talisman of Indulgence",
+   "mv": 2,
+   "type": "Artifact",
+   "tags": [
+    "ramp"
+   ]
+  },
+  {
+   "name": "Mind Stone",
+   "mv": 2,
+   "type": "Artifact",
+   "tags": [
+    "ramp"
+   ]
+  },
+  {
+   "name": "Fellwar Stone",
+   "mv": 2,
+   "type": "Artifact",
+   "tags": [
+    "ramp"
+   ]
+  },
+  {
+   "name": "Boros Signet",
+   "mv": 2,
+   "type": "Artifact",
+   "tags": [
+    "ramp"
+   ]
+  },
+  {
+   "name": "Orzhov Signet",
+   "mv": 2,
+   "type": "Artifact",
+   "tags": [
+    "ramp"
+   ]
+  },
+  {
+   "name": "Wayfarer's Bauble",
+   "mv": 1,
+   "type": "Artifact",
+   "tags": [
+    "ramp"
+   ]
+  },
+  {
+   "name": "Commander's Sphere",
+   "mv": 3,
+   "type": "Artifact",
+   "tags": [
+    "ramp"
+   ]
+  },
+  {
+   "name": "Teferi's Protection",
+   "mv": 3,
+   "type": "Instant",
+   "tags": [
+    "protection"
+   ]
+  },
+  {
+   "name": "Boros Charm",
+   "mv": 2,
+   "type": "Instant",
+   "tags": [
+    "protection"
+   ]
+  },
+  {
+   "name": "Flawless Maneuver",
+   "mv": 3,
+   "type": "Instant",
+   "tags": [
+    "protection"
+   ]
+  },
+  {
+   "name": "Lightning Greaves",
+   "mv": 2,
+   "type": "Artifact",
+   "tags": [
+    "haste_enabler"
+   ]
+  },
+  {
+   "name": "Swiftfoot Boots",
+   "mv": 2,
+   "type": "Artifact",
+   "tags": [
+    "haste_enabler"
+   ]
+  },
+  {
+   "name": "Swords to Plowshares",
+   "mv": 1,
+   "type": "Instant",
+   "tags": [
+    "removal"
+   ]
+  },
+  {
+   "name": "Path to Exile",
+   "mv": 1,
+   "type": "Instant",
+   "tags": [
+    "removal"
+   ]
+  },
+  {
+   "name": "Anguished Unmaking",
+   "mv": 3,
+   "type": "Instant",
+   "tags": [
+    "removal"
+   ]
+  },
+  {
+   "name": "Vindicate",
+   "mv": 3,
+   "type": "Sorcery",
+   "tags": [
+    "removal"
+   ]
+  },
+  {
+   "name": "Despark",
+   "mv": 2,
+   "type": "Instant",
+   "tags": [
+    "removal"
+   ]
+  },
+  {
+   "name": "Mortify",
+   "mv": 3,
+   "type": "Instant",
+   "tags": [
+    "removal"
+   ]
+  },
+  {
+   "name": "Terminate",
+   "mv": 2,
+   "type": "Instant",
+   "tags": [
+    "removal"
+   ]
+  },
+  {
+   "name": "Chaos Warp",
+   "mv": 3,
+   "type": "Instant",
+   "tags": [
+    "removal"
+   ]
+  },
+  {
+   "name": "Kolaghan's Command",
+   "mv": 3,
+   "type": "Instant",
+   "tags": [
+    "removal"
+   ]
+  },
+  {
+   "name": "Viscera Seer",
+   "mv": 1,
+   "type": "Creature",
+   "power": 1,
+   "tags": [
+    "sac_outlet"
+   ]
+  },
+  {
+   "name": "Blood Artist",
+   "mv": 2,
+   "type": "Creature",
+   "power": 0,
+   "tags": [
+    "death_drain"
+   ]
+  },
+  {
+   "name": "Zulaport Cutthroat",
+   "mv": 2,
+   "type": "Creature",
+   "power": 1,
+   "tags": [
+    "death_drain"
+   ]
+  },
+  {
+   "name": "Stitcher's Supplier",
+   "mv": 1,
+   "type": "Creature",
+   "power": 1,
+   "tags": [
+    "mill",
+    "fodder"
+   ]
+  },
+  {
+   "name": "Faithless Looting",
+   "mv": 1,
+   "type": "Sorcery",
+   "tags": [
+    "loot"
+   ]
+  },
+  {
+   "name": "Buried Alive",
+   "mv": 3,
+   "type": "Sorcery",
+   "tags": [
+    "mill"
+   ]
+  },
+  {
+   "name": "Entomb",
+   "mv": 1,
+   "type": "Instant",
+   "tags": [
+    "mill"
+   ]
+  },
+  {
+   "name": "Animate Dead",
+   "mv": 2,
+   "type": "Enchantment",
+   "tags": [
+    "reanimate"
+   ]
+  },
+  {
+   "name": "Reanimate",
+   "mv": 1,
+   "type": "Sorcery",
+   "tags": [
+    "reanimate"
+   ]
+  },
+  {
+   "name": "Victimize",
+   "mv": 3,
+   "type": "Sorcery",
+   "tags": [
+    "reanimate"
+   ]
+  },
+  {
+   "name": "Unearth",
+   "mv": 1,
+   "type": "Sorcery",
+   "tags": [
+    "reanimate"
+   ]
+  },
+  {
+   "name": "Anger",
+   "mv": 4,
+   "type": "Creature",
+   "power": 2,
+   "tags": [
+    "haste_enabler"
+   ]
+  },
+  {
+   "name": "Whispersilk Cloak",
+   "mv": 3,
+   "type": "Artifact",
+   "tags": [
+    "evasion_enabler"
+   ]
+  },
+  {
+   "name": "Cartel Aristocrat",
+   "mv": 2,
+   "type": "Creature",
+   "power": 2,
+   "tags": [
+    "sac_outlet"
+   ]
+  },
+  {
+   "name": "Falkenrath Noble",
+   "mv": 4,
+   "type": "Creature",
+   "power": 2,
+   "tags": [
+    "death_drain",
+    "evasion"
+   ]
+  },
+  {
+   "name": "Lingering Souls",
+   "mv": 3,
+   "type": "Sorcery",
+   "tags": [
+    "fodder"
+   ]
+  },
+  {
+   "name": "Dragon Fodder",
+   "mv": 2,
+   "type": "Sorcery",
+   "tags": [
+    "fodder"
+   ]
+  },
+  {
+   "name": "Raise the Alarm",
+   "mv": 2,
+   "type": "Instant",
+   "tags": [
+    "fodder"
+   ]
+  },
+  {
+   "name": "Bitter Reunion",
+   "mv": 2,
+   "type": "Enchantment",
+   "tags": [
+    "loot"
+   ]
+  },
+  {
+   "name": "Thrill of Possibility",
+   "mv": 2,
+   "type": "Instant",
+   "tags": [
+    "loot"
+   ]
+  },
+  {
+   "name": "Gravecrawler",
+   "mv": 1,
+   "type": "Creature",
+   "power": 2,
+   "tags": [
+    "fodder"
+   ]
+  },
+  {
+   "name": "Reassembling Skeleton",
+   "mv": 2,
+   "type": "Creature",
+   "power": 1,
+   "tags": [
+    "fodder"
+   ]
+  },
+  {
+   "name": "Dusk Legion Zealot",
+   "mv": 2,
+   "type": "Creature",
+   "power": 1,
+   "tags": [
+    "etb_value"
+   ]
+  },
+  {
+   "name": "Fleshbag Marauder",
+   "mv": 3,
+   "type": "Creature",
+   "power": 3,
+   "tags": [
+    "removal",
+    "etb_value"
+   ]
+  },
+  {
+   "name": "Ravenous Chupacabra",
+   "mv": 4,
+   "type": "Creature",
+   "power": 2,
+   "tags": [
+    "removal",
+    "etb_value"
+   ]
+  },
+  {
+   "name": "Plaguecrafter",
+   "mv": 3,
+   "type": "Creature",
+   "power": 3,
+   "tags": [
+    "removal",
+    "fodder"
+   ]
+  },
+  {
+   "name": "Mayhem Devil",
+   "mv": 3,
+   "type": "Creature",
+   "power": 3,
+   "tags": [
+    "death_drain"
+   ]
+  },
+  {
+   "name": "Bastion of Remembrance",
+   "mv": 3,
+   "type": "Enchantment",
+   "tags": [
+    "death_drain",
+    "fodder"
+   ]
+  },
+  {
+   "name": "Pitiless Plunderer",
+   "mv": 4,
+   "type": "Creature",
+   "power": 1,
+   "tags": [
+    "death_mana"
+   ]
+  },
+  {
+   "name": "Skullclamp",
+   "mv": 1,
+   "type": "Artifact",
+   "tags": [
+    "death_draw"
+   ]
+  },
+  {
+   "name": "Grim Haruspex",
+   "mv": 3,
+   "type": "Creature",
+   "power": 3,
+   "tags": [
+    "death_draw"
+   ]
+  },
+  {
+   "name": "Goblin Bombardment",
+   "mv": 2,
+   "type": "Enchantment",
+   "tags": [
+    "sac_outlet"
+   ]
+  },
+  {
+   "name": "Priest of Forgotten Gods",
+   "mv": 2,
+   "type": "Creature",
+   "power": 1,
+   "tags": [
+    "sac_outlet",
+    "ramp"
+   ]
+  },
+  {
+   "name": "Woe Strider",
+   "mv": 3,
+   "type": "Creature",
+   "power": 3,
+   "tags": [
+    "fodder",
+    "sac_outlet"
+   ]
+  },
+  {
+   "name": "Solemn Simulacrum",
+   "mv": 4,
+   "type": "Creature",
+   "power": 2,
+   "tags": [
+    "ramp",
+    "etb_value",
+    "death_draw"
+   ]
+  },
+  {
+   "name": "Bitterblossom",
+   "mv": 2,
+   "type": "Enchantment",
+   "tags": [
+    "fodder"
+   ]
+  },
+  {
+   "name": "Cruel Celebrant",
+   "mv": 2,
+   "type": "Creature",
+   "power": 1,
+   "tags": [
+    "death_drain"
+   ]
+  }
+ ]
+}
