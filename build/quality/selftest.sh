@@ -59,6 +59,11 @@ if want complexity; then
   expect_fail complexity "$Q/complexity.sh" --canary complexity
   expect_fail complexity-growth "$Q/complexity.sh" --canary complexity-growth
 fi
+if want codescore; then
+  expect_fail codescore "$Q/codescore.sh" --canary
+  # The C# adapter must give the reference values for each metric rule.
+  expect_pass codescore-conform "$Q/codescore.sh" --conform
+fi
 if want scaling; then
   expect_fail scaling "$Q/scaling.sh" --canary
 fi

@@ -197,6 +197,23 @@ jobs:
           sarif_file: artifacts/quality/devskim.sarif
           category: devskim
 
+  codescore:
+    name: codescore (method metrics, before and after)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the C# parser
+        run: pip install $(grep '^tree-sitter' build/quality/requirements.txt)
+      - name: Codescore
+        run: build/quality/codescore.sh
+
   scaling:
     name: scaling (verifier cost growth)
     runs-on: ubuntu-latest

@@ -23,6 +23,7 @@ message says how to install it). Logs and reports go to `artifacts/quality/`.
 | vulnerable | `vulnerable.sh` | No NuGet package with a known vulnerability, direct or transitive | blocking |
 | ratchet | `ratchet.sh` | Per analyzer rule, findings do not exceed `baseline.json` | advisory |
 | complexity | `complexity.sh` | No method's estimated complexity got worse than the snapshot | advisory |
+| codescore | `codescore.sh` | No new or changed method is over a limit on cognitive complexity, nesting, NPath or parameters; reports nine metrics for each changed method, before and after | advisory |
 | semgrep | `semgrep.sh` | No new suppression, empty catch, tautological assert, `[Unverifiable]` or skipped test | advisory |
 | devskim | `devskim.sh` | Security anti-patterns (SARIF to code scanning) | advisory |
 | hotspots | `hotspots.sh` | Churn x size and co-change report | advisory, never blocks |
@@ -120,6 +121,27 @@ The self-test canary (`canaries/mutation/`) is a small library whose only test c
   worst first. `.mcp.json` registers the read-only `complexity-mcp` server (run `dotnet tool restore` first); its
   `analyze_project`, `query_member_evidence` and `compare_snapshots` tools return snapshots and evidence.
 
+## Codescore
+
+`codescore.sh` scores each method on the nine structural metrics of the BAML `codequality` command: cognitive
+complexity, cyclomatic complexity, NPath, nesting, exits, lines, parameters, fan-in and fan-out
+(`codescore-metrics.md` gives the rules; `python3 build/quality/codescore.py explain` prints them). It scores the
+changed `src/` C# files at the merge base and now, and writes a table of each changed method, before and after, to the
+job summary.
+
+- It fails when a method is over a limit (`cognitive>15`, `nesting>4`, `npath>200`, `params>7`) and is new, or got
+  worse in that metric. A method that was already over a limit and did not get worse never fails. Cyclomatic
+  complexity, exits, lines, fan-in and fan-out are reported and have no limit.
+- It needs only Python and the tree-sitter C# parser (pinned in `requirements.txt`), no .NET SDK, and takes about
+  3 seconds for all of `src/`. `codescore.py` is the scorer and `codescore_csharp.py` is the C# adapter.
+- It overlaps two older checks on purpose. The ratchet counts S3776, S134 and S107 findings for each project, and
+  `complexity.sh` fails when a method above cognitive complexity 15 grows. Codescore adds NPath, exits, fan-in and
+  fan-out, shows the numbers for each method, and gives its answer without a build. Codescore and Sonar are
+  separate implementations, so their cognitive complexity values for one method can differ.
+- The self-test runs the gate on `canaries/codescore/Tangle.cs` (over all four limits), and checks the adapter against
+  the reference examples in `canaries/codescore/fixtures/` (98 values, one example for each metric rule).
+- For agents: `build/quality/codescore.sh --rank src/Verifiable.Query` lists the 20 worst methods under a path. The
+  metrics show code to read again. Do not split a method only to lower a number.
 
 ## Scaling
 
