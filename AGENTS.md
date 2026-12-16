@@ -93,7 +93,8 @@ build/quality/all.sh --fast        # every gate except mutation, one line per ga
 build/quality/all.sh --staged      # formatting and Semgrep on what you are committing (seconds)
 build/quality/format.sh --fix      # repair formatting
 build/quality/complexity.sh --rank src/Verifiable.Query/Verifiable.Query.csproj   # 20 most complex methods
-build/quality/codescore.sh --rank src/Verifiable.Query   # 20 worst methods on nine metrics, no .NET SDK needed
+build/quality/codescore.sh --rank src/Verifiable.Query   # 20 worst methods on eight structural metrics
+build/quality/codemap.sh           # map of all the code: hotspot files and methods, by structural debt x churn
 scripts/install-hooks.sh           # run the --staged set before each commit
 ```
 
@@ -103,7 +104,7 @@ What fails, and the fix:
 - `ratchet`: a rule's finding count rose above `build/quality/baseline.json`. Fix the new findings it lists in your files.
 - `semgrep`: a new `#pragma warning disable`, `[SuppressMessage]`, `<NoWarn>`, empty `catch`, or an assert that cannot fail. Fix the code. A new `[Unverifiable]` or skipped test is a warning: explain it in the PR.
 - `complexity`: a method's Big-O estimate got worse, or a method already above cognitive complexity 15 grew. Split the method or use a better algorithm.
-- `codescore`: a new method, or a method you made worse, is over a limit (cognitive complexity 15, nesting 4, NPath 200, 7 parameters). Use guard clauses, or name a real sub-step. Do not split a method only to lower a number.
+- `codescore`: a method you touched is new or got worse, and is over a limit (cognitive complexity 15, nesting 4, NPath 200, 7 parameters). Only the methods that hold a changed line are scored. Use guard clauses, or name a real sub-step. Do not split a method only to lower a number.
 - `architecture` (`tests/Verifiable.Architecture.Tests`): a forbidden assembly reference, a namespace cycle, mutable kernel state, an unsealed analyzer, or a new public type in an analyzer assembly.
 - `devskim`, `vulnerable`: a security pattern or a vulnerable package.
 - `mutation`: changed `Verifiable.Core` code has mutants no test kills. Add tests for the surviving mutants it lists.

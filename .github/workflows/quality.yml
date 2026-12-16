@@ -198,7 +198,7 @@ jobs:
           category: devskim
 
   codescore:
-    name: codescore (method metrics, before and after)
+    name: codescore (touched methods, before and after) + code map
     runs-on: ubuntu-latest
     timeout-minutes: 10
     continue-on-error: true
@@ -206,13 +206,23 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-dotnet@v4
         with:
-          python-version: "3.12"
-      - name: Install the C# parser
-        run: pip install $(grep '^tree-sitter' build/quality/requirements.txt)
+          dotnet-version: 11.0.x
       - name: Codescore
         run: build/quality/codescore.sh
+      - name: Code map
+        if: always()
+        run: build/quality/codemap.sh
+      - name: Upload the map
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quality-codemap
+          path: |
+            artifacts/quality/codemap.md
+            artifacts/quality/codemap.json
+          if-no-files-found: ignore
 
   scaling:
     name: scaling (verifier cost growth)

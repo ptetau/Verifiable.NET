@@ -60,9 +60,11 @@ if want complexity; then
   expect_fail complexity-growth "$Q/complexity.sh" --canary complexity-growth
 fi
 if want codescore; then
+  # A new method over every limit must fail; the scorer must give the hand-computed value for each metric rule; and
+  # the gate must pick the touched methods and their earlier versions correctly (codescore_test.py).
   expect_fail codescore "$Q/codescore.sh" --canary
-  # The C# adapter must give the reference values for each metric rule.
   expect_pass codescore-conform "$Q/codescore.sh" --conform
+  expect_pass codescore-test "$Q/codescore.sh" --test
 fi
 if want scaling; then
   expect_fail scaling "$Q/scaling.sh" --canary

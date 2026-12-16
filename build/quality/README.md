@@ -23,10 +23,11 @@ message says how to install it). Logs and reports go to `artifacts/quality/`.
 | vulnerable | `vulnerable.sh` | No NuGet package with a known vulnerability, direct or transitive | blocking |
 | ratchet | `ratchet.sh` | Per analyzer rule, findings do not exceed `baseline.json` | advisory |
 | complexity | `complexity.sh` | No method's estimated complexity got worse than the snapshot | advisory |
-| codescore | `codescore.sh` | No new or changed method is over a limit on cognitive complexity, nesting, NPath or parameters; reports nine metrics for each changed method, before and after | advisory |
+| codescore | `codescore.sh` | No method that the change touches is new or worse and over a limit on cognitive complexity, nesting, NPath or parameters; reports eight metrics for each touched method, before and after | advisory |
 | semgrep | `semgrep.sh` | No new suppression, empty catch, tautological assert, `[Unverifiable]` or skipped test | advisory |
 | devskim | `devskim.sh` | Security anti-patterns (SARIF to code scanning) | advisory |
 | hotspots | `hotspots.sh` | Churn x size and co-change report | advisory, never blocks |
+| codemap | `codemap.sh` | Map of all the code: each project, the worst files and the worst methods, ordered by structural debt x churn | advisory, never blocks |
 | architecture | `tests/Verifiable.Architecture.Tests` | Assembly layering, kernel immutability, sealed analyzers, no namespace cycles | blocking (runs in ci.yml) |
 | scaling | `scaling.sh` | The verifier's solver queries and Z3 work grow no faster with program size than `scaling-baseline.json` allows | advisory |
 | mutation | `mutation.sh` | Mutation score of changed files in `Verifiable.Core` >= 75, counting a mutant the kernel's proof rejects as killed | advisory |
@@ -123,25 +124,48 @@ The self-test canary (`canaries/mutation/`) is a small library whose only test c
 
 ## Codescore
 
-`codescore.sh` scores each method on the nine structural metrics of the BAML `codequality` command: cognitive
-complexity, cyclomatic complexity, NPath, nesting, exits, lines, parameters, fan-in and fan-out
-(`codescore-metrics.md` gives the rules; `python3 build/quality/codescore.py explain` prints them). It scores the
-changed `src/` C# files at the merge base and now, and writes a table of each changed method, before and after, to the
-job summary.
+`codescore.sh` scores methods on the structural metrics of the BAML `codequality` command: cognitive complexity,
+cyclomatic complexity, NPath, nesting, exits, lines, parameters and fan-out (`codescore-metrics.md` gives the rules).
+The scorer is a small C# program in `build/quality/codescore/` that reads the code with Roslyn, the parser of the
+compiler. `lib.sh` builds it the first time, and again when its source changes.
 
-- It fails when a method is over a limit (`cognitive>15`, `nesting>4`, `npath>200`, `params>7`) and is new, or got
-  worse in that metric. A method that was already over a limit and did not get worse never fails. Cyclomatic
-  complexity, exits, lines, fan-in and fan-out are reported and have no limit.
-- It needs only Python and the tree-sitter C# parser (pinned in `requirements.txt`), no .NET SDK, and takes about
-  3 seconds for all of `src/`. `codescore.py` is the scorer and `codescore_csharp.py` is the C# adapter.
+- **It reads only what the change touches.** Git gives the changed files and the changed lines. The gate parses each
+  changed file as it is now and as it was at the merge base, and scores only the methods that hold a changed line. A
+  method pairs with its earlier version by name and parameter types, also when its file was renamed, when it moved to
+  a different file, or when its parameter list changed. A change to one line of the largest file in `src/` takes
+  about 0.4 seconds; `codescore_test.py` fails above 1 second.
+- **It fails** when a touched method is over a limit (`cognitive>15`, `nesting>4`, `npath>200`, `params>7`) and is new,
+  or got worse in that metric. A method that was already over a limit and did not get worse never fails. Cyclomatic
+  complexity, exits, lines and fan-out are reported and have no limit. A changed file with a syntax error exits 3: the
+  gate does not score code that the compiler cannot read.
+- **How we know the numbers are right.** `codescore.sh --conform` checks 250 values worked out by hand, one example
+  for each metric rule (`canaries/codescore/fixtures/`). `codescore.sh --test` runs 14 cases on small Git
+  repositories: which methods count as touched, and which earlier version each pairs with. On the 235 methods where
+  Sonar rule S3776 reports a value, cognitive complexity is the same on 225. The other 10 each hold a `foreach` that
+  deconstructs its item, which Sonar does not count. A first version used the tree-sitter parser from Python. It was
+  replaced because tree-sitter read some C# patterns wrongly and reported no error (17 of 10,408 methods differed
+  from Roslyn).
 - It overlaps two older checks on purpose. The ratchet counts S3776, S134 and S107 findings for each project, and
-  `complexity.sh` fails when a method above cognitive complexity 15 grows. Codescore adds NPath, exits, fan-in and
-  fan-out, shows the numbers for each method, and gives its answer without a build. Codescore and Sonar are
-  separate implementations, so their cognitive complexity values for one method can differ.
-- The self-test runs the gate on `canaries/codescore/Tangle.cs` (over all four limits), and checks the adapter against
-  the reference examples in `canaries/codescore/fixtures/` (98 values, one example for each metric rule).
+  `complexity.sh` fails when a method above cognitive complexity 15 grows. Codescore adds NPath, shows the numbers
+  for each method, and gives its answer without a build of the product.
+- The gate also scores its own source: the default scope is `src` and `build/quality/codescore`.
 - For agents: `build/quality/codescore.sh --rank src/Verifiable.Query` lists the 20 worst methods under a path. The
   metrics show code to read again. Do not split a method only to lower a number.
+
+## Codemap
+
+`codemap.sh [--top N] [path ...]` scores every method under `src`, `tests` and `samples` (about 7,400 methods in
+3 seconds) and writes `artifacts/quality/codemap.md` and `codemap.json`. Use it to choose what to repair first.
+
+- **Debt** of a method is how far it is over the four limits: the sum of `value / limit - 1` for each limit it
+  breaks (NPath by logarithm, so one huge path count does not hide all else). The debt of a file is the sum for its
+  methods.
+- **Priority** is debt x (1 + the commits that touched the file in the last year). Complex code that nobody changes
+  costs little; complex code that changes each week costs much.
+- The report has three tables: each project (methods, methods over a limit, debt), the hotspot files, and the hotspot
+  methods with each metric, fan-in and location. The JSON file holds every method.
+- Fan-in is an estimate by name (`codescore-metrics.md`). The break-it corpus of the analyzer tests is left out.
+- It is a report and never fails. CI uploads it as the artifact `quality-codemap`.
 
 ## Scaling
 
