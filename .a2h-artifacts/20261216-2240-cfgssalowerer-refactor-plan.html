@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>[PLAN] Verifiable.NET — Refactor CfgSsaLowerer in stages</title>
+  <script type="module">
+    try {
+      const { default: mermaid } = await import('https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs');
+      mermaid.initialize({ startOnLoad: false, theme: 'neutral', securityLevel: 'loose' });
+      await mermaid.run();  // the import ends after the load event, so startOnLoad would never draw
+    } catch (err) {
+      document.documentElement.classList.add('mermaid-offline');
+    }
+  </script>
+  <script>
+    function toggleTraceIds() {
+      const root = document.documentElement;
+      const active = root.classList.toggle('show-trace');
+      const btn = document.getElementById('trace-toggle');
+      if (btn) btn.textContent = active ? 'Trace IDs: ON' : 'Trace IDs: OFF';
+    }
+    function copyTraceId(el, id) {
+      const done = () => {
+        const orig = el.dataset.id || id;
+        el.textContent = 'Copied!';
+        setTimeout(() => { el.textContent = orig; }, 900);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(id).then(done).catch(() => fallbackCopy(id, done));
+      } else {
+        fallbackCopy(id, done);
+      }
+    }
+    function fallbackCopy(text, cb) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(ta);
+      cb();
+    }
+    document.addEventListener('keydown', (e) => {
+      if (e.key.toLowerCase() === 'i' && !e.ctrlKey && !e.metaKey && !e.altKey && !['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) {
+        toggleTraceIds();
+      }
+    });
+  </script>
+  <style>
+    :root {
+      --bg: #0f1117; --surface: #171a23; --surface-2: #1f2430;
+      --border: #2c3344; --text: #e6e9ef; --muted: #9aa4b8;
+      --accent: #5b9cf6; --ok: #3fb950; --warn: #d29922; --bad: #f85149;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 24px; background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.5; }
+    .container { max-width: 1120px; margin: 0 auto; display: grid; gap: 18px; }
+    .header, section { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 18px 22px; }
+    .top-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; flex-wrap: wrap; }
+    .meta { display: flex; flex-wrap: wrap; gap: 8px; font-size: 12px; font-family: var(--mono); align-items: center; }
+    .badge { padding: 3px 8px; border-radius: 5px; background: var(--surface-2); border: 1px solid var(--border); color: var(--muted); }
+    .badge.mode { color: var(--accent); border-color: var(--accent); font-weight: 700; }
+    .trace-btn { padding: 4px 10px; border-radius: 6px; background: var(--surface-2); border: 1px solid var(--border); color: var(--muted); font-family: var(--mono); font-size: 11px; cursor: pointer; }
+    .trace-btn:hover { border-color: var(--accent); color: var(--text); }
+    html.show-trace .trace-btn { background: rgba(91, 156, 246, 0.16); border-color: var(--accent); color: var(--accent); font-weight: 700; }
+    .trace-id { display: none; align-items: center; padding: 2px 7px; border-radius: 4px; background: rgba(91, 156, 246, 0.16); border: 1px solid rgba(91, 156, 246, 0.45); color: var(--accent); font-family: var(--mono); font-size: 11px; font-weight: 700; cursor: pointer; }
+    .trace-id:hover { background: rgba(91, 156, 246, 0.28); }
+    html.show-trace .trace-id { display: inline-flex; }
+    .sec-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+    h1 { margin: 0 0 12px; font-size: 20px; }
+    h2 { margin: 0; font-size: 14px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+    .action-box { background: rgba(91, 156, 246, 0.1); border-left: 4px solid var(--accent); padding: 12px 14px; border-radius: 6px; }
+    .action-box strong { color: var(--accent); display: block; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 4px; }
+    .mermaid { white-space: pre; }
+    .diagram-wrap { background: #ffffff; color: #111827; border-radius: 8px; padding: 16px; overflow-x: auto; }
+    html.mermaid-offline .diagram-wrap { background: var(--surface-2); color: var(--text); font-family: var(--mono); white-space: pre; font-size: 13px; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: var(--muted); font-size: 12px; text-transform: uppercase; }
+    .pill { display: inline-block; padding: 2px 7px; border-radius: 4px; font-size: 11px; font-family: var(--mono); font-weight: 600; }
+    .pill.ok { background: rgba(63,185,80,.15); color: var(--ok); }
+    .pill.warn { background: rgba(210,153,34,.15); color: var(--warn); }
+    .pill.bad { background: rgba(248,81,73,.15); color: var(--bad); }
+    .pill.rec { background: rgba(91,156,246,.2); color: var(--accent); }
+    .opt-grid { display: grid; gap: 10px; }
+    .opt-card { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; display: grid; grid-template-columns: 32px 1fr; gap: 12px; align-items: start; }
+    .opt-card.recommended { border-color: var(--accent); }
+    .opt-key { width: 28px; height: 28px; border-radius: 6px; background: var(--surface); border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; font-family: var(--mono); font-weight: 700; color: var(--accent); }
+    pre { background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 12px; overflow-x: auto; font-family: var(--mono); font-size: 13px; margin: 8px 0 0; }
+    @media print {
+      body { background: #ffffff; color: #111827; padding: 0; }
+      .header, section { background: #ffffff; border: 1px solid #d1d5db; break-inside: avoid; }
+      .badge, .opt-card, pre { background: #f3f4f6; color: #111827; border-color: #d1d5db; }
+      .trace-btn { display: none; }
+      th, td { border-color: #d1d5db; }
+    }
+  
+    p { margin: 6px 0; }
+    .lead { color: var(--muted); font-size: 14px; margin: 0 0 12px; }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 12px; }
+    .kpi { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+    .kpi b { display: block; font-size: 22px; font-family: var(--mono); }
+    .kpi span { color: var(--muted); font-size: 12px; }
+    .bars { display: grid; gap: 6px; font-size: 13px; }
+    .bar-row { display: grid; grid-template-columns: 230px 1fr 44px; gap: 10px; align-items: center; }
+    .bar-row code { font-family: var(--mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .track { position: relative; height: 16px; background: var(--surface-2); border-radius: 4px; }
+    .fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; }
+    .s1 { background: #5b9cf6; } .s2 { background: #3fb950; } .s3 { background: #d29922; } .s4 { background: #c678dd; }
+    .limit { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--bad); left: 12.5%; }
+    .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--muted); margin-top: 10px; }
+    .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
+    .stages { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
+    .stage { background: var(--surface-2); border: 1px solid var(--border); border-top: 4px solid var(--accent); border-radius: 8px; padding: 12px; font-size: 13px; }
+    .stage h3 { margin: 0 0 4px; font-size: 14px; }
+    .stage .n { font-family: var(--mono); color: var(--muted); font-size: 11px; }
+    .stage ul { margin: 6px 0 0; padding-left: 16px; color: var(--muted); }
+    .stage.c1 { border-top-color: #5b9cf6; } .stage.c2 { border-top-color: #3fb950; } .stage.c3 { border-top-color: #d29922; } .stage.c4 { border-top-color: #c678dd; } .stage.c0, .stage.c5 { border-top-color: #9aa4b8; }
+    .two { display: grid; grid-template-columns: 1fr; gap: 14px; }
+    .cap { font-size: 12px; color: var(--muted); margin: 6px 0 0; }
+    h3.sub { font-size: 13px; margin: 16px 0 8px; color: var(--text); }
+    td code, p code, li code { font-family: var(--mono); font-size: 12.5px; background: var(--surface-2); padding: 1px 4px; border-radius: 3px; }
+    @media (max-width: 640px) { body { padding: 10px; } .bar-row { grid-template-columns: 130px 1fr 36px; } }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div class="top-row">
+        <div class="meta"><button type="button" class="trace-id" data-id="H01" onclick="copyTraceId(this, 'H01')" title="Click to copy Trace ID">H01</button>
+          <span class="badge mode">PLAN</span><span class="badge">Verifiable.NET</span>
+          <span class="badge">src/Verifiable.Analyzers/Smt/CfgSsaLowerer.cs</span><span class="badge">waits for approval</span>
+        </div>
+        <button type="button" id="trace-toggle" class="trace-btn" onclick="toggleTraceIds()" title="Toggle Trace IDs (Shortcut: I)">Trace IDs: OFF</button>
+      </div>
+      <h1>Refactor CfgSsaLowerer in four stages, with no change of behaviour</h1>
+      <div class="action-box">
+        <strong>Action / Decision Needed</strong>
+        Approve the plan, and answer two questions in section 5: how the stages are delivered (A or B), and whether a last stage
+        moves methods to smaller files (A or B). After approval I write one exact work card for each stage. Haiku implements the
+        cards, Sonnet at extra-high effort reviews each stage, and I run the checks. No product code changes before approval.
+      </div>
+      <div class="kpis">
+        <div class="kpi"><b>7,865</b><span>lines in the main file</span></div>
+        <div class="kpi"><b>48 of 233</b><span>methods over a limit</span></div>
+        <div class="kpi"><b>96.6</b><span>structural debt of the file (the next file has 16.1)</span></div>
+        <div class="kpi"><b>18 methods</b><span>hold 82% of that debt: the scope of this plan</span></div>
+        <div class="kpi"><b>25</b><span>commits touched the file in the last year</span></div>
+      </div>
+    </div>
+
+    <section><div class="sec-head"><h2>1. Shape and flow</h2><button type="button" class="trace-id" data-id="D01" onclick="copyTraceId(this, 'D01')" title="Click to copy Trace ID">D01</button></div>
+      <p class="lead">The file lowers C# operations to SMT terms. Its worst methods are long sequences of phases written in one body.
+      The plan gives each phase a name (Extract Method). It does not change what any phase does, or the order of the phases.</p>
+      <h3 class="sub">Where the debt is: cognitive complexity of the 18 methods in scope (limit 15, red line)</h3>
+      <div class="bars"><div class="bar-row"><code>LowerInvocation</code><div class="track"><div class="fill s1" style="width:100.0%"></div><div class="limit"></div></div><span>120</span></div><div class="bar-row"><code>LowerNaturalLoop</code><div class="track"><div class="fill s2" style="width:76.7%"></div><div class="limit"></div></div><span>92</span></div><div class="bar-row"><code>ExtractMethodSpecs.Walk</code><div class="track"><div class="fill s4" style="width:57.5%"></div><div class="limit"></div></div><span>69</span></div><div class="bar-row"><code>LowerBinaryOperator</code><div class="track"><div class="fill s3" style="width:56.7%"></div><div class="limit"></div></div><span>68</span></div><div class="bar-row"><code>EmitTypeAssumptionsCore</code><div class="track"><div class="fill s4" style="width:50.8%"></div><div class="limit"></div></div><span>61</span></div><div class="bar-row"><code>LowerStoredConstruction</code><div class="track"><div class="fill s3" style="width:49.2%"></div><div class="limit"></div></div><span>59</span></div><div class="bar-row"><code>LowerCore</code><div class="track"><div class="fill s2" style="width:43.3%"></div><div class="limit"></div></div><span>52</span></div><div class="bar-row"><code>LowerHelperCallCore</code><div class="track"><div class="fill s1" style="width:40.0%"></div><div class="limit"></div></div><span>48</span></div><div class="bar-row"><code>LowerPropertyReference</code><div class="track"><div class="fill s3" style="width:38.3%"></div><div class="limit"></div></div><span>46</span></div><div class="bar-row"><code>FlattenConjuncts.Collect</code><div class="track"><div class="fill s4" style="width:38.3%"></div><div class="limit"></div></div><span>46</span></div><div class="bar-row"><code>DispatchLoopBodyEdge</code><div class="track"><div class="fill s2" style="width:38.3%"></div><div class="limit"></div></div><span>46</span></div><div class="bar-row"><code>CollectModifiedSymbols</code><div class="track"><div class="fill s4" style="width:30.8%"></div><div class="limit"></div></div><span>37</span></div><div class="bar-row"><code>EmitOnDemandElementAssumptions…</code><div class="track"><div class="fill s4" style="width:30.0%"></div><div class="limit"></div></div><span>36</span></div><div class="bar-row"><code>StaticFieldMayBeReassigned</code><div class="track"><div class="fill s4" style="width:28.3%"></div><div class="limit"></div></div><span>34</span></div><div class="bar-row"><code>MergeIncomingEdges</code><div class="track"><div class="fill s2" style="width:26.7%"></div><div class="limit"></div></div><span>32</span></div><div class="bar-row"><code>AssignDeconstruction</code><div class="track"><div class="fill s3" style="width:26.7%"></div><div class="limit"></div></div><span>32</span></div><div class="bar-row"><code>LowerWithOperation</code><div class="track"><div class="fill s3" style="width:25.8%"></div><div class="limit"></div></div><span>31</span></div><div class="bar-row"><code>LowerBuiltInUnary</code><div class="track"><div class="fill s3" style="width:25.0%"></div><div class="limit"></div></div><span>30</span></div></div>
+      <div class="legend"><span><i class="s1"></i>Stage 1: calls</span><span><i class="s2"></i>Stage 2: loops and method entry</span><span><i class="s3"></i>Stage 3: operators and construction</span><span><i class="s4"></i>Stage 4: assumptions and specs</span></div>
+
+      <h3 class="sub">The stages</h3>
+      <div class="stages">
+        <div class="stage c0"><span class="n">STAGE 0 · no commit</span><h3>Baseline</h3><ul><li>Record test results on <code>main</code></li><li>Record the fingerprint of every proof script</li><li>Prove that the fingerprint detects a one-character change</li></ul></div>
+        <div class="stage c1"><span class="n">STAGE 1 · commit 1</span><h3>Calls</h3><ul><li><code>LowerInvocation</code> (120)</li><li><code>LowerHelperCallCore</code> (48)</li><li>Debt in scope: 18.8</li></ul></div>
+        <div class="stage c2"><span class="n">STAGE 2 · commit 2</span><h3>Loops and method entry</h3><ul><li><code>LowerNaturalLoop</code> (92)</li><li><code>LowerCore</code>, <code>DispatchLoopBodyEdge</code>, <code>MergeIncomingEdges</code></li><li>Debt in scope: 18.9</li></ul></div>
+        <div class="stage c3"><span class="n">STAGE 3 · commit 3</span><h3>Operators and construction</h3><ul><li><code>LowerBinaryOperator</code> (68)</li><li><code>LowerStoredConstruction</code>, <code>LowerPropertyReference</code>, 3 more</li><li>Debt in scope: 21.4</li></ul></div>
+        <div class="stage c4"><span class="n">STAGE 4 · commit 4</span><h3>Assumptions and specs</h3><ul><li><code>EmitTypeAssumptionsCore</code> (61)</li><li><code>ExtractMethodSpecs.Walk</code> (69), 4 more</li><li>Debt in scope: 20.2</li></ul></div>
+        <div class="stage c5"><span class="n">STAGE 5 · commit 5 · optional</span><h3>Move to files</h3><ul><li>Whole methods move to partial files by topic</li><li>No line of a method changes</li><li>See question 2</li></ul></div>
+      </div>
+
+      <h3 class="sub">Component view: one file today, named clusters after</h3>
+      <div class="diagram-wrap"><div class="mermaid">
+flowchart LR
+  subgraph NOW["Today: CfgSsaLowerer.cs, 7,865 lines"]
+    direction TB
+    N1["LowerInvocation: 320 lines, 14 phases in one body"]
+    N2["LowerNaturalLoop: 256 lines, 6 phases"]
+    N3["LowerBinaryOperator: 15 operator families"]
+    N4["EmitTypeAssumptionsCore: 15 type families"]
+  end
+  subgraph AFTER["After: same class, same order of work"]
+    direction TB
+    A1["Calls: one short dispatcher + one named method for each phase"]
+    A2["Loops: check entry, havoc, assume invariants, run body, check back edge"]
+    A3["Operators: one named method for each operator family"]
+    A4["Assumptions: one named method for each type family"]
+  end
+  N1 -->|"stage 1"| A1
+  N2 -->|"stage 2"| A2
+  N3 -->|"stage 3"| A3
+  N4 -->|"stage 4"| A4
+  A1 --> OUT["SMT scripts and obligations: byte-identical"]
+  A2 --> OUT
+  A3 --> OUT
+  A4 --> OUT
+      </div></div>
+
+      <div class="two" style="margin-top:14px">
+        <div>
+          <h3 class="sub">How one stage runs</h3>
+          <div class="diagram-wrap"><div class="mermaid">
+sequenceDiagram
+  participant P as "Planner (this session)"
+  participant H as "Haiku (implements)"
+  participant G as "Gates (scripts)"
+  participant S as "Sonnet, extra-high (reviews)"
+  participant U as "You"
+  P->>H: "Work card: exact blocks, names, signatures"
+  H->>G: "Change in its own worktree"
+  G-->>H: "Fail: the exact gate and output (2 tries at most)"
+  G->>S: "Pass: diff + moved-line audit"
+  S-->>H: "Finding: fix the named hunk"
+  S->>P: "Approve: every hunk is a move"
+  P->>U: "One commit, CI green, numbers before and after"
+          </div></div>
+          <p class="cap">Sonnet reads the diff and the card. It does not read the notes of Haiku, so it cannot inherit a wrong belief.</p>
+        </div>
+        <div>
+          <h3 class="sub">State of one stage</h3>
+          <div class="diagram-wrap"><div class="mermaid">
+stateDiagram-v2
+  [*] --> Carded
+  Carded --> Implemented: "Haiku applies the card"
+  Implemented --> Gated: "all gates pass"
+  Implemented --> Carded: "a gate fails twice: planner rewrites or drops the card"
+  Gated --> Reviewed: "Sonnet approves"
+  Gated --> Implemented: "Sonnet finds a non-move"
+  Reviewed --> Merged: "CI green"
+  Merged --> [*]
+          </div></div>
+          <p class="cap">A card that cannot pass is dropped, and the method stays as it is. No gate is weakened to let a card pass.</p>
+        </div>
+      </div>
+    </section>
+
+    <section><div class="sec-head"><h2>2. Contracts and invariants</h2><button type="button" class="trace-id" data-id="C01" onclick="copyTraceId(this, 'C01')" title="Click to copy Trace ID">C01</button></div>
+      <p class="lead">Each row holds in every stage. The last column says how the stage proves it.</p>
+      <table>
+        <thead><tr><th>Boundary</th><th>Invariant</th><th>How it is checked</th><th>Status</th></tr></thead>
+        <tbody>
+          <tr><td>Proof scripts</td><td>Each SMT script the lowerer writes is byte-identical before and after. Lowering has side effects (the SSA counter, the lists of declarations, assertions and obligations), so the order of every call stays the same.</td><td>Fingerprint: run the samples and the test corpus with an empty proof cache before and after. The cache binds each entry to the hash of its script, so the two entry sets must be equal. Stage 0 confirms the coverage.</td><td><span class="pill ok">PRESERVED</span></td></tr>
+          <tr><td>Tests</td><td>No file under <code>tests/</code> changes. The same tests pass, on Linux, macOS and Windows.</td><td><code>git diff --stat main -- tests/</code> is empty. The CI test matrix (15 shards), the soundness corpus and translation validation pass.</td><td><span class="pill ok">PRESERVED</span></td></tr>
+          <tr><td>Edit kind</td><td>Extract Method only: a contiguous block becomes a private method, and a call replaces it. No statement is reordered, no expression is rewritten, no message text changes, and comments move with their code.</td><td>Moved-line audit: a script lists each added line that is not a moved line. Only signatures, call sites, <code>return</code> lines and braces may appear. Sonnet reads that list.</td><td><span class="pill ok">PRESERVED</span></td></tr>
+          <tr><td>Public shape</td><td>No new public or internal type or member. New methods are <code>private</code>. A stage that needs more than 7 parameters uses a private record, which the card defines.</td><td><code>Verifiable.Architecture.Tests</code>; the card names every new symbol.</td><td><span class="pill ok">PRESERVED</span></td></tr>
+          <tr><td>Net improvement</td><td>After each commit: no method is worse on any metric, each new method is under every limit, and the debt of the file is lower.</td><td><code>build/quality/codescore.sh</code> passes; <code>build/quality/codemap.sh</code> shows lower debt. The commit message gives both numbers.</td><td><span class="pill ok">ENFORCED</span></td></tr>
+          <tr><td>Quality gates</td><td>No suppression, no raised baseline, no changed canary. The S3776, S134 and S107 counts can only fall.</td><td><code>build/quality/all.sh --fast</code>. The last stage lowers the counts in <code>baseline.json</code> to lock the gain; that needs the label <code>quality-gate-change</code>.</td><td><span class="pill warn">NEEDS LABEL ONCE</span></td></tr>
+          <tr><td>Trusted core</td><td><code>src/Verifiable.Core</code> and <code>verifiable.lock.json</code> do not change. No verdict can change, so no kernel work is needed.</td><td>Path check on the diff of each stage.</td><td><span class="pill ok">PRESERVED</span></td></tr>
+          <tr><td>Honest numbers</td><td>A method is not split only to lower a number. A dispatcher that is a flat list of ordered checks may stay a little above 15; the plan accepts that and says so.</td><td>Each extracted method must name a real phase that the code comments already describe.</td><td><span class="pill ok">PRESERVED</span></td></tr>
+        </tbody>
+      </table>
+      <h3 class="sub">Targets (expected, not promised)</h3>
+      <table>
+        <thead><tr><th>Measure</th><th>Today</th><th>After stage 4</th></tr></thead>
+        <tbody>
+          <tr><td>Debt of the file</td><td>96.6</td><td>below 30</td></tr>
+          <tr><td>Worst cognitive complexity in the file</td><td>120</td><td>below 30</td></tr>
+          <tr><td>Methods over a limit</td><td>48</td><td>about 30 (the 18 in scope fixed or much lower; the small ones are not in scope)</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section><div class="sec-head"><h2>3. Risks, trade-offs and rollback</h2><button type="button" class="trace-id" data-id="R01" onclick="copyTraceId(this, 'R01')" title="Click to copy Trace ID">R01</button></div>
+      <table>
+        <thead><tr><th>Item</th><th>Assessment</th><th>Mitigation and rollback</th></tr></thead>
+        <tbody>
+          <tr><td>An extraction changes the order of two lowering calls. The proof still passes, but a script differs.</td><td><span class="pill bad">MAIN RISK</span></td><td>The fingerprint finds it, because tests alone may not. Rollback: the stage is one commit; <code>git revert</code> restores the earlier code exactly.</td></tr>
+          <tr><td>The fingerprint does not cover enough scripts (the tests may not write to the proof cache).</td><td><span class="pill warn">OPEN, STAGE 0</span></td><td>Stage 0 measures the coverage before any change. If it is low, I stop and ask you (the choice is then tests only, or a small test-only dump hook).</td></tr>
+          <tr><td>Haiku rewrites code while it moves it (renames a variable, tidies a condition).</td><td><span class="pill warn">LIKELY</span></td><td>The card forbids it, the moved-line audit shows it, and Sonnet rejects it. Two failed tries return the card to me.</td></tr>
+          <tr><td>A block reads and writes many locals (<code>LowerNaturalLoop</code> keeps many lists), so a clean extraction needs a parameter record.</td><td><span class="pill warn">DESIGN WORK</span></td><td>I design each record in the card, not Haiku. If a block has no clean boundary, it stays in place.</td></tr>
+          <tr><td>The file changes often (25 commits a year), so an open branch can conflict.</td><td><span class="pill warn">TIMING</span></td><td>Each stage starts from the newest <code>main</code> and is merged before the next starts. The one open pull request (#292) does not touch this file.</td></tr>
+          <tr><td>More methods to jump between.</td><td><span class="pill ok">ACCEPTED</span></td><td>The repository already uses this style (<code>TryLower…</code> helpers, 46 partial files). The names come from the comments that are in the code today.</td></tr>
+          <tr><td>A 320-line method becomes about 12 methods: the diff is large.</td><td><span class="pill ok">ACCEPTED</span></td><td>One topic for each commit, and the moved-line audit shrinks what a person must read to the non-moved lines.</td></tr>
+        </tbody>
+      </table>
+      <h3 class="sub">Ruled out</h3>
+      <table>
+        <thead><tr><th>Path</th><th>Why not</th></tr></thead>
+        <tbody>
+          <tr><td>Split the class into separate classes (a call lowerer, a loop lowerer)</td><td>The methods share dozens of mutable fields. A split changes design and risk, and a reviewer cannot check it as a move.</td></tr>
+          <tr><td>Replace the dispatch chains with tables or a visitor</td><td>That rewrites control flow. The order of the checks is part of the behaviour (several comments say "must intercept before").</td></tr>
+          <tr><td>All 48 methods in one pass</td><td>30 of them hold only 18% of the debt. The cost and the diff grow, and the gain is small.</td></tr>
+          <tr><td>New characterisation tests first</td><td>You asked for no test changes. The fingerprint is a stronger check for a pure move, and it needs no test.</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section><div class="sec-head"><h2>4. Who does what</h2><button type="button" class="trace-id" data-id="M01" onclick="copyTraceId(this, 'M01')" title="Click to copy Trace ID">M01</button></div>
+      <table>
+        <thead><tr><th>Role</th><th>Does</th><th>Does not</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Planner</strong> (this session)</td><td>Writes each work card: the block (first and last line), the new name, the signature, the call that replaces it. Runs the gates. Reports numbers.</td><td>Write product code.</td></tr>
+          <tr><td><strong>Haiku</strong></td><td>Applies one card at a time, in order, in its own worktree. Builds, and runs the fast checks.</td><td>Choose what to extract, rename, reorder or tidy. Touch <code>tests/</code> or <code>build/quality/</code>.</td></tr>
+          <tr><td><strong>Sonnet</strong>, extra-high effort</td><td>Reads the diff, the card and the moved-line audit. Confirms that each hunk is a move and that the order of calls is the same. Lists findings by hunk.</td><td>Edit code. Read the notes of Haiku.</td></tr>
+          <tr><td><strong>You</strong></td><td>Approve this plan. Add the label once, for the baseline. Merge, or tell me to.</td><td></td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <div class="sec-head"><h2>5. Decisions</h2><button type="button" class="trace-id" data-id="O01" onclick="copyTraceId(this, 'O01')" title="Click to copy Trace ID">O01</button></div>
+      <h3 class="sub" style="margin-top:0">Question 1: how are the stages delivered?</h3>
+      <div class="opt-grid">
+        <div class="opt-card recommended"><div class="opt-key">A</div><div><strong>One pull request for each stage</strong> <span class="pill rec">RECOMMENDED</span>
+          <p style="margin:4px 0 0; color:var(--muted); font-size:14px;"><strong>Rationale:</strong> This repository squash-merges, so one pull request becomes one commit on <code>main</code>; four small pull requests keep the four logical commits and let you revert one stage, at the cost of four CI runs (about 25 minutes each).</p></div></div>
+        <div class="opt-card"><div class="opt-key">B</div><div><strong>One pull request with all the commits</strong>
+          <p style="margin:4px 0 0; color:var(--muted); font-size:14px;"><strong>Rationale:</strong> One review and one CI run, but a squash merge folds the stages into one commit of several thousand moved lines, so a single stage cannot be reverted.</p></div></div>
+      </div>
+      <h3 class="sub">Question 2: does a last stage move methods to smaller files? <button type="button" class="trace-id" data-id="O02" onclick="copyTraceId(this, 'O02')" title="Click to copy Trace ID">O02</button></h3>
+      <div class="opt-grid">
+        <div class="opt-card"><div class="opt-key">A</div><div><strong>Extract only (stages 1 to 4)</strong>
+          <p style="margin:4px 0 0; color:var(--muted); font-size:14px;"><strong>Rationale:</strong> The smallest change and the simplest history for <code>git blame</code>, but the main file stays near 7,900 lines.</p></div></div>
+        <div class="opt-card recommended"><div class="opt-key">B</div><div><strong>Extract, then move whole methods to partial files by topic (stage 5)</strong> <span class="pill rec">RECOMMENDED</span>
+          <p style="margin:4px 0 0; color:var(--muted); font-size:14px;"><strong>Rationale:</strong> The class already has 46 partial files by topic, so calls, operators and assumptions get the same treatment and the main file gets shorter by roughly a third; the cost is one more commit, which a script can check as a pure move.</p></div></div>
+      </div>
+    </section>
+  </div>
+</body>
+</html>
