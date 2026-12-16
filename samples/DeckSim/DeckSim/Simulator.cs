@@ -1,74 +1,8 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using DeckSim.Kernel;
 
 namespace DeckSim;
-
-/// <summary>The kinds of opponent disruption in the benchmark pool (Phase 6).</summary>
-public enum DisruptionKind
-{
-    Threat,
-    Wipe,
-    GraveyardHate,
-}
-
-/// <summary>
-/// How often the opponents disrupt, and with what. One event at most per opponent cycle.
-/// The schedule comes from its own random stream, so two decks run with the same seed face the same events.
-/// </summary>
-public sealed record DisruptionProfile(double EventChance, double ThreatWeight, double WipeWeight, double GraveyardHateWeight)
-{
-    public static DisruptionProfile Benchmark { get; } = new(0.6, 0.5, 0.25, 0.25);
-    public static DisruptionProfile None { get; } = new(0.0, 1.0, 0.0, 0.0);
-
-    public DisruptionKind? Sample(SeededRng rng)
-    {
-        if (rng.NextDouble() >= EventChance)
-        {
-            return null;
-        }
-
-        var roll = rng.NextDouble() * (ThreatWeight + WipeWeight + GraveyardHateWeight);
-        if (roll < ThreatWeight)
-        {
-            return DisruptionKind.Threat;
-        }
-
-        return roll < ThreatWeight + WipeWeight ? DisruptionKind.Wipe : DisruptionKind.GraveyardHate;
-    }
-}
-
-/// <summary>Tunable constants of the model. The defaults are the spec's values.</summary>
-public sealed record SimOptions
-{
-    public int MaxTurns { get; init; } = 8;
-    public int MillCount { get; init; } = 3;
-    public int LootCount { get; init; } = 2;
-    public double ChainAlpha { get; init; } = 0.35;
-    public double DeadDrawPenalty { get; init; } = 1.5;
-    public int DrainTenthsPerTrigger { get; init; } = 30;
-    public DisruptionProfile Disruption { get; init; } = DisruptionProfile.Benchmark;
-
-    /// <summary>When set, every phase checks VC-1 and VC-2. On by default; the cost is small.</summary>
-    public bool CheckInvariants { get; init; } = true;
-}
-
-/// <summary>What one trial produced.</summary>
-public sealed record TrialResult(
-    int TurnToKill,
-    ImmutableArray<int> CumulativePressureTenths,
-    int CombatTenths,
-    int DrainTenths,
-    double SynergyPoints,
-    int DeadDrawTurns,
-    int DisruptionChecks,
-    int ResilienceSumMilli,
-    int Mulligans,
-    int CommanderCasts,
-    int TerraReanimations,
-    int SynergyMilli,
-    int CloseoutMilli,
-    int ResilienceMilli,
-    int FitnessMilli);
 
 /// <summary>
 /// One Monte Carlo trial of the turn state machine (section 3). Unverified shell code: it owns the mutable
@@ -283,55 +217,65 @@ public sealed class Simulator
     /// <summary>How many synergy edges a card would close with what is already on the board.</summary>
     private double SynergyPotential(Card card)
     {
-        var outlets = battlefield.Count(c => c.Has(Tag.SacOutlet));
-        var payoffs = battlefield.Count(c => c.Has(Card.DeathPayoffs));
-        var bodies = fodderTokens + battlefield.Count(c => c != Commander && c.Has(Tag.Fodder | Tag.EtbValue));
-        var terraActive = commandZone.Contains(Commander) || battlefield.Contains(Commander);
-        var reanimators = battlefield.Count(c => c.Has(Tag.Reanimate)) + hand.Count(c => c.Has(Tag.Reanimate));
-        var graveCreatures = graveyard.Count(c => c.IsCreature);
+        var board = new BoardEdges(
+            Outlets: battlefield.Count(c => c.Has(Tag.SacOutlet)),
+            Payoffs: battlefield.Count(c => c.Has(Card.DeathPayoffs)),
+            Bodies: fodderTokens + battlefield.Count(c => c != Commander && c.Has(Tag.Fodder | Tag.EtbValue)),
+            TerraActive: commandZone.Contains(Commander) || battlefield.Contains(Commander),
+            Reanimators: battlefield.Count(c => c.Has(Tag.Reanimate)) + hand.Count(c => c.Has(Tag.Reanimate)),
+            GraveCreatures: graveyard.Count(c => c.IsCreature));
 
-        double score = 0;
+        var ramp = card.Has(Tag.Ramp) && turn <= 4 ? 1 : 0;
+        return SacrificeEdges(card, board) + GraveyardEdges(card, board) + ramp + (card.StrategicWeight - 1.0);
+    }
+
+    /// <summary>Edges of the sacrifice engine: outlets, death payoffs and bodies to sacrifice.</summary>
+    private static int SacrificeEdges(Card card, BoardEdges board)
+    {
+        var score = 0;
         if (card.Has(Tag.SacOutlet))
         {
-            score += payoffs + Math.Min(bodies, 2);
+            score += board.Payoffs + Math.Min(board.Bodies, 2);
         }
 
         if (card.Has(Card.DeathPayoffs))
         {
-            score += outlets + Math.Min(bodies, 2);
+            score += board.Outlets + Math.Min(board.Bodies, 2);
         }
 
         if (card.Has(Tag.Fodder))
         {
-            score += outlets + payoffs;
+            score += board.Outlets + board.Payoffs;
         }
 
         if (card.Has(Tag.SelfSac))
         {
-            score += payoffs + (terraActive && card.IsTerraLegal ? 1 : 0);
+            score += board.Payoffs + board.TerraBonus(card);
         }
 
+        return score;
+    }
+
+    /// <summary>Edges of the graveyard plan: filling the graveyard, and what returns from it.</summary>
+    private static int GraveyardEdges(Card card, BoardEdges board)
+    {
+        var score = 0;
         if (card.Has(Tag.Mill | Tag.Loot))
         {
-            score += (terraActive ? 1 : 0) + reanimators;
+            score += (board.TerraActive ? 1 : 0) + board.Reanimators;
         }
 
         if (card.Has(Tag.Reanimate))
         {
-            score += Math.Min(graveCreatures, 3);
+            score += Math.Min(board.GraveCreatures, 3);
         }
 
         if (card.Has(Tag.EtbValue))
         {
-            score += (terraActive && card.IsTerraLegal ? 1 : 0) + outlets;
+            score += board.TerraBonus(card) + board.Outlets;
         }
 
-        if (card.Has(Tag.Ramp) && turn <= 4)
-        {
-            score += 1;
-        }
-
-        return score + (card.StrategicWeight - 1.0);
+        return score;
     }
 
     private void Pay(int cost)
@@ -339,7 +283,7 @@ public sealed class Simulator
         var payment = ManaRules.Pay(mana, treasureTokens, cost);
         if (!payment.IsSuccess)
         {
-            throw new InvariantViolationException($"INV-3: paid {cost} with only {mana} mana and {treasureTokens} Treasures.");
+            throw new InvariantViolationException(string.Create(CultureInfo.InvariantCulture, $"INV-3: paid {cost} with only {mana} mana and {treasureTokens} Treasures."));
         }
 
         mana = payment.Value.PoolAfter;
@@ -450,7 +394,7 @@ public sealed class Simulator
         var landsInHand = hand.Count(c => c.IsLand);
         var castCeiling = ManaSources() + treasureTokens + 1;
         var discards = hand
-            .OrderByDescending(c => c.IsTerraLegal ? 3 : c.IsLand && landsInHand > 2 ? 2 : c.ManaValue > castCeiling ? 1 : 0)
+            .OrderByDescending(c => DiscardPriority(c, landsInHand, castCeiling))
             .ThenByDescending(c => c.TagCount)
             .ThenBy(c => c.Id)
             .Take(count)
@@ -469,6 +413,22 @@ public sealed class Simulator
         }
 
         Log($"{source} discards {string.Join(", ", discards)}");
+    }
+
+    /// <summary>What a loot discards first: Terra targets, then spare lands, then cards too costly to cast soon.</summary>
+    private static int DiscardPriority(Card card, int landsInHand, int castCeiling)
+    {
+        if (card.IsTerraLegal)
+        {
+            return 3;
+        }
+
+        if (card.IsLand && landsInHand > 2)
+        {
+            return 2;
+        }
+
+        return card.ManaValue > castCeiling ? 1 : 0;
     }
 
     private void Reanimate(Card target, Card source)
@@ -545,7 +505,7 @@ public sealed class Simulator
 
         if (!(target.IsCreature && target.Power <= TerraRules.MaxReanimatePower))
         {
-            throw new InvariantViolationException($"VC-3: Terra tried to return {target} (power {target.Power}).");
+            throw new InvariantViolationException(string.Create(CultureInfo.InvariantCulture, $"VC-3: Terra tried to return {target} (power {target.Power})."));
         }
 
         Pay(TerraRules.ReanimateCost);
@@ -558,7 +518,7 @@ public sealed class Simulator
     private void SacrificeEngine()
     {
         var outlet = battlefield.FirstOrDefault(c => c.Has(Tag.SacOutlet));
-        if (outlet is null || !battlefield.Any(c => c.Has(Card.DeathPayoffs)))
+        if (outlet is null || !battlefield.Exists(c => c.Has(Card.DeathPayoffs)))
         {
             return;
         }
@@ -670,12 +630,12 @@ public sealed class Simulator
         exile.AddRange(graveyard);
         graveyard.Clear();
         var lands = battlefield.Count(c => c.IsLand);
-        return hand.Any(c => !c.IsLand && c.ManaValue <= lands) ? 1_000 : 0;
+        return hand.Exists(c => !c.IsLand && c.ManaValue <= lands) ? 1_000 : 0;
     }
 
     private int Wipe()
     {
-        if (battlefield.Any(c => c.Has(Tag.Protection)) || TrySpendFromHand(Tag.Protection))
+        if (battlefield.Exists(c => c.Has(Tag.Protection)) || TrySpendFromHand(Tag.Protection))
         {
             return 1_000;
         }
@@ -696,16 +656,16 @@ public sealed class Simulator
 
     private bool RecoveryNextTurn()
     {
-        var nextMana = ManaSources() + (hand.Any(c => c.IsLand) ? 1 : 0) + treasureTokens;
+        var nextMana = ManaSources() + (hand.Exists(c => c.IsLand) ? 1 : 0) + treasureTokens;
         var recast = commandZone.Contains(Commander) && nextMana >= Commander.ManaValue + commanderTax;
-        var reanimate = graveyard.Any(c => c.IsCreature)
-            && hand.Any(c => c.Has(Tag.Reanimate) && c.ManaValue <= nextMana);
+        var reanimate = graveyard.Exists(c => c.IsCreature)
+            && hand.Exists(c => c.Has(Tag.Reanimate) && c.ManaValue <= nextMana);
         return recast || reanimate;
     }
 
     private int Threat()
     {
-        if (battlefield.Any(c => c.Has(Tag.Removal)) || TrySpendFromHand(Tag.Removal))
+        if (battlefield.Exists(c => c.Has(Tag.Removal)) || TrySpendFromHand(Tag.Removal))
         {
             return 1_000;
         }
@@ -753,7 +713,7 @@ public sealed class Simulator
     private void ScoreDeadDraws()
     {
         var ceiling = ManaSources() + treasureTokens;
-        if (hand.Any(c => !c.IsLand && c.ManaValue > ceiling))
+        if (hand.Exists(c => !c.IsLand && c.ManaValue > ceiling))
         {
             deadDrawTurns++;
             synergy -= options.DeadDrawPenalty;
@@ -766,7 +726,7 @@ public sealed class Simulator
         var ttk = Scoring.TurnToKill(history, lethal);
         var final = Math.Min(history[^1], 1_000_000);
         var close = Scoring.CloseoutMilli(ttk, final, lethal, options.MaxTurns);
-        var rawMilli = (long)Math.Round(Math.Clamp(synergy, -1_000_000.0, 1_000_000.0) * 1000.0);
+        var rawMilli = (long)Math.Round(Math.Clamp(synergy, -1_000_000.0, 1_000_000.0) * 1000.0, MidpointRounding.ToEven);
         var syn = Scoring.SynergyMilli(rawMilli);
         var resilience = Scoring.ResilienceMilli(resilienceSumMilli, checks);
         var fitness = Scoring.FitnessMilli(syn, close, resilience);
@@ -793,7 +753,7 @@ public sealed class Simulator
         }
     }
 
-    private void Log(string message) => trace?.Invoke(message);
+    private void Log(FormattableString message) => trace?.Invoke(message.ToString(CultureInfo.InvariantCulture));
 
     /// <summary>VC-1, VC-2 and INV-3 at every phase boundary.</summary>
     private void Check(string phase)
@@ -807,35 +767,38 @@ public sealed class Simulator
         var total = zones.Sum(z => z.Count);
         if (total != Deck.Size)
         {
-            throw new InvariantViolationException($"VC-1 at {phase}, turn {turn}: zones hold {total} cards, not {Deck.Size}.");
+            throw new InvariantViolationException(string.Create(CultureInfo.InvariantCulture, $"VC-1 at {phase}, turn {turn}: zones hold {total} cards, not {Deck.Size}."));
         }
 
-        var seen = new HashSet<int>();
-        foreach (var card in zones.SelectMany(z => z))
+        var duplicate = zones.SelectMany(z => z).GroupBy(c => c.Id).FirstOrDefault(g => g.Skip(1).Any());
+        if (duplicate is not null)
         {
-            if (!seen.Add(card.Id))
-            {
-                throw new InvariantViolationException($"VC-1 at {phase}, turn {turn}: {card} is in two zones.");
-            }
+            throw new InvariantViolationException(string.Create(CultureInfo.InvariantCulture, $"VC-1 at {phase}, turn {turn}: {duplicate.First()} is in two zones."));
         }
 
         if (graveyard.Contains(Commander) || exile.Contains(Commander))
         {
-            throw new InvariantViolationException($"VC-2 at {phase}, turn {turn}: the commander left the command zone rules.");
+            throw new InvariantViolationException(string.Create(CultureInfo.InvariantCulture, $"VC-2 at {phase}, turn {turn}: the commander left the command zone rules."));
         }
 
         if (mana < 0 || treasureTokens < 0 || fodderTokens < 0 || landsPlayedThisTurn > 1)
         {
-            throw new InvariantViolationException($"INV-3 at {phase}, turn {turn}: a resource went negative or two lands were played.");
+            throw new InvariantViolationException(string.Create(CultureInfo.InvariantCulture, $"INV-3 at {phase}, turn {turn}: a resource went negative or two lands were played."));
         }
 
         if (zones[CommandZoneIndex].Count > 1)
         {
-            throw new InvariantViolationException($"INV-2 at {phase}, turn {turn}: the command zone holds more than the commander.");
+            throw new InvariantViolationException(string.Create(CultureInfo.InvariantCulture, $"INV-2 at {phase}, turn {turn}: the command zone holds more than the commander."));
         }
     }
 
     private bool HasteActive() =>
-        battlefield.Any(c => c.Has(Tag.HasteEnabler))
-        || graveyard.Any(c => c.IsCreature && c.Has(Tag.HasteEnabler));
+        battlefield.Exists(c => c.Has(Tag.HasteEnabler))
+        || graveyard.Exists(c => c.IsCreature && c.Has(Tag.HasteEnabler));
+
+    /// <summary>What is on the board that a new card could connect to.</summary>
+    private sealed record BoardEdges(int Outlets, int Payoffs, int Bodies, bool TerraActive, int Reanimators, int GraveCreatures)
+    {
+        public int TerraBonus(Card card) => TerraActive && card.IsTerraLegal ? 1 : 0;
+    }
 }

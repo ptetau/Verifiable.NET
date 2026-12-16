@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using DeckSim.Kernel;
@@ -71,7 +72,7 @@ public static class DeckLoader
     {
         if (string.IsNullOrWhiteSpace(entry.Name))
         {
-            throw new InvalidDeckException($"Card {id} has no name.");
+            throw new InvalidDeckException(string.Create(CultureInfo.InvariantCulture, $"Card {id} has no name."));
         }
 
         if (!Enum.TryParse<CardType>(entry.Type, ignoreCase: true, out var type))

@@ -2,23 +2,6 @@ using Verifiable.Contracts;
 
 namespace DeckSim.Kernel;
 
-/// <summary>Terra, Herald of Hope's reanimation rule (VC-3).</summary>
-public static class TerraRules
-{
-    public const int MaxReanimatePower = 3;
-    public const int ReanimateCost = 2;
-    public const int TranceMill = 2;
-
-    public static bool IsTerraLegal(CardType type, int power)
-    {
-        Spec.Ensures<bool>(
-            result => result == (type == CardType.Creature && power <= 3),
-            "VC-3: Terra returns only a creature card with power 3 or less.");
-
-        return type == CardType.Creature && power <= MaxReanimatePower;
-    }
-}
-
 /// <summary>How a cost is paid (Phase 3 and INV-3).</summary>
 public static class ManaRules
 {
@@ -36,11 +19,14 @@ public static class ManaRules
             result => result.IsSuccess || result.Error == ManaError.NotEnoughMana,
             "The only failure is NotEnoughMana.");
         Spec.Ensures<Result<ManaPayment, ManaError>>(
-            result => !result.IsSuccess || (
-                result.Value.PoolAfter == (cost <= pool ? pool - cost : 0)
-                && result.Value.TreasuresSpent == (cost <= pool ? 0 : cost - pool)
-                && result.Value.TreasuresAfter == treasures - result.Value.TreasuresSpent),
-            "The pool is spent before any Treasure, and only the shortfall is paid with Treasures.");
+            result => !result.IsSuccess || result.Value.PoolAfter == (cost <= pool ? pool - cost : 0),
+            "The pool is spent first: what is left of it is the pool less the cost, or nothing.");
+        Spec.Ensures<Result<ManaPayment, ManaError>>(
+            result => !result.IsSuccess || result.Value.TreasuresSpent == (cost <= pool ? 0 : cost - pool),
+            "Treasures pay only the part of the cost the pool cannot cover.");
+        Spec.Ensures<Result<ManaPayment, ManaError>>(
+            result => !result.IsSuccess || result.Value.TreasuresAfter == treasures - result.Value.TreasuresSpent,
+            "Each Treasure spent is used up.");
 
         if (pool + treasures < cost)
         {

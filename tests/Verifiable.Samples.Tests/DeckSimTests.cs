@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using DeckSim;
@@ -31,8 +32,8 @@ public sealed class DeckSimTests
         Assert.All(report.Results, r => Assert.InRange(r.TurnToKill, 1, 9));
     }
 
-    [Property(Iterations = 60)]
-    public Property AnySeedRunsWithoutBreakingAnInvariant() =>
+    [Fact]
+    public void AnySeedRunsWithoutBreakingAnInvariant() =>
         (from seed in Gen.Int32()
          from pick in Gen.Int32().Between(0, 2)
          select (seed, pick)).ForAll(x =>
@@ -42,7 +43,7 @@ public sealed class DeckSimTests
             return result.FitnessMilli is >= 0 and <= 1_000
                 && result.CumulativePressureTenths.Length == 8
                 && result.CumulativePressureTenths.Zip(result.CumulativePressureTenths.Skip(1)).All(p => p.First <= p.Second);
-        });
+        }).Assert(iterations: 60);
 
     [Fact]
     public void TerraNeverReturnsACreatureWithPowerAboveThree()
@@ -73,12 +74,12 @@ public sealed class DeckSimTests
         });
     }
 
-    [Property(Iterations = 100)]
-    public Property Vc4_ZeroCloseoutOrResilienceForcesZeroFitness() =>
+    [Fact]
+    public void Vc4_ZeroCloseoutOrResilienceForcesZeroFitness() =>
         (from syn in Gen.Int32().Between(0, 1_000)
          from other in Gen.Int32().Between(0, 1_000)
          select (syn, other)).ForAll(x =>
-            Scoring.FitnessMilli(x.syn, 0, x.other) == 0 && Scoring.FitnessMilli(x.syn, x.other, 0) == 0);
+            Scoring.FitnessMilli(x.syn, 0, x.other) == 0 && Scoring.FitnessMilli(x.syn, x.other, 0) == 0).Assert(iterations: 100);
 
     [Fact]
     public void Vc5_UpgradedDeckIsFitterAndFasterOverPairedSeeds()
@@ -87,10 +88,10 @@ public sealed class DeckSimTests
 
         Assert.True(
             comparison.Candidate.MeanFitness > comparison.Baseline.MeanFitness,
-            $"E[F] upgraded {comparison.Candidate.MeanFitness:0.000} should beat stock {comparison.Baseline.MeanFitness:0.000}.");
+            string.Create(CultureInfo.InvariantCulture, $"E[F] upgraded {comparison.Candidate.MeanFitness:0.000} should beat stock {comparison.Baseline.MeanFitness:0.000}."));
         Assert.True(
             comparison.Candidate.MeanTurnToKill < comparison.Baseline.MeanTurnToKill,
-            $"E[TTK] upgraded {comparison.Candidate.MeanTurnToKill:0.00} should be below stock {comparison.Baseline.MeanTurnToKill:0.00}.");
+            string.Create(CultureInfo.InvariantCulture, $"E[TTK] upgraded {comparison.Candidate.MeanTurnToKill:0.00} should be below stock {comparison.Baseline.MeanTurnToKill:0.00}."));
     }
 
     [Fact]
@@ -137,8 +138,8 @@ public sealed class DeckSimTests
         Assert.Contains("storm", error.Message, System.StringComparison.Ordinal);
     }
 
-    [Property(Iterations = 100)]
-    public Property ManaPaymentSpendsThePoolBeforeTreasures() =>
+    [Fact]
+    public void ManaPaymentSpendsThePoolBeforeTreasures() =>
         (from pool in Gen.Int32().Between(0, 20)
          from treasures in Gen.Int32().Between(0, 20)
          from cost in Gen.Int32().Between(0, 40)
@@ -154,10 +155,10 @@ public sealed class DeckSimTests
             return spentFromPool + paid.Value.TreasuresSpent == x.cost
                 && (paid.Value.TreasuresSpent == 0 || paid.Value.PoolAfter == 0)
                 && paid.Value.IsNonNegative();
-        });
+        }).Assert(iterations: 100);
 
-    [Property(Iterations = 100)]
-    public Property TurnToKillIsTheFirstLethalTurn() =>
+    [Fact]
+    public void TurnToKillIsTheFirstLethalTurn() =>
         Gen.Int32().Between(0, 60).ListOf().WithCount(8).ForAll(steps =>
         {
             var running = 0;
@@ -165,5 +166,5 @@ public sealed class DeckSimTests
             var firstLethal = history.IndexOf(history.FirstOrDefault(p => p >= 400, -1));
             var expected = firstLethal < 0 ? 9 : firstLethal + 1;
             return Scoring.TurnToKill(history, 400) == expected;
-        });
+        }).Assert(iterations: 100);
 }

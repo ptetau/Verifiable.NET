@@ -2,32 +2,6 @@ using System.Collections.Immutable;
 
 namespace DeckSim;
 
-/// <summary>The means of many trials of one deck.</summary>
-public sealed record DeckReport(
-    string Deck,
-    int Trials,
-    double MeanFitness,
-    double MeanTurnToKill,
-    double KillRate,
-    double MeanSynergy,
-    double MeanCloseout,
-    double MeanResilience,
-    double MeanCombatDamage,
-    double MeanDrainDamage,
-    double MeanDeadDrawTurns,
-    double MeanTerraReanimations,
-    double MulliganRate,
-    ImmutableArray<TrialResult> Results);
-
-/// <summary>A paired comparison: trial i of both decks uses seed i, so they face the same shuffles and disruption.</summary>
-public sealed record PairedComparison(DeckReport Baseline, DeckReport Candidate)
-{
-    public double FitnessDelta => Candidate.MeanFitness - Baseline.MeanFitness;
-    public double TurnToKillDelta => Candidate.MeanTurnToKill - Baseline.MeanTurnToKill;
-    public int CandidateFitterTrials => Baseline.Results.Zip(Candidate.Results).Count(p => p.Second.FitnessMilli > p.First.FitnessMilli);
-    public int CandidateFasterTrials => Baseline.Results.Zip(Candidate.Results).Count(p => p.Second.TurnToKill < p.First.TurnToKill);
-}
-
 public static class MonteCarlo
 {
     public static DeckReport Run(Deck deck, int trials, int baseSeed = 1, SimOptions? options = null)

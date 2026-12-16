@@ -79,7 +79,7 @@ internal static class Program
 
         if (i + 1 >= args.Length || !int.TryParse(args[i + 1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) || value < 1)
         {
-            throw new FormatException($"{name} needs a positive whole number.");
+            throw new FormatException(name + " needs a positive whole number.");
         }
 
         return value;
