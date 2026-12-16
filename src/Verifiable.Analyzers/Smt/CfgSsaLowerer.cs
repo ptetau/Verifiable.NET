@@ -4621,9 +4621,14 @@ internal sealed partial class CfgSsaLowerer
             throw new ContractLoweringException(conditionalReason);
         }
 
-        if (TryLowerAnyBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, out var earlyBclResult))
+        if (TryLowerEarlyTextOrQueryInvocation(inv, gamma, env, emitObligations, inlineDepth, out var earlyTextResult))
         {
-            return earlyBclResult;
+            return earlyTextResult;
+        }
+
+        if (TryLowerEarlyCollectionOrEqualityInvocation(inv, gamma, env, emitObligations, inlineDepth, out var earlyCollectionResult))
+        {
+            return earlyCollectionResult;
         }
 
         var recvTerm = inv.Instance is not null ? LowerExpression(inv.Instance, gamma, env, emitObligations, inlineDepth) : null;
@@ -4749,28 +4754,72 @@ internal sealed partial class CfgSsaLowerer
         return new SmtTypedTerm($"(=> {ant.Term} {cons.Term})", _compilation.GetSpecialType(SpecialType.System_Boolean));
     }
 
-    /// <summary>The framework models that must see the call before its receiver and arguments are lowered, tried in a fixed order.</summary>
-    private bool TryLowerAnyBclEarlyInvocation(IInvocationOperation inv, string gamma, BlockEnv env, bool emitObligations, int inlineDepth, out SmtTypedTerm result)
+    /// <summary>The framework models that must see the call before its receiver and arguments are lowered: Regex, LINQ, strings, parsing and formatting, tried in this order.</summary>
+    private bool TryLowerEarlyTextOrQueryInvocation(IInvocationOperation inv, string gamma, BlockEnv env, bool emitObligations, int inlineDepth, out SmtTypedTerm result)
     {
-        return
-            // 0a. Regex.IsMatch (must intercept BEFORE eagerly lowering inv.Instance so [GeneratedRegex] factory isn't treated as a helper call)
-            TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.RegexIsMatch, out result) ||
-            // 0b. Pure LINQ over immutable sequences (must intercept BEFORE eagerly lowering lambda arguments)
-            TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.LinqQuery, out result) ||
-            // 0c. String intrinsics (intercept before eager arg lowering so string.Join params arrays/spans are handled cleanly)
-            TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.StringIntrinsic, out result) ||
-            // 0c'. TryParse with the invariant culture (#201, #227): only the text is lowered, the provider is checked by the gate
-            TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.InvariantParse, out result) ||
-            // 0c''. Formatting with the invariant culture or constant format (#227): provider is checked by the gate
-            TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.InvariantFormat, out result) ||
-            // 0d. ImmutableList.Create / ImmutableArray.Create with the items written out
-            TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.ImmutableCreate, out result) ||
-            // 0e. The sequence operations of ImmutableList / ImmutableArray, which read a sequence argument under its conversion (#202)
-            TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.ImmutableSequenceOperation, out result) ||
-            // 0f. The set algebra of ImmutableHashSet and the bulk updates of ImmutableDictionary, which read a collection argument (#202)
-            TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.ImmutableSetAlgebra, out result) ||
-            // 0g. EqualityComparer<T>.Default.Equals(a, b), whose receiver is no value of the model (#228)
-            TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.DefaultEquality, out result);
+        // 0a. Regex.IsMatch (must intercept BEFORE eagerly lowering inv.Instance so [GeneratedRegex] factory isn't treated as a helper call)
+        if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.RegexIsMatch, out result))
+        {
+            return true;
+        }
+
+        // 0b. Pure LINQ over immutable sequences (must intercept BEFORE eagerly lowering lambda arguments)
+        if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.LinqQuery, out result))
+        {
+            return true;
+        }
+
+        // 0c. String intrinsics (intercept before eager arg lowering so string.Join params arrays/spans are handled cleanly)
+        if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.StringIntrinsic, out result))
+        {
+            return true;
+        }
+
+        // 0c'. TryParse with the invariant culture (#201, #227): only the text is lowered, the provider is checked by the gate
+        if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.InvariantParse, out result))
+        {
+            return true;
+        }
+
+        // 0c''. Formatting with the invariant culture or constant format (#227): provider is checked by the gate
+        if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.InvariantFormat, out result))
+        {
+            return true;
+        }
+
+        result = null!;
+        return false;
+    }
+
+    /// <summary>The framework models that must see the call before its receiver and arguments are lowered: immutable collections and the default equality comparer, tried in this order.</summary>
+    private bool TryLowerEarlyCollectionOrEqualityInvocation(IInvocationOperation inv, string gamma, BlockEnv env, bool emitObligations, int inlineDepth, out SmtTypedTerm result)
+    {
+        // 0d. ImmutableList.Create / ImmutableArray.Create with the items written out
+        if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.ImmutableCreate, out result))
+        {
+            return true;
+        }
+
+        // 0e. The sequence operations of ImmutableList / ImmutableArray, which read a sequence argument under its conversion (#202)
+        if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.ImmutableSequenceOperation, out result))
+        {
+            return true;
+        }
+
+        // 0f. The set algebra of ImmutableHashSet and the bulk updates of ImmutableDictionary, which read a collection argument (#202)
+        if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.ImmutableSetAlgebra, out result))
+        {
+            return true;
+        }
+
+        // 0g. EqualityComparer<T>.Default.Equals(a, b), whose receiver is no value of the model (#228)
+        if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.DefaultEquality, out result))
+        {
+            return true;
+        }
+
+        result = null!;
+        return false;
     }
 
     /// <summary>Lowers the arguments in the order C# evaluates them, and returns their values in the order of the parameters.</summary>
@@ -4796,10 +4845,10 @@ internal sealed partial class CfgSsaLowerer
         var containing = method.ContainingType;
         var loc = inv.Syntax.GetLocation();
 
-        var arg = _translator.ConvertTo(argValue, underlying!);
+        var arg = _translator.ConvertTo(argValue, underlying);
         if (!_expandingCalls.Add(method.OriginalDefinition))
             throw new ContractLoweringException($"Recursive specification expansion of '{method.Name}' is not supported.");
-        var made = new SmtTypedTerm($"({refComp!.ConstructorName} {arg.Term})", containing);
+        var made = new SmtTypedTerm($"({refComp.ConstructorName} {arg.Term})", containing);
         try
         {
             CheckMethodRequires(method, recvTerm, new[] { arg }, gamma, loc);
