@@ -197,6 +197,33 @@ jobs:
           sarif_file: artifacts/quality/devskim.sarif
           category: devskim
 
+  codescore:
+    name: codescore (touched methods, before and after) + code map
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - name: Codescore
+        run: build/quality/codescore.sh
+      - name: Code map
+        if: always()
+        run: build/quality/codemap.sh
+      - name: Upload the map
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quality-codemap
+          path: |
+            artifacts/quality/codemap.md
+            artifacts/quality/codemap.json
+          if-no-files-found: ignore
+
   scaling:
     name: scaling (verifier cost growth)
     runs-on: ubuntu-latest

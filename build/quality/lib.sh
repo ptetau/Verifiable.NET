@@ -51,3 +51,15 @@ ensure_dotnet_tools() {
   require_tool dotnet "https://dot.net/v1/dotnet-install.sh, or the SDK installer"
   (cd "$REPO_ROOT" && dotnet tool restore >/dev/null) || { echo "[$(gate_name)] dotnet tool restore failed" >&2; exit 4; }
 }
+
+# The codescore scorer (build/quality/codescore), built once and again only when its sources change. Sets CODESCORE.
+ensure_codescore() {
+  require_tool dotnet "https://dot.net/v1/dotnet-install.sh, or the SDK installer"
+  local proj="$QUALITY_DIR/codescore" dll="$QUALITY_DIR/codescore/bin/Release/net10.0/codescore.dll"
+  if [ ! -f "$dll" ] || [ -n "$(find "$proj" -maxdepth 1 \( -name '*.cs' -o -name '*.csproj' \) -newer "$dll" -print -quit)" ]; then
+    dotnet build "$proj/Codescore.csproj" -c Release --nologo -v quiet >"$OUT_DIR/codescore-build.log" 2>&1 \
+      || { tail -20 "$OUT_DIR/codescore-build.log" >&2; echo "[$(gate_name)] the scorer did not build" >&2; exit 3; }
+    touch "$dll"
+  fi
+  CODESCORE=(dotnet "$dll")
+}
