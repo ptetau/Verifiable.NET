@@ -3788,6 +3788,133 @@ internal sealed partial class CfgSsaLowerer
         }
     }
 
+    /// <summary>
+    /// At <c>new T(...)</c>: the constructor's postconditions hold of the object it returns (#116). An object
+    /// initializer changes the object after the constructor, so its postconditions are not assumed then.
+    /// </summary>
+    private void AssumeConstructorEnsuresAtNew(IMethodSymbol ctor, IReadOnlyList<SmtTypedTerm> args, SmtTypedTerm built, string gamma, Location loc)
+    {
+        var specs = ExtractMethodSpecs(_compilation, ctor, default);
+        if (specs.Ensures.Count == 0) return;
+
+        using var typeArguments = GenericMemberScope(ctor);
+        var calleeEnv = new BlockEnv();
+        for (var i = 0; i < ctor.Parameters.Length && i < args.Count; i++)
+        {
+            calleeEnv.Vars[ctor.Parameters[i]] = args[i];
+            if (ctor.OriginalDefinition.Parameters.Length == ctor.Parameters.Length)
+                calleeEnv.Vars[ctor.OriginalDefinition.Parameters[i]] = args[i];
+        }
+
+        var requires = new List<string>();
+        foreach (var req in specs.Requires)
+        {
+            if (req.StubMethod is not null)
+            {
+                CrossAssemblyContractCache.BindStubParameters(calleeEnv.Vars, ctor, req.StubMethod, args);
+            }
+        }
+        foreach (var ens in specs.Ensures)
+        {
+            if (ens.StubMethod is not null)
+            {
+                CrossAssemblyContractCache.BindStubParameters(calleeEnv.Vars, ctor, ens.StubMethod, args);
+            }
+        }
+
+        foreach (var req in specs.Requires)
+        {
+            if (TryLowerConstructorRequires(req, gamma, calleeEnv, out var reqTerm))
+            {
+                requires.Add(reqTerm);
+            }
+        }
+
+        AssumeConstructorEnsures(ctor, specs, calleeEnv, built, requires, gamma, loc, chained: false);
+    }
+
+    /// <summary>Lowers one precondition of a constructor, under its guard. False when it cannot be lowered here.</summary>
+    private bool TryLowerConstructorRequires(RequiresSpec req, string gamma, BlockEnv calleeEnv, out string term)
+    {
+        try
+        {
+            var reqTerm = LowerExpression(req.Condition, gamma, calleeEnv, emitObligations: false).Term;
+            term = req.GuardCondition is null
+                ? reqTerm
+                : $"(=> {LowerExpression(req.GuardCondition, gamma, calleeEnv, emitObligations: false).Term} {reqTerm})";
+            return true;
+        }
+        catch (ContractLoweringException)
+        {
+            // Only the context of the vacuity check is weaker without it.
+            term = string.Empty;
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// The fields of a type of another assembly right after its constructor runs (#114). The constructor's IL is not
+    /// visible, so a field takes the value the library's exported construction projection gives it; a field without
+    /// one is a fresh unknown value (each construction its own). The only exception is <c>new S()</c> on a struct
+    /// with no parameterless constructor, which runs no code and zeroes every field.
+    /// </summary>
+    private void LowerForeignConstruction(
+        IObjectCreationOperation objCreate,
+        SmtCompositeInfo comp,
+        SmtTypedTerm?[] ctorArgs,
+        Dictionary<string, SmtTypedTerm> fields,
+        string gamma,
+        bool emitObligations,
+        int inlineDepth)
+    {
+        var ctor = objCreate.Constructor!;
+        if (ctor.IsImplicitlyDeclared && ctor.Parameters.Length == 0 && objCreate.Type!.IsValueType)
+        {
+            return;
+        }
+
+        var projection = CrossAssemblyContractCache.GetConstructionProjection(_compilation, ctor);
+        using var typeArguments = GenericMemberScope(ctor);
+        foreach (var f in comp.Fields)
+        {
+            // A projection names a member only by its name: one that two slots share is not used (#249), and the field is unknown.
+            if (!comp.IsSharedName(f.Name) && projection.TryGetValue(f.Name, out var entry) && ctorArgs.All(a => a is not null) &&
+                entry.StubMethod.Parameters.Length == ctorArgs.Length && inlineDepth < 8)
+            {
+                var stubEnv = new BlockEnv();
+                for (var i = 0; i < ctorArgs.Length; i++)
+                {
+                    stubEnv.Vars[entry.StubMethod.Parameters[i]] = _translator.ConvertTo(ctorArgs[i]!, entry.StubMethod.Parameters[i].Type);
+                }
+
+                if (TryLowerExportedField(entry, f.Type, gamma, stubEnv, emitObligations, inlineDepth, out var exported))
+                {
+                    fields[f.AccessorName] = exported;
+                    continue;
+                }
+            }
+
+            fields[f.AccessorName] = BindSsaValue("new_" + SmtTypeSystem.SymbolPart(objCreate.Type!.Name) + "_" + SmtTypeSystem.SymbolPart(f.Name),
+                new SmtTypedTerm(_types.GetDefaultTerm(f.Type), f.Type), isFreshFreeSymbol: true);
+        }
+    }
+
+    /// <summary>Lowers the value another assembly exported for one field. False when this compilation cannot model it.</summary>
+    private bool TryLowerExportedField(CrossAssemblyContractCache.StubEntry entry, ITypeSymbol fieldType, string gamma, BlockEnv stubEnv, bool emitObligations, int inlineDepth, out SmtTypedTerm value)
+    {
+        try
+        {
+            value = _translator.ConvertTo(LowerExpression(entry.Expression, gamma, stubEnv, emitObligations, inlineDepth + 1), fieldType);
+            return true;
+        }
+        catch (ContractLoweringException)
+        {
+            // An exported value this compilation cannot model is unknown, like a missing one.
+            value = default!;
+            return false;
+        }
+    }
+
     private SmtTypedTerm LowerTuple(ITupleOperation tuple, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
     {
         var tupleType = tuple.Type!;
@@ -3858,6 +3985,66 @@ internal sealed partial class CfgSsaLowerer
         }
 
         return new SmtTypedTerm(_types.GetDefaultTerm(t), t);
+    }
+
+    /// <summary>
+    /// Assumes a constructor's postconditions about the object it built, <paramref name="built"/>, as a method call
+    /// assumes its callee's (#116). They were proved where the constructor's body ends (or, for one of another
+    /// assembly, are what its metadata exports). For a <c>: base(...)</c> call, a postcondition that reads a virtual
+    /// member is not assumed: the derived type may override it.
+    /// </summary>
+    private void AssumeConstructorEnsures(
+        IMethodSymbol ctor,
+        MethodSpecs specs,
+        BlockEnv calleeEnv,
+        SmtTypedTerm built,
+        IReadOnlyList<string> calleeRequires,
+        string gamma,
+        Location loc,
+        bool chained)
+    {
+        if (specs.Ensures.Count == 0) return;
+
+        var ensEnv = calleeEnv.Clone();
+        ensEnv.ThisOverride = built;
+        ensEnv.SpecResult = built;
+        var sameType = SymbolEqualityComparer.Default.Equals(ctor.ContainingType, built.Type);
+        foreach (var ens in specs.Ensures)
+        {
+            if (chained && !sameType && ReadsOverridableMember(ens)) continue;
+            if (ens.LambdaParam is not null)
+            {
+                ensEnv.Vars[ens.LambdaParam] = built;
+            }
+
+            try
+            {
+                var effectiveGamma = gamma;
+                if (ens.GuardCondition is not null)
+                {
+                    var guardTerm = LowerExpression(ens.GuardCondition, gamma, ensEnv, emitObligations: false);
+                    effectiveGamma = CombineAnd(gamma, guardTerm.Term);
+                }
+
+                var ensTerm = LowerExpression(ens.BodyExpr, effectiveGamma, ensEnv, emitObligations: false);
+                var ensLoc = ens.Location != Location.None ? ens.Location : loc;
+                var label = $"{ctor.ContainingType?.Name}.{ctor.ContainingType?.Name}: {ens.DisplayText}";
+                _calleeGuarantees.Add(new CalleeGuarantee(
+                    label,
+                    ens.Because,
+                    loc,
+                    ensLoc,
+                    calleeRequires.Aggregate(effectiveGamma, CombineAnd),
+                    ensTerm.Term,
+                    _assertions.Count,
+                    _obligations.Count));
+                AddAssertion($"(=> {effectiveGamma} {ensTerm.Term})", "CalleeEnsures", label, ensLoc, ens.Because, ens.Clause);
+            }
+            catch (ContractLoweringException)
+            {
+                // A postcondition that cannot be lowered here is not assumed, which only weakens what is known.
+            }
+        }
     }
 
     /// <summary>True when the program mentions <c>Regex</c> at all, so that regex-related string assumptions are worth their cost.</summary>

@@ -974,66 +974,6 @@ internal sealed partial class CfgSsaLowerer
         }
     }
 
-    /// <summary>
-    /// Assumes a constructor's postconditions about the object it built, <paramref name="built"/>, as a method call
-    /// assumes its callee's (#116). They were proved where the constructor's body ends (or, for one of another
-    /// assembly, are what its metadata exports). For a <c>: base(...)</c> call, a postcondition that reads a virtual
-    /// member is not assumed: the derived type may override it.
-    /// </summary>
-    private void AssumeConstructorEnsures(
-        IMethodSymbol ctor,
-        MethodSpecs specs,
-        BlockEnv calleeEnv,
-        SmtTypedTerm built,
-        IReadOnlyList<string> calleeRequires,
-        string gamma,
-        Location loc,
-        bool chained)
-    {
-        if (specs.Ensures.Count == 0) return;
-
-        var ensEnv = calleeEnv.Clone();
-        ensEnv.ThisOverride = built;
-        ensEnv.SpecResult = built;
-        var sameType = SymbolEqualityComparer.Default.Equals(ctor.ContainingType, built.Type);
-        foreach (var ens in specs.Ensures)
-        {
-            if (chained && !sameType && ReadsOverridableMember(ens)) continue;
-            if (ens.LambdaParam is not null)
-            {
-                ensEnv.Vars[ens.LambdaParam] = built;
-            }
-
-            try
-            {
-                var effectiveGamma = gamma;
-                if (ens.GuardCondition is not null)
-                {
-                    var guardTerm = LowerExpression(ens.GuardCondition, gamma, ensEnv, emitObligations: false);
-                    effectiveGamma = CombineAnd(gamma, guardTerm.Term);
-                }
-
-                var ensTerm = LowerExpression(ens.BodyExpr, effectiveGamma, ensEnv, emitObligations: false);
-                var ensLoc = ens.Location != Location.None ? ens.Location : loc;
-                var label = $"{ctor.ContainingType?.Name}.{ctor.ContainingType?.Name}: {ens.DisplayText}";
-                _calleeGuarantees.Add(new CalleeGuarantee(
-                    label,
-                    ens.Because,
-                    loc,
-                    ensLoc,
-                    calleeRequires.Aggregate(effectiveGamma, CombineAnd),
-                    ensTerm.Term,
-                    _assertions.Count,
-                    _obligations.Count));
-                AddAssertion($"(=> {effectiveGamma} {ensTerm.Term})", "CalleeEnsures", label, ensLoc, ens.Because, ens.Clause);
-            }
-            catch (ContractLoweringException)
-            {
-                // A postcondition that cannot be lowered here is not assumed, which only weakens what is known.
-            }
-        }
-    }
-
     private static bool ReadsOverridableMember(EnsuresSpec ens) =>
         new[] { ens.BodyExpr, ens.GuardCondition }.Where(o => o is not null).SelectMany(o => o!.DescendantsAndSelf()).Any(o =>
             o is IMemberReferenceOperation { Member: { } m } && (m.IsVirtual || m.IsAbstract || m.IsOverride) ||
