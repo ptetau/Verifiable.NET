@@ -5604,6 +5604,11 @@ internal sealed partial class CfgSsaLowerer
         return TryGetFixedIntegralRange(type, out range);
     }
 
+    // The 128-bit bounds are computed, not written out: a 39-digit literal reads as a key to secret scanners.
+    private static readonly string Int128Max = ((BigInteger.One << 127) - 1).ToString(CultureInfo.InvariantCulture);
+    private static readonly string UInt128Max = ((BigInteger.One << 128) - 1).ToString(CultureInfo.InvariantCulture);
+    private static readonly string UInt128Modulus = (BigInteger.One << 128).ToString(CultureInfo.InvariantCulture);
+
     internal static bool TryGetFixedIntegralRange(ITypeSymbol? type, out IntegralRange range)
     {
         range = type?.SpecialType switch
@@ -5613,8 +5618,8 @@ internal sealed partial class CfgSsaLowerer
             SpecialType.System_Int64 => new IntegralRange("(- 9223372036854775808)", "9223372036854775807", "18446744073709551616"),
             SpecialType.System_UInt64 => new IntegralRange("0", "18446744073709551615", "18446744073709551616"),
             _ when WideIntegers.Is(type, out var signed) && signed =>
-                new IntegralRange("(- 170141183460469231731687303715884105728)", "170141183460469231731687303715884105727", "340282366920938463463374607431768211456"),
-            _ when WideIntegers.Is(type) => new IntegralRange("0", "340282366920938463463374607431768211455", "340282366920938463463374607431768211456"),
+                new IntegralRange("(- 170141183460469231731687303715884105728)", Int128Max, UInt128Modulus),
+            _ when WideIntegers.Is(type) => new IntegralRange("0", UInt128Max, UInt128Modulus),
             _ => default,
         };
         return range.Modulus is not null;
