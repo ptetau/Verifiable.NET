@@ -120,7 +120,6 @@ dotnet_diagnostic.S3878.severity = suggestion
 dotnet_diagnostic.S4036.severity = suggestion
 dotnet_diagnostic.S4136.severity = suggestion
 dotnet_diagnostic.S4144.severity = suggestion
-dotnet_diagnostic.S4201.severity = suggestion
 dotnet_diagnostic.S6444.severity = suggestion
 dotnet_diagnostic.S6562.severity = suggestion
 dotnet_diagnostic.S6608.severity = suggestion
