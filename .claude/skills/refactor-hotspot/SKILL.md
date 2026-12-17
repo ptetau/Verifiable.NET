@@ -28,6 +28,7 @@ script is byte-identical, and no test changed.
 - `references/review-prompt.md`: the prompt for the reviewer.
 - `scripts/fingerprint.sh OUT_DIR`: the proof-script fingerprint and the outcome of each test.
 - `scripts/audit.py OLD NEW`: the added lines of a file that are not moved lines.
+- `scripts/move_methods.py` and `scripts/verify_move.py`: the move of the last stage, and its check.
 
 ## Outputs
 
@@ -48,8 +49,15 @@ script is byte-identical, and no test changed.
    first and last line), the name, the full signature, the call that replaces the block, and
    the summary line. Design the cards yourself; the implementer does not choose.
    - A new method has at most 7 parameters, cognitive complexity 15, nesting 4 and NPath 200.
-     Seven `if` statements in a row reach the NPath limit, so split a long chain or join
-     same-shaped calls with `||` in the same order.
+     Seven `if` statements in a row reach the NPath limit, so split a long chain into two
+     methods. Do not join the calls with `||`: more than three operators in one condition is a
+     finding of the count ratchet (S1067).
+   - Shape the code so that the count ratchet finds nothing new. No `!` on a parameter that
+     cannot be null (S8969). No `else` after a branch that ends in `return`, `throw` or
+     `continue` (MA0071). No `if` whose only statement is another `if` (S1066): put the whole
+     `if`, with its condition, in the `TryX` method.
+   - When a new method needs more than 7 values, bundle the ones that travel together in one
+     private record (a site, a frame), and unpack them into locals with the old names.
    - A block that returns from the outer method becomes `bool TryX(..., out T result)`.
    - A block that writes a local that is read later returns it (a tuple for two).
    - A value that a pure getter gives (`inv.TargetMethod`) can be read again in the new method,
@@ -61,17 +69,29 @@ script is byte-identical, and no test changed.
    - `audit.py`: each added line is a signature, a summary, a call site or a `return` line.
    - `codescore gate --base origin/main`: no `over limit` line, and each touched method `better`.
    - `build/quality/format.sh`, and the build with no warning.
+   - `build/quality/ratchet.sh` in the worktree: no rule went up. Run it before the review; CI
+     runs it too, but a failure there costs a CI round and a second review.
    - `git diff --stat origin/main -- tests/ build/` is empty.
    - A new method over a limit gets one follow-up card. A card that fails two times is
      rewritten or dropped; the method then stays as it was.
 6. **Review.** Give `review-prompt.md`, the two versions of the file, the diff, the cards and the
    audit to a Sonnet agent at extra-high effort. It does not see the report of the implementer,
    and it does not edit. A blocker goes back to the implementer as a card.
-7. **Fingerprint.** Apply the change to the main checkout, build the solution, and run
-   `fingerprint.sh`. `diff` of the two `scripts.txt` files and of the two `tests.txt` files
-   must be empty. A difference means an order changed: find the card and undo it.
+7. **Fingerprint.** Build the solution in the worktree and run `fingerprint.sh` there (a
+   worktree needs a real copy of `external/GalaxyCheck` without `bin` and `obj`; a link breaks
+   the build). `diff` of the two `tests.txt` files must be empty. Some tests have random content,
+   so measure the noise one time: run `fingerprint.sh` two times on the same binaries and count
+   the lines of `diff` of the two `scripts.txt` files (76 lines of 67,564 in December 2026). A
+   stage passes when its difference from the baseline is no larger than that noise. A larger
+   difference means an order changed: find the card and undo it.
 8. **Deliver.** Commit, push, open the pull request, and watch CI. Merge only with the authority
-   the user gave in step 1. Start the next stage from the new `main`.
+   the user gave in step 1. Start the next stage from the new `main`. While CI runs, the next
+   stage can go through steps 3 to 7 in its own worktree, on top of this one.
+9. **Last stage (optional): move.** `scripts/move_methods.py MAIN NEW FIRST STOP SUMMARY` moves
+   one run of whole members to a new partial file, byte for byte. `scripts/verify_move.py BEFORE
+   AFTER NEW...` must print `lines lost: 0 lines added: 0`. Keep a line that a gate allow-list
+   names by file (`build/quality/devskim-allowed.json`) in its file. Then run
+   `ratchet.sh --update` to lower the baseline.
 
 ## Constraints
 
