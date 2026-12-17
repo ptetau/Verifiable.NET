@@ -423,6 +423,66 @@ internal sealed partial class CfgSsaLowerer
 
         RequireCheckedStaticInitializationOnEntry();
 
+        DeclareEntryReceiver(entryEnv, methodLoc);
+
+        CheckTypeNotNullable(_method.ReturnType, 0);
+        DeclareEntryParameters(entryEnv, methodLoc);
+
+        ReadMethodSpecs(rawOperationBlocks);
+
+        AssumeEntryPreconditions(entryEnv);
+
+        LowerMethodDecreasesOnEntry(entryEnv);
+
+        AssumeQueryAssumptionOnEntry(entryEnv, methodLoc);
+
+        EntryAssertionCount = _assertions.Count;
+        EntryUserRuleCount = _userRuleCount;
+
+        if (_entryOnly || _errors.Count > 0 || cfg.Blocks.Length == 0)
+        {
+            return new LoweringOutcome(_obligations, _errors);
+        }
+
+        var backEdges = FindBackEdges(cfg);
+        var (loopBlocksByHeader, innerLoopBlocks) = FindNaturalLoops(cfg, backEdges);
+
+        _loopBlocksByHeader = loopBlocksByHeader;
+        var rpo = ComputeRpoIgnoringBackEdges(cfg, backEdges);
+        var incoming = new Dictionary<BasicBlock, List<IncomingEdge>>();
+        foreach (var b in cfg.Blocks) incoming[b] = new List<IncomingEdge>();
+
+        incoming[cfg.Blocks[0]].Add(new IncomingEdge(cfg.Blocks[0], "true", entryEnv));
+
+        foreach (var block in rpo)
+        {
+            if (block.Kind == BasicBlockKind.Exit || innerLoopBlocks.Contains(block))
+            {
+                continue;
+            }
+
+            var edges = incoming[block];
+            if (edges.Count == 0)
+            {
+                continue;
+            }
+
+            if (loopBlocksByHeader.TryGetValue(block, out var loopBody))
+            {
+                LowerNaturalLoop(block, loopBody, edges, backEdges, incoming);
+                continue;
+            }
+
+            var (gamma, env) = MergeIncomingEdges(edges);
+            LowerBasicBlock(block, gamma, env, incoming);
+        }
+
+        return new LoweringOutcome(_obligations, _errors);
+    }
+
+    /// <summary>Declares the receiver of an instance method, and assumes what its type says of it.</summary>
+    private void DeclareEntryReceiver(BlockEnv entryEnv, Location methodLoc)
+    {
         if (!_method.IsStatic && _method.ContainingType is { } recvType)
         {
             var sort = _types.GetSort(recvType);
@@ -456,8 +516,11 @@ internal sealed partial class CfgSsaLowerer
 
             _entryAssumptionDepth--;
         }
+    }
 
-        CheckTypeNotNullable(_method.ReturnType, 0);
+    /// <summary>Declares each parameter, and assumes what its type and attributes say of it.</summary>
+    private void DeclareEntryParameters(BlockEnv entryEnv, Location methodLoc)
+    {
         foreach (var p in _method.Parameters)
         {
             CheckTypeNotNullable(p.Type, 0);
@@ -482,7 +545,11 @@ internal sealed partial class CfgSsaLowerer
 
             _entryAssumptionDepth--;
         }
+    }
 
+    /// <summary>Reads the method's contracts, and refuses what cannot be checked: code that depends on a run-time type, and a postcondition on an iterator.</summary>
+    private void ReadMethodSpecs(ImmutableArray<IOperation> rawOperationBlocks)
+    {
         _currentSpecs = ExtractMethodSpecs(_compilation, _method, rawOperationBlocks);
         foreach (var err in _currentSpecs.Errors)
         {
@@ -507,7 +574,11 @@ internal sealed partial class CfgSsaLowerer
                     "A postcondition on an iterator (a method with 'yield return' or 'yield break') is not checked: it is about the sequence the iterator yields, which the prover does not build. Return an ImmutableArray<T> built in the method instead, or state the facts as preconditions of the code that uses the items."));
             }
         }
+    }
 
+    /// <summary>Assumes the method's preconditions at its entry.</summary>
+    private void AssumeEntryPreconditions(BlockEnv entryEnv)
+    {
         // Method Spec.Requires / Spec.RequiresWhen entry assumptions
         var unguardedRequires = new List<string>();
         _entryAssumptionDepth++;
@@ -541,7 +612,11 @@ internal sealed partial class CfgSsaLowerer
         {
             RecordDecimalShapesFromPremise($"(and {string.Join(" ", unguardedRequires)})");
         }
+    }
 
+    /// <summary>Evaluates the method's own measure at its entry, so that an error in it is reported.</summary>
+    private void LowerMethodDecreasesOnEntry(BlockEnv entryEnv)
+    {
         // A method's own Spec.Decreases measure is evaluated on entry, after its preconditions.
         foreach (var dec in _currentSpecs.MethodDecreases)
         {
@@ -554,7 +629,11 @@ internal sealed partial class CfgSsaLowerer
                 _errors.Add((dec.DisplayText, dec.Location, ex.Message));
             }
         }
+    }
 
+    /// <summary>Assumes the assumption of a query, when it does not name the result.</summary>
+    private void AssumeQueryAssumptionOnEntry(BlockEnv entryEnv, Location methodLoc)
+    {
         if (_queryAssumeOp is not null && !_queryAssumeUsesResult)
         {
             try
@@ -568,16 +647,11 @@ internal sealed partial class CfgSsaLowerer
                 _errors.Add((_queryAssumeDisplay ?? "assumption", methodLoc, ex.Message));
             }
         }
+    }
 
-        EntryAssertionCount = _assertions.Count;
-        EntryUserRuleCount = _userRuleCount;
-
-        if (_entryOnly || _errors.Count > 0 || cfg.Blocks.Length == 0)
-        {
-            return new LoweringOutcome(_obligations, _errors);
-        }
-
-        var backEdges = FindBackEdges(cfg);
+    /// <summary>The blocks of each natural loop, by loop header, and the blocks that are inside a loop but are not its header.</summary>
+    private static (Dictionary<BasicBlock, HashSet<BasicBlock>> LoopBlocksByHeader, HashSet<BasicBlock> InnerLoopBlocks) FindNaturalLoops(ControlFlowGraph cfg, HashSet<(BasicBlock Src, BasicBlock Dst)> backEdges)
+    {
         var loopHeaders = new Dictionary<BasicBlock, List<BasicBlock>>();
         foreach (var (src, dst) in backEdges)
         {
@@ -604,37 +678,7 @@ internal sealed partial class CfgSsaLowerer
             }
         }
 
-        _loopBlocksByHeader = loopBlocksByHeader;
-        var rpo = ComputeRpoIgnoringBackEdges(cfg, backEdges);
-        var incoming = new Dictionary<BasicBlock, List<IncomingEdge>>();
-        foreach (var b in cfg.Blocks) incoming[b] = new List<IncomingEdge>();
-
-        incoming[cfg.Blocks[0]].Add(new IncomingEdge(cfg.Blocks[0], "true", entryEnv));
-
-        foreach (var block in rpo)
-        {
-            if (block.Kind == BasicBlockKind.Exit || innerLoopBlocks.Contains(block))
-            {
-                continue;
-            }
-
-            var edges = incoming[block];
-            if (edges.Count == 0)
-            {
-                continue;
-            }
-
-            if (loopBlocksByHeader.TryGetValue(block, out var loopBody))
-            {
-                LowerNaturalLoop(block, loopBody, edges, backEdges, incoming);
-                continue;
-            }
-
-            var (gamma, env) = MergeIncomingEdges(edges);
-            LowerBasicBlock(block, gamma, env, incoming);
-        }
-
-        return new LoweringOutcome(_obligations, _errors);
+        return (loopBlocksByHeader, innerLoopBlocks);
     }
 
     public static bool MethodHasSpecRequires(Compilation compilation, IMethodSymbol method)
@@ -1015,6 +1059,79 @@ internal sealed partial class CfgSsaLowerer
         var decreasesExprs = loopSpecs?.Decreases ?? new List<(IOperation Measure, Location Location, string DisplayText, string? Because)>();
         CheckLoopRules(loopSpecs, headerLoc);
 
+        CheckLoopSpecsOnEntry(loopInvs, decreasesExprs, preGamma, preEnv);
+
+        var loopEnv = HavocLoopVariables(header, loopBody, preEnv, preGamma, headerLoc);
+
+        var invAssumptions = AssumeLoopInvariants(loopInvs, loopBody, preEnv, loopEnv, preGamma);
+
+        var (decBeforeTerms, bodyEntryAssumptions) = LowerLoopMeasures(decreasesExprs, preGamma, loopEnv);
+
+        var loopGamma = preGamma;
+        foreach (var a in invAssumptions)
+        {
+            loopGamma = CombineAnd(loopGamma, a);
+        }
+
+        // Simulate header condition in loopEnv
+        var headerWorkEnv = loopEnv.Clone();
+        foreach (var op in header.Operations)
+        {
+            LowerOperation(op, loopGamma, headerWorkEnv);
+        }
+
+        var condDest = header.ConditionalSuccessor?.Destination;
+        var fallDest = header.FallThroughSuccessor?.Destination;
+        var (condBranchCond, fallBranchCond) = LowerLoopHeaderBranch(header, loopGamma, headerWorkEnv);
+
+        var bodyIncoming = new Dictionary<BasicBlock, List<IncomingEdge>>();
+        foreach (var b in loopBody) bodyIncoming[b] = new List<IncomingEdge>();
+        var frame = new LoopFrame(header, loopBody, bodyIncoming, exit, loopInvs, decBeforeTerms);
+
+        // The header's own edges go through the same dispatch as every other block's. An edge from the header back to
+        // itself (a do-while whose body is one block) is a back edge: the invariant and measure are checked on it.
+        if (condDest is not null)
+        {
+            var edgeGamma = condBranchCond is not null ? CombineAnd(loopGamma, condBranchCond) : loopGamma;
+            edgeGamma = AssumeMeasuresIfEntering(edgeGamma, condDest, header, loopBody, bodyEntryAssumptions);
+            DispatchLoopBodyEdge(header, condDest, edgeGamma, ThroughFinally(header.ConditionalSuccessor, edgeGamma, headerWorkEnv), frame);
+        }
+
+        if (fallDest is not null && header.FallThroughSuccessor?.Semantics == ControlFlowBranchSemantics.Regular)
+        {
+            var edgeGamma = fallBranchCond is not null ? CombineAnd(loopGamma, fallBranchCond) : loopGamma;
+            edgeGamma = AssumeMeasuresIfEntering(edgeGamma, fallDest, header, loopBody, bodyEntryAssumptions);
+            DispatchLoopBodyEdge(header, fallDest, edgeGamma, ThroughFinally(header.FallThroughSuccessor, edgeGamma, headerWorkEnv), frame);
+        }
+
+        var bodyOrder = ComputeSubgraphRpo(header, loopBody, backEdges);
+        var nestedLoopBlocks = new HashSet<BasicBlock>();
+        foreach (var b in bodyOrder)
+        {
+            if (ReferenceEquals(b, header)) continue;
+            if (nestedLoopBlocks.Contains(b)) continue;
+            var bEdges = bodyIncoming[b];
+            if (bEdges.Count == 0) continue;
+
+            // A loop nested in this loop's body is lowered as a loop of its own, entered by the edges collected so far.
+            if (_loopBlocksByHeader.TryGetValue(b, out var nestedBody))
+            {
+                foreach (var nb in nestedBody)
+                {
+                    if (!ReferenceEquals(nb, b)) nestedLoopBlocks.Add(nb);
+                }
+                LowerNaturalLoop(b, nestedBody, bEdges, backEdges, incoming,
+                    (nSrc, nDst, nGamma, nEnv) => DispatchLoopBodyEdge(nSrc, nDst, nGamma, nEnv, frame));
+                continue;
+            }
+
+            LowerLoopBodyBlock(b, bEdges, frame);
+        }
+    }
+
+    /// <summary>Each loop invariant holds, and each measure is not negative, before the first pass.</summary>
+    private void CheckLoopSpecsOnEntry(List<(IOperation Condition, Location Location, string DisplayText, string? Because)> loopInvs, List<(IOperation Measure, Location Location, string DisplayText, string? Because)> decreasesExprs, string preGamma, BlockEnv preEnv)
+    {
         // 1. Check LoopInvariant entry and Decreases >= 0 at pre-loop state
         foreach (var (condOp, loc, display, because) in loopInvs)
         {
@@ -1043,7 +1160,11 @@ internal sealed partial class CfgSsaLowerer
                 _errors.Add((display, loc, ex.Message));
             }
         }
+    }
 
+    /// <summary>The state at the loop head: each variable the body assigns gets a fresh value, with what is assumed of it on every pass.</summary>
+    private BlockEnv HavocLoopVariables(BasicBlock header, HashSet<BasicBlock> loopBody, BlockEnv preEnv, string preGamma, Location headerLoc)
+    {
         // 2. Havoc loop-modified variables
         var modifiedVars = CollectModifiedSymbols(loopBody);
         var loopEnv = preEnv.Clone();
@@ -1088,6 +1209,12 @@ internal sealed partial class CfgSsaLowerer
             loopEnv.ThisOverride = FreshConstructedThis();
         }
 
+        return loopEnv;
+    }
+
+    /// <summary>The loop invariants as terms over the state at the loop head, which the body may assume.</summary>
+    private List<string> AssumeLoopInvariants(List<(IOperation Condition, Location Location, string DisplayText, string? Because)> loopInvs, HashSet<BasicBlock> loopBody, BlockEnv preEnv, BlockEnv loopEnv, string preGamma)
+    {
         var invAssumptions = new List<string>();
         invAssumptions.AddRange(HavocEnumeratorCaptures(loopBody, preEnv, loopEnv));
         foreach (var (condOp, loc, display, _) in loopInvs)
@@ -1103,6 +1230,12 @@ internal sealed partial class CfgSsaLowerer
             }
         }
 
+        return invAssumptions;
+    }
+
+    /// <summary>Each measure at the loop head, and the fact that it is not negative on a pass that enters the body.</summary>
+    private (List<(IOperation MeasureOp, Location Loc, string Display, string? Because, SmtTypedTerm Term)> DecBeforeTerms, List<string> BodyEntryAssumptions) LowerLoopMeasures(List<(IOperation Measure, Location Location, string DisplayText, string? Because)> decreasesExprs, string preGamma, BlockEnv loopEnv)
+    {
         var decBeforeTerms = new List<(IOperation MeasureOp, Location Loc, string Display, string? Because, SmtTypedTerm Term)>();
         var bodyEntryAssumptions = new List<string>();
         foreach (var (decOp, loc, display, because) in decreasesExprs)
@@ -1123,21 +1256,12 @@ internal sealed partial class CfgSsaLowerer
             }
         }
 
-        var loopGamma = preGamma;
-        foreach (var a in invAssumptions)
-        {
-            loopGamma = CombineAnd(loopGamma, a);
-        }
+        return (decBeforeTerms, bodyEntryAssumptions);
+    }
 
-        // Simulate header condition in loopEnv
-        var headerWorkEnv = loopEnv.Clone();
-        foreach (var op in header.Operations)
-        {
-            LowerOperation(op, loopGamma, headerWorkEnv);
-        }
-
-        var condDest = header.ConditionalSuccessor?.Destination;
-        var fallDest = header.FallThroughSuccessor?.Destination;
+    /// <summary>The loop condition, as the condition of each of the header's two edges.</summary>
+    private (string? CondBranchCond, string? FallBranchCond) LowerLoopHeaderBranch(BasicBlock header, string loopGamma, BlockEnv headerWorkEnv)
+    {
         string? condBranchCond = null;
         string? fallBranchCond = null;
 
@@ -1156,91 +1280,62 @@ internal sealed partial class CfgSsaLowerer
             }
         }
 
-        var bodyIncoming = new Dictionary<BasicBlock, List<IncomingEdge>>();
-        foreach (var b in loopBody) bodyIncoming[b] = new List<IncomingEdge>();
+        return (condBranchCond, fallBranchCond);
+    }
 
-        // The header's own edges go through the same dispatch as every other block's. An edge from the header back to
-        // itself (a do-while whose body is one block) is a back edge: the invariant and measure are checked on it.
-        if (condDest is not null)
+    /// <summary>One block of the loop body: its operations, then each of its edges.</summary>
+    private void LowerLoopBodyBlock(BasicBlock b, List<IncomingEdge> bEdges, LoopFrame frame)
+    {
+        var (bGamma, bEnv) = MergeIncomingEdges(bEdges);
+
+        foreach (var op in b.Operations)
         {
-            var edgeGamma = condBranchCond is not null ? CombineAnd(loopGamma, condBranchCond) : loopGamma;
-            edgeGamma = AssumeMeasuresIfEntering(edgeGamma, condDest, header, loopBody, bodyEntryAssumptions);
-            DispatchLoopBodyEdge(header, condDest, edgeGamma, ThroughFinally(header.ConditionalSuccessor, edgeGamma, headerWorkEnv), header, loopBody, bodyIncoming, exit, loopInvs, decBeforeTerms);
+            LowerOperation(op, bGamma, bEnv);
         }
 
-        if (fallDest is not null && header.FallThroughSuccessor?.Semantics == ControlFlowBranchSemantics.Regular)
+        if (b.ConditionalSuccessor?.Destination is { } bCondDest)
         {
-            var edgeGamma = fallBranchCond is not null ? CombineAnd(loopGamma, fallBranchCond) : loopGamma;
-            edgeGamma = AssumeMeasuresIfEntering(edgeGamma, fallDest, header, loopBody, bodyEntryAssumptions);
-            DispatchLoopBodyEdge(header, fallDest, edgeGamma, ThroughFinally(header.FallThroughSuccessor, edgeGamma, headerWorkEnv), header, loopBody, bodyIncoming, exit, loopInvs, decBeforeTerms);
+            DispatchLoopBodyBranch(b, bCondDest, bGamma, bEnv, frame);
+        }
+        else if (b.FallThroughSuccessor?.Semantics == ControlFlowBranchSemantics.Return)
+        {
+            HandleReturnBranch(b, bGamma, bEnv);
+        }
+        else if (EmitImplicitSwitchThrowObligation(b, bGamma))
+        {
+        }
+        else if (b.FallThroughSuccessor?.Destination is { } bFallOnly && b.FallThroughSuccessor.Semantics == ControlFlowBranchSemantics.Regular)
+        {
+            DispatchLoopBodyEdge(b, bFallOnly, bGamma, ThroughFinally(b.FallThroughSuccessor, bGamma, bEnv), frame);
+        }
+    }
+
+    /// <summary>The two edges of a block that ends in a condition.</summary>
+    private void DispatchLoopBodyBranch(BasicBlock b, BasicBlock bCondDest, string bGamma, BlockEnv bEnv, LoopFrame frame)
+    {
+        var bvTerm = b.BranchValue is { } branch && !IsAnnotationFragment(branch)
+            ? LowerExpression(branch, bGamma, bEnv) : null;
+        string cTerm = "true", fTerm = "true";
+        if (bvTerm is not null)
+        {
+            if (b.ConditionKind == ControlFlowConditionKind.WhenTrue)
+            {
+                cTerm = bvTerm.Term;
+                fTerm = $"(not {bvTerm.Term})";
+            }
+            else if (b.ConditionKind == ControlFlowConditionKind.WhenFalse)
+            {
+                cTerm = $"(not {bvTerm.Term})";
+                fTerm = bvTerm.Term;
+            }
         }
 
-        var bodyOrder = ComputeSubgraphRpo(header, loopBody, backEdges);
-        var nestedLoopBlocks = new HashSet<BasicBlock>();
-        foreach (var b in bodyOrder)
+        var bCondGamma = CombineAnd(bGamma, cTerm);
+        DispatchLoopBodyEdge(b, bCondDest, bCondGamma, ThroughFinally(b.ConditionalSuccessor, bCondGamma, bEnv), frame);
+        if (b.FallThroughSuccessor?.Destination is { } bFallDest)
         {
-            if (ReferenceEquals(b, header)) continue;
-            if (nestedLoopBlocks.Contains(b)) continue;
-            var bEdges = bodyIncoming[b];
-            if (bEdges.Count == 0) continue;
-
-            // A loop nested in this loop's body is lowered as a loop of its own, entered by the edges collected so far.
-            if (_loopBlocksByHeader.TryGetValue(b, out var nestedBody))
-            {
-                foreach (var nb in nestedBody)
-                {
-                    if (!ReferenceEquals(nb, b)) nestedLoopBlocks.Add(nb);
-                }
-                LowerNaturalLoop(b, nestedBody, bEdges, backEdges, incoming,
-                    (nSrc, nDst, nGamma, nEnv) => DispatchLoopBodyEdge(nSrc, nDst, nGamma, nEnv, header, loopBody, bodyIncoming, exit, loopInvs, decBeforeTerms));
-                continue;
-            }
-
-            var (bGamma, bEnv) = MergeIncomingEdges(bEdges);
-
-            foreach (var op in b.Operations)
-            {
-                LowerOperation(op, bGamma, bEnv);
-            }
-
-            if (b.ConditionalSuccessor?.Destination is { } bCondDest)
-            {
-                var bvTerm = b.BranchValue is { } branch && !IsAnnotationFragment(branch)
-                    ? LowerExpression(branch, bGamma, bEnv) : null;
-                string cTerm = "true", fTerm = "true";
-                if (bvTerm is not null)
-                {
-                    if (b.ConditionKind == ControlFlowConditionKind.WhenTrue)
-                    {
-                        cTerm = bvTerm.Term;
-                        fTerm = $"(not {bvTerm.Term})";
-                    }
-                    else if (b.ConditionKind == ControlFlowConditionKind.WhenFalse)
-                    {
-                        cTerm = $"(not {bvTerm.Term})";
-                        fTerm = bvTerm.Term;
-                    }
-                }
-
-                var bCondGamma = CombineAnd(bGamma, cTerm);
-                DispatchLoopBodyEdge(b, bCondDest, bCondGamma, ThroughFinally(b.ConditionalSuccessor, bCondGamma, bEnv), header, loopBody, bodyIncoming, exit, loopInvs, decBeforeTerms);
-                if (b.FallThroughSuccessor?.Destination is { } bFallDest)
-                {
-                    var bFallGamma = CombineAnd(bGamma, fTerm);
-                    DispatchLoopBodyEdge(b, bFallDest, bFallGamma, ThroughFinally(b.FallThroughSuccessor, bFallGamma, bEnv), header, loopBody, bodyIncoming, exit, loopInvs, decBeforeTerms);
-                }
-            }
-            else if (b.FallThroughSuccessor?.Semantics == ControlFlowBranchSemantics.Return)
-            {
-                HandleReturnBranch(b, bGamma, bEnv);
-            }
-            else if (EmitImplicitSwitchThrowObligation(b, bGamma))
-            {
-            }
-            else if (b.FallThroughSuccessor?.Destination is { } bFallOnly && b.FallThroughSuccessor.Semantics == ControlFlowBranchSemantics.Regular)
-            {
-                DispatchLoopBodyEdge(b, bFallOnly, bGamma, ThroughFinally(b.FallThroughSuccessor, bGamma, bEnv), header, loopBody, bodyIncoming, exit, loopInvs, decBeforeTerms);
-            }
+            var bFallGamma = CombineAnd(bGamma, fTerm);
+            DispatchLoopBodyEdge(b, bFallDest, bFallGamma, ThroughFinally(b.FallThroughSuccessor, bFallGamma, bEnv), frame);
         }
     }
 
@@ -1331,78 +1426,24 @@ internal sealed partial class CfgSsaLowerer
             $"'{sym.Name}' has a non-nullable type, so the loop assumes it is not null on every iteration.");
     }
 
-    private void DispatchLoopBodyEdge(
-        BasicBlock src,
-        BasicBlock dst,
-        string edgeGamma,
-        BlockEnv env,
-        BasicBlock header,
-        HashSet<BasicBlock> loopBody,
-        Dictionary<BasicBlock, List<IncomingEdge>> bodyIncoming,
-        EdgeSink outerExit,
-        List<(IOperation Condition, Location Location, string DisplayText, string? Because)> loopInvs,
-        List<(IOperation MeasureOp, Location Loc, string Display, string? Because, SmtTypedTerm Term)> decBeforeTerms)
+    /// <summary>What every edge inside one loop needs: the loop, where its edges are collected, and what is checked on a back edge.</summary>
+    private sealed record LoopFrame(
+        BasicBlock Header,
+        HashSet<BasicBlock> LoopBody,
+        Dictionary<BasicBlock, List<IncomingEdge>> BodyIncoming,
+        EdgeSink Exit,
+        List<(IOperation Condition, Location Location, string DisplayText, string? Because)> LoopInvs,
+        List<(IOperation MeasureOp, Location Loc, string Display, string? Because, SmtTypedTerm Term)> DecBeforeTerms);
+
+    private void DispatchLoopBodyEdge(BasicBlock src, BasicBlock dst, string edgeGamma, BlockEnv env, LoopFrame frame)
     {
+        var header = frame.Header;
+        var loopBody = frame.LoopBody;
+        var bodyIncoming = frame.BodyIncoming;
+        var outerExit = frame.Exit;
         if (ReferenceEquals(dst, header))
         {
-            if (_nonNullLoopVars.TryGetValue(header, out var nonNullVars))
-            {
-                foreach (var sym in nonNullVars)
-                {
-                    if (env.Vars.TryGetValue(sym, out var next))
-                        CheckStaysNonNull(sym, next, edgeGamma, header.BranchValue?.Syntax.GetLocation() ?? Location.None, "LoopInvariantStep", "preservation");
-                }
-            }
-
-            CheckCollectionStaysNonNull(header, env, edgeGamma, header.BranchValue?.Syntax.GetLocation() ?? Location.None);
-            CheckLoopCarriedParts(header, env, edgeGamma);
-
-            if (_loopCarriedRuleVars.TryGetValue(header, out var carriedVars))
-            {
-                foreach (var sym in carriedVars)
-                {
-                    if (env.Vars.TryGetValue(sym, out var carriedValue))
-                    {
-                        EmitLoopCarriedValidity(sym, carriedValue, edgeGamma,
-                            header.BranchValue?.Syntax.GetLocation() ?? _method.Locations.FirstOrDefault() ?? Location.None, "after a pass");
-                    }
-                }
-            }
-
-            foreach (var (condOp, loc, display, because) in loopInvs)
-            {
-                try
-                {
-                    var invTerm = LowerSpecGoal(condOp, edgeGamma, env);
-                    AddObligation("LoopInvariantStep", $"{display} preservation", loc, edgeGamma, invTerm.Term, because);
-                }
-                catch (ContractLoweringException ex)
-                {
-                    _errors.Add((display, loc, ex.Message));
-                }
-            }
-
-            foreach (var (decOp, loc, display, because, beforeTerm) in decBeforeTerms)
-            {
-                try
-                {
-                    // The measure is evaluated (and its arithmetic must not overflow) only on an iteration that enters the body.
-                    var enters = NextIterationEntersBody(header, loopBody, edgeGamma, env);
-                    var afterTerm = LowerSpecGoal(decOp, enters is null ? edgeGamma : CombineAnd(edgeGamma, enters), env);
-                    var zero = _translator.FormatIntLiteral(0, _types.GetSort(afterTerm.Type) == "(_ BitVec 64)" ? 64 : 32);
-                    var isBv = ContractExpressionTranslator.IsBitVecSort(_types.GetSort(afterTerm.Type));
-                    var geOp = isBv ? "bvsge" : ">=";
-                    var ltOp = isBv ? "bvslt" : "<";
-                    // The measure is evaluated only on an iteration that enters the body, so the check is conditional on that.
-                    var stepOk = $"(and ({geOp} {afterTerm.Term} {zero}) ({ltOp} {afterTerm.Term} {beforeTerm.Term}))";
-                    AddObligation("LoopDecreasesStep", $"{display} decreases", loc, edgeGamma,
-                        enters is null ? stepOk : $"(=> {enters} {stepOk})", because);
-                }
-                catch (ContractLoweringException ex)
-                {
-                    _errors.Add((display, loc, ex.Message));
-                }
-            }
+            CheckLoopBackEdge(env, edgeGamma, frame);
         }
         else if (loopBody.Contains(dst))
         {
@@ -1413,6 +1454,89 @@ internal sealed partial class CfgSsaLowerer
             // An edge to the method's end goes out too: through the enclosing loops to the outermost one, which checks
             // a void method's or constructor's postconditions there.
             outerExit(src, dst, edgeGamma, env);
+        }
+    }
+
+    /// <summary>An edge back to the loop head: what the loop assumed at its head is checked after this pass.</summary>
+    private void CheckLoopBackEdge(BlockEnv env, string edgeGamma, LoopFrame frame)
+    {
+        var header = frame.Header;
+        CheckLoopCarriedValues(header, env, edgeGamma);
+        CheckLoopInvariantsPreserved(frame.LoopInvs, env, edgeGamma);
+        CheckLoopMeasuresDecrease(frame, env, edgeGamma);
+    }
+
+    /// <summary>The values carried round the loop are still not null and still keep their types' rules.</summary>
+    private void CheckLoopCarriedValues(BasicBlock header, BlockEnv env, string edgeGamma)
+    {
+        if (_nonNullLoopVars.TryGetValue(header, out var nonNullVars))
+        {
+            foreach (var sym in nonNullVars)
+            {
+                if (env.Vars.TryGetValue(sym, out var next))
+                    CheckStaysNonNull(sym, next, edgeGamma, header.BranchValue?.Syntax.GetLocation() ?? Location.None, "LoopInvariantStep", "preservation");
+            }
+        }
+
+        CheckCollectionStaysNonNull(header, env, edgeGamma, header.BranchValue?.Syntax.GetLocation() ?? Location.None);
+        CheckLoopCarriedParts(header, env, edgeGamma);
+
+        if (_loopCarriedRuleVars.TryGetValue(header, out var carriedVars))
+        {
+            foreach (var sym in carriedVars)
+            {
+                if (env.Vars.TryGetValue(sym, out var carriedValue))
+                {
+                    EmitLoopCarriedValidity(sym, carriedValue, edgeGamma,
+                        header.BranchValue?.Syntax.GetLocation() ?? _method.Locations.FirstOrDefault() ?? Location.None, "after a pass");
+                }
+            }
+        }
+    }
+
+    /// <summary>Each loop invariant holds again after a pass.</summary>
+    private void CheckLoopInvariantsPreserved(List<(IOperation Condition, Location Location, string DisplayText, string? Because)> loopInvs, BlockEnv env, string edgeGamma)
+    {
+        foreach (var (condOp, loc, display, because) in loopInvs)
+        {
+            try
+            {
+                var invTerm = LowerSpecGoal(condOp, edgeGamma, env);
+                AddObligation("LoopInvariantStep", $"{display} preservation", loc, edgeGamma, invTerm.Term, because);
+            }
+            catch (ContractLoweringException ex)
+            {
+                _errors.Add((display, loc, ex.Message));
+            }
+        }
+    }
+
+    /// <summary>Each Spec.Decreases measure is lower after a pass that enters the body again, and not negative.</summary>
+    private void CheckLoopMeasuresDecrease(LoopFrame frame, BlockEnv env, string edgeGamma)
+    {
+        var header = frame.Header;
+        var loopBody = frame.LoopBody;
+        var decBeforeTerms = frame.DecBeforeTerms;
+        foreach (var (decOp, loc, display, because, beforeTerm) in decBeforeTerms)
+        {
+            try
+            {
+                // The measure is evaluated (and its arithmetic must not overflow) only on an iteration that enters the body.
+                var enters = NextIterationEntersBody(header, loopBody, edgeGamma, env);
+                var afterTerm = LowerSpecGoal(decOp, enters is null ? edgeGamma : CombineAnd(edgeGamma, enters), env);
+                var zero = _translator.FormatIntLiteral(0, _types.GetSort(afterTerm.Type) == "(_ BitVec 64)" ? 64 : 32);
+                var isBv = ContractExpressionTranslator.IsBitVecSort(_types.GetSort(afterTerm.Type));
+                var geOp = isBv ? "bvsge" : ">=";
+                var ltOp = isBv ? "bvslt" : "<";
+                // The measure is evaluated only on an iteration that enters the body, so the check is conditional on that.
+                var stepOk = $"(and ({geOp} {afterTerm.Term} {zero}) ({ltOp} {afterTerm.Term} {beforeTerm.Term}))";
+                AddObligation("LoopDecreasesStep", $"{display} decreases", loc, edgeGamma,
+                    enters is null ? stepOk : $"(=> {enters} {stepOk})", because);
+            }
+            catch (ContractLoweringException ex)
+            {
+                _errors.Add((display, loc, ex.Message));
+            }
         }
     }
 
@@ -6329,6 +6453,15 @@ internal sealed partial class CfgSsaLowerer
             BuildsThis = edges.Exists(e => e.Env.BuildsThis),
         };
         MergeCaptureAliases(edges, mergedEnv);
+        MergeVariables(edges, mergedEnv);
+        MergeCaptures(edges, mergedEnv);
+
+        return (gamma, mergedEnv);
+    }
+
+    /// <summary>Gives each variable its value after the join: the one value when every edge agrees, otherwise a choice by the edge taken.</summary>
+    private void MergeVariables(List<IncomingEdge> edges, BlockEnv mergedEnv)
+    {
         var allSyms = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
         foreach (var e in edges)
         {
@@ -6365,7 +6498,11 @@ internal sealed partial class CfgSsaLowerer
 
             mergedEnv.Vars[sym] = BindSsaValue("phi_" + SmtTypeSystem.SymbolPart(sym.Name), new SmtTypedTerm(iteExpr, type));
         }
+    }
 
+    /// <summary>Gives each captured value its value after the join, as MergeVariables does for variables.</summary>
+    private void MergeCaptures(List<IncomingEdge> edges, BlockEnv mergedEnv)
+    {
         var allCaptures = new HashSet<CaptureId>();
         foreach (var e in edges)
         {
@@ -6402,8 +6539,6 @@ internal sealed partial class CfgSsaLowerer
 
             mergedEnv.Captures[cap] = BindSsaValue("phi_cap", new SmtTypedTerm(iteExpr, type));
         }
-
-        return (gamma, mergedEnv);
     }
 
     /// <summary>
