@@ -720,6 +720,17 @@ internal sealed partial class CfgSsaLowerer
         return VerifiableSymbolHelpers.IsPrecondition(model, inv.Syntax);
     }
 
+    /// <summary>What reading the contracts of one method needs, and where the contracts it finds go.</summary>
+    private sealed record SpecWalk(
+        Compilation Compilation,
+        IMethodSymbol Method,
+        MethodSpecs Specs,
+        Dictionary<ILoopOperation, LoopSpecGroup> LoopGroups,
+        Dictionary<ILoopOperation, HashSet<SyntaxNode>> LoopLeadingCalls);
+
+    /// <summary>One call of a Spec method, with what every kind of clause reads from it.</summary>
+    private sealed record SpecCall(IInvocationOperation Inv, Location Loc, string Text, string? Because, string? Clause);
+
     private static MethodSpecs ExtractMethodSpecs(
         Compilation compilation,
         IMethodSymbol method,
@@ -727,20 +738,52 @@ internal sealed partial class CfgSsaLowerer
     {
         if (existingBlocks.IsDefaultOrEmpty && VerifiableSymbolHelpers.PartialImplementation(method) is { } partialImpl)
         {
-            // A call binds to a partial method's defining declaration, which has no body; the contract is written in the
-            // implementing declaration, against its parameters (#252: before, a caller assumed no precondition at all).
-            var implSpecs = ExtractMethodSpecs(compilation, partialImpl, default);
-            var bound = new MethodSpecs();
-            bound.MethodDecreases.AddRange(implSpecs.MethodDecreases);
-            bound.AnnotationCalls.UnionWith(implSpecs.AnnotationCalls);
-            bound.Requires.AddRange(implSpecs.Requires.Select(r => r.StubMethod is null ? r with { StubMethod = partialImpl } : r));
-            bound.Ensures.AddRange(implSpecs.Ensures.Select(e => e.StubMethod is null ? e with { StubMethod = partialImpl } : e));
-            bound.Loops.AddRange(implSpecs.Loops);
-            bound.Errors.AddRange(implSpecs.Errors);
-            return bound;
+            return BindPartialImplementationSpecs(compilation, partialImpl);
         }
 
         var specs = new MethodSpecs();
+        var roots = CollectSpecRoots(compilation, method, existingBlocks);
+
+        if (roots.Count == 0 &&
+            existingBlocks.IsDefaultOrEmpty &&
+            CrossAssemblyContractCache.TryGetMethodSpecs(compilation, method, out var extReqs, out var extEns))
+        {
+            AddExternalSpecs(specs, extReqs, extEns);
+
+            return specs;
+        }
+
+        var loopGroups = new Dictionary<ILoopOperation, LoopSpecGroup>();
+        var loopLeadingCalls = new Dictionary<ILoopOperation, HashSet<SyntaxNode>>();
+        var walk = new SpecWalk(compilation, method, specs, loopGroups, loopLeadingCalls);
+
+        foreach (var root in roots)
+        {
+            WalkSpecs(root, enclosingLoop: null, walk);
+        }
+
+        return specs;
+    }
+
+    /// <summary>The contract of a partial method: written in the implementing declaration, against its parameters.</summary>
+    private static MethodSpecs BindPartialImplementationSpecs(Compilation compilation, IMethodSymbol partialImpl)
+    {
+        // A call binds to a partial method's defining declaration, which has no body; the contract is written in the
+        // implementing declaration, against its parameters (#252: before, a caller assumed no precondition at all).
+        var implSpecs = ExtractMethodSpecs(compilation, partialImpl, default);
+        var bound = new MethodSpecs();
+        bound.MethodDecreases.AddRange(implSpecs.MethodDecreases);
+        bound.AnnotationCalls.UnionWith(implSpecs.AnnotationCalls);
+        bound.Requires.AddRange(implSpecs.Requires.Select(r => r.StubMethod is null ? r with { StubMethod = partialImpl } : r));
+        bound.Ensures.AddRange(implSpecs.Ensures.Select(e => e.StubMethod is null ? e with { StubMethod = partialImpl } : e));
+        bound.Loops.AddRange(implSpecs.Loops);
+        bound.Errors.AddRange(implSpecs.Errors);
+        return bound;
+    }
+
+    /// <summary>The operations to read contracts from: the blocks given, or the method's bodies in this compilation.</summary>
+    private static List<IOperation> CollectSpecRoots(Compilation compilation, IMethodSymbol method, ImmutableArray<IOperation> existingBlocks)
+    {
         var roots = new List<IOperation>();
 
         if (!existingBlocks.IsDefaultOrEmpty)
@@ -765,203 +808,289 @@ internal sealed partial class CfgSsaLowerer
             }
         }
 
-        if (roots.Count == 0 &&
-            existingBlocks.IsDefaultOrEmpty &&
-            CrossAssemblyContractCache.TryGetMethodSpecs(compilation, method, out var extReqs, out var extEns))
+        return roots;
+    }
+
+    /// <summary>The contract another assembly recorded for the method.</summary>
+    private static void AddExternalSpecs(MethodSpecs specs, IReadOnlyList<CrossAssemblyContractCache.StubEntry> extReqs, IReadOnlyList<CrossAssemblyContractCache.StubEntry> extEns)
+    {
+        foreach (var req in extReqs)
         {
-            foreach (var req in extReqs)
-            {
-                specs.Requires.Add(new RequiresSpec(
-                    req.Expression,
-                    Location.None,
-                    $"Spec.Requires({req.RawExpression})",
-                    req.Description,
-                    req.StubMethod));
-            }
-
-            foreach (var ens in extEns)
-            {
-                var resultParam = ens.StubMethod.Parameters.LastOrDefault(p => p.Name == CrossAssemblyContractCache.ResultPlaceholder);
-                specs.Ensures.Add(new EnsuresSpec(
-                    resultParam,
-                    ens.Expression,
-                    Location.None,
-                    $"Spec.Ensures({ens.RawExpression})",
-                    ens.Description,
-                    ens.StubMethod));
-            }
-
-            return specs;
+            specs.Requires.Add(new RequiresSpec(
+                req.Expression,
+                Location.None,
+                $"Spec.Requires({req.RawExpression})",
+                req.Description,
+                req.StubMethod));
         }
 
-        var loopGroups = new Dictionary<ILoopOperation, LoopSpecGroup>();
-        var loopLeadingCalls = new Dictionary<ILoopOperation, HashSet<SyntaxNode>>();
-
-        void Walk(IOperation op, ILoopOperation? enclosingLoop)
+        foreach (var ens in extEns)
         {
-            if (op is ILocalFunctionOperation or IAnonymousFunctionOperation)
+            var resultParam = ens.StubMethod.Parameters.LastOrDefault(p => p.Name == CrossAssemblyContractCache.ResultPlaceholder);
+            specs.Ensures.Add(new EnsuresSpec(
+                resultParam,
+                ens.Expression,
+                Location.None,
+                $"Spec.Ensures({ens.RawExpression})",
+                ens.Description,
+                ens.StubMethod));
+        }
+    }
+
+    /// <summary>Walks the operations of a body and records each Spec call; a nested function is not read.</summary>
+    private static void WalkSpecs(IOperation op, ILoopOperation? enclosingLoop, SpecWalk walk)
+    {
+        if (op is ILocalFunctionOperation or IAnonymousFunctionOperation)
+        {
+            return;
+        }
+
+        if (op is ILoopOperation loopOp)
+        {
+            if (!walk.LoopGroups.ContainsKey(loopOp))
             {
-                return;
-            }
-
-            if (op is ILoopOperation loopOp)
-            {
-                if (!loopGroups.ContainsKey(loopOp))
-                {
-                    var grp = new LoopSpecGroup(loopOp, new(), new());
-                    loopGroups[loopOp] = grp;
-                    specs.Loops.Add(grp);
-                    loopLeadingCalls[loopOp] = LeadingLoopContractCalls(loopOp);
-                }
-
-                foreach (var child in op.ChildOperations)
-                {
-                    Walk(child, loopOp);
-                }
-                return;
-            }
-
-            if (op is IInvocationOperation inv &&
-                string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(inv.TargetMethod.ContainingType), VerifiableSymbolHelpers.SpecTypeName, StringComparison.Ordinal))
-            {
-                var loc = inv.Syntax.GetLocation();
-                var text = inv.Syntax.ToString();
-                if (inv.TargetMethod.Name is "Ensures" or "EnsuresWhen" or "Requires" or "RequiresWhen" or "LoopInvariant" or "Decreases")
-                    specs.AnnotationCalls.Add(inv.Syntax);
-
-                if (SpecArgumentStateChange(inv) is { } specEffect)
-                {
-                    // #266: a contract is a fact, and the compiler removes the call with its arguments.
-                    specs.Errors.Add((text, loc, specEffect));
-                    return;
-                }
-
-                var isWhen = inv.TargetMethod.Name is "RequiresWhen" or "EnsuresWhen";
-                var becauseIdx = isWhen ? 2 : 1;
-                var because = inv.Arguments.Length > becauseIdx
-                    ? ExtractConstantStringArg(GetOrderedArgOp(inv, becauseIdx))
-                    : null;
-                var clause = ClauseCatalog.FromInvocation(inv, method)?.Clause;
-
-                // A Requires outside the leading contract block is not a precondition. VerifiableSmtAnalyzer reports it
-                // as VER101; here it is dropped, so it is neither assumed at entry nor required of callers.
-                if (inv.TargetMethod.Name is "Requires" or "RequiresWhen" &&
-                    !IsPreconditionCall(compilation, inv))
-                {
-                    return;
-                }
-
-                switch (inv.TargetMethod.Name)
-                {
-                    case "Requires" when inv.Arguments.Length is 2 or 3:
-                        specs.Requires.Add(new RequiresSpec(GetOrderedArgOp(inv, 0), loc, text, because, Clause: clause));
-                        return;
-
-                    case "RequiresWhen" when inv.Arguments.Length is 3 or 4:
-                        specs.Requires.Add(new RequiresSpec(GetOrderedArgOp(inv, 1), loc, text, because, GuardCondition: GetOrderedArgOp(inv, 0), Clause: clause));
-                        return;
-
-                    case "Ensures" when inv.TargetMethod.TypeArguments.Length == 1 && inv.Arguments.Length is 2 or 3:
-                    {
-                        var declaredType = inv.TargetMethod.TypeArguments[0];
-                        // The contract is written against the declaration: a generic method's Spec.Ensures<Box<T>> is checked
-                        // against the declaration's result, not an instantiation's Box<int> (#228).
-                        if (!SymbolEqualityComparer.Default.Equals(declaredType, ResultType(method)) &&
-                            !SymbolEqualityComparer.Default.Equals(declaredType, ResultType(method.OriginalDefinition)))
-                        {
-                            specs.Errors.Add((text, loc,
-                                $"Spec.Ensures<{declaredType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}> type argument does not match method return type '{ResultType(method).ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}'."));
-                            return;
-                        }
-
-                        if (!TryExtractLambdaPredicate(GetOrderedArgOp(inv, 0), out var lambdaParam, out var bodyExpr, out var lambdaError))
-                        {
-                            specs.Errors.Add((text, loc, lambdaError!));
-                            return;
-                        }
-
-                        specs.Ensures.Add(new EnsuresSpec(lambdaParam, bodyExpr!, loc, text, because, Clause: clause));
-                        return;
-                    }
-
-                    case "Ensures" when inv.TargetMethod.TypeArguments.Length == 0 && inv.Arguments.Length is 2 or 3:
-                        specs.Ensures.Add(new EnsuresSpec(null, GetOrderedArgOp(inv, 0), loc, text, because, Clause: clause));
-                        return;
-
-                    case "EnsuresWhen" when inv.TargetMethod.TypeArguments.Length == 1 && inv.Arguments.Length is 3 or 4:
-                    {
-                        var declaredType = inv.TargetMethod.TypeArguments[0];
-                        // The contract is written against the declaration: a generic method's Spec.EnsuresWhen<Box<T>> is checked
-                        // against the declaration's result, not an instantiation's Box<int> (#228).
-                        if (!SymbolEqualityComparer.Default.Equals(declaredType, ResultType(method)) &&
-                            !SymbolEqualityComparer.Default.Equals(declaredType, ResultType(method.OriginalDefinition)))
-                        {
-                            specs.Errors.Add((text, loc,
-                                $"Spec.EnsuresWhen<{declaredType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}> type argument does not match method return type '{ResultType(method).ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}'."));
-                            return;
-                        }
-
-                        if (!TryExtractLambdaPredicate(GetOrderedArgOp(inv, 1), out var lambdaParam, out var bodyExpr, out var lambdaError))
-                        {
-                            specs.Errors.Add((text, loc, lambdaError!));
-                            return;
-                        }
-
-                        specs.Ensures.Add(new EnsuresSpec(lambdaParam, bodyExpr!, loc, text, because, GuardCondition: GetOrderedArgOp(inv, 0), Clause: clause));
-                        return;
-                    }
-
-                    case "EnsuresWhen" when inv.TargetMethod.TypeArguments.Length == 0 && inv.Arguments.Length is 3 or 4:
-                        specs.Ensures.Add(new EnsuresSpec(null, GetOrderedArgOp(inv, 1), loc, text, because, GuardCondition: GetOrderedArgOp(inv, 0), Clause: clause));
-                        return;
-
-                    case "LoopInvariant" when inv.Arguments.Length is 2 or 3:
-                        if (enclosingLoop is null)
-                        {
-                            specs.Errors.Add((text, loc, "Spec.LoopInvariant(...) must be called inside a loop body."));
-                            return;
-                        }
-                        if (!loopLeadingCalls[enclosingLoop].Contains(inv.Syntax))
-                        {
-                            loopGroups[enclosingLoop].Misplaced.Add((loc, text));
-                            return;
-                        }
-                        loopGroups[enclosingLoop].LoopInvariants.Add((GetOrderedArgOp(inv, 0), loc, text, because));
-                        return;
-
-                    case "Decreases" when inv.Arguments.Length is 2 or 3:
-                        if (enclosingLoop is null)
-                        {
-                            if (IsPreconditionCall(compilation, inv))
-                            {
-                                specs.MethodDecreases.Add((GetOrderedArgOp(inv, 0), loc, text, because));
-                                return;
-                            }
-                            specs.Errors.Add((text, loc, "Spec.Decreases(...) must be called inside a loop body, or at the top of a recursive method."));
-                            return;
-                        }
-                        if (!loopLeadingCalls[enclosingLoop].Contains(inv.Syntax))
-                        {
-                            loopGroups[enclosingLoop].Misplaced.Add((loc, text));
-                            return;
-                        }
-                        loopGroups[enclosingLoop].Decreases.Add((GetOrderedArgOp(inv, 0), loc, text, because));
-                        return;
-                }
+                RegisterLoop(loopOp, walk);
             }
 
             foreach (var child in op.ChildOperations)
             {
-                Walk(child, enclosingLoop);
+                WalkSpecs(child, loopOp, walk);
             }
+            return;
         }
 
-        foreach (var root in roots)
+        if (op is IInvocationOperation inv &&
+            string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(inv.TargetMethod.ContainingType), VerifiableSymbolHelpers.SpecTypeName, StringComparison.Ordinal) &&
+            TryReadSpecCall(inv, enclosingLoop, walk))
         {
-            Walk(root, enclosingLoop: null);
+            return;
         }
 
-        return specs;
+        foreach (var child in op.ChildOperations)
+        {
+            WalkSpecs(child, enclosingLoop, walk);
+        }
+    }
+
+    /// <summary>Starts the contract group of a loop, with the calls that lead its body.</summary>
+    private static void RegisterLoop(ILoopOperation loopOp, SpecWalk walk)
+    {
+        var specs = walk.Specs;
+        var loopGroups = walk.LoopGroups;
+        var loopLeadingCalls = walk.LoopLeadingCalls;
+
+        var grp = new LoopSpecGroup(loopOp, new(), new());
+        loopGroups[loopOp] = grp;
+        specs.Loops.Add(grp);
+        loopLeadingCalls[loopOp] = LeadingLoopContractCalls(loopOp);
+    }
+
+    /// <summary>Records the clause of one Spec call. False when the call is no contract clause, so the walk goes on into it.</summary>
+    private static bool TryAddSpecClause(SpecCall call, ILoopOperation? enclosingLoop, SpecWalk walk)
+    {
+        var specs = walk.Specs;
+        var inv = call.Inv;
+        var loc = call.Loc;
+        var text = call.Text;
+        var because = call.Because;
+        var clause = call.Clause;
+
+        switch (inv.TargetMethod.Name)
+        {
+            case "Requires" when inv.Arguments.Length is 2 or 3:
+                specs.Requires.Add(new RequiresSpec(GetOrderedArgOp(inv, 0), loc, text, because, Clause: clause));
+                return true;
+
+            case "RequiresWhen" when inv.Arguments.Length is 3 or 4:
+                specs.Requires.Add(new RequiresSpec(GetOrderedArgOp(inv, 1), loc, text, because, GuardCondition: GetOrderedArgOp(inv, 0), Clause: clause));
+                return true;
+
+            case "Ensures" when inv.TargetMethod.TypeArguments.Length == 1 && inv.Arguments.Length is 2 or 3:
+                AddTypedEnsuresClause(call, walk);
+                return true;
+
+            case "Ensures" when inv.TargetMethod.TypeArguments.Length == 0 && inv.Arguments.Length is 2 or 3:
+                specs.Ensures.Add(new EnsuresSpec(null, GetOrderedArgOp(inv, 0), loc, text, because, Clause: clause));
+                return true;
+
+            case "EnsuresWhen" when inv.TargetMethod.TypeArguments.Length == 1 && inv.Arguments.Length is 3 or 4:
+                AddTypedEnsuresWhenClause(call, walk);
+                return true;
+
+            case "EnsuresWhen" when inv.TargetMethod.TypeArguments.Length == 0 && inv.Arguments.Length is 3 or 4:
+                specs.Ensures.Add(new EnsuresSpec(null, GetOrderedArgOp(inv, 1), loc, text, because, GuardCondition: GetOrderedArgOp(inv, 0), Clause: clause));
+                return true;
+
+            case "LoopInvariant" when inv.Arguments.Length is 2 or 3:
+                AddLoopInvariantClause(call, enclosingLoop, walk);
+                return true;
+
+            case "Decreases" when inv.Arguments.Length is 2 or 3:
+                AddDecreasesClause(call, enclosingLoop, walk);
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>Reads one Spec call: refuses a state change in its arguments, drops a misplaced Requires, records the clause.</summary>
+    private static bool TryReadSpecCall(IInvocationOperation inv, ILoopOperation? enclosingLoop, SpecWalk walk)
+    {
+        var compilation = walk.Compilation;
+        var method = walk.Method;
+        var specs = walk.Specs;
+
+        var loc = inv.Syntax.GetLocation();
+        var text = inv.Syntax.ToString();
+        if (inv.TargetMethod.Name is "Ensures" or "EnsuresWhen" or "Requires" or "RequiresWhen" or "LoopInvariant" or "Decreases")
+            specs.AnnotationCalls.Add(inv.Syntax);
+
+        if (SpecArgumentStateChange(inv) is { } specEffect)
+        {
+            // #266: a contract is a fact, and the compiler removes the call with its arguments.
+            specs.Errors.Add((text, loc, specEffect));
+            return true;
+        }
+
+        var because = ReadBecause(inv);
+        var clause = ClauseCatalog.FromInvocation(inv, method)?.Clause;
+
+        // A Requires outside the leading contract block is not a precondition. VerifiableSmtAnalyzer reports it
+        // as VER101; here it is dropped, so it is neither assumed at entry nor required of callers.
+        if (inv.TargetMethod.Name is "Requires" or "RequiresWhen" &&
+            !IsPreconditionCall(compilation, inv))
+        {
+            return true;
+        }
+
+        return TryAddSpecClause(new SpecCall(inv, loc, text, because, clause), enclosingLoop, walk);
+    }
+
+    /// <summary>The plain-English reason of a Spec call: its last argument, when it is written.</summary>
+    private static string? ReadBecause(IInvocationOperation inv)
+    {
+        var isWhen = inv.TargetMethod.Name is "RequiresWhen" or "EnsuresWhen";
+        var becauseIdx = isWhen ? 2 : 1;
+        var because = inv.Arguments.Length > becauseIdx
+            ? ExtractConstantStringArg(GetOrderedArgOp(inv, becauseIdx))
+            : null;
+        return because;
+    }
+
+    /// <summary>Spec.Ensures&lt;T&gt;: a postcondition about the result, written as a lambda.</summary>
+    private static void AddTypedEnsuresClause(SpecCall call, SpecWalk walk)
+    {
+        var method = walk.Method;
+        var specs = walk.Specs;
+        var inv = call.Inv;
+        var loc = call.Loc;
+        var text = call.Text;
+        var because = call.Because;
+        var clause = call.Clause;
+
+        var declaredType = inv.TargetMethod.TypeArguments[0];
+        // The contract is written against the declaration: a generic method's Spec.Ensures<Box<T>> is checked
+        // against the declaration's result, not an instantiation's Box<int> (#228).
+        if (!SymbolEqualityComparer.Default.Equals(declaredType, ResultType(method)) &&
+            !SymbolEqualityComparer.Default.Equals(declaredType, ResultType(method.OriginalDefinition)))
+        {
+            specs.Errors.Add((text, loc,
+                $"Spec.Ensures<{declaredType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}> type argument does not match method return type '{ResultType(method).ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}'."));
+            return;
+        }
+
+        if (!TryExtractLambdaPredicate(GetOrderedArgOp(inv, 0), out var lambdaParam, out var bodyExpr, out var lambdaError))
+        {
+            specs.Errors.Add((text, loc, lambdaError!));
+            return;
+        }
+
+        specs.Ensures.Add(new EnsuresSpec(lambdaParam, bodyExpr!, loc, text, because, Clause: clause));
+    }
+
+    /// <summary>Spec.EnsuresWhen&lt;T&gt;: a guarded postcondition about the result, written as a lambda.</summary>
+    private static void AddTypedEnsuresWhenClause(SpecCall call, SpecWalk walk)
+    {
+        var method = walk.Method;
+        var specs = walk.Specs;
+        var inv = call.Inv;
+        var loc = call.Loc;
+        var text = call.Text;
+        var because = call.Because;
+        var clause = call.Clause;
+
+        var declaredType = inv.TargetMethod.TypeArguments[0];
+        // The contract is written against the declaration: a generic method's Spec.EnsuresWhen<Box<T>> is checked
+        // against the declaration's result, not an instantiation's Box<int> (#228).
+        if (!SymbolEqualityComparer.Default.Equals(declaredType, ResultType(method)) &&
+            !SymbolEqualityComparer.Default.Equals(declaredType, ResultType(method.OriginalDefinition)))
+        {
+            specs.Errors.Add((text, loc,
+                $"Spec.EnsuresWhen<{declaredType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}> type argument does not match method return type '{ResultType(method).ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}'."));
+            return;
+        }
+
+        if (!TryExtractLambdaPredicate(GetOrderedArgOp(inv, 1), out var lambdaParam, out var bodyExpr, out var lambdaError))
+        {
+            specs.Errors.Add((text, loc, lambdaError!));
+            return;
+        }
+
+        specs.Ensures.Add(new EnsuresSpec(lambdaParam, bodyExpr!, loc, text, because, GuardCondition: GetOrderedArgOp(inv, 0), Clause: clause));
+    }
+
+    /// <summary>Spec.LoopInvariant: an invariant of the loop whose body it leads.</summary>
+    private static void AddLoopInvariantClause(SpecCall call, ILoopOperation? enclosingLoop, SpecWalk walk)
+    {
+        var specs = walk.Specs;
+        var loopGroups = walk.LoopGroups;
+        var loopLeadingCalls = walk.LoopLeadingCalls;
+        var inv = call.Inv;
+        var loc = call.Loc;
+        var text = call.Text;
+        var because = call.Because;
+
+        if (enclosingLoop is null)
+        {
+            specs.Errors.Add((text, loc, "Spec.LoopInvariant(...) must be called inside a loop body."));
+            return;
+        }
+        if (!loopLeadingCalls[enclosingLoop].Contains(inv.Syntax))
+        {
+            loopGroups[enclosingLoop].Misplaced.Add((loc, text));
+            return;
+        }
+        loopGroups[enclosingLoop].LoopInvariants.Add((GetOrderedArgOp(inv, 0), loc, text, because));
+    }
+
+    /// <summary>Spec.Decreases: the measure of its loop, or of the method when it is in the leading contract block.</summary>
+    private static void AddDecreasesClause(SpecCall call, ILoopOperation? enclosingLoop, SpecWalk walk)
+    {
+        var compilation = walk.Compilation;
+        var specs = walk.Specs;
+        var loopGroups = walk.LoopGroups;
+        var loopLeadingCalls = walk.LoopLeadingCalls;
+        var inv = call.Inv;
+        var loc = call.Loc;
+        var text = call.Text;
+        var because = call.Because;
+
+        if (enclosingLoop is null)
+        {
+            if (IsPreconditionCall(compilation, inv))
+            {
+                specs.MethodDecreases.Add((GetOrderedArgOp(inv, 0), loc, text, because));
+                return;
+            }
+            specs.Errors.Add((text, loc, "Spec.Decreases(...) must be called inside a loop body, or at the top of a recursive method."));
+            return;
+        }
+        if (!loopLeadingCalls[enclosingLoop].Contains(inv.Syntax))
+        {
+            loopGroups[enclosingLoop].Misplaced.Add((loc, text));
+            return;
+        }
+        loopGroups[enclosingLoop].Decreases.Add((GetOrderedArgOp(inv, 0), loc, text, because));
     }
 
     /// <summary>
@@ -6236,6 +6365,38 @@ internal sealed partial class CfgSsaLowerer
             AssumeNotNull(value, loc);
         }
 
+        if (TryAssumeTextOrIndexFacts(value, loc)) return;
+
+        if (TryAssumeEnumCalendarOrNullableFacts(value, loc)) return;
+
+        AssumeCollectionFacts(value, loc);
+
+        if (value.Type is INamedTypeSymbol resNamed &&
+            string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(resNamed), "Verifiable.Contracts.Result<T, TError>", StringComparison.Ordinal) &&
+            _types.TryGetComposite(resNamed, out var resComp))
+        {
+            var isSuccess = $"({resComp!.Fields.First(f => f.Name == "IsSuccess").AccessorName} {value.Term})";
+            var valField = resComp.Fields.First(f => f.Name == "Value");
+            EmitOnDemandElementAssumptions(isSuccess, new SmtTypedTerm($"({valField.AccessorName} {value.Term})", valField.Type), loc);
+            return;
+        }
+
+        if (SmtTypeSystem.TryGetIsValidMethod(value.Type, out var isValidMethod) &&
+            SmtTypeSystem.TryExtractSingleReturnOperation(_compilation, isValidMethod!, out var paramSym, out var isValidBody))
+        {
+            if (_withoutTypeRules > 0) return;
+            AssumeIsValidRule(value, isValidMethod, paramSym, isValidBody, loc);
+            return;
+        }
+
+        AssumeInvariantMembers(value, loc);
+
+        AssumeFieldFacts(value, loc);
+    }
+
+    /// <summary>The facts of a char span, an Index, a Range or a string. False for any other type.</summary>
+    private bool TryAssumeTextOrIndexFacts(SmtTypedTerm value, Location loc)
+    {
         if (SmtTypeSystem.IsCharSpanOrMemory(value.Type))
         {
             // A span or memory of chars is a string that is never null (the span of a null string is empty), of at most Array.MaxLength
@@ -6246,20 +6407,20 @@ internal sealed partial class CfgSsaLowerer
             {
                 AddAssertion(RegexModel.BmpStringAssumption(value.Term), "StringAxiom", "string characters are UTF-16 code units", loc);
             }
-            return;
+            return true;
         }
 
         if (SmtTypeSystem.IsIndexType(value.Type))
         {
             AddAssertion($"(and (<= (- 2147483648) {value.Term}) (<= {value.Term} 2147483647))", "IndexRange", "System.Index holds an int", loc);
-            return;
+            return true;
         }
 
         if (SmtTypeSystem.IsRangeType(value.Type))
         {
             AddAssertion($"(and (<= (- 2147483648) (rng_start {value.Term})) (<= (rng_start {value.Term}) 2147483647) (<= (- 2147483648) (rng_end {value.Term})) (<= (rng_end {value.Term}) 2147483647))",
                 "IndexRange", "System.Range holds two ints", loc);
-            return;
+            return true;
         }
 
         if (value.Type.SpecialType == SpecialType.System_String)
@@ -6270,9 +6431,15 @@ internal sealed partial class CfgSsaLowerer
             {
                 AddAssertion(RegexModel.BmpStringAssumption(value.Term), "StringAxiom", "string characters are UTF-16 code units", loc);
             }
-            return;
+            return true;
         }
 
+        return false;
+    }
+
+    /// <summary>The facts of an enum, a calendar value or a nullable value. False for any other type.</summary>
+    private bool TryAssumeEnumCalendarOrNullableFacts(SmtTypedTerm value, Location loc)
+    {
         if (value.Type.TypeKind == TypeKind.Enum &&
             TryGetIntegralBounds(value.Type, out var eMin, out var eMax, out _, out _))
         {
@@ -6285,14 +6452,14 @@ internal sealed partial class CfgSsaLowerer
                 AddAssertion(BuildClosedEnumFormula(value.Term, closedVals),
                     "ClosedEnum", $"{value.Type.Name} declared members", loc);
             }
-            return;
+            return true;
         }
 
         var calKind = CalendarArithmetic.Classify(value.Type);
         if (calKind != CalendarTypeKind.None)
         {
             EmitCalendarAssumptions(value.Term, calKind, guardCond: null, loc);
-            return;
+            return true;
         }
 
         if (_types.TryGetNullableInfo(value.Type, out _, out var optId, out var optInner))
@@ -6301,9 +6468,15 @@ internal sealed partial class CfgSsaLowerer
                 $"(not (= {value.Term} opt-none-{optId}))",
                 new SmtTypedTerm($"(opt-val-{optId} {value.Term})", optInner!),
                 loc);
-            return;
+            return true;
         }
 
+        return false;
+    }
+
+    /// <summary>The facts of a dictionary, a sequence, a stack or queue, or a set: its count, and what its elements are known to be.</summary>
+    private void AssumeCollectionFacts(SmtTypedTerm value, Location loc)
+    {
         // A collection's facts hold when it is not null; one whose type does not say it is not null may be (#268).
         var collectionGuard = AssumeCollectionNonNullOrGuard(value, loc);
         if (_types.TryGetDictionaryInfo(value.Type, out _, out var dictId, out var kType, out var vType))
@@ -6348,40 +6521,32 @@ internal sealed partial class CfgSsaLowerer
             AddAssertion(Guarded(collectionGuard, $"(<= (set_count_{setId} {value.Term}) 2147483647)"), "CollectionAxiom", $"{value.Type.Name}.Count fits an int", loc);
             AddAssertion(Guarded(collectionGuard, $"(= (= (set_count_{setId} {value.Term}) 0) (= (set_has_{setId} {value.Term}) ((as const (Array {eSort} Bool)) false)))"), "CollectionAxiom", $"{value.Type.Name} empty consistency", loc);
         }
+    }
 
-        if (value.Type is INamedTypeSymbol resNamed &&
-            string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(resNamed), "Verifiable.Contracts.Result<T, TError>", StringComparison.Ordinal) &&
-            _types.TryGetComposite(resNamed, out var resComp))
+    /// <summary>The IsValid rule of a constrained type holds of the value.</summary>
+    private void AssumeIsValidRule(SmtTypedTerm value, IMethodSymbol? isValidMethod, IParameterSymbol? paramSym, IOperation? isValidBody, Location loc)
+    {
+        try
         {
-            var isSuccess = $"({resComp!.Fields.First(f => f.Name == "IsSuccess").AccessorName} {value.Term})";
-            var valField = resComp.Fields.First(f => f.Name == "Value");
-            EmitOnDemandElementAssumptions(isSuccess, new SmtTypedTerm($"({valField.AccessorName} {value.Term})", valField.Type), loc);
-            return;
+            SmtTypeSystem.TryGetConstrainedUnderlying(value.Type, out _, out var typeDesc);
+            var unwrapped = _translator.UnwrapRefinedIfApplicable(value);
+            var valEnv = new BlockEnv();
+            if (paramSym is not null) valEnv.Vars[paramSym] = unwrapped;
+            var invTerm = LowerAssumedTypeRule(isValidBody!, valEnv);
+            var declLoc = isValidMethod!.Locations.FirstOrDefault() ?? loc;
+            AddAssertion(invTerm.Term, "TypeAlias", $"{value.Type.Name}.IsValid", declLoc, typeDesc, TypeRuleClause(value.Type));
+            // The rule holds wherever the value is read: what it says of a decimal's size and places too (#228).
+            if (_assertionBinders.Count == 0 && _inQuantifierDepth == 0) RecordDecimalShapesFromPremise(invTerm.Term);
         }
-
-        if (SmtTypeSystem.TryGetIsValidMethod(value.Type, out var isValidMethod) &&
-            SmtTypeSystem.TryExtractSingleReturnOperation(_compilation, isValidMethod!, out var paramSym, out var isValidBody))
+        catch (ContractLoweringException ex)
         {
-            if (_withoutTypeRules > 0) return;
-            try
-            {
-                SmtTypeSystem.TryGetConstrainedUnderlying(value.Type, out _, out var typeDesc);
-                var unwrapped = _translator.UnwrapRefinedIfApplicable(value);
-                var valEnv = new BlockEnv();
-                if (paramSym is not null) valEnv.Vars[paramSym] = unwrapped;
-                var invTerm = LowerAssumedTypeRule(isValidBody!, valEnv);
-                var declLoc = isValidMethod!.Locations.FirstOrDefault() ?? loc;
-                AddAssertion(invTerm.Term, "TypeAlias", $"{value.Type.Name}.IsValid", declLoc, typeDesc, TypeRuleClause(value.Type));
-                // The rule holds wherever the value is read: what it says of a decimal's size and places too (#228).
-                if (_assertionBinders.Count == 0 && _inQuantifierDepth == 0) RecordDecimalShapesFromPremise(invTerm.Term);
-            }
-            catch (ContractLoweringException ex)
-            {
-                _errors.Add(($"{value.Type.Name}.IsValid", loc, ex.Message));
-            }
-            return;
+            _errors.Add(($"{value.Type.Name}.IsValid", loc, ex.Message));
         }
+    }
 
+    /// <summary>Each [Invariant] of the value's type holds of the value.</summary>
+    private void AssumeInvariantMembers(SmtTypedTerm value, Location loc)
+    {
         foreach (var invMember in _withoutTypeRules > 0 ? Enumerable.Empty<ISymbol>() : SmtTypeSystem.GetInvariantMembers(value.Type))
         {
             if (!SmtTypeSystem.TryExtractSingleReturnOperation(_compilation, invMember, out _, out var invBody))
@@ -6408,7 +6573,11 @@ internal sealed partial class CfgSsaLowerer
                 _errors.Add(($"{value.Type.Name}.{invMember.Name}", loc, ex.Message));
             }
         }
+    }
 
+    /// <summary>The facts of each stored field of the value.</summary>
+    private void AssumeFieldFacts(SmtTypedTerm value, Location loc)
+    {
         if (_types.TryGetComposite(value.Type, out var comp) &&
             !SmtTypeSystem.TryGetConstrainedUnderlying(value.Type, out _))
         {
@@ -6501,27 +6670,7 @@ internal sealed partial class CfgSsaLowerer
         var key = guardCond + "|" + element.Term;
         if (!_emittedOnDemandKeys.Add(key)) return;
 
-        if (element.Type.TypeKind == TypeKind.Enum &&
-            TryGetIntegralBounds(element.Type, out var eMin, out var eMax, out _, out _))
-        {
-            AddAssertion(
-                $"(=> {guardCond} (and (>= {element.Term} {CalendarArithmetic.FormatBigInt(eMin)}) (<= {element.Term} {CalendarArithmetic.FormatBigInt(eMax)})))",
-                "EnumRange", $"{element.Type.Name} underlying range", loc);
-
-            if (IsClosedEnum(element.Type, out _, out var closedVals))
-            {
-                AddAssertion($"(=> {guardCond} {BuildClosedEnumFormula(element.Term, closedVals)})",
-                    "ClosedEnum", $"{element.Type.Name} declared members", loc);
-            }
-            return;
-        }
-
-        var calKind = CalendarArithmetic.Classify(element.Type);
-        if (calKind != CalendarTypeKind.None)
-        {
-            EmitCalendarAssumptions(element.Term, calKind, guardCond, loc);
-            return;
-        }
+        if (TryAssumeGuardedEnumOrCalendarFacts(guardCond, element, loc)) return;
 
         if (TryEmitNullableOnDemandAssumptions(guardCond, element, loc)) return;
 
@@ -6539,7 +6688,52 @@ internal sealed partial class CfgSsaLowerer
             EmitSequenceElementAssumptions(element, elSeqId, elElemType!, guardCond, loc);
         }
 
-        if (_types.TryGetSequenceInfo(element.Type, out _, out elSeqId, out _, out elIsImmArr) && elIsImmArr)
+        AssumeGuardedImmutableArrayFacts(guardCond, element, loc);
+
+        if (SmtTypeSystem.TryGetIsValidMethod(element.Type, out var isValidMethod) &&
+            SmtTypeSystem.TryExtractSingleReturnOperation(_compilation, isValidMethod!, out var paramSym, out var isValidBody))
+        {
+            AssumeGuardedIsValidRule(guardCond, element, isValidMethod, paramSym, isValidBody, loc);
+            return;
+        }
+
+        AssumeGuardedInvariantMembers(guardCond, element, loc);
+
+        AssumeGuardedFieldFacts(guardCond, element, loc);
+    }
+
+    /// <summary>The facts of an enum or a calendar value, under a guard. False for any other type.</summary>
+    private bool TryAssumeGuardedEnumOrCalendarFacts(string guardCond, SmtTypedTerm element, Location loc)
+    {
+        if (element.Type.TypeKind == TypeKind.Enum &&
+            TryGetIntegralBounds(element.Type, out var eMin, out var eMax, out _, out _))
+        {
+            AddAssertion(
+                $"(=> {guardCond} (and (>= {element.Term} {CalendarArithmetic.FormatBigInt(eMin)}) (<= {element.Term} {CalendarArithmetic.FormatBigInt(eMax)})))",
+                "EnumRange", $"{element.Type.Name} underlying range", loc);
+
+            if (IsClosedEnum(element.Type, out _, out var closedVals))
+            {
+                AddAssertion($"(=> {guardCond} {BuildClosedEnumFormula(element.Term, closedVals)})",
+                    "ClosedEnum", $"{element.Type.Name} declared members", loc);
+            }
+            return true;
+        }
+
+        var calKind = CalendarArithmetic.Classify(element.Type);
+        if (calKind != CalendarTypeKind.None)
+        {
+            EmitCalendarAssumptions(element.Term, calKind, guardCond, loc);
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>An ImmutableArray element: its length is not negative, and the default array is empty.</summary>
+    private void AssumeGuardedImmutableArrayFacts(string guardCond, SmtTypedTerm element, Location loc)
+    {
+        if (_types.TryGetSequenceInfo(element.Type, out _, out var elSeqId, out _, out var elIsImmArr) && elIsImmArr)
         {
             AddAssertion($"(=> {guardCond} (>= (seq_count_{elSeqId} {element.Term}) 0))",
                 "CollectionAxiom", $"{element.Type.Name}.Count >= 0", loc);
@@ -6551,27 +6745,30 @@ internal sealed partial class CfgSsaLowerer
                     "NonDefault", $"{element.Type.Name} is non-default", loc);
             }
         }
+    }
 
-        if (SmtTypeSystem.TryGetIsValidMethod(element.Type, out var isValidMethod) &&
-            SmtTypeSystem.TryExtractSingleReturnOperation(_compilation, isValidMethod!, out var paramSym, out var isValidBody))
+    /// <summary>The IsValid rule of a constrained type holds of the element, under a guard.</summary>
+    private void AssumeGuardedIsValidRule(string guardCond, SmtTypedTerm element, IMethodSymbol? isValidMethod, IParameterSymbol? paramSym, IOperation? isValidBody, Location loc)
+    {
+        try
         {
-            try
-            {
-                SmtTypeSystem.TryGetConstrainedUnderlying(element.Type, out _, out var typeDesc);
-                var unwrapped = _translator.UnwrapRefinedIfApplicable(element);
-                var valEnv = new BlockEnv();
-                if (paramSym is not null) valEnv.Vars[paramSym] = unwrapped;
-                var invTerm = LowerAssumedTypeRule(isValidBody!, valEnv);
-                var declLoc = isValidMethod!.Locations.FirstOrDefault() ?? loc;
-                AddAssertion($"(=> {guardCond} {invTerm.Term})", "TypeAlias", $"{element.Type.Name}.IsValid", declLoc, typeDesc, TypeRuleClause(element.Type));
-            }
-            catch (ContractLoweringException ex)
-            {
-                _errors.Add(($"{element.Type.Name}.IsValid", loc, ex.Message));
-            }
-            return;
+            SmtTypeSystem.TryGetConstrainedUnderlying(element.Type, out _, out var typeDesc);
+            var unwrapped = _translator.UnwrapRefinedIfApplicable(element);
+            var valEnv = new BlockEnv();
+            if (paramSym is not null) valEnv.Vars[paramSym] = unwrapped;
+            var invTerm = LowerAssumedTypeRule(isValidBody!, valEnv);
+            var declLoc = isValidMethod!.Locations.FirstOrDefault() ?? loc;
+            AddAssertion($"(=> {guardCond} {invTerm.Term})", "TypeAlias", $"{element.Type.Name}.IsValid", declLoc, typeDesc, TypeRuleClause(element.Type));
         }
+        catch (ContractLoweringException ex)
+        {
+            _errors.Add(($"{element.Type.Name}.IsValid", loc, ex.Message));
+        }
+    }
 
+    /// <summary>Each [Invariant] of the element's type holds of the element, under a guard.</summary>
+    private void AssumeGuardedInvariantMembers(string guardCond, SmtTypedTerm element, Location loc)
+    {
         foreach (var invMember in SmtTypeSystem.GetInvariantMembers(element.Type))
         {
             if (!SmtTypeSystem.TryExtractSingleReturnOperation(_compilation, invMember, out _, out var invBody))
@@ -6598,7 +6795,11 @@ internal sealed partial class CfgSsaLowerer
                 _errors.Add(($"{element.Type.Name}.{invMember.Name}", loc, ex.Message));
             }
         }
+    }
 
+    /// <summary>The facts of each stored field of the element, under a guard.</summary>
+    private void AssumeGuardedFieldFacts(string guardCond, SmtTypedTerm element, Location loc)
+    {
         if (_types.TryGetComposite(element.Type, out var comp) &&
             !SmtTypeSystem.TryGetConstrainedUnderlying(element.Type, out _))
         {
@@ -7620,35 +7821,45 @@ internal sealed partial class CfgSsaLowerer
             var model = _compilation.GetSemanticModel(typeSyntax.SyntaxTree);
             foreach (var member in typeDecl.Members)
             {
-                // Methods cannot assign a readonly field; only the static constructor and initializers can.
-                var isStaticCtor = member is ConstructorDeclarationSyntax ctor && ctor.Modifiers.Any(SyntaxKind.StaticKeyword);
-                if (!isStaticCtor && member is not (FieldDeclarationSyntax or PropertyDeclarationSyntax))
+                if (MemberMayReassign(member, model, field))
                 {
-                    continue;
-                }
-
-                foreach (var node in member.DescendantNodes().OfType<ExpressionSyntax>())
-                {
-                    if (node is not (IdentifierNameSyntax or MemberAccessExpressionSyntax) ||
-                        !SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(node).Symbol, field))
-                    {
-                        continue;
-                    }
-
-                    // The name inside "Type.Field" binds to the same symbol; only the outermost expression counts.
-                    if (node.Parent is MemberAccessExpressionSyntax parentAccess && parentAccess.Name == node)
-                    {
-                        continue;
-                    }
-
-                    if (isStaticCtor || model.GetOperation(node) is not { } op || !IsPlainRead(op))
-                    {
-                        return true;
-                    }
+                    return true;
                 }
             }
         }
 
+        return false;
+    }
+
+    /// <summary>True when a static constructor uses the field, or a static initializer does more than read it.</summary>
+    private static bool MemberMayReassign(MemberDeclarationSyntax member, SemanticModel model, IFieldSymbol field)
+    {
+        // Methods cannot assign a readonly field; only the static constructor and initializers can.
+        var isStaticCtor = member is ConstructorDeclarationSyntax ctor && ctor.Modifiers.Any(SyntaxKind.StaticKeyword);
+        if (!isStaticCtor && member is not (FieldDeclarationSyntax or PropertyDeclarationSyntax))
+        {
+            return false;
+        }
+
+        foreach (var node in member.DescendantNodes().OfType<ExpressionSyntax>())
+        {
+            if (node is not (IdentifierNameSyntax or MemberAccessExpressionSyntax) ||
+                !SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(node).Symbol, field))
+            {
+                continue;
+            }
+
+            // The name inside "Type.Field" binds to the same symbol; only the outermost expression counts.
+            if (node.Parent is MemberAccessExpressionSyntax parentAccess && parentAccess.Name == node)
+            {
+                continue;
+            }
+
+            if (isStaticCtor || model.GetOperation(node) is not { } op || !IsPlainRead(op))
+            {
+                return true;
+            }
+        }
         return false;
     }
 
@@ -7765,50 +7976,73 @@ internal sealed partial class CfgSsaLowerer
                 return;
             }
 
-            var i = 5;
-            var limit = s.Length - 1;
-            var children = new List<string>();
-            while (i < limit)
-            {
-                while (i < limit && char.IsWhiteSpace(s[i])) i++;
-                if (i >= limit) break;
-                if (s[i] == '(')
-                {
-                    var start = i;
-                    var depth = 0;
-                    var inStr = false;
-                    while (i < limit)
-                    {
-                        var ch = s[i];
-                        if (inStr)
-                        {
-                            if (ch == '"')
-                            {
-                                if (i + 1 < limit && s[i + 1] == '"') { i += 2; continue; }
-                                inStr = false;
-                            }
-                        }
-                        else if (ch == '"') inStr = true;
-                        else if (ch == '(') depth++;
-                        else if (ch == ')')
-                        {
-                            depth--;
-                            if (depth == 0) { i++; break; }
-                        }
-                        i++;
-                    }
-                    children.Add(s.Substring(start, i - start));
-                }
-                else
-                {
-                    var start = i;
-                    while (i < limit && !char.IsWhiteSpace(s[i])) i++;
-                    children.Add(s.Substring(start, i - start));
-                }
-            }
+            var children = SplitTopLevelTerms(s);
 
             foreach (var c in children) Collect(c);
         }
+    }
+
+    /// <summary>The arguments of an "(and ...)" term: each is one balanced term or one atom.</summary>
+    private static List<string> SplitTopLevelTerms(string s)
+    {
+        var i = 5;
+        var limit = s.Length - 1;
+        var children = new List<string>();
+        while (i < limit)
+        {
+            while (i < limit && char.IsWhiteSpace(s[i])) i++;
+            if (i >= limit) break;
+            if (s[i] == '(')
+            {
+                var start = i;
+                i = SkipBalancedTerm(s, i, limit);
+                children.Add(s.Substring(start, i - start));
+            }
+            else
+            {
+                var start = i;
+                while (i < limit && !char.IsWhiteSpace(s[i])) i++;
+                children.Add(s.Substring(start, i - start));
+            }
+        }
+        return children;
+    }
+
+    /// <summary>The index just after the balanced term that starts at i; a parenthesis inside a string literal does not count.</summary>
+    private static int SkipBalancedTerm(string s, int i, int limit)
+    {
+        var depth = 0;
+        var inStr = false;
+        while (i < limit)
+        {
+            var ch = s[i];
+            if (inStr)
+            {
+                i = StepInsideString(s, i, limit, ref inStr);
+                continue;
+            }
+
+            if (ch == '"') inStr = true;
+            else if (ch == '(') depth++;
+            else if (ch == ')')
+            {
+                depth--;
+                if (depth == 0) { i++; break; }
+            }
+            i++;
+        }
+        return i;
+    }
+
+    /// <summary>One step inside a string literal: a doubled quote is one escaped character, a single quote ends the literal.</summary>
+    private static int StepInsideString(string s, int i, int limit, ref bool inStr)
+    {
+        if (s[i] == '"')
+        {
+            if (i + 1 < limit && s[i + 1] == '"') return i + 2;
+            inStr = false;
+        }
+        return i + 1;
     }
 
     private void AddObligation(
@@ -8296,17 +8530,42 @@ internal sealed partial class CfgSsaLowerer
             {
                 foreach (var cap in op.DescendantsAndSelf().OfType<IFlowCaptureOperation>())
                 {
-                    if (!captureAliases.TryGetValue(cap.Id, out var aliases))
-                    {
-                        aliases = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
-                        captureAliases[cap.Id] = aliases;
-                    }
-                    if (cap.Value is ILocalReferenceOperation lr) aliases.Add(lr.Local);
-                    else if (cap.Value is IParameterReferenceOperation pr) aliases.Add(pr.Parameter);
-                    else if (cap.Value is IFlowCaptureReferenceOperation inner) captureLinks.Add((cap.Id, inner.Id));
+                    RecordCapture(cap, captureAliases, captureLinks);
                 }
             }
         }
+        CloseCaptureAliases(captureAliases, captureLinks);
+
+        var set = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
+        foreach (var b in loopBlocks)
+        {
+            foreach (var op in LoopBlockOperations(b))
+            {
+                foreach (var desc in op.DescendantsAndSelf())
+                {
+                    AddModifiedSymbols(desc, captureAliases, set);
+                }
+            }
+        }
+        return set;
+    }
+
+    /// <summary>Notes which variable a capture refers to, or which other capture it copies.</summary>
+    private static void RecordCapture(IFlowCaptureOperation cap, Dictionary<CaptureId, HashSet<ISymbol>> captureAliases, List<(CaptureId Outer, CaptureId Inner)> captureLinks)
+    {
+        if (!captureAliases.TryGetValue(cap.Id, out var aliases))
+        {
+            aliases = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
+            captureAliases[cap.Id] = aliases;
+        }
+        if (cap.Value is ILocalReferenceOperation lr) aliases.Add(lr.Local);
+        else if (cap.Value is IParameterReferenceOperation pr) aliases.Add(pr.Parameter);
+        else if (cap.Value is IFlowCaptureReferenceOperation inner) captureLinks.Add((cap.Id, inner.Id));
+    }
+
+    /// <summary>Gives each capture the variables of the captures it copies, until nothing changes.</summary>
+    private static void CloseCaptureAliases(Dictionary<CaptureId, HashSet<ISymbol>> captureAliases, List<(CaptureId Outer, CaptureId Inner)> captureLinks)
+    {
         for (var changed = true; changed;)
         {
             changed = false;
@@ -8318,48 +8577,41 @@ internal sealed partial class CfgSsaLowerer
                 }
             }
         }
+    }
 
-        var set = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
-        foreach (var b in loopBlocks)
+    /// <summary>Adds the variables one operation declares or writes.</summary>
+    private static void AddModifiedSymbols(IOperation desc, Dictionary<CaptureId, HashSet<ISymbol>> captureAliases, HashSet<ISymbol> set)
+    {
+        switch (desc)
         {
-            foreach (var op in LoopBlockOperations(b))
-            {
-                foreach (var desc in op.DescendantsAndSelf())
-                {
-                    switch (desc)
-                    {
-                        case IVariableDeclaratorOperation vd:
-                            set.Add(vd.Symbol);
-                            break;
-                        case ISimpleAssignmentOperation sa:
-                            AddAssignedSym(sa.Target, captureAliases, set);
-                            break;
-                        case IDeconstructionAssignmentOperation da:
-                            AddAssignedSym(da.Target, captureAliases, set);
-                            break;
-                        case ICompoundAssignmentOperation ca:
-                            AddAssignedSym(ca.Target, captureAliases, set);
-                            break;
-                        case IIncrementOrDecrementOperation inc:
-                            AddAssignedSym(inc.Target, captureAliases, set);
-                            break;
-                        case IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out } arg:
-                            AddAssignedSym(arg.Value, captureAliases, set);
-                            break;
-                        case IDeclarationPatternOperation { DeclaredSymbol: ILocalSymbol declared }:
-                            set.Add(declared);
-                            break;
-                        case IRecursivePatternOperation { DeclaredSymbol: ILocalSymbol recursiveDeclared }:
-                            set.Add(recursiveDeclared);
-                            break;
-                        case IListPatternOperation { DeclaredSymbol: ILocalSymbol listDeclared }:
-                            set.Add(listDeclared);
-                            break;
-                    }
-                }
-            }
+            case IVariableDeclaratorOperation vd:
+                set.Add(vd.Symbol);
+                break;
+            case ISimpleAssignmentOperation sa:
+                AddAssignedSym(sa.Target, captureAliases, set);
+                break;
+            case IDeconstructionAssignmentOperation da:
+                AddAssignedSym(da.Target, captureAliases, set);
+                break;
+            case ICompoundAssignmentOperation ca:
+                AddAssignedSym(ca.Target, captureAliases, set);
+                break;
+            case IIncrementOrDecrementOperation inc:
+                AddAssignedSym(inc.Target, captureAliases, set);
+                break;
+            case IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out } arg:
+                AddAssignedSym(arg.Value, captureAliases, set);
+                break;
+            case IDeclarationPatternOperation { DeclaredSymbol: ILocalSymbol declared }:
+                set.Add(declared);
+                break;
+            case IRecursivePatternOperation { DeclaredSymbol: ILocalSymbol recursiveDeclared }:
+                set.Add(recursiveDeclared);
+                break;
+            case IListPatternOperation { DeclaredSymbol: ILocalSymbol listDeclared }:
+                set.Add(listDeclared);
+                break;
         }
-        return set;
     }
 
     /// <summary>A store into the object a constructor builds: an assignment to <c>this</c> or to one of its members.</summary>
