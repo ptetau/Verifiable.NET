@@ -2358,7 +2358,7 @@ internal sealed partial class CfgSsaLowerer
 
             case IDeconstructionAssignmentOperation da:
                 var daRhs = LowerExpression(da.Value, gamma, env, emitObligations, inlineDepth);
-                AssignDeconstruction(da.Target, daRhs, env, DeconstructionInfoOf(da), da.Value, da.Syntax, gamma, emitObligations, inlineDepth);
+                AssignDeconstruction(da.Target, daRhs, env, DeconstructionInfoOf(da), da.Value, new DeconstructionSite(da.Syntax, gamma, emitObligations, inlineDepth));
                 return daRhs;
 
             case ICompoundAssignmentOperation ca:
@@ -2863,31 +2863,7 @@ internal sealed partial class CfgSsaLowerer
             return new SmtTypedTerm($"(not {uOp.Term})", _compilation.GetSpecialType(SpecialType.System_Boolean));
         if (un.OperatorKind == UnaryOperatorKind.Minus)
         {
-            if (TryLowerBclCalendarUnaryMinus(uOp, un, gamma, out var timeSpanNegation))
-            {
-                return timeSpanNegation;
-            }
-            uOp = _translator.UnwrapRefinedIfApplicable(uOp);
-            var sort = _types.GetSort(uOp.Type);
-            if (SmtFloat.IsFloatSort(sort))
-                return new SmtTypedTerm($"(fp.neg {uOp.Term})", uOp.Type);
-            if (_types.UseBitVec && sort is "(_ BitVec 32)" or "(_ BitVec 64)")
-            {
-                if (ChecksThrowingOperations(emitObligations) && MustNotOverflow(un.Syntax, un.IsChecked))
-                {
-                    var minVal = sort == "(_ BitVec 32)" ? "(_ bv2147483648 32)" : "(_ bv9223372036854775808 64)";
-                    EmitSafetyObligation("Overflow", $"Unary negation overflow check on '{un.Syntax}'", un.Syntax.GetLocation(), gamma, $"(not (= {uOp.Term} {minVal}))");
-                }
-                return new SmtTypedTerm($"(bvneg {uOp.Term})", uOp.Type);
-            }
-            if (sort == "Int" && TryGetIntegralRange(un.Type ?? uOp.Type, out var negRange) &&
-                LowerIntegerNegation(un, uOp, negRange, gamma, emitObligations) is { } negation)
-            {
-                return negation;
-            }
-            if (sort == "Real")
-                PropagateDecimalNegation(uOp.Term, $"(- {uOp.Term})");
-            return new SmtTypedTerm($"(- {uOp.Term})", uOp.Type);
+            return LowerBuiltInNegation(un, uOp, gamma, emitObligations);
         }
         if (un.OperatorKind == UnaryOperatorKind.Plus)
             return uOp;
@@ -2895,6 +2871,45 @@ internal sealed partial class CfgSsaLowerer
             throw new ContractLoweringException($"Unsupported unary operator '{un.OperatorKind}' in specification.");
         return uOp;
     }
+
+    /// <summary>Unary minus: a time span, a float, a bit-vector or an integer with its overflow check, or a real number.</summary>
+    private SmtTypedTerm LowerBuiltInNegation(IUnaryOperation un, SmtTypedTerm uOp, string gamma, bool emitObligations)
+    {
+        if (TryLowerBclCalendarUnaryMinus(uOp, un, gamma, out var timeSpanNegation))
+        {
+            return timeSpanNegation;
+        }
+        uOp = _translator.UnwrapRefinedIfApplicable(uOp);
+        var sort = _types.GetSort(uOp.Type);
+        if (SmtFloat.IsFloatSort(sort))
+            return new SmtTypedTerm($"(fp.neg {uOp.Term})", uOp.Type);
+        if (_types.UseBitVec && sort is "(_ BitVec 32)" or "(_ BitVec 64)")
+        {
+            return LowerBitVecNegation(un, uOp, sort, gamma, emitObligations);
+        }
+        if (sort == "Int" && TryGetIntegralRange(un.Type ?? uOp.Type, out var negRange) &&
+            LowerIntegerNegation(un, uOp, negRange, gamma, emitObligations) is { } negation)
+        {
+            return negation;
+        }
+        if (sort == "Real")
+            PropagateDecimalNegation(uOp.Term, $"(- {uOp.Term})");
+        return new SmtTypedTerm($"(- {uOp.Term})", uOp.Type);
+    }
+
+    /// <summary>Unary minus on a bit-vector: the smallest value has no negation, which is checked where overflow is.</summary>
+    private SmtTypedTerm LowerBitVecNegation(IUnaryOperation un, SmtTypedTerm uOp, string sort, string gamma, bool emitObligations)
+    {
+        if (ChecksThrowingOperations(emitObligations) && MustNotOverflow(un.Syntax, un.IsChecked))
+        {
+            var minVal = sort == "(_ BitVec 32)" ? "(_ bv2147483648 32)" : "(_ bv9223372036854775808 64)";
+            EmitSafetyObligation("Overflow", $"Unary negation overflow check on '{un.Syntax}'", un.Syntax.GetLocation(), gamma, $"(not (= {uOp.Term} {minVal}))");
+        }
+        return new SmtTypedTerm($"(bvneg {uOp.Term})", uOp.Type);
+    }
+
+    /// <summary>Where a binary operator is written, and which checks it emits.</summary>
+    private readonly record struct OperatorSite(string Gamma, Location Loc, bool EmitObligations, bool CheckOverflow);
 
     private SmtTypedTerm LowerBinaryOperator(
         BinaryOperatorKind kind,
@@ -2924,32 +2939,7 @@ internal sealed partial class CfgSsaLowerer
 
         if (kind is BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals)
         {
-            RefuseReferenceEquality(left, right);
-            if (LowerConstrainedFloatEquality(kind, left, right) is { } constrainedEquality)
-            {
-                return constrainedEquality;
-            }
-            if (IsFloatOperand(left) || IsFloatOperand(right))
-            {
-                // `==` on double and float is IEEE equality: NaN equals nothing, -0.0 equals 0.0 (#127).
-                var (lFp, rFp, uFp) = _translator.UnifyNumericPair(left, right);
-                return TryLowerBclBinaryOperator(kind, uFp.SpecialType, left, right, resultType, gamma, loc, emitObligations, out var fpEquality)
-                    ? fpEquality
-                    : LowerFloatOperator(kind, lFp, rFp, _types.GetSort(uFp), resultType, emitObligations);
-            }
-            if ((_translator.UnwrapRefinedIfApplicable(left).Type.SpecialType == SpecialType.System_Decimal ||
-                 _translator.UnwrapRefinedIfApplicable(right).Type.SpecialType == SpecialType.System_Decimal) &&
-                TryLowerBclBinaryOperator(kind, SpecialType.System_Decimal, left, right, resultType, gamma, loc, emitObligations, out var decEquality))
-            {
-                return decEquality;
-            }
-            if (TryLowerBclStringEquality(kind, left, right, resultType, gamma, loc, emitObligations, out var strEquality))
-            {
-                return strEquality;
-            }
-            return TryLowerBclStructOperator(kind, left, right, resultType, gamma, loc, emitObligations, out var structEquality)
-                ? structEquality
-                : LowerStructuralEquality(kind, left, right);
+            return LowerEqualityOperator(kind, left, right, resultType, gamma, loc, emitObligations);
         }
 
         if (kind is BinaryOperatorKind.LessThan or BinaryOperatorKind.LessThanOrEqual or BinaryOperatorKind.GreaterThan or BinaryOperatorKind.GreaterThanOrEqual &&
@@ -2964,10 +2954,52 @@ internal sealed partial class CfgSsaLowerer
             return enumArith;
         }
 
+        return LowerUnifiedBinaryOperator(kind, left, right, resultType, new OperatorSite(gamma, loc, emitObligations, checkOverflow));
+    }
+
+    /// <summary>== and != : IEEE equality for floats, the decimal, string and struct operators, otherwise equality of the values.</summary>
+    private SmtTypedTerm LowerEqualityOperator(BinaryOperatorKind kind, SmtTypedTerm left, SmtTypedTerm right, ITypeSymbol resultType, string gamma, Location loc, bool emitObligations)
+    {
+        RefuseReferenceEquality(left, right);
+        if (LowerConstrainedFloatEquality(kind, left, right) is { } constrainedEquality)
+        {
+            return constrainedEquality;
+        }
+        if (IsFloatOperand(left) || IsFloatOperand(right))
+        {
+            // `==` on double and float is IEEE equality: NaN equals nothing, -0.0 equals 0.0 (#127).
+            var (lFp, rFp, uFp) = _translator.UnifyNumericPair(left, right);
+            return TryLowerBclBinaryOperator(kind, uFp.SpecialType, left, right, resultType, gamma, loc, emitObligations, out var fpEquality)
+                ? fpEquality
+                : LowerFloatOperator(kind, lFp, rFp, _types.GetSort(uFp), resultType, emitObligations);
+        }
+        if ((_translator.UnwrapRefinedIfApplicable(left).Type.SpecialType == SpecialType.System_Decimal ||
+             _translator.UnwrapRefinedIfApplicable(right).Type.SpecialType == SpecialType.System_Decimal) &&
+            TryLowerBclBinaryOperator(kind, SpecialType.System_Decimal, left, right, resultType, gamma, loc, emitObligations, out var decEquality))
+        {
+            return decEquality;
+        }
+        if (TryLowerBclStringEquality(kind, left, right, resultType, gamma, loc, emitObligations, out var strEquality))
+        {
+            return strEquality;
+        }
+        return TryLowerBclStructOperator(kind, left, right, resultType, gamma, loc, emitObligations, out var structEquality)
+            ? structEquality
+            : LowerStructuralEquality(kind, left, right);
+    }
+
+    /// <summary>The two operands of a binary operator in their common type, and the SMT sort of that type.</summary>
+    private readonly record struct UnifiedOperands(string LTerm, string RTerm, ITypeSymbol Unified, string Sort, bool IsBv);
+
+    /// <summary>A numeric or boolean operator, once both operands have one common type.</summary>
+    private SmtTypedTerm LowerUnifiedBinaryOperator(BinaryOperatorKind kind, SmtTypedTerm left, SmtTypedTerm right, ITypeSymbol resultType, OperatorSite site)
+    {
+        var gamma = site.Gamma;
+        var loc = site.Loc;
+        var emitObligations = site.EmitObligations;
         var (lTerm, rTerm, unified) = _translator.UnifyNumericPair(left, right);
         var sort = _types.GetSort(unified);
         var isBv = ContractExpressionTranslator.IsBitVecSort(sort);
-        var boolType = _compilation.GetSpecialType(SpecialType.System_Boolean);
 
         if (SmtFloat.IsFloatSort(sort))
         {
@@ -2988,11 +3020,61 @@ internal sealed partial class CfgSsaLowerer
             return bitwise;
         }
 
+        return LowerCheckedArithmetic(kind, new UnifiedOperands(lTerm, rTerm, unified, sort, isBv), resultType, site);
+    }
+
+    /// <summary>Arithmetic, division and comparison on the unified operands, with the overflow and division checks.</summary>
+    private SmtTypedTerm LowerCheckedArithmetic(BinaryOperatorKind kind, UnifiedOperands operands, ITypeSymbol resultType, OperatorSite site)
+    {
+        var lTerm = operands.LTerm;
+        var rTerm = operands.RTerm;
+        var sort = operands.Sort;
+        var isBv = operands.IsBv;
+        var gamma = site.Gamma;
+        var loc = site.Loc;
+        var emitObligations = site.EmitObligations;
+        CheckBitVecOverflow(kind, lTerm, rTerm, sort, isBv, site);
+
+        if (TryLowerRangedIntegerArithmetic(kind, operands, resultType, site, out var rangedArithmetic))
+        {
+            return rangedArithmetic;
+        }
+
+        if (kind is BinaryOperatorKind.Divide or BinaryOperatorKind.Remainder && sort != "Real")
+        {
+            return LowerIntegerDivision(kind, lTerm, rTerm, sort, resultType, gamma, loc, emitObligations);
+        }
+
+        CheckRealDivisor(kind, sort, rTerm, site);
+
+        return LowerPlainBinaryOperator(kind, lTerm, rTerm, isBv, resultType, emitObligations);
+    }
+
+    /// <summary>Under [CheckedArithmetic], +, - and * on a bit-vector must not overflow.</summary>
+    private void CheckBitVecOverflow(BinaryOperatorKind kind, string lTerm, string rTerm, string sort, bool isBv, OperatorSite site)
+    {
+        var gamma = site.Gamma;
+        var loc = site.Loc;
+        var emitObligations = site.EmitObligations;
+        var checkOverflow = site.CheckOverflow;
         if (ChecksThrowingOperations(emitObligations) && checkOverflow && isBv && kind is BinaryOperatorKind.Add or BinaryOperatorKind.Subtract or BinaryOperatorKind.Multiply)
         {
             EmitBitVecOverflowObligation(kind, lTerm, rTerm, sort, gamma, loc);
         }
+    }
 
+    /// <summary>+, - and * on an integer with a range: the overflow check, and the wrapped result where the value may wrap.</summary>
+    private bool TryLowerRangedIntegerArithmetic(BinaryOperatorKind kind, UnifiedOperands operands, ITypeSymbol resultType, OperatorSite site, out SmtTypedTerm result)
+    {
+        var lTerm = operands.LTerm;
+        var rTerm = operands.RTerm;
+        var unified = operands.Unified;
+        var sort = operands.Sort;
+        var isBv = operands.IsBv;
+        var gamma = site.Gamma;
+        var loc = site.Loc;
+        var emitObligations = site.EmitObligations;
+        var checkOverflow = site.CheckOverflow;
         if (!isBv && sort == "Int" && TryGetIntegralRange(unified, out var range) &&
             kind is BinaryOperatorKind.Add or BinaryOperatorKind.Subtract or BinaryOperatorKind.Multiply)
         {
@@ -3001,7 +3083,8 @@ internal sealed partial class CfgSsaLowerer
             if (!checkOverflow)
             {
                 // Arithmetic that may wrap: the C# result is the exact result reduced into the type's range.
-                return new SmtTypedTerm(WrapIntoRange(exact, range), resultType);
+                result = new SmtTypedTerm(WrapIntoRange(exact, range), resultType);
+                return true;
             }
 
             if (ChecksThrowingOperations(emitObligations))
@@ -3012,21 +3095,32 @@ internal sealed partial class CfgSsaLowerer
             // Under [CheckedArithmetic] a value is a bit-vector, which wraps whether or not the overflow was refuted.
             if (_types.UseBitVec)
             {
-                return new SmtTypedTerm(WrapIntoRange(exact, range), resultType);
+                result = new SmtTypedTerm(WrapIntoRange(exact, range), resultType);
+                return true;
             }
         }
 
-        if (kind is BinaryOperatorKind.Divide or BinaryOperatorKind.Remainder && sort != "Real")
-        {
-            return LowerIntegerDivision(kind, lTerm, rTerm, sort, resultType, gamma, loc, emitObligations);
-        }
+        result = null!;
+        return false;
+    }
 
+    /// <summary>/ and % on a real number: the divisor must not be zero.</summary>
+    private void CheckRealDivisor(BinaryOperatorKind kind, string sort, string rTerm, OperatorSite site)
+    {
+        var gamma = site.Gamma;
+        var loc = site.Loc;
+        var emitObligations = site.EmitObligations;
         if (kind is BinaryOperatorKind.Divide or BinaryOperatorKind.Remainder && sort == "Real")
         {
             if (ChecksThrowingOperations(emitObligations))
                 EmitSafetyObligation("DivisionByZero", "Divisor must be non-zero", loc, gamma, $"(not (= {rTerm} 0.0))");
         }
+    }
 
+    /// <summary>The SMT operator for a C# operator that needs no check of its own.</summary>
+    private SmtTypedTerm LowerPlainBinaryOperator(BinaryOperatorKind kind, string lTerm, string rTerm, bool isBv, ITypeSymbol resultType, bool emitObligations)
+    {
+        var boolType = _compilation.GetSpecialType(SpecialType.System_Boolean);
         return kind switch
         {
             BinaryOperatorKind.LessThan or BinaryOperatorKind.LessThanOrEqual or BinaryOperatorKind.GreaterThan or BinaryOperatorKind.GreaterThanOrEqual =>
@@ -3686,50 +3780,9 @@ internal sealed partial class CfgSsaLowerer
 
         if (propRef.Instance is null)
         {
-            if (prop.ContainingType is not null &&
-                TryLowerBclStaticMember(prop, prop.Type, propRef.Syntax.GetLocation(), emitObligations, out var calStatic))
+            if (TryLowerStaticPropertyRead(propRef, gamma, emitObligations, inlineDepth, out var staticRead))
             {
-                return calStatic;
-            }
-            var containing = Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(prop.ContainingType);
-            if (containing == "Verifiable.Contracts.Unit" && prop.Name == "Value")
-            {
-                return new SmtTypedTerm(_types.GetDefaultTerm(prop.Type), prop.Type);
-            }
-            if (emitObligations && StaticAutoPropertyBackingField(prop) is { } backing)
-            {
-                // A static auto-property holds what its initializer stored, or default: nothing checked that against its
-                // type's rules, so it is read like a static readonly field, which is only known to have its type (#145).
-                if (_inQuantifierDepth == 0)
-                {
-                    if (!_staticReadonlyFields.TryGetValue(backing, out var cachedProp))
-                    {
-                        cachedProp = BindSsaValue("sprop", new SmtTypedTerm(_types.GetDefaultTerm(prop.Type), prop.Type), isFreshFreeSymbol: true);
-                        AssumeAnnotatedNotNull(cachedProp, propRef.Syntax.GetLocation());
-                        if (backing.IsReadOnly) _staticReadonlyFields[backing] = cachedProp;
-                    }
-                    return cachedProp;
-                }
-                return BindSsaValue("sprop", new SmtTypedTerm(_types.GetDefaultTerm(prop.Type), prop.Type), isFreshFreeSymbol: true);
-            }
-            if (prop.GetMethod is { } staticGetter && VerifiableSymbolHelpers.IsProved(staticGetter))
-            {
-                if (!_expandingCalls.Add(staticGetter.OriginalDefinition))
-                {
-                    throw new ContractLoweringException($"Recursive specification expansion of '{prop.Name}' is not supported.");
-                }
-                try
-                {
-                    return LowerHelperCall(staticGetter, null, Array.Empty<SmtTypedTerm>(), gamma, propRef.Syntax.GetLocation(), emitObligations, inlineDepth);
-                }
-                finally
-                {
-                    _expandingCalls.Remove(staticGetter.OriginalDefinition);
-                }
-            }
-            if (!VerifiableSymbolHelpers.IsTrustedPropertyGetter(prop))
-            {
-                throw new ContractLoweringException($"Static property '{prop.ContainingType?.Name}.{prop.Name}' is not [Verifiable] and cannot be modeled.");
+                return staticRead;
             }
         }
         else
@@ -3739,27 +3792,104 @@ internal sealed partial class CfgSsaLowerer
                 recv = ShareTerm("nullable", recv);
             ThrowIfOpenSequence(recv.Type, $"'{propRef.Syntax}'");
             CheckReceiverNotNull(recv, propRef.Instance, propRef.Syntax, "Member access", gamma, emitObligations);
-            if (ChecksThrowingOperations(emitObligations))
-            {
-                if (recv.Type.SpecialType == SpecialType.System_String)
-                {
-                    EmitStringNonNullObligation(recv, $"Receiver must be non-null for '{propRef.Syntax}'", propRef.Syntax.GetLocation(), gamma);
-                }
-                else if (prop.Name == "Length" &&
-                         SmtTypeSystem.TryGetConstrainedUnderlying(recv.Type, out var aliasUnderlying) &&
-                         aliasUnderlying!.SpecialType == SpecialType.System_String)
-                {
-                    // A string alias's generated Length reads Value.Length, which throws when Value is null (#145).
-                    EmitStringNonNullObligation(_translator.UnwrapRefinedIfApplicable(recv),
-                        $"Value must be non-null for '{propRef.Syntax}'", propRef.Syntax.GetLocation(), gamma);
-                }
-            }
+            CheckStringReceiverNotNull(propRef, recv, gamma, emitObligations);
             return LowerInstancePropertyRead(propRef, recv, gamma, env, emitObligations, inlineDepth);
         }
 
         if (!emitObligations)
             throw new ContractLoweringException($"Unsupported property reference '{prop.Name}' in specification.");
         return BindSsaValue("prop", new SmtTypedTerm(_types.GetDefaultTerm(prop.Type), prop.Type), isFreshFreeSymbol: true);
+    }
+
+    /// <summary>A property read of a string, or the Length of a string alias, throws when the string is null: that is checked here.</summary>
+    private void CheckStringReceiverNotNull(IPropertyReferenceOperation propRef, SmtTypedTerm recv, string gamma, bool emitObligations)
+    {
+        var prop = propRef.Property;
+        if (ChecksThrowingOperations(emitObligations))
+        {
+            if (recv.Type.SpecialType == SpecialType.System_String)
+            {
+                EmitStringNonNullObligation(recv, $"Receiver must be non-null for '{propRef.Syntax}'", propRef.Syntax.GetLocation(), gamma);
+            }
+            else if (prop.Name == "Length" &&
+                     SmtTypeSystem.TryGetConstrainedUnderlying(recv.Type, out var aliasUnderlying) &&
+                     aliasUnderlying!.SpecialType == SpecialType.System_String)
+            {
+                // A string alias's generated Length reads Value.Length, which throws when Value is null (#145).
+                EmitStringNonNullObligation(_translator.UnwrapRefinedIfApplicable(recv),
+                    $"Value must be non-null for '{propRef.Syntax}'", propRef.Syntax.GetLocation(), gamma);
+            }
+        }
+    }
+
+    /// <summary>A static property: a framework member, Unit.Value, an auto-property's stored value, or a proved getter. False when it is a trusted getter that has no model.</summary>
+    private bool TryLowerStaticPropertyRead(IPropertyReferenceOperation propRef, string gamma, bool emitObligations, int inlineDepth, out SmtTypedTerm result)
+    {
+        var prop = propRef.Property;
+        if (prop.ContainingType is not null &&
+            TryLowerBclStaticMember(prop, prop.Type, propRef.Syntax.GetLocation(), emitObligations, out var calStatic))
+        {
+            result = calStatic;
+            return true;
+        }
+        var containing = Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(prop.ContainingType);
+        if (containing == "Verifiable.Contracts.Unit" && prop.Name == "Value")
+        {
+            result = new SmtTypedTerm(_types.GetDefaultTerm(prop.Type), prop.Type);
+            return true;
+        }
+        if (emitObligations && StaticAutoPropertyBackingField(prop) is { } backing)
+        {
+            result = ReadStaticAutoProperty(prop, backing, propRef);
+            return true;
+        }
+        if (prop.GetMethod is { } staticGetter && VerifiableSymbolHelpers.IsProved(staticGetter))
+        {
+            result = LowerProvedStaticGetter(staticGetter, propRef, gamma, emitObligations, inlineDepth);
+            return true;
+        }
+        if (!VerifiableSymbolHelpers.IsTrustedPropertyGetter(prop))
+        {
+            throw new ContractLoweringException($"Static property '{prop.ContainingType?.Name}.{prop.Name}' is not [Verifiable] and cannot be modeled.");
+        }
+        result = null!;
+        return false;
+    }
+
+    /// <summary>The value a static auto-property holds: known only to have its type, and the same value at each read of a readonly one.</summary>
+    private SmtTypedTerm ReadStaticAutoProperty(IPropertySymbol prop, IFieldSymbol backing, IPropertyReferenceOperation propRef)
+    {
+        // A static auto-property holds what its initializer stored, or default: nothing checked that against its
+        // type's rules, so it is read like a static readonly field, which is only known to have its type (#145).
+        if (_inQuantifierDepth == 0)
+        {
+            if (!_staticReadonlyFields.TryGetValue(backing, out var cachedProp))
+            {
+                cachedProp = BindSsaValue("sprop", new SmtTypedTerm(_types.GetDefaultTerm(prop.Type), prop.Type), isFreshFreeSymbol: true);
+                AssumeAnnotatedNotNull(cachedProp, propRef.Syntax.GetLocation());
+                if (backing.IsReadOnly) _staticReadonlyFields[backing] = cachedProp;
+            }
+            return cachedProp;
+        }
+        return BindSsaValue("sprop", new SmtTypedTerm(_types.GetDefaultTerm(prop.Type), prop.Type), isFreshFreeSymbol: true);
+    }
+
+    /// <summary>A proved static getter, lowered as a helper call; it is refused when it is already being expanded.</summary>
+    private SmtTypedTerm LowerProvedStaticGetter(IMethodSymbol staticGetter, IPropertyReferenceOperation propRef, string gamma, bool emitObligations, int inlineDepth)
+    {
+        var prop = propRef.Property;
+        if (!_expandingCalls.Add(staticGetter.OriginalDefinition))
+        {
+            throw new ContractLoweringException($"Recursive specification expansion of '{prop.Name}' is not supported.");
+        }
+        try
+        {
+            return LowerHelperCall(staticGetter, null, Array.Empty<SmtTypedTerm>(), gamma, propRef.Syntax.GetLocation(), emitObligations, inlineDepth);
+        }
+        finally
+        {
+            _expandingCalls.Remove(staticGetter.OriginalDefinition);
+        }
     }
 
     /// <summary>
@@ -4287,26 +4417,8 @@ internal sealed partial class CfgSsaLowerer
         {
             foreach (var init in withOp.Initializer.Initializers)
             {
-                if (init is ISimpleAssignmentOperation sa && sa.Target is IMemberReferenceOperation mr)
-                {
-                    RefuseAccessorPrecondition(mr);
-                    // Keyed by slot below: a member that is not a stored field, or whose accessor is hand-written, would
-                    // have its write dropped or taken for a plain store (#131), as object initializers already refuse. The
-                    // slot is the bound member's, never one found by its name (#249).
-                    if (StructuralModel.NotStoredFieldReason(mr.Member, comp!, withOp.Type!) is { } notStored)
-                    {
-                        throw new ContractLoweringException(notStored);
-                    }
-                    ThrowIfHandWrittenAccessor(mr.Member, comp!, withOp.Type!);
-                    var slot = InitializerProjection.AssignedSlot(comp!, withOp.Type!, mr.Member, out _) ??
-                        throw new ContractLoweringException($"'with' assigning '{withOp.Type!.Name}.{mr.Member.Name}' is not modelled.");
-                    var val = LowerExpression(sa.Value, gamma, env, emitObligations, inlineDepth);
-                    overrides[slot.AccessorName] = _translator.ConvertTo(val, mr.Member is IPropertySymbol p ? p.Type : ((IFieldSymbol)mr.Member).Type);
-                }
-                else
-                {
-                    throw new ContractLoweringException($"Unsupported 'with' initializer '{init.Syntax}'.");
-                }
+                var (accessor, value) = LowerWithInitializer(init, withOp, comp!, gamma, env, emitObligations, inlineDepth);
+                overrides[accessor] = value;
             }
         }
 
@@ -4323,19 +4435,7 @@ internal sealed partial class CfgSsaLowerer
         {
             if (overrides.TryGetValue(f.AccessorName, out var ov))
             {
-                if (emitObligations &&
-                    (f.IsNonDefault || _nonDefaultImmutableArrays) &&
-                    _types.TryGetSequenceInfo(f.Type, out _, out var fSeqId, out _, out var fIsImmArr) &&
-                    fIsImmArr)
-                {
-                    EmitSafetyObligation(
-                        "TypeInvariant",
-                        $"[NonDefault] field '{withOp.Type!.Name}.{f.Name}'",
-                        withOp.Syntax.GetLocation(),
-                        gamma,
-                        $"(not (seq_is_default_{fSeqId} {ov.Term}))",
-                        $"Field '{f.Name}' on '{withOp.Type!.Name}' must be an initialized ImmutableArray (not default).");
-                }
+                CheckNonDefaultArrayOverride(withOp, f, ov, gamma, emitObligations);
                 fieldTerms.Add(ov.Term);
             }
             else
@@ -4346,6 +4446,47 @@ internal sealed partial class CfgSsaLowerer
 
         var constructed = new SmtTypedTerm($"({comp.ConstructorName} {string.Join(" ", fieldTerms)})", copyType);
         return BindSsaValue("with", constructed);
+    }
+
+    /// <summary>One assignment of a 'with' initializer: the slot it sets and the value, converted to the member's type.</summary>
+    private (string Accessor, SmtTypedTerm Value) LowerWithInitializer(IOperation init, IWithOperation withOp, SmtCompositeInfo comp, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
+    {
+        if (init is ISimpleAssignmentOperation sa && sa.Target is IMemberReferenceOperation mr)
+        {
+            RefuseAccessorPrecondition(mr);
+            // Keyed by slot below: a member that is not a stored field, or whose accessor is hand-written, would
+            // have its write dropped or taken for a plain store (#131), as object initializers already refuse. The
+            // slot is the bound member's, never one found by its name (#249).
+            if (StructuralModel.NotStoredFieldReason(mr.Member, comp, withOp.Type!) is { } notStored)
+            {
+                throw new ContractLoweringException(notStored);
+            }
+            ThrowIfHandWrittenAccessor(mr.Member, comp, withOp.Type!);
+            var slot = InitializerProjection.AssignedSlot(comp, withOp.Type!, mr.Member, out _) ??
+                throw new ContractLoweringException($"'with' assigning '{withOp.Type!.Name}.{mr.Member.Name}' is not modelled.");
+            var val = LowerExpression(sa.Value, gamma, env, emitObligations, inlineDepth);
+            return (slot.AccessorName, _translator.ConvertTo(val, mr.Member is IPropertySymbol p ? p.Type : ((IFieldSymbol)mr.Member).Type));
+        }
+
+        throw new ContractLoweringException($"Unsupported 'with' initializer '{init.Syntax}'.");
+    }
+
+    /// <summary>A [NonDefault] ImmutableArray field that 'with' sets must be set to an initialized array.</summary>
+    private void CheckNonDefaultArrayOverride(IWithOperation withOp, SmtFieldInfo f, SmtTypedTerm ov, string gamma, bool emitObligations)
+    {
+        if (emitObligations &&
+            (f.IsNonDefault || _nonDefaultImmutableArrays) &&
+            _types.TryGetSequenceInfo(f.Type, out _, out var fSeqId, out _, out var fIsImmArr) &&
+            fIsImmArr)
+        {
+            EmitSafetyObligation(
+                "TypeInvariant",
+                $"[NonDefault] field '{withOp.Type!.Name}.{f.Name}'",
+                withOp.Syntax.GetLocation(),
+                gamma,
+                $"(not (seq_is_default_{fSeqId} {ov.Term}))",
+                $"Field '{f.Name}' on '{withOp.Type!.Name}' must be an initialized ImmutableArray (not default).");
+        }
     }
 
     private SmtTypedTerm LowerObjectCreation(IObjectCreationOperation objCreate, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
@@ -4388,43 +4529,9 @@ internal sealed partial class CfgSsaLowerer
             return new SmtTypedTerm(_types.GetDefaultTerm(targetType), targetType);
         }
 
-        // The arguments are evaluated once, in the order they are written, and then bound to the parameters by
-        // name (#151): before the constructor body, which LowerSourceConstructor follows with these values.
-        var ctorArgs = new SmtTypedTerm?[objCreate.Constructor?.Parameters.Length ?? 0];
-        foreach (var arg in objCreate.Arguments)
-        {
-            if (arg.Parameter is not null)
-            {
-                var v = LowerExpression(arg.Value, gamma, env, emitObligations, inlineDepth);
-                if (arg.Parameter.Ordinal < ctorArgs.Length) ctorArgs[arg.Parameter.Ordinal] = _translator.ConvertTo(v, arg.Parameter.Type);
-            }
-        }
+        var ctorArgs = LowerConstructorArguments(objCreate, gamma, env, emitObligations, inlineDepth);
 
-        Dictionary<string, SmtTypedTerm>? ctorFields = null;
-        if (_structure.ProjectionReason(objCreate) is { } projErr)
-        {
-            // An object initializer after a constructor that is not a projection is not followed. A constructor body is
-            // followed alike for a class, a struct and a record (#131): the fields it stores are what the model holds,
-            // and a class's identity is refused where it matters, at equality.
-            if (objCreate.Initializer is not null)
-            {
-                throw new ContractLoweringException(projErr);
-            }
-            if (_structure.ConstructionReason(objCreate) is { } unmodeled)
-            {
-                // User code (a constructor body, a property initializer): lower it, or refuse (see CfgSsaLowerer.Equality.cs).
-                using var ctorTypeArguments = objCreate.Constructor is { } genericCtor ? _types.PushTypeArguments(genericCtor) : null;
-                ctorFields = LowerSourceConstructor(objCreate, comp!, unmodeled, ctorArgs, gamma, emitObligations, inlineDepth);
-                if (ctorTypeArguments is not null)
-                {
-                    // The fields leave the constructor's generic code: give them the types of the type arguments.
-                    foreach (var key in ctorFields.Keys.ToList())
-                    {
-                        ctorFields[key] = new SmtTypedTerm(ctorFields[key].Term, _types.Resolve(ctorFields[key].Type));
-                    }
-                }
-            }
-        }
+        var ctorFields = LowerConstructorBody(objCreate, comp!, ctorArgs, gamma, emitObligations, inlineDepth);
 
         // Verifiable.Contracts' own types (positional record structs such as ContractViolation) keep their model.
         // A ValueTuple constructor stores each argument in its field, so it binds them by name like a record (#131).
@@ -4441,15 +4548,7 @@ internal sealed partial class CfgSsaLowerer
         // a primary constructor is its own slot, and a positional record's parameter is the property of its name.
         if (ctorFields is null && !isForeign && objCreate.Constructor is { } pc)
         {
-            var primary = InitializerProjection.IsPrimaryNonRecordConstructor(pc);
-            foreach (var p in pc.Parameters)
-            {
-                if (p.Ordinal < ctorArgs.Length && ctorArgs[p.Ordinal] is { } converted &&
-                    (primary ? comp!.SlotOf(p) : comp!.SlotOfParameter(p.Name, $"The constructor parameter '{p.Name}' of '{targetType.Name}'")) is { } slot)
-                {
-                    argMap[slot.AccessorName] = converted;
-                }
-            }
+            BindParametersToSlots(pc, comp!, targetType, ctorArgs, argMap);
         }
 
         if (emitObligations)
@@ -4462,6 +4561,97 @@ internal sealed partial class CfgSsaLowerer
             LowerForeignConstruction(objCreate, comp!, ctorArgs, argMap, gamma, emitObligations, inlineDepth);
         }
 
+        LowerObjectInitializerStores(objCreate, comp!, argMap, gamma, env, emitObligations, inlineDepth);
+
+        if (comp!.Fields.Count == 0)
+        {
+            return new SmtTypedTerm(comp.ConstructorName, targetType);
+        }
+
+        var args = LowerConstructedFieldTerms(objCreate, comp, argMap, gamma, emitObligations);
+
+        var constructed = BindSsaValue("new_" + SmtTypeSystem.SymbolPart(targetType.Name),
+            new SmtTypedTerm($"({comp.ConstructorName} {string.Join(" ", args)})", targetType));
+        CheckConstrainedStructValidity(objCreate, constructed, gamma, emitObligations);
+        if (emitObligations && objCreate.Initializer is null && objCreate.Constructor is { } calledCtor && ctorArgs.All(a => a is not null))
+        {
+            AssumeConstructorEnsuresAtNew(calledCtor, ctorArgs.Select(a => a!).ToList(), constructed, gamma, objCreate.Syntax.GetLocation());
+        }
+        return constructed;
+    }
+
+    /// <summary>The constructor's arguments, lowered once in the order they are written and placed by parameter.</summary>
+    private SmtTypedTerm?[] LowerConstructorArguments(IObjectCreationOperation objCreate, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
+    {
+        // The arguments are evaluated once, in the order they are written, and then bound to the parameters by
+        // name (#151): before the constructor body, which LowerSourceConstructor follows with these values.
+        var ctorArgs = new SmtTypedTerm?[objCreate.Constructor?.Parameters.Length ?? 0];
+        foreach (var arg in objCreate.Arguments)
+        {
+            if (arg.Parameter is not null)
+            {
+                var v = LowerExpression(arg.Value, gamma, env, emitObligations, inlineDepth);
+                if (arg.Parameter.Ordinal < ctorArgs.Length) ctorArgs[arg.Parameter.Ordinal] = _translator.ConvertTo(v, arg.Parameter.Type);
+            }
+        }
+        return ctorArgs;
+    }
+
+    /// <summary>The fields a hand-written constructor body stores, or null when the constructor is a plain projection of its parameters.</summary>
+    private Dictionary<string, SmtTypedTerm>? LowerConstructorBody(IObjectCreationOperation objCreate, SmtCompositeInfo comp, SmtTypedTerm?[] ctorArgs, string gamma, bool emitObligations, int inlineDepth)
+    {
+        Dictionary<string, SmtTypedTerm>? ctorFields = null;
+        if (_structure.ProjectionReason(objCreate) is { } projErr)
+        {
+            // An object initializer after a constructor that is not a projection is not followed. A constructor body is
+            // followed alike for a class, a struct and a record (#131): the fields it stores are what the model holds,
+            // and a class's identity is refused where it matters, at equality.
+            if (objCreate.Initializer is not null)
+            {
+                throw new ContractLoweringException(projErr);
+            }
+            if (_structure.ConstructionReason(objCreate) is { } unmodeled)
+            {
+                // User code (a constructor body, a property initializer): lower it, or refuse (see CfgSsaLowerer.Equality.cs).
+                using var ctorTypeArguments = objCreate.Constructor is { } genericCtor ? _types.PushTypeArguments(genericCtor) : null;
+                ctorFields = LowerSourceConstructor(objCreate, comp, unmodeled, ctorArgs, gamma, emitObligations, inlineDepth);
+                if (ctorTypeArguments is not null)
+                {
+                    GiveFieldsTypeArgumentTypes(ctorFields);
+                }
+            }
+        }
+        return ctorFields;
+    }
+
+    /// <summary>Gives each field that leaves a constructor's generic code the type of the type arguments.</summary>
+    private void GiveFieldsTypeArgumentTypes(Dictionary<string, SmtTypedTerm> ctorFields)
+    {
+        // The fields leave the constructor's generic code: give them the types of the type arguments.
+        foreach (var key in ctorFields.Keys.ToList())
+        {
+            ctorFields[key] = new SmtTypedTerm(ctorFields[key].Term, _types.Resolve(ctorFields[key].Type));
+        }
+    }
+
+    /// <summary>Gives each field the argument of its constructor parameter.</summary>
+    private static void BindParametersToSlots(IMethodSymbol pc, SmtCompositeInfo comp, ITypeSymbol targetType, SmtTypedTerm?[] ctorArgs, Dictionary<string, SmtTypedTerm> argMap)
+    {
+        var primary = InitializerProjection.IsPrimaryNonRecordConstructor(pc);
+        foreach (var p in pc.Parameters)
+        {
+            if (p.Ordinal < ctorArgs.Length && ctorArgs[p.Ordinal] is { } converted &&
+                (primary ? comp.SlotOf(p) : comp.SlotOfParameter(p.Name, $"The constructor parameter '{p.Name}' of '{targetType.Name}'")) is { } slot)
+            {
+                argMap[slot.AccessorName] = converted;
+            }
+        }
+    }
+
+    /// <summary>The values an object initializer stores, each in the slot of the member the compiler bound.</summary>
+    private void LowerObjectInitializerStores(IObjectCreationOperation objCreate, SmtCompositeInfo comp, Dictionary<string, SmtTypedTerm> argMap, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
+    {
+        var targetType = objCreate.Type!;
         if (objCreate.Initializer is not null)
         {
             foreach (var init in objCreate.Initializer.Initializers)
@@ -4471,19 +4661,19 @@ internal sealed partial class CfgSsaLowerer
                     RefuseAccessorPrecondition(mr);
                     var v = LowerExpression(sa.Value, gamma, env, emitObligations, inlineDepth);
                     // The slot of the member the compiler bound (IsSupportedProjection checked that it is a plain store).
-                    var slot = InitializerProjection.AssignedSlot(comp!, targetType, mr.Member, out _) ??
-                        throw new ContractLoweringException(StructuralModel.NotStoredFieldAssignmentReason(mr.Member, comp!, targetType) ??
+                    var slot = InitializerProjection.AssignedSlot(comp, targetType, mr.Member, out _) ??
+                        throw new ContractLoweringException(StructuralModel.NotStoredFieldAssignmentReason(mr.Member, comp, targetType) ??
                                                             $"Assigning '{targetType.Name}.{mr.Member.Name}' is not modelled.");
                     argMap[slot.AccessorName] = v;
                 }
             }
         }
+    }
 
-        if (comp!.Fields.Count == 0)
-        {
-            return new SmtTypedTerm(comp.ConstructorName, targetType);
-        }
-
+    /// <summary>The term of each field of the new value: what the construction set, or the field's default.</summary>
+    private List<string> LowerConstructedFieldTerms(IObjectCreationOperation objCreate, SmtCompositeInfo comp, Dictionary<string, SmtTypedTerm> argMap, string gamma, bool emitObligations)
+    {
+        var targetType = objCreate.Type!;
         var initializedLater = InitializerSlots(objCreate, comp, targetType);
         var args = new List<string>(comp.Fields.Count);
         foreach (var f in comp.Fields)
@@ -4510,9 +4700,13 @@ internal sealed partial class CfgSsaLowerer
             }
             args.Add(fieldTerm);
         }
+        return args;
+    }
 
-        var constructed = BindSsaValue("new_" + SmtTypeSystem.SymbolPart(targetType.Name),
-            new SmtTypedTerm($"({comp.ConstructorName} {string.Join(" ", args)})", targetType));
+    /// <summary>The generated constructor of a constrained struct throws unless IsValid holds: that is checked here.</summary>
+    private void CheckConstrainedStructValidity(IObjectCreationOperation objCreate, SmtTypedTerm constructed, string gamma, bool emitObligations)
+    {
+        var targetType = objCreate.Type!;
         if (ChecksThrowingOperations(emitObligations) && VerifiableSymbolHelpers.IsConstrainedStruct(targetType) &&
             objCreate.Constructor is { Parameters.Length: 1 })
         {
@@ -4528,11 +4722,6 @@ internal sealed partial class CfgSsaLowerer
                 _validityBoundary = prevBoundary;
             }
         }
-        if (emitObligations && objCreate.Initializer is null && objCreate.Constructor is { } calledCtor && ctorArgs.All(a => a is not null))
-        {
-            AssumeConstructorEnsuresAtNew(calledCtor, ctorArgs.Select(a => a!).ToList(), constructed, gamma, objCreate.Syntax.GetLocation());
-        }
-        return constructed;
     }
 
     /// <summary>
@@ -6799,6 +6988,9 @@ internal sealed partial class CfgSsaLowerer
         };
     }
 
+    /// <summary>Where a deconstruction is written, and how its parts are lowered.</summary>
+    private readonly record struct DeconstructionSite(SyntaxNode Syntax, string Gamma, bool EmitObligations, int InlineDepth);
+
     /// <summary>
     /// <c>(a, b) = value</c>: each target gets the part the <c>Deconstruct</c> the compiler chose gives it (#131). Only two
     /// are modelled: a tuple's items, and a record's own (compiler-written) <c>Deconstruct</c>, which reads the member named
@@ -6806,9 +6998,9 @@ internal sealed partial class CfgSsaLowerer
     /// so their order is not the parameters'). Any other <c>Deconstruct</c> (hand-written, an extension, a framework one
     /// such as <c>DateOnly.Deconstruct</c>) is code the model does not follow, so it is refused.
     /// </summary>
-    private void AssignDeconstruction(IOperation target, SmtTypedTerm rhs, BlockEnv env, DeconstructionInfo info, IOperation? valueOp,
-        SyntaxNode syntax, string gamma, bool emitObligations, int inlineDepth)
+    private void AssignDeconstruction(IOperation target, SmtTypedTerm rhs, BlockEnv env, DeconstructionInfo info, IOperation? valueOp, DeconstructionSite site)
     {
+        var syntax = site.Syntax;
         // `var (a, b) = ...` wraps the tuple of targets in a declaration expression.
         while (target is IDeclarationExpressionOperation { Expression: ITupleOperation inner })
             target = inner;
@@ -6821,44 +7013,11 @@ internal sealed partial class CfgSsaLowerer
         var deconstructible = rhs.Type as INamedTypeSymbol;
         if (info.Method is not { } deconstruct)
         {
-            // A tuple: its items, in order.
-            if (deconstructible is null || !_structure.Classify(deconstructible).Deconstruct.IsModelled ||
-                !rhs.Type.IsTupleType || !_types.TryGetComposite(rhs.Type, out var tupleComp) || tupleComp!.Fields.Count != parts.Length)
-            {
-                throw new ContractLoweringException($"Deconstruction '{syntax}' of '{rhs.Type.ToDisplayString()}' is not supported.");
-            }
-            for (var i = 0; i < parts.Length; i++)
-            {
-                parts[i] = new SmtTypedTerm($"({tupleComp.Fields[i].AccessorName} {rhs.Term})", tupleComp.Fields[i].Type);
-            }
+            FillTupleParts(parts, rhs, deconstructible, syntax);
         }
         else
         {
-            // The call site's part: the Deconstruct the compiler chose must be the compiler-written one of a record, with
-            // one out parameter per target. The type's part is the verdict.
-            if (deconstructible is null ||
-                !_structure.IsCompilerDeconstruct(deconstruct) ||
-                deconstruct.Parameters.Length != parts.Length || !deconstruct.Parameters.All(p => p.RefKind == RefKind.Out))
-            {
-                throw new ContractLoweringException($"Deconstruction '{syntax}' {StructuralModel.NotModelledDeconstruct(deconstruct.ContainingType)}");
-            }
-            if (_structure.Classify(deconstructible).Deconstruct.Reason is { } verdictReason)
-            {
-                throw new ContractLoweringException($"Deconstruction '{syntax}' {verdictReason}");
-            }
-
-            // The compiler's Deconstruct reads `this`: a null record throws NullReferenceException.
-            var recordComp = _types.TryGetComposite(rhs.Type, out var rc) ? rc! : throw new ContractLoweringException(
-                $"Deconstruction '{syntax}' {StructuralModel.NotModelledDeconstruct(deconstruct.ContainingType)}");
-            CheckReceiverNotNull(rhs, valueOp, syntax, "Deconstruction", gamma, emitObligations);
-            for (var i = 0; i < parts.Length; i++)
-            {
-                // Each out parameter is the positional member the compiler's Deconstruct reads, found by symbol (#249),
-                // never the field at the same position or a slot named like it.
-                var field = StructuralModel.DeconstructedSlot(_compilation, recordComp, deconstruct, deconstruct.Parameters[i], rhs.Type, out var why) ??
-                    throw new ContractLoweringException($"Deconstruction '{syntax}' {why}");
-                parts[i] = new SmtTypedTerm($"({field.AccessorName} {rhs.Term})", field.Type);
-            }
+            FillRecordParts(parts, rhs, deconstructible, deconstruct, valueOp, site);
         }
 
         for (var i = 0; i < parts.Length; i++)
@@ -6872,20 +7031,78 @@ internal sealed partial class CfgSsaLowerer
             {
                 // `var ((a, b), c) = ...`: the part is deconstructed in turn.
                 var nested = i < info.Nested.Length ? info.Nested[i] : default;
-                AssignDeconstruction(elemTarget, parts[i], env, nested, null, syntax, gamma, emitObligations, inlineDepth);
+                AssignDeconstruction(elemTarget, parts[i], env, nested, null, site);
             }
             else
             {
-                // The part is converted to the type of its target, which may run a user-defined conversion (#349). A
-                // deconstruction converts implicitly only, and no implicit conversion has a checked form.
-                if (i < info.Nested.Length && info.Nested[i].Conversion is { IsIdentity: false } partConversion && elemTarget.Type is { } partType)
-                {
-                    parts[i] = ConvertPart(parts[i], partType, partConversion, new ElementConversionSite(syntax, IsChecked: false), gamma, emitObligations, inlineDepth);
-                }
-                CheckDeconstructedStore(elemTarget, parts[i], (valueOp as ITupleOperation)?.Elements.ElementAtOrDefault(i), gamma, emitObligations);
-                AssignTarget(elemTarget, parts[i], env);
+                AssignDeconstructedPart(elemTarget, parts, i, env, info, valueOp, site);
             }
         }
+    }
+
+    /// <summary>The parts of a tuple: its items, in order.</summary>
+    private void FillTupleParts(SmtTypedTerm[] parts, SmtTypedTerm rhs, INamedTypeSymbol? deconstructible, SyntaxNode syntax)
+    {
+        // A tuple: its items, in order.
+        if (deconstructible is null || !_structure.Classify(deconstructible).Deconstruct.IsModelled ||
+            !rhs.Type.IsTupleType || !_types.TryGetComposite(rhs.Type, out var tupleComp) || tupleComp!.Fields.Count != parts.Length)
+        {
+            throw new ContractLoweringException($"Deconstruction '{syntax}' of '{rhs.Type.ToDisplayString()}' is not supported.");
+        }
+        for (var i = 0; i < parts.Length; i++)
+        {
+            parts[i] = new SmtTypedTerm($"({tupleComp.Fields[i].AccessorName} {rhs.Term})", tupleComp.Fields[i].Type);
+        }
+    }
+
+    /// <summary>The parts of a record: what its compiler-written Deconstruct gives each out parameter.</summary>
+    private void FillRecordParts(SmtTypedTerm[] parts, SmtTypedTerm rhs, INamedTypeSymbol? deconstructible, IMethodSymbol deconstruct, IOperation? valueOp, DeconstructionSite site)
+    {
+        var syntax = site.Syntax;
+        var gamma = site.Gamma;
+        var emitObligations = site.EmitObligations;
+        // The call site's part: the Deconstruct the compiler chose must be the compiler-written one of a record, with
+        // one out parameter per target. The type's part is the verdict.
+        if (deconstructible is null ||
+            !_structure.IsCompilerDeconstruct(deconstruct) ||
+            deconstruct.Parameters.Length != parts.Length || !deconstruct.Parameters.All(p => p.RefKind == RefKind.Out))
+        {
+            throw new ContractLoweringException($"Deconstruction '{syntax}' {StructuralModel.NotModelledDeconstruct(deconstruct.ContainingType)}");
+        }
+        if (_structure.Classify(deconstructible).Deconstruct.Reason is { } verdictReason)
+        {
+            throw new ContractLoweringException($"Deconstruction '{syntax}' {verdictReason}");
+        }
+
+        // The compiler's Deconstruct reads `this`: a null record throws NullReferenceException.
+        var recordComp = _types.TryGetComposite(rhs.Type, out var rc) ? rc! : throw new ContractLoweringException(
+            $"Deconstruction '{syntax}' {StructuralModel.NotModelledDeconstruct(deconstruct.ContainingType)}");
+        CheckReceiverNotNull(rhs, valueOp, syntax, "Deconstruction", gamma, emitObligations);
+        for (var i = 0; i < parts.Length; i++)
+        {
+            // Each out parameter is the positional member the compiler's Deconstruct reads, found by symbol (#249),
+            // never the field at the same position or a slot named like it.
+            var field = StructuralModel.DeconstructedSlot(_compilation, recordComp, deconstruct, deconstruct.Parameters[i], rhs.Type, out var why) ??
+                throw new ContractLoweringException($"Deconstruction '{syntax}' {why}");
+            parts[i] = new SmtTypedTerm($"({field.AccessorName} {rhs.Term})", field.Type);
+        }
+    }
+
+    /// <summary>Stores one part in its target, after the implicit conversion to the target's type.</summary>
+    private void AssignDeconstructedPart(IOperation elemTarget, SmtTypedTerm[] parts, int i, BlockEnv env, DeconstructionInfo info, IOperation? valueOp, DeconstructionSite site)
+    {
+        var syntax = site.Syntax;
+        var gamma = site.Gamma;
+        var emitObligations = site.EmitObligations;
+        var inlineDepth = site.InlineDepth;
+        // The part is converted to the type of its target, which may run a user-defined conversion (#349). A
+        // deconstruction converts implicitly only, and no implicit conversion has a checked form.
+        if (i < info.Nested.Length && info.Nested[i].Conversion is { IsIdentity: false } partConversion && elemTarget.Type is { } partType)
+        {
+            parts[i] = ConvertPart(parts[i], partType, partConversion, new ElementConversionSite(syntax, IsChecked: false), gamma, emitObligations, inlineDepth);
+        }
+        CheckDeconstructedStore(elemTarget, parts[i], (valueOp as ITupleOperation)?.Elements.ElementAtOrDefault(i), gamma, emitObligations);
+        AssignTarget(elemTarget, parts[i], env);
     }
 
     /// <summary>
