@@ -4605,47 +4605,7 @@ internal sealed partial class CfgSsaLowerer
         // 0. Spec.* intrinsics
         if (string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(containing), VerifiableSymbolHelpers.SpecTypeName, StringComparison.Ordinal))
         {
-            if (SpecArgumentStateChange(OriginalOperation(inv)) is { } specEffect)
-            {
-                throw new ContractLoweringException(specEffect);
-            }
-
-            if (method.Name == "Result")
-            {
-                if (env.SpecResult is null)
-                {
-                    throw new ContractLoweringException("Spec.Result<TResult>() can only be used inside Spec.Ensures(...) or Spec.EnsuresWhen(...).");
-                }
-                if (method.TypeArguments.Length == 1 &&
-                    !SymbolEqualityComparer.Default.Equals(method.TypeArguments[0], env.SpecResult.Type))
-                {
-                    throw new ContractLoweringException($"Spec.Result<{method.TypeArguments[0].Name}>() does not match method return type '{env.SpecResult.Type.Name}'.");
-                }
-                return env.SpecResult;
-            }
-
-            if (method.Name == "Implies" && inv.Arguments.Length == 2)
-            {
-                var ant = LowerExpression(GetOrderedArgOp(inv, 0), gamma, env, emitObligations, inlineDepth);
-                // In code (obligations emitted) C# evaluates both arguments, so the consequent runs under the caller's path
-                // condition; only in a specification is Implies a logical connective guarding its consequent.
-                var consGamma = emitObligations ? gamma : CombineAnd(gamma, ant.Term);
-                var cons = LowerExpression(GetOrderedArgOp(inv, 1), consGamma, env, emitObligations, inlineDepth);
-                return new SmtTypedTerm($"(=> {ant.Term} {cons.Term})", _compilation.GetSpecialType(SpecialType.System_Boolean));
-            }
-
-            if (method.Name is "ForAll" or "Exists" && inv.Arguments.Length == 3)
-            {
-                return LowerSpecQuantifier(inv, isForAll: method.Name == "ForAll", gamma, env, emitObligations, inlineDepth);
-            }
-
-            if (method.Name == "Sum" && inv.Arguments.Length == 3)
-            {
-                return LowerSpecSum(inv, gamma, env, emitObligations, inlineDepth);
-            }
-
-            // Requires / RequiresWhen / Ensures / EnsuresWhen / LoopInvariant / Decreases are compile-time annotations processed outside statement simulation
-            return new SmtTypedTerm("0", _compilation.GetSpecialType(SpecialType.System_Int32));
+            return LowerSpecIntrinsic(inv, gamma, env, emitObligations, inlineDepth);
         }
 
         // The compiler lowers `x with { ... }` on a record class to a call of the synthesized clone method followed by
@@ -4661,58 +4621,14 @@ internal sealed partial class CfgSsaLowerer
             throw new ContractLoweringException(conditionalReason);
         }
 
-        // 0a. Regex.IsMatch (must intercept BEFORE eagerly lowering inv.Instance so [GeneratedRegex] factory isn't treated as a helper call)
-        if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.RegexIsMatch, out var regexResult))
+        if (TryLowerEarlyTextOrQueryInvocation(inv, gamma, env, emitObligations, inlineDepth, out var earlyTextResult))
         {
-            return regexResult;
+            return earlyTextResult;
         }
 
-        // 0b. Pure LINQ over immutable sequences (must intercept BEFORE eagerly lowering lambda arguments)
-        if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.LinqQuery, out var linqResult))
+        if (TryLowerEarlyCollectionOrEqualityInvocation(inv, gamma, env, emitObligations, inlineDepth, out var earlyCollectionResult))
         {
-            return linqResult;
-        }
-
-        // 0c. String intrinsics (intercept before eager arg lowering so string.Join params arrays/spans are handled cleanly)
-        if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.StringIntrinsic, out var strResult))
-        {
-            return strResult;
-        }
-
-        // 0c'. TryParse with the invariant culture (#201, #227): only the text is lowered, the provider is checked by the gate
-        if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.InvariantParse, out var parseResult))
-        {
-            return parseResult;
-        }
-
-        // 0c''. Formatting with the invariant culture or constant format (#227): provider is checked by the gate
-        if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.InvariantFormat, out var formatResult))
-        {
-            return formatResult;
-        }
-
-        // 0d. ImmutableList.Create / ImmutableArray.Create with the items written out
-        if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.ImmutableCreate, out var createResult))
-        {
-            return createResult;
-        }
-
-        // 0e. The sequence operations of ImmutableList / ImmutableArray, which read a sequence argument under its conversion (#202)
-        if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.ImmutableSequenceOperation, out var seqOpResult))
-        {
-            return seqOpResult;
-        }
-
-        // 0f. The set algebra of ImmutableHashSet and the bulk updates of ImmutableDictionary, which read a collection argument (#202)
-        if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.ImmutableSetAlgebra, out var setAlgebraResult))
-        {
-            return setAlgebraResult;
-        }
-
-        // 0g. EqualityComparer<T>.Default.Equals(a, b), whose receiver is no value of the model (#228)
-        if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.DefaultEquality, out var defaultEqualsResult))
-        {
-            return defaultEqualsResult;
+            return earlyCollectionResult;
         }
 
         var recvTerm = inv.Instance is not null ? LowerExpression(inv.Instance, gamma, env, emitObligations, inlineDepth) : null;
@@ -4733,6 +4649,182 @@ internal sealed partial class CfgSsaLowerer
             throw new ContractLoweringException($"'{inv.Syntax}' takes a comparer, which is not modelled: only the key type's default comparer is.");
         }
 
+        var argValues = LowerInvocationArguments(inv, gamma, env, emitObligations, inlineDepth);
+
+        if (TryLowerConstrainedTypeMember(inv, recvTerm, argValues, gamma, emitObligations, inlineDepth, out var constrainedResult))
+        {
+            return constrainedResult;
+        }
+
+        if (TryLowerResultFactory(inv, argValues, out var resultFactoryResult))
+        {
+            return resultFactoryResult;
+        }
+
+        if (TryLowerGetValueOrDefaultExtension(inv, recvTerm, argValues, gamma, emitObligations, out var getValueResult))
+        {
+            return getValueResult;
+        }
+
+        // 3. Members of an immutable dictionary, list, array or hash set (Smt/CfgSsaLowerer.Bcl.Collections.cs); the null receiver was checked above
+        if (recvTerm is not null && TryLowerBclCollectionInvocation(inv, recvTerm, argValues, gamma, loc, emitObligations, env, out var collectionResult))
+        {
+            return collectionResult;
+        }
+
+        argValues = ShareRepeatedNumericArguments(inv, argValues);
+
+        // 7. Math, double, float and decimal members the manifest lists (Smt/CfgSsaLowerer.Bcl.cs), then calendar arithmetic
+        if (TryLowerBclInvocation(inv, recvTerm, argValues, gamma, loc, env, inlineDepth, emitObligations, out var bclResult))
+        {
+            return bclResult;
+        }
+
+        if (TryLowerUnlistedNumericInvocation(inv, argValues, gamma, loc, emitObligations, out var unlistedResult))
+        {
+            return unlistedResult;
+        }
+
+        if (TryLowerEqualsCall(inv, recvTerm, argValues, gamma, emitObligations, out var equalsResult))
+        {
+            return equalsResult;
+        }
+
+        (method, recvTerm) = ResolveVirtualCallTarget(inv, method, recvTerm);
+
+        return LowerHelperCallOnce(method, recvTerm, argValues, gamma, loc, emitObligations, inlineDepth);
+    }
+
+    /// <summary>A call of a Spec member: Result, Implies, ForAll, Exists and Sum have a value; the annotations have none.</summary>
+    private SmtTypedTerm LowerSpecIntrinsic(IInvocationOperation inv, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
+    {
+        var method = inv.TargetMethod;
+        if (SpecArgumentStateChange(OriginalOperation(inv)) is { } specEffect)
+        {
+            throw new ContractLoweringException(specEffect);
+        }
+
+        if (method.Name == "Result")
+        {
+            return LowerSpecResult(method, env);
+        }
+
+        if (method.Name == "Implies" && inv.Arguments.Length == 2)
+        {
+            return LowerSpecImplies(inv, gamma, env, emitObligations, inlineDepth);
+        }
+
+        if (method.Name is "ForAll" or "Exists" && inv.Arguments.Length == 3)
+        {
+            return LowerSpecQuantifier(inv, isForAll: method.Name == "ForAll", gamma, env, emitObligations, inlineDepth);
+        }
+
+        if (method.Name == "Sum" && inv.Arguments.Length == 3)
+        {
+            return LowerSpecSum(inv, gamma, env, emitObligations, inlineDepth);
+        }
+
+        // Requires / RequiresWhen / Ensures / EnsuresWhen / LoopInvariant / Decreases are compile-time annotations processed outside statement simulation
+        return new SmtTypedTerm("0", _compilation.GetSpecialType(SpecialType.System_Int32));
+    }
+
+    /// <summary>Spec.Result&lt;TResult&gt;(): the method's result, which only a postcondition may name.</summary>
+    private static SmtTypedTerm LowerSpecResult(IMethodSymbol method, BlockEnv env)
+    {
+        if (env.SpecResult is null)
+        {
+            throw new ContractLoweringException("Spec.Result<TResult>() can only be used inside Spec.Ensures(...) or Spec.EnsuresWhen(...).");
+        }
+        if (method.TypeArguments.Length == 1 &&
+            !SymbolEqualityComparer.Default.Equals(method.TypeArguments[0], env.SpecResult.Type))
+        {
+            throw new ContractLoweringException($"Spec.Result<{method.TypeArguments[0].Name}>() does not match method return type '{env.SpecResult.Type.Name}'.");
+        }
+        return env.SpecResult;
+    }
+
+    /// <summary>Spec.Implies(antecedent, consequent).</summary>
+    private SmtTypedTerm LowerSpecImplies(IInvocationOperation inv, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
+    {
+        var ant = LowerExpression(GetOrderedArgOp(inv, 0), gamma, env, emitObligations, inlineDepth);
+        // In code (obligations emitted) C# evaluates both arguments, so the consequent runs under the caller's path
+        // condition; only in a specification is Implies a logical connective guarding its consequent.
+        var consGamma = emitObligations ? gamma : CombineAnd(gamma, ant.Term);
+        var cons = LowerExpression(GetOrderedArgOp(inv, 1), consGamma, env, emitObligations, inlineDepth);
+        return new SmtTypedTerm($"(=> {ant.Term} {cons.Term})", _compilation.GetSpecialType(SpecialType.System_Boolean));
+    }
+
+    /// <summary>The framework models that must see the call before its receiver and arguments are lowered: Regex, LINQ, strings, parsing and formatting, tried in this order.</summary>
+    private bool TryLowerEarlyTextOrQueryInvocation(IInvocationOperation inv, string gamma, BlockEnv env, bool emitObligations, int inlineDepth, out SmtTypedTerm result)
+    {
+        // 0a. Regex.IsMatch (must intercept BEFORE eagerly lowering inv.Instance so [GeneratedRegex] factory isn't treated as a helper call)
+        if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.RegexIsMatch, out result))
+        {
+            return true;
+        }
+
+        // 0b. Pure LINQ over immutable sequences (must intercept BEFORE eagerly lowering lambda arguments)
+        if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.LinqQuery, out result))
+        {
+            return true;
+        }
+
+        // 0c. String intrinsics (intercept before eager arg lowering so string.Join params arrays/spans are handled cleanly)
+        if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.StringIntrinsic, out result))
+        {
+            return true;
+        }
+
+        // 0c'. TryParse with the invariant culture (#201, #227): only the text is lowered, the provider is checked by the gate
+        if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.InvariantParse, out result))
+        {
+            return true;
+        }
+
+        // 0c''. Formatting with the invariant culture or constant format (#227): provider is checked by the gate
+        if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.InvariantFormat, out result))
+        {
+            return true;
+        }
+
+        result = null!;
+        return false;
+    }
+
+    /// <summary>The framework models that must see the call before its receiver and arguments are lowered: immutable collections and the default equality comparer, tried in this order.</summary>
+    private bool TryLowerEarlyCollectionOrEqualityInvocation(IInvocationOperation inv, string gamma, BlockEnv env, bool emitObligations, int inlineDepth, out SmtTypedTerm result)
+    {
+        // 0d. ImmutableList.Create / ImmutableArray.Create with the items written out
+        if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.ImmutableCreate, out result))
+        {
+            return true;
+        }
+
+        // 0e. The sequence operations of ImmutableList / ImmutableArray, which read a sequence argument under its conversion (#202)
+        if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.ImmutableSequenceOperation, out result))
+        {
+            return true;
+        }
+
+        // 0f. The set algebra of ImmutableHashSet and the bulk updates of ImmutableDictionary, which read a collection argument (#202)
+        if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.ImmutableSetAlgebra, out result))
+        {
+            return true;
+        }
+
+        // 0g. EqualityComparer<T>.Default.Equals(a, b), whose receiver is no value of the model (#228)
+        if (TryLowerBclEarlyInvocation(inv, gamma, env, emitObligations, inlineDepth, BclModel.DefaultEquality, out result))
+        {
+            return true;
+        }
+
+        result = null!;
+        return false;
+    }
+
+    /// <summary>Lowers the arguments in the order C# evaluates them, and returns their values in the order of the parameters.</summary>
+    private List<SmtTypedTerm> LowerInvocationArguments(IInvocationOperation inv, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
+    {
         var evaluated = new List<(int Ordinal, SmtTypedTerm Value)>(inv.Arguments.Length);
         foreach (var arg in inv.Arguments)
         {
@@ -4743,7 +4835,52 @@ internal sealed partial class CfgSsaLowerer
         }
         // Roslyn supplies implicit default arguments as bound operations. Evaluate in
         // C# order, but interpret the resulting values in formal parameter order.
-        var argValues = evaluated.OrderBy(a => a.Ordinal).Select(a => a.Value).ToList();
+        return evaluated.OrderBy(a => a.Ordinal).Select(a => a.Value).ToList();
+    }
+
+    /// <summary>The generated From of a constrained type: builds the value, and checks the preconditions and the type's rule.</summary>
+    private SmtTypedTerm LowerGeneratedFrom(IInvocationOperation inv, ITypeSymbol underlying, SmtCompositeInfo refComp, SmtTypedTerm? recvTerm, SmtTypedTerm argValue, string gamma, bool emitObligations)
+    {
+        var method = inv.TargetMethod;
+        var containing = method.ContainingType;
+        var loc = inv.Syntax.GetLocation();
+
+        var arg = _translator.ConvertTo(argValue, underlying);
+        if (!_expandingCalls.Add(method.OriginalDefinition))
+            throw new ContractLoweringException($"Recursive specification expansion of '{method.Name}' is not supported.");
+        var made = new SmtTypedTerm($"({refComp.ConstructorName} {arg.Term})", containing);
+        try
+        {
+            CheckMethodRequires(method, recvTerm, new[] { arg }, gamma, loc);
+            // The generated From's `Spec.Requires(IsValid(value))` is not in the metadata (generators do not
+            // see each other's output), so for a type of another assembly it is checked from the exported IsValid
+            // (#104). A type whose IsValid was not exported is refused at the call (VER006).
+            if (emitObligations && CrossAssemblyContractCache.IsForeign(_compilation, method))
+            {
+                var prevBoundary = _validityBoundary;
+                _validityBoundary = $"argument 'value' of '{containing.Name}.From'";
+                try
+                {
+                    EmitValueInvariantObligations(made, gamma, loc);
+                }
+                finally
+                {
+                    _validityBoundary = prevBoundary;
+                }
+            }
+        }
+        finally
+        {
+            _expandingCalls.Remove(method.OriginalDefinition);
+        }
+        return BindSsaValue("ref_" + SmtTypeSystem.SymbolPart(containing.Name), made);
+    }
+
+    /// <summary>From(value) and IsValid(value) of a [TypeAlias] or [Refined] type.</summary>
+    private bool TryLowerConstrainedTypeMember(IInvocationOperation inv, SmtTypedTerm? recvTerm, List<SmtTypedTerm> argValues, string gamma, bool emitObligations, int inlineDepth, out SmtTypedTerm result)
+    {
+        var method = inv.TargetMethod;
+        var containing = method.ContainingType;
 
         // 1. Constrained [TypeAlias<T>] / [Refined<T>]: From(value) and IsValid(value)
         if (containing is not null && SmtTypeSystem.TryGetConstrainedUnderlying(containing, out var underlying))
@@ -4753,44 +4890,28 @@ internal sealed partial class CfgSsaLowerer
             if (method.Name == "From" && argValues.Count == 1 && IsGeneratedFrom(method, containing, underlying!) &&
                 _types.TryGetComposite(containing, out var refComp))
             {
-                var arg = _translator.ConvertTo(argValues[0], underlying!);
-                if (!_expandingCalls.Add(method.OriginalDefinition))
-                    throw new ContractLoweringException($"Recursive specification expansion of '{method.Name}' is not supported.");
-                var made = new SmtTypedTerm($"({refComp!.ConstructorName} {arg.Term})", containing);
-                try
-                {
-                    CheckMethodRequires(method, recvTerm, new[] { arg }, gamma, loc);
-                    // The generated From's `Spec.Requires(IsValid(value))` is not in the metadata (generators do not
-                    // see each other's output), so for a type of another assembly it is checked from the exported IsValid
-                    // (#104). A type whose IsValid was not exported is refused at the call (VER006).
-                    if (emitObligations && CrossAssemblyContractCache.IsForeign(_compilation, method))
-                    {
-                        var prevBoundary = _validityBoundary;
-                        _validityBoundary = $"argument 'value' of '{containing.Name}.From'";
-                        try
-                        {
-                            EmitValueInvariantObligations(made, gamma, loc);
-                        }
-                        finally
-                        {
-                            _validityBoundary = prevBoundary;
-                        }
-                    }
-                }
-                finally
-                {
-                    _expandingCalls.Remove(method.OriginalDefinition);
-                }
-                return BindSsaValue("ref_" + SmtTypeSystem.SymbolPart(containing.Name), made);
+                result = LowerGeneratedFrom(inv, underlying!, refComp!, recvTerm, argValues[0], gamma, emitObligations);
+                return true;
             }
             if (method.Name == "IsValid" && argValues.Count == 1 && inlineDepth < 8 &&
                 SmtTypeSystem.TryExtractSingleReturnOperation(_compilation, method, out var isValidParam, out var isValidBody))
             {
                 var valEnv = new BlockEnv();
                 if (isValidParam is not null) valEnv.Vars[isValidParam] = _translator.ConvertTo(argValues[0], underlying!);
-                return LowerExpression(isValidBody!, gamma, valEnv, emitObligations: false, inlineDepth + 1);
+                result = LowerExpression(isValidBody!, gamma, valEnv, emitObligations: false, inlineDepth + 1);
+                return true;
             }
         }
+
+        result = null!;
+        return false;
+    }
+
+    /// <summary>Result&lt;T, TError&gt;.Ok(value) and Fail(error).</summary>
+    private bool TryLowerResultFactory(IInvocationOperation inv, List<SmtTypedTerm> argValues, out SmtTypedTerm result)
+    {
+        var method = inv.TargetMethod;
+        var containing = method.ContainingType;
 
         // 2. Result<T, TError>.Ok(v) / Fail(e)
         if (containing is not null && string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(containing), "Verifiable.Contracts.Result<T, TError>", StringComparison.Ordinal) &&
@@ -4801,14 +4922,26 @@ internal sealed partial class CfgSsaLowerer
             if (method.Name == "Ok" && argValues.Count == 1)
             {
                 var vTerm = _translator.ConvertTo(argValues[0], tArg);
-                return BindSsaValue("resOk", new SmtTypedTerm($"({resComp!.ConstructorName} true {vTerm.Term} {_types.GetDefaultTerm(eArg)})", containing));
+                result = BindSsaValue("resOk", new SmtTypedTerm($"({resComp!.ConstructorName} true {vTerm.Term} {_types.GetDefaultTerm(eArg)})", containing));
+                return true;
             }
             if (method.Name == "Fail" && argValues.Count == 1)
             {
                 var eTerm = _translator.ConvertTo(argValues[0], eArg);
-                return BindSsaValue("resFail", new SmtTypedTerm($"({resComp!.ConstructorName} false {_types.GetDefaultTerm(tArg)} {eTerm.Term})", containing));
+                result = BindSsaValue("resFail", new SmtTypedTerm($"({resComp!.ConstructorName} false {_types.GetDefaultTerm(tArg)} {eTerm.Term})", containing));
+                return true;
             }
         }
+
+        result = null!;
+        return false;
+    }
+
+    /// <summary>The extension method GetValueOrDefault(dictionary, key[, defaultValue]).</summary>
+    private bool TryLowerGetValueOrDefaultExtension(IInvocationOperation inv, SmtTypedTerm? recvTerm, List<SmtTypedTerm> argValues, string gamma, bool emitObligations, out SmtTypedTerm result)
+    {
+        var method = inv.TargetMethod;
+        var loc = inv.Syntax.GetLocation();
 
         // 3a. Extension method ImmutableDictionary/CollectionExtensions.GetValueOrDefault(dict, key[, defaultValue])
         if (recvTerm is null && method.Name == "GetValueOrDefault" && argValues.Count >= 2)
@@ -4827,15 +4960,20 @@ internal sealed partial class CfgSsaLowerer
                 var def = argValues.Count == 3 ? _translator.ConvertTo(argValues[2], extVType!).Term : ZeroValue(extVType!, $"'{inv.Syntax}'").Term;
                 EmitElementAssumptionsIfTrusted(dictRecv, $"(select (map_has_{extDictId} {dictRecv.Term}) {k.Term})",
                     new SmtTypedTerm($"(select (map_data_{extDictId} {dictRecv.Term}) {k.Term})", extVType!), loc);
-                return new SmtTypedTerm($"(ite (select (map_has_{extDictId} {dictRecv.Term}) {k.Term}) (select (map_data_{extDictId} {dictRecv.Term}) {k.Term}) {def})", extVType!);
+                result = new SmtTypedTerm($"(ite (select (map_has_{extDictId} {dictRecv.Term}) {k.Term}) (select (map_data_{extDictId} {dictRecv.Term}) {k.Term}) {def})", extVType!);
+                return true;
             }
         }
 
-        // 3. Members of an immutable dictionary, list, array or hash set (Smt/CfgSsaLowerer.Bcl.Collections.cs); the null receiver was checked above
-        if (recvTerm is not null && TryLowerBclCollectionInvocation(inv, recvTerm, argValues, gamma, loc, emitObligations, env, out var collectionResult))
-        {
-            return collectionResult;
-        }
+        result = null!;
+        return false;
+    }
+
+    /// <summary>Names each argument of Abs, Max, Min, Clamp and Sign once, because their formulas use an argument more than once.</summary>
+    private List<SmtTypedTerm> ShareRepeatedNumericArguments(IInvocationOperation inv, List<SmtTypedTerm> argValues)
+    {
+        var method = inv.TargetMethod;
+        var containing = method.ContainingType;
 
         // Abs, Max, Min, Clamp and Sign use each argument more than once (`Max(a, b)` is `(ite (>= a b) a b)`), so a nested
         // call such as Max(1, Max(2, Max(3, ...))) doubled the formula at every level: 60 levels ran out of memory. A long
@@ -4849,16 +4987,14 @@ internal sealed partial class CfgSsaLowerer
             argValues = argValues.Select(v => ShareTerm("arg", v)).ToList();
         }
 
-        // 7. Math, double, float and decimal members the manifest lists (Smt/CfgSsaLowerer.Bcl.cs), then calendar arithmetic
-        if (TryLowerBclInvocation(inv, recvTerm, argValues, gamma, loc, env, inlineDepth, emitObligations, out var bclResult))
-        {
-            return bclResult;
-        }
+        return argValues;
+    }
 
-        if (TryLowerUnlistedNumericInvocation(inv, argValues, gamma, loc, emitObligations, out var unlistedResult))
-        {
-            return unlistedResult;
-        }
+    /// <summary>A call of an instance Equals: a hand-written one must be verified, and a compiler-made one is structural equality.</summary>
+    private bool TryLowerEqualsCall(IInvocationOperation inv, SmtTypedTerm? recvTerm, List<SmtTypedTerm> argValues, string gamma, bool emitObligations, out SmtTypedTerm result)
+    {
+        var method = inv.TargetMethod;
+        var loc = inv.Syntax.GetLocation();
 
         if (method.Name == "Equals" && !method.IsStatic && recvTerm is not null && argValues.Count == 1 && StructuralModel.IsUserEquals(method))
         {
@@ -4874,9 +5010,17 @@ internal sealed partial class CfgSsaLowerer
         else if (method.Name == "Equals" && !method.IsStatic && recvTerm is not null && argValues.Count == 1 &&
             (method.IsImplicitlyDeclared || method.DeclaringSyntaxReferences.Length == 0))
         {
-            return LowerStructuralEquals(inv, method, recvTerm, argValues[0], gamma, loc, emitObligations);
+            result = LowerStructuralEquals(inv, method, recvTerm, argValues[0], gamma, loc, emitObligations);
+            return true;
         }
 
+        result = null!;
+        return false;
+    }
+
+    /// <summary>The implementation a virtual call runs, when the receiver's exact type is known; refuses the call when it is not.</summary>
+    private (IMethodSymbol Method, SmtTypedTerm? Receiver) ResolveVirtualCallTarget(IInvocationOperation inv, IMethodSymbol method, SmtTypedTerm? recvTerm)
+    {
         if (inv.Instance is not null && !method.IsStatic && inv.IsVirtual)
         {
             // A virtual call runs the receiver's implementation. It is known only when the receiver's type is: a sealed
@@ -4894,20 +5038,26 @@ internal sealed partial class CfgSsaLowerer
                 method = impl;
                 if (recvTerm is not null && exactSeen)
                 {
-                    // A conversion to object or an interface keeps the object's term. An upcast to a base class kept only the
-                    // base class's fields (#243), so it is undone: the override runs on the object itself.
-                    var exactTerm = recvTerm.Term;
-                    if (throughUpcast && !_types.TryUndoUpcast(recvTerm.Term, _types.GetSort(exactType), out exactTerm))
-                    {
-                        throw new ContractLoweringException(
-                            $"Virtual call to '{method.ContainingType?.Name}.{method.Name}' through a conversion of '{exactType.Name}' is not modelled here; call it on the '{exactType.Name}' itself.");
-                    }
-                    recvTerm = new SmtTypedTerm(exactTerm, exactType);
+                    recvTerm = ReceiverAsExactType(method, recvTerm, exactType, throughUpcast);
                 }
             }
         }
 
-        return LowerHelperCallOnce(method, recvTerm, argValues, gamma, loc, emitObligations, inlineDepth);
+        return (method, recvTerm);
+    }
+
+    /// <summary>The receiver as a value of its exact type: an upcast to a base class is undone, so that the override runs on the object itself.</summary>
+    private SmtTypedTerm ReceiverAsExactType(IMethodSymbol method, SmtTypedTerm recvTerm, ITypeSymbol exactType, bool throughUpcast)
+    {
+        // A conversion to object or an interface keeps the object's term. An upcast to a base class kept only the
+        // base class's fields (#243), so it is undone: the override runs on the object itself.
+        var exactTerm = recvTerm.Term;
+        if (throughUpcast && !_types.TryUndoUpcast(recvTerm.Term, _types.GetSort(exactType), out exactTerm))
+        {
+            throw new ContractLoweringException(
+                $"Virtual call to '{method.ContainingType?.Name}.{method.Name}' through a conversion of '{exactType.Name}' is not modelled here; call it on the '{exactType.Name}' itself.");
+        }
+        return new SmtTypedTerm(exactTerm, exactType);
     }
 
     /// <summary>True when the receiver is a C# string, even if it was converted to an interface such as IEquatable&lt;string&gt;.</summary>
@@ -5137,6 +5287,61 @@ internal sealed partial class CfgSsaLowerer
         // contract does not run (contracts are compiled out): its meaning is the callee's body, lowered below, or none.
         RequireCheckedCodeOfImplementation(implementationCall, method);
 
+        (args, receiver) = ShareLargeCallOperands(args, receiver);
+
+        RefuseUnmodelledImplementationCall(method, implementationCall);
+
+        if (implementationCall)
+        {
+            CheckRecursiveCall(method, receiver, args, gamma, loc);
+        }
+
+        var specs = ExtractMethodSpecs(_compilation, method, default);
+        _errors.AddRange(specs.Errors);
+        var calleeEnv = BindCalleeParameters(method, specs, receiver, args, gamma, loc);
+
+        EmitArgumentValidityObligations(method, args, gamma, loc);
+        // A call inside a contract or an expanded helper body runs in that code, which is checked where it is verified.
+        if (implementationCall) EmitReceiverValidityObligations(method, receiver, gamma, loc);
+
+        var calleeRequires = CheckMethodRequires(method, specs, calleeEnv, gamma, loc);
+
+        var definition = TryLowerHelperDefinition(method, args, calleeEnv, gamma, implementationCall, inlineDepth);
+
+        if (!implementationCall)
+            return definition ?? throw new ContractLoweringException($"Unsupported method call '{method.ContainingType?.Name}.{method.Name}' inside specification.");
+
+        if (method.MethodKind == MethodKind.Constructor && receiver is not null)
+        {
+            // `: this(...)` or `: base(...)`: what the called constructor guarantees about the object holds afterwards.
+            AssumeConstructorEnsures(method, specs, calleeEnv, receiver, calleeRequires, gamma, loc, chained: true);
+        }
+
+        if (method.ReturnsVoid)
+        {
+            var none = new SmtTypedTerm("0", _compilation.GetSpecialType(SpecialType.System_Int32));
+            // A [Ghost] lemma changes nothing, and its postconditions were proved where it is declared (#203).
+            if (VerifiableSymbolHelpers.IsGhostLemma(method, strippedAtRunTime: false))
+            {
+                AssumeCalleeEnsures(method, specs, calleeEnv, null, calleeRequires, gamma, loc);
+            }
+            return none;
+        }
+
+        var retTerm = BindSsaValue("call_" + SmtTypeSystem.SymbolPart(method.Name),
+            new SmtTypedTerm(_types.GetDefaultTerm(method.ReturnType), method.ReturnType),
+            isFreshFreeSymbol: true);
+
+        if (definition is not null)
+            AddAssertion($"(=> {gamma} (= {retTerm.Term} {definition.Term}))", "HelperBody", method.Name, loc);
+        AssumeHelperResultFacts(method, retTerm, gamma, loc);
+        AssumeCalleeEnsures(method, specs, calleeEnv, retTerm, calleeRequires, gamma, loc);
+        return retTerm;
+    }
+
+    /// <summary>Names a long argument and the receiver once, so that a callee that reads them many times stays linear in size.</summary>
+    private (IReadOnlyList<SmtTypedTerm> Args, SmtTypedTerm? Receiver) ShareLargeCallOperands(IReadOnlyList<SmtTypedTerm> args, SmtTypedTerm? receiver)
+    {
         // The contract and body read each argument as often as they name the parameter: a large argument is named once,
         // so nested expression-bodied helpers (`H2(a, b) => H1(H1(b, a), H1(a, b))`) grow linearly, not exponentially
         // (#218). The name is a define-fun, which the solver reads as the term itself.
@@ -5149,6 +5354,12 @@ internal sealed partial class CfgSsaLowerer
             receiver = ShareTerm("recv", receiver);
         }
 
+        return (args, receiver);
+    }
+
+    /// <summary>Refuses a call that runs code the prover cannot see: a delegate, or a framework member with no model.</summary>
+    private static void RefuseUnmodelledImplementationCall(IMethodSymbol method, bool implementationCall)
+    {
         if (implementationCall && method.MethodKind == MethodKind.DelegateInvoke)
         {
             // The gatekeeper refuses delegate types (VER006); the prover cannot see the code a delegate runs either (#131).
@@ -5164,14 +5375,11 @@ internal sealed partial class CfgSsaLowerer
                 $"'{method.ContainingType?.Name}.{method.Name}' ({method.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)}) is a framework member the prover does not model: " +
                 "it may throw, or return a value the prover cannot see.");
         }
+    }
 
-        if (implementationCall)
-        {
-            CheckRecursiveCall(method, receiver, args, gamma, loc);
-        }
-
-        var specs = ExtractMethodSpecs(_compilation, method, default);
-        _errors.AddRange(specs.Errors);
+    /// <summary>Binds each argument to its parameter in a new environment for the callee, and checks the arguments of closed enum and [NonDefault] parameters.</summary>
+    private BlockEnv BindCalleeParameters(IMethodSymbol method, MethodSpecs specs, SmtTypedTerm? receiver, IReadOnlyList<SmtTypedTerm> args, string gamma, Location loc)
+    {
         var calleeEnv = new BlockEnv { ThisOverride = receiver };
         for (var i = 0; i < method.Parameters.Length && i < args.Count; i++)
         {
@@ -5214,12 +5422,12 @@ internal sealed partial class CfgSsaLowerer
             }
         }
 
-        EmitArgumentValidityObligations(method, args, gamma, loc);
-        // A call inside a contract or an expanded helper body runs in that code, which is checked where it is verified.
-        if (implementationCall) EmitReceiverValidityObligations(method, receiver, gamma, loc);
+        return calleeEnv;
+    }
 
-        var calleeRequires = CheckMethodRequires(method, specs, calleeEnv, gamma, loc);
-
+    /// <summary>The callee's body as a term, when the body is one that may stand for the call; otherwise null.</summary>
+    private SmtTypedTerm? TryLowerHelperDefinition(IMethodSymbol method, IReadOnlyList<SmtTypedTerm> args, BlockEnv calleeEnv, string gamma, bool implementationCall, int inlineDepth)
+    {
         var definitional = VerifiableSymbolHelpers.IsProved(method) &&
             !VerifiableSymbolHelpers.HasAttribute(method, VerifiableSymbolHelpers.GhostAttr);
         SmtTypedTerm? definition = null;
@@ -5250,32 +5458,12 @@ internal sealed partial class CfgSsaLowerer
             }
         }
 
-        if (!implementationCall)
-            return definition ?? throw new ContractLoweringException($"Unsupported method call '{method.ContainingType?.Name}.{method.Name}' inside specification.");
+        return definition;
+    }
 
-        if (method.MethodKind == MethodKind.Constructor && receiver is not null)
-        {
-            // `: this(...)` or `: base(...)`: what the called constructor guarantees about the object holds afterwards.
-            AssumeConstructorEnsures(method, specs, calleeEnv, receiver, calleeRequires, gamma, loc, chained: true);
-        }
-
-        if (method.ReturnsVoid)
-        {
-            var none = new SmtTypedTerm("0", _compilation.GetSpecialType(SpecialType.System_Int32));
-            // A [Ghost] lemma changes nothing, and its postconditions were proved where it is declared (#203).
-            if (VerifiableSymbolHelpers.IsGhostLemma(method, strippedAtRunTime: false))
-            {
-                AssumeCalleeEnsures(method, specs, calleeEnv, null, calleeRequires, gamma, loc);
-            }
-            return none;
-        }
-
-        var retTerm = BindSsaValue("call_" + SmtTypeSystem.SymbolPart(method.Name),
-            new SmtTypedTerm(_types.GetDefaultTerm(method.ReturnType), method.ReturnType),
-            isFreshFreeSymbol: true);
-
-        if (definition is not null)
-            AddAssertion($"(=> {gamma} (= {retTerm.Term} {definition.Term}))", "HelperBody", method.Name, loc);
+    /// <summary>Assumes what is known of a call's result from its type: the type's rules, a non-null type parameter, a [NonDefault] return.</summary>
+    private void AssumeHelperResultFacts(IMethodSymbol method, SmtTypedTerm retTerm, string gamma, Location loc)
+    {
         // A generic method's return was checked against its type parameter, which has no rules, so the rules of the type
         // argument are not assumed of it: `default(T)` or `new T()` may have made it (#145).
         var resultFromTypeParameter = MentionsTypeParameter((method.ReducedFrom ?? method).OriginalDefinition.ReturnType);
@@ -5303,9 +5491,6 @@ internal sealed partial class CfgSsaLowerer
                 $"[NonDefault] return of '{method.ContainingType?.Name}.{method.Name}'",
                 loc);
         }
-
-        AssumeCalleeEnsures(method, specs, calleeEnv, retTerm, calleeRequires, gamma, loc);
-        return retTerm;
     }
 
     /// <summary>Assumes the postconditions of a call (proved where the callee is declared), about its result <paramref name="retTerm"/>.</summary>
