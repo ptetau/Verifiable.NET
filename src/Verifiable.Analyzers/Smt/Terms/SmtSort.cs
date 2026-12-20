@@ -37,17 +37,17 @@ internal sealed class SmtSort : IEquatable<SmtSort>
     public bool IsNumeric => Kind is SmtSortKind.Int or SmtSortKind.Real;
 
     public static SmtSort BitVec(int width) =>
-        width > 0 ? new SmtSort(SmtSortKind.BitVec, first: width) : throw new SmtSortException(FormattableString.Invariant($"A bit-vector needs a positive width, not {width}."));
+        width > 0 ? new SmtSort(SmtSortKind.BitVec, first: width) : throw new ContractLoweringException(FormattableString.Invariant($"A bit-vector needs a positive width, not {width}."));
 
     public static SmtSort Float(int exponent, int significand) =>
-        exponent > 1 && significand > 1 ? new SmtSort(SmtSortKind.Float, exponent, significand) : throw new SmtSortException(FormattableString.Invariant($"A float needs exponent and significand widths above 1, not {exponent} and {significand}."));
+        exponent > 1 && significand > 1 ? new SmtSort(SmtSortKind.Float, exponent, significand) : throw new ContractLoweringException(FormattableString.Invariant($"A float needs exponent and significand widths above 1, not {exponent} and {significand}."));
 
     public static SmtSort Seq(SmtSort element) => new(SmtSortKind.Seq, element: element);
 
     public static SmtSort Array(SmtSort key, SmtSort value) => new(SmtSortKind.Array, element: key, value: value);
 
     public static SmtSort Datatype(string name) =>
-        name.Length > 0 ? new SmtSort(SmtSortKind.Datatype, name: name) : throw new SmtSortException("A datatype sort needs a name.");
+        name.Length > 0 ? new SmtSort(SmtSortKind.Datatype, name: name) : throw new ContractLoweringException("A datatype sort needs a name.");
 
     public bool Equals(SmtSort? other) =>
         other is not null && Kind == other.Kind && Width == other.Width && Significand == other.Significand && string.Equals(Name, other.Name, StringComparison.Ordinal)

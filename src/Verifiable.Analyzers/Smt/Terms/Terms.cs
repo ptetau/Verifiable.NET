@@ -7,7 +7,7 @@ namespace Verifiable.Analyzers.Smt;
 
 /// <summary>
 /// The factories for <see cref="SmtTerm"/>. Each one checks the sorts of its operands when it builds the term and throws
-/// <see cref="SmtSortException"/> on a mismatch. Each conversion between sorts has exactly one factory here.
+/// <see cref="ContractLoweringException"/> on a mismatch. Each conversion between sorts has exactly one factory here.
 /// </summary>
 internal static class Terms
 {
@@ -30,14 +30,14 @@ internal static class Terms
     public static SmtTerm FloatLit(double value, SmtSort sort) =>
         sort.Kind == SmtSortKind.Float && (sort.Width, sort.Significand) is (11, 53) or (8, 24) or (5, 11)
             ? new SmtTerm(sort, SmtTermKind.FloatLit, string.Empty, value)
-            : throw new SmtSortException($"A float literal needs the Float64, Float32 or Float16 sort, not {sort}.");
+            : throw new ContractLoweringException($"A float literal needs the Float64, Float32 or Float16 sort, not {sort}.");
 
     public static SmtTerm StringLit(string text) => new(SmtSort.String, SmtTermKind.StringLit, string.Empty, text);
 
     public static SmtTerm Eq(SmtTerm left, SmtTerm right) => Apply("=", SmtSort.Bool, Same("=", left, right));
 
     public static SmtTerm Distinct(params SmtTerm[] terms) =>
-        terms.Length < 2 ? throw new SmtSortException("distinct needs at least two operands.") : Apply("distinct", SmtSort.Bool, Same("distinct", terms));
+        terms.Length < 2 ? throw new ContractLoweringException("distinct needs at least two operands.") : Apply("distinct", SmtSort.Bool, Same("distinct", terms));
 
     /// <summary>No operands print as <see langword="true"/>; one operand is that operand.</summary>
     public static SmtTerm And(params SmtTerm[] terms) => Junction("and", terms, whenEmpty: true);
@@ -127,7 +127,7 @@ internal static class Terms
         var from = BitVecOf("widen", term).Sort.Width;
         if (width <= from)
         {
-            throw new SmtSortException(FormattableString.Invariant($"widen needs a width above {from}, not {width}."));
+            throw new ContractLoweringException(FormattableString.Invariant($"widen needs a width above {from}, not {width}."));
         }
 
         var op = signed ? "sign_extend" : "zero_extend";
@@ -140,7 +140,7 @@ internal static class Terms
         var from = BitVecOf("narrow", term).Sort.Width;
         if (width <= 0 || width >= from)
         {
-            throw new SmtSortException(FormattableString.Invariant($"narrow needs a width between 1 and {from - 1}, not {width}."));
+            throw new ContractLoweringException(FormattableString.Invariant($"narrow needs a width between 1 and {from - 1}, not {width}."));
         }
 
         return new SmtTerm(SmtSort.BitVec(width), SmtTermKind.App, "extract", indices: new[] { width - 1, 0 }, args: new[] { term });
@@ -151,7 +151,7 @@ internal static class Terms
     {
         if (floatSort.Kind != SmtSortKind.Float || term.Sort.Kind is not (SmtSortKind.BitVec or SmtSortKind.Real or SmtSortKind.Float))
         {
-            throw new SmtSortException($"to_fp needs a float target and a bit-vector, real or float operand, not {floatSort} from {term.Sort}.");
+            throw new ContractLoweringException($"to_fp needs a float target and a bit-vector, real or float operand, not {floatSort} from {term.Sort}.");
         }
 
         return new SmtTerm(floatSort, SmtTermKind.App, "to_fp", indices: new[] { floatSort.Width, floatSort.Significand }, args: new[] { term }, rounded: true);
@@ -206,23 +206,23 @@ internal static class Terms
     private static SmtTerm[] Of(string op, SmtSort sort, params SmtTerm[] terms)
     {
         var wrong = terms.FirstOrDefault(t => !t.Sort.Equals(sort));
-        return wrong is null ? terms : throw new SmtSortException($"{op} needs {sort} operands, not {wrong.Sort} ({wrong}).");
+        return wrong is null ? terms : throw new ContractLoweringException($"{op} needs {sort} operands, not {wrong.Sort} ({wrong}).");
     }
 
     private static SmtTerm[] Same(string op, params SmtTerm[] terms)
     {
         var wrong = terms.FirstOrDefault(t => !t.Sort.Equals(terms[0].Sort));
-        return wrong is null ? terms : throw new SmtSortException($"{op} needs operands of one sort, not {terms[0].Sort} and {wrong.Sort}.");
+        return wrong is null ? terms : throw new ContractLoweringException($"{op} needs operands of one sort, not {terms[0].Sort} and {wrong.Sort}.");
     }
 
     private static SmtTerm Numeric(string op, SmtTerm term) =>
-        term.Sort.IsNumeric ? term : throw new SmtSortException($"{op} needs an Int or Real operand, not {term.Sort} ({term}).");
+        term.Sort.IsNumeric ? term : throw new ContractLoweringException($"{op} needs an Int or Real operand, not {term.Sort} ({term}).");
 
     private static SmtTerm BitVecOf(string op, SmtTerm term) =>
-        term.Sort.Kind == SmtSortKind.BitVec ? term : throw new SmtSortException($"{op} needs a bit-vector operand, not {term.Sort} ({term}).");
+        term.Sort.Kind == SmtSortKind.BitVec ? term : throw new ContractLoweringException($"{op} needs a bit-vector operand, not {term.Sort} ({term}).");
 
     private static SmtTerm FloatOf(string op, SmtTerm term) =>
-        term.Sort.Kind == SmtSortKind.Float ? term : throw new SmtSortException($"{op} needs a float operand, not {term.Sort} ({term}).");
+        term.Sort.Kind == SmtSortKind.Float ? term : throw new ContractLoweringException($"{op} needs a float operand, not {term.Sort} ({term}).");
 
     private static SmtTerm Arithmetic(string op, SmtTerm left, SmtTerm right)
     {

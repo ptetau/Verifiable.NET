@@ -195,10 +195,10 @@ public class SmtTermTests
 
     [Theory]
     [MemberData(nameof(Mismatches))]
-    public void A_factory_given_mismatched_sorts_throws_SmtSortException(int index, string name)
+    public void A_factory_given_mismatched_sorts_throws_ContractLoweringException(int index, string name)
     {
         Assert.NotNull(name);
-        Assert.Throws<SmtSortException>(MismatchCases[index].Build);
+        Assert.Throws<ContractLoweringException>(MismatchCases[index].Build);
     }
 
     [Theory]
@@ -244,7 +244,7 @@ public class SmtTermTests
         Assert.Equal("(opt-val o)", SmtPrinter.Print(raw));
         Assert.Equal(SmtSort.Datatype("Opt"), raw.Sort);
         Assert.Equal("(= (opt-val o) (opt-val o))", Terms.Eq(raw, raw).ToString());
-        Assert.Throws<SmtSortException>(() => Terms.Add(raw, raw));
+        Assert.Throws<ContractLoweringException>(() => Terms.Add(raw, raw));
     }
 
     [Fact]
