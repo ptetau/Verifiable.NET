@@ -264,7 +264,8 @@ internal static class AnalyzerTestHarness
         string source,
         DiagnosticAnalyzer[] analyzers,
         System.Threading.CancellationToken cancellationToken,
-        IEnumerable<string>? referencePaths = null)
+        IEnumerable<string>? referencePaths = null,
+        IEnumerable<MetadataReference>? extraReferences = null)
     {
         var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
         var syntaxTree = CSharpSyntaxTree.ParseText(source, parseOptions, path: "TestInput.cs");
@@ -272,8 +273,8 @@ internal static class AnalyzerTestHarness
             "AnalyzerTestAssembly",
             [syntaxTree],
             referencePaths is null
-                ? CollectDefaultReferences(null)
-                : referencePaths.Select(p => (MetadataReference)MetadataReference.CreateFromFile(p)).ToList(),
+                ? CollectDefaultReferences(extraReferences)
+                : [.. referencePaths.Select(p => (MetadataReference)MetadataReference.CreateFromFile(p)), .. extraReferences ?? []],
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
 
         GeneratorDriver driver = CSharpGeneratorDriver.Create(

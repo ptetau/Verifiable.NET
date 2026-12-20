@@ -26,6 +26,30 @@ Comment lines of the form `// @name: value`:
 | `@no-witness: reason` | For bugs a run cannot show, such as a leaked `[MustConsume]` token. |
 | `@known-bug: description` | The analyzer gets this wrong today. The test passes while that stays true and fails once it is fixed, so the marker is removed with the fix. |
 | `@runtime: skip reason` | Skip the cross-check, for example when a loop is too slow to run. |
+| `@library: Name checked\|unchecked [metadata\|source]` | A second assembly the program references, built before it. Repeatable. See "Two assemblies" below. |
+
+## Two assemblies
+
+Some bugs need a second assembly: the program trusts code that another build produced (#250, #305, #318). Name the library in a directive and put its code after a section line:
+
+```csharp
+// @expect: rejected
+// @library: Third unchecked
+// @witness: Corpus.CrossAssembly.TupleEquality.Same(new T.Fake(0), new T.Fake(0))
+using T;
+...program, as usual...
+
+// ---- Third.cs ----
+namespace T;
+...the library's code...
+```
+
+- The text before the first `// ---- Name.cs ----` line is the program; each later section is the code of the library `Name`. Every `@library` needs its section and every section needs its `@library`. Directives are read from the program part only. Libraries do not reference each other.
+- `unchecked` builds the library without Verifiable's generators, as an assembly of a project that does not use Verifiable is built: no `[TypeAlias]` members, no recorded contract metadata, so the program may trust nothing in it. `checked` builds it with them, as a Verifiable build (`AnalyzerTestHarness.CompileLibraryReference`), so the program may use what the build proved. Analyzers never run on a library; they run on the program only.
+- `metadata` (the default) references the emitted assembly. `source` references the library's compilation, as an IDE references another project.
+- The analysis (in the worker process) and the run-time half use the same library build. At run time both assemblies are loaded into one collectible load context, so a `@witness` and the cross-check call into the library for real. A witness argument can build library values: `new T.Fake(0)`, `default(T.Boom)`.
+- The library's types are not cross-checked as inputs (the generators only make integers, `bool`, `char`, `string`, `decimal` and `Half`), so give such a program a witness.
+- `crossassembly/` holds the #318 cases (`ConstrainedStructTrustTests` pins the same verdicts); `SoundnessCorpusTests.Judge` is the check, and `CorpusLibraryTests` shows that a wrong verdict for a two-assembly program fails it.
 
 ## Writing a program
 
