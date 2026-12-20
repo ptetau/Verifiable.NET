@@ -144,9 +144,14 @@ internal static class TrustClassifier
     {
         foreach (var type in scope.GetTypeMembers().SelectMany(AllTypes))
         {
-            foreach (var candidate in type.GetMembers().OfType<IMethodSymbol>().Where(c => Overrides(c, target) || Implements(type, c, target)))
+            foreach (var candidate in type.GetMembers().OfType<IMethodSymbol>().Where(c => Overrides(c, target)))
             {
                 yield return candidate;
+            }
+
+            if (ImplementationIn(type, target) is { } implementation)
+            {
+                yield return implementation;
             }
         }
 
@@ -156,9 +161,18 @@ internal static class TrustClassifier
         }
     }
 
-    private static bool Implements(INamedTypeSymbol type, IMethodSymbol candidate, IMethodSymbol target) =>
-        IsInterfaceMember(target) && type.TypeKind is TypeKind.Class or TypeKind.Struct &&
-        SymbolEqualityComparer.Default.Equals(type.FindImplementationForInterfaceMember(target), candidate);
+    /// <summary>What <paramref name="type"/> runs for the interface member <paramref name="target"/>, declared by it or inherited from a base class (as <c>ExecutedCalls.ImplementedMembers</c> asks the compiler).</summary>
+    private static IMethodSymbol? ImplementationIn(INamedTypeSymbol type, IMethodSymbol target)
+    {
+        if (!IsInterfaceMember(target) || type.TypeKind is not (TypeKind.Class or TypeKind.Struct))
+        {
+            return null;
+        }
+
+        var contained = type.AllInterfaces.FirstOrDefault(i => SymbolEqualityComparer.Default.Equals(i.OriginalDefinition, target.ContainingType));
+        var member = contained?.GetMembers(target.Name).OfType<IMethodSymbol>().FirstOrDefault(m => SymbolEqualityComparer.Default.Equals(m.OriginalDefinition, target));
+        return member is null ? null : type.FindImplementationForInterfaceMember(member) as IMethodSymbol;
+    }
 
     private static IEnumerable<INamedTypeSymbol> AllTypes(INamedTypeSymbol type) =>
         type.GetTypeMembers().SelectMany(AllTypes).Prepend(type);

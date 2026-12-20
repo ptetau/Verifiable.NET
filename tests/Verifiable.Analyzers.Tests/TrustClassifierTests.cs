@@ -43,10 +43,25 @@ public class TrustClassifierTests
             public partial int Impl();
             public partial int Impl() => 1;
             public partial int Lone();
-            public int this[int i] => i;
+        }
+        [Verifiable] public partial class PartP
+        {
+            public partial int Pp { get; }
+            public partial int Pp { get => 1; }
+        }
+        public partial class PartU
+        {
+            public partial int Pu { get; }
+            public partial int Pu { get => 1; }
         }
         [Unverifiable] public class Derived : Proved { public override int Virt() => 2; public new int Plain() => 2; }
         [Verifiable] public class Proved2 : Proved { public override int Virt() => 3; }
+        [Verifiable] public interface IProvedRun { int Go(); }
+        [Unverifiable] public class Base { public int Go() => 1; }
+        [Verifiable] public class Inherits : Base, IProvedRun { }
+        [Verifiable] public class Declares : IProvedRun { public int Go() => 2; }
+        [Verifiable] public interface IAllProved { int Go(); }
+        [Verifiable] public class OnlyProved : IAllProved { public int Go() => 3; }
         public interface IRun { int Go(); }
         [Verifiable] public class RunA : IRun { public int Go() => 1; }
         [Unverifiable] public class RunB : IRun { public int Go() => 2; }
@@ -116,6 +131,9 @@ public class TrustClassifierTests
         new("partial method implementation", c => ((IMethodSymbol)Member(c, "N.Part", "Impl")).PartialImplementationPart!, TrustClass.ProvedHere, "TTTT"),
         new("partial method definition with no implementation", c => Member(c, "N.Part", "Lone"), TrustClass.ProvedHere, "TTTT",
             "IsCheckedByThisBuild (the generator) refuses it; IsProved and IsTrustedPureMethod accept it (tier-2 slice S10)"),
+        new("partial property in a [Verifiable] type", c => Member(c, "N.PartP", "Pp"), TrustClass.ProvedHere, "TTTT",
+            "no PartialImplementationPart for properties in this Roslyn: Resolve takes the getter of the symbol it is given, as the old predicates do"),
+        new("partial property in an unmarked type", c => Member(c, "N.PartU", "Pu"), TrustClass.Unproved, "FFFF"),
         new("abstract member of a [Verifiable] type", c => Member(c, "N.Abs", "Run"), TrustClass.ProvedHere, "TTFT",
             "IsCheckedHere rejects abstract; IsTrustedPureMethod accepts it (tier-2 slice S10)"),
         new("property with a proved getter", c => Member(c, "N.Proved", "Computed"), TrustClass.ProvedHere, "TTTT"),
@@ -169,8 +187,9 @@ public class TrustClassifierTests
     }
 
     /// <summary>
-    /// The oracle: where the old predicates agree with each other and with scope, the classifier agrees with them.
-    /// <c>IsTrustedPureMethod</c> says trusted exactly when the class is anything but <see cref="TrustClass.Unproved"/>.
+    /// The oracle, against the live predicates (not the pinned letters): where a row names no difference, the classifier is
+    /// <see cref="TrustClass.ProvedHere"/> exactly when <c>IsProved</c> holds, and trusted exactly when
+    /// <c>IsTrustedPureMethod</c> (<c>IsTrustedPropertyGetter</c> for a property) holds.
     /// </summary>
     [Fact]
     public void WhereTheOldPredicatesAgree_TheClassifierAgreesWithThem()
@@ -179,10 +198,12 @@ public class TrustClassifierTests
         var context = Context(compilation);
         foreach (var row in Matrix.Where(r => r.Differs is null))
         {
-            var actual = TrustClassifier.Classify(row.Pick(compilation), context);
+            var symbol = row.Pick(compilation);
+            var actual = TrustClassifier.Classify(symbol, context);
+            var old = OldPredicates(symbol);
             Assert.True(
-                Letter(row.Old[1]) == (actual != TrustClass.Unproved) && Letter(row.Old[0]) == (actual == TrustClass.ProvedHere),
-                $"{row.Name}: {actual} against {row.Old}");
+                Letter(old[1]) == (actual != TrustClass.Unproved) && Letter(old[0]) == (actual == TrustClass.ProvedHere),
+                $"{row.Name}: {actual} against {old}");
         }
     }
 
@@ -198,9 +219,9 @@ public class TrustClassifierTests
             TrustClassifier.Classify(m, context) is TrustClass.ModelledFramework or TrustClass.Axiom,
             m.ToDisplayString()));
         var isValid = (IMethodSymbol)pos.GetMembers("IsValid").Single();
-        Assert.Equal(
-            VerifiableSymbolHelpers.IsTrustedPureMethod(isValid) ? TrustClass.ProvedHere : TrustClass.Unproved,
-            TrustClassifier.Classify(isValid, context));
+        // The project's own IsValid: the generator marks the struct's part [Verifiable], so it is proved code, not template.
+        Assert.Equal(TrustClass.ProvedHere, TrustClassifier.Classify(isValid, context));
+        Assert.True(VerifiableSymbolHelpers.IsTrustedPureMethod(isValid));
     }
 
     [Fact]
@@ -246,6 +267,20 @@ public class TrustClassifierTests
         Assert.Equal(TrustClass.Unproved, TrustClassifier.ClassifyDispatch(go, exactReceiver: false, context));
         Assert.Equal(TrustClass.ProvedHere, TrustClassifier.ClassifyDispatch(
             (IMethodSymbol)Member(compilation, "N.Proved", "Plain"), exactReceiver: false, context));
+    }
+
+    /// <summary>A proved interface member, one unproved implementation: <c>Inherits</c> runs <c>Base.Go</c>, which it does not declare.</summary>
+    [Fact]
+    public void AnInterfaceCall_IsAsWeakAsAnImplementationItsTypeInherits()
+    {
+        var compilation = Shared.Value.Checked;
+        var context = Context(compilation);
+        var go = (IMethodSymbol)Member(compilation, "N.IProvedRun", "Go");
+        Assert.Equal(TrustClass.ProvedHere, TrustClassifier.Classify(go, context));
+        Assert.Equal(TrustClass.ProvedHere, TrustClassifier.ClassifyDispatch(go, exactReceiver: true, context));
+        Assert.Equal(TrustClass.Unproved, TrustClassifier.ClassifyDispatch(go, exactReceiver: false, context));
+        Assert.Equal(TrustClass.ProvedHere, TrustClassifier.ClassifyDispatch(
+            (IMethodSymbol)Member(compilation, "N.IAllProved", "Go"), exactReceiver: false, context));
     }
 
     [Fact]
