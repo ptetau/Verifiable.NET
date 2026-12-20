@@ -14,7 +14,7 @@ namespace Verifiable.Architecture.Tests;
 /// <c>ScopeTests</c> already fences them.
 /// The count is exact in both directions, so the table can only shrink: a new call, a higher count, a lower count that was not
 /// written down and an entry that no longer matches all fail. Matching reads code only (comments and the text of string literals
-/// are dropped, the code inside an interpolation hole is kept) and matches whole identifiers: <c>IsProved</c> is not <c>IsProvedHere</c>.
+/// and preprocessor lines are dropped, the code inside an interpolation hole is kept) and matches whole identifiers: <c>IsProved</c> is not <c>IsProvedHere</c>.
 /// </summary>
 public sealed class TrustClassifierTests
 {
@@ -49,6 +49,8 @@ public sealed class TrustClassifierTests
     /// SHRINK-ONLY, by decision of the repository owner (tracker #378): this list lives in the test project, not in <c>build/quality/</c>.
     /// A pull request may only remove entries or lower a number, because each migration slice of #363 moves callers to
     /// <c>TrustClassifier.Classify</c> and then lowers its entries. Never add an entry or raise a number to make a call pass: ask the classifier.
+    /// Nothing mechanical stops a PR from adding or raising an entry (it is plain test code), so a reviewer must read the diff of this table
+    /// and accept only deleted rows or lowered numbers.
     /// </summary>
     private static readonly (string File, string Predicate, int Count)[] Remaining =
     [
@@ -233,6 +235,7 @@ public sealed class TrustClassifierTests
         var problems = Problems(Table(), Table(("a/B.cs", "IsProvedHere", 1)));
         var message = Assert.Single(problems);
         Assert.Contains("IsProvedHere", message, StringComparison.Ordinal);
+        Assert.Contains("is not one of the old trust predicates", message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -297,6 +300,40 @@ public sealed class TrustClassifierTests
         Assert.Equal(2, inside["BclTrust.IsListed"]);
     }
 
+    [Fact]
+    public void The_scan_opens_a_hole_of_a_multi_dollar_raw_string_only_on_that_many_braces()
+    {
+        var counts = Count("""""var s = $$"""{IsFramework} {{IsProved(x)}}""";""""");
+        Assert.Equal(["IsProved"], counts.Keys.ToArray());
+    }
+
+    [Fact]
+    public void An_apostrophe_on_a_preprocessor_line_hides_nothing_after_it()
+    {
+        var counts = Count("#region it's here\nvar a = IsProved(x);\n  #endregion\nvar q = 'c';");
+        Assert.Equal(1, counts["IsProved"]);
+    }
+
+    [Fact]
+    public void A_char_literal_ends_at_the_end_of_its_line()
+    {
+        var counts = Count("var a = '\nvar b = IsProved(x);");
+        Assert.Equal(1, counts["IsProved"]);
+    }
+
+    [Fact]
+    public void A_digit_continues_an_identifier()
+    {
+        Assert.Empty(Count("var a = IsProved2(x) | IsFramework9;"));
+    }
+
+    [Fact]
+    public void A_raw_string_with_embedded_quotes_hides_its_text()
+    {
+        var counts = Count("var a = \"\"\"x \"\"IsProved\"\" y\"\"\"; var b = IsFramework(t);");
+        Assert.Equal(["IsFramework"], counts.Keys.ToArray());
+    }
+
     private static Dictionary<string, int> Count(string source, string fileName = "Sample.cs") => CountPredicates(source, fileName);
 
     private static Counts Table(params (string File, string Predicate, int Count)[] rows)
@@ -359,16 +396,14 @@ public sealed class TrustClassifierTests
     {
         var root = SourceRoot();
         var result = new Counts();
-        var separator = Path.DirectorySeparatorChar;
         foreach (var path in Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories))
         {
-            if (path.Contains($"{separator}obj{separator}", StringComparison.Ordinal) ||
-                path.Contains($"{separator}bin{separator}", StringComparison.Ordinal))
+            var relative = Path.GetRelativePath(root, path).Replace('\\', '/');
+            if (("/" + relative).Contains("/obj/", StringComparison.Ordinal) || ("/" + relative).Contains("/bin/", StringComparison.Ordinal))
             {
                 continue;
             }
 
-            var relative = Path.GetRelativePath(root, path).Replace('\\', '/');
             if (ClassifierFiles.Contains(relative, StringComparer.Ordinal))
             {
                 continue;
@@ -494,6 +529,13 @@ public sealed class TrustClassifierTests
             return end < 0 ? s.Length : end + 2;
         }
 
+        if (c == '#' && StartsLine(s, i))
+        {
+            code.Append(' ');
+            var end = s.IndexOf('\n', i);
+            return end < 0 ? s.Length : end;
+        }
+
         if (c == '"')
         {
             return StringEnd(s, i, code);
@@ -509,18 +551,31 @@ public sealed class TrustClassifierTests
         return i + 1;
     }
 
+    /// <summary>Whether only blanks lie between the start of the line and <paramref name="at"/>, so a <c>#</c> there is a preprocessor directive.</summary>
+    private static bool StartsLine(string s, int at)
+    {
+        var j = at - 1;
+        while (j >= 0 && s[j] is ' ' or '\t')
+        {
+            j--;
+        }
+
+        return j < 0 || s[j] == '\n' || s[j] == '\r';
+    }
+
+    /// <summary>The index after the char literal that opens at <paramref name="open"/>. A char literal never spans lines, so a stray apostrophe stops at the end of its line.</summary>
     private static int CharEnd(string s, int open)
     {
         var i = open + 1;
-        while (i < s.Length && s[i] != '\'')
+        while (i < s.Length && s[i] != '\'' && s[i] != '\n')
         {
             i += s[i] == '\\' ? 2 : 1;
         }
 
-        return i + 1;
+        return i < s.Length && s[i] == '\'' ? i + 1 : Math.Min(i, s.Length);
     }
 
-    private readonly record struct StringKind(bool Verbatim, bool Interpolated, int Delimiter)
+    private readonly record struct StringKind(bool Verbatim, int Dollars, int Delimiter)
     {
         public bool Raw => Delimiter > 1;
     }
@@ -535,8 +590,8 @@ public sealed class TrustClassifierTests
         }
 
         var kind = new StringKind(
-            Verbatim: PrefixHas(code, '@'),
-            Interpolated: PrefixHas(code, '$'),
+            Verbatim: PrefixCount(code, '@') > 0,
+            Dollars: PrefixCount(code, '$'),
             Delimiter: quotes >= 3 ? quotes : 1);
         code.Append(' ');
         var i = open + kind.Delimiter;
@@ -548,17 +603,16 @@ public sealed class TrustClassifierTests
         return Math.Min(i + kind.Delimiter, s.Length);
     }
 
-    private static bool PrefixHas(StringBuilder code, char marker)
+    /// <summary>How many <paramref name="marker"/> characters sit in the run of <c>$</c> and <c>@</c> just before the opening quote.</summary>
+    private static int PrefixCount(StringBuilder code, char marker)
     {
-        for (var i = code.Length - 1; i >= 0 && i >= code.Length - 2 && code[i] is '@' or '$'; i--)
+        var count = 0;
+        for (var i = code.Length - 1; i >= 0 && code[i] is '@' or '$'; i--)
         {
-            if (code[i] == marker)
-            {
-                return true;
-            }
+            count += code[i] == marker ? 1 : 0;
         }
 
-        return false;
+        return count;
     }
 
     private static bool IsClose(string s, int i, StringKind kind)
@@ -574,7 +628,6 @@ public sealed class TrustClassifierTests
     private static int Advance(string s, int i, StringKind kind, StringBuilder code)
     {
         var c = s[i];
-        var next = i + 1 < s.Length ? s[i + 1] : '\0';
         if (c == '\\' && !kind.Verbatim && !kind.Raw)
         {
             return i + 2;
@@ -585,16 +638,36 @@ public sealed class TrustClassifierTests
             return i + 2;
         }
 
-        if (c == '{' && kind.Interpolated)
+        if (c == '{' && kind.Dollars > 0)
         {
-            return next == '{' ? i + 2 : Hole(s, i + 1, code);
+            return OpenHole(s, i, kind, code);
         }
 
         return i + 1;
     }
 
-    /// <summary>Copies the code of one interpolation hole that starts at <paramref name="from"/> and returns the index after its closing brace.</summary>
-    private static int Hole(string s, int from, StringBuilder code)
+    /// <summary>
+    /// The index after what the run of <c>{</c> at <paramref name="at"/> means. A string with n dollars opens a hole only on n braces
+    /// (the braces before the last n are text); a plain <c>$"</c> string treats <c>{{</c> as an escaped brace.
+    /// </summary>
+    private static int OpenHole(string s, int at, StringKind kind, StringBuilder code)
+    {
+        var run = 0;
+        while (at + run < s.Length && s[at + run] == '{')
+        {
+            run++;
+        }
+
+        if (!kind.Raw && kind.Dollars == 1)
+        {
+            return run >= 2 ? at + 2 : Hole(s, at + 1, code, 1);
+        }
+
+        return run < kind.Dollars ? at + run : Hole(s, at + run, code, kind.Dollars);
+    }
+
+    /// <summary>Copies the code of one interpolation hole that starts at <paramref name="from"/> and returns the index after its <paramref name="closers"/> closing braces.</summary>
+    private static int Hole(string s, int from, StringBuilder code, int closers)
     {
         code.Append(' ');
         var depth = 0;
@@ -614,7 +687,7 @@ public sealed class TrustClassifierTests
         }
 
         code.Append(' ');
-        return i + 1;
+        return Math.Min(i + closers, s.Length);
     }
 
     private static string SourceRoot()
