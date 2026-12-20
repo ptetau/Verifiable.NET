@@ -164,7 +164,7 @@ internal static class TrustClassifier
     /// <summary>What <paramref name="type"/> runs for the interface member <paramref name="target"/>, declared by it or inherited from a base class (as <c>ExecutedCalls.ImplementedMembers</c> asks the compiler).</summary>
     private static IMethodSymbol? ImplementationIn(INamedTypeSymbol type, IMethodSymbol target)
     {
-        if (!IsInterfaceMember(target) || type.TypeKind is not (TypeKind.Class or TypeKind.Struct))
+        if (!IsInterfaceMember(target) || type.TypeKind is not (TypeKind.Class or TypeKind.Struct or TypeKind.Interface))
         {
             return null;
         }

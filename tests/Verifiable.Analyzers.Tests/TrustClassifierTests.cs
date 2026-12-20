@@ -34,6 +34,8 @@ public class TrustClassifierTests
             public int Auto { get; }
             public int Mixed { [Unverifiable] get => 1; }
             public int Computed => 1;
+            [Unverifiable] public int OffAuto { get; }
+            public int OffAccessor { [Unverifiable] get; }
             public virtual int Virt() => 1;
         }
         [VerifiableCandidate] public class Cand { public int Plain() => 1; }
@@ -62,6 +64,11 @@ public class TrustClassifierTests
         [Verifiable] public class Declares : IProvedRun { public int Go() => 2; }
         [Verifiable] public interface IAllProved { int Go(); }
         [Verifiable] public class OnlyProved : IAllProved { public int Go() => 3; }
+        [Verifiable] public interface IDim { int Go() => 1; }
+        [Unverifiable] public interface IDim2 : IDim { int IDim.Go() => 2; }
+        [Verifiable] public interface IRunV { int Go(); }
+        [Verifiable] public class RunV1 : IRunV { public int Go() => 1; }
+        [Unverifiable] public class RunV2 : IRunV { public int Go() => 2; }
         public interface IRun { int Go(); }
         [Verifiable] public class RunA : IRun { public int Go() => 1; }
         [Unverifiable] public class RunB : IRun { public int Go() => 2; }
@@ -142,6 +149,10 @@ public class TrustClassifierTests
             "IsProved(property) and the generator's scope do not see the accessor's [Unverifiable]; the classifier resolves to the getter (as IsTrustedPropertyGetter does)"),
         new("[Unverifiable] getter itself", c => ((IPropertySymbol)Member(c, "N.Proved", "Mixed")).GetMethod!, TrustClass.Unproved, "FFFF"),
         new("auto-property of a [Verifiable] type", c => Member(c, "N.Proved", "Auto"), TrustClass.ProvedHere, "TTTT"),
+        new("[Unverifiable] auto-property of a [Verifiable] type", c => Member(c, "N.Proved", "OffAuto"), TrustClass.ProvedHere, "FTTF",
+            "a getter the compiler wrote runs no code, so the attribute on the property changes nothing for IsTrustedPropertyGetter and IsCheckedHere"),
+        new("[Unverifiable] accessor of an auto-property", c => Member(c, "N.Proved", "OffAccessor"), TrustClass.Unproved, "TTTT",
+            "an accessor's own [Unverifiable] is not seen by IsProved(property), and a getter the compiler wrote passes IsTrustedPropertyGetter and IsCheckedHere whatever it carries; the classifier honours the attribute"),
         new("auto-property of an unmarked type", c => Member(c, "N.Bare", "Auto"), TrustClass.ProvedHere, "FTTF",
             "a getter the compiler wrote runs no code: IsTrustedPropertyGetter and IsCheckedHere accept it out of scope; IsProved and the generator's scope do not"),
         new("getter of an unmarked type's auto-property", c => ((IPropertySymbol)Member(c, "N.Bare", "Auto")).GetMethod!, TrustClass.ProvedHere, "FFTF",
@@ -261,12 +272,24 @@ public class TrustClassifierTests
         var compilation = Shared.Value.Checked;
         var context = Context(compilation);
         var virt = (IMethodSymbol)Member(compilation, "N.Proved", "Virt");
-        var go = (IMethodSymbol)Member(compilation, "N.IRun", "Go");
+        var go = (IMethodSymbol)Member(compilation, "N.IRunV", "Go");
+        Assert.Equal(TrustClass.ProvedHere, TrustClassifier.Classify(go, context));
         Assert.Equal(TrustClass.ProvedHere, TrustClassifier.ClassifyDispatch(virt, exactReceiver: true, context));
         Assert.Equal(TrustClass.Unproved, TrustClassifier.ClassifyDispatch(virt, exactReceiver: false, context));
         Assert.Equal(TrustClass.Unproved, TrustClassifier.ClassifyDispatch(go, exactReceiver: false, context));
         Assert.Equal(TrustClass.ProvedHere, TrustClassifier.ClassifyDispatch(
             (IMethodSymbol)Member(compilation, "N.Proved", "Plain"), exactReceiver: false, context));
+    }
+
+    /// <summary>A proved default interface method that a derived interface overrides in unproved code.</summary>
+    [Fact]
+    public void ADefaultInterfaceMethod_IsAsWeakAsAnOverrideInADerivedInterface()
+    {
+        var compilation = Shared.Value.Checked;
+        var context = Context(compilation);
+        var go = (IMethodSymbol)Member(compilation, "N.IDim", "Go");
+        Assert.Equal(TrustClass.ProvedHere, TrustClassifier.ClassifyDispatch(go, exactReceiver: true, context));
+        Assert.Equal(TrustClass.Unproved, TrustClassifier.ClassifyDispatch(go, exactReceiver: false, context));
     }
 
     /// <summary>A proved interface member, one unproved implementation: <c>Inherits</c> runs <c>Base.Go</c>, which it does not declare.</summary>
