@@ -170,16 +170,27 @@ internal static class VerifiableSymbolHelpers
         return foundType is not null;
     }
 
+    // Same cap as the type-argument walks in the SMT lowering (#319). A type is a finite tree, so this is only a guard
+    // against a hostile or generated type: past it the walk refuses (#327), it never answers "holds no token".
+    private const int MaxTypeWalkDepth = 64;
+
     private static ITypeSymbol? FindMustConsumeElement(ITypeSymbol? type, int depth)
     {
-        if (type is null || depth > 16)
+        if (type is null)
         {
             return null;
         }
 
+        // Before the cap check: a token past the cap is still a token (#327).
         if (IsMustConsumeType(type))
         {
             return type;
+        }
+
+        if (depth > MaxTypeWalkDepth)
+        {
+            // The walk cannot look further: a type with something left to look into may hold a token (#327).
+            return HasTypeLeftToWalk(type) ? type : null;
         }
 
         switch (type)
@@ -189,35 +200,55 @@ internal static class VerifiableSymbolHelpers
             case IPointerTypeSymbol pointer:
                 return FindMustConsumeElement(pointer.PointedAtType, depth + 1);
             case INamedTypeSymbol named when named.TypeKind != TypeKind.Delegate:
-                if (named.IsTupleType)
-                {
-                    foreach (var elem in named.TupleElements)
-                    {
-                        if (FindMustConsumeElement(elem.Type, depth + 1) is { } inTuple)
-                        {
-                            return inTuple;
-                        }
-                    }
-
-                    return null;
-                }
-
-                for (var cur = named; cur is not null; cur = cur.ContainingType)
-                {
-                    foreach (var arg in cur.TypeArguments)
-                    {
-                        if (FindMustConsumeElement(arg, depth + 1) is { } inArg)
-                        {
-                            return inArg;
-                        }
-                    }
-                }
-
-                return null;
+                return FindInNamedType(named, depth);
             default:
                 return null;
         }
     }
+
+    private static ITypeSymbol? FindInNamedType(INamedTypeSymbol named, int depth)
+    {
+        if (named.IsTupleType)
+        {
+            return named.TupleElements
+                .Select(elem => FindMustConsumeElement(elem.Type, depth + 1))
+                .FirstOrDefault(found => found is not null);
+        }
+
+        for (var cur = named; cur is not null; cur = cur.ContainingType)
+        {
+            foreach (var arg in cur.TypeArguments)
+            {
+                if (FindMustConsumeElement(arg, depth + 1) is { } inArg)
+                {
+                    return inArg;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static bool HasTypeArgumentsInChain(INamedTypeSymbol named)
+    {
+        for (var cur = named; cur is not null; cur = cur.ContainingType)
+        {
+            if (cur.TypeArguments.Length > 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool HasTypeLeftToWalk(ITypeSymbol type) => type switch
+    {
+        IArrayTypeSymbol or IPointerTypeSymbol => true,
+        INamedTypeSymbol { TypeKind: not TypeKind.Delegate } named =>
+            named.IsTupleType || HasTypeArgumentsInChain(named),
+        _ => false,
+    };
 
     /// <summary>
     /// A <c>[Ghost]</c> lemma (#203): a static void method of a <c>[Verifiable]</c> type, proved where it is declared, whose
