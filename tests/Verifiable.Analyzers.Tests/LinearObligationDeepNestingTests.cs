@@ -68,4 +68,20 @@ public class LinearObligationDeepNestingTests
     [Fact]
     public async Task TokenFreeTypeBeyondTheDepthCap_IsRefusedBecauseTheWalkCannotLookFurther() =>
         Assert.True(await RefusedAsync(70, "int"));
+
+    // The cap is 64: the type at depth 65 is the first one the walk cannot look into.
+    [Theory]
+    [InlineData(63)]
+    [InlineData(64)]
+    [InlineData(65)]
+    [InlineData(66)]
+    public async Task TokenAtTheDepthCapBoundary_IsAlwaysRefused(int depth) =>
+        Assert.True(await RefusedAsync(depth, "PendingCommit"));
+
+    [Theory]
+    [InlineData(64, false)]
+    [InlineData(65, false)]
+    [InlineData(66, true)]
+    public async Task TokenFreeTypeAtTheDepthCapBoundary_IsRefusedFromDepth66(int depth, bool refused) =>
+        Assert.Equal(refused, await RefusedAsync(depth, "int"));
 }

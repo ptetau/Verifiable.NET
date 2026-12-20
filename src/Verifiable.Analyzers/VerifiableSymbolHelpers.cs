@@ -181,15 +181,16 @@ internal static class VerifiableSymbolHelpers
             return null;
         }
 
+        // Before the cap check: a token past the cap is still a token (#327).
+        if (IsMustConsumeType(type))
+        {
+            return type;
+        }
+
         if (depth > MaxTypeWalkDepth)
         {
             // The walk cannot look further: a type with something left to look into may hold a token (#327).
             return HasTypeLeftToWalk(type) ? type : null;
-        }
-
-        if (IsMustConsumeType(type))
-        {
-            return type;
         }
 
         switch (type)
@@ -228,11 +229,24 @@ internal static class VerifiableSymbolHelpers
         return null;
     }
 
+    private static bool HasTypeArgumentsInChain(INamedTypeSymbol named)
+    {
+        for (var cur = named; cur is not null; cur = cur.ContainingType)
+        {
+            if (cur.TypeArguments.Length > 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static bool HasTypeLeftToWalk(ITypeSymbol type) => type switch
     {
         IArrayTypeSymbol or IPointerTypeSymbol => true,
         INamedTypeSymbol { TypeKind: not TypeKind.Delegate } named =>
-            named.IsTupleType || named.TypeArguments.Length > 0 || named.ContainingType is not null,
+            named.IsTupleType || HasTypeArgumentsInChain(named),
         _ => false,
     };
 
