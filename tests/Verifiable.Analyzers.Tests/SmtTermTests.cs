@@ -258,8 +258,11 @@ public class SmtTermTests
     [Fact]
     public void Terms_are_equal_by_sort_and_text_and_do_not_change()
     {
-        Assert.Equal(Terms.Add(I, J), Terms.Add(I, J));
-        Assert.Equal(Terms.Add(I, J).GetHashCode(), Terms.Add(I, J).GetHashCode());
+        var first = Terms.Add(I, J);
+        var second = Terms.Add(I, J);
+        Assert.NotSame(first, second);
+        Assert.Equal(first, second);
+        Assert.Equal(first.GetHashCode(), second.GetHashCode());
         Assert.NotEqual(Terms.Add(I, J), Terms.Add(J, I));
         Assert.NotEqual(Terms.Var("v", SmtSort.Int), Terms.Var("v", SmtSort.Real));
         Assert.Equal(SmtTerm.Raw("(+ i j)", SmtSort.Int), Terms.Add(I, J));
