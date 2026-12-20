@@ -70,7 +70,7 @@ internal static class SmtPrinter
     private static string PrintApplication(SmtTerm term)
     {
         var sb = new StringBuilder("(");
-        if (term.Indices.Length == 0)
+        if (term.Indices.Count == 0)
         {
             sb.Append(term.Head);
         }

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Numerics;
 using Verifiable.Analyzers.Smt;
 using Xunit;
+using Terms = Verifiable.Analyzers.Smt.SmtTerm.Terms;
 
 namespace Verifiable.Analyzers.Tests;
 
@@ -273,5 +274,101 @@ public class SmtTermTests
         var conjunction = Terms.And(operands);
         operands[0] = Terms.Not(B);
         Assert.Equal("(and b b)", conjunction.ToString());
+    }
+
+    [Fact]
+    public void The_getters_of_a_term_give_no_way_to_change_it()
+    {
+        var sum = Terms.Add(I, I);
+        Assert.Null(sum.Args as SmtTerm[]);
+        Assert.Throws<NotSupportedException>(() => ((IList<SmtTerm>)sum.Args)[1] = B);
+        Assert.Equal("(+ i i)", sum.ToString());
+        Assert.Equal(SmtSort.Int, sum.Sort);
+
+        var narrow = Terms.Narrow(Z, 8);
+        Assert.Null(narrow.Indices as int[]);
+        Assert.Throws<NotSupportedException>(() => ((IList<int>)narrow.Indices)[0] = 99);
+        Assert.Equal("((_ extract 7 0) z)", narrow.ToString());
+    }
+
+    [Fact]
+    public void A_term_can_only_be_made_by_the_factories_and_Raw()
+    {
+        var open = typeof(SmtTerm).GetConstructors(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)
+            .Where(c => !c.IsPrivate)
+            .ToArray();
+        Assert.Empty(open);
+    }
+
+    [Theory]
+    [InlineData("x")]
+    [InlineData("__ver_x")]
+    [InlineData("ver-char-upper")]
+    [InlineData("v_value")]
+    [InlineData("a.b")]
+    [InlineData("x!1")]
+    [InlineData("$00e9")]
+    [InlineData("Seq_12")]
+    [InlineData("|a b|")]
+    public void Names_that_are_SMT_LIB_symbols_are_accepted(string name)
+    {
+        Assert.Equal(name, Terms.Var(name, SmtSort.Int).ToString());
+        Assert.Equal(name, SmtSort.Datatype(name).ToString());
+    }
+
+    [Theory]
+    [InlineData("(assert false)")]
+    [InlineData("a b)")]
+    [InlineData("")]
+    [InlineData("1x")]
+    [InlineData("a;b")]
+    [InlineData("a\"b")]
+    [InlineData("|a|b|")]
+    [InlineData("|a\\b|")]
+    [InlineData("|unterminated")]
+    [InlineData("a\nb")]
+    public void Names_that_are_not_SMT_LIB_symbols_are_refused(string name)
+    {
+        Assert.Throws<ContractLoweringException>(() => Terms.Var(name, SmtSort.Bool));
+        Assert.Throws<ContractLoweringException>(() => SmtSort.Datatype(name));
+    }
+
+    public static IEnumerable<object[]> NullCases() =>
+        NullCaseList.Select((c, index) => new object[] { index, c.Name });
+
+    private static readonly (string Name, Func<object> Build)[] NullCaseList =
+    {
+        ("Raw sort", () => SmtTerm.Raw("x", null!)),
+        ("Raw text", () => SmtTerm.Raw(null!, SmtSort.Int)),
+        ("Var name", () => Terms.Var(null!, SmtSort.Int)),
+        ("Var sort", () => Terms.Var("v", null!)),
+        ("Seq", () => SmtSort.Seq(null!)),
+        ("Array key", () => SmtSort.Array(null!, SmtSort.Int)),
+        ("Array value", () => SmtSort.Array(SmtSort.Int, null!)),
+        ("Datatype", () => SmtSort.Datatype(null!)),
+        ("StringLit", () => Terms.StringLit(null!)),
+        ("And element", () => Terms.And(B, null!)),
+        ("And array", () => Terms.And((SmtTerm[])null!)),
+        ("And sequence", () => Terms.Or((IEnumerable<SmtTerm>)null!)),
+        ("Eq", () => Terms.Eq(I, null!)),
+        ("Eq first", () => Terms.Eq(null!, I)),
+        ("Ite", () => Terms.Ite(B, I, null!)),
+        ("Add", () => Terms.Add(null!, I)),
+        ("Neg", () => Terms.Neg(null!)),
+        ("BvAdd", () => Terms.BvAdd(X, null!)),
+        ("Widen", () => Terms.Widen(null!, 64, signed: true)),
+        ("ToFloat term", () => Terms.ToFloat(null!, F64)),
+        ("ToFloat sort", () => Terms.ToFloat(X, null!)),
+        ("FloatLit sort", () => Terms.FloatLit(1.0, null!)),
+        ("FpAdd", () => Terms.FpAdd(D, null!)),
+        ("StrLen", () => Terms.StrLen(null!)),
+    };
+
+    [Theory]
+    [MemberData(nameof(NullCases))]
+    public void A_null_argument_throws_ContractLoweringException(int index, string name)
+    {
+        Assert.NotNull(name);
+        Assert.Throws<ContractLoweringException>(NullCaseList[index].Build);
     }
 }

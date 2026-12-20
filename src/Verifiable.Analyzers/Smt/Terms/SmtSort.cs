@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 
 namespace Verifiable.Analyzers.Smt;
 
@@ -42,12 +43,35 @@ internal sealed class SmtSort : IEquatable<SmtSort>
     public static SmtSort Float(int exponent, int significand) =>
         exponent > 1 && significand > 1 ? new SmtSort(SmtSortKind.Float, exponent, significand) : throw new ContractLoweringException(FormattableString.Invariant($"A float needs exponent and significand widths above 1, not {exponent} and {significand}."));
 
-    public static SmtSort Seq(SmtSort element) => new(SmtSortKind.Seq, element: element);
+    public static SmtSort Seq(SmtSort element) => new(SmtSortKind.Seq, element: SmtTerm.Terms.NotNull(element, nameof(element)));
 
-    public static SmtSort Array(SmtSort key, SmtSort value) => new(SmtSortKind.Array, element: key, value: value);
+    public static SmtSort Array(SmtSort key, SmtSort value) =>
+        new(SmtSortKind.Array, element: SmtTerm.Terms.NotNull(key, nameof(key)), value: SmtTerm.Terms.NotNull(value, nameof(value)));
 
     public static SmtSort Datatype(string name) =>
-        name.Length > 0 ? new SmtSort(SmtSortKind.Datatype, name: name) : throw new ContractLoweringException("A datatype sort needs a name.");
+        IsSymbol(SmtTerm.Terms.NotNull(name, nameof(name))) ? new SmtSort(SmtSortKind.Datatype, name: name) : throw new ContractLoweringException($"'{name}' is not an SMT-LIB symbol.");
+
+    /// <summary>
+    /// Whether <paramref name="name"/> is an SMT-LIB symbol: a simple symbol (letters, digits and <c>~!@$%^&amp;*_-+=&lt;&gt;.?/</c>, not
+    /// starting with a digit), or <c>|quoted|</c> text with no <c>|</c> or backslash inside.
+    /// </summary>
+    internal static bool IsSymbol(string name)
+    {
+        if (name.Length == 0)
+        {
+            return false;
+        }
+
+        if (name[0] == '|')
+        {
+            return name.Length >= 2 && name[name.Length - 1] == '|' && name.IndexOf('|', 1) == name.Length - 1 && name.IndexOf('\\') < 0;
+        }
+
+        return !char.IsDigit(name[0]) && name.All(IsSimpleSymbolChar);
+    }
+
+    private static bool IsSimpleSymbolChar(char ch) =>
+        char.IsLetterOrDigit(ch) && ch < 128 || "~!@$%^&*_-+=<>.?/".IndexOf(ch) >= 0;
 
     public bool Equals(SmtSort? other) =>
         other is not null && Kind == other.Kind && Width == other.Width && Significand == other.Significand && string.Equals(Name, other.Name, StringComparison.Ordinal)
