@@ -1183,7 +1183,24 @@ internal sealed partial class CfgSsaLowerer
                     // Math.Clamp throws ArgumentException when min > max (a NaN bound does not throw).
                     EmitSafetyObligation("Precondition", "Math.Clamp requires min <= max", loc, gamma, $"(not (fp.gt {lo} {hi}))");
                 }
-                term = $"(ite (fp.lt {x} {lo}) {lo} (ite (fp.gt {x} {hi}) {hi} {x}))";
+                var mathClamp = $"(ite (fp.lt {x} {lo}) {lo} (ite (fp.gt {x} {hi}) {hi} {x}))";
+                if (!SymbolEqualityComparer.Default.Equals(method.ContainingType, method.Parameters[0].Type))
+                {
+                    term = mathClamp; // Math.Clamp: a NaN bound is skipped, and -0.0 equals +0.0, on every runtime
+                    break;
+                }
+                // double.Clamp and float.Clamp are Math.Clamp on .NET 8 and 9, but on .NET 10 and later they are
+                // Min(Max(x, lo), hi) with IEEE 754:2019 minimum and maximum: a NaN anywhere gives NaN, and -0.0 is below
+                // +0.0 (#381). The runtime is not known to the proof, so the result is one of the two.
+                if (_inQuantifierDepth > 0)
+                {
+                    throw new ContractLoweringException(
+                        $"'{inv.Syntax}' returns a different result on .NET 8/9 and .NET 10 and later when a bound is NaN or a zero, and cannot be used inside a quantifier; use Math.Clamp.");
+                }
+                var propagating = SmtFloat.Min(SmtFloat.Max(x, lo), hi);
+                var clamped = BindSsaValue("genericClamp", new SmtTypedTerm(SmtFloat.PositiveZero(sort), returnType), isFreshFreeSymbol: true).Term;
+                AddAssertion($"(or (= {clamped} {mathClamp}) (= {clamped} {propagating}))", "GenericClampFact", clamped, Location.None);
+                term = clamped;
                 break;
             }
             case "Sign" when args.Count == 1:

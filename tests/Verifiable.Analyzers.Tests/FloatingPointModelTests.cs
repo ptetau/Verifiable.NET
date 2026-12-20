@@ -167,6 +167,85 @@ public class FloatingPointModelTests
             """);
     }
 
+    // #381: double.Clamp and float.Clamp are not Math.Clamp. .NET 8 and 9 run Math.Clamp's code; .NET 10 and later return NaN
+    // when a bound is NaN and order -0.0 below +0.0. The model must hold for every runtime, so it states only what is true
+    // of both.
+    [Fact]
+    public async Task GenericClamp_NaNBound_IsNotProvedNeverNaN()
+    {
+        await AssertRefutedAsync("""
+            public static bool M() { Spec.Ensures<bool>(r => !r, "the clamp is never NaN"); return double.IsNaN(double.Clamp(double.MinValue, 4503599627370496.5, double.NaN)); }
+            """, "the clamp is never NaN");
+        await AssertRefutedAsync("""
+            public static bool M(double x) { Spec.Requires(!double.IsNaN(x), "p"); Spec.Ensures<bool>(r => !r, "any x is clamped"); return double.IsNaN(double.Clamp(x, 1.0, double.NaN)); }
+            """, "any x is clamped");
+        await AssertRefutedAsync("""
+            public static bool M() { Spec.Ensures<bool>(r => !r, "the clamp is never NaN"); return float.IsNaN(float.Clamp(float.MaxValue, float.Epsilon, float.NaN)); }
+            """, "the clamp is never NaN");
+        await AssertRefutedAsync("""
+            public static bool M(float x) { Spec.Requires(!float.IsNaN(x), "p"); Spec.Ensures<bool>(r => !r, "a NaN low bound"); return float.IsNaN(float.Clamp(x, float.NaN, float.NegativeInfinity)); }
+            """, "a NaN low bound");
+    }
+
+    [Fact]
+    public async Task GenericClamp_SignedZero_IsNotProvedEitherWay()
+    {
+        // .NET 8 and 9 return -0.0 here, .NET 10 and later +0.0.
+        await AssertRefutedAsync("""
+            public static bool M() { Spec.Ensures<bool>(r => r, "positive zero"); return !double.IsNegative(double.Clamp(-0.0, 0.0, 0.0)); }
+            """, "positive zero");
+        await AssertRefutedAsync("""
+            public static bool M() { Spec.Ensures<bool>(r => r, "negative zero"); return double.IsNegative(double.Clamp(-0.0, 0.0, 0.0)); }
+            """, "negative zero");
+    }
+
+    [Fact]
+    public async Task GenericClamp_FactsTrueOnEveryRuntime_StayProved()
+    {
+        await AssertProvedAsync("""
+            public static double D(double x) { Spec.Requires(!double.IsNaN(x), "p"); Spec.Ensures<double>(r => r >= 0.0 && r <= 1.0, "bounded"); return double.Clamp(x, 0.0, 1.0); }
+            public static float Fl(float x) { Spec.Requires(!float.IsNaN(x), "p"); Spec.Ensures<float>(r => r >= 0f && r <= 1f, "bounded"); return float.Clamp(x, 0f, 1f); }
+            public static double Inside() { Spec.Ensures<double>(r => r == 3.0, "inside"); return double.Clamp(3.0, 1.0, 5.0); }
+            public static double Zero() { Spec.Ensures<double>(r => r == 0.0, "zero is zero"); return double.Clamp(-0.0, 0.0, 0.0); }
+            public static bool Math_() { Spec.Ensures<bool>(r => !r, "Math.Clamp skips a NaN bound"); return double.IsNaN(Math.Clamp(5.0, 1.0, double.NaN)); }
+            public static bool MathF_() { Spec.Ensures<bool>(r => !r, "Math.Clamp skips a NaN bound"); return float.IsNaN(Math.Clamp(5f, float.NaN, 9f)); }
+            """);
+        await AssertRefutedAsync("""
+            public static double M() { Spec.Ensures<double>(r => r == 1.0, "inverted"); return double.Clamp(3.0, 1.0, 0.5); }
+            """, "requires min <= max");
+    }
+
+    [Fact]
+    public void GenericClamp_OnThisRuntime_IsOneOfTheTwoModelledResults()
+    {
+        double[] values = [double.NaN, double.NegativeInfinity, -1.0, -0.0, 0.0, 2.5, double.PositiveInfinity];
+        foreach (var x in values)
+            foreach (var lo in values)
+            {
+                foreach (var hi in values)
+                {
+                    if (lo > hi)
+                        continue; // both throw ArgumentException (checked by the manifest's throws entry)
+                    var mathClamp = Math.Clamp(x, lo, hi);
+                    var propagating = Math.Min(Math.Max(x, lo), hi); // IEEE minimum and maximum: NaN wins, -0.0 below +0.0
+                    var actual = double.Clamp(x, lo, hi);
+                    Assert.True(
+                        System.BitConverter.DoubleToInt64Bits(actual) == System.BitConverter.DoubleToInt64Bits(mathClamp) ||
+                        System.BitConverter.DoubleToInt64Bits(actual) == System.BitConverter.DoubleToInt64Bits(propagating) ||
+                        (double.IsNaN(actual) && (double.IsNaN(mathClamp) || double.IsNaN(propagating))),
+                        $"double.Clamp({x}, {lo}, {hi}) = {actual}; Math.Clamp = {mathClamp}; propagating = {propagating}");
+                    var f = float.Clamp((float)x, (float)lo, (float)hi);
+                    var fMath = Math.Clamp((float)x, (float)lo, (float)hi);
+                    var fProp = MathF.Min(MathF.Max((float)x, (float)lo), (float)hi);
+                    Assert.True(
+                        System.BitConverter.SingleToInt32Bits(f) == System.BitConverter.SingleToInt32Bits(fMath) ||
+                        System.BitConverter.SingleToInt32Bits(f) == System.BitConverter.SingleToInt32Bits(fProp) ||
+                        (float.IsNaN(f) && (float.IsNaN(fMath) || float.IsNaN(fProp))),
+                        $"float.Clamp({x}, {lo}, {hi}) = {f}; Math.Clamp = {fMath}; propagating = {fProp}");
+                }
+            }
+    }
+
     [Fact]
     public async Task Conversions_RoundTruncateAndCheck()
     {
