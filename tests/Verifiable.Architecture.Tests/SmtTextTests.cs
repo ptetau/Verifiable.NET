@@ -21,10 +21,13 @@ namespace Verifiable.Architecture.Tests;
 /// Comments, preprocessor lines, and the text of strings that are not interpolated are not read as code. Reading goes through <see cref="CodeScanner"/>, which the
 /// trust ratchet of #363 also uses.
 /// <para>
+/// A false positive is a prose diagnostic such as <c>$"Z3 returned unknown (reason: {x})."</c> (about 45 of the counted sites today): a new message must not put a word and a blank after a <c>(</c>, so write a comma or a dash.
+/// The receiver rule is "the name ends in <c>term</c>, case-insensitive", so <c>determ.Contains(x)</c> counts too.
+/// Plain (not interpolated) S-expression literals such as <c>"(_ BitVec 32)"</c> (about 232 today) are not guarded at all: the final slice S-R must close that gap.
 /// What is NOT detected: SMT text made by <c>+</c> concatenation, <c>string.Format</c>, <c>string.Join</c>, <c>StringBuilder</c> or a plain (not interpolated) literal;
-/// an interpolated literal with no <c>(</c> that is part of a later join; a text read whose receiver is not named <c>*Term</c> and whose argument is not a literal with
+/// an interpolated literal with no <c>(</c> that is part of a later join; a head directly followed by a hole (<c>$"(not{a})"</c>); a <c>(</c> directly followed by a newline in a verbatim string; an escaped tab after the head (<c>"\\t"</c> is not a blank); a text read whose receiver is not named <c>*Term</c> and whose argument is not a literal with
 /// <c>(</c>, <c>)</c> or <c>#</c> (for example <c>result.Contains("str.len")</c> on a variable called <c>result</c>, or <c>x.Contains(d.Term)</c>); a <c>==</c> or <c>switch</c> on term text
-/// (<c>value.Term == "str-null"</c>); and anything outside <c>Smt/</c>. The two kinds cannot tell a term from another string by type (this is a text scan, not a compiler pass), so
+/// (<c>value.Term == "str-null"</c>); receivers that are not a plain name (<c>terms[0].Contains(..)</c>, <c>GetTerm(x).Contains(..)</c>) and calls that take the text as an argument (<c>Regex.IsMatch(t.Term, ..)</c>); and anything outside <c>Smt/</c>. The two kinds cannot tell a term from another string by type (this is a text scan, not a compiler pass), so
 /// a prose message such as <c>$"(see {x} below)"</c> or a <c>path.StartsWith("(")</c> counts as well: they are in the table like the rest, and a count in the table is not a claim that every site is SMT.
 /// </para>
 /// The table is a count for each file and kind, exact in both directions: a new site, a higher count, a lower count that was not written down, and an entry that no longer matches all fail.
@@ -162,6 +165,15 @@ public sealed class SmtTextTests
         Assert.Contains(Interpolated, message, StringComparison.Ordinal);
         Assert.Contains("SmtTerm.Terms", message, StringComparison.Ordinal);
         Assert.Contains("SmtPrinter", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_failure_message_tells_how_to_get_out_of_a_false_positive_on_a_diagnostic_message()
+    {
+        var message = Assert.Single(Problems(Table(("a/B.cs", Interpolated, 2)), Table(("a/B.cs", Interpolated, 1))));
+        Assert.Contains("not SMT", message, StringComparison.Ordinal);
+        Assert.Contains("reword it", message, StringComparison.Ordinal);
+        Assert.Contains("comma or a dash", message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -397,6 +409,7 @@ public sealed class SmtTextTests
     private const string Instead =
         "Build the text with SmtTerm.Terms and print it with SmtPrinter (src/Verifiable.Analyzers/Smt/Terms/), " +
         "and decide on the term's structure, not on its text. " +
+        "If the string is a diagnostic message and not SMT, reword it so that no '(' is followed by a word and a blank (use a comma or a dash). " +
         "Do not add to the Remaining table in SmtTextTests: it can only shrink.";
 
     private static IEnumerable<string> StaleEntry(string file, string kind, int allowance, int count)
