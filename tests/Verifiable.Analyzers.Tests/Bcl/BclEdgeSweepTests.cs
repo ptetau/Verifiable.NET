@@ -1,0 +1,105 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using Verifiable.Analyzers.Bcl;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace Verifiable.Analyzers.Tests.Bcl;
+
+/// <summary>
+/// Issue #335: the deterministic edge sweep of the modelled manifest entries (see <see cref="BclEdgeSweep"/>). The plans are checked by
+/// <see cref="BclManifestTests.EveryModelledEntry_HasAnEdgeSweep"/>; this class runs them against the CLR and shows the comparison is real.
+/// Set <c>VERIFIABLE_BCL_SWEEP_ONLY</c> to a part of a documentation ID to run only the entries that contain it (for work on one family).
+/// </summary>
+public class BclEdgeSweepTests(ITestOutputHelper output)
+{
+    private const string GetOffset = "M:System.Index.GetOffset(System.Int32)";
+
+    private static IEnumerable<BclEdgeSweep.Plan> Selected()
+    {
+        var only = Environment.GetEnvironmentVariable("VERIFIABLE_BCL_SWEEP_ONLY") ?? "";
+        return BclEdgeSweep.Plans().Values.Where(p => p.Entry.DocId.Contains(only, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Plans_AreDeterministic_AndCoverEveryValueOfEveryParameter()
+    {
+        var plans = BclEdgeSweep.Plans();
+        Assert.NotEmpty(plans);
+        Assert.All(plans.Values, p => Assert.True(p.CoversEveryValue(), p.Entry.DocId));
+        Assert.All(plans.Values, p => Assert.True(p.Cases.Count <= Math.Max(BclEdgeSweep.FullProductLimit, p.Domains.Sum(d => d.Count) * 2 + 2), p.Entry.DocId));
+
+        // The same entry planned again gives the same calls, in the same order: nothing is random.
+        foreach (var plan in plans.Values.Where((_, i) => i % 40 == 0))
+        {
+            var again = BclEdgeSweep.Build(plan.Entry, plan.Candidate, out _);
+            Assert.NotNull(again);
+            Assert.Equal(plan.Cases.Select(c => c.Inline), again.Cases.Select(c => c.Inline));
+        }
+    }
+
+    [Fact]
+    public void Sweep_AnalyzerAgreesWithClr_OnEveryModelledEntry()
+    {
+        var watch = Stopwatch.StartNew();
+        var plans = Selected().ToList();
+        var report = BclEdgeSweepRunner.Run(plans);
+        output.WriteLine($"{plans.Count} entries: {report} in {watch.Elapsed}; {report.Inexact.Count} entries where the model states less than the CLR returns");
+
+        var withoutCall = plans.Where(p => !report.ConclusivePerEntry.ContainsKey(p.Entry.DocId)).Select(p => p.Entry.DocId + "  " + report.FirstRefusal.GetValueOrDefault(p.Entry.DocId)).ToList();
+        var problems = report.Mismatches.Select(m => "MISMATCH " + m).Concat(withoutCall.Select(m => "NO CONCLUSIVE CALL " + m)).ToList();
+        Assert.True(problems.Count == 0, $"{report.Mismatches.Count} mismatches, {withoutCall.Count} entries with no call the analyzer decided:\n" + string.Join("\n", problems.Take(30)));
+    }
+
+    /// <summary>
+    /// #314: <c>(^1).GetOffset(int.MinValue)</c> is <c>int.MaxValue</c> on the CLR (the subtraction wraps), and the model once computed
+    /// <c>-2147483649</c> and proved a negative result. Random sampling reached that pair in about 0.05% of the programs. The sweep has it by
+    /// construction: both values are edges of their types and the pair is in the cross product.
+    /// </summary>
+    [Fact]
+    public void TheSweepOfGetOffset_HoldsTheCombinationOf314()
+    {
+        var plan = BclEdgeSweep.Plans()[GetOffset];
+        var wrapping = plan.Cases.Where(c => c.Args is ["^1", "int.MinValue"]).ToList();
+        Assert.Single(wrapping);
+        Assert.Contains(plan.Cases, c => c.Args is ["^2", "int.MinValue"]);
+        Assert.Contains(plan.Cases, c => c.Args is ["^1", "-2147483647"]);
+    }
+
+    /// <summary>
+    /// The comparison is not vacuous. For the call of #314 the CLR returns <c>int.MaxValue</c> and the analyzer agrees today (no mismatch).
+    /// The buggy model said the result was negative. Told that the CLR returned a negative number, the oracle reports the disagreement, which
+    /// is what it would have reported for the buggy model: a result the analyzer proves false (<c>r != clr</c> is proved) is a false proof.
+    /// </summary>
+    [Fact]
+    public void TheComparison_ReportsAFalseProof_ForTheCallOf314()
+    {
+        var plan = BclEdgeSweep.Plans()[GetOffset];
+        var only = plan with { Cases = plan.Cases.Where(c => c.Args is ["^1", "int.MinValue"]).ToList() };
+
+        var real = BclEdgeSweepRunner.Run([only]);
+        Assert.Empty(real.Mismatches);
+        Assert.Equal(1, real.ConclusivePerEntry[GetOffset]);
+
+        var negative = BclEdgeSweepRunner.Run([only], (_, outcome) => outcome with { Value = -1 });
+        var mismatch = Assert.Single(negative.Mismatches);
+        Assert.Contains("false proof", mismatch, StringComparison.Ordinal);
+        Assert.Contains("CLR returned -1", mismatch, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheComparison_ReportsAMissedThrow_AndAWrongValue_AcrossTheCallsOfOneEntry()
+    {
+        var plan = BclEdgeSweep.Plans()[GetOffset];
+
+        // Every call is told it threw: the analyzer refutes no obligation for most of them, which is a missed throw.
+        var threw = BclEdgeSweepRunner.Run([plan], (_, outcome) => new BclEdgeSweepRunner.Outcome(null, "ArgumentOutOfRangeException", outcome.ValueType));
+        Assert.Contains(threw.Mismatches, m => m.Contains("missed throw", StringComparison.Ordinal));
+
+        // Every call is told the CLR returned 12345: nearly every call disagrees (the few the analyzer refuses or cannot decide are not counted).
+        var wrong = BclEdgeSweepRunner.Run([plan], (_, outcome) => outcome with { Value = 12345 });
+        Assert.True(wrong.Mismatches.Count > plan.Cases.Count / 2, $"{wrong.Mismatches.Count} of {plan.Cases.Count}");
+    }
+}
