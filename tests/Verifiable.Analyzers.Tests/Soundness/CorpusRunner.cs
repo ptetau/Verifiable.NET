@@ -82,7 +82,7 @@ internal static class CorpusRunner
     internal static async Task<CorpusReport> RunAsync(CorpusProgram program, string analyzers, TimeSpan timeout, long memoryLimit)
     {
         var fatal = new List<string>();
-        var diagnostics = await Task.Run(() => AnalysisWorkerClient.Analyze(program.Source, analyzers, timeout, memoryLimit, fatal));
+        var diagnostics = await Task.Run(() => AnalysisWorkerClient.Analyze(program.Source, program.Libraries, analyzers, timeout, memoryLimit, fatal));
         if (fatal.Count > 0)
         {
             return new CorpusReport(diagnostics, fatal.Select(f => $"{program.RelativePath}: {f}").ToList(), false, [], [], []);
@@ -112,7 +112,7 @@ internal static class CorpusRunner
             return new CorpusReport(diagnostics, fatal, rejections.Count > 0, [], [], []);
         }
 
-        var runtime = RuntimeBuild.Create(program.Source, program.Witnesses, out var buildErrors);
+        var runtime = RuntimeBuild.Create(program.Source, program.Witnesses, program.Libraries, out var buildErrors);
         if (runtime is null)
         {
             fatal.AddRange(buildErrors);
@@ -152,9 +152,14 @@ internal static class CorpusRunner
 
     /// <inheritdoc cref="RunWithoutAnalyzer(string, string[])"/>
     /// <param name="rejectedMethods">Method keys to treat as rejected by the analyzer.</param>
-    internal static (List<string> Failures, List<string> Notes, List<RunOutcome> Witnesses) RunWithoutAnalyzer(string source, HashSet<string> rejectedMethods, params string[] witnesses)
+    internal static (List<string> Failures, List<string> Notes, List<RunOutcome> Witnesses) RunWithoutAnalyzer(string source, HashSet<string> rejectedMethods, params string[] witnesses) =>
+        RunWithoutAnalyzer(source, [], rejectedMethods, witnesses);
+
+    /// <inheritdoc cref="RunWithoutAnalyzer(string, HashSet{string}, string[])"/>
+    /// <param name="libraries">The <c>@library</c> assemblies the program references.</param>
+    internal static (List<string> Failures, List<string> Notes, List<RunOutcome> Witnesses) RunWithoutAnalyzer(string source, IReadOnlyList<CorpusLibrary> libraries, HashSet<string> rejectedMethods, params string[] witnesses)
     {
-        var runtime = RuntimeBuild.Create(source, witnesses, out var errors)
+        var runtime = RuntimeBuild.Create(source, witnesses, libraries, out var errors)
             ?? throw new System.InvalidOperationException(string.Join("\n", errors));
         try
         {
@@ -257,9 +262,12 @@ internal static class CorpusRunner
             _witnessTargets = witnessTargets;
         }
 
-        public static RuntimeBuild? Create(string source, IReadOnlyList<string> witnesses, out List<string> errors)
+        public static RuntimeBuild? Create(string source, IReadOnlyList<string> witnesses, IReadOnlyList<CorpusLibrary> libraries, out List<string> errors)
         {
             errors = new List<string>();
+            var libraryImages = CorpusLibraries.Images(libraries, errors);
+            if (libraryImages is null) return null;
+
             var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
             var original = CSharpSyntaxTree.ParseText(source, parseOptions, path: "TestInput.cs");
             var rewritten = new ContractRewriter().Visit(original.GetRoot());
@@ -271,7 +279,8 @@ internal static class CorpusRunner
                 // The runtime binder, so that a program using `dynamic` (which the analyzer refuses) can still run its witness.
                 AnalyzerTestHarness.CollectDefaultReferences([
                     MetadataReference.CreateFromFile(typeof(Microsoft.CSharp.RuntimeBinder.Binder).Assembly.Location),
-                    MetadataReference.CreateFromFile(typeof(System.Runtime.CompilerServices.CallSiteBinder).Assembly.Location)]),
+                    MetadataReference.CreateFromFile(typeof(System.Runtime.CompilerServices.CallSiteBinder).Assembly.Location),
+                    .. libraryImages.Select(l => MetadataReference.CreateFromImage(l.Image))]),
                 new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
 
             GeneratorDriver driver = CSharpGeneratorDriver.Create(
@@ -301,9 +310,7 @@ internal static class CorpusRunner
                         continue;
                     }
 
-                    if (!target.IsStatic || target.Parameters.Any(p => p.RefKind != RefKind.None) ||
-                        invocation.ArgumentList.Arguments.Count != target.Parameters.Length ||
-                        invocation.ArgumentList.Arguments.Any(a => a.NameColon is not null))
+                    if (!IsDirectStaticCall(target, invocation))
                     {
                         errors.Add($"@witness `{witnesses[i]}` must call a static method with every argument given in order, and no ref or out.");
                         continue;
@@ -330,11 +337,18 @@ internal static class CorpusRunner
             }
 
             var context = new AssemblyLoadContext("soundness", isCollectible: true);
+            CorpusLibraries.LoadInto(context, libraryImages);
             ms.Position = 0;
             var assembly = context.LoadFromStream(ms);
 
             return new RuntimeBuild(context, assembly, compilation, programTree, targets);
         }
+
+        /// <summary>A static method without ref or out, called with every argument in order and none by name.</summary>
+        private static bool IsDirectStaticCall(IMethodSymbol target, InvocationExpressionSyntax invocation) =>
+            target.IsStatic && target.Parameters.All(p => p.RefKind == RefKind.None) &&
+            invocation.ArgumentList.Arguments.Count == target.Parameters.Length &&
+            invocation.ArgumentList.Arguments.All(a => a.NameColon is null);
 
         public RunOutcome RunWitness(int index)
         {

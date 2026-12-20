@@ -28,7 +28,7 @@ internal static class AnalysisWorkerClient
     private static readonly StringBuilder StdErr = new();
     private static string[]? _references;
 
-    public static DiagInfo[] Analyze(string source, string analyzers, TimeSpan timeout, long memoryLimit, List<string> fatal)
+    public static DiagInfo[] Analyze(string source, IReadOnlyList<CorpusLibrary> libraries, string analyzers, TimeSpan timeout, long memoryLimit, List<string> fatal)
     {
         lock (Gate)
         {
@@ -41,7 +41,7 @@ internal static class AnalysisWorkerClient
             // and swaps memory, so a worker can allocate far past the limit while its resident size stays under it.
             if (_worker is { HasExited: false } && _workerHeapLimit != memoryLimit) Kill(_worker);
             var worker = _worker is { HasExited: false } ? _worker : Start(memoryLimit);
-            var request = JsonSerializer.Serialize(new WorkerRequest(source, analyzers, _references));
+            var request = JsonSerializer.Serialize(new WorkerRequest(source, analyzers, _references, [.. libraries]));
             try
             {
                 worker.StandardInput.WriteLine(request);

@@ -28,7 +28,7 @@ public sealed record DiagInfo(string Id, int Severity, bool IsSuppressed, string
 }
 
 /// <summary>The request line the corpus runner sends to the worker.</summary>
-public sealed record WorkerRequest(string Source, string Analyzers, string[] References);
+public sealed record WorkerRequest(string Source, string Analyzers, string[] References, CorpusLibrary[] Libraries);
 
 /// <summary>The reply line: the diagnostics, or the exception that stopped the analysis.</summary>
 public sealed record WorkerResponse(DiagInfo[] Diagnostics, string? Error);
@@ -55,7 +55,7 @@ internal static class CorpusWorker
                     ? CorpusRunner.Analyzers()
                     : [(DiagnosticAnalyzer)new MisbehavingAnalyzer(request.Analyzers)];
                 var diagnostics = AnalyzerTestHarness.AnalyzeReportingSuppressedAsync(
-                    request.Source, analyzers, CancellationToken.None, request.References).GetAwaiter().GetResult();
+                    request.Source, analyzers, CancellationToken.None, request.References, CorpusLibraries.References(request.Libraries)).GetAwaiter().GetResult();
                 response = new WorkerResponse(diagnostics.Select(DiagInfo.From).ToArray(), null);
             }
             catch (Exception ex)
