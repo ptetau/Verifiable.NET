@@ -100,10 +100,10 @@ internal sealed partial class CfgSsaLowerer
     /// <summary><c>Half</c>: a numeric type modelled (or refused) on its own path.</summary>
     private static bool IsHalf(ITypeSymbol type) => string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(type), "System.Half", StringComparison.Ordinal);
 
-    /// <summary>A call of an <c>Int128</c> or <c>UInt128</c> method the manifest does not list: refused, never taken as an unknown value.</summary>
+    /// <summary>A call of an <c>Int128</c> or <c>UInt128</c> method the manifest does not list (as a wide-integer member, or as total and opaque, like <c>UInt128.ToString()</c>, #356): refused, never taken as an unknown value.</summary>
     private static void ThrowIfUnlistedWideIntegerMember(ISymbol member, SyntaxNode syntax)
     {
-        if (WideIntegers.Is(member.ContainingType) && BclManifest.Find(member) is not { Model: BclModel.WideInteger })
+        if (WideIntegers.Is(member.ContainingType) && BclManifest.Find(member) is not { Model: BclModel.WideInteger or BclModel.Opaque })
         {
             throw new ContractLoweringException(
                 $"'{syntax}' uses '{member.ContainingType.Name}.{member.Name}', which the prover does not model; only the members the manual lists for Int128 and UInt128 are.");
