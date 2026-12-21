@@ -1022,6 +1022,15 @@ internal static class VerifiableSymbolHelpers
     private static readonly HashSet<string> TotalUnmodelledFrameworkMembers = new(StringComparer.Ordinal)
     {
         "M:System.Object.#ctor",
+        // The parameterless ToString() of the unsigned integer types (#356): it never reads the current culture, so no
+        // CultureInfo (a subclass whose NumberFormat throws or returns null included) can make it throw. The signed integers,
+        // the floating point types, decimal, Half and BigInteger do read it, and stay refused.
+        "M:System.Byte.ToString",
+        "M:System.UInt16.ToString",
+        "M:System.UInt32.ToString",
+        "M:System.UInt64.ToString",
+        "M:System.UIntPtr.ToString",
+        "M:System.UInt128.ToString",
     };
 
     /// <summary>

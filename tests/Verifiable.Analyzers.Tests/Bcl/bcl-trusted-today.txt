@@ -99,7 +99,7 @@ M:System.Byte.PopCount(System.Byte)	refused:VER006	refused	same	impure
 M:System.Byte.RotateLeft(System.Byte,System.Int32)	refused:VER006	refused	same	impure
 M:System.Byte.RotateRight(System.Byte,System.Int32)	refused:VER006	refused	same	impure
 M:System.Byte.Sign(System.Byte)	refused:VER006	refused	same	impure
-M:System.Byte.ToString	refused:VER006	refused	same	impure
+M:System.Byte.ToString	accepted	opaque	same	impure
 M:System.Byte.ToString(System.IFormatProvider)	refused:VER006	refused	same	impure
 M:System.Byte.ToString(System.String)	refused:VER006	refused	same	impure
 M:System.Byte.ToString(System.String,System.IFormatProvider)	refused:VER006	refused	same	impure
@@ -3317,7 +3317,7 @@ M:System.UInt128.PopCount(System.UInt128)	refused:VER006	refused	same	impure
 M:System.UInt128.RotateLeft(System.UInt128,System.Int32)	refused:VER006	refused	same	impure
 M:System.UInt128.RotateRight(System.UInt128,System.Int32)	refused:VER006	refused	same	impure
 M:System.UInt128.Sign(System.UInt128)	refused:VER006	refused	same	impure
-M:System.UInt128.ToString	refused:VER006	refused	same	impure
+M:System.UInt128.ToString	accepted	opaque	same	impure
 M:System.UInt128.ToString(System.IFormatProvider)	refused:VER006	refused	same	impure
 M:System.UInt128.ToString(System.String)	refused:VER006	refused	same	impure
 M:System.UInt128.ToString(System.String,System.IFormatProvider)	refused:VER006	refused	same	impure
@@ -3442,7 +3442,7 @@ M:System.UInt16.PopCount(System.UInt16)	refused:VER006	refused	same	impure
 M:System.UInt16.RotateLeft(System.UInt16,System.Int32)	refused:VER006	refused	same	impure
 M:System.UInt16.RotateRight(System.UInt16,System.Int32)	refused:VER006	refused	same	impure
 M:System.UInt16.Sign(System.UInt16)	refused:VER006	refused	same	impure
-M:System.UInt16.ToString	refused:VER006	refused	same	impure
+M:System.UInt16.ToString	accepted	opaque	same	impure
 M:System.UInt16.ToString(System.IFormatProvider)	refused:VER006	refused	same	impure
 M:System.UInt16.ToString(System.String)	refused:VER006	refused	same	impure
 M:System.UInt16.ToString(System.String,System.IFormatProvider)	refused:VER006	refused	same	impure
@@ -3490,7 +3490,7 @@ M:System.UInt32.PopCount(System.UInt32)	accepted	modelled	same	pure
 M:System.UInt32.RotateLeft(System.UInt32,System.Int32)	accepted	modelled	refused	pure
 M:System.UInt32.RotateRight(System.UInt32,System.Int32)	accepted	modelled	refused	pure
 M:System.UInt32.Sign(System.UInt32)	accepted	modelled	same	pure
-M:System.UInt32.ToString	refused:VER006	refused	same	impure
+M:System.UInt32.ToString	accepted	opaque	same	impure
 M:System.UInt32.ToString(System.IFormatProvider)	refused:VER006	refused	same	impure
 M:System.UInt32.ToString(System.String)	refused:VER006	refused	same	impure
 M:System.UInt32.ToString(System.String,System.IFormatProvider)	refused:VER006	refused	same	impure
@@ -3538,7 +3538,7 @@ M:System.UInt64.PopCount(System.UInt64)	accepted	modelled	same	pure
 M:System.UInt64.RotateLeft(System.UInt64,System.Int32)	accepted	modelled	same	pure
 M:System.UInt64.RotateRight(System.UInt64,System.Int32)	accepted	modelled	same	pure
 M:System.UInt64.Sign(System.UInt64)	accepted	modelled	same	pure
-M:System.UInt64.ToString	refused:VER006	refused	same	impure
+M:System.UInt64.ToString	accepted	opaque	same	impure
 M:System.UInt64.ToString(System.IFormatProvider)	refused:VER006	refused	same	impure
 M:System.UInt64.ToString(System.String)	refused:VER006	refused	same	impure
 M:System.UInt64.ToString(System.String,System.IFormatProvider)	refused:VER006	refused	same	impure
@@ -3591,7 +3591,7 @@ M:System.UIntPtr.RotateRight(System.UIntPtr,System.Int32)	accepted	modelled	refu
 M:System.UIntPtr.Sign(System.UIntPtr)	refused:VER006	refused	same	impure
 M:System.UIntPtr.Subtract(System.UIntPtr,System.Int32)	refused:VER006	refused	same	impure
 M:System.UIntPtr.ToPointer	unprobed	unprobed	same	-
-M:System.UIntPtr.ToString	refused:VER006	refused	same	impure
+M:System.UIntPtr.ToString	accepted	opaque	same	impure
 M:System.UIntPtr.ToString(System.IFormatProvider)	refused:VER006	refused	same	impure
 M:System.UIntPtr.ToString(System.String)	refused:VER006	refused	same	impure
 M:System.UIntPtr.ToString(System.String,System.IFormatProvider)	refused:VER006	refused	same	impure
