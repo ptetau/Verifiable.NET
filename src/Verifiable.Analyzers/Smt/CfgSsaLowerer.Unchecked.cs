@@ -39,13 +39,20 @@ internal sealed partial class CfgSsaLowerer
             throw new ContractLoweringException(reason);
         }
 
-        // A static member or a constructor runs the type's static constructor first; an instance member of a value in
-        // hand does not (the value was built, or is a default struct, whose type need not be initialized).
-        if (member.IsStatic || member.MethodKind == MethodKind.Constructor)
+        if (RunsStaticInitializationFirst(member))
         {
             RequireCheckedStaticInitialization(member.ContainingType);
         }
     }
+
+    /// <summary>
+    /// Whether a call of <paramref name="member"/> can run the static initialization of the type that declares it first: a
+    /// static member or a constructor does, and so does an instance member an interface implements (#410), since the object
+    /// it is called on never ran the interface's. An instance member of a class or struct does not (the value was built, or
+    /// is a default struct, whose type need not be initialized).
+    /// </summary>
+    private static bool RunsStaticInitializationFirst(IMethodSymbol member) =>
+        member.IsStatic || member.MethodKind == MethodKind.Constructor || member.ContainingType?.TypeKind == TypeKind.Interface;
 
     /// <summary>
     /// A call of a static member or a constructor from anywhere first runs the static initialization of its type: when
@@ -53,7 +60,7 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private void RequireCheckedStaticInitializationOnEntry()
     {
-        if ((_method.IsStatic || _method.MethodKind == MethodKind.Constructor) && _method.MethodKind != MethodKind.StaticConstructor)
+        if (RunsStaticInitializationFirst(_method) && _method.MethodKind != MethodKind.StaticConstructor)
         {
             RequireCheckedStaticInitialization(_method.ContainingType);
         }
@@ -219,7 +226,7 @@ internal sealed partial class CfgSsaLowerer
                 StaticInitializationGraph(operation) is not { } graph)
             {
                 return $"The static initialization of '{definition.ToDisplayString()}' (its static constructor and static field initializers) is not " +
-                       "[Verifiable] code and could not be checked here, so nothing may rely on it: it may throw. Make the type [Verifiable].";
+                       $"[Verifiable] code and could not be checked here, so nothing may rely on it: it may throw. Make {Verified(definition)} [Verifiable].";
             }
 
             var lowerer = new CfgSsaLowerer(_compilation, cctor, closedEnums: _closedEnums, nonDefaultImmutableArrays: _nonDefaultImmutableArrays)
@@ -230,7 +237,7 @@ internal sealed partial class CfgSsaLowerer
             if (outcome.Errors.Count > 0)
             {
                 return $"The static initialization of '{definition.ToDisplayString()}' is not [Verifiable] code, and checking it failed at '{code}': " +
-                       $"{outcome.Errors[0].Error} Nothing may rely on it, since it may throw. Make the type [Verifiable], or initialize it with constants.";
+                       $"{outcome.Errors[0].Error} Nothing may rely on it, since it may throw. Make {Verified(definition)} [Verifiable], or initialize it with constants.";
             }
 
             var before = SymbolEqualityComparer.Default.Equals(definition, used.OriginalDefinition) ? "before it is first used" : $"before '{used.Name}' is first used";
@@ -298,18 +305,21 @@ internal sealed partial class CfgSsaLowerer
             !VerifiableSymbolHelpers.IsProved(m));
         return notChecked && StaticInitialization.RunsUncheckedCode(compilation, type)
             ? $"The static initialization of '{type.ToDisplayString()}' (its static constructor and static field initializers, which run before it is first used) " +
-              "is not [Verifiable] code, so it was not checked, and nothing here may rely on it: it may throw (#250). Make the type [Verifiable], or initialize it with constants"
+              $"is not [Verifiable] code, so it was not checked, and nothing here may rely on it: it may throw (#250). Make {Verified(type)} [Verifiable], or initialize it with constants"
             : null;
     }
 
+    /// <summary>What to mark to have the code of <paramref name="type"/> checked: an interface takes no <c>[Verifiable]</c>.</summary>
+    private static string Verified(INamedTypeSymbol type) => type.TypeKind == TypeKind.Interface ? "the assembly" : "the type";
+
     /// <summary>
     /// A type whose code is user code: not declared in .NET (decided by its assembly's name and signing key, not by its
-    /// namespace), not in the <c>Verifiable.Contracts</c> assembly (by identity), not an enum, a delegate or an interface,
-    /// none of which has code of its own.
+    /// namespace), not in the <c>Verifiable.Contracts</c> assembly (by identity), not an enum or a delegate, neither of
+    /// which has code of its own. An interface has: a static constructor, static initializers, members with bodies (#410).
     /// </summary>
     private static bool IsUserType(Compilation compilation, INamedTypeSymbol type) =>
         !CheckedCodeRules.IsFramework(type) && !CheckedCodeRules.IsContractsAssembly(compilation, type.OriginalDefinition.ContainingAssembly) &&
-        type.TypeKind is not (TypeKind.Enum or TypeKind.Delegate or TypeKind.Interface);
+        type.TypeKind is not (TypeKind.Enum or TypeKind.Delegate);
 
     private static string UncheckedTail(IAssemblySymbol assembly) =>
         (CheckedCodeRules.OtherCheckedBuildFormat(assembly) is { } format
