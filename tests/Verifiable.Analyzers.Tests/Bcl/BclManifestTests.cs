@@ -283,7 +283,7 @@ public class BclManifestTests
     public void EveryModelledEntry_HasAnEdgeSweep()
     {
         var missing = EntriesWithoutSweep(BclManifest.Entries, BclEdgeSweep.Plans());
-        Assert.True(missing.Count == 0, $"{missing.Count} modelled entries have no edge sweep:\n" + string.Join("\n", missing.Take(20).Select(m => m + "  " + (BclEdgeSweep.Unplanned.GetValueOrDefault(m) ?? ""))));
+        Assert.True(missing.Count == 0, $"{missing.Count} modelled entries have no edge sweep:\n" + string.Join('\n', missing.Take(20).Select(m => m + "  " + (BclEdgeSweep.Unplanned.GetValueOrDefault(m) ?? ""))));
     }
 
     [Fact]
@@ -294,19 +294,19 @@ public class BclManifestTests
         Assert.Empty(EntriesWithoutSweep(BclManifest.Entries, plans));
 
         // One entry's sweep is left out.
-        var without = plans.Where(kv => kv.Key != victim.DocId).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
-        Assert.Equal([victim.DocId], EntriesWithoutSweep(BclManifest.Entries, without));
+        var without = plans.Where(kv => !string.Equals(kv.Key, victim.DocId, StringComparison.Ordinal)).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
+        Assert.Equal([victim.DocId], EntriesWithoutSweep(BclManifest.Entries, without), StringComparer.Ordinal);
 
         // A sweep with no call, and one that leaves a value of a parameter out, count as no sweep.
         var plan = plans.Values.First(p => p.Domains.Count > 0 && p.Domains.Any(d => d.Count > 1) && p.Cases.Count > 2);
         var empty = new Dictionary<string, BclEdgeSweep.Plan>(plans, StringComparer.Ordinal) { [plan.Entry.DocId] = plan with { Cases = [] } };
-        Assert.Equal([plan.Entry.DocId], EntriesWithoutSweep(BclManifest.Entries, empty));
-        var lastOnly = plan.Cases.Where(c => c.Args.Select((a, i) => a == plan.Domains[i][0]).Any(x => !x) is false).ToList();
-        var partial = new Dictionary<string, BclEdgeSweep.Plan>(plans, StringComparer.Ordinal) { [plan.Entry.DocId] = plan with { Cases = lastOnly } };
-        Assert.Equal([plan.Entry.DocId], EntriesWithoutSweep(BclManifest.Entries, partial));
+        Assert.Equal([plan.Entry.DocId], EntriesWithoutSweep(BclManifest.Entries, empty), StringComparer.Ordinal);
+        var firstOnly = plan.Cases.Where(c => c.Args.Select((a, i) => string.Equals(a, plan.Domains[i][0], StringComparison.Ordinal)).All(same => same)).ToList();
+        var partial = new Dictionary<string, BclEdgeSweep.Plan>(plans, StringComparer.Ordinal) { [plan.Entry.DocId] = plan with { Cases = firstOnly } };
+        Assert.Equal([plan.Entry.DocId], EntriesWithoutSweep(BclManifest.Entries, partial), StringComparer.Ordinal);
 
         // An opaque member is total and has no model to sweep: it needs none.
-        Assert.DoesNotContain(BclManifest.Entries.Where(e => e.Model == BclModel.Opaque), e => EntriesWithoutSweep([e], new Dictionary<string, BclEdgeSweep.Plan>()).Count > 0);
+        Assert.DoesNotContain(BclManifest.Entries.Where(e => e.Model == BclModel.Opaque), e => EntriesWithoutSweep([e], new Dictionary<string, BclEdgeSweep.Plan>(StringComparer.Ordinal)).Count > 0);
     }
 
     // ------------------------------------------------------------------------------------------------------------

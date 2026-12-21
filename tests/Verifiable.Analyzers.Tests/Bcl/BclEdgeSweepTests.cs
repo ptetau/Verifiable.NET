@@ -36,7 +36,7 @@ public class BclEdgeSweepTests(ITestOutputHelper output)
         {
             var again = BclEdgeSweep.Build(plan.Entry, plan.Candidate, out _);
             Assert.NotNull(again);
-            Assert.Equal(plan.Cases.Select(c => c.Inline), again.Cases.Select(c => c.Inline));
+            Assert.Equal(plan.Cases.Select(c => c.Inline), again.Cases.Select(c => c.Inline), StringComparer.Ordinal);
         }
     }
 
@@ -46,11 +46,11 @@ public class BclEdgeSweepTests(ITestOutputHelper output)
         var watch = Stopwatch.StartNew();
         var plans = Selected().ToList();
         var report = BclEdgeSweepRunner.Run(plans);
-        output.WriteLine($"{plans.Count} entries: {report} in {watch.Elapsed}; {report.Inexact.Count} entries where the model states less than the CLR returns");
+        output.WriteLine($"{plans.Count} entries: {report} in {watch.Elapsed}; {report.InexactByEntry.Count} entries where the model states less than the CLR returns");
 
         var withoutCall = plans.Where(p => !report.ConclusivePerEntry.ContainsKey(p.Entry.DocId)).Select(p => p.Entry.DocId + "  " + report.FirstRefusal.GetValueOrDefault(p.Entry.DocId)).ToList();
         var problems = report.Mismatches.Select(m => "MISMATCH " + m).Concat(withoutCall.Select(m => "NO CONCLUSIVE CALL " + m)).ToList();
-        Assert.True(problems.Count == 0, $"{report.Mismatches.Count} mismatches, {withoutCall.Count} entries with no call the analyzer decided:\n" + string.Join("\n", problems.Take(30)));
+        Assert.True(problems.Count == 0, $"{report.Mismatches.Count} mismatches, {withoutCall.Count} entries with no call the analyzer decided:\n" + string.Join('\n', problems.Take(30)));
     }
 
     /// <summary>
@@ -95,7 +95,7 @@ public class BclEdgeSweepTests(ITestOutputHelper output)
         var plan = BclEdgeSweep.Plans()[GetOffset];
 
         // Every call is told it threw: the analyzer refutes no obligation for most of them, which is a missed throw.
-        var threw = BclEdgeSweepRunner.Run([plan], (_, outcome) => new BclEdgeSweepRunner.Outcome(null, "ArgumentOutOfRangeException", outcome.ValueType));
+        var threw = BclEdgeSweepRunner.Run([plan], (_, outcome) => new BclEdgeSweepRunner.Outcome(Value: null, Exception: "ArgumentOutOfRangeException", ValueType: outcome.ValueType));
         Assert.Contains(threw.Mismatches, m => m.Contains("missed throw", StringComparison.Ordinal));
 
         // Every call is told the CLR returned 12345: nearly every call disagrees (the few the analyzer refuses or cannot decide are not counted).

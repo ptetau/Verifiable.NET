@@ -20,13 +20,13 @@ internal static partial class BclEdgeSweep
                 new[] { "null", "\"\"", "\"a\"", "\"aa\"", "\"ab\"", "\"\\uD83D\\uDE00\"" }.Select(v => Hand(entry, $"IsMatch({v})", $"return Rxs§.Only.IsMatch({v});", "bool",
                     outside: "public static class Rxs§ { public static readonly Regex Only = new Regex(\"^a+\\\\z\"); }")).ToList(),
             "M:System.IEquatable`1.Equals(`0)" =>
-                Pairs(["int.MinValue", "-1", "0", "1", "int.MaxValue"], 2).Select(p => Hand(entry, $"Equals({p.A}, {p.B})", $"return GE§({p.A}, {p.B});", "bool",
+                Pairs(["int.MinValue", "-1", "0", "1", "int.MaxValue"]).Select(p => Hand(entry, $"Equals({p.A}, {p.B})", $"return GE§({p.A}, {p.B});", "bool",
                     support: "static bool GE§<TKey>(TKey x, TKey y) where TKey : struct, IEquatable<TKey> => x.Equals(y);")).ToList(),
             "M:System.Collections.Generic.EqualityComparer`1.Equals(`0,`0)" =>
-                Pairs(["double.NaN", "0.0", "double.NegativeZero", "1.0", "double.PositiveInfinity"], 2).Select(p => Hand(entry, $"Equals({p.A}, {p.B})",
+                Pairs(["double.NaN", "0.0", "double.NegativeZero", "1.0", "double.PositiveInfinity"]).Select(p => Hand(entry, $"Equals({p.A}, {p.B})",
                     $"return global::System.Collections.Generic.EqualityComparer<double>.Default.Equals({p.A}, {p.B});", "bool")).ToList(),
             "M:System.ValueType.Equals(System.Object)" =>
-                Pairs(["int.MinValue", "0", "1", "int.MaxValue"], 2).Select(p => Hand(entry, $"Equals({p.A}, {p.B})", $"return new Pt§(1, {p.A}).Equals(new Pt§(1, {p.B}));", "bool",
+                Pairs(["int.MinValue", "0", "1", "int.MaxValue"]).Select(p => Hand(entry, $"Equals({p.A}, {p.B})", $"return new Pt§(1, {p.A}).Equals(new Pt§(1, {p.B}));", "bool",
                     outside: "[Verifiable] public readonly struct Pt§ { public readonly int X; public readonly int Y; public Pt§(int x, int y) { X = x; Y = y; } }")).ToList(),
             "M:System.Linq.Enumerable.GroupBy``2(System.Collections.Generic.IEnumerable{``0},System.Func{``0,``1})" =>
                 new[] { "default(ImmutableArray<int>)", "ImmutableArray<int>.Empty", "ImmutableArray.Create<int>(1)", "ImmutableArray.Create<int>(1, 1)", "ImmutableArray.Create<int>(int.MinValue, int.MaxValue)" }
@@ -40,6 +40,6 @@ internal static partial class BclEdgeSweep
     private static Case Hand(BclEntry entry, string describe, string body, string resultType, string support = "", string outside = "") =>
         new(entry.DocId, describe, body, body, resultType, [describe], support, outside);
 
-    private static IEnumerable<(string A, string B)> Pairs(string[] values, int _) =>
+    private static IEnumerable<(string A, string B)> Pairs(string[] values) =>
         values.SelectMany(a => values.Select(b => (a, b)));
 }
