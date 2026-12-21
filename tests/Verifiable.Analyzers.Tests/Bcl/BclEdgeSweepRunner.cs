@@ -53,14 +53,42 @@ internal static partial class BclEdgeSweepRunner
 
         internal Dictionary<string, int> ConclusivePerEntry { get; } = ByName<int>();
 
+        /// <summary>Decided calls that returned a value the sweep cannot pin, by result type: the analyzer was not asked to prove the value.</summary>
+        internal Dictionary<string, int> Unpinned { get; } = ByName<int>();
+
         private static Dictionary<string, T> ByName<T>()
         {
             var map = new Dictionary<string, T>(StringComparer.Ordinal);
             return map;
         }
 
+        /// <summary>
+        /// The result types the sweep cannot pin, each with the number of decided calls that return one and why. The count is exact: it fails
+        /// when a type is added, grows or shrinks, so what is left unpinned never changes silently.
+        /// </summary>
+        internal static readonly Dictionary<string, (int Calls, string Reason)> KnownUnpinned = new(StringComparer.Ordinal)
+        {
+            ["System.ValueTuple"] = (1, "the non-generic ValueTuple has no fields and no state: there is nothing to compare"),
+        };
+
+        /// <summary>A problem if the unpinned calls differ from <see cref="KnownUnpinned"/>, else null.</summary>
+        internal string? UnpinnedProblem()
+        {
+            var differences = Unpinned.Where(u => !KnownUnpinned.TryGetValue(u.Key, out var known) || known.Calls != u.Value).Select(u => $"{u.Key}: {u.Value} calls")
+                .Concat(KnownUnpinned.Where(k => !Unpinned.ContainsKey(k.Key)).Select(k => $"{k.Key}: 0 calls"));
+            var text = string.Join("; ", differences);
+            return text.Length == 0 ? null : "the result types the sweep could not pin changed (expected " +
+                string.Join("; ", KnownUnpinned.Select(k => k.Key + ": " + k.Value.Calls.ToString(CultureInfo.InvariantCulture))) + "): " + text;
+        }
+
+        /// <summary>A problem if a planned call did not compile (it is then in neither the floor nor the mismatch list), else null.</summary>
+        internal string? CompileProblem() => CompileFailed == 0
+            ? null
+            : string.Create(CultureInfo.InvariantCulture, $"{CompileFailed} planned calls did not compile, so they were not compared: ") +
+                string.Join("; ", FirstRefusal.Where(f => f.Value.StartsWith("COMPILE", StringComparison.Ordinal)).Take(5).Select(f => f.Key + " " + f.Value));
+
         /// <summary>The share of calls the analyzer decided, below which the sweep says too little (the rest are refused or undecided, which are not mismatches).</summary>
-        internal const int MinimumConclusivePercent = 80;
+        internal const int MinimumConclusivePercent = 89;
 
         /// <summary>A problem if the conclusive calls are too few a share of all the calls, else null.</summary>
         internal string? ConclusiveFloorProblem() =>
@@ -464,6 +492,11 @@ internal static partial class BclEdgeSweepRunner
             return;
         }
 
+        if (run.ValueType is not null && run.ValueType != typeof(void) && Pin("r", run.Value, run.ValueType) is null)
+        {
+            report.Unpinned[run.ValueType.ToString()] = report.Unpinned.GetValueOrDefault(run.ValueType.ToString()) + 1;
+        }
+
         if (run.ValueType is not null && run.ValueType != typeof(void) && Pin("r", run.Value, run.ValueType) is not null)
         {
             if (!mine.Exists(r => IsPostcondition(r, TvOracle.WrongResult)))
@@ -531,7 +564,12 @@ internal static partial class BclEdgeSweepRunner
             return $"{e} == global::System.Int128.{(v == Int128.MinValue ? "MinValue" : "MaxValue")}";
         }
 
-        return v >= long.MinValue && v <= long.MaxValue ? $"{e} == (global::System.Int128)({Long((long)v)})" : null;
+        if (v >= long.MinValue && v <= long.MaxValue)
+        {
+            return $"{e} == (global::System.Int128)({Long((long)v)})";
+        }
+
+        return $"{e} == new global::System.Int128({N((ulong)(v >> 64))}UL, {N((ulong)(v & ulong.MaxValue))}UL)";
     }
 
     private static string? PinUInt128(string e, UInt128 v)
@@ -541,7 +579,12 @@ internal static partial class BclEdgeSweepRunner
             return $"{e} == global::System.UInt128.MaxValue";
         }
 
-        return v <= ulong.MaxValue ? $"{e} == (global::System.UInt128)({N((ulong)v)}UL)" : null;
+        if (v <= ulong.MaxValue)
+        {
+            return $"{e} == (global::System.UInt128)({N((ulong)v)}UL)";
+        }
+
+        return $"{e} == new global::System.UInt128({N((ulong)(v >> 64))}UL, {N((ulong)(v & ulong.MaxValue))}UL)";
     }
 
     /// <summary>The pin of a number or a boolean, or null when <paramref name="v"/> is neither.</summary>
@@ -554,6 +597,8 @@ internal static partial class BclEdgeSweepRunner
         float f => PinReal($"(double){e}", f),
         Half h => PinReal($"(double){e}", (double)h),
         decimal m => $"{e} == {N(m)}m",
+        nint p => $"{e} == (nint)({Long(p)})",
+        nuint u => $"{e} == (nuint)({N((ulong)u)}UL)",
         Int128 i128 => PinInt128(e, i128),
         UInt128 u128 => PinUInt128(e, u128),
         _ when TextLiteralTypes.Contains(v.GetType()) => $"{e} == {TextLiteral.Of(v)}",
@@ -617,10 +662,14 @@ internal static partial class BclEdgeSweepRunner
                 return (bool)t.GetProperty("IsDefault")!.GetValue(v)! ? $"{e}.IsDefault" : And(Counted($"!{e}.IsDefault", $"{e}.Length", e, Items(), element));
             case "System.Collections.Immutable.ImmutableList`1":
                 return And(Counted(first: null, length: $"{e}.Count", e, Items(), element));
-            case "System.Collections.Immutable.ImmutableHashSet`1" or "System.Collections.Immutable.ImmutableDictionary`2":
+            case "System.Collections.Immutable.ImmutableHashSet`1" or "System.Collections.Immutable.ImmutableSortedSet`1" or "System.Collections.Immutable.ImmutableDictionary`2" or "System.Collections.Immutable.ImmutableSortedDictionary`2":
                 return $"{e}.Count == {N(((ICollection)v).Count)}";
+            case "System.Collections.Immutable.ImmutableStack`1" or "System.Collections.Immutable.ImmutableQueue`1":
+                var items = Items();
+                return items.Count == 0 ? $"{e}.IsEmpty" : And($"!{e}.IsEmpty", Pin($"{e}.Peek()", items[0], element));
+            case "System.Collections.Generic.KeyValuePair`2":
+                return And(Pin($"{e}.Key", t.GetProperty("Key")!.GetValue(v), element), Pin($"{e}.Value", t.GetProperty("Value")!.GetValue(v), t.GetGenericArguments()[1]));
             default:
-                // A KeyValuePair's Key and Value are opaque in the manifest (a fresh value each read): nothing can be pinned through them.
                 return null;
         }
     }

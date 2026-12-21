@@ -49,11 +49,13 @@ public class BclEdgeSweepTests(ITestOutputHelper output)
         var report = BclEdgeSweepRunner.Run(plans);
         output.WriteLine($"{plans.Count} entries: {report} in {watch.Elapsed}; {report.InexactByEntry.Count} entries where the model states less than the CLR returns");
 
+        output.WriteLine("unpinned: " + string.Join("; ", report.Unpinned.OrderBy(k => k.Key, StringComparer.Ordinal).Select(k => k.Key + "=" + k.Value)));
         var withoutCall = plans.Where(p => !report.ConclusivePerEntry.ContainsKey(p.Entry.DocId)).Select(p => p.Entry.DocId + "  " + report.FirstRefusal.GetValueOrDefault(p.Entry.DocId)).ToList();
         var problems = report.Mismatches.Select(m => "MISMATCH " + m).Concat(withoutCall.Select(m => "NO CONCLUSIVE CALL " + m)).ToList();
-        if (report.ConclusiveFloorProblem() is { } thin && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("VERIFIABLE_BCL_SWEEP_ONLY")))
+        problems.AddRange(new[] { report.CompileProblem() }.OfType<string>());
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("VERIFIABLE_BCL_SWEEP_ONLY")))
         {
-            problems.Add(thin);
+            problems.AddRange(new[] { report.ConclusiveFloorProblem(), report.UnpinnedProblem() }.OfType<string>());
         }
 
         Assert.True(problems.Count == 0, $"{report.Mismatches.Count} mismatches, {withoutCall.Count} entries with no call the analyzer decided:\n" + string.Join('\n', problems.Take(30)));
@@ -134,5 +136,32 @@ public class BclEdgeSweepTests(ITestOutputHelper output)
         Assert.Contains("50%", thin.ConclusiveFloorProblem(), StringComparison.Ordinal);
         var enough = new BclEdgeSweepRunner.Report { Cases = 100, Conclusive = BclEdgeSweepRunner.Report.MinimumConclusivePercent, Refused = 20 };
         Assert.Null(enough.ConclusiveFloorProblem());
+    }
+
+    /// <summary>A call that stops compiling is in neither the floor nor the mismatch list, so it is reported on its own.</summary>
+    [Fact]
+    public void ACallThatDoesNotCompile_IsReported()
+    {
+        var plan = BclEdgeSweep.Plans()[GetOffset];
+        var broken = plan with { Cases = [plan.Cases[0] with { Inline = "return notDeclared;", Locals = "return notDeclared;" }] };
+        var report = BclEdgeSweepRunner.Run([broken]);
+        Assert.Contains("did not compile", report.CompileProblem(), StringComparison.Ordinal);
+        Assert.Null(BclEdgeSweepRunner.Run([plan with { Cases = [plan.Cases[0]] }]).CompileProblem());
+    }
+
+    /// <summary>The unpinned result types are an exact list: a type that is not listed, or a different count, is a problem.</summary>
+    [Fact]
+    public void TheUnpinnedResultTypes_AreAnExactList()
+    {
+        var report = new BclEdgeSweepRunner.Report();
+        Assert.NotNull(report.UnpinnedProblem());
+        foreach (var known in BclEdgeSweepRunner.Report.KnownUnpinned)
+        {
+            report.Unpinned[known.Key] = known.Value.Calls;
+        }
+
+        Assert.Null(report.UnpinnedProblem());
+        report.Unpinned["System.IntPtr"] = 1;
+        Assert.Contains("System.IntPtr", report.UnpinnedProblem(), StringComparison.Ordinal);
     }
 }
