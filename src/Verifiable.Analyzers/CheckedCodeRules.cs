@@ -62,8 +62,10 @@ internal static class CheckedCodeRules
     /// <c>[MapTo]</c>, <c>[EffectiveFrom]</c>, <c>[ValueTable]</c> and constrained-type generators write for their own files
     /// included, is what they write for the whole compilation, or the build fails with <c>VER108</c>; format 5 was written by
     /// builds that could record entries another generator's output, or an overload callers do not see, made wrong).
+    /// 7: #391 (a member the compiler wrote carries a <see cref="CheckedKind"/> entry only when every .NET member it calls is
+    /// one the BCL manifest lists, as the analyzers trust it; format 6 was written by builds that trusted every .NET member).
     /// </summary>
-    internal const string CheckedBuildFormat = "6";
+    internal const string CheckedBuildFormat = "7";
 
     /// <summary>
     /// The prefix of the value of the <see cref="CheckedBuildKind"/> entry <c>VerifiedBuildGenerator</c> writes when it
@@ -678,8 +680,7 @@ internal static class CheckedCodeRules
 
     /// <summary>
     /// The <paramref name="name"/> (<c>ToString</c> or <c>GetHashCode</c>) a value of <paramref name="valueType"/> runs:
-    /// null when it is <see langword="object"/>'s or <c>ValueType</c>'s (or an enum's, a string's, an array's), which run nothing
-    /// else. False when it depends on the runtime type.
+    /// the member of <see langword="object"/> or <c>ValueType</c> when the type writes none (#391: the generator asks the manifest about it), null for an enum, a string or an array. False when it depends on the runtime type.
     /// </summary>
     private static bool TryResolveOverride(ITypeSymbol valueType, string name, out IMethodSymbol? callee, out string why)
     {
@@ -702,6 +703,8 @@ internal static class CheckedCodeRules
         {
             if (cur.SpecialType is SpecialType.System_Object or SpecialType.System_ValueType)
             {
+                // A type with no override of its own runs object's (or ValueType's) member (#391): a callee like any other .NET member.
+                callee = cur.GetMembers(name).OfType<IMethodSymbol>().FirstOrDefault(m => !m.IsStatic && m.Parameters.Length == 0);
                 return true;
             }
 
@@ -742,22 +745,34 @@ internal static class CheckedCodeRules
             return true;
         }
 
-        for (var cur = valueType as INamedTypeSymbol; cur is not null; cur = cur.BaseType)
-        {
-            if (cur.SpecialType is SpecialType.System_Object or SpecialType.System_ValueType)
-            {
-                return true;
-            }
+        callee = FindEqualsObject(valueType as INamedTypeSymbol);
+        return true;
+    }
 
-            if (cur.GetMembers("Equals").OfType<IMethodSymbol>().FirstOrDefault(m =>
-                    !m.IsStatic && m.IsOverride && m.Parameters.Length == 1 && m.Parameters[0].Type.SpecialType == SpecialType.System_Object) is { } found)
+    private static bool IsEqualsObject(IMethodSymbol method, bool declaredAtRoot)
+    {
+        if (method.IsStatic || !declaredAtRoot && !method.IsOverride)
+        {
+            return false;
+        }
+
+        return method.Parameters.Length == 1 && method.Parameters[0].Type.SpecialType == SpecialType.System_Object;
+    }
+
+    /// <summary>The <c>Equals(object)</c> a value of <paramref name="type"/> runs: its nearest override, else <c>ValueType</c>'s or <see langword="object"/>'s (#391).</summary>
+    private static IMethodSymbol? FindEqualsObject(INamedTypeSymbol? type)
+    {
+        for (var cur = type; cur is not null; cur = cur.BaseType)
+        {
+            var atRoot = cur.SpecialType is SpecialType.System_Object or SpecialType.System_ValueType;
+            var found = cur.GetMembers("Equals").OfType<IMethodSymbol>().FirstOrDefault(m => IsEqualsObject(m, atRoot));
+            if (found is not null || atRoot)
             {
-                callee = found;
-                return true;
+                return found;
             }
         }
 
-        return true;
+        return null;
     }
 
     /// <summary>

@@ -101,11 +101,10 @@ public class TrustClassifierTests
             AnalyzerTestHarness.LibraryCompilation(AppSource, "App", buildProperties: null, generators: null, extraReferences: [library]);
     }
 
-    private static TrustContext Context(Compilation compilation) => new(
+    private static TrustContext Context(Compilation compilation) => TrustContext.ForBuild(
         compilation.Assembly,
         static (assembly, id) => CheckedCodeRules.RecordedIds(assembly, CheckedCodeRules.CheckedKind).Contains(id),
-        static method => method.MethodKind == MethodKind.BuiltinOperator || Analyzers.Bcl.BclTrust.IsListed(method, Analyzers.Bcl.BclUse.Code) ||
-            VerifiableSymbolHelpers.IsGeneratedConstrainedMember(method),
+        static method => VerifiableSymbolHelpers.IsGeneratedConstrainedMember(method),
         static method => VerifiableSymbolHelpers.IsUnprovedTemplateMember(method));
 
     private static INamedTypeSymbol Type(Compilation compilation, string name) => compilation.GetTypeByMetadataName(name)!;
@@ -259,10 +258,10 @@ public class TrustClassifierTests
         Assert.True(Analyzers.Bcl.BclTrust.IsListed(abs, Analyzers.Bcl.BclUse.Code));
         Assert.Equal(TrustClass.ModelledFramework, TrustClassifier.Classify(abs, context));
         Assert.Equal(TrustClass.Unproved, TrustClassifier.Classify(collect, context));
-        // Pinned difference: the generator's IsCheckedOrTrusted trusts every .NET member, the manifest does not (tier-2 slice S12).
+        // #391: the generator's IsCheckedOrTrusted asks the same classifier, so it no longer trusts an unlisted .NET member.
         var generator = typeof(Verifiable.Generators.ContractMetadataGenerator);
         var checkContext = Activator.CreateInstance(generator.GetNestedType("CheckContext", BindingFlags.NonPublic)!, compilation.Assembly, null)!;
-        Assert.True((bool)generator.GetMethod("IsCheckedOrTrusted", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, [collect, checkContext])!);
+        Assert.False((bool)generator.GetMethod("IsCheckedOrTrusted", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, [collect, checkContext])!);
         Assert.False(VerifiableSymbolHelpers.IsTrustedPureMethod((IMethodSymbol)collect));
     }
 

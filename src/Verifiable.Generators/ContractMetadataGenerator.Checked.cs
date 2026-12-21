@@ -262,6 +262,11 @@ partial class ContractMetadataGenerator
             return false;
         }
 
+        /// <summary>The one question the analyzers ask of a callee, asked here too (#391).</summary>
+        public TrustContext Trust => _trust ??= TrustContext.ForBuild(Assembly, (assembly, id) => IsRecorded(assembly, id));
+
+        private TrustContext? _trust;
+
         public Dictionary<IMethodSymbol, bool> Decided { get; } = new(0, SymbolEqualityComparer.Default);
 
         /// <summary>The members being decided now, each assumed checked meanwhile, so a cycle does not fail on itself.</summary>
@@ -283,14 +288,15 @@ partial class ContractMetadataGenerator
     }
 
     /// <summary>
-    /// Whether code of this build may rely on <paramref name="method"/>: a member of .NET, a member of this assembly the
+    /// Whether code of this build may rely on <paramref name="method"/>: a member of .NET the BCL manifest lists, a member of this assembly the
     /// build checks (<see cref="IsCheckedByThisBuild"/>), a <c>[PureAxiom]</c>, or a member another assembly records
     /// as checked.
     /// </summary>
     internal static bool IsCheckedOrTrusted(IMethodSymbol method, CheckContext context)
     {
         method = method.OriginalDefinition;
-        if (CheckedCodeRules.IsFramework(method) || HasAttribute(method, TypeRefHelper.PureAxiomAttributeMetadataName))
+        // A member of .NET is trusted only where the analyzers trust it: the manifest lists it (#391). The same classifier decides both.
+        if (context.Trust.Classify(method) == TrustClass.ModelledFramework || HasAttribute(method, TypeRefHelper.PureAxiomAttributeMetadataName))
         {
             return true;
         }
