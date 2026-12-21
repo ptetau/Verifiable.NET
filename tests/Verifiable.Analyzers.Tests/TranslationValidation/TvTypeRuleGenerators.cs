@@ -6,12 +6,11 @@ using GalaxyCheck;
 
 namespace Verifiable.Analyzers.Tests.TranslationValidation;
 
-/// <summary>What wraps the part below it in a generated type (#331 point 3).</summary>
+/// <summary>What wraps the part below it in a generated type (#331 point 3). No array: a mutable collection cannot live in the cage (VER002), so it would be refused for that and not for its leaf.</summary>
 public enum TvWrap
 {
     Box,
     Tuple,
-    Array,
     List,
     Dictionary,
     Set,
@@ -103,7 +102,6 @@ internal static class TvTypeRuleGenerators
     {
         TvWrap.Box => $"Box<{inner}>",
         TvWrap.Tuple => $"({inner}, int)",
-        TvWrap.Array => $"{inner}[]",
         TvWrap.List => $"ImmutableList<{inner}>",
         TvWrap.Dictionary => $"ImmutableDictionary<int, {inner}>",
         TvWrap.Set => $"ImmutableHashSet<{inner}>",
@@ -115,7 +113,6 @@ internal static class TvTypeRuleGenerators
     {
         TvWrap.Box => $"new Box<{inner}>({value})",
         TvWrap.Tuple => $"(({inner})({value}), 1)",
-        TvWrap.Array => $"new {inner}[] {{ {value} }}",
         TvWrap.List => $"ImmutableList.Create<{inner}>({value})",
         TvWrap.Dictionary => $"ImmutableDictionary<int, {inner}>.Empty.Add(1, {value})",
         TvWrap.Set => $"ImmutableHashSet<{inner}>.Empty.Add({value})",
@@ -123,9 +120,9 @@ internal static class TvTypeRuleGenerators
         _ => $"Result<{inner}, string>.Ok({value})",
     };
 
-    public static string TypeText(TvTypeShape shape)
+    public static string TypeText(TvTypeShape shape, bool nullableLeaf = false)
     {
-        var type = LeafType(shape.Leaf);
+        var type = LeafType(shape.Leaf) + (nullableLeaf ? "?" : string.Empty);
         foreach (var wrap in shape.Wraps.Reverse())
         {
             type = TypeOf(wrap, type);
@@ -157,6 +154,44 @@ internal static class TvTypeRuleGenerators
         [Verifiable] public static class App
         {
             public static int Go(int x) { Spec.Ensures<int>(r => r >= 0, "x"); var v = {{ValueText(shape, valid)}}; return Lib.Take(v!); }
+        }
+        """;
+
+    private const string Opening = """
+        #nullable enable
+        """;
+
+    /// <summary>
+    /// A program in which the invalid value is not built by checked code, so that only the hand-off decides: <c>App.Mid</c> takes
+    /// the value with a leaf that may be null and hands it on to <c>Lib.Take</c>, whose type says the leaf is not null.
+    /// </summary>
+    public static string HandOffProgram(TvTypeShape shape) => $$"""
+        {{Opening}}
+        {{Declarations}}
+        [Verifiable] public static class Lib
+        {
+            public static int Take({{TypeText(shape)}} v) { Spec.Ensures<int>(r => r >= 0, "x"); return 0; }
+        }
+        [Verifiable] public static class App
+        {
+            public static int Mid({{TypeText(shape, nullableLeaf: true)}} v) { Spec.Ensures<int>(r => r >= 0, "x"); return Lib.Take(v!); }
+        }
+        """;
+
+    /// <summary>
+    /// A program in which code that is not proved (<c>Shell.Go</c>) takes the value with a leaf that may be null and calls the
+    /// proved <c>Lib.Take</c> with it (VER008). No verified constructor is called, so only the entry check of <c>Lib.Take</c> decides.
+    /// </summary>
+    public static string ShellProgram(TvTypeShape shape) => $$"""
+        {{Opening}}
+        {{Declarations}}
+        [Verifiable] public static class Lib
+        {
+            public static int Take({{TypeText(shape)}} v) { Spec.Ensures<int>(r => r >= 0, "x"); return 0; }
+        }
+        public static class Shell
+        {
+            public static int Go({{TypeText(shape, nullableLeaf: true)}} v) => Lib.Take(v!);
         }
         """;
 }
