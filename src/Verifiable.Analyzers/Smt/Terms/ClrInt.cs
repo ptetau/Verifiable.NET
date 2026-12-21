@@ -14,8 +14,10 @@ internal sealed class ClrInt
 {
     internal ClrInt(ClrIntKind kind, SmtTerm term)
     {
-        Kind = kind;
-        Term = term;
+        Kind = Terms.NotNull(kind, nameof(kind));
+        Term = Terms.NotNull(term, nameof(term)).Sort.Equals(SmtSort.Int)
+            ? term
+            : throw new ContractLoweringException($"A {kind} value is an Int term, not {term.Sort} ({term}).");
     }
 
     public ClrIntKind Kind { get; }
@@ -33,6 +35,10 @@ internal sealed class ClrInt
 
     public ClrChecked CheckedMul(ClrInt other) => Check("*", this, Same(other));
 
+    /// <summary>
+    /// For an unsigned kind this models generic-math <c>0 - x</c>. C# <c>-uint</c> has type <see langword="long"/> and never overflows, and <c>-ulong</c> does not
+    /// compile; the lowerer negates in the result type (<c>CfgSsaLowerer.cs</c> about line 2556), so a migration must convert to Int64 first.
+    /// </summary>
     public ClrChecked CheckedNeg() => CheckExact(Terms.Neg(Term), new[] { Term });
 
     public ClrInt UncheckedAdd(ClrInt other) => Wrap(Terms.Add(Term, Same(other).Term));
@@ -41,6 +47,7 @@ internal sealed class ClrInt
 
     public ClrInt UncheckedMul(ClrInt other) => Wrap(Terms.Mul(Term, Same(other).Term));
 
+    /// <summary>Wrapping negation; see <see cref="CheckedNeg"/> for what it models on unsigned kinds.</summary>
     public ClrInt UncheckedNeg() => Wrap(Terms.Neg(Term));
 
     /// <summary>

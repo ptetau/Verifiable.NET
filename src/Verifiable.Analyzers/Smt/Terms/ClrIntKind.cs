@@ -77,5 +77,5 @@ internal sealed class ClrIntKind : IEquatable<ClrIntKind>
 
     public override int GetHashCode() => Bits * 31 ^ (Signed ? 1 : 0) ^ StringComparer.Ordinal.GetHashCode(Name);
 
-    public override string ToString() => Name;
+    public override string ToString() => Name.EndsWith("Ptr", StringComparison.Ordinal) ? FormattableString.Invariant($"{Name} ({Bits} bit)") : Name;
 }

@@ -164,6 +164,33 @@ public class ClrIntTests
     }
 
     [Fact]
+    public void A_ClrInt_cannot_be_built_from_a_null_kind_or_a_term_that_is_not_an_Int()
+    {
+        Assert.Throws<ContractLoweringException>(() => new ClrInt(ClrIntKind.Int32, Terms.Bool(true)));
+        Assert.Throws<ContractLoweringException>(() => new ClrInt(null!, A));
+        Assert.Throws<ContractLoweringException>(() => new ClrInt(ClrIntKind.Int32, null!));
+    }
+
+    [Fact]
+    public void Mixing_native_widths_names_the_width_in_the_message()
+    {
+        var ex = Assert.Throws<ContractLoweringException>(() => ClrIntKind.Native(signed: true, bits: 32).Value(A).CheckedAdd(ClrIntKind.Native(signed: true, bits: 64).Value(B)));
+        Assert.Contains("IntPtr (32 bit)", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("IntPtr (64 bit)", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_weakened_operand_premise_is_seen_by_Z3()
+    {
+        // With a and b out of range the exact sum can overflow; the obligation must still hold there (premise false), and with in-range operands it must fail at the edge.
+        var goal = ClrIntKind.Int32.Value(A).CheckedAdd(ClrIntKind.Int32.Value(B)).Obligations[0].Goal;
+        var outOfRange = Z3SolverRunner.Execute($"(declare-const a Int)(declare-const b Int)(assert (> a 2147483647))(assert (not {goal}))");
+        Assert.Equal(SmtStatus.Unsat, outOfRange.Status);
+        var edge = Z3SolverRunner.Execute($"(declare-const a Int)(declare-const b Int)(assert (= a 2147483647))(assert (= b 1))(assert {goal})");
+        Assert.Equal(SmtStatus.Unsat, edge.Status);
+    }
+
+    [Fact]
     public void Literals_at_the_edges_print_as_the_lowerer_prints_them()
     {
         Assert.Equal("(- 2147483648)", ClrIntKind.Int32.Literal(int.MinValue).ToString());
