@@ -76,6 +76,7 @@ internal static class CageEntryContract
         ["BitVecLink"] = null,
         ["FloatMathFact"] = null,
         ["SqrtFact"] = null,
+        ["GenericClampFact"] = null,
         ["FloatRemainder"] = null,
         ["ParseAxiom"] = null,
         ["DecimalRange"] = null,
