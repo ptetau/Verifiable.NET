@@ -134,6 +134,14 @@ public class PremiseLedgerTests
         }
     }
 
+    /// <summary>The six (entry fact, run-time check) pairs of the old <c>RuntimeCheckOf</c> switch.</summary>
+    private static readonly (CageEntryFact Fact, RuntimeEntryCheck Check)[] OldRuntimeChecks =
+    [
+        (CageEntryFact.Requires, RuntimeEntryCheck.SpecRequiresCall), (CageEntryFact.NonNull, RuntimeEntryCheck.EntryGuard),
+        (CageEntryFact.NonDefaultArray, RuntimeEntryCheck.EntryGuard), (CageEntryFact.ClosedEnum, RuntimeEntryCheck.EntryGuard),
+        (CageEntryFact.TypeRule, RuntimeEntryCheck.EntryGuard), (CageEntryFact.Invariant, RuntimeEntryCheck.EntryGuard),
+    ];
+
     /// <summary>The old list of 33 pairs is gone from the source; the derived dictionary must still be exactly it.</summary>
     [Fact]
     public void TheDerivedAssumptionKinds_AreTheOld33Pairs()
@@ -145,6 +153,15 @@ public class PremiseLedgerTests
         var old = OldAssumptionKinds.OrderBy(p => p.Kind, StringComparer.Ordinal).ToList();
         Assert.Equal(33, old.Count);
         Assert.Equal(old, derived);
+    }
+
+    /// <summary>Each entry fact keeps its old run-time check, and no other row has one.</summary>
+    [Fact]
+    public void TheRuntimeChecks_AreTheOldSixPairs_AndNoOtherRowHasOne()
+    {
+        var derived = Enum.GetValues<CageEntryFact>().Select(f => (f, CageEntryContract.RuntimeCheckOf(f))).ToList();
+        Assert.Equal(OldRuntimeChecks.Select(p => (p.Fact, (RuntimeEntryCheck?)p.Check)).ToList(), derived);
+        Assert.All(PremiseLedger.Rows.Where(r => r.Justification != Justification.EntryFact), r => Assert.Null(r.RuntimeCheck));
     }
 
     /// <summary>A kind with no row is refused by <c>AddAssertion</c> (<c>VER101</c>), outside an entry assumption as well.</summary>
