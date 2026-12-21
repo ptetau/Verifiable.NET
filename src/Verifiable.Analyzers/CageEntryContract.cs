@@ -42,48 +42,12 @@ internal static class CageEntryContract
     /// The kind of every assumption the prover makes about a value it did not compute itself (a parameter, the receiver,
     /// a part of one), by the label it gives the assertion: the contract fact it is, or <see langword="null"/> for one that
     /// every value of the type has at run time (a range, a size limit) or that is only a consequence of, or a definition
-    /// used by, a fact already listed. A label not here is not allowed at entry (<c>CageEntryContractTests</c>).
+    /// used by, a fact already listed. A view of <see cref="PremiseLedger"/> (#364): the rows that are allowed at entry.
+    /// A label not here is not allowed at entry (<c>CageEntryContractTests</c>).
     /// </summary>
-    internal static readonly ImmutableDictionary<string, CageEntryFact?> AssumptionKinds = new Dictionary<string, CageEntryFact?>(StringComparer.Ordinal)
-    {
-        ["Requires"] = CageEntryFact.Requires,
-        ["NonNullReference"] = CageEntryFact.NonNull,
-        ["NonDefault"] = CageEntryFact.NonDefaultArray,
-        ["ClosedEnum"] = CageEntryFact.ClosedEnum,
-        ["TypeAlias"] = CageEntryFact.TypeRule,
-        ["TypeInvariant"] = CageEntryFact.Invariant,
-
-        // True of every value of the type at run time.
-        ["TypeRange"] = null,
-        ["EnumRange"] = null,
-        ["CollectionAxiom"] = null,
-        ["SpanAxiom"] = null,
-        ["StringAxiom"] = null,
-        ["IndexRange"] = null,
-        ["CalendarAxiom"] = null,
-
-        // Consequences of a listed fact, or the definitions of the terms it is written with.
-        ["DecimalRound"] = null,
-        ["DecimalRounding"] = null,
-        ["IntegerRounding"] = null,
-        ["SsaBinding"] = null,
-        ["HelperBody"] = null,
-        ["CalleeEnsures"] = null,
-        ["FormatAxiom"] = null,
-        ["LinqCountAxiom"] = null,
-        ["SumUnfolding"] = null,
-        ["SumCongruence"] = null,
-        ["BitVecLink"] = null,
-        ["FloatMathFact"] = null,
-        ["SqrtFact"] = null,
-        ["GenericClampFact"] = null,
-        ["FloatRemainder"] = null,
-        ["ParseAxiom"] = null,
-        ["DecimalRange"] = null,
-        ["GuidRange"] = null,
-        ["NonNullCtor"] = null,
-        ["TypeParameterValue"] = null,
-    }.ToImmutableDictionary(StringComparer.Ordinal);
+    internal static readonly ImmutableDictionary<string, CageEntryFact?> AssumptionKinds = PremiseLedger.Rows
+        .Where(r => r.AllowedAtEntry)
+        .ToImmutableDictionary(r => r.Name, r => r.EntryFact, StringComparer.Ordinal);
 
     /// <summary>The facts listed in <see cref="AssumptionKinds"/>: each one VER008 enforces.</summary>
     internal static IEnumerable<CageEntryFact> Facts =>
@@ -94,16 +58,8 @@ internal static class CageEntryContract
     /// starts, or null for a fact it does not check. Every fact of <see cref="Facts"/> must have one
     /// (<c>RuntimeEntryGuardTests</c>): a fact the prover is allowed to assume is a fact the run-time checks check.
     /// </summary>
-    internal static RuntimeEntryCheck? RuntimeCheckOf(CageEntryFact fact) => fact switch
-    {
-        CageEntryFact.Requires => RuntimeEntryCheck.SpecRequiresCall,
-        CageEntryFact.NonNull => RuntimeEntryCheck.EntryGuard,
-        CageEntryFact.NonDefaultArray => RuntimeEntryCheck.EntryGuard,
-        CageEntryFact.ClosedEnum => RuntimeEntryCheck.EntryGuard,
-        CageEntryFact.TypeRule => RuntimeEntryCheck.EntryGuard,
-        CageEntryFact.Invariant => RuntimeEntryCheck.EntryGuard,
-        _ => null,
-    };
+    internal static RuntimeEntryCheck? RuntimeCheckOf(CageEntryFact fact) =>
+        PremiseLedger.EntryFactRows.FirstOrDefault(r => r.EntryFact == fact)?.RuntimeCheck;
 
     /// <summary>The settings that apply to members declared in <paramref name="tree"/> (null for metadata: another assembly's checked build has neither).</summary>
     internal static CageEntrySettings SettingsFor(Microsoft.CodeAnalysis.Diagnostics.AnalyzerOptions options, SyntaxTree? tree)
