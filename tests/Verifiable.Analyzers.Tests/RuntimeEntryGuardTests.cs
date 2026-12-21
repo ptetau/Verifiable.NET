@@ -33,7 +33,7 @@ public partial class RuntimeEntryGuardTests
     /// One program per fact the guards check: a proved member that starts with its guard, and <c>Probe.Run</c>, code that is
     /// not proved and breaks the fact. The text the exception gives names the place and the fact.
     /// </summary>
-    private static readonly IReadOnlyDictionary<CageEntryFact, (string Source, string Expected)> Scenarios =
+    internal static readonly IReadOnlyDictionary<CageEntryFact, (string Source, string Expected)> Scenarios =
         new Dictionary<CageEntryFact, (string Source, string Expected)>
         {
             [CageEntryFact.NonNull] = ("""

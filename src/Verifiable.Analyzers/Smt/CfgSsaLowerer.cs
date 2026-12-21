@@ -122,7 +122,7 @@ internal sealed partial class CfgSsaLowerer
     /// <summary>
     /// While positive, the assertions made are facts assumed of a value the method did not compute (a parameter, the
     /// receiver, a part of one, a precondition): each kind must be one the cage entry contract lists
-    /// (<see cref="CageEntryContract.AssumptionKinds"/>), which <c>VER008</c> enforces for callers that are not proved (#333).
+    /// (<see cref="CageEntryContract.AssumptionKinds"/>, a view of <see cref="PremiseLedger"/>), which <c>VER008</c> enforces for callers that are not proved (#333).
     /// </summary>
     private int _entryAssumptionDepth;
 
@@ -5142,6 +5142,12 @@ internal sealed partial class CfgSsaLowerer
     private void AddAssertion(string smtFormula, string kind, string label, Location loc, string? reason = null, string? clause = null)
     {
         FlushRoundingLinks();
+        if (!PremiseLedger.TryGet(kind, out _))
+        {
+            _errors.Add((kind, loc,
+                $"The prover would send Z3 a premise of kind '{kind}' in '{_method.Name}', and the premise ledger (PremiseLedger) has no row for it, so nothing says why it may be assumed. This is a bug in Verifiable.NET; please report it."));
+        }
+
         if (kind is "Requires" or "TypeAlias" or "TypeInvariant") _userRuleCount++;
 
         if (_assertionBinders.Count > 0)
