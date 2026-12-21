@@ -15,7 +15,7 @@ namespace Verifiable.Analyzers.Tests.Bcl;
 /// about 0.05% of the random programs). The sweep does not sample. For each entry it takes the signature of the member, chooses
 /// extreme values for each parameter from its type (<see cref="Values"/>), builds the calls from them (the whole cross product when it
 /// has at most <see cref="FullProductLimit"/> calls, else a deterministic cover of it: every value of every parameter, and the corners)
-/// and a runner compares what the CLR does with what the analyzer proves. No random seed is involved.
+/// and <see cref="BclEdgeSweepRunner"/> compares what the CLR does with what the analyzer proves. No random seed is involved.
 /// </summary>
 internal static partial class BclEdgeSweep
 {
