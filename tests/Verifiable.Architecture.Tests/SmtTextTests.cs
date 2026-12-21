@@ -91,7 +91,6 @@ public sealed class SmtTextTests
         ("Verifiable.Analyzers/Smt/CfgSsaLowerer.NonNullHandOff.cs", Interpolated, 16),
         ("Verifiable.Analyzers/Smt/CfgSsaLowerer.Operators.cs", Interpolated, 16),
         ("Verifiable.Analyzers/Smt/CfgSsaLowerer.Parsing.cs", Interpolated, 24),
-        ("Verifiable.Analyzers/Smt/CfgSsaLowerer.Premises.cs", Interpolated, 5),
         ("Verifiable.Analyzers/Smt/CfgSsaLowerer.RefAliasing.cs", Interpolated, 1),
         ("Verifiable.Analyzers/Smt/CfgSsaLowerer.SequenceOperations.cs", Interpolated, 34),
         ("Verifiable.Analyzers/Smt/CfgSsaLowerer.SetAlgebra.cs", Interpolated, 53),

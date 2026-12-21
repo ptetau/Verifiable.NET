@@ -8,7 +8,7 @@ namespace Verifiable.Architecture.Tests;
 /// Every premise the prover sends to Z3 goes through one typed entry point of <c>CfgSsaLowerer.Premises.cs</c> (#364): <c>AssumeEntryFact</c>,
 /// <c>AssumeConstruction</c>, <c>AssumeCalleeGuarantee</c>, <c>AssumeDefinition</c>, <c>AssumeDomain</c>, <c>AssumeModelled</c>. In every
 /// <c>CfgSsaLowerer*.cs</c> file other than <c>CfgSsaLowerer.Premises.cs</c>, three things must not occur: a call of <c>AddAssertion(</c>, a write
-/// to the assertion list (<c>_assertions.Add</c>), and an <c>(assert</c> in the text of a string literal (a word that only starts with it, such as
+/// to the assertion list (<c>_assertions.Add</c>, <c>AddRange</c>, <c>Insert</c>, <c>InsertRange</c> or an assignment to an index; reads and the rollback with <c>RemoveRange</c> stay allowed), and an <c>(assert</c> in the text of a string literal (a word that only starts with it, such as
 /// <c>(assertion</c>, is not one). Comments are not read. Then no premise can reach Z3 without a <c>PremiseKind</c> and the justification of its entry point.
 /// </summary>
 public sealed partial class PremiseTests
@@ -18,7 +18,7 @@ public sealed partial class PremiseTests
     [GeneratedRegex(@"\bAddAssertion\s*\(", RegexOptions.CultureInvariant, 1000)]
     private static partial Regex AddAssertionCall { get; }
 
-    [GeneratedRegex(@"\b_assertions\s*\.\s*Add\b", RegexOptions.CultureInvariant, 1000)]
+    [GeneratedRegex(@"\b_assertions\s*(\.\s*(Add|AddRange|Insert|InsertRange)\b|\[[^\]]*\]\s*=(?!=))", RegexOptions.CultureInvariant, 1000)]
     private static partial Regex AssertionListWrite { get; }
 
     [GeneratedRegex(@"\(\s*assert(?![A-Za-z0-9_])", RegexOptions.CultureInvariant, 1000)]
@@ -44,7 +44,6 @@ public sealed partial class PremiseTests
         var sites = Sites(File.ReadAllText(premises)).ToArray();
         Assert.True(Has(sites, "AddAssertion("));
         Assert.True(Has(sites, "_assertions.Add"));
-        Assert.True(Has(sites, "(assert"));
     }
 
     [Fact]
@@ -52,6 +51,10 @@ public sealed partial class PremiseTests
     {
         Assert.True(Has(Sites("AddAssertion\n  (f, k, l, loc);"), "AddAssertion("));
         Assert.True(Has(Sites("_assertions\n  .Add(x);"), "_assertions.Add"));
+        Assert.True(Has(Sites("_assertions.AddRange(x);"), "_assertions.Add"));
+        Assert.True(Has(Sites("_assertions.Insert(0, x);"), "_assertions.Add"));
+        Assert.True(Has(Sites("_assertions[i] = x;"), "_assertions.Add"));
+        Assert.Empty(Sites("var a = _assertions[i]; if (_assertions[i] == x) { _assertions.RemoveRange(1, 2); } var n = _assertions.Count; _assertions.Take(n);"));
         Assert.True(Has(Sites("var s = $\"(assert {f})\";"), "(assert"));
         Assert.True(Has(Sites("var s = \"( assert (= a b))\";"), "(assert"));
         Assert.Empty(Sites("// AddAssertion(x) and _assertions.Add(y) and \"(assert\"\n/* AddAssertion( */ var a = 1;"));

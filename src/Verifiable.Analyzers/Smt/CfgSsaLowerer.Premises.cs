@@ -32,7 +32,9 @@ internal sealed partial class CfgSsaLowerer
     /// and not among the assertions, so the order of the text Z3 reads stays what it was.
     /// </summary>
     private void AssumeDefinitionOfNullCount(string countFunction, string nullName) =>
-        _decls.Add($"(assert (= ({countFunction} {nullName}) (- 1)))");
+        _decls.Add(SmtPrinter.Print(SmtTerm.Terms.Assert(SmtTerm.Terms.Eq(
+            SmtTerm.Terms.Call(countFunction, SmtSort.Int, SmtTerm.Terms.Var(nullName, SmtSort.Datatype("Null"))),
+            SmtTerm.Terms.IntLit(-1)))));
 
     /// <summary>True of every value of the type at run time (a range, a size limit).</summary>
     private void AssumeDomain(string smtFormula, PremiseKind kind, string label, Location loc, string? reason = null, string? clause = null) =>
@@ -72,14 +74,17 @@ internal sealed partial class CfgSsaLowerer
         if (!PremiseLedger.TryGet(kind, out _))
         {
             _errors.Add((kind, loc,
-                $"The prover would send Z3 a premise of kind '{kind}' in '{_method.Name}', and the premise ledger (PremiseLedger) has no row for it, so nothing says why it may be assumed. This is a bug in Verifiable.NET; please report it."));
+                $"The prover would send Z3 a premise of kind '{kind}' in '{_method.Name}', and the premise ledger, PremiseLedger, has no row for it, so nothing says why it may be assumed. This is a bug in Verifiable.NET; please report it."));
         }
 
         if (kind is "Requires" or "TypeAlias" or "TypeInvariant") _userRuleCount++;
 
+        var premise = SmtTerm.Raw(smtFormula, SmtSort.Bool);
         if (_assertionBinders.Count > 0)
         {
-            smtFormula = $"(forall ({string.Join(" ", _assertionBinders.Select(b => $"({b} {(_binderSorts.TryGetValue(b, out var bs) ? bs : "Int")})"))}) (! {smtFormula} :pattern ({_assertionPatterns[_assertionPatterns.Count - 1]})))";
+            var binders = _assertionBinders.Select(b => (b, _binderSorts.TryGetValue(b, out var bs) ? bs : "Int"));
+            premise = SmtTerm.Terms.Forall(binders, SmtTerm.Terms.Pattern(premise, _assertionPatterns[_assertionPatterns.Count - 1]));
+            smtFormula = SmtPrinter.Print(premise);
         }
 
         _assertionKinds.Add(kind);
@@ -90,13 +95,13 @@ internal sealed partial class CfgSsaLowerer
 
         if (!_trackProofPremises)
         {
-            _assertions.Add($"(assert {smtFormula})");
+            _assertions.Add(SmtPrinter.Print(SmtTerm.Terms.Assert(premise)));
             return;
         }
 
         var id = $"p_{++_premiseCounter}_{kind}";
         var (filePath, line) = ExtractFileAndLine(loc);
         _premises.Add(new NamedPremise(id, kind, label, reason, filePath, line, smtFormula, clause));
-        _assertions.Add($"(assert (! {smtFormula} :named {id}))");
+        _assertions.Add(SmtPrinter.Print(SmtTerm.Terms.Assert(SmtTerm.Terms.Named(premise, id))));
     }
 }

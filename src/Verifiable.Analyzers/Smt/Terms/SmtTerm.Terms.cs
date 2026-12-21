@@ -201,6 +201,34 @@ internal sealed partial class SmtTerm
 
         public static SmtTerm StrConcat(SmtTerm left, SmtTerm right) => Apply("str.++", SmtSort.String, Of("str.++", SmtSort.String, left, right));
 
+        /// <summary>A call of a function the prover declared itself, as <c>(f a b)</c>. The caller states the result sort.</summary>
+        public static SmtTerm Call(string function, SmtSort result, params SmtTerm[] args) => Apply(NotNull(function, nameof(function)), NotNull(result, nameof(result)), Checked(args));
+
+        /// <summary><c>(assert formula)</c>: a premise.</summary>
+        public static SmtTerm Assert(SmtTerm formula) => Apply("assert", SmtSort.Bool, Of("assert", SmtSort.Bool, formula));
+
+        /// <summary><c>(! formula :named id)</c>: names a premise, so an unsat core can report it.</summary>
+        public static SmtTerm Named(SmtTerm formula, string id) =>
+            Apply("!", SmtSort.Bool, Of("!", SmtSort.Bool, formula)[0], SmtTerm.Raw(":named " + NotNull(id, nameof(id)), SmtSort.Bool));
+
+        /// <summary><c>(! formula :pattern (trigger))</c>: the trigger is the text of one term, which is put in parentheses.</summary>
+        public static SmtTerm Pattern(SmtTerm formula, string trigger) =>
+            Apply("!", SmtSort.Bool, Of("!", SmtSort.Bool, formula)[0], SmtTerm.Raw(":pattern", SmtSort.Bool), Apply(NotNull(trigger, nameof(trigger)), SmtSort.Bool));
+
+        /// <summary><c>(forall ((x Sort) ...) body)</c>. A sort is the text of a sort.</summary>
+        public static SmtTerm Forall(IEnumerable<(string Name, string Sort)> binders, SmtTerm body)
+        {
+            var list = new SmtTerm(SmtSort.Bool, SmtTermKind.List, string.Empty,
+                args: NotNull(binders, nameof(binders)).Select(b => Apply(NotNull(b.Name, "a binder name"), SmtSort.Bool, SmtTerm.Raw(NotNull(b.Sort, "a binder sort"), SmtSort.Bool))).ToArray());
+            return Apply("forall", SmtSort.Bool, list, Of("forall", SmtSort.Bool, body)[0]);
+        }
+
+        private static SmtTerm[] Checked(SmtTerm[] terms)
+        {
+            CheckAll(terms);
+            return terms;
+        }
+
         private static SmtTerm Apply(string head, SmtSort sort, params SmtTerm[] args) => new(sort, SmtTermKind.App, head, args: args);
 
         private static SmtTerm Junction(string head, SmtTerm[] terms, bool whenEmpty)
