@@ -4017,33 +4017,40 @@ internal sealed partial class CfgSsaLowerer
                 ensEnv.Vars[ens.LambdaParam] = built;
             }
 
-            try
-            {
-                var effectiveGamma = gamma;
-                if (ens.GuardCondition is not null)
-                {
-                    var guardTerm = LowerExpression(ens.GuardCondition, gamma, ensEnv, emitObligations: false);
-                    effectiveGamma = CombineAnd(gamma, guardTerm.Term);
-                }
+            // A postcondition that cannot be lowered here is not assumed, which only weakens what is known.
+            if (!TryLowerConstructorEnsures(ens, gamma, ensEnv, out var effectiveGamma, out var ensTerm)) continue;
 
-                var ensTerm = LowerExpression(ens.BodyExpr, effectiveGamma, ensEnv, emitObligations: false);
-                var ensLoc = ens.Location != Location.None ? ens.Location : loc;
-                var label = $"{ctor.ContainingType?.Name}.{ctor.ContainingType?.Name}: {ens.DisplayText}";
-                _calleeGuarantees.Add(new CalleeGuarantee(
-                    label,
-                    ens.Because,
-                    loc,
-                    ensLoc,
-                    calleeRequires.Aggregate(effectiveGamma, CombineAnd),
-                    ensTerm.Term,
-                    _assertions.Count,
-                    _obligations.Count));
-                AssumeCalleeGuarantee($"(=> {effectiveGamma} {ensTerm.Term})", PremiseKind.CalleeEnsures, label, ensLoc, ens.Because, ens.Clause);
-            }
-            catch (ContractLoweringException)
-            {
-                // A postcondition that cannot be lowered here is not assumed, which only weakens what is known.
-            }
+            var ensLoc = ens.Location != Location.None ? ens.Location : loc;
+            var label = $"{ctor.ContainingType?.Name}.{ctor.ContainingType?.Name}: {ens.DisplayText}";
+            _calleeGuarantees.Add(new CalleeGuarantee(
+                label,
+                ens.Because,
+                loc,
+                ensLoc,
+                calleeRequires.Aggregate(effectiveGamma, CombineAnd),
+                ensTerm,
+                _assertions.Count,
+                _obligations.Count));
+            AssumeCalleeGuarantee($"(=> {effectiveGamma} {ensTerm})", PremiseKind.CalleeEnsures, label, ensLoc, ens.Because, ens.Clause);
+        }
+    }
+
+    /// <summary>Lowers one postcondition of a constructor and the condition it holds under. False when it cannot be lowered here.</summary>
+    private bool TryLowerConstructorEnsures(EnsuresSpec ens, string gamma, BlockEnv ensEnv, out string effectiveGamma, out string term)
+    {
+        try
+        {
+            effectiveGamma = ens.GuardCondition is null
+                ? gamma
+                : CombineAnd(gamma, LowerExpression(ens.GuardCondition, gamma, ensEnv, emitObligations: false).Term);
+            term = LowerExpression(ens.BodyExpr, effectiveGamma, ensEnv, emitObligations: false).Term;
+            return true;
+        }
+        catch (ContractLoweringException)
+        {
+            effectiveGamma = gamma;
+            term = string.Empty;
+            return false;
         }
     }
 
