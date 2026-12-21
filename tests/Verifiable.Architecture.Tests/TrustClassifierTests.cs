@@ -143,7 +143,6 @@ public sealed class TrustClassifierTests
         ("Verifiable.Generators/ContractMetadataGenerator.Checked.cs", "IsCheckedByThisBuild", 4),
         ("Verifiable.Generators/ContractMetadataGenerator.Checked.cs", "IsCheckedOrTrusted", 4),
         ("Verifiable.Generators/ContractMetadataGenerator.Checked.cs", "IsCheckedSourceMember", 2),
-        ("Verifiable.Generators/ContractMetadataGenerator.Checked.cs", "IsFramework", 1),
         ("Verifiable.Generators/ContractMetadataGenerator.Checked.cs", "IsVerifiedScope", 3),
         ("Verifiable.Generators/ContractMetadataGenerator.Construction.cs", "BclTrust.IsTrusted", 1),
         ("Verifiable.Generators/ContractMetadataGenerator.Construction.cs", "IsFrameworkMember", 1),

@@ -317,19 +317,21 @@ partial class ContractMetadataGenerator
             context.IsRecorded(assembly, id);
     }
 
-    /// <summary>Whether running the static initialization of <paramref name="type"/> runs only checked code: its static initializers and static constructor, and those of its base types.</summary>
+    /// <summary>
+    /// Whether running the static initialization of <paramref name="type"/> runs only checked code: its static initializers
+    /// and static constructor, and those of its base types, down to <see langword="object"/> or <c>ValueType</c>. A base of another
+    /// assembly is known when that assembly records it (<c>T:</c>), a .NET one when the BCL manifest lists a constructor of
+    /// it (the same question a member gets, #399); any other .NET base is unknown, so the type gets no <c>T:</c> entry.
+    /// </summary>
     internal static bool IsStaticInitializationChecked(INamedTypeSymbol type, CheckContext context)
     {
-        for (var cur = type.OriginalDefinition; cur is not null; cur = cur.BaseType?.OriginalDefinition)
+        for (var cur = type.OriginalDefinition;
+             cur is not null && cur.SpecialType is not (SpecialType.System_Object or SpecialType.System_ValueType);
+             cur = cur.BaseType?.OriginalDefinition)
         {
-            if (CheckedCodeRules.IsFramework(cur))
-            {
-                return true;
-            }
-
             if (!SymbolEqualityComparer.Default.Equals(cur.ContainingAssembly, context.Assembly))
             {
-                return cur.GetDocumentationCommentId() is { Length: > 0 } id && cur.ContainingAssembly is { } assembly && context.IsRecorded(assembly, id);
+                return IsKnownElsewhere(cur, context);
             }
 
             if (context.HasHandWrittenMetadata || context.IsPosingAsGenerated(cur) || !InitializersChecked(cur, isStatic: true) || !cur.StaticConstructors.All(c => IsCheckedByThisBuild(c, context)))
@@ -340,6 +342,14 @@ partial class ContractMetadataGenerator
 
         return true;
     }
+
+    /// <summary>
+    /// Whether the static initialization of <paramref name="type"/>, of another assembly, is known to run no unchecked code:
+    /// the manifest lists a constructor of it (only .NET's are looked up there), or its assembly records it as checked.
+    /// </summary>
+    private static bool IsKnownElsewhere(INamedTypeSymbol type, CheckContext context) =>
+        type.InstanceConstructors.Any(c => context.Trust.Classify(c) == TrustClass.ModelledFramework) ||
+        type.GetDocumentationCommentId() is { Length: > 0 } id && type.ContainingAssembly is { } assembly && context.IsRecorded(assembly, id);
 
     /// <summary>
     /// Whether this build checks all the code <paramref name="method"/> (of this assembly) runs:
