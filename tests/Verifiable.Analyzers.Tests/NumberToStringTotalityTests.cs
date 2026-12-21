@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
@@ -30,7 +31,7 @@ public class NumberToStringTotalityTests
         }
         """;
 
-    public static TheoryData<string> UnsignedTypes() => new() { "byte", "ushort", "uint", "ulong", "nuint", "UInt128" };
+    public static TheoryData<string> UnsignedTypes() => ["byte", "ushort", "uint", "ulong", "nuint", "UInt128"];
 
     public static TheoryData<string, string> RefusedExpressions() => new()
     {
@@ -88,8 +89,8 @@ public class NumberToStringTotalityTests
                 }
             """);
 
-        Assert.Contains(await Errors(exact), d => d.Id == "VER102");
-        Assert.Contains(await Errors(length), d => d.Id == "VER102");
+        Assert.Contains(await Errors(exact), d => string.Equals(d.Id, "VER102", StringComparison.Ordinal));
+        Assert.Contains(await Errors(length), d => string.Equals(d.Id, "VER102", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -123,8 +124,8 @@ public class NumberToStringTotalityTests
 
     private static async Task<Diagnostic[]> Errors(string source)
     {
-        var diags = await AnalyzerTestHarness.AnalyzeAsync(source, new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer());
-        Assert.DoesNotContain(diags, d => d.Id == "AD0001" || d.Id == "VER104");
+        var diags = await AnalyzerTestHarness.AnalyzeAsync(source, new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer()).ConfigureAwait(false);
+        Assert.DoesNotContain(diags, d => string.Equals(d.Id, "AD0001", StringComparison.Ordinal) || string.Equals(d.Id, "VER104", StringComparison.Ordinal));
         return diags.Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
     }
 }
