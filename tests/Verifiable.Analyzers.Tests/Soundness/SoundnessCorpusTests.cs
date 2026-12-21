@@ -28,19 +28,40 @@ public class SoundnessCorpusTests(ITestOutputHelper output)
         foreach (var (witness, outcome) in report.Witnesses) output.WriteLine($"witness {witness}: {outcome}");
         foreach (var note in report.CrossCheckNotes) output.WriteLine($"cross-check: {note}");
 
-        Assert.True(report.Fatal.Count == 0, string.Join("\n", report.Fatal));
+        var problem = Judge(program, report, out var wrong);
+        if (program.KnownBug is not null && problem is null)
+        {
+            Assert.True(
+                wrong is not null,
+                $"This looks fixed: the analyzer now handles it correctly. Remove `// @known-bug: {program.KnownBug}` from {relativePath}.");
+            output.WriteLine($"known bug, still present: {program.KnownBug}");
+            return;
+        }
+
+        Assert.True(problem is null, problem);
+        Assert.True(wrong is null, wrong);
+    }
+
+    /// <summary>
+    /// What is wrong with the result of running <paramref name="program"/>, or <see langword="null"/> if it got the verdict
+    /// it expects. A fatal error or a witness that shows nothing is a <c>problem</c> (the entry itself is mistaken);
+    /// <paramref name="wrong"/> is a verdict the analyzer got wrong.
+    /// </summary>
+    internal static string? Judge(CorpusProgram program, CorpusReport report, out string? wrong)
+    {
+        wrong = null;
+        if (report.Fatal.Count > 0) return string.Join("\n", report.Fatal);
 
         // Every witness must really show the program is wrong; otherwise the corpus entry itself is mistaken.
         foreach (var (witness, outcome) in report.Witnesses)
         {
-            Assert.True(
-                outcome is RunOutcome.Broken,
-                outcome is RunOutcome.Discarded
-                    ? $"@witness {witness} does not meet the method's own preconditions, so it shows nothing."
-                    : $"@witness {witness} ran without breaking any contract, so it does not show the program is wrong.");
+            if (outcome is RunOutcome.Broken) continue;
+            return outcome is RunOutcome.Discarded
+                ? $"@witness {witness} does not meet the method's own preconditions, so it shows nothing."
+                : $"@witness {witness} ran without breaking any contract, so it does not show the program is wrong.";
         }
 
-        var wrong = program.Expect switch
+        wrong = program.Expect switch
         {
             Expectation.Rejected when !report.Rejected =>
                 "The analyzer accepted a program that is wrong (a false proof).",
@@ -52,17 +73,7 @@ public class SoundnessCorpusTests(ITestOutputHelper output)
                 "A method the analyzer accepted broke a contract when run:\n" + string.Join("\n", report.CrossCheckFailures),
             _ => null,
         };
-
-        if (program.KnownBug is not null)
-        {
-            Assert.True(
-                wrong is not null,
-                $"This looks fixed: the analyzer now handles it correctly. Remove `// @known-bug: {program.KnownBug}` from {relativePath}.");
-            output.WriteLine($"known bug, still present: {program.KnownBug}");
-            return;
-        }
-
-        Assert.True(wrong is null, wrong);
+        return null;
     }
 
     private static string FirstLine(string message) => message.Split('\n')[0].TrimEnd('\r');
