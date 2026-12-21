@@ -863,7 +863,9 @@ internal sealed partial class CfgSsaLowerer
             {
                 // A total member's `string` is not null (the ToString() of an unsigned integer, #356): the result is a fresh symbol,
                 // so stating it is not null constrains nothing else. A string's annotation is not trusted elsewhere, so it is stated here.
-                AddAssertion($"(not (= {result.Term} str-null))", "NonNullReference", "total member's string is not null", site.Location);
+                var strSort = SmtSort.Datatype("VerStr");
+                var notNull = SmtTerm.Terms.Not(SmtTerm.Terms.Eq(SmtTerm.Terms.Var(result.Term, strSort), SmtTerm.Terms.Var("str-null", strSort)));
+                AddAssertion(SmtPrinter.Print(notNull), "NonNullReference", "total member's string is not null", site.Location);
                 _knownNonNullTerms.Add(result.Term);
             }
             return true;
