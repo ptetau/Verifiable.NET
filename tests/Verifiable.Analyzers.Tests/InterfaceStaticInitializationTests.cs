@@ -300,9 +300,7 @@ public class InterfaceStaticInitializationTests
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable)));
         var context = new AssemblyLoadContext("iface-" + Guid.NewGuid().ToString("N"), isCollectible: true);
         var loaded = context.LoadFromStream(new MemoryStream(lib));
-        context.Resolving += (_, name) =>
-            string.Equals(name.Name, "IfaceLib", StringComparison.Ordinal) ? loaded :
-            string.Equals(name.Name, typeof(Spec).Assembly.GetName().Name, StringComparison.Ordinal) ? typeof(Spec).Assembly : null;
+        context.Resolving += (_, name) => Resolve(name, loaded);
         try
         {
             return context.LoadFromStream(new MemoryStream(exe)).GetType("P")!.GetMethod(method)!.Invoke(null, null);
@@ -311,6 +309,16 @@ public class InterfaceStaticInitializationTests
         {
             return ex.InnerException;
         }
+    }
+
+    private static Assembly? Resolve(AssemblyName name, Assembly library)
+    {
+        if (string.Equals(name.Name, "IfaceLib", StringComparison.Ordinal))
+        {
+            return library;
+        }
+
+        return string.Equals(name.Name, typeof(Spec).Assembly.GetName().Name, StringComparison.Ordinal) ? typeof(Spec).Assembly : null;
     }
 
     private static byte[] Emit(Compilation compilation)
