@@ -18,7 +18,7 @@ public sealed partial class PremiseTests
     [GeneratedRegex(@"\bAddAssertion\s*\(", RegexOptions.CultureInvariant, 1000)]
     private static partial Regex AddAssertionCall { get; }
 
-    [GeneratedRegex(@"\b_assertions\s*(\.\s*(Add|AddRange|Insert|InsertRange)\b|\[[^\]]*\]\s*=(?!=))", RegexOptions.CultureInvariant, 1000)]
+    [GeneratedRegex(@"\b_assertions\s*(?:\.\s*(?:Add|AddRange|Insert|InsertRange)\b|\[[^\]]*\]\s*=(?!=))", RegexOptions.CultureInvariant, 1000)]
     private static partial Regex AssertionListWrite { get; }
 
     [GeneratedRegex(@"\(\s*assert(?![A-Za-z0-9_])", RegexOptions.CultureInvariant, 1000)]
