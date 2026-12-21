@@ -650,7 +650,7 @@ internal static partial class BclEdgeSweep
     private static readonly string[] ShiftCounts = ["7", "8", "9", "15", "16", "17", "31", "32", "33", "63", "64", "65"];
 
     /// <summary>A shift or rotate count: the widths of the integer types, and one either side of each, are the edges (a count is masked).</summary>
-    private static bool IsShiftCount(ValueContext ctx) => ctx.ParameterName is "shiftAmount" || (ctx.ParameterName is "offset" && ctx.Owner is "RotateLeft" or "RotateRight");
+    private static bool IsShiftCount(ValueContext ctx) => ctx.ParameterName is "shiftAmount" || (ctx.ParameterName is "offset" or "rotateAmount" && ctx.Owner is "RotateLeft" or "RotateRight");
 
     private static List<string> EnumValues(ITypeSymbol type, string show)
     {
