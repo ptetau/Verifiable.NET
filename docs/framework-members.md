@@ -16,7 +16,7 @@ This file is generated from the manifest (`src/Verifiable.Analyzers/Bcl/BclManif
 VERIFIABLE_UPDATE_SNAPSHOTS=1 dotnet test tests/Verifiable.Analyzers.Tests -c Release --filter FullyQualifiedName~BclDocsTests
 ```
 
-The manifest lists 1333 members.
+The manifest lists 1357 members.
 
 ## System
 
@@ -26,6 +26,7 @@ The manifest lists 1333 members.
 | --- | --- | --- | --- |
 | `Equals(bool)` <!-- M:System.Boolean.Equals(System.Boolean) --> | code and specifications | nothing | none |
 | `FalseString` <!-- F:System.Boolean.FalseString --> | code only | nothing | none |
+| `GetHashCode()` <!-- M:System.Boolean.GetHashCode --> | code only | nothing | none |
 | `ToString()` <!-- M:System.Boolean.ToString --> | code and specifications | nothing | none |
 | `ToString(IFormatProvider)` <!-- M:System.Boolean.ToString(System.IFormatProvider) --> | code and specifications | nothing | The provider must be CultureInfo.InvariantCulture and any format specifier must be a constant supported by the model |
 | `TrueString` <!-- F:System.Boolean.TrueString --> | code only | nothing | none |
@@ -37,6 +38,7 @@ The manifest lists 1333 members.
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
 | `Equals(byte)` <!-- M:System.Byte.Equals(System.Byte) --> | code and specifications | nothing | none |
+| `GetHashCode()` <!-- M:System.Byte.GetHashCode --> | code only | nothing | none |
 | `ToString()` <!-- M:System.Byte.ToString --> | code only | nothing | none |
 | `ToString(IFormatProvider)` <!-- M:System.Byte.ToString(System.IFormatProvider) --> | code and specifications | nothing | The provider must be CultureInfo.InvariantCulture and any format specifier must be a constant supported by the model |
 | `TryParse(string, IFormatProvider, out byte)` <!-- M:System.Byte.TryParse(System.String,System.IFormatProvider,System.Byte@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer (or NumberStyles.Number for decimal), a DateTimeStyles/TimeSpanStyles None, and the out argument a local variable or discard |
@@ -48,6 +50,7 @@ The manifest lists 1333 members.
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
 | `Equals(char)` <!-- M:System.Char.Equals(System.Char) --> | code and specifications | nothing | none |
+| `GetHashCode()` <!-- M:System.Char.GetHashCode --> | code only | nothing | none |
 | `IsAscii(char)` <!-- M:System.Char.IsAscii(System.Char) --> | code and specifications | nothing | none |
 | `IsAsciiDigit(char)` <!-- M:System.Char.IsAsciiDigit(System.Char) --> | code and specifications | nothing | none |
 | `IsAsciiHexDigit(char)` <!-- M:System.Char.IsAsciiHexDigit(System.Char) --> | code and specifications | nothing | none |
@@ -83,6 +86,7 @@ The manifest lists 1333 members.
 | `Equals(object)` <!-- M:System.DateOnly.Equals(System.Object) --> | code and specifications | nothing | The argument must be a value of the same type or of another known type, or null, not one typed object |
 | `FromDateTime(DateTime)` <!-- M:System.DateOnly.FromDateTime(System.DateTime) --> | code and specifications | nothing | none |
 | `FromDayNumber(int)` <!-- M:System.DateOnly.FromDayNumber(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `GetHashCode()` <!-- M:System.DateOnly.GetHashCode --> | code only | nothing | none |
 | `MaxValue` <!-- P:System.DateOnly.MaxValue --> | code and specifications | nothing | none |
 | `MinValue` <!-- P:System.DateOnly.MinValue --> | code and specifications | nothing | none |
 | `Month` <!-- P:System.DateOnly.Month --> | code and specifications | nothing | none |
@@ -124,6 +128,7 @@ The manifest lists 1333 members.
 | `DaysInMonth(int, int)` <!-- M:System.DateTime.DaysInMonth(System.Int32,System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the call's requirements must hold | none |
 | `Equals(DateTime)` <!-- M:System.DateTime.Equals(System.DateTime) --> | code and specifications | nothing | none |
 | `Equals(object)` <!-- M:System.DateTime.Equals(System.Object) --> | code and specifications | nothing | The argument must be a value of the same type or of another known type, or null, not one typed object |
+| `GetHashCode()` <!-- M:System.DateTime.GetHashCode --> | code only | nothing | none |
 | `Hour` <!-- P:System.DateTime.Hour --> | code and specifications | nothing | none |
 | `IsLeapYear(int)` <!-- M:System.DateTime.IsLeapYear(System.Int32) --> | code and specifications | `ArgumentOutOfRangeException`: the call's requirements must hold | none |
 | `MaxValue` <!-- F:System.DateTime.MaxValue --> | code and specifications | nothing | none |
@@ -180,6 +185,7 @@ The manifest lists 1333 members.
 | `Equals(object)` <!-- M:System.DateTimeOffset.Equals(System.Object) --> | code and specifications | nothing | The argument must be a value of the same type or of another known type, or null, not one typed object |
 | `FromUnixTimeMilliseconds(long)` <!-- M:System.DateTimeOffset.FromUnixTimeMilliseconds(System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `FromUnixTimeSeconds(long)` <!-- M:System.DateTimeOffset.FromUnixTimeSeconds(System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `GetHashCode()` <!-- M:System.DateTimeOffset.GetHashCode --> | code only | nothing | none |
 | `Hour` <!-- P:System.DateTimeOffset.Hour --> | code and specifications | nothing | none |
 | `MaxValue` <!-- F:System.DateTimeOffset.MaxValue --> | code and specifications | nothing | none |
 | `Microsecond` <!-- P:System.DateTimeOffset.Microsecond --> | code and specifications | nothing | none |
@@ -226,6 +232,7 @@ The manifest lists 1333 members.
 | `Divide(decimal, decimal)` <!-- M:System.Decimal.Divide(System.Decimal,System.Decimal) --> | code and specifications | `OverflowException`: the result must fit in its type<br>`DivideByZeroException`: the divisor must not be zero | none |
 | `Equals(decimal)` <!-- M:System.Decimal.Equals(System.Decimal) --> | code and specifications | nothing | none |
 | `Floor(decimal)` <!-- M:System.Decimal.Floor(System.Decimal) --> | code and specifications | nothing | none |
+| `GetHashCode()` <!-- M:System.Decimal.GetHashCode --> | code only | nothing | none |
 | `Max(decimal, decimal)` <!-- M:System.Decimal.Max(System.Decimal,System.Decimal) --> | code and specifications | nothing | none |
 | `Min(decimal, decimal)` <!-- M:System.Decimal.Min(System.Decimal,System.Decimal) --> | code and specifications | nothing | none |
 | `Multiply(decimal, decimal)` <!-- M:System.Decimal.Multiply(System.Decimal,System.Decimal) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
@@ -302,6 +309,7 @@ The manifest lists 1333 members.
 | `Exp(double)` <!-- M:System.Double.Exp(System.Double) --> | code and specifications | nothing | none |
 | `Floor(double)` <!-- M:System.Double.Floor(System.Double) --> | code and specifications | nothing | none |
 | `FusedMultiplyAdd(double, double, double)` <!-- M:System.Double.FusedMultiplyAdd(System.Double,System.Double,System.Double) --> | code and specifications | nothing | none |
+| `GetHashCode()` <!-- M:System.Double.GetHashCode --> | code only | nothing | none |
 | `Hypot(double, double)` <!-- M:System.Double.Hypot(System.Double,System.Double) --> | code and specifications | nothing | none |
 | `ILogB(double)` <!-- M:System.Double.ILogB(System.Double) --> | code and specifications | nothing | none |
 | `IsFinite(double)` <!-- M:System.Double.IsFinite(System.Double) --> | code and specifications | nothing | none |
@@ -346,6 +354,7 @@ The manifest lists 1333 members.
 | --- | --- | --- | --- |
 | `Empty` <!-- F:System.Guid.Empty --> | code and specifications | nothing | none |
 | `Equals(Guid)` <!-- M:System.Guid.Equals(System.Guid) --> | code and specifications | nothing | none |
+| `GetHashCode()` <!-- M:System.Guid.GetHashCode --> | code only | nothing | none |
 | `ToString()` <!-- M:System.Guid.ToString --> | code only | nothing | none |
 | `ToString(string)` <!-- M:System.Guid.ToString(System.String) --> | code only | nothing | The format specifier must be a constant "D", "N", "B" or "P" |
 | `TryParse(string, IFormatProvider, out Guid)` <!-- M:System.Guid.TryParse(System.String,System.IFormatProvider,System.Guid@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer (or NumberStyles.Number for decimal), a DateTimeStyles/TimeSpanStyles None, and the out argument a local variable or discard |
@@ -365,6 +374,7 @@ The manifest lists 1333 members.
 | --- | --- | --- | --- |
 | `CompareTo(Half)` <!-- M:System.Half.CompareTo(System.Half) --> | code and specifications | nothing | none |
 | `Equals(Half)` <!-- M:System.Half.Equals(System.Half) --> | code and specifications | nothing | none |
+| `GetHashCode()` <!-- M:System.Half.GetHashCode --> | code only | nothing | none |
 | `checked explicit operator Int128(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.Int128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
 | `checked explicit operator UInt128(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.UInt128 --> | code and specifications | `OverflowException`: the result must fit in its type | none |
 | `checked explicit operator byte(Half)` <!-- M:System.Half.op_CheckedExplicit(System.Half)~System.Byte --> | code and specifications | `OverflowException`: the result must fit in its type | none |
@@ -449,6 +459,7 @@ The manifest lists 1333 members.
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
 | `Equals(Int128)` <!-- M:System.Int128.Equals(System.Int128) --> | code and specifications | nothing | none |
+| `GetHashCode()` <!-- M:System.Int128.GetHashCode --> | code only | nothing | none |
 | `MaxValue` <!-- P:System.Int128.MaxValue --> | code and specifications | nothing | none |
 | `MinValue` <!-- P:System.Int128.MinValue --> | code and specifications | nothing | none |
 | `NegativeOne` <!-- P:System.Int128.NegativeOne --> | code and specifications | nothing | none |
@@ -529,6 +540,7 @@ The manifest lists 1333 members.
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
 | `Equals(short)` <!-- M:System.Int16.Equals(System.Int16) --> | code and specifications | nothing | none |
+| `GetHashCode()` <!-- M:System.Int16.GetHashCode --> | code only | nothing | none |
 | `ToString(IFormatProvider)` <!-- M:System.Int16.ToString(System.IFormatProvider) --> | code and specifications | nothing | The provider must be CultureInfo.InvariantCulture and any format specifier must be a constant supported by the model |
 | `TryParse(string, IFormatProvider, out short)` <!-- M:System.Int16.TryParse(System.String,System.IFormatProvider,System.Int16@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer (or NumberStyles.Number for decimal), a DateTimeStyles/TimeSpanStyles None, and the out argument a local variable or discard |
 | `TryParse(string, NumberStyles, IFormatProvider, out short)` <!-- M:System.Int16.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.Int16@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer (or NumberStyles.Number for decimal), a DateTimeStyles/TimeSpanStyles None, and the out argument a local variable or discard |
@@ -544,6 +556,7 @@ The manifest lists 1333 members.
 | `CopySign(int, int)` <!-- M:System.Int32.CopySign(System.Int32,System.Int32) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
 | `DivRem(int, int)` <!-- M:System.Int32.DivRem(System.Int32,System.Int32) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero<br>`OverflowException`: the result must fit in its type | none |
 | `Equals(int)` <!-- M:System.Int32.Equals(System.Int32) --> | code and specifications | nothing | none |
+| `GetHashCode()` <!-- M:System.Int32.GetHashCode --> | code only | nothing | none |
 | `IsEvenInteger(int)` <!-- M:System.Int32.IsEvenInteger(System.Int32) --> | code and specifications | nothing | none |
 | `IsOddInteger(int)` <!-- M:System.Int32.IsOddInteger(System.Int32) --> | code and specifications | nothing | none |
 | `IsPow2(int)` <!-- M:System.Int32.IsPow2(System.Int32) --> | code and specifications | nothing | none |
@@ -571,6 +584,7 @@ The manifest lists 1333 members.
 | `CopySign(long, long)` <!-- M:System.Int64.CopySign(System.Int64,System.Int64) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
 | `DivRem(long, long)` <!-- M:System.Int64.DivRem(System.Int64,System.Int64) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero<br>`OverflowException`: the result must fit in its type | none |
 | `Equals(long)` <!-- M:System.Int64.Equals(System.Int64) --> | code and specifications | nothing | none |
+| `GetHashCode()` <!-- M:System.Int64.GetHashCode --> | code only | nothing | none |
 | `IsEvenInteger(long)` <!-- M:System.Int64.IsEvenInteger(System.Int64) --> | code and specifications | nothing | none |
 | `IsOddInteger(long)` <!-- M:System.Int64.IsOddInteger(System.Int64) --> | code and specifications | nothing | none |
 | `IsPow2(long)` <!-- M:System.Int64.IsPow2(System.Int64) --> | code and specifications | nothing | none |
@@ -595,6 +609,7 @@ The manifest lists 1333 members.
 | `CopySign(nint, nint)` <!-- M:System.IntPtr.CopySign(System.IntPtr,System.IntPtr) --> | code and specifications | `OverflowException`: the result must fit in its type | none |
 | `DivRem(nint, nint)` <!-- M:System.IntPtr.DivRem(System.IntPtr,System.IntPtr) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero<br>`OverflowException`: the result must fit in its type | none |
 | `Equals(nint)` <!-- M:System.IntPtr.Equals(System.IntPtr) --> | code and specifications | nothing | none |
+| `GetHashCode()` <!-- M:System.IntPtr.GetHashCode --> | code only | nothing | none |
 | `IsEvenInteger(nint)` <!-- M:System.IntPtr.IsEvenInteger(System.IntPtr) --> | code and specifications | nothing | none |
 | `IsOddInteger(nint)` <!-- M:System.IntPtr.IsOddInteger(System.IntPtr) --> | code and specifications | nothing | none |
 | `IsPow2(nint)` <!-- M:System.IntPtr.IsPow2(System.IntPtr) --> | code and specifications | nothing | none |
@@ -820,6 +835,7 @@ The manifest lists 1333 members.
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
 | `Equals(sbyte)` <!-- M:System.SByte.Equals(System.SByte) --> | code and specifications | nothing | none |
+| `GetHashCode()` <!-- M:System.SByte.GetHashCode --> | code only | nothing | none |
 | `ToString(IFormatProvider)` <!-- M:System.SByte.ToString(System.IFormatProvider) --> | code and specifications | nothing | The provider must be CultureInfo.InvariantCulture and any format specifier must be a constant supported by the model |
 | `TryParse(string, IFormatProvider, out sbyte)` <!-- M:System.SByte.TryParse(System.String,System.IFormatProvider,System.SByte@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer (or NumberStyles.Number for decimal), a DateTimeStyles/TimeSpanStyles None, and the out argument a local variable or discard |
 | `TryParse(string, NumberStyles, IFormatProvider, out sbyte)` <!-- M:System.SByte.TryParse(System.String,System.Globalization.NumberStyles,System.IFormatProvider,System.SByte@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer (or NumberStyles.Number for decimal), a DateTimeStyles/TimeSpanStyles None, and the out argument a local variable or discard |
@@ -847,6 +863,7 @@ The manifest lists 1333 members.
 | `Exp(float)` <!-- M:System.Single.Exp(System.Single) --> | code and specifications | nothing | none |
 | `Floor(float)` <!-- M:System.Single.Floor(System.Single) --> | code and specifications | nothing | none |
 | `FusedMultiplyAdd(float, float, float)` <!-- M:System.Single.FusedMultiplyAdd(System.Single,System.Single,System.Single) --> | code and specifications | nothing | none |
+| `GetHashCode()` <!-- M:System.Single.GetHashCode --> | code only | nothing | none |
 | `Hypot(float, float)` <!-- M:System.Single.Hypot(System.Single,System.Single) --> | code and specifications | nothing | none |
 | `ILogB(float)` <!-- M:System.Single.ILogB(System.Single) --> | code and specifications | nothing | none |
 | `IsFinite(float)` <!-- M:System.Single.IsFinite(System.Single) --> | code and specifications | nothing | none |
@@ -961,6 +978,7 @@ The manifest lists 1333 members.
 | `Equals(object)` <!-- M:System.TimeOnly.Equals(System.Object) --> | code and specifications | nothing | The argument must be a value of the same type or of another known type, or null, not one typed object |
 | `FromDateTime(DateTime)` <!-- M:System.TimeOnly.FromDateTime(System.DateTime) --> | code and specifications | nothing | none |
 | `FromTimeSpan(TimeSpan)` <!-- M:System.TimeOnly.FromTimeSpan(System.TimeSpan) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
+| `GetHashCode()` <!-- M:System.TimeOnly.GetHashCode --> | code only | nothing | none |
 | `Hour` <!-- P:System.TimeOnly.Hour --> | code and specifications | nothing | none |
 | `IsBetween(TimeOnly, TimeOnly)` <!-- M:System.TimeOnly.IsBetween(System.TimeOnly,System.TimeOnly) --> | code and specifications | nothing | none |
 | `MaxValue` <!-- P:System.TimeOnly.MaxValue --> | code and specifications | nothing | none |
@@ -1022,6 +1040,7 @@ The manifest lists 1333 members.
 | `FromSeconds(long)` <!-- M:System.TimeSpan.FromSeconds(System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `FromSeconds(long, long, long)` <!-- M:System.TimeSpan.FromSeconds(System.Int64,System.Int64,System.Int64) --> | code and specifications | `ArgumentOutOfRangeException`: the result must stay inside the valid range of the type | none |
 | `FromTicks(long)` <!-- M:System.TimeSpan.FromTicks(System.Int64) --> | code and specifications | nothing | none |
+| `GetHashCode()` <!-- M:System.TimeSpan.GetHashCode --> | code only | nothing | none |
 | `Hours` <!-- P:System.TimeSpan.Hours --> | code and specifications | nothing | none |
 | `MaxValue` <!-- F:System.TimeSpan.MaxValue --> | code and specifications | nothing | none |
 | `Microseconds` <!-- P:System.TimeSpan.Microseconds --> | code and specifications | nothing | none |
@@ -1071,6 +1090,7 @@ The manifest lists 1333 members.
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
 | `Equals(UInt128)` <!-- M:System.UInt128.Equals(System.UInt128) --> | code and specifications | nothing | none |
+| `GetHashCode()` <!-- M:System.UInt128.GetHashCode --> | code only | nothing | none |
 | `MaxValue` <!-- P:System.UInt128.MaxValue --> | code and specifications | nothing | none |
 | `MinValue` <!-- P:System.UInt128.MinValue --> | code and specifications | nothing | none |
 | `One` <!-- P:System.UInt128.One --> | code and specifications | nothing | none |
@@ -1156,6 +1176,7 @@ The manifest lists 1333 members.
 | Member | Where | Can throw | Condition |
 | --- | --- | --- | --- |
 | `Equals(ushort)` <!-- M:System.UInt16.Equals(System.UInt16) --> | code and specifications | nothing | none |
+| `GetHashCode()` <!-- M:System.UInt16.GetHashCode --> | code only | nothing | none |
 | `ToString()` <!-- M:System.UInt16.ToString --> | code only | nothing | none |
 | `ToString(IFormatProvider)` <!-- M:System.UInt16.ToString(System.IFormatProvider) --> | code and specifications | nothing | The provider must be CultureInfo.InvariantCulture and any format specifier must be a constant supported by the model |
 | `TryParse(string, IFormatProvider, out ushort)` <!-- M:System.UInt16.TryParse(System.String,System.IFormatProvider,System.UInt16@) --> | code only | nothing | The provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer (or NumberStyles.Number for decimal), a DateTimeStyles/TimeSpanStyles None, and the out argument a local variable or discard |
@@ -1169,6 +1190,7 @@ The manifest lists 1333 members.
 | `BigMul(uint, uint)` <!-- M:System.UInt32.BigMul(System.UInt32,System.UInt32) --> | code and specifications | nothing | none |
 | `Clamp(uint, uint, uint)` <!-- M:System.UInt32.Clamp(System.UInt32,System.UInt32,System.UInt32) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
 | `Equals(uint)` <!-- M:System.UInt32.Equals(System.UInt32) --> | code and specifications | nothing | none |
+| `GetHashCode()` <!-- M:System.UInt32.GetHashCode --> | code only | nothing | none |
 | `IsEvenInteger(uint)` <!-- M:System.UInt32.IsEvenInteger(System.UInt32) --> | code and specifications | nothing | none |
 | `IsOddInteger(uint)` <!-- M:System.UInt32.IsOddInteger(System.UInt32) --> | code and specifications | nothing | none |
 | `IsPow2(uint)` <!-- M:System.UInt32.IsPow2(System.UInt32) --> | code and specifications | nothing | none |
@@ -1194,6 +1216,7 @@ The manifest lists 1333 members.
 | `BigMul(ulong, ulong)` <!-- M:System.UInt64.BigMul(System.UInt64,System.UInt64) --> | code and specifications | nothing | none |
 | `Clamp(ulong, ulong, ulong)` <!-- M:System.UInt64.Clamp(System.UInt64,System.UInt64,System.UInt64) --> | code and specifications | `ArgumentException`: the minimum must not be greater than the maximum | none |
 | `Equals(ulong)` <!-- M:System.UInt64.Equals(System.UInt64) --> | code and specifications | nothing | none |
+| `GetHashCode()` <!-- M:System.UInt64.GetHashCode --> | code only | nothing | none |
 | `IsEvenInteger(ulong)` <!-- M:System.UInt64.IsEvenInteger(System.UInt64) --> | code and specifications | nothing | none |
 | `IsOddInteger(ulong)` <!-- M:System.UInt64.IsOddInteger(System.UInt64) --> | code and specifications | nothing | none |
 | `IsPow2(ulong)` <!-- M:System.UInt64.IsPow2(System.UInt64) --> | code and specifications | nothing | none |
@@ -1218,6 +1241,7 @@ The manifest lists 1333 members.
 | --- | --- | --- | --- |
 | `DivRem(nuint, nuint)` <!-- M:System.UIntPtr.DivRem(System.UIntPtr,System.UIntPtr) --> | code and specifications | `DivideByZeroException`: the divisor must not be zero | none |
 | `Equals(nuint)` <!-- M:System.UIntPtr.Equals(System.UIntPtr) --> | code and specifications | nothing | none |
+| `GetHashCode()` <!-- M:System.UIntPtr.GetHashCode --> | code only | nothing | none |
 | `IsEvenInteger(nuint)` <!-- M:System.UIntPtr.IsEvenInteger(System.UIntPtr) --> | code and specifications | nothing | none |
 | `IsOddInteger(nuint)` <!-- M:System.UIntPtr.IsOddInteger(System.UIntPtr) --> | code and specifications | nothing | none |
 | `IsPow2(nuint)` <!-- M:System.UIntPtr.IsPow2(System.UIntPtr) --> | code and specifications | nothing | none |
