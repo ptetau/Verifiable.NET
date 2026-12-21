@@ -59,7 +59,7 @@ M:System.Boolean.CompareTo(System.Boolean)	refused:VER006	refused	same	impure
 M:System.Boolean.CompareTo(System.Object)	refused:VER006	refused	same	impure
 M:System.Boolean.Equals(System.Boolean)	accepted	modelled	same	pure
 M:System.Boolean.Equals(System.Object)	refused:VER006	refused	same	impure
-M:System.Boolean.GetHashCode	refused:VER006	refused	same	impure
+M:System.Boolean.GetHashCode	accepted	opaque	same	impure
 M:System.Boolean.GetTypeCode	refused:VER006	refused	same	impure
 M:System.Boolean.Parse(System.ReadOnlySpan{System.Char})	refused:VER006	refused	same	impure
 M:System.Boolean.Parse(System.String)	refused:VER006	refused	same	impure
@@ -78,7 +78,7 @@ M:System.Byte.CreateTruncating``1(``0)	refused:VER006	refused	same	impure
 M:System.Byte.DivRem(System.Byte,System.Byte)	refused:VER006	refused	same	impure
 M:System.Byte.Equals(System.Byte)	accepted	modelled	same	pure
 M:System.Byte.Equals(System.Object)	refused:VER006	refused	same	impure
-M:System.Byte.GetHashCode	refused:VER006	refused	same	impure
+M:System.Byte.GetHashCode	accepted	opaque	same	impure
 M:System.Byte.GetTypeCode	refused:VER006	refused	same	impure
 M:System.Byte.IsEvenInteger(System.Byte)	refused:VER006	refused	same	impure
 M:System.Byte.IsOddInteger(System.Byte)	refused:VER006	refused	same	impure
@@ -123,7 +123,7 @@ M:System.Char.ConvertToUtf32(System.Char,System.Char)	refused:VER006	refused	sam
 M:System.Char.ConvertToUtf32(System.String,System.Int32)	refused:VER006	refused	same	impure
 M:System.Char.Equals(System.Char)	accepted	modelled	same	pure
 M:System.Char.Equals(System.Object)	refused:VER006	refused	same	impure
-M:System.Char.GetHashCode	refused:VER006	refused	same	impure
+M:System.Char.GetHashCode	accepted	opaque	same	impure
 M:System.Char.GetNumericValue(System.Char)	refused:VER006	refused	same	impure
 M:System.Char.GetNumericValue(System.String,System.Int32)	refused:VER006	refused	same	impure
 M:System.Char.GetTypeCode	refused:VER006	refused	same	impure
@@ -802,7 +802,7 @@ M:System.DateOnly.Equals(System.DateOnly)	accepted	modelled	same	pure
 M:System.DateOnly.Equals(System.Object)	refused:VER006	refused	same	impure
 M:System.DateOnly.FromDateTime(System.DateTime)	accepted	modelled	same	pure
 M:System.DateOnly.FromDayNumber(System.Int32)	accepted	modelled	same	pure
-M:System.DateOnly.GetHashCode	refused:VER006	refused	same	impure
+M:System.DateOnly.GetHashCode	accepted	opaque	same	impure
 M:System.DateOnly.Parse(System.ReadOnlySpan{System.Char},System.IFormatProvider)	refused:VER006	refused	same	impure
 M:System.DateOnly.Parse(System.ReadOnlySpan{System.Char},System.IFormatProvider,System.Globalization.DateTimeStyles)	refused:VER006	refused	same	impure
 M:System.DateOnly.Parse(System.String)	refused:VER006	refused	same	impure
@@ -890,7 +890,7 @@ M:System.DateTime.GetDateTimeFormats	refused:VER006	refused	same	impure
 M:System.DateTime.GetDateTimeFormats(System.Char)	refused:VER006	refused	same	impure
 M:System.DateTime.GetDateTimeFormats(System.Char,System.IFormatProvider)	refused:VER006	refused	same	impure
 M:System.DateTime.GetDateTimeFormats(System.IFormatProvider)	refused:VER006	refused	same	impure
-M:System.DateTime.GetHashCode	refused:VER006	refused	same	impure
+M:System.DateTime.GetHashCode	accepted	opaque	same	impure
 M:System.DateTime.GetTypeCode	refused:VER006	refused	same	impure
 M:System.DateTime.IsDaylightSavingTime	refused:VER006	refused	same	impure
 M:System.DateTime.IsLeapYear(System.Int32)	accepted	modelled	same	pure
@@ -972,7 +972,7 @@ M:System.DateTimeOffset.EqualsExact(System.DateTimeOffset)	refused:VER006	refuse
 M:System.DateTimeOffset.FromFileTime(System.Int64)	refused:VER006	refused	same	impure
 M:System.DateTimeOffset.FromUnixTimeMilliseconds(System.Int64)	accepted	modelled	same	pure
 M:System.DateTimeOffset.FromUnixTimeSeconds(System.Int64)	accepted	modelled	same	pure
-M:System.DateTimeOffset.GetHashCode	refused:VER006	refused	same	impure
+M:System.DateTimeOffset.GetHashCode	accepted	opaque	same	impure
 M:System.DateTimeOffset.Parse(System.ReadOnlySpan{System.Char},System.IFormatProvider)	refused:VER006	refused	same	impure
 M:System.DateTimeOffset.Parse(System.ReadOnlySpan{System.Char},System.IFormatProvider,System.Globalization.DateTimeStyles)	refused:VER006	refused	same	impure
 M:System.DateTimeOffset.Parse(System.String)	refused:VER006	refused	same	impure
@@ -1048,7 +1048,7 @@ M:System.Decimal.Floor(System.Decimal)	accepted	modelled	same	pure
 M:System.Decimal.FromOACurrency(System.Int64)	refused:VER006	refused	same	impure
 M:System.Decimal.GetBits(System.Decimal)	refused:VER006	refused	same	impure
 M:System.Decimal.GetBits(System.Decimal,System.Span{System.Int32})	refused:VER006	refused	same	impure
-M:System.Decimal.GetHashCode	refused:VER006	refused	same	impure
+M:System.Decimal.GetHashCode	accepted	opaque	same	impure
 M:System.Decimal.GetTypeCode	refused:VER006	refused	same	impure
 M:System.Decimal.IsCanonical(System.Decimal)	refused:VER006	refused	same	impure
 M:System.Decimal.IsEvenInteger(System.Decimal)	refused:VER006	refused	same	impure
@@ -1183,7 +1183,7 @@ M:System.Double.Exp2M1(System.Double)	refused:VER006	refused	same	impure
 M:System.Double.ExpM1(System.Double)	refused:VER006	refused	same	impure
 M:System.Double.Floor(System.Double)	accepted	modelled	same	pure
 M:System.Double.FusedMultiplyAdd(System.Double,System.Double,System.Double)	accepted	modelled	same	pure
-M:System.Double.GetHashCode	refused:VER006	refused	same	impure
+M:System.Double.GetHashCode	accepted	opaque	same	impure
 M:System.Double.GetTypeCode	refused:VER006	refused	same	impure
 M:System.Double.Hypot(System.Double,System.Double)	accepted	modelled	same	pure
 M:System.Double.ILogB(System.Double)	accepted	modelled	same	pure
@@ -1332,7 +1332,7 @@ M:System.Guid.CreateVersion7	refused:VER004	refused	same	impure
 M:System.Guid.CreateVersion7(System.DateTimeOffset)	refused:VER004	refused	same	impure
 M:System.Guid.Equals(System.Guid)	accepted	modelled	same	pure
 M:System.Guid.Equals(System.Object)	refused:VER006	refused	same	impure
-M:System.Guid.GetHashCode	refused:VER006	refused	same	impure
+M:System.Guid.GetHashCode	accepted	opaque	same	impure
 M:System.Guid.NewGuid	refused:VER004	refused	same	impure
 M:System.Guid.Parse(System.ReadOnlySpan{System.Byte})	refused:VER006	refused	same	impure
 M:System.Guid.Parse(System.ReadOnlySpan{System.Byte},System.IFormatProvider)	refused:VER006	refused	same	impure
@@ -1406,7 +1406,7 @@ M:System.Half.Exp2M1(System.Half)	refused:VER006	refused	same	impure
 M:System.Half.ExpM1(System.Half)	refused:VER006	refused	same	impure
 M:System.Half.Floor(System.Half)	refused:VER006	refused	same	impure
 M:System.Half.FusedMultiplyAdd(System.Half,System.Half,System.Half)	refused:VER006	refused	same	impure
-M:System.Half.GetHashCode	refused:VER006	refused	same	impure
+M:System.Half.GetHashCode	accepted	opaque	same	impure
 M:System.Half.Hypot(System.Half,System.Half)	refused:VER006	refused	same	impure
 M:System.Half.ILogB(System.Half)	refused:VER006	refused	same	impure
 M:System.Half.Ieee754Remainder(System.Half,System.Half)	refused:VER006	refused	same	impure
@@ -1572,7 +1572,7 @@ M:System.Int128.CreateTruncating``1(``0)	refused:VER006	refused	same	impure
 M:System.Int128.DivRem(System.Int128,System.Int128)	refused:VER006	refused	same	impure
 M:System.Int128.Equals(System.Int128)	accepted	modelled	same	pure
 M:System.Int128.Equals(System.Object)	refused:VER006	refused	same	impure
-M:System.Int128.GetHashCode	refused:VER006	refused	same	impure
+M:System.Int128.GetHashCode	accepted	opaque	same	impure
 M:System.Int128.IsEvenInteger(System.Int128)	refused:VER006	refused	same	impure
 M:System.Int128.IsNegative(System.Int128)	refused:VER006	refused	same	impure
 M:System.Int128.IsOddInteger(System.Int128)	refused:VER006	refused	same	impure
@@ -1697,7 +1697,7 @@ M:System.Int16.CreateTruncating``1(``0)	refused:VER006	refused	same	impure
 M:System.Int16.DivRem(System.Int16,System.Int16)	refused:VER006	refused	same	impure
 M:System.Int16.Equals(System.Int16)	accepted	modelled	same	pure
 M:System.Int16.Equals(System.Object)	refused:VER006	refused	same	impure
-M:System.Int16.GetHashCode	refused:VER006	refused	same	impure
+M:System.Int16.GetHashCode	accepted	opaque	same	impure
 M:System.Int16.GetTypeCode	refused:VER006	refused	same	impure
 M:System.Int16.IsEvenInteger(System.Int16)	refused:VER006	refused	same	impure
 M:System.Int16.IsNegative(System.Int16)	refused:VER006	refused	same	impure
@@ -1751,7 +1751,7 @@ M:System.Int32.CreateTruncating``1(``0)	refused:VER006	refused	same	impure
 M:System.Int32.DivRem(System.Int32,System.Int32)	accepted	modelled	same	pure
 M:System.Int32.Equals(System.Int32)	accepted	modelled	same	pure
 M:System.Int32.Equals(System.Object)	refused:VER006	refused	same	impure
-M:System.Int32.GetHashCode	refused:VER006	refused	same	impure
+M:System.Int32.GetHashCode	accepted	opaque	same	impure
 M:System.Int32.GetTypeCode	refused:VER006	refused	same	impure
 M:System.Int32.IsEvenInteger(System.Int32)	accepted	modelled	same	pure
 M:System.Int32.IsNegative(System.Int32)	refused:VER006	refused	same	impure
@@ -1805,7 +1805,7 @@ M:System.Int64.CreateTruncating``1(``0)	refused:VER006	refused	same	impure
 M:System.Int64.DivRem(System.Int64,System.Int64)	accepted	modelled	same	pure
 M:System.Int64.Equals(System.Int64)	accepted	modelled	same	pure
 M:System.Int64.Equals(System.Object)	refused:VER006	refused	same	impure
-M:System.Int64.GetHashCode	refused:VER006	refused	same	impure
+M:System.Int64.GetHashCode	accepted	opaque	same	impure
 M:System.Int64.GetTypeCode	refused:VER006	refused	same	impure
 M:System.Int64.IsEvenInteger(System.Int64)	accepted	modelled	same	pure
 M:System.Int64.IsNegative(System.Int64)	refused:VER006	refused	same	impure
@@ -1863,7 +1863,7 @@ M:System.IntPtr.CreateTruncating``1(``0)	refused:VER006	refused	same	impure
 M:System.IntPtr.DivRem(System.IntPtr,System.IntPtr)	accepted	modelled	same	pure
 M:System.IntPtr.Equals(System.IntPtr)	accepted	modelled	same	pure
 M:System.IntPtr.Equals(System.Object)	refused:VER006	refused	same	impure
-M:System.IntPtr.GetHashCode	refused:VER006	refused	same	impure
+M:System.IntPtr.GetHashCode	accepted	opaque	same	impure
 M:System.IntPtr.IsEvenInteger(System.IntPtr)	accepted	modelled	same	pure
 M:System.IntPtr.IsNegative(System.IntPtr)	refused:VER006	refused	same	impure
 M:System.IntPtr.IsOddInteger(System.IntPtr)	accepted	modelled	same	pure
@@ -2719,7 +2719,7 @@ M:System.SByte.CreateTruncating``1(``0)	refused:VER006	refused	same	impure
 M:System.SByte.DivRem(System.SByte,System.SByte)	refused:VER006	refused	same	impure
 M:System.SByte.Equals(System.Object)	refused:VER006	refused	same	impure
 M:System.SByte.Equals(System.SByte)	accepted	modelled	same	pure
-M:System.SByte.GetHashCode	refused:VER006	refused	same	impure
+M:System.SByte.GetHashCode	accepted	opaque	same	impure
 M:System.SByte.GetTypeCode	refused:VER006	refused	same	impure
 M:System.SByte.IsEvenInteger(System.SByte)	refused:VER006	refused	same	impure
 M:System.SByte.IsNegative(System.SByte)	refused:VER006	refused	same	impure
@@ -2801,7 +2801,7 @@ M:System.Single.Exp2M1(System.Single)	refused:VER006	refused	same	impure
 M:System.Single.ExpM1(System.Single)	refused:VER006	refused	same	impure
 M:System.Single.Floor(System.Single)	accepted	modelled	same	pure
 M:System.Single.FusedMultiplyAdd(System.Single,System.Single,System.Single)	accepted	modelled	same	pure
-M:System.Single.GetHashCode	refused:VER006	refused	same	impure
+M:System.Single.GetHashCode	accepted	opaque	same	impure
 M:System.Single.GetTypeCode	refused:VER006	refused	same	impure
 M:System.Single.Hypot(System.Single,System.Single)	accepted	modelled	same	pure
 M:System.Single.ILogB(System.Single)	accepted	modelled	same	pure
@@ -3163,7 +3163,7 @@ M:System.TimeOnly.Equals(System.Object)	refused:VER006	refused	same	impure
 M:System.TimeOnly.Equals(System.TimeOnly)	accepted	modelled	same	pure
 M:System.TimeOnly.FromDateTime(System.DateTime)	accepted	modelled	same	pure
 M:System.TimeOnly.FromTimeSpan(System.TimeSpan)	accepted	modelled	same	pure
-M:System.TimeOnly.GetHashCode	refused:VER006	refused	same	impure
+M:System.TimeOnly.GetHashCode	accepted	opaque	same	impure
 M:System.TimeOnly.IsBetween(System.TimeOnly,System.TimeOnly)	accepted	modelled	same	pure
 M:System.TimeOnly.Parse(System.ReadOnlySpan{System.Char},System.IFormatProvider)	refused:VER006	refused	same	impure
 M:System.TimeOnly.Parse(System.ReadOnlySpan{System.Char},System.IFormatProvider,System.Globalization.DateTimeStyles)	refused:VER006	refused	same	impure
@@ -3241,7 +3241,7 @@ M:System.TimeSpan.FromSeconds(System.Double)	refused:VER006/literals:accepted	re
 M:System.TimeSpan.FromSeconds(System.Int64)	accepted	modelled	same	pure
 M:System.TimeSpan.FromSeconds(System.Int64,System.Int64,System.Int64)	accepted	modelled	same	pure
 M:System.TimeSpan.FromTicks(System.Int64)	accepted	modelled	same	pure
-M:System.TimeSpan.GetHashCode	refused:VER006	refused	same	impure
+M:System.TimeSpan.GetHashCode	accepted	opaque	same	impure
 M:System.TimeSpan.Multiply(System.Double)	accepted	modelled	same	pure
 M:System.TimeSpan.Negate	accepted	modelled	same	pure
 M:System.TimeSpan.Parse(System.ReadOnlySpan{System.Char},System.IFormatProvider)	refused:VER006	refused	same	impure
@@ -3297,7 +3297,7 @@ M:System.UInt128.CreateTruncating``1(``0)	refused:VER006	refused	same	impure
 M:System.UInt128.DivRem(System.UInt128,System.UInt128)	refused:VER006	refused	same	impure
 M:System.UInt128.Equals(System.Object)	refused:VER006	refused	same	impure
 M:System.UInt128.Equals(System.UInt128)	accepted	modelled	same	pure
-M:System.UInt128.GetHashCode	refused:VER006	refused	same	impure
+M:System.UInt128.GetHashCode	accepted	opaque	same	impure
 M:System.UInt128.IsEvenInteger(System.UInt128)	refused:VER006	refused	same	impure
 M:System.UInt128.IsOddInteger(System.UInt128)	refused:VER006	refused	same	impure
 M:System.UInt128.IsPow2(System.UInt128)	refused:VER006	refused	same	impure
@@ -3421,7 +3421,7 @@ M:System.UInt16.CreateTruncating``1(``0)	refused:VER006	refused	same	impure
 M:System.UInt16.DivRem(System.UInt16,System.UInt16)	refused:VER006	refused	same	impure
 M:System.UInt16.Equals(System.Object)	refused:VER006	refused	same	impure
 M:System.UInt16.Equals(System.UInt16)	accepted	modelled	same	pure
-M:System.UInt16.GetHashCode	refused:VER006	refused	same	impure
+M:System.UInt16.GetHashCode	accepted	opaque	same	impure
 M:System.UInt16.GetTypeCode	refused:VER006	refused	same	impure
 M:System.UInt16.IsEvenInteger(System.UInt16)	refused:VER006	refused	same	impure
 M:System.UInt16.IsOddInteger(System.UInt16)	refused:VER006	refused	same	impure
@@ -3469,7 +3469,7 @@ M:System.UInt32.CreateTruncating``1(``0)	refused:VER006	refused	same	impure
 M:System.UInt32.DivRem(System.UInt32,System.UInt32)	refused:VER006	refused	same	impure
 M:System.UInt32.Equals(System.Object)	refused:VER006	refused	same	impure
 M:System.UInt32.Equals(System.UInt32)	accepted	modelled	same	pure
-M:System.UInt32.GetHashCode	refused:VER006	refused	same	impure
+M:System.UInt32.GetHashCode	accepted	opaque	same	impure
 M:System.UInt32.GetTypeCode	refused:VER006	refused	same	impure
 M:System.UInt32.IsEvenInteger(System.UInt32)	accepted	modelled	same	pure
 M:System.UInt32.IsOddInteger(System.UInt32)	accepted	modelled	same	pure
@@ -3517,7 +3517,7 @@ M:System.UInt64.CreateTruncating``1(``0)	refused:VER006	refused	same	impure
 M:System.UInt64.DivRem(System.UInt64,System.UInt64)	refused:VER006	refused	same	impure
 M:System.UInt64.Equals(System.Object)	refused:VER006	refused	same	impure
 M:System.UInt64.Equals(System.UInt64)	accepted	modelled	same	pure
-M:System.UInt64.GetHashCode	refused:VER006	refused	same	impure
+M:System.UInt64.GetHashCode	accepted	opaque	same	impure
 M:System.UInt64.GetTypeCode	refused:VER006	refused	same	impure
 M:System.UInt64.IsEvenInteger(System.UInt64)	accepted	modelled	same	pure
 M:System.UInt64.IsOddInteger(System.UInt64)	accepted	modelled	same	pure
@@ -3569,7 +3569,7 @@ M:System.UIntPtr.CreateTruncating``1(``0)	refused:VER006	refused	same	impure
 M:System.UIntPtr.DivRem(System.UIntPtr,System.UIntPtr)	accepted	modelled	same	pure
 M:System.UIntPtr.Equals(System.Object)	refused:VER006	refused	same	impure
 M:System.UIntPtr.Equals(System.UIntPtr)	accepted	modelled	same	pure
-M:System.UIntPtr.GetHashCode	refused:VER006	refused	same	impure
+M:System.UIntPtr.GetHashCode	accepted	opaque	same	impure
 M:System.UIntPtr.IsEvenInteger(System.UIntPtr)	accepted	modelled	same	pure
 M:System.UIntPtr.IsOddInteger(System.UIntPtr)	accepted	modelled	same	pure
 M:System.UIntPtr.IsPow2(System.UIntPtr)	accepted	modelled	same	pure
