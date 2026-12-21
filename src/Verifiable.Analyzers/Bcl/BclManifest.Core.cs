@@ -9,6 +9,13 @@ internal static partial class BclManifest
     [
         E("F:System.Boolean.FalseString", BclModel.Opaque, BclUse.Code),
         E("F:System.Boolean.TrueString", BclModel.Opaque, BclUse.Code),
+        // #356: total, a non-null string whose text is otherwise unconstrained. Only the unsigned integers: they never read the culture.
+        E("M:System.Byte.ToString", BclModel.Opaque, BclUse.Code),
+        E("M:System.UInt16.ToString", BclModel.Opaque, BclUse.Code),
+        E("M:System.UInt32.ToString", BclModel.Opaque, BclUse.Code),
+        E("M:System.UInt64.ToString", BclModel.Opaque, BclUse.Code),
+        E("M:System.UIntPtr.ToString", BclModel.Opaque, BclUse.Code),
+        E("M:System.UInt128.ToString", BclModel.Opaque, BclUse.Code),
         E("F:System.Text.RegularExpressions.Regex.InfiniteMatchTimeout", BclModel.Opaque, BclUse.Code),
         E("P:System.Collections.Generic.IReadOnlyCollection`1.Count", BclModel.Opaque, BclUse.Code),
         E("P:System.Collections.Generic.KeyValuePair`2.Key", BclModel.Opaque, BclUse.Code),

@@ -859,6 +859,13 @@ internal sealed partial class CfgSsaLowerer
         if (site.Invocation is { } inv)
         {
             result = LowerHelperCallOnce(inv.TargetMethod, site.Receiver, site.Arguments, site.Gamma, site.Location, site.EmitObligations, site.InlineDepth);
+            if (result.Type.SpecialType == SpecialType.System_String)
+            {
+                // A total member's `string` is not null (the ToString() of an unsigned integer, #356): the result is a fresh symbol,
+                // so stating it is not null constrains nothing else. A string's annotation is not trusted elsewhere, so it is stated here.
+                AddAssertion($"(not (= {result.Term} str-null))", "NonNullReference", "total member's string is not null", site.Location);
+                _knownNonNullTerms.Add(result.Term);
+            }
             return true;
         }
 
