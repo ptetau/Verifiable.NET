@@ -16,13 +16,13 @@ public sealed partial class PremiseTests
     private const string PremisesFile = "CfgSsaLowerer.Premises.cs";
 
     [GeneratedRegex(@"\bAddAssertion\s*\(", RegexOptions.CultureInvariant, 1000)]
-    private static partial Regex AddAssertionCall();
+    private static partial Regex AddAssertionCall { get; }
 
     [GeneratedRegex(@"\b_assertions\s*\.\s*Add\b", RegexOptions.CultureInvariant, 1000)]
-    private static partial Regex AssertionListWrite();
+    private static partial Regex AssertionListWrite { get; }
 
     [GeneratedRegex(@"\(\s*assert(?![A-Za-z0-9_])", RegexOptions.CultureInvariant, 1000)]
-    private static partial Regex AssertText();
+    private static partial Regex AssertText { get; }
 
     [Fact]
     public void Raw_premises_appear_only_in_the_premises_file()
@@ -61,9 +61,9 @@ public sealed partial class PremiseTests
     private static IEnumerable<string> Sites(string source)
     {
         var scanned = CodeScanner.ScanWithLiterals(source);
-        if (AddAssertionCall().IsMatch(scanned.Code)) yield return "AddAssertion(";
-        if (AssertionListWrite().IsMatch(scanned.Code)) yield return "_assertions.Add";
-        if (scanned.Literals.Any(l => AssertText().IsMatch(l.Text))) yield return "(assert";
+        if (AddAssertionCall.IsMatch(scanned.Code)) yield return "AddAssertion(";
+        if (AssertionListWrite.IsMatch(scanned.Code)) yield return "_assertions.Add";
+        if (scanned.Literals.Any(l => AssertText.IsMatch(l.Text))) yield return "(assert";
     }
 
     private static bool Has(IEnumerable<string> sites, string kind) => sites.Any(s => string.Equals(s, kind, StringComparison.Ordinal));

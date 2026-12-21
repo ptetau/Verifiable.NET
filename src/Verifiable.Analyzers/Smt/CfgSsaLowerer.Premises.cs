@@ -59,11 +59,12 @@ internal sealed partial class CfgSsaLowerer
     }
 
     /// <summary>Whether the ledger row of <paramref name="kind"/> has <paramref name="justification"/>, as its own or as its second one. An entry fact kind may also be kept by construction.</summary>
-    private static bool Allows(PremiseKind kind, Justification justification) =>
-        PremiseLedger.TryGet(kind.ToString(), out var row) &&
-        (row.Justification == justification ||
-         row.MixedWith == justification ||
-         (justification == Justification.Construction && row.Justification == Justification.EntryFact));
+    private static bool Allows(PremiseKind kind, Justification justification)
+    {
+        if (!PremiseLedger.TryGet(kind.ToString(), out var row)) return false;
+        if (row.Justification == justification || row.MixedWith == justification) return true;
+        return justification == Justification.Construction && row.Justification == Justification.EntryFact;
+    }
 
     private void AddAssertion(string smtFormula, string kind, string label, Location loc, string? reason = null, string? clause = null)
     {

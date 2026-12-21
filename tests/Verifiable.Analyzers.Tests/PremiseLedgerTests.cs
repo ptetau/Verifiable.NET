@@ -32,10 +32,10 @@ public class PremiseLedgerTests
     ];
 
     /// <summary>The typed entry points of <c>CfgSsaLowerer.Premises.cs</c> (#364): each takes the kind as its second argument.</summary>
-    private static readonly HashSet<string> EntryPoints = new(StringComparer.Ordinal)
-    {
+    private static readonly string[] EntryPoints =
+    [
         "AssumeEntryFact", "AssumeConstruction", "AssumeCalleeGuarantee", "AssumeDefinition", "AssumeDomain", "AssumeModelled", "AssumeQuery",
-    };
+    ];
 
     /// <summary>The second argument of each call of a premise entry point in the lowerer's files: the <c>PremiseKind</c> member it names, or null where it is not one.</summary>
     private static List<(string File, int Line, string? Kind)> KindsInSource()
@@ -47,7 +47,7 @@ public class PremiseLedgerTests
             var tree = CSharpSyntaxTree.ParseText(File.ReadAllText(path));
             foreach (var call in tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>())
             {
-                if (call.Expression is not IdentifierNameSyntax name || !EntryPoints.Contains(name.Identifier.ValueText))
+                if (call.Expression is not IdentifierNameSyntax name || !EntryPoints.Contains(name.Identifier.ValueText, StringComparer.Ordinal))
                 {
                     continue;
                 }
