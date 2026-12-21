@@ -274,6 +274,55 @@ public class BclManifestTests
         }
     }
 
+    /// <summary>The modelled entries (not <see cref="BclModel.Opaque"/>) that have no registered edge sweep (#335).</summary>
+    internal static List<string> EntriesWithoutSweep(IEnumerable<BclEntry> entries, IReadOnlyDictionary<string, BclEdgeSweep.Plan> plans) =>
+        entries.Where(e => e.Model != BclModel.Opaque && !(plans.TryGetValue(e.DocId, out var plan) && IsRealSweep(plan)))
+            .Select(e => e.DocId).ToList();
+
+    /// <summary>A plan with calls, every value of every parameter in them, and no <c>default(T)</c> fallback for a type with no listed reason.</summary>
+    private static bool IsRealSweep(BclEdgeSweep.Plan plan) =>
+        plan.Cases.Count > 0 && plan.CoversEveryValue() && (plan.FallbackTypes ?? []).All(BclEdgeSweep.DefaultOnly.ContainsKey);
+
+    private static string Why(string docId) =>
+        BclEdgeSweep.Unplanned.GetValueOrDefault(docId) ?? "only default(" + string.Join(", ", BclEdgeSweep.Plans()[docId].FallbackTypes ?? []) + ") for a type with no listed reason";
+
+    [Fact]
+    public void EveryModelledEntry_HasAnEdgeSweep()
+    {
+        var missing = EntriesWithoutSweep(BclManifest.Entries, BclEdgeSweep.Plans());
+        Assert.True(missing.Count == 0, $"{missing.Count} modelled entries have no edge sweep:\n" + string.Join('\n', missing.Take(20).Select(m => m + "  " + Why(m))));
+    }
+
+    [Fact]
+    public void TheSweepEnforcement_FailsWhenAModelledEntryHasNoSweep_OrAnIncompleteOne()
+    {
+        var plans = BclEdgeSweep.Plans();
+        var victim = BclManifest.Entries.First(e => e.Model == BclModel.IndexRangeMember);
+        Assert.Empty(EntriesWithoutSweep(BclManifest.Entries, plans));
+
+        // One entry's sweep is left out.
+        var without = plans.Where(kv => !string.Equals(kv.Key, victim.DocId, StringComparison.Ordinal)).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
+        Assert.Equal([victim.DocId], EntriesWithoutSweep(BclManifest.Entries, without), StringComparer.Ordinal);
+
+        // A sweep with no call, and one that leaves a value of a parameter out, count as no sweep.
+        var plan = plans.Values.First(p => p.Domains.Count > 0 && p.Domains.Any(d => d.Count > 1) && p.Cases.Count > 2);
+        var empty = new Dictionary<string, BclEdgeSweep.Plan>(plans, StringComparer.Ordinal) { [plan.Entry.DocId] = plan with { Cases = [] } };
+        Assert.Equal([plan.Entry.DocId], EntriesWithoutSweep(BclManifest.Entries, empty), StringComparer.Ordinal);
+        var firstOnly = plan.Cases.Where(c => c.Args.Select((a, i) => string.Equals(a, plan.Domains[i][0], StringComparison.Ordinal)).All(same => same)).ToList();
+        var partial = new Dictionary<string, BclEdgeSweep.Plan>(plans, StringComparer.Ordinal) { [plan.Entry.DocId] = plan with { Cases = firstOnly } };
+        Assert.Equal([plan.Entry.DocId], EntriesWithoutSweep(BclManifest.Entries, partial), StringComparer.Ordinal);
+
+        // A plan that only falls back to default(T) for a type with no listed reason is no sweep; with a reason it is one.
+        var unlisted = plans.Values.First(p => p.FallbackTypes is { Count: > 0 });
+        var invented = new Dictionary<string, BclEdgeSweep.Plan>(plans, StringComparer.Ordinal) { [plan.Entry.DocId] = plan with { FallbackTypes = ["global::Some.Type"] } };
+        Assert.Equal([plan.Entry.DocId], EntriesWithoutSweep(BclManifest.Entries, invented), StringComparer.Ordinal);
+        Assert.All(unlisted.FallbackTypes!, t => Assert.True(BclEdgeSweep.DefaultOnly.ContainsKey(t), t));
+        Assert.All(BclEdgeSweep.DefaultOnly.Keys, t => Assert.Contains(plans.Values, p => p.FallbackTypes is { } f && f.Contains(t, StringComparer.Ordinal)));
+
+        // An opaque member is total and has no model to sweep: it needs none.
+        Assert.DoesNotContain(BclManifest.Entries.Where(e => e.Model == BclModel.Opaque), e => EntriesWithoutSweep([e], new Dictionary<string, BclEdgeSweep.Plan>(StringComparer.Ordinal)).Count > 0);
+    }
+
     // ------------------------------------------------------------------------------------------------------------
     // Witnesses
 

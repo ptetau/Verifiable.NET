@@ -246,7 +246,7 @@ internal static class BclMemberProbe
     // ---------------------------------------------------------------------------------------------------------------
     // Type instantiation
 
-    private static ITypeSymbol[] ArgsFor(Compilation c, int count, int candidate)
+    internal static ITypeSymbol[] ArgsFor(Compilation c, int count, int candidate)
     {
         ITypeSymbol Special(SpecialType t) => c.GetSpecialType(t);
         ITypeSymbol Pick(int i) => candidate switch
@@ -305,9 +305,9 @@ internal static class BclMemberProbe
         return map;
     }
 
-    private static int TotalArity(INamedTypeSymbol t) => t.Arity + (t.ContainingType is { } o ? TotalArity(o) : 0);
+    internal static int TotalArity(INamedTypeSymbol t) => t.Arity + (t.ContainingType is { } o ? TotalArity(o) : 0);
 
-    private static INamedTypeSymbol Construct(INamedTypeSymbol def, ITypeSymbol[] allArgs, Compilation compilation)
+    internal static INamedTypeSymbol Construct(INamedTypeSymbol def, ITypeSymbol[] allArgs, Compilation compilation)
     {
         var outerCount = def.ContainingType is { } o ? TotalArity(o) : 0;
         var outer = def.ContainingType is { } oDef ? Construct(oDef.OriginalDefinition, allArgs[..outerCount], compilation) : null;
@@ -318,7 +318,7 @@ internal static class BclMemberProbe
     private static readonly SymbolDisplayFormat Format =
         SymbolDisplayFormat.FullyQualifiedFormat.AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.ExpandValueTuple);
 
-    private static string Show(ITypeSymbol type) => type.ToDisplayString(Format);
+    internal static string Show(ITypeSymbol type) => type.ToDisplayString(Format);
 
     // ---------------------------------------------------------------------------------------------------------------
     // Probe text
@@ -553,7 +553,7 @@ internal static class BclMemberProbe
         return new Probe(a, signature, body, constBody);
     }
 
-    private static string Escape(string name) =>
+    internal static string Escape(string name) =>
         SyntaxFacts.GetKeywordKind(name) != SyntaxKind.None || SyntaxFacts.GetContextualKeywordKind(name) != SyntaxKind.None ? "@" + name : name;
 
     private static string? Literal(ITypeSymbol type) => type.TypeKind == TypeKind.Enum ? $"default({Show(type)})" : type.SpecialType switch
@@ -577,7 +577,7 @@ internal static class BclMemberProbe
         _ => null
     };
 
-    private static bool Unprobeable(ITypeSymbol? type) => type switch
+    internal static bool Unprobeable(ITypeSymbol? type) => type switch
     {
         null => false,
         IPointerTypeSymbol or IFunctionPointerTypeSymbol => true,
