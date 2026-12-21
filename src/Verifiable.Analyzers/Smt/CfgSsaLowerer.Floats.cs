@@ -1183,24 +1183,7 @@ internal sealed partial class CfgSsaLowerer
                     // Math.Clamp throws ArgumentException when min > max (a NaN bound does not throw).
                     EmitSafetyObligation("Precondition", "Math.Clamp requires min <= max", loc, gamma, $"(not (fp.gt {lo} {hi}))");
                 }
-                var mathClamp = $"(ite (fp.lt {x} {lo}) {lo} (ite (fp.gt {x} {hi}) {hi} {x}))";
-                if (!SymbolEqualityComparer.Default.Equals(method.ContainingType, method.Parameters[0].Type))
-                {
-                    term = mathClamp; // Math.Clamp: a NaN bound is skipped, and -0.0 equals +0.0, on every runtime
-                    break;
-                }
-                // double.Clamp and float.Clamp are Math.Clamp on .NET 8 and 9, but on .NET 10 and later they are
-                // Min(Max(x, lo), hi) with IEEE 754:2019 minimum and maximum: a NaN anywhere gives NaN, and -0.0 is below
-                // +0.0 (#381). The runtime is not known to the proof, so the result is one of the two.
-                if (_inQuantifierDepth > 0)
-                {
-                    throw new ContractLoweringException(
-                        $"'{inv.Syntax}' returns a different result on .NET 8/9 and .NET 10 and later when a bound is NaN or a zero, and cannot be used inside a quantifier; use Math.Clamp.");
-                }
-                var propagating = SmtFloat.Min(SmtFloat.Max(x, lo), hi);
-                var clamped = BindSsaValue("genericClamp", new SmtTypedTerm(SmtFloat.PositiveZero(sort), returnType), isFreshFreeSymbol: true).Term;
-                AddAssertion($"(or (= {clamped} {mathClamp}) (= {clamped} {propagating}))", "GenericClampFact", clamped, Location.None);
-                term = clamped;
+                term = LowerFloatClamp(inv, x, lo, hi, sort, returnType);
                 break;
             }
             case "Sign" when args.Count == 1:
@@ -1277,6 +1260,41 @@ internal sealed partial class CfgSsaLowerer
 
             return false;
         }
+    }
+
+    /// <summary>
+    /// <c>Math.Clamp</c> is exact on every runtime: a NaN bound is skipped, and -0.0 equals +0.0. <c>double.Clamp</c> and
+    /// <c>float.Clamp</c> are <c>Math.Clamp</c> on .NET 8 and 9, but on .NET 10 and later they are <c>Min(Max(x, lo), hi)</c>
+    /// with IEEE 754:2019 minimum and maximum: a NaN anywhere gives NaN, and -0.0 is below +0.0 (#381). The runtime is not
+    /// known to the proof, so their result is one of the two.
+    /// </summary>
+    private string LowerFloatClamp(IInvocationOperation inv, string x, string lo, string hi, string sort, ITypeSymbol returnType)
+    {
+        var mathClamp = $"(ite (fp.lt {x} {lo}) {lo} (ite (fp.gt {x} {hi}) {hi} {x}))";
+        var method = inv.TargetMethod;
+        if (!SymbolEqualityComparer.Default.Equals(method.ContainingType, method.Parameters[0].Type))
+            return mathClamp;
+        if (_inQuantifierDepth > 0)
+        {
+            throw new ContractLoweringException(
+                $"'{inv.Syntax}' returns a different result on .NET 8/9 and .NET 10 and later when a bound is NaN or a zero, and cannot be used inside a quantifier; use Math.Clamp.");
+        }
+        var propagating = SmtFloat.Min(SmtFloat.Max(x, lo), hi);
+        var clamped = BindSsaValue("genericClamp", new SmtTypedTerm(SmtFloat.PositiveZero(sort), returnType), isFreshFreeSymbol: true).Term;
+        var floatSort = FloatSortOf(sort);
+        var clampedTerm = SmtTerm.Terms.Var(clamped, floatSort);
+        var oneOfTwo = SmtTerm.Terms.Or(
+            SmtTerm.Terms.Eq(clampedTerm, SmtTerm.Raw(mathClamp, floatSort)),
+            SmtTerm.Terms.Eq(clampedTerm, SmtTerm.Raw(propagating, floatSort)));
+        AddAssertion(oneOfTwo.ToString(), "GenericClampFact", clamped, Location.None);
+        return clamped;
+    }
+
+    private static SmtSort FloatSortOf(string sort)
+    {
+        if (string.Equals(sort, SmtFloat.Single, StringComparison.Ordinal))
+            return SmtSort.Float(8, 24);
+        return string.Equals(sort, SmtFloat.Half, StringComparison.Ordinal) ? SmtSort.Float(5, 11) : SmtSort.Float(11, 53);
     }
 
     /// <summary>

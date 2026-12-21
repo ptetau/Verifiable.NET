@@ -215,35 +215,37 @@ public class FloatingPointModelTests
             """, "requires min <= max");
     }
 
+    private static bool SameDouble(double a, double b) =>
+        double.IsNaN(a) ? double.IsNaN(b) : System.BitConverter.DoubleToInt64Bits(a) == System.BitConverter.DoubleToInt64Bits(b);
+
+    private static bool SameSingle(float a, float b) =>
+        float.IsNaN(a) ? float.IsNaN(b) : System.BitConverter.SingleToInt32Bits(a) == System.BitConverter.SingleToInt32Bits(b);
+
     [Fact]
     public void GenericClamp_OnThisRuntime_IsOneOfTheTwoModelledResults()
     {
         double[] values = [double.NaN, double.NegativeInfinity, -1.0, -0.0, 0.0, 2.5, double.PositiveInfinity];
         foreach (var x in values)
+        {
             foreach (var lo in values)
             {
-                foreach (var hi in values)
+                foreach (var hi in values.Where(h => !(lo > h))) // both throw ArgumentException when lo > hi
                 {
-                    if (lo > hi)
-                        continue; // both throw ArgumentException (checked by the manifest's throws entry)
                     var mathClamp = Math.Clamp(x, lo, hi);
                     var propagating = Math.Min(Math.Max(x, lo), hi); // IEEE minimum and maximum: NaN wins, -0.0 below +0.0
                     var actual = double.Clamp(x, lo, hi);
                     Assert.True(
-                        System.BitConverter.DoubleToInt64Bits(actual) == System.BitConverter.DoubleToInt64Bits(mathClamp) ||
-                        System.BitConverter.DoubleToInt64Bits(actual) == System.BitConverter.DoubleToInt64Bits(propagating) ||
-                        (double.IsNaN(actual) && (double.IsNaN(mathClamp) || double.IsNaN(propagating))),
-                        $"double.Clamp({x}, {lo}, {hi}) = {actual}; Math.Clamp = {mathClamp}; propagating = {propagating}");
+                        SameDouble(actual, mathClamp) || SameDouble(actual, propagating),
+                        string.Create(System.Globalization.CultureInfo.InvariantCulture, $"double.Clamp({x}, {lo}, {hi}) = {actual}; Math.Clamp = {mathClamp}; propagating = {propagating}"));
                     var f = float.Clamp((float)x, (float)lo, (float)hi);
                     var fMath = Math.Clamp((float)x, (float)lo, (float)hi);
                     var fProp = MathF.Min(MathF.Max((float)x, (float)lo), (float)hi);
                     Assert.True(
-                        System.BitConverter.SingleToInt32Bits(f) == System.BitConverter.SingleToInt32Bits(fMath) ||
-                        System.BitConverter.SingleToInt32Bits(f) == System.BitConverter.SingleToInt32Bits(fProp) ||
-                        (float.IsNaN(f) && (float.IsNaN(fMath) || float.IsNaN(fProp))),
-                        $"float.Clamp({x}, {lo}, {hi}) = {f}; Math.Clamp = {fMath}; propagating = {fProp}");
+                        SameSingle(f, fMath) || SameSingle(f, fProp),
+                        string.Create(System.Globalization.CultureInfo.InvariantCulture, $"float.Clamp({x}, {lo}, {hi}) = {f}; Math.Clamp = {fMath}; propagating = {fProp}"));
                 }
             }
+        }
     }
 
     [Fact]
