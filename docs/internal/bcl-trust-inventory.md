@@ -189,13 +189,14 @@ emits nothing: a soundness gap) and a witness that throws on .NET 8 to 11. Nothi
 `BclManifestTests`, which checks it against the reference assemblies, the snapshot above, the runtime (every witness throws) and the
 analyzer (every witness is rejected, except those marked `None`). The file is also linked into `Verifiable.Generators`.
 
-Every modelled entry also has a deterministic edge sweep plan (#335, `BclEdgeSweep.cs`). The random translation-validation tests sample the
-input space; the sweep does not. For each entry it reads the member's signature, takes the extreme values of each parameter's type
-(`int.MinValue`, `int.MinValue + 1`, `-1`, `0`, `1`, `int.MaxValue - 1`, `int.MaxValue` and the other widths' edges; `null`, `default`, `NaN`, `±Inf`,
-`-0.0`), and makes the whole cross product when it has at most 64 calls (else a cover of it: every value of every parameter, and the corners). An
-entry whose call the prover accepts in one written shape (`ShapeOnly`) has that shape written by hand in `BclEdgeSweep.Hand.cs`.
-`BclManifestTests.EveryModelledEntry_HasAnEdgeSweep` fails if a modelled entry has no plan, or a plan that leaves a value of a parameter out. The
-runner that runs each call on the CLR and through the analyzer is a separate change.
+Every modelled entry also has a deterministic edge sweep (#335, `BclEdgeSweep.cs`, `BclEdgeSweepRunner.cs`, `BclEdgeSweepTests.cs`). The random
+translation-validation tests sample the input space; the sweep does not. For each entry it reads the member's signature, takes the extreme values
+of each parameter's type (`int.MinValue`, `int.MinValue + 1`, `-1`, `0`, `1`, `int.MaxValue - 1`, `int.MaxValue` and the other widths' edges; `null`,
+`default`, `NaN`, `±Inf`, `-0.0`), makes the whole cross product when it has at most 64 calls (else a cover of it: every value of every parameter,
+and the corners), runs each call on the CLR and checks that the analyzer admits the CLR's result (`r != clr` is refuted), that it proves it where
+it can pin it, and that it refutes an obligation exactly where the CLR threw. An entry whose call the prover accepts in one written shape
+(`ShapeOnly`) has that shape written by hand in `BclEdgeSweep.Hand.cs`. `BclManifestTests.EveryModelledEntry_HasAnEdgeSweep` fails if a modelled
+entry has no sweep, or a sweep that leaves a value of a parameter out.
 
 Three holes the manifest's witnesses showed were closed in the same PR: `TimeSpan * double`, `double * TimeSpan` and `TimeSpan / double` now
 carry the NaN and overflow obligations; a method call on a collection that may be null (`ImmutableList<int>? l`) now needs a non-null
