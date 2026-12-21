@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using Verifiable.Analyzers.Bcl;
 using Xunit;
@@ -28,7 +29,7 @@ public class BclEdgeSweepTests(ITestOutputHelper output)
     {
         var plans = BclEdgeSweep.Plans();
         Assert.NotEmpty(plans);
-        output.WriteLine($"{plans.Count} entries planned, {plans.Values.Sum(p => p.Cases.Count)} calls");
+        output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{plans.Count} entries planned, {plans.Values.Sum(p => p.Cases.Count)} calls"));
         Assert.All(plans.Values, p => Assert.True(p.CoversEveryValue(), p.Entry.DocId));
         Assert.All(plans.Values, p => Assert.True(p.Cases.Count <= Math.Max(BclEdgeSweep.FullProductLimit, p.Domains.Sum(d => d.Count) * 2 + 2), p.Entry.DocId));
 

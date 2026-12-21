@@ -276,9 +276,12 @@ public class BclManifestTests
 
     /// <summary>The modelled entries (not <see cref="BclModel.Opaque"/>) that have no registered edge sweep (#335).</summary>
     internal static List<string> EntriesWithoutSweep(IEnumerable<BclEntry> entries, IReadOnlyDictionary<string, BclEdgeSweep.Plan> plans) =>
-        entries.Where(e => e.Model != BclModel.Opaque && !(plans.TryGetValue(e.DocId, out var plan) && plan.Cases.Count > 0 && plan.CoversEveryValue() &&
-            (plan.FallbackTypes ?? []).All(BclEdgeSweep.DefaultOnly.ContainsKey)))
+        entries.Where(e => e.Model != BclModel.Opaque && !(plans.TryGetValue(e.DocId, out var plan) && IsRealSweep(plan)))
             .Select(e => e.DocId).ToList();
+
+    /// <summary>A plan with calls, every value of every parameter in them, and no <c>default(T)</c> fallback for a type with no listed reason.</summary>
+    private static bool IsRealSweep(BclEdgeSweep.Plan plan) =>
+        plan.Cases.Count > 0 && plan.CoversEveryValue() && (plan.FallbackTypes ?? []).All(BclEdgeSweep.DefaultOnly.ContainsKey);
 
     private static string Why(string docId) =>
         BclEdgeSweep.Unplanned.GetValueOrDefault(docId) ?? "only default(" + string.Join(", ", BclEdgeSweep.Plans()[docId].FallbackTypes ?? []) + ") for a type with no listed reason";
@@ -314,7 +317,7 @@ public class BclManifestTests
         var invented = new Dictionary<string, BclEdgeSweep.Plan>(plans, StringComparer.Ordinal) { [plan.Entry.DocId] = plan with { FallbackTypes = ["global::Some.Type"] } };
         Assert.Equal([plan.Entry.DocId], EntriesWithoutSweep(BclManifest.Entries, invented), StringComparer.Ordinal);
         Assert.All(unlisted.FallbackTypes!, t => Assert.True(BclEdgeSweep.DefaultOnly.ContainsKey(t), t));
-        Assert.All(BclEdgeSweep.DefaultOnly.Keys, t => Assert.Contains(plans.Values, p => p.FallbackTypes is { } f && f.Contains(t)));
+        Assert.All(BclEdgeSweep.DefaultOnly.Keys, t => Assert.Contains(plans.Values, p => p.FallbackTypes is { } f && f.Contains(t, StringComparer.Ordinal)));
 
         // An opaque member is total and has no model to sweep: it needs none.
         Assert.DoesNotContain(BclManifest.Entries.Where(e => e.Model == BclModel.Opaque), e => EntriesWithoutSweep([e], new Dictionary<string, BclEdgeSweep.Plan>(StringComparer.Ordinal)).Count > 0);
