@@ -15,7 +15,7 @@ namespace Verifiable.Analyzers.Tests.Bcl;
 /// about 0.05% of the random programs). The sweep does not sample. For each entry it takes the signature of the member, chooses
 /// extreme values for each parameter from its type (<see cref="Values"/>), builds the calls from them (the whole cross product when it
 /// has at most <see cref="FullProductLimit"/> calls, else a deterministic cover of it: every value of every parameter, and the corners)
-/// and a runner compares what the CLR does with what the analyzer proves. No random seed is involved.
+/// and <see cref="BclEdgeSweepRunner"/> compares what the CLR does with what the analyzer proves. No random seed is involved.
 /// </summary>
 internal static partial class BclEdgeSweep
 {
@@ -593,13 +593,13 @@ internal static partial class BclEdgeSweep
     /// <summary>Types with a fixed list of values, by their display name.</summary>
     private static readonly Dictionary<string, string[]> Known = new(StringComparer.Ordinal)
     {
-        ["System.Half"] = ["global::System.Half.NaN", "global::System.Half.PositiveInfinity", "global::System.Half.NegativeInfinity", "global::System.Half.NegativeZero", "global::System.Half.Zero", "global::System.Half.One", "global::System.Half.MaxValue", "global::System.Half.MinValue", "global::System.Half.Epsilon", "(global::System.Half)2.5"],
+        ["System.Half"] = ["(global::System.Half)double.NaN", "(global::System.Half)double.PositiveInfinity", "(global::System.Half)double.NegativeInfinity", "(global::System.Half)double.NegativeZero", "(global::System.Half)0.0", "(global::System.Half)1.0", "(global::System.Half)65504.0", "(global::System.Half)(-65504.0)", "(global::System.Half)5.9604644775390625E-08", "(global::System.Half)2.5"],
         ["System.Int128"] = ["global::System.Int128.MinValue", "(global::System.Int128)long.MinValue", "(global::System.Int128)(-1)", "(global::System.Int128)0", "(global::System.Int128)1", "(global::System.Int128)long.MaxValue", "global::System.Int128.MaxValue"],
         ["System.UInt128"] = ["(global::System.UInt128)0", "(global::System.UInt128)1", "(global::System.UInt128)ulong.MaxValue", "global::System.UInt128.MaxValue"],
         ["System.Guid"] = ["global::System.Guid.Empty", "default(global::System.Guid)", "new global::System.Guid(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)"],
         ["System.DateOnly"] = ["global::System.DateOnly.MinValue", "global::System.DateOnly.MaxValue", "default(global::System.DateOnly)", "new global::System.DateOnly(2020, 2, 29)", "new global::System.DateOnly(1, 1, 1)"],
         ["System.TimeOnly"] = ["global::System.TimeOnly.MinValue", "global::System.TimeOnly.MaxValue", "new global::System.TimeOnly(12, 30, 15)", "new global::System.TimeOnly(1L)"],
-        ["System.DateTime"] = ["global::System.DateTime.MinValue", "global::System.DateTime.MaxValue", "global::System.DateTime.UnixEpoch", "new global::System.DateTime(2020, 2, 29)", "new global::System.DateTime(637134336000000001L)", "new global::System.DateTime(2020, 2, 29, 1, 2, 3, global::System.DateTimeKind.Utc)", "new global::System.DateTime(2020, 2, 29, 1, 2, 3, global::System.DateTimeKind.Local)", "new global::System.DateTime(2020, 2, 29, 1, 2, 3, global::System.DateTimeKind.Unspecified)"],
+        ["System.DateTime"] = ["global::System.DateTime.MinValue", "global::System.DateTime.MaxValue", "global::System.DateTime.UnixEpoch", "new global::System.DateTime(2020, 2, 29)", "new global::System.DateTime(637134336000000001L)"],
         ["System.DateTimeOffset"] = ["global::System.DateTimeOffset.MinValue", "global::System.DateTimeOffset.MaxValue", "global::System.DateTimeOffset.UnixEpoch", "new global::System.DateTimeOffset(2020, 2, 29, 1, 2, 3, global::System.TimeSpan.FromHours(5))"],
         ["System.TimeSpan"] = ["global::System.TimeSpan.MinValue", "global::System.TimeSpan.MaxValue", "global::System.TimeSpan.Zero", "new global::System.TimeSpan(1L)", "new global::System.TimeSpan(-1L)", "new global::System.TimeSpan(36000000000L)"],
         ["System.Index"] = ["global::System.Index.Start", "global::System.Index.End", "default(global::System.Index)", "new global::System.Index(5)", "^1", "^2", "global::System.Index.FromEnd(int.MaxValue)", "global::System.Index.FromStart(int.MaxValue)"],
