@@ -21,6 +21,24 @@ internal sealed class TrustContext
         IsUnprovedTemplate = isUnprovedTemplate;
     }
 
+    /// <summary>
+    /// The context both the analyzers and the generators build (#391): a member is modelled when it is a built-in operator or the BCL
+    /// manifest lists it for code, so the two cannot disagree about a .NET member. <paramref name="alsoModelled"/> adds what only the
+    /// caller can see (the analyzers' generated constrained members); <paramref name="isUnprovedTemplate"/> likewise.
+    /// </summary>
+    public static TrustContext ForBuild(
+        IAssemblySymbol assembly,
+        Func<IAssemblySymbol, string, bool> isRecorded,
+        Func<IMethodSymbol, bool>? alsoModelled = null,
+        Func<IMethodSymbol, bool>? isUnprovedTemplate = null) =>
+        new(
+            assembly,
+            isRecorded,
+            method => method.MethodKind == MethodKind.BuiltinOperator ||
+                Verifiable.Analyzers.Bcl.BclTrust.IsListed(method, Verifiable.Analyzers.Bcl.BclUse.Code) ||
+                alsoModelled is not null && alsoModelled(method),
+            isUnprovedTemplate ?? (static _ => false));
+
     /// <summary>The class of <paramref name="member"/> (<see cref="TrustClassifier.Classify"/>), so that a caller holding the context asks it directly.</summary>
     public TrustClass Classify(ISymbol member) => TrustClassifier.Classify(member, this);
 

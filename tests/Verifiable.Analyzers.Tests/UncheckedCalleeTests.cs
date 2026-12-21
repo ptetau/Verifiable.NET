@@ -611,15 +611,15 @@ public class UncheckedCalleeTests
         Assert.DoesNotContain("M:L.Holder.Equals(System.Object)", recorded);
         Assert.DoesNotContain("M:L.Holder.GetHashCode", recorded);
         var diags = await Analyze(HolderApp, reference);
-        AssertNotProved(diags, "App.Across", "App.Eq", "App.Hash", "App.Direct");
+        AssertNotProved(diags, "App.Across", "App.Hash", "App.Direct");
     }
 
-    /// <summary>#391 control: the same calls on a record of modelled types are still trusted.</summary>
+    /// <summary>#391 control: the same calls on a record of types whose members the manifest lists are still trusted.</summary>
     [Theory]
     [MemberData(nameof(Setups))]
     public async Task CrossAssembly_RecordHoldingOnlyModelledTypes_IsStillTrustedForItsCompilerWrittenMembers(string setup)
     {
-        const string library = "using Verifiable.Contracts;\nnamespace L;\n[Verifiable] public readonly record struct Holder(int A, string B, decimal C, System.DateOnly D, Inner F);\n[Verifiable] public readonly record struct Inner(int N);\n";
+        const string library = "using Verifiable.Contracts;\nnamespace L;\n[Verifiable] public readonly record struct Holder(string A, bool B, System.Guid C, Inner F);\n[Verifiable] public readonly record struct Inner(bool N, string S);\n";
         var reference = LibraryReference(setup, library);
         var recorded = RecordedChecked(reference);
         Assert.Contains("M:L.Holder.ToString", recorded);

@@ -122,14 +122,14 @@ public class ContractMetadataExportTests
             public readonly record struct Holder(System.IO.FileInfo F);
             """);
 
-        Assert.DoesNotContain($"\"{id}\", \"Checked\"", metadata);
+        Assert.DoesNotContain($"\"{id}\", \"Checked\"", metadata, StringComparison.Ordinal);
     }
 
     [Theory]
-    [InlineData("M:Lib.Holder.ToString")]
     [InlineData("M:Lib.Holder.Equals(System.Object)")]
+    [InlineData("M:Lib.Holder.Equals(Lib.Holder)")]
     [InlineData("M:Lib.Holder.GetHashCode")]
-    public void ARecordHoldingOnlyModelledTypes_StillGetsItsCheckedEntries(string id)
+    public void ARecordHoldingOnlyListedTypes_StillGetsItsEqualityAndHashEntries(string id)
     {
         var (metadata, _) = Run("""
             using Verifiable.Contracts;
@@ -140,10 +140,90 @@ public class ContractMetadataExportTests
             public readonly record struct Inner(int N);
 
             [Verifiable]
-            public readonly record struct Holder(int A, string B, decimal C, System.DateOnly D, System.Collections.Immutable.ImmutableArray<int> E, Inner F);
+            public readonly record struct Holder(int A, string B, decimal C, System.DateOnly D, System.Guid E, Inner F);
             """);
 
-        Assert.Contains($"\"{id}\", \"Checked\"", metadata);
+        Assert.Contains($"\"{id}\", \"Checked\"", metadata, StringComparison.Ordinal);
+    }
+
+    /// <summary>#391 (owner's rule, #356): <c>ToString()</c> of a signed, floating or date type stays refused, so a record that prints one records no <c>ToString</c>; <c>ImmutableArray</c> has no listed <c>Equals</c> or <c>GetHashCode</c>.</summary>
+    [Theory]
+    [InlineData("M:Lib.Holder.ToString", "int A")]
+    [InlineData("M:Lib.Holder.ToString", "decimal A")]
+    [InlineData("M:Lib.Holder.ToString", "System.DateOnly A")]
+    [InlineData("M:Lib.Holder.GetHashCode", "System.Collections.Immutable.ImmutableArray<int> A")]
+    [InlineData("M:Lib.Holder.Equals(System.Object)", "System.Collections.Immutable.ImmutableArray<int> A")]
+    public void ARecordWhoseFieldMemberIsRefused_GetsNoCheckedEntryForThatMember(string id, string field)
+    {
+        var (metadata, _) = Run($$"""
+            using Verifiable.Contracts;
+
+            namespace Lib;
+
+            [Verifiable]
+            public readonly record struct Holder({{field}});
+            """);
+
+        Assert.DoesNotContain($"\"{id}\", \"Checked\"", metadata, StringComparison.Ordinal);
+    }
+
+    /// <summary>#391 control: a record of strings and bools keeps all three (<c>bool.ToString()</c> is modelled, a string's members are not asked about).</summary>
+    [Theory]
+    [InlineData("M:Lib.Holder.ToString")]
+    [InlineData("M:Lib.Holder.Equals(System.Object)")]
+    [InlineData("M:Lib.Holder.GetHashCode")]
+    public void ARecordOfStringsAndBools_KeepsAllThree(string id)
+    {
+        var (metadata, _) = Run("""
+            using Verifiable.Contracts;
+
+            namespace Lib;
+
+            [Verifiable]
+            public readonly record struct Holder(string A, bool B);
+            """);
+
+        Assert.Contains($"\"{id}\", \"Checked\"", metadata, StringComparison.Ordinal);
+    }
+
+    /// <summary>#391: a field of a user struct that writes no <c>Equals</c> or <c>GetHashCode</c> runs <c>ValueType</c>'s, whose <c>GetHashCode</c> the analyzers refuse as a direct call (it reads the fields by reflection and runs theirs); <c>ValueType.Equals(object)</c> is listed.</summary>
+    [Fact]
+    public void ARecordHoldingAUserStructWithNoEquality_GetsNoCheckedEntryForItsHashButKeepsEquals()
+    {
+        var (metadata, _) = Run("""
+            using Verifiable.Contracts;
+
+            namespace Lib;
+
+            public struct Plain { public int X; }
+
+            [Verifiable]
+            public readonly record struct Holder(Plain P);
+            """);
+
+        Assert.DoesNotContain("\"M:Lib.Holder.GetHashCode\", \"Checked\"", metadata, StringComparison.Ordinal);
+        Assert.Contains("\"M:Lib.Holder.Equals(System.Object)\", \"Checked\"", metadata, StringComparison.Ordinal);
+    }
+
+    /// <summary>#391: a sealed class with no override runs <c>object</c>'s members, which the manifest does not list, as it refuses the direct call: no entry.</summary>
+    [Theory]
+    [InlineData("M:Lib.Holder.Equals(System.Object)")]
+    [InlineData("M:Lib.Holder.GetHashCode")]
+    [InlineData("M:Lib.Holder.ToString")]
+    public void ARecordHoldingASealedClassWithNoOverride_GetsNoCheckedEntry(string id)
+    {
+        var (metadata, _) = Run("""
+            using Verifiable.Contracts;
+
+            namespace Lib;
+
+            public sealed class Plain { public int X; }
+
+            [Verifiable]
+            public readonly record struct Holder(Plain P);
+            """);
+
+        Assert.DoesNotContain($"\"{id}\", \"Checked\"", metadata, StringComparison.Ordinal);
     }
 
     [Fact]

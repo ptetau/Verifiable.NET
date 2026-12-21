@@ -263,11 +263,7 @@ partial class ContractMetadataGenerator
         }
 
         /// <summary>The one question the analyzers ask of a callee, asked here too (#391).</summary>
-        public TrustContext Trust => _trust ??= new TrustContext(
-            Assembly,
-            (assembly, id) => IsRecorded(assembly, id),
-            static method => method.MethodKind == MethodKind.BuiltinOperator || Verifiable.Analyzers.Bcl.BclTrust.IsListed(method, Verifiable.Analyzers.Bcl.BclUse.Code),
-            static _ => false);
+        public TrustContext Trust => _trust ??= TrustContext.ForBuild(Assembly, (assembly, id) => IsRecorded(assembly, id));
 
         private TrustContext? _trust;
 
