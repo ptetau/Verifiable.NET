@@ -56,7 +56,7 @@ internal sealed partial class CfgSsaLowerer
     {
         if (TryGetCollectionCount(type, out var count))
         {
-            _decls.Add($"(assert (= ({count} {nullName}) (- 1)))");
+            AssumeDefinitionOfNullCount(count, nullName);
         }
     }
 
@@ -92,7 +92,7 @@ internal sealed partial class CfgSsaLowerer
             return nonNull;
         }
 
-        AddAssertion(nonNull, "NonNullReference", $"{value.Type.Name} is not null", loc);
+        AssumeEntryFact(nonNull, PremiseKind.NonNullReference, $"{value.Type.Name} is not null", loc);
         _knownNonNullTerms.Add(value.Term);
         return null;
     }
@@ -114,11 +114,11 @@ internal sealed partial class CfgSsaLowerer
         var nonNull = $"(not (= {element.Term} {GetOrDeclareNullRefTerm(element.Type)}))";
         if (element.Type.NullableAnnotation == NullableAnnotation.NotAnnotated)
         {
-            AddAssertion($"(=> {guardCond} (and {nonNull} (>= ({count} {element.Term}) 0)))", "NonNullReference", $"{element.Type.Name} is not null", loc);
+            AssumeEntryFact($"(=> {guardCond} (and {nonNull} (>= ({count} {element.Term}) 0)))", PremiseKind.NonNullReference, $"{element.Type.Name} is not null", loc);
             return;
         }
 
-        AddAssertion($"(=> (and {guardCond} {nonNull}) (>= ({count} {element.Term}) 0))", "CollectionAxiom", $"{element.Type.Name}.Count >= 0", loc);
+        AssumeDomain($"(=> (and {guardCond} {nonNull}) (>= ({count} {element.Term}) 0))", PremiseKind.CollectionAxiom, $"{element.Type.Name}.Count >= 0", loc);
     }
 
     /// <summary>
@@ -152,14 +152,14 @@ internal sealed partial class CfgSsaLowerer
         if (_knownNonNullTerms.Contains(onEntry.Term))
         {
             vars.Add((symbol, "true"));
-            AddAssertion($"(and (not (= {atHead.Term} {nullTerm})) (>= ({count} {atHead.Term}) 0))", "NonNullReference", $"'{symbol.Name}' stays not null", loc);
+            AssumeConstruction($"(and (not (= {atHead.Term} {nullTerm})) (>= ({count} {atHead.Term}) 0))", PremiseKind.NonNullReference, $"'{symbol.Name}' stays not null", loc);
             _knownNonNullTerms.Add(atHead.Term);
             return;
         }
 
         var entered = $"(not (= {onEntry.Term} {nullTerm}))";
         vars.Add((symbol, entered));
-        AddAssertion($"(=> {entered} (and (not (= {atHead.Term} {nullTerm})) (>= ({count} {atHead.Term}) 0)))", "NonNullReference", $"'{symbol.Name}' stays not null", loc);
+        AssumeConstruction($"(=> {entered} (and (not (= {atHead.Term} {nullTerm})) (>= ({count} {atHead.Term}) 0)))", PremiseKind.NonNullReference, $"'{symbol.Name}' stays not null", loc);
     }
 
     /// <summary>The back-edge goals of <see cref="AssumeCollectionStaysNonNull"/>.</summary>

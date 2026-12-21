@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using Xunit;
 
@@ -10,15 +11,18 @@ namespace Verifiable.Architecture.Tests;
 /// to the assertion list (<c>_assertions.Add</c>), and an <c>(assert</c> in the text of a string literal (a word that only starts with it, such as
 /// <c>(assertion</c>, is not one). Comments are not read. Then no premise can reach Z3 without a <c>PremiseKind</c> and the justification of its entry point.
 /// </summary>
-public sealed class PremiseTests
+public sealed partial class PremiseTests
 {
     private const string PremisesFile = "CfgSsaLowerer.Premises.cs";
 
-    private static readonly Regex AddAssertionCall = new(@"\bAddAssertion\s*\(", RegexOptions.CultureInvariant);
+    [GeneratedRegex(@"\bAddAssertion\s*\(", RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex AddAssertionCall();
 
-    private static readonly Regex AssertionListWrite = new(@"\b_assertions\s*\.\s*Add\b", RegexOptions.CultureInvariant);
+    [GeneratedRegex(@"\b_assertions\s*\.\s*Add\b", RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex AssertionListWrite();
 
-    private static readonly Regex AssertText = new(@"\(\s*assert(?![A-Za-z0-9_])", RegexOptions.CultureInvariant);
+    [GeneratedRegex(@"\(\s*assert(?![A-Za-z0-9_])", RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex AssertText();
 
     [Fact]
     public void Raw_premises_appear_only_in_the_premises_file()
@@ -26,10 +30,10 @@ public sealed class PremiseTests
         var offenders = LowererFiles()
             .Where(f => !string.Equals(Path.GetFileName(f), PremisesFile, StringComparison.Ordinal))
             .SelectMany(f => Sites(File.ReadAllText(f)).Select(kind => Path.GetFileName(f) + ": " + kind))
-            .OrderBy(x => x, StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)
             .ToArray();
         Assert.True(offenders.Length == 0,
-            offenders.Length + " raw premise sites (file: kind) outside " + PremisesFile + ": " + string.Join("; ", offenders) +
+            offenders.Length.ToString(CultureInfo.InvariantCulture) + " raw premise sites (file: kind) outside " + PremisesFile + ": " + string.Join("; ", offenders) +
             ". Call AssumeEntryFact, AssumeConstruction, AssumeCalleeGuarantee, AssumeDefinition, AssumeDomain or AssumeModelled with a PremiseKind (#364).");
     }
 
@@ -38,18 +42,18 @@ public sealed class PremiseTests
     {
         var premises = LowererFiles().Single(f => string.Equals(Path.GetFileName(f), PremisesFile, StringComparison.Ordinal));
         var sites = Sites(File.ReadAllText(premises)).ToArray();
-        Assert.Contains("AddAssertion(", sites);
-        Assert.Contains("_assertions.Add", sites);
-        Assert.Contains("(assert", sites);
+        Assert.True(Has(sites, "AddAssertion("));
+        Assert.True(Has(sites, "_assertions.Add"));
+        Assert.True(Has(sites, "(assert"));
     }
 
     [Fact]
     public void The_scan_sees_through_comments_and_strings_and_split_lines()
     {
-        Assert.Contains("AddAssertion(", Sites("AddAssertion\n  (f, k, l, loc);"));
-        Assert.Contains("_assertions.Add", Sites("_assertions\n  .Add(x);"));
-        Assert.Contains("(assert", Sites("var s = $\"(assert {f})\";"));
-        Assert.Contains("(assert", Sites("var s = \"( assert (= a b))\";"));
+        Assert.True(Has(Sites("AddAssertion\n  (f, k, l, loc);"), "AddAssertion("));
+        Assert.True(Has(Sites("_assertions\n  .Add(x);"), "_assertions.Add"));
+        Assert.True(Has(Sites("var s = $\"(assert {f})\";"), "(assert"));
+        Assert.True(Has(Sites("var s = \"( assert (= a b))\";"), "(assert"));
         Assert.Empty(Sites("// AddAssertion(x) and _assertions.Add(y) and \"(assert\"\n/* AddAssertion( */ var a = 1;"));
         Assert.Empty(Sites("_statedFacts.Add(assertion); x.Take(assertionCount); var t = \"AddAssertion(\";"));
     }
@@ -57,10 +61,12 @@ public sealed class PremiseTests
     private static IEnumerable<string> Sites(string source)
     {
         var scanned = CodeScanner.ScanWithLiterals(source);
-        if (AddAssertionCall.IsMatch(scanned.Code)) yield return "AddAssertion(";
-        if (AssertionListWrite.IsMatch(scanned.Code)) yield return "_assertions.Add";
-        if (scanned.Literals.Any(l => AssertText.IsMatch(l.Text))) yield return "(assert";
+        if (AddAssertionCall().IsMatch(scanned.Code)) yield return "AddAssertion(";
+        if (AssertionListWrite().IsMatch(scanned.Code)) yield return "_assertions.Add";
+        if (scanned.Literals.Any(l => AssertText().IsMatch(l.Text))) yield return "(assert";
     }
+
+    private static bool Has(IEnumerable<string> sites, string kind) => sites.Any(s => string.Equals(s, kind, StringComparison.Ordinal));
 
     private static string[] LowererFiles() =>
         Directory.GetFiles(Path.Combine(CodeScanner.SourceRoot(), "Verifiable.Analyzers", "Smt"), "CfgSsaLowerer*.cs", SearchOption.TopDirectoryOnly);

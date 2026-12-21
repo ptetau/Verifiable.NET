@@ -394,11 +394,11 @@ internal sealed partial class CfgSsaLowerer
             // .NET 8 and 9 add two exact parts and round once, losing at most the low 24 bits of a 76-bit part: the error is
             // far below 2^77 (2^50 at most in a run over 3.2 million values), and the sum is never zero there.
             var error = $"(- {SmtFloat.ToReal(other)} (to_real {x}))";
-            AddAssertion(
+            AssumeModelled(
                 $"(=> {unsure} (and (not (fp.isNaN {other})) (not (fp.isInfinite {other})) (not (fp.isZero {other})) " +
                 $"(=> (> {x} 0) (fp.isPositive {other})) (=> (< {x} 0) (fp.isNegative {other})) " +
                 $"(<= (- {TwoPow77}) {error}) (<= {error} {TwoPow77})))",
-                "IntegerRounding", $"(double) of {target.Name} source {x}", loc);
+                PremiseKind.IntegerRounding, $"(double) of {target.Name} source {x}", loc);
         }
 
         // Only a value past long (or ulong) can be in [2^88, 2^104), so the common case stays on the 64-bit vector alone.

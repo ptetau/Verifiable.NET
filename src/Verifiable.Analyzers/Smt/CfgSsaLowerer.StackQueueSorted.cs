@@ -130,8 +130,8 @@ internal sealed partial class CfgSsaLowerer
         _decls.Add($"(declare-const {m} {eSort})");
         var none = $"(= {has} ((as const (Array {eSort} Bool)) false))";
         var before = max ? OrderLessOrEqual(x, m, elemType) : OrderLessOrEqual(m, x, elemType);
-        AddAssertion($"(ite {none} (= {m} {_types.GetDefaultTerm(elemType)}) (and (select {has} {m}) (forall (({x} {eSort})) (=> (select {has} {x}) {before}))))",
-            "CollectionAxiom", max ? "Max: the greatest member, or default" : "Min: the least member, or default", loc);
+        AssumeModelled($"(ite {none} (= {m} {_types.GetDefaultTerm(elemType)}) (and (select {has} {m}) (forall (({x} {eSort})) (=> (select {has} {x}) {before}))))",
+            PremiseKind.CollectionAxiom, max ? "Max: the greatest member, or default" : "Min: the least member, or default", loc);
         return new SmtTypedTerm(m, elemType);
     }
 }

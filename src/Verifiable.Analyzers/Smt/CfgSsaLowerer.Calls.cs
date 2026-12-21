@@ -765,7 +765,7 @@ internal sealed partial class CfgSsaLowerer
             isFreshFreeSymbol: true);
 
         if (definition is not null)
-            AddAssertion($"(=> {gamma} (= {retTerm.Term} {definition.Term}))", "HelperBody", method.Name, loc);
+            AssumeDefinition($"(=> {gamma} (= {retTerm.Term} {definition.Term}))", PremiseKind.HelperBody, method.Name, loc);
         AssumeHelperResultFacts(method, retTerm, gamma, loc);
         AssumeCalleeEnsures(method, specs, calleeEnv, retTerm, calleeRequires, gamma, loc);
         return retTerm;
@@ -917,9 +917,9 @@ internal sealed partial class CfgSsaLowerer
             _types.TryGetSequenceInfo(retTerm.Type, out _, out var retSeqId, out _, out var retIsImmArr) &&
             retIsImmArr)
         {
-            AddAssertion(
+            AssumeConstruction(
                 $"(=> {gamma} (not (seq_is_default_{retSeqId} {retTerm.Term})))",
-                "NonDefault",
+                PremiseKind.NonDefault,
                 $"[NonDefault] return of '{method.ContainingType?.Name}.{method.Name}'",
                 loc);
         }
@@ -958,9 +958,9 @@ internal sealed partial class CfgSsaLowerer
                         ensTerm.Term,
                         _assertions.Count,
                         _obligations.Count));
-                    AddAssertion(
+                    AssumeCalleeGuarantee(
                         $"(=> {effectiveGamma} {ensTerm.Term})",
-                        "CalleeEnsures",
+                        PremiseKind.CalleeEnsures,
                         $"{method.ContainingType?.Name}.{method.Name}: {ens.DisplayText}",
                         ensLoc,
                         ens.Because,

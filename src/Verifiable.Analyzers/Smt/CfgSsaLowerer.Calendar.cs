@@ -138,33 +138,33 @@ internal sealed partial class CfgSsaLowerer
             switch (mode)
             {
                 case CalendarArithmetic.MidpointToEven:
-                    AddAssertion($"(<= (- {kReal} 0.5) {scaledX})", "DecimalRound", "Round lower bound", loc);
-                    AddAssertion($"(<= {scaledX} (+ {kReal} 0.5))", "DecimalRound", "Round upper bound", loc);
-                    AddAssertion(
+                    AssumeModelled($"(<= (- {kReal} 0.5) {scaledX})", PremiseKind.DecimalRound, "Round lower bound", loc);
+                    AssumeModelled($"(<= {scaledX} (+ {kReal} 0.5))", PremiseKind.DecimalRound, "Round upper bound", loc);
+                    AssumeModelled(
                         $"(=> (or (= {scaledX} (- {kReal} 0.5)) (= {scaledX} (+ {kReal} 0.5))) (= (mod {kName} 2) 0))",
-                        "DecimalRound", "Round ToEven tie-breaker", loc);
+                        PremiseKind.DecimalRound, "Round ToEven tie-breaker", loc);
                     break;
 
                 case CalendarArithmetic.MidpointAwayFromZero:
-                    AddAssertion($"(<= (- {kReal} 0.5) {scaledX})", "DecimalRound", "Round lower bound", loc);
-                    AddAssertion($"(<= {scaledX} (+ {kReal} 0.5))", "DecimalRound", "Round upper bound", loc);
-                    AddAssertion($"(=> (= {scaledX} (+ {kReal} 0.5)) (< {x.Term} 0.0))", "DecimalRound", "Round AwayFromZero positive tie-breaker", loc);
-                    AddAssertion($"(=> (= {scaledX} (- {kReal} 0.5)) (> {x.Term} 0.0))", "DecimalRound", "Round AwayFromZero negative tie-breaker", loc);
+                    AssumeModelled($"(<= (- {kReal} 0.5) {scaledX})", PremiseKind.DecimalRound, "Round lower bound", loc);
+                    AssumeModelled($"(<= {scaledX} (+ {kReal} 0.5))", PremiseKind.DecimalRound, "Round upper bound", loc);
+                    AssumeModelled($"(=> (= {scaledX} (+ {kReal} 0.5)) (< {x.Term} 0.0))", PremiseKind.DecimalRound, "Round AwayFromZero positive tie-breaker", loc);
+                    AssumeModelled($"(=> (= {scaledX} (- {kReal} 0.5)) (> {x.Term} 0.0))", PremiseKind.DecimalRound, "Round AwayFromZero negative tie-breaker", loc);
                     break;
 
                 case CalendarArithmetic.MidpointToZero:
-                    AddAssertion($"(=> (>= {x.Term} 0.0) (and (<= {kReal} {scaledX}) (< {scaledX} (to_real (+ {kName} 1)))))", "DecimalRound", "Truncate non-negative", loc);
-                    AddAssertion($"(=> (< {x.Term} 0.0) (and (< (to_real (- {kName} 1)) {scaledX}) (<= {scaledX} {kReal})))", "DecimalRound", "Truncate negative", loc);
+                    AssumeModelled($"(=> (>= {x.Term} 0.0) (and (<= {kReal} {scaledX}) (< {scaledX} (to_real (+ {kName} 1)))))", PremiseKind.DecimalRound, "Truncate non-negative", loc);
+                    AssumeModelled($"(=> (< {x.Term} 0.0) (and (< (to_real (- {kName} 1)) {scaledX}) (<= {scaledX} {kReal})))", PremiseKind.DecimalRound, "Truncate negative", loc);
                     break;
 
                 case CalendarArithmetic.MidpointToNegativeInfinity:
-                    AddAssertion($"(<= {kReal} {scaledX})", "DecimalRound", "Floor lower bound", loc);
-                    AddAssertion($"(< {scaledX} (to_real (+ {kName} 1)))", "DecimalRound", "Floor upper bound", loc);
+                    AssumeModelled($"(<= {kReal} {scaledX})", PremiseKind.DecimalRound, "Floor lower bound", loc);
+                    AssumeModelled($"(< {scaledX} (to_real (+ {kName} 1)))", PremiseKind.DecimalRound, "Floor upper bound", loc);
                     break;
 
                 case CalendarArithmetic.MidpointToPositiveInfinity:
-                    AddAssertion($"(< (to_real (- {kName} 1)) {scaledX})", "DecimalRound", "Ceiling lower bound", loc);
-                    AddAssertion($"(<= {scaledX} {kReal})", "DecimalRound", "Ceiling upper bound", loc);
+                    AssumeModelled($"(< (to_real (- {kName} 1)) {scaledX})", PremiseKind.DecimalRound, "Ceiling lower bound", loc);
+                    AssumeModelled($"(<= {scaledX} {kReal})", PremiseKind.DecimalRound, "Ceiling upper bound", loc);
                     break;
             }
 
@@ -962,7 +962,7 @@ internal sealed partial class CfgSsaLowerer
         _types.EnsureGregorianFunctions();
         if (_statedFacts.Add("ver-cal-parts " + n))
         {
-            AddAssertion(CalendarArithmetic.DateDecompositionAxiom(n), "CalendarAxiom", "Gregorian date of a day number", Location.None);
+            AssumeDomain(CalendarArithmetic.DateDecompositionAxiom(n), PremiseKind.CalendarAxiom, "Gregorian date of a day number", Location.None);
         }
 
         return true;
@@ -1000,7 +1000,7 @@ internal sealed partial class CfgSsaLowerer
         _types.EnsureGregorianFunctions();
         if (_statedFacts.Add("ver-ticks-parts " + t))
         {
-            AddAssertion(CalendarArithmetic.TicksDecompositionAxiom(t), "CalendarAxiom", "day and time of day of a tick count", Location.None);
+            AssumeDomain(CalendarArithmetic.TicksDecompositionAxiom(t), PremiseKind.CalendarAxiom, "day and time of day of a tick count", Location.None);
         }
 
         return true;
@@ -1017,7 +1017,7 @@ internal sealed partial class CfgSsaLowerer
         _types.EnsureGregorianFunctions();
         if (_statedFacts.Add("ver-time-parts " + x))
         {
-            AddAssertion(CalendarArithmetic.TimeOfDayDecompositionAxiom(x), "CalendarAxiom", "parts of a time of day", Location.None);
+            AssumeDomain(CalendarArithmetic.TimeOfDayDecompositionAxiom(x), PremiseKind.CalendarAxiom, "parts of a time of day", Location.None);
         }
 
         return true;
@@ -1040,7 +1040,7 @@ internal sealed partial class CfgSsaLowerer
         var fact = $"(=> {valid} (and (= (ver-cal-y {n}) {year}) (= (ver-cal-m {n}) {month}) (= (ver-cal-d {n}) {day})))";
         if (_statedFacts.Add(fact))
         {
-            AddAssertion(fact, "CalendarAxiom", "Gregorian date of a constructed day number", Location.None);
+            AssumeDomain(fact, PremiseKind.CalendarAxiom, "Gregorian date of a constructed day number", Location.None);
         }
     }
 
@@ -1505,7 +1505,7 @@ internal sealed partial class CfgSsaLowerer
         var fact = $"(=> (and (<= 0 {timeOfDay}) (< {timeOfDay} {CalendarArithmetic.TicksPerDay})) (and (= (ver-ticks-day {ticks}) {day}) (= (ver-ticks-tod {ticks}) {timeOfDay})))";
         if (_statedFacts.Add(fact))
         {
-            AddAssertion(fact, "CalendarAxiom", "date and time of a DateTime built from them", Location.None);
+            AssumeDomain(fact, PremiseKind.CalendarAxiom, "date and time of a DateTime built from them", Location.None);
         }
 
         return ticks;
@@ -1612,7 +1612,7 @@ internal sealed partial class CfgSsaLowerer
         var fact = $"(=> (and {valid}) (and {string.Join(" ", equalities)}))";
         if (_statedFacts.Add(fact))
         {
-            AddAssertion(fact, "CalendarAxiom", "parts of a time of day built from them", Location.None);
+            AssumeDomain(fact, PremiseKind.CalendarAxiom, "parts of a time of day built from them", Location.None);
         }
     }
 

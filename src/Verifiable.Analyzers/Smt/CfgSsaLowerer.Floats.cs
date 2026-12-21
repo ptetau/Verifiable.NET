@@ -123,9 +123,9 @@ internal sealed partial class CfgSsaLowerer
         {
             var nan = $"(or (fp.isNaN {l}) (fp.isInfinite {l}) (fp.isNaN {r}) (fp.isZero {r}))";
             var finite = $"(and (fp.lt (fp.abs {rem}) (fp.abs {r})) (fp.leq (fp.abs {rem}) (fp.abs {l})) (= (fp.isNegative {rem}) (fp.isNegative {l})) (not (fp.isNaN {rem})))";
-            AddAssertion(
+            AssumeModelled(
                 $"(ite {nan} (fp.isNaN {rem}) (ite (fp.isInfinite {r}) (= {rem} {l}) {finite}))",
-                "FloatRemainder", $"fmod of {l} and {r}", Location.None);
+                PremiseKind.FloatRemainder, $"fmod of {l} and {r}", Location.None);
         }
         return rem;
     }
@@ -192,8 +192,8 @@ internal sealed partial class CfgSsaLowerer
             // Under the operands' boxes, which give the result's bounds (see DecimalBoxes).
             TryGetDecimalInterval(l, out var ll, out var lh);
             TryGetDecimalInterval(r, out var rl, out var rh);
-            AddAssertion($"(=> {DecimalBoxes((l, ll, lh), (r, rl, rh))} (and (<= (- {exact} {delta}) {result}) (<= {result} (+ {exact} {delta}))))",
-                "DecimalRounding", "how far .NET can round a decimal result", Location.None);
+            AssumeModelled($"(=> {DecimalBoxes((l, ll, lh), (r, rl, rh))} (and (<= (- {exact} {delta}) {result}) (<= {result} (+ {exact} {delta}))))",
+                PremiseKind.DecimalRounding, "how far .NET can round a decimal result", Location.None);
         }
         return result;
     }
@@ -233,10 +233,10 @@ internal sealed partial class CfgSsaLowerer
         }
 
         string Side(BigInteger xb, BigInteger yb) => $"(- (+ (* {DecimalBound(xb)} {y}) (* {DecimalBound(yb)} {x})) {DecimalBound(xb * yb)})";
-        AddAssertion(
+        AssumeModelled(
             $"(=> {DecimalBoxes((l, ll, lh), (r, rl, rh))} " +
             $"(and (>= {product} {Side(xl, yl)}) (>= {product} {Side(xh, yh)}) (<= {product} {Side(xh, yl)}) (<= {product} {Side(xl, yh)})))",
-            "DecimalRounding", "the bounds of an exact decimal product or quotient", Location.None);
+            PremiseKind.DecimalRounding, "the bounds of an exact decimal product or quotient", Location.None);
     }
 
     /// <summary>An integer bound as a real numeral.</summary>
@@ -765,7 +765,7 @@ internal sealed partial class CfgSsaLowerer
         {
             facts.Add($"(= {rounded} {DecimalRoundingTerm(function, exact)})");
         }
-        AddAssertion($"(and {string.Join(" ", facts)})", "DecimalRounding", "how .NET rounds a decimal result", loc);
+        AssumeModelled($"(and {string.Join(" ", facts)})", PremiseKind.DecimalRounding, "how .NET rounds a decimal result", loc);
         return rounded;
     }
 
@@ -787,7 +787,7 @@ internal sealed partial class CfgSsaLowerer
         _pendingRoundingLinks.Clear();
         foreach (var link in links)
         {
-            AddAssertion(link, "DecimalRounding", "a rounded result is its rounding function's value", Location.None);
+            AssumeModelled(link, PremiseKind.DecimalRounding, "a rounded result is its rounding function's value", Location.None);
         }
     }
 
@@ -854,7 +854,7 @@ internal sealed partial class CfgSsaLowerer
         _decimalPoints.Add(term);
         foreach (var rounding in _pointRoundings)
         {
-            AddAssertion($"(and {string.Join(" ", DecimalPointFacts(rounding, term))})", "DecimalRounding",
+            AssumeModelled($"(and {string.Join(" ", DecimalPointFacts(rounding, term))})", PremiseKind.DecimalRounding,
                 "how .NET rounds a decimal result, against a value it is compared with", loc);
         }
     }
@@ -927,10 +927,10 @@ internal sealed partial class CfgSsaLowerer
                 var size = $"(ite (>= {exact} 0.0) {exact} (- {exact}))";
                 var error = $"(+ {DecimalHalfUlp28} (* {digits} {size}))";
                 var finite = $"(and (fp.lt {x} {limit}) (fp.gt {x} (fp.neg {limit})))";
-                AddAssertion(
+                AssumeModelled(
                     $"(=> {finite} (and (<= (- {exact} {error}) {result}) (<= {result} (+ {exact} {error})) " +
                     $"(=> (fp.isPositive {x}) (>= {result} 0.0)) (=> (fp.isNegative {x}) (<= {result} 0.0)) (=> (fp.isZero {x}) (= {result} 0.0))))",
-                    "DecimalRounding", "how .NET converts a double or float to decimal", loc);
+                    PremiseKind.DecimalRounding, "how .NET converts a double or float to decimal", loc);
             }
             converted = new SmtTypedTerm(result, target);
             return true;
@@ -954,11 +954,11 @@ internal sealed partial class CfgSsaLowerer
                 var relative = dstSort == SmtFloat.Single ? "(/ 1.0 4194304.0)" : "(/ 1.0 1125899906842624.0)";
                 var size = $"(ite (>= {m} 0.0) {m} (- {m}))";
                 var real = SmtFloat.ToReal(result);
-                AddAssertion(
+                AssumeModelled(
                     $"(and (not (fp.isNaN {result})) (not (fp.isInfinite {result})) " +
                     $"(<= (- {m} (* {relative} {size})) {real}) (<= {real} (+ {m} (* {relative} {size}))) " +
                     $"(=> (> {m} 0.0) (fp.isPositive {result})) (=> (< {m} 0.0) (fp.isNegative {result})) (=> (= {m} 0.0) (fp.isZero {result})))",
-                    "DecimalRounding", "how .NET converts a decimal to double or float", loc);
+                    PremiseKind.DecimalRounding, "how .NET converts a decimal to double or float", loc);
             }
             converted = new SmtTypedTerm(result, target);
             return true;
@@ -1287,7 +1287,7 @@ internal sealed partial class CfgSsaLowerer
         var oneOfTwo = SmtTerm.Terms.Or(
             SmtTerm.Terms.Eq(clampedTerm, SmtTerm.Raw(mathClamp, floatSort)),
             SmtTerm.Terms.Eq(clampedTerm, SmtTerm.Raw(propagating, floatSort)));
-        AddAssertion(oneOfTwo.ToString(), "GenericClampFact", clamped, Location.None);
+        AssumeModelled(oneOfTwo.ToString(), PremiseKind.GenericClampFact, clamped, Location.None);
         return clamped;
     }
 
@@ -1321,13 +1321,13 @@ internal sealed partial class CfgSsaLowerer
         var r = BindSsaValue("sqrt", new SmtTypedTerm(SmtFloat.PositiveZero(sort), returnType), isFreshFreeSymbol: true).Term;
         var zero = SmtFloat.PositiveZero(sort);
         var one = SmtFloat.Literal(1.0, sort);
-        AddAssertion($"(=> (or (fp.isNaN {x}) (fp.lt {x} {zero})) (fp.isNaN {r}))", "SqrtFact", r, Location.None);
-        AddAssertion($"(=> (fp.isZero {x}) (= {r} {x}))", "SqrtFact", r, Location.None);
-        AddAssertion($"(=> (and (fp.isInfinite {x}) (fp.isPositive {x})) (= {r} {x}))", "SqrtFact", r, Location.None);
-        AddAssertion($"(=> (and (fp.gt {x} {zero}) (not (fp.isInfinite {x}))) " +
-                     $"(and (fp.gt {r} {zero}) (not (fp.isInfinite {r})) (not (fp.isNaN {r}))))", "SqrtFact", r, Location.None);
-        AddAssertion($"(=> (and (fp.geq {x} {one}) (not (fp.isInfinite {x}))) (fp.leq {r} {x}))", "SqrtFact", r, Location.None);
-        AddAssertion($"(=> (and (fp.gt {x} {zero}) (fp.leq {x} {one})) (fp.geq {r} {x}))", "SqrtFact", r, Location.None);
+        AssumeModelled($"(=> (or (fp.isNaN {x}) (fp.lt {x} {zero})) (fp.isNaN {r}))", PremiseKind.SqrtFact, r, Location.None);
+        AssumeModelled($"(=> (fp.isZero {x}) (= {r} {x}))", PremiseKind.SqrtFact, r, Location.None);
+        AssumeModelled($"(=> (and (fp.isInfinite {x}) (fp.isPositive {x})) (= {r} {x}))", PremiseKind.SqrtFact, r, Location.None);
+        AssumeModelled($"(=> (and (fp.gt {x} {zero}) (not (fp.isInfinite {x}))) " +
+                     $"(and (fp.gt {r} {zero}) (not (fp.isInfinite {r})) (not (fp.isNaN {r}))))", PremiseKind.SqrtFact, r, Location.None);
+        AssumeModelled($"(=> (and (fp.geq {x} {one}) (not (fp.isInfinite {x}))) (fp.leq {r} {x}))", PremiseKind.SqrtFact, r, Location.None);
+        AssumeModelled($"(=> (and (fp.gt {x} {zero}) (fp.leq {x} {one})) (fp.geq {r} {x}))", PremiseKind.SqrtFact, r, Location.None);
         return r;
     }
 

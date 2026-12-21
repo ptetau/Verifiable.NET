@@ -447,7 +447,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         result = new SmtTypedTerm($"({function} {inner.Term})", target);
-        AddAssertion($"(= (= {result.Term} {targetNull}) {TypeParameterNullTest(inner, open)})", "TypeParameterValue",
+        AssumeCalleeGuarantee($"(= (= {result.Term} {targetNull}) {TypeParameterNullTest(inner, open)})", PremiseKind.TypeParameterValue,
             $"the '{Shown(target)}' a '{open.Name}' converts to is null where the value is", loc);
         return true;
     }

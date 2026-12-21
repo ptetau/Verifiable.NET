@@ -69,7 +69,7 @@ internal sealed partial class CfgSsaLowerer
     {
         if (value.Type.SpecialType != SpecialType.System_String || !CanStateFactsAbout(value.Term) || !CanStateFactsAbout(guard)) return;
         var fits = $"(or (= {value.Term} str-null) {StringLengthFits($"(str.len (str-text {value.Term}))")})";
-        AddAssertion(string.Equals(guard, "true", StringComparison.Ordinal) ? fits : $"(=> {guard} {fits})", "StringAxiom", $"{StringLimitMarker} holds at most 0x3FFFFFDF chars", loc);
+        AssumeDomain(string.Equals(guard, "true", StringComparison.Ordinal) ? fits : $"(=> {guard} {fits})", PremiseKind.StringAxiom, $"{StringLimitMarker} holds at most 0x3FFFFFDF chars", loc);
     }
 
     /// <summary>
@@ -89,7 +89,7 @@ internal sealed partial class CfgSsaLowerer
         const string NullText = "(= (str-text str-null) \"\")";
         if (CanStateFactsAbout(NullText) && _statedFacts.Add(NullText))
         {
-            AddAssertion(NullText, "StringAxiom", "the text of null is never read", loc);
+            AssumeModelled(NullText, PremiseKind.StringAxiom, "the text of null is never read", loc);
         }
 
         EmitSafetyObligation("Precondition", $"The result must be at most 0x3FFFFFDF chars ({StringLimitMarker}) for '{syntax}'", loc, gamma,
@@ -162,10 +162,10 @@ internal sealed partial class CfgSsaLowerer
             $"(or (= {receiver} str-null) (= {old} str-null) (= {lenOld} 0) (<= {lenNew} {lenOld}) {StringLengthFits(grown)})");
         if (CanStateFactsAbout(replaced))
         {
-            AddAssertion(
+            AssumeModelled(
                 $"(and (=> (<= {lenNew} {lenOld}) (<= (str.len {replaced}) {lenRaw})) " +
                 $"(=> (and (< 0 {lenOld}) (< {lenOld} {lenNew})) (<= (str.len {replaced}) {grown})))",
-                "StringAxiom", "a replacement grows its text by at most (new - old) chars per char", loc);
+                PremiseKind.StringAxiom, "a replacement grows its text by at most (new - old) chars per char", loc);
         }
 
         return replaced;
@@ -228,7 +228,7 @@ internal sealed partial class CfgSsaLowerer
         var formattedLength = FormattableString.Invariant($"ssa_{++_ssaCounter}_fmtlen");
         _decls.Add($"(declare-const {formattedLength} Int)");
         var bound = MaxFormattedLength(formattedOp).ToString(System.Globalization.CultureInfo.InvariantCulture);
-        AddAssertion($"(and (<= 0 {formattedLength}) (<= {formattedLength} {bound}))", "StringAxiom", "the text of a formatted operand is a string", loc);
+        AssumeDomain($"(and (<= 0 {formattedLength}) (<= {formattedLength} {bound}))", PremiseKind.StringAxiom, "the text of a formatted operand is a string", loc);
         var total = $"(+ {textLength} {formattedLength})";
         if (checkLength)
         {
@@ -236,13 +236,13 @@ internal sealed partial class CfgSsaLowerer
         }
 
         var strSsa = BindSsaValue("strcat", new SmtTypedTerm("str-null", strType), isFreshFreeSymbol: true);
-        AddAssertion($"(not (= {strSsa.Term} str-null))", "StringAxiom", "concatenation non-null", loc);
+        AssumeModelled($"(not (= {strSsa.Term} str-null))", PremiseKind.StringAxiom, "concatenation non-null", loc);
         // Its length, where it exists: a result past the limit is never built (the obligation above fails), and stating its
         // length there would only make the solver build a string it cannot. Inside a quantifier the text may mention a bound
         // variable, and one fresh constant stands for every instance, so nothing is said about it there.
         if (CanStateFactsAbout(total))
         {
-            AddAssertion($"(= (str.len (str-text {strSsa.Term})) (ite {StringLengthFits(total)} {total} 0))", "StringAxiom", "concatenation length", loc);
+            AssumeModelled($"(= (str.len (str-text {strSsa.Term})) (ite {StringLengthFits(total)} {total} 0))", PremiseKind.StringAxiom, "concatenation length", loc);
         }
 
         return strSsa;

@@ -145,7 +145,7 @@ internal sealed partial class CfgSsaLowerer
                         $"(not (str.contains (str.substr {raw} (+ {r} 1) {len}) {needle}))) " +
                         $"(= {r} (- 1)))";
                     // LastIndexOf("") is the length (.NET 5 and later; probed on 8 to 11).
-                    AddAssertion(IsChar(0) ? last : $"(ite (= {needle} \"\") (= {r} {len}) {last})", "StringAxiom", "string.LastIndexOf specification", loc);
+                    AssumeModelled(IsChar(0) ? last : $"(ite (= {needle} \"\") (= {r} {len}) {last})", PremiseKind.StringAxiom, "string.LastIndexOf specification", loc);
                 }
 
                 result = Int32Result(r, -1);
@@ -195,11 +195,11 @@ internal sealed partial class CfgSsaLowerer
                     var swapped = FreshStringOpResult("replchar", "String", $"{raw}|{from}|{to}", out var isNewSwap);
                     if (isNewSwap)
                     {
-                        AddAssertion(
+                        AssumeModelled(
                             $"(and (= (str.len {swapped}) (str.len {raw})) (forall ((strop_i Int)) (! (=> (and (<= 0 strop_i) (< strop_i (str.len {raw}))) " +
                             $"(= (str.at {swapped} strop_i) (ite (= (str.at {raw} strop_i) {from}) {to} (str.at {raw} strop_i)))) " +
                             $":pattern ((str.at {swapped} strop_i)) :pattern ((str.at {raw} strop_i)))))",
-                            "StringAxiom", "string.Replace(char, char) specification", loc);
+                            PremiseKind.StringAxiom, "string.Replace(char, char) specification", loc);
                     }
 
                     result = new SmtTypedTerm($"(str-val {swapped})", strType);
@@ -254,8 +254,8 @@ internal sealed partial class CfgSsaLowerer
                     // Where the width is past the limit the call throws, and the pad is empty: a pad that long is never built, and
                     // Z3 could not build it either.
                     var len = $"(str.len {raw})";
-                    AddAssertion($"(ite {StringLengthFits(width)} (and (str.in_re {pad} (re.* (str.to_re {padChar}))) (= (str.len {pad}) (ite (< {len} {width}) (- {width} {len}) 0))) (= {pad} \"\"))",
-                        "StringAxiom", "string padding specification", loc);
+                    AssumeModelled($"(ite {StringLengthFits(width)} (and (str.in_re {pad} (re.* (str.to_re {padChar}))) (= (str.len {pad}) (ite (< {len} {width}) (- {width} {len}) 0))) (= {pad} \"\"))",
+                        PremiseKind.StringAxiom, "string padding specification", loc);
                 }
 
                 result = new SmtTypedTerm(kind == StringIntrinsicKind.PadLeft ? $"(str-val (str.++ {pad} {raw}))" : $"(str-val (str.++ {raw} {pad}))", strType);
@@ -316,7 +316,7 @@ internal sealed partial class CfgSsaLowerer
                         $"(forall ((strop_i Int)) (! (=> (and (<= 0 strop_i) (< strop_i (str.len {raw})) (<= {at} 127)) " +
                         $"(= (str.at {res} strop_i) (ite (and (<= {lo} {at}) (<= {at} {hi})) (str.from_code (+ {at} {delta})) (str.at {raw} strop_i)))) " +
                         $":pattern ((str.at {res} strop_i)) :pattern ((str.at {raw} strop_i)))))";
-                    AddAssertion(axiom, "StringAxiom", upper ? "string.ToUpperInvariant specification" : "string.ToLowerInvariant specification", loc);
+                    AssumeModelled(axiom, PremiseKind.StringAxiom, upper ? "string.ToUpperInvariant specification" : "string.ToLowerInvariant specification", loc);
                 }
 
                 result = new SmtTypedTerm($"(str-val {res})", strType);
@@ -352,7 +352,7 @@ internal sealed partial class CfgSsaLowerer
             return;
         }
 
-        AddAssertion(formula, "StringAxiom", label, loc);
+        AssumeModelled(formula, PremiseKind.StringAxiom, label, loc);
     }
 
     /// <summary>
@@ -391,10 +391,10 @@ internal sealed partial class CfgSsaLowerer
             parts.Add($"(not (str.in_re (str.at {res} (- (str.len {res}) 1)) {set}))");
         }
 
-        AddAssertion($"(ite (str.in_re {raw} (re.* {set})) (= {res} \"\") (and {string.Join(" ", parts)}))", "StringAxiom", "string trim specification", loc);
+        AssumeModelled($"(ite (str.in_re {raw} (re.* {set})) (= {res} \"\") (and {string.Join(" ", parts)}))", PremiseKind.StringAxiom, "string trim specification", loc);
         // Implied by the axiom above, but stated as plain arithmetic: a length bound on a later result (#272) then follows
         // from the lengths alone, where Z3 would otherwise search for a long trimmed string through the regex.
-        AddAssertion($"(<= (str.len {res}) (str.len {raw}))", "StringAxiom", "a trim never grows its text", loc);
+        AssumeModelled($"(<= (str.len {res}) (str.len {raw}))", PremiseKind.StringAxiom, "a trim never grows its text", loc);
         return res;
     }
 

@@ -79,8 +79,8 @@ internal sealed partial class CfgSsaLowerer
             _decls.Add($"(declare-const {suf} String)");
             var matches = $"(and {notNull} (str.in_re {raw} (re.++ {pad} (re.union {trueWord} {falseWord}) {pad})))";
             var ok = BindSsaValue("parsed_ok", new SmtTypedTerm(matches, boolType));
-            AddAssertion($"(=> {ok.Term} (and (= {raw} (str.++ {pre} {core} {suf})) (str.in_re {pre} {pad}) (str.in_re {suf} {pad}) (str.in_re {core} (re.union {trueWord} {falseWord}))))",
-                "StringAxiom", "bool.TryParse specification", site.Location);
+            AssumeModelled($"(=> {ok.Term} (and (= {raw} (str.++ {pre} {core} {suf})) (str.in_re {pre} {pad}) (str.in_re {suf} {pad}) (str.in_re {core} (re.union {trueWord} {falseWord}))))",
+                PremiseKind.StringAxiom, "bool.TryParse specification", site.Location);
             BindOutArgument(inv, outOrdinal, BindSsaValue("parsed", new SmtTypedTerm($"(and {ok.Term} (str.in_re {core} {trueWord}))", outType)), site.Env);
             result = ok;
             return true;
@@ -100,10 +100,10 @@ internal sealed partial class CfgSsaLowerer
             var white = $"(re.* {ParseWhite})";
             var grammar = $"(re.++ {white} {ParseSign} {ParseDigits} {white} {ParseNuls})";
             var match = BindSsaValue("parse_match", new SmtTypedTerm($"(and {notNull} (str.in_re {raw} {grammar}))", boolType));
-            AddAssertion(
+            AssumeModelled(
                 $"(=> {match.Term} (and (= {raw} (str.++ {lead} {sign} {digits} {trail})) (str.in_re {lead} {white}) (str.in_re {sign} {ParseSign}) " +
                 $"(str.in_re {digits} {ParseDigits}) (str.in_re {trail} (re.++ {white} {ParseNuls}))))",
-                "StringAxiom", $"{outType.Name}.TryParse specification", site.Location);
+                PremiseKind.StringAxiom, $"{outType.Name}.TryParse specification", site.Location);
             var value = $"(ite (= {sign} \"-\") (- (str.to_int {digits})) (str.to_int {digits}))";
             var minText = CalendarArithmetic.FormatBigInt(min);
             var maxText = CalendarArithmetic.FormatBigInt(max);
@@ -148,23 +148,23 @@ internal sealed partial class CfgSsaLowerer
         if (isDecimal)
         {
             var decMax = ContractExpressionTranslator.FormatDecimalLiteral(decimal.MaxValue);
-            AddAssertion($"(and (<= (- {decMax}) {valName}) (<= {valName} {decMax}))", "DecimalRange", "parsed decimal range", loc);
+            AssumeModelled($"(and (<= (- {decMax}) {valName}) (<= {valName} {decMax}))", PremiseKind.DecimalRange, "parsed decimal range", loc);
         }
         else if (isGuid)
         {
-            AddAssertion($"(and (<= 0 {valName}) (<= {valName} {CalendarArithmetic.FormatBigInt(MaxGuidBigInt)}))", "GuidRange", "parsed Guid range", loc);
+            AssumeModelled($"(and (<= 0 {valName}) (<= {valName} {CalendarArithmetic.FormatBigInt(MaxGuidBigInt)}))", PremiseKind.GuidRange, "parsed Guid range", loc);
         }
         else
         {
             EmitTypeAssumptionsCore(valTerm, loc);
         }
 
-        AddAssertion(
+        AssumeModelled(
             $"(=> {okName} (and (not (= {text.Term} str-null)) (> (str.len (str-text {text.Term})) 0)))",
-            "ParseAxiom", $"{outType.Name}.{inv.TargetMethod.Name} non-empty input requirement", loc);
-        AddAssertion(
+            PremiseKind.ParseAxiom, $"{outType.Name}.{inv.TargetMethod.Name} non-empty input requirement", loc);
+        AssumeModelled(
             $"(=> (not {okName}) (= {valName} {defaultTerm}))",
-            "ParseAxiom", $"{outType.Name}.{inv.TargetMethod.Name} failure sets default", loc);
+            PremiseKind.ParseAxiom, $"{outType.Name}.{inv.TargetMethod.Name} failure sets default", loc);
 
         BindOutArgument(inv, outOrdinal, valTerm, env);
         result = okTerm;

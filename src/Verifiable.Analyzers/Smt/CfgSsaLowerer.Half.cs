@@ -256,10 +256,10 @@ internal sealed partial class CfgSsaLowerer
             var size = $"(ite (>= {m} 0.0) {m} (- {m}))";
             var error = $"(* (/ 1.0 4194304.0) {size})";
             var toHalf = SmtFloat.ToFp(SmtFloat.Half);
-            AddAssertion(
+            AssumeModelled(
                 $"(and (not (fp.isNaN {result})) (fp.leq ({toHalf} {SmtFloat.Rne} (- {m} {error})) {result}) (fp.leq {result} ({toHalf} {SmtFloat.Rne} (+ {m} {error}))) " +
                 $"(=> (> {m} 0.0) (fp.isPositive {result})) (=> (< {m} 0.0) (fp.isNegative {result})) (=> (= {m} 0.0) (fp.isZero {result})))",
-                "DecimalRounding", "how .NET converts a decimal to Half", loc);
+                PremiseKind.DecimalRounding, "how .NET converts a decimal to Half", loc);
         }
 
         return new SmtTypedTerm(result, target);

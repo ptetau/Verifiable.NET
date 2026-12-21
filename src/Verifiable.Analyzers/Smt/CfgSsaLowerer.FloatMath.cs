@@ -118,7 +118,7 @@ internal sealed partial class CfgSsaLowerer
 
         var r = BindSsaValue(name.ToLowerInvariant(), new SmtTypedTerm(SmtFloat.PositiveZero(sort), returnType), isFreshFreeSymbol: true).Term;
         var facts = TranscendentalFacts(name, operands, r, sort);
-        AddAssertion($"(and {string.Join(" ", facts)})", "FloatMathFact", $"{name} of {string.Join(", ", operands)}", Location.None);
+        AssumeModelled($"(and {string.Join(" ", facts)})", PremiseKind.FloatMathFact, $"{name} of {string.Join(", ", operands)}", Location.None);
         return r;
     }
 
@@ -426,7 +426,7 @@ internal sealed partial class CfgSsaLowerer
 
         var r = BindSsaValue("roundDigits", new SmtTypedTerm(SmtFloat.PositiveZero(sort), returnType), isFreshFreeSymbol: true).Term;
         var facts = RoundDigitsFacts(x, r, sort, digits, mode);
-        AddAssertion($"(and {string.Join(" ", facts)})", "FloatMathFact", $"Round({x}, {digits}) within its bound", Location.None);
+        AssumeModelled($"(and {string.Join(" ", facts)})", PremiseKind.FloatMathFact, $"Round({x}, {digits}) within its bound", Location.None);
         return r;
     }
 
