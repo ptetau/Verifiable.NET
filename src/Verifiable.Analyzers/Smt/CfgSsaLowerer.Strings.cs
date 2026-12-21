@@ -58,7 +58,7 @@ internal sealed partial class CfgSsaLowerer
             $"(not (str.in_re (str.at {res} 0) ver-ws-char)) " +
             $"(not (str.in_re (str.at {res} (- (str.len {res}) 1)) ver-ws-char))))";
 
-        AddAssertion(axiom, "StringAxiom", "string.Trim specification", loc);
+        AssumeModelled(axiom, PremiseKind.StringAxiom, "string.Trim specification", loc);
     }
 
     /// <summary>

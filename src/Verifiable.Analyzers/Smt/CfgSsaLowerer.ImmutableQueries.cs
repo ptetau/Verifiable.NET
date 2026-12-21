@@ -244,13 +244,13 @@ internal sealed partial class CfgSsaLowerer
                     cntName = $"linq_cnt_{++_ssaCounter}";
                     _memoizedCountTerms[key] = cntName;
                     _decls.Add($"(declare-const {cntName} Int)");
-                    AddAssertion($"(and (>= {cntName} 0) (<= {cntName} {pipe.CountTerm}))", "LinqCountAxiom", "Count bounds", loc);
-                    AddAssertion(
+                    AssumeModelled($"(and (>= {cntName} 0) (<= {cntName} {pipe.CountTerm}))", PremiseKind.LinqCountAxiom, "Count bounds", loc);
+                    AssumeModelled(
                         $"(= (= {cntName} 0) (forall (({canonIdx} Int)) (=> {inRange} (not {fullPred}))))",
-                        "LinqCountAxiom", "Count == 0 iff no matching element", loc);
-                    AddAssertion(
+                        PremiseKind.LinqCountAxiom, "Count == 0 iff no matching element", loc);
+                    AssumeModelled(
                         $"(= (= {cntName} {pipe.CountTerm}) (forall (({canonIdx} Int)) (=> {inRange} {fullPred})))",
-                        "LinqCountAxiom", "Count == Length iff all elements match", loc);
+                        PremiseKind.LinqCountAxiom, "Count == Length iff all elements match", loc);
                 }
 
                 result = SizeAsInt(cntName);
@@ -703,7 +703,7 @@ internal sealed partial class CfgSsaLowerer
         var fact = ElementNotNullFact(element, known);
         if (!string.Equals(fact, "true", StringComparison.Ordinal))
         {
-            AddAssertion($"(=> {guard} {fact})", "NonNullReference", $"{known.Name} is not null", loc);
+            AssumeEntryFact($"(=> {guard} {fact})", PremiseKind.NonNullReference, $"{known.Name} is not null", loc);
         }
     }
 

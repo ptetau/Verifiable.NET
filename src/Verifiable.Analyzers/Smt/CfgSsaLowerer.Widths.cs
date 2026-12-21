@@ -306,7 +306,7 @@ internal sealed partial class CfgSsaLowerer
         var name = $"bv_{++_ssaCounter}_link";
         _decls.Add($"(declare-const {name} (_ BitVec {bits}))");
         var inRange = $"(and (<= {CalendarArithmetic.FormatBigInt(min)} {intTerm}) (<= {intTerm} {CalendarArithmetic.FormatBigInt(max)}))";
-        AddAssertion($"(=> {inRange} (= {intTerm} {FromBitVec(name, bits, signed)}))", "BitVecLink", "int and bit-vector views agree", Location.None);
+        AssumeModelled($"(=> {inRange} (= {intTerm} {FromBitVec(name, bits, signed)}))", PremiseKind.BitVecLink, "int and bit-vector views agree", Location.None);
         _bitVecLinks[key] = name;
         return name;
     }

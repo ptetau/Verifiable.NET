@@ -239,7 +239,7 @@ internal sealed partial class CfgSsaLowerer
     {
         if (_types.TryGetNullTerm(value.Type, out var nullTerm))
         {
-            AddAssertion($"(not (= {value.Term} {nullTerm}))", "NonNullReference", $"{value.Type.Name} is not null", loc);
+            AssumeEntryFact($"(not (= {value.Term} {nullTerm}))", PremiseKind.NonNullReference, $"{value.Type.Name} is not null", loc);
             _knownNonNullTerms.Add(value.Term);
         }
     }
@@ -292,25 +292,25 @@ internal sealed partial class CfgSsaLowerer
         {
             // A span or memory of chars is a string that is never null (the span of a null string is empty), of at most Array.MaxLength
             // chars (#203); its characters are UTF-16 code units as a string's are.
-            AddAssertion($"(not (= {value.Term} str-null))", "SpanAxiom", $"{value.Type.Name} is never null", loc);
-            AddAssertion($"(<= (str.len (str-text {value.Term})) 2147483591)", "SpanAxiom", $"{value.Type.Name}.Length is at most Array.MaxLength", loc);
+            AssumeDomain($"(not (= {value.Term} str-null))", PremiseKind.SpanAxiom, $"{value.Type.Name} is never null", loc);
+            AssumeDomain($"(<= (str.len (str-text {value.Term})) 2147483591)", PremiseKind.SpanAxiom, $"{value.Type.Name}.Length is at most Array.MaxLength", loc);
             if (CompilationUsesRegex())
             {
-                AddAssertion(RegexModel.BmpStringAssumption(value.Term), "StringAxiom", "string characters are UTF-16 code units", loc);
+                AssumeDomain(RegexModel.BmpStringAssumption(value.Term), PremiseKind.StringAxiom, "string characters are UTF-16 code units", loc);
             }
             return true;
         }
 
         if (SmtTypeSystem.IsIndexType(value.Type))
         {
-            AddAssertion($"(and (<= (- 2147483648) {value.Term}) (<= {value.Term} 2147483647))", "IndexRange", "System.Index holds an int", loc);
+            AssumeDomain($"(and (<= (- 2147483648) {value.Term}) (<= {value.Term} 2147483647))", PremiseKind.IndexRange, "System.Index holds an int", loc);
             return true;
         }
 
         if (SmtTypeSystem.IsRangeType(value.Type))
         {
-            AddAssertion($"(and (<= (- 2147483648) (rng_start {value.Term})) (<= (rng_start {value.Term}) 2147483647) (<= (- 2147483648) (rng_end {value.Term})) (<= (rng_end {value.Term}) 2147483647))",
-                "IndexRange", "System.Range holds two ints", loc);
+            AssumeDomain($"(and (<= (- 2147483648) (rng_start {value.Term})) (<= (rng_start {value.Term}) 2147483647) (<= (- 2147483648) (rng_end {value.Term})) (<= (rng_end {value.Term}) 2147483647))",
+                PremiseKind.IndexRange, "System.Range holds two ints", loc);
             return true;
         }
 
@@ -320,7 +320,7 @@ internal sealed partial class CfgSsaLowerer
             // regex over a full-BMP class could be "refuted" by a character no string can hold.
             if (CompilationUsesRegex())
             {
-                AddAssertion(RegexModel.BmpStringAssumption(value.Term), "StringAxiom", "string characters are UTF-16 code units", loc);
+                AssumeDomain(RegexModel.BmpStringAssumption(value.Term), PremiseKind.StringAxiom, "string characters are UTF-16 code units", loc);
             }
             return true;
         }
@@ -334,14 +334,14 @@ internal sealed partial class CfgSsaLowerer
         if (value.Type.TypeKind == TypeKind.Enum &&
             TryGetIntegralBounds(value.Type, out var eMin, out var eMax, out _, out _))
         {
-            AddAssertion(
+            AssumeDomain(
                 $"(and (>= {value.Term} {CalendarArithmetic.FormatBigInt(eMin)}) (<= {value.Term} {CalendarArithmetic.FormatBigInt(eMax)}))",
-                "EnumRange", $"{value.Type.Name} underlying range", loc);
+                PremiseKind.EnumRange, $"{value.Type.Name} underlying range", loc);
 
             if (_withoutTypeRules == 0 && IsClosedEnum(value.Type, out _, out var closedVals))
             {
-                AddAssertion(BuildClosedEnumFormula(value.Term, closedVals),
-                    "ClosedEnum", $"{value.Type.Name} declared members", loc);
+                AssumeEntryFact(BuildClosedEnumFormula(value.Term, closedVals),
+                    PremiseKind.ClosedEnum, $"{value.Type.Name} declared members", loc);
             }
             return true;
         }
@@ -375,42 +375,42 @@ internal sealed partial class CfgSsaLowerer
             TrustContainer(value);
             var kSort = _types.GetSort(kType!);
             EmitDictionaryValueAssumptions(value, dictId, kType!, vType!, guardCond: collectionGuard, loc);
-            AddAssertion(Guarded(collectionGuard, $"(>= (map_count_{dictId} {value.Term}) 0)"), "CollectionAxiom", $"{value.Type.Name}.Count >= 0", loc);
-            AddAssertion(Guarded(collectionGuard, $"(<= (map_count_{dictId} {value.Term}) 2147483647)"), "CollectionAxiom", $"{value.Type.Name}.Count fits an int", loc);
-            AddAssertion(Guarded(collectionGuard, $"(= (= (map_count_{dictId} {value.Term}) 0) (= (map_has_{dictId} {value.Term}) ((as const (Array {kSort} Bool)) false)))"), "CollectionAxiom", $"{value.Type.Name} empty consistency", loc);
+            AssumeDomain(Guarded(collectionGuard, $"(>= (map_count_{dictId} {value.Term}) 0)"), PremiseKind.CollectionAxiom, $"{value.Type.Name}.Count >= 0", loc);
+            AssumeDomain(Guarded(collectionGuard, $"(<= (map_count_{dictId} {value.Term}) 2147483647)"), PremiseKind.CollectionAxiom, $"{value.Type.Name}.Count fits an int", loc);
+            AssumeDomain(Guarded(collectionGuard, $"(= (= (map_count_{dictId} {value.Term}) 0) (= (map_has_{dictId} {value.Term}) ((as const (Array {kSort} Bool)) false)))"), PremiseKind.CollectionAxiom, $"{value.Type.Name} empty consistency", loc);
         }
         else if (_types.TryGetSequenceInfo(value.Type, out _, out var seqId, out var seqElemType, out var isImmArr))
         {
             TrustContainer(value);
-            AddAssertion(Guarded(collectionGuard, $"(>= (seq_count_{seqId} {value.Term}) 0)"), "CollectionAxiom", $"{value.Type.Name}.Count >= 0", loc);
+            AssumeDomain(Guarded(collectionGuard, $"(>= (seq_count_{seqId} {value.Term}) 0)"), PremiseKind.CollectionAxiom, $"{value.Type.Name}.Count >= 0", loc);
             // An ImmutableArray holds an array, and no .NET array is longer than Array.MaxLength (0x7FFFFFC7), so its
             // Length + 1 never overflows an int (#184). A list's Count is only known to fit an int.
             if (isImmArr)
-                AddAssertion($"(<= (seq_count_{seqId} {value.Term}) 2147483591)", "CollectionAxiom", $"{value.Type.Name}.Length is at most Array.MaxLength", loc);
+                AssumeDomain($"(<= (seq_count_{seqId} {value.Term}) 2147483591)", PremiseKind.CollectionAxiom, $"{value.Type.Name}.Length is at most Array.MaxLength", loc);
             else
-                AddAssertion(Guarded(collectionGuard, $"(<= (seq_count_{seqId} {value.Term}) 2147483647)"), "CollectionAxiom", $"{value.Type.Name}.Count fits an int", loc);
+                AssumeDomain(Guarded(collectionGuard, $"(<= (seq_count_{seqId} {value.Term}) 2147483647)"), PremiseKind.CollectionAxiom, $"{value.Type.Name}.Count fits an int", loc);
             EmitSequenceElementAssumptions(value, seqId, seqElemType!, guardCond: collectionGuard, loc);
             if (isImmArr)
             {
-                AddAssertion($"(=> (seq_is_default_{seqId} {value.Term}) (= (seq_count_{seqId} {value.Term}) 0))",
-                    "CollectionAxiom", $"{value.Type.Name} default array has zero length", loc);
+                AssumeDomain($"(=> (seq_is_default_{seqId} {value.Term}) (= (seq_count_{seqId} {value.Term}) 0))",
+                    PremiseKind.CollectionAxiom, $"{value.Type.Name} default array has zero length", loc);
                 if (_nonDefaultImmutableArrays)
                 {
-                    AddAssertion($"(not (seq_is_default_{seqId} {value.Term}))",
-                        "NonDefault", $"{value.Type.Name} is non-default", loc);
+                    AssumeEntryFact($"(not (seq_is_default_{seqId} {value.Term}))",
+                        PremiseKind.NonDefault, $"{value.Type.Name} is non-default", loc);
                 }
             }
         }
         else if (_types.TryGetStackQueueInfo(value.Type, out _, out var sqId, out _, out _))
         {
-            AddAssertion(Guarded(collectionGuard, $"(>= (sq_count_{sqId} {value.Term}) 0)"), "CollectionAxiom", $"{value.Type.Name} size >= 0", loc);
+            AssumeDomain(Guarded(collectionGuard, $"(>= (sq_count_{sqId} {value.Term}) 0)"), PremiseKind.CollectionAxiom, $"{value.Type.Name} size >= 0", loc);
         }
         else if (_types.TryGetSetInfo(value.Type, out _, out var setId, out var setElem))
         {
             var eSort = _types.GetSort(setElem!);
-            AddAssertion(Guarded(collectionGuard, $"(>= (set_count_{setId} {value.Term}) 0)"), "CollectionAxiom", $"{value.Type.Name}.Count >= 0", loc);
-            AddAssertion(Guarded(collectionGuard, $"(<= (set_count_{setId} {value.Term}) 2147483647)"), "CollectionAxiom", $"{value.Type.Name}.Count fits an int", loc);
-            AddAssertion(Guarded(collectionGuard, $"(= (= (set_count_{setId} {value.Term}) 0) (= (set_has_{setId} {value.Term}) ((as const (Array {eSort} Bool)) false)))"), "CollectionAxiom", $"{value.Type.Name} empty consistency", loc);
+            AssumeDomain(Guarded(collectionGuard, $"(>= (set_count_{setId} {value.Term}) 0)"), PremiseKind.CollectionAxiom, $"{value.Type.Name}.Count >= 0", loc);
+            AssumeDomain(Guarded(collectionGuard, $"(<= (set_count_{setId} {value.Term}) 2147483647)"), PremiseKind.CollectionAxiom, $"{value.Type.Name}.Count fits an int", loc);
+            AssumeDomain(Guarded(collectionGuard, $"(= (= (set_count_{setId} {value.Term}) 0) (= (set_has_{setId} {value.Term}) ((as const (Array {eSort} Bool)) false)))"), PremiseKind.CollectionAxiom, $"{value.Type.Name} empty consistency", loc);
         }
     }
 
@@ -425,7 +425,7 @@ internal sealed partial class CfgSsaLowerer
             if (paramSym is not null) valEnv.Vars[paramSym] = unwrapped;
             var invTerm = LowerAssumedTypeRule(isValidBody!, valEnv);
             var declLoc = isValidMethod!.Locations.FirstOrDefault() ?? loc;
-            AddAssertion(invTerm.Term, "TypeAlias", $"{value.Type.Name}.IsValid", declLoc, typeDesc, TypeRuleClause(value.Type));
+            AssumeEntryFact(invTerm.Term, PremiseKind.TypeAlias, $"{value.Type.Name}.IsValid", declLoc, typeDesc, TypeRuleClause(value.Type));
             // The rule holds wherever the value is read: what it says of a decimal's size and places too (#228).
             if (_assertionBinders.Count == 0 && _inQuantifierDepth == 0) RecordDecimalShapesFromPremise(invTerm.Term);
         }
@@ -457,7 +457,7 @@ internal sealed partial class CfgSsaLowerer
                 var invEnv = new BlockEnv { ThisOverride = value };
                 var invTerm = LowerAssumedTypeRule(invBody!, invEnv);
                 var invLoc = invMember.Locations.FirstOrDefault() ?? loc;
-                AddAssertion(invTerm.Term, "TypeInvariant", $"[Invariant] {value.Type.Name}.{invMember.Name}", invLoc, invDesc, TypeRuleClause(invMember));
+                AssumeEntryFact(invTerm.Term, PremiseKind.TypeInvariant, $"[Invariant] {value.Type.Name}.{invMember.Name}", invLoc, invDesc, TypeRuleClause(invMember));
             }
             catch (ContractLoweringException ex)
             {
@@ -482,8 +482,8 @@ internal sealed partial class CfgSsaLowerer
                     _types.TryGetSequenceInfo(f.Type, out _, out var fSeqId, out _, out var fIsImmArr) &&
                     fIsImmArr)
                 {
-                    AddAssertion($"(not (seq_is_default_{fSeqId} {fieldTerm.Term}))",
-                        "NonDefault", $"[NonDefault] field '{value.Type.Name}.{f.Name}'", loc);
+                    AssumeEntryFact($"(not (seq_is_default_{fSeqId} {fieldTerm.Term}))",
+                        PremiseKind.NonDefault, $"[NonDefault] field '{value.Type.Name}.{f.Name}'", loc);
                 }
             }
         }
@@ -494,7 +494,7 @@ internal sealed partial class CfgSsaLowerer
         void Emit(string formula, string label)
         {
             var f = guardCond is null ? formula : $"(=> {guardCond} {formula})";
-            AddAssertion(f, "CalendarAxiom", label, loc);
+            AssumeDomain(f, PremiseKind.CalendarAxiom, label, loc);
         }
 
         switch (kind)
@@ -570,7 +570,7 @@ internal sealed partial class CfgSsaLowerer
         // An element or field of a non-nullable class or record type is not null, as its annotation says (#150).
         if (IsAnnotatedNonNullReference(element.Type) && _types.TryGetNullTerm(element.Type, out var elementNull))
         {
-            AddAssertion($"(=> {guardCond} (not (= {element.Term} {elementNull})))", "NonNullReference", $"{element.Type.Name} is not null", loc);
+            AssumeEntryFact($"(=> {guardCond} (not (= {element.Term} {elementNull})))", PremiseKind.NonNullReference, $"{element.Type.Name} is not null", loc);
         }
 
         AssumeTypeParameterValueNotNull(guardCond, element);
@@ -601,14 +601,14 @@ internal sealed partial class CfgSsaLowerer
         if (element.Type.TypeKind == TypeKind.Enum &&
             TryGetIntegralBounds(element.Type, out var eMin, out var eMax, out _, out _))
         {
-            AddAssertion(
+            AssumeDomain(
                 $"(=> {guardCond} (and (>= {element.Term} {CalendarArithmetic.FormatBigInt(eMin)}) (<= {element.Term} {CalendarArithmetic.FormatBigInt(eMax)})))",
-                "EnumRange", $"{element.Type.Name} underlying range", loc);
+                PremiseKind.EnumRange, $"{element.Type.Name} underlying range", loc);
 
             if (IsClosedEnum(element.Type, out _, out var closedVals))
             {
-                AddAssertion($"(=> {guardCond} {BuildClosedEnumFormula(element.Term, closedVals)})",
-                    "ClosedEnum", $"{element.Type.Name} declared members", loc);
+                AssumeEntryFact($"(=> {guardCond} {BuildClosedEnumFormula(element.Term, closedVals)})",
+                    PremiseKind.ClosedEnum, $"{element.Type.Name} declared members", loc);
             }
             return true;
         }
@@ -628,14 +628,14 @@ internal sealed partial class CfgSsaLowerer
     {
         if (_types.TryGetSequenceInfo(element.Type, out _, out var elSeqId, out _, out var elIsImmArr) && elIsImmArr)
         {
-            AddAssertion($"(=> {guardCond} (>= (seq_count_{elSeqId} {element.Term}) 0))",
-                "CollectionAxiom", $"{element.Type.Name}.Count >= 0", loc);
-            AddAssertion($"(=> {guardCond} (=> (seq_is_default_{elSeqId} {element.Term}) (= (seq_count_{elSeqId} {element.Term}) 0)))",
-                "CollectionAxiom", $"{element.Type.Name} default array has zero length", loc);
+            AssumeDomain($"(=> {guardCond} (>= (seq_count_{elSeqId} {element.Term}) 0))",
+                PremiseKind.CollectionAxiom, $"{element.Type.Name}.Count >= 0", loc);
+            AssumeDomain($"(=> {guardCond} (=> (seq_is_default_{elSeqId} {element.Term}) (= (seq_count_{elSeqId} {element.Term}) 0)))",
+                PremiseKind.CollectionAxiom, $"{element.Type.Name} default array has zero length", loc);
             if (_nonDefaultImmutableArrays)
             {
-                AddAssertion($"(=> {guardCond} (not (seq_is_default_{elSeqId} {element.Term})))",
-                    "NonDefault", $"{element.Type.Name} is non-default", loc);
+                AssumeEntryFact($"(=> {guardCond} (not (seq_is_default_{elSeqId} {element.Term})))",
+                    PremiseKind.NonDefault, $"{element.Type.Name} is non-default", loc);
             }
         }
     }
@@ -651,7 +651,7 @@ internal sealed partial class CfgSsaLowerer
             if (paramSym is not null) valEnv.Vars[paramSym] = unwrapped;
             var invTerm = LowerAssumedTypeRule(isValidBody!, valEnv);
             var declLoc = isValidMethod!.Locations.FirstOrDefault() ?? loc;
-            AddAssertion($"(=> {guardCond} {invTerm.Term})", "TypeAlias", $"{element.Type.Name}.IsValid", declLoc, typeDesc, TypeRuleClause(element.Type));
+            AssumeEntryFact($"(=> {guardCond} {invTerm.Term})", PremiseKind.TypeAlias, $"{element.Type.Name}.IsValid", declLoc, typeDesc, TypeRuleClause(element.Type));
         }
         catch (ContractLoweringException ex)
         {
@@ -681,7 +681,7 @@ internal sealed partial class CfgSsaLowerer
                 var invEnv = new BlockEnv { ThisOverride = element };
                 var invTerm = LowerAssumedTypeRule(invBody!, invEnv);
                 var invLoc = invMember.Locations.FirstOrDefault() ?? loc;
-                AddAssertion($"(=> {guardCond} {invTerm.Term})", "TypeInvariant", $"[Invariant] {element.Type.Name}.{invMember.Name}", invLoc, invDesc, TypeRuleClause(invMember));
+                AssumeEntryFact($"(=> {guardCond} {invTerm.Term})", PremiseKind.TypeInvariant, $"[Invariant] {element.Type.Name}.{invMember.Name}", invLoc, invDesc, TypeRuleClause(invMember));
             }
             catch (ContractLoweringException ex)
             {
@@ -704,8 +704,8 @@ internal sealed partial class CfgSsaLowerer
                     _types.TryGetSequenceInfo(f.Type, out _, out var fSeqId, out _, out var fIsImmArr) &&
                     fIsImmArr)
                 {
-                    AddAssertion($"(=> {guardCond} (not (seq_is_default_{fSeqId} {fieldTerm.Term})))",
-                        "NonDefault", $"[NonDefault] field '{element.Type.Name}.{f.Name}'", loc);
+                    AssumeEntryFact($"(=> {guardCond} (not (seq_is_default_{fSeqId} {fieldTerm.Term})))",
+                        PremiseKind.NonDefault, $"[NonDefault] field '{element.Type.Name}.{f.Name}'", loc);
                 }
             }
         }

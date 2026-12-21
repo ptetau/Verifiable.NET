@@ -265,10 +265,10 @@ internal sealed partial class CfgSsaLowerer
         _decls.Add($"(declare-const {r} Int)");
         var i = $"__ver_idx_{++_quantifierCounter}";
         var skipped = last ? $"(or (< {r} 0) (> {i} {r}))" : $"(or (< {r} 0) (< {i} {r}))";
-        AddAssertion(
+        AssumeModelled(
             $"(and (>= {r} -1) (or (= {r} -1) (< {r} {count})) (=> (>= {r} 0) {EqualityTerm($"(select {elems} {r})", item, elemType)}) " +
             $"(forall (({i} Int)) (=> (and (>= {i} 0) (< {i} {count}) {skipped}) (not {EqualityTerm($"(select {elems} {i})", item, elemType)}))))",
-            "CollectionAxiom", last ? "LastIndexOf: the last equal item, or -1" : "IndexOf: the first equal item, or -1", loc);
+            PremiseKind.CollectionAxiom, last ? "LastIndexOf: the last equal item, or -1" : "IndexOf: the first equal item, or -1", loc);
         return r;
     }
 
@@ -324,9 +324,9 @@ internal sealed partial class CfgSsaLowerer
             cnt = $"linq_cnt_{++_ssaCounter}";
             _memoizedCountTerms[key] = cnt;
             _decls.Add($"(declare-const {cnt} Int)");
-            AddAssertion($"(and (>= {cnt} 0) (<= {cnt} {query.CountTerm}))", "LinqCountAxiom", "Count bounds", loc);
-            AddAssertion($"(= (= {cnt} 0) (forall (({canonIdx} Int)) (=> {inRangeCanon} (not {filterCanon}))))", "LinqCountAxiom", "Count == 0 iff no matching element", loc);
-            AddAssertion($"(= (= {cnt} {query.CountTerm}) (forall (({canonIdx} Int)) (=> {inRangeCanon} {filterCanon})))", "LinqCountAxiom", "Count == Length iff all elements match", loc);
+            AssumeModelled($"(and (>= {cnt} 0) (<= {cnt} {query.CountTerm}))", PremiseKind.LinqCountAxiom, "Count bounds", loc);
+            AssumeModelled($"(= (= {cnt} 0) (forall (({canonIdx} Int)) (=> {inRangeCanon} (not {filterCanon}))))", PremiseKind.LinqCountAxiom, "Count == 0 iff no matching element", loc);
+            AssumeModelled($"(= (= {cnt} {query.CountTerm}) (forall (({canonIdx} Int)) (=> {inRangeCanon} {filterCanon})))", PremiseKind.LinqCountAxiom, "Count == Length iff all elements match", loc);
         }
 
         var eSort = _types.GetSort(elemType!);
@@ -335,10 +335,10 @@ internal sealed partial class CfgSsaLowerer
         var i = $"__ver_mat_{++_quantifierCounter}";
         string Match(string idx) => CombineAnd($"(and (>= {idx} 0) (< {idx} {query.CountTerm}))", query.FilterAt(idx));
         string Item(string idx) => _translator.ConvertTo(query.ElementAt(idx), elemType!).Term;
-        AddAssertion($"(forall (({k} Int)) (=> (and (>= {k} 0) (< {k} {cnt})) (exists (({i} Int)) (and {Match(i)} (= (select {arr} {k}) {Item(i)})))))",
-            "CollectionAxiom", "every item of a filtered query comes from its source", loc);
-        AddAssertion($"(forall (({i} Int)) (=> {Match(i)} (exists (({k} Int)) (and (>= {k} 0) (< {k} {cnt}) (= (select {arr} {k}) {Item(i)})))))",
-            "CollectionAxiom", "every item that passes the filter is in the result", loc);
+        AssumeModelled($"(forall (({k} Int)) (=> (and (>= {k} 0) (< {k} {cnt})) (exists (({i} Int)) (and {Match(i)} (= (select {arr} {k}) {Item(i)})))))",
+            PremiseKind.CollectionAxiom, "every item of a filtered query comes from its source", loc);
+        AssumeModelled($"(forall (({i} Int)) (=> {Match(i)} (exists (({k} Int)) (and (>= {k} 0) (< {k} {cnt}) (= (select {arr} {k}) {Item(i)})))))",
+            PremiseKind.CollectionAxiom, "every item that passes the filter is in the result", loc);
         return KnowElements(query, BindSsaValue("query", new SmtTypedTerm(_types.BuildSequenceTerm(seqSort, arr, cnt, isImmArr, identity: identity), resultType)));
     }
 

@@ -865,7 +865,7 @@ internal sealed partial class CfgSsaLowerer
                 // so stating it is not null constrains nothing else. A string's annotation is not trusted elsewhere, so it is stated here.
                 var strSort = SmtSort.Datatype("VerStr");
                 var notNull = SmtTerm.Terms.Not(SmtTerm.Terms.Eq(SmtTerm.Terms.Var(result.Term, strSort), SmtTerm.Terms.Var("str-null", strSort)));
-                AddAssertion(SmtPrinter.Print(notNull), "NonNullReference", "total member's string is not null", site.Location);
+                AssumeModelled(SmtPrinter.Print(notNull), PremiseKind.NonNullReference, "total member's string is not null", site.Location);
                 _knownNonNullTerms.Add(result.Term);
             }
             return true;
@@ -1364,7 +1364,7 @@ internal sealed partial class CfgSsaLowerer
             // The receiver is a real string only where it is read (a concatenation built on another path can be
             // longer than any string), so the bound holds under the path condition (#149).
             var bound = $"(or (= {receiver.Term} str-null) (<= (str.len (str-text {receiver.Term})) 1073741791))";
-            AddAssertion(gamma == "true" ? bound : $"(=> {gamma} {bound})", "StringAxiom", "string length bound", Location.None);
+            AssumeDomain(gamma == "true" ? bound : $"(=> {gamma} {bound})", PremiseKind.StringAxiom, "string length bound", Location.None);
         }
 
         result = direct;

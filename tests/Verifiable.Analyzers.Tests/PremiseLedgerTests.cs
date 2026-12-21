@@ -31,7 +31,13 @@ public class PremiseLedgerTests
         ("NonNullCtor", null), ("TypeParameterValue", null),
     ];
 
-    /// <summary>The second argument of each <c>AddAssertion</c> call in the lowerer's files: the kind literal, or null where it is not a literal.</summary>
+    /// <summary>The typed entry points of <c>CfgSsaLowerer.Premises.cs</c> (#364): each takes the kind as its second argument.</summary>
+    private static readonly string[] EntryPoints =
+    [
+        "AssumeEntryFact", "AssumeConstruction", "AssumeCalleeGuarantee", "AssumeDefinition", "AssumeDomain", "AssumeModelled", "AssumeQuery",
+    ];
+
+    /// <summary>The second argument of each call of a premise entry point in the lowerer's files: the <c>PremiseKind</c> member it names, or null where it is not one.</summary>
     private static List<(string File, int Line, string? Kind)> KindsInSource()
     {
         var folder = Path.Combine(FindRepoRoot(), "src", "Verifiable.Analyzers", "Smt");
@@ -41,13 +47,14 @@ public class PremiseLedgerTests
             var tree = CSharpSyntaxTree.ParseText(File.ReadAllText(path));
             foreach (var call in tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>())
             {
-                if (call.Expression is not IdentifierNameSyntax { Identifier.ValueText: "AddAssertion" })
+                if (call.Expression is not IdentifierNameSyntax name || !EntryPoints.Contains(name.Identifier.ValueText, StringComparer.Ordinal))
                 {
                     continue;
                 }
 
-                var kind = call.ArgumentList.Arguments.Count > 1 && call.ArgumentList.Arguments[1].Expression is LiteralExpressionSyntax literal
-                    ? literal.Token.ValueText
+                var kind = call.ArgumentList.Arguments.Count > 1 &&
+                    call.ArgumentList.Arguments[1].Expression is MemberAccessExpressionSyntax { Expression: IdentifierNameSyntax { Identifier.ValueText: nameof(PremiseKind) } } member
+                    ? member.Name.Identifier.ValueText
                     : null;
                 found.Add((Path.GetFileName(path), call.GetLocation().GetLineSpan().StartLinePosition.Line + 1, kind));
             }
@@ -60,10 +67,10 @@ public class PremiseLedgerTests
     public void EveryKind_TheLowererPasses_HasARow()
     {
         var sites = KindsInSource();
-        Assert.True(sites.Count >= 130, "only " + sites.Count.ToString(CultureInfo.InvariantCulture) + " AddAssertion calls found");
+        Assert.True(sites.Count >= 130, "only " + sites.Count.ToString(CultureInfo.InvariantCulture) + " premise entry point calls found");
 
         var notLiteral = sites.Where(s => s.Kind is null).Select(s => $"{s.File}:{s.Line.ToString(CultureInfo.InvariantCulture)}").ToList();
-        Assert.True(notLiteral.Count == 0, "AddAssertion calls whose kind is not a string literal: " + string.Join(", ", notLiteral));
+        Assert.True(notLiteral.Count == 0, "premise entry point calls whose kind is not a PremiseKind member: " + string.Join(", ", notLiteral));
 
         var unlisted = sites.Where(s => !PremiseLedger.TryGet(s.Kind!, out _)).Select(s => $"{s.Kind} ({s.File}:{s.Line.ToString(CultureInfo.InvariantCulture)})").ToList();
         Assert.True(unlisted.Count == 0, "Kinds with no row in PremiseLedger: " + string.Join(", ", unlisted));
@@ -74,7 +81,7 @@ public class PremiseLedgerTests
     {
         var used = KindsInSource().Select(s => s.Kind).ToHashSet(StringComparer.Ordinal);
         var stale = PremiseLedger.Rows.Where(r => !used.Contains(r.Name)).Select(r => r.Name).ToList();
-        Assert.True(stale.Count == 0, "Rows no AddAssertion call uses: " + string.Join(", ", stale));
+        Assert.True(stale.Count == 0, "Rows no premise entry point call uses: " + string.Join(", ", stale));
     }
 
     [Fact]
@@ -191,6 +198,45 @@ public class PremiseLedgerTests
         add.Invoke(lowerer, ["true", "NotAKind", "unknown", Location.None, null, null]);
         Assert.Single(errors);
         Assert.Contains("PremiseLedger", errors[0]!.ToString(), StringComparison.Ordinal);
+    }
+
+    /// <summary>An entry point refuses (<c>VER101</c>) a kind whose ledger row does not give it that justification; a mixed kind and a kept-by-construction entry fact are allowed.</summary>
+    [Fact]
+    public void EntryPoint_RefusesAKindWithAnotherJustification()
+    {
+        const string Source = """
+            using Verifiable.Contracts;
+            namespace Ledger;
+            [Verifiable]
+            public static class Probe
+            {
+                public static int Id(int x) => x;
+            }
+            """;
+        var compilation = AnalyzerTestHarness.LibraryCompilation(Source, "Ledger", buildProperties: null, generators: null, extraReferences: null);
+        var tree = compilation.SyntaxTrees.First(t => t.FilePath.EndsWith("Ledger.cs", StringComparison.Ordinal));
+        var method = compilation.GetSemanticModel(tree).GetDeclaredSymbol(tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single())!;
+        var lowerer = new CfgSsaLowerer(compilation, method);
+        var errors = (System.Collections.IList)typeof(CfgSsaLowerer).GetField("_errors", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(lowerer)!;
+        void Call(string entryPoint, PremiseKind kind) =>
+            typeof(CfgSsaLowerer).GetMethod(entryPoint, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(lowerer, ["true", kind, "label", Location.None, null, null]);
+
+        Call("AssumeDomain", PremiseKind.TypeRange);
+        Call("AssumeDomain", PremiseKind.StringAxiom);
+        Call("AssumeModelled", PremiseKind.StringAxiom);
+        Call("AssumeEntryFact", PremiseKind.NonNullReference);
+        Call("AssumeModelled", PremiseKind.NonNullReference);
+        Call("AssumeConstruction", PremiseKind.NonDefault);
+        Call("AssumeCalleeGuarantee", PremiseKind.CalleeEnsures);
+        Call("AssumeDefinition", PremiseKind.SsaBinding);
+        Call("AssumeQuery", PremiseKind.QueryAssumption);
+        Assert.Empty(errors);
+
+        Call("AssumeDomain", PremiseKind.SqrtFact);
+        Call("AssumeModelled", PremiseKind.TypeRange);
+        Call("AssumeEntryFact", PremiseKind.CalleeEnsures);
+        Call("AssumeConstruction", PremiseKind.CalendarAxiom);
+        Assert.Equal(4, errors.Count);
     }
 
     private static string FindRepoRoot()

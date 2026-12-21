@@ -540,7 +540,7 @@ internal sealed partial class CfgSsaLowerer
                 _types.TryGetSequenceInfo(p.Type, out _, out var pSeqId, out _, out var pIsImmArr) &&
                 pIsImmArr)
             {
-                AddAssertion($"(not (seq_is_default_{pSeqId} {pTerm.Term}))", "NonDefault", $"[NonDefault] parameter '{p.Name}'", pLoc);
+                AssumeEntryFact($"(not (seq_is_default_{pSeqId} {pTerm.Term}))", PremiseKind.NonDefault, $"[NonDefault] parameter '{p.Name}'", pLoc);
             }
 
             _entryAssumptionDepth--;
@@ -590,12 +590,12 @@ internal sealed partial class CfgSsaLowerer
                 {
                     var guardTerm = LowerSpecGoal(req.GuardCondition, "true", entryEnv);
                     var reqTerm = LowerSpecGoal(req.Condition, guardTerm.Term, entryEnv);
-                    AddAssertion($"(=> {guardTerm.Term} {reqTerm.Term})", "Requires", req.DisplayText, req.Location, req.Because, req.Clause);
+                    AssumeEntryFact($"(=> {guardTerm.Term} {reqTerm.Term})", PremiseKind.Requires, req.DisplayText, req.Location, req.Because, req.Clause);
                 }
                 else
                 {
                     var reqTerm = LowerSpecGoal(req.Condition, "true", entryEnv);
-                    AddAssertion(reqTerm.Term, "Requires", req.DisplayText, req.Location, req.Because, req.Clause);
+                    AssumeEntryFact(reqTerm.Term, PremiseKind.Requires, req.DisplayText, req.Location, req.Because, req.Clause);
                     unguardedRequires.Add(reqTerm.Term);
                 }
             }
@@ -640,7 +640,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 var assumeEnv = BuildQueryEnv(entryEnv, resultTerm: null);
                 var assumeTerm = LowerExpression(_queryAssumeOp, "true", assumeEnv, emitObligations: false);
-                AddAssertion(assumeTerm.Term, "QueryAssumption", _queryAssumeDisplay ?? "assumption", methodLoc);
+                AssumeQuery(assumeTerm.Term, PremiseKind.QueryAssumption, _queryAssumeDisplay ?? "assumption", methodLoc);
             }
             catch (ContractLoweringException ex)
             {
@@ -2144,7 +2144,7 @@ internal sealed partial class CfgSsaLowerer
                 if (withed.Type.IsReferenceType && withed.Type.SpecialType != SpecialType.System_String && _inQuantifierDepth == 0)
                 {
                     var ssa = BindSsaValue("obj", withed);
-                    AddAssertion($"(not (= {ssa.Term} {GetOrDeclareNullRefTerm(withed.Type)}))", "NonNullCtor", ssa.Term, withOp.Syntax.GetLocation());
+                    AssumeCalleeGuarantee($"(not (= {ssa.Term} {GetOrDeclareNullRefTerm(withed.Type)}))", PremiseKind.NonNullCtor, ssa.Term, withOp.Syntax.GetLocation());
                     _knownNonNullTerms.Add(ssa.Term);
                     return ssa;
                 }
@@ -2159,7 +2159,7 @@ internal sealed partial class CfgSsaLowerer
                 if (created.Type.IsReferenceType && created.Type.SpecialType != SpecialType.System_String && _inQuantifierDepth == 0)
                 {
                     var ssa = BindSsaValue("obj", created);
-                    AddAssertion($"(not (= {ssa.Term} {GetOrDeclareNullRefTerm(created.Type)}))", "NonNullCtor", ssa.Term, objCreate.Syntax.GetLocation());
+                    AssumeCalleeGuarantee($"(not (= {ssa.Term} {GetOrDeclareNullRefTerm(created.Type)}))", PremiseKind.NonNullCtor, ssa.Term, objCreate.Syntax.GetLocation());
                     _knownNonNullTerms.Add(ssa.Term);
                     return ssa;
                 }
@@ -4017,33 +4017,40 @@ internal sealed partial class CfgSsaLowerer
                 ensEnv.Vars[ens.LambdaParam] = built;
             }
 
-            try
-            {
-                var effectiveGamma = gamma;
-                if (ens.GuardCondition is not null)
-                {
-                    var guardTerm = LowerExpression(ens.GuardCondition, gamma, ensEnv, emitObligations: false);
-                    effectiveGamma = CombineAnd(gamma, guardTerm.Term);
-                }
+            // A postcondition that cannot be lowered here is not assumed, which only weakens what is known.
+            if (!TryLowerConstructorEnsures(ens, gamma, ensEnv, out var effectiveGamma, out var ensTerm)) continue;
 
-                var ensTerm = LowerExpression(ens.BodyExpr, effectiveGamma, ensEnv, emitObligations: false);
-                var ensLoc = ens.Location != Location.None ? ens.Location : loc;
-                var label = $"{ctor.ContainingType?.Name}.{ctor.ContainingType?.Name}: {ens.DisplayText}";
-                _calleeGuarantees.Add(new CalleeGuarantee(
-                    label,
-                    ens.Because,
-                    loc,
-                    ensLoc,
-                    calleeRequires.Aggregate(effectiveGamma, CombineAnd),
-                    ensTerm.Term,
-                    _assertions.Count,
-                    _obligations.Count));
-                AddAssertion($"(=> {effectiveGamma} {ensTerm.Term})", "CalleeEnsures", label, ensLoc, ens.Because, ens.Clause);
-            }
-            catch (ContractLoweringException)
-            {
-                // A postcondition that cannot be lowered here is not assumed, which only weakens what is known.
-            }
+            var ensLoc = ens.Location != Location.None ? ens.Location : loc;
+            var label = $"{ctor.ContainingType?.Name}.{ctor.ContainingType?.Name}: {ens.DisplayText}";
+            _calleeGuarantees.Add(new CalleeGuarantee(
+                label,
+                ens.Because,
+                loc,
+                ensLoc,
+                calleeRequires.Aggregate(effectiveGamma, CombineAnd),
+                ensTerm,
+                _assertions.Count,
+                _obligations.Count));
+            AssumeCalleeGuarantee($"(=> {effectiveGamma} {ensTerm})", PremiseKind.CalleeEnsures, label, ensLoc, ens.Because, ens.Clause);
+        }
+    }
+
+    /// <summary>Lowers one postcondition of a constructor and the condition it holds under. False when it cannot be lowered here.</summary>
+    private bool TryLowerConstructorEnsures(EnsuresSpec ens, string gamma, BlockEnv ensEnv, out string effectiveGamma, out string term)
+    {
+        try
+        {
+            effectiveGamma = ens.GuardCondition is null
+                ? gamma
+                : CombineAnd(gamma, LowerExpression(ens.GuardCondition, gamma, ensEnv, emitObligations: false).Term);
+            term = LowerExpression(ens.BodyExpr, effectiveGamma, ensEnv, emitObligations: false).Term;
+            return true;
+        }
+        catch (ContractLoweringException)
+        {
+            effectiveGamma = gamma;
+            term = string.Empty;
+            return false;
         }
     }
 
@@ -4583,7 +4590,7 @@ internal sealed partial class CfgSsaLowerer
         _decls.Add($"(declare-const {name} {sort})");
         if (!isFreshFreeSymbol)
         {
-            AddAssertion($"(= {name} {value.Term})", "SsaBinding", name, Location.None);
+            AssumeDefinition($"(= {name} {value.Term})", PremiseKind.SsaBinding, name, Location.None);
             PropagateBitVecOrigin(value.Term, name);
             if (sort == "Real")
                 PropagateDecimalShape(value.Term, name);
@@ -5139,40 +5146,6 @@ internal sealed partial class CfgSsaLowerer
         return null;
     }
 
-    private void AddAssertion(string smtFormula, string kind, string label, Location loc, string? reason = null, string? clause = null)
-    {
-        FlushRoundingLinks();
-        if (!PremiseLedger.TryGet(kind, out _))
-        {
-            _errors.Add((kind, loc,
-                $"The prover would send Z3 a premise of kind '{kind}' in '{_method.Name}', and the premise ledger (PremiseLedger) has no row for it, so nothing says why it may be assumed. This is a bug in Verifiable.NET; please report it."));
-        }
-
-        if (kind is "Requires" or "TypeAlias" or "TypeInvariant") _userRuleCount++;
-
-        if (_assertionBinders.Count > 0)
-        {
-            smtFormula = $"(forall ({string.Join(" ", _assertionBinders.Select(b => $"({b} {(_binderSorts.TryGetValue(b, out var bs) ? bs : "Int")})"))}) (! {smtFormula} :pattern ({_assertionPatterns[_assertionPatterns.Count - 1]})))";
-        }
-
-        _assertionKinds.Add(kind);
-        if (_entryAssumptionDepth > 0)
-        {
-            RecordEntryAssumption(kind, loc);
-        }
-
-        if (!_trackProofPremises)
-        {
-            _assertions.Add($"(assert {smtFormula})");
-            return;
-        }
-
-        var id = $"p_{++_premiseCounter}_{kind}";
-        var (filePath, line) = ExtractFileAndLine(loc);
-        _premises.Add(new NamedPremise(id, kind, label, reason, filePath, line, smtFormula, clause));
-        _assertions.Add($"(assert (! {smtFormula} :named {id}))");
-    }
-
     /// <summary>
     /// Records the kind of an entry assumption. One the cage entry contract does not list is refused (<c>VER101</c>): the
     /// prover may assume of a value that comes in only what <c>VER008</c> enforces for callers that are not proved (#333).
@@ -5559,7 +5532,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 _termBounds[value.Term] = NativeHullBounds(value.Type);
                 var nativeRange = NativeRangeFormula(value.Type, value.Term);
-                AddAssertion(gamma == "true" ? nativeRange : $"(=> {gamma} {nativeRange})", "TypeRange", $"{value.Type.Name} range", loc);
+                AssumeDomain(gamma == "true" ? nativeRange : $"(=> {gamma} {nativeRange})", PremiseKind.TypeRange, $"{value.Type.Name} range", loc);
             }
             return true;
         }
@@ -5575,7 +5548,7 @@ internal sealed partial class CfgSsaLowerer
             // The interval is a shortcut for checks that already assume their operands are real values of their type.
             _termBounds[value.Term] = (min, max);
             var range = $"(and (>= {value.Term} {CalendarArithmetic.FormatBigInt(min)}) (<= {value.Term} {CalendarArithmetic.FormatBigInt(max)}))";
-            AddAssertion(gamma == "true" ? range : $"(=> {gamma} {range})", "TypeRange", $"{value.Type.Name} range", loc);
+            AssumeDomain(gamma == "true" ? range : $"(=> {gamma} {range})", PremiseKind.TypeRange, $"{value.Type.Name} range", loc);
         }
         return true;
     }

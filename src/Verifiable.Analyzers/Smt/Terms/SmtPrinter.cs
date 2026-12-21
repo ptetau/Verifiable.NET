@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Linq;
 using System.Numerics;
 using System.Text;
 
@@ -27,6 +28,8 @@ internal static class SmtPrinter
         {
             case SmtTermKind.App:
                 return PrintApplication(term);
+            case SmtTermKind.List:
+                return "(" + string.Join(" ", term.Args.Select(Print)) + ")";
             case SmtTermKind.BoolLit:
                 return (bool)term.Value! ? "true" : "false";
             case SmtTermKind.IntLit:

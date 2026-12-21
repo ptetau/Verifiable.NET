@@ -371,9 +371,9 @@ internal sealed partial class CfgSsaLowerer
         var i = $"__ver_mi_{++_quantifierCounter}";
 
         var skipped = last ? $"(or (< {r} 0) (> {i} {r}))" : $"(or (< {r} 0) (< {i} {r}))";
-        AddAssertion(
+        AssumeModelled(
             $"(and (>= {r} -1) (or (= {r} -1) (< {r} {count})) (=> (>= {r} 0) {match(r)}) (forall (({i} Int)) (=> (and {skipped} (>= {i} 0) (< {i} {count})) (not {match(i)}))))",
-            "CollectionAxiom", last ? "the last matching item, or -1" : "the first matching item, or -1", loc);
+            PremiseKind.CollectionAxiom, last ? "the last matching item, or -1" : "the first matching item, or -1", loc);
         return r;
     }
 
@@ -411,8 +411,8 @@ internal sealed partial class CfgSsaLowerer
         var at = pipe.ElementAt(r).Term;
         var other = pipe.ElementAt(i).Term;
         var before = max ? OrderLessOrEqual(other, at, elemType) : OrderLessOrEqual(at, other, elemType);
-        AddAssertion($"(=> {any} (and {Match(r)} (forall (({i} Int)) (=> {Match(i)} {before}))))",
-            "CollectionAxiom", max ? "Max: the greatest item" : "Min: the least item", loc);
+        AssumeModelled($"(=> {any} (and {Match(r)} (forall (({i} Int)) (=> {Match(i)} {before}))))",
+            PremiseKind.CollectionAxiom, max ? "Max: the greatest item" : "Min: the least item", loc);
         return Converted(pipe.ElementAt(r), resultType);
     }
 

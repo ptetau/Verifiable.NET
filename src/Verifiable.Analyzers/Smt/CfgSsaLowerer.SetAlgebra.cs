@@ -221,7 +221,7 @@ internal sealed partial class CfgSsaLowerer
 
         var name = $"ssa_{++_ssaCounter}_{prefix}_count";
         _decls.Add($"(declare-const {name} Int)");
-        AddAssertion($"(>= {name} 0)", "CollectionAxiom", $"{prefix}: a count is not negative", Location.None);
+        AssumeDomain($"(>= {name} 0)", PremiseKind.CollectionAxiom, $"{prefix}: a count is not negative", Location.None);
         return name;
     }
 }

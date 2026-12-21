@@ -286,9 +286,9 @@ internal sealed partial class CfgSsaLowerer
             if (otherStart != start) same.Add($"(= {otherStart} {start})");
             if (otherEnd != end) same.Add($"(= {otherEnd} {end})");
             var condition = same.Count == 1 ? same[0] : $"(and {string.Join(" ", same)})";
-            AddAssertion(
+            AssumeModelled(
                 $"(=> {condition} (= ({function} {otherStart} {otherEnd}{args}) ({function} {start} {end}{args})))",
-                "SumCongruence", "Spec.Sum over equal bounds", loc);
+                PremiseKind.SumCongruence, "Spec.Sum over equal bounds", loc);
         }
 
         calls.Add((start, end, args));
@@ -399,7 +399,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 if (_emittedSumUnfoldings.Add(instance))
                 {
-                    AddAssertion(instance, "SumUnfolding", "Spec.Sum, one step of its definition", loc);
+                    AssumeModelled(instance, PremiseKind.SumUnfolding, "Spec.Sum, one step of its definition", loc);
                     // The term this instance adds reads elements at at - 1: each is a value of its type, with its rules.
                     if (_sumTermReads.TryGetValue(function, out var reads))
                     {
@@ -435,7 +435,7 @@ internal sealed partial class CfgSsaLowerer
         var instance = $"(let (({SumStartParam} {start}) ({SumEndParam} {end}){bindings}) {fn.Countdown})";
         if (_emittedSumUnfoldings.Add(instance))
         {
-            AddAssertion(instance, "SumUnfolding", "Spec.Sum, one step from the start of its range", loc);
+            AssumeModelled(instance, PremiseKind.SumUnfolding, "Spec.Sum, one step from the start of its range", loc);
             if (_sumTermReads.TryGetValue(function, out var reads))
             {
                 EmitSumTermElementRules(reads, start, loc);
@@ -496,7 +496,7 @@ internal sealed partial class CfgSsaLowerer
                 var instance = $"(=> (and {meet} {first} {second}) {law})";
                 if (_emittedSumUnfoldings.Add(instance))
                 {
-                    AddAssertion(instance, "SumUnfolding", "Spec.Sum over a range split in two", loc);
+                    AssumeModelled(instance, PremiseKind.SumUnfolding, "Spec.Sum over a range split in two", loc);
                 }
             }
         }

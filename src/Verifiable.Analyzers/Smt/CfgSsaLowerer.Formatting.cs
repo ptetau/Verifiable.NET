@@ -74,7 +74,7 @@ internal sealed partial class CfgSsaLowerer
                     var lengthFact = $"(=> (< (abs {intTerm}) 1000000000000000000000000000000000000000) (<= (str.len {rawExpr}) 40))";
                     if (_statedFacts.Add(lengthFact))
                     {
-                        AddAssertion(lengthFact, "FormatAxiom", $"{intRecv.Type.Name}.ToString length", site.Location);
+                        AssumeModelled(lengthFact, PremiseKind.FormatAxiom, $"{intRecv.Type.Name}.ToString length", site.Location);
                     }
                 }
 
@@ -134,7 +134,7 @@ internal sealed partial class CfgSsaLowerer
                 var decFmtSym = $"fmt_dec_{++_ssaCounter}";
                 _decls.Add($"(declare-const {decFmtSym} String)");
                 // At most a sign, 29 digits and the point: "-7.9228162514264337593543950335" or "-0.0000000000000000000000000001", 31 chars (#272).
-                AddAssertion($"(and (> (str.len {decFmtSym}) 0) (<= (str.len {decFmtSym}) 31))", "FormatAxiom", "decimal.ToString length", loc);
+                AssumeModelled($"(and (> (str.len {decFmtSym}) 0) (<= (str.len {decFmtSym}) 31))", PremiseKind.FormatAxiom, "decimal.ToString length", loc);
                 result = new SmtTypedTerm($"(str-val {decFmtSym})", strType);
                 return true;
             }
@@ -344,7 +344,7 @@ internal sealed partial class CfgSsaLowerer
 
         if (_statedFacts.Add(assertion))
         {
-            AddAssertion(assertion, "FormatAxiom", $"{desc} length constraint", loc);
+            AssumeModelled(assertion, PremiseKind.FormatAxiom, $"{desc} length constraint", loc);
         }
     }
 
