@@ -373,7 +373,7 @@ internal static partial class BclEdgeSweep
                 return value;
             }
 
-            Pre.Add($"{LocalType(type)} {name}v = {Nullify(value, type)};");
+            Pre.Add($"{(value is "null" ? BclMemberProbe.Show(type) : LocalType(type))} {name}v = {Nullify(value, type)};");
             return name + "v";
         }
     }
@@ -810,6 +810,9 @@ internal static partial class BclEdgeSweep
         return list;
     }
 
+    /// <summary>A single item as the argument of <c>Create</c>: a bare <c>null</c> would be read as the whole array.</summary>
+    private static string Lone(Generic g, string item) => item is "null" ? $"({g.Arg(0)})null" : item;
+
     private static List<string>? ImmutableValues(Generic g, string name)
     {
         var items = g.Elems(0);
@@ -824,9 +827,9 @@ internal static partial class BclEdgeSweep
         return name switch
         {
             "System.Collections.Immutable.ImmutableArray<T>" =>
-                [$"default({g.Show})", $"{g.Show}.Empty", $"{Immutable}ImmutableArray.Create<{g.Arg(0)}>({items[0]})", $"{Immutable}ImmutableArray.Create<{g.Arg(0)}>({first3})"],
+                [$"default({g.Show})", $"{g.Show}.Empty", $"{Immutable}ImmutableArray.Create<{g.Arg(0)}>({Lone(g, items[0])})", $"{Immutable}ImmutableArray.Create<{g.Arg(0)}>({first3})"],
             "System.Collections.Immutable.ImmutableList<T>" or "System.Collections.Immutable.IImmutableList<T>" =>
-                ["null", $"{C("ImmutableList")}.Empty", $"{Immutable}ImmutableList.Create<{g.Arg(0)}>({items[0]})", $"{Immutable}ImmutableList.Create<{g.Arg(0)}>({first3})"],
+                ["null", $"{C("ImmutableList")}.Empty", $"{Immutable}ImmutableList.Create<{g.Arg(0)}>({Lone(g, items[0])})", $"{Immutable}ImmutableList.Create<{g.Arg(0)}>({first3})"],
             "System.Collections.Immutable.ImmutableHashSet<T>" or "System.Collections.Immutable.IImmutableSet<T>" =>
                 ["null", $"{C("ImmutableHashSet")}.Empty", $"{C("ImmutableHashSet")}.Empty.Add({items[0]})", $"{C("ImmutableHashSet")}.Empty.Add({items[0]}).Add({items[^1]})"],
             "System.Collections.Immutable.ImmutableStack<T>" or "System.Collections.Immutable.IImmutableStack<T>" =>
@@ -858,7 +861,7 @@ internal static partial class BclEdgeSweep
         }
 
         var array = $"{Immutable}ImmutableArray<{g.Arg(0)}>";
-        return ["null", $"default({array})", $"{array}.Empty", $"{Immutable}ImmutableArray.Create<{g.Arg(0)}>({items[0]})", $"{Immutable}ImmutableArray.Create<{g.Arg(0)}>({string.Join(", ", items.Take(3))})"];
+        return ["null", $"default({array})", $"{array}.Empty", $"{Immutable}ImmutableArray.Create<{g.Arg(0)}>({Lone(g, items[0])})", $"{Immutable}ImmutableArray.Create<{g.Arg(0)}>({string.Join(", ", items.Take(3))})"];
     }
 
     private static List<string> StringValues(ValueContext ctx)
