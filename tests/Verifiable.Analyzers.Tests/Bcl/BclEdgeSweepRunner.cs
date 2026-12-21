@@ -53,6 +53,8 @@ internal static partial class BclEdgeSweepRunner
 
         internal Dictionary<string, int> ConclusivePerEntry { get; } = ByName<int>();
 
+        internal void CountUnpinned(Type type) => Unpinned[type.ToString()] = Unpinned.GetValueOrDefault(type.ToString()) + 1;
+
         /// <summary>Decided calls that returned a value the sweep cannot pin, by result type: the analyzer was not asked to prove the value.</summary>
         internal Dictionary<string, int> Unpinned { get; } = ByName<int>();
 
@@ -69,7 +71,19 @@ internal static partial class BclEdgeSweepRunner
         internal static readonly Dictionary<string, (int Calls, string Reason)> KnownUnpinned = new(StringComparer.Ordinal)
         {
             ["System.ValueTuple"] = (1, "the non-generic ValueTuple has no fields and no state: there is nothing to compare"),
+            ["System.Collections.Generic.KeyValuePair`2[System.Int32,System.Int32]"] = (65, "the manifest models Key and Value as opaque (a fresh value on each read), so a pin on them can never be refuted"),
         };
+
+        /// <summary>
+        /// The number of entries where the model admits the CLR's result but states less than it (a documented over-approximation, or an opaque
+        /// member). It is exact: a model that gets weaker, or a pin that stops working, changes it, and the sweep fails until it is looked at.
+        /// </summary>
+        internal const int KnownInexactEntries = 171;
+
+        /// <summary>A problem if the number of inexact entries is not <see cref="KnownInexactEntries"/>, else null.</summary>
+        internal string? InexactProblem() => InexactByEntry.Count == KnownInexactEntries
+            ? null
+            : string.Create(CultureInfo.InvariantCulture, $"{InexactByEntry.Count} entries state less than the CLR returns, expected exactly {KnownInexactEntries}");
 
         /// <summary>A problem if the unpinned calls differ from <see cref="KnownUnpinned"/>, else null.</summary>
         internal string? UnpinnedProblem()
@@ -467,6 +481,11 @@ internal static partial class BclEdgeSweepRunner
             report.Refused++;
         }
 
+        if (notes.Exists(n => n.Contains("Unsupported contract", StringComparison.Ordinal) && n.Contains(TvOracle.PinnedResult, StringComparison.Ordinal)) && s.Result?.ValueType is { } pinned)
+        {
+            report.CountUnpinned(pinned);
+        }
+
         report.FirstRefusal.TryAdd(s.Plan.Entry.DocId, s.Call.Describe + " => " + notes[0]);
     }
 
@@ -494,7 +513,7 @@ internal static partial class BclEdgeSweepRunner
 
         if (run.ValueType is not null && run.ValueType != typeof(void) && Pin("r", run.Value, run.ValueType) is null)
         {
-            report.Unpinned[run.ValueType.ToString()] = report.Unpinned.GetValueOrDefault(run.ValueType.ToString()) + 1;
+            report.CountUnpinned(run.ValueType);
         }
 
         if (run.ValueType is not null && run.ValueType != typeof(void) && Pin("r", run.Value, run.ValueType) is not null)
@@ -569,7 +588,7 @@ internal static partial class BclEdgeSweepRunner
             return $"{e} == (global::System.Int128)({Long((long)v)})";
         }
 
-        return $"{e} == new global::System.Int128({N((ulong)(v >> 64))}UL, {N((ulong)(v & ulong.MaxValue))}UL)";
+        return $"{e} == (global::System.Int128)({Long((long)(v >> 64))}) * ((global::System.Int128)ulong.MaxValue + (global::System.Int128)1) + (global::System.Int128)({N((ulong)(v & ulong.MaxValue))}UL)";
     }
 
     private static string? PinUInt128(string e, UInt128 v)
@@ -584,7 +603,7 @@ internal static partial class BclEdgeSweepRunner
             return $"{e} == (global::System.UInt128)({N((ulong)v)}UL)";
         }
 
-        return $"{e} == new global::System.UInt128({N((ulong)(v >> 64))}UL, {N((ulong)(v & ulong.MaxValue))}UL)";
+        return $"{e} == (global::System.UInt128)({N((ulong)(v >> 64))}UL) * ((global::System.UInt128)ulong.MaxValue + (global::System.UInt128)1) + (global::System.UInt128)({N((ulong)(v & ulong.MaxValue))}UL)";
     }
 
     /// <summary>The pin of a number or a boolean, or null when <paramref name="v"/> is neither.</summary>
@@ -662,16 +681,53 @@ internal static partial class BclEdgeSweepRunner
                 return (bool)t.GetProperty("IsDefault")!.GetValue(v)! ? $"{e}.IsDefault" : And(Counted($"!{e}.IsDefault", $"{e}.Length", e, Items(), element));
             case "System.Collections.Immutable.ImmutableList`1":
                 return And(Counted(first: null, length: $"{e}.Count", e, Items(), element));
-            case "System.Collections.Immutable.ImmutableHashSet`1" or "System.Collections.Immutable.ImmutableSortedSet`1" or "System.Collections.Immutable.ImmutableDictionary`2" or "System.Collections.Immutable.ImmutableSortedDictionary`2":
+            case "System.Collections.Immutable.ImmutableHashSet`1" or "System.Collections.Immutable.ImmutableDictionary`2":
                 return $"{e}.Count == {N(((ICollection)v).Count)}";
+            case "System.Collections.Immutable.ImmutableSortedSet`1":
+                return PinSortedSet(e, Items(), element);
+            case "System.Collections.Immutable.ImmutableSortedDictionary`2":
+                return PinSortedDictionary(e, Items(), t.GetGenericArguments());
             case "System.Collections.Immutable.ImmutableStack`1" or "System.Collections.Immutable.ImmutableQueue`1":
-                var items = Items();
-                return items.Count == 0 ? $"{e}.IsEmpty" : And($"!{e}.IsEmpty", Pin($"{e}.Peek()", items[0], element));
-            case "System.Collections.Generic.KeyValuePair`2":
-                return And(Pin($"{e}.Key", t.GetProperty("Key")!.GetValue(v), element), Pin($"{e}.Value", t.GetProperty("Value")!.GetValue(v), t.GetGenericArguments()[1]));
+                return PinStackOrQueue(e, Items(), element, name.Contains("Stack", StringComparison.Ordinal) ? "Pop" : "Dequeue");
             default:
                 return null;
         }
+    }
+
+    /// <summary>A sorted set: its size, and its smallest and largest item.</summary>
+    private static string? PinSortedSet(string e, List<object?> items, Type element) =>
+        items.Count == 0
+            ? $"{e}.Count == 0"
+            : And($"{e}.Count == {N(items.Count)}", Pin($"{e}.Min", items[0], element), Pin($"{e}.Max", items[^1], element));
+
+    /// <summary>A sorted dictionary: its size, and the value of its first two keys (int keys only: a key is written as a literal).</summary>
+    private static string? PinSortedDictionary(string e, List<object?> pairs, Type[] args)
+    {
+        var parts = new List<string?> { $"{e}.Count == {N(pairs.Count)}" };
+        foreach (var pair in pairs.Take(2))
+        {
+            var type = pair!.GetType();
+            if (type.GetProperty("Key")!.GetValue(pair) is int key)
+            {
+                var literal = key == int.MinValue ? "int.MinValue" : N(key);
+                parts.Add($"{e}.ContainsKey({literal})");
+                parts.Add(Pin($"{e}[{literal}]", type.GetProperty("Value")!.GetValue(pair), args[1]));
+            }
+        }
+
+        return And(parts.ToArray());
+    }
+
+    /// <summary>A stack or queue: whether it is empty, and its first two items (each by taking the first off).</summary>
+    private static string? PinStackOrQueue(string e, List<object?> items, Type element, string take)
+    {
+        if (items.Count == 0)
+        {
+            return $"{e}.IsEmpty";
+        }
+
+        var second = items.Count > 1 ? Pin($"{e}.{take}().Peek()", items[1], element) : null;
+        return And($"!{e}.IsEmpty", Pin($"{e}.Peek()", items[0], element), second);
     }
 
     /// <summary>The conditions of a collection: its size, and its first four items.</summary>

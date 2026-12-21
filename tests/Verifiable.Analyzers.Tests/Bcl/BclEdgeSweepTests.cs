@@ -55,7 +55,7 @@ public class BclEdgeSweepTests(ITestOutputHelper output)
         problems.AddRange(new[] { report.CompileProblem() }.OfType<string>());
         if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("VERIFIABLE_BCL_SWEEP_ONLY")))
         {
-            problems.AddRange(new[] { report.ConclusiveFloorProblem(), report.UnpinnedProblem() }.OfType<string>());
+            problems.AddRange(new[] { report.ConclusiveFloorProblem(), report.UnpinnedProblem(), report.InexactProblem() }.OfType<string>());
         }
 
         Assert.True(problems.Count == 0, $"{report.Mismatches.Count} mismatches, {withoutCall.Count} entries with no call the analyzer decided:\n" + string.Join('\n', problems.Take(30)));
@@ -155,6 +155,15 @@ public class BclEdgeSweepTests(ITestOutputHelper output)
     {
         var report = new BclEdgeSweepRunner.Report();
         Assert.NotNull(report.UnpinnedProblem());
+        var inexact = new BclEdgeSweepRunner.Report();
+        for (var i = 0; i < BclEdgeSweepRunner.Report.KnownInexactEntries; i++)
+        {
+            inexact.InexactByEntry["M:Entry" + i.ToString(CultureInfo.InvariantCulture)] = ["x"];
+        }
+
+        Assert.Null(inexact.InexactProblem());
+        inexact.InexactByEntry["M:One.More"] = ["x"];
+        Assert.NotNull(inexact.InexactProblem());
         foreach (var known in BclEdgeSweepRunner.Report.KnownUnpinned)
         {
             report.Unpinned[known.Key] = known.Value.Calls;
@@ -163,5 +172,30 @@ public class BclEdgeSweepTests(ITestOutputHelper output)
         Assert.Null(report.UnpinnedProblem());
         report.Unpinned["System.IntPtr"] = 1;
         Assert.Contains("System.IntPtr", report.UnpinnedProblem(), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A wide integer above the <c>long</c> range is pinned by a form the analyzer models, so a wrong model there is caught at an interior
+    /// value, not only at <c>MinValue</c> and <c>MaxValue</c>. Told the CLR returned a value above the range, the oracle reports false proofs
+    /// instead of leaving the calls refused.
+    /// </summary>
+    [Theory]
+    [InlineData("System.Int128.op_Addition(")]
+    [InlineData("System.UInt128.op_Addition(")]
+    public void AWrongWideInteger_AboveTheLongRange_IsReported(string member)
+    {
+        var plan = BclEdgeSweep.Plans().Values.First(p => p.Entry.DocId.Contains(member, StringComparison.Ordinal));
+        var wrong = BclEdgeSweepRunner.Run([plan], (_, outcome) => outcome with { Value = outcome.Value is Int128 ? (Int128.One << 100) + 5 : (UInt128.One << 100) + 5 });
+        Assert.Contains(wrong.Mismatches, m => m.Contains("false proof", StringComparison.Ordinal));
+        Assert.Empty(wrong.Unpinned);
+    }
+
+    /// <summary>A result the analyzer cannot be asked about is not compared, so it is counted as unpinned (and must be listed with its reason).</summary>
+    [Fact]
+    public void AResultTheAnalyzerRefusesToPin_IsCountedAsUnpinned()
+    {
+        var plan = BclEdgeSweep.Plans().Values.First(p => p.Entry.DocId.Contains("KeyValuePair`2.#ctor", StringComparison.Ordinal));
+        var report = BclEdgeSweepRunner.Run([plan]);
+        Assert.True(report.Unpinned.Keys.Any(k => k.Contains("KeyValuePair", StringComparison.Ordinal)), string.Join(", ", report.Unpinned.Keys));
     }
 }
