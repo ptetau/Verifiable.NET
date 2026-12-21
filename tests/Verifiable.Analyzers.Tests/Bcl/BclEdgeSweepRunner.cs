@@ -66,7 +66,8 @@ internal static partial class BclEdgeSweepRunner
         internal string? ConclusiveFloorProblem() =>
             Conclusive * 100 >= Cases * MinimumConclusivePercent
                 ? null
-                : $"only {Conclusive * 100 / Math.Max(Cases, 1)}% of {Cases} calls were decided by the analyzer (refused {Refused}, undecided {Undecided}); the floor is {MinimumConclusivePercent}%";
+                : string.Create(CultureInfo.InvariantCulture,
+                    $"only {Conclusive * 100 / Math.Max(Cases, 1)}% of {Cases} calls were decided by the analyzer (refused {Refused}, undecided {Undecided}); the floor is {MinimumConclusivePercent}%");
 
         public override string ToString() => $"cases={Cases} conclusive={Conclusive} refused={Refused} undecided={Undecided} compileFailed={CompileFailed}";
     }
