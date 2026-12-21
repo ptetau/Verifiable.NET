@@ -104,4 +104,21 @@ public class BclEdgeSweepTests(ITestOutputHelper output)
         var wrong = BclEdgeSweepRunner.Run([plan], (_, outcome) => outcome with { Value = 12345 });
         Assert.True(wrong.Mismatches.Count > plan.Cases.Count / 2, $"{wrong.Mismatches.Count} of {plan.Cases.Count}");
     }
+
+    /// <summary>
+    /// A shift or rotate count is masked by the width of the type, so the counts around 32 and 64 are the edges (31, 32, 33, 63, 64). They must
+    /// reach every rotate and shift entry, whatever the parameter is called (<c>offset</c> on <c>BitOperations</c>, <c>rotateAmount</c> on
+    /// the integer types, <c>shiftAmount</c> on the operators).
+    /// </summary>
+    [Fact]
+    public void EveryRotateAndShiftEntry_HasTheWidthCountsAmongItsValues()
+    {
+        string[] names = ["RotateLeft(", "RotateRight(", "op_LeftShift(", "op_RightShift(", "op_UnsignedRightShift("];
+        var shifting = BclEdgeSweep.Plans().Values.Where(p => names.Any(n => p.Entry.DocId.Contains(n, StringComparison.Ordinal))).ToList();
+        Assert.True(shifting.Count >= 18, $"{shifting.Count} rotate and shift entries");
+        string[] counts = ["31", "32", "33", "63", "64"];
+        var without = shifting.Where(p => !p.Domains.Any(d => counts.All(c => d.Contains(c, StringComparer.Ordinal))))
+            .Select(p => p.Entry.DocId).ToList();
+        Assert.True(without.Count == 0, $"{without.Count} entries without the width counts:\n" + string.Join('\n', without));
+    }
 }
