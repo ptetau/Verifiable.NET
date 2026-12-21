@@ -292,6 +292,46 @@ public class FloatingPointModelTests
             """);
     }
 
+    // With no NaN bound (lo <= hi is false for a NaN) the two modelled results of double.Clamp are the same number, so two calls
+    // with the same arguments agree up to the sign of a zero. This is what keeps the precision loss of #381 from reaching real code.
+    [Fact]
+    public async Task GenericClamp_TwoCallsWithTheSameArguments_AgreeWhenNoBoundIsNaN()
+    {
+        await AssertProvedAsync("""
+            public static bool M(double x, double lo, double hi)
+            {
+                Spec.Requires(lo <= hi, "no NaN bound, and ordered");
+                Spec.Ensures<bool>(r => r, "the two calls agree");
+                var a = double.Clamp(x, lo, hi);
+                var b = double.Clamp(x, lo, hi);
+                return a == b || (double.IsNaN(a) && double.IsNaN(b));
+            }
+            """);
+    }
+
+    // double.Clamp has two results (#381), which a quantifier cannot hold as one fresh value per call: it is refused there.
+    [Fact]
+    public async Task GenericClamp_InsideAQuantifier_IsRefused()
+    {
+        await AssertUnsupportedAsync("""
+            public static bool M(double lo, double hi)
+            {
+                Spec.Requires(lo <= hi, "ordered");
+                Spec.Ensures<bool>(r => r, "every clamp is a number");
+                return Spec.ForAll(0, 3, i => !double.IsNaN(double.Clamp(i, lo, hi)));
+            }
+            """, "not modelled inside Spec.ForAll");
+        // Math.Clamp is exact on every runtime, so it stays allowed there.
+        await AssertProvedAsync("""
+            public static bool M(double lo, double hi)
+            {
+                Spec.Requires(lo <= hi, "ordered");
+                Spec.Ensures<bool>(r => r, "every clamp is a number");
+                return Spec.ForAll(0, 3, i => !double.IsNaN(Math.Clamp((double)i, lo, hi)));
+            }
+            """);
+    }
+
     private static async Task AssertNoErrorsInSourceAsync(string source) =>
         AssertNoErrors(await AnalyzerTestHarness.AnalyzeAsync(
             "using System;\nusing Verifiable.Contracts;\n" + source,
