@@ -303,7 +303,7 @@ public class InterfaceStaticInitializationTests
         context.Resolving += (_, name) => Resolve(name, loaded);
         try
         {
-            return context.LoadFromStream(new MemoryStream(exe)).GetType("P")!.GetMethod(method)!.Invoke(null, null);
+            return context.LoadFromStream(new MemoryStream(exe)).GetType("P")!.GetMethod(method)!.Invoke(obj: null, parameters: null);
         }
         catch (TargetInvocationException ex) when (ex.InnerException is not null)
         {
