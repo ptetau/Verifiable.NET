@@ -106,6 +106,46 @@ public class ContractMetadataExportTests
         Assert.Contains("Fix: Make every helper the contract uses public", d.GetMessage());
     }
 
+    /// <summary>#391: a member the compiler wrote is recorded as checked only when every member it calls is checked here or listed in the BCL manifest.</summary>
+    [Theory]
+    [InlineData("M:Lib.Holder.ToString")]
+    [InlineData("M:Lib.Holder.Equals(System.Object)")]
+    [InlineData("M:Lib.Holder.GetHashCode")]
+    public void ARecordHoldingAnUnlistedDotNetType_GetsNoCheckedEntryForItsCompilerWrittenMembers(string id)
+    {
+        var (metadata, _) = Run("""
+            using Verifiable.Contracts;
+
+            namespace Lib;
+
+            [Verifiable]
+            public readonly record struct Holder(System.IO.FileInfo F);
+            """);
+
+        Assert.DoesNotContain($"\"{id}\", \"Checked\"", metadata);
+    }
+
+    [Theory]
+    [InlineData("M:Lib.Holder.ToString")]
+    [InlineData("M:Lib.Holder.Equals(System.Object)")]
+    [InlineData("M:Lib.Holder.GetHashCode")]
+    public void ARecordHoldingOnlyModelledTypes_StillGetsItsCheckedEntries(string id)
+    {
+        var (metadata, _) = Run("""
+            using Verifiable.Contracts;
+
+            namespace Lib;
+
+            [Verifiable]
+            public readonly record struct Inner(int N);
+
+            [Verifiable]
+            public readonly record struct Holder(int A, string B, decimal C, System.DateOnly D, System.Collections.Immutable.ImmutableArray<int> E, Inner F);
+            """);
+
+        Assert.Contains($"\"{id}\", \"Checked\"", metadata);
+    }
+
     [Fact]
     public void EverythingExportable_NoMarkerAndNoDiagnostic()
     {

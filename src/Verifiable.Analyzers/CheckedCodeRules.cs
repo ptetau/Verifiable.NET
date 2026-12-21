@@ -62,8 +62,10 @@ internal static class CheckedCodeRules
     /// <c>[MapTo]</c>, <c>[EffectiveFrom]</c>, <c>[ValueTable]</c> and constrained-type generators write for their own files
     /// included, is what they write for the whole compilation, or the build fails with <c>VER108</c>; format 5 was written by
     /// builds that could record entries another generator's output, or an overload callers do not see, made wrong).
+    /// 7: #391 (a member the compiler wrote carries a <see cref="CheckedKind"/> entry only when every .NET member it calls is
+    /// one the BCL manifest lists, as the analyzers trust it; format 6 was written by builds that trusted every .NET member).
     /// </summary>
-    internal const string CheckedBuildFormat = "6";
+    internal const string CheckedBuildFormat = "7";
 
     /// <summary>
     /// The prefix of the value of the <see cref="CheckedBuildKind"/> entry <c>VerifiedBuildGenerator</c> writes when it
