@@ -63,14 +63,54 @@ internal sealed partial class CfgSsaLowerer
         }
 
         _assumptionDepth++;
+        var mark = BeginPositionRecord();
         try
         {
             EmitTypeAssumptionsCore(value, loc);
+            EndPositionRecord(value.Type, mark);
         }
         finally
         {
             _assumptionDepth--;
             _assumptionsInProgress.Remove(value.Type);
+        }
+    }
+
+    /// <summary>
+    /// When set, records the (type, kind) of every premise the prover assumes of a value that enters the member (while
+    /// <see cref="_entryAssumptionDepth"/> is positive), for <c>CageEntryPositionTests</c> (#364). It reads <see cref="_assertionKinds"/> and
+    /// changes nothing: with no recorder the two hooks below do nothing, and the assertions and their order are the same.
+    /// </summary>
+    internal AssumedPositionRecorder? PositionRecorder { get; set; }
+
+    /// <summary>The indices of <see cref="_assertionKinds"/> that a nested walk has already recorded under its own type.</summary>
+    private readonly HashSet<int> _recordedPositionIndices = [];
+
+    private int BeginPositionRecord()
+    {
+        if (PositionRecorder is null)
+        {
+            return 0;
+        }
+
+        var mark = _assertionKinds.Count;
+        _recordedPositionIndices.RemoveWhere(i => i >= mark);
+        return mark;
+    }
+
+    private void EndPositionRecord(ITypeSymbol type, int mark)
+    {
+        if (PositionRecorder is null || _entryAssumptionDepth == 0)
+        {
+            return;
+        }
+
+        for (var i = mark; i < _assertionKinds.Count; i++)
+        {
+            if (_recordedPositionIndices.Add(i))
+            {
+                PositionRecorder.Record(type, _assertionKinds[i]);
+            }
         }
     }
 
@@ -505,9 +545,11 @@ internal sealed partial class CfgSsaLowerer
         if (_typeWalkDepth >= MaxAssumptionDepth) return;
         _typeWalkDepth++;
         _entryAssumptionDepth++;
+        var mark = BeginPositionRecord();
         try
         {
             EmitOnDemandElementAssumptionsCore(guardCond, element, loc);
+            EndPositionRecord(element.Type, mark);
         }
         finally
         {
@@ -667,5 +709,23 @@ internal sealed partial class CfgSsaLowerer
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// The (type, kind) positions the prover assumed while it lowered members (<see cref="CfgSsaLowerer.PositionRecorder"/>): each
+    /// premise made of a value that enters a member, under the type of the value it is about.
+    /// </summary>
+    internal sealed class AssumedPositionRecorder
+    {
+        private readonly HashSet<(string Type, string Kind)> _positions = [];
+
+        /// <summary>The positions recorded, as (type key, premise kind).</summary>
+        internal IReadOnlyCollection<(string Type, string Kind)> Positions => _positions;
+
+        /// <summary>The key of a type: its fully qualified name, without nullable annotations.</summary>
+        internal static string KeyOf(ITypeSymbol type) =>
+            type.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+
+        internal void Record(ITypeSymbol type, string kind) => _positions.Add((KeyOf(type), kind));
     }
 }
