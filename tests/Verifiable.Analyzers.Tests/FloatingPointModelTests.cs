@@ -30,9 +30,10 @@ public class FloatingPointModelTests
             """,
             new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer());
 
-    private static async Task AssertProvedAsync(string methods)
+    private static async Task AssertProvedAsync(string methods) => AssertNoErrors(await AnalyzeAsync(methods));
+
+    private static void AssertNoErrors(ImmutableArray<Diagnostic> diags)
     {
-        var diags = await AnalyzeAsync(methods);
         Assert.True(diags.All(d => d.Severity != DiagnosticSeverity.Error && d.Id != "AD0001"),
             string.Join("\n", diags.Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => $"{d.Id}: {d.GetMessage()}")));
     }
@@ -246,6 +247,111 @@ public class FloatingPointModelTests
                 }
             }
         }
+    }
+
+    // Pins today's precision loss (#381): every call of double.Clamp gets its own value, so two calls with the same arguments
+    // are not known to agree, though they do on every runtime. Math.Clamp is exact and keeps the proof.
+    [Fact]
+    public async Task GenericClamp_TwoCallsWithTheSameArguments_AreNotKnownToAgree()
+    {
+        // A NaN bound is allowed here (it does not throw): there the two values may differ, so nothing is known.
+        await AssertRefutedAsync("""
+            public static double M(double x, double lo, double hi)
+            {
+                Spec.Requires(!(lo > hi), "p");
+                Spec.Ensures<double>(r => double.IsNaN(r) == double.IsNaN(double.Clamp(x, lo, hi)), "the same clamp");
+                return double.Clamp(x, lo, hi);
+            }
+            """, "the same clamp");
+        await AssertRefutedAsync("""
+            public static bool M(double x, double lo, double hi)
+            {
+                Spec.Requires(!(lo > hi), "p");
+                Spec.Ensures<bool>(r => r, "two locals");
+                var a = double.Clamp(x, lo, hi);
+                var b = double.Clamp(x, lo, hi);
+                return double.IsNaN(a) == double.IsNaN(b);
+            }
+            """, "two locals");
+        // The workarounds: use one value, or Math.Clamp, whose model is exact.
+        await AssertProvedAsync("""
+            public static bool One(double x, double lo, double hi)
+            {
+                Spec.Requires(!(lo > hi), "p");
+                Spec.Ensures<bool>(r => r, "one value");
+                var a = double.Clamp(x, lo, hi);
+                return double.IsNaN(a) == double.IsNaN(a);
+            }
+
+            public static double M(double x, double lo, double hi)
+            {
+                Spec.Requires(!(lo > hi), "p");
+                Spec.Ensures<double>(r => double.IsNaN(r) == double.IsNaN(Math.Clamp(x, lo, hi)), "the same clamp");
+                return Math.Clamp(x, lo, hi);
+            }
+            """);
+    }
+
+    private static async Task AssertNoErrorsInSourceAsync(string source) =>
+        AssertNoErrors(await AnalyzerTestHarness.AnalyzeAsync(
+            "using System;\nusing Verifiable.Contracts;\n" + source,
+            new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer()).ConfigureAwait(false));
+
+    // The fact of double.Clamp is a definition, not a contract fact, so it may be recorded where a rule is read at entry.
+    [Fact]
+    public async Task GenericClamp_InARequires_IsLowered()
+    {
+        await AssertNoErrorsInSourceAsync("""
+            [Verifiable]
+            public static class G
+            {
+                public static bool M(double x, double lo, double hi)
+                {
+                    Spec.Requires(lo <= hi && !double.IsNaN(double.Clamp(x, lo, hi)), "the clamp is a number");
+                    Spec.Ensures<bool>(r => r || !r, "total");
+                    return x < lo;
+                }
+
+                public static float Mf(float x, float lo, float hi)
+                {
+                    Spec.Requires(lo <= hi && !float.IsNaN(float.Clamp(x, lo, hi)), "the clamp is a number");
+                    return x;
+                }
+            }
+            """);
+    }
+
+    [Fact]
+    public async Task GenericClamp_InAnInvariant_IsLowered()
+    {
+        await AssertNoErrorsInSourceAsync("""
+            [Verifiable]
+            public sealed record Window(double X, double Lo, double Hi)
+            {
+                [Invariant("The clamp is a number.")]
+                public bool Ok => Lo <= Hi && !double.IsNaN(double.Clamp(X, Lo, Hi));
+
+                public bool Use() { Spec.Ensures<bool>(r => r || !r, "total"); return X < Lo; }
+            }
+            """);
+    }
+
+    [Fact]
+    public async Task GenericClamp_InATypeAliasRule_IsLowered()
+    {
+        await AssertNoErrorsInSourceAsync("""
+            [TypeAlias<double>("A ratio whose clamp is a number.")]
+            public readonly partial record struct Ratio
+            {
+                public static bool IsValid(double value) => !double.IsNaN(double.Clamp(value, 0.0, 1.0));
+            }
+
+            [Verifiable]
+            public static class G
+            {
+                public static double M(Ratio r) { Spec.Ensures<double>(x => x == x || x != x, "total"); return r.Value; }
+            }
+            """);
     }
 
     [Fact]

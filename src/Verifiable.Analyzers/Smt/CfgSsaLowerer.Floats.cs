@@ -1274,10 +1274,11 @@ internal sealed partial class CfgSsaLowerer
         var method = inv.TargetMethod;
         if (!SymbolEqualityComparer.Default.Equals(method.ContainingType, method.Parameters[0].Type))
             return mathClamp;
-        if (_inQuantifierDepth > 0)
+        if (_inQuantifierDepth > 0 || _specSumDepth > 0 || _inSpecQuantifierDepth > 0 || _assertionBinders.Count > 0 ||
+            BoundNameToken.IsMatch(x) || BoundNameToken.IsMatch(lo) || BoundNameToken.IsMatch(hi))
         {
             throw new ContractLoweringException(
-                $"'{inv.Syntax}' returns a different result on .NET 8/9 and .NET 10 and later when a bound is NaN or a zero, and cannot be used inside a quantifier; use Math.Clamp.");
+                $"'{inv.Syntax}' returns a different result on .NET 8/9 and .NET 10 and later when a bound is NaN or a zero, so it is not modelled inside Spec.ForAll, Spec.Exists, Spec.Sum or a LINQ lambda; compute it in a local first, or use Math.Clamp.");
         }
         var propagating = SmtFloat.Min(SmtFloat.Max(x, lo), hi);
         var clamped = BindSsaValue("genericClamp", new SmtTypedTerm(SmtFloat.PositiveZero(sort), returnType), isFreshFreeSymbol: true).Term;
