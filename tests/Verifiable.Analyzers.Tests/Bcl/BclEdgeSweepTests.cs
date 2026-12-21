@@ -59,7 +59,8 @@ public class BclEdgeSweepTests(ITestOutputHelper output)
         string[] names = ["RotateLeft(", "RotateRight(", "op_LeftShift(", "op_RightShift(", "op_UnsignedRightShift("];
         var shifting = BclEdgeSweep.Plans().Values.Where(p => names.Any(n => p.Entry.DocId.Contains(n, StringComparison.Ordinal))).ToList();
         Assert.True(shifting.Count >= 18, $"{shifting.Count} rotate and shift entries");
-        var without = shifting.Where(p => !p.Domains.Any(d => d.Contains("31") && d.Contains("32") && d.Contains("33") && d.Contains("63") && d.Contains("64")))
+        string[] counts = ["31", "32", "33", "63", "64"];
+        var without = shifting.Where(p => !p.Domains.Any(d => counts.All(c => d.Contains(c, StringComparer.Ordinal))))
             .Select(p => p.Entry.DocId).ToList();
         Assert.True(without.Count == 0, $"{without.Count} entries without the width counts:\n" + string.Join('\n', without));
     }
