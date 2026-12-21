@@ -74,7 +74,7 @@ internal static partial class BclEdgeSweepRunner
         /// <summary>A problem if the unpinned calls differ from <see cref="KnownUnpinned"/>, else null.</summary>
         internal string? UnpinnedProblem()
         {
-            var differences = Unpinned.Where(u => !KnownUnpinned.TryGetValue(u.Key, out var known) || known.Calls != u.Value).Select(u => $"{u.Key}: {u.Value} calls")
+            var differences = Unpinned.Where(u => !KnownUnpinned.TryGetValue(u.Key, out var known) || known.Calls != u.Value).Select(u => u.Key + ": " + u.Value.ToString(CultureInfo.InvariantCulture) + " calls")
                 .Concat(KnownUnpinned.Where(k => !Unpinned.ContainsKey(k.Key)).Select(k => $"{k.Key}: 0 calls"));
             var text = string.Join("; ", differences);
             return text.Length == 0 ? null : "the result types the sweep could not pin changed (expected " +

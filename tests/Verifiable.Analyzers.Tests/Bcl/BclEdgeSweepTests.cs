@@ -49,7 +49,7 @@ public class BclEdgeSweepTests(ITestOutputHelper output)
         var report = BclEdgeSweepRunner.Run(plans);
         output.WriteLine($"{plans.Count} entries: {report} in {watch.Elapsed}; {report.InexactByEntry.Count} entries where the model states less than the CLR returns");
 
-        output.WriteLine("unpinned: " + string.Join("; ", report.Unpinned.OrderBy(k => k.Key, StringComparer.Ordinal).Select(k => k.Key + "=" + k.Value)));
+        output.WriteLine("unpinned: " + string.Join("; ", report.Unpinned.OrderBy(k => k.Key, StringComparer.Ordinal).Select(k => k.Key + "=" + k.Value.ToString(CultureInfo.InvariantCulture))));
         var withoutCall = plans.Where(p => !report.ConclusivePerEntry.ContainsKey(p.Entry.DocId)).Select(p => p.Entry.DocId + "  " + report.FirstRefusal.GetValueOrDefault(p.Entry.DocId)).ToList();
         var problems = report.Mismatches.Select(m => "MISMATCH " + m).Concat(withoutCall.Select(m => "NO CONCLUSIVE CALL " + m)).ToList();
         problems.AddRange(new[] { report.CompileProblem() }.OfType<string>());
