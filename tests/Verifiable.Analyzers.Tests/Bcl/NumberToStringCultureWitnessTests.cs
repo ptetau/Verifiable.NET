@@ -144,12 +144,13 @@ public class NumberToStringCultureWitnessTests
         _ => HostileData(kind),
     };
 
+    // Not here: DefaultThreadCurrentCulture. It is process-wide, so setting it would give a hostile culture to every test that runs
+    // at the same time. The console probe of the pull request covers it (a new thread reads it), on .NET 8, 9, 10 and 11.
     [Theory]
     [MemberData(nameof(UnsignedMinMidMaxValues))]
-    public void UnsignedToString_IsTotalAndNonNull_UnderEveryHostileCultureInEveryPlace(object value)
+    public void UnsignedToString_IsTotalAndNonNull_UnderEveryHostileCultureOfTheThread(object value)
     {
         var savedCurrent = Thread.CurrentThread.CurrentCulture;
-        var savedDefault = CultureInfo.DefaultThreadCurrentCulture;
         try
         {
             for (var kind = 0; kind <= 4; kind++)
@@ -161,27 +162,11 @@ public class NumberToStringCultureWitnessTests
                 // Thread.CurrentThread.CurrentCulture.
                 Thread.CurrentThread.CurrentCulture = Hostile(kind);
                 Assert.NotNull(value.ToString());
-
-                // DefaultThreadCurrentCulture, read by a new thread.
-                CultureInfo.DefaultThreadCurrentCulture = Hostile(kind);
-                string? onNewThread = null;
-                Exception? failure = null;
-                var thread = new Thread(() =>
-                {
-                    try { onNewThread = value.ToString(); }
-                    catch (Exception e) { failure = e; }
-                });
-                thread.Start();
-                thread.Join();
-                Assert.Null(failure);
-                Assert.NotNull(onNewThread);
-                CultureInfo.DefaultThreadCurrentCulture = savedDefault;
             }
         }
         finally
         {
             Thread.CurrentThread.CurrentCulture = savedCurrent;
-            CultureInfo.DefaultThreadCurrentCulture = savedDefault;
         }
     }
 
