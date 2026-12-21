@@ -1,4 +1,3 @@
-using System.Text;
 using System.Globalization;
 using Xunit;
 using Counts = System.Collections.Generic.Dictionary<(string File, string Predicate), int>;
@@ -394,7 +393,7 @@ public sealed class TrustClassifierTests
 
     private static Counts ScanSource()
     {
-        var root = SourceRoot();
+        var root = CodeScanner.SourceRoot();
         var result = new Counts();
         foreach (var path in Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories))
         {
@@ -420,7 +419,7 @@ public sealed class TrustClassifierTests
 
     private static Dictionary<string, int> CountPredicates(string source, string fileName)
     {
-        var code = CodeOnly(source);
+        var code = CodeScanner.CodeOnly(source);
         var counts = new Dictionary<string, int>(StringComparer.Ordinal);
         var i = 0;
         while (i < code.Length)
@@ -493,214 +492,5 @@ public sealed class TrustClassifierTests
         }
 
         return i;
-    }
-
-    /// <summary>
-    /// <paramref name="source"/> with each comment and each string or char literal replaced by one space. Whitespace stays,
-    /// so <c>return IsProved(x)</c> keeps its word break. The code inside an interpolation hole stays.
-    /// </summary>
-    private static string CodeOnly(string source)
-    {
-        var code = new StringBuilder(source.Length);
-        var i = 0;
-        while (i < source.Length)
-        {
-            i = Step(source, i, code);
-        }
-
-        return code.ToString();
-    }
-
-    private static int Step(string s, int i, StringBuilder code)
-    {
-        var c = s[i];
-        var next = i + 1 < s.Length ? s[i + 1] : '\0';
-        if (c == '/' && next == '/')
-        {
-            code.Append(' ');
-            var end = s.IndexOf('\n', i);
-            return end < 0 ? s.Length : end;
-        }
-
-        if (c == '/' && next == '*')
-        {
-            code.Append(' ');
-            var end = s.IndexOf("*/", i + 2, StringComparison.Ordinal);
-            return end < 0 ? s.Length : end + 2;
-        }
-
-        if (c == '#' && StartsLine(s, i))
-        {
-            code.Append(' ');
-            var end = s.IndexOf('\n', i);
-            return end < 0 ? s.Length : end;
-        }
-
-        if (c == '"')
-        {
-            return StringEnd(s, i, code);
-        }
-
-        if (c == '\'')
-        {
-            code.Append(' ');
-            return CharEnd(s, i);
-        }
-
-        code.Append(c);
-        return i + 1;
-    }
-
-    /// <summary>Whether only blanks lie between the start of the line and <paramref name="at"/>, so a <c>#</c> there is a preprocessor directive.</summary>
-    private static bool StartsLine(string s, int at)
-    {
-        var j = at - 1;
-        while (j >= 0 && s[j] is ' ' or '\t')
-        {
-            j--;
-        }
-
-        return j < 0 || s[j] == '\n' || s[j] == '\r';
-    }
-
-    /// <summary>The index after the char literal that opens at <paramref name="open"/>. A char literal never spans lines, so a stray apostrophe stops at the end of its line.</summary>
-    private static int CharEnd(string s, int open)
-    {
-        var i = open + 1;
-        while (i < s.Length && s[i] != '\'' && s[i] != '\n')
-        {
-            i += s[i] == '\\' ? 2 : 1;
-        }
-
-        return i < s.Length && s[i] == '\'' ? i + 1 : Math.Min(i, s.Length);
-    }
-
-    private readonly record struct StringKind(bool Verbatim, int Dollars, int Delimiter)
-    {
-        public bool Raw => Delimiter > 1;
-    }
-
-    /// <summary>The index after the string literal that opens at <paramref name="open"/>. Interpolation holes put their code into <paramref name="code"/>.</summary>
-    private static int StringEnd(string s, int open, StringBuilder code)
-    {
-        var quotes = 0;
-        while (open + quotes < s.Length && s[open + quotes] == '"')
-        {
-            quotes++;
-        }
-
-        var kind = new StringKind(
-            Verbatim: PrefixCount(code, '@') > 0,
-            Dollars: PrefixCount(code, '$'),
-            Delimiter: quotes >= 3 ? quotes : 1);
-        code.Append(' ');
-        var i = open + kind.Delimiter;
-        while (i < s.Length && !IsClose(s, i, kind))
-        {
-            i = Advance(s, i, kind, code);
-        }
-
-        return Math.Min(i + kind.Delimiter, s.Length);
-    }
-
-    /// <summary>How many <paramref name="marker"/> characters sit in the run of <c>$</c> and <c>@</c> just before the opening quote.</summary>
-    private static int PrefixCount(StringBuilder code, char marker)
-    {
-        var count = 0;
-        for (var i = code.Length - 1; i >= 0 && code[i] is '@' or '$'; i--)
-        {
-            count += code[i] == marker ? 1 : 0;
-        }
-
-        return count;
-    }
-
-    private static bool IsClose(string s, int i, StringKind kind)
-    {
-        if (kind.Raw)
-        {
-            return string.CompareOrdinal(s, i, new string('"', kind.Delimiter), 0, kind.Delimiter) == 0;
-        }
-
-        return s[i] == '"' && !(kind.Verbatim && i + 1 < s.Length && s[i + 1] == '"');
-    }
-
-    private static int Advance(string s, int i, StringKind kind, StringBuilder code)
-    {
-        var c = s[i];
-        if (c == '\\' && !kind.Verbatim && !kind.Raw)
-        {
-            return i + 2;
-        }
-
-        if (c == '"' && kind.Verbatim)
-        {
-            return i + 2;
-        }
-
-        if (c == '{' && kind.Dollars > 0)
-        {
-            return OpenHole(s, i, kind, code);
-        }
-
-        return i + 1;
-    }
-
-    /// <summary>
-    /// The index after what the run of <c>{</c> at <paramref name="at"/> means. A string with n dollars opens a hole only on n braces
-    /// (the braces before the last n are text); a plain <c>$"</c> string treats <c>{{</c> as an escaped brace.
-    /// </summary>
-    private static int OpenHole(string s, int at, StringKind kind, StringBuilder code)
-    {
-        var run = 0;
-        while (at + run < s.Length && s[at + run] == '{')
-        {
-            run++;
-        }
-
-        if (!kind.Raw && kind.Dollars == 1)
-        {
-            return run >= 2 ? at + 2 : Hole(s, at + 1, code, 1);
-        }
-
-        return run < kind.Dollars ? at + run : Hole(s, at + run, code, kind.Dollars);
-    }
-
-    /// <summary>Copies the code of one interpolation hole that starts at <paramref name="from"/> and returns the index after its <paramref name="closers"/> closing braces.</summary>
-    private static int Hole(string s, int from, StringBuilder code, int closers)
-    {
-        code.Append(' ');
-        var depth = 0;
-        var i = from;
-        while (i < s.Length && !(s[i] == '}' && depth == 0))
-        {
-            if (s[i] is '{' or '}')
-            {
-                depth += s[i] == '{' ? 1 : -1;
-                code.Append(s[i]);
-                i++;
-            }
-            else
-            {
-                i = Step(s, i, code);
-            }
-        }
-
-        code.Append(' ');
-        return Math.Min(i + closers, s.Length);
-    }
-
-    private static string SourceRoot()
-    {
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
-        {
-            var src = Path.Combine(dir.FullName, "src");
-            if (Directory.Exists(Path.Combine(src, "Verifiable.Analyzers")))
-            {
-                return src;
-            }
-        }
-
-        throw new InvalidOperationException("The src folder was not found above " + AppContext.BaseDirectory);
     }
 }
