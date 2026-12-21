@@ -80,6 +80,12 @@ public class CageEntryContractTests
                 return 0;
             }
 
+            public static int Floats(double x, double lo, double hi)
+            {
+                Spec.Requires(!double.IsNaN(double.Clamp(x, lo, hi)), "the clamp is a number");
+                return 0;
+            }
+
             public static int Records(Node n, Node? maybe, Account a, Pair p, Holder h, (Account A, Color C) tuple, Result<Account, string> r) => 0;
 
             public static int Collections(ImmutableArray<Account> accounts, [NonDefault] ImmutableArray<int> items, ImmutableList<Node> list,
