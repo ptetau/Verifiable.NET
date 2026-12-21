@@ -21,7 +21,7 @@ namespace Verifiable.Analyzers.Tests;
 public class CageEntryContractTests
 {
     /// <summary>Parameters and receivers of every kind of type the prover assumes something of.</summary>
-    private const string Corpus = """
+    internal const string Corpus = """
         using System;
         using System.Collections.Immutable;
         using Verifiable.Contracts;
