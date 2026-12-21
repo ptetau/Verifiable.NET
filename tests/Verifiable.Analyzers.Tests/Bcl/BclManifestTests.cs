@@ -276,14 +276,18 @@ public class BclManifestTests
 
     /// <summary>The modelled entries (not <see cref="BclModel.Opaque"/>) that have no registered edge sweep (#335).</summary>
     internal static List<string> EntriesWithoutSweep(IEnumerable<BclEntry> entries, IReadOnlyDictionary<string, BclEdgeSweep.Plan> plans) =>
-        entries.Where(e => e.Model != BclModel.Opaque && !(plans.TryGetValue(e.DocId, out var plan) && plan.Cases.Count > 0 && plan.CoversEveryValue()))
+        entries.Where(e => e.Model != BclModel.Opaque && !(plans.TryGetValue(e.DocId, out var plan) && plan.Cases.Count > 0 && plan.CoversEveryValue() &&
+            (plan.FallbackTypes ?? []).All(BclEdgeSweep.DefaultOnly.ContainsKey)))
             .Select(e => e.DocId).ToList();
+
+    private static string Why(string docId) =>
+        BclEdgeSweep.Unplanned.GetValueOrDefault(docId) ?? "only default(" + string.Join(", ", BclEdgeSweep.Plans()[docId].FallbackTypes ?? []) + ") for a type with no listed reason";
 
     [Fact]
     public void EveryModelledEntry_HasAnEdgeSweep()
     {
         var missing = EntriesWithoutSweep(BclManifest.Entries, BclEdgeSweep.Plans());
-        Assert.True(missing.Count == 0, $"{missing.Count} modelled entries have no edge sweep:\n" + string.Join('\n', missing.Take(20).Select(m => m + "  " + (BclEdgeSweep.Unplanned.GetValueOrDefault(m) ?? ""))));
+        Assert.True(missing.Count == 0, $"{missing.Count} modelled entries have no edge sweep:\n" + string.Join('\n', missing.Take(20).Select(m => m + "  " + Why(m))));
     }
 
     [Fact]
@@ -304,6 +308,13 @@ public class BclManifestTests
         var firstOnly = plan.Cases.Where(c => c.Args.Select((a, i) => string.Equals(a, plan.Domains[i][0], StringComparison.Ordinal)).All(same => same)).ToList();
         var partial = new Dictionary<string, BclEdgeSweep.Plan>(plans, StringComparer.Ordinal) { [plan.Entry.DocId] = plan with { Cases = firstOnly } };
         Assert.Equal([plan.Entry.DocId], EntriesWithoutSweep(BclManifest.Entries, partial), StringComparer.Ordinal);
+
+        // A plan that only falls back to default(T) for a type with no listed reason is no sweep; with a reason it is one.
+        var unlisted = plans.Values.First(p => p.FallbackTypes is { Count: > 0 });
+        var invented = new Dictionary<string, BclEdgeSweep.Plan>(plans, StringComparer.Ordinal) { [plan.Entry.DocId] = plan with { FallbackTypes = ["global::Some.Type"] } };
+        Assert.Equal([plan.Entry.DocId], EntriesWithoutSweep(BclManifest.Entries, invented), StringComparer.Ordinal);
+        Assert.All(unlisted.FallbackTypes!, t => Assert.True(BclEdgeSweep.DefaultOnly.ContainsKey(t), t));
+        Assert.All(BclEdgeSweep.DefaultOnly.Keys, t => Assert.Contains(plans.Values, p => p.FallbackTypes is { } f && f.Contains(t)));
 
         // An opaque member is total and has no model to sweep: it needs none.
         Assert.DoesNotContain(BclManifest.Entries.Where(e => e.Model == BclModel.Opaque), e => EntriesWithoutSweep([e], new Dictionary<string, BclEdgeSweep.Plan>(StringComparer.Ordinal)).Count > 0);

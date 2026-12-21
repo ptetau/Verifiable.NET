@@ -35,7 +35,7 @@ internal static partial class BclEdgeSweep
         string Support = "", string Outside = "", (string Type, string Value)[]? Params = null);
 
     /// <summary>The sweep of one entry: the values of each parameter and the calls built from them.</summary>
-    internal sealed record Plan(BclEntry Entry, int Candidate, IReadOnlyList<IReadOnlyList<string>> Domains, IReadOnlyList<Case> Cases)
+    internal sealed record Plan(BclEntry Entry, int Candidate, IReadOnlyList<IReadOnlyList<string>> Domains, IReadOnlyList<Case> Cases, IReadOnlyList<string>? FallbackTypes = null)
     {
         /// <summary>Whether every value of every parameter's domain is in at least one call (what the cover guarantees).</summary>
         internal bool CoversEveryValue() => Domains.Select((d, p) => d.All(v => Cases.Any(c => string.Equals(c.Args[p], v, StringComparison.Ordinal)))).All(b => b);
@@ -53,6 +53,15 @@ internal static partial class BclEdgeSweep
 
     /// <summary>The entries the sweep could not plan, with the reason.</summary>
     internal static IReadOnlyDictionary<string, string> Unplanned => PlanMap.Value.Unplanned;
+
+    /// <summary>
+    /// The types that can only take <c>default</c> in a sweep, each with the reason. A plan that falls back to <c>default(T)</c> for any
+    /// other type has no real values for it, and does not count as a sweep (<see cref="BclManifestTests.EntriesWithoutSweep"/>).
+    /// </summary>
+    internal static IReadOnlyDictionary<string, string> DefaultOnly { get; } = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["global::System.ValueTuple"] = "the non-generic ValueTuple has no fields and no state: default is its only value",
+    };
 
     private static (IReadOnlyDictionary<string, Plan>, IReadOnlyDictionary<string, string>) BuildPlans()
     {
@@ -169,7 +178,8 @@ internal static partial class BclEdgeSweep
     private static Plan? PlanOf(BclEntry entry, int candidate, Shape shape, out string why)
     {
         why = "";
-        var ctx = new ValueContext(shape.Comp, entry.Throws.Any(t => t.Heavy is not null), shape.Declared);
+        var fallbacks = new List<string>();
+        var ctx = new ValueContext(shape.Comp, entry.Throws.Any(t => t.Heavy is not null), shape.Declared, fallbacks);
 
         // The slots: the receiver first, then each parameter that is passed in (an out parameter has no value to choose).
         var slots = new List<(string Name, string? ParameterName, ITypeSymbol Type)>();
@@ -214,7 +224,7 @@ internal static partial class BclEdgeSweep
             cases.Add(call);
         }
 
-        return new Plan(entry, candidate, domains, cases);
+        return new Plan(entry, candidate, domains, cases, fallbacks.Distinct(StringComparer.Ordinal).ToList());
     }
 
     /// <summary>The prover refuses a rotate of two constants (a JIT folding bug), so each value is a parameter pinned by a precondition.</summary>
@@ -531,33 +541,33 @@ internal static partial class BclEdgeSweep
     // ---------------------------------------------------------------------------------------------------------------
     // The values of a type
 
-    internal sealed record ValueContext(Compilation Compilation, bool Heavy, INamedTypeSymbol Declared, string? ParameterName = null, string? Owner = null);
+    internal sealed record ValueContext(Compilation Compilation, bool Heavy, INamedTypeSymbol Declared, List<string> FallbackTypes, string? ParameterName = null, string? Owner = null);
 
     private static List<string> Numbers(string type, IEnumerable<string> raw) => raw.Select(v => $"(({type})({v}))").ToList();
 
     /// <summary>The values of a primitive type. The wide integers are left out of a heavy entry's calls where they are too big to run (<see cref="Capped"/>).</summary>
     private static readonly Dictionary<SpecialType, string[]> Primitives = new()
     {
-        [SpecialType.System_Int32] = ["int.MinValue", "-2147483647", "-1", "0", "1", "2147483646", "int.MaxValue"],
-        [SpecialType.System_Int64] = ["long.MinValue", "-9223372036854775807L", "-1L", "0L", "1L", "9223372036854775806L", "long.MaxValue"],
+        [SpecialType.System_Int32] = ["int.MinValue", "-2147483647", "-1", "0", "1", "1073741824", "2147483646", "int.MaxValue"],
+        [SpecialType.System_Int64] = ["long.MinValue", "-9223372036854775807L", "-1L", "0L", "1L", "2147483648L", "4294967296L", "4611686018427387904L", "9223372036854775806L", "long.MaxValue"],
         [SpecialType.System_Int16] = [.. Numbers("short", ["-32768", "-32767", "-1", "0", "1", "32766", "32767"])],
         [SpecialType.System_SByte] = [.. Numbers("sbyte", ["-128", "-127", "-1", "0", "1", "126", "127"])],
-        [SpecialType.System_Byte] = [.. Numbers("byte", ["0", "1", "2", "254", "255"])],
-        [SpecialType.System_UInt16] = [.. Numbers("ushort", ["0", "1", "2", "65534", "65535"])],
-        [SpecialType.System_UInt32] = ["0u", "1u", "2u", "4294967294u", "uint.MaxValue"],
-        [SpecialType.System_UInt64] = ["0ul", "1ul", "2ul", "18446744073709551614ul", "ulong.MaxValue"],
+        [SpecialType.System_Byte] = [.. Numbers("byte", ["0", "1", "2", "127", "128", "254", "255"])],
+        [SpecialType.System_UInt16] = [.. Numbers("ushort", ["0", "1", "2", "32767", "32768", "65534", "65535"])],
+        [SpecialType.System_UInt32] = ["0u", "1u", "2u", "1073741824u", "2147483648u", "4294967294u", "uint.MaxValue"],
+        [SpecialType.System_UInt64] = ["0ul", "1ul", "2ul", "2147483648ul", "4294967296ul", "9223372036854775808ul", "18446744073709551614ul", "ulong.MaxValue"],
         [SpecialType.System_IntPtr] = ["nint.MinValue", "(nint)(-1)", "(nint)0", "(nint)1", "nint.MaxValue"],
         [SpecialType.System_UIntPtr] = ["(nuint)0", "(nuint)1", "nuint.MaxValue"],
         [SpecialType.System_Boolean] = ["true", "false"],
-        [SpecialType.System_Char] = ["'\\0'", "'a'", "' '", "'\\uD800'", "'\\u212A'", "char.MaxValue"],
-        [SpecialType.System_Double] = ["double.NaN", "double.PositiveInfinity", "double.NegativeInfinity", "double.NegativeZero", "0.0", "1.0", "-1.0", "0.5", "-2.5", "double.MaxValue", "double.MinValue", "double.Epsilon", "4503599627370496.5", "2147483648.0"],
-        [SpecialType.System_Single] = ["float.NaN", "float.PositiveInfinity", "float.NegativeInfinity", "float.NegativeZero", "0.0f", "1.0f", "-1.0f", "0.5f", "-2.5f", "float.MaxValue", "float.MinValue", "float.Epsilon", "2147483648.0f"],
-        [SpecialType.System_Decimal] = ["decimal.MinValue", "decimal.MaxValue", "-1m", "0m", "1m", "0.5m", "-2.5m", "79228162514264337593543950334m", "0.0000000000000000000000000001m", "1.0m"],
+        [SpecialType.System_Char] = ["'\\0'", "'a'", "' '", "'\\uD800'", "'\\uDC00'", "'\\u212A'", "char.MaxValue"],
+        [SpecialType.System_Double] = ["double.NaN", "double.PositiveInfinity", "double.NegativeInfinity", "double.NegativeZero", "0.0", "1.0", "-1.0", "0.5", "-2.5", "double.MaxValue", "double.MinValue", "double.Epsilon", "-double.Epsilon", "2.2250738585072014E-308", "4503599627370496.5", "2147483648.0", "4294967296.0", "9007199254740992.0", "9223372036854775808.0", "18446744073709551616.0"],
+        [SpecialType.System_Single] = ["float.NaN", "float.PositiveInfinity", "float.NegativeInfinity", "float.NegativeZero", "0.0f", "1.0f", "-1.0f", "0.5f", "-2.5f", "float.MaxValue", "float.MinValue", "float.Epsilon", "-float.Epsilon", "1.17549435E-38f", "16777216.0f", "2147483648.0f", "4294967296.0f", "9007199254740992.0f", "9223372036854775808.0f", "18446744073709551616.0f"],
+        [SpecialType.System_Decimal] = ["decimal.MinValue", "decimal.MaxValue", "-1m", "0m", "1m", "0.5m", "-2.5m", "79228162514264337593543950334m", "0.0000000000000000000000000001m", "1.0m", "1234567890123456789012345678m", "1.234567890123456789012345678m", "-9.999999999999999999999999999m"],
     };
 
     /// <summary>The values that need more memory than a test has when an entry allocates by its argument (<see cref="BclThrow.Heavy"/>).</summary>
     private static readonly HashSet<string> Capped = new(
-        ["int.MaxValue", "2147483646", "long.MaxValue", "9223372036854775806L", "uint.MaxValue", "4294967294u", "ulong.MaxValue", "18446744073709551614ul"],
+        ["int.MaxValue", "2147483646", "1073741824", "long.MaxValue", "9223372036854775806L", "4611686018427387904L", "4294967296L", "2147483648L", "uint.MaxValue", "4294967294u", "2147483648u", "1073741824u", "ulong.MaxValue", "18446744073709551614ul", "9223372036854775808ul", "4294967296ul", "2147483648ul"],
         StringComparer.Ordinal);
 
     private const string Globalization = "global::System.Globalization.";
@@ -589,7 +599,7 @@ internal static partial class BclEdgeSweep
         ["System.Guid"] = ["global::System.Guid.Empty", "default(global::System.Guid)", "new global::System.Guid(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)"],
         ["System.DateOnly"] = ["global::System.DateOnly.MinValue", "global::System.DateOnly.MaxValue", "default(global::System.DateOnly)", "new global::System.DateOnly(2020, 2, 29)", "new global::System.DateOnly(1, 1, 1)"],
         ["System.TimeOnly"] = ["global::System.TimeOnly.MinValue", "global::System.TimeOnly.MaxValue", "new global::System.TimeOnly(12, 30, 15)", "new global::System.TimeOnly(1L)"],
-        ["System.DateTime"] = ["global::System.DateTime.MinValue", "global::System.DateTime.MaxValue", "global::System.DateTime.UnixEpoch", "new global::System.DateTime(2020, 2, 29)", "new global::System.DateTime(637134336000000001L)"],
+        ["System.DateTime"] = ["global::System.DateTime.MinValue", "global::System.DateTime.MaxValue", "global::System.DateTime.UnixEpoch", "new global::System.DateTime(2020, 2, 29)", "new global::System.DateTime(637134336000000001L)", "new global::System.DateTime(2020, 2, 29, 1, 2, 3, global::System.DateTimeKind.Utc)", "new global::System.DateTime(2020, 2, 29, 1, 2, 3, global::System.DateTimeKind.Local)", "new global::System.DateTime(2020, 2, 29, 1, 2, 3, global::System.DateTimeKind.Unspecified)"],
         ["System.DateTimeOffset"] = ["global::System.DateTimeOffset.MinValue", "global::System.DateTimeOffset.MaxValue", "global::System.DateTimeOffset.UnixEpoch", "new global::System.DateTimeOffset(2020, 2, 29, 1, 2, 3, global::System.TimeSpan.FromHours(5))"],
         ["System.TimeSpan"] = ["global::System.TimeSpan.MinValue", "global::System.TimeSpan.MaxValue", "global::System.TimeSpan.Zero", "new global::System.TimeSpan(1L)", "new global::System.TimeSpan(-1L)", "new global::System.TimeSpan(36000000000L)"],
         ["System.Index"] = ["global::System.Index.Start", "global::System.Index.End", "default(global::System.Index)", "new global::System.Index(5)", "^1", "^2", "global::System.Index.FromEnd(int.MaxValue)", "global::System.Index.FromStart(int.MaxValue)"],
@@ -615,7 +625,8 @@ internal static partial class BclEdgeSweep
 
         if (Primitives.TryGetValue(type.SpecialType, out var primitive))
         {
-            return ctx.Heavy ? primitive.Where(v => !Capped.Contains(v)).ToList() : [.. primitive];
+            var values = ctx.Heavy ? primitive.Where(v => !Capped.Contains(v)).ToList() : [.. primitive];
+            return type.SpecialType == SpecialType.System_Int32 && IsShiftCount(ctx) ? [.. values, .. ShiftCounts] : values;
         }
 
         switch (type.SpecialType)
@@ -630,11 +641,16 @@ internal static partial class BclEdgeSweep
         {
             var items = Elements(element, ctx, depth);
             var e = BclMemberProbe.Show(element);
-            return items is null ? null : [$"new {e}[] {{ }}", $"new {e}[] {{ {items[0]} }}", $"new {e}[] {{ {string.Join(", ", items.Take(3))} }}"];
+            return items is null ? null : ["null", $"new {e}[] {{ }}", $"new {e}[] {{ {items[0]} }}", $"new {e}[] {{ {string.Join(", ", items.Take(3))} }}"];
         }
 
         return type is INamedTypeSymbol named ? NamedValues(named, ctx, depth) : null;
     }
+
+    private static readonly string[] ShiftCounts = ["7", "8", "9", "15", "16", "17", "31", "32", "33", "63", "64", "65"];
+
+    /// <summary>A shift or rotate count: the widths of the integer types, and one either side of each, are the edges (a count is masked).</summary>
+    private static bool IsShiftCount(ValueContext ctx) => ctx.ParameterName is "shiftAmount" || (ctx.ParameterName is "offset" && ctx.Owner is "RotateLeft" or "RotateRight");
 
     private static List<string> EnumValues(ITypeSymbol type, string show)
     {
@@ -675,6 +691,7 @@ internal static partial class BclEdgeSweep
         "System.Collections.Immutable.ImmutableDictionary<TKey, TValue>", "System.Collections.Immutable.IImmutableDictionary<TKey, TValue>",
         "System.Collections.Immutable.ImmutableStack<T>", "System.Collections.Immutable.IImmutableStack<T>",
         "System.Collections.Immutable.ImmutableQueue<T>", "System.Collections.Immutable.IImmutableQueue<T>",
+        "System.Collections.Immutable.ImmutableSortedSet<T>", "System.Collections.Immutable.ImmutableSortedDictionary<TKey, TValue>",
     ], StringComparer.Ordinal);
 
     private static readonly HashSet<string> SequenceNames = new(
@@ -697,7 +714,7 @@ internal static partial class BclEdgeSweep
         }
 
         var g = new Generic(named, ctx, depth);
-        if (name.StartsWith("System.ValueTuple<", StringComparison.Ordinal) && named.TypeArguments.Length <= 7)
+        if (named.OriginalDefinition.Name is "ValueTuple" && named.TypeArguments.Length is >= 1 and <= 7)
         {
             return TupleValues(g);
         }
@@ -722,7 +739,13 @@ internal static partial class BclEdgeSweep
             return SequenceValues(g, name);
         }
 
-        return named.TypeKind is TypeKind.Struct or TypeKind.Class or TypeKind.Interface ? [$"default({g.Show})"] : null;
+        if (named.TypeKind is not (TypeKind.Struct or TypeKind.Class or TypeKind.Interface))
+        {
+            return null;
+        }
+
+        ctx.FallbackTypes.Add(g.Show);
+        return [$"default({g.Show})"];
     }
 
     private static List<string>? NullableValues(Generic g)
@@ -746,7 +769,8 @@ internal static partial class BclEdgeSweep
             return null;
         }
 
-        return [$"default({g.Show})", $"new {g.Show}({string.Join(", ", lists.Select(l => l![0]))})", $"new {g.Show}({string.Join(", ", lists.Select(l => l![^1]))})"];
+        return [$"default({g.Show})", $"new {g.Show}({string.Join(", ", lists.Select(l => l![0]))})", $"new {g.Show}({string.Join(", ", lists.Select(l => l![^1]))})",
+            $"new {g.Show}({string.Join(", ", lists.Select((l, i) => l![i % 2 == 0 ? ^1 : 0]))})"];
     }
 
     private static List<string>? PairValues(Generic g)
@@ -809,6 +833,10 @@ internal static partial class BclEdgeSweep
                 [$"{C("ImmutableStack")}.Empty", $"{C("ImmutableStack")}.Empty.Push({items[0]})", $"{C("ImmutableStack")}.Empty.Push({items[0]}).Push({items[^1]})"],
             "System.Collections.Immutable.ImmutableQueue<T>" or "System.Collections.Immutable.IImmutableQueue<T>" =>
                 [$"{C("ImmutableQueue")}.Empty", $"{C("ImmutableQueue")}.Empty.Enqueue({items[0]})", $"{C("ImmutableQueue")}.Empty.Enqueue({items[0]}).Enqueue({items[^1]})"],
+            "System.Collections.Immutable.ImmutableSortedSet<T>" =>
+                [$"{C("ImmutableSortedSet")}.Empty", $"{C("ImmutableSortedSet")}.Empty.Add({items[0]})", $"{C("ImmutableSortedSet")}.Empty.Add({items[0]}).Add({items[^1]})", $"{C("ImmutableSortedSet")}.Empty.Add({items[0]}).Add({items[items.Count / 2]}).Add({items[^1]})"],
+            "System.Collections.Immutable.ImmutableSortedDictionary<TKey, TValue>" =>
+                [$"{C("ImmutableSortedDictionary")}.Empty", $"{C("ImmutableSortedDictionary")}.Empty.Add({items[0]}, {second![0]})", $"{C("ImmutableSortedDictionary")}.Empty.Add({items[0]}, {second[0]}).Add({items[^1]}, {second[^1]})"],
             _ => ["null", $"{C("ImmutableDictionary")}.Empty", $"{C("ImmutableDictionary")}.Empty.Add({items[0]}, {second![0]})", $"{C("ImmutableDictionary")}.Empty.Add({items[0]}, {second[0]}).Add({items[^1]}, {second[^1]})"],
         };
     }
@@ -830,7 +858,7 @@ internal static partial class BclEdgeSweep
         }
 
         var array = $"{Immutable}ImmutableArray<{g.Arg(0)}>";
-        return [$"default({array})", $"{array}.Empty", $"{Immutable}ImmutableArray.Create<{g.Arg(0)}>({items[0]})", $"{Immutable}ImmutableArray.Create<{g.Arg(0)}>({string.Join(", ", items.Take(3))})"];
+        return ["null", $"default({array})", $"{array}.Empty", $"{Immutable}ImmutableArray.Create<{g.Arg(0)}>({items[0]})", $"{Immutable}ImmutableArray.Create<{g.Arg(0)}>({string.Join(", ", items.Take(3))})"];
     }
 
     private static List<string> StringValues(ValueContext ctx)
@@ -848,7 +876,7 @@ internal static partial class BclEdgeSweep
         return
         [
             "null", "\"\"", "\"a\"", "\"ab\"", "\"abc\"", "\"  A\\t\"", "\"\\uD83D\\uDE00x\"", "\"\\u212A\"", "\"0\"", "\"-1\"", "\"2147483647\"",
-            "\"2147483648\"", "\"-2147483649\"", "\"1.5\"", "\"2020-02-29\"", "\"NaN\"",
+            "\"2147483648\"", "\"-2147483649\"", "\"1.5\"", "\"2020-02-29\"", "\"NaN\"", "\"\\uD800\"", "\"a\\uDC00b\"", "\"a\\0b\"",
         ];
     }
 
@@ -893,8 +921,22 @@ internal static partial class BclEdgeSweep
             return [$"({show})(static ({ps}) => {{ }})"];
         }
 
-        return invoke.ReturnType.SpecialType == SpecialType.System_Boolean
+        var named = string.Join(", ", invoke.Parameters.Select((_, i) => Ident("p", i)));
+        var first = invoke.Parameters.Length > 0 ? invoke.Parameters[0].Type : null;
+        List<string> lambdas = invoke.ReturnType.SpecialType == SpecialType.System_Boolean
             ? [$"({show})(static ({ps}) => true)", $"({show})(static ({ps}) => false)"]
             : [$"({show})(static ({ps}) => default)"];
+
+        // A lambda that reads its argument, so that the result is not a constant: the argument itself, or whether it is positive.
+        if (first is not null && SymbolEqualityComparer.Default.Equals(first, invoke.ReturnType) && first.IsValueType)
+        {
+            lambdas.Add($"({show})(static ({named}) => p0)");
+        }
+        else if (first?.SpecialType == SpecialType.System_Int32 && invoke.ReturnType.SpecialType == SpecialType.System_Boolean)
+        {
+            lambdas.Add($"({show})(static ({named}) => p0 > 0)");
+        }
+
+        return lambdas;
     }
 }

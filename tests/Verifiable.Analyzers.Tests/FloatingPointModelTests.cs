@@ -320,7 +320,7 @@ public class FloatingPointModelTests
                 Spec.Ensures<bool>(r => r, "every clamp is a number");
                 return Spec.ForAll(0, 3, i => !double.IsNaN(double.Clamp(i, lo, hi)));
             }
-            """, "not modelled inside Spec.ForAll");
+            """, "'double.Clamp(i, lo, hi)' returns a different result on .NET 8/9 and .NET 10 and later");
         // Math.Clamp is exact on every runtime, so it stays allowed there.
         await AssertProvedAsync("""
             public static bool M(double lo, double hi)

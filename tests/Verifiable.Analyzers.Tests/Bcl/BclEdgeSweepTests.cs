@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace Verifiable.Analyzers.Tests.Bcl;
 
@@ -9,7 +10,7 @@ namespace Verifiable.Analyzers.Tests.Bcl;
 /// <see cref="BclManifestTests.EveryModelledEntry_HasAnEdgeSweep"/> checks that every modelled entry has a plan; this class checks that the
 /// plans are deterministic, and that they hold the combination that #314 needed.
 /// </summary>
-public class BclEdgeSweepTests
+public class BclEdgeSweepTests(ITestOutputHelper output)
 {
     private const string GetOffset = "M:System.Index.GetOffset(System.Int32)";
 
@@ -18,6 +19,7 @@ public class BclEdgeSweepTests
     {
         var plans = BclEdgeSweep.Plans();
         Assert.NotEmpty(plans);
+        output.WriteLine($"{plans.Count} entries planned, {plans.Values.Sum(p => p.Cases.Count)} calls");
         Assert.All(plans.Values, p => Assert.True(p.CoversEveryValue(), p.Entry.DocId));
         Assert.All(plans.Values, p => Assert.True(p.Cases.Count <= Math.Max(BclEdgeSweep.FullProductLimit, p.Domains.Sum(d => d.Count) * 2 + 2), p.Entry.DocId));
 
