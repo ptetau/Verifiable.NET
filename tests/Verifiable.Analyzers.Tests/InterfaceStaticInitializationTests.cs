@@ -255,6 +255,27 @@ public class InterfaceStaticInitializationTests
         Assert.False(diags.Any(d => IsError(d) || string.Equals(d.Id, "AD0001", StringComparison.Ordinal)), Show(diags));
     }
 
+    /// <summary>An initializer that only computes values is proved where the interface is used, as a class's is (#350).</summary>
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(5, true)]
+    public async Task OneAssembly_ComputingInitializer_IsProvedWhereItIsRelied(int start, bool refused)
+    {
+        var diags = await Analyze($$"""
+            using Verifiable.Contracts;
+            public interface IComputed
+            {
+                public static readonly string S = "ab".Substring({{start}});
+                [Verifiable] public static int One() { Spec.Ensures<int>(r => r == 1, "One."); return 1; }
+            }
+            [Verifiable] public static class P
+            {
+                public static int Use() { Spec.Ensures<int>(r => r == 1, "One."); return IComputed.One(); }
+            }
+            """);
+        Assert.True(refused == diags.Any(IsError), Show(diags));
+    }
+
     /// <summary>In a [Verifiable] assembly an interface's initializer is proved, as a class's is: a failing one fails the build.</summary>
     [Fact]
     public async Task VerifiableInterface_WithAThrowingInitializer_IsNotProved()
