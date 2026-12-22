@@ -232,13 +232,17 @@ public class StaticInterfaceDispatchTests
         var context = new AssemblyLoadContext("static-dispatch-" + Guid.NewGuid().ToString("N"), isCollectible: true);
         context.Resolving += (_, assembly) => string.Equals(assembly.Name, typeof(Spec).Assembly.GetName().Name, StringComparison.Ordinal) ? typeof(Spec).Assembly : null;
         var use = context.LoadFromStream(pe).GetType("P")!.GetMethod("Use")!;
+        object? result;
         try
         {
-            Assert.False(Equals(7, use.Invoke(obj: null, parameters: null)), name);
+            result = use.Invoke(obj: null, parameters: null);
         }
-        catch (TargetInvocationException)
+        catch (TargetInvocationException ex)
         {
             // It threw, which a proved method may not do.
+            result = ex.InnerException;
         }
+
+        Assert.False(Equals(7, result), name);
     }
 }
