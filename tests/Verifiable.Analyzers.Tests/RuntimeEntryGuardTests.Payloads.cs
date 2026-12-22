@@ -188,12 +188,6 @@ public partial class RuntimeEntryGuardTests
         first.Replace("{P}", "r" + ItemPath(depth), StringComparison.Ordinal) +
         $"var a = r{ItemPath(depth)}; if (a.IsDefault || a.Length != 1) return {returns}; return {read};");
 
-    private const string SumOfNothing =
-        "Spec.Ensures<int>(x => {P}.IsDefault || {P}.Length != 1 || Spec.Sum(0, 1, i => {P}[i] == null ? 0 : 0) == 0, \"Zero.\");";
-
-    private const string SumOfOne =
-        "Spec.Ensures<int>(x => {P}.IsDefault || {P}.Length != 1 || Spec.Sum(0, 1, i => {P}[i].Value) == x, \"Sum of one.\"); Spec.Ensures<int>(x => x > 0, \"P.\"); ";
-
     /// <summary>
     /// A <c>Spec.Sum</c> term's element reads are assumed again when the sum is unfolded: at the depth they were read at,
     /// not from the top (#402). The reader hands the element on, and a later postcondition reads through it.
