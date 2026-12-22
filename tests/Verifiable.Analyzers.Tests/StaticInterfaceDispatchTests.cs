@@ -68,6 +68,102 @@ public class StaticInterfaceDispatchTests
         },
     };
 
+    /// <summary>A compound assignment converts its target and its result back with operators that C# shows as no operation.</summary>
+    private static string Compound(string assignment, string toInterface, string toNumber) => Program(
+        """
+        static abstract implicit operator T(int a);
+            static abstract implicit operator int(T a);
+        """,
+        $$"""
+        public struct S : I<S>
+        {
+            public static implicit operator S(int a) => {{toInterface}};
+            public static implicit operator int(S a) => {{toNumber}};
+        }
+        """,
+        $"var a = default(T); a {assignment}; return 7;");
+
+    private const string Throws = "throw new System.InvalidOperationException()";
+
+    public static TheoryData<string, string> Conversions => new()
+    {
+        { "+=, the conversion back throws", Compound("+= 1", Throws, "0") },
+        { "+=, the conversion of the target throws", Compound("+= 1", "default", Throws) },
+        { "<<=, the conversion back throws", Compound("<<= 1", Throws, "0") },
+        { "<<=, the conversion of the target throws", Compound("<<= 1", "default", Throws) },
+        { "++", Compound("++", Throws, "0") },
+        { "--", Compound("--", "default", Throws) },
+        { "unchecked, the conversion of the target throws", Concrete("a <<= 1;", "public static implicit operator int(U a) => " + Throws + ";", "[Verifiable] public static implicit operator U(int a) { return default; }") },
+        { "unchecked, the conversion back throws", Concrete("a <<= 1;", "[Verifiable] public static implicit operator int(U a) { return 0; }", "public static implicit operator U(int a) => " + Throws + ";") },
+        { "unchecked, ++", Concrete("a++;", "public static implicit operator int(U a) => 0;", "public static implicit operator U(int a) => " + Throws + ";") },
+        { "checked, the precondition of the conversion of the target", Concrete("a <<= 1;", ThrowingIn, PlainOut) },
+        { "checked, the precondition of the conversion back", Concrete("a <<= 1;", PlainIn, """[Verifiable] public static implicit operator U(int a) { Spec.Requires(a > 100, "p"); return new U(100 / a); }""") },
+        { "checked, += whose value is ignored", Concrete("a += 1;", ThrowingIn, PlainOut) },
+        { "checked, the precondition under ++", Concrete("a++;", ThrowingIn, PlainOut) },
+        { "checked, the precondition under -- of a nullable", Concrete("U? n = a; n--;", ThrowingIn, PlainOut) },
+        { "only the conversion of the target is user-defined, unchecked", OneSided("x += t;", "public static implicit operator T(X x) => " + Throws + ";", "[Verifiable] public static X operator +(T a, T b) { return new X(); }") },
+        { "only the conversion of the target is user-defined, checked", OneSided("x += t;", """[Verifiable] public static implicit operator T(X x) { Spec.Requires(x is not null, "x"); Spec.Requires(x.Value > 0, "p"); return new T(100 / x.Value); }""", "[Verifiable] public static X operator +(T a, T b) { return new X(); }") },
+        { "only the conversion back is user-defined, unchecked", OneSided("t += 1;", "public static implicit operator T(X x) => " + Throws + ";", "[Verifiable] public static X operator +(T a, int b) { return new X(); }") },
+        { "only the conversion back is user-defined, checked", OneSided("t += 1;", """[Verifiable] public static implicit operator T(X x) { Spec.Requires(x is not null, "x"); Spec.Requires(x.Value > 0, "p"); return new T(100 / x.Value); }""", "[Verifiable] public static X operator +(T a, int b) { return new X(); }") },
+    };
+
+    /// <summary>A compound assignment with one user-defined conversion only, so each is looked at by itself.</summary>
+    private static string OneSided(string statement, string conversion, string operation) => $$"""
+        using Verifiable.Contracts;
+        [Verifiable] public sealed record X
+        {
+            public int Value { get; init; }
+        }
+        public readonly struct T
+        {
+            public T(int v) { V = v; }
+            public int V { get; }
+            {{conversion}}
+            {{operation}}
+        }
+        [Verifiable] public static class P
+        {
+            public static int G(X x, T t) { Spec.Requires(x is not null, "x"); Spec.Ensures<int>(r => r == 7, "g"); {{statement}} return 7; }
+            public static int Use() { Spec.Ensures<int>(r => r == 7, "u"); return G(new X(), default); }
+        }
+        """;
+
+    private const string ThrowingIn = """[Verifiable] public static implicit operator int(U a) { Spec.Requires(a.V > 0, "p"); return 100 / a.V; }""";
+    private const string PlainIn = "[Verifiable] public static implicit operator int(U a) { return 0; }";
+    private const string PlainOut = "[Verifiable] public static implicit operator U(int a) { return new U(a); }";
+
+    private static string Concrete(string statement, string toNumber, string toType) => $$"""
+        using Verifiable.Contracts;
+        public readonly struct U
+        {
+            public U(int v) { V = v; }
+            public int V { get; }
+            {{toNumber}}
+            {{toType}}
+        }
+        [Verifiable] public static class P
+        {
+            public static int G(U a) { Spec.Ensures<int>(r => r == 7, "g"); {{statement}} return 7; }
+            public static int Use() { Spec.Ensures<int>(r => r == 7, "u"); return G(default); }
+        }
+        """;
+
+    [Theory]
+    [MemberData(nameof(Conversions))]
+    public async Task AConversionNoOperationShows_IsNotProved(string name, string source)
+    {
+        var diags = await Analyze(source);
+        Assert.DoesNotContain(diags, d => string.Equals(d.Id, "AD0001", StringComparison.Ordinal));
+        // VER103 is Z3 failing on an ill-sorted script, not a verdict: it must be a refusal.
+        Assert.True(diags.Any(d => IsError(d) && d.Id is "VER006" or "VER101"), $"{name}\n{Show(diags)}");
+        Assert.DoesNotContain(diags, d => string.Equals(d.Id, "VER103", StringComparison.Ordinal));
+    }
+
+    /// <summary>The CLR witnesses: each of these throws.</summary>
+    [Theory]
+    [MemberData(nameof(Conversions))]
+    public void ConversionWitness(string name, string source) => Witness(name, source);
+
     [Theory]
     [MemberData(nameof(Unsound))]
     public async Task ACallWhoseCalleeNothingChecked_IsNotProved(string name, string source)
@@ -100,6 +196,7 @@ public class StaticInterfaceDispatchTests
             [PureAxiom] static abstract bool operator false(T a);
             [PureAxiom] static abstract implicit operator int(T a);
             [PureAxiom] static abstract explicit operator long(T a);
+            [PureAxiom] static abstract implicit operator T(int a);
         }
         public interface J<T> : I<T> where T : J<T>
         {
@@ -126,6 +223,8 @@ public class StaticInterfaceDispatchTests
         ("Implicit", "public static int Implicit<T>(T a) where T : struct, I<T> => a;"),
         ("Explicit", "public static long Explicit<T>(T a) where T : struct, I<T> => (long)a;"),
         ("Reabstracted", "public static int Reabstracted<T>() where T : J<T> => T.V();"),
+        ("CompoundShift", "public static void CompoundShift<T>(T a) where T : struct, I<T> { a <<= 1; }"),
+        ("CompoundXor", "public static void CompoundXor<T>(T a) where T : struct, I<T> { a ^= 1; }"),
         ("PassedOn", "public static int PassedOn<U>() where U : struct, I<U> => Inner<U>(); private static int Inner<W>() where W : I<W> => W.A();"),
         ("InSpecification", "public static int InSpecification<T>() where T : I<T> { Spec.Ensures<int>(r => r == T.Prop, \"p\"); return 7; }"),
     ];
@@ -189,6 +288,7 @@ public class StaticInterfaceDispatchTests
             public static int Abstract() { Spec.Ensures<int>(r => r == 1, "a"); return S.A(); }
             public static int Virtual() { Spec.Ensures<int>(r => r == 2, "v"); return S.V(); }
             public static int Interface() { Spec.Ensures<int>(r => r == 5, "o"); return I<S>.Own(); }
+            public static int Numbers(byte b, char c, int i) { Spec.Requires(b < 100 && c > 'a' && c < 'x' && i > 0 && i < 100, "r"); Spec.Ensures<int>(r => r == 7, "n"); b++; c--; i++; i <<= 1; b += 1; return 7; }
             public static int Operator() { Spec.Ensures<int>(r => r == 3, "p"); return new S() + new S(); }
             public static int Net() { Spec.Ensures<int>(r => r == 4, "n"); return Math.Max(int.MinValue, Math.Abs(-4)); }
         }

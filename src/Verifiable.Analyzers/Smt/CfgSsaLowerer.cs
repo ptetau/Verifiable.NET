@@ -3008,6 +3008,8 @@ internal sealed partial class CfgSsaLowerer
         bool emitObligations,
         int inlineDepth)
     {
+        RefuseCompoundConversion(ca, ca.InConversion);
+        RefuseCompoundConversion(ca, ca.OutConversion);
         var curTarget = LowerConcatenatedOperand(ca, ca.Target, gamma, env, emitObligations, inlineDepth);
         var rhsVal = LowerConcatenatedOperand(ca, ca.Value, gamma, env, emitObligations, inlineDepth);
         var combined = TryLowerOperatorOverload(ca.OperatorMethod, new[] { curTarget, rhsVal }, ca, gamma, emitObligations, inlineDepth)
@@ -3015,6 +3017,46 @@ internal sealed partial class CfgSsaLowerer
         var combinedSsa = BindSsaValue("assign", combined);
         AssignTarget(ca.Target, combinedSsa, env);
         return combinedSsa;
+    }
+
+    /// <summary>
+    /// A compound assignment runs a user-defined conversion of its target (<c>InConversion</c>) or of its result
+    /// (<c>OutConversion</c>) with no operation of its own, so nothing here checks its contract or uses its value (#411).
+    /// One whose code cannot be relied on is refused for that reason; any other because it is not modelled.
+    /// </summary>
+    private void RefuseCompoundConversion(ICompoundAssignmentOperation ca, Microsoft.CodeAnalysis.Operations.CommonConversion conversion)
+    {
+        if (conversion is not { IsUserDefined: true, MethodSymbol: { } method })
+        {
+            return;
+        }
+
+        RequireCheckedCode(method);
+        throw new ContractLoweringException(
+            $"'{ca.Syntax}' converts with a user-defined conversion of '{method.ContainingType.Name}' that is not modelled here. " +
+            "Write the conversion and the operator as separate steps.");
+    }
+
+    /// <summary>
+    /// <c>x++</c> or <c>x--</c> on a type that is not a number and declares no such operator converts <c>x</c> to a number and
+    /// back, with conversions C# shows nowhere in the operation, so nothing here checks them (#411).
+    /// </summary>
+    private static void RefuseConvertingIncrement(IIncrementOrDecrementOperation inc)
+    {
+        if (inc.OperatorMethod is not null || inc.Target.Type is not { } declared)
+        {
+            return;
+        }
+
+        var type = StructuralModel.UnwrapNullable(declared);
+        var isNumber = type.TypeKind == TypeKind.Enum ||
+            type.SpecialType is >= SpecialType.System_Char and <= SpecialType.System_Double or SpecialType.System_IntPtr or SpecialType.System_UIntPtr;
+        if (!isNumber)
+        {
+            throw new ContractLoweringException(
+                $"'{inc.Syntax}' converts '{type.Name}' to a number and back with a user-defined conversion that is not modelled here. " +
+                "Write the conversion and the operator as separate steps.");
+        }
     }
 
     private SmtTypedTerm LowerBuiltInCompound(
@@ -3045,6 +3087,7 @@ internal sealed partial class CfgSsaLowerer
         bool emitObligations,
         int inlineDepth)
     {
+        RefuseConvertingIncrement(inc);
         var prev = LowerExpression(inc.Target, gamma, env, emitObligations, inlineDepth);
         var next = TryLowerOperatorOverload(inc.OperatorMethod, new[] { prev }, inc, gamma, emitObligations, inlineDepth);
         if (next is null)
