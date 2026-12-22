@@ -36,6 +36,8 @@ internal sealed partial class CfgSsaLowerer
 
         if (UncheckedCodeReason(_compilation, member) is { } reason)
         {
+            // Checking the member would not help a call that is refused for its dispatch, so that is the reason to give.
+            RefuseStaticDispatch(member);
             throw new ContractLoweringException(reason);
         }
 
@@ -43,6 +45,27 @@ internal sealed partial class CfgSsaLowerer
         {
             RequireCheckedStaticInitialization(member.ContainingType);
         }
+
+        RefuseStaticDispatch(member);
+    }
+
+    /// <summary>
+    /// Refuses a static virtual or static abstract interface member (#411). C# calls one only through a type parameter, so
+    /// the member that runs is the type argument's, which nothing here checked: the rule of an instance call on a value of
+    /// a type parameter (<see cref="ResolveVirtualCallTarget"/>), whatever the interface member is marked with.
+    /// </summary>
+    private static void RefuseStaticDispatch(IMethodSymbol member)
+    {
+        if (!member.IsStatic || !(member.IsVirtual || member.IsAbstract))
+        {
+            return;
+        }
+
+        var kind = member.IsAbstract ? "abstract" : "virtual";
+        var name = member.AssociatedSymbol?.Name ?? member.Name;
+        throw new ContractLoweringException(
+            $"Call to the static {kind} member '{member.ContainingType.Name}.{name}' through a type parameter cannot be verified: " +
+            "any type may supply its own version, which may throw or give another value. Pass the value in, or call the member on a named checked type.");
     }
 
     /// <summary>

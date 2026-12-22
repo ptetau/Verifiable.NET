@@ -307,13 +307,14 @@ public class InterfaceStaticInitializationTests
         """;
 
     /// <summary>
-    /// A static abstract member has no body: the implementer's code runs, and the interface's static initialization does
-    /// not (<see cref="Witness_AStaticAbstractCall_DoesNotRunTheInterfacesStaticConstructor"/>).
+    /// A static abstract member has no body: the implementer's code runs, so the call is refused for that (#411), and the
+    /// interface's static initialization, which does not run
+    /// (<see cref="Witness_AStaticAbstractCall_DoesNotRunTheInterfacesStaticConstructor"/>), is not asked for.
     /// </summary>
     [Theory]
     [InlineData("static readonly int K = Make(); static int Make() => 3;")]
     [InlineData("static int F; static IShape() { throw new System.Exception(); }")]
-    public async Task OneAssembly_StaticAbstractCall_IsAccepted(string initialization)
+    public async Task OneAssembly_StaticAbstractCall_IsRefusedAsADispatch(string initialization)
     {
         var diags = await Analyze($$"""
             using Verifiable.Contracts;
@@ -324,12 +325,12 @@ public class InterfaceStaticInitializationTests
             }
             {{AbstractCaller}}
             """);
-        Assert.False(diags.Any(d => IsError(d) || string.Equals(d.Id, "AD0001", StringComparison.Ordinal)), Show(diags));
+        AssertRefusedAsADispatch(diags);
     }
 
     /// <summary>A [PureAxiom] static abstract member of a library that records nothing about the interface.</summary>
     [Fact]
-    public async Task AcrossAssemblies_PureAxiomStaticAbstractCall_IsAccepted()
+    public async Task AcrossAssemblies_PureAxiomStaticAbstractCall_IsRefused()
     {
         var library = AnalyzerTestHarness.CompileLibraryReference("""
             using Verifiable.Contracts;
@@ -339,8 +340,14 @@ public class InterfaceStaticInitializationTests
                 [PureAxiom] static abstract int M();
             }
             """, "IfaceLib", buildProperties: null, generators: []);
-        var diags = await Analyze("using Verifiable.Contracts;\nusing L;\n" + AbstractCaller, library);
-        Assert.False(diags.Any(d => IsError(d) || string.Equals(d.Id, "AD0001", StringComparison.Ordinal)), Show(diags));
+        AssertRefusedAsADispatch(await Analyze("using Verifiable.Contracts;\nusing L;\n" + AbstractCaller, library));
+    }
+
+    private static void AssertRefusedAsADispatch(ImmutableArray<Diagnostic> diags)
+    {
+        var errors = diags.Where(d => IsError(d) || string.Equals(d.Id, "AD0001", StringComparison.Ordinal)).ToList();
+        Assert.True(errors.Count == 1 && errors[0].GetMessage(CultureInfo.InvariantCulture).Contains("static abstract member 'IShape.M' through a type parameter", StringComparison.Ordinal), Show(diags));
+        Assert.DoesNotContain("static initialization of", Show(diags), StringComparison.Ordinal);
     }
 
     [Fact]

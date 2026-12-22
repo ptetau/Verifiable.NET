@@ -72,10 +72,14 @@ internal static class CheckedCodeRules
     /// 11: #412 and #415 (a member of an extension block runs the static initialization of its static class, and the
     /// initializer of a field-like event, or of the implementing part of a partial property, is one; format 9 was written
     /// by builds that looked at neither, so a member or type they record may throw).
-    /// 12: #409 (a proved member that hands on a value read deep inside another proves every part its reader assumes, so a
-    /// part past the entry check is no longer taken on its type; format 11 was written by builds that did).
+    /// 13: #411 (a static virtual or static abstract member called through a type parameter is refused; format 11 was
+    /// written by builds that proved it by the interface's member, though the type argument's runs). 12 was never
+    /// used.
+    /// 14: #409 (a proved member that hands on a value read deep inside another proves every part its reader assumes, to
+    /// eight parts below a type parameter of the declared type; format 13 was written by builds that took such a part on
+    /// its type).
     /// </summary>
-    internal const string CheckedBuildFormat = "12";
+    internal const string CheckedBuildFormat = "14";
 
     /// <summary>
     /// The prefix of the value of the <see cref="CheckedBuildKind"/> entry <c>VerifiedBuildGenerator</c> writes when it
