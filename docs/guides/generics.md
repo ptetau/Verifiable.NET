@@ -28,6 +28,50 @@ public static class Intervals
 - A block-bodied generic helper is used through its contract at a call, exactly as a non-generic one is. Only an expression body, or a single `return` after its `Spec.Requires`, is expanded.
 - A generic `[Ghost]` lemma is proved once for every type argument and assumed at each call, for the call's type arguments. See [Lemmas](totals-and-lemmas.md#lemmas).
 
+### Static interface members
+
+A `static virtual` or `static abstract` member, operators and conversions included, is called through a type parameter (`T.Zero()`, `a + b`). Verified code cannot make that call (`VER101`, or `VER006` where the member is not marked): any type may supply its own version, which may throw or give another value. A contract or `[PureAxiom]` on the interface member does not change that.
+
+Pass the value in, or call the member on a named checked type:
+
+```csharp
+using Verifiable.Contracts;
+
+public interface ILimit<TSelf> where TSelf : ILimit<TSelf>
+{
+    static abstract int Limit();
+}
+
+[Verifiable]
+public readonly record struct OrderLimit : ILimit<OrderLimit>
+{
+    public static int Limit()
+    {
+        Spec.Ensures<int>(limit => limit == 100, "An order holds at most 100.");
+        return 100;
+    }
+}
+
+[Verifiable]
+public static class Orders
+{
+    // The limit is passed in: T.Limit() in Clamp<T> would be refused.
+    public static int Clamp(int value, int limit)
+    {
+        Spec.Ensures<int>(result => result <= limit, "Never over the limit.");
+        return value > limit ? limit : value;
+    }
+
+    public static int ClampOrder(int value)
+    {
+        Spec.Ensures<int>(result => result <= 100, "Never over the order limit.");
+        return Clamp(value, OrderLimit.Limit());
+    }
+}
+```
+
+The interface's own static members that are not `virtual` or `abstract` are called by name (`IRules<T>.Default()`) and are not affected.
+
 ### `is null` on a value of a type parameter
 
 `a is null`, `a is not null` and `a ?? b` on a value of `T` are modelled.
@@ -64,6 +108,7 @@ public static bool NaNs(double x)
 | `EqualityComparer<T>.Default.Equals` or `IEquatable<T>.Equals` on `T` in a method other assemblies can call, or given a type argument whose equality is not modelled | `VER101` | See [equality](#equality-through-equalitycomparertdefault-and-iequatablet). |
 | Any other `EqualityComparer<T>` than `Default` | `VER006` | It may be a custom comparer. |
 | A constant pattern other than `null` on a value of a type parameter | `VER101` | Whether it matches depends on the type argument. |
+| A `static virtual` or `static abstract` member through `T` | `VER101` / `VER006` | See [static interface members](#static-interface-members). |
 | Generic math: `T.Zero`, `a + b` with `INumber<T>` | `VER006` | The operator is an interface call with no model. |
 | A call through an unsealed virtual or interface member on `T` | `VER101` | A type parameter is never an exact type, even with `where T : struct, IFoo`: any struct may implement `IFoo` its own way. |
 | Collection items of a type parameter in `Contains`, `IndexOf`, `Remove` and similar | `VER101` | The same reason as equality. |
