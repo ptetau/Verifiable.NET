@@ -447,7 +447,8 @@ jobs:
       # The script that lets a push to main skip these jobs. Here, in a required check, so that a head on which these
       # tests fail is never skipped.
       - name: Test the CI scripts
-        if: github.event_name == 'pull_request'
+        # Not only on pull_request: a run by hand on a PR's branch gives a newer "pack", which is the one that counts.
+        if: github.event_name != 'push'
         run: |
           command -v python3 >/dev/null 2>&1 || (apt-get update && apt-get install -y --no-install-recommends python3)
           python3 -m unittest discover -s scripts/ci -v
@@ -532,6 +533,8 @@ jobs:
     name: caches
     needs: same-tree
     if: needs.same-tree.outputs.skip == 'true'
+    permissions:
+      contents: read
     # One value, so that GitHub names the runs "caches (linux)" and a skipped job just "caches".
     strategy:
       fail-fast: false

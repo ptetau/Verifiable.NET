@@ -343,7 +343,11 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("os: [linux, windows, macos]", kept)
 
     def test_these_tests_run_in_a_required_check(self):
-        self.assertIn("python3 -m unittest discover -s scripts/ci", "\n".join(jobs_of("ci.yml")["pack"]))
+        pack = "\n".join(jobs_of("ci.yml")["pack"])
+        self.assertIn("python3 -m unittest discover -s scripts/ci", pack)
+        # A run by hand on a pull request's branch gives a newer "pack" than the pull request's: it must test too.
+        step = pack.split("- name: Test the CI scripts\n")[1].split("- name:")[0]
+        self.assertIn("if: github.event_name != 'push'\n", step)
         self.assertIn("pack", same_tree.REQUIRED_CHECKS)
 
     def test_a_job_skipped_inside_ci_does_not_skip_the_publish_job(self):
