@@ -381,7 +381,7 @@ internal static class CheckedCodeRules
         {
             declarations = declarations.Concat(property.ContainingType.DeclaringSyntaxReferences
                 .SelectMany(r => r.GetSyntax(cancellationToken) is TypeDeclarationSyntax t ? t.Members.OfType<PropertyDeclarationSyntax>() : [])
-                .Where(p => string.Equals(p.Identifier.ValueText, property.Name, StringComparison.Ordinal)));
+                .Where(p => p.ExplicitInterfaceSpecifier is null && string.Equals(p.Identifier.ValueText, property.Name, StringComparison.Ordinal)));
         }
 
         return declarations

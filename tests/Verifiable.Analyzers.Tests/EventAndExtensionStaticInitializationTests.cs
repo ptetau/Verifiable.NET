@@ -276,6 +276,51 @@ public class EventAndExtensionStaticInitializationTests
         Assert.True(accepted.Count == 0, $"Not refused: {string.Join(", ", accepted)}\n{Show(diags)}");
     }
 
+    /// <summary>The refusal of a use of an extension member names its static class, not the block, which has no name.</summary>
+    [Fact]
+    public async Task OneAssembly_TheRefusalOfAnExtensionMember_NamesNoUnnamedType()
+    {
+        var shown = Show(await Analyze(InOneAssembly(Library, App)));
+        Assert.DoesNotContain("before ''", shown, StringComparison.Ordinal);
+    }
+
+    /// <summary>The initializer of an explicit interface property is not one of a partial property of the same simple name.</summary>
+    private const string ExplicitSameName = """
+        using Verifiable.Contracts;
+        namespace L;
+        public interface IQ { int Q { get; } }
+        public partial class C : IQ
+        {
+            public static readonly int K;
+            static partial int Q { get; }
+            int IQ.Q { get; } = int.Parse("1");
+            [Verifiable] public static int Seven() { Spec.Ensures<int>(r => r == 7, "Seven."); return 7; }
+        }
+        public partial class C
+        {
+            static partial int Q { get => 3; }
+        }
+        """;
+
+    private const string ExplicitSameNameApp = """
+        using Verifiable.Contracts;
+        using L;
+        [Verifiable] public static class P
+        {
+            public static int Call() { Spec.Ensures<int>(r => r == 1, "ok"); _ = C.Seven(); return 1; }
+            public static int Read() { Spec.Ensures<int>(r => r == 1, "ok"); return C.K == 0 ? 1 : 1; }
+        }
+        """;
+
+    [Fact]
+    public async Task OneAssembly_AnExplicitPropertyOfAPartialPropertysName_IsAccepted() =>
+        AssertAccepted(await Analyze(InOneAssembly(ExplicitSameName, ExplicitSameNameApp)));
+
+    [Theory]
+    [MemberData(nameof(Setups))]
+    public async Task AcrossAssemblies_AnExplicitPropertyOfAPartialPropertysName_IsAccepted(string setup) =>
+        AssertAccepted(await Analyze(ExplicitSameNameApp, Reference(setup, ExplicitSameName)));
+
     [Theory]
     [MemberData(nameof(Setups))]
     public async Task AcrossAssemblies_UncheckedInitialization_IsRefused(string setup) =>
@@ -305,8 +350,10 @@ public class EventAndExtensionStaticInitializationTests
     /// #413: the code of a type of a source-referenced compilation is not this compilation's to read. The gatekeeper threw
     /// there (AD0001) and lost the rest of the block; the code counts as unchecked, and the findings after it are reported.
     /// </summary>
-    [Fact]
-    public async Task SourceReference_AReadRunningAnInitializer_IsReportedWithTheRestOfItsBlock()
+    [Theory]
+    [InlineData("public static readonly int K = int.Parse(\"x\");")]
+    [InlineData("public static readonly int K; static H() { K = int.Parse(\"x\"); }")]
+    public async Task SourceReference_AReadRunningAnInitializer_IsReportedWithTheRestOfItsBlock(string body)
     {
         var diags = await Analyze("""
             using System;
@@ -321,7 +368,7 @@ public class EventAndExtensionStaticInitializationTests
                     return k + now;
                 }
             }
-            """, AnalyzerTestHarness.CompileLibrarySourceReference("namespace L; public static class H { public static readonly int K = int.Parse(\"x\"); }", "InitLib"));
+            """, AnalyzerTestHarness.CompileLibrarySourceReference("namespace L; public static class H { " + body + " }", "InitLib"));
 
         Assert.False(diags.Any(d => string.Equals(d.Id, "AD0001", StringComparison.Ordinal)), Show(diags));
         var reported = diags.Where(d => IsError(d)).Select(d => d.GetMessage(CultureInfo.InvariantCulture)).ToList();

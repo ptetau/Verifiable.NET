@@ -280,6 +280,14 @@ internal static class VerifiableSymbolHelpers
     /// </summary>
     public static bool IsProved(ISymbol symbol) => GetScope(symbol) == VerificationScope.Verifiable;
 
+    /// <summary>
+    /// Where <paramref name="symbol"/> is declared in <paramref name="compilation"/>, or null: the only location of a symbol a
+    /// diagnostic of that compilation may point at. A symbol of a source reference is in another one's source, and reporting
+    /// that location throws, which loses the diagnostic (#413).
+    /// </summary>
+    internal static Location? DeclarationIn(ISymbol symbol, Compilation compilation) =>
+        symbol.Locations.FirstOrDefault(l => l.IsInSource && compilation.ContainsSyntaxTree(l.SourceTree!));
+
     /// <summary>Whether <paramref name="symbol"/> resolves to <c>[VerifiableCandidate]</c> scope: not proved, warnings only. Only for diagnostics that candidate code is spared; never for trusting anything.</summary>
     public static bool IsCandidate(ISymbol symbol) => GetScope(symbol) == VerificationScope.Candidate;
 

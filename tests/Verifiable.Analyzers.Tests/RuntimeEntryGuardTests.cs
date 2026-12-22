@@ -362,6 +362,31 @@ public partial class RuntimeEntryGuardTests
         Assert.DoesNotContain(off, d => d.Id == "VER009");
     }
 
+    /// <summary>#415: an event initializer and one of a partial property's implementing part run in a primary constructor.</summary>
+    [Theory]
+    [InlineData("public event System.Action E = null;", "")]
+    [InlineData("public partial int P { get; }", "public partial int P { get => field; } = text.Size;")]
+    public async Task On_APrimaryConstructorThatRunsAnInitializer_IsVer009(string declaring, string implementing)
+    {
+        var source = $$"""
+            using Verifiable.Contracts;
+            [Verifiable]
+            public sealed record Tag(int Size);
+            [Verifiable]
+            public sealed partial class Holder(Tag text)
+            {
+                {{declaring}}
+                public int Size() => text.Size;
+            }
+            public sealed partial class Holder
+            {
+                {{implementing}}
+            }
+            """;
+        var diagnostics = await Analyze(source, Symbol);
+        Assert.Contains(diagnostics, d => d.Id == "VER009" && d.GetMessage(CultureInfo.InvariantCulture).Contains("primary constructor of `Holder`", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task On_ATypeThatIsNotPartial_IsVer009()
     {
