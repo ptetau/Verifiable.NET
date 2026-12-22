@@ -92,6 +92,12 @@ internal sealed partial class CfgSsaLowerer
             return nonNull;
         }
 
+        // Past the depth of the entry check the fact is not assumed, so the value must be proved not null here.
+        if (PastTheEntryCheck)
+        {
+            return nonNull;
+        }
+
         AssumeEntryFact(nonNull, PremiseKind.NonNullReference, $"{value.Type.Name} is not null", loc);
         _knownNonNullTerms.Add(value.Term);
         return null;
@@ -262,7 +268,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         // Nothing is assumed of the object a constructor builds, of a value a loop changes, or inside a quantifier.
-        if (_withoutTypeRules > 0 || MayBeNullWhateverItsType(value) || _inSpecQuantifierDepth > 0)
+        if (_withoutTypeRules > 0 || MayBeNullWhateverItsType(value) || _inSpecQuantifierDepth > 0 || PastTheEntryCheck)
         {
             return;
         }

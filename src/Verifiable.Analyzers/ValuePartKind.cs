@@ -9,6 +9,9 @@ internal enum ValuePartKind
     /// <summary>Each element of an <c>ImmutableArray&lt;T&gt;</c> or an array.</summary>
     Element,
 
+    /// <summary>The <c>Value</c> of a <c>Result&lt;T, TError&gt;</c>, read only when it is a success.</summary>
+    SuccessValue,
+
     /// <summary>An element of a tuple (<see cref="ValuePart.Index"/>).</summary>
     TupleElement,
 

@@ -240,7 +240,7 @@ This rule works in any code, with or without `[Verifiable]`.
 Unverified code may break the cage entry contract: the facts the prover assumes when a proved member starts. Any caller that is not proved counts, including Candidate, `[PureAxiom]` and `[Ghost]` code. It is reported when such code:
 
 - calls an `[InboundPort]` method, or any member guarded by `Spec.Requires` (generated `ReadUnchecked` too), directly;
-- passes a proved member a value that may be `null`, an undeclared value of a closed enum, or a `default` `ImmutableArray`;
+- passes a proved member a value that may be `null`, an undeclared value of a closed enum, or a `default` `ImmutableArray`, itself or in a part up to eight down (the deepest the proof assumes anything of), the `Value` of a `Result` included;
 - constructs or mutates an `[Invariant]` type outside the generated `*Port` / `*Gate` wrappers;
 - turns a proved member into a delegate;
 - makes a `default` value, an array, or a field that is not always set, of a type whose `default` breaks its rules.

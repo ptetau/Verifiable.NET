@@ -21,7 +21,7 @@ namespace Verifiable.Analyzers.Tests;
 /// walked here to the depth <c>VER008</c> and the run-time entry guard follow: a position is demanded when the walk reaches it, and it is
 /// kept by construction when it is a part of a value whose type only checked code makes (<c>IsEnforcedByConstruction</c>), so no caller
 /// can break it. A position that is assumed and neither demanded nor kept by construction is a gap: something is assumed of a value that
-/// nothing checks where it comes in (#402 is one: a tuple nested past the 8 levels the contract walks, the prover assumes 16).
+/// nothing checks where it comes in.
 /// </summary>
 public class CageEntryPositionTests
 {
@@ -280,7 +280,7 @@ public class CageEntryPositionTests
         }
     }
 
-    /// <summary>The wrappers whose parts the contract walks one by one, nested 1 to 12 deep with each leaf (a tuple only to the 8 levels the contract walks).</summary>
+    /// <summary>The wrappers whose parts the contract walks one by one, nested 1 to 12 deep with each leaf.</summary>
     public static TheoryData<TvLeaf, TvWrap, int> Chains()
     {
         var data = new TheoryData<TvLeaf, TvWrap, int>();
@@ -290,11 +290,6 @@ public class CageEntryPositionTests
             {
                 foreach (var depth in new[] { 1, 2, 3, 5, 8, 9, 12 })
                 {
-                    if (wrap == TvWrap.Tuple && depth > ContractDepth)
-                    {
-                        continue;
-                    }
-
                     data.Add(leaf, wrap, depth);
                 }
             }
@@ -338,7 +333,7 @@ public class CageEntryPositionTests
         AssertNested(shape);
     }
 
-    // ---- 3. The depth of the contract's walk, and the gap that is known -----------------------------------------------
+    // ---- 3. The depth of the contract's walk -------------------------------------------------------------------------
 
     private static bool ContractNamesTheLeafOfATuple(int depth)
     {
@@ -359,32 +354,5 @@ public class CageEntryPositionTests
     {
         Assert.True(ContractNamesTheLeafOfATuple(ContractDepth), "ParameterFacts no longer names a leaf " + ContractDepth.ToString(CultureInfo.InvariantCulture) + " tuples deep");
         Assert.False(ContractNamesTheLeafOfATuple(ContractDepth + 1), "ParameterFacts now follows a tuple past " + ContractDepth.ToString(CultureInfo.InvariantCulture) + " levels: raise ContractDepth");
-    }
-
-    public static TheoryData<int> TuplesPastTheContract()
-    {
-        var data = new TheoryData<int>();
-        foreach (var depth in new[] { ContractDepth + 1, ContractDepth + 4 })
-        {
-            data.Add(depth);
-        }
-
-        return data;
-    }
-
-    /// <summary>
-    /// #402, as this test sees it: a tuple nested past the 8 levels the contract walks still has its leaf assumed (the prover goes to 16),
-    /// and nothing demands or keeps it. When this fails, #402 is fixed (one side moved): add these depths to
-    /// <see cref="Chains"/> and delete this test. (<c>TypeRuleSymmetryProperties</c> holds the run-time witness; a <c>Result</c>'s payload,
-    /// #403, is "kept by construction" in the contract's own claim, which this test takes as given: the witness is
-    /// <c>ResultPayload_IsStillNotCheckedAtEntry_see403</c> there.)
-    /// </summary>
-    [Theory]
-    [MemberData(nameof(TuplesPastTheContract))]
-    public void TupleNestedPastEight_IsStillAssumedButNotDemanded_see402(int depth)
-    {
-        var o = ObserveTake(TvTypeRuleGenerators.Chain(TvLeaf.NonNullReference, TvWrap.Tuple, depth), Plain);
-        var gaps = Gaps(o);
-        Assert.True(gaps.Count > 0, "#402 looks fixed: move this depth to Chains and delete this test. Assumed: " + Show(o.Assumed));
     }
 }

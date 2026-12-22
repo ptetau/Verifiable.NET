@@ -76,7 +76,7 @@ internal sealed partial class CfgSsaLowerer
         var elems = $"(lambda (({k} Int)) (select (seq_elems_{id} {value.Term}) (+ {k} {start})))";
         var built = new SmtTypedTerm(_types.BuildSequenceTerm(toSort, elems, count, toImmArr, identity: toImmArr ? null : NewCollectionIdentity()), resultType);
         var bound = BindSsaValue("seqSlice", built);
-        if (_trustedContainers.Contains(value.Term)) _trustedContainers.Add(bound.Term);
+        CopyTrust(value.Term, bound.Term);
         return bound;
     }
 
@@ -103,7 +103,7 @@ internal sealed partial class CfgSsaLowerer
         var built = new SmtTypedTerm(_types.BuildSequenceTerm(toSort, $"(seq_elems_{id} {value.Term})", count ?? $"(seq_count_{id} {value.Term})", toImmArr,
             identity: toImmArr ? null : NewCollectionIdentity()), resultType);
         var bound = BindSsaValue("seqAs", built);
-        if (_trustedContainers.Contains(value.Term)) _trustedContainers.Add(bound.Term);
+        CopyTrust(value.Term, bound.Term);
         return bound;
     }
 

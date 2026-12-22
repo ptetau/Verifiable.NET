@@ -172,7 +172,9 @@ internal static class CageEntryContract
     /// </summary>
     internal static bool IsMadeByCheckedCode(ITypeSymbol type)
     {
-        if (type is not INamedTypeSymbol named || type is ITypeParameterSymbol)
+        // A Result is made by Ok and Fail, which are [PureAxiom]: a call of one is not a crossing, so nothing has checked
+        // the payload it was given (#403).
+        if (type is not INamedTypeSymbol named || type is ITypeParameterSymbol || IsResult(type))
         {
             return false;
         }
@@ -345,7 +347,11 @@ internal static class CageEntryContract
         return type.SpecialType != SpecialType.System_String || declared is ITypeParameterSymbol;
     }
 
-    private const int MaxDepth = 8;
+    /// <summary>
+    /// How many parts down from a value the entry facts are checked. The prover assumes none deeper (#402): the one
+    /// limit of both, so they cannot drift apart.
+    /// </summary>
+    internal const int MaxDepth = 8;
 
     /// <summary>The stored instance fields of <paramref name="type"/> and its base types (auto-properties' backing fields too).</summary>
     private static IEnumerable<IFieldSymbol> InstanceFields(ITypeSymbol type)
@@ -440,25 +446,7 @@ internal static class CageEntryContract
     /// <summary>The parts of a value of <paramref name="type"/> (not a nullable, an enum, an <c>ImmutableArray</c>, a type parameter or a delegate).</summary>
     private static void DescribeParts(ITypeSymbol type, CageEntrySettings settings, List<ValuePart> parts)
     {
-        if (type is INamedTypeSymbol { IsTupleType: true } tuple)
-        {
-            DescribeTupleElements(tuple, parts);
-            return;
-        }
-
-        if (Bcl.BclTrust.IsFrameworkType(type))
-        {
-            DescribeFrameworkItems(type, parts);
-            return;
-        }
-
-        if (type is IArrayTypeSymbol arrayType)
-        {
-            parts.Add(new ValuePart(ValuePartKind.Element, arrayType.ElementType, arrayType.ElementType, "[i]"));
-            return;
-        }
-
-        if (type.TypeKind == TypeKind.Interface)
+        if (TryDescribeItems(type, parts))
         {
             return;
         }
@@ -481,6 +469,46 @@ internal static class CageEntryContract
                 ValuePartKind.Field, field.Type, field.OriginalDefinition.Type, "." + FieldName(field),
                 NonDefaultMember: !settings.NonDefaultArrays && IsNonDefaultField(field), Member: field));
         }
+    }
+
+    /// <summary>
+    /// The parts of a value whose parts are not its fields: the elements of a tuple or an array, the items of a framework
+    /// collection, the payload of a <c>Result</c>, and none of an interface. False for any other type.
+    /// </summary>
+    private static bool TryDescribeItems(ITypeSymbol type, List<ValuePart> parts)
+    {
+        if (type is INamedTypeSymbol { IsTupleType: true } tuple)
+        {
+            DescribeTupleElements(tuple, parts);
+        }
+        else if (Bcl.BclTrust.IsFrameworkType(type))
+        {
+            DescribeFrameworkItems(type, parts);
+        }
+        else if (type is IArrayTypeSymbol arrayType)
+        {
+            parts.Add(new ValuePart(ValuePartKind.Element, arrayType.ElementType, arrayType.ElementType, "[i]"));
+        }
+        else if (IsResult(type))
+        {
+            DescribeResultPayload((INamedTypeSymbol)type, parts);
+        }
+        else
+        {
+            return type.TypeKind == TypeKind.Interface;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// The one part of a <c>Result</c> the prover assumes facts of: the <c>Value</c> of a success. It assumes nothing of
+    /// the <c>Error</c>, and the <c>Value</c> of a failure is not read.
+    /// </summary>
+    private static void DescribeResultPayload(INamedTypeSymbol result, List<ValuePart> parts)
+    {
+        var value = result.GetMembers("Value").OfType<IPropertySymbol>().First();
+        parts.Add(new ValuePart(ValuePartKind.SuccessValue, value.Type, value.OriginalDefinition.Type, ".Value"));
     }
 
     /// <summary>The elements of a tuple, each a part.</summary>

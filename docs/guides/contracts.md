@@ -325,7 +325,7 @@ A value's **type rules** are: a `[TypeAlias<T>]`'s `IsValid`, its `[Invariant]` 
 | A value enters a method: a parameter, `this` in an instance method, a call's result, an element or field read from one of those | Its type rules are **assumed**. |
 | A value is handed on: a call's argument, a call's receiver, a return value | Its type rules are **checked**. |
 | `new PosInt(x)` of a type alias | Checked at the `new`, because the generated constructor throws for an invalid `x`. |
-| Values inside values: a nullable's payload, the elements of a sequence, the values of a dictionary, a `Result`'s payload, the fields of a record, struct or tuple (generic or not, such as `Box<PosInt>` or `(PosInt, int)`), a plain public field | The same rules are assumed and checked. |
+| Values inside values: a nullable's payload, the elements of a sequence, the values of a dictionary, a successful `Result`'s `Value` (nothing is assumed of its `Error`), the fields of a record, struct or tuple (generic or not, such as `Box<PosInt>` or `(PosInt, int)`), a plain public field | The same rules are assumed and checked, to eight parts down from the value that comes in. Deeper parts are not assumed to keep them. |
 
 Details and limits:
 
