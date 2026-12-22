@@ -276,15 +276,17 @@ public class ConstrainedStructTrustTests
 
     [Theory]
     [MemberData(nameof(LibrarySetups))]
-    public async Task InitializerOfTheProjectsPart_IsNotTemplateCode(string setup)
+    public Task InitializerOfTheProjectsPart_IsNotTemplateCode(string setup) => InitializerOfTheProjectsPart_IsRefused(setup, InitializerLibrary);
+
+    private static async Task InitializerOfTheProjectsPart_IsRefused(string setup, string library)
     {
         var diags = setup switch
         {
-            "metadata" => await Analyze(InitializerApp, AnalyzerTestHarness.CompileLibraryReference(InitializerLibrary, "QLib")),
-            "source" => await Analyze(InitializerApp, AnalyzerTestHarness.CompileLibrarySourceReference(InitializerLibrary, "QLib")),
-            _ => await AnalyzerTestHarness.AnalyzeAsync(InitializerLibrary + "\n" + InitializerApp.Replace("using T;\n", "", StringComparison.Ordinal).Replace("namespace L;", "", StringComparison.Ordinal)
+            "metadata" => await Analyze(InitializerApp, AnalyzerTestHarness.CompileLibraryReference(library, "QLib")).ConfigureAwait(false),
+            "source" => await Analyze(InitializerApp, AnalyzerTestHarness.CompileLibrarySourceReference(library, "QLib")).ConfigureAwait(false),
+            _ => await AnalyzerTestHarness.AnalyzeAsync(library + "\n" + InitializerApp.Replace("using T;\n", "", StringComparison.Ordinal).Replace("namespace L;", "", StringComparison.Ordinal)
                     .Replace("using Verifiable.Contracts;\n", "", StringComparison.Ordinal),
-                new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer()),
+                new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer()).ConfigureAwait(false),
         };
         Assert.DoesNotContain(diags, d => d.Id is "AD0001" or "VER104");
         foreach (var method in new[] { "P.Make", "P.Make3" })
@@ -293,6 +295,15 @@ public class ConstrainedStructTrustTests
                 $"{method} was not refused ({setup}):\n{Show(diags)}");
         }
     }
+
+    /// <summary>#415: the same for the initializer of the implementing part of a partial property, which its symbol does not hold.</summary>
+    [Theory]
+    [MemberData(nameof(LibrarySetups))]
+    public Task InitializerOfAPartialPropertysImplementingPart_IsNotTemplateCode(string setup) =>
+        InitializerOfTheProjectsPart_IsRefused(setup, InitializerLibrary.Replace(
+            "private readonly int _inverse = 100 / Value;",
+            "private partial int Inverse { get; }\n}\npublic readonly partial record struct Qty\n{\n    private partial int Inverse { get => field; } = 100 / Value;",
+            StringComparison.Ordinal));
 
     /// <summary>The library's own build records nothing of the template as the generator's, and writes no [PureAxiom] on it.</summary>
     [Fact]

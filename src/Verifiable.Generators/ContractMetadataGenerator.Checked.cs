@@ -445,13 +445,9 @@ partial class ContractMetadataGenerator
         baseType.SpecialType is SpecialType.System_Object or SpecialType.System_ValueType ||
         baseType.InstanceConstructors.All(c => IsCheckedOrTrusted(c, context));
 
-    /// <summary>Whether every static (or instance) field or property initializer of <paramref name="type"/> is code the analyzer checks (a constant runs no code).</summary>
+    /// <summary>Whether every static (or instance) initializer of <paramref name="type"/> is code the analyzer checks (<see cref="CheckedCodeRules.Initializers"/>).</summary>
     private static bool InitializersChecked(INamedTypeSymbol type, bool isStatic) =>
-        type.GetMembers().Where(m => m.IsStatic == isStatic && m is IFieldSymbol { IsConst: false } or IPropertySymbol).All(member =>
-            IsVerifiedScope(member) ||
-            !member.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is
-                VariableDeclaratorSyntax { Initializer: not null } or
-                PropertyDeclarationSyntax { Initializer: not null }));
+        type.GetMembers().Where(m => m.IsStatic == isStatic).All(member => IsVerifiedScope(member) || !CheckedCodeRules.Initializers(member).Any());
 
     /// <summary>
     /// <c>VerifiableSymbolHelpers.IsProved(symbol)</c>, written again here (the generators

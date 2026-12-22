@@ -1469,7 +1469,8 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        var cctor = type.StaticConstructors.FirstOrDefault(c => !c.IsImplicitlyDeclared)?.Locations.FirstOrDefault(l => l.IsInSource);
+        var written = type.StaticConstructors.FirstOrDefault(c => !c.IsImplicitlyDeclared);
+        var cctor = written is null ? null : VerifiableSymbolHelpers.DeclarationIn(written, context.Compilation);
         context.ReportDiagnostic(VerifiableDescriptors.CreateScopedWithContext(
             VerifiableDescriptors.UnverifiedCallOrDynamic,
             op.Syntax.GetLocation(),

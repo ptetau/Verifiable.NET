@@ -1757,7 +1757,7 @@ internal sealed partial class CfgSsaLowerer
                     gamma,
                     goal.Term,
                     typeDescription,
-                    contractLocation: isValidMethod!.Locations.FirstOrDefault(l => l.IsInSource),
+                    contractLocation: VerifiableSymbolHelpers.DeclarationIn(isValidMethod!, _compilation),
                     contractLocationLabel: $"The `{value.Type.Name}.IsValid` predicate is declared here:",
                     resultSmtTerm: unwrapped.Term,
                     goalClauses: clauses);
@@ -1795,7 +1795,7 @@ internal sealed partial class CfgSsaLowerer
                     gamma,
                     goal.Term,
                     invDescription,
-                    contractLocation: invMember.Locations.FirstOrDefault(l => l.IsInSource),
+                    contractLocation: VerifiableSymbolHelpers.DeclarationIn(invMember, _compilation),
                     contractLocationLabel: $"The `[Invariant]` member `{value.Type.Name}.{invMember.Name}` is declared here:",
                     resultSmtTerm: value.Term,
                     goalClauses: clauses);
