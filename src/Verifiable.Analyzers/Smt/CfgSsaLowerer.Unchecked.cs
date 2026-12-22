@@ -49,10 +49,12 @@ internal sealed partial class CfgSsaLowerer
     /// Whether a call of <paramref name="member"/> can run the static initialization of the type that declares it first: a
     /// static member or a constructor does, and so does an instance member an interface implements (#410), since the object
     /// it is called on never ran the interface's. An instance member of a class or struct does not (the value was built, or
-    /// is a default struct, whose type need not be initialized).
+    /// is a default struct, whose type need not be initialized). An abstract member never does, static or not: it has no
+    /// body, and the code that runs is the implementer's.
     /// </summary>
     private static bool RunsStaticInitializationFirst(IMethodSymbol member) =>
-        member.IsStatic || member.MethodKind == MethodKind.Constructor || member.ContainingType?.TypeKind == TypeKind.Interface;
+        !member.IsAbstract &&
+        (member.IsStatic || member.MethodKind == MethodKind.Constructor || member.ContainingType?.TypeKind == TypeKind.Interface);
 
     /// <summary>
     /// A call of a static member or a constructor from anywhere first runs the static initialization of its type: when

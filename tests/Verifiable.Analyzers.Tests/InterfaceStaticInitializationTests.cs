@@ -137,6 +137,16 @@ public class InterfaceStaticInitializationTests
         }
         """;
 
+    /// <summary>The library and the application as one source file: the usings first, the library's namespace as a block.</summary>
+    private static string InOneAssembly(string library, string app)
+    {
+        static string WithoutUsings(string source) =>
+            source.Replace("using Verifiable.Contracts;", "", StringComparison.Ordinal).Replace("using L;", "", StringComparison.Ordinal);
+
+        return "using Verifiable.Contracts;\nusing L;\n" +
+            WithoutUsings(library).Replace("namespace L;", "namespace L {", StringComparison.Ordinal) + "\n}\n" + WithoutUsings(app);
+    }
+
     public static TheoryData<string> Setups => ["metadata", "source"];
 
     private static Task<ImmutableArray<Diagnostic>> Analyze(string source, params MetadataReference[] references) =>
@@ -173,9 +183,7 @@ public class InterfaceStaticInitializationTests
     [Fact]
     public async Task OneAssembly_UncheckedInterfaceInitialization_IsRefused()
     {
-        var source = Library.Replace("namespace L;", "namespace L {", StringComparison.Ordinal) + "\n}\n" +
-            App.Replace("using Verifiable.Contracts;", "", StringComparison.Ordinal).Replace("using L;", "", StringComparison.Ordinal);
-        source = "using L;\n" + source.Replace("[Verifiable] public static class P", "[Verifiable] public static class P", StringComparison.Ordinal);
+        var source = InOneAssembly(Library, App);
         AssertRefused(await Analyze(source), source, Wrong);
     }
 
@@ -248,9 +256,7 @@ public class InterfaceStaticInitializationTests
     [Fact]
     public async Task OneAssembly_InterfaceWithNothingToCheck_IsAccepted()
     {
-        var source = "using L;\n" + CleanLibrary.Replace("using Verifiable.Contracts;", "", StringComparison.Ordinal).Replace("namespace L;", "namespace L {", StringComparison.Ordinal) +
-            "\n}\n" + CleanApp.Replace("using Verifiable.Contracts;", "", StringComparison.Ordinal).Replace("using L;", "", StringComparison.Ordinal);
-        source = "using Verifiable.Contracts;\n" + source;
+        var source = InOneAssembly(CleanLibrary, CleanApp);
         var diags = await Analyze(source);
         Assert.False(diags.Any(d => IsError(d) || string.Equals(d.Id, "AD0001", StringComparison.Ordinal)), Show(diags));
     }
@@ -291,6 +297,87 @@ public class InterfaceStaticInitializationTests
             }
             """);
         Assert.True(diags.Any(IsError), Show(diags));
+    }
+
+    private const string AbstractCaller = """
+        [Verifiable] public static class P
+        {
+            public static int Through<T>() where T : IShape<T> { Spec.Ensures<int>(r => r == 1, "One."); var k = T.M(); return 1; }
+        }
+        """;
+
+    /// <summary>
+    /// A static abstract member has no body: the implementer's code runs, and the interface's static initialization does
+    /// not (<see cref="Witness_AStaticAbstractCall_DoesNotRunTheInterfacesStaticConstructor"/>).
+    /// </summary>
+    [Theory]
+    [InlineData("static readonly int K = Make(); static int Make() => 3;")]
+    [InlineData("static int F; static IShape() { throw new System.Exception(); }")]
+    public async Task OneAssembly_StaticAbstractCall_IsAccepted(string initialization)
+    {
+        var diags = await Analyze($$"""
+            using Verifiable.Contracts;
+            public interface IShape<T> where T : IShape<T>
+            {
+                {{initialization}}
+                [Verifiable] static abstract int M();
+            }
+            {{AbstractCaller}}
+            """);
+        Assert.False(diags.Any(d => IsError(d) || string.Equals(d.Id, "AD0001", StringComparison.Ordinal)), Show(diags));
+    }
+
+    /// <summary>A [PureAxiom] static abstract member of a library that records nothing about the interface.</summary>
+    [Fact]
+    public async Task AcrossAssemblies_PureAxiomStaticAbstractCall_IsAccepted()
+    {
+        var library = AnalyzerTestHarness.CompileLibraryReference("""
+            using Verifiable.Contracts;
+            namespace L;
+            public interface IShape<T> where T : IShape<T>
+            {
+                [PureAxiom] static abstract int M();
+            }
+            """, "IfaceLib", buildProperties: null, generators: []);
+        var diags = await Analyze("using Verifiable.Contracts;\nusing L;\n" + AbstractCaller, library);
+        Assert.False(diags.Any(d => IsError(d) || string.Equals(d.Id, "AD0001", StringComparison.Ordinal)), Show(diags));
+    }
+
+    [Fact]
+    public void Witness_AStaticAbstractCall_DoesNotRunTheInterfacesStaticConstructor()
+    {
+        const string library = """
+            public interface IShape<T> where T : IShape<T>
+            {
+                static int F;
+                static IShape() { throw new System.Exception(); }
+                static abstract int M();
+            }
+            public struct Three : IShape<Three> { public static int M() => 3; }
+            """;
+        const string app = """
+            public static class P
+            {
+                private static int Through<T>() where T : IShape<T> => T.M();
+                public static int Go() => Through<Three>();
+            }
+            """;
+        Assert.Equal(3, Run(library, app, "Go"));
+    }
+
+    /// <summary>An abstract property runs no code of the interface, so its read is refused as a virtual read, as before.</summary>
+    [Fact]
+    public async Task AbstractPropertyRead_IsRefusedAsAVirtualRead()
+    {
+        var diags = await Analyze("""
+            using Verifiable.Contracts;
+            public interface ISized { static readonly int K = Make(); static int Make() => 3; int Size { get; } }
+            [Verifiable] public static class P
+            {
+                public static int Read(ISized s) { Spec.Requires(s is not null, "s"); return s.Size; }
+            }
+            """);
+        Assert.True(diags.Any(d => IsError(d) && d.GetMessage(CultureInfo.InvariantCulture).Contains("Virtual property read of 'ISized.Size'", StringComparison.Ordinal)), Show(diags));
     }
 
     /// <summary>The CLR witnesses: every refused program that claims to return throws, and every accepted one returns.</summary>
