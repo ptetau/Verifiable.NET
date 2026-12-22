@@ -479,7 +479,7 @@ internal static class VerifiableDescriptors
             "VER008_EntryFacts" => (
                 $"Unverified code passes values into verified `{subject}`, which assumes on entry that {secondary}, and nothing here guarantees it.",
                 "The proof of a `[Verifiable]` member assumes the facts of the cage entry contract about every value that comes in: non-null references, declared enum members, non-default `[NonDefault]` arrays, and the rules of the parts of a value whose type is not built only by checked code. Verified callers prove them; unverified callers can break them at run time.",
-                "Call it from `[Verifiable]` code, route the input through an `[InboundPort]` and its generated `*Port`, or pass a value that cannot break the fact (`new ...`, a literal, a declared enum member, or a non-null result of a verified member)."),
+                "Call it from `[Verifiable]` code, route the input through an `[InboundPort]` and its generated `*Port`, or pass a value that cannot break the fact (`new ...`, a literal, a declared enum member, or a non-null result of a verified member). No value unverified code makes meets a fact about the payload of a `Result` (not `Ok(new ...)`, nor what a verified member returns): only a `[Verifiable]` caller can pass one. An `[InboundPort]` does not carry a `Result` today (the value is lost), so otherwise make the parameter the payload itself."),
             "VER008_Delegate" => (
                 $"Unverified code makes a delegate from verified `{subject}`, which {secondary}.",
                 "Whoever calls the delegate can pass any values, and nothing checks them against what the member assumes on entry.",

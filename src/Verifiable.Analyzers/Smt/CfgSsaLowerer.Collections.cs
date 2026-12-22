@@ -56,26 +56,59 @@ internal sealed partial class CfgSsaLowerer
     /// <summary>
     /// Collections whose elements are known to keep their type's rules (#145): one that came in from outside (a
     /// parameter, <c>this</c>, a call's result, a field or element of one of those, a value a loop carries round, which
-    /// is checked on every pass), and the names given to it. A collection built in the method is not one of them: its
-    /// elements are whatever was put in, and the solver sees those, so an element read from it is not assumed valid.
+    /// is checked on every pass), and the names given to it, each with its depth in the value it came in with. A
+    /// collection built in the method is not one of them: its elements are whatever was put in, and the solver sees
+    /// those, so an element read from it is not assumed valid.
     /// </summary>
-    private readonly HashSet<string> _trustedContainers = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _trustedContainers = new(StringComparer.Ordinal);
 
-    private void TrustContainer(SmtTypedTerm value)
+    private void TrustContainer(SmtTypedTerm value, int depth)
     {
         if (_withoutTypeRules == 0 &&
-            (_types.TryGetSequenceInfo(value.Type, out _, out _, out _, out _) || _types.TryGetDictionaryInfo(value.Type, out _, out _, out _, out _)))
+            (_types.TryGetSequenceInfo(value.Type, out _, out _, out _, out _) || _types.TryGetDictionaryInfo(value.Type, out _, out _, out _, out _)) &&
+            !_trustedContainers.ContainsKey(value.Term))
         {
-            _trustedContainers.Add(value.Term);
+            _trustedContainers.Add(value.Term, depth);
         }
     }
 
-    /// <summary>An element read from <paramref name="container"/> keeps its type's rules only when the container is trusted.</summary>
+    /// <summary>Gives <paramref name="name"/>, another name of the collection <paramref name="term"/>, the trust of it.</summary>
+    private void CopyTrust(string term, string name)
+    {
+        if (_trustedContainers.TryGetValue(term, out var depth)) _trustedContainers[name] = depth;
+    }
+
+    /// <summary>Trusts <paramref name="name"/>, a choice between collections, when every one is trusted, at the depth of the deepest.</summary>
+    private void TrustChoice(string name, IEnumerable<string> terms)
+    {
+        var depth = 0;
+        foreach (var term in terms)
+        {
+            if (!_trustedContainers.TryGetValue(term, out var found)) return;
+            depth = Math.Max(depth, found);
+        }
+
+        _trustedContainers[name] = depth;
+    }
+
+    /// <summary>
+    /// An element read from <paramref name="container"/> keeps its type's rules only when the container is trusted. The
+    /// element is one level below the container, however it is read (#402).
+    /// </summary>
     private void EmitElementAssumptionsIfTrusted(SmtTypedTerm container, string guardCond, SmtTypedTerm element, Location loc)
     {
-        if (_trustedContainers.Contains(container.Term))
+        if (_trustedContainers.TryGetValue(container.Term, out var depth))
         {
-            EmitOnDemandElementAssumptions(guardCond, element, loc);
+            var level = _walkLevel;
+            _walkLevel = depth + 1;
+            try
+            {
+                EmitOnDemandElementAssumptions(guardCond, element, loc);
+            }
+            finally
+            {
+                _walkLevel = level;
+            }
         }
         else if (_knownElementContainers.TryGetValue(container.Term, out var known) && _inSpecQuantifierDepth == 0 && _inQuantifierDepth == 0)
         {

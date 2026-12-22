@@ -235,7 +235,7 @@ public class TypeRuleSymmetryProperties
         Assert.True(errors.Count == 0, $"refused:\n{string.Join('\n', errors.Select(e => e.Id + " " + e.Text))}\n{source}");
     }
 
-    // ---- 5. The gaps that are known (each fails when its issue is fixed: delete it and what it keeps out) -------
+    // ---- 5. The gap that is known (it fails when its issue is fixed: delete it and what it keeps out) -------------
 
     /// <summary>
     /// #400: the members of a set of a type with an <c>[Invariant]</c> are handed on unchecked (a list is refused).
@@ -249,36 +249,58 @@ public class TypeRuleSymmetryProperties
         var errors = Errors(TvTypeRuleGenerators.Program(shape, valid: false), shell: false).Where(r => About(r, "App.Go")).ToList();
         Assert.True(errors.Count == 0, "#400 looks fixed: delete this test and KnownGap. " + string.Join('\n', errors.Select(e => e.Id + " " + e.Text)));
     }
+    // ---- 4b. The prover assumes no more than the entry check enforces (#402, #403) ------------------------------
 
-    public static TheoryData<int> TupleDepthsVer008Skips()
+    private static string Items(int depth) => string.Concat(Enumerable.Repeat(".Item1", depth));
+
+    /// <summary>A proved method that reads the size of the leaf of a tuple <paramref name="depth"/> deep, with no null check.</summary>
+    private static string TupleLeafReader(int depth)
+    {
+        var type = TvTypeRuleGenerators.TypeText(TvTypeRuleGenerators.Chain(TvLeaf.NonNullReference, TvWrap.Tuple, depth));
+        return $$"""
+            #nullable enable
+            using Verifiable.Contracts;
+            [Verifiable] public sealed record Square(int Size);
+            [Verifiable] public static class Lib
+            {
+                public static int Take({{type}} v) { Spec.Ensures<int>(r => r >= int.MinValue, "Any."); return v{{Items(depth)}}.Size; }
+            }
+            """;
+    }
+
+    /// <summary>Down to the depth VER008 walks, the leaf is assumed not null, because VER008 checks it.</summary>
+    [Theory]
+    [MemberData(nameof(TupleDepthsVer008Follows))]
+    public void TupleLeafWithinTheEntryDepth_IsAssumedNotNull(int depth)
+    {
+        var errors = Errors(TupleLeafReader(depth), shell: false);
+        Assert.True(errors.Count == 0, string.Join('\n', errors.Select(e => e.Id + " " + e.Text)));
+    }
+
+    public static TheoryData<int> TupleDepthsPastTheEntryCheck()
     {
         var data = Depths(9, 10);
         data.Add(16);
         return data;
     }
 
-    /// <summary>
-    /// #402: VER008 walks a tuple's parts 8 levels deep, the prover assumes them 16 levels deep. When this fails, #402 is fixed:
-    /// move these depths to <see cref="NullLeafOfATuple_PassedByUnprovedCode_IsVer008"/> (or delete them) and delete this test.
-    /// </summary>
+    /// <summary>#402: past the 8 levels VER008 walks, nothing is assumed of the leaf, so a reader of it is not proved.</summary>
     [Theory]
-    [MemberData(nameof(TupleDepthsVer008Skips))]
-    public void TupleNestedPastEight_IsStillNotCheckedAtEntry_see402(int depth)
+    [MemberData(nameof(TupleDepthsPastTheEntryCheck))]
+    public void TupleLeafPastTheEntryDepth_IsNotAssumedNotNull(int depth)
     {
-        var source = TvTypeRuleGenerators.ShellProgram(TvTypeRuleGenerators.Chain(TvLeaf.NonNullReference, TvWrap.Tuple, depth));
-        var errors = Errors(source, shell: true);
-        Assert.True(errors.Count == 0, "#402 looks fixed: move this depth to the VER008 test. " + string.Join('\n', errors.Select(e => e.Id + " " + e.Text)));
+        var errors = Errors(TupleLeafReader(depth), shell: false);
+        Assert.True(errors.Exists(r => string.Equals(r.Id, "VER102", StringComparison.Ordinal) && About(r, "Lib.Take") && r.Text.Contains("null", StringComparison.Ordinal)),
+            "PROVED a read of a part nothing checks: " + string.Join('\n', errors.Select(e => e.Id + " " + e.Text)));
     }
 
-    /// <summary>
-    /// #403: VER008 does not check the payload of a <c>Result</c> that the prover assumes is not null. When this fails, #403 is
-    /// fixed: delete this test and add <c>Result</c> to the VER008 test.
-    /// </summary>
-    [Fact]
-    public void ResultPayload_IsStillNotCheckedAtEntry_see403()
+    /// <summary>#403: the payload of a <c>Result</c> that unproved code passes in is checked, down to the depth VER008 walks.</summary>
+    [Theory]
+    [MemberData(nameof(TupleDepthsVer008Follows))]
+    public void NullPayloadOfAResult_PassedByUnprovedCode_IsVer008(int depth)
     {
-        var source = TvTypeRuleGenerators.ShellProgram(TvTypeRuleGenerators.Chain(TvLeaf.NonNullReference, TvWrap.Result, 1));
+        var source = TvTypeRuleGenerators.ShellProgram(TvTypeRuleGenerators.Chain(TvLeaf.NonNullReference, TvWrap.Result, depth));
         var errors = Errors(source, shell: true);
-        Assert.True(errors.Count == 0, "#403 looks fixed: delete this test. " + string.Join('\n', errors.Select(e => e.Id + " " + e.Text)));
+        Assert.Contains(errors, r => string.Equals(r.Id, "VER008", StringComparison.Ordinal) && r.Text.Contains(".Value", StringComparison.Ordinal) && r.Text.Contains("is not null", StringComparison.Ordinal));
     }
 }

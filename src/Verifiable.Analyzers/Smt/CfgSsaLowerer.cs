@@ -4125,7 +4125,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 iteExpr = $"(ite {values[i].ReachCond} {values[i].Val.Term} {iteExpr})";
             }
-            if (values.All(v => _trustedContainers.Contains(v.Val.Term))) _trustedContainers.Add(iteExpr);
+            TrustChoice(iteExpr, values.Select(v => v.Val.Term));
 
             mergedEnv.Vars[sym] = BindSsaValue("phi_" + SmtTypeSystem.SymbolPart(sym.Name), new SmtTypedTerm(iteExpr, type));
         }
@@ -4166,7 +4166,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 iteExpr = $"(ite {values[i].ReachCond} {values[i].Val.Term} {iteExpr})";
             }
-            if (values.All(v => _trustedContainers.Contains(v.Val.Term))) _trustedContainers.Add(iteExpr);
+            TrustChoice(iteExpr, values.Select(v => v.Val.Term));
 
             mergedEnv.Captures[cap] = BindSsaValue("phi_cap", new SmtTypedTerm(iteExpr, type));
         }
@@ -4569,7 +4569,7 @@ internal sealed partial class CfgSsaLowerer
         else
             PropagateDecimalFieldShapes(value.Term, value.Type, name);
         if (_knownNonNullTerms.Contains(value.Term)) _knownNonNullTerms.Add(name);
-        if (_trustedContainers.Contains(value.Term)) _trustedContainers.Add(name);
+        CopyTrust(value.Term, name);
         if (_knownConcreteSequences.TryGetValue(value.Term, out var items)) _knownConcreteSequences[name] = items;
         return new SmtTypedTerm(name, value.Type);
     }
@@ -4600,7 +4600,7 @@ internal sealed partial class CfgSsaLowerer
                 PropagateDecimalFieldShapes(value.Term, value.Type, name);
             if (_knownNonNullTerms.Contains(value.Term) || IsBuiltCollection(value)) _knownNonNullTerms.Add(name);
             // A name for a collection whose elements keep their rules names the same collection.
-            if (_trustedContainers.Contains(value.Term)) _trustedContainers.Add(name);
+            CopyTrust(value.Term, name);
         }
         return new SmtTypedTerm(name, value.Type);
     }

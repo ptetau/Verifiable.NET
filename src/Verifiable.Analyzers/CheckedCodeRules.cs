@@ -67,8 +67,10 @@ internal static class CheckedCodeRules
     /// 9: #410 (using a member of an interface requires its static initialization to be checked; format 7 was written by
     /// builds that never asked, so a member they record may rely on an interface whose static constructor throws). 8 is
     /// left to another change in flight, so the two cannot merge as one number.
+    /// 10: #402, #403 (a proof assumes of a value only what the entry check enforces: nothing deeper than eight parts, of a
+    /// <c>Result</c> only the <c>Value</c> of a success; format 9 was written by builds that proved on facts nothing checked).
     /// </summary>
-    internal const string CheckedBuildFormat = "9";
+    internal const string CheckedBuildFormat = "10";
 
     /// <summary>
     /// The prefix of the value of the <see cref="CheckedBuildKind"/> entry <c>VerifiedBuildGenerator</c> writes when it
