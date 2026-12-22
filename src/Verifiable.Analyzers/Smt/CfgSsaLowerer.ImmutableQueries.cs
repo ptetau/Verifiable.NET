@@ -625,7 +625,7 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private ITypeSymbol? KnownElementType(SmtTypedTerm sequence, ITypeSymbol elemType)
     {
-        if (_trustedContainers.Contains(sequence.Term))
+        if (_trustedContainers.TryGetValue(sequence.Term, out var depth) && depth < CageEntryContract.MaxDepth)
         {
             return elemType;
         }

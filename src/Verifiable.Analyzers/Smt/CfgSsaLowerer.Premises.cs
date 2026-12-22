@@ -12,8 +12,12 @@ namespace Verifiable.Analyzers.Smt;
 internal sealed partial class CfgSsaLowerer
 {
     /// <summary>A fact of the cage entry contract (<c>VER008</c> and the run-time guard enforce it for callers that are not proved).</summary>
-    private void AssumeEntryFact(string smtFormula, PremiseKind kind, string label, Location loc, string? reason = null, string? clause = null) =>
+    private void AssumeEntryFact(string smtFormula, PremiseKind kind, string label, Location loc, string? reason = null, string? clause = null)
+    {
+        // Past the depth of the entry check nothing has checked the fact (#402).
+        if (PastTheEntryCheck) return;
         Assume(Justification.EntryFact, smtFormula, kind, label, loc, reason, clause);
+    }
 
     /// <summary>A type rule that holds because the type is made only by checked code. The fact is an entry fact kind in the ledger today.</summary>
     private void AssumeConstruction(string smtFormula, PremiseKind kind, string label, Location loc, string? reason = null, string? clause = null) =>

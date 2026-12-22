@@ -33,7 +33,20 @@ internal sealed partial class CfgSsaLowerer
 
     private readonly HashSet<ITypeSymbol> _assumptionsInProgress = new(SymbolEqualityComparer.Default);
     private int _assumptionDepth;
+    /// <summary>How deep the walks of a value's type go: those that assume its shape, and those that prove its rules.</summary>
     private const int MaxAssumptionDepth = 16;
+
+    /// <summary>
+    /// How many walk levels deep the value now assumed of is, counted across <see cref="EmitTypeAssumptions"/> and
+    /// <see cref="EmitOnDemandElementAssumptions"/>: a value's depth from where its walk began, plus one.
+    /// </summary>
+    private int _walkLevel;
+
+    /// <summary>
+    /// Whether the value now assumed of is deeper than the entry check walks (<see cref="CageEntryContract.MaxDepth"/>):
+    /// only its shape is assumed, no fact that someone has to check (#402).
+    /// </summary>
+    private bool PastTheEntryCheck => _walkLevel > CageEntryContract.MaxDepth + 1;
 
     /// <summary>
     /// The rules of a parameter's type, assumed of it on entry. An <c>[AllowNull]</c> parameter may be null whatever its type
@@ -63,6 +76,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         _assumptionDepth++;
+        _walkLevel++;
         var mark = BeginPositionRecord();
         try
         {
@@ -71,6 +85,7 @@ internal sealed partial class CfgSsaLowerer
         }
         finally
         {
+            _walkLevel--;
             _assumptionDepth--;
             _assumptionsInProgress.Remove(value.Type);
         }
@@ -209,7 +224,8 @@ internal sealed partial class CfgSsaLowerer
             return false;
         }
 
-        var known = _trustedContainers.Contains(container.Term) ? elemType
+        // The element of a collection at the depth of the entry check is past it: nothing says it is not null (#402).
+        var known = _trustedContainers.TryGetValue(container.Term, out var depth) && depth < CageEntryContract.MaxDepth ? elemType
             : _knownElementContainers.TryGetValue(container.Term, out var proved) ? proved : null;
         return known is not null && IsAnnotatedNonNullReference(known);
     }
@@ -237,7 +253,7 @@ internal sealed partial class CfgSsaLowerer
 
     private void AssumeNotNull(SmtTypedTerm value, Location loc)
     {
-        if (_types.TryGetNullTerm(value.Type, out var nullTerm))
+        if (!PastTheEntryCheck && _types.TryGetNullTerm(value.Type, out var nullTerm))
         {
             AssumeEntryFact($"(not (= {value.Term} {nullTerm}))", PremiseKind.NonNullReference, $"{value.Type.Name} is not null", loc);
             _knownNonNullTerms.Add(value.Term);
@@ -262,15 +278,7 @@ internal sealed partial class CfgSsaLowerer
 
         AssumeCollectionFacts(value, loc);
 
-        if (value.Type is INamedTypeSymbol resNamed &&
-            string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(resNamed), "Verifiable.Contracts.Result<T, TError>", StringComparison.Ordinal) &&
-            _types.TryGetComposite(resNamed, out var resComp))
-        {
-            var isSuccess = $"({resComp!.Fields.First(f => f.Name == "IsSuccess").AccessorName} {value.Term})";
-            var valField = resComp.Fields.First(f => f.Name == "Value");
-            EmitOnDemandElementAssumptions(isSuccess, new SmtTypedTerm($"({valField.AccessorName} {value.Term})", valField.Type), loc);
-            return;
-        }
+        if (TryAssumeResultPayload("true", value, loc)) return;
 
         if (SmtTypeSystem.TryGetIsValidMethod(value.Type, out var isValidMethod) &&
             SmtTypeSystem.TryExtractSingleReturnOperation(_compilation, isValidMethod!, out var paramSym, out var isValidBody))
@@ -372,7 +380,7 @@ internal sealed partial class CfgSsaLowerer
         var collectionGuard = AssumeCollectionNonNullOrGuard(value, loc);
         if (_types.TryGetDictionaryInfo(value.Type, out _, out var dictId, out var kType, out var vType))
         {
-            TrustContainer(value);
+            TrustContainer(value, depth: _walkLevel - 1);
             var kSort = _types.GetSort(kType!);
             EmitDictionaryValueAssumptions(value, dictId, kType!, vType!, guardCond: collectionGuard, loc);
             AssumeDomain(Guarded(collectionGuard, $"(>= (map_count_{dictId} {value.Term}) 0)"), PremiseKind.CollectionAxiom, $"{value.Type.Name}.Count >= 0", loc);
@@ -381,7 +389,7 @@ internal sealed partial class CfgSsaLowerer
         }
         else if (_types.TryGetSequenceInfo(value.Type, out _, out var seqId, out var seqElemType, out var isImmArr))
         {
-            TrustContainer(value);
+            TrustContainer(value, depth: _walkLevel - 1);
             AssumeDomain(Guarded(collectionGuard, $"(>= (seq_count_{seqId} {value.Term}) 0)"), PremiseKind.CollectionAxiom, $"{value.Type.Name}.Count >= 0", loc);
             // An ImmutableArray holds an array, and no .NET array is longer than Array.MaxLength (0x7FFFFFC7), so its
             // Length + 1 never overflows an int (#184). A list's Count is only known to fit an int.
@@ -427,7 +435,7 @@ internal sealed partial class CfgSsaLowerer
             var declLoc = isValidMethod!.Locations.FirstOrDefault() ?? loc;
             AssumeEntryFact(invTerm.Term, PremiseKind.TypeAlias, $"{value.Type.Name}.IsValid", declLoc, typeDesc, TypeRuleClause(value.Type));
             // The rule holds wherever the value is read: what it says of a decimal's size and places too (#228).
-            if (_assertionBinders.Count == 0 && _inQuantifierDepth == 0) RecordDecimalShapesFromPremise(invTerm.Term);
+            if (!PastTheEntryCheck && _assertionBinders.Count == 0 && _inQuantifierDepth == 0) RecordDecimalShapesFromPremise(invTerm.Term);
         }
         catch (ContractLoweringException ex)
         {
@@ -476,7 +484,8 @@ internal sealed partial class CfgSsaLowerer
             {
                 var fieldTerm = new SmtTypedTerm($"({f.AccessorName} {value.Term})", f.Type);
                 EmitTypeAssumptions(fieldTerm, loc);
-                AssumeTypeParameterValueNotNull("true", fieldTerm);
+                // The field is one level below the value: _walkLevel is its depth.
+                if (_walkLevel <= CageEntryContract.MaxDepth) AssumeTypeParameterValueNotNull("true", fieldTerm);
                 AssumeStringReadInFits(fieldTerm, "true", loc);
                 if (f.IsNonDefault && !_nonDefaultImmutableArrays &&
                     _types.TryGetSequenceInfo(f.Type, out _, out var fSeqId, out _, out var fIsImmArr) &&
@@ -532,18 +541,19 @@ internal sealed partial class CfgSsaLowerer
         // Only the shape of a value is assumed while its type's rules are not (see _withoutTypeRules).
         if (_withoutTypeRules > 0) return;
         // A collection inside a value whose rules are assumed keeps its elements' rules too.
-        TrustContainer(element);
+        TrustContainer(element, depth: _walkLevel);
         // Inside Spec.ForAll / Spec.Exists the element term mentions the bound index variable; a global assertion
         // about it would leave that variable unbound (Z3: unknown constant). Skipping it only drops an assumption, so it is sound.
         // A read in the term of a Spec.Sum is kept, so the sum can assume it at the indices it unfolds (#124).
         if (_inSpecQuantifierDepth > 0)
         {
-            if (_sumElementReads.Count > 0) _sumElementReads.Peek().Add((guardCond, element));
+            if (_sumElementReads.Count > 0) _sumElementReads.Peek().Add((guardCond, element, _walkLevel));
             return;
         }
         // Cycle guard: bounded depth, so a self-referential element type cannot unfold forever.
         if (_typeWalkDepth >= MaxAssumptionDepth) return;
         _typeWalkDepth++;
+        _walkLevel++;
         _entryAssumptionDepth++;
         var mark = BeginPositionRecord();
         try
@@ -554,18 +564,20 @@ internal sealed partial class CfgSsaLowerer
         finally
         {
             _entryAssumptionDepth--;
+            _walkLevel--;
             _typeWalkDepth--;
         }
     }
 
     private void EmitOnDemandElementAssumptionsCore(string guardCond, SmtTypedTerm element, Location loc)
     {
-        var key = guardCond + "|" + element.Term;
+        // An element first met too deep for its facts must still get them where it is met again nearer the top.
+        var key = guardCond + "|" + element.Term + "|" + PastTheEntryCheck;
         if (!_emittedOnDemandKeys.Add(key)) return;
 
         if (TryAssumeGuardedEnumOrCalendarFacts(guardCond, element, loc)) return;
 
-        if (TryEmitNullableOnDemandAssumptions(guardCond, element, loc)) return;
+        if (TryAssumeWrappedPayload(guardCond, element, loc)) return;
 
         // An element or field of a non-nullable class or record type is not null, as its annotation says (#150).
         if (IsAnnotatedNonNullReference(element.Type) && _types.TryGetNullTerm(element.Type, out var elementNull))
@@ -593,6 +605,32 @@ internal sealed partial class CfgSsaLowerer
         AssumeGuardedInvariantMembers(guardCond, element, loc);
 
         AssumeGuardedFieldFacts(guardCond, element, loc);
+    }
+
+    /// <summary>The facts of an element that wraps a payload: a <c>Nullable&lt;T&gt;</c> or a <c>Result</c>. False for any other type.</summary>
+    private bool TryAssumeWrappedPayload(string guardCond, SmtTypedTerm element, Location loc) =>
+        TryEmitNullableOnDemandAssumptions(guardCond, element, loc) || TryAssumeResultPayload(guardCond, element, loc);
+
+    /// <summary>
+    /// The facts of a <c>Result</c>: those of the <c>Value</c> of a success, and none of the <c>Error</c>, as the entry
+    /// check demands (#403). False for any other type.
+    /// </summary>
+    private bool TryAssumeResultPayload(string guardCond, SmtTypedTerm value, Location loc)
+    {
+        if (value.Type is not INamedTypeSymbol named ||
+            !string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(named), "Verifiable.Contracts.Result<T, TError>", StringComparison.Ordinal) ||
+            !_types.TryGetComposite(named, out var composite))
+        {
+            return false;
+        }
+
+        var isSuccess = $"({composite!.Fields.First(f => f.Name == "IsSuccess").AccessorName} {value.Term})";
+        var payload = composite.Fields.First(f => f.Name == "Value");
+        EmitOnDemandElementAssumptions(
+            string.Equals(guardCond, "true", StringComparison.Ordinal) ? isSuccess : CombineAnd(guardCond, isSuccess),
+            new SmtTypedTerm($"({payload.AccessorName} {value.Term})", payload.Type),
+            loc);
+        return true;
     }
 
     /// <summary>The facts of an enum or a calendar value, under a guard. False for any other type.</summary>

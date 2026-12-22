@@ -67,9 +67,11 @@ internal static class CheckedCodeRules
     /// 9: #410 (using a member of an interface requires its static initialization to be checked; format 7 was written by
     /// builds that never asked, so a member they record may rely on an interface whose static constructor throws). 8 is
     /// left to another change in flight, so the two cannot merge as one number.
+    /// 10: #402, #403 (a proof assumes of a value only what the entry check enforces: nothing deeper than eight parts, of a
+    /// <c>Result</c> only the <c>Value</c> of a success; format 9 was written by builds that proved on facts nothing checked).
     /// 11: #412 and #415 (a member of an extension block runs the static initialization of its static class, and the
     /// initializer of a field-like event, or of the implementing part of a partial property, is one; format 9 was written
-    /// by builds that looked at neither, so a member or type they record may throw). 10 is left to another change in flight.
+    /// by builds that looked at neither, so a member or type they record may throw).
     /// </summary>
     internal const string CheckedBuildFormat = "11";
 

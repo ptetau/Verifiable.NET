@@ -777,6 +777,9 @@ internal static class EntryGuardEmitter
                 case ValuePartKind.Element:
                     text.Append("            { var q = ").Append(path).Append("; foreach (var e in v) { ").Append(call).Append("(e, q, w); } }\n");
                     break;
+                case ValuePartKind.SuccessValue:
+                    text.Append("            if (v.IsSuccess) { ").Append(call).Append("(v.Value, ").Append(path).Append(", w); }\n");
+                    break;
                 case ValuePartKind.TupleElement:
                     text.Append("            ").Append(call).Append("(v.Item").Append((part.Index + 1).ToString(CultureInfo.InvariantCulture)).Append(", ").Append(path).Append(", w);\n");
                     break;
