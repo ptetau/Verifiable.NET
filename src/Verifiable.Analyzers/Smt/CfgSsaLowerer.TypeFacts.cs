@@ -547,7 +547,7 @@ internal sealed partial class CfgSsaLowerer
         // A read in the term of a Spec.Sum is kept, so the sum can assume it at the indices it unfolds (#124).
         if (_inSpecQuantifierDepth > 0)
         {
-            if (_sumElementReads.Count > 0) _sumElementReads.Peek().Add((guardCond, element));
+            if (_sumElementReads.Count > 0) _sumElementReads.Peek().Add((guardCond, element, _walkLevel));
             return;
         }
         // Cycle guard: bounded depth, so a self-referential element type cannot unfold forever.

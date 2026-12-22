@@ -89,7 +89,7 @@ internal sealed partial class CfgSsaLowerer
 
         SmtTypedTerm term;
         List<string> obligations;
-        var reads = new List<(string Guard, SmtTypedTerm Element)>();
+        var reads = new List<(string Guard, SmtTypedTerm Element, int Level)>();
         _specSumDepth++;
         _inSpecQuantifierDepth++;
         _binderSorts[idxVar] = idxSort;
@@ -517,20 +517,23 @@ internal sealed partial class CfgSsaLowerer
     /// The element reads made while the term of each Spec.Sum being lowered is lowered (see
     /// <c>EmitOnDemandElementAssumptions</c>): inside the term they cannot be assumed, because they mention its index.
     /// </summary>
-    private readonly Stack<List<(string Guard, SmtTypedTerm Element)>> _sumElementReads = new();
+    private readonly Stack<List<(string Guard, SmtTypedTerm Element, int Level)>> _sumElementReads = new();
 
     /// <summary>For each sum function, the elements its term reads (over the term's index only), with the index's name.</summary>
     private readonly Dictionary<string, SumTermRead[]> _sumTermReads = new(StringComparer.Ordinal);
 
-    /// <summary>An element the term of a sum reads at <see cref="Index"/>, and when it is there (in bounds, present).</summary>
-    private sealed record SumTermRead(string Index, string Guard, SmtTypedTerm Element);
+    /// <summary>
+    /// An element the term of a sum reads at <see cref="Index"/>, when it is there (in bounds, present), and how deep it
+    /// was read (<see cref="_walkLevel"/>): it is assumed of again at that depth, not from the top (#402).
+    /// </summary>
+    private sealed record SumTermRead(string Index, string Guard, SmtTypedTerm Element, int Level);
 
     /// <summary>The reads that mention no bound variable but the term's own index (others cannot be assumed at the top level).</summary>
-    private static SumTermRead[] SumTermReads(string idxVar, List<(string Guard, SmtTypedTerm Element)> reads) =>
+    private static SumTermRead[] SumTermReads(string idxVar, List<(string Guard, SmtTypedTerm Element, int Level)> reads) =>
         reads
             .Where(r => FreeBoundNames(r.Guard + " " + r.Element.Term).All(n => n == idxVar))
             .GroupBy(r => r.Guard + "|" + r.Element.Term, StringComparer.Ordinal)
-            .Select(g => new SumTermRead(idxVar, g.First().Guard, g.First().Element))
+            .Select(g => new SumTermRead(idxVar, g.First().Guard, g.First().Element, g.Max(r => r.Level)))
             .ToArray();
 
     /// <summary>
@@ -540,12 +543,21 @@ internal sealed partial class CfgSsaLowerer
     private void EmitSumTermElementRules(IEnumerable<SumTermRead> reads, string index, Location loc)
     {
         if (_inSpecQuantifierDepth > 0 || _inQuantifierDepth > 0 || _assertionBinders.Count > 0 || BoundNameToken.IsMatch(index)) return;
-        foreach (var read in reads)
+        var level = _walkLevel;
+        try
         {
-            EmitOnDemandElementAssumptions(
-                SubstituteIndex(read.Guard, read.Index, index),
-                new SmtTypedTerm(SubstituteIndex(read.Element.Term, read.Index, index), read.Element.Type),
-                loc);
+            foreach (var read in reads)
+            {
+                _walkLevel = read.Level;
+                EmitOnDemandElementAssumptions(
+                    SubstituteIndex(read.Guard, read.Index, index),
+                    new SmtTypedTerm(SubstituteIndex(read.Element.Term, read.Index, index), read.Element.Type),
+                    loc);
+            }
+        }
+        finally
+        {
+            _walkLevel = level;
         }
     }
 

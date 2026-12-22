@@ -74,6 +74,8 @@ public partial class RuntimeEntryGuardTests
         var source = Reader("Result<Square, string>", ReadsSuccess, Passing("Result<Square?, string>.Ok(null)!"));
         var errors = await Build(source).ConfigureAwait(true);
         Assert.True(errors.Length == 1 && string.Equals(errors[0].Id, "VER008", StringComparison.Ordinal) && errors[0].Message.Contains("`r.Value` is not null", StringComparison.Ordinal), Shown(errors));
+        // The report wraps its lines.
+        Assert.Contains("No value unverified code makes meets a fact about the payload of a `Result`", string.Join(' ', errors[0].Message.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)), StringComparison.Ordinal);
 
         var thrown = Assert.Throws<PreconditionViolationException>(() => Load(Emit(Compile(source, Symbol)))());
         Assert.Contains("`r.Value` is not null", thrown.Because, StringComparison.Ordinal);
@@ -179,4 +181,75 @@ public partial class RuntimeEntryGuardTests
         var errors = await Build(Reader(type, body.Replace("{1}", ItemPath(depth), StringComparison.Ordinal))).ConfigureAwait(true);
         Assert.True(errors.Any(e => string.Equals(e.Id, "VER102", StringComparison.Ordinal) && e.Message.Contains("null", StringComparison.Ordinal)), "PROVED: " + Shown(errors));
     }
+
+    /// <summary>A reader of an element of the array <paramref name="depth"/> tuples down, after the lines <paramref name="first"/>.</summary>
+    private static string ArrayReader(int depth, string element, string returns, string first, string read) => Reader(
+        Nested("ImmutableArray<" + element + ">", depth),
+        first.Replace("{P}", "r" + ItemPath(depth), StringComparison.Ordinal) +
+        $"var a = r{ItemPath(depth)}; if (a.IsDefault || a.Length != 1) return {returns}; return {read};");
+
+    private const string SumOfNothing =
+        "Spec.Ensures<int>(x => {P}.IsDefault || {P}.Length != 1 || Spec.Sum(0, 1, i => {P}[i] == null ? 0 : 0) == 0, \"Zero.\");";
+
+    private const string SumOfOne =
+        "Spec.Ensures<int>(x => {P}.IsDefault || {P}.Length != 1 || Spec.Sum(0, 1, i => {P}[i].Value) == x, \"Sum of one.\"); Spec.Ensures<int>(x => x > 0, \"P.\"); ";
+
+    /// <summary>
+    /// A <c>Spec.Sum</c> term's element reads are assumed again when the sum is unfolded: at the depth they were read at,
+    /// not from the top (#402). The reader hands the element on, and a later postcondition reads through it.
+    /// </summary>
+    [Theory]
+    [InlineData(8, "Square", ".Size", false)]
+    [InlineData(7, "Square", ".Size", true)]
+    [InlineData(7, "Box<Square>", ".Value.Size", false)]
+    [InlineData(6, "Box<Square>", ".Value.Size", true)]
+    public async Task AnElementReadInASum_KeepsItsDepth(int depth, string element, string path, bool proved)
+    {
+        var array = "r" + ItemPath(depth);
+        var source = Declarations + $$"""
+            [Verifiable] public sealed record Box<T>(T Value);
+            [Verifiable]
+            public static class Target
+            {
+                public static {{element}} Read({{Nested("ImmutableArray<" + element + ">", depth)}} r, {{element}} other)
+                {
+                    Spec.Ensures<{{element}}>(x => {{array}}.IsDefault || {{array}}.Length != 1 || Spec.Sum(0, 1, i => {{array}}[i] == null ? 0 : 0) == 0, "Zero.");
+                    Spec.Ensures<{{element}}>(x => x{{path}} == x{{path}}, "Readable.");
+                    var a = {{array}}; if (a.IsDefault || a.Length != 1) return other; return a[0];
+                }
+            }
+            """;
+        var errors = await Build(source).ConfigureAwait(true);
+        Assert.True(proved ? errors.Length == 0 : errors.Length > 0 && errors.All(e => string.Equals(e.Id, "VER102", StringComparison.Ordinal)), Shown(errors));
+    }
+
+    /// <summary>The same for a type rule: the <c>IsValid</c> of an element past the depth is not assumed through a sum.</summary>
+    [Theory]
+    [InlineData(8, false)]
+    [InlineData(7, true)]
+    public async Task ARuleOfAnElementReadInASum_KeepsItsDepth(int depth, bool proved)
+    {
+        var errors = await Build(ArrayReader(depth, "PosInt", "1",
+            "Spec.Ensures<int>(x => {P}.IsDefault || {P}.Length != 1 || Spec.Sum(0, 1, i => {P}[i].Value) == x, \"Sum of one.\"); Spec.Ensures<int>(x => x > 0, \"P.\"); ",
+            "a[0].Value")).ConfigureAwait(true);
+        Assert.True(proved ? errors.Length == 0 : errors.Length > 0 && errors.All(e => string.Equals(e.Id, "VER102", StringComparison.Ordinal)), Shown(errors));
+    }
+
+    /// <summary>The element of an array at the depth of the entry check is past it, however a query hands it on (#402).</summary>
+    [Theory]
+    [InlineData("a.First().Size")]
+    [InlineData("a.Where(x => true).First().Size")]
+    [InlineData("a.ToImmutableArray()[0].Size")]
+    [InlineData("a.Select(x => x).First().Size")]
+    public async Task AQueriedElementPastTheEntryDepth_IsNotAssumedNotNull(string read)
+    {
+        var past = await Build(Query(ArrayReader(8, "Square", "0", string.Empty, read))).ConfigureAwait(true);
+        Assert.True(past.Any(e => string.Equals(e.Id, "VER102", StringComparison.Ordinal) && e.Message.Contains("null", StringComparison.Ordinal)), "PROVED: " + Shown(past));
+
+        // The same read one level higher, where the element is checked, has no such refusal.
+        var within = await Build(Query(ArrayReader(7, "Square", "0", string.Empty, read))).ConfigureAwait(true);
+        Assert.False(within.Any(e => e.Message.Contains("receiver is null", StringComparison.Ordinal) || e.Message.Contains("non-null", StringComparison.Ordinal)), Shown(within));
+    }
+
+    private static string Query(string source) => source.Replace("using System.Collections.Immutable;", "using System.Collections.Immutable;\nusing System.Linq;", StringComparison.Ordinal);
 }
