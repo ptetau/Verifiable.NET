@@ -169,6 +169,34 @@ public sealed class ContractLockTests
         Assert.True(d.Location.GetLineSpan().StartLinePosition.Line >= 3);
     }
 
+    /// <summary>
+    /// #413: an entry that names a member of a source reference finds no member of this project (VER406), as with a binary
+    /// reference. The member's location is in the other compilation, so a report there threw and was lost. The second
+    /// row names a signature the member does not have, which looks for the one other overload.
+    /// </summary>
+    [Theory]
+    [InlineData(BookId)]
+    [InlineData("M:Sample.Rules.Book(System.Int32)")]
+    public async Task MemberOfASourceReference_IsVER406(string id)
+    {
+        var library = Compile(Source).Compilation.ToMetadataReference();
+        var app = Compile("public static class App { }").Compilation.AddReferences(library);
+        var lockText = ContractLockFile.Serialize([(id, "sha256:" + new string('0', 64), (string?)null)]);
+        var options = new AnalyzerOptions([new LockText(lockText)]);
+        var diags = await app.WithAnalyzers([new ContractLockAnalyzer()], options).GetAllDiagnosticsAsync();
+
+        var reported = diags.Where(d => d.Id is "VER405" or "VER406" or "VER407" or "AD0001").ToList();
+        Assert.Equal("VER406", Assert.Single(reported).Id);
+    }
+
+    private sealed class LockText(string text) : AdditionalText
+    {
+        public override string Path => "/proj/verifiable.lock.json";
+
+        public override Microsoft.CodeAnalysis.Text.SourceText GetText(System.Threading.CancellationToken cancellationToken = default) =>
+            Microsoft.CodeAnalysis.Text.SourceText.From(text);
+    }
+
     [Theory]
     [InlineData("{ not json")]
     [InlineData("""{ "version": 1 }""")]

@@ -308,18 +308,18 @@ internal static class ContractLockChecker
 
         var candidates = type.GetMembers(name)
             .OfType<IMethodSymbol>()
-            .Where(m => ContractFingerprint.SymbolId(m) is { } mid && !lockedIds.Contains(mid) && m.Locations.Any(l => l.IsInSource))
+            .Where(m => ContractFingerprint.SymbolId(m) is { } mid && !lockedIds.Contains(mid) && m.Locations.Any(l => l.IsInSource && compilation.ContainsSyntaxTree(l.SourceTree)))
             .ToList();
         return candidates.Count == 1 ? candidates[0] : null;
     }
 
-    /// <summary>The source member with documentation ID <paramref name="id"/>, or <see langword="null"/>.</summary>
+    /// <summary>The member of this compilation's source with documentation ID <paramref name="id"/>, or <see langword="null"/>.</summary>
     public static ISymbol? Resolve(Compilation compilation, string id)
     {
         try
         {
             var symbol = DocumentationCommentId.GetFirstSymbolForDeclarationId(id, compilation);
-            return symbol is not null && symbol.Locations.Any(l => l.IsInSource) ? symbol : null;
+            return symbol is not null && symbol.Locations.Any(l => l.IsInSource && compilation.ContainsSyntaxTree(l.SourceTree)) ? symbol : null;
         }
         catch (ArgumentException)
         {
