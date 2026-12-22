@@ -14,8 +14,35 @@ namespace Verifiable.Analyzers.Smt;
 // (ReadsPastTheCheck), the hand-off walk (CheckNestedNonNull) sets a goal for it.
 internal sealed partial class CfgSsaLowerer
 {
-    /// <summary>Names of terms read below a checked value, and how many parts below it at most.</summary>
+    /// <summary>How many parts below a checked value each name of a term reads (<see cref="NewTermName"/>).</summary>
     private readonly Dictionary<string, int> _partsDown = [with(StringComparer.Ordinal)];
+
+    private const string TermNamePrefix = "ssa_";
+
+    /// <summary>
+    /// A new name for a term, and the one place that makes one, so that <see cref="PartsDown"/> knows every name: a name
+    /// for <paramref name="definedBy"/> reads as deep as it does, and a name with no definition (a call's result, a loop's
+    /// head) is a value of its own, checked by whoever gave it.
+    /// </summary>
+    private string NewTermName(string suffix, string? definedBy)
+    {
+        var name = FormattableString.Invariant($"{TermNamePrefix}{++_ssaCounter}_{suffix}");
+        _partsDown[name] = definedBy is null ? 0 : PartsDown(definedBy);
+        return name;
+    }
+
+    /// <summary>
+    /// The depth of a word of a term. A name of a term that <see cref="NewTermName"/> did not make has no known depth, so
+    /// it refuses the method rather than count as checked. Any other word (a parameter, a literal) is zero parts down.
+    /// </summary>
+    private int PartsDownOfName(string name)
+    {
+        if (_partsDown.TryGetValue(name, out var recorded)) return recorded;
+
+        return name.StartsWith(TermNamePrefix, StringComparison.Ordinal)
+            ? throw new ContractLoweringException($"Verifiable does not know how deep the value '{name}' was read, so it cannot check what is handed on.")
+            : 0;
+    }
 
     private static readonly Regex SmtTokens = new(@"""[^""]*""|\|[^|]*\||[()]|[^\s()""|]+", RegexOptions.Compiled, TimeSpan.FromSeconds(30));
 
@@ -47,7 +74,7 @@ internal sealed partial class CfgSsaLowerer
     {
         if (term.Length == 0 || term[0] != '(')
         {
-            return _partsDown.TryGetValue(term, out var recorded) ? recorded : 0;
+            return PartsDownOfName(term);
         }
 
         var whole = new Application();
@@ -83,7 +110,7 @@ internal sealed partial class CfgSsaLowerer
             return;
         }
 
-        around.Add(PartsDown(token));
+        around.Add(PartsDownOfName(token));
     }
 
     private int PartsDownOf(string? head, int operands)
@@ -102,13 +129,6 @@ internal sealed partial class CfgSsaLowerer
         var builds = head.StartsWith("mk-Dt_", StringComparison.Ordinal) || head.StartsWith("opt-some-", StringComparison.Ordinal) ||
                      string.Equals(head, "lambda", StringComparison.Ordinal);
         return builds ? Math.Max(0, operands - 1) : operands;
-    }
-
-    /// <summary>Records that <paramref name="name"/> names <paramref name="term"/>.</summary>
-    private void CopyPartsDown(string term, string name)
-    {
-        var down = PartsDown(term);
-        if (down > 0) _partsDown[name] = down;
     }
 
     /// <summary>

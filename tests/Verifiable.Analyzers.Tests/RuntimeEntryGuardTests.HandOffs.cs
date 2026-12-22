@@ -119,6 +119,9 @@ public partial class RuntimeEntryGuardTests
                     return x.Item{{ItemPath(depth - 2)}}.Size;
                 }
                 """,
+            "cast" => $$"""
+                public static int Read((ImmutableList<{{Nested("Square", depth - 2)}}>, int) r) { {{Any}} var x = (ImmutableList<{{Nested("Square", depth - 2)}}>)r.Item1; return x.Count; }
+                """,
             "return" => $$"""public static {{part}} Read({{incoming}} r) => r.Item1;""",
             "constructor" => $$"""
                 [Verifiable] public sealed record Holder({{part}} Item);
@@ -177,6 +180,7 @@ public partial class RuntimeEntryGuardTests
     [InlineData("array argument")]
     [InlineData("queried")]
     [InlineData("struct in a loop")]
+    [InlineData("cast")]
     public async Task APartPastTheCheck_HandedOn_IsRefused(string kind)
     {
         var errors = await Build(Query(HandOff(Members(kind, 9)))).ConfigureAwait(true);
@@ -204,6 +208,7 @@ public partial class RuntimeEntryGuardTests
     [InlineData("array argument")]
     [InlineData("queried")]
     [InlineData("struct in a loop")]
+    [InlineData("cast")]
     public async Task APartAtTheLastCheckedDepth_HandedOn_IsProved(string kind)
     {
         var errors = await Build(Query(HandOff(Members(kind, 8)))).ConfigureAwait(true);
@@ -365,6 +370,72 @@ public partial class RuntimeEntryGuardTests
             {{Leaf(8, leaf, read)}}
             """)).ConfigureAwait(true);
         Assert.True(errors.Length > 0 && errors.All(e => string.Equals(e.Id, "VER102", StringComparison.Ordinal)), "PROVED: " + Shown(errors));
+    }
+
+    /// <summary>
+    /// A loop's head assumes a bare array it carries is not default, though the array has no parts: the value is checked on
+    /// entry and after each pass.
+    /// </summary>
+    [Theory]
+    [InlineData("var x = r{P};", "x = y;", 9, false)]
+    [InlineData("var x = y;", "x = r{P};", 9, false)]
+    [InlineData("var x = r{P};", "x = y;", 8, true)]
+    [InlineData("var x = y;", "x = r{P};", 8, true)]
+    public async Task ABareArrayPastTheCheck_CarriedRoundALoop_IsRefused(string entry, string pass, int depth, bool proved)
+    {
+        var path = ItemPath(depth);
+        var source = HandOff($$"""
+            public static int Read({{Nested("ImmutableArray<int>", depth)}} r, ImmutableArray<int> y)
+            {
+                {{Any}}
+                {{entry.Replace("{P}", path, StringComparison.Ordinal)}}
+                var i = 0;
+                while (i < 1) { Spec.Decreases(1 - i, "Down."); Spec.LoopInvariant(i >= 0 && i <= 1, "In range."); {{pass.Replace("{P}", path, StringComparison.Ordinal)}} i = i + 1; }
+                return x.Length;
+            }
+            """);
+        var errors = await BuildNonDefault(source).ConfigureAwait(true);
+        Assert.True(proved ? errors.Length == 0 : errors.Length > 0 && errors.All(e => string.Equals(e.Id, "VER102", StringComparison.Ordinal)), Shown(errors));
+    }
+
+    /// <summary>A receiver path long enough to be given a name of its own keeps the depth it was read at.</summary>
+    [Theory]
+    [InlineData(3, true)]
+    [InlineData(4, false)]
+    public async Task ALongReceiverPath_KeepsItsDepth(int itemDepth, bool proved)
+    {
+        // The leaf is 4 + 1 + itemDepth parts below the parameter: r's four tuples, Item, then itemDepth tuples.
+        var errors = await Build(HandOff($$"""
+            [Verifiable] public readonly record struct Holder({{Nested("Square", itemDepth)}} Item)
+            {
+                public int Size() { {{Any}} return Item{{ItemPath(itemDepth)}}.Size; }
+            }
+            public static int Read({{Nested("Holder", 4)}} r) { {{Any}} return r{{ItemPath(4)}}.Size(); }
+            """)).ConfigureAwait(true);
+        Assert.True(proved ? errors.Length == 0 : Refused(errors), Shown(errors));
+    }
+
+    /// <summary>A <c>Nullable&lt;T&gt;</c> made of a part holds it one level up, so its items are as deep as the part's.</summary>
+    [Fact]
+    public async Task APartWrappedInANullable_KeepsItsDepth()
+    {
+        var array = "ImmutableArray<" + Nested("Square", 6) + ">";
+        var errors = await Build(HandOff($$"""
+            public static int Read(({{array}}, int) r) { {{Any}} {{array}}? x = r.Item1; return Take(x); }
+            public static int Take({{array}}? x) { {{Any}} return 0; }
+            """)).ConfigureAwait(true);
+        Assert.True(errors.Length == 0, Shown(errors));
+    }
+
+    /// <summary>A part further than the reader walks is not asked for, however deep the value it is in was read.</summary>
+    [Fact]
+    public async Task APartPastWhatTheReaderAssumes_IsNotAskedFor()
+    {
+        var errors = await Build(HandOff($$"""
+            public static int Read({{Nested("Dto", 9)}} r) { {{Any}} if (r{{ItemPath(9)}} == null) return 0; return Take(r.Item1); }
+            public static int Take({{Nested("Dto", 8)}} v) { {{Any}} return 0; }
+            """).Replace("[Verifiable]\npublic static partial class Target", "public sealed record Dto(Square S);\n[Verifiable]\npublic static partial class Target", StringComparison.Ordinal)).ConfigureAwait(true);
+        Assert.True(errors.Length == 0, Shown(errors));
     }
 
     /// <summary>A closed enum and a bare array past the check are refused where they are handed on, as a reference is.</summary>

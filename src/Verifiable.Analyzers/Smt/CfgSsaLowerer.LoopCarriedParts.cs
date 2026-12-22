@@ -39,7 +39,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         // The head assumes the parts of its value from the top (#409), type arguments or not.
-        if (PartsAskMore(null, headType, 0) || CageEntryContract.DeepestReferenceFact(headType, EntrySettings, CageEntryContract.MaxDepth) > 0)
+        if (PartsAskMore(null, headType, 0) || CageEntryContract.DeepestReferenceFact(headType, EntrySettings, CageEntryContract.MaxDepth) >= 0)
         {
             partsChecked.Add((sym, headType));
         }

@@ -4561,7 +4561,7 @@ internal sealed partial class CfgSsaLowerer
             return value;
 
         var sort = _types.GetSort(value.Type);
-        var name = $"ssa_{++_ssaCounter}_{SmtTypeSystem.SymbolPart(prefix)}";
+        var name = NewTermName(SmtTypeSystem.SymbolPart(prefix), value.Term);
         _defines.Add($"(define-fun {name} () {sort} {value.Term})");
         PropagateBitVecOrigin(value.Term, name);
         if (sort == "Real")
@@ -4572,7 +4572,6 @@ internal sealed partial class CfgSsaLowerer
             PropagateDecimalFieldShapes(value.Term, value.Type, name);
         if (_knownNonNullTerms.Contains(value.Term)) _knownNonNullTerms.Add(name);
         CopyTrust(value.Term, name);
-        CopyPartsDown(value.Term, name);
         if (_knownConcreteSequences.TryGetValue(value.Term, out var items)) _knownConcreteSequences[name] = items;
         return new SmtTypedTerm(name, value.Type);
     }
@@ -4589,7 +4588,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         var sort = _types.GetSort(value.Type);
-        var name = $"ssa_{++_ssaCounter}_{SmtTypeSystem.SymbolPart(prefix)}";
+        var name = NewTermName(SmtTypeSystem.SymbolPart(prefix), isFreshFreeSymbol ? null : value.Term);
         _decls.Add($"(declare-const {name} {sort})");
         if (!isFreshFreeSymbol)
         {
@@ -4604,7 +4603,6 @@ internal sealed partial class CfgSsaLowerer
             if (_knownNonNullTerms.Contains(value.Term) || IsBuiltCollection(value)) _knownNonNullTerms.Add(name);
             // A name for a collection whose elements keep their rules names the same collection.
             CopyTrust(value.Term, name);
-            CopyPartsDown(value.Term, name);
         }
         return new SmtTypedTerm(name, value.Type);
     }
@@ -4622,7 +4620,7 @@ internal sealed partial class CfgSsaLowerer
             throw new ContractLoweringException("Building an immutable list, dictionary or set inside a quantified LINQ predicate is not supported.");
         }
 
-        var name = $"ssa_{++_ssaCounter}_cid";
+        var name = NewTermName("cid", definedBy: null);
         _decls.Add($"(declare-const {name} Int)");
         return name;
     }

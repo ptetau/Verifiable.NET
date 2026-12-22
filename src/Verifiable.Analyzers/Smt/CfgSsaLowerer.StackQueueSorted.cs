@@ -125,7 +125,7 @@ internal sealed partial class CfgSsaLowerer
 
         var eSort = _types.GetSort(elemType);
         var has = $"(set_has_{setId} {set.Term})";
-        var m = $"ssa_{++_ssaCounter}_{(max ? "max" : "min")}";
+        var m = NewTermName(max ? "max" : "min", definedBy: null);
         var x = $"__ver_ext_{++_quantifierCounter}";
         _decls.Add($"(declare-const {m} {eSort})");
         var none = $"(= {has} ((as const (Array {eSort} Bool)) false))";

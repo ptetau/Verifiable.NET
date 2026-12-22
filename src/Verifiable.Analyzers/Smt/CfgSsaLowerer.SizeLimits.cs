@@ -225,7 +225,7 @@ internal sealed partial class CfgSsaLowerer
                 $"The string concatenation '{syntax}' formats a '{formattedType.ToDisplayString()}' with a ToString() that is not .NET's, which is not followed here.");
         }
         var textLength = textOperand.Type.SpecialType == SpecialType.System_String ? $"(str.len {TextOrEmptyIfNull(textOperand.Term)})" : "0";
-        var formattedLength = FormattableString.Invariant($"ssa_{++_ssaCounter}_fmtlen");
+        var formattedLength = NewTermName("fmtlen", definedBy: null);
         _decls.Add($"(declare-const {formattedLength} Int)");
         var bound = MaxFormattedLength(formattedOp).ToString(System.Globalization.CultureInfo.InvariantCulture);
         AssumeDomain($"(and (<= 0 {formattedLength}) (<= {formattedLength} {bound}))", PremiseKind.StringAxiom, "the text of a formatted operand is a string", loc);
