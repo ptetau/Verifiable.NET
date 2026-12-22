@@ -282,11 +282,11 @@ public class ConstrainedStructTrustTests
     {
         var diags = setup switch
         {
-            "metadata" => await Analyze(InitializerApp, AnalyzerTestHarness.CompileLibraryReference(library, "QLib")),
-            "source" => await Analyze(InitializerApp, AnalyzerTestHarness.CompileLibrarySourceReference(library, "QLib")),
+            "metadata" => await Analyze(InitializerApp, AnalyzerTestHarness.CompileLibraryReference(library, "QLib")).ConfigureAwait(false),
+            "source" => await Analyze(InitializerApp, AnalyzerTestHarness.CompileLibrarySourceReference(library, "QLib")).ConfigureAwait(false),
             _ => await AnalyzerTestHarness.AnalyzeAsync(library + "\n" + InitializerApp.Replace("using T;\n", "", StringComparison.Ordinal).Replace("namespace L;", "", StringComparison.Ordinal)
                     .Replace("using Verifiable.Contracts;\n", "", StringComparison.Ordinal),
-                new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer()),
+                new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer()).ConfigureAwait(false),
         };
         Assert.DoesNotContain(diags, d => d.Id is "AD0001" or "VER104");
         foreach (var method in new[] { "P.Make", "P.Make3" })

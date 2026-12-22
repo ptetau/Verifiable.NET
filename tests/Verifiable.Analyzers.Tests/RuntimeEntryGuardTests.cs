@@ -384,7 +384,7 @@ public partial class RuntimeEntryGuardTests
             }
             """;
         var diagnostics = await Analyze(source, Symbol);
-        Assert.Contains(diagnostics, d => d.Id == "VER009" && d.GetMessage(CultureInfo.InvariantCulture).Contains("primary constructor of `Holder`", StringComparison.Ordinal));
+        Assert.Contains(diagnostics, d => string.Equals(d.Id, "VER009", StringComparison.Ordinal) && d.GetMessage(CultureInfo.InvariantCulture).Contains("primary constructor of `Holder`", StringComparison.Ordinal));
     }
 
     [Fact]

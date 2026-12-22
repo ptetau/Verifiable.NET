@@ -286,7 +286,7 @@ internal static class VerifiableSymbolHelpers
     /// that location throws, which loses the diagnostic (#413).
     /// </summary>
     internal static Location? DeclarationIn(ISymbol symbol, Compilation compilation) =>
-        symbol.Locations.FirstOrDefault(l => l.IsInSource && compilation.ContainsSyntaxTree(l.SourceTree!));
+        symbol.Locations.FirstOrDefault(l => l.IsInSource && compilation.ContainsSyntaxTree(l.SourceTree));
 
     /// <summary>Whether <paramref name="symbol"/> resolves to <c>[VerifiableCandidate]</c> scope: not proved, warnings only. Only for diagnostics that candidate code is spared; never for trusting anything.</summary>
     public static bool IsCandidate(ISymbol symbol) => GetScope(symbol) == VerificationScope.Candidate;
