@@ -263,9 +263,9 @@ public class InterfaceStaticInitializationTests
 
     /// <summary>An initializer that only computes values is proved where the interface is used, as a class's is (#350).</summary>
     [Theory]
-    [InlineData(1, false)]
-    [InlineData(5, true)]
-    public async Task OneAssembly_ComputingInitializer_IsProvedWhereItIsRelied(int start, bool refused)
+    [InlineData("1", false)]
+    [InlineData("5", true)]
+    public async Task OneAssembly_ComputingInitializer_IsProvedWhereItIsRelied(string start, bool refused)
     {
         var diags = await Analyze($$"""
             using Verifiable.Contracts;
