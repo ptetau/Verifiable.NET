@@ -37,9 +37,38 @@ env:
 # host (see the job). It is not part of verify-windows, so it does not block a merge.
 #
 # The same translation-validation tests run at ten times the program count every night in tv-nightly.yml.
+#
+# A push to main skips the test, verify and pack jobs when the merged pull request already passed every check on the
+# same git tree (the same-tree job; scripts/ci/same_tree.py). The run summary then names the tree and the pull request,
+# and keep-caches keeps the caches that pull requests read. Any doubt runs everything.
 
 jobs:
+  # Only a push to main asks. Everywhere else (pull requests, release.yml, by hand) this job is skipped and the jobs
+  # below run; they also run if it fails, because skip is then not 'true'.
+  same-tree:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # release.yml calls this workflow and must grant the same three.
+    permissions:
+      contents: read
+      checks: read
+      pull-requests: read
+    outputs:
+      skip: ${{ steps.decide.outputs.skip }}
+      pr: ${{ steps.decide.outputs.pr }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Did this tree already pass on its pull request?
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: python3 scripts/ci/same_tree.py
+
   test-linux:
+    needs: same-tree
+    if: ${{ !cancelled() && needs.same-tree.outputs.skip != 'true' }}
     name: linux (${{ matrix.shard }})
     runs-on: ubuntu-latest
     container:
@@ -136,6 +165,8 @@ jobs:
           if-no-files-found: warn
 
   test-windows:
+    needs: same-tree
+    if: ${{ !cancelled() && needs.same-tree.outputs.skip != 'true' }}
     name: windows (${{ matrix.shard }})
     runs-on: windows-latest
     timeout-minutes: 40
@@ -218,6 +249,8 @@ jobs:
   # that the other Windows jobs install works from a 32-bit host. The build is the 64-bit one of the other Windows jobs; only
   # the test host differs. Not part of verify-windows (non-blocking) until it has run reliably on the hosted runners.
   test-windows-x86:
+    needs: same-tree
+    if: ${{ !cancelled() && needs.same-tree.outputs.skip != 'true' }}
     name: windows (x86 native integers)
     runs-on: windows-latest
     timeout-minutes: 40
@@ -292,6 +325,8 @@ jobs:
           -- RunConfiguration.TargetPlatform=x86
 
   test-macos:
+    needs: same-tree
+    if: ${{ !cancelled() && needs.same-tree.outputs.skip != 'true' }}
     name: macos (${{ matrix.shard }})
     runs-on: macos-latest
     timeout-minutes: 40
@@ -366,24 +401,24 @@ jobs:
 
   # One check per platform under the old job names, so required status checks keep working.
   verify-linux:
-    needs: test-linux
-    if: always()
+    needs: [same-tree, test-linux]
+    if: ${{ always() && needs.same-tree.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - name: Every Linux shard passed
         run: test "${{ needs.test-linux.result }}" = "success"
 
   verify-windows:
-    needs: test-windows
-    if: always()
+    needs: [same-tree, test-windows]
+    if: ${{ always() && needs.same-tree.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - name: Every Windows shard passed
         run: test "${{ needs.test-windows.result }}" = "success"
 
   verify-macos:
-    needs: test-macos
-    if: always()
+    needs: [same-tree, test-macos]
+    if: ${{ always() && needs.same-tree.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - name: Every macOS shard passed
@@ -391,6 +426,8 @@ jobs:
 
   # Packing does not depend on the test results, so it runs alongside the tests instead of after them.
   pack:
+    needs: same-tree
+    if: ${{ !cancelled() && needs.same-tree.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
     container:
       image: mcr.microsoft.com/dotnet/sdk:11.0
@@ -406,6 +443,14 @@ jobs:
           path: ~/.nuget/packages
           key: nuget-linux-${{ hashFiles('**/*.csproj', '**/*.props', '**/*.targets') }}
           restore-keys: nuget-linux-
+
+      # The script that lets a push to main skip these jobs. Here, in a required check, so that a head on which these
+      # tests fail is never skipped.
+      - name: Test the CI scripts
+        if: github.event_name == 'pull_request'
+        run: |
+          command -v python3 >/dev/null 2>&1 || (apt-get update && apt-get install -y --no-install-recommends python3)
+          python3 -m unittest discover -s scripts/ci -v
 
       - name: Stage Z3 Binaries for Verifiable.Z3
         run: |
@@ -478,3 +523,81 @@ jobs:
           name: nuget-packages
           path: artifacts/nupkg/*.nupkg
           if-no-files-found: error
+
+  # Pull requests read the caches that main saved, and the jobs that save them were skipped. This looks each one up and,
+  # only when it is missing (a change of packages or of the Z3 script, or eviction), fills it; actions/cache saves it at
+  # the end of the job. Paths and keys are those of the test jobs. Linux runs in the same container as they do: a cache
+  # saved outside it is not the one they restore.
+  keep-caches:
+    name: caches (${{ matrix.os }})
+    needs: same-tree
+    if: needs.same-tree.outputs.skip == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: linux
+            runner: ubuntu-latest
+            container: mcr.microsoft.com/dotnet/sdk:11.0
+            script: sh
+          - os: windows
+            runner: windows-latest
+            script: ps1
+          - os: macos
+            runner: macos-latest
+            script: sh
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container }}
+    timeout-minutes: 20
+    steps:
+      - name: Why the tests were skipped
+        env:
+          PR_URL: ${{ github.server_url }}/${{ github.repository }}/pull/${{ needs.same-tree.outputs.pr }}
+        shell: bash
+        run: echo "This tree already passed every check on $PR_URL"
+
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Look up the NuGet cache
+        id: nuget
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ matrix.os }}-${{ hashFiles('**/*.csproj', '**/*.props', '**/*.targets') }}
+          lookup-only: true
+
+      - name: Look up the Z3 cache
+        id: z3
+        uses: actions/cache@v4
+        with:
+          path: ~/.verifiable/z3
+          key: z3-${{ matrix.os }}-${{ hashFiles(format('scripts/install-z3.{0}', matrix.script)) }}
+          lookup-only: true
+
+      - name: Setup .NET 8, 9, 10 & 11
+        if: steps.nuget.outputs.cache-hit != 'true' && matrix.os != 'linux'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            9.0.x
+            10.0.x
+            11.0.x
+
+      - name: Restore
+        if: steps.nuget.outputs.cache-hit != 'true'
+        run: dotnet restore Verifiable.NET.sln
+
+      - name: Install Z3 (Linux, macOS)
+        if: steps.z3.outputs.cache-hit != 'true' && matrix.os != 'windows'
+        shell: bash
+        run: |
+          command -v unzip >/dev/null 2>&1 || (apt-get update && apt-get install -y --no-install-recommends unzip)
+          bash scripts/install-z3.sh
+
+      - name: Install Z3 (Windows)
+        if: steps.z3.outputs.cache-hit != 'true' && matrix.os == 'windows'
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File scripts/install-z3.ps1
