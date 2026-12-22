@@ -238,7 +238,8 @@ internal static class CageEntryContract
     /// </summary>
     internal static List<EntryFact> ParameterFacts(IParameterSymbol parameter, CageEntrySettings settings)
     {
-        var walker = new FactWalker(settings);
+        // Generic code takes what a type parameter holds as checked, and it cannot check it: the call does (ReachOf).
+        var walker = new FactWalker(settings, ReachOf(parameter.OriginalDefinition.Type, settings));
         if (parameter.RefKind == RefKind.Out)
         {
             return walker.Collected;
@@ -259,7 +260,7 @@ internal static class CageEntryContract
     /// </summary>
     internal static List<EntryFact> ReceiverFacts(ITypeSymbol receiverType, CageEntrySettings settings)
     {
-        var walker = new FactWalker(settings);
+        var walker = new FactWalker(settings, ReachOf(receiverType.OriginalDefinition, settings));
         if (!IsEnforcedByConstruction(receiverType, settings))
         {
             walker.Shape(receiverType, Describe(receiverType, settings), "this", aboutAPart: false);
@@ -406,6 +407,36 @@ internal static class CageEntryContract
 
         if (added) inside.Remove(part.Type);
         return below;
+    }
+
+    /// <summary>
+    /// How deep a reader assumes facts of the parts of a value handed to a place declared as <paramref name="declared"/>.
+    /// Generic code is proved without looking inside its type parameters, and what it gets back from a type parameter is
+    /// taken as checked, so where the declared type holds one, the parts are checked <see cref="MaxDepth"/> below it,
+    /// not below the value (#409): every hand-off to generic code keeps that, so generic code need prove nothing of a
+    /// type parameter's parts. Otherwise <see cref="MaxDepth"/>.
+    /// </summary>
+    internal static int ReachOf(ITypeSymbol? declared, CageEntrySettings settings)
+    {
+        var below = declared is null ? -1 : TypeParameterDepth(declared, settings, [with(SymbolEqualityComparer.Default)], 0);
+        return below < 0 ? MaxDepth : below + MaxDepth;
+    }
+
+    /// <summary>How deep in a value of <paramref name="type"/> a reader meets a value of a type parameter, or -1.</summary>
+    private static int TypeParameterDepth(ITypeSymbol type, CageEntrySettings settings, HashSet<ITypeSymbol> inside, int depth)
+    {
+        if (type is ITypeParameterSymbol) return 0;
+        if (depth > MaxDepth || !inside.Add(type)) return -1;
+
+        var deepest = -1;
+        foreach (var part in Describe(type, settings).Parts)
+        {
+            var below = TypeParameterDepth(part.Type, settings, inside, depth + 1);
+            if (below >= 0) deepest = Math.Max(deepest, below + 1);
+        }
+
+        inside.Remove(type);
+        return deepest;
     }
 
     /// <summary>The stored instance fields of <paramref name="type"/> and its base types (auto-properties' backing fields too).</summary>
@@ -616,7 +647,7 @@ internal static class CageEntryContract
     };
 
     /// <summary>Walks a value's type the way the prover's entry assumptions do (<see cref="Describe"/>), collecting the facts they make.</summary>
-    private sealed class FactWalker(CageEntrySettings settings)
+    private sealed class FactWalker(CageEntrySettings settings, int reach)
     {
         private readonly HashSet<ITypeSymbol> _visiting = [with(SymbolEqualityComparer.IncludeNullability)];
         private readonly HashSet<string> _seen = [with(StringComparer.Ordinal)];
@@ -635,7 +666,7 @@ internal static class CageEntryContract
         /// <summary>The facts of a value of <paramref name="type"/> (declared as <paramref name="declared"/>), named <paramref name="path"/> (<c>order.Lines[i]</c>).</summary>
         public void Value(ITypeSymbol type, ITypeSymbol declared, string path, bool aboutAPart, bool allowsNull)
         {
-            if (_depth > MaxDepth || !_visiting.Add(type))
+            if (_depth > reach || !_visiting.Add(type))
             {
                 return;
             }

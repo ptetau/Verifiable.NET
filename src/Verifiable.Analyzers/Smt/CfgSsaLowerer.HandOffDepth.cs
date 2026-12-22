@@ -163,20 +163,20 @@ internal sealed partial class CfgSsaLowerer
     }
 
     /// <summary>
-    /// Whether a reader of a value of <paramref name="type"/>, the part <paramref name="at"/> parts inside a value handed
-    /// on that was read <paramref name="partsDown"/> below a checked one, assumes a fact past what was checked.
+    /// Whether a reader of a value of <paramref name="type"/>, the part <paramref name="at"/> parts inside the value of
+    /// <paramref name="walk"/>, assumes a fact past what was checked.
     /// </summary>
-    private bool ReadsPastTheCheck(int partsDown, ITypeSymbol type, int at)
+    private bool ReadsPastTheCheck(NestedNonNullWalk walk, ITypeSymbol type, int at)
     {
-        if (partsDown == 0) return false;
+        if (walk.PartsDown + walk.Reach <= CageEntryContract.MaxDepth) return false;
 
-        var deepest = CageEntryContract.DeepestReferenceFact(type, EntrySettings, CageEntryContract.MaxDepth - at);
-        return deepest >= 0 && partsDown + at + deepest > CageEntryContract.MaxDepth;
+        var deepest = CageEntryContract.DeepestReferenceFact(type, EntrySettings, walk.Reach - at);
+        return deepest >= 0 && walk.PartsDown + at + deepest > CageEntryContract.MaxDepth;
     }
 
     /// <summary>Whether the part <paramref name="at"/> parts inside the value of <paramref name="walk"/> is one the reader assumes and nothing checked.</summary>
     private static bool IsPastTheCheck(NestedNonNullWalk walk, int at) =>
-        at <= CageEntryContract.MaxDepth && walk.PartsDown + at > CageEntryContract.MaxDepth;
+        at <= walk.Reach && walk.PartsDown + at > CageEntryContract.MaxDepth;
 
     /// <summary>The goal for a part that its type says is not null and that nothing checked.</summary>
     private static NonNullTarget UncheckedTarget(NonNullTarget outer, string part) =>
@@ -209,6 +209,9 @@ internal sealed partial class CfgSsaLowerer
             type,
             $"the receiver of '{method.ContainingType?.Name}.{method.Name}'",
             $"The receiver of '{method.ContainingType?.Name}.{method.Name}' must have its parts non-null",
-            $"'{method.Name}' is proved as if the parts of 'this' that '{Shown(type)}' says are not null are not null."), depth: 0);
+            $"'{method.Name}' is proved as if the parts of 'this' that '{Shown(type)}' says are not null are not null.")
+        {
+            Declared = method.OriginalDefinition.ContainingType,
+        }, depth: 0);
     }
 }

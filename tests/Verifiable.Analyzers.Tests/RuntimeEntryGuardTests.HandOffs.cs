@@ -517,6 +517,154 @@ public partial class RuntimeEntryGuardTests
         Assert.Throws<NullReferenceException>(() => run());
     }
 
+    /// <summary>
+    /// Generic code is proved without looking inside its type parameters, so what reaches a parameter declared with one
+    /// is checked as far below the type parameter as a reader of it assumes. The leaf is <paramref name="depth"/> parts
+    /// below the parameter of <c>Read</c>, and one tuple less below the type argument.
+    /// </summary>
+    private static (string Members, string Passed) Generic(string kind, int depth)
+    {
+        var inner = Nested("Square", depth - 1);
+        var innerNull = Nested("Square?", depth - 1);
+        var read = $$"""public static int Take({{inner}} v) { {{Any}} return v{{ItemPath(depth - 1)}}.Size; }""";
+        static string Read(string parameter, string body) => $$"""public static int Read({{parameter}} t) { {{Any}} {{body}} }""";
+        const string get = "public static T Get<T>((T, int) p) => p.Item1;";
+        var tuple = $"(default({innerNull}), 0)!";
+        var (members, passed) = kind switch
+        {
+            "result" => (get + Read($"({inner}, int)", "return Take(Get(t));"), tuple),
+            "generic calling generic" => (get + "public static T Twice<T>((T, int) p) => Get(p);" + Read($"({inner}, int)", "return Take(Twice(t));"), tuple),
+            "generic type" => ("[Verifiable] public static class G<T> { public static T Get((T, int) p) => p.Item1; }" + Read($"({inner}, int)", $"return Take(G<{inner}>.Get(t));"), tuple),
+            "generic box" => ("[Verifiable] public sealed record Box<T>(T Value); public static Box<T> Wrap<T>((T, int) p) => new Box<T>(p.Item1);" + Read($"({inner}, int)", "var b = Wrap(t); return b != null ? Take(b.Value) : 0;"), tuple),
+            "recursive holder" => ("[Verifiable] public sealed record Node<T>(T Value, Node<T>? Next); public static Node<T> Wrap<T>((T, int) p) => new Node<T>(p.Item1, null);" + Read($"({inner}, int)", "var b = Wrap(t); return b != null ? Take(b.Value) : 0;"), tuple),
+            "extension" => ("public static T First<T>(this (T, int) p) => p.Item1;" + Read($"({inner}, int)", "return Take(t.First());"), tuple),
+            "collection item" => ("public static T Head<T>(ImmutableArray<T> a) { Spec.Requires(!a.IsDefault && a.Length > 0); return a[0]; }" +
+                Read($"ImmutableArray<{inner}>", "return !t.IsDefault && t.Length > 0 ? Take(Head(t)) : 0;"), $"ImmutableArray.Create(default({innerNull}))!"),
+            "nullable" => ("public static T Value<T>(T? p) where T : struct { Spec.Requires(p.HasValue); return p.Value; }" +
+                Read($"{inner}?", "return t.HasValue ? Take(Value(t)) : 0;"), $"({innerNull}?)default({innerNull})!"),
+            "result payload" => ("public static T Value<T>(Result<T, int> p) { Spec.Requires(p.IsSuccess); return p.Value; }" +
+                Read($"Result<{inner}, int>", "return t.IsSuccess ? Take(Value(t)) : 0;"), $"Result<{innerNull}, int>.Ok(default)!"),
+            "generic receiver" => ($$"""
+                [Verifiable] public readonly record struct Holder<T>((T, int) Pair) { public T Get() => Pair.Item1; }
+                """ + $$"""public static int Read(Holder<{{Nested("Square", depth - 2)}}> t) { {{Any}} return Take(t.Get()); }""" +
+                $$"""public static int Take({{Nested("Square", depth - 2)}} v) { {{Any}} return v{{ItemPath(depth - 2)}}.Size; }""",
+                $"default(Target.Holder<{Nested("Square?", depth - 2)}>)!"),
+            "generic store" => ("""
+                [Verifiable] public sealed record Box<T> { public (T, int) Pair { get; init; } }
+                public static T First<T>(Box<T> b) => b.Pair.Item1;
+                """ + $$"""public static int Read(({{inner}}, int) t, Box<{{inner}}> b) { {{Any}} return Take(First(b with { Pair = t })); }""",
+                $"{tuple}, new Target.Box<{innerNull}>()!"),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown kind."),
+        };
+        return (kind is "generic receiver" ? members : members + "\n" + read, passed);
+    }
+
+    public static TheoryData<string> GenericForms() =>
+        ["result", "generic calling generic", "generic type", "generic box", "recursive holder", "extension", "collection item", "nullable", "result payload", "generic receiver", "generic store"];
+
+    [Theory]
+    [MemberData(nameof(GenericForms))]
+    public async Task APartBelowATypeParameter_PastTheCheck_IsNotProved_AndItThrows(string kind)
+    {
+        var (members, passed) = Generic(kind, 9);
+        var source = HandOff(members, $$"""
+            public static class Probe
+            {
+                public static int Run() => Target.Read({{passed}});
+            }
+            """);
+        var errors = await Build(source).ConfigureAwait(true);
+        Assert.True(errors.Any(e => e.Id is "VER102" or "VER101"), "PROVED: " + Shown(errors));
+
+        var run = Load(Emit(Compile(source)));
+        Assert.Throws<NullReferenceException>(() => run());
+    }
+
+    [Theory]
+    [MemberData(nameof(GenericForms))]
+    public async Task APartBelowATypeParameter_AtTheLastCheckedDepth_IsProved(string kind)
+    {
+        var errors = await Build(HandOff(Generic(kind, 8).Members)).ConfigureAwait(true);
+        Assert.True(errors.Length == 0, Shown(errors));
+    }
+
+    /// <summary>
+    /// Code that is not proved calls generic code too, and passes on the checked type it built to a proved reader, which
+    /// takes what that type holds as checked: the boundary check of the generic call reaches below the type parameter.
+    /// </summary>
+    [Theory]
+    [InlineData(9)]
+    [InlineData(8)]
+    public async Task AGenericBoxBuiltForUnprovedCode_IsCheckedBelowItsTypeParameter(int depth)
+    {
+        var inner = Nested("Square", depth - 1);
+        var source = HandOff($$"""
+            [Verifiable] public sealed record Box<T>(T Value);
+            public static Box<T> Wrap<T>((T, int) p) => new Box<T>(p.Item1);
+            public static int Read(Box<{{inner}}> b) { {{Any}} return b != null ? Take(b.Value) : 0; }
+            public static int Take({{inner}} v) { {{Any}} return v{{ItemPath(depth - 1)}}.Size; }
+            """, $$"""
+            public static class Probe
+            {
+                public static int Run() => Target.Read(Target.Wrap<{{inner}}>((default({{Nested("Square?", depth - 1)}}), 0)!));
+            }
+            """);
+        var errors = await Build(source).ConfigureAwait(true);
+        Assert.True(errors.Any(e => string.Equals(e.Id, "VER008", StringComparison.Ordinal)), "NOT REPORTED: " + Shown(errors));
+
+        var run = Load(Emit(Compile(source)));
+        Assert.Throws<NullReferenceException>(() => run());
+    }
+
+    /// <summary>Where there is nothing to lose below the type parameter, or checked code already holds it, the verdict stays.</summary>
+    [Theory]
+    [InlineData("int")]
+    [InlineData("string")]
+    [InlineData("deep primitives")]
+    [InlineData("chain of records")]
+    [InlineData("ordinary helper")]
+    public async Task AGenericCallWithNothingPastTheCheck_KeepsItsVerdict(string kind)
+    {
+        var boxes = "Square";
+        for (var i = 0; i < 10; i++) boxes = "Box<" + boxes + ">";
+        var argument = kind switch
+        {
+            "int" => "int",
+            "string" => "string",
+            "deep primitives" => Nested("int", 12),
+            "chain of records" => boxes,
+            _ => "Square",
+        };
+        var members = string.Equals(kind, "ordinary helper", StringComparison.Ordinal)
+            ? "public static T Pick<T>(T a, T b, bool first) => first ? a : b; public static int Read(Square a, Square b) { Spec.Ensures<int>(x => x >= int.MinValue, \"Any.\"); return Pick(a, b, true).Size; }"
+            : $"public static T Get<T>((T, int) p) => p.Item1; public static {argument} Read(({argument}, int) t) => Get(t);";
+        var errors = await Build(HandOff(members).Replace("[Verifiable]\npublic static partial class Target", "[Verifiable] public sealed record Box<T>(T Value);\n[Verifiable]\npublic static partial class Target", StringComparison.Ordinal)).ConfigureAwait(true);
+        Assert.True(errors.Length == 0, Shown(errors));
+    }
+
+    /// <summary>A value built here is what it was built from below a type parameter too, so its goals are proved.</summary>
+    [Fact]
+    public async Task ADeepValueBuiltHere_HandedToGenericCode_IsProved()
+    {
+        var value = "new Square(1)";
+        for (var i = 0; i < 8; i++) value = $"({value}, 0)";
+        var errors = await Build(HandOff($$"""
+            public static T Get<T>((T, int) p) => p.Item1;
+            public static int Read(Square s) { {{Any}} var x = Get(({{value}}, 0)); return 0; }
+            """)).ConfigureAwait(true);
+        Assert.True(errors.Length == 0, Shown(errors));
+    }
+
+    /// <summary>A .NET parameter declared with a type parameter is asked like any other: nothing changes within eight parts.</summary>
+    [Fact]
+    public async Task ADotNetCallWithinTheCheck_KeepsItsVerdict()
+    {
+        var errors = await Build(Query(HandOff($$"""
+            public static int Read(ImmutableArray<{{Nested("Square", 7)}}> a) { {{Any}} return a.IsDefault ? 0 : a.Count(); }
+            """))).ConfigureAwait(true);
+        Assert.True(errors.Length == 0, Shown(errors));
+    }
+
     /// <summary>A closed enum and a bare array past the check are refused where they are handed on, as a reference is.</summary>
     [Theory]
     [InlineData("Color", "(int)v", 8, true)]
