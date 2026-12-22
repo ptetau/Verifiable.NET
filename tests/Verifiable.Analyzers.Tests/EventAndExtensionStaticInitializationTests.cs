@@ -301,6 +301,34 @@ public class EventAndExtensionStaticInitializationTests
         AssertAccepted(await Analyze(app, Reference(setup, CleanLibrary)));
     }
 
+    /// <summary>
+    /// #413: the code of a type of a source-referenced compilation is not this compilation's to read. The gatekeeper threw
+    /// there (AD0001) and lost the rest of the block; the code counts as unchecked, and the findings after it are reported.
+    /// </summary>
+    [Fact]
+    public async Task SourceReference_AReadRunningAnInitializer_IsReportedWithTheRestOfItsBlock()
+    {
+        var diags = await Analyze("""
+            using System;
+            using Verifiable.Contracts;
+            using L;
+            [Verifiable] public static class P
+            {
+                public static int Go()
+                {
+                    var k = H.K;
+                    var now = DateTime.Now.Year;
+                    return k + now;
+                }
+            }
+            """, AnalyzerTestHarness.CompileLibrarySourceReference("namespace L; public static class H { public static readonly int K = int.Parse(\"x\"); }", "InitLib"));
+
+        Assert.False(diags.Any(d => string.Equals(d.Id, "AD0001", StringComparison.Ordinal)), Show(diags));
+        var reported = diags.Where(d => IsError(d)).Select(d => d.GetMessage(CultureInfo.InvariantCulture)).ToList();
+        Assert.True(reported.Exists(m => m.Contains("H.K", StringComparison.Ordinal)), Show(diags));
+        Assert.True(reported.Exists(m => m.Contains("DateTime.Now", StringComparison.Ordinal)), Show(diags));
+    }
+
     /// <summary>The CLR witnesses: every refused program that claims to return throws, and every accepted one returns.</summary>
     [Fact]
     public void Witnesses()

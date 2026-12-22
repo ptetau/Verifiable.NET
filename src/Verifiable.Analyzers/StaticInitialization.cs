@@ -28,7 +28,7 @@ internal static class StaticInitialization
     /// may use them, #131), verified members of the program with nothing to check at the call
     /// (<see cref="HasNothingToCheckAtTheCall"/>), plus <c>new Regex(constant)</c> for a static regex field. Anything else (an
     /// unverified call, a clock read, a <c>throw</c>, ...) counts. For a type of another assembly any static constructor
-    /// counts, since metadata does not show its code.
+    /// counts, since metadata does not show its code. For a type of a source-referenced compilation any such code counts.
     /// </summary>
     public static bool RunsUncheckedCode(Compilation compilation, INamedTypeSymbol type)
     {
@@ -39,6 +39,12 @@ internal static class StaticInitialization
 
         foreach (var (_, code) in Code(type))
         {
+            // A type of a source-referenced compilation: its code is not this compilation's to read, so it counts (#413).
+            if (!compilation.ContainsSyntaxTree(code.SyntaxTree))
+            {
+                return true;
+            }
+
             var operation = compilation.GetSemanticModel(code.SyntaxTree).GetOperation(code);
             if (operation is null || operation.DescendantsAndSelf().Any(o => !IsPlain(compilation, o, type)))
             {
