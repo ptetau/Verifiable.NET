@@ -529,25 +529,16 @@ jobs:
   # the end of the job. Paths and keys are those of the test jobs. Linux runs in the same container as they do: a cache
   # saved outside it is not the one they restore.
   keep-caches:
-    name: caches (${{ matrix.os }})
+    name: caches
     needs: same-tree
     if: needs.same-tree.outputs.skip == 'true'
+    # One value, so that GitHub names the runs "caches (linux)" and a skipped job just "caches".
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: linux
-            runner: ubuntu-latest
-            container: mcr.microsoft.com/dotnet/sdk:11.0
-            script: sh
-          - os: windows
-            runner: windows-latest
-            script: ps1
-          - os: macos
-            runner: macos-latest
-            script: sh
-    runs-on: ${{ matrix.runner }}
-    container: ${{ matrix.container }}
+        os: [linux, windows, macos]
+    runs-on: ${{ matrix.os == 'linux' && 'ubuntu-latest' || format('{0}-latest', matrix.os) }}
+    container: ${{ matrix.os == 'linux' && 'mcr.microsoft.com/dotnet/sdk:11.0' || '' }}
     timeout-minutes: 20
     steps:
       - name: Why the tests were skipped
@@ -573,7 +564,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.verifiable/z3
-          key: z3-${{ matrix.os }}-${{ hashFiles(format('scripts/install-z3.{0}', matrix.script)) }}
+          key: z3-${{ matrix.os }}-${{ hashFiles(format('scripts/install-z3.{0}', matrix.os == 'windows' && 'ps1' || 'sh')) }}
           lookup-only: true
 
       - name: Setup .NET 8, 9, 10 & 11

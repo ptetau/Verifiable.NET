@@ -333,11 +333,14 @@ class WorkflowTests(unittest.TestCase):
         for path, key in tests:
             os_name = key.split("-")[1]
             pattern = key.replace(f"-{os_name}-", "-${{ matrix.os }}-", 1)
+            self.assertIn(os_name, ("linux", "windows", "macos"))
             install = "ps1" if os_name == "windows" else "sh"
-            pattern = pattern.replace(f"'scripts/install-z3.{install}'", "format('scripts/install-z3.{0}', matrix.script)")
+            pattern = pattern.replace(
+                f"'scripts/install-z3.{install}'",
+                "format('scripts/install-z3.{0}', matrix.os == 'windows' && 'ps1' || 'sh')",
+            )
             self.assertIn(f"path: {path}\n          key: {pattern}\n", kept + "\n")
-            script = f"script: {install}"
-            self.assertRegex(kept, rf"- os: {os_name}\n(            (?!script)[a-z]+: .*\n)*            {script}")
+        self.assertIn("os: [linux, windows, macos]", kept)
 
     def test_these_tests_run_in_a_required_check(self):
         self.assertIn("python3 -m unittest discover -s scripts/ci", "\n".join(jobs_of("ci.yml")["pack"]))
