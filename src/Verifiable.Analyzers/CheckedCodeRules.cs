@@ -64,10 +64,13 @@ internal static class CheckedCodeRules
     /// builds that could record entries another generator's output, or an overload callers do not see, made wrong).
     /// 7: #391 (a member the compiler wrote carries a <see cref="CheckedKind"/> entry only when every .NET member it calls is
     /// one the BCL manifest lists, as the analyzers trust it; format 6 was written by builds that trusted every .NET member).
-    /// 8: #402, #403 (a proof assumes of a value only what the entry check enforces: nothing deeper than eight parts, of a
-    /// <c>Result</c> only the <c>Value</c> of a success; format 7 was written by builds that proved on facts nothing checked).
+    /// 9: #410 (using a member of an interface requires its static initialization to be checked; format 7 was written by
+    /// builds that never asked, so a member they record may rely on an interface whose static constructor throws). 8 is
+    /// left to another change in flight, so the two cannot merge as one number.
+    /// 10: #402, #403 (a proof assumes of a value only what the entry check enforces: nothing deeper than eight parts, of a
+    /// <c>Result</c> only the <c>Value</c> of a success; format 9 was written by builds that proved on facts nothing checked).
     /// </summary>
-    internal const string CheckedBuildFormat = "8";
+    internal const string CheckedBuildFormat = "10";
 
     /// <summary>
     /// The prefix of the value of the <see cref="CheckedBuildKind"/> entry <c>VerifiedBuildGenerator</c> writes when it

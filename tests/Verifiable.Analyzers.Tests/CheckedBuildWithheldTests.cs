@@ -127,12 +127,14 @@ public class CheckedBuildWithheldTests
         Text(Assert.Single(diags, d => string.Equals(d.Id, "VER101", StringComparison.Ordinal) && Text(d).Contains("FormatLib", StringComparison.Ordinal)));
 
     /// <summary>A library of an older format is named as such, and still not believed.</summary>
-    [Fact]
-    public async Task OlderFormat_SaysSo_AndIsStillRefused()
+    [Theory]
+    [InlineData("1")]
+    [InlineData("9")] // Numbers, not text: "9" sorts after the two-digit current format.
+    public async Task OlderFormat_SaysSo_AndIsStillRefused(string format)
     {
-        var message = RefusalOf(await Consumer("1"));
+        var message = RefusalOf(await Consumer(format));
         Assert.Contains("older Verifiable", message, StringComparison.Ordinal);
-        Assert.Contains("checked-build format 1", message, StringComparison.Ordinal);
+        Assert.Contains("checked-build format " + format, message, StringComparison.Ordinal);
         Assert.Contains("needs " + Verifiable.Shared.CheckedCodeRules.CheckedBuildFormat, message, StringComparison.Ordinal);
         Assert.Contains("rebuild", message, StringComparison.Ordinal);
     }
@@ -140,9 +142,9 @@ public class CheckedBuildWithheldTests
     [Fact]
     public async Task NewerFormat_SaysSo_AndIsStillRefused()
     {
-        var message = RefusalOf(await Consumer("9"));
+        var message = RefusalOf(await Consumer("11"));
         Assert.Contains("newer Verifiable", message, StringComparison.Ordinal);
-        Assert.Contains("checked-build format 9", message, StringComparison.Ordinal);
+        Assert.Contains("checked-build format 11", message, StringComparison.Ordinal);
     }
 
     /// <summary>A value that is no format number keeps the general wording.</summary>
