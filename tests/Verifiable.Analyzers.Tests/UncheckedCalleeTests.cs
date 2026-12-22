@@ -389,6 +389,7 @@ public class UncheckedCalleeTests
     [InlineData("8", false)]
     [InlineData("9", false)]
     [InlineData("10", false)]
+    [InlineData("11", false)]
     [InlineData(Verifiable.Shared.CheckedCodeRules.CheckedBuildFormat, true)]
     public async Task CrossAssembly_CheckedBuildOfAnotherFormat_IsNotBelieved(string format, bool believed)
     {

@@ -129,6 +129,7 @@ public class CheckedBuildWithheldTests
     /// <summary>A library of an older format is named as such, and still not believed.</summary>
     [Theory]
     [InlineData("1")]
+    [InlineData("11")]
     [InlineData("10")]
     [InlineData("9")] // Numbers, not text: "9" sorts after the two-digit current format.
     public async Task OlderFormat_SaysSo_AndIsStillRefused(string format)

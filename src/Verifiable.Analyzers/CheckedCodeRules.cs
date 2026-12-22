@@ -69,9 +69,11 @@ internal static class CheckedCodeRules
     /// left to another change in flight, so the two cannot merge as one number.
     /// 10: #402, #403 (a proof assumes of a value only what the entry check enforces: nothing deeper than eight parts, of a
     /// <c>Result</c> only the <c>Value</c> of a success; format 9 was written by builds that proved on facts nothing checked).
+    /// 11: #412 and #415 (a member of an extension block runs the static initialization of its static class, and the
+    /// initializer of a field-like event, or of the implementing part of a partial property, is one; format 9 was written
+    /// by builds that looked at neither, so a member or type they record may throw).
     /// 12: #409 (a proved member that hands on a value read deep inside another proves every part its reader assumes, so a
-    /// part past the entry check is no longer taken on its type; format 10 was written by builds that did). 11 is left to
-    /// another change in flight, so the two cannot merge as one number.
+    /// part past the entry check is no longer taken on its type; format 11 was written by builds that did).
     /// </summary>
     internal const string CheckedBuildFormat = "12";
 
@@ -362,6 +364,39 @@ internal static class CheckedCodeRules
 
         return !declaration.Modifiers.Any(m => m.IsKind(SyntaxKind.PartialKeyword) || m.IsKind(SyntaxKind.ExternKeyword) || m.IsKind(SyntaxKind.AbstractKeyword)) &&
             !declaration.AccessorList.Accessors.Any(a => a.Body is not null || a.ExpressionBody is not null);
+    }
+
+    /// <summary>
+    /// The initializers of <paramref name="member"/>: code that static initialization (a static member) or construction
+    /// runs. The one list of the analyzers and the generators, so that no kind of member is missed by one of them (#415).
+    /// Decided by the shape of the declaration, not the kind of the symbol: a field, a property and a field-like event have
+    /// one declarator or declaration each. A constant has none, since its value runs no code. A partial property's symbol
+    /// holds only its defining part, while the initializer may be on the implementing one, so its type's parts are searched.
+    /// </summary>
+    internal static IEnumerable<EqualsValueClauseSyntax> Initializers(ISymbol member, System.Threading.CancellationToken cancellationToken = default)
+    {
+        if (member is IFieldSymbol { IsConst: true })
+        {
+            return [];
+        }
+
+        var declarations = member.DeclaringSyntaxReferences.Select(r => r.GetSyntax(cancellationToken));
+        if (member is IPropertySymbol property && IsPartialMember(property))
+        {
+            declarations = declarations.Concat(property.ContainingType.DeclaringSyntaxReferences
+                .SelectMany(r => r.GetSyntax(cancellationToken) is TypeDeclarationSyntax t ? t.Members.OfType<PropertyDeclarationSyntax>() : [])
+                .Where(p => p.ExplicitInterfaceSpecifier is null && string.Equals(p.Identifier.ValueText, property.Name, StringComparison.Ordinal)));
+        }
+
+        return declarations
+            .Select(syntax => syntax switch
+            {
+                VariableDeclaratorSyntax variable => variable.Initializer,
+                PropertyDeclarationSyntax declaration => declaration.Initializer,
+                _ => null,
+            })
+            .OfType<EqualsValueClauseSyntax>()
+            .Distinct();
     }
 
     /// <summary>

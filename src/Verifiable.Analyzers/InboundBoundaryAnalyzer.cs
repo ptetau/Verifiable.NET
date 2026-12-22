@@ -211,7 +211,7 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
                 return;
             }
 
-            ctx.ReportDiagnostic(DefaultDiagnostic(op.Syntax.GetLocation(), type, "a `default` value"));
+            ctx.ReportDiagnostic(DefaultDiagnostic(ctx.Compilation, op.Syntax.GetLocation(), type, "a `default` value"));
         }
 
         public void AnalyzeArrayCreation(OperationAnalysisContext ctx)
@@ -228,7 +228,7 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
                 return;
             }
 
-            ctx.ReportDiagnostic(DefaultDiagnostic(op.Syntax.GetLocation(), element, "an array whose elements start as `default`"));
+            ctx.ReportDiagnostic(DefaultDiagnostic(ctx.Compilation, op.Syntax.GetLocation(), element, "an array whose elements start as `default`"));
         }
 
         public void AnalyzeStackAlloc(SyntaxNodeAnalysisContext ctx)
@@ -245,7 +245,7 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
                 return;
             }
 
-            ctx.ReportDiagnostic(DefaultDiagnostic(node.GetLocation(), element, "a `stackalloc` buffer whose elements start as `default`"));
+            ctx.ReportDiagnostic(DefaultDiagnostic(ctx.Compilation, node.GetLocation(), element, "a `stackalloc` buffer whose elements start as `default`"));
         }
 
         /// <summary>A write to a field of an <c>[Invariant]</c> type, outside the initializer or constructor of the value being made.</summary>
@@ -476,7 +476,7 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
                     ? CageEntryContract.IsNonDefaultable(type, settings)
                     : StorageAnalysis.LeavesUnsafeDefault(type, creation.Initializer, settings))
             {
-                ctx.ReportDiagnostic(DefaultDiagnostic(creation.Syntax.GetLocation(), type, "a value with `new()` and no constructor (its parts start as `default`)"));
+                ctx.ReportDiagnostic(DefaultDiagnostic(ctx.Compilation, creation.Syntax.GetLocation(), type, "a value with `new()` and no constructor (its parts start as `default`)"));
             }
         }
 
@@ -519,7 +519,7 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
                 ? $"{targetType.Name}Gate"
                 : $"{targetType.ContainingType.Name}_{targetType.Name}Gate";
             var props = ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER008_InvariantBypass");
-            var typeLoc = targetType.Locations.FirstOrDefault(static l => l.IsInSource);
+            var typeLoc = VerifiableSymbolHelpers.DeclarationIn(targetType, ctx.Compilation);
             ctx.ReportDiagnostic(VerifiableDescriptors.CreateScopedWithContext(
                 VerifiableDescriptors.UncheckedBoundaryCall,
                 loc,
@@ -543,7 +543,7 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
                 .Add("IsStatic", method.IsStatic ? "true" : "false")
                 .Add("PortNamespace", method.ContainingNamespace is { IsGlobalNamespace: false } ns ? ns.ToDisplayString() : string.Empty);
 
-            var targetLoc = method.Locations.FirstOrDefault(static l => l.IsInSource);
+            var targetLoc = VerifiableSymbolHelpers.DeclarationIn(method, ctx.Compilation);
             ctx.ReportDiagnostic(VerifiableDescriptors.CreateScopedWithContext(
                 VerifiableDescriptors.UncheckedBoundaryCall,
                 site.Syntax.GetLocation(),
@@ -559,7 +559,7 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
         {
             var methodDisplay = Display(target);
             var props = ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER008_RequiresBypass");
-            var targetLoc = target.Locations.FirstOrDefault(static l => l.IsInSource);
+            var targetLoc = VerifiableSymbolHelpers.DeclarationIn(target, ctx.Compilation);
             ctx.ReportDiagnostic(VerifiableDescriptors.CreateScopedWithContext(
                 VerifiableDescriptors.UncheckedBoundaryCall,
                 site.Syntax.GetLocation(),
@@ -573,7 +573,7 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
         private static void Report(OperationAnalysisContext ctx, Location location, string fixKind, IMethodSymbol target, string detail)
         {
             var methodDisplay = Display(target);
-            var targetLoc = target.Locations.FirstOrDefault(static l => l.IsInSource);
+            var targetLoc = VerifiableSymbolHelpers.DeclarationIn(target, ctx.Compilation);
             ctx.ReportDiagnostic(VerifiableDescriptors.CreateScopedWithContext(
                 VerifiableDescriptors.UncheckedBoundaryCall,
                 location,
@@ -585,9 +585,9 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
                 detail));
         }
 
-        private static Diagnostic DefaultDiagnostic(Location location, ITypeSymbol type, string what)
+        private static Diagnostic DefaultDiagnostic(Compilation compilation, Location location, ITypeSymbol type, string what)
         {
-            var typeLoc = type.Locations.FirstOrDefault(static l => l.IsInSource);
+            var typeLoc = VerifiableSymbolHelpers.DeclarationIn(type, compilation);
             return VerifiableDescriptors.CreateScopedWithContext(
                 VerifiableDescriptors.UncheckedBoundaryCall,
                 location,
