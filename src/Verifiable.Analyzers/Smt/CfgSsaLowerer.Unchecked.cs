@@ -50,11 +50,20 @@ internal sealed partial class CfgSsaLowerer
     /// static member or a constructor does, and so does an instance member an interface implements (#410), since the object
     /// it is called on never ran the interface's. An instance member of a class or struct does not (the value was built, or
     /// is a default struct, whose type need not be initialized). An abstract member never does, static or not: it has no
-    /// body, and the code that runs is the implementer's.
+    /// body, and the code that runs is the implementer's. An instance member of a C# 14 extension block does (#412): it is a
+    /// static method of the block's static class.
     /// </summary>
     private static bool RunsStaticInitializationFirst(IMethodSymbol member) =>
         !member.IsAbstract &&
-        (member.IsStatic || member.MethodKind == MethodKind.Constructor || member.ContainingType?.TypeKind == TypeKind.Interface);
+        (member.IsStatic || member.MethodKind == MethodKind.Constructor || RunsItForEveryMember(member.ContainingType));
+
+    /// <summary>A type whose instance members run its static initialization too: an interface, or an extension block's class.</summary>
+    private static bool RunsItForEveryMember(INamedTypeSymbol? type) =>
+        type?.TypeKind == TypeKind.Interface || IsExtensionBlock(type);
+
+    /// <summary>A C# 14 extension block, by name: the Roslyn this builds against predates <c>TypeKind.Extension</c>.</summary>
+    private static bool IsExtensionBlock(INamedTypeSymbol? type) =>
+        type is not null && string.Equals(type.TypeKind.ToString(), "Extension", StringComparison.Ordinal);
 
     /// <summary>
     /// A call of a static member or a constructor from anywhere first runs the static initialization of its type: when
@@ -77,6 +86,12 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private void RequireCheckedStaticInitialization(INamedTypeSymbol? type)
     {
+        // An extension block has no static initialization of its own: its static class's is what runs.
+        if (IsExtensionBlock(type))
+        {
+            type = type!.ContainingType;
+        }
+
         var seen = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
         var pending = new Stack<INamedTypeSymbol>();
         if (type is not null)
@@ -302,9 +317,7 @@ internal sealed partial class CfgSsaLowerer
             return null;
         }
 
-        var notChecked = type.GetMembers().Any(m =>
-            m is IFieldSymbol { IsStatic: true, IsConst: false } or IPropertySymbol { IsStatic: true } or IMethodSymbol { MethodKind: MethodKind.StaticConstructor, IsImplicitlyDeclared: false } &&
-            !VerifiableSymbolHelpers.IsProved(m));
+        var notChecked = StaticInitialization.Code(type).Any(c => !VerifiableSymbolHelpers.IsProved(c.Member));
         return notChecked && StaticInitialization.RunsUncheckedCode(compilation, type)
             ? $"The static initialization of '{type.ToDisplayString()}' (its static constructor and static field initializers, which run before it is first used) " +
               $"is not [Verifiable] code, so it was not checked, and nothing here may rely on it: it may throw (#250). Make {Verified(type)} [Verifiable], or initialize it with constants"

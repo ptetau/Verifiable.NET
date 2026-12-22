@@ -180,7 +180,7 @@ internal static class GeneratedCodeExemptions
             return null;
         }
 
-        return member.DeclaringSyntaxReferences.Any(r => !isTemplate(r.SyntaxTree) && HasInitializer(r.GetSyntax(cancellationToken)))
+        return CheckedCodeRules.Initializers(member, cancellationToken).Any(i => !isTemplate(i.SyntaxTree))
             ? $"the initializer of '{member.Name}' in the project's part runs in the generated positional constructor, which From and TryFrom call"
             : null;
     }
@@ -329,9 +329,6 @@ internal static class GeneratedCodeExemptions
 
     private static readonly ImmutableHashSet<string> TemplateFrameworkTypes = ImmutableHashSet.Create(
         StringComparer.Ordinal, "System.Guid", "System.DateTimeOffset", "System.DateOnly", "System.TimeOnly", "System.TimeSpan");
-
-    private static bool HasInitializer(SyntaxNode declaration) =>
-        declaration is VariableDeclaratorSyntax { Initializer: not null } or PropertyDeclarationSyntax { Initializer: not null };
 
     /// <summary>Whether <paramref name="type"/> and every type argument and element type in it are .NET's.</summary>
     private static bool IsFrameworkThroughout(ITypeSymbol type) => type switch

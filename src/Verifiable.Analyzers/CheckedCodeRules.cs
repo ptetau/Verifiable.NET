@@ -67,8 +67,11 @@ internal static class CheckedCodeRules
     /// 9: #410 (using a member of an interface requires its static initialization to be checked; format 7 was written by
     /// builds that never asked, so a member they record may rely on an interface whose static constructor throws). 8 is
     /// left to another change in flight, so the two cannot merge as one number.
+    /// 11: #412 and #415 (a member of an extension block runs the static initialization of its static class, and the
+    /// initializer of a field-like event, or of the implementing part of a partial property, is one; format 9 was written
+    /// by builds that looked at neither, so a member or type they record may throw). 10 is left to another change in flight.
     /// </summary>
-    internal const string CheckedBuildFormat = "9";
+    internal const string CheckedBuildFormat = "11";
 
     /// <summary>
     /// The prefix of the value of the <see cref="CheckedBuildKind"/> entry <c>VerifiedBuildGenerator</c> writes when it
@@ -357,6 +360,39 @@ internal static class CheckedCodeRules
 
         return !declaration.Modifiers.Any(m => m.IsKind(SyntaxKind.PartialKeyword) || m.IsKind(SyntaxKind.ExternKeyword) || m.IsKind(SyntaxKind.AbstractKeyword)) &&
             !declaration.AccessorList.Accessors.Any(a => a.Body is not null || a.ExpressionBody is not null);
+    }
+
+    /// <summary>
+    /// The initializers of <paramref name="member"/>: code that static initialization (a static member) or construction
+    /// runs. The one list of the analyzers and the generators, so that no kind of member is missed by one of them (#415).
+    /// Decided by the shape of the declaration, not the kind of the symbol: a field, a property and a field-like event have
+    /// one declarator or declaration each. A constant has none, since its value runs no code. A partial property's symbol
+    /// holds only its defining part, while the initializer may be on the implementing one, so its type's parts are searched.
+    /// </summary>
+    internal static IEnumerable<EqualsValueClauseSyntax> Initializers(ISymbol member, System.Threading.CancellationToken cancellationToken = default)
+    {
+        if (member is IFieldSymbol { IsConst: true })
+        {
+            return [];
+        }
+
+        var declarations = member.DeclaringSyntaxReferences.Select(r => r.GetSyntax(cancellationToken));
+        if (member is IPropertySymbol property && IsPartialMember(property))
+        {
+            declarations = declarations.Concat(property.ContainingType.DeclaringSyntaxReferences
+                .SelectMany(r => r.GetSyntax(cancellationToken) is TypeDeclarationSyntax t ? t.Members.OfType<PropertyDeclarationSyntax>() : [])
+                .Where(p => string.Equals(p.Identifier.ValueText, property.Name, StringComparison.Ordinal)));
+        }
+
+        return declarations
+            .Select(syntax => syntax switch
+            {
+                VariableDeclaratorSyntax variable => variable.Initializer,
+                PropertyDeclarationSyntax declaration => declaration.Initializer,
+                _ => null,
+            })
+            .OfType<EqualsValueClauseSyntax>()
+            .Distinct();
     }
 
     /// <summary>

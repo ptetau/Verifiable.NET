@@ -1,6 +1,6 @@
+using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace Verifiable.Analyzers;
@@ -50,31 +50,24 @@ internal static class StaticInitialization
     }
 
     /// <summary>
-    /// The code first use of <paramref name="type"/> runs, with the member it belongs to: each static field and property
-    /// initializer, and the body of a static constructor written in source.
+    /// The code first use of <paramref name="type"/> runs, with the member it belongs to: each initializer of a static
+    /// member (<see cref="Verifiable.Shared.CheckedCodeRules.Initializers"/>), and the body of a static constructor written
+    /// in source.
     /// </summary>
     public static IEnumerable<(ISymbol Member, SyntaxNode Code)> Code(INamedTypeSymbol type)
     {
-        foreach (var member in type.GetMembers())
+        foreach (var member in type.GetMembers().Where(m => m.IsStatic))
         {
-            if (member is not (IFieldSymbol { IsStatic: true, IsConst: false } or IPropertySymbol { IsStatic: true } or
-                IMethodSymbol { MethodKind: MethodKind.StaticConstructor, IsImplicitlyDeclared: false }))
+            foreach (var initializer in Verifiable.Shared.CheckedCodeRules.Initializers(member))
             {
-                continue;
+                yield return (member, initializer);
             }
 
-            foreach (var r in member.DeclaringSyntaxReferences)
+            if (member is IMethodSymbol { MethodKind: MethodKind.StaticConstructor, IsImplicitlyDeclared: false })
             {
-                SyntaxNode? code = r.GetSyntax() switch
+                foreach (var r in member.DeclaringSyntaxReferences)
                 {
-                    VariableDeclaratorSyntax v => v.Initializer,
-                    PropertyDeclarationSyntax p => p.Initializer,
-                    ConstructorDeclarationSyntax c => c,
-                    _ => null
-                };
-                if (code is not null)
-                {
-                    yield return (member, code);
+                    yield return (member, r.GetSyntax());
                 }
             }
         }
