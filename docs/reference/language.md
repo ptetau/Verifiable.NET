@@ -231,6 +231,7 @@ Otherwise:
 Also:
 
 - A type parameter is never an exact type, even with `where T : struct, IFoo`. Any struct may implement `IFoo` its own way.
+- So a `static virtual` or `static abstract` interface member, which is called through a type parameter, is refused too, whatever it is marked with. Call it on a named checked type, or pass the value in. See [Generics](../guides/generics.md#static-interface-members).
 - A `[Verifiable]` method that implements an interface method with `Spec.Requires`/`Spec.Ensures` (a default interface method with a contract) is `VER101`, as an override of a contracted method is.
 - A property of another assembly that is virtual or abstract is not a stored field. See [Cross-assembly contracts](../guides/cross-assembly.md#properties-of-types-from-other-assemblies).
 
