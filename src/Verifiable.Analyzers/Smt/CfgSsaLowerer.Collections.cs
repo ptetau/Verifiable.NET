@@ -50,7 +50,7 @@ internal sealed partial class CfgSsaLowerer
         }
         // Its parts are not null by its type only where every value's are (#342).
         var type = _translator.PartsKnownOfAll(values.Select(v => _translator.PartsAsKnown(v.Type, declared)).ToList());
-        return BindSsaValue("phi_open", new SmtTypedTerm(_types.GetDefaultTerm(declared), type), isFreshFreeSymbol: true);
+        return FreshValue("phi_open", new SmtTypedTerm(_types.GetDefaultTerm(declared), type), AnyOf(values.Select(v => v.Term)));
     }
 
     /// <summary>

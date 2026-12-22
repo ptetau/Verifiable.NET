@@ -438,6 +438,85 @@ public partial class RuntimeEntryGuardTests
         Assert.True(errors.Length == 0, Shown(errors));
     }
 
+    /// <summary>
+    /// A value read out of a .NET value (a pair's key or value, a grouping's key) is one part inside it, as a tuple's
+    /// element is, though the model gives it a new name: the leaf is <paramref name="depth"/> parts below the parameter.
+    /// </summary>
+    private static (string Members, string Passed) ReadOut(string kind, int depth)
+    {
+        var one = Nested("Square", depth - 1);
+        var two = Nested("Square", depth - 2);
+        var oneNull = Nested("Square?", depth - 1);
+        var twoNull = Nested("Square?", depth - 2);
+        static string Take(string part, int down) => $$"""public static int Take({{part}} v) { {{Any}} return v{{ItemPath(down)}}.Size; }""";
+        static string Read(string parameter, string result) => $$"""public static int Read({{parameter}} t) { {{Any}} return {{result}}; }""";
+        return kind switch
+        {
+            "value" => (Read($"KeyValuePair<int, {one}>", "Take(t.Value)") + Take(one, depth - 1),
+                $"new KeyValuePair<int, {oneNull}>(0, default)!"),
+            "key" => (Read($"KeyValuePair<{one}, int>", "Take(t.Key)") + Take(one, depth - 1),
+                $"new KeyValuePair<{oneNull}, int>(default, 0)!"),
+            "value in a tuple" => (Read($"(KeyValuePair<int, {two}>, int)", "Take(t.Item1.Value)") + Take(two, depth - 2),
+                $"(new KeyValuePair<int, {twoNull}>(0, default), 0)!"),
+            "value of an element" => (Read($"ImmutableArray<KeyValuePair<int, {two}>>", "!t.IsDefault && t.Length > 0 ? Take(t[0].Value) : 0") + Take(two, depth - 2),
+                $"ImmutableArray.Create(new KeyValuePair<int, {twoNull}>(0, default))!"),
+            "key of a grouping" => (Read($"IGrouping<{one}, int>", "Take(t.Key)") + Take(one, depth - 1), string.Empty),
+            "open merge" => ($$"""
+                public static int Read((ImmutableArray<{{two}}>, ImmutableList<{{two}}>) t, bool c)
+                {
+                    {{Any}}
+                    IReadOnlyList<{{two}}> x = t.Item1;
+                    if (c) x = t.Item2;
+                    return Count(x);
+                }
+                public static int Count(IReadOnlyList<{{two}}> v) { {{Any}} return 0; }
+                """, string.Empty),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown kind."),
+        };
+    }
+
+    private static string Pairs(string source) => Query(source).Replace("using System.Linq;", "using System.Linq;\nusing System.Collections.Generic;", StringComparison.Ordinal);
+
+    [Theory]
+    [InlineData("value", 9, false)]
+    [InlineData("key", 9, false)]
+    [InlineData("value in a tuple", 9, false)]
+    [InlineData("value of an element", 9, false)]
+    [InlineData("key of a grouping", 9, false)]
+    [InlineData("open merge", 9, false)]
+    [InlineData("value", 8, true)]
+    [InlineData("key", 8, true)]
+    [InlineData("value in a tuple", 8, true)]
+    [InlineData("value of an element", 8, true)]
+    [InlineData("key of a grouping", 8, true)]
+    public async Task AValueReadOutOfADotNetValue_IsOnePartDeeper(string kind, int depth, bool proved)
+    {
+        var errors = await Build(Pairs(HandOff(ReadOut(kind, depth).Members))).ConfigureAwait(true);
+        Assert.True(proved ? errors.Length == 0 : errors.Length > 0 && errors.All(e => e.Id is "VER102" or "VER101"), Shown(errors));
+    }
+
+    /// <summary>The same, run: unproved code passes a pair whose value holds a null, and the reader throws.</summary>
+    [Theory]
+    [InlineData("value")]
+    [InlineData("key")]
+    [InlineData("value in a tuple")]
+    [InlineData("value of an element")]
+    public async Task AValueReadOutOfAPair_PassedByUnprovedCode_IsNotProved_AndItThrows(string kind)
+    {
+        var (members, passed) = ReadOut(kind, 9);
+        var source = Pairs(HandOff(members, $$"""
+            public static class Probe
+            {
+                public static int Run() => Target.Read({{passed}});
+            }
+            """));
+        var errors = await Build(source).ConfigureAwait(true);
+        Assert.True(errors.Any(e => e.Id is "VER102" or "VER101"), "PROVED: " + Shown(errors));
+
+        var run = Load(Emit(Compile(source)));
+        Assert.Throws<NullReferenceException>(() => run());
+    }
+
     /// <summary>A closed enum and a bare array past the check are refused where they are handed on, as a reference is.</summary>
     [Theory]
     [InlineData("Color", "(int)v", 8, true)]

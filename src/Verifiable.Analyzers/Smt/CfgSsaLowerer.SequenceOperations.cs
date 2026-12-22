@@ -261,7 +261,7 @@ internal sealed partial class CfgSsaLowerer
             throw new ContractLoweringException($"{what} inside a quantified lambda is not modelled; compute it before the query.");
         }
 
-        var r = NewTermName(last ? "lastIndexOf" : "indexOf", definedBy: null);
+        var r = NewTermName(last ? "lastIndexOf" : "indexOf", Origin.Primitive);
         _decls.Add($"(declare-const {r} Int)");
         var i = $"__ver_idx_{++_quantifierCounter}";
         var skipped = last ? $"(or (< {r} 0) (> {i} {r}))" : $"(or (< {r} 0) (< {i} {r}))";
@@ -330,8 +330,9 @@ internal sealed partial class CfgSsaLowerer
         }
 
         var eSort = _types.GetSort(elemType!);
-        // Its items are its source's, which the call that filters them was handed with their parts checked (#409).
-        var arr = NewTermName("queryItems", definedBy: null);
+        // Its items are its source's, at the same place in it, and the call that filters them was handed the source with
+        // their parts checked (#409).
+        var arr = NewTermName("queryItems", Origin.CheckedCode);
         _decls.Add($"(declare-const {arr} (Array Int {eSort}))");
         var i = $"__ver_mat_{++_quantifierCounter}";
         string Match(string idx) => CombineAnd($"(and (>= {idx} 0) (< {idx} {query.CountTerm}))", query.FilterAt(idx));

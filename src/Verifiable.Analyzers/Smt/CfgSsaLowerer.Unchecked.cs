@@ -173,7 +173,7 @@ internal sealed partial class CfgSsaLowerer
             return false;
         }
 
-        regex = BindSsaValue("rx", new SmtTypedTerm(_types.GetDefaultTerm(type), type), isFreshFreeSymbol: true);
+        regex = FreshValue("rx", new SmtTypedTerm(_types.GetDefaultTerm(type), type), Origin.CheckedCode);
         return true;
     }
 

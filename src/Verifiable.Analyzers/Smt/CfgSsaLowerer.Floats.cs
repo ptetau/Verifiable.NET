@@ -1063,7 +1063,7 @@ internal sealed partial class CfgSsaLowerer
                 $"Unchecked conversion of '{inner.Type.Name}' to '{target.Name}' inside a quantifier is not supported; use checked(...) or bound the value.");
         }
 
-        var undef = BindSsaValue("realCastUndef", new SmtTypedTerm(_types.GetDefaultTerm(target), target), isFreshFreeSymbol: true);
+        var undef = FreshValue("realCastUndef", new SmtTypedTerm(_types.GetDefaultTerm(target), target), Origin.Primitive);
         AssumeIntegralRange(undef, loc);
         return new SmtTypedTerm($"(ite {inRange} {truncated} {undef.Term})", target);
     }
@@ -1148,7 +1148,7 @@ internal sealed partial class CfgSsaLowerer
             case "IsNegative" when args.Count == 1:
             {
                 // The sign bit. NaN has one too (double.NaN's is set), which the model does not hold: any bool there.
-                var nanSign = BindSsaValue("nanSign", new SmtTypedTerm("false", boolType), isFreshFreeSymbol: true);
+                var nanSign = FreshValue("nanSign", new SmtTypedTerm("false", boolType), Origin.Primitive);
                 term = $"(ite (fp.isNaN {x}) {nanSign.Term} (fp.isNegative {x}))";
                 break;
             }
@@ -1281,7 +1281,7 @@ internal sealed partial class CfgSsaLowerer
                 $"'{inv.Syntax}' returns a different result on .NET 8/9 and .NET 10 and later when a bound is NaN or a zero, so it is not modelled inside Spec.ForAll, Spec.Exists, Spec.Sum or a LINQ lambda; compute it in a local first, or use Math.Clamp.");
         }
         var propagating = SmtFloat.Min(SmtFloat.Max(x, lo), hi);
-        var clamped = BindSsaValue("genericClamp", new SmtTypedTerm(SmtFloat.PositiveZero(sort), returnType), isFreshFreeSymbol: true).Term;
+        var clamped = FreshValue("genericClamp", new SmtTypedTerm(SmtFloat.PositiveZero(sort), returnType), Origin.Primitive).Term;
         var floatSort = FloatSortOf(sort);
         var clampedTerm = SmtTerm.Terms.Var(clamped, floatSort);
         var oneOfTwo = SmtTerm.Terms.Or(
@@ -1318,7 +1318,7 @@ internal sealed partial class CfgSsaLowerer
         if (_inQuantifierDepth > 0)
             return $"(fp.sqrt {SmtFloat.Rne} {x})";
 
-        var r = BindSsaValue("sqrt", new SmtTypedTerm(SmtFloat.PositiveZero(sort), returnType), isFreshFreeSymbol: true).Term;
+        var r = FreshValue("sqrt", new SmtTypedTerm(SmtFloat.PositiveZero(sort), returnType), Origin.Primitive).Term;
         var zero = SmtFloat.PositiveZero(sort);
         var one = SmtFloat.Literal(1.0, sort);
         AssumeModelled($"(=> (or (fp.isNaN {x}) (fp.lt {x} {zero})) (fp.isNaN {r}))", PremiseKind.SqrtFact, r, Location.None);

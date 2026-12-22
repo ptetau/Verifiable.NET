@@ -177,7 +177,7 @@ internal sealed partial class CfgSsaLowerer
             throw new ContractLoweringException("Updating an immutable dictionary inside a quantified LINQ predicate is not supported.");
         }
 
-        var name = NewTermName(prefix, definedBy: null);
+        var name = NewTermName(prefix, Origin.Primitive);
         _decls.Add($"(declare-const {name} Bool)");
         return name;
     }

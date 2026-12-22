@@ -892,7 +892,7 @@ internal sealed partial class CfgSsaLowerer
         {
             var type = GetSymbolType(sym);
             var headType = LoopHeadType(sym, type, preEnv, partsChecked);
-            var smtVar = BindSsaValue("loop_" + SmtTypeSystem.SymbolPart(sym.Name), new SmtTypedTerm(_types.GetDefaultTerm(type), headType), isFreshFreeSymbol: true);
+            var smtVar = FreshValue("loop_" + SmtTypeSystem.SymbolPart(sym.Name), new SmtTypedTerm(_types.GetDefaultTerm(type), headType), Origin.CheckedCode);
             loopEnv.Vars[sym] = smtVar;
             // A value carried round the loop is assumed to keep its type's rules at the head, so it is checked on entry
             // and after every pass (#145); a local declared in the body is assigned before it is read, so nothing is
@@ -3198,7 +3198,7 @@ internal sealed partial class CfgSsaLowerer
 
         if (!emitObligations)
             throw new ContractLoweringException($"Unsupported property reference '{prop.Name}' in specification.");
-        return BindSsaValue("prop", new SmtTypedTerm(_types.GetDefaultTerm(prop.Type), prop.Type), isFreshFreeSymbol: true);
+        return FreshValue("prop", new SmtTypedTerm(_types.GetDefaultTerm(prop.Type), prop.Type), Origin.CheckedCode);
     }
 
     /// <summary>A property read of a string, or the Length of a string alias, throws when the string is null: that is checked here.</summary>
@@ -3265,13 +3265,13 @@ internal sealed partial class CfgSsaLowerer
         {
             if (!_staticReadonlyFields.TryGetValue(backing, out var cachedProp))
             {
-                cachedProp = BindSsaValue("sprop", new SmtTypedTerm(_types.GetDefaultTerm(prop.Type), prop.Type), isFreshFreeSymbol: true);
+                cachedProp = FreshValue("sprop", new SmtTypedTerm(_types.GetDefaultTerm(prop.Type), prop.Type), Origin.CheckedCode);
                 AssumeAnnotatedNotNull(cachedProp, propRef.Syntax.GetLocation());
                 if (backing.IsReadOnly) _staticReadonlyFields[backing] = cachedProp;
             }
             return cachedProp;
         }
-        return BindSsaValue("sprop", new SmtTypedTerm(_types.GetDefaultTerm(prop.Type), prop.Type), isFreshFreeSymbol: true);
+        return FreshValue("sprop", new SmtTypedTerm(_types.GetDefaultTerm(prop.Type), prop.Type), Origin.CheckedCode);
     }
 
     /// <summary>A proved static getter, lowered as a helper call; it is refused when it is already being expanded.</summary>
@@ -3597,8 +3597,8 @@ internal sealed partial class CfgSsaLowerer
             // A computed property of another assembly whose body is not exported (#107): the getter may read state the
             // model does not hold, or differ between reads, so each read is a fresh value of its type. Types with a
             // model of their own (strings, collections, calendar types) are not composites and keep it.
-            return BindSsaValue("prop_" + SmtTypeSystem.SymbolPart(prop.Name),
-                new SmtTypedTerm(_types.GetDefaultTerm(prop.Type), prop.Type), isFreshFreeSymbol: true);
+            return FreshValue("prop_" + SmtTypeSystem.SymbolPart(prop.Name),
+                new SmtTypedTerm(_types.GetDefaultTerm(prop.Type), prop.Type), PartOf(receiver));
         }
 
         throw new ContractLoweringException($"Member '{memberName}' not found or unsupported on '{receiver.Type.Name}'.");
@@ -3717,8 +3717,8 @@ internal sealed partial class CfgSsaLowerer
         {
             // Of the type the receiver's value has as the property's type, not its static type (#347).
             var read = _translator.MemberAsKnownOn(bound, receiver.Type).Type;
-            return BindSsaValue("virt_" + SmtTypeSystem.SymbolPart(bound.Name),
-                new SmtTypedTerm(_types.GetDefaultTerm(read), read), isFreshFreeSymbol: true);
+            return FreshValue("virt_" + SmtTypeSystem.SymbolPart(bound.Name),
+                new SmtTypedTerm(_types.GetDefaultTerm(read), read), PartOf(receiver));
         }
 
         var shown = receiver.Type is ITypeParameterSymbol tp ? $"type parameter '{tp.Name}'" : $"unsealed type '{receiver.Type.Name}'";
@@ -3896,8 +3896,8 @@ internal sealed partial class CfgSsaLowerer
                 }
             }
 
-            fields[f.AccessorName] = BindSsaValue("new_" + SmtTypeSystem.SymbolPart(objCreate.Type!.Name) + "_" + SmtTypeSystem.SymbolPart(f.Name),
-                new SmtTypedTerm(_types.GetDefaultTerm(f.Type), f.Type), isFreshFreeSymbol: true);
+            fields[f.AccessorName] = FreshValue("new_" + SmtTypeSystem.SymbolPart(objCreate.Type!.Name) + "_" + SmtTypeSystem.SymbolPart(f.Name),
+                new SmtTypedTerm(_types.GetDefaultTerm(f.Type), f.Type), Origin.CheckedCode);
         }
     }
 
@@ -4308,7 +4308,7 @@ internal sealed partial class CfgSsaLowerer
     private SmtTypedTerm FreshConstructedThis()
     {
         var type = _method.ContainingType;
-        var fresh = BindSsaValue("this_unknown", new SmtTypedTerm(_types.GetDefaultTerm(type), type), isFreshFreeSymbol: true);
+        var fresh = FreshValue("this_unknown", new SmtTypedTerm(_types.GetDefaultTerm(type), type), Origin.CheckedCode);
         AssumeNotNull(fresh, _method.Locations.FirstOrDefault() ?? Location.None);
         _withoutTypeRules++;
         try
@@ -4561,7 +4561,7 @@ internal sealed partial class CfgSsaLowerer
             return value;
 
         var sort = _types.GetSort(value.Type);
-        var name = NewTermName(SmtTypeSystem.SymbolPart(prefix), value.Term);
+        var name = NewTermName(SmtTypeSystem.SymbolPart(prefix), SameAs(value.Term));
         _defines.Add($"(define-fun {name} () {sort} {value.Term})");
         PropagateBitVecOrigin(value.Term, name);
         if (sort == "Real")
@@ -4576,35 +4576,50 @@ internal sealed partial class CfgSsaLowerer
         return new SmtTypedTerm(name, value.Type);
     }
 
-    private SmtTypedTerm BindSsaValue(string prefix, SmtTypedTerm value, bool isFreshFreeSymbol = false)
+    /// <summary>A name for <paramref name="value"/>, defined as equal to it.</summary>
+    private SmtTypedTerm BindSsaValue(string prefix, SmtTypedTerm value)
     {
+        // A quantified term stays as written: a name declared outside the quantifier cannot stand for it.
         if (_inQuantifierDepth > 0)
         {
-            if (isFreshFreeSymbol)
-            {
-                throw new ContractLoweringException($"Unsupported non-pure expression '{prefix}' inside a quantified LINQ predicate.");
-            }
             return value;
         }
 
         var sort = _types.GetSort(value.Type);
-        var name = NewTermName(SmtTypeSystem.SymbolPart(prefix), isFreshFreeSymbol ? null : value.Term);
-        _decls.Add($"(declare-const {name} {sort})");
-        if (!isFreshFreeSymbol)
-        {
-            AssumeDefinition($"(= {name} {value.Term})", PremiseKind.SsaBinding, name, Location.None);
-            PropagateBitVecOrigin(value.Term, name);
-            if (sort == "Real")
-                PropagateDecimalShape(value.Term, name);
-            else if (SmtFloat.IsFloatSort(sort))
-                PropagateExactFloatOfInteger(value.Term, name);
-            else
-                PropagateDecimalFieldShapes(value.Term, value.Type, name);
-            if (_knownNonNullTerms.Contains(value.Term) || IsBuiltCollection(value)) _knownNonNullTerms.Add(name);
-            // A name for a collection whose elements keep their rules names the same collection.
-            CopyTrust(value.Term, name);
-        }
+        var name = DeclareValue(prefix, sort, SameAs(value.Term));
+        AssumeDefinition($"(= {name} {value.Term})", PremiseKind.SsaBinding, name, Location.None);
+        PropagateBitVecOrigin(value.Term, name);
+        if (sort == "Real")
+            PropagateDecimalShape(value.Term, name);
+        else if (SmtFloat.IsFloatSort(sort))
+            PropagateExactFloatOfInteger(value.Term, name);
+        else
+            PropagateDecimalFieldShapes(value.Term, value.Type, name);
+        if (_knownNonNullTerms.Contains(value.Term) || IsBuiltCollection(value)) _knownNonNullTerms.Add(name);
+        // A name for a collection whose elements keep their rules names the same collection.
+        CopyTrust(value.Term, name);
         return new SmtTypedTerm(name, value.Type);
+    }
+
+    /// <summary>
+    /// A value of the type of <paramref name="value"/> that nothing defines, from <paramref name="origin"/>.
+    /// </summary>
+    private SmtTypedTerm FreshValue(string prefix, SmtTypedTerm value, Origin origin)
+    {
+        if (_inQuantifierDepth > 0)
+        {
+            throw new ContractLoweringException($"Unsupported non-pure expression '{prefix}' inside a quantified LINQ predicate.");
+        }
+
+        return new SmtTypedTerm(DeclareValue(prefix, _types.GetSort(value.Type), origin), value.Type);
+    }
+
+    /// <summary>A new constant of the sort <paramref name="sort"/>, from <paramref name="origin"/>.</summary>
+    private string DeclareValue(string prefix, string sort, Origin origin)
+    {
+        var name = NewTermName(SmtTypeSystem.SymbolPart(prefix), origin);
+        _decls.Add($"(declare-const {name} {sort})");
+        return name;
     }
 
     /// <summary>
@@ -4620,7 +4635,7 @@ internal sealed partial class CfgSsaLowerer
             throw new ContractLoweringException("Building an immutable list, dictionary or set inside a quantified LINQ predicate is not supported.");
         }
 
-        var name = NewTermName("cid", definedBy: null);
+        var name = NewTermName("cid", Origin.Primitive);
         _decls.Add($"(declare-const {name} Int)");
         return name;
     }

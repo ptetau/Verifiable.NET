@@ -920,13 +920,13 @@ internal sealed partial class CfgSsaLowerer
             // A static readonly field never changes after its initializer, so every read sees the same unknown value.
             if (!_staticReadonlyFields.TryGetValue(field, out var cached))
             {
-                cached = BindSsaValue("fld", new SmtTypedTerm(_types.GetDefaultTerm(field.Type), field.Type), isFreshFreeSymbol: true);
+                cached = FreshValue("fld", new SmtTypedTerm(_types.GetDefaultTerm(field.Type), field.Type), Origin.CheckedCode);
                 AssumeAnnotatedNotNull(cached, loc);
                 _staticReadonlyFields[field] = cached;
             }
             return cached;
         }
-        return BindSsaValue("fld", new SmtTypedTerm(_types.GetDefaultTerm(field.Type), field.Type), isFreshFreeSymbol: true);
+        return FreshValue("fld", new SmtTypedTerm(_types.GetDefaultTerm(field.Type), field.Type), Origin.CheckedCode);
     }
 
     /// <summary>The constructors of the default-construction and composite-construction models: the construction the lowerer builds for any struct or record.</summary>

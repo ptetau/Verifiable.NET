@@ -407,7 +407,8 @@ internal sealed partial class CfgSsaLowerer
     private SmtTypedTerm BindEnumeratorIndex(string term, bool isFree = false)
     {
         // The index is an unbounded integer in every mode (uint has the sort Int), unlike int under [CheckedArithmetic].
-        return BindSsaValue("enumIdx", new SmtTypedTerm(term, EnumeratorIndexType), isFree);
+        var index = new SmtTypedTerm(term, EnumeratorIndexType);
+        return isFree ? FreshValue("enumIdx", index, Origin.Primitive) : BindSsaValue("enumIdx", index);
     }
 
     /// <summary>

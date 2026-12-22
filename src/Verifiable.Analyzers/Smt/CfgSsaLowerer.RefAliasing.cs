@@ -191,8 +191,8 @@ internal sealed partial class CfgSsaLowerer
             try
             {
                 // The callee proves the parts of what it stores that its parameter's type says are not null, not the variable's (#342).
-                fresh = BindSsaValue("byref_" + SmtTypeSystem.SymbolPart(arg.Parameter.Name),
-                    new SmtTypedTerm(_types.GetDefaultTerm(target.Type), _translator.PartsAsKnown(_types.Resolve(arg.Parameter.Type), target.Type)), isFreshFreeSymbol: true);
+                fresh = FreshValue("byref_" + SmtTypeSystem.SymbolPart(arg.Parameter.Name),
+                    new SmtTypedTerm(_types.GetDefaultTerm(target.Type), _translator.PartsAsKnown(_types.Resolve(arg.Parameter.Type), target.Type)), Origin.CheckedCode);
                 EmitTypeAssumptions(fresh, arg.Syntax.GetLocation());
             }
             finally

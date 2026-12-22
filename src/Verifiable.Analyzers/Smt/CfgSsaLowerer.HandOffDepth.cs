@@ -20,14 +20,45 @@ internal sealed partial class CfgSsaLowerer
     private const string TermNamePrefix = "ssa_";
 
     /// <summary>
-    /// A new name for a term, and the one place that makes one, so that <see cref="PartsDown"/> knows every name: a name
-    /// for <paramref name="definedBy"/> reads as deep as it does, and a name with no definition (a call's result, a loop's
-    /// head) is a value of its own, checked by whoever gave it.
+    /// How far below a checked value a new name of a term was read. Every new name is given one (<see cref="NewTermName"/>),
+    /// and there is none by default: whoever makes a name says who checked its value.
     /// </summary>
-    private string NewTermName(string suffix, string? definedBy)
+    private sealed class Origin
+    {
+        private Origin(int partsDown) => PartsDown = partsDown;
+
+        public int PartsDown { get; }
+
+        /// <summary>
+        /// Code whose parts are checked gave the value: a checked (or <c>[PureAxiom]</c>) member's result or field, a
+        /// static's initializer, a checked constructor, a loop's head (checked on entry and after each pass), or .NET,
+        /// trusted for what it makes of nothing and handed only values whose parts the call proved.
+        /// </summary>
+        public static Origin CheckedCode { get; } = new(0);
+
+        /// <summary>A number, a Boolean or a string of the model's own: nothing reads a part of it.</summary>
+        public static Origin Primitive { get; } = new(0);
+
+        public static Origin At(int partsDown) => new(partsDown);
+    }
+
+    /// <summary>The value is <paramref name="term"/> under another name.</summary>
+    private Origin SameAs(string term) => Origin.At(PartsDown(term));
+
+    /// <summary>The value is one of <paramref name="terms"/>.</summary>
+    private Origin AnyOf(IEnumerable<string> terms) => Origin.At(terms.Select(PartsDown).DefaultIfEmpty(0).Max());
+
+    /// <summary>
+    /// The value was read out of <paramref name="holder"/>, which the model gives no term for: a .NET property, or one
+    /// another assembly does not export. It is one part deeper than the holder, as a stored field is.
+    /// </summary>
+    private Origin PartOf(SmtTypedTerm holder) => Origin.At(PartsDown(holder.Term) + 1);
+
+    /// <summary>A new name for a term, and the one place that makes one, so that <see cref="PartsDown"/> knows every name.</summary>
+    private string NewTermName(string suffix, Origin origin)
     {
         var name = FormattableString.Invariant($"{TermNamePrefix}{++_ssaCounter}_{suffix}");
-        _partsDown[name] = definedBy is null ? 0 : PartsDown(definedBy);
+        _partsDown[name] = origin.PartsDown;
         return name;
     }
 
@@ -35,9 +66,9 @@ internal sealed partial class CfgSsaLowerer
     /// The depth of a word of a term. A name of a term that <see cref="NewTermName"/> did not make has no known depth, so
     /// it refuses the method rather than count as checked. Any other word (a parameter, a literal) is zero parts down.
     /// </summary>
-    private int PartsDownOfName(string name)
+    internal static int PartsDownOfName(IReadOnlyDictionary<string, int> recorded, string name)
     {
-        if (_partsDown.TryGetValue(name, out var recorded)) return recorded;
+        if (recorded.TryGetValue(name, out var down)) return down;
 
         return name.StartsWith(TermNamePrefix, StringComparison.Ordinal)
             ? throw new ContractLoweringException($"Verifiable does not know how deep the value '{name}' was read, so it cannot check what is handed on.")
@@ -74,7 +105,7 @@ internal sealed partial class CfgSsaLowerer
     {
         if (term.Length == 0 || term[0] != '(')
         {
-            return PartsDownOfName(term);
+            return PartsDownOfName(_partsDown, term);
         }
 
         var whole = new Application();
@@ -110,7 +141,7 @@ internal sealed partial class CfgSsaLowerer
             return;
         }
 
-        around.Add(PartsDownOfName(token));
+        around.Add(PartsDownOfName(_partsDown, token));
     }
 
     private int PartsDownOf(string? head, int operands)

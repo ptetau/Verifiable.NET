@@ -366,7 +366,7 @@ internal sealed partial class CfgSsaLowerer
             throw new ContractLoweringException($"{what} inside a quantified lambda is not modelled; compute it before the query.");
         }
 
-        var r = NewTermName(last ? "lastMatch" : "firstMatch", definedBy: null);
+        var r = NewTermName(last ? "lastMatch" : "firstMatch", Origin.Primitive);
         _decls.Add($"(declare-const {r} Int)");
         var i = $"__ver_mi_{++_quantifierCounter}";
 
@@ -406,7 +406,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         // The index of an extreme item: among finitely many indexes one always exists when any passes the filter.
-        var r = NewTermName(max ? "argMax" : "argMin", definedBy: null);
+        var r = NewTermName(max ? "argMax" : "argMin", Origin.Primitive);
         _decls.Add($"(declare-const {r} Int)");
         var at = pipe.ElementAt(r).Term;
         var other = pipe.ElementAt(i).Term;
