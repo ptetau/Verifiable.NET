@@ -35,11 +35,16 @@ jobs:
   # must pass before anything is published.
   ci:
     uses: ./.github/workflows/ci.yml
+    # What ci.yml's same-tree job asks for. A release skips that job and runs every test.
     permissions:
       contents: read
+      checks: read
+      pull-requests: read
 
   publish:
     needs: [ci]
+    # Explicit, because ci.yml has jobs that a release skips.
+    if: ${{ !cancelled() && needs.ci.result == 'success' }}
     runs-on: ubuntu-latest
     container:
       image: mcr.microsoft.com/dotnet/sdk:11.0
