@@ -442,7 +442,7 @@ internal sealed partial class CfgSsaLowerer
     private delegate void NestedNonNullSink(string gamma, string goal, NonNullTarget what);
 
     /// <summary>One walk of <see cref="WalkNestedNonNull"/>: where the value is handed on, what it is, and where its goals go.</summary>
-    private readonly record struct NestedNonNullWalk(Location Loc, NonNullTarget What, NestedNonNullSink Emit);
+    private readonly record struct NestedNonNullWalk(Location Loc, NonNullTarget What, NestedNonNullSink Emit, int PartsDown);
 
     /// <summary>The items of a collection, as one quantified part: the bound variable, its sort, which values of it are items, and the item.</summary>
     private readonly record struct NestedItems(string Binder, string Sort, string Items, SmtTypedTerm Item, ITypeSymbol ItemTarget, string Name);
@@ -459,15 +459,17 @@ internal sealed partial class CfgSsaLowerer
     /// with the parts of each (#319). A part this cannot follow is refused (<see cref="RefuseUncheckedPart"/>).
     /// </summary>
     private void CheckNestedNonNull(SmtTypedTerm value, ITypeSymbol source, ITypeSymbol target, string gamma, Location loc, NonNullTarget what, int depth) =>
-        WalkNestedNonNull(new NestedNonNullWalk(loc, what, (g, goal, w) => EmitNonNullGoal(goal, g, loc, w)), value, source, target, gamma, depth);
+        WalkNestedNonNull(new NestedNonNullWalk(loc, what, (g, goal, w) => EmitNonNullGoal(goal, g, loc, w), PartsDown(value.Term)), value, source, target, gamma, depth);
 
     private void WalkNestedNonNull(NestedNonNullWalk walk, SmtTypedTerm value, ITypeSymbol source, ITypeSymbol target, string gamma, int depth)
     {
-        if (SymbolEqualityComparer.IncludeNullability.Equals(source, target) || !PartsAskMore(source, target, 0))
+        var asksMore = !SymbolEqualityComparer.IncludeNullability.Equals(source, target) && PartsAskMore(source, target, 0);
+        if (!asksMore && !ReadsPastTheCheck(walk.PartsDown, target, depth))
         {
             return;
         }
 
+        EmitDeepArrayGoal(walk, value, gamma, depth);
         if (depth > MaxNestedNonNullDepth)
         {
             RefuseUncheckedPart($"that the parts of {walk.What.Subject} are not null", walk.Loc,
@@ -595,14 +597,14 @@ internal sealed partial class CfgSsaLowerer
         string Quantified(string itemGamma, string goal) =>
             $"(forall (({items.Binder} {items.Sort})) (=> {CombineAnd(items.Items, itemGamma)} {goal}))";
 
-        if (items.Item.Type.NullableAnnotation != NullableAnnotation.NotAnnotated && NestedPartGoal(items.Item, items.ItemTarget) is { } notNull)
+        if ((items.Item.Type.NullableAnnotation != NullableAnnotation.NotAnnotated || IsPastTheCheck(walk, depth + 1)) && NestedPartGoal(items.Item, items.ItemTarget) is { } notNull)
         {
-            walk.Emit(gamma, Quantified("true", notNull), NestedTarget(walk.What, items.Name, source, target));
+            walk.Emit(gamma, Quantified("true", notNull), items.Item.Type.NullableAnnotation == NullableAnnotation.NotAnnotated ? UncheckedTarget(walk.What, items.Name) : NestedTarget(walk.What, items.Name, source, target));
         }
 
         var outer = walk;
         var inner = new NestedNonNullWalk(walk.Loc, walk.What with { Subject = $"{items.Name} of {walk.What.Subject}" },
-            (itemGamma, goal, what) => outer.Emit(gamma, Quantified(itemGamma, goal), what));
+            (itemGamma, goal, what) => outer.Emit(gamma, Quantified(itemGamma, goal), what), walk.PartsDown);
         WalkNestedNonNull(inner, items.Item, items.Item.Type, items.ItemTarget, "true", depth + 1);
     }
 
@@ -628,15 +630,28 @@ internal sealed partial class CfgSsaLowerer
                 continue;
             }
 
-            var part = new SmtTypedTerm($"({field.AccessorName} {value.Term})", field.Type);
             var partGamma = ResultSlotGuard(composite, field, value, target) is { } guard ? CombineAnd(gamma, guard) : gamma;
-            if (sourcePart.NullableAnnotation != NullableAnnotation.NotAnnotated && NestedPartGoal(part, targetPart) is { } notNull)
-            {
-                walk.Emit(partGamma, notNull, NestedTarget(walk.What, field.Name, source, target));
-            }
-
-            WalkNestedNonNull(walk, part, sourcePart, targetPart, partGamma, depth + 1);
+            WalkNestedPart(walk, value, field, (source, target), (sourcePart, targetPart), partGamma, depth);
         }
+    }
+
+    /// <summary>The goals of <see cref="WalkNestedParts"/> for the slot <paramref name="field"/> of <paramref name="value"/>, and for its parts.</summary>
+    private void WalkNestedPart(NestedNonNullWalk walk, SmtTypedTerm value, SmtFieldInfo field,
+        (ITypeSymbol Source, ITypeSymbol Target) types, (ITypeSymbol Source, ITypeSymbol Target) partTypes, string partGamma, int depth)
+    {
+        var (source, target) = types;
+        var (sourcePart, targetPart) = partTypes;
+        var part = new SmtTypedTerm($"({field.AccessorName} {value.Term})", field.Type);
+        // Nothing is assumed of a Result's Error, so it is checked only where the types differ.
+        if (IsResultType(target) && string.Equals(field.Name, "Error", StringComparison.Ordinal)) walk = walk with { PartsDown = 0 };
+
+        var mayBeNull = sourcePart.NullableAnnotation != NullableAnnotation.NotAnnotated;
+        if ((mayBeNull || IsPastTheCheck(walk, depth + 1)) && NestedPartGoal(part, targetPart) is { } notNull)
+        {
+            walk.Emit(partGamma, notNull, mayBeNull ? NestedTarget(walk.What, field.Name, source, target) : UncheckedTarget(walk.What, field.Name));
+        }
+
+        WalkNestedNonNull(walk, part, sourcePart, targetPart, partGamma, depth + 1);
     }
 
     /// <summary>

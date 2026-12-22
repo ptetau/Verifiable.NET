@@ -918,6 +918,8 @@ internal sealed partial class CfgSsaLowerer
             }
         }
 
+        CheckLoopEntryParts(header, preEnv, preGamma, headerLoc);
+
         // A constructor that stores a field of the object it builds inside the loop: the object is havocked too (#116).
         if (BuildsThis && loopBody.Any(b => LoopBlockOperations(b).Any(op => op.DescendantsAndSelf().Any(WritesThis))))
         {
@@ -4570,6 +4572,7 @@ internal sealed partial class CfgSsaLowerer
             PropagateDecimalFieldShapes(value.Term, value.Type, name);
         if (_knownNonNullTerms.Contains(value.Term)) _knownNonNullTerms.Add(name);
         CopyTrust(value.Term, name);
+        CopyPartsDown(value.Term, name);
         if (_knownConcreteSequences.TryGetValue(value.Term, out var items)) _knownConcreteSequences[name] = items;
         return new SmtTypedTerm(name, value.Type);
     }
@@ -4601,6 +4604,7 @@ internal sealed partial class CfgSsaLowerer
             if (_knownNonNullTerms.Contains(value.Term) || IsBuiltCollection(value)) _knownNonNullTerms.Add(name);
             // A name for a collection whose elements keep their rules names the same collection.
             CopyTrust(value.Term, name);
+            CopyPartsDown(value.Term, name);
         }
         return new SmtTypedTerm(name, value.Type);
     }

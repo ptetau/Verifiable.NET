@@ -353,6 +353,61 @@ internal static class CageEntryContract
     /// </summary>
     internal const int MaxDepth = 8;
 
+    /// <summary>
+    /// How deep, no further than <paramref name="budget"/> parts down, a reader of a value of <paramref name="type"/>
+    /// assumes that a part is not null or not a default <c>ImmutableArray</c>, not counting the parts of a type that keeps
+    /// them by construction (<see cref="IsEnforcedByConstruction"/>): 0 for the value itself, -1 for none. A hand-off
+    /// uses it to find the facts a reader would assume past what was checked (#409). The type rules and closed enums are
+    /// not counted: every hand-off proves those of every part. A field that holds a value of a type it is already inside
+    /// is counted itself and not followed: the prover assumes of a type's fields once on a path, and cannot read the fields
+    /// of such a value (#328, so a change there must revisit this). A collection's items are followed.
+    /// </summary>
+    internal static int DeepestReferenceFact(ITypeSymbol type, CageEntrySettings settings, int budget)
+    {
+        var deepest = budget >= 0 && type.IsReferenceType && IsNonNull(type, type) ? 0 : -1;
+        return Math.Max(deepest, DeepestPartFact(type, settings, budget, [], [with(SymbolEqualityComparer.Default), type]));
+    }
+
+    private static int DeepestPartFact(
+        ITypeSymbol type, CageEntrySettings settings, int budget, Dictionary<(ITypeSymbol, int), int> found, HashSet<ITypeSymbol> inside)
+    {
+        var shape = Describe(type, settings);
+        var deepest = budget >= 0 && shape.Own.Contains(CageEntryFact.NonDefaultArray) ? 0 : -1;
+        if (budget <= 0 || (shape.KeptByConstructionApplies && IsEnforcedByConstruction(type, settings)))
+        {
+            return deepest;
+        }
+
+        if (found.TryGetValue((type, budget), out var known))
+        {
+            return known;
+        }
+
+        foreach (var part in shape.Parts)
+        {
+            var below = DeepestThroughPart(part, settings, budget, found, inside);
+            if (below >= 0) deepest = Math.Max(deepest, below + 1);
+        }
+
+        found[(type, budget)] = deepest;
+        return deepest;
+    }
+
+    /// <summary><see cref="DeepestPartFact"/> of one part: how deep below the part, 0 for the part itself, -1 for none.</summary>
+    private static int DeepestThroughPart(
+        ValuePart part, CageEntrySettings settings, int budget, Dictionary<(ITypeSymbol, int), int> found, HashSet<ITypeSymbol> inside)
+    {
+        var below = part.NonDefaultMember || (!part.AllowsNull && IsNonNull(part.Type, part.Declared)) ? 0 : -1;
+        var added = inside.Add(part.Type);
+        if (added || part.Kind != ValuePartKind.Field)
+        {
+            below = Math.Max(below, DeepestPartFact(part.Type, settings, budget - 1, found, inside));
+        }
+
+        if (added) inside.Remove(part.Type);
+        return below;
+    }
+
     /// <summary>The stored instance fields of <paramref name="type"/> and its base types (auto-properties' backing fields too).</summary>
     private static IEnumerable<IFieldSymbol> InstanceFields(ITypeSymbol type)
     {

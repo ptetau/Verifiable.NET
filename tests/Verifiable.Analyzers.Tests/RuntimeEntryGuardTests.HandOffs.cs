@@ -1,0 +1,420 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Threading.Tasks;
+using Microsoft.CodeAnalysis;
+using Verifiable.Analyzers.Smt;
+using Verifiable.Contracts;
+using Xunit;
+
+namespace Verifiable.Analyzers.Tests;
+
+/// <summary>
+/// #409: a proved method that hands on a part of an incoming value must prove every part its reader assumes, even where
+/// the static type says the part is not null. The entry check walks eight parts down from the parameter, and the reader
+/// counts from the value it is given, so a part of a part can reach past what was checked.
+/// </summary>
+public partial class RuntimeEntryGuardTests
+{
+    private const string Any = """Spec.Ensures<int>(x => x >= int.MinValue, "Any.");""";
+
+    private static string HandOff(string members, string probe = "") => Declarations + $$"""
+        [Verifiable]
+        public static partial class Target
+        {
+        {{members}}
+        }
+        {{probe}}
+        """;
+
+    private static string Leaf(int depth, string leaf = "Square", string read = ".Size") =>
+        $$"""public static int Leaf({{Nested(leaf, depth)}} v) { {{Any}} return v{{ItemPath(depth)}}{{read}}; }""";
+
+    /// <summary>One program per way a value is handed on, where the incoming value is <paramref name="depth"/> tuples deep and its first part is handed on.</summary>
+    private static string Members(string kind, int depth)
+    {
+        var incoming = Nested("Square", depth);
+        var part = Nested("Square", depth - 1);
+        var leaf = Leaf(depth - 1);
+        var path = ItemPath(depth - 1);
+        return kind switch
+        {
+            "argument" => $$"""
+                public static int Read({{incoming}} r) { {{Any}} return Leaf(r.Item1); }
+                {{leaf}}
+                """,
+            "local" => $$"""
+                public static int Read({{incoming}} r) { {{Any}} var x = r.Item1; return Leaf(x); }
+                {{leaf}}
+                """,
+            "join" => $$"""
+                public static int Read({{incoming}} r, {{part}} y, bool c) { {{Any}} var x = c ? r.Item1 : y; return Leaf(x); }
+                {{leaf}}
+                """,
+            "call result" => $$"""
+                public static {{part}} Id({{part}} v) => v;
+                public static int Read({{incoming}} r) { {{Any}} var x = Id(r.Item1); return x{{path}}.Size; }
+                """,
+            "loop entry" => $$"""
+                public static int Read({{incoming}} r, {{part}} y, int n)
+                {
+                    Spec.Requires(n >= 0);
+                    {{Any}}
+                    var x = r.Item1; var i = 0;
+                    while (i < n) { Spec.Decreases(n - i, "Down."); Spec.LoopInvariant(i >= 0 && i <= n, "In range."); x = y; i = i + 1; }
+                    return x{{path}}.Size;
+                }
+                """,
+            "loop pass" => $$"""
+                public static int Read({{incoming}} r, {{part}} y, int n)
+                {
+                    Spec.Requires(n >= 0);
+                    {{Any}}
+                    var x = y; var i = 0;
+                    while (i < n) { Spec.Decreases(n - i, "Down."); Spec.LoopInvariant(i >= 0 && i <= n, "In range."); x = r.Item1; i = i + 1; }
+                    return x{{path}}.Size;
+                }
+                """,
+            "element" => $$"""
+                public static int Read(ImmutableArray<{{part}}> a) { {{Any}} return !a.IsDefault && a.Length > 0 ? Leaf(a[0]) : 0; }
+                {{leaf}}
+                """,
+            "nullable" => $$"""
+                public static int Read({{part}}? n) { {{Any}} return n.HasValue ? Leaf(n.Value) : 0; }
+                {{leaf}}
+                """,
+            "result" => $$"""
+                public static int Read(Result<{{part}}, int> n) { {{Any}} return n.IsSuccess ? Leaf(n.Value) : 0; }
+                {{leaf}}
+                """,
+            "with" => $$"""
+                public static int Read({{incoming}} r) { {{Any}} var x = r.Item1 with { Item2 = 1 }; return Leaf(x); }
+                {{leaf}}
+                """,
+            "collection" => $$"""public static ImmutableArray<{{part}}> Read({{incoming}} r) => [r.Item1];""",
+            "added item" => $$"""public static ImmutableList<{{part}}> Read({{incoming}} r, ImmutableList<{{part}}> l) => l.Add(r.Item1);""",
+            "array argument" => $$"""
+                public static int Read((ImmutableArray<{{Nested("Square", depth - 2)}}>, int) r) { {{Any}} return Take(r.Item1); }
+                public static int Take(ImmutableArray<{{Nested("Square", depth - 2)}}> a) { {{Any}} return 0; }
+                """,
+            "queried" => $$"""
+                public static int Read((ImmutableArray<{{Nested("Square", depth - 2)}}>, int) r)
+                {
+                    {{Any}}
+                    if (r.Item1.IsDefault) return 0;
+                    var w = r.Item1.Where(x => true).ToImmutableArray();
+                    return w.Length > 0 ? Take(w[0]) : 0;
+                }
+                public static int Take({{Nested("Square", depth - 2)}} v) { {{Any}} return v{{ItemPath(depth - 2)}}.Size; }
+                """,
+            "struct in a loop" => $$"""
+                [Verifiable] public readonly record struct Holder({{Nested("Square", depth - 2)}} Item);
+                public static int Read((Holder, int) r, Holder y, int n)
+                {
+                    Spec.Requires(n >= 0);
+                    {{Any}}
+                    var x = y; var i = 0;
+                    while (i < n) { Spec.Decreases(n - i, "Down."); Spec.LoopInvariant(i >= 0 && i <= n, "In range."); x = r.Item1; i = i + 1; }
+                    return x.Item{{ItemPath(depth - 2)}}.Size;
+                }
+                """,
+            "return" => $$"""public static {{part}} Read({{incoming}} r) => r.Item1;""",
+            "constructor" => $$"""
+                [Verifiable] public sealed record Holder({{part}} Item);
+                public static Holder Read({{incoming}} r) => new Holder(r.Item1);
+                """,
+            "initializer" => $$"""
+                [Verifiable] public sealed record Holder { public {{part}} Item { get; init; } }
+                public static Holder Read({{incoming}} r, Holder h) => h with { Item = r.Item1 };
+                """,
+            "tuple" => $$"""
+                public static int Read({{incoming}} r) { {{Any}} return Two((r.Item1, 1)); }
+                public static int Two({{Nested("Square", depth)}} v) { {{Any}} return v{{ItemPath(depth)}}.Size; }
+                """,
+            "receiver" => $$"""
+                [Verifiable] public readonly record struct Holder({{part}} Item)
+                {
+                    public int Size() { {{Any}} return Item{{path}}.Size; }
+                }
+                public static int Read((Holder, int) r) { {{Any}} return r.Item1.Size(); }
+                """,
+            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown kind."),
+        };
+    }
+
+    /// <summary><see cref="Build"/> with <c>VerifiableNonDefaultImmutableArrays</c> set.</summary>
+    private static async Task<(string Id, string Message)[]> BuildNonDefault(string source)
+    {
+        var diagnostics = await AnalyzerTestHarness.AnalyzeWithOptionsAsync(
+            source, new Dictionary<string, string>(StringComparer.Ordinal) { ["build_property.VerifiableNonDefaultImmutableArrays"] = "true" },
+            new VerifiableSmtAnalyzer()).ConfigureAwait(false);
+        var errors = diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => (d.Id, Message: d.GetMessage(CultureInfo.InvariantCulture))).ToArray();
+        Assert.DoesNotContain(errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal) || e.Id is "AD0001" or "VER104");
+        return errors;
+    }
+
+    private static string Built(int depth) => new string('(', depth) + "new Square(1)" + string.Concat(Enumerable.Repeat(", 0)", depth));
+
+    private static bool Refused((string Id, string Message)[] errors) =>
+        errors.Length > 0 && errors.All(e => e.Id is "VER102" or "VER101") && errors.Any(e => e.Message.Contains("null", StringComparison.Ordinal));
+
+    /// <summary>The part handed on is nine parts from what was checked, so the hand-off is not proved.</summary>
+    [Theory]
+    [InlineData("argument")]
+    [InlineData("local")]
+    [InlineData("join")]
+    [InlineData("call result")]
+    [InlineData("loop entry")]
+    [InlineData("loop pass")]
+    [InlineData("return")]
+    [InlineData("constructor")]
+    [InlineData("initializer")]
+    [InlineData("element")]
+    [InlineData("nullable")]
+    [InlineData("result")]
+    [InlineData("with")]
+    [InlineData("array argument")]
+    [InlineData("queried")]
+    [InlineData("struct in a loop")]
+    public async Task APartPastTheCheck_HandedOn_IsRefused(string kind)
+    {
+        var errors = await Build(Query(HandOff(Members(kind, 9)))).ConfigureAwait(true);
+        Assert.True(Refused(errors), "PROVED: " + Shown(errors));
+    }
+
+    /// <summary>The same hand-offs one level higher, where every part was checked, keep their verdict.</summary>
+    [Theory]
+    [InlineData("argument")]
+    [InlineData("local")]
+    [InlineData("join")]
+    [InlineData("call result")]
+    [InlineData("loop entry")]
+    [InlineData("loop pass")]
+    [InlineData("return")]
+    [InlineData("constructor")]
+    [InlineData("initializer")]
+    [InlineData("tuple")]
+    [InlineData("element")]
+    [InlineData("nullable")]
+    [InlineData("result")]
+    [InlineData("with")]
+    [InlineData("collection")]
+    [InlineData("added item")]
+    [InlineData("array argument")]
+    [InlineData("queried")]
+    [InlineData("struct in a loop")]
+    public async Task APartAtTheLastCheckedDepth_HandedOn_IsProved(string kind)
+    {
+        var errors = await Build(Query(HandOff(Members(kind, 8)))).ConfigureAwait(true);
+        Assert.True(errors.Length == 0, Shown(errors));
+    }
+
+    /// <summary>A query's result holds what its lambda gives, as deep as that was read.</summary>
+    [Theory]
+    [InlineData(8, true)]
+    [InlineData(9, false)]
+    public async Task AMappedItemPastTheCheck_IsRefused(int depth, bool proved)
+    {
+        var errors = await Build(Query(HandOff($$"""
+            public static ImmutableArray<{{Nested("Square", depth - 2)}}> Read(ImmutableArray<{{Nested("Square", depth - 1)}}> a)
+            {
+                Spec.Requires(!a.IsDefault);
+                return a.Select(e => e.Item1).ToImmutableArray();
+            }
+            """))).ConfigureAwait(true);
+        Assert.True(proved ? errors.Length == 0 : Refused(errors), Shown(errors));
+    }
+
+    /// <summary>A parameter passed on as it came is read from the same depth, however deep its parts are.</summary>
+    [Theory]
+    [InlineData(9)]
+    [InlineData(11)]
+    public async Task AParameterPassedOnUnchanged_IsProved(int depth)
+    {
+        var array = "ImmutableArray<" + Nested("Square", depth) + ">";
+        var errors = await Build(HandOff($$"""
+            public static int Read({{Nested("Square", depth)}} r, {{array}} a) { {{Any}} return Two(r, a); }
+            public static int Two({{Nested("Square", depth)}} r, {{array}} a) { {{Any}} return 0; }
+            public static {{Nested("Square", depth)}} Same({{Nested("Square", depth)}} r) => r;
+            """)).ConfigureAwait(true);
+        Assert.True(errors.Length == 0, Shown(errors));
+    }
+
+    /// <summary>A receiver is read by its member as a parameter is: <c>this.Item</c> is assumed eight parts down from <c>this</c>.</summary>
+    [Theory]
+    [InlineData(7, true)]
+    [InlineData(8, false)]
+    public async Task APartOfAReceiver_PastTheCheck_IsRefused(int depth, bool proved)
+    {
+        // The leaf is depth + 1 parts below the parameter: r.Item1, Item, then depth - 1 tuples.
+        var errors = await Build(HandOff(Members("receiver", depth))).ConfigureAwait(true);
+        Assert.True(proved ? errors.Length == 0 : Refused(errors), Shown(errors));
+    }
+
+    /// <summary>The value handed on is itself the part past the check.</summary>
+    [Theory]
+    [InlineData(8, true)]
+    [InlineData(9, false)]
+    public async Task AValuePastTheCheck_HandedOn_IsRefused(int depth, bool proved)
+    {
+        var errors = await Build(HandOff($$"""
+            public static int Read({{Nested("Square", depth)}} r) { {{Any}} return Leaf(r{{ItemPath(depth)}}); }
+            public static int Leaf(Square v) { {{Any}} return v.Size; }
+            """)).ConfigureAwait(true);
+        Assert.True(proved ? errors.Length == 0 : Refused(errors), Shown(errors));
+    }
+
+    /// <summary>A null test proves the <c>Value</c> of a success past the check; nothing is assumed of the <c>Error</c>.</summary>
+    [Fact]
+    public async Task ATestedResultValuePastTheCheck_IsProved_AndItsErrorIsNotAskedFor()
+    {
+        var path = "r" + ItemPath(8);
+        var errors = await Build(HandOff($$"""
+            public static int Read({{Nested("Result<Square, Square>", 8)}} r)
+            {
+                {{Any}}
+                if ({{path}}.IsSuccess && {{path}}.Value == null) return 0;
+                return Take({{path}});
+            }
+            public static int Take(Result<Square, Square> x) { {{Any}} return x.IsSuccess ? x.Value.Size : 0; }
+            """)).ConfigureAwait(true);
+        Assert.True(errors.Length == 0, Shown(errors));
+    }
+
+    /// <summary>The check's own guard proves a part past the depth, so a program that tests it keeps its verdict.</summary>
+    [Fact]
+    public async Task APartPastTheCheck_ThatIsTested_IsProved()
+    {
+        var errors = await Build(HandOff($$"""
+            public static int Read({{Nested("Square", 9)}} r) { {{Any}} if (r{{ItemPath(9)}} == null) return 0; return Leaf(r.Item1); }
+            {{Leaf(8)}}
+            """)).ConfigureAwait(true);
+        Assert.True(errors.Length == 0, Shown(errors));
+    }
+
+    /// <summary>A value built here is what it was built from, however deep it is.</summary>
+    [Fact]
+    public async Task ADeepValueBuiltHere_IsProved()
+    {
+        var value = "new Square(1)";
+        for (var i = 0; i < 9; i++) value = $"({value}, 0)";
+        var errors = await Build(HandOff($$"""
+            public static int Read((Square, int) r) { {{Any}} return Leaf({{value}}); }
+            {{Leaf(9)}}
+            """)).ConfigureAwait(true);
+        // The reader assumes eight parts of the ninth, so it cannot read the leaf; the caller that built it is proved.
+        Assert.True(errors.All(e => e.Message.Contains("receiver", StringComparison.OrdinalIgnoreCase)) && errors.Length == 1, Shown(errors));
+    }
+
+    /// <summary>
+    /// Only checked code makes a proved record, and each construction proves its parts, so the depth starts again at a
+    /// record's field: a chain of records and a recursive record keep their verdict.
+    /// </summary>
+    [Theory]
+    [InlineData("public static int Read(Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Square>>>>>>>>>> r) { Spec.Ensures<int>(x => x >= int.MinValue, \"Any.\"); return Nine(r.Value); } public static int Nine(Box<Box<Box<Box<Box<Box<Box<Box<Box<Square>>>>>>>>> v) { Spec.Ensures<int>(x => x >= int.MinValue, \"Any.\"); return 0; }")]
+    [InlineData("public static int Len(Node n) { Spec.Ensures<int>(x => x >= int.MinValue, \"Any.\"); return n.Value.Size; } public static int Go(Node n) { Spec.Ensures<int>(x => x >= int.MinValue, \"Any.\"); return Len(n); } public static Node Same(Node n) => n; public static Node Cons(Square s, Node n) => new Node(s, n); public static int InTuple((Node, int) t) { Spec.Ensures<int>(x => x >= int.MinValue, \"Any.\"); return Len(t.Item1); }")]
+    public async Task ADeepRecordOnlyCheckedCodeCanBuild_KeepsItsVerdict(string members)
+    {
+        var errors = await Build(HandOff(members).Replace("[Verifiable]\npublic static partial class Target", "[Verifiable] public sealed record Box<T>(T Value);\n[Verifiable] public sealed record Node(Square Value, Node? Tail);\n[Verifiable]\npublic static partial class Target", StringComparison.Ordinal)).ConfigureAwait(true);
+        Assert.True(errors.Length == 0, Shown(errors));
+    }
+
+    /// <summary>A recursive record that is not proved, taken out of a tuple: its own field is assumed once, so nothing is past the check.</summary>
+    [Fact]
+    public async Task ARecursiveRecordThatIsNotProved_HandedOn_KeepsItsVerdict()
+    {
+        var errors = await Build(HandOff("""
+            public static int Len(Dto d) { Spec.Ensures<int>(x => x >= int.MinValue, "Any."); return d.S.Size; }
+            public static int Go((Dto, int) t) { Spec.Ensures<int>(x => x >= int.MinValue, "Any."); return Len(t.Item1); }
+            """).Replace("[Verifiable]\npublic static partial class Target", "public sealed record Dto(Square S, Dto? Next);\n[Verifiable]\npublic static partial class Target", StringComparison.Ordinal)).ConfigureAwait(true);
+        Assert.True(errors.Length == 0, Shown(errors));
+    }
+
+    /// <summary>
+    /// What a proved record holds was checked when the record was made, so a part taken from it counts from zero; and the
+    /// record itself, taken out of a tuple, has nothing past the check. A failure's <c>Error</c> is assumed of nowhere.
+    /// </summary>
+    [Theory]
+    [InlineData("public static int Read(Holder h) { Spec.Ensures<int>(x => x >= int.MinValue, \"Any.\"); return Leaf(h.Item); }")]
+    [InlineData("public static int Read((Small, int) r) { Spec.Ensures<int>(x => x >= int.MinValue, \"Any.\"); return Take(r.Item1); } public static int Take(Small h) { Spec.Ensures<int>(x => x >= int.MinValue, \"Any.\"); return 0; }")]
+    [InlineData("public static int Read((Result<int, DEEP>, int) r) { Spec.Ensures<int>(x => x >= int.MinValue, \"Any.\"); return Take(r.Item1); } public static int Take(Result<int, DEEP> h) { Spec.Ensures<int>(x => x >= int.MinValue, \"Any.\"); return 0; }")]
+    public async Task APartNothingCanBePastTheCheckIn_KeepsItsVerdict(string members)
+    {
+        var deep = Nested("Square", 8);
+        var errors = await Build(HandOff(members.Replace("DEEP", deep, StringComparison.Ordinal) + "\n" + Leaf(8))
+            .Replace("[Verifiable]\npublic static partial class Target", "[Verifiable] public sealed record Holder(" + deep + " Item);\n[Verifiable] public sealed record Small(" + Nested("Square", 7) + " Item);\n[Verifiable]\npublic static partial class Target", StringComparison.Ordinal)).ConfigureAwait(true);
+        Assert.True(errors.Length == 0, Shown(errors));
+    }
+
+    /// <summary>A rule of a type alias or of an <c>[Invariant]</c> type past the check is refused at the hand-off too.</summary>
+    [Theory]
+    [InlineData("PosInt", ".Value")]
+    [InlineData("Account", ".Balance")]
+    public async Task ARulePastTheCheck_HandedOn_IsRefused(string leaf, string read)
+    {
+        var errors = await Build(HandOff($$"""
+            public static int Read({{Nested(leaf, 9)}} r, {{Nested(leaf, 8)}} y, int n)
+            {
+                Spec.Requires(n >= 0);
+                {{Any}}
+                var x = y; var i = 0;
+                while (i < n) { Spec.Decreases(n - i, "Down."); Spec.LoopInvariant(i >= 0 && i <= n, "In range."); x = r.Item1; i = i + 1; }
+                return Leaf(x);
+            }
+            {{Leaf(8, leaf, read)}}
+            """)).ConfigureAwait(true);
+        Assert.True(errors.Length > 0 && errors.All(e => string.Equals(e.Id, "VER102", StringComparison.Ordinal)), "PROVED: " + Shown(errors));
+    }
+
+    /// <summary>A closed enum and a bare array past the check are refused where they are handed on, as a reference is.</summary>
+    [Theory]
+    [InlineData("Color", "(int)v", 8, true)]
+    [InlineData("Color", "(int)v", 9, false)]
+    [InlineData("ImmutableArray<int>", "v.Length", 8, true)]
+    [InlineData("ImmutableArray<int>", "v.Length", 9, false)]
+    [InlineData("ImmutableArray<Square>", "v.Length", 7, true)]
+    [InlineData("ImmutableArray<Square>", "v.Length", 8, false)]
+    public async Task ABareFactPastTheCheck_HandedOn_IsRefused(string leaf, string read, int depth, bool proved)
+    {
+        var errors = await BuildNonDefault(HandOff($$"""
+            public static int Read({{Nested(leaf, depth)}} r) { {{Any}} return Leaf(r{{ItemPath(depth)}}); }
+            public static int Leaf({{leaf}} v) { {{Any}} return {{read}}; }
+            """)).ConfigureAwait(true);
+        Assert.True(proved ? errors.Length == 0 : errors.Length > 0 && errors.All(e => string.Equals(e.Id, "VER102", StringComparison.Ordinal)), Shown(errors));
+    }
+
+    /// <summary>With <c>VerifiableNonDefaultImmutableArrays</c>, a reader assumes an array is not default, so the hand-off proves it.</summary>
+    [Theory]
+    [InlineData(8, true)]
+    [InlineData(9, false)]
+    public async Task ANonDefaultArrayPastTheCheck_HandedOn_IsRefused(int depth, bool proved)
+    {
+        var source = HandOff($$"""
+            public static int Read({{Nested("ImmutableArray<int>", depth)}} r) { {{Any}} return Leaf(r.Item1); }
+            {{Leaf(depth - 1, "ImmutableArray<int>", ".Length")}}
+            """);
+        var errors = await BuildNonDefault(source).ConfigureAwait(true);
+        Assert.True(proved ? errors.Length == 0 : errors.Length > 0 && errors.All(e => string.Equals(e.Id, "VER102", StringComparison.Ordinal)), Shown(errors));
+    }
+
+    /// <summary>#409, the witness: code that is not proved passes a tuple with a null leaf, which the reader two calls down reads.</summary>
+    [Theory]
+    [InlineData("argument")]
+    [InlineData("call result")]
+    [InlineData("loop pass")]
+    public async Task APartPastTheCheck_PassedByUnprovedCode_IsNotProved_AndItThrows(string kind)
+    {
+        var source = HandOff(Members(kind, 9), $$"""
+            public static class Probe
+            {
+                public static int Run() { {{Nested("Square?", 9)}} t = default; return Target.Read(t!{{(kind.StartsWith("loop", StringComparison.Ordinal) ? $", {Built(8)}, 1" : string.Empty)}}); }
+            }
+            """);
+        var errors = await Build(source).ConfigureAwait(true);
+        Assert.True(errors.Any(e => e.Id is "VER102" or "VER101"), "PROVED: " + Shown(errors));
+
+        var run = Load(Emit(Compile(source)));
+        Assert.Throws<NullReferenceException>(() => run());
+    }
+}

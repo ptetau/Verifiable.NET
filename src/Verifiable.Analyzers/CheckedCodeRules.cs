@@ -69,8 +69,11 @@ internal static class CheckedCodeRules
     /// left to another change in flight, so the two cannot merge as one number.
     /// 10: #402, #403 (a proof assumes of a value only what the entry check enforces: nothing deeper than eight parts, of a
     /// <c>Result</c> only the <c>Value</c> of a success; format 9 was written by builds that proved on facts nothing checked).
+    /// 12: #409 (a proved member that hands on a value read deep inside another proves every part its reader assumes, so a
+    /// part past the entry check is no longer taken on its type; format 10 was written by builds that did). 11 is left to
+    /// another change in flight, so the two cannot merge as one number.
     /// </summary>
-    internal const string CheckedBuildFormat = "10";
+    internal const string CheckedBuildFormat = "12";
 
     /// <summary>
     /// The prefix of the value of the <see cref="CheckedBuildKind"/> entry <c>VerifiedBuildGenerator</c> writes when it

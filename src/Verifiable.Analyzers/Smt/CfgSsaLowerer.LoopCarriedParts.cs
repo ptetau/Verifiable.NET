@@ -38,13 +38,38 @@ internal sealed partial class CfgSsaLowerer
             return declared;
         }
 
-        if (PartsAskMore(null, headType, 0))
+        // The head assumes the parts of its value from the top (#409), type arguments or not.
+        if (PartsAskMore(null, headType, 0) || CageEntryContract.DeepestReferenceFact(headType, EntrySettings, CageEntryContract.MaxDepth) > 0)
         {
             partsChecked.Add((sym, headType));
         }
 
         return headType;
     }
+
+    /// <summary>
+    /// On entry to the loop: a value read from deep inside another has the parts its head assumes checked (#409). Its type
+    /// is the head's, so only the parts past what was checked have goals.
+    /// </summary>
+    private void CheckLoopEntryParts(BasicBlock header, BlockEnv preEnv, string preGamma, Location loc)
+    {
+        foreach (var (sym, headType) in _loopCarriedParts[header])
+        {
+            if (preEnv.Vars.TryGetValue(sym, out var onEntry))
+            {
+                CheckNestedNonNull(onEntry, headType, headType, preGamma, loc, LoopPartTarget(sym, headType,
+                    $"'{sym.Name}' has its parts non-null on entry to the loop", "LoopInvariantEntry"), depth: 0);
+            }
+        }
+    }
+
+    /// <summary>The goals a loop's head asks of the value of <paramref name="sym"/>, on entry and after each pass.</summary>
+    private static NonNullTarget LoopPartTarget(ISymbol sym, ITypeSymbol headType, string what, string kind) =>
+        new(headType,
+            $"'{sym.Name}' (carried round the loop)",
+            what,
+            $"The loop assumes '{sym.Name}' is a '{Shown(headType)}' on every pass, as it was on entry, and code that reads it relies on that.",
+            kind);
 
     /// <summary>On an edge back to <paramref name="header"/>: each variable the loop carries round keeps the parts its head's type says are not null.</summary>
     private void CheckLoopCarriedParts(BasicBlock header, BlockEnv env, string gamma)
@@ -59,12 +84,8 @@ internal sealed partial class CfgSsaLowerer
         {
             if (env.Vars.TryGetValue(sym, out var next))
             {
-                CheckNestedNonNull(next, next.Type, headType, gamma, loc, new NonNullTarget(
-                    headType,
-                    $"'{sym.Name}' (carried round the loop)",
-                    $"'{sym.Name}' keeps its parts non-null after a pass",
-                    $"The loop assumes '{sym.Name}' is a '{Shown(headType)}' on every pass, as it was on entry, and code that reads it relies on that.",
-                    "LoopInvariantStep"), depth: 0);
+                CheckNestedNonNull(next, next.Type, headType, gamma, loc, LoopPartTarget(sym, headType,
+                    $"'{sym.Name}' keeps its parts non-null after a pass", "LoopInvariantStep"), depth: 0);
             }
         }
     }

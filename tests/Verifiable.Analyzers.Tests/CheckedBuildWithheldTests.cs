@@ -129,6 +129,7 @@ public class CheckedBuildWithheldTests
     /// <summary>A library of an older format is named as such, and still not believed.</summary>
     [Theory]
     [InlineData("1")]
+    [InlineData("10")]
     [InlineData("9")] // Numbers, not text: "9" sorts after the two-digit current format.
     public async Task OlderFormat_SaysSo_AndIsStillRefused(string format)
     {
@@ -142,9 +143,9 @@ public class CheckedBuildWithheldTests
     [Fact]
     public async Task NewerFormat_SaysSo_AndIsStillRefused()
     {
-        var message = RefusalOf(await Consumer("11"));
+        var message = RefusalOf(await Consumer("13"));
         Assert.Contains("newer Verifiable", message, StringComparison.Ordinal);
-        Assert.Contains("checked-build format 11", message, StringComparison.Ordinal);
+        Assert.Contains("checked-build format 13", message, StringComparison.Ordinal);
     }
 
     /// <summary>A value that is no format number keeps the general wording.</summary>
