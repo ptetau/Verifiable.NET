@@ -112,3 +112,19 @@ What fails, and the fix:
 Rules:
 - Fix the code, not the gate. Do not raise a count in `baseline.json`, lower a severity, edit a canary in `build/quality/canaries/`, or add an allow-list entry. These files are gate configuration: a PR that changes them fails `guard` until a maintainer adds the label `quality-gate-change`.
 - Lowering a count in `baseline.json` after fixing findings is welcome (`ratchet.sh --update`); it still needs the label.
+
+## 7. Issues Target the Root Problem
+
+An issue describes a root problem, not one bug. Its "Done when" is a categorical fix: it closes the whole category, not one example.
+
+An issue has these parts:
+- **Root problem**: why this kind of bug can happen at all, in plain words.
+- **Categorical fix**: the one place, rule or closed list that makes the kind impossible.
+- **Done when**: the conditions for the whole category. At least one is a test that fails when a new member of the category is not handled (an architecture test, or a test over a closed list with no default).
+- **Open cases**: each known bug of this kind, with a repro.
+
+Rules:
+- When you find a bug, look for the open issue with the same root problem and add the bug there as a case. File a new issue only when no root problem fits.
+- Before you fix a case, list every other place with the same shape. Fix or report each one.
+- Anything not recognised is refused. A default never means "checked" or "trusted".
+- A PR may do one part. Write "Part of #N". Write "Closes #N" only when every "Done when" line holds.
