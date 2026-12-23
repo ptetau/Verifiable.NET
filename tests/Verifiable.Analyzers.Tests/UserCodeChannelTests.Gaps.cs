@@ -14,6 +14,8 @@ public partial class UserCodeChannelTests
     /// </summary>
     private sealed record Gap(string Declarations, string Use, Type Thrown, Action<Assembly>? Witness = null);
 
+    private static readonly System.Collections.Concurrent.ConcurrentBag<object> Unfinalized = [];
+
     private static readonly Dictionary<string, Gap> Gaps = new(StringComparer.Ordinal)
     {
         ["module-initializer"] = new(
@@ -24,13 +26,13 @@ public partial class UserCodeChannelTests
             "[Unverifiable] public sealed record C { ~C() => throw new System.InvalidOperationException(); }",
             "_ = new C();",
             typeof(InvalidOperationException),
-            // The finalizer is called by hand: one that .NET runs would end the test process.
+            // The finalizer is called by hand, on an object that is never collected: one that .NET runs would end the test process.
             assembly =>
             {
                 var type = assembly.GetType("N.C", throwOnError: true)!;
                 var instance = RuntimeHelpers.GetUninitializedObject(type);
-                GC.SuppressFinalize(instance);
-                type.GetMethod("Finalize", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(instance, null);
+                Unfinalized.Add(instance);
+                type.GetMethod("Finalize", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(instance, parameters: null);
             }),
         ["init-recursion"] = new(
             "public sealed record C { public int V { get => 0; init { {W}_ = new C { V = 1 }; } } }",

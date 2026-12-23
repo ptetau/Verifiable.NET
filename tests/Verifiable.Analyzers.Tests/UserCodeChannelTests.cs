@@ -21,6 +21,12 @@ namespace Verifiable.Analyzers.Tests;
 /// </summary>
 public partial class UserCodeChannelTests
 {
+    private static readonly ImmutableHashSet<string> Refusals = ImmutableHashSet.Create(StringComparer.Ordinal, "VER001", "VER002", "VER003", "VER005", "VER006", "VER101", "VER102");
+
+    private static readonly ImmutableHashSet<string> UnreadableResults = ImmutableHashSet.Create(StringComparer.Ordinal, "AD0001", "VER103");
+
+    private static readonly HashSet<Type> MemberCarriers = [typeof(IMethodSymbol), typeof(IPropertySymbol), typeof(IEventSymbol), typeof(ISymbol), typeof(CommonConversion)];
+
     [Fact]
     public void EveryOperationKindHasARow() =>
         AssertSame(Enum.GetNames<OperationKind>().Select(n => Enum.Parse<OperationKind>(n).ToString()).Distinct(StringComparer.Ordinal), Kinds.Keys);
@@ -39,12 +45,12 @@ public partial class UserCodeChannelTests
         var wrong = rows.Where(r => r.Handling switch
         {
             Handling.NoUserCode => string.IsNullOrWhiteSpace(r.Reason),
-            Handling.Gap => r.Issue == 0 || !Gaps.ContainsKey(r.Program!),
-            Handling.Funnelled => !Samples.TryGetValue(r.Program!, out var s) || !s.Declarations.Contains("{B}", StringComparison.Ordinal),
-            _ => !Samples.ContainsKey(r.Program!),
+            Handling.Gap => r.Issue == 0 || !Gaps.ContainsKey(r.ProgramName!),
+            Handling.Funnelled => !Samples.TryGetValue(r.ProgramName!, out var s) || !s.Declarations.Contains("{B}", StringComparison.Ordinal),
+            _ => !Samples.ContainsKey(r.ProgramName!),
         }).ToList();
         Assert.Empty(wrong);
-        AssertSame(Samples.Keys.Concat(Gaps.Keys), rows.Where(r => r.Program is not null).Select(r => r.Program!).Distinct(StringComparer.Ordinal));
+        AssertSame(Samples.Keys.Concat(Gaps.Keys), rows.Where(r => r.ProgramName is not null).Select(r => r.ProgramName!).Distinct(StringComparer.Ordinal));
     }
 
     public static TheoryData<string> FunnelledPrograms => ProgramsOf(Handling.Funnelled);
@@ -66,7 +72,7 @@ public partial class UserCodeChannelTests
         {
             // VER105 is the callee's own report that nothing satisfies the precondition; the caller must fail too.
             var broken = await Errors(Source(sample, "", "Spec.Requires(false, \"never\"); "));
-            Assert.True(broken.Any(d => d.Id != "VER105"), $"Proved with a broken Requires:\n{Show(broken)}");
+            Assert.True(broken.Any(d => !string.Equals(d.Id, "VER105", StringComparison.Ordinal)), $"Proved with a broken Requires:\n{Show(broken)}");
         }
     }
 
@@ -76,7 +82,7 @@ public partial class UserCodeChannelTests
     {
         var errors = await Errors(Source(Samples[program], mark: "", body: ""));
         Assert.True(errors.Count > 0, "Proved: give the row another class.");
-        Assert.True(errors.All(d => d.Id is "VER001" or "VER002" or "VER003" or "VER005" or "VER006" or "VER101" or "VER102"), Show(errors));
+        Assert.True(errors.All(d => Refusals.Contains(d.Id)), Show(errors));
     }
 
     /// <summary>Pins each open false proof: fixing one turns its program red, and its row must then change.</summary>
@@ -91,7 +97,7 @@ public partial class UserCodeChannelTests
         var witness = Program(
             gap.Declarations.Replace("{W}", "System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack(); ", StringComparison.Ordinal),
             gap.Use);
-        var thrown = Assert.ThrowsAny<Exception>(() => Run(witness, gap.Witness ?? (a => a.GetType("N.P")!.GetMethod("M")!.Invoke(null, null))));
+        var thrown = Assert.ThrowsAny<Exception>(() => Run(witness, gap.Witness ?? (a => a.GetType("N.P")!.GetMethod("M")!.Invoke(obj: null, parameters: null))));
         while (thrown is TargetInvocationException { InnerException: { } inner })
         {
             thrown = inner;
@@ -105,7 +111,7 @@ public partial class UserCodeChannelTests
     private static TheoryData<string> ProgramsOf(Handling handling)
     {
         var data = new TheoryData<string>();
-        foreach (var program in AllRows.Where(r => r.Handling == handling).Select(r => r.Program!).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
+        foreach (var program in AllRows.Where(r => r.Handling == handling).Select(r => r.ProgramName!).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
         {
             data.Add(program);
         }
@@ -114,8 +120,7 @@ public partial class UserCodeChannelTests
     }
 
     private static bool CarriesAMember(Type type) =>
-        type == typeof(IMethodSymbol) || type == typeof(IPropertySymbol) || type == typeof(IEventSymbol) || type == typeof(ISymbol) ||
-        type == typeof(CommonConversion);
+        MemberCarriers.Contains(type);
 
     private static void AssertSame(IEnumerable<string> expected, IEnumerable<string> actual)
     {
@@ -146,9 +151,9 @@ public partial class UserCodeChannelTests
     private static async Task<List<Diagnostic>> Errors(string source)
     {
         var diags = await AnalyzerTestHarness.AnalyzeWithReferencesAsync(source, [], buildProperties: null, extraGenerators: null,
-            new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer());
-        var errors = diags.Where(d => d.Id == "AD0001" || d.Severity == DiagnosticSeverity.Error && d.Id != "VER104").ToList();
-        Assert.DoesNotContain(errors, d => d.Id is "AD0001" or "VER103" || d.Id.StartsWith("CS", StringComparison.Ordinal));
+            new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer()).ConfigureAwait(false);
+        var errors = diags.Where(d => string.Equals(d.Id, "AD0001", StringComparison.Ordinal) || d.Severity == DiagnosticSeverity.Error && !string.Equals(d.Id, "VER104", StringComparison.Ordinal)).ToList();
+        Assert.DoesNotContain(errors, d => UnreadableResults.Contains(d.Id) || d.Id.StartsWith("CS", StringComparison.Ordinal));
         return errors.Where(d => !Message(d).Contains("A .NET string holds at most", StringComparison.Ordinal)).ToList();
     }
 
@@ -164,7 +169,7 @@ public partial class UserCodeChannelTests
         Assert.True(emitted.Success, string.Join('\n', emitted.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)));
         pe.Position = 0;
         var context = new AssemblyLoadContext("user-code-" + Guid.NewGuid().ToString("N"), isCollectible: true);
-        context.Resolving += (_, name) => name.Name == typeof(Spec).Assembly.GetName().Name ? typeof(Spec).Assembly : null;
+        context.Resolving += (_, name) => string.Equals(name.Name, typeof(Spec).Assembly.GetName().Name, StringComparison.Ordinal) ? typeof(Spec).Assembly : null;
         witness(context.LoadFromStream(pe));
     }
 }

@@ -24,7 +24,7 @@ public partial class UserCodeChannelTests
         Gap,
     }
 
-    private sealed record Row(Handling Handling, string? Program = null, string? Reason = null, int Issue = 0);
+    private sealed record Row(Handling Handling, string? ProgramName = null, string? Reason = null, int Issue = 0);
 
     private static Row Funnelled(string program) => new(Handling.Funnelled, program);
 
