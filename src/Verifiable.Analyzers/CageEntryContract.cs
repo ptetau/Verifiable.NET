@@ -422,11 +422,19 @@ internal static class CageEntryContract
         return below < 0 ? MaxDepth : below + MaxDepth;
     }
 
+    /// <summary>
+    /// How far <see cref="TypeParameterDepth"/> follows a declared type. Only a generic type that holds ever larger
+    /// constructions of itself has no end, and it ends here.
+    /// </summary>
+    private const int TypeSearchDepth = 64;
+
     /// <summary>How deep in a value of <paramref name="type"/> a reader meets a value of a type parameter, or -1.</summary>
     private static int TypeParameterDepth(ITypeSymbol type, CageEntrySettings settings, HashSet<ITypeSymbol> inside, int depth)
     {
         if (type is ITypeParameterSymbol) return 0;
-        if (depth > MaxDepth || !inside.Add(type)) return -1;
+        // A type that goes on past the search is taken to hold one there, so that everything down to there is checked.
+        if (depth == TypeSearchDepth) return 0;
+        if (!inside.Add(type)) return -1;
 
         var deepest = -1;
         foreach (var part in Describe(type, settings).Parts)

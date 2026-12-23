@@ -654,6 +654,41 @@ public partial class RuntimeEntryGuardTests
         Assert.True(errors.Length == 0, Shown(errors));
     }
 
+    /// <summary>A type parameter deeper than a reader looks in the declared type is still found, so its parts are checked.</summary>
+    [Theory]
+    [InlineData("parameter", 10)]
+    [InlineData("parameter", 11)]
+    [InlineData("receiver", 10)]
+    public async Task ATypeParameterDeeperThanAReaderLooks_HandedOn_IsRefused(string kind, int depth)
+    {
+        var generic = Nested("T", depth);
+        var path = ItemPath(depth);
+        var incoming = Nested("(Square, int)", depth);
+        var get = string.Equals(kind, "receiver", StringComparison.Ordinal)
+            ? $$"""
+                [Verifiable] public sealed record H<T>({{generic}} V) where T : struct { public T Get(int n) { Spec.Requires(n >= 0); Spec.Decreases(n, "Down."); return n == 0 ? V{{path}} : Get(n - 1); } }
+                public static int Read({{incoming}} r) { {{Any}} var x = new H<(Square, int)>(r).Get(1); return Take(x); }
+                """
+            : $$"""
+                public static T Get<T>({{generic}} p) where T : struct => p{{path}};
+                public static int Read({{incoming}} r) { {{Any}} var x = Get(r); return Take(x); }
+                """;
+        var source = HandOff(get + $$"""
+
+            public static int Take((Square, int) y) { {{Any}} return y.Item1.Size; }
+            """, $$"""
+            public static class Probe
+            {
+                public static int Run() => Target.Read(default({{Nested("(Square?, int)", depth)}})!);
+            }
+            """);
+        var errors = await Build(source).ConfigureAwait(true);
+        Assert.True(errors.Any(e => string.Equals(e.Id, "VER102", StringComparison.Ordinal) && e.Message.Contains("Target.Read", StringComparison.Ordinal)), "NOT REFUSED: " + Shown(errors));
+
+        var run = Load(Emit(Compile(source)));
+        Assert.Throws<NullReferenceException>(() => run());
+    }
+
     /// <summary>A value built here is what it was built from below a type parameter too, so its goals are proved.</summary>
     [Fact]
     public async Task ADeepValueBuiltHere_HandedToGenericCode_IsProved()
