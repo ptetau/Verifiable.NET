@@ -8,6 +8,8 @@ using System.Reflection;
 using System.Runtime.Loader;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 using Verifiable.Analyzers.Smt;
 using Verifiable.Contracts;
@@ -46,8 +48,8 @@ public partial class UserCodeChannelTests
         {
             Handling.NoUserCode => string.IsNullOrWhiteSpace(r.Reason),
             Handling.Gap => r.Issue == 0 || !Gaps.ContainsKey(r.ProgramName!),
-            Handling.Funnelled => !Samples.TryGetValue(r.ProgramName!, out var s) || !s.Declarations.Contains("{B}", StringComparison.Ordinal),
-            _ => !Samples.ContainsKey(r.ProgramName!),
+            Handling.Funnelled => !Samples.TryGetValue(r.ProgramName!, out var s) || s.Callee is null || !s.Declarations.Contains("{B}", StringComparison.Ordinal),
+            _ => !Samples.TryGetValue(r.ProgramName!, out var s) || s.Id is null || s.Reason is null,
         }).ToList();
         Assert.Empty(wrong);
         AssertSame(Samples.Keys.Concat(Gaps.Keys), rows.Where(r => r.ProgramName is not null).Select(r => r.ProgramName!).Distinct(StringComparer.Ordinal));
@@ -67,12 +69,14 @@ public partial class UserCodeChannelTests
         var good = await Errors(Source(sample, mark: "", body: ""));
         Assert.True(good.Count == 0, $"A good callee is not proved:\n{Show(good)}");
         var unchecked_ = await Errors(Source(sample, "[Unverifiable] ", "throw new System.InvalidOperationException(); "));
-        Assert.True(unchecked_.Count > 0, "Proved with an unchecked callee that throws.");
-        if (sample.Requires)
+        Assert.True(unchecked_.Exists(d => Names(d, sample.Callee!)), $"No refusal names '{sample.Callee}':\n{Show(unchecked_)}");
+        if (sample.NoRequires is null)
         {
+            var kept = await Errors(Source(sample, mark: "", "Spec.Requires(true, \"always\"); "));
+            Assert.True(kept.Count == 0, $"A callee whose Requires holds is not proved:\n{Show(kept)}");
             // VER105 is the callee's own report that nothing satisfies the precondition; the caller must fail too.
-            var broken = await Errors(Source(sample, "", "Spec.Requires(false, \"never\"); "));
-            Assert.True(broken.Any(d => !string.Equals(d.Id, "VER105", StringComparison.Ordinal)), $"Proved with a broken Requires:\n{Show(broken)}");
+            var broken = await Errors(Source(sample, mark: "", "Spec.Requires(false, \"never\"); "));
+            Assert.True(broken.Exists(d => !string.Equals(d.Id, "VER105", StringComparison.Ordinal) && Names(d, "never")), $"Proved with a broken Requires:\n{Show(broken)}");
         }
     }
 
@@ -80,9 +84,10 @@ public partial class UserCodeChannelTests
     [MemberData(nameof(RefusedPrograms))]
     public async Task ARefusedChannel_IsNotProved(string program)
     {
-        var errors = await Errors(Source(Samples[program], mark: "", body: ""));
-        Assert.True(errors.Count > 0, "Proved: give the row another class.");
-        Assert.True(errors.All(d => Refusals.Contains(d.Id)), Show(errors));
+        var sample = Samples[program];
+        var errors = await Errors(Source(sample, mark: "", body: ""));
+        Assert.True(errors.Exists(d => string.Equals(d.Id, sample.Id, StringComparison.Ordinal) && Names(d, sample.Reason!)), $"Not refused by {sample.Id} '{sample.Reason}':\n{Show(errors)}");
+        Assert.True(errors.TrueForAll(d => Refusals.Contains(d.Id)), Show(errors));
     }
 
     /// <summary>Pins each open false proof: fixing one turns its program red, and its row must then change.</summary>
@@ -119,8 +124,10 @@ public partial class UserCodeChannelTests
         return data;
     }
 
+    /// <summary>A member symbol or a conversion, or an array or sequence of them.</summary>
     private static bool CarriesAMember(Type type) =>
-        MemberCarriers.Contains(type);
+        MemberCarriers.Contains(type) ||
+        type.GetInterfaces().Append(type).Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IEnumerable<>) && CarriesAMember(i.GetGenericArguments()[0]));
 
     private static void AssertSame(IEnumerable<string> expected, IEnumerable<string> actual)
     {
@@ -150,12 +157,23 @@ public partial class UserCodeChannelTests
     /// </summary>
     private static async Task<List<Diagnostic>> Errors(string source)
     {
-        var diags = await AnalyzerTestHarness.AnalyzeWithReferencesAsync(source, [], buildProperties: null, extraGenerators: null,
-            new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer()).ConfigureAwait(false);
+        var diags = source.Contains("unsafe {", StringComparison.Ordinal)
+            ? await UnsafeDiagnostics(source).ConfigureAwait(false)
+            : await AnalyzerTestHarness.AnalyzeWithReferencesAsync(source, [], buildProperties: null, extraGenerators: null,
+                new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer()).ConfigureAwait(false);
         var errors = diags.Where(d => string.Equals(d.Id, "AD0001", StringComparison.Ordinal) || d.Severity == DiagnosticSeverity.Error && !string.Equals(d.Id, "VER104", StringComparison.Ordinal)).ToList();
         Assert.DoesNotContain(errors, d => UnreadableResults.Contains(d.Id) || d.Id.StartsWith("CS", StringComparison.Ordinal));
         return errors.Where(d => !Message(d).Contains("A .NET string holds at most", StringComparison.Ordinal)).ToList();
     }
+
+    /// <summary>The harness compiles no unsafe code, so a program with a function pointer is compiled here.</summary>
+    private static Task<ImmutableArray<Diagnostic>> UnsafeDiagnostics(string source) =>
+        AnalyzerTestHarness.LibraryCompilation(source, "Unsafe330", buildProperties: null, generators: [], extraReferences: null,
+                options => options.WithAllowUnsafe(true))
+            .WithAnalyzers(ImmutableArray.Create<DiagnosticAnalyzer>(new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer()))
+            .GetAllDiagnosticsAsync();
+
+    private static bool Names(Diagnostic d, string text) => Message(d).Contains(text, StringComparison.Ordinal);
 
     private static string Message(Diagnostic d) => d.GetMessage(CultureInfo.InvariantCulture);
 
