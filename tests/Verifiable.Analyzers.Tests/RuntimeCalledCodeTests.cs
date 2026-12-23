@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -42,14 +43,14 @@ public class RuntimeCalledCodeTests
 
     private static async Task AssertRefused(string source, string named, params MetadataReference[] references)
     {
-        var errors = Errors(await Analyze(source, references));
-        Assert.Contains(errors, d => d.Id == "VER006" && d.GetMessage().Contains(named, StringComparison.Ordinal));
+        var errors = Errors(await Analyze(source, references).ConfigureAwait(false));
+        Assert.Contains(errors, d => string.Equals(d.Id, "VER006", StringComparison.Ordinal) && d.GetMessage(CultureInfo.InvariantCulture).Contains(named, StringComparison.Ordinal));
     }
 
     private static async Task AssertAccepted(string source, params MetadataReference[] references)
     {
-        var errors = Errors(await Analyze(source, references));
-        Assert.True(errors.Length == 0, string.Join("\n", errors.Select(d => d.ToString())));
+        var errors = Errors(await Analyze(source, references).ConfigureAwait(false));
+        Assert.True(errors.Length == 0, string.Join('\n', errors.Select(d => d.ToString())));
     }
 
     private static Assembly Load(string source)
@@ -71,7 +72,7 @@ public class RuntimeCalledCodeTests
 
         // The witness: the proved method cannot be run at all.
         var seven = Load(source).GetType("P")!.GetMethod("Seven")!;
-        var thrown = Assert.ThrowsAny<Exception>(() => seven.Invoke(null, null));
+        var thrown = Assert.ThrowsAny<Exception>(() => seven.Invoke(obj: null, parameters: null));
         Assert.IsType<InvalidOperationException>(thrown.GetBaseException());
 
         await AssertRefused(source, "Init.Go");
@@ -122,9 +123,9 @@ public class RuntimeCalledCodeTests
         var armed = assembly.GetType("Armed")!.GetField("On")!;
         var instance = Activator.CreateInstance(type)!;
         var finalize = type.GetMethod("Finalize", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        armed.SetValue(null, true);
-        var thrown = Assert.ThrowsAny<Exception>(() => finalize.Invoke(instance, null));
-        armed.SetValue(null, false);
+        armed.SetValue(obj: null, value: true);
+        var thrown = Assert.ThrowsAny<Exception>(() => finalize.Invoke(instance, parameters: null));
+        armed.SetValue(obj: null, value: false);
         Assert.IsType<InvalidOperationException>(thrown.GetBaseException());
         GC.KeepAlive(instance);
 
@@ -159,6 +160,6 @@ public class RuntimeCalledCodeTests
     {
         var errors = Errors(await Analyze(Usings + "[Verifiable] public sealed record C { ~C() { int zero = 0; _ = 1 / zero; } }"));
 
-        Assert.Contains(errors, d => d.Id == "VER102");
+        Assert.Contains(errors, d => string.Equals(d.Id, "VER102", StringComparison.Ordinal));
     }
 }

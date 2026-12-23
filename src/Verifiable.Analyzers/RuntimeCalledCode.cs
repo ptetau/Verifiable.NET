@@ -33,12 +33,15 @@ internal static class RuntimeCalledCode
     /// build and the <c>CheckedBuild</c> entry other assemblies read (<c>VerifiedBuildGenerator</c>).
     /// </summary>
     public static bool IsAccepted(Compilation compilation, IMethodSymbol method) =>
-        IsProvedOrAxiom(method) ||
+        IsProvedOrAxiom(Context(compilation), method) ||
         TrustMarks(compilation).Any(m => m.HasReason && string.Equals(m.Method, Name(method), StringComparison.Ordinal));
 
-    private static bool IsProvedOrAxiom(IMethodSymbol method) =>
-        VerifiableSymbolHelpers.IsProved(method) && !VerifiableSymbolHelpers.IsExternMethod(method) ||
-        VerifiableSymbolHelpers.HasAttribute(method, VerifiableSymbolHelpers.PureAxiomAttr);
+    // Only members and types declared in source are asked about, so no other assembly's record is read.
+    private static TrustContext Context(Compilation compilation) =>
+        TrustContext.ForBuild(compilation.Assembly, isRecorded: static (_, _) => false);
+
+    private static bool IsProvedOrAxiom(TrustContext trust, ISymbol symbol) =>
+        trust.Classify(symbol) is TrustClass.ProvedHere or TrustClass.Axiom;
 
     private static string Name(IMethodSymbol method) => method.ContainingType.ToDisplayString() + "." + method.Name;
 
@@ -79,7 +82,9 @@ internal static class RuntimeCalledCode
         ReportTrustMarks(context, initializers);
 
         var types = SourceTypes(compilation.Assembly.GlobalNamespace).ToList();
-        if (!types.Exists(t => VerifiableSymbolHelpers.IsProved(t) || t.GetMembers().OfType<IMethodSymbol>().Any(VerifiableSymbolHelpers.IsProved)))
+        var trust = Context(compilation);
+        bool Proved(ISymbol symbol) => trust.Classify(symbol) == TrustClass.ProvedHere;
+        if (!types.Exists(t => Proved(t) || t.GetMembers().OfType<IMethodSymbol>().Any(Proved)))
         {
             return;
         }
@@ -90,7 +95,7 @@ internal static class RuntimeCalledCode
                 "it is a module initializer that is not proved, and it runs before any other code of this assembly.");
         }
 
-        foreach (var type in types.Where(t => t.TypeKind == TypeKind.Class && VerifiableSymbolHelpers.IsProved(t)))
+        foreach (var type in types.Where(t => t.TypeKind == TypeKind.Class && Proved(t)))
         {
             if (UncheckedFinalizer(compilation, type) is { } finalizer)
             {
@@ -116,7 +121,7 @@ internal static class RuntimeCalledCode
 
             // A source finalizer is judged by its own marks; one of another assembly by what that assembly records.
             var isChecked = finalizer.DeclaringSyntaxReferences.Any(r => compilation.ContainsSyntaxTree(r.SyntaxTree))
-                ? IsProvedOrAxiom(finalizer.OriginalDefinition)
+                ? IsProvedOrAxiom(Context(compilation), finalizer)
                 : CfgSsaLowerer.UncheckedCodeReason(compilation, finalizer) is null;
             if (!isChecked)
             {
