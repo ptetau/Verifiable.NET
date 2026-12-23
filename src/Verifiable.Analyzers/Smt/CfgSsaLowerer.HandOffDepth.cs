@@ -147,6 +147,9 @@ internal sealed partial class CfgSsaLowerer
     private int PartsDownOf(string? head, int operands)
     {
         if (head is null) return operands;
+        // The count of a sequence is a number, whatever it was counted in: it has no part, so it takes no depth with it
+        // into the sequence that holds it.
+        if (head.StartsWith("seq_count_", StringComparison.Ordinal)) return 0;
         if (_types.AccessorOwner(head) is { } owner)
         {
             // Every construction of a type only checked code makes proves its parts, so they count from zero again.

@@ -689,6 +689,57 @@ public partial class RuntimeEntryGuardTests
         Assert.Throws<NullReferenceException>(() => run());
     }
 
+    /// <summary>
+    /// An operation that builds a holder round items holds them one level up, and the count it keeps takes no depth with
+    /// it: an item of the holder is as far below the checked value as the item it was built from.
+    /// </summary>
+    [Theory]
+    [InlineData("zip", 8, true)]
+    [InlineData("zip", 9, false)]
+    [InlineData("zip list", 8, true)]
+    [InlineData("zip list", 9, false)]
+    [InlineData("select record", 8, true)]
+    [InlineData("select record", 9, false)]
+    [InlineData("pair", 8, true)]
+    [InlineData("pair", 9, false)]
+    [InlineData("tuple", 8, true)]
+    [InlineData("tuple", 9, false)]
+    public async Task AnItemOfAHolderBuiltRoundItems_IsAsDeepAsTheItem(string kind, int nesting, bool proved)
+    {
+        // The parameter's pair and the collection's item are two of the levels.
+        var parts = nesting - 2;
+        var item = Nested("Square", parts);
+        var body = kind switch
+        {
+            "zip" => "var t = r.Item1.Zip(r.Item1).ToImmutableArray(); return t.Length > 0 ? Leaf(t[0].First) : 0;",
+            "zip list" => "var t = r.Item1.Zip(r.Item1).ToImmutableList(); return t.Count > 0 ? Leaf(t[0].Second) : 0;",
+            "select record" => "var t = r.Item1.Select(x => new W(x)).ToImmutableArray(); return t.Length > 0 ? Leaf(t[0].V) : 0;",
+            "pair" => $"if (r.Item1.Length == 0) return 0; var p = new KeyValuePair<int, {item}>(0, r.Item1[0]); return Leaf(p.Value);",
+            _ => "if (r.Item1.Length == 0) return 0; var t = ImmutableArray.Create((r.Item1[0], 1)); return Leaf(t[0].Item1);",
+        };
+        var members = $$"""
+            public static int Read((ImmutableArray<{{item}}>, int) r) { {{Any}} if (r.Item1.IsDefault) return 0; {{body}} }
+            {{Leaf(parts)}}
+            """;
+        string Source(string probe) => Declaring(Pairs(HandOff(members, probe)), $"[Verifiable] public sealed record W({item} V);");
+
+        var errors = await Build(Source("")).ConfigureAwait(true);
+        if (proved)
+        {
+            Assert.True(errors.Length == 0, Shown(errors));
+            return;
+        }
+
+        Assert.True(errors.Any(e => string.Equals(e.Id, "VER102", StringComparison.Ordinal)), "NOT REFUSED: " + Shown(errors));
+        var run = Load(Emit(Compile(Source($$"""
+            public static class Probe
+            {
+                public static int Run() => Target.Read((System.Collections.Immutable.ImmutableArray.Create(default({{Nested("Square?", parts)}})!), 0));
+            }
+            """))));
+        Assert.Throws<NullReferenceException>(() => run());
+    }
+
     /// <summary>A value built here is what it was built from below a type parameter too, so its goals are proved.</summary>
     [Fact]
     public async Task ADeepValueBuiltHere_HandedToGenericCode_IsProved()
