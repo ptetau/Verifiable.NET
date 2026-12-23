@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Verifiable.Analyzers.Smt;
@@ -366,47 +367,7 @@ internal static class CageEntryContract
     internal static int DeepestReferenceFact(ITypeSymbol type, CageEntrySettings settings, int budget)
     {
         var deepest = budget >= 0 && type.IsReferenceType && IsNonNull(type, type) ? 0 : -1;
-        return Math.Max(deepest, DeepestPartFact(type, settings, budget, [], [with(SymbolEqualityComparer.Default), type]));
-    }
-
-    private static int DeepestPartFact(
-        ITypeSymbol type, CageEntrySettings settings, int budget, Dictionary<(ITypeSymbol, int), int> found, HashSet<ITypeSymbol> inside)
-    {
-        var shape = Describe(type, settings);
-        var deepest = budget >= 0 && shape.Own.Contains(CageEntryFact.NonDefaultArray) ? 0 : -1;
-        if (budget <= 0 || (shape.KeptByConstructionApplies && IsEnforcedByConstruction(type, settings)))
-        {
-            return deepest;
-        }
-
-        if (found.TryGetValue((type, budget), out var known))
-        {
-            return known;
-        }
-
-        foreach (var part in shape.Parts)
-        {
-            var below = DeepestThroughPart(part, settings, budget, found, inside);
-            if (below >= 0) deepest = Math.Max(deepest, below + 1);
-        }
-
-        found[(type, budget)] = deepest;
-        return deepest;
-    }
-
-    /// <summary><see cref="DeepestPartFact"/> of one part: how deep below the part, 0 for the part itself, -1 for none.</summary>
-    private static int DeepestThroughPart(
-        ValuePart part, CageEntrySettings settings, int budget, Dictionary<(ITypeSymbol, int), int> found, HashSet<ITypeSymbol> inside)
-    {
-        var below = part.NonDefaultMember || (!part.AllowsNull && IsNonNull(part.Type, part.Declared)) ? 0 : -1;
-        var added = inside.Add(part.Type);
-        if (added || part.Kind != ValuePartKind.Field)
-        {
-            below = Math.Max(below, DeepestPartFact(part.Type, settings, budget - 1, found, inside));
-        }
-
-        if (added) inside.Remove(part.Type);
-        return below;
+        return Math.Max(deepest, new CageTypeSearch.ReferenceFacts(settings).Below(type, budget));
     }
 
     /// <summary>
@@ -418,34 +379,17 @@ internal static class CageEntryContract
     /// </summary>
     internal static int ReachOf(ITypeSymbol? declared, CageEntrySettings settings)
     {
-        var below = declared is null ? -1 : TypeParameterDepth(declared, settings, [with(SymbolEqualityComparer.Default)], 0);
-        return below < 0 ? MaxDepth : below + MaxDepth;
-    }
+        if (declared is null) return MaxDepth;
 
-    /// <summary>
-    /// How far <see cref="TypeParameterDepth"/> follows a declared type. Only a generic type that holds ever larger
-    /// constructions of itself has no end, and it ends here.
-    /// </summary>
-    private const int TypeSearchDepth = 64;
-
-    /// <summary>How deep in a value of <paramref name="type"/> a reader meets a value of a type parameter, or -1.</summary>
-    private static int TypeParameterDepth(ITypeSymbol type, CageEntrySettings settings, HashSet<ITypeSymbol> inside, int depth)
-    {
-        if (type is ITypeParameterSymbol) return 0;
-        // A type that goes on past the search is taken to hold one there, so that everything down to there is checked.
-        if (depth == TypeSearchDepth) return 0;
-        if (!inside.Add(type)) return -1;
-
-        var deepest = -1;
-        foreach (var part in Describe(type, settings).Parts)
+        // The parts of a type do not depend on the settings, so what is found for a symbol holds for its compilation.
+        return Reaches.GetValue(declared, type =>
         {
-            var below = TypeParameterDepth(part.Type, settings, inside, depth + 1);
-            if (below >= 0) deepest = Math.Max(deepest, below + 1);
-        }
-
-        inside.Remove(type);
-        return deepest;
+            var below = new CageTypeSearch.TypeParameters(settings).Depth(type);
+            return new StrongBox<int>(below < 0 ? MaxDepth : below + MaxDepth);
+        }).Value;
     }
+
+    private static readonly ConditionalWeakTable<ITypeSymbol, StrongBox<int>> Reaches = new();
 
     /// <summary>The stored instance fields of <paramref name="type"/> and its base types (auto-properties' backing fields too).</summary>
     private static IEnumerable<IFieldSymbol> InstanceFields(ITypeSymbol type)
