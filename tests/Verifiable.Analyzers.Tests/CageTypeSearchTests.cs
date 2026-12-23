@@ -1,4 +1,4 @@
-using System.Linq;
+using System.Globalization;
 using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -19,9 +19,9 @@ public class CageTypeSearchTests
     private static string Dag(int levels, string parameters)
     {
         var source = new StringBuilder();
-        for (var i = 1; i < levels; i++) source.AppendLine($"public record R{i}{parameters}(R{i + 1}{parameters} A, R{i + 1}{parameters} B);");
+        for (var i = 1; i < levels; i++) source.AppendLine(CultureInfo.InvariantCulture, $"public record R{i}{parameters}(R{i + 1}{parameters} A, R{i + 1}{parameters} B);");
         var leaf = parameters.Length == 0 ? "int" : "T";
-        source.AppendLine($"public record R{levels}{parameters}({leaf} V);");
+        source.AppendLine(CultureInfo.InvariantCulture, $"public record R{levels}{parameters}({leaf} V);");
         return source.ToString();
     }
 

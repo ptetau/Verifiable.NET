@@ -20,15 +20,6 @@ internal static class CageTypeSearch
     /// </summary>
     internal const int DepthLimit = 64;
 
-    /// <summary>Whether <paramref name="type"/> names a type parameter, itself or in its type arguments or those of a type around it.</summary>
-    private static bool Mentions(ITypeSymbol type) => type switch
-    {
-        ITypeParameterSymbol => true,
-        IArrayTypeSymbol array => Mentions(array.ElementType),
-        INamedTypeSymbol named => named.TypeArguments.Any(Mentions) || (named.ContainingType is { } around && Mentions(around)),
-        _ => false,
-    };
-
     /// <summary>How deep in a value of a type a reader meets a value of a type parameter, or -1.</summary>
     internal sealed class TypeParameters(CageEntrySettings settings)
     {
@@ -51,18 +42,32 @@ internal static class CageTypeSearch
             if (type is ITypeParameterSymbol) return (0, int.MaxValue);
             if (!Mentions(type)) return (-1, int.MaxValue);
             var at = _path.Count;
+            if (Answered(type, at) is { } answer) return answer;
+
+            Visits++;
+            _path[type] = at;
+            var (deepest, cut) = WalkParts(type);
+            _path.Remove(type);
+            if (cut < at) return (deepest, cut);
+            _found[type] = deepest;
+            return (deepest, int.MaxValue);
+        }
+
+        /// <summary>The answer for <paramref name="type"/>, met <paramref name="at"/> parts down, where its parts are not to be followed.</summary>
+        private (int Deepest, int Cut)? Answered(ITypeSymbol type, int at)
+        {
             // A type that goes on past the search is taken to hold one there, so that everything down to there is checked.
             if (at == DepthLimit) return (0, int.MaxValue);
             if (_found.TryGetValue(type, out var known)) return (known, int.MaxValue);
             if (_path.TryGetValue(type, out var above)) return (-1, above);
-            if (Visits == VisitLimit)
-            {
-                _gaveUp = true;
-                return (-1, int.MaxValue);
-            }
+            if (Visits < VisitLimit) return null;
 
-            Visits++;
-            _path[type] = at;
+            _gaveUp = true;
+            return (-1, int.MaxValue);
+        }
+
+        private (int Deepest, int Cut) WalkParts(ITypeSymbol type)
+        {
             var deepest = -1;
             var cut = int.MaxValue;
             foreach (var part in CageEntryContract.Describe(type, settings).Parts)
@@ -72,11 +77,17 @@ internal static class CageTypeSearch
                 cut = Math.Min(cut, cutBelow);
             }
 
-            _path.Remove(type);
-            if (cut < at) return (deepest, cut);
-            _found[type] = deepest;
-            return (deepest, int.MaxValue);
+            return (deepest, cut);
         }
+
+        /// <summary>Whether <paramref name="type"/> names a type parameter, itself or in its type arguments or those of a type around it.</summary>
+        private static bool Mentions(ITypeSymbol type) => type switch
+        {
+            ITypeParameterSymbol => true,
+            IArrayTypeSymbol array => Mentions(array.ElementType),
+            INamedTypeSymbol named => named.TypeArguments.Any(Mentions) || (named.ContainingType is { } around && Mentions(around)),
+            _ => false,
+        };
     }
 
     /// <summary>The walk of <see cref="CageEntryContract.DeepestReferenceFact"/> below a value.</summary>
@@ -110,6 +121,17 @@ internal static class CageTypeSearch
             if (Visits == VisitLimit) return (budget, int.MaxValue);
 
             Visits++;
+            var (below, cut) = WalkParts(shape, budget);
+            deepest = Math.Max(deepest, below);
+            if (cut < keepFrom) return (deepest, cut);
+            _found[(type, budget)] = deepest;
+            return (deepest, int.MaxValue);
+        }
+
+        /// <summary>How deep below the value the parts of <paramref name="shape"/> reach, -1 for none.</summary>
+        private (int Deepest, int Cut) WalkParts(ValueShape shape, int budget)
+        {
+            var deepest = -1;
             var cut = int.MaxValue;
             foreach (var part in shape.Parts)
             {
@@ -118,9 +140,7 @@ internal static class CageTypeSearch
                 cut = Math.Min(cut, cutBelow);
             }
 
-            if (cut < keepFrom) return (deepest, cut);
-            _found[(type, budget)] = deepest;
-            return (deepest, int.MaxValue);
+            return (deepest, cut);
         }
 
         /// <summary><see cref="Walk"/> of one part: how deep below the part, 0 for the part itself, -1 for none.</summary>
