@@ -1,0 +1,157 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Linq;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Diagnostics;
+using Verifiable.Analyzers.Smt;
+using Verifiable.Shared;
+
+namespace Verifiable.Analyzers;
+
+/// <summary>
+/// Code the runtime runs with no call in the source (#330): module initializers, and the finalizers of
+/// <c>[Verifiable]</c> types. No call site can check it, so it is checked where it is declared.
+/// </summary>
+internal static class RuntimeCalledCode
+{
+    private const string TrustMarkAttribute = "Verifiable.Contracts.TrustedModuleInitializerAttribute";
+
+    /// <summary>
+    /// The module initializers of the types declared in source. By the attribute's name, as the compiler recognizes it
+    /// (#250): it gives a type of this name the same meaning wherever it is declared.
+    /// </summary>
+    public static IEnumerable<IMethodSymbol> ModuleInitializers(Compilation compilation) =>
+        SourceTypes(compilation.Assembly.GlobalNamespace)
+            .SelectMany(t => t.GetMembers().OfType<IMethodSymbol>())
+            .Where(m => m.GetAttributes().Any(a => string.Equals(
+                a.AttributeClass?.ToDisplayString(), "System.Runtime.CompilerServices.ModuleInitializerAttribute", StringComparison.Ordinal)));
+
+    /// <summary>
+    /// Whether the module initializer <paramref name="method"/> is proved, or trusted by hand (<c>[PureAxiom]</c>, or an
+    /// <c>[assembly: TrustedModuleInitializer]</c> that names it and says why). The one rule for both the error in this
+    /// build and the <c>CheckedBuild</c> entry other assemblies read (<c>VerifiedBuildGenerator</c>).
+    /// </summary>
+    public static bool IsAccepted(Compilation compilation, IMethodSymbol method) =>
+        IsProvedOrAxiom(method) ||
+        TrustMarks(compilation).Any(m => m.HasReason && string.Equals(m.Method, Name(method), StringComparison.Ordinal));
+
+    private static bool IsProvedOrAxiom(IMethodSymbol method) =>
+        VerifiableSymbolHelpers.IsProved(method) && !VerifiableSymbolHelpers.IsExternMethod(method) ||
+        VerifiableSymbolHelpers.HasAttribute(method, VerifiableSymbolHelpers.PureAxiomAttr);
+
+    private static string Name(IMethodSymbol method) => method.ContainingType.ToDisplayString() + "." + method.Name;
+
+    private static IEnumerable<(string Method, bool HasReason, SyntaxReference? At)> TrustMarks(Compilation compilation) =>
+        compilation.Assembly.GetAttributes()
+            .Where(a => string.Equals(CheckedCodeRules.ContractsName(a.AttributeClass), TrustMarkAttribute, StringComparison.Ordinal) &&
+                        a.ConstructorArguments.Length == 2)
+            .Select(a => (a.ConstructorArguments[0].Value as string ?? string.Empty,
+                          !string.IsNullOrWhiteSpace(a.ConstructorArguments[1].Value as string),
+                          a.ApplicationSyntaxReference));
+
+    private static IEnumerable<INamedTypeSymbol> SourceTypes(INamespaceOrTypeSymbol container)
+    {
+        foreach (var member in container.GetMembers().OfType<INamespaceOrTypeSymbol>())
+        {
+            if (member is INamedTypeSymbol type)
+            {
+                if (!type.Locations.Any(l => l.IsInSource))
+                {
+                    continue;
+                }
+
+                yield return type;
+            }
+
+            foreach (var nested in SourceTypes(member))
+            {
+                yield return nested;
+            }
+        }
+    }
+
+    /// <summary>Reports <c>VER006</c> for what runs with no call and is not checked, and for a trust mark that is wrong.</summary>
+    public static void Report(CompilationAnalysisContext context)
+    {
+        var compilation = context.Compilation;
+        var initializers = ModuleInitializers(compilation).ToList();
+        ReportTrustMarks(context, initializers);
+
+        var types = SourceTypes(compilation.Assembly.GlobalNamespace).ToList();
+        if (!types.Exists(t => VerifiableSymbolHelpers.IsProved(t) || t.GetMembers().OfType<IMethodSymbol>().Any(VerifiableSymbolHelpers.IsProved)))
+        {
+            return;
+        }
+
+        foreach (var method in initializers.Where(m => !IsAccepted(compilation, m)))
+        {
+            Report(context, "VER006_RuntimeCall", At(compilation, method), Name(method),
+                "it is a module initializer that is not proved, and it runs before any other code of this assembly.");
+        }
+
+        foreach (var type in types.Where(t => t.TypeKind == TypeKind.Class && VerifiableSymbolHelpers.IsProved(t)))
+        {
+            if (UncheckedFinalizer(compilation, type) is { } finalizer)
+            {
+                var declaring = finalizer.ContainingType;
+                Report(context, "VER006_RuntimeCall", At(compilation, finalizer) ?? At(compilation, type),
+                    $"{declaring.ToDisplayString()}.~{declaring.Name}",
+                    $"it is a finalizer that is not proved, and it runs for every '{type.Name}' when the object is collected.");
+            }
+        }
+    }
+
+    /// <summary>The first finalizer an object of <paramref name="type"/> runs (its own, or a base type's) that is not checked.</summary>
+    private static IMethodSymbol? UncheckedFinalizer(Compilation compilation, INamedTypeSymbol type)
+    {
+        for (var current = type; current is { SpecialType: not SpecialType.System_Object }; current = current.BaseType)
+        {
+            var finalizer = current.GetMembers("Finalize").OfType<IMethodSymbol>()
+                .FirstOrDefault(m => !m.IsStatic && m.Parameters.Length == 0 && (m.MethodKind == MethodKind.Destructor || m.IsOverride));
+            if (finalizer is null)
+            {
+                continue;
+            }
+
+            // A source finalizer is judged by its own marks; one of another assembly by what that assembly records.
+            var isChecked = finalizer.DeclaringSyntaxReferences.Any(r => compilation.ContainsSyntaxTree(r.SyntaxTree))
+                ? IsProvedOrAxiom(finalizer.OriginalDefinition)
+                : CfgSsaLowerer.UncheckedCodeReason(compilation, finalizer) is null;
+            if (!isChecked)
+            {
+                return finalizer;
+            }
+        }
+
+        return null;
+    }
+
+    private static void ReportTrustMarks(CompilationAnalysisContext context, List<IMethodSymbol> initializers)
+    {
+        var names = initializers.Select(Name).ToImmutableHashSet(StringComparer.Ordinal);
+        foreach (var (method, hasReason, at) in TrustMarks(context.Compilation))
+        {
+            var location = at is null ? null : Location.Create(at.SyntaxTree, at.Span);
+            if (!names.Contains(method))
+            {
+                Report(context, "VER006_TrustMark", location, method, "names no module initializer of this project.");
+            }
+            else if (!hasReason)
+            {
+                Report(context, "VER006_TrustMark", location, method, "gives no reason.");
+            }
+        }
+    }
+
+    private static Location? At(Compilation compilation, ISymbol symbol) => VerifiableSymbolHelpers.DeclarationIn(symbol, compilation);
+
+    private static void Report(CompilationAnalysisContext context, string fixKind, Location? location, string subject, string detail) =>
+        context.ReportDiagnostic(VerifiableDescriptors.CreateScoped(
+            VerifiableDescriptors.UnverifiedCallOrDynamic,
+            location ?? Location.None,
+            isCandidate: false,
+            ImmutableDictionary<string, string?>.Empty.Add("FixKind", fixKind),
+            subject,
+            detail));
+}

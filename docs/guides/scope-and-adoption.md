@@ -6,6 +6,7 @@ This page covers where verification applies, what verified code may not do, and 
 - [What verified code may not do](#what-verified-code-may-not-do)
 - [The functional core and the shell](#the-functional-core-and-the-shell)
 - [Trusting a method on purpose: `[PureAxiom]`](#trusting-a-method-on-purpose-pureaxiom)
+- [Code the runtime runs with no call](#code-the-runtime-runs-with-no-call)
 - [Compiler-written members](#compiler-written-members)
 - [Generated code](#generated-code)
 - [Adopting step by step: `[VerifiableCandidate]`](#adopting-step-by-step-verifiablecandidate)
@@ -108,6 +109,59 @@ Use it sparingly. Nothing checks that the body meets the contract, so a wrong `[
 - A variable passed as an `out` or `ref` argument to a `[PureAxiom]` method holds an unknown value of its type after the call.
 - `[PureAxiom]` members export their `Spec.Requires` and `Spec.Ensures` to other assemblies, never their body.
 - Adding `[PureAxiom]` to a locked method changes its lock hash (`VER405`).
+
+## Code the runtime runs with no call
+
+A module initializer runs before any other code of its assembly, and a finalizer runs when an object is collected. No call site can check either one. In a project with `[Verifiable]` code these are errors (`VER006`):
+
+- a module initializer that is not proved;
+- a finalizer that is not proved, its own or inherited, on a `[Verifiable]` class.
+
+The fix is to make the method `[Verifiable]`. `[PureAxiom]` trusts one you have checked by hand. `[Unverifiable]` is not enough: it only says that nothing checked it. The finalizer of any other type is [outside what a proof claims](../trusted-core.md).
+
+A source generator or a package can add a module initializer to your project that you cannot edit. Trust it by name, as `Namespace.Type.Method`, and say why. A name that matches no module initializer is an error, so the mark cannot outlive what it trusts. A test package that registers your tests at startup:
+
+```csharp
+[assembly: TrustedModuleInitializer("MyTests.TestRegistration.Register", "Written by the test package: it only adds tests to the runner's list.")]
+
+[Verifiable]
+public static class Totals
+{
+    public static int One()
+    {
+        Spec.Ensures<int>(r => r == 1, "One.");
+        return 1;
+    }
+}
+
+internal static class TestRegistration
+{
+    [System.Runtime.CompilerServices.ModuleInitializer]
+    public static void Register() { }
+}
+```
+
+A logging package that sets up its sink at startup:
+
+```csharp
+[assembly: TrustedModuleInitializer("MyApp.LoggingBootstrap.Start", "Written by the logging package: it catches its own setup errors.")]
+
+[Verifiable]
+public static class Fees
+{
+    public static int Flat()
+    {
+        Spec.Ensures<int>(r => r == 5, "The flat fee.");
+        return 5;
+    }
+}
+
+internal static class LoggingBootstrap
+{
+    [System.Runtime.CompilerServices.ModuleInitializer]
+    public static void Start() { }
+}
+```
 
 ## Compiler-written members
 

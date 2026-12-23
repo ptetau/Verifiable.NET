@@ -409,7 +409,7 @@ partial class ContractMetadataGenerator
     /// <summary>The kinds of member written in source that the analyzer checks.</summary>
     private static readonly ImmutableHashSet<MethodKind> CheckedSourceKinds = ImmutableHashSet.Create(
         MethodKind.Ordinary, MethodKind.Constructor, MethodKind.StaticConstructor, MethodKind.PropertyGet, MethodKind.PropertySet,
-        MethodKind.UserDefinedOperator, MethodKind.Conversion, MethodKind.ExplicitInterfaceImplementation);
+        MethodKind.UserDefinedOperator, MethodKind.Conversion, MethodKind.ExplicitInterfaceImplementation, MethodKind.Destructor);
 
     /// <summary>A member written in source: of a kind the analyzer checks, <c>[Verifiable]</c>, and not a <c>[PureAxiom]</c> (assumed, not checked).</summary>
     private static bool IsCheckedSourceMember(IMethodSymbol method) =>

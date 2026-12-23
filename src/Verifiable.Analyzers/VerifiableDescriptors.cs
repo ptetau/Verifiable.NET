@@ -720,6 +720,14 @@ internal static class VerifiableDescriptors
                 $"`{subject}` runs here though no call to it is written: {detail ?? "the compiler calls it"}.",
                 "The compiler adds calls the source does not show: the `Dispose()` of a `using`, the `ToString()` of a string concatenation, an `init` or `set` accessor, a constructor, the members a `foreach` calls, a `Deconstruct`. Each one runs code like a call written out, so a proof may rely on it only when that code was checked too (#250).",
                 "Make that code `[Verifiable]` (a `[VerifiableCandidate]` member is not proved yet), seal the type so the member that runs is known, or move this code to an `[Unverifiable]` shell."),
+            "VER006_RuntimeCall" => (
+                $"`{subject}` runs with no call in the source: {detail}",
+                "The runtime runs a module initializer before any other code of its assembly, and a finalizer on its own thread. No call site can check either one, and an exception from one stops a program whose methods were all proved (#330).",
+                "Make the method `[Verifiable]` so that it is proved, or mark code you have checked yourself `[PureAxiom]`. For a module initializer you cannot edit, add `[assembly: TrustedModuleInitializer(\"Namespace.Type.Method\", \"why\")]`."),
+            "VER006_TrustMark" => (
+                $"`[assembly: TrustedModuleInitializer(\"{subject}\", ...)]` {detail}",
+                "A trust mark takes the place of a proof, so it must name one method and say why it is safe.",
+                "Name an existing module initializer as `Namespace.Type.Method` and give the reason, or remove the attribute."),
             "VER006_Delegate" => (
                 "Invoking an opaque delegate crosses out of the verified closed world.",
                 "Z3 cannot know what arbitrary side effects or return values an unanalyzed delegate might produce.",
