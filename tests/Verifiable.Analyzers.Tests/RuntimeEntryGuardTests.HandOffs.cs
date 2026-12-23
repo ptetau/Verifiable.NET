@@ -28,6 +28,18 @@ public partial class RuntimeEntryGuardTests
         {{probe}}
         """;
 
+    /// <summary>
+    /// <paramref name="source"/> with <paramref name="types"/> declared before the class under test. It finds no line
+    /// break, so it works on any checkout, and it fails when the class is not there.
+    /// </summary>
+    private static string Declaring(string source, string types)
+    {
+        var target = source.IndexOf("public static partial class Target", StringComparison.Ordinal);
+        var attribute = target < 0 ? -1 : source.LastIndexOf("[Verifiable]", target, StringComparison.Ordinal);
+        Assert.True(attribute >= 0, "No class under test to declare the types before.");
+        return source.Insert(attribute, types + "\n");
+    }
+
     private static string Leaf(int depth, string leaf = "Square", string read = ".Size") =>
         $$"""public static int Leaf({{Nested(leaf, depth)}} v) { {{Any}} return v{{ItemPath(depth)}}{{read}}; }""";
 
@@ -321,7 +333,7 @@ public partial class RuntimeEntryGuardTests
     [InlineData("public static int Len(Node n) { Spec.Ensures<int>(x => x >= int.MinValue, \"Any.\"); return n.Value.Size; } public static int Go(Node n) { Spec.Ensures<int>(x => x >= int.MinValue, \"Any.\"); return Len(n); } public static Node Same(Node n) => n; public static Node Cons(Square s, Node n) => new Node(s, n); public static int InTuple((Node, int) t) { Spec.Ensures<int>(x => x >= int.MinValue, \"Any.\"); return Len(t.Item1); }")]
     public async Task ADeepRecordOnlyCheckedCodeCanBuild_KeepsItsVerdict(string members)
     {
-        var errors = await Build(HandOff(members).Replace("[Verifiable]\npublic static partial class Target", "[Verifiable] public sealed record Box<T>(T Value);\n[Verifiable] public sealed record Node(Square Value, Node? Tail);\n[Verifiable]\npublic static partial class Target", StringComparison.Ordinal)).ConfigureAwait(true);
+        var errors = await Build(Declaring(HandOff(members), "[Verifiable] public sealed record Box<T>(T Value);\n[Verifiable] public sealed record Node(Square Value, Node? Tail);")).ConfigureAwait(true);
         Assert.True(errors.Length == 0, Shown(errors));
     }
 
@@ -329,10 +341,10 @@ public partial class RuntimeEntryGuardTests
     [Fact]
     public async Task ARecursiveRecordThatIsNotProved_HandedOn_KeepsItsVerdict()
     {
-        var errors = await Build(HandOff("""
+        var errors = await Build(Declaring(HandOff("""
             public static int Len(Dto d) { Spec.Ensures<int>(x => x >= int.MinValue, "Any."); return d.S.Size; }
             public static int Go((Dto, int) t) { Spec.Ensures<int>(x => x >= int.MinValue, "Any."); return Len(t.Item1); }
-            """).Replace("[Verifiable]\npublic static partial class Target", "public sealed record Dto(Square S, Dto? Next);\n[Verifiable]\npublic static partial class Target", StringComparison.Ordinal)).ConfigureAwait(true);
+            """), "public sealed record Dto(Square S, Dto? Next);")).ConfigureAwait(true);
         Assert.True(errors.Length == 0, Shown(errors));
     }
 
@@ -347,8 +359,8 @@ public partial class RuntimeEntryGuardTests
     public async Task APartNothingCanBePastTheCheckIn_KeepsItsVerdict(string members)
     {
         var deep = Nested("Square", 8);
-        var errors = await Build(HandOff(members.Replace("DEEP", deep, StringComparison.Ordinal) + "\n" + Leaf(8))
-            .Replace("[Verifiable]\npublic static partial class Target", "[Verifiable] public sealed record Holder(" + deep + " Item);\n[Verifiable] public sealed record Small(" + Nested("Square", 7) + " Item);\n[Verifiable]\npublic static partial class Target", StringComparison.Ordinal)).ConfigureAwait(true);
+        var errors = await Build(Declaring(HandOff(members.Replace("DEEP", deep, StringComparison.Ordinal) + "\n" + Leaf(8))
+            , "[Verifiable] public sealed record Holder(" + deep + " Item);\n[Verifiable] public sealed record Small(" + Nested("Square", 7) + " Item);")).ConfigureAwait(true);
         Assert.True(errors.Length == 0, Shown(errors));
     }
 
@@ -431,10 +443,10 @@ public partial class RuntimeEntryGuardTests
     [Fact]
     public async Task APartPastWhatTheReaderAssumes_IsNotAskedFor()
     {
-        var errors = await Build(HandOff($$"""
+        var errors = await Build(Declaring(HandOff($$"""
             public static int Read({{Nested("Dto", 9)}} r) { {{Any}} if (r{{ItemPath(9)}} == null) return 0; return Take(r.Item1); }
             public static int Take({{Nested("Dto", 8)}} v) { {{Any}} return 0; }
-            """).Replace("[Verifiable]\npublic static partial class Target", "public sealed record Dto(Square S);\n[Verifiable]\npublic static partial class Target", StringComparison.Ordinal)).ConfigureAwait(true);
+            """), "public sealed record Dto(Square S);")).ConfigureAwait(true);
         Assert.True(errors.Length == 0, Shown(errors));
     }
 
@@ -638,7 +650,7 @@ public partial class RuntimeEntryGuardTests
         var members = string.Equals(kind, "ordinary helper", StringComparison.Ordinal)
             ? "public static T Pick<T>(T a, T b, bool first) => first ? a : b; public static int Read(Square a, Square b) { Spec.Ensures<int>(x => x >= int.MinValue, \"Any.\"); return Pick(a, b, true).Size; }"
             : $"public static T Get<T>((T, int) p) => p.Item1; public static {argument} Read(({argument}, int) t) => Get(t);";
-        var errors = await Build(HandOff(members).Replace("[Verifiable]\npublic static partial class Target", "[Verifiable] public sealed record Box<T>(T Value);\n[Verifiable]\npublic static partial class Target", StringComparison.Ordinal)).ConfigureAwait(true);
+        var errors = await Build(Declaring(HandOff(members), "[Verifiable] public sealed record Box<T>(T Value);")).ConfigureAwait(true);
         Assert.True(errors.Length == 0, Shown(errors));
     }
 
