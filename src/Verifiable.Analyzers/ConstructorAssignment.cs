@@ -30,13 +30,24 @@ internal static class ConstructorAssignment
         var graph = ControlFlowGraph.Create(body, cancellationToken);
         var walk = new Walk(graph, member, constructor.ContainingType,
             other => Assigns(other, member, compilation, delegating, cancellationToken));
-        return !walk.LeavesUnassigned(0, graph.Blocks.Length - 1);
+        return !walk.LeavesUnassigned(0, graph.Blocks.Length - 1) ||
+               ImplicitBase(constructor, cancellationToken) is { } basis && Assigns(basis, member, compilation, delegating, cancellationToken);
     }
+
+    /// <summary>The base constructor a constructor runs without naming it, which its operation does not show, or null.</summary>
+    private static IMethodSymbol? ImplicitBase(IMethodSymbol constructor, CancellationToken cancellationToken) =>
+        constructor.IsStatic || Declaration(constructor, cancellationToken) is not { Initializer: null }
+            ? null
+            : constructor.ContainingType.BaseType?.InstanceConstructors.FirstOrDefault(c => c.Parameters.IsEmpty);
+
+    /// <summary>The declaration with the body: of a partial constructor, its implementation part.</summary>
+    private static ConstructorDeclarationSyntax? Declaration(IMethodSymbol constructor, CancellationToken cancellationToken) =>
+        (constructor.PartialImplementationPart ?? constructor).DeclaringSyntaxReferences
+        .Select(r => r.GetSyntax(cancellationToken)).OfType<ConstructorDeclarationSyntax>().FirstOrDefault();
 
     private static IConstructorBodyOperation? Body(IMethodSymbol constructor, Compilation compilation, CancellationToken cancellationToken)
     {
-        var declaration = constructor.DeclaringSyntaxReferences
-            .Select(r => r.GetSyntax(cancellationToken)).OfType<ConstructorDeclarationSyntax>().FirstOrDefault();
+        var declaration = Declaration(constructor, cancellationToken);
         return declaration is null || !compilation.ContainsSyntaxTree(declaration.SyntaxTree)
             ? null
             : compilation.GetSemanticModel(declaration.SyntaxTree).GetOperation(declaration, cancellationToken) as IConstructorBodyOperation;
@@ -141,13 +152,28 @@ internal static class ConstructorAssignment
 
         private bool Writes(IOperation operation) => operation switch
         {
-            ISimpleAssignmentOperation { IsRef: false } assignment => IsTheMember(assignment.Target) || ReplacesThis(assignment),
+            // A `with` initializer writes the copy, though the copied value was `this`.
+            ISimpleAssignmentOperation { IsRef: false, Syntax.Parent: not InitializerExpressionSyntax } assignment =>
+                IsTheMember(assignment.Target) || ReplacesThis(assignment),
             IDeconstructionAssignmentOperation deconstruction => Deconstructs(deconstruction.Target),
             IArgumentOperation { Parameter.RefKind: RefKind.Out } argument => IsTheMember(argument.Value),
             IInvocationOperation { TargetMethod: { MethodKind: MethodKind.Constructor } other } =>
-                SymbolEqualityComparer.Default.Equals(other.ContainingType, _type) && _delegated(other),
+                IsSelfOrBase(other.ContainingType) && _delegated(other),
             _ => false,
         };
+
+        private bool IsSelfOrBase(INamedTypeSymbol other)
+        {
+            for (var type = _type; type is not null; type = type.BaseType)
+            {
+                if (SymbolEqualityComparer.Default.Equals(other, type))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
 
         private bool Deconstructs(IOperation target) => target is ITupleOperation tuple
             ? tuple.Elements.Any(Deconstructs)
@@ -166,11 +192,20 @@ internal static class ConstructorAssignment
         private bool IsTheMember(IOperation target) => Captured(target) switch
         {
             IFieldReferenceOperation field => IsSame(field.Field) && IsOfThis(field.Instance),
-            IPropertyReferenceOperation property => IsSame(property.Property) && IsOfThis(property.Instance),
+            IPropertyReferenceOperation property => IsSame(property.Property) && IsOfThis(property.Instance) && !Drops(property.Property),
             _ => false,
         };
 
-        private bool IsSame(ISymbol symbol) => SymbolEqualityComparer.Default.Equals(symbol.OriginalDefinition, _member.OriginalDefinition);
+        /// <summary>A static of another instantiation of a generic type is other storage.</summary>
+        private bool IsSame(ISymbol symbol) =>
+            SymbolEqualityComparer.Default.Equals(symbol.OriginalDefinition, _member.OriginalDefinition) &&
+            (!_member.IsStatic || SymbolEqualityComparer.Default.Equals(symbol.ContainingType, _member.ContainingType));
+
+        /// <summary>Whether a property's hand-written setter never writes its <c>field</c>, so what it is given is not stored.</summary>
+        private static bool Drops(IPropertySymbol property) =>
+            property.SetMethod?.DeclaringSyntaxReferences.Any(r =>
+                r.GetSyntax() is AccessorDeclarationSyntax accessor && (accessor.Body is not null || accessor.ExpressionBody is not null) &&
+                !accessor.DescendantTokens().Any(t => string.Equals(t.ValueText, "field", StringComparison.Ordinal))) == true;
 
         private bool IsOfThis(IOperation? instance) => _member.IsStatic
             ? instance is null

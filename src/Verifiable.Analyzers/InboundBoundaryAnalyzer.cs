@@ -359,7 +359,7 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
             if (!target.IsStatic && target.MethodKind != MethodKind.Constructor && target.ContainingType is { } receiverType)
             {
                 facts.AddRange(CageEntryContract.ReceiverFacts(receiverType, settings));
-                if (instance?.Type is { } seenAs && !CertainValues.PartsCertain(instance, seenAs))
+                if (instance?.Type is { } seenAs && CertainValues.PartsWidened(instance, seenAs))
                 {
                     facts.Add(PartFact("this", seenAs));
                 }

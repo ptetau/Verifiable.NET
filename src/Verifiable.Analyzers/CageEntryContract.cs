@@ -431,7 +431,7 @@ internal static class CageEntryContract
     private static bool IsNonDefaultField(IFieldSymbol field) =>
         VerifiableSymbolHelpers.IsNonDefaultMember(field.AssociatedSymbol ?? field, field.ContainingType, globalNonDefault: false);
 
-    private static bool IsResult(ITypeSymbol type) =>
+    internal static bool IsResult(ITypeSymbol type) =>
         type is INamedTypeSymbol named &&
         string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(named), "Verifiable.Contracts.Result<T, TError>", StringComparison.Ordinal);
 

@@ -20,11 +20,55 @@ internal static class NullableParts
         {
             IArrayTypeSymbol array => [array.ElementType],
             INamedTypeSymbol { IsTupleType: true } tuple => tuple.TupleElements.Select(e => e.Type),
-            INamedTypeSymbol named => named.TypeArguments,
+            INamedTypeSymbol named => named.TypeArguments.Where((_, i) => Stores(named, i)),
             _ => Enumerable.Empty<ITypeSymbol>(),
         };
         return depth < MaxDepth && parts.Any(p => CageEntryContract.IsNonNull(p, p) || Claims(p, depth + 1));
     }
+
+    /// <summary>
+    /// Whether a value of <paramref name="type"/> may hold its type argument at <paramref name="index"/>. The <c>Error</c>
+    /// of a <c>Result</c> is never assumed on entry, and a struct or sealed class declared in source holds only what its
+    /// fields and events name. Of any other type it is not known.
+    /// </summary>
+    private static bool Stores(INamedTypeSymbol type, int index)
+    {
+        if (CageEntryContract.IsResult(type))
+        {
+            return index == 0;
+        }
+
+        var definition = type.OriginalDefinition;
+        if (!definition.IsValueType && !(definition.TypeKind == TypeKind.Class && definition.IsSealed))
+        {
+            return true;
+        }
+
+        var parameter = definition.TypeParameters[index];
+        for (var t = definition; t is not (null or { SpecialType: SpecialType.System_Object or SpecialType.System_ValueType }); t = t.BaseType)
+        {
+            if (t.DeclaringSyntaxReferences.IsEmpty || t.GetMembers().Any(m => Mentions(StorageType(m), parameter)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static ITypeSymbol? StorageType(ISymbol member) => member switch
+    {
+        IFieldSymbol { IsStatic: false } field => field.Type,
+        IEventSymbol { IsStatic: false } raised => raised.Type,
+        _ => null,
+    };
+
+    private static bool Mentions(ITypeSymbol? type, ITypeParameterSymbol parameter) => type switch
+    {
+        IArrayTypeSymbol array => Mentions(array.ElementType, parameter),
+        INamedTypeSymbol named => named.TypeArguments.Any(a => Mentions(a, parameter)),
+        _ => SymbolEqualityComparer.Default.Equals(type, parameter),
+    };
 
     /// <summary>Whether a part of <paramref name="source"/> may be null where the same part of <paramref name="target"/> may not.</summary>
     internal static bool PartsAllowMore(ITypeSymbol source, ITypeSymbol target, int depth)
@@ -79,7 +123,7 @@ internal static class NullableParts
         for (var i = 0; i < target.TypeArguments.Length; i++)
         {
             // A contravariant argument is what the value takes in, not what is read out of it.
-            if (target.OriginalDefinition.TypeParameters[i].Variance != VarianceKind.In &&
+            if (target.OriginalDefinition.TypeParameters[i].Variance != VarianceKind.In && Stores(target, i) &&
                 PartAllowsMore(source.TypeArguments[i], target.TypeArguments[i], depth))
             {
                 return true;

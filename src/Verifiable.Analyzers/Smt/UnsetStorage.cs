@@ -56,7 +56,11 @@ internal static class UnsetStorage
     }
 
     private static bool IsProvedMakerOf(IMethodSymbol constructor, ISymbol member, Compilation compilation) =>
-        !member.IsStatic && IsLeftToTheMaker(member) && IsOfProvedCode(constructor, compilation);
+        !member.IsStatic && IsOwedBy(constructor, member) && IsOfProvedCode(constructor, compilation);
+
+    /// <summary>A constructor that says it sets the required members answers for a base's, whatever the base declares.</summary>
+    private static bool IsOwedBy(IMethodSymbol constructor, ISymbol member) =>
+        IsLeftToTheMaker(member) || StorageAnalysis.IsRequired(member) && StorageAnalysis.SetsRequiredMembers(constructor);
 
     /// <summary>A member its declaration was not refused for, because whoever makes the value can set it.</summary>
     private static bool IsLeftToTheMaker(ISymbol member) =>

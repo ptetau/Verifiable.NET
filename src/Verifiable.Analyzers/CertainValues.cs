@@ -28,6 +28,37 @@ internal static class CertainValues
     /// </summary>
     internal static bool PartsCertain(IOperation value, ITypeSymbol target) => PartsHold(value, target, 0);
 
+    /// <summary>
+    /// Whether the type of <paramref name="value"/>, or of a value it is made of, allows null in a part that
+    /// <paramref name="target"/> says is not null. For a receiver, which is trusted like any other unless its type shows it.
+    /// </summary>
+    internal static bool PartsWidened(IOperation value, ITypeSymbol target) => Widened(value, target, 0);
+
+    private static bool Widened(IOperation value, ITypeSymbol target, int depth)
+    {
+        if (depth > MaxLocalDepth * 2 || value.ConstantValue.HasValue)
+        {
+            return false;
+        }
+
+        if (value.Type is { } type && NullableParts.PartsAllowMore(type, target, 0))
+        {
+            return true;
+        }
+
+        bool From(IOperation part) => Widened(part, target, depth + 1);
+        return SoleValue(value) is { } initial ? From(initial) : value switch
+        {
+            IConversionOperation { Conversion.IsUserDefined: false } conversion => From(conversion.Operand),
+            IParenthesizedOperation parenthesized => From(parenthesized.Operand),
+            IConditionalOperation { WhenFalse: { } whenFalse } conditional => From(conditional.WhenTrue) || From(whenFalse),
+            ICoalesceOperation coalesce => From(coalesce.Value) || From(coalesce.WhenNull),
+            ISwitchExpressionOperation choice => choice.Arms.Any(a => From(a.Value)),
+            IWithOperation with => From(with.Operand),
+            _ => false,
+        };
+    }
+
     private static bool PartsHold(IOperation value, ITypeSymbol target, int depth)
     {
         if (!NullableParts.Claims(target, 0) || value.ConstantValue.HasValue)
