@@ -153,7 +153,7 @@ public partial class ConstrainedTemplateReviewTests
             .Where(a => a.AttributeClass?.Name == "VerifiableContractMetadataAttribute" && a.ConstructorArguments.Length >= 3)
             .Select(a => (Id: a.ConstructorArguments[0].Value as string, Kind: a.ConstructorArguments[1].Value as string, Value: a.ConstructorArguments[2].Value as string))
             .ToList();
-        Assert.Contains(entries, e => e is { Id: "PartsLib", Kind: "CheckedBuild" } && e.Value == Verifiable.Shared.CheckedCodeRules.CheckedBuildFormat);
+        Assert.Contains(entries, e => e is { Id: "PartsLib", Kind: "CheckedBuild" } && string.Equals(e.Value, Verifiable.Shared.CheckedCodeRules.CheckedBuildStamp, StringComparison.Ordinal));
         Assert.Contains(entries, e => e is { Id: "T:T.Qty", Kind: "Equality" });
 
         var diags = await library.WithAnalyzers([new ContractMetadataAuthorAnalyzer()]).GetAnalyzerDiagnosticsAsync();

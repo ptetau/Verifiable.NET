@@ -267,7 +267,7 @@ public class AliasGeneratedEntryTests
     {
         var library = Suppressed("none");
         Assert.Contains(EntriesWithValues(library), e => string.Equals(e.Kind, "CheckedBuild", StringComparison.Ordinal) &&
-            string.Equals(e.Value, Verifiable.Shared.CheckedCodeRules.CheckedBuildFormat, StringComparison.Ordinal));
+            string.Equals(e.Value, Verifiable.Shared.CheckedCodeRules.CheckedBuildStamp, StringComparison.Ordinal));
         Assert.Contains("M:L.Qty.From(System.Int32)", Recorded(library, "Generated"));
     }
 

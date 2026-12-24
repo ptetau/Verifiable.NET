@@ -16,7 +16,6 @@ internal sealed class CrossAssemblyContractCache
 {
     public const string ThisPlaceholder = "__verifiable_this";
     public const string ResultPlaceholder = "__verifiable_result";
-    private const string ContractMetadataAttrName = "Verifiable.Contracts.VerifiableContractMetadataAttribute";
 
     private static readonly SymbolDisplayFormat StubTypeFormat =
         SymbolDisplayFormat.FullyQualifiedFormat.WithMiscellaneousOptions(
@@ -36,6 +35,9 @@ internal sealed class CrossAssemblyContractCache
         public StubEntry? Body { get; set; }
         public List<StubEntry> Requires { get; } = new();
         public List<StubEntry> Ensures { get; } = new();
+
+        /// <summary>An unbelieved record states a precondition of this member (#394): an obligation, with nothing to prove it by.</summary>
+        public bool UnbelievedRequires { get; set; }
 
         /// <summary>Why a precondition of this member cannot be used here; any entry makes calls fail closed (#101).</summary>
         public List<string> NotExported { get; } = new();
@@ -76,6 +78,10 @@ internal sealed class CrossAssemblyContractCache
         /// carries its <c>CheckedBuild</c> entry.
         /// </summary>
         public HashSet<ISymbol> Checked { get; }
+
+        /// <summary>The members an unbelieved record has entries for (#394): a use of one's contract is refused.</summary>
+        public HashSet<ISymbol> Unbelieved { get; } = new([], SymbolEqualityComparer.Default);
+
         public AssemblyContracts(
             Dictionary<ISymbol, MemberContracts> members,
             HashSet<ISymbol> membersWithBodyAttr,
@@ -122,20 +128,11 @@ internal sealed class CrossAssemblyContractCache
             return false;
         }
 
-        foreach (var attr in prop.ContainingAssembly.GetAttributes())
-        {
-            if (string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(attr.AttributeClass), ContractMetadataAttrName, StringComparison.Ordinal) &&
-                attr.ConstructorArguments.Length >= 2 &&
-                attr.ConstructorArguments[0].Value is string id &&
-                attr.ConstructorArguments[1].Value is string kind &&
-                kind == "Body" &&
-                id == memberId)
-            {
-                return true;
-            }
-        }
-
-        return false;
+        return Verifiable.Shared.CheckedCodeRules.BelievedEntries(prop.ContainingAssembly).Any(attr =>
+            attr.ConstructorArguments[0].Value is string id &&
+            attr.ConstructorArguments[1].Value is string kind &&
+            string.Equals(kind, "Body", StringComparison.Ordinal) &&
+            string.Equals(id, memberId, StringComparison.Ordinal));
     }
 
     public static bool HasExportedBody(Compilation compilation, ISymbol member)
@@ -160,7 +157,7 @@ internal sealed class CrossAssemblyContractCache
 
         var asmContracts = ForCompilation(compilation).GetOrBuild(method.ContainingAssembly);
         return asmContracts.Members.TryGetValue(Key(method), out var mc) &&
-            (mc.Requires.Count > 0 || mc.NotExported.Count > 0);
+            (mc.UnbelievedRequires || mc.Requires.Count > 0 || mc.NotExported.Count > 0);
     }
 
     /// <summary>
@@ -272,6 +269,7 @@ internal sealed class CrossAssemblyContractCache
         }
 
         var asmContracts = ForCompilation(compilation).GetOrBuild(ctor.ContainingAssembly);
+        RequireBelieved(asmContracts, ctor);
         return asmContracts.Members.TryGetValue(Key(ctor), out var mc) ? mc.Construct : EmptyProjection;
     }
 
@@ -384,6 +382,7 @@ internal sealed class CrossAssemblyContractCache
         }
 
         var asmContracts = ForCompilation(compilation).GetOrBuild(member.ContainingAssembly);
+        RequireBelieved(asmContracts, member);
         if (!asmContracts.Members.TryGetValue(Key(member), out var mc) || mc.Body is null)
         {
             return false;
@@ -416,6 +415,7 @@ internal sealed class CrossAssemblyContractCache
         }
 
         var asmContracts = ForCompilation(compilation).GetOrBuild(method.ContainingAssembly);
+        RequireBelieved(asmContracts, method);
         if (!asmContracts.Members.TryGetValue(Key(method), out var mc) ||
             (mc.Requires.Count == 0 && mc.Ensures.Count == 0))
         {
@@ -490,18 +490,76 @@ internal sealed class CrossAssemblyContractCache
     private AssemblyContracts GetOrBuild(IAssemblySymbol assembly) =>
         _byAssembly.GetOrAdd(assembly, BuildAssemblyContracts);
 
-    /// <summary>Reads <paramref name="attr"/> when it is a CheckedBuild entry; whether it was one (the caller skips it then).</summary>
-    private static bool TryReadCheckedBuildEntry(AttributeData attr, string assemblyName, ref bool checkedBuild, ref bool checkedBuildDistrusted, ref bool checkedBuildHandWritten)
+    /// <summary>
+    /// Refuses (<c>VER101</c>) a use that would read the contract of <paramref name="member"/> from a record that is not
+    /// believed (#394), in the words that refuse a call of its code.
+    /// </summary>
+    private static void RequireBelieved(AssemblyContracts contracts, ISymbol member)
     {
-        if (string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(attr.AttributeClass), ContractMetadataAttrName, StringComparison.Ordinal) && attr.ConstructorArguments.Length >= 3 &&
-            attr.ConstructorArguments[1].Value is Verifiable.Shared.CheckedCodeRules.CheckedBuildKind)
+        if (contracts.Unbelieved.Contains(Key(member)))
         {
-            Verifiable.Shared.CheckedCodeRules.ReadCheckedBuildEntry(attr.ConstructorArguments[0].Value as string,
-                attr.ConstructorArguments[2].Value as string, assemblyName, ref checkedBuild, ref checkedBuildDistrusted, ref checkedBuildHandWritten);
-            return true;
+            throw new ContractLoweringException(CfgSsaLowerer.UnbelievedContractReason(member));
+        }
+    }
+
+    /// <summary>
+    /// The contracts of an unbelieved record (#394): what refuses or reports only. A use of a contract it names is refused,
+    /// and its preconditions and what it says it could not export still count; no expression, body or mark is kept.
+    /// </summary>
+    private static AssemblyContracts UnbelievedContracts(IAssemblySymbol assembly)
+    {
+        var entries = Verifiable.Shared.CheckedCodeRules.UnbelievedObligations(assembly).ToList();
+        if (entries.Count == 0)
+        {
+            return AssemblyContracts.Empty;
         }
 
-        return false;
+        var index = DeclarationIdIndex(assembly);
+        var contracts = new AssemblyContracts(
+            [with(SymbolEqualityComparer.Default)],
+            [with(SymbolEqualityComparer.Default)],
+            [with(SymbolEqualityComparer.Default)],
+            new HashSet<ISymbol>([], SymbolEqualityComparer.Default));
+        foreach (var (id, kind, notExported) in entries)
+        {
+            foreach (var symbol in index.TryGetValue(id, out var found) ? found : [])
+            {
+                contracts.Unbelieved.Add(Key(symbol));
+                AddObligation(contracts.Members, Key(symbol), kind, notExported);
+            }
+        }
+
+        return contracts;
+    }
+
+    private static void AddObligation(Dictionary<ISymbol, MemberContracts> members, ISymbol symbol, string? kind, string? notExported)
+    {
+        var requires = string.Equals(kind, "Requires", StringComparison.Ordinal);
+        if (!requires && notExported is null)
+        {
+            return;
+        }
+
+        if (!members.TryGetValue(symbol, out var mc))
+        {
+            members[symbol] = mc = new MemberContracts();
+        }
+
+        mc.UnbelievedRequires |= requires;
+
+        if (notExported is null)
+        {
+            return;
+        }
+
+        var reasons = kind switch
+        {
+            "Requires" => mc.NotExported,
+            "Body" => mc.ValueNotExported,
+            "IsValid" or "Invariant" when symbol is INamedTypeSymbol => mc.RulesNotExported,
+            _ => null,
+        };
+        reasons?.Add(notExported);
     }
 
     /// <summary>
@@ -537,20 +595,14 @@ internal sealed class CrossAssemblyContractCache
             : null;
 
     /// <summary>
-    /// Applies the type-level markers. Each one is believed only from a checked build of this format
-    /// (<paramref name="checkedBuild"/>, #332, #343), as <c>Checked</c> and <c>Generated</c> entries are: anyone can write
-    /// the attribute, and each grants trust. <c>Equality</c> compares a type field by field (a constrained struct as its
+    /// Applies the type-level markers. Each grants trust, and anyone can write the attribute (#332, #343): like every
+    /// entry, it is read only from a believed record (#394). <c>Equality</c> compares a type field by field (a constrained struct as its
     /// <c>Value</c>), <c>Deconstruct</c> reads its out parameters as stored properties, and <c>Copy</c> models <c>with</c>
     /// as a field-by-field copy. A type with two markers of one kind that disagree gets neither (fail closed): which
     /// one the library meant cannot be told. A marker the library marked <c>NotExported</c> disagrees with any (#348).
     /// </summary>
-    private static void ApplyTypeMarkers(List<(ISymbol Type, string Kind, List<string>? Fields)> typeMarkers, Func<ISymbol, MemberContracts> forMember, bool checkedBuild)
+    private static void ApplyTypeMarkers(List<(ISymbol Type, string Kind, List<string>? Fields)> typeMarkers, Func<ISymbol, MemberContracts> forMember)
     {
-        if (!checkedBuild)
-        {
-            return;
-        }
-
         var seen = new Dictionary<(ISymbol Type, string Kind), List<string>?>(TypeKindComparer.Instance);
         foreach (var (type, kind, fields) in typeMarkers)
         {
@@ -600,16 +652,13 @@ internal sealed class CrossAssemblyContractCache
             (SymbolEqualityComparer.Default.GetHashCode(obj.Type) * 397) ^ StringComparer.Ordinal.GetHashCode(obj.Kind);
     }
 
-    private static void ClearCheckedMembersUnlessTrusted(HashSet<ISymbol> checkedMembers, bool checkedBuild, bool checkedBuildDistrusted)
-    {
-        if (!checkedBuild || checkedBuildDistrusted)
-        {
-            checkedMembers.Clear();
-        }
-    }
-
     private AssemblyContracts BuildAssemblyContracts(IAssemblySymbol assembly)
     {
+        if (!Verifiable.Shared.CheckedCodeRules.IsRecordBelieved(assembly))
+        {
+            return UnbelievedContracts(assembly);
+        }
+
         var metadata = ReadContractMetadata(assembly);
         var reqSet = metadata.ReqSet;
         var checkedMembers = metadata.CheckedMembers;
@@ -642,12 +691,7 @@ internal sealed class CrossAssemblyContractCache
             For(property).ValueNotExported.Add(reason);
         }
 
-        ApplyTypeMarkers(metadata.TypeMarkers, For, metadata.CheckedBuild && !metadata.CheckedBuildDistrusted);
-
-        // The build ran the Verifiable analyzers at full strength, so its Checked entries mean what they say (#250):
-        // only when it checked by this Verifiable's rules (the same format), since what "checked" covers changes, and
-        // when it carries no other CheckedBuild entry (VerifiedBuildGenerator writes a withheld one when it is not).
-        ClearCheckedMembersUnlessTrusted(checkedMembers, metadata.CheckedBuild, metadata.CheckedBuildDistrusted);
+        ApplyTypeMarkers(metadata.TypeMarkers, For);
 
         AssemblyContracts Result() => HoldsNothing(members, checkedMembers)
             ? AssemblyContracts.Empty
@@ -668,9 +712,7 @@ internal sealed class CrossAssemblyContractCache
         List<(ISymbol Type, string Reason)> RulesNotExported,
         List<(ISymbol Property, string Reason)> ValuesNotExported,
         List<(string Id, List<ISymbol> Members)> Ambiguous,
-        HashSet<ISymbol> CheckedMembers,
-        bool CheckedBuild,
-        bool CheckedBuildDistrusted);
+        HashSet<ISymbol> CheckedMembers);
 
     /// <summary>Reads the contract metadata of <paramref name="assembly"/>: the entries to load, and the members it names that cannot be trusted.</summary>
     private static ContractMetadata ReadContractMetadata(IAssemblySymbol assembly)
@@ -684,23 +726,11 @@ internal sealed class CrossAssemblyContractCache
         var valuesNotExported = new List<(ISymbol Property, string Reason)>();
         var ambiguous = new List<(string Id, List<ISymbol> Members)>();
         var checkedMembers = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
-        var checkedBuild = false;
-        var checkedBuildDistrusted = false;
-        var checkedBuildHandWritten = false;
         Dictionary<string, List<ISymbol>>? idIndex = null;
 
-        foreach (var attr in assembly.GetAttributes())
+        foreach (var attr in Verifiable.Shared.CheckedCodeRules.BelievedEntries(assembly))
         {
-            // Every CheckedBuild entry counts, however it is written: one that is not exactly this assembly's own, of
-            // this format (a withheld one, #250), makes it no checked build.
-            if (TryReadCheckedBuildEntry(attr, assembly.Name, ref checkedBuild, ref checkedBuildDistrusted, ref checkedBuildHandWritten))
-            {
-                continue;
-            }
-
-            if (!string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(attr.AttributeClass), ContractMetadataAttrName, StringComparison.Ordinal) ||
-                attr.ConstructorArguments.Length < 3 ||
-                attr.ConstructorArguments[0].Value is not string memberId ||
+            if (attr.ConstructorArguments[0].Value is not string memberId ||
                 attr.ConstructorArguments[1].Value is not string kind ||
                 attr.ConstructorArguments[2].Value is not string expr ||
                 string.IsNullOrWhiteSpace(memberId) ||
@@ -818,7 +848,7 @@ internal sealed class CrossAssemblyContractCache
         }
 
         return new ContractMetadata(rawEntries, typeMarkers, bodySet, reqSet, notExportedEntries, rulesNotExported,
-            valuesNotExported, ambiguous, checkedMembers, checkedBuild, checkedBuildDistrusted);
+            valuesNotExported, ambiguous, checkedMembers);
     }
 
     /// <summary>Fails closed each member that shares a documentation ID with another member of its assembly.</summary>

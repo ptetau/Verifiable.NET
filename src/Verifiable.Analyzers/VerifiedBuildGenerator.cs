@@ -35,8 +35,8 @@ namespace Verifiable.Analyzers;
 /// </list>
 /// It also reports, as <c>VER108</c>, every file of the source at a Verifiable generator's output path, which the
 /// analyzers cannot tell from generated output.
-/// The positive entry's value is <see cref="CheckedCodeRules.CheckedBuildFormat"/>, and a caller believes it only when
-/// the format is its own. A build without the analyzers' assembly writes neither entry and reports nothing, so one that
+/// The positive entry's value is <see cref="CheckedCodeRules.CheckedBuildStamp"/> (the format and the Verifiable package
+/// version), and a caller believes it only when both are its own (#394). A build without the analyzers' assembly writes neither entry and reports nothing, so one that
 /// writes every entry by hand is believed: that remains a trust boundary (docs/trusted-core.md).
 /// A build that forces these properties to the values of a checked build (a <c>.globalconfig</c> that sets
 /// <c>build_property.RunAnalyzers = true</c> while the analyzers are off) is not detected: a generator sees only these
@@ -84,7 +84,7 @@ public sealed class VerifiedBuildGenerator : IIncrementalGenerator
             ReportWithheld(spc, compilation, options, withheld);
             spc.AddSource(
                 HintName,
-                GeneratorOutputMarker.Stamp(Source(name, withheld is null ? CheckedCodeRules.CheckedBuildFormat : CheckedCodeRules.WithheldPrefix + withheld)));
+                GeneratorOutputMarker.Stamp(Source(name, withheld is null ? CheckedCodeRules.CheckedBuildStamp : CheckedCodeRules.WithheldPrefix + withheld)));
         });
     }
 

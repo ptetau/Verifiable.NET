@@ -107,7 +107,7 @@ public sealed class SmtTextTests
         ("Verifiable.Analyzers/Smt/CfgSsaLowerer.TupleConversions.cs", Interpolated, 3),
         ("Verifiable.Analyzers/Smt/CfgSsaLowerer.TypeFacts.cs", Interpolated, 44),
         ("Verifiable.Analyzers/Smt/CfgSsaLowerer.TypeParameters.cs", Interpolated, 8),
-        ("Verifiable.Analyzers/Smt/CfgSsaLowerer.Unchecked.cs", Interpolated, 9),
+        ("Verifiable.Analyzers/Smt/CfgSsaLowerer.Unchecked.cs", Interpolated, 7),
         ("Verifiable.Analyzers/Smt/CfgSsaLowerer.Validity.cs", Interpolated, 16),
         ("Verifiable.Analyzers/Smt/CfgSsaLowerer.Validity.cs", TextRead, 1),
         ("Verifiable.Analyzers/Smt/CfgSsaLowerer.WideIntegers.cs", Interpolated, 24),
