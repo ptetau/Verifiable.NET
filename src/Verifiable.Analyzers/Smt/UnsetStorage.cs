@@ -91,7 +91,7 @@ internal static class UnsetStorage
 
     private static bool IsOfProvedCode(ISymbol symbol, Compilation compilation)
     {
-        if (symbol.IsImplicitlyDeclared || VerifiableSymbolHelpers.IsExemptGeneratedCode(symbol.ContainingType) ||
+        if (symbol.IsImplicitlyDeclared || VerifiableSymbolHelpers.IsExemptGeneratedCode(symbol as INamedTypeSymbol ?? symbol.ContainingType) ||
             VerifiableSymbolHelpers.HasAttribute(symbol, VerifiableSymbolHelpers.UnverifiableAttr) ||
             VerifiableSymbolHelpers.IsCandidate(symbol))
         {
@@ -99,7 +99,7 @@ internal static class UnsetStorage
         }
 
         return VerifiableSymbolHelpers.HasAttribute(symbol, VerifiableSymbolHelpers.VerifiableAttr) ||
-               TrustContext.ForBuild(compilation.Assembly, isRecorded: static (_, _) => false).Classify(symbol.ContainingType) == TrustClass.ProvedHere;
+               TrustContext.ForBuild(compilation.Assembly, isRecorded: static (_, _) => false).Classify(symbol as INamedTypeSymbol ?? symbol.ContainingType) == TrustClass.ProvedHere;
     }
 
     /// <summary>
@@ -115,6 +115,31 @@ internal static class UnsetStorage
 
         return !IsLeftToTheMaker(symbol) &&
                !StorageAnalysis.IsAlwaysSet(symbol, compilation, cancellationToken);
+    }
+
+    /// <summary>A static that the type's own initialization can read before it is set (#366).</summary>
+    internal static void ReportOrder(SymbolAnalysisContext ctx, CageEntrySettings settings)
+    {
+        var type = (INamedTypeSymbol)ctx.Symbol;
+        if (!IsOfProvedCode(type, ctx.Compilation) ||
+            StaticOrder.ReadBeforeSet(type, ctx.Compilation, settings, ctx.CancellationToken) is not { } read)
+        {
+            return;
+        }
+
+        var (member, at) = read;
+        var name = $"{member.ContainingType?.Name}.{member.Name}";
+        var location = at.Syntax.GetLocation();
+        var summary = member is IMethodSymbol or ITypeSymbol
+            ? $"The initialization of '{type.Name}' runs '{name}', which cannot be followed, so it may read a static before it is set."
+            : $"The initialization of '{type.Name}' can read '{name}' before it is set, so it holds `default`, which nothing has checked.";
+        var elm = ElmDiagnosticFormatter.Format(
+            "STATIC READ BEFORE IT IS SET",
+            location,
+            summary,
+            fixHint: "Fix: Declare a static before the initializers that read it, in the same part of the type, or move the value into the initializer that needs it.",
+            summary: summary);
+        ctx.ReportDiagnostic(Diagnostic.Create(VerifiableDescriptors.InvalidContractExpression, location, elm));
     }
 
     private static bool IsSettableOutside(ISymbol symbol) => !symbol.IsStatic && symbol switch
