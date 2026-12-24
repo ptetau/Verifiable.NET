@@ -190,7 +190,7 @@ internal sealed partial class CfgSsaLowerer
         {
             result = SymbolEqualityComparer.Default.Equals(method.ReturnType, a.Type)
                 ? BindSsaValue("divrem_q", new SmtTypedTerm(q.Term, method.ReturnType))
-                : BindSsaValue("divrem", new SmtTypedTerm(_types.GetDefaultTerm(method.ReturnType), method.ReturnType), isFreshFreeSymbol: true);
+                : FreshValue("divrem", new SmtTypedTerm(_types.GetDefaultTerm(method.ReturnType), method.ReturnType), Origin.Primitive);
             return true;
         }
 

@@ -610,7 +610,7 @@ internal sealed partial class CfgSsaLowerer
                 $"Unchecked conversion of '{inner.Type.Name}' to '{target.Name}' inside a quantifier is not supported; use checked(...) or bound the value.");
         }
 
-        var undef = BindSsaValue("realCastUndef", new SmtTypedTerm(_types.GetDefaultTerm(target), target), isFreshFreeSymbol: true);
+        var undef = FreshValue("realCastUndef", new SmtTypedTerm(_types.GetDefaultTerm(target), target), Origin.Primitive);
         converted = new SmtTypedTerm($"(ite {inRange} {AsSortOf(target, truncated)} {undef.Term})", target);
         return true;
     }

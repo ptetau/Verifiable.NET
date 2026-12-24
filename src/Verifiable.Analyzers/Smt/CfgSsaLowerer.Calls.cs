@@ -760,9 +760,9 @@ internal sealed partial class CfgSsaLowerer
             return none;
         }
 
-        var retTerm = BindSsaValue("call_" + SmtTypeSystem.SymbolPart(method.Name),
+        var retTerm = FreshValue("call_" + SmtTypeSystem.SymbolPart(method.Name),
             new SmtTypedTerm(_types.GetDefaultTerm(method.ReturnType), method.ReturnType),
-            isFreshFreeSymbol: true);
+            Origin.CheckedCode);
 
         if (definition is not null)
             AssumeDefinition($"(=> {gamma} (= {retTerm.Term} {definition.Term}))", PremiseKind.HelperBody, method.Name, loc);

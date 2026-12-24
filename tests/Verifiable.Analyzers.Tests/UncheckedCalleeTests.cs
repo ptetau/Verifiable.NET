@@ -390,6 +390,7 @@ public class UncheckedCalleeTests
     [InlineData("9", false)]
     [InlineData("10", false)]
     [InlineData("11", false)]
+    [InlineData("13", false)]
     [InlineData(Verifiable.Shared.CheckedCodeRules.CheckedBuildFormat, true)]
     public async Task CrossAssembly_CheckedBuildOfAnotherFormat_IsNotBelieved(string format, bool believed)
     {
@@ -510,6 +511,7 @@ public class UncheckedCalleeTests
     [InlineData("withheld", false, false)]
     [InlineData("0", false, false)]
     [InlineData("13", false, false)]
+    [InlineData("14", false, false)]
     public async Task CrossAssembly_PositiveCheckedBuildBesideAnother_IsNotBelieved(string? other, bool believed, bool compilerWrittenBelieved)
     {
         var otherEntry = other is null ? "" : $"[assembly: VerifiableContractMetadata(\"FormatLib\", \"CheckedBuild\", \"{other}\")]";

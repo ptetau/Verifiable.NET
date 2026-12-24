@@ -73,10 +73,13 @@ internal static class CheckedCodeRules
     /// initializer of a field-like event, or of the implementing part of a partial property, is one; format 9 was written
     /// by builds that looked at neither, so a member or type they record may throw).
     /// 13: #411 (a static virtual or static abstract member called through a type parameter is refused; format 11 was
-    /// written by builds that proved it by the interface's member, though the type argument's runs). 12 is left to another
-    /// change in flight.
-    /// 15: #330 (an unproved finalizer of a <c>[Verifiable]</c> class is an error; format 13 was written by builds that
-    /// recorded such a class's constructors as checked). 14 is left to another change in flight.
+    /// written by builds that proved it by the interface's member, though the type argument's runs). 12 was never
+    /// used.
+    /// 14: #409 (a proved member that hands on a value read deep inside another proves every part its reader assumes, to
+    /// eight parts below a type parameter of the declared type; format 13 was written by builds that took such a part on
+    /// its type).
+    /// 15: #330 (an unproved finalizer of a <c>[Verifiable]</c> class is an error; format 14 and earlier builds recorded
+    /// such a class's constructors as checked).
     /// </summary>
     internal const string CheckedBuildFormat = "15";
 
