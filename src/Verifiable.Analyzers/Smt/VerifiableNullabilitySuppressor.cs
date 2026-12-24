@@ -83,7 +83,7 @@ public sealed class VerifiableNullabilitySuppressor : DiagnosticSuppressor
                 continue;
             }
 
-            if (!VerifiableSymbolHelpers.IsProved(method) ||
+            if (!InvariantViewCheck.ProvedByThisBuild(method, context.Compilation) ||
                 VerifiableSymbolHelpers.IsSynthesizedRecordMember(method) ||
                 VerifiableSymbolHelpers.IsGeneratedByVerifiableGenerators(method) ||
                 VerifiableSymbolHelpers.HasAttribute(method, VerifiableSymbolHelpers.PureAxiomAttr) ||
