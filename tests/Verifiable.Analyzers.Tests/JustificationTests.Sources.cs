@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
+using Xunit;
 
 namespace Verifiable.Analyzers.Tests;
 
@@ -53,8 +55,15 @@ public partial class JustificationTests
         ["426-result-error"] = "public sealed record Square(int Size); " + Class(
             "public static int Read(Result<int, (Square, int)> r) => r.IsSuccess ? 0 : Take(r.Error); static int Take((Square, int) v) => v.Item1.Size; " +
             "[Unverifiable] public static void Shell() => Read(Result<int, (Square, int)>.Fail(default));"),
-        // #364: IsNonDefaultableCore never takes a type out of 'visited', so A, first cut off by depth under Deep, is skipped under Shallow.
-        ["364-visited-after-depth-cut"] = "public sealed record Square(int Size); " + Deep + Class(
-            "public static int Read(Top t) => t.Shallow.L.S.Size; [Unverifiable] public static void Shell() => Read(default);"),
     };
+
+    /// <summary>A type first cut off by depth (under Deep) is met again nearer the top (Shallow): its default still counts.</summary>
+    [Fact]
+    public async Task ADefaultPastADepthCut_IsReportedAtTheBoundary()
+    {
+        var source = Program("public sealed record Square(int Size); " + Deep + Class(
+            "public static int Read(Top t) => t.Shallow.L.S.Size; [Unverifiable] public static void Shell() => Read(default);"));
+        var diags = await AnalyzerTestHarness.AnalyzeWithOptionsAsync(source, InboundBoundaryCrossingTests.EnforceOpts, new InboundBoundaryAnalyzer());
+        Assert.Contains(diags, d => Is(d, "VER008", "default"));
+    }
 }
