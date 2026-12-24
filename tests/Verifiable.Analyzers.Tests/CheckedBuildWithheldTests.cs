@@ -137,7 +137,7 @@ public class CheckedBuildWithheldTests
     [InlineData("9")] // Numbers, not text: "9" sorts after the two-digit current format.
     public async Task OlderFormat_SaysSo_AndIsStillRefused(string format)
     {
-        var message = RefusalOf(await Consumer(format));
+        var message = RefusalOf(await Consumer(format + ";" + Verifiable.Shared.CheckedCodeRules.VerifiableVersion));
         Assert.Contains("older Verifiable", message, StringComparison.Ordinal);
         Assert.Contains("checked-build format " + format, message, StringComparison.Ordinal);
         Assert.Contains("needs " + Verifiable.Shared.CheckedCodeRules.CheckedBuildFormat, message, StringComparison.Ordinal);
@@ -147,7 +147,7 @@ public class CheckedBuildWithheldTests
     [Fact]
     public async Task NewerFormat_SaysSo_AndIsStillRefused()
     {
-        var message = RefusalOf(await Consumer("18"));
+        var message = RefusalOf(await Consumer("18;" + Verifiable.Shared.CheckedCodeRules.VerifiableVersion));
         Assert.Contains("newer Verifiable", message, StringComparison.Ordinal);
         Assert.Contains("checked-build format 18", message, StringComparison.Ordinal);
     }

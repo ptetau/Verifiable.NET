@@ -145,7 +145,7 @@ internal static class GeneratorOutputReplay
 
     /// <summary>
     /// Whether <paramref name="text"/> is a file <c>VerifiedBuildGenerator</c> writes for <paramref name="compilation"/>:
-    /// the one <c>CheckedBuild</c> entry of this assembly, positive (this format) or withheld, and nothing else.
+    /// the one <c>CheckedBuild</c> entry of this assembly, positive (this version) or withheld, and nothing else.
     /// </summary>
     private static bool IsCheckedBuildFile(Compilation compilation, string text)
     {
@@ -163,7 +163,7 @@ internal static class GeneratorOutputReplay
         }
 
         var stated = value.Token.ValueText;
-        return (string.Equals(stated, CheckedCodeRules.CheckedBuildFormat, System.StringComparison.Ordinal) ||
+        return (string.Equals(stated, CheckedCodeRules.CheckedBuildStamp, System.StringComparison.Ordinal) ||
                 stated.StartsWith(CheckedCodeRules.WithheldPrefix, System.StringComparison.Ordinal)) &&
             string.Equals(text, GeneratorOutputMarker.Stamp(VerifiedBuildGenerator.Source(name, stated)), System.StringComparison.Ordinal);
     }

@@ -162,4 +162,35 @@ public partial class UserCodeChannelTests
         var errors = await Errors(Program(IndexedCountdown("value"), "_ = new C { [0] = 3 };"));
         Assert.True(errors.Exists(d => string.Equals(d.Id, "VER102", System.StringComparison.Ordinal) && Names(d, "decreases at the call to C.")), Show(errors));
     }
+
+    private const string NeedsPositive = """
+        using Verifiable.Contracts;
+        [assembly: Verifiable]
+        namespace L
+        {
+            public sealed record K(int V)
+            {
+                public override int GetHashCode() { Spec.Requires(V > 0, "positive"); return V; }
+            }
+        }
+        """;
+
+    /// <summary>
+    /// A record whose compiler-written <c>GetHashCode</c> calls past a precondition of another library is not recorded as
+    /// checked, whether that library's record is believed or not (#330, #394).
+    /// </summary>
+    [Theory]
+    [InlineData("", "")]
+    [InlineData("", "[assembly: VerifiableContractMetadata(\"Needs\", \"CheckedBuild\", \"1\")]")]
+    [InlineData("[PureAxiom] ", "[assembly: VerifiableContractMetadata(\"Needs\", \"CheckedBuild\", \"1\")]")]
+    public async Task APreconditionOfALibrary_IsNotCalledPastByARecord(string mark, string otherBuild)
+    {
+        var needs = NeedsPositive.Replace("public override", mark + "public override", System.StringComparison.Ordinal)
+            .Replace("namespace L", otherBuild + " namespace L", System.StringComparison.Ordinal);
+        var needed = AnalyzerTestHarness.CompileLibraryReference(needs, "Needs");
+        var outer = AnalyzerTestHarness.CompileLibraryReference(
+            "using Verifiable.Contracts; [assembly: Verifiable] namespace O { public sealed record Outer(L.K Inner); }", "Outers", [needed]);
+        var errors = await Errors(Program("", "_ = new O.Outer(new L.K(0)).GetHashCode();"), needed, outer);
+        Assert.True(errors.Count > 0, Show(errors));
+    }
 }
