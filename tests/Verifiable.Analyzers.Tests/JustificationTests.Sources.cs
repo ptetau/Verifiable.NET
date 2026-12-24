@@ -56,8 +56,11 @@ public partial class JustificationTests
         ["deconstruction"] = From("public static int Use() { var (a, b) = ((Square){P}, 1); return a.Size; }", reason: "non-null"),
         ["tuple-element"] = From("public static int Use() { var t = (A: (Square){P}, B: 1); return t.A.Size; }", reason: "non-null"),
         ["dictionary-value"] = From("public static int Use() => ImmutableDictionary<int, Square>.Empty.Add(1, {P})[1].Size;", reason: "non-null"),
-        ["linq-result"] = From("public static int Use() => ImmutableList.Create<int>(1).Select(i => (Square){P}).First().Size;", reason: "non-null"),
-        ["lambda-parameter"] = From("public static int Use() => ImmutableList.Create<Square>().Add({P}).Select(s => s.Size).First();", reason: "non-null"),
+        // A lambda's safety is one quantified goal; a result that may be null also makes the premises contradict (VER105).
+        ["linq-result"] = From("public static int Use() => ImmutableList.Create<int>(1).Select(i => (Square){P}).First().Size;", reason: "Quantified lambda") with
+        { Also = ("VER105", "contradict") },
+        ["lambda-parameter"] = From("public static int Use() => ImmutableList.Create<Square>().Add({P}).Select(s => s.Size).First();", reason: "non-null") with
+        { Also = ("VER102", "Quantified lambda") },
         ["cast"] = From("public static int Use() => ((Square){P}).Size;", reason: "non-null"),
         ["interface-default-member"] = From("public interface I { Square M() => {P}; } public sealed record C : I; public static int Use() => ((I)new C()).M().Size;", reason: "non-null"),
         ["primary-constructor"] = From("public readonly record struct C(Square S) { public int M() => S.Size; } public static int Use() => new C({P}).M();", reason: "non-null"),
