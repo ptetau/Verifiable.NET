@@ -55,6 +55,52 @@ public partial class JustificationTests
         await AssertRefusedAndThrows(Program(Ruled + "[Unverifiable] public static class Q { public static readonly Square A; static readonly Square B; static Q() { A = B; B = new(1); } } " +
             Class("static int Use() => Q.A.Size; " + Shell + "Use();")));
 
+    private const string Later = "static readonly Square A = F(); public static readonly Square B = new(1); " + Shell + "A.Size; static Square F() ";
+
+    /// <summary>Running any member of a type, written or not, can run its static constructor, which reads back.</summary>
+    [Theory]
+    [InlineData("public readonly struct T { public static readonly Square Seen = P.B; static T() { } public Square Get() => Seen; } ", "default(T).Get();")]
+    [InlineData("public readonly struct T { public static readonly Square Seen = P.B; static T() { } public override string ToString() => Seen.Size.ToString(); } ", "{ _ = \"\" + default(T); return T.Seen; }")]
+    [InlineData("public readonly record struct T { public static readonly Square Seen = P.B; static T() { } public Square Get() => Seen; } ", "default(T).Get();")]
+    [InlineData("public class Base { public readonly Square S; protected Base(int x = 0) { S = P.B; } } public sealed class D : Base { } ", "new D().S;")]
+    public async Task AnInitializationThatRunsAnotherTypeThatReadsBack_IsRefused_AndItsProgramThrows(string types, string body) =>
+        await AssertRefusedAndThrows(Program(Ruled + types + Class(Later + (body.StartsWith('{') ? body : "=> " + body))));
+
+    /// <summary>A library that is handed a value may call its members back, and a value whose type hides it cannot be judged.</summary>
+    [Theory]
+    [InlineData("public sealed class K : System.Collections.Generic.IComparer<int> { public int Compare(int x, int y) => P.B.Size; } ",
+        "static readonly K Cmp = new(); static readonly ImmutableArray<int> A = ImmutableArray.Create(2, 1).Sort(Cmp);")]
+    [InlineData("public readonly struct K : IComparable<K> { public int CompareTo(K other) => P.B.Size; } ",
+        "static readonly int A = ImmutableSortedSet.Create(default(K), default(K)).Count;")]
+    [InlineData("public sealed class K : System.Collections.Generic.IComparer<int> { public int Compare(int x, int y) => P.B.Size; } ",
+        "static readonly System.Collections.Generic.IComparer<int> Cmp = new K(); static readonly ImmutableArray<int> A = ImmutableArray.Create(2, 1).Sort(Cmp);")]
+    public async Task AValueALibraryMayCallBack_IsRefused(string types, string first) =>
+        Assert.Contains(await Refusals(Program(Ruled + types + Class(first + " public static readonly Square B = new(1);"))), d => Is(d, "VER101", "before it is set") || Is(d, "VER101", "cannot be followed"));
+
+    /// <summary>Ordinary code: tuple assignment in a static constructor, and instances whose members name one another.</summary>
+    [Theory]
+    [InlineData("", "static readonly Square A; static readonly Square B; static P() { (A, B) = (new(1), new(2)); } " + Shell + "A.Size + B.Size;")]
+    [InlineData("public sealed record Unit { public static readonly Unit None = new(); public static readonly string Text = None.ToString()!; public override string ToString() => None is null ? \"\" : \"u\"; } ",
+        Shell + "Unit.Text;")]
+    [InlineData("", "static readonly ImmutableArray<int> S = ImmutableArray.Create(2, 3).Select(x => x * x).ToImmutableArray(); " + Shell + "S.Length;")]
+    [InlineData("public sealed record Color(string Name) { public static readonly Color Red = new(\"red\"); public static readonly Color Green = new(\"green\"); " +
+        "public static readonly ImmutableArray<Color> All = ImmutableArray.Create(Red, Green); public override string ToString() => Name == Red.Name ? \"R\" : Name; } ",
+        Shell + "Color.All.Length;")]
+    [InlineData("public sealed record Color(string Name) { public static readonly Color Red = new(\"red\"); public static readonly Color Green = new(\"green\"); " +
+        "public static readonly ImmutableArray<Color> All = [Red, Green]; public override string ToString() => Name == Red.Name ? \"R\" : Name; } ",
+        Shell + "Color.All.Length;")]
+    [InlineData("public sealed record Money { public int V { get; } private Money(int v) { V = v; } public static Money Of(int v) => new Money(v); " +
+        "public static Money Zero { get; } = Of(0); public static Money One { get; } = Of(1); public bool IsZero() => V == Zero.V; public override string ToString() => IsZero() ? \"-\" : \"+\"; } ",
+        Shell + "Money.One.ToString();")]
+    public async Task OrdinaryStaticInitialization_IsAccepted(string types, string members) =>
+        Assert.Empty(await Refusals(Program(Ruled + types + Class(members))));
+
+    /// <summary>An unproved initialization of literals only, which reads a later static: proved code that reads it is refused.</summary>
+    [Fact]
+    public async Task AnUnprovedInitializationOfConstantsReadBeforeSet_IsRefused_WhereProvedCodeReadsIt() =>
+        await AssertRefusedAndThrows(Program("[Unverifiable] public static class Q { public static readonly string A = B; public static readonly string B = \"x\"; } " +
+            Class("static int Use() => Q.A.Length; " + Shell + "Use();")));
+
     private static async Task AssertRefusedAndThrows(string source)
     {
         Assert.NotEmpty(await Refusals(source).ConfigureAwait(false));

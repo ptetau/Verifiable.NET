@@ -16,13 +16,16 @@ namespace Verifiable.Analyzers;
 /// </summary>
 internal static class StaticOrder
 {
-    /// <summary>The first static of <paramref name="type"/>, or a call it cannot follow, that may be read unset, or null.</summary>
-    internal static (ISymbol Member, IOperation At)? ReadBeforeSet(INamedTypeSymbol type, Compilation compilation, CageEntrySettings settings, CancellationToken cancellationToken)
+    /// <summary>A read, or a call that cannot be followed, that may see a static unset: what, where, and which of the two.</summary>
+    internal readonly record struct Found(string What, IOperation At, bool Unfollowed);
+
+    /// <summary>The first way the initialization of <paramref name="type"/> may see one of its statics unset, or null.</summary>
+    internal static Found? ReadBeforeSet(INamedTypeSymbol type, Compilation compilation, CageEntrySettings settings, CancellationToken cancellationToken)
     {
-        var pending = type.GetMembers()
+        var unset = type.GetMembers()
             .Where(m => m.IsStatic && StorageAnalysis.StoredType(m) is { } stored && StorageAnalysis.DefaultMayBreakAFact(m, stored, settings))
             .ToImmutableHashSet(SymbolEqualityComparer.Default);
-        if (pending.Count == 0)
+        if (unset.Count == 0)
         {
             return null;
         }
@@ -32,54 +35,98 @@ internal static class StaticOrder
             .OrderBy(s => s.Code.SpanStart)
             .ToList();
         var walk = new Walk(type, compilation, cancellationToken);
-        foreach (var (_, code) in steps)
+        // Only what an earlier initializer of the same part set is sure to be set.
+        foreach (var part in steps.GroupBy(s => s.Code.FirstAncestorOrSelf<TypeDeclarationSyntax>()!))
         {
-            // Only what an earlier initializer of the same part set is sure to be set.
-            var part = code.FirstAncestorOrSelf<TypeDeclarationSyntax>();
-            var earlier = steps.Where(s => s.Code.SyntaxTree == code.SyntaxTree && s.Code.SpanStart < code.SpanStart &&
-                part!.Equals(s.Code.FirstAncestorOrSelf<TypeDeclarationSyntax>())).Select(s => s.Member);
-            if (walk.Read(code, pending.Except(earlier)) is { } read)
+            walk.Forget();
+            var pending = unset;
+            foreach (var (member, code) in part)
             {
-                return read;
+                if (walk.Read(code, pending) is { } read)
+                {
+                    return read;
+                }
+
+                pending = pending.Remove(member);
             }
         }
 
-        return walk.ReadInConstructor(pending.Except(steps.Select(s => s.Member)));
+        return walk.ReadInConstructor(unset.Except(steps.Select(s => s.Member)));
     }
 
-    /// <summary>One search of what an initialization of <paramref name="root"/> runs.</summary>
+    /// <summary>
+    /// One search of what an initialization of <paramref name="root"/> runs. What was searched without a find stays
+    /// searched while the unset statics only become fewer, so shared code is walked once.
+    /// </summary>
     private sealed class Walk(INamedTypeSymbol root, Compilation compilation, CancellationToken cancellationToken)
     {
         private readonly Queue<SyntaxNode> _queue = new();
         private readonly HashSet<SyntaxNode> _seen = [];
-        private readonly HashSet<ISymbol> _types = [with(SymbolEqualityComparer.Default)];
+        private readonly HashSet<ISymbol> _initialized = [with(SymbolEqualityComparer.Default)];
+        private readonly HashSet<INamedTypeSymbol> _types = [with(SymbolEqualityComparer.Default)];
+        private bool _calledBack;
         private ImmutableHashSet<ISymbol> _pending = ImmutableHashSet<ISymbol>.Empty;
 
+        internal void Forget()
+        {
+            _seen.Clear();
+            _initialized.Clear();
+            _types.Clear();
+            _calledBack = false;
+        }
+
         /// <summary>The statements of the static constructor run in order: each assignment of a static sets it for the rest.</summary>
-        internal (ISymbol, IOperation)? ReadInConstructor(ImmutableHashSet<ISymbol> pending)
+        internal Found? ReadInConstructor(ImmutableHashSet<ISymbol> pending)
         {
             foreach (var syntax in root.StaticConstructors.SelectMany(c => c.DeclaringSyntaxReferences).Select(r => r.GetSyntax(cancellationToken)))
             {
                 var operation = compilation.GetSemanticModel(syntax.SyntaxTree).GetOperation(syntax, cancellationToken) as IConstructorBodyOperation;
-                var body = operation?.BlockBody ?? operation?.ExpressionBody;
-                foreach (var statement in body?.Operations ?? [])
+                foreach (var statement in Statements(operation?.BlockBody ?? operation?.ExpressionBody))
                 {
                     if (Read(statement.Syntax, pending) is { } read)
                     {
                         return read;
                     }
 
-                    if (statement is IExpressionStatementOperation { Operation: ISimpleAssignmentOperation { Target: IMemberReferenceOperation target } })
+                    pending = statement switch
                     {
-                        pending = pending.Remove(target.Member);
-                    }
+                        IExpressionStatementOperation { Operation: ISimpleAssignmentOperation set } => pending.Except(Written(set.Target)),
+                        IExpressionStatementOperation { Operation: IDeconstructionAssignmentOperation set } => pending.Except(Written(set.Target)),
+                        _ => pending,
+                    };
                 }
             }
 
             return null;
         }
 
-        internal (ISymbol, IOperation)? Read(SyntaxNode code, ImmutableHashSet<ISymbol> pending)
+        private static IEnumerable<IOperation> Statements(IOperation? body) => body switch
+        {
+            null => [],
+            IBlockOperation block => block.Operations.SelectMany(Statements),
+            _ => [body],
+        };
+
+        private static IEnumerable<ISymbol> Written(IOperation target) => target switch
+        {
+            ITupleOperation tuple => tuple.Elements.SelectMany(Written),
+            IMemberReferenceOperation member => [member.Member],
+            _ => [],
+        };
+
+        /// <summary>The target of an assignment, alone or in a tuple: it is written, not read.</summary>
+        private static bool IsWritten(IOperation op)
+        {
+            while (op.Parent is ITupleOperation tuple)
+            {
+                op = tuple;
+            }
+
+            return op.Parent is IAssignmentOperation assignment && assignment.Target == op &&
+                assignment is ISimpleAssignmentOperation or IDeconstructionAssignmentOperation;
+        }
+
+        internal Found? Read(SyntaxNode code, ImmutableHashSet<ISymbol> pending)
         {
             if (pending.Count == 0)
             {
@@ -87,9 +134,6 @@ internal static class StaticOrder
             }
 
             _pending = pending;
-            _queue.Clear();
-            _seen.Clear();
-            _types.Clear();
             // A delegate that is only stored runs nothing here, and proved code cannot keep one to run later (VER006).
             if (!IsStoredDelegate(code))
             {
@@ -106,9 +150,9 @@ internal static class StaticOrder
 
                 foreach (var op in operation.DescendantsAndSelf().Where(o => !IsInNameOf(o)))
                 {
-                    if (Visit(op) is { } read)
+                    if (Visit(op) is { } found)
                     {
-                        return (read, op);
+                        return found;
                     }
                 }
             }
@@ -136,97 +180,209 @@ internal static class StaticOrder
             return false;
         }
 
-        /// <summary>The unset static this operation reads, or the member it runs that cannot be followed; else what it runs is queued.</summary>
-        private ISymbol? Visit(IOperation op)
+        /// <summary>
+        /// What is particular to initialization order: reads of an unset static, what a value handed on may run, and what
+        /// starts a type's initialization. The calls an operation runs are those of <see cref="ExecutedCalls.Of"/>.
+        /// </summary>
+        private Found? Visit(IOperation op)
         {
-            Touch(op.Type);
-            return op switch
+            Note(op.Type);
+            if (op is IMemberReferenceOperation reference && Referenced(reference) is { } read)
             {
-                IMemberReferenceOperation reference => Referenced(reference),
-                IInvocationOperation call => Called(call.TargetMethod, call.Instance),
-                IObjectCreationOperation creation => Made(creation),
-                ITypeParameterObjectCreationOperation => root,
-                IDynamicInvocationOperation or IDynamicObjectCreationOperation => root,
-                IDynamicMemberReferenceOperation or IDynamicIndexerAccessOperation => root,
-                IBinaryOperation binary => Run(binary.OperatorMethod),
-                IUnaryOperation unary => Run(unary.OperatorMethod),
-                IConversionOperation conversion => Run(conversion.OperatorMethod),
-                ICompoundAssignmentOperation compound => Run(compound.OperatorMethod),
-                IIncrementOrDecrementOperation increment => Run(increment.OperatorMethod),
-                IWithOperation { Type: INamedTypeSymbol copied } => RunAll(copied.InstanceConstructors.Where(StorageAnalysis.IsCopyConstructor)),
-                IForEachLoopOperation loop => RunNamed(loop.Collection, "GetEnumerator", "MoveNext", "Current"),
-                IDeconstructionAssignmentOperation deconstruction => RunNamed(deconstruction.Value, "Deconstruct"),
-                _ => null,
-            };
+                return read;
+            }
+
+            if (op is ITypeParameterObjectCreationOperation or IDynamicInvocationOperation or IDynamicObjectCreationOperation or
+                IDynamicMemberReferenceOperation or IDynamicIndexerAccessOperation)
+            {
+                return new Found(op.Syntax.ToString(), op, Unfollowed: true);
+            }
+
+            foreach (var call in ExecutedCalls.Of(op))
+            {
+                if (Run(call) is { } unfollowed)
+                {
+                    return unfollowed;
+                }
+            }
+
+            return null;
         }
 
-        private ISymbol? Referenced(IMemberReferenceOperation reference)
+        private Found? Referenced(IMemberReferenceOperation reference)
         {
             var member = reference.Member.OriginalDefinition;
-            if (reference.Parent is ISimpleAssignmentOperation assignment && assignment.Target == reference)
-            {
-                return reference is IPropertyReferenceOperation { Property.SetMethod: { } setter } ? Called(setter, reference.Instance) : null;
-            }
-
-            if (_pending.Contains(member))
-            {
-                return member;
-            }
-
             if (member.IsStatic)
             {
                 Initialize(member.ContainingType);
             }
 
-            return reference switch
+            if (_pending.Contains(member) && !IsWritten(reference))
             {
-                IPropertyReferenceOperation { Property: var property } => Called(property.GetMethod, reference.Instance) ?? Run(property.SetMethod),
-                IMethodReferenceOperation method => Called(method.Method, reference.Instance),
+                return new Found($"{member.ContainingType.Name}.{member.Name}", reference, Unfollowed: false);
+            }
+
+            // Not calls of the shared list: a method a delegate is made of may run, and an event assignment runs an accessor.
+            switch (reference)
+            {
+                case IMethodReferenceOperation { Method: var method }:
+                    Queue(method);
+                    break;
+                case IEventReferenceOperation { Event: var changed }:
+                    Queue(changed.AddMethod);
+                    Queue(changed.RemoveMethod);
+                    break;
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Follows one call. This is the one place that says what a call with no known target does: it may run any code, so
+        /// while a static is unset it counts as a read of it.
+        /// </summary>
+        private Found? Run(ExecutedCall call)
+        {
+            var receiver = call.Site switch
+            {
+                IInvocationOperation invocation => invocation.Instance,
+                IMemberReferenceOperation reference => reference.Instance,
                 _ => null,
             };
+            if (call.Method is not { MethodKind: not MethodKind.DelegateInvoke } method ||
+                !call.KnownExactly && CanBeReplaced(method) && !IsExactly(receiver?.Type))
+            {
+                return new Found(call.Shown, call.Site, Unfollowed: true);
+            }
+
+            Initialize(method.ContainingType);
+            if (method.MethodKind == MethodKind.Constructor)
+            {
+                Construct(method.ContainingType.OriginalDefinition);
+            }
+
+            if (call.Kind == ExecutedCallKind.Clone)
+            {
+                foreach (var copy in method.ContainingType.InstanceConstructors.Where(StorageAnalysis.IsCopyConstructor))
+                {
+                    Queue(copy);
+                }
+            }
+
+            foreach (var argument in method.TypeArguments.Concat(method.ContainingType.TypeArguments))
+            {
+                Note(argument);
+            }
+
+            // `object`'s constructor, which every constructor calls, runs nothing on `this`.
+            var runsNothing = method is { MethodKind: MethodKind.Constructor, ContainingType.SpecialType: SpecialType.System_Object };
+            if (!runsNothing && !IsFollowed(method) && HandsOut(call.Site) is { } untold)
+            {
+                return new Found(untold.Type!.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat), untold, Unfollowed: true);
+            }
+
+            Queue(method);
+            return null;
         }
 
-        /// <summary>A call whose target is the member written, or, when another may run in its place, one that cannot be followed.</summary>
-        private ISymbol? Called(IMethodSymbol? method, IOperation? instance)
-        {
-            if (method is null)
-            {
-                return null;
-            }
-
-            if (method.MethodKind == MethodKind.DelegateInvoke || IsOpen(method, instance?.Type))
-            {
-                return method;
-            }
-
-            if (method.IsStatic)
-            {
-                Initialize(method.ContainingType);
-            }
-
-            return Run(method);
-        }
-
-        private static bool IsOpen(IMethodSymbol method, ITypeSymbol? receiver) =>
-            !method.DeclaringSyntaxReferences.IsDefaultOrEmpty && CanBeReplaced(method) && !IsExactly(receiver);
-
-        private static bool CanBeReplaced(IMethodSymbol method) => method.IsAbstract || method.IsVirtual || method.IsOverride;
+        private static bool CanBeReplaced(IMethodSymbol method) =>
+            !method.DeclaringSyntaxReferences.IsDefaultOrEmpty && (method.IsAbstract || method.IsVirtual || method.IsOverride);
 
         private static bool IsExactly(ITypeSymbol? receiver) =>
             receiver is { IsSealed: true } or { IsValueType: true, TypeKind: not TypeKind.TypeParameter };
 
-        private ISymbol? Made(IObjectCreationOperation creation)
+        private static bool IsFollowed(IMethodSymbol method) =>
+            !method.DeclaringSyntaxReferences.IsDefaultOrEmpty ||
+            !method.ContainingType.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
+            (method.MethodKind == MethodKind.Constructor || method.AssociatedSymbol is IPropertySymbol { DeclaringSyntaxReferences.IsDefaultOrEmpty: false });
+
+        /// <summary>
+        /// Code that is not followed (a library's, or a record's own) may call back what it is handed. From the first value
+        /// that could carry such code on, the overrides of every type of this compilation the walk sees count as run. The
+        /// value returned is one whose code cannot be told: its type hides what it is, and no conversion or call shows it.
+        /// </summary>
+        private IOperation? HandsOut(IOperation call)
         {
-            if (creation.Constructor is not { } constructor || creation.Type is not INamedTypeSymbol type)
+            foreach (var child in call.ChildOperations.Where(c => c is not IObjectOrCollectionInitializerOperation))
             {
-                return null;
+                var value = child is IArgumentOperation argument ? argument.Value : child;
+                var converted = false;
+                while (value is IConversionOperation { OperatorMethod: null } conversion)
+                {
+                    value = conversion.Operand;
+                    converted = true;
+                }
+
+                if (value.Type is not { } type || IsInert(type))
+                {
+                    continue;
+                }
+
+                // What a library call returned was judged by what that call was handed.
+                if (!converted && value is not (IInvocationOperation or IPropertyReferenceOperation) && Hides(type))
+                {
+                    return value;
+                }
+
+                if (!_calledBack)
+                {
+                    _calledBack = true;
+                    foreach (var seen in _types.ToList())
+                    {
+                        RunOverrides(seen);
+                    }
+                }
             }
 
-            Construct(type.OriginalDefinition);
-            return Run(constructor);
+            return null;
         }
 
-        /// <summary>A construction runs the type's static initialization, its instance initializers, and its base's.</summary>
+        /// <summary>A primitive, a string, an enum, or a sealed .NET type over such types: it carries no code of this compilation.</summary>
+        private static bool IsInert(ITypeSymbol type) =>
+            type.TypeKind == TypeKind.Enum || type.SpecialType is >= SpecialType.System_Boolean and <= SpecialType.System_String ||
+            type is INamedTypeSymbol { DeclaringSyntaxReferences.IsDefaultOrEmpty: true } named && (named.IsSealed || named.IsValueType) &&
+            named.TypeArguments.All(IsInert);
+
+        private static bool Hides(ITypeSymbol type) =>
+            type.SpecialType == SpecialType.System_Object || type.TypeKind is TypeKind.Interface or TypeKind.TypeParameter ||
+            type is { IsReferenceType: true, IsSealed: false, DeclaringSyntaxReferences.IsDefaultOrEmpty: false };
+
+        /// <summary>A type of this compilation that the walk sees, alone or as a part of another type.</summary>
+        private void Note(ITypeSymbol? type)
+        {
+            if (type is IArrayTypeSymbol array)
+            {
+                Note(array.ElementType);
+            }
+
+            if (type is not INamedTypeSymbol named)
+            {
+                return;
+            }
+
+            foreach (var argument in named.TypeArguments)
+            {
+                Note(argument);
+            }
+
+            if (!named.DeclaringSyntaxReferences.IsDefaultOrEmpty && _types.Add(named.OriginalDefinition) && _calledBack)
+            {
+                RunOverrides(named.OriginalDefinition);
+            }
+        }
+
+        private void RunOverrides(INamedTypeSymbol type)
+        {
+            var implemented = type.AllInterfaces.SelectMany(i => i.GetMembers())
+                .Select(type.FindImplementationForInterfaceMember).OfType<IMethodSymbol>();
+            var overrides = type.GetMembers().OfType<IMethodSymbol>().Where(m => m.IsOverride);
+            foreach (var method in overrides.Concat(implemented))
+            {
+                Queue(method);
+            }
+        }
+
+        /// <summary>A construction runs the type's instance initializers, and its base's.</summary>
         private void Construct(INamedTypeSymbol type)
         {
             for (var current = type; current is not null && !current.DeclaringSyntaxReferences.IsDefaultOrEmpty; current = current.BaseType?.OriginalDefinition)
@@ -234,90 +390,53 @@ internal static class StaticOrder
                 Initialize(current);
                 foreach (var initializer in current.GetMembers().Where(m => !m.IsStatic).SelectMany(m => Verifiable.Shared.CheckedCodeRules.Initializers(m, cancellationToken)))
                 {
-                    Queue(initializer);
+                    Enqueue(initializer);
                 }
 
                 foreach (var declaration in current.DeclaringSyntaxReferences.Select(r => r.GetSyntax(cancellationToken)).OfType<TypeDeclarationSyntax>())
                 {
                     foreach (var basis in declaration.BaseList?.Types.OfType<PrimaryConstructorBaseTypeSyntax>() ?? [])
                     {
-                        Queue(basis);
+                        Enqueue(basis);
                     }
                 }
 
+                // A base constructor the derived one calls without writing it.
                 if (!SymbolEqualityComparer.Default.Equals(current, type))
                 {
-                    RunAll(current.InstanceConstructors.Where(c => c.Parameters.IsEmpty));
+                    foreach (var implicitly in current.InstanceConstructors.Where(c => c.Parameters.All(p => p.IsOptional || p.IsParams)))
+                    {
+                        Queue(implicitly);
+                    }
                 }
             }
         }
 
         private void Initialize(INamedTypeSymbol type)
         {
-            if (SymbolEqualityComparer.Default.Equals(type.OriginalDefinition, root))
+            if (SymbolEqualityComparer.Default.Equals(type.OriginalDefinition, root) || !_initialized.Add(type.OriginalDefinition))
             {
                 return;
             }
 
             foreach (var (_, code) in StaticInitialization.Code(type.OriginalDefinition))
             {
-                Queue(code);
+                Enqueue(code);
             }
         }
 
-        /// <summary>
-        /// A value of a type of this compilation may be handed to code that calls it back (a comparer, <c>ToString</c>), so
-        /// its overrides and interface implementations count as run.
-        /// </summary>
-        private void Touch(ITypeSymbol? type)
-        {
-            if (type is not INamedTypeSymbol { TypeKind: TypeKind.Class or TypeKind.Struct } named ||
-                named.DeclaringSyntaxReferences.IsDefaultOrEmpty || !_types.Add(named.OriginalDefinition))
-            {
-                return;
-            }
-
-            var definition = named.OriginalDefinition;
-            var implemented = definition.AllInterfaces.SelectMany(i => i.GetMembers())
-                .Select(definition.FindImplementationForInterfaceMember).OfType<IMethodSymbol>();
-            RunAll(definition.GetMembers().OfType<IMethodSymbol>().Where(m => m.IsOverride).Concat(implemented));
-        }
-
-        private ISymbol? RunNamed(IOperation value, params string[] names)
-        {
-            var type = value is IConversionOperation conversion ? conversion.Operand.Type : value.Type;
-            foreach (var member in (type?.GetMembers() ?? []).Where(m => System.Array.IndexOf(names, m.Name) >= 0))
-            {
-                Run(member as IMethodSymbol ?? (member as IPropertySymbol)?.GetMethod);
-            }
-
-            return null;
-        }
-
-        private ISymbol? RunAll(IEnumerable<IMethodSymbol> methods)
-        {
-            foreach (var method in methods)
-            {
-                Run(method);
-            }
-
-            return null;
-        }
-
-        private ISymbol? Run(IMethodSymbol? method)
+        private void Queue(IMethodSymbol? method)
         {
             var definition = method?.ReducedFrom ?? method?.OriginalDefinition;
             definition = definition?.PartialImplementationPart ?? definition;
             foreach (var reference in definition?.DeclaringSyntaxReferences ?? [])
             {
-                Queue(reference.GetSyntax(cancellationToken));
+                Enqueue(reference.GetSyntax(cancellationToken));
             }
-
-            return null;
         }
 
         /// <summary>Code of another compilation is not followed: it cannot name a static of this one.</summary>
-        private void Queue(SyntaxNode code)
+        private void Enqueue(SyntaxNode code)
         {
             if (compilation.ContainsSyntaxTree(code.SyntaxTree))
             {

@@ -127,17 +127,17 @@ internal static class UnsetStorage
             return;
         }
 
-        var (member, at) = read;
-        var name = $"{member.ContainingType?.Name}.{member.Name}";
-        var location = at.Syntax.GetLocation();
-        var summary = member is IMethodSymbol or ITypeSymbol
-            ? $"The initialization of '{type.Name}' runs '{name}', which cannot be followed, so it may read a static before it is set."
-            : $"The initialization of '{type.Name}' can read '{name}' before it is set, so it holds `default`, which nothing has checked.";
+        var location = read.At.Syntax.GetLocation();
+        var summary = read.Unfollowed
+            ? $"The initialization of '{type.Name}' runs '{read.What}', whose code cannot be followed, while a static is still unset."
+            : $"The initialization of '{type.Name}' can read '{read.What}' before it is set, so it holds `default`, which nothing has checked.";
         var elm = ElmDiagnosticFormatter.Format(
             "STATIC READ BEFORE IT IS SET",
             location,
             summary,
-            fixHint: "Fix: Declare a static before the initializers that read it, in the same part of the type, or move the value into the initializer that needs it.",
+            fixHint: read.Unfollowed
+                ? "Fix: Set every static of the type above the code that makes this call, or call a member that nothing can override (of a sealed type, or static)."
+                : "Fix: Declare the static above the initializers that can read it, in the same part of the type. In a static constructor, assign it in a statement of its own, not in a branch, before the read.",
             summary: summary);
         ctx.ReportDiagnostic(Diagnostic.Create(VerifiableDescriptors.InvalidContractExpression, location, elm));
     }
