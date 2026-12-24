@@ -66,6 +66,19 @@ internal static class UnsetStorage
     private static bool IsLeftToTheMaker(ISymbol member) =>
         IsSettableOutside(member) && member.ContainingType.InstanceConstructors.All(c => c.IsImplicitlyDeclared);
 
+    private static (string Summary, string Fix) Explain(string type, StaticOrder.Found found) => found.How switch
+    {
+        StaticOrder.Kind.Read => (
+            $"The initialization of '{type}' can read '{found.What}' before it is set, so it holds `default`, which nothing has checked.",
+            $"Fix: Declare `{found.Unset}` above the code that can read it, in the same part of the type. In a static constructor, assign it in a statement of its own, not in a branch, before the read."),
+        StaticOrder.Kind.HandedOn => (
+            $"The initialization of '{type}' hands a '{found.What}' to code that is not followed while '{found.Unset}' is unset, so that code could call back and read it.",
+            $"Fix: Declare this static after `{found.Unset}` (in a static constructor, assign `{found.Unset}` first)."),
+        _ => (
+            $"The initialization of '{type}' runs '{found.What}', whose code cannot be followed, while '{found.Unset}' is unset.",
+            $"Fix: Declare this static after `{found.Unset}`, or call a member that nothing can override (of a sealed type, or static)."),
+    };
+
     private static void Refuse(Action<Diagnostic> report, Location location, string name, ITypeSymbol type)
     {
         var shown = type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
@@ -128,17 +141,8 @@ internal static class UnsetStorage
         }
 
         var location = read.At.Syntax.GetLocation();
-        var summary = read.Unfollowed
-            ? $"The initialization of '{type.Name}' runs '{read.What}', whose code cannot be followed, while a static is still unset."
-            : $"The initialization of '{type.Name}' can read '{read.What}' before it is set, so it holds `default`, which nothing has checked.";
-        var elm = ElmDiagnosticFormatter.Format(
-            "STATIC READ BEFORE IT IS SET",
-            location,
-            summary,
-            fixHint: read.Unfollowed
-                ? "Fix: Set every static of the type above the code that makes this call, or call a member that nothing can override (of a sealed type, or static)."
-                : "Fix: Declare the static above the initializers that can read it, in the same part of the type. In a static constructor, assign it in a statement of its own, not in a branch, before the read.",
-            summary: summary);
+        var (summary, fix) = Explain(type.Name, read);
+        var elm = ElmDiagnosticFormatter.Format("STATIC READ BEFORE IT IS SET", location, summary, fixHint: fix, summary: summary);
         ctx.ReportDiagnostic(Diagnostic.Create(VerifiableDescriptors.InvalidContractExpression, location, elm));
     }
 

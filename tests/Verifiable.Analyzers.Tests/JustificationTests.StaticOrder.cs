@@ -40,7 +40,7 @@ public partial class JustificationTests
     public async Task AStaticOfAnotherPartOfAPartialType_IsRefused() =>
         Assert.Contains(await Refusals(Program(Ruled + "[Verifiable] public static partial class Q { static readonly Square B = new(1); } " +
             "public static partial class Q { static readonly Square A = B; public static int Use() => A.Size; }")),
-            d => Is(d, "VER101", "Q.B"));
+            d => IsOrder(d) && Is(d, "VER101", "Q.B"));
 
     [Theory]
     [InlineData("static readonly Square B = new(1); static readonly Square A = B; " + Shell + "A.Size;")]
@@ -48,12 +48,6 @@ public partial class JustificationTests
     [InlineData("static readonly Square A = new(Size); const int Size = 2; " + Shell + "A.Size;")]
     [InlineData("static readonly Square A = Make(); static readonly Square B = new(1); static Square Make() => new(3); " + Shell + "A.Size + B.Size;")]
     public async Task AStaticReadAfterItIsSet_IsAccepted(string members) => Assert.Empty(await Refusals(Program(Ruled + Class(members))));
-
-    /// <summary>The same in a type that is not proved, which proved code reads: the read of it is refused.</summary>
-    [Fact]
-    public async Task AnUnprovedStaticConstructorThatReadsBeforeItSets_IsRefused_WhereProvedCodeReadsIt() =>
-        await AssertRefusedAndThrows(Program(Ruled + "[Unverifiable] public static class Q { public static readonly Square A; static readonly Square B; static Q() { A = B; B = new(1); } } " +
-            Class("static int Use() => Q.A.Size; " + Shell + "Use();")));
 
     private const string Later = "static readonly Square A = F(); public static readonly Square B = new(1); " + Shell + "A.Size; static Square F() ";
 
@@ -88,6 +82,21 @@ public partial class JustificationTests
         await AssertRefusedAndThrows(Program(Ruled + types + Class("static readonly int A = " + value + "; public static readonly Square B = new(1); " + Shell + "A;")));
     }
 
+    /// <summary>A struct with no member of its own is compared by reflection over its fields, which is not followed.</summary>
+    [Theory]
+    [InlineData("new H(new W(new K())).GetHashCode()")]
+    [InlineData("ImmutableHashSet.Create(new H(new W(new K()))).Count")]
+    public async Task AFieldOfAFieldThatReadsBack_IsRefused_AndItsProgramThrows(string value) =>
+        await AssertRefusedAndThrows(Program(Ruled + "public readonly struct K : IEquatable<K> { " + Reads + "public readonly struct W { public readonly K Key; public W(K k) { Key = k; } } public sealed record H(W Inner); " +
+            Class("static readonly int A = " + value + "; public static readonly Square B = new(1); " + Shell + "A;")));
+
+    /// <summary>The initialization that only the gatekeeper's question sees: an unproved type, whose calls are plain.</summary>
+    [Fact]
+    public async Task AnUnprovedInitializationOfAVerifiedCallReadBeforeSet_IsRefused_WhereProvedCodeReadsIt() =>
+        await AssertRefusedAndThrows(Program(Ruled + "[Unverifiable] public static class Q { public static readonly Square A = B; public static readonly Square B = P.Make(); } " +
+            Class("public static Square Make() => new(1); static int Use() => Q.A.Size; " + Shell + "Use();")),
+            d => Is(d, "VER006", "Reading `Q.A` first runs"));
+
     [Fact]
     public async Task ADeconstructThatReadsBack_IsRefused_AndItsProgramThrows() =>
         await AssertRefusedAndThrows(Program(Ruled + "public sealed record H(int N, int M) { public int N => P.B.Size; } " +
@@ -101,8 +110,11 @@ public partial class JustificationTests
         "static readonly int A = ImmutableSortedSet.Create(default(K), default(K)).Count;")]
     [InlineData("public sealed class K : System.Collections.Generic.IComparer<int> { public int Compare(int x, int y) => P.B.Size; } ",
         "static readonly System.Collections.Generic.IComparer<int> Cmp = new K(); static readonly ImmutableArray<int> A = ImmutableArray.Create(2, 1).Sort(Cmp);")]
+    // A value made and stored is handed on later.
+    [InlineData("public sealed record Color(string Name); ",
+        "static readonly Color Red = new(\"red\"); static readonly ImmutableArray<Color> All = [Red];")]
     public async Task AValueALibraryMayCallBack_IsRefused(string types, string first) =>
-        Assert.Contains(await Refusals(Program(Ruled + types + Class(first + " public static readonly Square B = new(1);"))), d => Is(d, "VER101", "before it is set") || Is(d, "VER101", "cannot be followed"));
+        Assert.Contains(await Refusals(Program(Ruled + types + Class(first + " public static readonly Square B = new(1);"))), d => IsOrder(d) && Is(d, "VER101", "Declare this static after `B`"));
 
     /// <summary>Ordinary code: tuple assignment in a static constructor, and instances whose members name one another.</summary>
     [Theory]
@@ -122,15 +134,11 @@ public partial class JustificationTests
     public async Task OrdinaryStaticInitialization_IsAccepted(string types, string members) =>
         Assert.Empty(await Refusals(Program(Ruled + types + Class(members))));
 
-    /// <summary>An unproved initialization of literals only, which reads a later static: proved code that reads it is refused.</summary>
-    [Fact]
-    public async Task AnUnprovedInitializationOfConstantsReadBeforeSet_IsRefused_WhereProvedCodeReadsIt() =>
-        await AssertRefusedAndThrows(Program("[Unverifiable] public static class Q { public static readonly string A = B; public static readonly string B = \"x\"; } " +
-            Class("static int Use() => Q.A.Length; " + Shell + "Use();")));
+    private static bool IsOrder(Diagnostic d) => d.GetMessage().Contains("STATIC READ BEFORE IT IS SET", StringComparison.Ordinal);
 
-    private static async Task AssertRefusedAndThrows(string source)
+    private static async Task AssertRefusedAndThrows(string source, Predicate<Diagnostic>? refusal = null)
     {
-        Assert.NotEmpty(await Refusals(source).ConfigureAwait(false));
+        Assert.Contains(await Refusals(source).ConfigureAwait(false), refusal ?? IsOrder);
         var library = AnalyzerTestHarness.LibraryCompilation(source, "Witness366", buildProperties: null, generators: null, extraReferences: null);
         using var pe = new MemoryStream();
         var emitted = library.Emit(pe);

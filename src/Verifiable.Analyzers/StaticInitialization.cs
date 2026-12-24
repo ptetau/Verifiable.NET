@@ -52,7 +52,8 @@ internal static class StaticInitialization
             }
         }
 
-        return false;
+        // A read of a static before it is set does more than compute a value: it believes a `default` (#366).
+        return StaticOrder.ReadBeforeSet(type, compilation, default, default) is not null;
     }
 
     /// <summary>
