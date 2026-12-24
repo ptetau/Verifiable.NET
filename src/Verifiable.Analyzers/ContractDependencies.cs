@@ -560,7 +560,7 @@ internal static class ContractDependencies
         a.ApplicationSyntaxReference?.SyntaxTree is not { } tree || !VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(tree);
 
     private static bool IsScopeAttribute(AttributeData a) =>
-        ScopeAttributes.Contains(Verifiable.Shared.CheckedCodeRules.ContractsName(a.AttributeClass));
+        ScopeAttributes.Contains(Verifiable.Shared.CheckedCodeRules.BelievedAttributeName(a.AttributeClass));
 
     private static string FormatAttribute(AttributeData a)
     {

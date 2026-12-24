@@ -360,6 +360,15 @@ internal static class CheckedCodeRules
     internal static string ContractsName(ISymbol? symbol) =>
         symbol is not null && IsContracts(symbol) ? symbol.ToDisplayString() : string.Empty;
 
+    /// <summary>
+    /// The name by which an attribute class is believed: its display name, except that a <c>Verifiable.Contracts</c> name
+    /// counts only from that assembly (#250). .NET's own, such as <c>[GeneratedCode]</c>, count by name.
+    /// </summary>
+    internal static string BelievedAttributeName(INamedTypeSymbol? attribute) =>
+        attribute?.ToDisplayString() is { } name && (!name.StartsWith("Verifiable.Contracts.", StringComparison.Ordinal) || IsContracts(attribute))
+            ? name
+            : string.Empty;
+
     /// <summary>As <see cref="ContractsName"/>, for the definition (<c>Verifiable.Contracts.Result&lt;T, TError&gt;</c>).</summary>
     internal static string ContractsDefinitionName(ISymbol? symbol) =>
         symbol is not null && IsContracts(symbol) ? symbol.OriginalDefinition.ToDisplayString() : string.Empty;

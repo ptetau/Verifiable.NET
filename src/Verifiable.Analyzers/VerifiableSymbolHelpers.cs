@@ -40,8 +40,7 @@ internal static class VerifiableSymbolHelpers
     /// assembly is no <c>[Verifiable]</c>, <c>[Unverifiable]</c>, <c>[PureAxiom]</c>, <c>[Ghost]</c> or <c>[Invariant]</c>.
     /// </summary>
     public static bool HasAttribute(ISymbol symbol, string metadataFullName) =>
-        symbol.GetAttributes().Any(a => a.AttributeClass is { } c && string.Equals(c.ToDisplayString(), metadataFullName, StringComparison.Ordinal) &&
-            (!metadataFullName.StartsWith("Verifiable.Contracts.", StringComparison.Ordinal) || Verifiable.Shared.CheckedCodeRules.IsContracts(c)));
+        symbol.GetAttributes().Any(a => string.Equals(Verifiable.Shared.CheckedCodeRules.BelievedAttributeName(a.AttributeClass), metadataFullName, StringComparison.Ordinal));
 
     public static bool IsSpecCall(IMethodSymbol method, string specMethodName) => string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(method.ContainingType), SpecTypeName, StringComparison.Ordinal) && string.Equals(method.Name, specMethodName, StringComparison.Ordinal);
 

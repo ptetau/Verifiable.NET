@@ -257,8 +257,6 @@ internal static class TrustClassifier
         return symbol.ContainingAssembly is { } assembly && Has(assembly, Verifiable);
     }
 
-    /// <summary>A <c>Verifiable.Contracts</c> attribute counts only when that assembly declares it (#250); <c>[GeneratedCode]</c> is .NET's.</summary>
     private static bool Has(ISymbol symbol, string metadataName) =>
-        symbol.GetAttributes().Any(a => a.AttributeClass is { } c && string.Equals(c.ToDisplayString(), metadataName, StringComparison.Ordinal) &&
-            (!metadataName.StartsWith("Verifiable.Contracts.", StringComparison.Ordinal) || CheckedCodeRules.IsContracts(c)));
+        symbol.GetAttributes().Any(a => string.Equals(CheckedCodeRules.BelievedAttributeName(a.AttributeClass), metadataName, StringComparison.Ordinal));
 }
