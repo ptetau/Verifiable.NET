@@ -42,7 +42,7 @@ public sealed class TrustClassifierTests
         "Verifiable.Analyzers/TrustClass.cs",
         "Verifiable.Analyzers/TrustClassifier.cs",
         "Verifiable.Analyzers/TrustContext.cs",
-        "Verifiable.Analyzers/TrustContext.Calls.cs",
+        "Verifiable.Analyzers/CallTrustContext.cs",
         "Verifiable.Analyzers/DotNetIdentity.cs",
     ];
 
