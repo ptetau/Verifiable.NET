@@ -48,6 +48,7 @@ internal static class AttestCommand
         IReadOnlyList<(string Name, string Value)> BuildProperties,
         IReadOnlyList<Located> VerifiedMembers,
         IReadOnlyList<Located> PureAxioms,
+        IReadOnlyList<Located> TrustedModuleInitializers,
         IReadOnlyList<Located> Unverifiable,
         string? ClausesJson,
         string? LockJson);
@@ -333,7 +334,7 @@ internal static class AttestCommand
         }
 
         return new ProjectAttestation(projectName, sources, settings.CheckingProperties.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => (p.Key, p.Value)).ToList(),
-            verified, axioms, unverifiable, clausesJson, lockJson);
+            verified, axioms, TrustedInitializers(compilation, root), unverifiable, clausesJson, lockJson);
     }
 
     /// <summary>What a diagnostic of the in-process check means for the attestation; null when it does not count against it.</summary>
@@ -371,6 +372,18 @@ internal static class AttestCommand
         return cwa.GetAnalyzerDiagnosticsAsync().GetAwaiter().GetResult()
             .Where(d => d.Id == SuppressionKernel.AuditId);
     }
+
+    /// <summary>Every <c>[assembly: TrustedModuleInitializer]</c> mark: the method trusted by hand, and where.</summary>
+    private static List<Located> TrustedInitializers(Compilation compilation, string root) =>
+        RuntimeCalledCode.TrustMarks(compilation)
+            .Where(m => m.At is not null)
+            .Select(m =>
+            {
+                var (file, line) = Where(Location.Create(m.At!.SyntaxTree, m.At.Span), root);
+                return new Located(m.Method, file ?? string.Empty, line);
+            })
+            .OrderBy(m => m.Symbol, StringComparer.Ordinal)
+            .ToList();
 
     private static (List<Located> Verified, List<Located> Axioms, List<Located> Unverifiable) Inventory(Compilation compilation, string root)
     {
@@ -481,6 +494,7 @@ internal static class AttestCommand
         w.WriteEndArray();
         WriteLocated(w, "verifiedMethods", p.VerifiedMembers);
         WriteLocated(w, "pureAxioms", p.PureAxioms);
+        WriteLocated(w, "trustedModuleInitializers", p.TrustedModuleInitializers);
         WriteLocated(w, "unverifiable", p.Unverifiable);
         AgentOutput.RawOrNull(w, "clauses", p.ClausesJson);
         AgentOutput.RawOrNull(w, "lock", p.LockJson);

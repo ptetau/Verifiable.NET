@@ -61,6 +61,19 @@ internal static class VerifiableDescriptors
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 
+    /// <summary>
+    /// <c>VER006</c> for code the runtime runs with no call (<c>RuntimeCalledCode</c>, #330). Not configurable: its file
+    /// may be a generated one, where a bare <c>#pragma warning disable</c> is normal.
+    /// </summary>
+    public static readonly DiagnosticDescriptor UncheckedRuntimeCall = new(
+        id: "VER006",
+        title: "Unverified call or dynamic dispatch crosses verifiable boundary",
+        messageFormat: "{0}",
+        category: GatekeeperCategory,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        customTags: WellKnownDiagnosticTags.NotConfigurable);
+
     public static readonly DiagnosticDescriptor LinearObligationViolation = new(
         id: "VER007",
         title: "Linear obligation token contract violated",

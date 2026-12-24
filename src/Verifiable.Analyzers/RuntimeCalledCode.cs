@@ -45,7 +45,8 @@ internal static class RuntimeCalledCode
 
     private static string Name(IMethodSymbol method) => method.ContainingType.ToDisplayString() + "." + method.Name;
 
-    private static IEnumerable<(string Method, bool HasReason, SyntaxReference? At)> TrustMarks(Compilation compilation) =>
+    /// <summary>The <c>[assembly: TrustedModuleInitializer]</c> marks of <paramref name="compilation"/>.</summary>
+    public static IEnumerable<(string Method, bool HasReason, SyntaxReference? At)> TrustMarks(Compilation compilation) =>
         compilation.Assembly.GetAttributes()
             .Where(a => string.Equals(CheckedCodeRules.ContractsName(a.AttributeClass), TrustMarkAttribute, StringComparison.Ordinal) &&
                         a.ConstructorArguments.Length == 2)
@@ -84,7 +85,7 @@ internal static class RuntimeCalledCode
         var types = SourceTypes(compilation.Assembly.GlobalNamespace).ToList();
         var trust = Context(compilation);
         bool Proved(ISymbol symbol) => trust.Classify(symbol) == TrustClass.ProvedHere;
-        if (!types.Exists(t => Proved(t) || t.GetMembers().OfType<IMethodSymbol>().Any(Proved)))
+        if (!types.Exists(t => Proved(t) || t.GetMembers().OfType<IMethodSymbol>().Any(m => !CheckedCodeRules.IsTrivialCompilerWritten(m) && Proved(m))))
         {
             return;
         }
@@ -151,12 +152,19 @@ internal static class RuntimeCalledCode
 
     private static Location? At(Compilation compilation, ISymbol symbol) => VerifiableSymbolHelpers.DeclarationIn(symbol, compilation);
 
-    private static void Report(CompilationAnalysisContext context, string fixKind, Location? location, string subject, string detail) =>
+    // No location and not configurable: nothing in the file it is about (a pragma, [SuppressMessage], an
+    // .editorconfig section, a generated-file marker) can hide it. The message names the file instead. An
+    // [assembly: SuppressMessage] for VER006 still can, and VER110 reports that wherever it is written.
+    private static void Report(CompilationAnalysisContext context, string fixKind, Location? location, string subject, string detail)
+    {
+        var line = location?.GetLineSpan();
+        var where = line is { } span ? $" (at {System.IO.Path.GetFileName(span.Path)}:{span.StartLinePosition.Line + 1})" : string.Empty;
         context.ReportDiagnostic(VerifiableDescriptors.CreateScoped(
-            VerifiableDescriptors.UnverifiedCallOrDynamic,
-            location ?? Location.None,
+            VerifiableDescriptors.UncheckedRuntimeCall,
+            Location.None,
             isCandidate: false,
             ImmutableDictionary<string, string?>.Empty.Add("FixKind", fixKind),
             subject,
-            detail));
+            detail + where));
+    }
 }

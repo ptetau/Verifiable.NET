@@ -75,8 +75,10 @@ internal static class CheckedCodeRules
     /// 13: #411 (a static virtual or static abstract member called through a type parameter is refused; format 11 was
     /// written by builds that proved it by the interface's member, though the type argument's runs). 12 is left to another
     /// change in flight.
+    /// 15: #330 (an unproved finalizer of a <c>[Verifiable]</c> class is an error; format 13 was written by builds that
+    /// recorded such a class's constructors as checked). 14 is left to another change in flight.
     /// </summary>
-    internal const string CheckedBuildFormat = "13";
+    internal const string CheckedBuildFormat = "15";
 
     /// <summary>
     /// The prefix of the value of the <see cref="CheckedBuildKind"/> entry <c>VerifiedBuildGenerator</c> writes when it
