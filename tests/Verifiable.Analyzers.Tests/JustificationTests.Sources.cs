@@ -100,6 +100,8 @@ public partial class JustificationTests
     [InlineData("static H() { try { H.S = new(1); } finally { } } static readonly Held S;", false)]
     [InlineData("static H() { if (int.MaxValue > 0) { S = new(1); } } static readonly Held S;", true)]
     [InlineData("readonly Held S; H(int n) { if (n > 0) { return; } S = new(n); }", true)]
+    [InlineData("static H() { Held S; S = new(1); } static readonly Held S;", true)]
+    [InlineData("static H() { Other.S = new(1); } static readonly Held S; static class Other { public static Held S; }", true)]
     public async Task UncheckedStorage_IsReportedUnlessEveryPathSetsIt(string members, bool reported)
     {
         var source = InboundBoundaryCrossingTests.Domain + "public readonly record struct Held(Customer Item) { public Held(int n) : this(new Customer(\"c\")) { } } public sealed class H { " + members + " }";
