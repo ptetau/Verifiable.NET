@@ -478,6 +478,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         RefuseCallsThatSkippedTheFunnel(cfg.OriginalOperation);
+        RefuseVariablesChangedBeforeTheyAreRead(cfg.OriginalOperation);
 
         return new LoweringOutcome(_obligations, _errors);
     }

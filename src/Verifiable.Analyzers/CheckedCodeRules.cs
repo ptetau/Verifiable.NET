@@ -87,12 +87,15 @@ internal static class CheckedCodeRules
     /// such a member, or handed such an error on unchecked, as checked).
     /// 18: #363 (the classifier believes a trust attribute only from <c>Verifiable.Contracts</c>; format 16 and earlier builds
     /// accepted a module initializer or a finalizer, or left a member unset, on the word of a look-alike). 17 was not used.
+    /// 21: #426 and #330 (an operand of a user-defined operator or conversion is proved not null like an argument, and a
+    /// variable passed by reference that a later operand can change is refused; format 19 and earlier builds recorded such
+    /// code as checked). 20 is left to another change in flight.
     /// 19: #330 (a member the compiler wrote that calls a member with a <c>Spec.Requires</c> carries no
     /// <see cref="CheckedKind"/> entry; format 18 and earlier builds recorded it, and no caller checked the precondition).
-    /// 22: #366 (a static that its type's own initialization can read before it is set is an error; format 19 and earlier
-    /// builds recorded code that read such a static as checked). 20 to 22 are taken by other changes of #366 and #330.
+    /// 23: #366 (a static that its type's own initialization can read before it is set is an error; format 21 and earlier
+    /// builds recorded code that read such a static as checked). 22 is taken by another change of #366.
     /// </summary>
-    internal const string CheckedBuildFormat = "22";
+    internal const string CheckedBuildFormat = "23";
 
     /// <summary>
     /// The package version of this Verifiable (#394): the informational version of the assembly that holds this code, which
