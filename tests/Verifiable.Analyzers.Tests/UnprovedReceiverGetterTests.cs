@@ -151,7 +151,8 @@ public class UnprovedReceiverGetterTests
         var emitted = AnalyzerTestHarness.LibraryCompilation(Source(Refused.Select(c => (c.Name, "", c.Body))), "Unproved", buildProperties: null, generators: null, extraReferences: null).Emit(image);
         Assert.True(emitted.Success, string.Join('\n', emitted.Diagnostics));
         image.Position = 0;
-        var app = new AssemblyLoadContext("unproved-" + Guid.NewGuid().ToString("N"), isCollectible: true).LoadFromStream(image).GetType("App")!;
+        var context = new AssemblyLoadContext("unproved-" + Guid.NewGuid().ToString("N"), isCollectible: true);
+        var app = context.LoadFromStream(image).GetType("App")!;
         var ran = new List<string>();
         foreach (var (name, _) in Refused)
         {
@@ -161,18 +162,15 @@ public class UnprovedReceiverGetterTests
                 continue;
             }
 
-            try
+            var thrown = Record.Exception(() => app.GetMethod(name)!.Invoke(obj: null, parameters: null));
+            if (thrown?.InnerException is not DivideByZeroException)
             {
-                app.GetMethod(name)!.Invoke(obj: null, parameters: null);
                 ran.Add(name);
-            }
-            catch (TargetInvocationException e) when (e.InnerException is DivideByZeroException)
-            {
-                // The witness.
             }
         }
 
         Assert.Empty(ran);
+        context.Unload();
     }
 
     [Fact]

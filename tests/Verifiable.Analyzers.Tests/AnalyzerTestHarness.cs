@@ -178,26 +178,6 @@ internal static class AnalyzerTestHarness
         DiagnosticAnalyzer[] analyzers) =>
         AnalyzeCompilationAsync(source, languageVersion, platform, CollectDefaultReferences(extraReferences), buildProperties, extraGenerators, analyzers);
 
-    /// <summary>
-    /// The VER1xx rules that are reported with no location on purpose, so that nothing in a source file can switch them
-    /// off: the solver is missing, a Verifiable rule is suppressed, or unchecked code runs.
-    /// </summary>
-    private static readonly string[] LocationFreeRules = ["VER104", "VER107", "VER108", "VER110"];
-
-    /// <summary>
-    /// #364: every other VER1xx names a place in the source. A goal reported without one reads as "proved" to anyone who
-    /// looks for errors by file and line.
-    /// </summary>
-    private static void RequireSourceLocations(ImmutableArray<Diagnostic> diagnostics)
-    {
-        var lost = diagnostics.Where(d => d.Id.StartsWith("VER1", StringComparison.Ordinal) && !d.Location.IsInSource &&
-            !LocationFreeRules.Contains(d.Id, StringComparer.Ordinal)).ToList();
-        if (lost.Count > 0)
-        {
-            throw new InvalidOperationException("Diagnostics with no source location:" + Environment.NewLine + string.Join(Environment.NewLine, lost));
-        }
-    }
-
     private static async Task<ImmutableArray<Diagnostic>> AnalyzeCompilationAsync(
         string source,
         LanguageVersion languageVersion,
@@ -229,8 +209,7 @@ internal static class AnalyzerTestHarness
             ImmutableArray.Create(analyzers),
             analyzerOptions);
 
-        var analyzerDiagnostics = await withAnalyzers.GetAllDiagnosticsAsync();
-        RequireSourceLocations(analyzerDiagnostics);
+        var analyzerDiagnostics = await withAnalyzers.LocatedDiagnosticsAsync();
         return genDiagnostics.IsDefaultOrEmpty
             ? analyzerDiagnostics
             : analyzerDiagnostics.AddRange(genDiagnostics);
@@ -267,7 +246,7 @@ internal static class AnalyzerTestHarness
             .ToImmutableArray();
         var options = new AnalyzerOptions(texts, new DictionaryConfigOptionsProvider(buildProperties ?? new Dictionary<string, string>()));
         var withAnalyzers = updatedCompilation.WithAnalyzers(ImmutableArray.Create(analyzers), options);
-        return await withAnalyzers.GetAllDiagnosticsAsync();
+        return await withAnalyzers.LocatedDiagnosticsAsync();
     }
 
     private sealed class InMemoryAdditionalText(string path, string text) : AdditionalText
@@ -311,7 +290,7 @@ internal static class AnalyzerTestHarness
             reportSuppressedDiagnostics: true);
 
         var withAnalyzers = updatedCompilation.WithAnalyzers(ImmutableArray.Create(analyzers), options);
-        var analyzerDiagnostics = await withAnalyzers.GetAllDiagnosticsAsync(cancellationToken);
+        var analyzerDiagnostics = await withAnalyzers.LocatedDiagnosticsAsync(cancellationToken);
         return genDiagnostics.IsDefaultOrEmpty ? analyzerDiagnostics : analyzerDiagnostics.AddRange(genDiagnostics);
     }
 
@@ -333,7 +312,7 @@ internal static class AnalyzerTestHarness
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
 
         var withAnalyzers = compilation.WithAnalyzers(ImmutableArray.Create(analyzers));
-        return await withAnalyzers.GetAllDiagnosticsAsync();
+        return await withAnalyzers.LocatedDiagnosticsAsync();
     }
 
     public static async Task<ImmutableArray<Diagnostic>> AnalyzeIncludingSuppressedAsync(
@@ -358,7 +337,7 @@ internal static class AnalyzerTestHarness
             reportSuppressedDiagnostics: true);
 
         var withAnalyzers = compilation.WithAnalyzers(ImmutableArray.Create(analyzers), options);
-        return await withAnalyzers.GetAllDiagnosticsAsync();
+        return await withAnalyzers.LocatedDiagnosticsAsync();
     }
 
     /// <summary>
@@ -368,6 +347,28 @@ internal static class AnalyzerTestHarness
     /// </summary>
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, MetadataReference> ReferenceByPath =
         new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The VER1xx rules that are reported with no location on purpose, so that nothing in a source file can switch them
+    /// off: the solver is missing, a Verifiable rule is suppressed, or unchecked code runs.
+    /// </summary>
+    private static readonly string[] LocationFreeRules = ["VER104", "VER107", "VER108", "VER110"];
+
+    /// <summary>
+    /// Every harness path reads its diagnostics here. #364: each VER1xx but <see cref="LocationFreeRules"/> names a place in
+    /// the source, since a goal reported without one reads as "proved" to anyone who looks for errors by file and line.
+    /// </summary>
+    internal static async Task<ImmutableArray<Diagnostic>> LocatedDiagnosticsAsync(
+        this CompilationWithAnalyzers compilation,
+        System.Threading.CancellationToken cancellationToken = default)
+    {
+        var diagnostics = await compilation.GetAllDiagnosticsAsync(cancellationToken).ConfigureAwait(false);
+        var lost = diagnostics.Where(d => d.Id.StartsWith("VER1", StringComparison.Ordinal) && !d.Location.IsInSource &&
+            !LocationFreeRules.Contains(d.Id, StringComparer.Ordinal)).ToList();
+        return lost.Count == 0
+            ? diagnostics
+            : throw new InvalidOperationException("Diagnostics with no source location:" + Environment.NewLine + string.Join(Environment.NewLine, lost));
+    }
 
     internal static List<MetadataReference> CollectDefaultReferences(IEnumerable<MetadataReference>? extraReferences)
     {
