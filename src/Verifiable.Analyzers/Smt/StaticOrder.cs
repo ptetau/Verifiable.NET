@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -12,21 +13,24 @@ namespace Verifiable.Analyzers;
 /// The order in which a type's statics are set (#366). C# runs the static initializers of one part of a type as written,
 /// the parts of a partial type in no stated order, and then the static constructor. Code that runs there and reads a
 /// static before it is set reads <see langword="default"/>, a value nothing checked. So the calls an initialization makes
-/// are followed, through other types and back; and while a later static is unset it may not hand code that is not
-/// followed a value that could carry code of this compilation.
+/// are followed, through other types and back. Code that is not followed can call back only what it can reach without
+/// knowing it, so where an initialization calls such code, none of that may read a static that is still unset.
 /// </summary>
 internal static class StaticOrder
 {
-    /// <summary>The kinds of find: a read, a call that cannot be followed, and a value handed to code that is not.</summary>
+    /// <summary>The kinds of find: a read, a call that cannot be followed, and a read by code that may be called back.</summary>
     internal enum Kind
     {
         Read,
         Unfollowed,
-        HandedOn,
+        CalledBack,
+        CalledBackWhileSet,
     }
 
-    /// <summary>What may see a static unset, where, how, and a static that is unset there.</summary>
+    /// <summary>What may see a static unset, where, how, and the static that is unset there.</summary>
     internal readonly record struct Found(string What, IOperation At, Kind How, string Unset);
+
+    private static readonly ConditionalWeakTable<Compilation, List<object>> Reachable = new();
 
     /// <summary>The first way the initialization of <paramref name="type"/> may see one of its statics unset, or null.</summary>
     internal static Found? ReadBeforeSet(INamedTypeSymbol type, Compilation compilation, CageEntrySettings settings, CancellationToken cancellationToken)
@@ -51,7 +55,7 @@ internal static class StaticOrder
             var pending = unset;
             foreach (var (member, code) in part)
             {
-                if (walk.Read(code, pending, pending.Remove(member)) is { } read)
+                if (walk.Read(code, pending, member) is { } read)
                 {
                     return read;
                 }
@@ -63,25 +67,73 @@ internal static class StaticOrder
         return walk.ReadInConstructor(unset.Except(steps.Select(s => s.Member)));
     }
 
+    /// <summary>What code that is not followed can call without knowing it (<see cref="Walk.ReadByCallback"/>).</summary>
+    private static List<object> Entries(Compilation compilation)
+    {
+        var entries = new List<object>();
+        foreach (var tree in compilation.SyntaxTrees)
+        {
+            var model = compilation.GetSemanticModel(tree);
+            foreach (var node in tree.GetRoot().DescendantNodes())
+            {
+                if (node is TypeDeclarationSyntax declaration && model.GetDeclaredSymbol(declaration) is INamedTypeSymbol type)
+                {
+                    entries.AddRange(ReachableMembers(type));
+                }
+                else if (node is AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)
+                {
+                    entries.Add(node);
+                }
+                else if (node is SimpleNameSyntax name && !IsInvoked(name) && model.GetSymbolInfo(name).Symbol is IMethodSymbol group)
+                {
+                    entries.Add(group);
+                }
+            }
+        }
+
+        return entries;
+    }
+
+    private static IEnumerable<IMethodSymbol> ReachableMembers(INamedTypeSymbol type)
+    {
+        var implemented = type.AllInterfaces.SelectMany(i => i.GetMembers())
+            .Select(type.FindImplementationForInterfaceMember).OfType<IMethodSymbol>();
+        var reached = type.GetMembers().OfType<IMethodSymbol>().Where(m =>
+            m.IsOverride || m is { IsImplicitlyDeclared: true, MethodKind: MethodKind.Ordinary or MethodKind.UserDefinedOperator } ||
+            m is { MethodKind: MethodKind.Constructor, Parameters.IsEmpty: true });
+        return reached.Concat(implemented);
+    }
+
+    private static bool IsInvoked(SimpleNameSyntax name)
+    {
+        SyntaxNode called = name.Parent is MemberAccessExpressionSyntax access && access.Name == name ? access : name;
+        return called.Parent is InvocationExpressionSyntax invocation && invocation.Expression == called;
+    }
+
     /// <summary>
     /// One search of what an initialization of <paramref name="root"/> runs. What was searched without a find stays
     /// searched while the unset statics only become fewer, so shared code is walked once.
     /// </summary>
-    private sealed class Walk(INamedTypeSymbol root, Compilation compilation, CancellationToken cancellationToken)
+    private sealed class Walk(INamedTypeSymbol root, Compilation compilation, CancellationToken cancellationToken, bool isCallback = false)
     {
         private readonly Queue<SyntaxNode> _queue = new();
         private readonly HashSet<SyntaxNode> _seen = [];
         private readonly HashSet<ISymbol> _initialized = [with(SymbolEqualityComparer.Default)];
         private readonly HashSet<IMethodSymbol> _written = [with(SymbolEqualityComparer.Default)];
         private ImmutableHashSet<ISymbol> _pending = ImmutableHashSet<ISymbol>.Empty;
-        private ImmutableHashSet<ISymbol> _later = ImmutableHashSet<ISymbol>.Empty;
+        private ISymbol? _setting;
         private IMethodSymbol? _unlisted;
+        private Walk? _callbacks;
+        private Found? _calledBack;
+        private bool _callbacksAreClean;
 
         internal void Forget()
         {
             _seen.Clear();
             _initialized.Clear();
             _written.Clear();
+            _callbacks = null;
+            _callbacksAreClean = false;
         }
 
         /// <summary>The statements of the static constructor run in order: each assignment of a static sets it for the rest.</summary>
@@ -98,7 +150,7 @@ internal static class StaticOrder
                         IExpressionStatementOperation { Operation: IDeconstructionAssignmentOperation set } => pending.Except(Written(set.Target)),
                         _ => pending,
                     };
-                    if (Read(statement.Syntax, pending, after) is { } read)
+                    if (Read(statement.Syntax, pending, setting: null) is { } read)
                     {
                         return read;
                     }
@@ -136,11 +188,8 @@ internal static class StaticOrder
                 assignment is ISimpleAssignmentOperation or IDeconstructionAssignmentOperation;
         }
 
-        /// <summary>
-        /// What <paramref name="code"/> may see of <paramref name="pending"/>; <paramref name="later"/> are those it does
-        /// not itself set, which a value handed on could be called back to read.
-        /// </summary>
-        internal Found? Read(SyntaxNode code, ImmutableHashSet<ISymbol> pending, ImmutableHashSet<ISymbol> later)
+        /// <summary>What <paramref name="code"/>, which sets <paramref name="setting"/>, may see of <paramref name="pending"/>.</summary>
+        internal Found? Read(SyntaxNode code, ImmutableHashSet<ISymbol> pending, ISymbol? setting)
         {
             if (pending.Count == 0)
             {
@@ -148,13 +197,45 @@ internal static class StaticOrder
             }
 
             _pending = pending;
-            _later = later;
+            _setting = setting;
             // A delegate that is only stored runs nothing here, and proved code cannot keep one to run later (VER006).
             if (!IsStoredDelegate(code))
             {
                 _queue.Enqueue(code);
             }
 
+            return Drain();
+        }
+
+        /// <summary>
+        /// What a library can call back without knowing it: overrides, interface implementations, what the compiler wrote,
+        /// parameterless constructors, and whatever is made a delegate anywhere. Followed together, by direct calls.
+        /// </summary>
+        private Found? ReadByCallback(ImmutableHashSet<ISymbol> pending)
+        {
+            _pending = pending;
+            foreach (var entry in Reachable.GetValue(compilation, Entries))
+            {
+                if (entry is IMethodSymbol method)
+                {
+                    if (method.MethodKind == MethodKind.Constructor)
+                    {
+                        Construct(method.ContainingType.OriginalDefinition);
+                    }
+
+                    Queue(method);
+                }
+                else
+                {
+                    Enqueue((SyntaxNode)entry);
+                }
+            }
+
+            return Drain();
+        }
+
+        private Found? Drain()
+        {
             while (_queue.Count > 0)
             {
                 var syntax = _queue.Dequeue();
@@ -165,12 +246,19 @@ internal static class StaticOrder
 
                 foreach (var op in operation.DescendantsAndSelf().Where(o => !ExecutedCalls.IsNamedOnly(o)))
                 {
+                    CallingOutFrom = op;
                     if (Visit(op) is { } found)
                     {
                         return found;
                     }
 
-                    if (_unlisted is { } member)
+                    if (_calledBack is { } back)
+                    {
+                        return back;
+                    }
+
+                    // In a callback, what cannot be listed is itself among the entries.
+                    if (!isCallback && _unlisted is { } member)
                     {
                         return Find($"{member.ContainingType.Name}.{member.Name}", op, Kind.Unfollowed);
                     }
@@ -180,8 +268,37 @@ internal static class StaticOrder
             return null;
         }
 
+        private IOperation? CallingOutFrom { get; set; }
+
         private Found Find(string what, IOperation at, Kind how) =>
-            new(what, at, how, (how == Kind.HandedOn ? _later : _pending).Select(m => m.Name).OrderBy(n => n, System.StringComparer.Ordinal).First());
+            new(what, at, how, _pending.Select(m => m.Name).OrderBy(n => n, System.StringComparer.Ordinal).First());
+
+        /// <summary>A call of code that is not followed, which may call back.</summary>
+        private Found? CallingOut(IOperation at)
+        {
+            if (isCallback || _callbacksAreClean)
+            {
+                return null;
+            }
+
+            _callbacks ??= new Walk(root, compilation, cancellationToken, isCallback: true);
+            if (_callbacks.ReadByCallback(_pending) is not { } read)
+            {
+                // The unset statics only become fewer, so it stays clean.
+                _callbacksAreClean = true;
+                return null;
+            }
+
+            var reader = compilation.GetSemanticModel(read.At.Syntax.SyntaxTree).GetEnclosingSymbol(read.At.Syntax.SpanStart, cancellationToken);
+            while (reader is IMethodSymbol { MethodKind: MethodKind.AnonymousFunction })
+            {
+                reader = reader.ContainingSymbol;
+            }
+
+            var unset = read.What.Substring(read.What.LastIndexOf('.') + 1);
+            var how = string.Equals(unset, _setting?.Name, System.StringComparison.Ordinal) ? Kind.CalledBackWhileSet : Kind.CalledBack;
+            return new Found($"{reader?.ContainingType?.Name}.{reader?.Name}", at, how, unset);
+        }
 
         private bool IsStoredDelegate(SyntaxNode code) =>
             code is EqualsValueClauseSyntax &&
@@ -201,7 +318,7 @@ internal static class StaticOrder
                 return read;
             }
 
-            if (IsChosenAtRunTime(op))
+            if (!isCallback && IsChosenAtRunTime(op))
             {
                 return Find(op.Syntax.ToString(), op, Kind.Unfollowed);
             }
@@ -249,14 +366,14 @@ internal static class StaticOrder
         }
 
         /// <summary>
-        /// Follows one call. A call with no known target may run any code, so while a static is unset it counts as a find;
-        /// a call of code that is not followed counts when a later static is unset and it is handed what could call back.
+        /// Follows one call. A call with no known target may run any code, so while a static is unset it counts as a find. In
+        /// a callback it adds nothing: what it can run is itself among the entries.
         /// </summary>
         private Found? Run(ExecutedCall call)
         {
             if (call.Method is not { MethodKind: not MethodKind.DelegateInvoke } method || MayBeAnother(call, method))
             {
-                return Find(call.Shown, call.Site, Kind.Unfollowed);
+                return isCallback ? null : Find(call.Shown, call.Site, Kind.Unfollowed);
             }
 
             Initialize(method.ContainingType);
@@ -271,40 +388,20 @@ internal static class StaticOrder
                 return null;
             }
 
-            // `object`'s constructor, which every constructor calls, runs nothing on `this`.
-            if (_later.Count == 0 || method is { MethodKind: MethodKind.Constructor, ContainingType.SpecialType: SpecialType.System_Object })
-            {
-                return null;
-            }
-
-            var handed = call.Site.ChildOperations.Where(c => c is not IObjectOrCollectionInitializerOperation)
-                .Select(Unconverted).FirstOrDefault(v => v.Type is { } type && !CarriesNoCode(type));
-            return handed is null ? null : Find(handed.Type!.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat), handed, Kind.HandedOn);
+            return RunsNoCallback(call.Site, method) ? null : CallingOut(call.Site);
         }
 
-        /// <summary>The value an operand hands on, under the conversions that show what it is.</summary>
-        private static IOperation Unconverted(IOperation operand)
-        {
-            var value = operand is IArgumentOperation argument ? argument.Value : operand;
-            while (value is IConversionOperation { OperatorMethod: null } conversion)
-            {
-                value = conversion.Operand;
-            }
+        /// <summary>
+        /// Known to call nothing back: <c>object</c>'s constructor, which every constructor calls, and a call whose arguments
+        /// and receiver are all primitives, strings or enums.
+        /// </summary>
+        private static bool RunsNoCallback(IOperation call, IMethodSymbol method) =>
+            method is { MethodKind: MethodKind.Constructor, ContainingType.SpecialType: SpecialType.System_Object } ||
+            call.ChildOperations.Where(c => c is not IObjectOrCollectionInitializerOperation)
+                .All(c => IsPlainValue((c is IArgumentOperation argument ? argument.Value : c).Type));
 
-            return value;
-        }
-
-        /// <summary>A primitive, a string, an enum, or a sealed .NET type over such types: it carries no code of this compilation.</summary>
-        private static bool CarriesNoCode(ITypeSymbol type) => type switch
-        {
-            { TypeKind: TypeKind.Enum } or { SpecialType: >= SpecialType.System_Boolean and <= SpecialType.System_String } => true,
-            { SpecialType: SpecialType.System_Enum } => true,
-            { TypeKind: TypeKind.Delegate } => false,
-            IArrayTypeSymbol array => CarriesNoCode(array.ElementType),
-            INamedTypeSymbol { DeclaringSyntaxReferences.IsDefaultOrEmpty: true } named =>
-                (named.IsSealed || named.IsValueType) && named.TypeArguments.All(CarriesNoCode),
-            _ => false,
-        };
+        private static bool IsPlainValue(ITypeSymbol? type) =>
+            type is null or { TypeKind: TypeKind.Enum } or { SpecialType: >= SpecialType.System_Boolean and <= SpecialType.System_String };
 
         /// <summary>Whether a member other than the one named may run in its place.</summary>
         private static bool MayBeAnother(ExecutedCall call, IMethodSymbol method)
@@ -395,8 +492,8 @@ internal static class StaticOrder
             method.MethodKind is not (MethodKind.StaticConstructor or MethodKind.PropertyGet or MethodKind.PropertySet);
 
         /// <summary>
-        /// The callees of a member the compiler wrote (#250). One that cannot be named, or a library's on a value that may
-        /// carry code of this compilation, cannot be followed.
+        /// The callees of a member the compiler wrote (#250). One that cannot be named cannot be followed; a library's on a
+        /// value that is not plain calls out.
         /// </summary>
         private void QueueCallees(IMethodSymbol method)
         {
@@ -418,9 +515,10 @@ internal static class StaticOrder
                     Initialize(callee.ContainingType);
                     Queue(callee);
                 }
-                else if (callee.ContainingType.SpecialType != SpecialType.System_Object && !CarriesNoCode(callee.ContainingType))
+                else if (callee.ContainingType.SpecialType != SpecialType.System_Object && !IsPlainValue(callee.ContainingType) &&
+                    CallingOutFrom is { } at)
                 {
-                    _unlisted = callee;
+                    _calledBack ??= CallingOut(at);
                 }
             }
         }

@@ -108,19 +108,20 @@ public partial class JustificationTests
         await AssertRefusedAndThrows(Program(Ruled + "public sealed record H(int N, int M) { public int N => P.B.Size; } " +
             Class("static readonly int A = F(); public static readonly Square B = new(1); static int F() { var (n, m) = new H(1, 2); return n + m; } " + Shell + "A;")));
 
-    /// <summary>A library that is handed a value may call its members back, and a value whose type hides it cannot be judged.</summary>
+    /// <summary>A library can call back an override, an interface implementation or a delegate, whatever it was handed.</summary>
     [Theory]
     [InlineData("public sealed class K : System.Collections.Generic.IComparer<int> { public int Compare(int x, int y) => P.B.Size; } ",
-        "static readonly K Cmp = new(); static readonly ImmutableArray<int> A = ImmutableArray.Create(2, 1).Sort(Cmp);")]
+        "static readonly K Cmp = new(); static readonly ImmutableArray<int> A = ImmutableArray.Create(2, 1).Sort(Cmp); public static readonly Square B = new(1);", "Declare this static after `B`")]
     [InlineData("public readonly struct K : IComparable<K> { public int CompareTo(K other) => P.B.Size; } ",
-        "static readonly int A = ImmutableSortedSet.Create(default(K), default(K)).Count;")]
-    [InlineData("public sealed class K : System.Collections.Generic.IComparer<int> { public int Compare(int x, int y) => P.B.Size; } ",
-        "static readonly System.Collections.Generic.IComparer<int> Cmp = new K(); static readonly ImmutableArray<int> A = ImmutableArray.Create(2, 1).Sort(Cmp);")]
-    // A value made and stored is handed on later.
-    [InlineData("public sealed record Color(string Name); ",
-        "static readonly Color Red = new(\"red\"); static readonly ImmutableArray<Color> All = [Red];")]
-    public async Task AValueALibraryMayCallBack_IsRefused(string types, string first) =>
-        Assert.Contains(await Refusals(Program(Ruled + types + Class(first + " public static readonly Square B = new(1);"))), d => IsOrder(d) && Is(d, "VER101", "Declare this static after `B`"));
+        "static readonly int A = ImmutableSortedSet.Create(default(K), default(K)).Count; public static readonly Square B = new(1);", "Declare this static after `B`")]
+    // The reader is the static's own type, while it is being set.
+    [InlineData("public sealed class K { public override int GetHashCode() => P.S.Count; } ",
+        "public static readonly ImmutableHashSet<K> S = ImmutableHashSet.Create(new K());", "while it is being set")]
+    // The reader is in a type that the call never names.
+    [InlineData("public static class Elsewhere { public sealed record Unrelated { public override string ToString() => P.B.Size > 0 ? \"a\" : \"b\"; } } ",
+        "static readonly ImmutableArray<int> A = ImmutableArray.Create(2, 1).Sort(); public static readonly Square B = new(1);", "Declare this static after `B`")]
+    public async Task AStaticThatCodeCalledBackReads_IsRefused(string types, string members, string hint) =>
+        Assert.Contains(await Refusals(Program(Ruled + types + Class(members))), d => IsOrder(d) && Is(d, "VER101", hint));
 
     /// <summary>Ordinary code: tuple assignment in a static constructor, and instances whose members name one another.</summary>
     [Theory]
@@ -137,6 +138,7 @@ public partial class JustificationTests
     [InlineData("public sealed record Money { public int V { get; } private Money(int v) { V = v; } public static Money Of(int v) => new Money(v); " +
         "public static Money Zero { get; } = Of(0); public static Money One { get; } = Of(1); public bool IsZero() => V == Zero.V; public override string ToString() => IsZero() ? \"-\" : \"+\"; } ",
         Shell + "Money.One.ToString();")]
+    [InlineData("public sealed record Color(string Name); ", "static readonly Color Red = new(\"red\"); static readonly ImmutableArray<Color> All = [Red]; static readonly Square B = new(1); " + Shell + "All.Length + B.Size;")]
     public async Task OrdinaryStaticInitialization_IsAccepted(string types, string members) =>
         Assert.Empty(await Refusals(Program(Ruled + types + Class(members))));
 

@@ -71,9 +71,12 @@ internal static class UnsetStorage
         StaticOrder.Kind.Read => (
             $"The initialization of '{type}' can read '{found.What}' before it is set, so it holds `default`, which nothing has checked.",
             $"Fix: Declare `{found.Unset}` above the code that can read it, in the same part of the type. In a static constructor, assign it in a statement of its own, not in a branch, before the read."),
-        StaticOrder.Kind.HandedOn => (
-            $"The initialization of '{type}' hands a '{found.What}' to code that is not followed while '{found.Unset}' is unset, so that code could call back and read it.",
+        StaticOrder.Kind.CalledBack => (
+            $"The initialization of '{type}' calls code that is not followed while '{found.Unset}' is unset, and '{found.What}', which that code can call back, reads it.",
             $"Fix: Declare this static after `{found.Unset}`; in a static constructor, assign `{found.Unset}` first."),
+        StaticOrder.Kind.CalledBackWhileSet => (
+            $"The initialization of '{type}' calls code that is not followed, and '{found.What}', which that code can call back, reads '{found.Unset}' while it is being set.",
+            $"Fix: `{found.What}` reads `{found.Unset}` while it is being set; do not read it there."),
         _ => (
             $"The initialization of '{type}' runs '{found.What}', whose code cannot be followed, while '{found.Unset}' is unset.",
             $"Fix: Declare this static after `{found.Unset}`, or call a member that nothing can override, such as a static one or one of a sealed type."),
