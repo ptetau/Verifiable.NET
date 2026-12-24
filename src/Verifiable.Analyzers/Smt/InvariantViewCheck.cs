@@ -34,18 +34,19 @@ internal static class InvariantViewCheck
         StringComparer.Ordinal, "System.ReadOnlyMemory<T>", "System.Memory<T>", "System.ReadOnlySpan<T>", "System.Span<T>", "System.ArraySegment<T>");
 
     /// <summary>Whether this build checks <paramref name="symbol"/>, declared in its own source: it asks no other assembly's record.</summary>
-    internal static bool ProvedByThisBuild(ISymbol symbol, Compilation compilation) =>
-        TrustContext.ForBuild(compilation.Assembly, isRecorded: static (_, _) => false).Classify(symbol) switch
+    internal static bool ProvedByThisBuild(ISymbol symbol, IAssemblySymbol assembly) =>
+        TrustContext.ForBuild(assembly, isRecorded: static (_, _) => false).Classify(symbol) switch
         {
-            TrustClass.ProvedHere => true,
-            TrustClass.ProvedElsewhere or TrustClass.Axiom or TrustClass.ModelledFramework or TrustClass.Unproved => false,
+            TrustClass.ProvedHere or TrustClass.NoBody => true,
+            TrustClass.CompilerWritten or TrustClass.ProvedElsewhere or TrustClass.Axiom or TrustClass.ModelledFramework or
+                TrustClass.UnlistedDotNet or TrustClass.Unrecorded or TrustClass.Unproved => false,
             var other => throw new InvalidOperationException($"Unhandled {nameof(TrustClass)} '{other}'."),
         };
 
     /// <summary>Reports each <c>[Invariant]</c> member <paramref name="ctx"/>'s type declares that reads the items of a view of memory.</summary>
     public static void Report(SymbolAnalysisContext ctx)
     {
-        if (ctx.Symbol is not INamedTypeSymbol type || !ProvedByThisBuild(type, ctx.Compilation))
+        if (ctx.Symbol is not INamedTypeSymbol type || !ProvedByThisBuild(type, ctx.Compilation.Assembly))
         {
             return;
         }
@@ -271,7 +272,7 @@ internal static class InvariantViewCheck
             }
 
             // A framework type's own storage (an ImmutableArray's array) is its business: only what it is given counts.
-            if (Bcl.BclTrust.IsFrameworkType(cur))
+            if (DotNetIdentity.Declares(cur))
             {
                 return false;
             }

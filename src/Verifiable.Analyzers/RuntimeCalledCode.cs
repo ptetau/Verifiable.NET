@@ -40,8 +40,15 @@ internal static class RuntimeCalledCode
     private static TrustContext Context(Compilation compilation) =>
         TrustContext.ForBuild(compilation.Assembly, isRecorded: static (_, _) => false);
 
+    // An abstract or partial member with no code passes, as before (#363, tier 2); an extern one does not.
     private static bool IsProvedOrAxiom(TrustContext trust, ISymbol symbol) =>
-        trust.Classify(symbol) is TrustClass.ProvedHere or TrustClass.Axiom;
+        trust.Classify(symbol) switch
+        {
+            TrustClass.ProvedHere or TrustClass.CompilerWritten or TrustClass.Axiom => true,
+            TrustClass.NoBody => symbol is not IMethodSymbol method || !VerifiableSymbolHelpers.IsExternMethod(method),
+            TrustClass.ProvedElsewhere or TrustClass.ModelledFramework or TrustClass.UnlistedDotNet or TrustClass.Unrecorded or TrustClass.Unproved => false,
+            var other => throw new InvalidOperationException($"Unhandled {nameof(TrustClass)} '{other}'."),
+        };
 
     private static string Name(IMethodSymbol method) => method.ContainingType.ToDisplayString() + "." + method.Name;
 

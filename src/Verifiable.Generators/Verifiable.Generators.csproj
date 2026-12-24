@@ -29,6 +29,7 @@
     <Compile Include="..\Verifiable.Analyzers\Bcl\BclManifest.*.cs" Link="Shared\Bcl\%(Filename)%(Extension)" />
     <Compile Include="..\Verifiable.Analyzers\Bcl\BclTrust.cs" Link="Shared\Bcl\BclTrust.cs" />
     <Compile Include="..\Verifiable.Analyzers\CheckedCodeRules.cs" Link="Shared\CheckedCodeRules.cs" />
+    <Compile Include="..\Verifiable.Analyzers\DotNetIdentity.cs" Link="Shared\DotNetIdentity.cs" />
     <Compile Include="..\Verifiable.Analyzers\TrustClass.cs" Link="Shared\TrustClass.cs" />
     <Compile Include="..\Verifiable.Analyzers\TrustContext.cs" Link="Shared\TrustContext.cs" />
     <Compile Include="..\Verifiable.Analyzers\TrustClassifier.cs" Link="Shared\TrustClassifier.cs" />

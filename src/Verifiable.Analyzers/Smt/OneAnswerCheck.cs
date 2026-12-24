@@ -58,7 +58,7 @@ internal static class OneAnswerCheck
         method.MethodKind == MethodKind.Ordinary &&
         !method.ReturnsVoid &&
         !method.IsAbstract &&
-        VerifiableSymbolHelpers.IsProved(method) &&
+        InvariantViewCheck.ProvedByThisBuild(method, method.ContainingAssembly) &&
         !method.Name.StartsWith(ProbePrefix, StringComparison.Ordinal) &&
         !VerifiableSymbolHelpers.HasAttribute(method, VerifiableSymbolHelpers.PureAxiomAttr) &&
         !(method.Name == "IsValid" && method.IsStatic) &&

@@ -5,6 +5,7 @@ using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Verifiable.Core;
+using Verifiable.Shared;
 
 namespace Verifiable.Analyzers.Smt;
 
@@ -105,7 +106,7 @@ public sealed partial class VerifiableSmtAnalyzer
                 return null;
             }
 
-            if (!VerifiableSymbolHelpers.IsProved(method))
+            if (!InvariantViewCheck.ProvedByThisBuild(method, opCtx.Compilation.Assembly))
             {
                 return null;
             }

@@ -61,26 +61,49 @@ internal static class TrustClassifier
             return TrustClass.ModelledFramework;
         }
 
-        return CheckedCodeRules.IsTrivialCompilerWritten(method) ? TrustClass.ProvedHere : null;
+        if (!CheckedCodeRules.IsTrivialCompilerWritten(method))
+        {
+            return null;
+        }
+
+        return InVerifiableScope(method) ? TrustClass.ProvedHere : TrustClass.CompilerWritten;
     }
 
-    /// <summary>A member of this assembly: proved when it has a body and is in <c>[Verifiable]</c> scope.</summary>
+    /// <summary>A member of this assembly: proved when it is in <c>[Verifiable]</c> scope and has a body to check.</summary>
     private static TrustClass ClassifyHere(ISymbol resolved)
     {
-        var hasBody = resolved is not IMethodSymbol method || !method.IsExtern && method.GetDllImportData() is null;
-        return hasBody && InVerifiableScope(resolved) ? TrustClass.ProvedHere : TrustClass.Unproved;
+        if (!InVerifiableScope(resolved))
+        {
+            return TrustClass.Unproved;
+        }
+
+        return resolved is IMethodSymbol method && HasNoBody(method) ? TrustClass.NoBody : TrustClass.ProvedHere;
     }
+
+    private static bool HasNoBody(IMethodSymbol method) =>
+        method.IsAbstract || method.IsExtern || method.GetDllImportData() is not null ||
+        method.IsPartialDefinition && method.PartialImplementationPart is null;
 
     /// <summary>A member of another assembly: proved only when that assembly records it as checked. An unmodelled .NET member never is.</summary>
     private static TrustClass ClassifyElsewhere(ISymbol resolved, TrustContext ctx)
     {
-        if (CheckedCodeRules.IsFramework(resolved) || resolved.ContainingAssembly is not { } assembly)
+        if (CheckedCodeRules.IsFramework(resolved))
+        {
+            return TrustClass.UnlistedDotNet;
+        }
+
+        if (resolved.ContainingAssembly is not { } assembly)
         {
             return TrustClass.Unproved;
         }
 
         var id = resolved.OriginalDefinition.GetDocumentationCommentId();
-        return id is { Length: > 0 } && ctx.IsRecorded(assembly, id) ? TrustClass.ProvedElsewhere : TrustClass.Unproved;
+        if (id is { Length: > 0 } && ctx.IsRecorded(assembly, id))
+        {
+            return TrustClass.ProvedElsewhere;
+        }
+
+        return InVerifiableScope(resolved) ? TrustClass.Unrecorded : TrustClass.Unproved;
     }
 
     /// <summary>
@@ -105,7 +128,8 @@ internal static class TrustClassifier
 
     /// <summary>
     /// The class of a call whose callee is open (a virtual, abstract or interface member, <paramref name="exactReceiver"/>
-    /// false): the weakest class of the member and of every member of the assembly that overrides or implements it.
+    /// false): the weakest class of the member and of every member of the assembly that overrides or implements it. An
+    /// abstract member that has implementations never runs, so its own lack of a body does not count.
     /// </summary>
     public static TrustClass ClassifyDispatch(IMethodSymbol member, bool exactReceiver, TrustContext ctx)
     {
@@ -116,7 +140,13 @@ internal static class TrustClassifier
             return weakest;
         }
 
-        foreach (var implementation in Implementations(ctx.Assembly.GlobalNamespace, definition))
+        var implementations = Implementations(ctx.Assembly.GlobalNamespace, definition).ToList();
+        if (weakest == TrustClass.NoBody && definition.IsAbstract && implementations.Count > 0)
+        {
+            weakest = TrustClass.ProvedHere;
+        }
+
+        foreach (var implementation in implementations)
         {
             var found = Classify(implementation, ctx);
             weakest = Rank(found) > Rank(weakest) ? found : weakest;
@@ -133,10 +163,14 @@ internal static class TrustClassifier
     private static int Rank(TrustClass trust) => trust switch
     {
         TrustClass.ProvedHere => 0,
-        TrustClass.ProvedElsewhere => 1,
-        TrustClass.ModelledFramework => 2,
-        TrustClass.Axiom => 3,
-        TrustClass.Unproved => 4,
+        TrustClass.CompilerWritten => 1,
+        TrustClass.ProvedElsewhere => 2,
+        TrustClass.ModelledFramework => 3,
+        TrustClass.Axiom => 4,
+        TrustClass.Unrecorded => 5,
+        TrustClass.NoBody => 6,
+        TrustClass.UnlistedDotNet => 7,
+        TrustClass.Unproved => 8,
         _ => throw new ArgumentOutOfRangeException(nameof(trust)),
     };
 
