@@ -37,7 +37,7 @@ public class ConstructionRouteTests(ITestOutputHelper output)
     {
         NewWithBadArgument, NewWithNoArguments, ObjectInitializer, With, WithInUnverifiedMember, CopyConstructor,
         DefaultInUnprovedCode, DefaultInProvedCode, GenericDefault, GenericDefaultInProvedCode, GenericNew,
-        ArrayElement, StackAlloc, InlineArray, LibraryMadeElement,
+        CollectionExpression, ArrayElement, StackAlloc, InlineArray, LibraryMadeElement,
         UnsetMember, UnsetMemberInLibrary, StaticInitializerOrder, OutDefault, OrDefaultResult,
         UninitializedObject, ActivatorDefault, ReflectionConstructor, ReflectionWrite,
         JsonReflection, JsonSourceGenerated, JsonIncludeMember, XmlSerializer, DataContractSerializer, OtherSerializer,
@@ -75,6 +75,7 @@ public class ConstructionRouteTests(ITestOutputHelper output)
             [Route.GenericDefault] = (Entry, Entry, Entry),
             [Route.GenericDefaultInProvedCode] = (Refused("VER102"), Refused("VER102"), Refused("VER102")),
             [Route.GenericNew] = (Refused("CS0310"), Refused("VER008"), Entry),
+            [Route.CollectionExpression] = (Refused("CS9214"), Entry, Entry),
             [Route.ArrayElement] = (Entry, Refused("VER008"), Refused("VER008")),
             [Route.StackAlloc] = (Refused("CS0208"), Refused("VER008"), Refused("VER008")),
             [Route.InlineArray] = (Refused("VER008"), Refused("VER008"), Refused("VER008")),
@@ -101,7 +102,7 @@ public class ConstructionRouteTests(ITestOutputHelper output)
             [Route.ThisEscape] = (Refused("VER101"), Refused("VER101"), Refused("CS0027")),
             [Route.InboundGate] = (Throws, Throws, Throws),
             [Route.MapToProjection] = (Refused("CS1061,VER203"), Refused("CS1061,VER203"), Refused("CS1061,VER203")),
-            [Route.UncheckedAssembly] = (Refused("VER006,VER101"), Refused("VER006,VER101"), Refused("VER006,VER101")),
+            [Route.UncheckedAssembly] = (Refused("VER101"), Refused("VER101"), Refused("VER101")),
             [Route.RawMemory] = (Limit, Limit, Limit),
         };
 
@@ -129,6 +130,7 @@ public class ConstructionRouteTests(ITestOutputHelper output)
         [OperationKind.With] = Route.With,
         [OperationKind.DefaultValue] = Route.DefaultInUnprovedCode,
         [OperationKind.ArrayCreation] = Route.ArrayElement,
+        [OperationKind.CollectionExpression] = Route.CollectionExpression,
         [OperationKind.None] = Route.StackAlloc, // Roslyn gives `stackalloc` no kind of its own.
         [OperationKind.InlineArrayAccess] = Route.InlineArray,
         [OperationKind.DeclarationExpression] = Route.OutDefault,
@@ -156,7 +158,7 @@ public class ConstructionRouteTests(ITestOutputHelper output)
         "SwitchExpressionArm SwitchCase PropertySubpattern UsingDeclaration NegatedPattern BinaryPattern TypePattern RelationalPattern " +
         "InterpolatedStringHandlerCreation InterpolatedStringAddition InterpolatedStringAppendLiteral " +
         "InterpolatedStringAppendFormatted InterpolatedStringAppendInvalid InterpolatedStringHandlerArgumentPlaceholder " +
-        "FunctionPointerInvocation ListPattern SlicePattern ImplicitIndexerReference Utf8String Attribute CollectionExpression Spread";
+        "FunctionPointerInvocation ListPattern SlicePattern ImplicitIndexerReference Utf8String Attribute Spread";
 
     private static string Expected(Route route, Kind kind)
     {
@@ -166,7 +168,7 @@ public class ConstructionRouteTests(ITestOutputHelper output)
 
     private sealed record Shape(
         string Declaration = "", string Members = "", string Attributes = "", string Make = "", string Extra = "",
-        string Parameters = "int Value", string Alias = "int", string Rule = "value > 0", string Invariant = "Value > 0");
+        string Parameters = "int Value", string Alias = "int", string Bases = "", string Rule = "value > 0", string Invariant = "Value > 0");
 
     /// <summary>The ruled type. It is the one place to change when the shape of a ruled type changes.</summary>
     private static string Type(Kind kind, Shape s)
@@ -176,7 +178,7 @@ public class ConstructionRouteTests(ITestOutputHelper output)
             return $$"""
                 {{s.Attributes}}
                 [TypeAlias<{{s.Alias}}>("Positive.")]
-                public readonly partial record struct Amount
+                public readonly partial record struct Amount{{s.Bases}}
                 {
                     public static bool IsValid({{s.Alias}} value) => {{s.Rule}};
                     {{s.Members}}
@@ -189,7 +191,7 @@ public class ConstructionRouteTests(ITestOutputHelper output)
         return $$"""
             {{s.Attributes}}
             [Verifiable]
-            {{declaration}}{{(s.Parameters.Length > 0 ? "(" + s.Parameters + ")" : "")}}
+            {{declaration}}{{(s.Parameters.Length > 0 ? "(" + s.Parameters + ")" : "")}}{{s.Bases}}
             {
                 [Invariant("Positive.")]
                 public bool Positive => {{s.Invariant}};
@@ -223,6 +225,14 @@ public class ConstructionRouteTests(ITestOutputHelper output)
                     "[Verifiable] public static class Reader { public static int Take() => 100 / Generic.Zero<Amount>().Value; }",
                 Make: "return Reader.Take();"),
             Route.GenericNew => new(Extra: "public static class Generic { public static T New<T>() where T : new() => new T(); }", Make: "return Generic.New<Amount>();"),
+            Route.CollectionExpression => new(
+                Bases: " : System.Collections.Generic.IEnumerable<int>",
+                Members: """
+                    [Unverifiable] public void Add(int item) { }
+                    [Unverifiable] public System.Collections.Generic.IEnumerator<int> GetEnumerator() => throw new System.NotSupportedException();
+                    [Unverifiable] System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+                    """,
+                Make: "Amount made = []; return made;"),
             Route.ArrayElement => Make("var items = new Amount[1]; return items[0];"),
             Route.StackAlloc => Make("System.Span<Amount> items = stackalloc Amount[1]; return items[0];"),
             Route.InlineArray => new(
@@ -352,7 +362,7 @@ public class ConstructionRouteTests(ITestOutputHelper output)
         return generator.AsSourceGenerator();
     });
 
-    private static async Task<Built> Build(Route route, Kind kind, bool runtimeChecks)
+    private static async Task<Built> Build(Route route, Kind kind, bool runtimeChecks, bool checkedLibrary = false)
     {
         var parse = new CSharpParseOptions(LanguageVersion.Preview, preprocessorSymbols: runtimeChecks ? ["VERIFIABLE_RUNTIME_CHECKS"] : []);
         var source = Source(route, kind);
@@ -364,11 +374,11 @@ public class ConstructionRouteTests(ITestOutputHelper output)
                 using Verifiable.Contracts;
                 {{Type(kind, new Shape())}}
                 [Verifiable] public sealed record Holder { public Amount Item { get; init; } }
-                {{(route == Route.UncheckedAssembly ? "public static class Library { public static Amount Make() => default(Amount)!; }" : "")}}
+                {{(route == Route.UncheckedAssembly ? "[Verifiable] public static class Library { public static Amount Make() => default(Amount)!; }" : "")}}
                 """;
             var compiled = AnalyzerTestHarness.LibraryCompilation(
                 declared, "Ruled", buildProperties: null,
-                route == Route.UncheckedAssembly ? AnalyzerTestHarness.CreateDefaultGenerators(extraGenerators: null) : AnalyzerTestHarness.CreateLibraryGenerators(), extraReferences: null);
+                route == Route.UncheckedAssembly && !checkedLibrary ? AnalyzerTestHarness.CreateDefaultGenerators(extraGenerators: null) : AnalyzerTestHarness.CreateLibraryGenerators(), extraReferences: null);
             if (route == Route.UnsetMemberInLibrary)
             {
                 // The library's own build accepts it, with VER008 on.
@@ -535,6 +545,17 @@ public class ConstructionRouteTests(ITestOutputHelper output)
             PreconditionViolationException => Entry,
             _ => "failed with " + stopped,
         };
+    }
+
+    [Theory]
+    [InlineData(Kind.Class)]
+    [InlineData(Kind.Struct)]
+    [InlineData(Kind.Alias)]
+    public async Task TheUncheckedAssemblyCellsComeFromTheLibraryBeingUnchecked(Kind kind)
+    {
+        var recorded = await Build(Route.UncheckedAssembly, kind, runtimeChecks: false, checkedLibrary: true).ConfigureAwait(true);
+        var answer = Refused(await Analyze(recorded.Compilation, boundary: false).ConfigureAwait(true));
+        Assert.NotEqual(Expected(Route.UncheckedAssembly, kind), answer);
     }
 
     [Fact]
