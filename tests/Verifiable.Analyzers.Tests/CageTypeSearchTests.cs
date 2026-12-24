@@ -51,7 +51,7 @@ public class CageTypeSearchTests
         var root = Type("""
             public sealed record Square(int Size);
             public sealed record A(X X, Square S);
-            public sealed record X(A? Back);
+            public sealed record X(A Back);
             public sealed record B(X X);
             public sealed record Root(A A, B B);
             """, "Root");

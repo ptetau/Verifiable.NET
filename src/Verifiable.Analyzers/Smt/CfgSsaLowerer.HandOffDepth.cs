@@ -153,7 +153,7 @@ internal sealed partial class CfgSsaLowerer
         if (_types.AccessorOwner(head) is { } owner)
         {
             // Every construction of a type only checked code makes proves its parts, so they count from zero again.
-            return CageEntryContract.IsEnforcedByConstruction(owner, EntrySettings) ? 0 : operands + 1;
+            return CountsFromZero(owner) ? 0 : operands + 1;
         }
 
         if (head.StartsWith("opt-val-", StringComparison.Ordinal) || string.Equals(head, "select", StringComparison.Ordinal)) return operands + 1;
@@ -164,6 +164,15 @@ internal sealed partial class CfgSsaLowerer
                      string.Equals(head, "lambda", StringComparison.Ordinal);
         return builds ? Math.Max(0, operands - 1) : operands;
     }
+
+    /// <summary>
+    /// Whether every value of <paramref name="owner"/> a field is read from has its parts proved. The owner is one of the
+    /// types that share a datatype, whatever the nullable annotations of their arguments, and whether the default of a
+    /// generic value type breaks a fact depends on those, so a generic value type never counts from zero.
+    /// </summary>
+    private bool CountsFromZero(ITypeSymbol owner) =>
+        CageEntryContract.IsEnforcedByConstruction(owner, EntrySettings) &&
+        !(owner.IsValueType && owner is INamedTypeSymbol { IsGenericType: true });
 
     /// <summary>
     /// Whether a reader of a value of <paramref name="type"/>, the part <paramref name="at"/> parts inside the value of

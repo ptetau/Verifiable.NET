@@ -93,8 +93,9 @@ internal static class CageTypeSearch
     /// <summary>The walk of <see cref="CageEntryContract.DeepestReferenceFact"/> below a value.</summary>
     internal sealed class ReferenceFacts(CageEntrySettings settings)
     {
-        private readonly Dictionary<(ITypeSymbol, int), int> _found = [];
-        private readonly Dictionary<ITypeSymbol, int> _path = [with(SymbolEqualityComparer.Default)];
+        // What is assumed of a type depends on the nullable annotations of its parts, so both count them.
+        private readonly Dictionary<(ITypeSymbol, int), int> _found = [with(new WithinBudget())];
+        private readonly Dictionary<ITypeSymbol, int> _path = [with(SymbolEqualityComparer.IncludeNullability)];
 
         /// <summary>How many types the parts of were followed.</summary>
         public int Visits { get; private set; }
@@ -155,6 +156,15 @@ internal static class CageTypeSearch
             var (deeper, cut) = Walk(part.Type, budget - 1, at);
             if (added) _path.Remove(part.Type);
             return (Math.Max(below, deeper), cut);
+        }
+
+        /// <summary>A type with the annotations of its parts, and the budget it was walked with.</summary>
+        private sealed class WithinBudget : IEqualityComparer<(ITypeSymbol Type, int Budget)>
+        {
+            public bool Equals((ITypeSymbol Type, int Budget) x, (ITypeSymbol Type, int Budget) y) =>
+                x.Budget == y.Budget && SymbolEqualityComparer.IncludeNullability.Equals(x.Type, y.Type);
+
+            public int GetHashCode((ITypeSymbol Type, int Budget) obj) => (SymbolEqualityComparer.IncludeNullability.GetHashCode(obj.Type) * 397) ^ obj.Budget;
         }
     }
 }

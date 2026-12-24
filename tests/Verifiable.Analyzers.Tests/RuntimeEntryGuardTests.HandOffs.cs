@@ -740,6 +740,105 @@ public partial class RuntimeEntryGuardTests
         Assert.Throws<NullReferenceException>(() => run());
     }
 
+    /// <summary>
+    /// Two types that differ only in the nullable annotations of their parts are two types to the search for what a
+    /// reader assumes: what the nullable one needs says nothing of the other.
+    /// </summary>
+    [Theory]
+    [InlineData("tuples", true)]
+    [InlineData("tuples", false)]
+    [InlineData("arrays", true)]
+    [InlineData("arrays", false)]
+    public async Task ATypeMetWithAndWithoutNullableParts_IsSearchedAsEach(string kind, bool nullableFirst)
+    {
+        var arrays = string.Equals(kind, "arrays", StringComparison.Ordinal);
+        var parts = arrays ? 6 : 7;
+        string Held(string leaf) => arrays ? $"System.Collections.Immutable.ImmutableArray<{Nested(leaf, parts)}>" : Nested(leaf, parts);
+        var (first, second) = nullableFirst ? ("Square?", "Square") : ("Square", "Square?");
+        var pair = $"({Held(first)}, {Held(second)})";
+        var strict = nullableFirst ? "v.Item2" : "v.Item1";
+        var read = arrays
+            ? $"if ({strict}.IsDefault || {strict}.Length == 0) return 0; return {strict}[0]{ItemPath(parts)}.Size;"
+            : $"return {strict}{ItemPath(parts)}.Size;";
+        string Value(string leaf)
+        {
+            var value = string.Equals(leaf, "Square", StringComparison.Ordinal) ? $"default({Nested("Square?", parts)})!" : $"default({Nested("Square?", parts)})";
+            return arrays ? $"System.Collections.Immutable.ImmutableArray.Create<{Nested(leaf, parts)}>({value})" : value;
+        }
+
+        var source = HandOff($$"""
+            public static int Read(({{pair}}, int) r) { {{Any}} return Leaf(r.Item1); }
+            public static int Leaf({{pair}} v) { {{Any}} {{read}} }
+            """, $$"""
+            public static class Probe
+            {
+                public static int Run() => Target.Read((({{Value(first)}}, {{Value(second)}}), 0));
+            }
+            """);
+        var errors = await Build(source).ConfigureAwait(true);
+        Assert.True(errors.Any(e => string.Equals(e.Id, "VER102", StringComparison.Ordinal)), "NOT REFUSED: " + Shown(errors));
+
+        var run = Load(Emit(Compile(source)));
+        Assert.Throws<NullReferenceException>(() => run());
+    }
+
+    /// <summary>
+    /// The default of a value type breaks a fact where any part of it does, though a part of the same type but for its
+    /// nullable annotations was looked at first.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ADefaultStructHoldingATypeWithAndWithoutNullableParts_IsReported(bool nullableFirst)
+    {
+        var (first, second) = nullableFirst ? ("(Square?, int)", "(Square, int)") : ("(Square, int)", "(Square?, int)");
+        var strict = nullableFirst ? "p.B" : "p.A";
+        var source = Declaring(HandOff(
+            $$"""public static int Read(Pair p) { {{Any}} return {{strict}}.Item1.Size; }""",
+            """
+            public static class Probe
+            {
+                public static int Run() => Target.Read(default(Pair));
+            }
+            """), $"[Verifiable] public readonly record struct Pair(({first}, int) A, ({second}, int) B);")
+            .Replace("p.B.Item1.Size", "p.B.Item1.Item1.Size", StringComparison.Ordinal)
+            .Replace("p.A.Item1.Size", "p.A.Item1.Item1.Size", StringComparison.Ordinal);
+        var errors = await Build(source).ConfigureAwait(true);
+        Assert.True(errors.Any(e => string.Equals(e.Id, "VER008", StringComparison.Ordinal)), "NOT REPORTED: " + Shown(errors));
+
+        var run = Load(Emit(Compile(source)));
+        Assert.Throws<NullReferenceException>(() => run());
+    }
+
+    /// <summary>
+    /// One generic struct has one datatype for all the annotations of its arguments, so how deep a part of it was read is
+    /// not taken from whichever of them was met first.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AFieldOfAGenericStructMetWithBothAnnotations_KeepsItsDepth(bool nullableFirst)
+    {
+        var strict = $"(({"Held<" + Nested("Square", 6) + ">"}, int), int) r";
+        var loose = $"Held<{Nested("Square?", 6)}> seed";
+        var parameters = nullableFirst ? $"{loose}, {strict}" : $"{strict}, {loose}";
+        var source = Declaring(HandOff(
+            $$"""
+            public static int Read({{parameters}}) { {{Any}} return Leaf(r.Item1.Item1.V); }
+            {{Leaf(6)}}
+            """, $$"""
+            public static class Probe
+            {
+                public static int Run() => Target.Read(default, default);
+            }
+            """), "[Verifiable] public readonly record struct Held<T>(T V);");
+        var errors = await Build(source).ConfigureAwait(true);
+        Assert.True(errors.Any(e => string.Equals(e.Id, "VER102", StringComparison.Ordinal)), "NOT REFUSED: " + Shown(errors));
+
+        var run = Load(Emit(Compile(source)));
+        Assert.Throws<NullReferenceException>(() => run());
+    }
+
     /// <summary>A value built here is what it was built from below a type parameter too, so its goals are proved.</summary>
     [Fact]
     public async Task ADeepValueBuiltHere_HandedToGenericCode_IsProved()

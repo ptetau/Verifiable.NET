@@ -279,7 +279,7 @@ internal static class CageEntryContract
     /// payload is not read.
     /// </summary>
     internal static bool IsNonDefaultable(ITypeSymbol type, CageEntrySettings settings) =>
-        IsNonDefaultableCore(type, settings, [with(SymbolEqualityComparer.Default)], 0);
+        IsNonDefaultableCore(type, settings, [with(SymbolEqualityComparer.IncludeNullability)], 0);
 
     private static bool IsNonDefaultableCore(ITypeSymbol type, CageEntrySettings settings, HashSet<ITypeSymbol> visited, int depth)
     {
