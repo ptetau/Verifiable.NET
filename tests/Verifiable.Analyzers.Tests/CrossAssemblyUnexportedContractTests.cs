@@ -253,10 +253,11 @@ public class CrossAssemblyUnexportedContractTests
     {
         // Metadata written by hand, as an older generator could have: the expression names a private member, so it
         // cannot be read in the calling compilation. It used to be dropped silently.
-        const string library = """
+        var library = $$$"""
             using Verifiable.Contracts;
 
             [assembly: VerifiableContractMetadata("M:Old.Api.F(System.Int32)", "Requires", "global::Old.Api.Hidden(x)", "x is checked.")]
+            [assembly: VerifiableContractMetadata("Lib", "CheckedBuild", "{{{Verifiable.Shared.CheckedCodeRules.CheckedBuildStamp}}}")]
 
             namespace Old;
 
@@ -281,10 +282,11 @@ public class CrossAssemblyUnexportedContractTests
     {
         // No stub can be written for an expression that is not C#, so nothing is parsed or bound; the precondition
         // still fails closed rather than being dropped.
-        const string library = """
+        var library = $$$"""
             using Verifiable.Contracts;
 
             [assembly: VerifiableContractMetadata("M:Old.Api.F(System.Int32)", "Requires", "x >", "x is checked.")]
+            [assembly: VerifiableContractMetadata("Lib", "CheckedBuild", "{{{Verifiable.Shared.CheckedCodeRules.CheckedBuildStamp}}}")]
 
             namespace Old;
 
@@ -335,13 +337,13 @@ public class CrossAssemblyUnexportedContractTests
         // An analyzer that does not know `NotExported` reads the marker as a plain `Requires(false)`: no call can be
         // proved against it, so old analyzers reading new metadata are not more permissive. The metadata is written by
         // hand in full, the Checked entries included (#250).
-        const string library = """
+        var library = $$$"""
             using Verifiable.Contracts;
 
             [assembly: VerifiableContractMetadata("M:Marked.Api.F(System.Int32)", "Requires", "false", "This precondition could not be exported.")]
             [assembly: VerifiableContractMetadata("T:Marked.Api", "Checked", "true")]
             [assembly: VerifiableContractMetadata("M:Marked.Api.F(System.Int32)", "Checked", "true")]
-            [assembly: VerifiableContractMetadata("Lib", "CheckedBuild", "16")]
+            [assembly: VerifiableContractMetadata("Lib", "CheckedBuild", "{{{Verifiable.Shared.CheckedCodeRules.CheckedBuildStamp}}}")]
 
             namespace Marked;
 
