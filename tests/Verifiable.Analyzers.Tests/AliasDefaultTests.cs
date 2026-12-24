@@ -7,6 +7,7 @@ namespace Verifiable.Analyzers.Tests;
 /// <summary>
 /// #366: every way checked code writes the <see langword="default"/> of an alias struct, one row each. The rule admits the
 /// default value, so no proof refuses it for that. A row is refused by <c>VER008</c>, refused by another rule, or out of reach.
+/// A default made inside a generic body is <see cref="GenericAliasDefaultTests"/>.
 /// </summary>
 public class AliasDefaultTests
 {
@@ -29,8 +30,8 @@ public class AliasDefaultTests
         ClassAutoPropertyUnset, ClassInitPropertyUnset, ConstructorLeavesMemberUnset, StaticUnset, TryFromOut, TryGetValueOut,
         FirstOrDefault, ElementAtOrDefault, DictionaryGetValueOrDefault, NullableGetValueOrDefault, NewArray, ImmutableArrayBuilder,
         StackAlloc, ArrayResize, Tuple, TupleWritten, HoldingStruct, HoldingStructLiteral, HoldingStructConstructed, FrameworkStruct,
-        ThisAssigned, GenericDefault, GenericStructDefault, GenericNullableDefault, GenericNew, GenericForwarded,
-        GenericTypeUnset, GenericTypeConstructorUnset, WithValue, Activator, UninitializedObject,
+        ThisAssigned, GenericTypeUnset, WithValue, Activator, UninitializedObject, HoldingStructEmptyInitializer,
+        HoldingStructBareInitializer, HoldingStructPartInitializer,
     }
 
     /// <summary>Per form: its program, the way <c>VER008</c> names, or else the rule that refuses it, or null for out of reach.</summary>
@@ -64,15 +65,12 @@ public class AliasDefaultTests
         [Form.HoldingStruct] = Value("public static class C { public static int F() { var w = default(W); return w.Item.Value; } }"),
         [Form.HoldingStructLiteral] = Value("public static class C { public static W F() => default; }"),
         [Form.HoldingStructConstructed] = Ctor("public static class C { public static int F() => new W().Item.Value; }"),
+        [Form.HoldingStructEmptyInitializer] = Ctor("public static class C { public static W F() => new W() { }; }"),
+        [Form.HoldingStructBareInitializer] = Ctor("public static class C { public static W F() => new W { }; }"),
+        [Form.HoldingStructPartInitializer] = Ctor("public record struct H(N P, int X); public static class C { public static H F() => new H { X = 1 }; }"),
         [Form.FrameworkStruct] = Value("public static class C { public static KeyValuePair<N, int> F() => default; }"),
         [Form.ThisAssigned] = Value("public readonly partial record struct H { public N P { get; } public H(int x) { this = default; } }"),
-        [Form.GenericDefault] = Generic("public static class G { public static T Make<T>() => default(T)!; } public static class C { public static N F() => G.Make<N>(); }"),
-        [Form.GenericStructDefault] = Generic("public static class G { public static T Make<T>() where T : struct => default(T); } public static class C { public static N F() => G.Make<N>(); }"),
-        [Form.GenericNullableDefault] = Generic("public static class G { public static T? Make<T>() => default; } public static class C { public static int F() => Sink.Take(G.Make<N>()); }"),
-        [Form.GenericNew] = Generic("public static class G { public static T Make<T>() where T : new() => new T(); } public static class C { public static N F() => G.Make<N>(); }"),
-        [Form.GenericForwarded] = Generic("public static class G { public static T? Make<T>() => default; public static U? Pass<U>() => Make<U>(); } public static class C { public static N F() => G.Pass<N>(); }"),
         [Form.GenericTypeUnset] = Ctor("public sealed record Box<T> { public T? P { get; init; } } public static class C { public static N F() => new Box<N>().P; }"),
-        [Form.GenericTypeConstructorUnset] = Generic("public sealed record Box<T> { public Box(int x) { } public T? P { get; } } public static class C { public static N F() => new Box<N>(1).P; }"),
         // A write of Value in the type's own part (AliasValueWriteTests).
         [Form.WithValue] = By("VER008", "public readonly partial record struct N { public N Bad() => this with { Value = -1 }; }"),
         [Form.Activator] = By("VER006", "public static class C { public static N F() => Activator.CreateInstance<N>(); }"),
@@ -86,8 +84,6 @@ public class AliasDefaultTests
     private static (string, string?, string?) Unset(string body) => (body, nameof(AliasDefaultWay.UnsetMember), null);
 
     private static (string, string?, string?) OrDefault(string body) => (body, nameof(AliasDefaultWay.OrDefaultCall), null);
-
-    private static (string, string?, string?) Generic(string body) => (body, nameof(AliasDefaultWay.GenericMember), null);
 
     private static (string, string?, string?) By(string rule, string body) => (body, null, rule);
 
@@ -125,11 +121,25 @@ public class AliasDefaultTests
     [InlineData("public sealed record Box<T>(T P); public static class C { public static Box<N> F(N n) => new Box<N>(n); }")]
     [InlineData("[Unverifiable] public static class C { public static N F() => default; public static W G() => new W(); }")]
     [InlineData("[VerifiableCandidate] public static class C { public static W F() => default; }")]
+    [InlineData("public record struct H(N P, int X); public static class C { public static H F(N n) => new H { P = n }; }")]
     public async Task OtherCodeIsNotRefused(string body)
     {
         var diags = await AnalyzerTestHarness.AnalyzeAsync(Prefix + body, new InboundBoundaryAnalyzer());
 
         Assert.DoesNotContain(diags, d => d.Id is "AD0001" or "VER008");
+    }
+
+    /// <summary>The generic body is not walked: a source-referenced project's member is not read at all.</summary>
+    [Fact]
+    public async Task ASourceReferencedGenericMember_DoesNotCrashTheAnalyzer()
+    {
+        var library = AnalyzerTestHarness.LibraryCompilation(
+            "public static class G { public static T Make<T>() => default!; }", "GenericSource", buildProperties: null, generators: null, extraReferences: null);
+        var diags = await AnalyzerTestHarness.AnalyzeWithReferencesAsync(
+            Prefix + "public static class C { public static N F() => G.Make<N>(); }",
+            [library.ToMetadataReference()], buildProperties: null, extraGenerators: null, new InboundBoundaryAnalyzer());
+
+        Assert.DoesNotContain(diags, d => string.Equals(d.Id, "AD0001", StringComparison.Ordinal));
     }
 
     /// <summary>A library's private field is not imported: its property stands for it.</summary>

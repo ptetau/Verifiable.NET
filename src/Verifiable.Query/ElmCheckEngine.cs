@@ -95,7 +95,8 @@ internal static class ElmCheckEngine
             new VerifiableGatekeeperAnalyzer(),
             new LinearObligationAnalyzer(),
             new SpecQualityAnalyzer(),
-            // VER008 as the build reports it: in checked code always (#366), elsewhere with the project's opt-in.
+            // VER008 in checked code and on a write of an alias's Value always (#366); elsewhere only where the caller passes
+            // the project's VerifiableEnforceInboundBoundary (`check` and `attest` do).
             new InboundBoundaryAnalyzer(),
             // The scope goes to the prover directly, not as the VerifiableScope build property, which
             // ProofSuppressionAuditor reports as a weakened build (VER107): a scoped query is not one (#110).

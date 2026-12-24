@@ -240,7 +240,7 @@ This rule works in any code, with or without `[Verifiable]`.
 
 **`UNCHECKED BOUNDARY CALL`. Error.**
 
-**In every build, in any code.** A hand-written write of a `[TypeAlias<T>]` / `[Refined<T>]` struct's `Value` is refused: in a constructor or an `init` accessor of the type, `with`, an object initializer, a deconstruction or a compound assignment, in the type's parts and the types nested in it, also under `[Unverifiable]`. `Value`'s `private init` checks nothing. Make a new value instead; a hand-written constructor passes the value to `: this(...)`. Reflection and `Unsafe` are not seen.
+**In every build, in any code.** A hand-written write of a `[TypeAlias<T>]` / `[Refined<T>]` struct's `Value` is refused: in a constructor or an `init` accessor of the type, `with`, an object initializer, a deconstruction or a compound assignment, in the type's parts and the types nested in it, also under `[Unverifiable]`; in `[VerifiableCandidate]` code it is a warning. `Value`'s `private init` checks nothing. Make a new value instead; a hand-written constructor passes the value to `: this(...)`. Reflection and `Unsafe` are not seen.
 
 **In verified code, in every build.** A `default` of a `[TypeAlias<T>]` / `[Refined<T>]` struct, or of a struct or tuple that holds one, is refused, also where `IsValid` admits the default value:
 
@@ -248,9 +248,10 @@ This rule works in any code, with or without `[Verifiable]`.
 - `new T()` with the compiler's constructor, with a part left unset;
 - a field or auto-property that nothing is sure to set;
 - the result of a library's `...OrDefault` member called with no fallback;
-- a generic member of your project, given such a type, whose body makes a `default` or `new T()` of that type parameter, and a generic type whose constructors leave a member of it unset.
 
-Not seen: the body of a generic member in a library. An `out` value of a failed `TryFrom` or `TryGetValue` is not refused here; the prover assumes nothing about it (`VER102` where it is relied on).
+A generic body is not looked into, so a `default` or `new T()` of a type parameter is not `VER008`, also where the type argument is such a struct. The prover holds that code: it does not believe that what a generic member makes of its type parameter keeps the rule, so relying on it is refused (`VER102`) where `IsValid` refuses the default.
+
+An `out` value of a failed `TryFrom` or `TryGetValue` is not refused here; the prover assumes nothing about it (`VER102` where it is relied on).
 
 **Fix:** make the value with `From`, `TryFrom` or the constructor, or pass a fallback.
 

@@ -60,8 +60,8 @@ public static class Todos
 
 Things to know:
 
-- **Do not write `Value`.** Only the type itself can, and `IsValid` does not see it: every such write is [`VER008`](../reference/diagnostics.md#ver008), in any code.
-- **Only `default` skips `IsValid`.** `default(TodoId)` and `new TodoId()` make a value that was never checked. In `[Verifiable]` code every `default` of one, or of a struct that holds one, is [`VER008`](../reference/diagnostics.md#ver008), also where `IsValid` admits the value.
+- **Do not write `Value`.** Only the type itself can, and `IsValid` does not see it: every such write is [`VER008`](../reference/diagnostics.md#ver008), in any code (a warning in `[VerifiableCandidate]` code).
+- **Only `default` skips `IsValid`.** `default(TodoId)` and `new TodoId()` make a value that was never checked. In `[Verifiable]` code every `default` of one, or of a struct that holds one, is [`VER008`](../reference/diagnostics.md#ver008), also where `IsValid` admits the value. A `default` made inside a generic body is not `VER008`; the prover does not believe that such a value keeps the rule.
 - **The generated members are not analysed.** `From`, the conversion and comparison operators and `ReadUnchecked` are `[PureAxiom]`, so verified code uses them through their contracts. The generator is trusted to write code that meets them. See [The Trusted Core](../trusted-core.md#what-is-still-trusted-not-proved).
 - **Declaration errors.** A type that is not a `readonly partial record struct` is `VER201`. A missing or wrong `public static bool IsValid(T value)` is `VER202` (with a "Did you mean ...?" suggestion for a typo).
 - **Impossible rules.** A type whose rules admit no value is `VER105`, even when no method uses it.

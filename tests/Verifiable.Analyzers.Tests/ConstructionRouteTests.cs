@@ -73,7 +73,7 @@ public class ConstructionRouteTests(ITestOutputHelper output)
             [Route.DefaultInUnprovedCode] = (Entry, Refused("VER008"), Refused("VER008")),
             [Route.DefaultInProvedCode] = (Refused("VER003,VER102"), Refused("VER003,VER102"), Refused("VER003,VER008,VER102")),
             [Route.GenericDefault] = (Entry, Entry, Entry),
-            [Route.GenericDefaultInProvedCode] = (Refused("VER102"), Refused("VER102"), Refused("VER008,VER102")),
+            [Route.GenericDefaultInProvedCode] = (Refused("VER102"), Refused("VER102"), Refused("VER102")),
             [Route.GenericNew] = (Refused("CS0310"), Refused("VER008"), Entry),
             [Route.CollectionExpression] = (Refused("CS9214"), Entry, Entry),
             [Route.ArrayElement] = (Entry, Refused("VER008"), Refused("VER008")),
@@ -464,6 +464,11 @@ public class ConstructionRouteTests(ITestOutputHelper output)
 
             // A proved member that throws on the value it read is a broken proof, not a stop.
             return proofReads && ex is NullReferenceException or DivideByZeroException ? (null, true) : (ex, false);
+        }
+        finally
+        {
+            // Nothing else holds the collectible context: collected while its assembly runs, it refuses the next load.
+            GC.KeepAlive(context);
         }
     }
 

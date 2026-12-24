@@ -12,7 +12,9 @@ namespace Verifiable.Analyzers;
 /// <c>VER008</c> in checked code, in every build (#366): a <see langword="default"/> of an alias struct
 /// (<c>[TypeAlias&lt;T&gt;]</c> / <c>[Refined&lt;T&gt;]</c>), or of a struct or tuple that holds one, is refused however it is
 /// written, also where the rule admits the default value. Code that is not proved is held to
-/// <see cref="InboundBoundaryAnalyzer"/>'s opt-in rules instead.
+/// <see cref="InboundBoundaryAnalyzer"/>'s opt-in rules instead. A generic body is not looked into, since its type parameter
+/// may be an alias only where it is used; the prover holds that code, and does not believe that what a generic member makes
+/// of a type parameter keeps the alias's rule.
 /// </summary>
 internal static class AliasDefaults
 {
@@ -21,7 +23,6 @@ internal static class AliasDefaults
         context.RegisterOperationAction(AnalyzeDefaultValue, OperationKind.DefaultValue);
         context.RegisterOperationAction(AnalyzeCreation, OperationKind.ObjectCreation);
         context.RegisterOperationAction(AnalyzeOrDefaultCall, OperationKind.Invocation, OperationKind.MethodReference);
-        context.RegisterOperationAction(AnalyzeInstantiation, OperationKind.Invocation, OperationKind.MethodReference, OperationKind.PropertyReference, OperationKind.ObjectCreation);
         context.RegisterSymbolAction(AnalyzeStorage, SymbolKind.Field, SymbolKind.Property);
     }
 
@@ -40,106 +41,6 @@ internal static class AliasDefaults
             Report(ctx.ReportDiagnostic, ctx.Compilation, op.Syntax.GetLocation(), type, AliasDefaultWay.Value, "a `default` value");
         }
     }
-
-    /// <summary>
-    /// A member of this project used with an alias struct as a type argument, whose body makes a <see langword="default"/> or
-    /// <c>new T()</c> of that type parameter, or a generic type whose constructors leave a member of it unset. The body of a
-    /// library's generic member is not seen.
-    /// </summary>
-    private static void AnalyzeInstantiation(OperationAnalysisContext ctx)
-    {
-        var member = ctx.Operation switch
-        {
-            IInvocationOperation invocation => invocation.TargetMethod,
-            IMethodReferenceOperation reference => reference.Method,
-            IPropertyReferenceOperation property => property.Property,
-            IObjectCreationOperation creation => (ISymbol?)creation.Constructor,
-            _ => null,
-        };
-        if (member is null)
-        {
-            return;
-        }
-
-        var arguments = AliasArguments(member);
-        if (arguments.Count == 0 || !IsChecked(ctx.ContainingSymbol))
-        {
-            return;
-        }
-
-        var argument = arguments.FirstOrDefault(a => MakesDefaultOf(member, a.Parameter, ctx.Compilation, [with(SymbolEqualityComparer.Default)], ctx.CancellationToken)).Argument;
-        if (argument is null && ctx.Operation is IObjectCreationOperation)
-        {
-            argument = UnsetGenericPart(member.ContainingType, ctx);
-        }
-
-        if (argument is not null)
-        {
-            Report(ctx.ReportDiagnostic, ctx.Compilation, ctx.Operation.Syntax.GetLocation(), argument, AliasDefaultWay.GenericMember, $"a `default` inside `{member.ContainingType?.Name}`, made");
-        }
-    }
-
-    private static List<(ITypeParameterSymbol Parameter, ITypeSymbol Argument)> AliasArguments(ISymbol member)
-    {
-        var pairs = new List<(ITypeParameterSymbol Parameter, ITypeSymbol Argument)>();
-        if (member is IMethodSymbol method)
-        {
-            pairs.AddRange(method.TypeParameters.Zip(method.TypeArguments, (p, a) => (p.OriginalDefinition, a)));
-        }
-
-        for (var type = member.ContainingType; type is not null; type = type.ContainingType)
-        {
-            pairs.AddRange(type.TypeParameters.Zip(type.TypeArguments, (p, a) => (p.OriginalDefinition, a)));
-        }
-
-        pairs.RemoveAll(p => !HoldsAlias(p.Argument));
-        return pairs;
-    }
-
-    /// <summary>Whether a body of <paramref name="member"/>, or of a generic member it calls with <paramref name="parameter"/>, makes its default.</summary>
-    private static bool MakesDefaultOf(ISymbol member, ITypeParameterSymbol parameter, Compilation compilation, HashSet<ISymbol> visited, CancellationToken cancellationToken)
-    {
-        var definition = member.OriginalDefinition;
-        var body = definition is IPropertySymbol property ? property.GetMethod : definition;
-        if (body is null || !visited.Add(body))
-        {
-            return false;
-        }
-
-        return Operations(body, compilation, cancellationToken).Any(op =>
-            op is IDefaultValueOperation or ITypeParameterObjectCreationOperation
-                ? Is(op.Type, parameter)
-                : op is IInvocationOperation call && Forwards(call.TargetMethod, parameter, compilation, visited, cancellationToken));
-    }
-
-    private static IEnumerable<IOperation> Operations(ISymbol member, Compilation compilation, CancellationToken cancellationToken)
-    {
-        foreach (var reference in member.DeclaringSyntaxReferences)
-        {
-            var node = reference.GetSyntax(cancellationToken);
-            foreach (var op in compilation.GetSemanticModel(node.SyntaxTree).GetOperation(node, cancellationToken)?.DescendantsAndSelf() ?? [])
-            {
-                yield return op;
-            }
-        }
-    }
-
-    /// <summary>Whether <paramref name="called"/> is given <paramref name="parameter"/> for a type parameter whose default it makes.</summary>
-    private static bool Forwards(IMethodSymbol called, ITypeParameterSymbol parameter, Compilation compilation, HashSet<ISymbol> visited, CancellationToken cancellationToken) =>
-        called.OriginalDefinition.TypeParameters.Zip(called.TypeArguments, (p, a) => (Parameter: p, Argument: a))
-            .Any(pair => Is(pair.Argument, parameter) && MakesDefaultOf(called, pair.Parameter, compilation, visited, cancellationToken));
-
-    private static bool Is(ITypeSymbol? type, ITypeParameterSymbol parameter) =>
-        type is not null && SymbolEqualityComparer.Default.Equals(type.OriginalDefinition, parameter);
-
-    /// <summary>The alias a declared constructor of the generic <paramref name="type"/> leaves unset in a member typed by its parameter.</summary>
-    private static ITypeSymbol? UnsetGenericPart(INamedTypeSymbol? type, OperationAnalysisContext ctx) =>
-        type?.GetMembers()
-            .Where(m => !m.IsStatic && !m.IsImplicitlyDeclared && StorageAnalysis.StoredType(m.OriginalDefinition) is ITypeParameterSymbol &&
-                        type.InstanceConstructors.Any(c => !c.IsImplicitlyDeclared) &&
-                        !StorageAnalysis.IsAlwaysSet(m.OriginalDefinition, ctx.Compilation, ctx.CancellationToken))
-            .Select(m => StorageAnalysis.StoredType(m)!)
-            .FirstOrDefault(HoldsAlias);
 
     /// <summary><c>new T()</c> with the compiler's constructor, which leaves what no initializer sets at its default.</summary>
     private static void AnalyzeCreation(OperationAnalysisContext ctx)
@@ -184,7 +85,10 @@ internal static class AliasDefaults
             return false;
         }
 
-        return HoldsAlias(stored) && !StorageAnalysis.IsRequired(member) && !StorageAnalysis.HasInitializer(member, cancellationToken);
+        // A struct made by the compiler's parameterless constructor runs no initializer, and a positional parameter counts
+        // as one, so only a class's member starts with its own.
+        return HoldsAlias(stored) && !StorageAnalysis.IsRequired(member) &&
+               (member.ContainingType.IsValueType || !StorageAnalysis.HasInitializer(member, cancellationToken));
     }
 
     /// <summary>

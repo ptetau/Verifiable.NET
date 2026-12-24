@@ -10,5 +10,4 @@ internal enum AliasDefaultWay
     ImplicitConstructor,
     UnsetMember,
     OrDefaultCall,
-    GenericMember,
 }

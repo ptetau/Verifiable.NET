@@ -36,9 +36,23 @@ public class AliasValueWriteTests
     [Theory]
     [InlineData("[Unverifiable]")]
     [InlineData("[assembly: Verifiable]")]
-    [InlineData("[VerifiableCandidate]")]
+    [InlineData("[VerifiableCandidate]")] // The generated `[Verifiable]` on the struct wins.
     public async Task AWriteOfValue_IsRefusedInEveryScope(string attribute) =>
         await AssertRefused(Alias("public N(bool b) : this(1) { Value = -1; }", attribute));
+
+    /// <summary>
+    /// As every rule in <c>[VerifiableCandidate]</c> code, which never breaks the build. The generated part marks the alias
+    /// struct itself <c>[Verifiable]</c>, so only a member or a nested type of it can be a candidate.
+    /// </summary>
+    [Theory]
+    [InlineData("[VerifiableCandidate] public N Changed() => this with { Value = -1 };")]
+    [InlineData("[VerifiableCandidate] public static class Nested { public static N Made(N n) => n with { Value = -1 }; }")]
+    public async Task AWriteOfValueInCandidateCode_IsAWarning(string members)
+    {
+        var diags = await AnalyzerTestHarness.AnalyzeAsync(Alias(members), new InboundBoundaryAnalyzer());
+
+        Assert.Equal(DiagnosticSeverity.Warning, Assert.Single(diags, d => d.Id is "VER008").Severity);
+    }
 
     [Fact]
     public async Task ACoalescingWrite_IsRefused() =>
