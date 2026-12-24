@@ -15,7 +15,7 @@ internal sealed partial class CfgSsaLowerer
     [System.Flags]
     private enum Omits
     {
-        Nothing = 0,
+        None = 0,
 
         /// <summary>Checked code, static dispatch, static initialization, and the refusal of code the prover cannot see.</summary>
         CheckedCode = 1,

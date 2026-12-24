@@ -52,28 +52,28 @@ public sealed partial class UserCodeFunnelTests
     {
         var actual = Calls(["CheckMethodRequires", "EmitArgumentValidityObligations"])
             .Where(c => !c.StartsWith(Path.GetFileName(Funnel) + " ", StringComparison.Ordinal));
-        Assert.Equal(Outside.Order(StringComparer.Ordinal), actual);
+        Assert.Equal(Outside.Order(StringComparer.Ordinal), actual, StringComparer.Ordinal);
     }
 
     [Fact]
     public void Each_site_that_omits_a_part_is_listed()
     {
-        var actual = Tally(Sources().Where(s => !string.Equals(s.File, Path.GetFileName(Funnel), StringComparison.Ordinal)).SelectMany(s => OmissionSite().Matches(s.Code).Select(m =>
+        var actual = Tally(Sources().Where(s => !string.Equals(s.File, Path.GetFileName(Funnel), StringComparison.Ordinal)).SelectMany(s => OmissionSite.Matches(s.Code).Select(m =>
         {
-            var parts = string.Join('|', OmittedPart().Matches(m.Value).Select(p => p.Groups[1].Value));
+            var parts = string.Join('|', OmittedPart.Matches(m.Value).Select(p => p.Groups["part"].Value));
             return $"{s.File} {EnclosingMethod(s.Code, m.Index)} {parts}";
         })));
-        Assert.Equal(Omissions.Order(StringComparer.Ordinal), actual);
+        Assert.Equal(Omissions.Order(StringComparer.Ordinal), actual, StringComparer.Ordinal);
     }
 
-    private static IEnumerable<string> Calls(string[] names) => Tally(
+    private static List<string> Calls(string[] names) => Tally(
         from source in Sources()
         from name in names
-        from Match call in Regex.Matches(source.Code, $@"(?<![\w.]){name}\s*\(")
+        from Match call in Regex.Matches(source.Code, $@"(?<![\w.]){name}\s*\(", RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1))
         where !IsDeclaration(source.Code, call.Index)
         select $"{source.File} {EnclosingMethod(source.Code, call.Index)} {name}");
 
-    private static IEnumerable<string> Tally(IEnumerable<string> rows) =>
+    private static List<string> Tally(IEnumerable<string> rows) =>
         rows.GroupBy(r => r, StringComparer.Ordinal).Select(g => $"{g.Key} x{g.Count()}").Order(StringComparer.Ordinal).ToList();
 
     private static IEnumerable<(string File, string Code)> Sources() =>
@@ -81,19 +81,19 @@ public sealed partial class UserCodeFunnelTests
             .Select(path => (Path.GetFileName(path), CodeScanner.CodeOnly(File.ReadAllText(path))));
 
     private static bool IsDeclaration(string code, int at) =>
-        Declaration().Matches(code).Any(d => d.Groups[1].Index == at);
+        Declaration.Matches(code).Any(d => d.Groups["name"].Index == at);
 
     private static string EnclosingMethod(string code, int at) =>
-        Declaration().Matches(code).Last(d => d.Index < at).Groups[1].Value;
+        Declaration.Matches(code).Last(d => d.Index < at).Groups["name"].Value;
 
     /// <summary>A method declaration's first line: a modifier, then its name before the parameter list.</summary>
-    [GeneratedRegex(@"^[ \t]*(?:private|internal|public|protected)\s[^=;{\r\n]*?\b(\w+)(?:<[^>\r\n]*>)?\(", RegexOptions.Multiline)]
-    private static partial Regex Declaration();
+    [GeneratedRegex(@"^[ \t]*(?:private|internal|public|protected)\s[^=;{\r\n]*?\b(?<name>\w+)(?:<[^>\r\n]*>)?\(", RegexOptions.Multiline | RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex Declaration { get; }
 
-    /// <summary>A funnel site that names what it leaves out: an <c>Omits</c> expression other than <c>Omits.Nothing</c>.</summary>
-    [GeneratedRegex(@"Omits\.(?!Nothing)\w+(?:\s*\|\s*Omits\.\w+)*")]
-    private static partial Regex OmissionSite();
+    /// <summary>A funnel site that names what it leaves out: an <c>Omits</c> expression other than <c>Omits.None</c>.</summary>
+    [GeneratedRegex(@"Omits\.(?!None)\w+(?:\s*\|\s*Omits\.\w+)*", RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex OmissionSite { get; }
 
-    [GeneratedRegex(@"Omits\.(\w+)")]
-    private static partial Regex OmittedPart();
+    [GeneratedRegex(@"Omits\.(?<part>\w+)", RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex OmittedPart { get; }
 }

@@ -710,7 +710,7 @@ internal sealed partial class CfgSsaLowerer
     private SmtTypedTerm LowerHelperCallCore(IMethodSymbol method, SmtTypedTerm? receiver, IReadOnlyList<SmtTypedTerm> args,
         string gamma, Location loc, bool implementationCall, int inlineDepth)
     {
-        var omits = implementationCall ? Omits.Nothing : Omits.CheckedCode | Omits.Recursion | Omits.ReceiverValidity;
+        var omits = implementationCall ? Omits.None : Omits.CheckedCode | Omits.Recursion | Omits.ReceiverValidity;
         // A call inside a contract does not run (contracts are compiled out): its meaning is the callee's body, lowered
         // below, or none. A call inside a contract or an expanded helper body runs in that code, checked where it is verified.
         var entered = EnterUserCode(method, new UserCodeSite(omits, receiver, args, gamma, loc))!.Value;
