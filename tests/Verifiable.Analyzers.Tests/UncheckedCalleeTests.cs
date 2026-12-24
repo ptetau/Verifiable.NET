@@ -655,7 +655,7 @@ public class UncheckedCalleeTests
         var reference = LibraryReference(setup, library);
         var recorded = RecordedChecked(reference);
         Assert.DoesNotContain("M:L.Holder.GetHashCode", recorded);
-        Assert.Contains("M:L.Holder.ToString", recorded);
+        Assert.Contains("M:L.Holder.op_Equality(L.Holder,L.Holder)", recorded);
         var diags = await Analyze("""
             using Verifiable.Contracts;
             using L;

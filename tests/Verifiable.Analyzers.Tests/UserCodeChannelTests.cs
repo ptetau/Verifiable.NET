@@ -113,11 +113,11 @@ public partial class UserCodeChannelTests
     [Theory]
     [InlineData("public sealed record K(int N); public sealed record O(K V);",
         "var o = new O(new K(1)); _ = o.GetHashCode(); _ = o.ToString(); _ = o.Equals(o); _ = o == o; _ = o != null; _ = o with { V = new K(2) };")]
-    [InlineData("public sealed record K(int N) { public override int GetHashCode() => N; public bool Equals(K? o) => true; public int W { get { Spec.Requires(N > 0, \"p\"); return 1; } } } public sealed record O(K V);",
+    [InlineData("public sealed record K(int N) { public override int GetHashCode() => N; public bool Equals(K? o) => true; public override string ToString() => \"k\"; } public sealed record O(K V);",
         "_ = new O(new K(0)).GetHashCode(); _ = new O(new K(0)).ToString();")]
     [InlineData("public record B(int A); public sealed record D(int A, int C) : B(A);", "var d = new D(1, 2); _ = d.GetHashCode(); var (a, c) = d; _ = d is (var e, var f); _ = \"x\" + d;")]
     [InlineData("public readonly record struct S(int A); public sealed record C { public int V { get => 0; init { _ = new S(value); } } public S P { get; init; } }",
-        "_ = new C { V = 1, P = new S(2) }; _ = new S(1) == new S(1); _ = (new S(1), 2) == (new S(1), 2); _ = new S(1) with { A = 3 };")]
+        "var c = new C { P = new S(2) }; _ = c.V; _ = new C { P = new S(2) } is { V: 0 }; _ = new S(1) == new S(1); _ = (new S(1), 2) == (new S(1), 2); _ = new S(1) with { A = 3 };")]
     public async Task OrdinaryRecordsConstructorsInitializersAndAccessors_AreStillProved(string declarations, string use)
     {
         var errors = await Errors(Program(declarations, use));

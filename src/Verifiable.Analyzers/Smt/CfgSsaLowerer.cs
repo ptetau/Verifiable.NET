@@ -477,10 +477,7 @@ internal sealed partial class CfgSsaLowerer
             LowerBasicBlock(block, gamma, env, incoming);
         }
 
-        if (_errors.Count == 0 && cfg.OriginalOperation is { } body)
-        {
-            RefuseCallsThatSkippedTheFunnel(body);
-        }
+        RefuseCallsThatSkippedTheFunnel(cfg.OriginalOperation);
 
         return new LoweringOutcome(_obligations, _errors);
     }
@@ -3610,6 +3607,7 @@ internal sealed partial class CfgSsaLowerer
             member = implementation;
         }
 
+        EnterStoredRead(member);
         if (TryReadModelledMember(receiver, memberName, gamma, out var direct, member))
         {
             return direct;
@@ -3654,6 +3652,10 @@ internal sealed partial class CfgSsaLowerer
 
         throw new ContractLoweringException($"Member '{memberName}' not found or unsupported on '{receiver.Type.Name}'.");
     }
+
+    /// <summary>A property pattern has no property reference, so a member read from the model enters the funnel here.</summary>
+    private void EnterStoredRead(ISymbol member) =>
+        EnterUserCode((member as IPropertySymbol)?.GetMethod, new(Omits.CallBlock | Omits.Recursion));
 
     /// <summary>
     /// The value of the computed property <paramref name="prop"/> on <paramref name="receiver"/>: its body, lowered as user

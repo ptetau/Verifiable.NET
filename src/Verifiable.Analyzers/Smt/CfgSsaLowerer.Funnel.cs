@@ -109,8 +109,14 @@ internal sealed partial class CfgSsaLowerer
     /// Refuses (<c>VER101</c>) each call <paramref name="body"/> makes as it runs (<see cref="ExecutedCalls.Of"/>) that never
     /// entered the funnel, so a way of running code that the lowering does not know is not proved.
     /// </summary>
-    private void RefuseCallsThatSkippedTheFunnel(IOperation body)
+    private void RefuseCallsThatSkippedTheFunnel(IOperation? body)
     {
+        // A body that already failed to lower is refused, and its later calls were never reached.
+        if (body is null || _errors.Count > 0)
+        {
+            return;
+        }
+
         foreach (var op in body.DescendantsAndSelf())
         {
             if (IsInsideSpecCall(op) || IsAnnotationFragment(op))
@@ -132,7 +138,9 @@ internal sealed partial class CfgSsaLowerer
 
     private bool RunsUserCode(IMethodSymbol method) =>
         method.ContainingType is { } type && !CheckedCodeRules.IsTrivialCompilerWritten(method) &&
-        !NeedsNoCheck(_compilation, method.OriginalDefinition, type);
+        !NeedsNoCheck(_compilation, method.OriginalDefinition, type) &&
+        // The .NET regex generator writes it, and the prover models the pattern instead of calling it.
+        !VerifiableSymbolHelpers.TryGetGeneratedRegexAttribute((ISymbol?)method.AssociatedSymbol ?? method, out _, out _);
 
     /// <summary>Whether <paramref name="listed"/>, or an override or implementation of it, entered the funnel.</summary>
     private bool HasEntered(IMethodSymbol listed)

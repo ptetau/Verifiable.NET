@@ -39,7 +39,8 @@ public sealed partial class UserCodeFunnelTests
         "CfgSsaLowerer.cs LowerPositionalSubpatterns CallBlock|Recursion x1", // the same, in a positional pattern
         "CfgSsaLowerer.cs RefuseCompoundConversion CallBlock|Recursion x1", // refused next
         "CfgSsaLowerer.cs LowerPropertyReference CallBlock|Recursion x1", // a getter: the helper call has the rest, or the body is expanded
-        "CfgSsaLowerer.cs ResolveMemberAccess CallBlock|Recursion x1", // the inlined getter: each call in its body is checked here
+        "CfgSsaLowerer.cs ResolveMemberAccess CallBlock|Recursion x1", // the inlined getter
+        "CfgSsaLowerer.cs EnterStoredRead CallBlock|Recursion x1", // a member read from the model, a property pattern included: each call in its body is checked here
         "CfgSsaLowerer.cs LowerIndexerRead CallBlock|Recursion x1", // the helper call that follows has the rest
         "CfgSsaLowerer.cs RefuseAccessorPrecondition CallBlock x1", // set and init: a precondition is refused next
     ];
@@ -75,10 +76,10 @@ public sealed partial class UserCodeFunnelTests
         Assert.Equal(Omissions.Order(StringComparer.Ordinal), actual, StringComparer.Ordinal);
     }
 
+    /// <summary>Each use of one of <paramref name="names"/>: a call, <c>this.Name(..)</c>, or a method group.</summary>
     private static List<string> Calls(string[] names) => Tally(
         from source in Sources()
         from name in names
-        // Also `this.Name(..)` and a method group, which have no parenthesis after the name.
         from Match call in Regex.Matches(source.Code, $@"(?:\bthis\s*\.\s*|(?<![\w.])){name}\b", RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1))
         where !IsDeclaration(source.Code, call.Index + call.Length - name.Length)
         select $"{source.File} {EnclosingMethod(source.Code, call.Index)} {name}");
