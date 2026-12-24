@@ -192,8 +192,7 @@ internal static class StaticOrder
                 return read;
             }
 
-            if (op is ITypeParameterObjectCreationOperation or IDynamicInvocationOperation or IDynamicObjectCreationOperation or
-                IDynamicMemberReferenceOperation or IDynamicIndexerAccessOperation)
+            if (IsChosenAtRunTime(op))
             {
                 return new Found(op.Syntax.ToString(), op, Unfollowed: true);
             }
@@ -208,6 +207,14 @@ internal static class StaticOrder
 
             return null;
         }
+
+        private static bool IsChosenAtRunTime(IOperation op) => op switch
+        {
+            ITypeParameterObjectCreationOperation => true,
+            IDynamicInvocationOperation or IDynamicObjectCreationOperation => true,
+            IDynamicMemberReferenceOperation or IDynamicIndexerAccessOperation => true,
+            _ => false,
+        };
 
         private Found? Referenced(IMemberReferenceOperation reference)
         {
@@ -243,32 +250,12 @@ internal static class StaticOrder
         /// </summary>
         private Found? Run(ExecutedCall call)
         {
-            var receiver = call.Site switch
-            {
-                IInvocationOperation invocation => invocation.Instance,
-                IMemberReferenceOperation reference => reference.Instance,
-                _ => null,
-            };
-            if (call.Method is not { MethodKind: not MethodKind.DelegateInvoke } method ||
-                !call.KnownExactly && CanBeReplaced(method) && !IsExactly(receiver?.Type))
+            if (call.Method is not { MethodKind: not MethodKind.DelegateInvoke } method || MayBeAnother(call, method))
             {
                 return new Found(call.Shown, call.Site, Unfollowed: true);
             }
 
-            Initialize(method.ContainingType);
-            if (method.MethodKind == MethodKind.Constructor)
-            {
-                Construct(method.ContainingType.OriginalDefinition);
-            }
-
-            if (call.Kind == ExecutedCallKind.Clone)
-            {
-                foreach (var copy in method.ContainingType.InstanceConstructors.Where(StorageAnalysis.IsCopyConstructor))
-                {
-                    Queue(copy);
-                }
-            }
-
+            Start(call.Kind, method);
             foreach (var argument in method.TypeArguments.Concat(method.ContainingType.TypeArguments))
             {
                 Note(argument);
@@ -283,6 +270,36 @@ internal static class StaticOrder
 
             Queue(method);
             return null;
+        }
+
+        /// <summary>Whether a member other than the one named may run in its place.</summary>
+        private static bool MayBeAnother(ExecutedCall call, IMethodSymbol method)
+        {
+            var receiver = call.Site switch
+            {
+                IInvocationOperation invocation => invocation.Instance,
+                IMemberReferenceOperation reference => reference.Instance,
+                _ => null,
+            };
+            return !call.KnownExactly && CanBeReplaced(method) && !IsExactly(receiver?.Type);
+        }
+
+        /// <summary>What a call runs besides its body: the type's initialization, and for a construction or a clone, the rest of it.</summary>
+        private void Start(ExecutedCallKind kind, IMethodSymbol method)
+        {
+            Initialize(method.ContainingType);
+            if (method.MethodKind == MethodKind.Constructor)
+            {
+                Construct(method.ContainingType.OriginalDefinition);
+            }
+
+            if (kind == ExecutedCallKind.Clone)
+            {
+                foreach (var copy in method.ContainingType.InstanceConstructors.Where(StorageAnalysis.IsCopyConstructor))
+                {
+                    Queue(copy);
+                }
+            }
         }
 
         private static bool CanBeReplaced(IMethodSymbol method) =>
@@ -305,14 +322,7 @@ internal static class StaticOrder
         {
             foreach (var child in call.ChildOperations.Where(c => c is not IObjectOrCollectionInitializerOperation))
             {
-                var value = child is IArgumentOperation argument ? argument.Value : child;
-                var converted = false;
-                while (value is IConversionOperation { OperatorMethod: null } conversion)
-                {
-                    value = conversion.Operand;
-                    converted = true;
-                }
-
+                var value = Unconverted(child, out var converted);
                 if (value.Type is not { } type || IsInert(type))
                 {
                     continue;
@@ -324,24 +334,49 @@ internal static class StaticOrder
                     return value;
                 }
 
-                if (!_calledBack)
-                {
-                    _calledBack = true;
-                    foreach (var seen in _types.ToList())
-                    {
-                        RunOverrides(seen);
-                    }
-                }
+                CallBack();
             }
 
             return null;
         }
 
+        /// <summary>The value an operand hands on, under the conversions that show what it is.</summary>
+        private static IOperation Unconverted(IOperation operand, out bool converted)
+        {
+            var value = operand is IArgumentOperation argument ? argument.Value : operand;
+            converted = false;
+            while (value is IConversionOperation { OperatorMethod: null } conversion)
+            {
+                value = conversion.Operand;
+                converted = true;
+            }
+
+            return value;
+        }
+
+        /// <summary>From here on, the overrides of every type seen count as run.</summary>
+        private void CallBack()
+        {
+            if (_calledBack)
+            {
+                return;
+            }
+
+            _calledBack = true;
+            foreach (var seen in _types.ToList())
+            {
+                RunOverrides(seen);
+            }
+        }
+
         /// <summary>A primitive, a string, an enum, or a sealed .NET type over such types: it carries no code of this compilation.</summary>
-        private static bool IsInert(ITypeSymbol type) =>
-            type.TypeKind == TypeKind.Enum || type.SpecialType is >= SpecialType.System_Boolean and <= SpecialType.System_String ||
-            type is INamedTypeSymbol { DeclaringSyntaxReferences.IsDefaultOrEmpty: true } named && (named.IsSealed || named.IsValueType) &&
-            named.TypeArguments.All(IsInert);
+        private static bool IsInert(ITypeSymbol type) => type switch
+        {
+            { TypeKind: TypeKind.Enum } or { SpecialType: >= SpecialType.System_Boolean and <= SpecialType.System_String } => true,
+            INamedTypeSymbol { DeclaringSyntaxReferences.IsDefaultOrEmpty: true } named =>
+                (named.IsSealed || named.IsValueType) && named.TypeArguments.All(IsInert),
+            _ => false,
+        };
 
         private static bool Hides(ITypeSymbol type) =>
             type.SpecialType == SpecialType.System_Object || type.TypeKind is TypeKind.Interface or TypeKind.TypeParameter ||
@@ -393,24 +428,31 @@ internal static class StaticOrder
                     Enqueue(initializer);
                 }
 
-                foreach (var declaration in current.DeclaringSyntaxReferences.Select(r => r.GetSyntax(cancellationToken)).OfType<TypeDeclarationSyntax>())
+                foreach (var basis in BaseCalls(current))
                 {
-                    foreach (var basis in declaration.BaseList?.Types.OfType<PrimaryConstructorBaseTypeSyntax>() ?? [])
-                    {
-                        Enqueue(basis);
-                    }
+                    Enqueue(basis);
                 }
 
-                // A base constructor the derived one calls without writing it.
                 if (!SymbolEqualityComparer.Default.Equals(current, type))
                 {
-                    foreach (var implicitly in current.InstanceConstructors.Where(c => c.Parameters.All(p => p.IsOptional || p.IsParams)))
-                    {
-                        Queue(implicitly);
-                    }
+                    QueueUnwrittenConstructors(current);
                 }
             }
         }
+
+        /// <summary>A base constructor the derived one calls without writing it.</summary>
+        private void QueueUnwrittenConstructors(INamedTypeSymbol basis)
+        {
+            foreach (var constructor in basis.InstanceConstructors.Where(c => c.Parameters.All(p => p.IsOptional || p.IsParams)))
+            {
+                Queue(constructor);
+            }
+        }
+
+        /// <summary>The <c>: Base(...)</c> of a primary constructor.</summary>
+        private IEnumerable<PrimaryConstructorBaseTypeSyntax> BaseCalls(INamedTypeSymbol type) =>
+            type.DeclaringSyntaxReferences.Select(r => r.GetSyntax(cancellationToken)).OfType<TypeDeclarationSyntax>()
+                .SelectMany(declaration => declaration.BaseList?.Types.OfType<PrimaryConstructorBaseTypeSyntax>() ?? []);
 
         private void Initialize(INamedTypeSymbol type)
         {
