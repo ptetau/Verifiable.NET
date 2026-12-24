@@ -155,7 +155,11 @@ public class InboundBoundaryCrossingTests
         var diags = await AnalyzerTestHarness.AnalyzeWithOptionsAsync(Domain + shell, EnforceOpts, new InboundBoundaryAnalyzer()).ConfigureAwait(false);
         var errors = diags.Where(d => d.Severity == DiagnosticSeverity.Error && d.Id.StartsWith("CS", StringComparison.Ordinal)).ToList();
         Assert.True(errors.Count == 0, string.Join(Environment.NewLine, errors));
-        return diags.Where(d => d.Id == "VER008").ToList();
+        // The domain's proved `WithDefault(TodoId id = default)` writes a `default` of an alias: VER008 in every build (#366).
+        var written = Assert.Single(diags, d => d.Id is "VER008" && d.Properties.ContainsKey("Way"));
+        var declared = Array.FindIndex(Domain.Split('\n'), l => l.Contains("WithDefault(TodoId id = default)", StringComparison.Ordinal));
+        Assert.Equal(declared, written.Location.GetLineSpan().StartLinePosition.Line);
+        return diags.Where(d => d.Id is "VER008" && !d.Properties.ContainsKey("Way")).ToList();
     }
 
     private static string Show(IEnumerable<Diagnostic> diags) =>

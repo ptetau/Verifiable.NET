@@ -63,6 +63,8 @@ internal static class CorpusRunner
         new HoleAnalyzer(),
         new MigrationAnalyzer(),
         new EffectsUnionAnalyzer(),
+        // VER008 as every build reports it (#366).
+        new InboundBoundaryAnalyzer(),
     ];
 
     /// <summary>Diagnostics that count as the analyzer refusing a program: any VER error, or VER106 (proof may be vacuous).</summary>
