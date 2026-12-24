@@ -68,7 +68,7 @@ internal static class AnalyzerConfigTestHarness
 
         return await compilation
             .WithAnalyzers(ImmutableArray.Create(analyzers), analyzerOptions)
-            .GetAllDiagnosticsAsync();
+            .LocatedDiagnosticsAsync();
     }
 
     private static List<MetadataReference> DefaultReferences()

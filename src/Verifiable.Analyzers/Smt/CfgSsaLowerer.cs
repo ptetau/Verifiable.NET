@@ -2808,7 +2808,7 @@ internal sealed partial class CfgSsaLowerer
                 throw new ContractLoweringException($"Unsupported property subpattern member '{sub.Member.Kind}' in specification.");
             }
 
-            var memberTerm = ResolveMemberAccess(target, subMember, emitObligations, inlineDepth, gamma);
+            var memberTerm = ResolveMemberAccess(target, subMember, sub.Member.Syntax.GetLocation(), emitObligations, inlineDepth, gamma);
             var subPat = LowerGuardedPattern(memberTerm, sub.Pattern, AllOf(clauses), gamma, env, emitObligations, inlineDepth);
             clauses.Add(subPat.Term);
         }
@@ -3557,7 +3557,7 @@ internal sealed partial class CfgSsaLowerer
         CheckReceiverNotNull(recv, fieldRef.Instance, fieldRef.Syntax, "Field access", gamma, emitObligations);
         return TryLowerBclFieldRead(field, recv, gamma, emitObligations, inlineDepth, out var tupleItem)
             ? tupleItem
-            : ResolveMemberAccess(recv, field, emitObligations, inlineDepth, gamma);
+            : ResolveMemberAccess(recv, field, fieldRef.Syntax.GetLocation(), emitObligations, inlineDepth, gamma);
     }
 
     /// <summary>
@@ -3606,7 +3606,7 @@ internal sealed partial class CfgSsaLowerer
     /// its implementation on the receiver's type when that is known exactly, or, for <c>base.X</c>, on the base type
     /// (<paramref name="baseType"/>), which runs without dispatch.
     /// </summary>
-    private SmtTypedTerm ResolveMemberAccess(SmtTypedTerm receiver, ISymbol member, bool emitObligations, int inlineDepth, string gamma = "true", ITypeSymbol? baseType = null)
+    private SmtTypedTerm ResolveMemberAccess(SmtTypedTerm receiver, ISymbol member, Location at, bool emitObligations, int inlineDepth, string gamma = "true", ITypeSymbol? baseType = null)
     {
         var memberName = member.Name;
 
@@ -3648,7 +3648,7 @@ internal sealed partial class CfgSsaLowerer
             }
             try
             {
-                return LowerHelperCall(instGetter, receiver, Array.Empty<SmtTypedTerm>(), gamma, Location.None, emitObligations, inlineDepth);
+                return LowerHelperCall(instGetter, receiver, Array.Empty<SmtTypedTerm>(), gamma, at, emitObligations, inlineDepth);
             }
             finally
             {
@@ -3735,7 +3735,7 @@ internal sealed partial class CfgSsaLowerer
 
         return TryLowerBclPropertyRead(prop, recv, gamma, propRef.Syntax, emitObligations, inlineDepth, out var modelledRead)
             ? modelledRead
-            : ResolveMemberAccess(recv, prop, emitObligations, inlineDepth, gamma, BaseAccessType(propRef.Instance));
+            : ResolveMemberAccess(recv, prop, propRef.Syntax.GetLocation(), emitObligations, inlineDepth, gamma, BaseAccessType(propRef.Instance));
     }
 
     /// <summary>
