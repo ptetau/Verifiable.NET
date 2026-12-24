@@ -54,7 +54,8 @@ internal sealed partial class CfgSsaLowerer
         IInvocationOperation inv => CallOperands(inv.Instance, inv.Arguments),
         IObjectCreationOperation creation => CallOperands(null, creation.Arguments),
         IPropertyReferenceOperation property => CallOperands(property.Instance, property.Arguments),
-        IBinaryOperation { OperatorMethod: { Parameters.Length: 2 } method } binary =>
+        // `a && b` and `a || b` evaluate `a` once, into a copy, which is what the operator is given.
+        IBinaryOperation { OperatorKind: not (BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.ConditionalOr), OperatorMethod: { Parameters.Length: 2 } method } binary =>
             [(binary.LeftOperand, IsByReference(method.Parameters[0])), (binary.RightOperand, IsByReference(method.Parameters[1]))],
         ICompoundAssignmentOperation { OperatorMethod: { Parameters.Length: 2 } method } compound =>
             [(compound.Target, IsByReference(method.Parameters[0])), (compound.Value, IsByReference(method.Parameters[1]))],
@@ -84,22 +85,56 @@ internal sealed partial class CfgSsaLowerer
 
     /// <summary>
     /// The variable <paramref name="operand"/> names, and the local or parameter it is in. Null for a value (C# passes a
-    /// copy of it) and for a readonly field of an object or of a type, which nothing here assigns.
+    /// copy of it) and for a readonly field of an object or of a type, unless this code builds it (<see cref="Builds"/>).
     /// </summary>
     private (Storage Storage, ISymbol? Root)? VariableOf(IOperation operand) => Unwrapped(operand) switch
     {
         ILocalReferenceOperation { Local: var local } => (local.RefKind == RefKind.None ? Storage.Own : Storage.Shared, local),
         IParameterReferenceOperation { Parameter: var parameter } => (parameter.RefKind == RefKind.None ? Storage.Own : Storage.Caller, parameter),
         IFieldReferenceOperation { Instance: { Type.IsValueType: true } instance and not IInstanceReferenceOperation } => VariableOf(instance),
-        IFieldReferenceOperation { Field: { IsReadOnly: false, IsConst: false } } => (Storage.Shared, null),
-        IFieldReferenceOperation => null,
+        IFieldReferenceOperation { Field: { IsConst: false } field } when !field.IsReadOnly || Builds(field.ContainingType) => (Storage.Shared, null),
         IArrayElementReferenceOperation => (Storage.Shared, null),
-        IInstanceReferenceOperation { Type.IsValueType: true } => _method.ContainingType.IsReadOnly ? null : (Storage.Shared, null),
+        IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance, Type.IsValueType: true }
+            when !_method.ContainingType.IsReadOnly || Builds(_method.ContainingType) => (Storage.Shared, null),
         IInvocationOperation { TargetMethod: { } called } when called.ReturnsByRef || called.ReturnsByRefReadonly => (Storage.Shared, null),
         IPropertyReferenceOperation { Property: { } read } when read.ReturnsByRef || read.ReturnsByRefReadonly => (Storage.Shared, null),
         IConditionalOperation { IsRef: true } => (Storage.Shared, null),
         _ => null,
     };
+
+    /// <summary>
+    /// Whether the code being lowered may assign the readonly fields of <paramref name="type"/>: a constructor or an
+    /// <c>init</c> accessor of it.
+    /// </summary>
+    private bool Builds(ITypeSymbol type) =>
+        (_method.MethodKind is MethodKind.Constructor or MethodKind.StaticConstructor || _method.IsInitOnly) &&
+        SymbolEqualityComparer.Default.Equals(_method.ContainingType.OriginalDefinition, type.OriginalDefinition);
+
+    /// <summary>
+    /// Whether <paramref name="target"/> is a member of an object or <c>with</c> copy that is being made, which no variable
+    /// holds yet. A nested initializer (<c>{ P = { X = 1 } }</c>) writes what <c>P</c> gives, which is part of the new
+    /// object only when <c>P</c> is a struct in it.
+    /// </summary>
+    private static bool IsOfANewObject(IOperation target)
+    {
+        if (target is not IMemberReferenceOperation { Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ImplicitReceiver } })
+        {
+            return false;
+        }
+
+        var initializer = target.Parent;
+        while (initializer is not (null or IObjectOrCollectionInitializerOperation))
+        {
+            initializer = initializer.Parent;
+        }
+
+        return initializer?.Parent switch
+        {
+            IObjectCreationOperation or IWithOperation => true,
+            IMemberInitializerOperation { InitializedMember: { Type.IsValueType: true } member } => IsOfANewObject(member),
+            _ => false,
+        };
+    }
 
     private bool CanChange(IOperation later, Storage storage, ISymbol? root, IOperation body) => later.DescendantsAndSelf().Any(op =>
     {
@@ -133,6 +168,17 @@ internal sealed partial class CfgSsaLowerer
     /// <summary>Whether a write of <paramref name="target"/> may change the variable in <paramref name="root"/>.</summary>
     private bool MayBe(IOperation target, Storage storage, ISymbol? root)
     {
+        if (IsOfANewObject(target))
+        {
+            return false;
+        }
+
+        // An accessor runs code, which can write a field.
+        if (storage == Storage.Shared && Unwrapped(target) is IPropertyReferenceOperation)
+        {
+            return true;
+        }
+
         // A property set on a struct variable changes that variable.
         var written = Unwrapped(target) is IPropertyReferenceOperation { Instance: { Type.IsValueType: true } instance } ? instance : target;
         if (VariableOf(written) is not var (where, other))

@@ -119,6 +119,63 @@ public partial class UserCodeChannelTests
         Assert.True(errors.Exists(d => string.Equals(d.Id, "VER101", StringComparison.Ordinal) && Names(d, "by-reference parameter")), Show(errors));
     }
 
+    [Theory]
+    [InlineData("public sealed record K { private readonly int _f; public int V { get; } public K() { _f = 1; V = X.M(in _f, _f = 2); } }", "new K()")]
+    [InlineData("public sealed record K { private readonly int _f; public int V { get; } public K(int k) { _f = 1; V = X.M(in _f, _f = k); } }", "new K(2)")]
+    [InlineData("public readonly struct K { private readonly int _f; public int V { get; } public K(int k) { _f = 1; V = X.M(in _f, _f = k); } }", "new K(2)")]
+    [InlineData("public readonly record struct B(int V) { public int Get(int ignored) { Spec.Requires(V == 1, \"p\"); return 100 / (V - 2); } } public sealed record K { private readonly B _b; public int V { get; } public K() { _b = new B(1); V = _b.Get((_b = new B(2)).V); } }", "new K()")]
+    [InlineData("public sealed record K { private readonly int _f; public int W { get => 0; init { _f = 1; _ = X.M(in _f, _f = value); } } }", "new K { W = 2 }")]
+    [InlineData("public sealed record K { private readonly int _f; public int V { get; } public int W { get => 0; init { _f = value; } } public K() { _f = 1; V = X.M(in _f, W = 2); } }", "new K()")]
+    [InlineData("public static class K { private static readonly int F = 1; public static readonly int V; static K() { V = X.M(in F, F = 2); } }", "K.V")]
+    [InlineData("public static class K { private static readonly int F = 1; public static readonly int V = X.M(in F, F = 2); }", "K.V")]
+    public async Task AReadonlyFieldChangedWhileItIsBuilt_IsNotProved(string type, string use)
+    {
+        var declarations = ByReference + "\n" + type;
+        var errors = await Errors(Program(declarations, "")).ConfigureAwait(true);
+        Assert.True(errors.Exists(d => Names(d, "after it changes")), Show(errors));
+        var thrown = Assert.ThrowsAny<Exception>(() => Run(Program(declarations, $"_ = {use};"), a => a.GetType("N.P")!.GetMethod("M")!.Invoke(obj: null, parameters: null)));
+        while (thrown is TargetInvocationException or TypeInitializationException)
+        {
+            thrown = thrown.InnerException!;
+        }
+
+        Assert.IsType<DivideByZeroException>(thrown);
+    }
+
+    private const string Vectors = """
+        public readonly record struct Vec
+        {
+            public int X { get; init; }
+            public static int Dot(in Vec a, in Vec b) => a.X ^ b.X;
+            public int Get(Vec other) => X ^ other.X;
+            public static int operator +(in Vec a, in Vec b) => a.X ^ b.X;
+        }
+        public readonly record struct Outer { public Vec P { get; init; } }
+        public static class Ext { public static int Both(this in Vec a, Vec b) => a.X ^ b.X; }
+        """;
+
+    [Theory]
+    [InlineData("static int F(in Vec v) => Vec.Dot(in v, v with { X = 2 });", "F(default)")]
+    [InlineData("static int F(in Vec v) => Vec.Dot(in v, new Vec { X = 1 });", "F(default)")]
+    [InlineData("static int F(in Vec v) => v.Get(v with { X = 2 });", "F(default)")]
+    [InlineData("static int F(in Vec v) => v.Both(v with { X = 2 });", "F(default)")]
+    [InlineData("static int F(in Vec v) => v + (v with { X = 2 });", "F(default)")]
+    [InlineData("static int F(in Vec v) => Vec.Dot(in v, new Outer { P = new Vec { X = 1 } }.P);", "F(default)")]
+    public async Task AChangeOfANewValue_IsStillProved(string member, string call) => await AssertProvedAndRuns(Vectors, member, call).ConfigureAwait(true);
+
+    /// <summary>`a &amp;&amp; b` evaluates `a` once into a copy, which is what the `in` operator `&amp;` is given.</summary>
+    [Fact]
+    public async Task TheLeftOperandOfAConditionalOperator_IsACopy() => await AssertProvedAndRuns(
+        """
+        public readonly record struct S(int A)
+        {
+            public static S operator &(in S a, in S b) { Spec.Requires(a.A == 1, "p"); return new S(100 / (a.A - 2)); }
+            public static bool operator true(S a) => true;
+            public static bool operator false(S a) => false;
+        }
+        """,
+        "static int F() { var s = new S(1); return (s && (s = new S(2))).A; }", "F()").ConfigureAwait(true);
+
     private static async Task AssertRefusedAndThrows(string declarations, string member, string call, string reason)
     {
         var source = Program(declarations + "\npublic static class A { public " + member + " }", $"_ = A.{call};");
