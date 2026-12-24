@@ -17,9 +17,9 @@ public partial class JustificationTests
     private sealed record Backing(string Declarations, string Class, string Files, string Token, bool Uncovered);
 
     /// <summary>How the kinds of one justification are shown, or why no kind has it.</summary>
-    private sealed record JustificationRow(Sort Sort, string? WhyNoKind = null);
+    private sealed record JustificationRow(RowSort Sort, string? WhyNoKind = null);
 
-    private enum Sort
+    private enum RowSort
     {
         None,
         Removal,
@@ -29,14 +29,14 @@ public partial class JustificationTests
 
     private static readonly Dictionary<Justification, JustificationRow> Justifications = new()
     {
-        [Justification.EntryFact] = new(Sort.Removal),
-        [Justification.Construction] = new(Sort.Removal, "The type rules are kept by construction and are EntryFact kinds in the ledger: the rows of TypeAlias and TypeInvariant cover them."),
-        [Justification.TypeDomain] = new(Sort.Backed),
-        [Justification.Modelled] = new(Sort.Backed),
-        [Justification.CalleeGuarantee] = new(Sort.Removal),
-        [Justification.Definition] = new(Sort.Removal),
-        [Justification.LoopInvariant] = new(Sort.None, "Loop invariants reach Z3 through the path condition, not as premises: the value source row 'loop-invariant' is their removal."),
-        [Justification.QueryOnly] = new(Sort.Never),
+        [Justification.EntryFact] = new(RowSort.Removal),
+        [Justification.Construction] = new(RowSort.Removal, "The type rules are kept by construction and are EntryFact kinds in the ledger: the rows of TypeAlias and TypeInvariant cover them."),
+        [Justification.TypeDomain] = new(RowSort.Backed),
+        [Justification.Modelled] = new(RowSort.Backed),
+        [Justification.CalleeGuarantee] = new(RowSort.Removal),
+        [Justification.Definition] = new(RowSort.Removal),
+        [Justification.LoopInvariant] = new(RowSort.None, "Loop invariants reach Z3 through the path condition, not as premises: the value source row 'loop-invariant' is their removal."),
+        [Justification.QueryOnly] = new(RowSort.Never),
     };
 
     private static readonly Dictionary<PremiseKind, string> NeverInABuild = new()
@@ -71,11 +71,13 @@ public partial class JustificationTests
             "new Account(1)", "new Account(-1)", "VER102", "No debt"),
         [PremiseKind.CalleeEnsures] = new(
             Class("{P}static int Callee() { Spec.Ensures<int>(r => r == 7, \"seven\"); return 7; } public static int Use() { Spec.Ensures<int>(r => r == 7, \"s\"); return Callee(); }"),
-            "", "[Unverifiable] ", "VER006", "Callee") { Also = ("VER101", "[Unverifiable]") },
+            "", "[Unverifiable] ", "VER006", "Callee")
+        { Also = ("VER101", "[Unverifiable]") },
         [PremiseKind.NonNullCtor] = new(
             "public sealed record Box(int Size); " +
             Class("static int F(Box b) => b.Size; [Unverifiable] static Box Maybe() => null!; public static int Use() => F({P});"),
-            "new Box(1)", "Maybe()", "VER006", "Maybe") { Also = ("VER101", "[Unverifiable]") },
+            "new Box(1)", "Maybe()", "VER006", "Maybe")
+        { Also = ("VER101", "[Unverifiable]") },
         [PremiseKind.TypeParameterValue] = new(
             "public record Box(int Size); " + Class("static int F<T>(T v) where T : Box{P} => ((Box)v).Size; public static int Use() => F(new Box(1));"),
             "", "?", "VER102", "receiver is null"),

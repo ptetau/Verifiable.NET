@@ -28,7 +28,8 @@ public partial class JustificationTests
         ["with"] = From("static int F(Box b) => b.Item.Size; public static int Use() => F(new Box(new Square(1)) with { Item = {P} });"),
         // No array element is read at all: the array is refused, and an immutable array is what can be proved.
         ["array-element"] = From("public static int Use() => {P}[0].Size;", "VER002", "Square[]",
-            proof: "ImmutableArray.Create(new Square(1))", removed: "new[] { new Square(1) }") with { Also = ("VER101", "ArrayElementReference") },
+            proof: "ImmutableArray.Create(new Square(1))", removed: "new[] { new Square(1) }") with
+        { Also = ("VER101", "ArrayElementReference") },
         ["loop-invariant"] = From("public static int Use(int n) { Spec.Requires(n >= 0 && n <= 10, \"small\"); var i = 0; while (i < n) { Spec.LoopInvariant(i >= {P} && i <= n, \"bounds\"); Spec.Decreases(n - i, \"left\"); i++; } return i; }",
             "VER102", "bounds", proof: "0", removed: "1"),
     };

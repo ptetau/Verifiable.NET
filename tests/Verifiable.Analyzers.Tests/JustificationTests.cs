@@ -39,9 +39,9 @@ public partial class JustificationTests
             var kinds = PremiseLedger.Rows.Where(r => r.Justification == justification).Select(r => r.Kind).ToList();
             var wrong = kinds.Where(k => row.Sort switch
             {
-                Sort.Removal => !Proofs.ContainsKey(k),
-                Sort.Backed => !Backed.ContainsKey(k),
-                Sort.Never => !NeverInABuild.ContainsKey(k),
+                RowSort.Removal => !Proofs.ContainsKey(k),
+                RowSort.Backed => !Backed.ContainsKey(k),
+                RowSort.Never => !NeverInABuild.ContainsKey(k),
                 _ => true,
             }).ToList();
             Assert.True(wrong.Count == 0, $"{justification}: the row of {string.Join(", ", wrong)} is of another sort than the justification needs.");
@@ -49,9 +49,9 @@ public partial class JustificationTests
         }
     }
 
-    public static TheoryData<string> ProofKinds => new(Proofs.Keys.Select(k => k.ToString()).Order(StringComparer.Ordinal));
+    public static TheoryData<string> ProofKinds => [.. Proofs.Keys.Select(k => k.ToString()).Order(StringComparer.Ordinal)];
 
-    public static TheoryData<string> BackedKinds => new(Backed.Keys.Select(k => k.ToString()).Order(StringComparer.Ordinal));
+    public static TheoryData<string> BackedKinds => [.. Backed.Keys.Select(k => k.ToString()).Order(StringComparer.Ordinal)];
 
     [Theory]
     [MemberData(nameof(ProofKinds))]
@@ -95,9 +95,9 @@ public partial class JustificationTests
         }
     }
 
-    public static TheoryData<string> Sources => new(ValueSources.Keys.Order(StringComparer.Ordinal));
+    public static TheoryData<string> Sources => [.. ValueSources.Keys.Order(StringComparer.Ordinal)];
 
-    public static TheoryData<string> GapNames => new(Gaps.Keys.Order(StringComparer.Ordinal));
+    public static TheoryData<string> GapNames => [.. Gaps.Keys.Order(StringComparer.Ordinal)];
 
     [Theory]
     [MemberData(nameof(Sources))]
@@ -168,7 +168,7 @@ public partial class JustificationTests
 
     private static async Task AssertProved(string source)
     {
-        var errors = await Errors(source);
+        var errors = await Errors(source).ConfigureAwait(false);
         Assert.True(errors.Count == 0, $"Not proved:\n{Show(errors)}\n{source}");
     }
 
@@ -176,7 +176,7 @@ public partial class JustificationTests
     private static async Task AssertRefused(Proof364 row)
     {
         var source = Program(row.Declarations.Replace("{P}", row.Removed, StringComparison.Ordinal));
-        var errors = await Errors(source);
+        var errors = await Errors(source).ConfigureAwait(false);
         (string Id, string Reason)[] pinned = row.Also is { } also ? [(row.Id, row.Reason), also] : [(row.Id, row.Reason)];
         Assert.True(
             errors.TrueForAll(d => pinned.Any(p => Is(d, p.Id, p.Reason))) && pinned.All(p => errors.Exists(d => Is(d, p.Id, p.Reason))),
@@ -226,7 +226,7 @@ public partial class JustificationTests
         var rows = actual.ToList();
         var missing = expected.Except(rows, StringComparer.Ordinal).ToList();
         var stale = rows.Except(expected, StringComparer.Ordinal).ToList();
-        Assert.True(missing.Count == 0 && stale.Count == 0 && rows.Count == rows.Distinct(StringComparer.Ordinal).Count(),
+        Assert.True(missing.Count == 0 && stale.Count == 0 && new HashSet<string>(rows, StringComparer.Ordinal).Count == rows.Count,
             $"No row: {string.Join(", ", missing)}. Names nothing: {string.Join(", ", stale)}.");
     }
 
