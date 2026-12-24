@@ -45,6 +45,11 @@ public partial class JustificationTests
     [InlineData("public record B { public required Square S { get; init; } public B() { } } public sealed record H : B { [SetsRequiredMembers] public H() { } } ",
         Read + "=> Read(new H());", "VER101")]
     [InlineData("public sealed record H { public Square S { get; init => _ = value; } public H() { S = new Square(1); } } ", Read + "=> Read(new H());", "VER101")]
+    // A type argument stored through a nested type, which names it only as its containing type's.
+    [InlineData("public sealed record H<T> { private sealed record Node(T V); private readonly Node _n; public H(T v) { _n = new Node(v); } public T Get() => _n.V; } ",
+        "public static int Read(H<Square> h) => h.Get().Size; [Unverifiable] public static object Shell() => Read(new H<Square?>(null)!);", "VER008")]
+    [InlineData("public sealed record H<T> { public sealed record Node(T V); public H(Node n) { N = n; } public Node N { get; } public T Get() => N.V; } ",
+        "public static int Read(H<Square> h) => h.Get().Size; [Unverifiable] public static object Shell() => Read(new H<Square?>(new H<Square?>.Node(null))!);", "VER008")]
     public async Task AFalseProofOfTheIssue_IsRefused_AndItsProgramThrows(string types, string members, string id)
     {
         var source = "using System.Diagnostics.CodeAnalysis;\n" + Program("public sealed record Square(int Size); " + types + Class(members));

@@ -1,5 +1,6 @@
 using System.Linq;
 using Microsoft.CodeAnalysis;
+using Verifiable.Analyzers.Smt;
 
 namespace Verifiable.Analyzers;
 
@@ -47,7 +48,7 @@ internal static class NullableParts
         var parameter = definition.TypeParameters[index];
         for (var t = definition; t is not (null or { SpecialType: SpecialType.System_Object or SpecialType.System_ValueType }); t = t.BaseType)
         {
-            if (t.DeclaringSyntaxReferences.IsEmpty || t.GetMembers().Any(m => Mentions(StorageType(m), parameter)))
+            if (t.DeclaringSyntaxReferences.IsEmpty || t.GetMembers().Any(m => StorageType(m) is { } stored && CfgSsaLowerer.Mentions(stored, parameter)))
             {
                 return true;
             }
@@ -61,13 +62,6 @@ internal static class NullableParts
         IFieldSymbol { IsStatic: false } field => field.Type,
         IEventSymbol { IsStatic: false } raised => raised.Type,
         _ => null,
-    };
-
-    private static bool Mentions(ITypeSymbol? type, ITypeParameterSymbol parameter) => type switch
-    {
-        IArrayTypeSymbol array => Mentions(array.ElementType, parameter),
-        INamedTypeSymbol named => named.TypeArguments.Any(a => Mentions(a, parameter)),
-        _ => SymbolEqualityComparer.Default.Equals(type, parameter),
     };
 
     /// <summary>Whether a part of <paramref name="source"/> may be null where the same part of <paramref name="target"/> may not.</summary>
@@ -112,7 +106,7 @@ internal static class NullableParts
         return source.AllInterfaces.FirstOrDefault(Matches);
     }
 
-    private static bool ArgumentsAllowMore(INamedTypeSymbol source, INamedTypeSymbol target, int depth)
+    private static bool ArgumentsAllowMore(INamedTypeSymbol source, INamedTypeSymbol target, int depth, bool around = false)
     {
         if (target.IsTupleType)
         {
@@ -123,14 +117,14 @@ internal static class NullableParts
         for (var i = 0; i < target.TypeArguments.Length; i++)
         {
             // A contravariant argument is what the value takes in, not what is read out of it.
-            if (target.OriginalDefinition.TypeParameters[i].Variance != VarianceKind.In && Stores(target, i) &&
+            if (target.OriginalDefinition.TypeParameters[i].Variance != VarianceKind.In && (around || Stores(target, i)) &&
                 PartAllowsMore(source.TypeArguments[i], target.TypeArguments[i], depth))
             {
                 return true;
             }
         }
 
-        return target.ContainingType is { } outer && source.ContainingType is { } from && ArgumentsAllowMore(from, outer, depth);
+        return target.ContainingType is { } outer && source.ContainingType is { } from && ArgumentsAllowMore(from, outer, depth, around: true);
     }
 
     private static bool PartAllowsMore(ITypeSymbol source, ITypeSymbol target, int depth) =>

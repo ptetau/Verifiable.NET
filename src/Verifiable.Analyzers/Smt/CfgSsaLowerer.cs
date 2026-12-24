@@ -3373,7 +3373,7 @@ internal sealed partial class CfgSsaLowerer
     }
 
     /// <summary>True when <paramref name="type"/> mentions <paramref name="parameter"/> anywhere.</summary>
-    private static bool Mentions(ITypeSymbol type, ITypeParameterSymbol parameter) => type switch
+    internal static bool Mentions(ITypeSymbol type, ITypeParameterSymbol parameter) => type switch
     {
         ITypeParameterSymbol tp => SymbolEqualityComparer.Default.Equals(tp, parameter),
         IArrayTypeSymbol array => Mentions(array.ElementType, parameter),
