@@ -42,7 +42,6 @@ public sealed class TrustClassifierTests
         "Verifiable.Analyzers/TrustClass.cs",
         "Verifiable.Analyzers/TrustClassifier.cs",
         "Verifiable.Analyzers/TrustContext.cs",
-        "Verifiable.Analyzers/CallTrustContext.cs",
         "Verifiable.Analyzers/DotNetIdentity.cs",
     ];
 
@@ -63,6 +62,10 @@ public sealed class TrustClassifierTests
         ("Verifiable.Analyzers/CageEntryContract.cs", "IsFrameworkType", 3),
         ("Verifiable.Analyzers/CageEntryContract.cs", "IsGeneratedConstrainedMember", 1),
         ("Verifiable.Analyzers/CageEntryContract.cs", "IsProved", 3),
+        ("Verifiable.Analyzers/CallTrustContext.cs", "BclTrust.IsTrusted", 1),
+        ("Verifiable.Analyzers/CallTrustContext.cs", "IsFrameworkMember", 1),
+        ("Verifiable.Analyzers/CallTrustContext.cs", "IsGeneratedConstrainedMember", 1),
+        ("Verifiable.Analyzers/CallTrustContext.cs", "IsUnprovedTemplateMember", 1),
         ("Verifiable.Analyzers/CertainValues.cs", "IsFrameworkMember", 2),
         ("Verifiable.Analyzers/CertainValues.cs", "IsGeneratedConstrainedMember", 1),
         ("Verifiable.Analyzers/CheckedCodeRules.cs", "IsFramework", 4),

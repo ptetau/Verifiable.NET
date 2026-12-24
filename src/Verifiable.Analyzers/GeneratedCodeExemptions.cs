@@ -308,10 +308,10 @@ internal static class GeneratedCodeExemptions
         Verifiable.Analyzers.Bcl.BclManifest.Find(toString) is { ArgumentGate: null, Throws.Length: 0 } entry &&
         entry.Use != Verifiable.Analyzers.Bcl.BclUse.Spec;
 
-    /// <summary>Whether <paramref name="method"/>'s body is assumed rather than proved: a <c>[PureAxiom]</c> (by name, as the gatekeeper skips it) or <see langword="extern"/>.</summary>
+    /// <summary>Whether <paramref name="method"/>'s body is assumed rather than proved: a <c>[PureAxiom]</c> (of <c>Verifiable.Contracts</c>, as the gatekeeper skips it) or <see langword="extern"/>.</summary>
     private static bool IsAssumed(IMethodSymbol method) =>
         method.IsExtern ||
-        method.GetAttributes().Any(a => string.Equals(a.AttributeClass?.ToDisplayString(), "Verifiable.Contracts.PureAxiomAttribute", StringComparison.Ordinal));
+        method.GetAttributes().Any(a => string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(a.AttributeClass), "Verifiable.Contracts.PureAxiomAttribute", StringComparison.Ordinal));
 
     /// <summary>
     /// Whether the template is built for <paramref name="underlying"/> (#343): a .NET number, <see langword="char"/>,

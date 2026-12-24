@@ -83,8 +83,11 @@ internal static class CheckedCodeRules
     /// 16: #428 and #426 (a static or auto-property of proved code that nothing sets is an error, and what is read out of a
     /// <c>Result</c>'s <c>Error</c> is proved where it is handed on; format 15 and earlier builds recorded code that read
     /// such a member, or handed such an error on unchecked, as checked).
+    /// 18: #363 (the classifier believes a trust attribute only from <c>Verifiable.Contracts</c>; format 16 and earlier builds
+    /// accepted a module initializer or a finalizer, or left a member unset, on the word of a look-alike). 17 is left to
+    /// another change in flight.
     /// </summary>
-    internal const string CheckedBuildFormat = "16";
+    internal const string CheckedBuildFormat = "18";
 
     /// <summary>
     /// The prefix of the value of the <see cref="CheckedBuildKind"/> entry <c>VerifiedBuildGenerator</c> writes when it

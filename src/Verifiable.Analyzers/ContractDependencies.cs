@@ -333,8 +333,8 @@ internal static class ContractDependencies
                 // Generated only: not followed, but a generated value-table lookup reads the rows on its type.
                 if (symbol.ContainingType is { } ct)
                 {
-                    var rows = ct.GetAttributes().Where(a => IsHandWritten(a) && a.AttributeClass?.OriginalDefinition.ToDisplayString() is { } n &&
-                        n.StartsWith(ValueTableAttr, StringComparison.Ordinal)).Select(FormatAttribute).ToList();
+                    var rows = ct.GetAttributes().Where(a => IsHandWritten(a) &&
+                        Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(a.AttributeClass).StartsWith(ValueTableAttr, StringComparison.Ordinal)).Select(FormatAttribute).ToList();
                     if (rows.Count > 0)
                     {
                         yield return "generated:" + id + "\n" + string.Join("\n", rows);
@@ -560,7 +560,7 @@ internal static class ContractDependencies
         a.ApplicationSyntaxReference?.SyntaxTree is not { } tree || !VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(tree);
 
     private static bool IsScopeAttribute(AttributeData a) =>
-        a.AttributeClass?.ToDisplayString() is { } n && ScopeAttributes.Contains(n);
+        ScopeAttributes.Contains(Verifiable.Shared.CheckedCodeRules.ContractsName(a.AttributeClass));
 
     private static string FormatAttribute(AttributeData a)
     {
