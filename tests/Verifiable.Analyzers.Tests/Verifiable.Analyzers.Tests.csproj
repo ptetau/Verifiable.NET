@@ -57,6 +57,14 @@
     <Copy SourceFiles="@(BootstrapAnalyzer)" DestinationFolder="$(OutputPath)bootstrap" SkipUnchangedFiles="true" />
   </Target>
 
+  <!-- ConstructionRouteTests runs the SDK's System.Text.Json source generator, loaded from the output folder (#366). -->
+  <Target Name="CopyJsonGenerator" AfterTargets="Build">
+    <ItemGroup>
+      <_SdkJsonGenerator Include="@(Analyzer)" Condition="'%(Analyzer.Filename)' == 'System.Text.Json.SourceGeneration'" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_SdkJsonGenerator)" DestinationFolder="$(OutputPath)" SkipUnchangedFiles="true" Condition="'@(_SdkJsonGenerator)' != ''" />
+  </Target>
+
   <Target Name="CopyRegexGenerator" AfterTargets="Build">
     <ItemGroup>
       <_SdkRegexGenerator Include="@(Analyzer)" Condition="'%(Analyzer.Filename)' == 'System.Text.RegularExpressions.Generator'" />

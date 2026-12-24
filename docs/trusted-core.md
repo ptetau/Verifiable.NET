@@ -135,6 +135,15 @@ The core is small on purpose. These parts are outside it and are trusted:
   - When several settings apply to one ID, a weakening one can be reported even if another overrides it. The exception: an ID-specific setting is known to win over a category or all-analyzer setting, and a category setting Roslyn can read wins over an all-analyzer setting (one it cannot read, such as `= bogus`, does not, as in Roslyn). Category and all-analyzer settings are judged file by file (#146).
 - **The disk cache** (`SignedAnswerCache`) signs each entry with a per-user key (in `<LocalApplicationData>/Verifiable/smt-cache-v2` or `VERIFIABLE_CACHE_DIR` / `<VerifiableCacheDir>`), binding it to its query. The folder is built owner-only before the key is written, and an existing folder or key that group or others could access, that another user owns (`geteuid` against `st_uid`; an unknown owner counts as not ours), or that is a link, is never trusted. On Windows the folder is created with a protected ACL (nothing inherited) that grants full control only to you, SYSTEM and Administrators, and the key inherits it; an existing folder or key is trusted only if it is owned by one of those three, no ACL entry lets anyone else in, and it is not a reparse point. Anything else is moved aside and rebuilt. If the runtime lacks the Windows ACL API (for example .NET Framework), no disk cache is used. The ACL decision (`WindowsAcl`) is pure and tested on every OS. For CI pipelines restoring caches across ephemeral runner VMs (#204), setting `VERIFIABLE_CACHE_KEY` (at least 16 characters) derives the HMAC key from that explicit secret and keys the solver by `Z3ContentIdentity` (SHA-256 of the Z3 binary and any `libz3` libraries), still passing every entry through `ProofKernel.AcceptCachedAnswer`. The cache is as safe as your user account (or CI secret): code running with access to the key can still forge entries.
 
+## Ways to make a ruled value that are not checked
+
+A ruled type has an `[Invariant]`, or is a constrained struct (`[TypeAlias]`). `ConstructionRouteTests` lists the ways C# and .NET make or change a value of such a type, and runs each one to show what stops it (#366). The ways below are limits: the tests do not run them, and nothing is claimed about them.
+
+| Route | Kinds of ruled type | What it means |
+|---|---|---|
+| `RawMemory` | Class, Struct, Alias | `Unsafe`, `MemoryMarshal`, `UnsafeAccessor`, overlapping fields (`FieldOffset`) and two threads writing a large struct at once change memory directly, so a value can hold anything. |
+| `OtherSerializer` | Class, Struct, Alias | MessagePack, Entity Framework and other libraries that fill a value without running its constructor can hold anything. |
+
 ## Known gaps found while drawing this line
 
 None are open. The last two were closed in #205:
