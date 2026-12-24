@@ -184,7 +184,14 @@ internal static class ExecutedCalls
     private static bool IsChecked(IOperation op) => CompilationOf(op) is { } compilation && IsCheckedContext(op.Syntax, compilation);
 
     /// <summary>Whether code at <paramref name="syntax"/> is in a checked context: the nearest <see langword="checked"/> or <see langword="unchecked"/> around it, else the build's option.</summary>
-    public static bool IsCheckedContext(SyntaxNode syntax, Compilation compilation)
+    public static bool IsCheckedContext(SyntaxNode syntax, Compilation compilation) =>
+        WrittenCheckedContext(syntax) ?? compilation.Options.CheckOverflow;
+
+    /// <summary>
+    /// What the nearest <see langword="checked"/> or <see langword="unchecked"/> around <paramref name="syntax"/> says, or
+    /// <see langword="null"/> when none is written. It applies inside a lambda or local function too, so the walk goes to the root.
+    /// </summary>
+    public static bool? WrittenCheckedContext(SyntaxNode syntax)
     {
         for (var node = syntax; node is not null; node = node.Parent)
         {
@@ -196,13 +203,9 @@ internal static class ExecutedCalls
             {
                 return cs.IsKind(SyntaxKind.CheckedStatement);
             }
-            if (node is AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax or BaseMethodDeclarationSyntax)
-            {
-                break;
-            }
         }
 
-        return compilation.Options.CheckOverflow;
+        return null;
     }
 
     /// <summary>

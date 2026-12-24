@@ -83,7 +83,7 @@ internal sealed partial class CfgSsaLowerer
         if (init is ISimpleAssignmentOperation sa && sa.Target is IMemberReferenceOperation mr)
         {
             var val = LowerExpression(sa.Value, gamma, env, emitObligations, inlineDepth);
-            RefuseAccessorPrecondition(mr, val, gamma);
+            RefuseAccessorPrecondition(mr, SetterArguments(mr, val, gamma, env, emitObligations, inlineDepth), gamma);
             // Keyed by slot below: a member that is not a stored field, or whose accessor is hand-written, would
             // have its write dropped or taken for a plain store (#131), as object initializers already refuse. The
             // slot is the bound member's, never one found by its name (#249).
@@ -290,7 +290,7 @@ internal sealed partial class CfgSsaLowerer
                 if (init is ISimpleAssignmentOperation sa && sa.Target is IMemberReferenceOperation mr)
                 {
                     var v = LowerExpression(sa.Value, gamma, env, emitObligations, inlineDepth);
-                    RefuseAccessorPrecondition(mr, v, gamma);
+                    RefuseAccessorPrecondition(mr, SetterArguments(mr, v, gamma, env, emitObligations, inlineDepth), gamma);
                     // The slot of the member the compiler bound (IsSupportedProjection checked that it is a plain store).
                     var slot = InitializerProjection.AssignedSlot(comp, targetType, mr.Member, out _) ??
                         throw new ContractLoweringException(StructuralModel.NotStoredFieldAssignmentReason(mr.Member, comp, targetType) ??

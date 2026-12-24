@@ -176,11 +176,11 @@ public partial class UserCodeChannelTests
     /// The errors of the gatekeeper and the prover. VER104 is left out, and so is the string-size obligation that any
     /// <c>+</c> over an unknown string carries. A program that does not compile fails the test.
     /// </summary>
-    private static async Task<List<Diagnostic>> Errors(string source)
+    private static async Task<List<Diagnostic>> Errors(string source, params MetadataReference[] libraries)
     {
         var diags = source.Contains("unsafe {", StringComparison.Ordinal)
             ? await UnsafeDiagnostics(source).ConfigureAwait(false)
-            : await AnalyzerTestHarness.AnalyzeWithReferencesAsync(source, [], buildProperties: null, extraGenerators: null,
+            : await AnalyzerTestHarness.AnalyzeWithReferencesAsync(source, libraries, buildProperties: null, extraGenerators: null,
                 new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer()).ConfigureAwait(false);
         var errors = diags.Where(d => string.Equals(d.Id, "AD0001", StringComparison.Ordinal) || d.Severity == DiagnosticSeverity.Error && !string.Equals(d.Id, "VER104", StringComparison.Ordinal)).ToList();
         Assert.DoesNotContain(errors, d => UnreadableResults.Contains(d.Id) || d.Id.StartsWith("CS", StringComparison.Ordinal));
@@ -194,15 +194,25 @@ public partial class UserCodeChannelTests
             .WithAnalyzers(ImmutableArray.Create<DiagnosticAnalyzer>(new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer()))
             .GetAllDiagnosticsAsync();
 
+    private static async Task<List<Diagnostic>> CheckedProjectErrors(string source, params MetadataReference[] libraries)
+    {
+        var diags = await AnalyzerTestHarness.LibraryCompilation(source, "Checked330", buildProperties: null, generators: [], libraries,
+                options => options.WithOverflowChecks(true))
+            .WithAnalyzers(ImmutableArray.Create<DiagnosticAnalyzer>(new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer()))
+            .GetAllDiagnosticsAsync().ConfigureAwait(false);
+        return diags.Where(d => string.Equals(d.Id, "AD0001", StringComparison.Ordinal) || d.Severity == DiagnosticSeverity.Error && !string.Equals(d.Id, "VER104", StringComparison.Ordinal)).ToList();
+    }
+
     private static bool Names(Diagnostic d, string text) => Message(d).Contains(text, StringComparison.Ordinal);
 
     private static string Message(Diagnostic d) => d.GetMessage(CultureInfo.InvariantCulture);
 
     private static string Show(List<Diagnostic> errors) => string.Join('\n', errors.Select(d => $"{d.Id}: {Message(d)}"));
 
-    private static void Run(string source, Action<Assembly> witness)
+    private static void Run(string source, Action<Assembly> witness, bool checkOverflow = false)
     {
-        var library = AnalyzerTestHarness.LibraryCompilation(source, "Witness330", buildProperties: null, generators: [], extraReferences: null);
+        var library = AnalyzerTestHarness.LibraryCompilation(source, "Witness330", buildProperties: null, generators: [], extraReferences: null,
+            options => options.WithOverflowChecks(checkOverflow));
         using var pe = new MemoryStream();
         var emitted = library.Emit(pe);
         Assert.True(emitted.Success, string.Join('\n', emitted.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)));

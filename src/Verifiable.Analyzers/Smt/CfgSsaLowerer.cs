@@ -3798,18 +3798,32 @@ internal sealed partial class CfgSsaLowerer
         return new SmtTypedTerm(recv.Term, _translator.PartsAsKnown(recv.Type, type));
     }
 
+    /// <summary>The arguments of the accessor that assigning <paramref name="value"/> to <paramref name="target"/> runs: an indexer's, then the value.</summary>
+    private List<SmtTypedTerm> SetterArguments(IMemberReferenceOperation target, SmtTypedTerm value, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
+    {
+        var args = target is IPropertyReferenceOperation reference
+            ? reference.Arguments.OrderBy(a => a.Parameter?.Ordinal).Select(a =>
+            {
+                var index = LowerExpression(a.Value, gamma, env, emitObligations, inlineDepth);
+                return _translator.ConvertTo(index, a.Parameter?.Type ?? index.Type);
+            }).ToList()
+            : [];
+        args.Add(value);
+        return args;
+    }
+
     /// <summary>
     /// An object or <c>with</c> initializer runs the property's <c>init</c>/<c>set</c> accessor, whose precondition is
     /// not checked at the assignment (#104 found this while making accessor preconditions fail closed across assemblies),
     /// so such an assignment is refused rather than proved without it.
     /// </summary>
-    private void RefuseAccessorPrecondition(IMemberReferenceOperation target, SmtTypedTerm value, string gamma)
+    private void RefuseAccessorPrecondition(IMemberReferenceOperation target, IReadOnlyList<SmtTypedTerm> setterArgs, string gamma)
     {
         // A set or init accessor of another assembly runs its code there (#250).
         if (target.Member is IPropertySymbol { SetMethod: { } anySetter })
         {
-            // The assigned value is what the accessor's Spec.Decreases reads (an indexer's arguments are not passed: it is not stored here).
-            EnterUserCode(anySetter, new(Omits.CallBlock, Args: anySetter.Parameters.Length == 1 ? [value] : [], Gamma: gamma, Location: target.Syntax.GetLocation()));
+            // The accessor's Spec.Decreases reads its parameters: an indexer's arguments and the assigned value.
+            EnterUserCode(anySetter, new(Omits.CallBlock, Args: setterArgs, Gamma: gamma, Location: target.Syntax.GetLocation()));
         }
 
         if (target.Member is IPropertySymbol { SetMethod: { } setter } prop && AccessorHasSpecRequires(_compilation, setter))
@@ -4393,7 +4407,7 @@ internal sealed partial class CfgSsaLowerer
             case IMemberReferenceOperation { Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } thisMember
                 when BuildsThis:
             {
-                RefuseAccessorPrecondition(thisMember, value, gamma);
+                RefuseAccessorPrecondition(thisMember, SetterArguments(thisMember, value, gamma, env, emitObligations: false, inlineDepth: 0), gamma);
                 var self = env.ThisOverride ?? _entryThis;
                 // The slot of the member the compiler bound, never one named like it (#249): for a virtual property, the
                 // slot of the setter that runs, which for `base.X = v` is the base type's, not the override's (#251 review).
@@ -4431,7 +4445,7 @@ internal sealed partial class CfgSsaLowerer
                 }
                 break;
             case IMemberReferenceOperation mr when mr.Instance is not null:
-                RefuseAccessorPrecondition(mr, value, gamma);
+                RefuseAccessorPrecondition(mr, SetterArguments(mr, value, gamma, env, emitObligations: false, inlineDepth: 0), gamma);
                 var recv = GetReceiverTerm(mr.Instance, env);
                 if (recv is not null && _types.TryGetComposite(recv.Type, out var comp) && comp!.Fields.Count > 0)
                 {
@@ -5516,20 +5530,9 @@ internal sealed partial class CfgSsaLowerer
     private bool MustNotOverflow(SyntaxNode syntax, bool isCheckedContext)
     {
         if (isCheckedContext) return true;
-        foreach (var ancestor in syntax.AncestorsAndSelf())
-        {
-            switch (ancestor)
-            {
-                case CheckedExpressionSyntax e:
-                    return e.IsKind(SyntaxKind.CheckedExpression);
-                case CheckedStatementSyntax st:
-                    return st.IsKind(SyntaxKind.CheckedStatement);
-                case MemberDeclarationSyntax or LocalFunctionStatementSyntax or AnonymousFunctionExpressionSyntax:
-                    return OwnerRequiresNoOverflow(ancestor);
-            }
-        }
-
-        return _requireNoOverflow;
+        if (ExecutedCalls.WrittenCheckedContext(syntax) is { } written) return written;
+        var owner = syntax.AncestorsAndSelf().FirstOrDefault(a => a is MemberDeclarationSyntax or LocalFunctionStatementSyntax or AnonymousFunctionExpressionSyntax);
+        return owner is null ? _requireNoOverflow : OwnerRequiresNoOverflow(owner);
     }
 
     private readonly Dictionary<SyntaxNode, bool> _ownerModes = new();
