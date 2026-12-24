@@ -1949,6 +1949,9 @@ internal sealed partial class CfgSsaLowerer
         bool emitObligations = true,
         int inlineDepth = 0)
     {
+        // An operand of the assignment target being lowered: it was evaluated, and checked, once (#330).
+        if (_heldOperands.TryGetValue(op, out var heldTerm))
+            return heldTerm;
         var outerSite = _site;
         _site = op.Syntax;
         var result = LowerTrackedExpression(op, gamma, env, emitObligations, inlineDepth);
@@ -1982,41 +1985,46 @@ internal sealed partial class CfgSsaLowerer
             AssumeIntegralRange(result, op.Syntax.GetLocation(), gamma);
         }
 
-        if (emitObligations &&
-            _nonNullTargetSpan is { } targetSpan &&
-            !op.IsImplicit &&
-            op.Syntax.Span == targetSpan)
-        {
-            if (result.Type.SpecialType == SpecialType.System_String)
-            {
-                AddObligation(
-                    "NonNullCheck",
-                    $"{op.Syntax} != null",
-                    op.Syntax.GetLocation(),
-                    gamma,
-                    $"(not (= {result.Term} str-null))");
-            }
-            else if (_types.TryGetNullableInfo(result.Type, out _, out var optId, out _))
-            {
-                AddObligation(
-                    "NonNullCheck",
-                    $"{op.Syntax} != null",
-                    op.Syntax.GetLocation(),
-                    gamma,
-                    $"(not (= {result.Term} opt-none-{optId}))");
-            }
-            else if (_types.TryGetNullTerm(result.Type, out var nullTerm))
-            {
-                AddObligation(
-                    "NonNullCheck",
-                    $"{op.Syntax} != null",
-                    op.Syntax.GetLocation(),
-                    gamma,
-                    $"(not (= {result.Term} {nullTerm}))");
-            }
-        }
+        CheckNonNullTargetSpan(op, result, gamma, emitObligations);
 
         return result;
+    }
+
+    /// <summary>The goal that the expression a caller asked about, by its span, is not null.</summary>
+    private void CheckNonNullTargetSpan(IOperation op, SmtTypedTerm result, string gamma, bool emitObligations)
+    {
+        if (!emitObligations || _nonNullTargetSpan is not { } targetSpan || op.IsImplicit || op.Syntax.Span != targetSpan)
+        {
+            return;
+        }
+
+        if (result.Type.SpecialType == SpecialType.System_String)
+        {
+            AddObligation(
+                "NonNullCheck",
+                $"{op.Syntax} != null",
+                op.Syntax.GetLocation(),
+                gamma,
+                $"(not (= {result.Term} str-null))");
+        }
+        else if (_types.TryGetNullableInfo(result.Type, out _, out var optId, out _))
+        {
+            AddObligation(
+                "NonNullCheck",
+                $"{op.Syntax} != null",
+                op.Syntax.GetLocation(),
+                gamma,
+                $"(not (= {result.Term} opt-none-{optId}))");
+        }
+        else if (_types.TryGetNullTerm(result.Type, out var nullTerm))
+        {
+            AddObligation(
+                "NonNullCheck",
+                $"{op.Syntax} != null",
+                op.Syntax.GetLocation(),
+                gamma,
+                $"(not (= {result.Term} {nullTerm}))");
+        }
     }
 
     private SmtTypedTerm LowerExpressionCore(
@@ -2071,13 +2079,19 @@ internal sealed partial class CfgSsaLowerer
                 return ZeroValue(def.Type!, $"'{def.Syntax}'");
 
             case ISimpleAssignmentOperation sa:
+                var saHeld = new List<IOperation>();
+                HoldTargetOperands(sa.Target, saHeld, gamma, env, emitObligations, inlineDepth);
                 var saRhs = LowerExpression(sa.Value, gamma, env, emitObligations, inlineDepth);
                 AssignTarget(sa.Target, saRhs, env, gamma: gamma);
+                ReleaseOperands(saHeld);
                 return saRhs;
 
             case IDeconstructionAssignmentOperation da:
+                var daHeld = new List<IOperation>();
+                HoldTargetOperands(da.Target, daHeld, gamma, env, emitObligations, inlineDepth);
                 var daRhs = LowerExpression(da.Value, gamma, env, emitObligations, inlineDepth);
                 AssignDeconstruction(da.Target, daRhs, env, DeconstructionInfoOf(da), da.Value, new DeconstructionSite(da.Syntax, gamma, emitObligations, inlineDepth));
+                ReleaseOperands(daHeld);
                 return daRhs;
 
             case ICompoundAssignmentOperation ca:
@@ -3016,12 +3030,15 @@ internal sealed partial class CfgSsaLowerer
     {
         RefuseCompoundConversion(ca, ca.InConversion);
         RefuseCompoundConversion(ca, ca.OutConversion);
+        var held = new List<IOperation>();
+        HoldTargetOperands(ca.Target, held, gamma, env, emitObligations, inlineDepth);
         var curTarget = LowerConcatenatedOperand(ca, ca.Target, gamma, env, emitObligations, inlineDepth);
         var rhsVal = LowerConcatenatedOperand(ca, ca.Value, gamma, env, emitObligations, inlineDepth);
         var combined = TryLowerOperatorOverload(ca.OperatorMethod, new[] { curTarget, rhsVal }, ca, gamma, emitObligations, inlineDepth)
             ?? LowerBuiltInCompound(ca, curTarget, rhsVal, gamma, emitObligations);
         var combinedSsa = BindSsaValue("assign", combined);
         AssignTarget(ca.Target, combinedSsa, env, gamma: gamma);
+        ReleaseOperands(held);
         return combinedSsa;
     }
 
@@ -3094,6 +3111,8 @@ internal sealed partial class CfgSsaLowerer
         int inlineDepth)
     {
         RefuseConvertingIncrement(inc);
+        var held = new List<IOperation>();
+        HoldTargetOperands(inc.Target, held, gamma, env, emitObligations, inlineDepth);
         var prev = LowerExpression(inc.Target, gamma, env, emitObligations, inlineDepth);
         var next = TryLowerOperatorOverload(inc.OperatorMethod, new[] { prev }, inc, gamma, emitObligations, inlineDepth);
         if (next is null)
@@ -3104,6 +3123,7 @@ internal sealed partial class CfgSsaLowerer
         }
         var nextSsa = BindSsaValue("inc", next);
         AssignTarget(inc.Target, nextSsa, env, gamma: gamma);
+        ReleaseOperands(held);
         return inc.IsPostfix ? prev : nextSsa;
     }
 
@@ -3801,12 +3821,13 @@ internal sealed partial class CfgSsaLowerer
     /// <summary>The arguments of the accessor that assigning <paramref name="value"/> to <paramref name="target"/> runs: an indexer's, then the value.</summary>
     private List<SmtTypedTerm> SetterArguments(IMemberReferenceOperation target, SmtTypedTerm value, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
     {
+        // Lowered as written, then put in parameter order.
         var args = target is IPropertyReferenceOperation reference
-            ? reference.Arguments.OrderBy(a => a.Parameter?.Ordinal).Select(a =>
+            ? reference.Arguments.Select(a =>
             {
                 var index = LowerExpression(a.Value, gamma, env, emitObligations, inlineDepth);
-                return _translator.ConvertTo(index, a.Parameter?.Type ?? index.Type);
-            }).ToList()
+                return (a.Parameter?.Ordinal, Value: _translator.ConvertTo(index, a.Parameter?.Type ?? index.Type));
+            }).OrderBy(a => a.Ordinal).Select(a => a.Value).ToList()
             : [];
         args.Add(value);
         return args;
