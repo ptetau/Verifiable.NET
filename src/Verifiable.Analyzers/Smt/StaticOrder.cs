@@ -67,49 +67,6 @@ internal static class StaticOrder
         return walk.ReadInConstructor(unset.Except(steps.Select(s => s.Member)));
     }
 
-    /// <summary>What code that is not followed can call without knowing it (<see cref="Walk.ReadByCallback"/>).</summary>
-    private static List<object> Entries(Compilation compilation)
-    {
-        var entries = new List<object>();
-        foreach (var tree in compilation.SyntaxTrees)
-        {
-            var model = compilation.GetSemanticModel(tree);
-            foreach (var node in tree.GetRoot().DescendantNodes())
-            {
-                if (node is TypeDeclarationSyntax declaration && model.GetDeclaredSymbol(declaration) is INamedTypeSymbol type)
-                {
-                    entries.AddRange(ReachableMembers(type));
-                }
-                else if (node is AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)
-                {
-                    entries.Add(node);
-                }
-                else if (node is SimpleNameSyntax name && !IsInvoked(name) && model.GetSymbolInfo(name).Symbol is IMethodSymbol group)
-                {
-                    entries.Add(group);
-                }
-            }
-        }
-
-        return entries;
-    }
-
-    private static IEnumerable<IMethodSymbol> ReachableMembers(INamedTypeSymbol type)
-    {
-        var implemented = type.AllInterfaces.SelectMany(i => i.GetMembers())
-            .Select(type.FindImplementationForInterfaceMember).OfType<IMethodSymbol>();
-        var reached = type.GetMembers().OfType<IMethodSymbol>().Where(m =>
-            m.IsOverride || m is { IsImplicitlyDeclared: true, MethodKind: MethodKind.Ordinary or MethodKind.UserDefinedOperator } ||
-            m is { MethodKind: MethodKind.Constructor, Parameters.IsEmpty: true });
-        return reached.Concat(implemented);
-    }
-
-    private static bool IsInvoked(SimpleNameSyntax name)
-    {
-        SyntaxNode called = name.Parent is MemberAccessExpressionSyntax access && access.Name == name ? access : name;
-        return called.Parent is InvocationExpressionSyntax invocation && invocation.Expression == called;
-    }
-
     /// <summary>
     /// One search of what an initialization of <paramref name="root"/> runs. What was searched without a find stays
     /// searched while the unset statics only become fewer, so shared code is walked once.
@@ -126,6 +83,50 @@ internal static class StaticOrder
         private Walk? _callbacks;
         private Found? _calledBack;
         private bool _callbacksAreClean;
+
+        /// <summary>What code that is not followed can call without knowing it (<see cref="Walk.ReadByCallback"/>).</summary>
+        private static List<object> Entries(Compilation compilation)
+        {
+            var entries = new List<object>();
+            foreach (var tree in compilation.SyntaxTrees)
+            {
+                var model = compilation.GetSemanticModel(tree);
+                foreach (var node in tree.GetRoot().DescendantNodes())
+                {
+                    if (node is TypeDeclarationSyntax declaration && model.GetDeclaredSymbol(declaration) is INamedTypeSymbol type)
+                    {
+                        entries.AddRange(ReachableMembers(type));
+                    }
+                    else if (node is AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)
+                    {
+                        entries.Add(node);
+                    }
+                    else if (node is SimpleNameSyntax name && !IsInvoked(name) && model.GetSymbolInfo(name).Symbol is IMethodSymbol group)
+                    {
+                        entries.Add(group);
+                    }
+                }
+            }
+
+            return entries;
+        }
+
+        private static IEnumerable<IMethodSymbol> ReachableMembers(INamedTypeSymbol type)
+        {
+            var implemented = type.AllInterfaces.SelectMany(i => i.GetMembers())
+                .Select(type.FindImplementationForInterfaceMember).OfType<IMethodSymbol>();
+            var reached = type.GetMembers().OfType<IMethodSymbol>().Where(m =>
+                m is { IsOverride: true } or
+                { IsImplicitlyDeclared: true, MethodKind: MethodKind.Ordinary or MethodKind.UserDefinedOperator } or
+                { MethodKind: MethodKind.Constructor, Parameters.IsEmpty: true });
+            return reached.Concat(implemented);
+        }
+
+        private static bool IsInvoked(SimpleNameSyntax name)
+        {
+            SyntaxNode called = name.Parent is MemberAccessExpressionSyntax access && access.Name == name ? access : name;
+            return called.Parent is InvocationExpressionSyntax invocation && invocation.Expression == called;
+        }
 
         internal void Forget()
         {
@@ -246,26 +247,28 @@ internal static class StaticOrder
 
                 foreach (var op in operation.DescendantsAndSelf().Where(o => !ExecutedCalls.IsNamedOnly(o)))
                 {
-                    CallingOutFrom = op;
-                    if (Visit(op) is { } found)
+                    if (Step(op) is { } found)
                     {
                         return found;
-                    }
-
-                    if (_calledBack is { } back)
-                    {
-                        return back;
-                    }
-
-                    // In a callback, what cannot be listed is itself among the entries.
-                    if (!isCallback && _unlisted is { } member)
-                    {
-                        return Find($"{member.ContainingType.Name}.{member.Name}", op, Kind.Unfollowed);
                     }
                 }
             }
 
             return null;
+        }
+
+        private Found? Step(IOperation op)
+        {
+            CallingOutFrom = op;
+            if ((Visit(op) ?? _calledBack) is { } found)
+            {
+                return found;
+            }
+
+            // In a callback, what cannot be listed is itself among the entries.
+            return !isCallback && _unlisted is { } member
+                ? Find($"{member.ContainingType.Name}.{member.Name}", op, Kind.Unfollowed)
+                : null;
         }
 
         private IOperation? CallingOutFrom { get; set; }
@@ -392,7 +395,7 @@ internal static class StaticOrder
         }
 
         /// <summary>
-        /// Known to call nothing back: <c>object</c>'s constructor, which every constructor calls, and a call whose arguments
+        /// Known to call nothing back: the constructor of <see langword="object"/>, which every constructor calls, and a call whose arguments
         /// and receiver are all primitives, strings or enums.
         /// </summary>
         private static bool RunsNoCallback(IOperation call, IMethodSymbol method) =>
