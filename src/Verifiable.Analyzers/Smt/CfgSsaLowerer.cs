@@ -2079,20 +2079,20 @@ internal sealed partial class CfgSsaLowerer
                 return ZeroValue(def.Type!, $"'{def.Syntax}'");
 
             case ISimpleAssignmentOperation sa:
-                var saHeld = new List<IOperation>();
-                HoldTargetOperands(sa.Target, saHeld, gamma, env, emitObligations, inlineDepth);
+            {
+                using var held = HoldOperands(sa.Target, gamma, env, emitObligations, inlineDepth);
                 var saRhs = LowerExpression(sa.Value, gamma, env, emitObligations, inlineDepth);
                 AssignTarget(sa.Target, saRhs, env, gamma: gamma);
-                ReleaseOperands(saHeld);
                 return saRhs;
+            }
 
             case IDeconstructionAssignmentOperation da:
-                var daHeld = new List<IOperation>();
-                HoldTargetOperands(da.Target, daHeld, gamma, env, emitObligations, inlineDepth);
+            {
+                using var held = HoldOperands(da.Target, gamma, env, emitObligations, inlineDepth);
                 var daRhs = LowerExpression(da.Value, gamma, env, emitObligations, inlineDepth);
                 AssignDeconstruction(da.Target, daRhs, env, DeconstructionInfoOf(da), da.Value, new DeconstructionSite(da.Syntax, gamma, emitObligations, inlineDepth));
-                ReleaseOperands(daHeld);
                 return daRhs;
+            }
 
             case ICompoundAssignmentOperation ca:
                 return LowerCompoundAssignment(ca, gamma, env, emitObligations, inlineDepth);
@@ -3030,15 +3030,13 @@ internal sealed partial class CfgSsaLowerer
     {
         RefuseCompoundConversion(ca, ca.InConversion);
         RefuseCompoundConversion(ca, ca.OutConversion);
-        var held = new List<IOperation>();
-        HoldTargetOperands(ca.Target, held, gamma, env, emitObligations, inlineDepth);
+        using var held = HoldOperands(ca.Target, gamma, env, emitObligations, inlineDepth);
         var curTarget = LowerConcatenatedOperand(ca, ca.Target, gamma, env, emitObligations, inlineDepth);
         var rhsVal = LowerConcatenatedOperand(ca, ca.Value, gamma, env, emitObligations, inlineDepth);
         var combined = TryLowerOperatorOverload(ca.OperatorMethod, new[] { curTarget, rhsVal }, ca, gamma, emitObligations, inlineDepth)
             ?? LowerBuiltInCompound(ca, curTarget, rhsVal, gamma, emitObligations);
         var combinedSsa = BindSsaValue("assign", combined);
         AssignTarget(ca.Target, combinedSsa, env, gamma: gamma);
-        ReleaseOperands(held);
         return combinedSsa;
     }
 
@@ -3111,8 +3109,7 @@ internal sealed partial class CfgSsaLowerer
         int inlineDepth)
     {
         RefuseConvertingIncrement(inc);
-        var held = new List<IOperation>();
-        HoldTargetOperands(inc.Target, held, gamma, env, emitObligations, inlineDepth);
+        using var held = HoldOperands(inc.Target, gamma, env, emitObligations, inlineDepth);
         var prev = LowerExpression(inc.Target, gamma, env, emitObligations, inlineDepth);
         var next = TryLowerOperatorOverload(inc.OperatorMethod, new[] { prev }, inc, gamma, emitObligations, inlineDepth);
         if (next is null)
@@ -3123,7 +3120,6 @@ internal sealed partial class CfgSsaLowerer
         }
         var nextSsa = BindSsaValue("inc", next);
         AssignTarget(inc.Target, nextSsa, env, gamma: gamma);
-        ReleaseOperands(held);
         return inc.IsPostfix ? prev : nextSsa;
     }
 

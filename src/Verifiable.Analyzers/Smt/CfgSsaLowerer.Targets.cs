@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis;
@@ -15,7 +16,37 @@ internal sealed partial class CfgSsaLowerer
 {
     private readonly Dictionary<IOperation, SmtTypedTerm> _heldOperands = [];
 
-    /// <summary>Lowers the operands of <paramref name="target"/> in C#'s order, and adds each one it holds to <paramref name="held"/>.</summary>
+    /// <summary>
+    /// Lowers the operands of <paramref name="target"/> in C#'s order and holds their terms until the result is disposed.
+    /// Every assignment target and initializer member passes here.
+    /// </summary>
+    private HeldOperands HoldOperands(IOperation target, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
+    {
+        var held = new HeldOperands(_heldOperands);
+        try
+        {
+            HoldTargetOperands(target, held.Added, gamma, env, emitObligations, inlineDepth);
+            return held;
+        }
+        catch
+        {
+            held.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// An indexer's by-reference parameter is passed the variable, so C# reads it when the accessor runs, after the value.
+    /// A term held before the value would be the old one.
+    /// </summary>
+    private static void RefuseByReferenceIndexer(IOperation target)
+    {
+        if (target is IPropertyReferenceOperation { Property: var property } && property.Parameters.Any(p => p.RefKind != RefKind.None))
+        {
+            throw new ContractLoweringException(
+                $"'{target.Syntax}' assigns to an indexer with a by-reference parameter, which reads its argument after the value is evaluated; that is not modelled. Pass the parameter by value.");
+        }
+    }
     private void HoldTargetOperands(IOperation target, List<IOperation> held, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
     {
         switch (target)
@@ -32,6 +63,7 @@ internal sealed partial class CfgSsaLowerer
                 return;
         }
 
+        RefuseByReferenceIndexer(target);
         var (receiver, arguments) = OperandsOf(target);
         if (receiver is not null && !IsStorage(receiver))
         {
@@ -73,11 +105,17 @@ internal sealed partial class CfgSsaLowerer
         _ => false,
     };
 
-    private void ReleaseOperands(List<IOperation> held)
+    /// <summary>The operands one assignment holds; disposing it releases them, also when lowering throws.</summary>
+    private sealed class HeldOperands(Dictionary<IOperation, SmtTypedTerm> all) : IDisposable
     {
-        foreach (var operand in held)
+        public List<IOperation> Added { get; } = [];
+
+        public void Dispose()
         {
-            _heldOperands.Remove(operand);
+            foreach (var operand in Added)
+            {
+                all.Remove(operand);
+            }
         }
     }
 }
