@@ -15,7 +15,7 @@ public sealed partial class UserCodeFunnelTests
     private static readonly string[] FunnelOnly =
     [
         "RequireCheckedCode", "RefuseStaticDispatch", "CheckRecursiveCall", "EmitReceiverValidityObligations",
-        "BindCalleeParameters", "ShareLargeCallOperands", "RefuseUnmodelledImplementationCall",
+        "BindCalleeParameters", "ShareLargeCallOperands", "RefuseUnmodelledImplementationCall", "RefuseSynthesizedPreconditions",
     ];
 
     /// <summary>The call checks that a path outside the funnel still runs on its own, by the method that runs them.</summary>
@@ -32,12 +32,17 @@ public sealed partial class UserCodeFunnelTests
     private static readonly string[] Omissions =
     [
         "CfgSsaLowerer.Calls.cs LowerHelperCallCore CheckedCode|Recursion|ReceiverValidity x1", // a call in a contract
-        "CfgSsaLowerer.Construction.cs LowerObjectCreation CallBlock x1", // `new`
-        "CfgSsaLowerer.cs RefuseCompoundConversion CallBlock x1", // refused next
-        "CfgSsaLowerer.cs LowerPropertyReference CallBlock x1", // a getter
-        "CfgSsaLowerer.cs ResolveMemberAccess CallBlock x1", // the inlined getter
-        "CfgSsaLowerer.cs LowerIndexerRead CallBlock x1", // before the accessor is known to be proved
-        "CfgSsaLowerer.cs RefuseAccessorPrecondition CallBlock x1", // set and init
+        "CfgSsaLowerer.Construction.cs LowerObjectCreation CallBlock x1", // `new`: the operands are checked after they are lowered
+        "CfgSsaLowerer.Construction.cs LowerObjectCreation CallBlock|Recursion x1", // `new` in a contract does not run
+        "CfgSsaLowerer.Equality.cs EnterModelled CheckedCode|CallBlock|Recursion x1", // a record's compiler-written ==, Equals, clone
+        "CfgSsaLowerer.cs FillRecordParts CallBlock|Recursion x1", // a record's Deconstruct, modelled by its fields
+        "CfgSsaLowerer.cs LowerPositionalSubpatterns CallBlock|Recursion x1", // the same, in a positional pattern
+        "CfgSsaLowerer.cs RefuseCompoundConversion CallBlock|Recursion x1", // refused next
+        "CfgSsaLowerer.cs LowerPropertyReference CallBlock|Recursion x1", // a getter: the helper call has the rest, or the body is expanded
+        "CfgSsaLowerer.cs ResolveMemberAccess CallBlock|Recursion x1", // the inlined getter
+        "CfgSsaLowerer.cs EnterStoredRead CallBlock|Recursion x1", // a member read from the model, a property pattern included: each call in its body is checked here
+        "CfgSsaLowerer.cs LowerIndexerRead CallBlock|Recursion x1", // the helper call that follows has the rest
+        "CfgSsaLowerer.cs RefuseAccessorPrecondition CallBlock x1", // set and init: a precondition is refused next
     ];
 
     [Fact]
@@ -46,6 +51,11 @@ public sealed partial class UserCodeFunnelTests
         var strays = Calls(FunnelOnly).Where(c => !c.StartsWith(Path.GetFileName(Funnel) + " ", StringComparison.Ordinal));
         Assert.Empty(strays);
     }
+
+    /// <summary>A number cast to <c>Omits</c> would leave a part out with no name for this table to see.</summary>
+    [Fact]
+    public void No_part_is_omitted_by_number() =>
+        Assert.DoesNotContain(Sources(), s => OmitsCast.IsMatch(s.Code));
 
     [Fact]
     public void Call_checks_outside_the_funnel_are_the_listed_ones()
@@ -66,19 +76,28 @@ public sealed partial class UserCodeFunnelTests
         Assert.Equal(Omissions.Order(StringComparer.Ordinal), actual, StringComparer.Ordinal);
     }
 
+    /// <summary>Each use of one of <paramref name="names"/>: a call, <c>this.Name(..)</c>, or a method group.</summary>
     private static List<string> Calls(string[] names) => Tally(
         from source in Sources()
         from name in names
-        from Match call in Regex.Matches(source.Code, $@"(?<![\w.]){name}\s*\(", RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1))
-        where !IsDeclaration(source.Code, call.Index)
+        from Match call in Regex.Matches(source.Code, $@"(?:\bthis\s*\.\s*|(?<![\w.])){name}\b", RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1))
+        where !IsDeclaration(source.Code, call.Index + call.Length - name.Length)
         select $"{source.File} {EnclosingMethod(source.Code, call.Index)} {name}");
 
     private static List<string> Tally(IEnumerable<string> rows) =>
         rows.GroupBy(r => r, StringComparer.Ordinal).Select(g => $"{g.Key} x{g.Count()}").Order(StringComparer.Ordinal).ToList();
 
+    /// <summary>Every part of the class, whatever its file is called.</summary>
     private static IEnumerable<(string File, string Code)> Sources() =>
-        Directory.EnumerateFiles(Path.Combine(CodeScanner.SourceRoot(), "Verifiable.Analyzers", "Smt"), "CfgSsaLowerer*.cs")
-            .Select(path => (Path.GetFileName(path), CodeScanner.CodeOnly(File.ReadAllText(path))));
+        Directory.EnumerateFiles(Path.Combine(CodeScanner.SourceRoot(), "Verifiable.Analyzers"), "*.cs", SearchOption.AllDirectories)
+            .Select(path => (File: Path.GetFileName(path), Code: CodeScanner.CodeOnly(File.ReadAllText(path))))
+            .Where(s => LowererPart.IsMatch(s.Code));
+
+    [GeneratedRegex(@"\(\s*Omits\s*\)", RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex OmitsCast { get; }
+
+    [GeneratedRegex(@"\bpartial\s+class\s+CfgSsaLowerer\b", RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex LowererPart { get; }
 
     private static bool IsDeclaration(string code, int at) =>
         Declaration.Matches(code).Any(d => d.Groups["name"].Index == at);

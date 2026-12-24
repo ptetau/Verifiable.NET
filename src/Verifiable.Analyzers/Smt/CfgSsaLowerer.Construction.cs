@@ -29,6 +29,7 @@ internal sealed partial class CfgSsaLowerer
             throw new ContractLoweringException(copyReason);
         }
 
+        EnterModelled(withOp.CloneMethod);
         var baseVal = LowerExpression(withOp.Operand, gamma, env, emitObligations, inlineDepth);
         CheckReceiverNotNull(baseVal, withOp.Operand, withOp.Syntax, "'with'", gamma, emitObligations);
         if (!_types.TryGetComposite(withOp.Type!, out var comp))
@@ -81,7 +82,9 @@ internal sealed partial class CfgSsaLowerer
     {
         if (init is ISimpleAssignmentOperation sa && sa.Target is IMemberReferenceOperation mr)
         {
-            RefuseAccessorPrecondition(mr);
+            using var held = HoldOperands(mr, gamma, env, emitObligations, inlineDepth);
+            var val = LowerExpression(sa.Value, gamma, env, emitObligations, inlineDepth);
+            RefuseAccessorPrecondition(mr, SetterArguments(mr, val, gamma, env, emitObligations, inlineDepth), gamma);
             // Keyed by slot below: a member that is not a stored field, or whose accessor is hand-written, would
             // have its write dropped or taken for a plain store (#131), as object initializers already refuse. The
             // slot is the bound member's, never one found by its name (#249).
@@ -92,7 +95,6 @@ internal sealed partial class CfgSsaLowerer
             ThrowIfHandWrittenAccessor(mr.Member, comp, withOp.Type!);
             var slot = InitializerProjection.AssignedSlot(comp, withOp.Type!, mr.Member, out _) ??
                 throw new ContractLoweringException($"'with' assigning '{withOp.Type!.Name}.{mr.Member.Name}' is not modelled.");
-            var val = LowerExpression(sa.Value, gamma, env, emitObligations, inlineDepth);
             return (slot.AccessorName, _translator.ConvertTo(val, mr.Member is IPropertySymbol p ? p.Type : ((IFieldSymbol)mr.Member).Type));
         }
 
@@ -126,7 +128,9 @@ internal sealed partial class CfgSsaLowerer
 
         // A constructor of another assembly runs its code there (field initializers too): relied on only when that
         // assembly recorded it as checked (#250).
-        EnterUserCode(objCreate.Constructor, new(Omits.CallBlock));
+        // The call block: constructor expansion and CheckConstructorCall check the operands, once they are lowered.
+        var omits = emitObligations ? Omits.CallBlock : Omits.CallBlock | Omits.Recursion;
+        EnterUserCode(objCreate.Constructor, new(omits, Gamma: gamma, Location: objCreate.Syntax.GetLocation()));
 
         if (TryLowerStaticInitializationRegex(objCreate, out var regex))
         {
@@ -286,8 +290,9 @@ internal sealed partial class CfgSsaLowerer
             {
                 if (init is ISimpleAssignmentOperation sa && sa.Target is IMemberReferenceOperation mr)
                 {
-                    RefuseAccessorPrecondition(mr);
+                    using var held = HoldOperands(mr, gamma, env, emitObligations, inlineDepth);
                     var v = LowerExpression(sa.Value, gamma, env, emitObligations, inlineDepth);
+                    RefuseAccessorPrecondition(mr, SetterArguments(mr, v, gamma, env, emitObligations, inlineDepth), gamma);
                     // The slot of the member the compiler bound (IsSupportedProjection checked that it is a plain store).
                     var slot = InitializerProjection.AssignedSlot(comp, targetType, mr.Member, out _) ??
                         throw new ContractLoweringException(StructuralModel.NotStoredFieldAssignmentReason(mr.Member, comp, targetType) ??

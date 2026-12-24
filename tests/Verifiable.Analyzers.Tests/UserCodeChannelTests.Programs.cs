@@ -7,7 +7,7 @@ public partial class UserCodeChannelTests
 {
     private const string InitRequires = "The precondition of an 'init' accessor is refused where the property is assigned, so there is no good callee with one.";
 
-    private const string RecordRequires = "The compiler-written member does not check this Requires: see the gap rows.";
+    private const string RecordRequires = "A member the compiler wrote refuses a callee with a precondition, so there is no good callee with one.";
 
     private const string RuntimeRequires = "No call is written where the runtime runs it, so no Requires has a place to be checked.";
 
@@ -35,6 +35,12 @@ public partial class UserCodeChannelTests
         ["query"] = new("public static class C { {M}public static int F(int x) { {B}return 1; } }", "var a = System.Collections.Immutable.ImmutableArray.Create(1); _ = System.Linq.Enumerable.Count(from x in a select C.F(x));", Id: "VER101", Reason: "Unsupported LINQ source"),
         ["record-equality"] = new("public sealed record K { {M}public bool Equals(K? o) { {B}return true; } public override int GetHashCode() => 1; } public sealed record O(K V);", "var a = new O(new K()); var b = new O(new K()); _ = a == b;", Id: "VER101", Reason: "'K' declares its own Equals"),
         ["record-hash"] = new("public sealed record K { {M}public override int GetHashCode() { {B}return 1; } public bool Equals(K? o) => true; } public sealed record O(K V);", "_ = new O(new K()).GetHashCode();", Callee: "K.GetHashCode()", NoRequires: RecordRequires),
+        ["record-hash-requires"] = new("public sealed record K(int N) { public override int GetHashCode() { Spec.Requires(N > 0, \"p\"); return 100 / N; } public bool Equals(K? o) => true; } public sealed record O(K V);", "_ = new O(new K(0)).GetHashCode();", Id: "VER101", Reason: "calls 'K.GetHashCode', whose Spec.Requires is not checked"),
+        ["record-to-string-requires"] = new("public sealed record K(int N) { public override string ToString() { Spec.Requires(N > 0, \"p\"); return (100 / N) > 0 ? \"a\" : \"b\"; } } public sealed record O(K V);", "_ = new O(new K(0)).ToString();", Id: "VER101", Reason: "calls 'K.ToString', whose Spec.Requires is not checked"),
+        ["record-printed-getter-requires"] = new("public sealed record O(int N) { public int V { get { Spec.Requires(N > 0, \"p\"); return 100 / N; } } }", "_ = new O(0).ToString();", Id: "VER101", Reason: "calls 'O.get_V', whose Spec.Requires is not checked"),
+        ["init-recursion"] = new("public sealed record C { public int V { get => 0; init { _ = new C { V = 1 }; } } }", "_ = new C { V = 1 };", Id: "VER101", Reason: "`C.set_V` calls itself but has no `Spec.Decreases"),
+        ["indexer-init-recursion"] = new("public sealed record C { public int this[int i] { get => 0; init { _ = new C { [0] = 1 }; } } }", "_ = new C { [0] = 1 };", Id: "VER101", Reason: "`C.set_Item` calls itself but has no `Spec.Decreases"),
+        ["stateless-ctor-recursion"] = new("public sealed record C { public C() { _ = new C(); } }", "_ = new C();", Id: "VER101", Reason: "`C..ctor` calls itself but has no `Spec.Decreases"),
         ["record-to-string"] = new("public sealed record K { {M}public override string ToString() { {B}return \"\"; } } public sealed record O(K V);", "_ = new O(new K()).ToString();", Callee: "K.ToString()", NoRequires: RecordRequires),
         ["record-printed-getter"] = new("public sealed record O { public int V { {M}get { {B}return 1; } } }", "_ = new O().ToString();", Callee: "O.V.get", NoRequires: RecordRequires),
         ["tuple-equals-member"] = new("public sealed record K { {M}public bool Equals(K? o) { {B}return true; } public override int GetHashCode() => 1; }", "var a = (new K(), 1); _ = a.Equals(a with { Item1 = new K() });", Id: "VER101", Reason: "'K' declares its own Equals"),
