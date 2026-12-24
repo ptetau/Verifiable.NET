@@ -707,36 +707,14 @@ internal sealed partial class CfgSsaLowerer
         }
     }
 
-    private void RequireCheckedCodeOfImplementation(bool implementationCall, IMethodSymbol method)
-    {
-        if (implementationCall) RequireCheckedCode(method);
-    }
-
     private SmtTypedTerm LowerHelperCallCore(IMethodSymbol method, SmtTypedTerm? receiver, IReadOnlyList<SmtTypedTerm> args,
         string gamma, Location loc, bool implementationCall, int inlineDepth)
     {
-        // Code of another assembly is relied on only when that assembly recorded it as checked (#250). A call in a
-        // contract does not run (contracts are compiled out): its meaning is the callee's body, lowered below, or none.
-        RequireCheckedCodeOfImplementation(implementationCall, method);
-
-        (args, receiver) = ShareLargeCallOperands(args, receiver);
-
-        RefuseUnmodelledImplementationCall(method, implementationCall);
-
-        if (implementationCall)
-        {
-            CheckRecursiveCall(method, receiver, args, gamma, loc);
-        }
-
-        var specs = ExtractMethodSpecs(_compilation, method, default);
-        _errors.AddRange(specs.Errors);
-        var calleeEnv = BindCalleeParameters(method, specs, receiver, args, gamma, loc);
-
-        EmitArgumentValidityObligations(method, args, gamma, loc);
-        // A call inside a contract or an expanded helper body runs in that code, which is checked where it is verified.
-        if (implementationCall) EmitReceiverValidityObligations(method, receiver, gamma, loc);
-
-        var calleeRequires = CheckMethodRequires(method, specs, calleeEnv, gamma, loc);
+        var omits = implementationCall ? Omits.Nothing : Omits.CheckedCode | Omits.Recursion | Omits.ReceiverValidity;
+        // A call inside a contract does not run (contracts are compiled out): its meaning is the callee's body, lowered
+        // below, or none. A call inside a contract or an expanded helper body runs in that code, checked where it is verified.
+        var entered = EnterUserCode(method, new UserCodeSite(omits, receiver, args, gamma, loc))!.Value;
+        (receiver, args, var specs, var calleeEnv, var calleeRequires) = entered;
 
         var definition = TryLowerHelperDefinition(method, args, calleeEnv, gamma, implementationCall, inlineDepth);
 
@@ -769,24 +747,6 @@ internal sealed partial class CfgSsaLowerer
         AssumeHelperResultFacts(method, retTerm, gamma, loc);
         AssumeCalleeEnsures(method, specs, calleeEnv, retTerm, calleeRequires, gamma, loc);
         return retTerm;
-    }
-
-    /// <summary>Names a long argument and the receiver once, so that a callee that reads them many times stays linear in size.</summary>
-    private (IReadOnlyList<SmtTypedTerm> Args, SmtTypedTerm? Receiver) ShareLargeCallOperands(IReadOnlyList<SmtTypedTerm> args, SmtTypedTerm? receiver)
-    {
-        // The contract and body read each argument as often as they name the parameter: a large argument is named once,
-        // so nested expression-bodied helpers (`H2(a, b) => H1(H1(b, a), H1(a, b))`) grow linearly, not exponentially
-        // (#218). The name is a define-fun, which the solver reads as the term itself.
-        if (_inQuantifierDepth == 0 && _inSpecQuantifierDepth == 0 && args.Any(a => a.Term.Length > 48))
-        {
-            args = args.Select(a => ShareTerm("arg", a)).ToList();
-        }
-        if (receiver is not null && _inQuantifierDepth == 0 && _inSpecQuantifierDepth == 0)
-        {
-            receiver = ShareTerm("recv", receiver);
-        }
-
-        return (args, receiver);
     }
 
     /// <summary>Refuses a call that runs code the prover cannot see: a delegate, or a framework member with no model.</summary>
