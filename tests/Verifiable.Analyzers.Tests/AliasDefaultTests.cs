@@ -25,10 +25,10 @@ public class AliasDefaultTests
 
     public enum Form
     {
-        Literal, Typed, Comparison, New, TargetTypedNew, OptionalParameter, OptionalParameterNew, OmittedArgument,
+        Literal, Typed, Comparison, New, TargetTypedNew, OptionalParameter, OptionalParameterConstructed, OmittedArgument,
         ClassAutoPropertyUnset, ClassInitPropertyUnset, ConstructorLeavesMemberUnset, StaticUnset, TryFromOut, TryGetValueOut,
         FirstOrDefault, ElementAtOrDefault, DictionaryGetValueOrDefault, NullableGetValueOrDefault, NewArray, ImmutableArrayBuilder,
-        StackAlloc, ArrayResize, Tuple, TupleWritten, HoldingStruct, HoldingStructLiteral, HoldingStructNew, FrameworkStruct,
+        StackAlloc, ArrayResize, Tuple, TupleWritten, HoldingStruct, HoldingStructLiteral, HoldingStructConstructed, FrameworkStruct,
         ThisAssigned, GenericDefault, GenericStructDefault, GenericNullableDefault, GenericNew, GenericForwarded,
         GenericTypeUnset, GenericTypeConstructorUnset, WithValue, Activator, UninitializedObject,
     }
@@ -42,7 +42,7 @@ public class AliasDefaultTests
         [Form.New] = Ctor("public static class C { public static N F() => new N(); }"),
         [Form.TargetTypedNew] = Ctor("public static class C { public static N F() { N n = new(); return n; } }"),
         [Form.OptionalParameter] = Value("public static class C { public static int F(N n = default) => n.Value; }"),
-        [Form.OptionalParameterNew] = Ctor("public static class C { public static int F(N n = new()) => n.Value; }"),
+        [Form.OptionalParameterConstructed] = Ctor("public static class C { public static int F(N n = new()) => n.Value; }"),
         [Form.OmittedArgument] = Value("public static class C { public static int F(N n = default) => n.Value; public static int G() => F(); }"),
         [Form.ClassAutoPropertyUnset] = Ctor("public sealed record H { public N P { get; } } public static class C { public static int F() => new H().P.Value; }"),
         [Form.ClassInitPropertyUnset] = Ctor("public sealed record H { public N P { get; init; } } public static class C { public static int F() => new H().P.Value; }"),
@@ -63,7 +63,7 @@ public class AliasDefaultTests
         [Form.TupleWritten] = Value("public static class C { public static int F() { (N a, int b) t = default; return t.a.Value; } }"),
         [Form.HoldingStruct] = Value("public static class C { public static int F() { var w = default(W); return w.Item.Value; } }"),
         [Form.HoldingStructLiteral] = Value("public static class C { public static W F() => default; }"),
-        [Form.HoldingStructNew] = Ctor("public static class C { public static int F() => new W().Item.Value; }"),
+        [Form.HoldingStructConstructed] = Ctor("public static class C { public static int F() => new W().Item.Value; }"),
         [Form.FrameworkStruct] = Value("public static class C { public static KeyValuePair<N, int> F() => default; }"),
         [Form.ThisAssigned] = Value("public readonly partial record struct H { public N P { get; } public H(int x) { this = default; } }"),
         [Form.GenericDefault] = Generic("public static class G { public static T Make<T>() => default(T)!; } public static class C { public static N F() => G.Make<N>(); }"),
@@ -100,22 +100,22 @@ public class AliasDefaultTests
         var (body, way, other) = Rows[form];
         var diags = await AnalyzerTestHarness.AnalyzeAsync(Prefix + body, new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer(), new InboundBoundaryAnalyzer());
 
-        Assert.DoesNotContain(diags, d => d.Id == "AD0001");
+        Assert.DoesNotContain(diags, d => string.Equals(d.Id, "AD0001", StringComparison.Ordinal));
         if (way is null)
         {
-            Assert.Contains(diags, d => d.Id == other && d.Severity == DiagnosticSeverity.Error);
+            Assert.Contains(diags, d => string.Equals(d.Id, other, StringComparison.Ordinal) && d.Severity == DiagnosticSeverity.Error);
         }
         else
         {
-            Assert.Contains(diags, d => d.Id == "VER008" && d.Severity == DiagnosticSeverity.Error && d.Properties["Way"] == way);
+            Assert.Contains(diags, d => string.Equals(d.Id, "VER008", StringComparison.Ordinal) && d.Severity == DiagnosticSeverity.Error && string.Equals(d.Properties["Way"], way, StringComparison.Ordinal));
         }
     }
 
     [Fact]
     public void EveryFormAndEveryWayHasARow()
     {
-        Assert.Equal(Enum.GetValues<Form>(), Rows.Keys.Order());
-        Assert.Empty(Enum.GetNames<AliasDefaultWay>().Except(Rows.Values.Select(r => r.Way)));
+        Assert.Equal(Enum.GetValues<Form>(), Rows.Keys.Order(Comparer<Form>.Default));
+        Assert.Empty(Enum.GetNames<AliasDefaultWay>().Except(Rows.Values.Select(r => r.Way), StringComparer.Ordinal));
     }
 
     [Theory]
@@ -142,6 +142,6 @@ public class AliasDefaultTests
             "using Verifiable.Contracts; [Verifiable] public static class App { public static Held F() => default; }",
             [library], buildProperties: null, extraGenerators: null, new InboundBoundaryAnalyzer());
 
-        Assert.Contains(diags, d => d.Id == "VER008");
+        Assert.Contains(diags, d => string.Equals(d.Id, "VER008", StringComparison.Ordinal));
     }
 }

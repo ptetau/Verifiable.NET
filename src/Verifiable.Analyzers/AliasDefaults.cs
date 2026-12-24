@@ -9,19 +9,6 @@ using Microsoft.CodeAnalysis.Operations;
 namespace Verifiable.Analyzers;
 
 /// <summary>
-/// The ways checked code makes a default that <see cref="AliasDefaults"/> refuses, carried by the diagnostic as <c>Way</c>.
-/// Each has a row in <c>AliasDefaultTests</c>.
-/// </summary>
-internal enum AliasDefaultWay
-{
-    Value,
-    ImplicitConstructor,
-    UnsetMember,
-    OrDefaultCall,
-    GenericMember,
-}
-
-/// <summary>
 /// <c>VER008</c> in checked code, in every build (#366): a <see langword="default"/> of an alias struct
 /// (<c>[TypeAlias&lt;T&gt;]</c> / <c>[Refined&lt;T&gt;]</c>), or of a struct or tuple that holds one, is refused however it is
 /// written, also where the rule admits the default value. Code that is not proved is held to
@@ -80,8 +67,13 @@ internal static class AliasDefaults
             return;
         }
 
-        if (arguments.FirstOrDefault(a => MakesDefaultOf(member, a.Parameter, ctx.Compilation, new HashSet<ISymbol>(SymbolEqualityComparer.Default), ctx.CancellationToken)) is { Argument: { } argument } ||
-            (ctx.Operation is IObjectCreationOperation && (argument = UnsetGenericPart(member.ContainingType, ctx)) is not null))
+        var argument = arguments.FirstOrDefault(a => MakesDefaultOf(member, a.Parameter, ctx.Compilation, [with(SymbolEqualityComparer.Default)], ctx.CancellationToken)).Argument;
+        if (argument is null && ctx.Operation is IObjectCreationOperation)
+        {
+            argument = UnsetGenericPart(member.ContainingType, ctx);
+        }
+
+        if (argument is not null)
         {
             Report(ctx.ReportDiagnostic, ctx.Compilation, ctx.Operation.Syntax.GetLocation(), argument, AliasDefaultWay.GenericMember, $"a `default` inside `{member.ContainingType?.Name}`, made");
         }
@@ -114,32 +106,28 @@ internal static class AliasDefaults
             return false;
         }
 
-        foreach (var reference in body.DeclaringSyntaxReferences)
+        return Operations(body, compilation, cancellationToken).Any(op =>
+            op is IDefaultValueOperation or ITypeParameterObjectCreationOperation
+                ? Is(op.Type, parameter)
+                : op is IInvocationOperation call && Forwards(call.TargetMethod, parameter, compilation, visited, cancellationToken));
+    }
+
+    private static IEnumerable<IOperation> Operations(ISymbol member, Compilation compilation, CancellationToken cancellationToken)
+    {
+        foreach (var reference in member.DeclaringSyntaxReferences)
         {
             var node = reference.GetSyntax(cancellationToken);
-            if (compilation.GetSemanticModel(node.SyntaxTree).GetOperation(node, cancellationToken) is not { } root)
+            foreach (var op in compilation.GetSemanticModel(node.SyntaxTree).GetOperation(node, cancellationToken)?.DescendantsAndSelf() ?? [])
             {
-                continue;
-            }
-
-            foreach (var op in root.DescendantsAndSelf())
-            {
-                if (op is IDefaultValueOperation or ITypeParameterObjectCreationOperation && Is(op.Type, parameter))
-                {
-                    return true;
-                }
-
-                if (op is IInvocationOperation call &&
-                    call.TargetMethod.OriginalDefinition.TypeParameters.Zip(call.TargetMethod.TypeArguments, (p, a) => (p, a))
-                        .Any(pair => Is(pair.a, parameter) && MakesDefaultOf(call.TargetMethod, pair.p, compilation, visited, cancellationToken)))
-                {
-                    return true;
-                }
+                yield return op;
             }
         }
-
-        return false;
     }
+
+    /// <summary>Whether <paramref name="called"/> is given <paramref name="parameter"/> for a type parameter whose default it makes.</summary>
+    private static bool Forwards(IMethodSymbol called, ITypeParameterSymbol parameter, Compilation compilation, HashSet<ISymbol> visited, CancellationToken cancellationToken) =>
+        called.OriginalDefinition.TypeParameters.Zip(called.TypeArguments, (p, a) => (Parameter: p, Argument: a))
+            .Any(pair => Is(pair.Argument, parameter) && MakesDefaultOf(called, pair.Parameter, compilation, visited, cancellationToken));
 
     private static bool Is(ITypeSymbol? type, ITypeParameterSymbol parameter) =>
         type is not null && SymbolEqualityComparer.Default.Equals(type.OriginalDefinition, parameter);
@@ -179,15 +167,24 @@ internal static class AliasDefaults
 
         for (var current = type; current is not null; current = current.BaseType)
         {
-            if (current.GetMembers().Any(m => !m.IsStatic && !m.IsImplicitlyDeclared && !set.Contains(m.Name) &&
-                    StorageAnalysis.StoredType(m) is { } stored && HoldsAlias(stored) && !StorageAnalysis.IsRequired(m) &&
-                    !StorageAnalysis.HasInitializer(m, ctx.CancellationToken)))
+            if (current.GetMembers().Any(m => !set.Contains(m.Name) && StartsAsAliasDefault(m, ctx.CancellationToken)))
             {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /// <summary>A stored instance member that holds an alias and that nothing gives a value before the initializer of a creation.</summary>
+    private static bool StartsAsAliasDefault(ISymbol member, CancellationToken cancellationToken)
+    {
+        if (member.IsStatic || member.IsImplicitlyDeclared || StorageAnalysis.StoredType(member) is not { } stored)
+        {
+            return false;
+        }
+
+        return HoldsAlias(stored) && !StorageAnalysis.IsRequired(member) && !StorageAnalysis.HasInitializer(member, cancellationToken);
     }
 
     /// <summary>
@@ -199,16 +196,18 @@ internal static class AliasDefaults
         var method = ctx.Operation is IInvocationOperation invocation
             ? invocation.TargetMethod
             : ((IMethodReferenceOperation)ctx.Operation).Method;
-        if (!method.Name.EndsWith("OrDefault", StringComparison.Ordinal) || method.Locations.Any(l => l.IsInSource) ||
-            !HoldsAlias(method.ReturnType) ||
-            method.Parameters.Any(p => SymbolEqualityComparer.Default.Equals(p.Type, method.ReturnType)) ||
-            !IsChecked(ctx.ContainingSymbol))
+        if (!IsLibraryOrDefault(method) || !HoldsAlias(method.ReturnType) || !IsChecked(ctx.ContainingSymbol))
         {
             return;
         }
 
         Report(ctx.ReportDiagnostic, ctx.Compilation, ctx.Operation.Syntax.GetLocation(), method.ReturnType, AliasDefaultWay.OrDefaultCall, $"the result of `{method.Name}`");
     }
+
+    /// <summary>A library's member named <c>...OrDefault</c> that takes no fallback of the type it returns.</summary>
+    private static bool IsLibraryOrDefault(IMethodSymbol method) =>
+        method.Name.EndsWith("OrDefault", StringComparison.Ordinal) && !method.Locations.Any(l => l.IsInSource) &&
+        !method.Parameters.Any(p => SymbolEqualityComparer.Default.Equals(p.Type, method.ReturnType));
 
     /// <summary>
     /// A field or auto-property that a declared constructor, or the static one, leaves unset. A type that declares no
@@ -217,9 +216,13 @@ internal static class AliasDefaults
     private static void AnalyzeStorage(SymbolAnalysisContext ctx)
     {
         var symbol = ctx.Symbol;
-        if (symbol.IsImplicitlyDeclared || StorageAnalysis.StoredType(symbol) is not { } type || !HoldsAlias(type) ||
-            !(symbol.IsStatic || symbol.ContainingType.InstanceConstructors.Any(c => !c.IsImplicitlyDeclared)) ||
-            !IsChecked(symbol) || StorageAnalysis.IsAlwaysSet(symbol, ctx.Compilation, ctx.CancellationToken))
+        if (symbol.IsImplicitlyDeclared || StorageAnalysis.StoredType(symbol) is not { } type || !HoldsAlias(type) || !IsChecked(symbol))
+        {
+            return;
+        }
+
+        var judgedWhereMade = !symbol.IsStatic && symbol.ContainingType.InstanceConstructors.All(c => c.IsImplicitlyDeclared);
+        if (judgedWhereMade || StorageAnalysis.IsAlwaysSet(symbol, ctx.Compilation, ctx.CancellationToken))
         {
             return;
         }
@@ -234,7 +237,7 @@ internal static class AliasDefaults
         type is INamedTypeSymbol { IsValueType: true } named && VerifiableSymbolHelpers.IsConstrainedStruct(named);
 
     /// <summary>Whether the <see langword="default"/> of <paramref name="type"/> is or holds the default of an alias struct.</summary>
-    private static bool HoldsAlias(ITypeSymbol type) => HoldsAlias(type, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
+    private static bool HoldsAlias(ITypeSymbol type) => HoldsAlias(type, [with(SymbolEqualityComparer.Default)]);
 
     private static bool HoldsAlias(ITypeSymbol type, HashSet<ITypeSymbol> visited) =>
         IsAlias(type) ||
