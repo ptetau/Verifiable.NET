@@ -138,7 +138,11 @@ internal static class StaticOrder
             }
 
             _pending = pending;
-            _queue.Enqueue(code);
+            // A delegate that is only stored runs nothing here, and proved code cannot keep one to run later (VER006).
+            if (!IsStoredDelegate(code))
+            {
+                _queue.Enqueue(code);
+            }
 
             while (_queue.Count > 0)
             {
@@ -164,6 +168,13 @@ internal static class StaticOrder
 
             return null;
         }
+
+        private bool IsStoredDelegate(SyntaxNode code) =>
+            code is EqualsValueClauseSyntax &&
+            compilation.GetSemanticModel(code.SyntaxTree).GetOperation(code, cancellationToken) is ISymbolInitializerOperation
+            {
+                Value: IDelegateCreationOperation { Target: IAnonymousFunctionOperation or IMethodReferenceOperation { Instance: null } },
+            };
 
         /// <summary>
         /// What is particular to initialization order: reads of an unset static, what a value handed on may run, and what

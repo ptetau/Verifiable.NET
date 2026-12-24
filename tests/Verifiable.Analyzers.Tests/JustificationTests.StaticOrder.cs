@@ -90,8 +90,8 @@ public partial class JustificationTests
 
     [Fact]
     public async Task ADeconstructThatReadsBack_IsRefused_AndItsProgramThrows() =>
-        await AssertRefusedAndThrows(Program(Ruled + "public sealed record H(int N) { public int N => P.B.Size; } " +
-            Class("static readonly int A = F(); public static readonly Square B = new(1); static int F() { var (n) = new H(1); return n; } " + Shell + "A;")));
+        await AssertRefusedAndThrows(Program(Ruled + "public sealed record H(int N, int M) { public int N => P.B.Size; } " +
+            Class("static readonly int A = F(); public static readonly Square B = new(1); static int F() { var (n, m) = new H(1, 2); return n + m; } " + Shell + "A;")));
 
     /// <summary>A library that is handed a value may call its members back, and a value whose type hides it cannot be judged.</summary>
     [Theory]
