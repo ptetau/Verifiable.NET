@@ -555,7 +555,7 @@ public class ConstructionRouteTests(ITestOutputHelper output)
     {
         var recorded = await Build(Route.UncheckedAssembly, kind, runtimeChecks: false, checkedLibrary: true).ConfigureAwait(true);
         var answer = Refused(await Analyze(recorded.Compilation, boundary: false).ConfigureAwait(true));
-        Assert.NotEqual(Expected(Route.UncheckedAssembly, kind), answer);
+        Assert.NotEqual(Expected(Route.UncheckedAssembly, kind), answer, StringComparer.Ordinal);
     }
 
     [Fact]
