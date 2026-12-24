@@ -573,7 +573,7 @@ public static partial class Program
             compilation, load.CompilationErrors, o.Z3Path, o.IncludeWarnings,
             scope, o.TimeoutGiven ? o.TimeoutMs.Value : null, generatorDiagnostics: load.GeneratorDiagnostics,
             additionalFiles: ClauseScope.AdditionalFiles(o.Project, o.Files, o.ManifestPath),
-            rlimit: o.Rlimit, profile: o.Profile);
+            rlimit: o.Rlimit, profile: o.Profile, buildProperties: AttestCommand.InboundBoundaryOf(o.Project));
         if (o.Stats)
         {
             var after = Verifiable.Analyzers.Smt.Z3SolverRunner.GetStats();

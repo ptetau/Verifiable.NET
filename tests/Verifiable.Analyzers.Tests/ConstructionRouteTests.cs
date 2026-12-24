@@ -68,10 +68,10 @@ public class ConstructionRouteTests(ITestOutputHelper output)
             [Route.NewWithNoArguments] = (Refused("CS7036"), Refused("VER008"), Refused("VER008")),
             [Route.ObjectInitializer] = (Refused("VER008"), Refused("VER008"), Refused("CS0272")),
             [Route.With] = (Refused("VER008"), Refused("VER008"), Refused("CS0272")),
-            [Route.WithInUnverifiedMember] = (Refused("VER008"), Refused("VER008"), Entry),
-            [Route.CopyConstructor] = (Refused("VER008"), Refused("VER008"), Entry),
+            [Route.WithInUnverifiedMember] = (Refused("VER008"), Refused("VER008"), Refused("VER008")),
+            [Route.CopyConstructor] = (Refused("VER008"), Refused("VER008"), Refused("VER008")),
             [Route.DefaultInUnprovedCode] = (Entry, Refused("VER008"), Refused("VER008")),
-            [Route.DefaultInProvedCode] = (Refused("VER003,VER102"), Refused("VER003,VER102"), Refused("VER003,VER102")),
+            [Route.DefaultInProvedCode] = (Refused("VER003,VER102"), Refused("VER003,VER102"), Refused("VER003,VER008,VER102")),
             [Route.GenericDefault] = (Entry, Entry, Entry),
             [Route.GenericDefaultInProvedCode] = (Refused("VER102"), Refused("VER102"), Refused("VER102")),
             [Route.GenericNew] = (Refused("CS0310"), Refused("VER008"), Entry),
@@ -460,6 +460,11 @@ public class ConstructionRouteTests(ITestOutputHelper output)
 
             // A proved member that throws on the value it read is a broken proof, not a stop.
             return proofReads && ex is NullReferenceException or DivideByZeroException ? (null, true) : (ex, false);
+        }
+        finally
+        {
+            // Nothing else holds the collectible context: collected while its assembly runs, it refuses the next load.
+            GC.KeepAlive(context);
         }
     }
 

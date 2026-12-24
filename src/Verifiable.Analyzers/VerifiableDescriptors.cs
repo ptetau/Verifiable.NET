@@ -497,6 +497,14 @@ internal static class VerifiableDescriptors
                 $"Unverified code makes a delegate from verified `{subject}`, which {secondary}.",
                 "Whoever calls the delegate can pass any values, and nothing checks them against what the member assumes on entry.",
                 "Make the delegate in `[Verifiable]` code, or call the member through an `[InboundPort]` and its generated `*Port`."),
+            "VER008_AliasValueWrite" => (
+                $"This writes `{subject}.Value`, which no `IsValid` check sees.",
+                "`Value` is checked only when the constructor runs. A later write, also by the type's own constructor or `with`, can make a value that breaks the rule verified code assumes.",
+                $"Make a new value with `new {subject}(...)`, `From(...)` or `TryFrom(...)`; a hand-written constructor passes the value to `: this(...)`."),
+            "VER008_CheckedDefault" => (
+                $"Verified code makes {secondary} of type `{subject}`, which holds a `default` alias value that no `IsValid` check saw.",
+                "A `default` `[TypeAlias<T>]` / `[Refined<T>]` value skips its constructor, so it is refused even where the rule admits it.",
+                "Make the value with `From(...)`, `TryFrom(...)` or the constructor, set every member that holds one, and give a fallback instead of `default`."),
             "VER008_DefaultValue" => (
                 $"Unverified code makes {secondary} of type `{subject}`, and a `default` `{subject}` may break the rules verified code assumes of every `{subject}`.",
                 "Verified code assumes every value of this type keeps its rules (`IsValid`, `[Invariant]`, declared enum members, non-null parts). A `default` value never went through the checks that make one.",
