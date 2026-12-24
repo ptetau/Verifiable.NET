@@ -46,7 +46,8 @@ internal static class RuntimeCalledCode
         {
             TrustClass.ProvedHere or TrustClass.CompilerWritten or TrustClass.Axiom => true,
             TrustClass.NoBody => symbol is not IMethodSymbol method || !VerifiableSymbolHelpers.IsExternMethod(method),
-            TrustClass.ProvedElsewhere or TrustClass.ModelledFramework or TrustClass.UnlistedDotNet or TrustClass.Unrecorded or TrustClass.Unproved => false,
+            TrustClass.ProvedElsewhere or TrustClass.ModelledFramework => false,
+            TrustClass.UnlistedDotNet or TrustClass.Unrecorded or TrustClass.Unproved => false,
             var other => throw new InvalidOperationException($"Unhandled {nameof(TrustClass)} '{other}'."),
         };
 

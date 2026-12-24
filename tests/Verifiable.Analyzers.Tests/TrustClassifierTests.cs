@@ -323,7 +323,7 @@ public class TrustClassifierTests
             [TrustClass.Unrecorded] = Member(Shared.Value.Withheld, "L.Lib", "F"),
             [TrustClass.Unproved] = Member(compilation, "N.Bare", "Plain"),
         };
-        Assert.Equal(Enum.GetValues<TrustClass>().OrderBy(c => c), rows.Keys.OrderBy(c => c));
+        Assert.Equal(Enum.GetValues<TrustClass>().Order(), rows.Keys.Order());
         foreach (var (expected, symbol) in rows)
         {
             var asked = expected == TrustClass.Unrecorded ? Context(Shared.Value.Withheld) : context;

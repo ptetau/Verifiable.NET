@@ -167,13 +167,16 @@ public sealed class TrustClassifierTests
         var root = CodeScanner.SourceRoot();
         var actual = Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories)
             .Select(path => (Path: path, File: Path.GetRelativePath(root, path).Replace('\\', '/')))
-            .Where(f => !("/" + f.File).Contains("/obj/", StringComparison.Ordinal) && !("/" + f.File).Contains("/bin/", StringComparison.Ordinal))
-            .Where(f => !ClassifierFiles.Contains(f.File, StringComparer.Ordinal))
+            .Where(f => IsCounted(f.File))
             .Select(f => (f.File, Count: Regex.Count(CodeScanner.CodeOnly(File.ReadAllText(f.Path)), @"\bDotNetIdentity\b")))
             .Where(f => f.Count > 0)
             .OrderBy(f => f.File, StringComparer.Ordinal);
         Assert.Equal(IdentityCallers.Select(c => (c.File, c.Count)), actual);
     }
+
+    private static bool IsCounted(string file) =>
+        !("/" + file).Contains("/obj/", StringComparison.Ordinal) && !("/" + file).Contains("/bin/", StringComparison.Ordinal) &&
+        !ClassifierFiles.Contains(file, StringComparer.Ordinal);
 
     [Fact]
     public void The_old_trust_predicates_occur_only_in_the_classifier_or_in_the_remaining_table()

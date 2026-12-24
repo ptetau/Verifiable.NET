@@ -153,8 +153,8 @@ internal sealed class TypeRuleChecks
         TrustContext.ForBuild(_compilation.Assembly, isRecorded: static (_, _) => false).Classify(type) switch
         {
             TrustClass.ProvedHere or TrustClass.Unrecorded => true,
-            TrustClass.CompilerWritten or TrustClass.ProvedElsewhere or TrustClass.Axiom or TrustClass.ModelledFramework or
-                TrustClass.UnlistedDotNet or TrustClass.NoBody or TrustClass.Unproved => false,
+            TrustClass.CompilerWritten or TrustClass.ProvedElsewhere or TrustClass.Axiom or TrustClass.ModelledFramework => false,
+            TrustClass.UnlistedDotNet or TrustClass.NoBody or TrustClass.Unproved => false,
             var other => throw new InvalidOperationException($"Unhandled {nameof(TrustClass)} '{other}'."),
         };
 

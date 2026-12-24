@@ -7,7 +7,7 @@ namespace Verifiable.Shared;
 /// What <see cref="TrustClassifier"/> asks of its caller. The manifest and template layers stay behind these delegates, so
 /// this file links into the generators, which cannot reference the analyzers.
 /// </summary>
-internal sealed partial class TrustContext
+internal sealed class TrustContext
 {
     public TrustContext(
         IAssemblySymbol assembly,

@@ -38,8 +38,8 @@ internal static class InvariantViewCheck
         TrustContext.ForBuild(assembly, isRecorded: static (_, _) => false).Classify(symbol) switch
         {
             TrustClass.ProvedHere or TrustClass.NoBody => true,
-            TrustClass.CompilerWritten or TrustClass.ProvedElsewhere or TrustClass.Axiom or TrustClass.ModelledFramework or
-                TrustClass.UnlistedDotNet or TrustClass.Unrecorded or TrustClass.Unproved => false,
+            TrustClass.CompilerWritten or TrustClass.ProvedElsewhere or TrustClass.Axiom or TrustClass.ModelledFramework => false,
+            TrustClass.UnlistedDotNet or TrustClass.Unrecorded or TrustClass.Unproved => false,
             var other => throw new InvalidOperationException($"Unhandled {nameof(TrustClass)} '{other}'."),
         };
 

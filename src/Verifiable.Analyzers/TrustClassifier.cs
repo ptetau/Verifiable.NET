@@ -81,8 +81,9 @@ internal static class TrustClassifier
     }
 
     private static bool HasNoBody(IMethodSymbol method) =>
-        method.IsAbstract || method.IsExtern || method.GetDllImportData() is not null ||
-        method.IsPartialDefinition && method.PartialImplementationPart is null;
+        method.IsAbstract || IsNative(method) || method.IsPartialDefinition && method.PartialImplementationPart is null;
+
+    private static bool IsNative(IMethodSymbol method) => method.IsExtern || method.GetDllImportData() is not null;
 
     /// <summary>A member of another assembly: proved only when that assembly records it as checked. An unmodelled .NET member never is.</summary>
     private static TrustClass ClassifyElsewhere(ISymbol resolved, TrustContext ctx)

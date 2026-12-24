@@ -1386,7 +1386,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
         var inSpecification = IsSpecificationUse(call.Site, context.OwningSymbol);
         if (Bcl.BclTrust.IsFrameworkMember(method))
         {
-            return call.Kind != ExecutedCallKind.ToString || MayCall(context.Compilation.Assembly, method, null, inSpecification);
+            return call.Kind != ExecutedCallKind.ToString || MayCall(context.Compilation.Assembly, method, site: null, inSpecification);
         }
 
         if (IsDispatchedAtRunTime(call))
@@ -1396,7 +1396,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
         }
 
         // The ToString of a concatenation keeps the rule it had before (#146): verified code only.
-        return MayCall(context.Compilation.Assembly, method, null, inSpecification) ||
+        return MayCall(context.Compilation.Assembly, method, site: null, inSpecification) ||
             call.Kind != ExecutedCallKind.ToString && Smt.CfgSsaLowerer.UncheckedCodeReason(context.Compilation, method) is null;
     }
 
@@ -1492,7 +1492,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
     /// assembly with no record (the prover refuses it where it uses it) and one with no code, unless it is extern.
     /// </summary>
     internal static bool MayCall(IAssemblySymbol assembly, IMethodSymbol method, IOperation? site, bool inSpecification) =>
-        TrustContext.ForCall(assembly, method, site, inSpecification).Classify(method) switch
+        CallTrustContext.For(assembly, method, site, inSpecification).Classify(method) switch
         {
             TrustClass.ProvedHere or TrustClass.Axiom or TrustClass.ModelledFramework => true,
             TrustClass.Unrecorded or TrustClass.NoBody => !VerifiableSymbolHelpers.IsExternMethod(method),

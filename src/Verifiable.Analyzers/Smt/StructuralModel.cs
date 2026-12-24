@@ -380,7 +380,7 @@ internal sealed class StructuralModel
         // keeps the compiler's equality from being modelled.
         if (viaOperator && UserEqualityOperators(named) is { Count: > 0 } operators)
         {
-            runsVerifiedUserCode = operators.All(m => VerifiableGatekeeperAnalyzer.MayCall(_compilation.Assembly, m, null, false));
+            runsVerifiedUserCode = operators.All(m => VerifiableGatekeeperAnalyzer.MayCall(_compilation.Assembly, m, site: null, inSpecification: false));
             return runsVerifiedUserCode
                 ? $"'{named.Name}' declares its own operator ==, which the prover runs only where it is written directly (x == y); compare the fields instead"
                 : $"'{named.Name}' declares its own operator ==, which is not [Verifiable], so its body is not proved; mark the type [Verifiable], or compare the fields instead";
@@ -394,7 +394,7 @@ internal sealed class StructuralModel
 
         if (UserEqualsMethods(named) is { Count: > 0 } userEquals)
         {
-            var verified = userEquals.All(m => VerifiableGatekeeperAnalyzer.MayCall(_compilation.Assembly, m, null, false));
+            var verified = userEquals.All(m => VerifiableGatekeeperAnalyzer.MayCall(_compilation.Assembly, m, site: null, inSpecification: false));
             if (!verified)
             {
                 return $"'{named.Name}' declares its own Equals, which is not [Verifiable], so its body is not proved; mark the type [Verifiable], or compare the fields instead";
