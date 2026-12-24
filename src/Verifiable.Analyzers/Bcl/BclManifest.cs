@@ -347,7 +347,7 @@ internal static partial class BclManifest
     {
         // The manifest describes .NET's members: one of another assembly is never looked up in it, whatever its name (#250).
         var declared = symbol is IMethodSymbol { ReducedFrom: { } reduced } ? reduced : symbol.OriginalDefinition;
-        if (!Verifiable.Shared.CheckedCodeRules.IsFramework(declared))
+        if (!Verifiable.Shared.DotNetIdentity.Declares(declared))
         {
             return null;
         }
@@ -389,7 +389,7 @@ internal static partial class BclManifest
     internal static string? KeyOfDefaultConstruction(INamedTypeSymbol type)
     {
         // Only .NET's structs are in the manifest (#250).
-        if (!Verifiable.Shared.CheckedCodeRules.IsFramework(type))
+        if (!Verifiable.Shared.DotNetIdentity.Declares(type))
         {
             return null;
         }

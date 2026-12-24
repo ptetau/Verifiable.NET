@@ -40,8 +40,30 @@ internal static class RuntimeCalledCode
     private static TrustContext Context(Compilation compilation) =>
         TrustContext.ForBuild(compilation.Assembly, isRecorded: static (_, _) => false);
 
+    // An abstract or partial member with no code passes, as before (#363, tier 2); an extern one does not.
     private static bool IsProvedOrAxiom(TrustContext trust, ISymbol symbol) =>
-        trust.Classify(symbol) is TrustClass.ProvedHere or TrustClass.Axiom;
+        trust.Classify(symbol) switch
+        {
+            TrustClass.ProvedHere or TrustClass.CompilerWritten or TrustClass.Axiom => true,
+            TrustClass.NoBody => IsInProvedScope(trust, symbol),
+            TrustClass.ProvedElsewhere or TrustClass.ModelledFramework => false,
+            TrustClass.UnlistedDotNet or TrustClass.Unrecorded or TrustClass.Unproved => false,
+            var other => throw new InvalidOperationException($"Unhandled {nameof(TrustClass)} '{other}'."),
+        };
+
+    /// <summary>
+    /// Whether <paramref name="symbol"/> is in the code this build proves, with a body or not: an abstract or unimplemented
+    /// partial member counts, a native one does not.
+    /// </summary>
+    private static bool IsInProvedScope(TrustContext trust, ISymbol symbol) =>
+        trust.Classify(symbol) switch
+        {
+            TrustClass.ProvedHere => true,
+            TrustClass.NoBody => TrustClassifier.Resolve(symbol) is not IMethodSymbol method || !VerifiableSymbolHelpers.IsExternMethod(method),
+            TrustClass.CompilerWritten or TrustClass.ProvedElsewhere or TrustClass.Axiom or TrustClass.ModelledFramework => false,
+            TrustClass.UnlistedDotNet or TrustClass.Unrecorded or TrustClass.Unproved => false,
+            var other => throw new InvalidOperationException($"Unhandled {nameof(TrustClass)} '{other}'."),
+        };
 
     private static string Name(IMethodSymbol method) => method.ContainingType.ToDisplayString() + "." + method.Name;
 
@@ -84,7 +106,7 @@ internal static class RuntimeCalledCode
 
         var types = SourceTypes(compilation.Assembly.GlobalNamespace).ToList();
         var trust = Context(compilation);
-        bool Proved(ISymbol symbol) => trust.Classify(symbol) == TrustClass.ProvedHere;
+        bool Proved(ISymbol symbol) => IsInProvedScope(trust, symbol);
         if (!types.Exists(t => Proved(t) || t.GetMembers().OfType<IMethodSymbol>().Any(m => !CheckedCodeRules.IsTrivialCompilerWritten(m) && Proved(m))) &&
             !RecordedAsChecked(compilation.Assembly))
         {

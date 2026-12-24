@@ -7,6 +7,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
+using Verifiable.Shared;
 
 namespace Verifiable.Analyzers;
 
@@ -746,7 +747,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
                         $"{inv.TargetMethod.ContainingType?.Name}.{inv.TargetMethod.Name}(...)"));
                 }
                 else if (!VerifiableSymbolHelpers.HasAttribute(inv.TargetMethod, VerifiableSymbolHelpers.GhostAttr) &&
-                         !IsTrustedInvocation(inv, IsSpecificationUse(inv, context.OwningSymbol)))
+                         !MayCall(context.Compilation.Assembly, inv.TargetMethod, inv, IsSpecificationUse(inv, context.OwningSymbol)))
                 {
                     var calleeDisplay = $"{inv.TargetMethod.ContainingType?.Name}.{inv.TargetMethod.Name}(...)";
                     var isCultureParse = IsCultureSensitiveParseMethod(inv.TargetMethod);
@@ -924,7 +925,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
     private static bool IsTrustedFrameworkFieldRead(IFieldReferenceOperation fieldRef, bool inSpecification)
     {
         var field = fieldRef.Field;
-        if (field.IsConst || !Bcl.BclTrust.IsFrameworkMember(field) ||
+        if (field.IsConst || !DotNetIdentity.DeclaresMember(field) ||
             field.ContainingType is { IsTupleType: true } || field.CorrespondingTupleField is not null ||
             (fieldRef.Parent is IAssignmentOperation assignment && assignment.Target == fieldRef))
         {
@@ -1169,7 +1170,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
             var element = type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable ? nullable.TypeArguments[0] : type;
             foreach (var method in NearestUserOperators(element, name))
             {
-                if (VerifiableSymbolHelpers.IsTrustedPureMethod(method, tupleBin, IsSpecificationUse(tupleBin, context.OwningSymbol)))
+                if (MayCall(context.Compilation.Assembly, method, tupleBin, IsSpecificationUse(tupleBin, context.OwningSymbol)))
                 {
                     continue;
                 }
@@ -1268,7 +1269,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
             _ => null
         };
         if (method is null || method.MethodKind is not (MethodKind.UserDefinedOperator or MethodKind.Conversion) ||
-            VerifiableSymbolHelpers.IsTrustedPureMethod(method, op, IsSpecificationUse(op, context.OwningSymbol)))
+            MayCall(context.Compilation.Assembly, method, op, IsSpecificationUse(op, context.OwningSymbol)))
         {
             return;
         }
@@ -1362,7 +1363,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
 
     /// <summary>
     /// Whether verified code may make the hidden call <paramref name="call"/>: its member is known and is code verified code
-    /// may call (<see cref="VerifiableSymbolHelpers.IsTrustedPureMethod(IMethodSymbol, IOperation?, bool)"/>, as a written
+    /// may call (<see cref="MayCall"/>, as a written
     /// call), or code the prover relies on as checked (<see cref="Smt.CfgSsaLowerer.UncheckedCodeReason(Compilation, IMethodSymbol)"/>,
     /// the one rule it applies wherever it uses code: an accessor or a constructor the compiler wrote that runs no code
     /// anyone wrote, a member of <c>Verifiable.Contracts</c>, a member another assembly records as checked). A member of
@@ -1385,7 +1386,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
         var inSpecification = IsSpecificationUse(call.Site, context.OwningSymbol);
         if (Bcl.BclTrust.IsFrameworkMember(method))
         {
-            return call.Kind != ExecutedCallKind.ToString || VerifiableSymbolHelpers.IsTrustedPureMethod(method, null, inSpecification);
+            return call.Kind != ExecutedCallKind.ToString || MayCall(context.Compilation.Assembly, method, site: null, inSpecification);
         }
 
         if (IsDispatchedAtRunTime(call))
@@ -1395,7 +1396,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
         }
 
         // The ToString of a concatenation keeps the rule it had before (#146): verified code only.
-        return VerifiableSymbolHelpers.IsTrustedPureMethod(method, null, inSpecification) ||
+        return MayCall(context.Compilation.Assembly, method, site: null, inSpecification) ||
             call.Kind != ExecutedCallKind.ToString && Smt.CfgSsaLowerer.UncheckedCodeReason(context.Compilation, method) is null;
     }
 
@@ -1484,11 +1485,18 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>
-    /// Whether verified code may make the call <paramref name="inv"/> (<see cref="VerifiableSymbolHelpers.IsTrustedPureMethod(IMethodSymbol, IOperation?, bool)"/>,
-    /// with the call as the site of the manifest's argument gates: <c>StringComparison.Ordinal</c>, a constant regex pattern,
-    /// a known regex receiver, items written out, ...). <paramref name="inSpecification"/>: the call is part of a
-    /// specification, where a member the manifest lists for code only (a fresh value) is refused.
+    /// Whether verified code of <paramref name="assembly"/> may call <paramref name="method"/> at <paramref name="site"/>, by
+    /// its <see cref="TrustClass"/>. The site carries the manifest's argument gates (<c>StringComparison.Ordinal</c>, a constant
+    /// regex pattern, items written out, ...); <paramref name="inSpecification"/> refuses a member listed for code only.
+    /// Two classes that are not trusted pass as they did before (#363, tier 2): a <c>[Verifiable]</c> member of another
+    /// assembly with no record (the prover refuses it where it uses it) and one with no code, unless it is extern.
     /// </summary>
-    internal static bool IsTrustedInvocation(IInvocationOperation inv, bool inSpecification = false) =>
-        VerifiableSymbolHelpers.IsTrustedPureMethod(inv.TargetMethod, inv, inSpecification);
+    internal static bool MayCall(IAssemblySymbol assembly, IMethodSymbol method, IOperation? site, bool inSpecification) =>
+        CallTrustContext.For(assembly, method, site, inSpecification).Classify(method) switch
+        {
+            TrustClass.ProvedHere or TrustClass.Axiom or TrustClass.ModelledFramework => true,
+            TrustClass.Unrecorded or TrustClass.NoBody => !VerifiableSymbolHelpers.IsExternMethod(method),
+            TrustClass.CompilerWritten or TrustClass.ProvedElsewhere or TrustClass.UnlistedDotNet or TrustClass.Unproved => false,
+            var other => throw new InvalidOperationException($"Unhandled {nameof(TrustClass)} '{other}'."),
+        };
 }
