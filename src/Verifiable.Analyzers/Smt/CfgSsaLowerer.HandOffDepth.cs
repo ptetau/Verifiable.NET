@@ -77,6 +77,9 @@ internal sealed partial class CfgSsaLowerer
 
     private static readonly Regex SmtTokens = new(@"""[^""]*""|\|[^|]*\||[()]|[^\s()""|]+", RegexOptions.Compiled, TimeSpan.FromSeconds(30));
 
+    /// <summary>The depth of what is read out of a <c>Result</c>'s <c>Error</c>: more than any check reaches.</summary>
+    private const int InAnError = 1000;
+
     private CageEntrySettings EntrySettings => new(_closedEnums, _nonDefaultImmutableArrays);
 
     /// <summary>An application in a term being read: its head, the most parts below of its operands, and how many it has.</summary>
@@ -154,7 +157,7 @@ internal sealed partial class CfgSsaLowerer
         {
             // Nothing checks the Error of a Result that comes in (the entry check asks nothing of it), so what is read
             // out of one is past every check (#426).
-            if (IsResultType(owner) && head.EndsWith("_Error", StringComparison.Ordinal)) return CageEntryContract.MaxDepth + 1;
+            if (IsResultType(owner) && head.EndsWith("_Error", StringComparison.Ordinal)) return InAnError;
 
             // Every construction of a type only checked code makes proves its parts, so they count from zero again.
             return CountsFromZero(owner) ? 0 : operands + 1;
@@ -195,12 +198,17 @@ internal sealed partial class CfgSsaLowerer
         at <= walk.Reach && walk.PartsDown + at > CageEntryContract.MaxDepth;
 
     /// <summary>The goal for a part that its type says is not null and that nothing checked.</summary>
-    private static NonNullTarget UncheckedTarget(NonNullTarget outer, string part) =>
-        outer with
+    private static NonNullTarget UncheckedTarget(NestedNonNullWalk walk, string part)
+    {
+        var where = walk.PartsDown >= InAnError
+            ? "is read out of the Error of a Result, which the entry check does not look at"
+            : $"lies more than {CageEntryContract.MaxDepth.ToString(CultureInfo.InvariantCulture)} parts inside a value that was checked only that deep";
+        return walk.What with
         {
-            What = $"'{part}' of {outer.Subject} must be non-null",
-            Reason = $"'{part}' lies more than {CageEntryContract.MaxDepth.ToString(CultureInfo.InvariantCulture)} parts inside a value that was checked only that deep, so nothing has checked it, and the code that reads it relies on its type. Test it for null here, or nest the value less deeply.",
+            What = $"'{part}' of {walk.What.Subject} must be non-null",
+            Reason = $"'{part}' {where}, so nothing has checked it, and the code that reads it relies on its type. Test it for null here.",
         };
+    }
 
     /// <summary>The goal that an <c>ImmutableArray</c> past the check is not default, where every reader assumes it is not.</summary>
     private void EmitDeepArrayGoal(NestedNonNullWalk walk, SmtTypedTerm value, string gamma, int depth)

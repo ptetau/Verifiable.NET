@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using System.Threading;
 using Microsoft.CodeAnalysis;
@@ -21,7 +22,48 @@ internal static class UnsetStorage
             return;
         }
 
-        var name = $"{symbol.ContainingType.Name}.{symbol.Name}";
+        Refuse(ctx.ReportDiagnostic, location, $"{symbol.ContainingType.Name}.{symbol.Name}", type);
+    }
+
+    /// <summary>A constructor of a proved class answers for the members its bases leave to whoever makes the value.</summary>
+    internal static void ReportInherited(SymbolAnalysisContext ctx, CageEntrySettings settings)
+    {
+        var type = (INamedTypeSymbol)ctx.Symbol;
+        foreach (var constructor in type.InstanceConstructors.Where(c => !c.IsImplicitlyDeclared && !StorageAnalysis.IsCopyConstructor(c)))
+        {
+            for (var basis = type.BaseType; basis is not null; basis = basis.BaseType)
+            {
+                foreach (var member in basis.GetMembers().Where(m => IsLeftTo(constructor, m, ctx, settings)))
+                {
+                    Refuse(ctx.ReportDiagnostic, constructor.Locations.First(), $"{basis.Name}.{member.Name}", StorageAnalysis.StoredType(member)!);
+                }
+            }
+        }
+    }
+
+    private static bool IsLeftTo(IMethodSymbol constructor, ISymbol member, SymbolAnalysisContext ctx, CageEntrySettings settings)
+    {
+        if (!IsProvedMakerOf(constructor, member, ctx.Compilation) || StorageAnalysis.StoredType(member) is not { } type ||
+            !StorageAnalysis.DefaultMayBreakAFact(member, type, settings))
+        {
+            return false;
+        }
+
+        var owed = StorageAnalysis.IsRequired(member)
+            ? StorageAnalysis.SetsRequiredMembers(constructor)
+            : !StorageAnalysis.HasInitializer(member, ctx.CancellationToken);
+        return owed && !ConstructorAssignment.Assigns(constructor, member, ctx.Compilation, ctx.CancellationToken);
+    }
+
+    private static bool IsProvedMakerOf(IMethodSymbol constructor, ISymbol member, Compilation compilation) =>
+        !member.IsStatic && IsLeftToTheMaker(member) && IsOfProvedCode(constructor, compilation);
+
+    /// <summary>A member its declaration was not refused for, because whoever makes the value can set it.</summary>
+    private static bool IsLeftToTheMaker(ISymbol member) =>
+        IsSettableOutside(member) && member.ContainingType.InstanceConstructors.All(c => c.IsImplicitlyDeclared);
+
+    private static void Refuse(Action<Diagnostic> report, Location location, string name, ITypeSymbol type)
+    {
         var shown = type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
         var elm = ElmDiagnosticFormatter.Format(
             "STORAGE HOLDS AN UNCHECKED DEFAULT",
@@ -29,7 +71,7 @@ internal static class UnsetStorage
             $"Nothing sets `{name}` on every path, so it holds `default`, which was never checked as a `{shown}`: code that reads it assumes the facts of its type.",
             fixHint: "Fix: Initialize it (`= default` is proved like any value), assign it on every path of the constructor, or declare it nullable.",
             summary: $"'{name}' is left at `default`, which nothing has checked as a '{shown}': initialize it, assign it on every path of the constructor, or declare it nullable.");
-        ctx.ReportDiagnostic(Diagnostic.Create(VerifiableDescriptors.InvalidContractExpression, location, elm));
+        report(Diagnostic.Create(VerifiableDescriptors.InvalidContractExpression, location, elm));
     }
 
     /// <summary>The type of a member of proved code that is left at a default nothing checked, or null.</summary>
@@ -40,7 +82,7 @@ internal static class UnsetStorage
             return null;
         }
 
-        return StorageAnalysis.DefaultMayBreakAFact(symbol, type, settings) && IsNeverSet(symbol, ctx.CancellationToken) ? type : null;
+        return StorageAnalysis.DefaultMayBreakAFact(symbol, type, settings) && IsNeverSet(symbol, ctx.Compilation, ctx.CancellationToken) ? type : null;
     }
 
     private static bool IsOfProvedCode(ISymbol symbol, Compilation compilation)
@@ -60,15 +102,15 @@ internal static class UnsetStorage
     /// Whether nothing is certain to set the member. An object initializer may set a member that has a setter, so for a type
     /// whose only constructor is the compiler's, such a member is left to where the value is made.
     /// </summary>
-    private static bool IsNeverSet(ISymbol symbol, CancellationToken cancellationToken)
+    private static bool IsNeverSet(ISymbol symbol, Compilation compilation, CancellationToken cancellationToken)
     {
         if (symbol is IPropertySymbol { GetMethod: { } getter } && !StorageAnalysis.IsAutoGetter(getter))
         {
             return false;
         }
 
-        return !(IsSettableOutside(symbol) && symbol.ContainingType.InstanceConstructors.All(c => c.IsImplicitlyDeclared)) &&
-               !StorageAnalysis.IsAlwaysSet(symbol, cancellationToken);
+        return !IsLeftToTheMaker(symbol) &&
+               !StorageAnalysis.IsAlwaysSet(symbol, compilation, cancellationToken);
     }
 
     private static bool IsSettableOutside(ISymbol symbol) => !symbol.IsStatic && symbol switch

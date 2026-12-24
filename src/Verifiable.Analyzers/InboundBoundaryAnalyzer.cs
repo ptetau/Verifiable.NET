@@ -272,7 +272,7 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
 
             if (ctx.Symbol.Locations.FirstOrDefault(l => l.IsInSource) is not { SourceTree: { } tree } location ||
                 !CageEntryContract.IsNonDefaultable(type, SettingsOf(tree)) ||
-                StorageAnalysis.IsAlwaysSet(ctx.Symbol, ctx.CancellationToken))
+                StorageAnalysis.IsAlwaysSet(ctx.Symbol, ctx.Compilation, ctx.CancellationToken))
             {
                 return;
             }
@@ -350,27 +350,27 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
                 var argument = i < arguments.Length ? arguments[i] : null;
                 facts.AddRange(CageEntryContract.ParameterFacts(parameters[i], settings)
                     .Where(fact => argument is null || !CertainValues.Meets(fact, argument)));
-                if (argument is not null && parameters[i].RefKind != RefKind.Out && NullableParts.Widening(argument, parameters[i].Type) is { } passed)
+                if (argument is not null && parameters[i].RefKind != RefKind.Out && !CertainValues.PartsCertain(argument, parameters[i].Type))
                 {
-                    facts.Add(NullablePartFact(parameters[i].Name, passed, parameters[i].Type));
+                    facts.Add(PartFact(parameters[i].Name, parameters[i].Type));
                 }
             }
 
             if (!target.IsStatic && target.MethodKind != MethodKind.Constructor && target.ContainingType is { } receiverType)
             {
                 facts.AddRange(CageEntryContract.ReceiverFacts(receiverType, settings));
-                if (instance?.Type is { } seenAs && NullableParts.Widening(instance, seenAs) is { } passed)
+                if (instance?.Type is { } seenAs && !CertainValues.PartsCertain(instance, seenAs))
                 {
-                    facts.Add(NullablePartFact("this", passed, seenAs));
+                    facts.Add(PartFact("this", seenAs));
                 }
             }
 
             return facts;
         }
 
-        private static EntryFact NullablePartFact(string name, ITypeSymbol passed, ITypeSymbol expected) => new(
+        private static EntryFact PartFact(string name, ITypeSymbol expected) => new(
             CageEntryFact.NonNull,
-            $"the parts of `{name}` are not null where `{Shown(expected)}` says so, and `{Shown(passed)}` is passed",
+            $"the parts of `{name}` are not null where `{Shown(expected)}` says so",
             AboutAPart: true);
 
         private static string Shown(ITypeSymbol type) => type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
@@ -386,7 +386,7 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
 
             var broken = invoke.Parameters.Zip(method.Parameters, (from, to) => (From: from.Type, To: to))
                 .Where(p => NullableParts.PartsAllowMore(p.From, p.To.Type, 0))
-                .Select(p => NullablePartFact(p.To.Name, p.From, p.To.Type).Statement)
+                .Select(p => PartFact(p.To.Name, p.To.Type).Statement)
                 .FirstOrDefault();
             return broken is null ? null : "assumes on entry that " + broken;
         }
@@ -529,7 +529,7 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
             }
 
             var set = StorageAnalysis.Assigned(creation.Initializer);
-            if (StorageAnalysis.LeftUnset(type, set, SettingsOf(creation.Syntax.SyntaxTree), ctx.CancellationToken) is { } unset)
+            if (StorageAnalysis.LeftUnset(type, set, SettingsOf(creation.Syntax.SyntaxTree), ctx.Compilation, ctx.CancellationToken) is { } unset)
             {
                 ctx.ReportDiagnostic(DefaultDiagnostic(ctx.Compilation, creation.Syntax.GetLocation(), type, $"a value with `new()` that leaves `{unset.Name}` unset (it starts as `default`)"));
             }

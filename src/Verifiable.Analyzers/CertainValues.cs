@@ -1,8 +1,10 @@
+using System.Collections.Immutable;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
 using Verifiable.Analyzers.Smt;
+using Verifiable.Shared;
 
 namespace Verifiable.Analyzers;
 
@@ -18,6 +20,71 @@ internal static class CertainValues
 
     /// <summary>Whether <paramref name="value"/>, passed where <paramref name="fact"/> is assumed of it, meets it.</summary>
     internal static bool Meets(EntryFact fact, IOperation value) => Holds(fact.Fact, fact.AboutAPart, value, 0);
+
+    /// <summary>
+    /// Whether the parts of <paramref name="value"/> that <paramref name="target"/> says are not null are not (#417): its
+    /// type says so, through every local, arm and element it is made of, down to a checked construction or a checked
+    /// member's result. What is not known is not certain.
+    /// </summary>
+    internal static bool PartsCertain(IOperation value, ITypeSymbol target) => PartsHold(value, target, 0);
+
+    private static bool PartsHold(IOperation value, ITypeSymbol target, int depth)
+    {
+        if (!NullableParts.Claims(target, 0) || value.ConstantValue.HasValue)
+        {
+            return true;
+        }
+
+        if (depth > MaxLocalDepth * 2 || value.Type is { } type && NullableParts.PartsAllowMore(type, target, 0))
+        {
+            return false;
+        }
+
+        if (SoleValue(value) is { } initial)
+        {
+            return PartsHold(initial, target, depth + 1);
+        }
+
+        bool Holds(IOperation part) => PartsHold(part, target, depth + 1);
+        return value switch
+        {
+            IConversionOperation { Conversion.IsUserDefined: false } conversion => Holds(conversion.Operand),
+            IParenthesizedOperation parenthesized => Holds(parenthesized.Operand),
+            IConditionalOperation { WhenFalse: { } whenFalse } conditional => Holds(conditional.WhenTrue) && Holds(whenFalse),
+            ICoalesceOperation coalesce => Holds(coalesce.Value) && Holds(coalesce.WhenNull),
+            ISwitchExpressionOperation choice => choice.Arms.All(a => Holds(a.Value)),
+            // The setters a `with` runs are crossings of their own.
+            IWithOperation with => Holds(with.Operand),
+            _ => IsMadeWithParts(value, target, depth),
+        };
+    }
+
+    private static bool IsMadeWithParts(IOperation value, ITypeSymbol target, int depth) => value switch
+    {
+        IThrowOperation or IDefaultValueOperation or IAnonymousFunctionOperation or IDelegateCreationOperation => true,
+        IInstanceReferenceOperation => true,
+        IObjectCreationOperation creation => ArgumentsHold(creation.Arguments, depth),
+        ITupleOperation tuple => target is INamedTypeSymbol { IsTupleType: true } expected && expected.TupleElements.Length == tuple.Elements.Length &&
+                                 tuple.Elements.Zip(expected.TupleElements, (e, t) => PartsHold(e, t.Type, depth + 1)).All(held => held),
+        ICollectionExpressionOperation collection => target is INamedTypeSymbol { TypeArguments.Length: 1 } items &&
+                                                     collection.Elements.All(e => e is not ISpreadOperation && PartsHold(e, items.TypeArguments[0], depth + 1)),
+        // .NET gives back what it is given.
+        IInvocationOperation invocation => IsCheckedResult(invocation.TargetMethod, exactly: !invocation.IsVirtual) ||
+                                           IsModelled(invocation) && ArgumentsHold(invocation.Arguments, depth),
+        IFieldReferenceOperation { Field: var field } => IsFrameworkField(field),
+        IPropertyReferenceOperation { Property.GetMethod: { } getter } property =>
+            IsCheckedResult(getter, exactly: false) && (property.Instance is not { } receiver || PartsHold(receiver, receiver.Type!, depth + 1)),
+        _ => false,
+    };
+
+    private static bool IsModelled(IInvocationOperation invocation) =>
+        invocation.SemanticModel is { } model &&
+        TrustContext.ForBuild(model.Compilation.Assembly, isRecorded: static (_, _) => false).Classify(invocation.TargetMethod) == TrustClass.ModelledFramework;
+
+    private static bool IsFrameworkField(IFieldSymbol field) => Bcl.BclTrust.IsFrameworkMember(field);
+
+    private static bool ArgumentsHold(ImmutableArray<IArgumentOperation> arguments, int depth) =>
+        arguments.All(a => a.Parameter is { } parameter && PartsHold(a.Value, parameter.Type, depth + 1));
 
     private static bool Holds(CageEntryFact fact, bool aboutAPart, IOperation value, int depth)
     {
@@ -200,6 +267,13 @@ internal static class CertainValues
     /// </summary>
     private static bool ReturnsProvedNonNull(IMethodSymbol method, bool exactly)
     {
+        return IsCheckedResult(method, exactly) &&
+               (method.ReducedFrom ?? method).OriginalDefinition.ReturnType is { IsReferenceType: true, NullableAnnotation: NullableAnnotation.NotAnnotated } and not ITypeParameterSymbol;
+    }
+
+    /// <summary>Whether what <paramref name="method"/> returns was proved where it returns it.</summary>
+    private static bool IsCheckedResult(IMethodSymbol method, bool exactly)
+    {
         // Only a call that is checked for its entry facts where it is made: one whose proof relies on them. A member
         // exempt from that (an auto-property getter, ...) returns what its receiver holds, which may be a default.
         if (!CageEntryContract.ProofReliesOnEntry(method) || (!exactly && CfgSsaLowerer.IsOverridable(method)))
@@ -207,8 +281,7 @@ internal static class CertainValues
             return false;
         }
 
-        if (method is not { IsAsync: false, ReturnsByRef: false, ReturnsByRefReadonly: false, IsExtern: false, IsAbstract: false } ||
-            (method.ReducedFrom ?? method).OriginalDefinition.ReturnType is not ({ IsReferenceType: true, NullableAnnotation: NullableAnnotation.NotAnnotated } and not ITypeParameterSymbol))
+        if (method is not { IsAsync: false, ReturnsByRef: false, ReturnsByRefReadonly: false, IsExtern: false, IsAbstract: false })
         {
             return false;
         }
@@ -263,7 +336,7 @@ internal static class CertainValues
             case ICollectionExpressionOperation:
                 return true;
             case IFieldReferenceOperation { Field: { IsStatic: true, Name: "Empty" } field }:
-                return VerifiableSymbolHelpers.IsImmutableArrayType(field.ContainingType) && Bcl.BclTrust.IsFrameworkMember(field);
+                return VerifiableSymbolHelpers.IsImmutableArrayType(field.ContainingType) && IsFrameworkField(field);
             case IInvocationOperation { TargetMethod: var method } when Bcl.BclTrust.IsFrameworkMember(method):
                 var definition = (method.ReducedFrom ?? method).OriginalDefinition;
                 return IsArrayFactory(definition) || IsBuilderResult(definition.ContainingType, definition.Name);

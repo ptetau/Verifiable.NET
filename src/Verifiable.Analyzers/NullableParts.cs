@@ -1,6 +1,5 @@
 using System.Linq;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.Operations;
 
 namespace Verifiable.Analyzers;
 
@@ -14,32 +13,17 @@ internal static class NullableParts
     /// <summary>How deep two types are compared; a type deeper than this that still differs counts as differing.</summary>
     private const int MaxDepth = 16;
 
-    /// <summary>
-    /// The first type under <paramref name="value"/>'s conversions (not a user-defined one, which is a call) whose parts
-    /// allow null where <paramref name="target"/>'s do not, or null.
-    /// </summary>
-    internal static ITypeSymbol? Widening(IOperation value, ITypeSymbol target)
+    /// <summary>Whether a type has a part it says is not null: nothing else is asked about a value's parts.</summary>
+    internal static bool Claims(ITypeSymbol type, int depth)
     {
-        var op = value;
-        while (true)
+        var parts = type switch
         {
-            if (op.Type is { } type && PartsAllowMore(type, target, 0))
-            {
-                return type;
-            }
-
-            switch (op)
-            {
-                case IConversionOperation { Conversion.IsUserDefined: false } conversion:
-                    op = conversion.Operand;
-                    break;
-                case IParenthesizedOperation parenthesized:
-                    op = parenthesized.Operand;
-                    break;
-                default:
-                    return null;
-            }
-        }
+            IArrayTypeSymbol array => [array.ElementType],
+            INamedTypeSymbol { IsTupleType: true } tuple => tuple.TupleElements.Select(e => e.Type),
+            INamedTypeSymbol named => named.TypeArguments,
+            _ => Enumerable.Empty<ITypeSymbol>(),
+        };
+        return depth < MaxDepth && parts.Any(p => CageEntryContract.IsNonNull(p, p) || Claims(p, depth + 1));
     }
 
     /// <summary>Whether a part of <paramref name="source"/> may be null where the same part of <paramref name="target"/> may not.</summary>
