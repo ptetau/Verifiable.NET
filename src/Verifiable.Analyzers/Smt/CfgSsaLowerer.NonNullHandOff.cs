@@ -881,7 +881,7 @@ internal sealed partial class CfgSsaLowerer
     /// Where the value of <paramref name="op"/> goes, when that place has a reference type that may say it is not null:
     /// the parameter of an argument (not an <see langword="out"/> one, which the callee does not read), the field or
     /// property an assignment or initializer stores it in, or the element type of the collection expression, array
-    /// initializer or tuple it is an element of. Null otherwise, and for a value under a conversion that is being lowered
+    /// initializer or tuple it is an element of, or the parameter of an operator it is an operand of. Null otherwise, and for a value under a conversion that is being lowered
     /// (the converted value is checked instead). <c>Spec</c>'s members are not calls that run.
     /// </summary>
     private NonNullTarget? HandOffTarget(IOperation op)
@@ -912,8 +912,30 @@ internal sealed partial class CfgSsaLowerer
             IArrayInitializerOperation initializer when ArrayOf(initializer) is { } array => ElementTarget(array.ElementType, array),
             ITupleOperation { Type: INamedTypeSymbol { IsTupleType: true } tupleType } tuple => TupleTarget(tuple, cur, tupleType),
             IReturnOperation { Kind: OperationKind.Return } ret when EnclosingLambda(ret) is { } lambda => LambdaReturnTarget(LambdaReturnType(lambda)),
-            _ => null,
+            _ => OperandTarget(parent, cur),
         };
+    }
+
+    /// <summary>
+    /// An operand of a user-defined operator or conversion is an argument of it (#426), with no <see cref="IArgumentOperation"/>.
+    /// A conversion C# makes with no operation (of a tuple element or a deconstructed part) is checked where it is
+    /// lowered (<see cref="ConvertPartWithOperator"/>).
+    /// </summary>
+    private static NonNullTarget? OperandTarget(IOperation? parent, IOperation operand)
+    {
+        var (method, ordinal) = parent switch
+        {
+            IBinaryOperation binary => (binary.OperatorMethod, ReferenceEquals(binary.LeftOperand, operand) ? 0 : 1),
+            ICompoundAssignmentOperation compound => (compound.OperatorMethod, ReferenceEquals(compound.Target, operand) ? 0 : 1),
+            IUnaryOperation unary => (unary.OperatorMethod, 0),
+            IIncrementOrDecrementOperation increment => (increment.OperatorMethod, 0),
+            IConversionOperation conversion => (conversion.OperatorMethod, 0),
+            _ => (null, 0),
+        };
+        // One the compiler wrote assumes nothing of its operands (a record's `==` takes them as they are).
+        return method is not null && IsUserDeclared(method) && ordinal < method.Parameters.Length
+            ? ArgumentTarget(method.Parameters[ordinal])
+            : null;
     }
 
     /// <summary>The anonymous function whose body holds <paramref name="op"/>, when the nearest function around it is one.</summary>

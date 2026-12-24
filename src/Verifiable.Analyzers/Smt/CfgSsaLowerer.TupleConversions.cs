@@ -127,6 +127,22 @@ internal sealed partial class CfgSsaLowerer
             ? (tuple, composite)
             : null;
 
+    /// <summary>The goals of <see cref="CheckNonNullHandOff"/> for an element handed to an operator, which is no operation of its own (#426).</summary>
+    private void CheckElementHandOff(SmtTypedTerm value, IParameterSymbol parameter, Location location, string gamma, bool emitObligations)
+    {
+        if (!ChecksThrowingOperations(emitObligations) || ArgumentTarget(parameter) is not { } target)
+        {
+            return;
+        }
+
+        CheckNestedNonNull(value, value.Type, target.Type, gamma, location, target, depth: 0);
+        // As for a part of a value: one whose type says it is not null is not asked again.
+        if (value.Type.NullableAnnotation != NullableAnnotation.NotAnnotated && NonNullGoal(value, target.Type, () => true) is { } goal)
+        {
+            EmitNonNullGoal(goal, gamma, location, target);
+        }
+    }
+
     /// <summary>
     /// A user-defined conversion of an element: a call of its operator (<see cref="TryLowerUserOperator"/>, which refuses one
     /// that is not <c>[Verifiable]</c> and checks its precondition), or the generator's widening of a <c>[TypeAlias]</c> or
@@ -154,6 +170,7 @@ internal sealed partial class CfgSsaLowerer
             return _translator.ConvertTo(value, target);
         }
 
+        CheckElementHandOff(value, method.Parameters[0], site.Location, gamma, emitObligations);
         if (TryLowerUserOperator(method, [value], gamma, site.Location, emitObligations, inlineDepth, out var converted))
         {
             return converted;

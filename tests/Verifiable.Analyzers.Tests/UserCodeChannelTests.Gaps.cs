@@ -11,13 +11,10 @@ public partial class UserCodeChannelTests
 
     private static readonly Dictionary<string, Gap> Gaps = new(StringComparer.Ordinal)
     {
-        ["operator-argument"] = new(
-            "public sealed record R(int V); public readonly record struct S { public static int operator +(S a, R r) => r.V; }",
-            "_ = default(S) + null!;",
-            typeof(NullReferenceException)),
-        ["conversion-argument"] = new(
-            "public sealed record R(int V); public readonly record struct S { public static implicit operator S(R r) { _ = r.V; return default; } }",
-            "S s = (R)null!;",
-            typeof(NullReferenceException)),
+        ["forged-generated-regex"] = new(
+            "} namespace System.Text.RegularExpressions { [Unverifiable] public sealed class GeneratedRegexAttribute : System.Attribute { public GeneratedRegexAttribute(string p) { } } } namespace N { "
+            + "public static class Q { [System.Text.RegularExpressions.GeneratedRegex(\"a\")] public static System.Text.RegularExpressions.Regex R() => throw new System.InvalidOperationException(); }",
+            "_ = Q.R();",
+            typeof(InvalidOperationException)),
     };
 }

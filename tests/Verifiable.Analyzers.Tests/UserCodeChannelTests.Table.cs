@@ -263,7 +263,8 @@ public partial class UserCodeChannelTests
         ["recursion through a constructor of a type with no state"] = Refused("stateless-ctor-recursion"),
         ["null argument of a call"] = Refused("call-argument"),
         ["null argument of a tuple element conversion"] = Refused("tuple-conversion-argument"),
-        ["null argument of an operator"] = Open(426, "operator-argument"),
-        ["null argument of a conversion"] = Open(426, "conversion-argument"),
+        ["null argument of an operator"] = Refused("operator-argument"),
+        ["null argument of a conversion"] = Refused("conversion-argument"),
+        ["code behind a look-alike GeneratedRegexAttribute"] = Open(330, "forged-generated-regex"),
     };
 }
