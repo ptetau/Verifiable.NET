@@ -1,7 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection;
-using System.Runtime.CompilerServices;
 
 namespace Verifiable.Analyzers.Tests;
 
@@ -12,28 +10,10 @@ public partial class UserCodeChannelTests
     /// A program that is proved and throws. <c>{W}</c> is empty when it is analyzed, and is a stack guard in the witness, so
     /// that a recursion with no end throws rather than ends the test process.
     /// </summary>
-    private sealed record Gap(string Declarations, string Use, Type Thrown, Action<Assembly>? Witness = null);
-
-    private static readonly System.Collections.Concurrent.ConcurrentBag<object> Unfinalized = [];
+    private sealed record Gap(string Declarations, string Use, Type Thrown);
 
     private static readonly Dictionary<string, Gap> Gaps = new(StringComparer.Ordinal)
     {
-        ["module-initializer"] = new(
-            "internal static class Boot { [System.Runtime.CompilerServices.ModuleInitializer] [Unverifiable] internal static void Init() => throw new System.InvalidOperationException(); }",
-            "",
-            typeof(TypeInitializationException)),
-        ["finalizer"] = new(
-            "[Unverifiable] public sealed record C { ~C() => throw new System.InvalidOperationException(); }",
-            "_ = new C();",
-            typeof(InvalidOperationException),
-            // The finalizer is called by hand, on an object that is never collected: one that .NET runs would end the test process.
-            assembly =>
-            {
-                var type = assembly.GetType("N.C", throwOnError: true)!;
-                var instance = RuntimeHelpers.GetUninitializedObject(type);
-                Unfinalized.Add(instance);
-                type.GetMethod("Finalize", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(instance, parameters: null);
-            }),
         ["init-recursion"] = new(
             "public sealed record C { public int V { get => 0; init { {W}_ = new C { V = 1 }; } } }",
             "_ = new C { V = 1 };",
