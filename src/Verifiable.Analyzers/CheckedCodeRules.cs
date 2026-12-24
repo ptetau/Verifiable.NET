@@ -91,7 +91,8 @@ internal static class CheckedCodeRules
     /// <see cref="CheckedKind"/> entry; format 18 and earlier builds recorded it, and no caller checked the precondition).
     /// 20: #366 (every <see langword="default"/> of an alias struct in checked code is <c>VER008</c>; format 19 and earlier
     /// builds recorded code that made one in a holding struct, a member left unset, a generic member or an
-    /// <c>...OrDefault</c> result as checked).
+    /// <c>...OrDefault</c> result as checked; and every write of an alias's <c>Value</c> is <c>VER008</c>, which they
+    /// recorded as checked too).
     /// </summary>
     internal const string CheckedBuildFormat = "20";
 

@@ -92,9 +92,9 @@ internal static class RefinedStructEmitter
             ? $"Invalid {typeName}: {cleanDescription} Fix: Pass a value satisfying {typeName}.IsValid."
             : $"Invalid {typeName}: value violates {typeName}.IsValid. Fix: Pass a value satisfying {typeName}.IsValid.";
 
-        // The positional constructor checks IsValid, and Value has no setter, so `new T(v)` cannot make an invalid value and
-        // `with { Value = v }` does not compile, in the type's own parts too (#145, #366). Only `default` can.
-        sb.Append(memberIndent).Append("public ").Append(underlyingGlobal).Append(" Value { get; } = __CheckValid(Value);").AppendLine();
+        // The positional constructor checks IsValid, and only the type itself may set Value, so `new T(v)` and
+        // `with { Value = v }` written anywhere cannot make an invalid value (#145). Only `default` can.
+        sb.Append(memberIndent).Append("public ").Append(underlyingGlobal).Append(" Value { get; private init; } = __CheckValid(Value);").AppendLine();
         sb.AppendLine();
         sb.Append(memberIndent).Append("private static ").Append(underlyingGlobal).Append(" __CheckValid(").Append(underlyingGlobal).AppendLine(" value)");
         sb.Append(memberIndent).AppendLine("{");

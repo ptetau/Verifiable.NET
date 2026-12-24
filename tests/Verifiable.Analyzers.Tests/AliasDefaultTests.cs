@@ -73,8 +73,8 @@ public class AliasDefaultTests
         [Form.GenericForwarded] = Generic("public static class G { public static T? Make<T>() => default; public static U? Pass<U>() => Make<U>(); } public static class C { public static N F() => G.Pass<N>(); }"),
         [Form.GenericTypeUnset] = Ctor("public sealed record Box<T> { public T? P { get; init; } } public static class C { public static N F() => new Box<N>().P; }"),
         [Form.GenericTypeConstructorUnset] = Generic("public sealed record Box<T> { public Box(int x) { } public T? P { get; } } public static class C { public static N F() => new Box<N>(1).P; }"),
-        // Value is get-only, so not even the type's own part can write past IsValid: the compiler's error.
-        [Form.WithValue] = By("CS0200", "public readonly partial record struct N { public N Bad() => this with { Value = -1 }; }"),
+        // A write of Value in the type's own part (AliasValueWriteTests).
+        [Form.WithValue] = By("VER008", "public readonly partial record struct N { public N Bad() => this with { Value = -1 }; }"),
         [Form.Activator] = By("VER006", "public static class C { public static N F() => Activator.CreateInstance<N>(); }"),
         [Form.UninitializedObject] = By("VER006", "public static class C { public static object F() => System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(N)); }"),
     };

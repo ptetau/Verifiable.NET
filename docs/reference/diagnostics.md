@@ -88,7 +88,7 @@ This is the output of `verifiable-query check`. The parts are always the same:
 | [`VER005`](#ver005) | error | `DISALLOWED CONTROL FLOW` | `throw`, `try`, `async`, unannotated loop, local function. |
 | [`VER006`](#ver006) | error | `UNVERIFIED CALL` | A call the prover cannot see into. |
 | [`VER007`](#ver007) | error | `UNCONSUMED OBLIGATION` and others | A `[MustConsume]` token dropped or used twice. |
-| [`VER008`](#ver008) | error (mostly opt-in) | `UNCHECKED BOUNDARY CALL` | The shell bypassed a port or gate, or verified code made a `default` alias value. |
+| [`VER008`](#ver008) | error (mostly opt-in) | `UNCHECKED BOUNDARY CALL` | The shell bypassed a port or gate, or code wrote an alias's `Value`, or verified code made a `default` alias value. |
 | [`VER009`](#ver009) | error | The facts a proof assumes where a member starts are not checked at run time | With `VerifiableRuntimeBoundaryChecks`, a proved member does not start with its generated entry guard, the guard cannot reach every part, or code runs before it; in any build, a guard call or file is not the generated one, a guard is called anywhere but first, or a file defines or undefines `VERIFIABLE_RUNTIME_CHECKS`. |
 | [`VER101`](#ver101) | error | `UNSUPPORTED CONTRACT`, `METHOD NOT CHECKED`, `OVERRIDE OF A CONTRACTED METHOD` | Code or a contract the prover cannot model. |
 | [`VER102`](#ver102) | error | `PROOF FAILED` | Z3 found a counterexample. |
@@ -239,6 +239,8 @@ This rule works in any code, with or without `[Verifiable]`.
 ### VER008
 
 **`UNCHECKED BOUNDARY CALL`. Error.**
+
+**In every build, in any code.** A hand-written write of a `[TypeAlias<T>]` / `[Refined<T>]` struct's `Value` is refused: in a constructor or an `init` accessor of the type, `with`, an object initializer, a deconstruction or a compound assignment, in the type's parts and the types nested in it, also under `[Unverifiable]`. `Value`'s `private init` checks nothing. Make a new value instead; a hand-written constructor passes the value to `: this(...)`. Reflection and `Unsafe` are not seen.
 
 **In verified code, in every build.** A `default` of a `[TypeAlias<T>]` / `[Refined<T>]` struct, or of a struct or tuple that holds one, is refused, also where `IsValid` admits the default value:
 

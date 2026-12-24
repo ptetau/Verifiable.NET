@@ -173,6 +173,9 @@ public class RefinedTypePropertyTests
     }
 
     [Fact]
-    public void Value_IsGetOnly_SoWithCannotBypassTheCheck() =>
-        Assert.Null(typeof(SampleSlot).GetProperty(nameof(SampleSlot.Value))!.SetMethod);
+    public void ValueInit_IsPrivate_SoWithCannotBypassTheCheck()
+    {
+        var init = typeof(SampleSlot).GetProperty(nameof(SampleSlot.Value))!.SetMethod!;
+        Assert.True(init.IsPrivate);
+    }
 }

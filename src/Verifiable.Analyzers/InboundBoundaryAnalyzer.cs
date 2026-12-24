@@ -15,7 +15,8 @@ namespace Verifiable.Analyzers;
 
 /// <summary>
 /// Boundary enforcement analyzer. In every build, <c>VER008</c> on each <see langword="default"/> of an alias struct in checked
-/// code (<see cref="AliasDefaults"/>, #366). Opt-in (<c>VerifiableEnforceInboundBoundary=true</c>): <c>VER008</c> wherever code
+/// code (<see cref="AliasDefaults"/>, #366), and on each write of an alias's <c>Value</c> in any code
+/// (<see cref="AliasValueWrites"/>). Opt-in (<c>VerifiableEnforceInboundBoundary=true</c>): <c>VER008</c> wherever code
 /// that is not proved (<see cref="VerifiableSymbolHelpers.IsProved"/>; generated boundary code aside) could break a fact the
 /// prover assumes where a value enters <c>[Verifiable]</c> code, the cage entry contract (<see cref="CageEntryContract"/>, #333):
 /// a call of an <c>[InboundPort]</c> method, or of a member with <c>Spec.Requires</c>; a value passed into proved code that
@@ -52,6 +53,8 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
         {
             // In checked code, no opt-in (#366): every `default` of an alias struct is refused.
             AliasDefaults.Register(startCtx);
+            // Nor to the writes that get past an alias's rule: every one is refused, proved code or not.
+            AliasValueWrites.Register(startCtx);
             if (!startCtx.Options.AnalyzerConfigOptionsProvider.GlobalOptions.TryGetValue(
                     "build_property.VerifiableEnforceInboundBoundary",
                     out var enforceVal) ||
