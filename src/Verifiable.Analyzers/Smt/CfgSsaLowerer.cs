@@ -477,6 +477,8 @@ internal sealed partial class CfgSsaLowerer
             LowerBasicBlock(block, gamma, env, incoming);
         }
 
+        RefuseCallsThatSkippedTheFunnel(cfg.OriginalOperation);
+
         return new LoweringOutcome(_obligations, _errors);
     }
 
@@ -1947,6 +1949,9 @@ internal sealed partial class CfgSsaLowerer
         bool emitObligations = true,
         int inlineDepth = 0)
     {
+        // An operand of the assignment target being lowered: it was evaluated, and checked, once (#330).
+        if (_heldOperands.TryGetValue(op, out var heldTerm))
+            return heldTerm;
         var outerSite = _site;
         _site = op.Syntax;
         var result = LowerTrackedExpression(op, gamma, env, emitObligations, inlineDepth);
@@ -1980,41 +1985,46 @@ internal sealed partial class CfgSsaLowerer
             AssumeIntegralRange(result, op.Syntax.GetLocation(), gamma);
         }
 
-        if (emitObligations &&
-            _nonNullTargetSpan is { } targetSpan &&
-            !op.IsImplicit &&
-            op.Syntax.Span == targetSpan)
-        {
-            if (result.Type.SpecialType == SpecialType.System_String)
-            {
-                AddObligation(
-                    "NonNullCheck",
-                    $"{op.Syntax} != null",
-                    op.Syntax.GetLocation(),
-                    gamma,
-                    $"(not (= {result.Term} str-null))");
-            }
-            else if (_types.TryGetNullableInfo(result.Type, out _, out var optId, out _))
-            {
-                AddObligation(
-                    "NonNullCheck",
-                    $"{op.Syntax} != null",
-                    op.Syntax.GetLocation(),
-                    gamma,
-                    $"(not (= {result.Term} opt-none-{optId}))");
-            }
-            else if (_types.TryGetNullTerm(result.Type, out var nullTerm))
-            {
-                AddObligation(
-                    "NonNullCheck",
-                    $"{op.Syntax} != null",
-                    op.Syntax.GetLocation(),
-                    gamma,
-                    $"(not (= {result.Term} {nullTerm}))");
-            }
-        }
+        CheckNonNullTargetSpan(op, result, gamma, emitObligations);
 
         return result;
+    }
+
+    /// <summary>The goal that the expression a caller asked about, by its span, is not null.</summary>
+    private void CheckNonNullTargetSpan(IOperation op, SmtTypedTerm result, string gamma, bool emitObligations)
+    {
+        if (!emitObligations || _nonNullTargetSpan is not { } targetSpan || op.IsImplicit || op.Syntax.Span != targetSpan)
+        {
+            return;
+        }
+
+        if (result.Type.SpecialType == SpecialType.System_String)
+        {
+            AddObligation(
+                "NonNullCheck",
+                $"{op.Syntax} != null",
+                op.Syntax.GetLocation(),
+                gamma,
+                $"(not (= {result.Term} str-null))");
+        }
+        else if (_types.TryGetNullableInfo(result.Type, out _, out var optId, out _))
+        {
+            AddObligation(
+                "NonNullCheck",
+                $"{op.Syntax} != null",
+                op.Syntax.GetLocation(),
+                gamma,
+                $"(not (= {result.Term} opt-none-{optId}))");
+        }
+        else if (_types.TryGetNullTerm(result.Type, out var nullTerm))
+        {
+            AddObligation(
+                "NonNullCheck",
+                $"{op.Syntax} != null",
+                op.Syntax.GetLocation(),
+                gamma,
+                $"(not (= {result.Term} {nullTerm}))");
+        }
     }
 
     private SmtTypedTerm LowerExpressionCore(
@@ -2069,14 +2079,20 @@ internal sealed partial class CfgSsaLowerer
                 return ZeroValue(def.Type!, $"'{def.Syntax}'");
 
             case ISimpleAssignmentOperation sa:
+            {
+                using var held = HoldOperands(sa.Target, gamma, env, emitObligations, inlineDepth);
                 var saRhs = LowerExpression(sa.Value, gamma, env, emitObligations, inlineDepth);
-                AssignTarget(sa.Target, saRhs, env);
+                AssignTarget(sa.Target, saRhs, env, gamma: gamma);
                 return saRhs;
+            }
 
             case IDeconstructionAssignmentOperation da:
+            {
+                using var held = HoldOperands(da.Target, gamma, env, emitObligations, inlineDepth);
                 var daRhs = LowerExpression(da.Value, gamma, env, emitObligations, inlineDepth);
                 AssignDeconstruction(da.Target, daRhs, env, DeconstructionInfoOf(da), da.Value, new DeconstructionSite(da.Syntax, gamma, emitObligations, inlineDepth));
                 return daRhs;
+            }
 
             case ICompoundAssignmentOperation ca:
                 return LowerCompoundAssignment(ca, gamma, env, emitObligations, inlineDepth);
@@ -2854,6 +2870,8 @@ internal sealed partial class CfgSsaLowerer
             {
                 throw new ContractLoweringException($"Unsupported positional pattern '{recPat.Syntax}': it {verdictReason}");
             }
+            // Its body does not run here (the fields are read below); it reads the positional getters, which the funnel asks about.
+            EnterUserCode(deconstruct, new(Omits.CallBlock | Omits.Recursion));
             var record = _types.TryGetComposite(target.Type, out var rc) ? rc! : throw new ContractLoweringException(
                 $"Unsupported positional pattern '{recPat.Syntax}': it {StructuralModel.NotModelledDeconstruct(deconstruct.ContainingType)}");
             for (var i = 0; i < parts.Length; i++)
@@ -3012,12 +3030,13 @@ internal sealed partial class CfgSsaLowerer
     {
         RefuseCompoundConversion(ca, ca.InConversion);
         RefuseCompoundConversion(ca, ca.OutConversion);
+        using var held = HoldOperands(ca.Target, gamma, env, emitObligations, inlineDepth);
         var curTarget = LowerConcatenatedOperand(ca, ca.Target, gamma, env, emitObligations, inlineDepth);
         var rhsVal = LowerConcatenatedOperand(ca, ca.Value, gamma, env, emitObligations, inlineDepth);
         var combined = TryLowerOperatorOverload(ca.OperatorMethod, new[] { curTarget, rhsVal }, ca, gamma, emitObligations, inlineDepth)
             ?? LowerBuiltInCompound(ca, curTarget, rhsVal, gamma, emitObligations);
         var combinedSsa = BindSsaValue("assign", combined);
-        AssignTarget(ca.Target, combinedSsa, env);
+        AssignTarget(ca.Target, combinedSsa, env, gamma: gamma);
         return combinedSsa;
     }
 
@@ -3033,7 +3052,7 @@ internal sealed partial class CfgSsaLowerer
             return;
         }
 
-        EnterUserCode(method, new(Omits.CallBlock));
+        EnterUserCode(method, new(Omits.CallBlock | Omits.Recursion));
         throw new ContractLoweringException(
             $"'{ca.Syntax}' converts with a user-defined conversion of '{method.ContainingType.Name}' that is not modelled here. " +
             "Write the conversion and the operator as separate steps.");
@@ -3090,6 +3109,7 @@ internal sealed partial class CfgSsaLowerer
         int inlineDepth)
     {
         RefuseConvertingIncrement(inc);
+        using var held = HoldOperands(inc.Target, gamma, env, emitObligations, inlineDepth);
         var prev = LowerExpression(inc.Target, gamma, env, emitObligations, inlineDepth);
         var next = TryLowerOperatorOverload(inc.OperatorMethod, new[] { prev }, inc, gamma, emitObligations, inlineDepth);
         if (next is null)
@@ -3099,7 +3119,7 @@ internal sealed partial class CfgSsaLowerer
                 : LowerBuiltInIncrement(inc, prev, gamma, emitObligations);
         }
         var nextSsa = BindSsaValue("inc", next);
-        AssignTarget(inc.Target, nextSsa, env);
+        AssignTarget(inc.Target, nextSsa, env, gamma: gamma);
         return inc.IsPostfix ? prev : nextSsa;
     }
 
@@ -3160,6 +3180,7 @@ internal sealed partial class CfgSsaLowerer
         bool emitObligations,
         int inlineDepth)
     {
+        EnterModelled(bin.OperatorMethod);
         if (!bin.IsLifted && TryFoldIntegralConstant(bin, out var foldedBinary))
             return foldedBinary;
         // s.KeyComparer == EqualityComparer<T>.Default: whether the collection uses the default comparer (#267).
@@ -3209,7 +3230,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         // A getter of another assembly runs its code there: relied on only when that assembly recorded it as checked (#250).
-        EnterUserCode(prop.GetMethod, new(Omits.CallBlock));
+        EnterUserCode(prop.GetMethod, new(Omits.CallBlock | Omits.Recursion));
 
         if (prop.IsIndexer && propRef.Instance is not null && propRef.Arguments.Length == 1 && IsModelledFrameworkIndexer(prop))
         {
@@ -3602,6 +3623,7 @@ internal sealed partial class CfgSsaLowerer
             member = implementation;
         }
 
+        EnterStoredRead(member);
         if (TryReadModelledMember(receiver, memberName, gamma, out var direct, member))
         {
             return direct;
@@ -3610,7 +3632,7 @@ internal sealed partial class CfgSsaLowerer
         // A member of a generic type has the type arguments of the receiver's value, not of its static type (#347).
         var prop = member is IPropertySymbol property ? _translator.MemberAsKnownOn(property, receiver.Type) : null;
         // The getter that runs, of another assembly, is relied on only when that assembly recorded it as checked (#250).
-        EnterUserCode(prop?.GetMethod, new(Omits.CallBlock));
+        EnterUserCode(prop?.GetMethod, new(Omits.CallBlock | Omits.Recursion));
         if (prop is not null && inlineDepth < 8 &&
             SmtTypeSystem.TryExtractSingleReturnOperation(_compilation, prop, out _, out var bodyOp))
         {
@@ -3646,6 +3668,10 @@ internal sealed partial class CfgSsaLowerer
 
         throw new ContractLoweringException($"Member '{memberName}' not found or unsupported on '{receiver.Type.Name}'.");
     }
+
+    /// <summary>A property pattern has no property reference, so a member read from the model enters the funnel here.</summary>
+    private void EnterStoredRead(ISymbol member) =>
+        EnterUserCode((member as IPropertySymbol)?.GetMethod, new(Omits.CallBlock | Omits.Recursion));
 
     /// <summary>
     /// The value of the computed property <paramref name="prop"/> on <paramref name="receiver"/>: its body, lowered as user
@@ -3738,7 +3764,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         // The getter that runs, of another assembly, is relied on only when that assembly recorded it as checked (#250).
-        EnterUserCode(indexer.GetMethod, new(Omits.CallBlock));
+        EnterUserCode(indexer.GetMethod, new(Omits.CallBlock | Omits.Recursion));
         if (indexer.GetMethod is not { } getter || !VerifiableSymbolHelpers.IsProved(getter))
         {
             throw new ContractLoweringException($"The indexer of '{receiver.Type.Name}' is not [Verifiable], so what it returns is not known.");
@@ -3776,6 +3802,7 @@ internal sealed partial class CfgSsaLowerer
         {
             throw new ContractLoweringException(copyReason);
         }
+        EnterModelled(inv.TargetMethod);
         var recv = LowerExpression(inv.Instance!, gamma, env, emitObligations, inlineDepth);
         CheckReceiverNotNull(recv, inv.Instance, inv.Syntax, "'with'", gamma, emitObligations);
         if (!_types.TryGetComposite(type, out _))
@@ -3787,15 +3814,35 @@ internal sealed partial class CfgSsaLowerer
         return new SmtTypedTerm(recv.Term, _translator.PartsAsKnown(recv.Type, type));
     }
 
+    /// <summary>The arguments of the accessor that assigning <paramref name="value"/> to <paramref name="target"/> runs: an indexer's, then the value.</summary>
+    private List<SmtTypedTerm> SetterArguments(IMemberReferenceOperation target, SmtTypedTerm value, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
+    {
+        // Lowered as written, then put in parameter order.
+        var args = target is IPropertyReferenceOperation reference
+            ? reference.Arguments.Select(a =>
+            {
+                var index = LowerExpression(a.Value, gamma, env, emitObligations, inlineDepth);
+                return (a.Parameter?.Ordinal, Value: _translator.ConvertTo(index, a.Parameter?.Type ?? index.Type));
+            }).OrderBy(a => a.Ordinal).Select(a => a.Value).ToList()
+            : [];
+        args.Add(value);
+        return args;
+    }
+
     /// <summary>
     /// An object or <c>with</c> initializer runs the property's <c>init</c>/<c>set</c> accessor, whose precondition is
     /// not checked at the assignment (#104 found this while making accessor preconditions fail closed across assemblies),
     /// so such an assignment is refused rather than proved without it.
     /// </summary>
-    private void RefuseAccessorPrecondition(IMemberReferenceOperation target)
+    private void RefuseAccessorPrecondition(IMemberReferenceOperation target, IReadOnlyList<SmtTypedTerm> setterArgs, string gamma)
     {
         // A set or init accessor of another assembly runs its code there (#250).
-        if (target.Member is IPropertySymbol { SetMethod: { } anySetter }) EnterUserCode(anySetter, new(Omits.CallBlock));
+        if (target.Member is IPropertySymbol { SetMethod: { } anySetter })
+        {
+            // The accessor's Spec.Decreases reads its parameters: an indexer's arguments and the assigned value.
+            EnterUserCode(anySetter, new(Omits.CallBlock, Args: setterArgs, Gamma: gamma, Location: target.Syntax.GetLocation()));
+        }
+
         if (target.Member is IPropertySymbol { SetMethod: { } setter } prop && AccessorHasSpecRequires(_compilation, setter))
         {
             throw new ContractLoweringException(
@@ -4366,7 +4413,7 @@ internal sealed partial class CfgSsaLowerer
         return fresh;
     }
 
-    private void AssignTarget(IOperation target, SmtTypedTerm value, BlockEnv env, bool updateCaptureAlias = true)
+    private void AssignTarget(IOperation target, SmtTypedTerm value, BlockEnv env, bool updateCaptureAlias = true, string gamma = "true")
     {
         switch (target)
         {
@@ -4377,7 +4424,7 @@ internal sealed partial class CfgSsaLowerer
             case IMemberReferenceOperation { Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } thisMember
                 when BuildsThis:
             {
-                RefuseAccessorPrecondition(thisMember);
+                RefuseAccessorPrecondition(thisMember, SetterArguments(thisMember, value, gamma, env, emitObligations: false, inlineDepth: 0), gamma);
                 var self = env.ThisOverride ?? _entryThis;
                 // The slot of the member the compiler bound, never one named like it (#249): for a virtual property, the
                 // slot of the setter that runs, which for `base.X = v` is the base type's, not the override's (#251 review).
@@ -4415,7 +4462,7 @@ internal sealed partial class CfgSsaLowerer
                 }
                 break;
             case IMemberReferenceOperation mr when mr.Instance is not null:
-                RefuseAccessorPrecondition(mr);
+                RefuseAccessorPrecondition(mr, SetterArguments(mr, value, gamma, env, emitObligations: false, inlineDepth: 0), gamma);
                 var recv = GetReceiverTerm(mr.Instance, env);
                 if (recv is not null && _types.TryGetComposite(recv.Type, out var comp) && comp!.Fields.Count > 0)
                 {
@@ -4445,7 +4492,7 @@ internal sealed partial class CfgSsaLowerer
                     }
                     var updated = BindSsaValue("upd_" + SmtTypeSystem.SymbolPart(mr.Member.Name),
                         new SmtTypedTerm($"({comp.ConstructorName} {string.Join(" ", fieldTerms)})", recv.Type));
-                    AssignTarget(mr.Instance, updated, env, updateCaptureAlias: false);
+                    AssignTarget(mr.Instance, updated, env, updateCaptureAlias: false, gamma);
                 }
                 break;
         }
@@ -4561,6 +4608,8 @@ internal sealed partial class CfgSsaLowerer
             throw new ContractLoweringException($"Deconstruction '{syntax}' {verdictReason}");
         }
 
+        // Its body does not run here (the fields are read below); it reads the positional getters, which the funnel asks about.
+        EnterUserCode(deconstruct, new(Omits.CallBlock | Omits.Recursion));
         // The compiler's Deconstruct reads `this`: a null record throws NullReferenceException.
         var recordComp = _types.TryGetComposite(rhs.Type, out var rc) ? rc! : throw new ContractLoweringException(
             $"Deconstruction '{syntax}' {StructuralModel.NotModelledDeconstruct(deconstruct.ContainingType)}");
@@ -4589,7 +4638,7 @@ internal sealed partial class CfgSsaLowerer
             parts[i] = ConvertPart(parts[i], partType, partConversion, new ElementConversionSite(syntax, IsChecked: false), gamma, emitObligations, inlineDepth);
         }
         CheckDeconstructedStore(elemTarget, parts[i], (valueOp as ITupleOperation)?.Elements.ElementAtOrDefault(i), gamma, emitObligations);
-        AssignTarget(elemTarget, parts[i], env);
+        AssignTarget(elemTarget, parts[i], env, gamma: gamma);
     }
 
     /// <summary>
@@ -4720,26 +4769,8 @@ internal sealed partial class CfgSsaLowerer
         AddObligation(kind, description, location, gamma, goalTerm, reason);
     }
 
-    internal static bool IsConversionChecked(IConversionOperation conv, Compilation compilation)
-    {
-        if (conv.IsChecked) return true;
-        for (var node = conv.Syntax; node is not null; node = node.Parent)
-        {
-            if (node is CheckedExpressionSyntax ce)
-            {
-                return ce.IsKind(SyntaxKind.CheckedExpression);
-            }
-            if (node is CheckedStatementSyntax cs)
-            {
-                return cs.IsKind(SyntaxKind.CheckedStatement);
-            }
-            if (node is AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax or BaseMethodDeclarationSyntax)
-            {
-                break;
-            }
-        }
-        return compilation.Options.CheckOverflow;
-    }
+    internal static bool IsConversionChecked(IConversionOperation conv, Compilation compilation) =>
+        conv.IsChecked || ExecutedCalls.IsCheckedContext(conv.Syntax, compilation);
 
     private bool TryLowerIntegralOrEnumConversion(
         SmtTypedTerm inner,
@@ -5516,20 +5547,9 @@ internal sealed partial class CfgSsaLowerer
     private bool MustNotOverflow(SyntaxNode syntax, bool isCheckedContext)
     {
         if (isCheckedContext) return true;
-        foreach (var ancestor in syntax.AncestorsAndSelf())
-        {
-            switch (ancestor)
-            {
-                case CheckedExpressionSyntax e:
-                    return e.IsKind(SyntaxKind.CheckedExpression);
-                case CheckedStatementSyntax st:
-                    return st.IsKind(SyntaxKind.CheckedStatement);
-                case MemberDeclarationSyntax or LocalFunctionStatementSyntax or AnonymousFunctionExpressionSyntax:
-                    return OwnerRequiresNoOverflow(ancestor);
-            }
-        }
-
-        return _requireNoOverflow;
+        if (ExecutedCalls.WrittenCheckedContext(syntax) is { } written) return written;
+        var owner = syntax.AncestorsAndSelf().FirstOrDefault(a => a is MemberDeclarationSyntax or LocalFunctionStatementSyntax or AnonymousFunctionExpressionSyntax);
+        return owner is null ? _requireNoOverflow : OwnerRequiresNoOverflow(owner);
     }
 
     private readonly Dictionary<SyntaxNode, bool> _ownerModes = new();

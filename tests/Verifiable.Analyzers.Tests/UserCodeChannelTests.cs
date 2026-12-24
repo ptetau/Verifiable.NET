@@ -96,12 +96,10 @@ public partial class UserCodeChannelTests
     public async Task AGap_IsStillProved_AndThrows(string program)
     {
         var gap = Gaps[program];
-        var errors = await Errors(Program(gap.Declarations.Replace("{W}", "", StringComparison.Ordinal), gap.Use));
+        var errors = await Errors(Program(gap.Declarations, gap.Use));
         Assert.True(errors.Count == 0, $"No longer proved: change the row of this gap.\n{Show(errors)}");
 
-        var witness = Program(
-            gap.Declarations.Replace("{W}", "System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack(); ", StringComparison.Ordinal),
-            gap.Use);
+        var witness = Program(gap.Declarations, gap.Use);
         var thrown = Assert.ThrowsAny<Exception>(() => Run(witness, a => a.GetType("N.P")!.GetMethod("M")!.Invoke(obj: null, parameters: null)));
         while (thrown is TargetInvocationException { InnerException: { } inner })
         {
@@ -109,6 +107,29 @@ public partial class UserCodeChannelTests
         }
 
         Assert.IsType(gap.Thrown, thrown);
+    }
+
+    /// <summary>#330: what the checks of the compiler-written members and the recursion edge must still accept.</summary>
+    [Theory]
+    [InlineData("public sealed record K(int N); public sealed record O(K V);",
+        "var o = new O(new K(1)); _ = o.GetHashCode(); _ = o.ToString(); _ = o.Equals(o); _ = o == o; _ = o != null; _ = o with { V = new K(2) };")]
+    [InlineData("public sealed record K(int N) { public override int GetHashCode() => N; public bool Equals(K? o) => true; public override string ToString() => \"k\"; } public sealed record O(K V);",
+        "_ = new O(new K(0)).GetHashCode(); _ = new O(new K(0)).ToString();")]
+    [InlineData("public record B(int A); public sealed record D(int A, int C) : B(A);", "var d = new D(1, 2); _ = d.GetHashCode(); var (a, c) = d; _ = d is (var e, var f); _ = \"x\" + d;")]
+    [InlineData("public readonly record struct S(int A); public sealed record C { public int V { get => 0; init { _ = new S(value); } } public S P { get; init; } }",
+        "var c = new C { P = new S(2) }; _ = c.V; _ = new C { P = new S(2) } is { V: 0 }; _ = new S(1) == new S(1); _ = (new S(1), 2) == (new S(1), 2); _ = new S(1) with { A = 3 };")]
+    public async Task OrdinaryRecordsConstructorsInitializersAndAccessors_AreStillProved(string declarations, string use)
+    {
+        var errors = await Errors(Program(declarations, use));
+        Assert.True(errors.Count == 0, Show(errors));
+    }
+
+    /// <summary>#330: a call that no part of the lowering sends through the funnel is refused, not dropped: a static setter.</summary>
+    [Fact]
+    public async Task ACallThatSkippedTheFunnel_IsRefused()
+    {
+        var errors = await Errors(Program("public static class Q { public static int V { get => 0; set { Spec.Requires(false, \"never\"); } } }", "Q.V = 1;"));
+        Assert.True(errors.Exists(d => string.Equals(d.Id, "VER101", StringComparison.Ordinal) && Names(d, "'Q.set_V'") && Names(d, "did not check that call")), Show(errors));
     }
 
     private static IEnumerable<Row> AllRows => Kinds.Values.Concat(Properties.Values).Concat(Channels.Values);
@@ -155,11 +176,11 @@ public partial class UserCodeChannelTests
     /// The errors of the gatekeeper and the prover. VER104 is left out, and so is the string-size obligation that any
     /// <c>+</c> over an unknown string carries. A program that does not compile fails the test.
     /// </summary>
-    private static async Task<List<Diagnostic>> Errors(string source)
+    private static async Task<List<Diagnostic>> Errors(string source, params MetadataReference[] libraries)
     {
         var diags = source.Contains("unsafe {", StringComparison.Ordinal)
             ? await UnsafeDiagnostics(source).ConfigureAwait(false)
-            : await AnalyzerTestHarness.AnalyzeWithReferencesAsync(source, [], buildProperties: null, extraGenerators: null,
+            : await AnalyzerTestHarness.AnalyzeWithReferencesAsync(source, libraries, buildProperties: null, extraGenerators: null,
                 new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer()).ConfigureAwait(false);
         var errors = diags.Where(d => string.Equals(d.Id, "AD0001", StringComparison.Ordinal) || d.Severity == DiagnosticSeverity.Error && !string.Equals(d.Id, "VER104", StringComparison.Ordinal)).ToList();
         Assert.DoesNotContain(errors, d => UnreadableResults.Contains(d.Id) || d.Id.StartsWith("CS", StringComparison.Ordinal));
@@ -173,15 +194,25 @@ public partial class UserCodeChannelTests
             .WithAnalyzers(ImmutableArray.Create<DiagnosticAnalyzer>(new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer()))
             .GetAllDiagnosticsAsync();
 
+    private static async Task<List<Diagnostic>> CheckedProjectErrors(string source, params MetadataReference[] libraries)
+    {
+        var diags = await AnalyzerTestHarness.LibraryCompilation(source, "Checked330", buildProperties: null, generators: [], libraries,
+                options => options.WithOverflowChecks(true))
+            .WithAnalyzers(ImmutableArray.Create<DiagnosticAnalyzer>(new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer()))
+            .GetAllDiagnosticsAsync().ConfigureAwait(false);
+        return diags.Where(d => string.Equals(d.Id, "AD0001", StringComparison.Ordinal) || d.Severity == DiagnosticSeverity.Error && !string.Equals(d.Id, "VER104", StringComparison.Ordinal)).ToList();
+    }
+
     private static bool Names(Diagnostic d, string text) => Message(d).Contains(text, StringComparison.Ordinal);
 
     private static string Message(Diagnostic d) => d.GetMessage(CultureInfo.InvariantCulture);
 
     private static string Show(List<Diagnostic> errors) => string.Join('\n', errors.Select(d => $"{d.Id}: {Message(d)}"));
 
-    private static void Run(string source, Action<Assembly> witness)
+    private static void Run(string source, Action<Assembly> witness, bool checkOverflow = false)
     {
-        var library = AnalyzerTestHarness.LibraryCompilation(source, "Witness330", buildProperties: null, generators: [], extraReferences: null);
+        var library = AnalyzerTestHarness.LibraryCompilation(source, "Witness330", buildProperties: null, generators: [], extraReferences: null,
+            options => options.WithOverflowChecks(checkOverflow));
         using var pe = new MemoryStream();
         var emitted = library.Emit(pe);
         Assert.True(emitted.Success, string.Join('\n', emitted.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)));

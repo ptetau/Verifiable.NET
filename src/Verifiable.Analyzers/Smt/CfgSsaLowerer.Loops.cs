@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 using Microsoft.CodeAnalysis.Text;
@@ -349,9 +350,8 @@ internal sealed partial class CfgSsaLowerer
             }
         }
 
-        foreach (var synRef in VerifiableSymbolHelpers.CodeSyntaxReferences(method))
+        foreach (var syntax in VerifiableSymbolHelpers.CodeSyntaxReferences(method).Select(r => r.GetSyntax()).Concat(InitializersRunBy(method)))
         {
-            var syntax = synRef.GetSyntax();
             if (!_compilation.ContainsSyntaxTree(syntax.SyntaxTree))
             {
                 continue;
@@ -382,6 +382,21 @@ internal sealed partial class CfgSsaLowerer
 
         return graph.GetOrAdd(method, called);
     }
+
+    /// <summary>The instance field and property initializers a constructor runs; none for any other member.</summary>
+    private static IEnumerable<SyntaxNode> InitializersRunBy(IMethodSymbol method) =>
+        method.MethodKind != MethodKind.Constructor
+            ? []
+            : method.ContainingType.GetMembers()
+                .Where(m => !m.IsStatic && m is IFieldSymbol or IPropertySymbol)
+                .SelectMany(m => m.DeclaringSyntaxReferences)
+                .Select(r => r.GetSyntax() switch
+                {
+                    VariableDeclaratorSyntax field => field.Initializer,
+                    PropertyDeclarationSyntax property => (SyntaxNode?)property.Initializer,
+                    _ => null,
+                })
+                .OfType<SyntaxNode>();
 
     private static bool IsInsideSpecCall(IOperation op)
     {

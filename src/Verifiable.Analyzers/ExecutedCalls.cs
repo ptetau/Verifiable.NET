@@ -41,7 +41,8 @@ internal static class ExecutedCalls
             [new(ExecutedCallKind.Construction, construct, op,
                 construct.MethodKind == MethodKind.Constructor ? $"new {Show(construct.ContainingType)}()" : Show(construct),
                 "the collection expression builds the collection with it")],
-        IPropertyReferenceOperation prop => AccessorCalls(prop),
+        // A nameof only names the property: nothing in it is evaluated.
+        IPropertyReferenceOperation prop when !IsNamedOnly(prop) => AccessorCalls(prop),
         IWithOperation { CloneMethod: { } clone } =>
             [new(ExecutedCallKind.Clone, clone, op, Show(clone), "the 'with' expression copies the record with its clone method")],
         IUsingOperation usingOp => DisposeCalls(usingOp, usingOp.Resources, usingOp.IsAsynchronous),
@@ -60,6 +61,19 @@ internal static class ExecutedCalls
             : [],
         _ => [],
     };
+
+    private static bool IsNamedOnly(IOperation op)
+    {
+        for (var parent = op.Parent; parent is not null; parent = parent.Parent)
+        {
+            if (parent is INameOfOperation)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>The accessors a property reference runs: its <see langword="get"/> when it is read, its <see langword="set"/> or <see langword="init"/> when it is assigned.</summary>
     private static IEnumerable<ExecutedCall> AccessorCalls(IPropertyReferenceOperation prop)
@@ -116,9 +130,9 @@ internal static class ExecutedCalls
         ICompoundAssignmentOperation compound => CompoundAssignmentConversions(compound),
         ICoalesceOperation { ValueConversion: { IsUserDefined: true, MethodSymbol: { } valueConversion } } =>
             [(valueConversion, "the '??' converts its left value with it")],
-        ICoalesceOperation coalesce => Why(ElementConversions(CompilationOf(op), coalesce.Value.Type, coalesce.Type),
+        ICoalesceOperation coalesce => Why(ElementConversions(CompilationOf(op), coalesce.Value.Type, coalesce.Type, IsChecked(op)),
             "the '??' converts an element of its left value with it"),
-        IConversionOperation { Conversion.IsUserDefined: false } conversion => Why(ElementConversions(CompilationOf(op), conversion.Operand.Type, conversion.Type),
+        IConversionOperation { Conversion.IsUserDefined: false } conversion => Why(ElementConversions(CompilationOf(op), conversion.Operand.Type, conversion.Type, conversion.IsChecked || IsChecked(op)),
             "the conversion of the tuple converts an element with it"),
         IDeconstructionAssignmentOperation deconstruction => Why(PartConversions(deconstruction), "the deconstruction converts a part with it"),
         _ => [],
@@ -167,14 +181,41 @@ internal static class ExecutedCalls
 
     private static Compilation? CompilationOf(IOperation op) => op.SemanticModel?.Compilation;
 
+    private static bool IsChecked(IOperation op) => CompilationOf(op) is { } compilation && IsCheckedContext(op.Syntax, compilation);
+
+    /// <summary>Whether code at <paramref name="syntax"/> is in a checked context: the nearest <see langword="checked"/> or <see langword="unchecked"/> around it, else the build's option.</summary>
+    public static bool IsCheckedContext(SyntaxNode syntax, Compilation compilation) =>
+        WrittenCheckedContext(syntax) ?? compilation.Options.CheckOverflow;
+
+    /// <summary>
+    /// What the nearest <see langword="checked"/> or <see langword="unchecked"/> around <paramref name="syntax"/> says, or
+    /// <see langword="null"/> when none is written. It applies inside a lambda or local function too, so the walk goes to the root.
+    /// </summary>
+    public static bool? WrittenCheckedContext(SyntaxNode syntax)
+    {
+        for (var node = syntax; node is not null; node = node.Parent)
+        {
+            if (node is CheckedExpressionSyntax ce)
+            {
+                return ce.IsKind(SyntaxKind.CheckedExpression);
+            }
+            if (node is CheckedStatementSyntax cs)
+            {
+                return cs.IsKind(SyntaxKind.CheckedStatement);
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>
     /// The user-defined conversions that a conversion from <paramref name="from"/> to <paramref name="to"/> runs inside a tuple
     /// (#349): a conversion of a tuple, or of a <c>Nullable</c> of one, converts each element on its own, and C# shows no
     /// operation for an element's conversion, nor for those of a tuple inside it. Each element is converted as C# classifies it,
-    /// so an element with a user-defined conversion runs that operator, and a <see langword="checked"/> context may run its
-    /// <see langword="checked"/> form, which is listed too.
+    /// so an element with a user-defined conversion runs that operator, or in a <see langword="checked"/> context its
+    /// <see langword="checked"/> form. <paramref name="isChecked"/> says which; <see langword="null"/> lists both.
     /// </summary>
-    public static IEnumerable<IMethodSymbol> ElementConversions(Compilation? compilation, ITypeSymbol? from, ITypeSymbol? to)
+    public static IEnumerable<IMethodSymbol> ElementConversions(Compilation? compilation, ITypeSymbol? from, ITypeSymbol? to, bool? isChecked = null)
     {
         if (compilation is null || TupleOf(from) is not { } fromTuple || TupleOf(to) is not { } toTuple || fromTuple.TupleElements.Length != toTuple.TupleElements.Length)
         {
@@ -186,7 +227,7 @@ internal static class ExecutedCalls
             var elementFrom = fromTuple.TupleElements[i].Type;
             var elementTo = toTuple.TupleElements[i].Type;
             var conversion = ((CSharpCompilation)compilation).ClassifyConversion(elementFrom, elementTo);
-            foreach (var method in ConversionMethods(compilation, conversion, elementFrom, elementTo))
+            foreach (var method in ConversionMethods(compilation, conversion, elementFrom, elementTo, isChecked))
             {
                 yield return method;
             }
@@ -199,16 +240,20 @@ internal static class ExecutedCalls
 
     /// <summary>
     /// The user-defined conversions <paramref name="conversion"/> from <paramref name="from"/> to <paramref name="to"/> runs: its
-    /// own operator (and its <see langword="checked"/> form, which a checked context runs instead), or those of the elements of a tuple.
+    /// own operator, or in a checked context its <see langword="checked"/> form (<paramref name="isChecked"/>; <see langword="null"/> lists both), or those of the elements of a tuple.
     /// </summary>
-    public static IEnumerable<IMethodSymbol> ConversionMethods(Compilation compilation, Conversion conversion, ITypeSymbol? from, ITypeSymbol? to)
+    public static IEnumerable<IMethodSymbol> ConversionMethods(Compilation compilation, Conversion conversion, ITypeSymbol? from, ITypeSymbol? to, bool? isChecked)
     {
         if (conversion.IsUserDefined)
         {
             if (conversion.MethodSymbol is { } method)
             {
-                yield return method;
-                if (CheckedForm(method) is { } checkedForm)
+                var checkedForm = CheckedForm(method);
+                if (isChecked != true || checkedForm is null)
+                {
+                    yield return method;
+                }
+                if (isChecked != false && checkedForm is not null)
                 {
                     yield return checkedForm;
                 }
@@ -222,7 +267,7 @@ internal static class ExecutedCalls
             yield break;
         }
 
-        foreach (var element in ElementConversions(compilation, from, to))
+        foreach (var element in ElementConversions(compilation, from, to, isChecked))
         {
             yield return element;
         }
@@ -258,7 +303,7 @@ internal static class ExecutedCalls
             var partSource = i < sources.Count ? sources[i] : null;
             var methods = part.Method is not null || !part.Nested.IsDefaultOrEmpty
                 ? DeconstructionConversions(compilation, part, partTarget, partSource)
-                : part.Conversion is { } conversion ? ConversionMethods(compilation, conversion, partSource, partTarget?.Type) : [];
+                : part.Conversion is { } conversion ? ConversionMethods(compilation, conversion, partSource, partTarget?.Type, isChecked: null) : []; // implicit: there is no checked form
             foreach (var method in methods)
             {
                 yield return method;
@@ -543,8 +588,9 @@ internal static class ExecutedCalls
             { } other => other.Type,
             null => null,
         };
-        return ConversionMethods(compilation, info.CurrentConversion, current, info.ElementType)
-            .Concat(ConversionMethods(compilation, info.ElementConversion, info.ElementType, variable));
+        var isChecked = IsCheckedContext(forEach.Syntax, compilation);
+        return ConversionMethods(compilation, info.CurrentConversion, current, info.ElementType, isChecked)
+            .Concat(ConversionMethods(compilation, info.ElementConversion, info.ElementType, variable, isChecked));
     }
 
     /// <summary>

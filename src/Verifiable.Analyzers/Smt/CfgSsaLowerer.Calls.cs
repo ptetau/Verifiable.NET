@@ -119,6 +119,7 @@ internal sealed partial class CfgSsaLowerer
 
         if (TryLowerEqualsCall(inv, recvTerm, argValues, gamma, emitObligations, out var equalsResult))
         {
+            EnterModelled(inv.TargetMethod);
             return equalsResult;
         }
 

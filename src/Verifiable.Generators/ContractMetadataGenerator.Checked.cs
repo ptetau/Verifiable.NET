@@ -404,7 +404,35 @@ partial class ContractMetadataGenerator
     /// <summary>A member the compiler wrote: every member its body calls is checked or trusted.</summary>
     private static bool SynthesizedCalleesChecked(IMethodSymbol method, CheckContext context) =>
         CheckedCodeRules.TryGetSynthesizedCallees(method, out var callees, out _) &&
-        callees.All(c => IsCheckedOrTrusted(c, context));
+        callees.All(c => IsCheckedOrTrusted(c, context) && !HasPrecondition(c.OriginalDefinition, context));
+
+    /// <summary>A precondition that a member the compiler wrote would call past: nothing checks it there (#330).</summary>
+    private static bool HasPrecondition(IMethodSymbol callee, CheckContext context)
+    {
+        if (!SymbolEqualityComparer.Default.Equals(callee.ContainingAssembly, context.Assembly))
+        {
+            return callee.GetDocumentationCommentId() is { Length: > 0 } id && HasExportedPrecondition(callee.ContainingAssembly, id);
+        }
+
+        // A partial member's contract is written in its implementing part, which the callee listed here is not.
+        var parts = callee.DeclaringSyntaxReferences.AddRange(callee.PartialImplementationPart?.DeclaringSyntaxReferences ?? ImmutableArray<SyntaxReference>.Empty);
+        return parts.Any(r => LeadingContractBlock.GetLeadingSpecCalls(r.GetSyntax(), IsRequiresCall).Count > 0);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="assembly"/> states a precondition of <paramref name="id"/>. A <c>Requires</c> entry's value is
+    /// its expression, not <c>"true"</c>; and one of a record that is not believed still counts (#394), since it only refuses.
+    /// </summary>
+    private static bool HasExportedPrecondition(IAssemblySymbol assembly, string id) =>
+        CheckedCodeRules.BelievedEntries(assembly).Any(a =>
+            string.Equals(a.ConstructorArguments[0].Value as string, id, StringComparison.Ordinal) &&
+            a.ConstructorArguments[1].Value is "Requires") ||
+        CheckedCodeRules.UnbelievedObligations(assembly).Any(o =>
+            string.Equals(o.Id, id, StringComparison.Ordinal) && string.Equals(o.Kind, "Requires", StringComparison.Ordinal));
+
+    private static bool IsRequiresCall(InvocationExpressionSyntax call) =>
+        (call.Expression is MemberAccessExpressionSyntax member ? member.Name : call.Expression as SimpleNameSyntax)
+            ?.Identifier.ValueText is "Requires" or "RequiresWhen";
 
     /// <summary>The kinds of member written in source that the analyzer checks.</summary>
     private static readonly ImmutableHashSet<MethodKind> CheckedSourceKinds = ImmutableHashSet.Create(
