@@ -116,7 +116,7 @@ internal sealed partial class CfgSsaLowerer
                 $"'{name}' calls the platform's math library, whose result is not fixed, so it is not modelled inside Spec.ForAll, Spec.Exists, Spec.Sum or a LINQ lambda; compute it in a local first.");
         }
 
-        var r = BindSsaValue(name.ToLowerInvariant(), new SmtTypedTerm(SmtFloat.PositiveZero(sort), returnType), isFreshFreeSymbol: true).Term;
+        var r = FreshValue(name.ToLowerInvariant(), new SmtTypedTerm(SmtFloat.PositiveZero(sort), returnType), Origin.Primitive).Term;
         var facts = TranscendentalFacts(name, operands, r, sort);
         AssumeModelled($"(and {string.Join(" ", facts)})", PremiseKind.FloatMathFact, $"{name} of {string.Join(", ", operands)}", Location.None);
         return r;
@@ -312,7 +312,7 @@ internal sealed partial class CfgSsaLowerer
             if (_specSumDepth > 0 || _inSpecQuantifierDepth > 0 || _assertionBinders.Count > 0 || BoundNameToken.IsMatch(y))
                 throw new ContractLoweringException("CopySign with a sign that may be NaN is not modelled inside Spec.ForAll, Spec.Exists, Spec.Sum or a LINQ lambda.");
             var boolType = _compilation.GetSpecialType(SpecialType.System_Boolean);
-            var nanSign = BindSsaValue("copySignNan", new SmtTypedTerm("false", boolType), isFreshFreeSymbol: true).Term;
+            var nanSign = FreshValue("copySignNan", new SmtTypedTerm("false", boolType), Origin.Primitive).Term;
             withNan = $"(ite (fp.isNaN {y}) (ite {nanSign} (fp.neg {size}) {size}) {bySign})";
         }
 
@@ -424,7 +424,7 @@ internal sealed partial class CfgSsaLowerer
                 $"Round with digits differs between .NET versions and is not modelled inside Spec.ForAll, Spec.Exists, Spec.Sum or a LINQ lambda in '{inv.Syntax}'; round in a local first.");
         }
 
-        var r = BindSsaValue("roundDigits", new SmtTypedTerm(SmtFloat.PositiveZero(sort), returnType), isFreshFreeSymbol: true).Term;
+        var r = FreshValue("roundDigits", new SmtTypedTerm(SmtFloat.PositiveZero(sort), returnType), Origin.Primitive).Term;
         var facts = RoundDigitsFacts(x, r, sort, digits, mode);
         AssumeModelled($"(and {string.Join(" ", facts)})", PremiseKind.FloatMathFact, $"Round({x}, {digits}) within its bound", Location.None);
         return r;

@@ -34,7 +34,11 @@ internal sealed partial class CfgSsaLowerer
     private readonly Dictionary<SyntaxTree, SemanticModel> _semanticModels = [];
 
     /// <summary>Where a value goes that its type says is not null, and what to call it in a diagnostic.</summary>
-    private readonly record struct NonNullTarget(ITypeSymbol Type, string Subject, string What, string Reason, string Kind = "Precondition");
+    private readonly record struct NonNullTarget(ITypeSymbol Type, string Subject, string What, string Reason, string Kind = "Precondition")
+    {
+        /// <summary>The type the place is declared with by code of the program, its type parameters not replaced, when there is one.</summary>
+        public ITypeSymbol? Declared { get; init; }
+    }
 
     private SemanticModel SemanticModelOf(SyntaxTree tree)
     {
@@ -442,7 +446,7 @@ internal sealed partial class CfgSsaLowerer
     private delegate void NestedNonNullSink(string gamma, string goal, NonNullTarget what);
 
     /// <summary>One walk of <see cref="WalkNestedNonNull"/>: where the value is handed on, what it is, and where its goals go.</summary>
-    private readonly record struct NestedNonNullWalk(Location Loc, NonNullTarget What, NestedNonNullSink Emit);
+    private readonly record struct NestedNonNullWalk(Location Loc, NonNullTarget What, NestedNonNullSink Emit, int PartsDown, int Reach);
 
     /// <summary>The items of a collection, as one quantified part: the bound variable, its sort, which values of it are items, and the item.</summary>
     private readonly record struct NestedItems(string Binder, string Sort, string Items, SmtTypedTerm Item, ITypeSymbol ItemTarget, string Name);
@@ -459,16 +463,20 @@ internal sealed partial class CfgSsaLowerer
     /// with the parts of each (#319). A part this cannot follow is refused (<see cref="RefuseUncheckedPart"/>).
     /// </summary>
     private void CheckNestedNonNull(SmtTypedTerm value, ITypeSymbol source, ITypeSymbol target, string gamma, Location loc, NonNullTarget what, int depth) =>
-        WalkNestedNonNull(new NestedNonNullWalk(loc, what, (g, goal, w) => EmitNonNullGoal(goal, g, loc, w)), value, source, target, gamma, depth);
+        WalkNestedNonNull(new NestedNonNullWalk(loc, what, (g, goal, w) => EmitNonNullGoal(goal, g, loc, w), PartsDown(value.Term),
+            CageEntryContract.ReachOf(what.Declared, EntrySettings)), value, source, target, gamma, depth);
 
     private void WalkNestedNonNull(NestedNonNullWalk walk, SmtTypedTerm value, ITypeSymbol source, ITypeSymbol target, string gamma, int depth)
     {
-        if (SymbolEqualityComparer.IncludeNullability.Equals(source, target) || !PartsAskMore(source, target, 0))
+        var asksMore = !SymbolEqualityComparer.IncludeNullability.Equals(source, target) && PartsAskMore(source, target, 0);
+        if (!asksMore && !ReadsPastTheCheck(walk, target, depth))
         {
             return;
         }
 
-        if (depth > MaxNestedNonNullDepth)
+        EmitDeepArrayGoal(walk, value, gamma, depth);
+        // Where nothing but the depth asks, the walk ends where the reader's facts do (ReadsPastTheCheck).
+        if (asksMore && depth > MaxNestedNonNullDepth)
         {
             RefuseUncheckedPart($"that the parts of {walk.What.Subject} are not null", walk.Loc,
                 $"a '{Shown(source)}' is used as a '{Shown(target)}', whose parts are not null where the other's may be, and its parts nest more than {MaxNestedNonNullDepth.ToString(CultureInfo.InvariantCulture)} levels deep (a type that holds a value of itself has no last level)",
@@ -476,11 +484,7 @@ internal sealed partial class CfgSsaLowerer
             return;
         }
 
-        // A value seen as its Nullable<T> payload (`(S)n` of an `S?`) has the payload's parts.
-        if (NullablePayload(source) is { } sourcePayload && NullablePayload(target) is null)
-        {
-            source = sourcePayload;
-        }
+        source = AsItIsSeen(source, target);
 
         // A part is read only from a value that is not null.
         if (_types.TryGetNullTerm(value.Type, out var valueNull))
@@ -503,6 +507,10 @@ internal sealed partial class CfgSsaLowerer
             $"a '{Shown(source)}' is used as a '{Shown(target)}', whose parts are not null where the other's may be, and the parts of such a value are not followed",
             "Fix: Build the value with the non-nullable type from the start, so there is nothing to convert, or keep the nullable type.");
     }
+
+    /// <summary>A value seen as its <c>Nullable&lt;T&gt;</c> payload (<c>(S)n</c> of an <c>S?</c>) has the payload's parts.</summary>
+    private static ITypeSymbol AsItIsSeen(ITypeSymbol source, ITypeSymbol target) =>
+        NullablePayload(source) is { } payload && NullablePayload(target) is null ? payload : source;
 
     /// <summary>The payload of a <c>Nullable&lt;T&gt;</c> (#319): it is read only when there is one, and has the parts of its own type.</summary>
     private bool TryWalkNullablePayload(NestedNonNullWalk walk, SmtTypedTerm value, ITypeSymbol source, ITypeSymbol target, string gamma, int depth)
@@ -595,14 +603,14 @@ internal sealed partial class CfgSsaLowerer
         string Quantified(string itemGamma, string goal) =>
             $"(forall (({items.Binder} {items.Sort})) (=> {CombineAnd(items.Items, itemGamma)} {goal}))";
 
-        if (items.Item.Type.NullableAnnotation != NullableAnnotation.NotAnnotated && NestedPartGoal(items.Item, items.ItemTarget) is { } notNull)
+        if ((items.Item.Type.NullableAnnotation != NullableAnnotation.NotAnnotated || IsPastTheCheck(walk, depth + 1)) && NestedPartGoal(items.Item, items.ItemTarget) is { } notNull)
         {
-            walk.Emit(gamma, Quantified("true", notNull), NestedTarget(walk.What, items.Name, source, target));
+            walk.Emit(gamma, Quantified("true", notNull), items.Item.Type.NullableAnnotation == NullableAnnotation.NotAnnotated ? UncheckedTarget(walk.What, items.Name) : NestedTarget(walk.What, items.Name, source, target));
         }
 
         var outer = walk;
         var inner = new NestedNonNullWalk(walk.Loc, walk.What with { Subject = $"{items.Name} of {walk.What.Subject}" },
-            (itemGamma, goal, what) => outer.Emit(gamma, Quantified(itemGamma, goal), what));
+            (itemGamma, goal, what) => outer.Emit(gamma, Quantified(itemGamma, goal), what), walk.PartsDown, walk.Reach);
         WalkNestedNonNull(inner, items.Item, items.Item.Type, items.ItemTarget, "true", depth + 1);
     }
 
@@ -628,15 +636,28 @@ internal sealed partial class CfgSsaLowerer
                 continue;
             }
 
-            var part = new SmtTypedTerm($"({field.AccessorName} {value.Term})", field.Type);
             var partGamma = ResultSlotGuard(composite, field, value, target) is { } guard ? CombineAnd(gamma, guard) : gamma;
-            if (sourcePart.NullableAnnotation != NullableAnnotation.NotAnnotated && NestedPartGoal(part, targetPart) is { } notNull)
-            {
-                walk.Emit(partGamma, notNull, NestedTarget(walk.What, field.Name, source, target));
-            }
-
-            WalkNestedNonNull(walk, part, sourcePart, targetPart, partGamma, depth + 1);
+            WalkNestedPart(walk, value, field, (source, target), (sourcePart, targetPart), partGamma, depth);
         }
+    }
+
+    /// <summary>The goals of <see cref="WalkNestedParts"/> for the slot <paramref name="field"/> of <paramref name="value"/>, and for its parts.</summary>
+    private void WalkNestedPart(NestedNonNullWalk walk, SmtTypedTerm value, SmtFieldInfo field,
+        (ITypeSymbol Source, ITypeSymbol Target) types, (ITypeSymbol Source, ITypeSymbol Target) partTypes, string partGamma, int depth)
+    {
+        var (source, target) = types;
+        var (sourcePart, targetPart) = partTypes;
+        var part = new SmtTypedTerm($"({field.AccessorName} {value.Term})", field.Type);
+        // Nothing is assumed of a Result's Error, so it is checked only where the types differ.
+        if (IsResultType(target) && string.Equals(field.Name, "Error", StringComparison.Ordinal)) walk = walk with { PartsDown = 0 };
+
+        var mayBeNull = sourcePart.NullableAnnotation != NullableAnnotation.NotAnnotated;
+        if ((mayBeNull || IsPastTheCheck(walk, depth + 1)) && NestedPartGoal(part, targetPart) is { } notNull)
+        {
+            walk.Emit(partGamma, notNull, mayBeNull ? NestedTarget(walk.What, field.Name, source, target) : UncheckedTarget(walk.What, field.Name));
+        }
+
+        WalkNestedNonNull(walk, part, sourcePart, targetPart, partGamma, depth + 1);
     }
 
     /// <summary>
@@ -964,7 +985,11 @@ internal sealed partial class CfgSsaLowerer
             parameter.Type,
             $"argument '{parameter.Name}' of {callee}",
             $"Argument '{parameter.Name}' of {callee} must be non-null",
-            $"The parameter '{parameter.Name}' of {callee} has the non-nullable type '{Shown(parameter.Type)}', and {callee} is proved as if it is not null. Pass a value that is not null on every path, or make the parameter nullable.");
+            $"The parameter '{parameter.Name}' of {callee} has the non-nullable type '{Shown(parameter.Type)}', and {callee} is proved as if it is not null. Pass a value that is not null on every path, or make the parameter nullable.")
+        {
+            // Asked of .NET's parameters too: more than a .NET member needs, and only past eight parts of nesting.
+            Declared = parameter.OriginalDefinition.Type,
+        };
     }
 
     private static NonNullTarget MemberTarget(ISymbol member)
@@ -975,7 +1000,10 @@ internal sealed partial class CfgSsaLowerer
             type,
             $"the value stored in {name}",
             $"The value stored in {name} must be non-null",
-            $"{name} has the non-nullable type '{Shown(type)}', and every reader of it is proved as if it is not null. Store a value that is not null on every path, or make its type nullable.");
+            $"{name} has the non-nullable type '{Shown(type)}', and every reader of it is proved as if it is not null. Store a value that is not null on every path, or make its type nullable.")
+        {
+            Declared = member.OriginalDefinition is IPropertySymbol declared ? declared.Type : ((IFieldSymbol)member.OriginalDefinition).Type,
+        };
     }
 
     private static NonNullTarget ElementTarget(ITypeSymbol element, ITypeSymbol container) =>

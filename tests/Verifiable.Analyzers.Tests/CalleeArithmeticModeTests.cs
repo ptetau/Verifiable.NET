@@ -232,7 +232,7 @@ public class CalleeArithmeticModeTests
             [assembly: VerifiableContractMetadata("T:Old.Api", "Checked", "true")]
             [assembly: VerifiableContractMetadata("M:Old.Api.WrapAdd(System.Int32,System.Int32)", "Checked", "true")]
             [assembly: VerifiableContractMetadata("M:Old.Api.Half(System.Int32,System.Int32)", "Checked", "true")]
-            [assembly: VerifiableContractMetadata("Lib", "CheckedBuild", "13")]
+            [assembly: VerifiableContractMetadata("Lib", "CheckedBuild", "14")]
 
             namespace Old;
 
@@ -273,7 +273,7 @@ public class CalleeArithmeticModeTests
             [assembly: VerifiableContractMetadata("M:Chk.Api.Add(System.Int32,System.Int32)", "Ensures", "__verifiable_result == a + b", "The sum.", Arithmetic = "Checked")]
             [assembly: VerifiableContractMetadata("T:Chk.Api", "Checked", "true")]
             [assembly: VerifiableContractMetadata("M:Chk.Api.Add(System.Int32,System.Int32)", "Checked", "true")]
-            [assembly: VerifiableContractMetadata("Lib", "CheckedBuild", "13")]
+            [assembly: VerifiableContractMetadata("Lib", "CheckedBuild", "14")]
 
             namespace Chk;
 

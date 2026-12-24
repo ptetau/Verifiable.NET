@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Verifiable.Analyzers.Smt;
@@ -238,7 +239,8 @@ internal static class CageEntryContract
     /// </summary>
     internal static List<EntryFact> ParameterFacts(IParameterSymbol parameter, CageEntrySettings settings)
     {
-        var walker = new FactWalker(settings);
+        // Generic code takes what a type parameter holds as checked, and it cannot check it: the call does (ReachOf).
+        var walker = new FactWalker(settings, ReachOf(parameter.OriginalDefinition.Type, settings));
         if (parameter.RefKind == RefKind.Out)
         {
             return walker.Collected;
@@ -259,7 +261,7 @@ internal static class CageEntryContract
     /// </summary>
     internal static List<EntryFact> ReceiverFacts(ITypeSymbol receiverType, CageEntrySettings settings)
     {
-        var walker = new FactWalker(settings);
+        var walker = new FactWalker(settings, ReachOf(receiverType.OriginalDefinition, settings));
         if (!IsEnforcedByConstruction(receiverType, settings))
         {
             walker.Shape(receiverType, Describe(receiverType, settings), "this", aboutAPart: false);
@@ -277,7 +279,7 @@ internal static class CageEntryContract
     /// payload is not read.
     /// </summary>
     internal static bool IsNonDefaultable(ITypeSymbol type, CageEntrySettings settings) =>
-        IsNonDefaultableCore(type, settings, [with(SymbolEqualityComparer.Default)], 0);
+        IsNonDefaultableCore(type, settings, [with(SymbolEqualityComparer.IncludeNullability)], 0);
 
     private static bool IsNonDefaultableCore(ITypeSymbol type, CageEntrySettings settings, HashSet<ITypeSymbol> visited, int depth)
     {
@@ -352,6 +354,42 @@ internal static class CageEntryContract
     /// limit of both, so they cannot drift apart.
     /// </summary>
     internal const int MaxDepth = 8;
+
+    /// <summary>
+    /// How deep, no further than <paramref name="budget"/> parts down, a reader of a value of <paramref name="type"/>
+    /// assumes that a part is not null or not a default <c>ImmutableArray</c>, not counting the parts of a type that keeps
+    /// them by construction (<see cref="IsEnforcedByConstruction"/>): 0 for the value itself, -1 for none. A hand-off
+    /// uses it to find the facts a reader would assume past what was checked (#409). The type rules and closed enums are
+    /// not counted: every hand-off proves those of every part. A field that holds a value of a type it is already inside
+    /// is counted itself and not followed: the prover assumes of a type's fields once on a path, and cannot read the fields
+    /// of such a value (#328, so a change there must revisit this). A collection's items are followed.
+    /// </summary>
+    internal static int DeepestReferenceFact(ITypeSymbol type, CageEntrySettings settings, int budget)
+    {
+        var deepest = budget >= 0 && type.IsReferenceType && IsNonNull(type, type) ? 0 : -1;
+        return Math.Max(deepest, new CageTypeSearch.ReferenceFacts(settings).Below(type, budget));
+    }
+
+    /// <summary>
+    /// How deep a reader assumes facts of the parts of a value handed to a place declared as <paramref name="declared"/>.
+    /// Generic code is proved without looking inside its type parameters, and what it gets back from a type parameter is
+    /// taken as checked, so where the declared type holds one, the parts are checked <see cref="MaxDepth"/> below it,
+    /// not below the value (#409): every hand-off to generic code keeps that, so generic code need prove nothing of a
+    /// type parameter's parts. Otherwise <see cref="MaxDepth"/>.
+    /// </summary>
+    internal static int ReachOf(ITypeSymbol? declared, CageEntrySettings settings)
+    {
+        if (declared is null) return MaxDepth;
+
+        // The parts of a type do not depend on the settings, so what is found for a symbol holds for its compilation.
+        return Reaches.GetValue(declared, type =>
+        {
+            var below = new CageTypeSearch.TypeParameters(settings).Depth(type);
+            return new StrongBox<int>(below < 0 ? MaxDepth : below + MaxDepth);
+        }).Value;
+    }
+
+    private static readonly ConditionalWeakTable<ITypeSymbol, StrongBox<int>> Reaches = new();
 
     /// <summary>The stored instance fields of <paramref name="type"/> and its base types (auto-properties' backing fields too).</summary>
     private static IEnumerable<IFieldSymbol> InstanceFields(ITypeSymbol type)
@@ -561,7 +599,7 @@ internal static class CageEntryContract
     };
 
     /// <summary>Walks a value's type the way the prover's entry assumptions do (<see cref="Describe"/>), collecting the facts they make.</summary>
-    private sealed class FactWalker(CageEntrySettings settings)
+    private sealed class FactWalker(CageEntrySettings settings, int reach)
     {
         private readonly HashSet<ITypeSymbol> _visiting = [with(SymbolEqualityComparer.IncludeNullability)];
         private readonly HashSet<string> _seen = [with(StringComparer.Ordinal)];
@@ -580,7 +618,7 @@ internal static class CageEntryContract
         /// <summary>The facts of a value of <paramref name="type"/> (declared as <paramref name="declared"/>), named <paramref name="path"/> (<c>order.Lines[i]</c>).</summary>
         public void Value(ITypeSymbol type, ITypeSymbol declared, string path, bool aboutAPart, bool allowsNull)
         {
-            if (_depth > MaxDepth || !_visiting.Add(type))
+            if (_depth > reach || !_visiting.Add(type))
             {
                 return;
             }

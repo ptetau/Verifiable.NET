@@ -148,7 +148,7 @@ internal sealed partial class CfgSsaLowerer
             var otherHas = $"(map_has_{otherId} {arg.Term})";
             var otherCount = $"(map_count_{otherId} {arg.Term})";
             // A key that is there with a value equal to the new one keeps the old value, as SetItem does.
-            var keep = FormattableString.Invariant($"ssa_{++_ssaCounter}_keep");
+            var keep = NewTermName("keep", Origin.Primitive);
             var kept = SetItemValue(In(has), In(data), FormattableString.Invariant($"(select (map_data_{otherId} {arg.Term}) {k})"), vType!, () =>
             {
                 _decls.Add($"(declare-const {keep} (Array {kSort} Bool))");
@@ -219,7 +219,7 @@ internal sealed partial class CfgSsaLowerer
             throw new ContractLoweringException($"{what} inside a quantified lambda is not modelled; compute it before the query.");
         }
 
-        var name = $"ssa_{++_ssaCounter}_{prefix}_count";
+        var name = NewTermName($"{prefix}_count", Origin.Primitive);
         _decls.Add($"(declare-const {name} Int)");
         AssumeDomain($"(>= {name} 0)", PremiseKind.CollectionAxiom, $"{prefix}: a count is not negative", Location.None);
         return name;

@@ -130,6 +130,9 @@ internal sealed class SmtTypeSystem
 
     private readonly Dictionary<ITypeSymbol, string> _sortCache = new(SymbolEqualityComparer.Default);
     private readonly Dictionary<string, SmtCompositeInfo> _compositesBySort = new(StringComparer.Ordinal);
+    /// <summary>The type whose stored field the datatype accessor <paramref name="accessor"/> reads, or null.</summary>
+    public ITypeSymbol? AccessorOwner(string accessor) =>
+        _compositesBySort.Values.FirstOrDefault(c => c.Fields.Any(f => string.Equals(f.AccessorName, accessor, StringComparison.Ordinal)))?.Symbol;
     private readonly Dictionary<ITypeSymbol, (string SortName, ITypeSymbol KeyType, ITypeSymbol ValType)> _dictTypes = new(SymbolEqualityComparer.Default);
     private readonly Dictionary<ITypeSymbol, (string SortName, ITypeSymbol ElemType, bool IsImmutableArray)> _seqTypes = new(SymbolEqualityComparer.Default);
     private readonly Dictionary<ITypeSymbol, (string SortName, ITypeSymbol ElemType)> _setTypes = new(SymbolEqualityComparer.Default);

@@ -407,7 +407,13 @@ internal sealed partial class CfgSsaLowerer
     private void EmitReceiverValidityObligations(IMethodSymbol method, SmtTypedTerm? receiver, string gamma, Location loc)
     {
         if (receiver is null || method.IsStatic || method.MethodKind == MethodKind.Constructor ||
-            method.IsImplicitlyDeclared || IsFrameworkMethod(method) || !HasValidityRule(receiver.Type))
+            method.IsImplicitlyDeclared || IsFrameworkMethod(method))
+        {
+            return;
+        }
+
+        CheckReceiverParts(method, receiver, gamma, loc);
+        if (!HasValidityRule(receiver.Type))
         {
             return;
         }

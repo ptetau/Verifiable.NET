@@ -302,7 +302,7 @@ internal sealed partial class CfgSsaLowerer
             BinaryOperatorKind.And => new SmtTypedTerm($"(and {lTerm} {rTerm})", boolType),
             BinaryOperatorKind.Or => new SmtTypedTerm($"(or {lTerm} {rTerm})", boolType),
             _ when !emitObligations => throw new ContractLoweringException($"Unsupported binary operator '{kind}' in specification."),
-            _ => BindSsaValue("bin", new SmtTypedTerm(_types.GetDefaultTerm(resultType), resultType), isFreshFreeSymbol: true)
+            _ => FreshValue("bin", new SmtTypedTerm(_types.GetDefaultTerm(resultType), resultType), Origin.Primitive)
         };
     }
 
