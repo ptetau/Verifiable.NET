@@ -281,9 +281,9 @@ internal static class CageEntryContract
     internal static bool IsNonDefaultable(ITypeSymbol type, CageEntrySettings settings) =>
         IsNonDefaultableCore(type, settings, [with(SymbolEqualityComparer.IncludeNullability)], 0);
 
-    private static bool IsNonDefaultableCore(ITypeSymbol type, CageEntrySettings settings, HashSet<ITypeSymbol> visited, int depth)
+    private static bool IsNonDefaultableCore(ITypeSymbol type, CageEntrySettings settings, Dictionary<ITypeSymbol, int> visited, int depth)
     {
-        if (!type.IsValueType || type is ITypeParameterSymbol || depth > MaxDepth || !visited.Add(type))
+        if (!IsFollowed(type, visited, depth))
         {
             return false;
         }
@@ -321,8 +321,29 @@ internal static class CageEntryContract
         return InstanceFields(type).Any(field => IsUnsafeDefaultField(field, settings, visited, depth));
     }
 
+    /// <summary>
+    /// Whether the parts of <paramref name="type"/>, met <paramref name="depth"/> parts down, are to be followed: a struct
+    /// within the depth cap, not yet followed from as near the top. A type met again nearer the top is followed again, since
+    /// the depth cap cut its parts short the first time (#364).
+    /// </summary>
+    private static bool IsFollowed(ITypeSymbol type, Dictionary<ITypeSymbol, int> visited, int depth)
+    {
+        if (!type.IsValueType || type is ITypeParameterSymbol || depth > MaxDepth)
+        {
+            return false;
+        }
+
+        if (visited.TryGetValue(type, out var at) && at <= depth)
+        {
+            return false;
+        }
+
+        visited[type] = depth;
+        return true;
+    }
+
     /// <summary>Whether the <see langword="default"/> value of <paramref name="field"/> may break a fact: see <see cref="IsNonDefaultable"/>.</summary>
-    private static bool IsUnsafeDefaultField(IFieldSymbol field, CageEntrySettings settings, HashSet<ITypeSymbol> visited, int depth) =>
+    private static bool IsUnsafeDefaultField(IFieldSymbol field, CageEntrySettings settings, Dictionary<ITypeSymbol, int> visited, int depth) =>
         IsNonNull(field.Type, field.OriginalDefinition.Type) ||
         (!settings.NonDefaultArrays && IsNonDefaultField(field)) ||
         IsNonDefaultableCore(field.Type, settings, visited, depth + 1);
@@ -410,7 +431,7 @@ internal static class CageEntryContract
     private static bool IsNonDefaultField(IFieldSymbol field) =>
         VerifiableSymbolHelpers.IsNonDefaultMember(field.AssociatedSymbol ?? field, field.ContainingType, globalNonDefault: false);
 
-    private static bool IsResult(ITypeSymbol type) =>
+    internal static bool IsResult(ITypeSymbol type) =>
         type is INamedTypeSymbol named &&
         string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(named), "Verifiable.Contracts.Result<T, TError>", StringComparison.Ordinal);
 

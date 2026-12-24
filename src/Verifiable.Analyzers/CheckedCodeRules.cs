@@ -80,8 +80,11 @@ internal static class CheckedCodeRules
     /// its type).
     /// 15: #330 (an unproved finalizer of a <c>[Verifiable]</c> class is an error; format 14 and earlier builds recorded
     /// such a class's constructors as checked).
+    /// 16: #428 and #426 (a static or auto-property of proved code that nothing sets is an error, and what is read out of a
+    /// <c>Result</c>'s <c>Error</c> is proved where it is handed on; format 15 and earlier builds recorded code that read
+    /// such a member, or handed such an error on unchecked, as checked).
     /// </summary>
-    internal const string CheckedBuildFormat = "15";
+    internal const string CheckedBuildFormat = "16";
 
     /// <summary>
     /// The prefix of the value of the <see cref="CheckedBuildKind"/> entry <c>VerifiedBuildGenerator</c> writes when it

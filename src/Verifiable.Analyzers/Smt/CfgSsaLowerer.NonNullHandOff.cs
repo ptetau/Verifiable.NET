@@ -605,7 +605,7 @@ internal sealed partial class CfgSsaLowerer
 
         if ((items.Item.Type.NullableAnnotation != NullableAnnotation.NotAnnotated || IsPastTheCheck(walk, depth + 1)) && NestedPartGoal(items.Item, items.ItemTarget) is { } notNull)
         {
-            walk.Emit(gamma, Quantified("true", notNull), items.Item.Type.NullableAnnotation == NullableAnnotation.NotAnnotated ? UncheckedTarget(walk.What, items.Name) : NestedTarget(walk.What, items.Name, source, target));
+            walk.Emit(gamma, Quantified("true", notNull), items.Item.Type.NullableAnnotation == NullableAnnotation.NotAnnotated ? UncheckedTarget(walk, items.Name) : NestedTarget(walk.What, items.Name, source, target));
         }
 
         var outer = walk;
@@ -654,7 +654,7 @@ internal sealed partial class CfgSsaLowerer
         var mayBeNull = sourcePart.NullableAnnotation != NullableAnnotation.NotAnnotated;
         if ((mayBeNull || IsPastTheCheck(walk, depth + 1)) && NestedPartGoal(part, targetPart) is { } notNull)
         {
-            walk.Emit(partGamma, notNull, mayBeNull ? NestedTarget(walk.What, field.Name, source, target) : UncheckedTarget(walk.What, field.Name));
+            walk.Emit(partGamma, notNull, mayBeNull ? NestedTarget(walk.What, field.Name, source, target) : UncheckedTarget(walk, field.Name));
         }
 
         WalkNestedNonNull(walk, part, sourcePart, targetPart, partGamma, depth + 1);
