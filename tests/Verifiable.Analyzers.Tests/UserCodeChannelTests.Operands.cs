@@ -122,7 +122,7 @@ public partial class UserCodeChannelTests
     private static async Task AssertRefusedAndThrows(string declarations, string member, string call, string reason)
     {
         var source = Program(declarations + "\npublic static class A { public " + member + " }", $"_ = A.{call};");
-        var errors = await Errors(source);
+        var errors = await Errors(source).ConfigureAwait(true);
         Assert.True(errors.Exists(d => Names(d, reason)), $"Not refused for '{reason}':\n{Show(errors)}");
         Assert.True(errors.TrueForAll(d => Refusals.Contains(d.Id)), Show(errors));
         var thrown = Assert.ThrowsAny<TargetInvocationException>(() => Run(source, a => a.GetType("N.P")!.GetMethod("M")!.Invoke(obj: null, parameters: null)));
@@ -132,7 +132,7 @@ public partial class UserCodeChannelTests
     private static async Task AssertProvedAndRuns(string declarations, string member, string call)
     {
         var source = Program(declarations + "\npublic static class A { public " + member + " }", $"_ = A.{call};");
-        var errors = await Errors(source);
+        var errors = await Errors(source).ConfigureAwait(true);
         Assert.True(errors.Count == 0, Show(errors));
         Run(source, a => Assert.Equal(7, a.GetType("N.P")!.GetMethod("M")!.Invoke(obj: null, parameters: null)));
     }
