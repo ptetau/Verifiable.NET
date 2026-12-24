@@ -178,6 +178,26 @@ internal static class AnalyzerTestHarness
         DiagnosticAnalyzer[] analyzers) =>
         AnalyzeCompilationAsync(source, languageVersion, platform, CollectDefaultReferences(extraReferences), buildProperties, extraGenerators, analyzers);
 
+    /// <summary>
+    /// The VER1xx rules that are reported with no location on purpose, so that nothing in a source file can switch them
+    /// off: the solver is missing, a Verifiable rule is suppressed, or unchecked code runs.
+    /// </summary>
+    private static readonly string[] LocationFreeRules = ["VER104", "VER107", "VER108", "VER110"];
+
+    /// <summary>
+    /// #364: every other VER1xx names a place in the source. A goal reported without one reads as "proved" to anyone who
+    /// looks for errors by file and line.
+    /// </summary>
+    private static void RequireSourceLocations(ImmutableArray<Diagnostic> diagnostics)
+    {
+        var lost = diagnostics.Where(d => d.Id.StartsWith("VER1", StringComparison.Ordinal) && !d.Location.IsInSource &&
+            !LocationFreeRules.Contains(d.Id, StringComparer.Ordinal)).ToList();
+        if (lost.Count > 0)
+        {
+            throw new InvalidOperationException("Diagnostics with no source location:" + Environment.NewLine + string.Join(Environment.NewLine, lost));
+        }
+    }
+
     private static async Task<ImmutableArray<Diagnostic>> AnalyzeCompilationAsync(
         string source,
         LanguageVersion languageVersion,
@@ -210,6 +230,7 @@ internal static class AnalyzerTestHarness
             analyzerOptions);
 
         var analyzerDiagnostics = await withAnalyzers.GetAllDiagnosticsAsync();
+        RequireSourceLocations(analyzerDiagnostics);
         return genDiagnostics.IsDefaultOrEmpty
             ? analyzerDiagnostics
             : analyzerDiagnostics.AddRange(genDiagnostics);

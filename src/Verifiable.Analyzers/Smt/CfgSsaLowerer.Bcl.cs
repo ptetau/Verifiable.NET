@@ -879,7 +879,7 @@ internal sealed partial class CfgSsaLowerer
                     : LowerOpaqueStaticField(field, site.Location, site.EmitObligations);
                 return true;
             case IPropertySymbol { IsStatic: false } prop when site.Receiver is { } receiver:
-                result = ResolveMemberAccess(receiver, prop, site.EmitObligations, site.InlineDepth, site.Gamma);
+                result = ResolveMemberAccess(receiver, prop, site.Location, site.EmitObligations, site.InlineDepth, site.Gamma);
                 return true;
         }
 
@@ -941,7 +941,7 @@ internal sealed partial class CfgSsaLowerer
     internal bool LowerTupleItemMember(BclSite site, out SmtTypedTerm result)
     {
         BclRegistry.Require(site, BclModel.TupleItem);
-        result = ResolveMemberAccess(site.Receiver!, site.Member!, site.EmitObligations, site.InlineDepth, site.Gamma);
+        result = ResolveMemberAccess(site.Receiver!, site.Member!, site.Location, site.EmitObligations, site.InlineDepth, site.Gamma);
         return true;
     }
 
@@ -1015,7 +1015,7 @@ internal sealed partial class CfgSsaLowerer
                 EmitSafetyObligation("Precondition", $"Nullable must have a value for '{site.Syntax}'", site.Location, site.Gamma, $"(not (= {recv.Term} opt-none-{valOptId}))");
             }
 
-            result = ResolveMemberAccess(recv, prop, site.EmitObligations, site.InlineDepth, site.Gamma);
+            result = ResolveMemberAccess(recv, prop, site.Location, site.EmitObligations, site.InlineDepth, site.Gamma);
             return true;
         }
 
