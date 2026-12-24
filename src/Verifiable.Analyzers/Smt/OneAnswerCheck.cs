@@ -58,18 +58,17 @@ internal static class OneAnswerCheck
         method.MethodKind == MethodKind.Ordinary &&
         !method.ReturnsVoid &&
         !method.IsAbstract &&
-        VerifiableSymbolHelpers.IsProved(method) &&
+        InvariantViewCheck.ProvedByThisBuild(method, method.ContainingAssembly) &&
         !method.Name.StartsWith(ProbePrefix, StringComparison.Ordinal) &&
         !VerifiableSymbolHelpers.HasAttribute(method, VerifiableSymbolHelpers.PureAxiomAttr) &&
         !(method.Name == "IsValid" && method.IsStatic) &&
-        // By name (#250): this check only advises, so a look-alike attribute only skips advice.
-        !method.GetAttributes().Any(a => a.AttributeClass?.Name == "InvariantAttribute") &&
+        !VerifiableSymbolHelpers.HasAttribute(method, VerifiableSymbolHelpers.InvariantAttr) &&
         method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is MethodDeclarationSyntax;
 
     /// <summary>The marker's reason, or <see langword="null"/> when the method is not marked.</summary>
     public static string? AnyValidReason(IMethodSymbol method)
     {
-        var any = method.GetAttributes().FirstOrDefault(a => a.AttributeClass?.Name == "AnyValidResultAttribute");
+        var any = method.GetAttributes().FirstOrDefault(a => Verifiable.Shared.CheckedCodeRules.ContractsName(a.AttributeClass) == "Verifiable.Contracts.AnyValidResultAttribute");
         return any is null ? null : any.ConstructorArguments.FirstOrDefault().Value as string ?? string.Empty;
     }
 

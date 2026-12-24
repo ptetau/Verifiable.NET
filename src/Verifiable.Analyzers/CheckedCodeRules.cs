@@ -85,10 +85,12 @@ internal static class CheckedCodeRules
     /// 16: #428 and #426 (a static or auto-property of proved code that nothing sets is an error, and what is read out of a
     /// <c>Result</c>'s <c>Error</c> is proved where it is handed on; format 15 and earlier builds recorded code that read
     /// such a member, or handed such an error on unchecked, as checked).
-    /// 17: #330 (a member the compiler wrote that calls a member with a <c>Spec.Requires</c> carries no
-    /// <see cref="CheckedKind"/> entry; format 16 and earlier builds recorded it, and no caller checked the precondition).
+    /// 18: #363 (the classifier believes a trust attribute only from <c>Verifiable.Contracts</c>; format 16 and earlier builds
+    /// accepted a module initializer or a finalizer, or left a member unset, on the word of a look-alike). 17 was not used.
+    /// 19: #330 (a member the compiler wrote that calls a member with a <c>Spec.Requires</c> carries no
+    /// <see cref="CheckedKind"/> entry; format 18 and earlier builds recorded it, and no caller checked the precondition).
     /// </summary>
-    internal const string CheckedBuildFormat = "17";
+    internal const string CheckedBuildFormat = "19";
 
     /// <summary>
     /// The package version of this Verifiable (#394): the informational version of the assembly that holds this code, which
@@ -358,6 +360,15 @@ internal static class CheckedCodeRules
     /// </summary>
     internal static string ContractsName(ISymbol? symbol) =>
         symbol is not null && IsContracts(symbol) ? symbol.ToDisplayString() : string.Empty;
+
+    /// <summary>
+    /// The name by which an attribute class is believed: its display name, except that a <c>Verifiable.Contracts</c> name
+    /// counts only from that assembly (#250). .NET's own, such as <c>[GeneratedCode]</c>, count by name.
+    /// </summary>
+    internal static string BelievedAttributeName(INamedTypeSymbol? attribute) =>
+        attribute?.ToDisplayString() is { } name && (!name.StartsWith("Verifiable.Contracts.", StringComparison.Ordinal) || IsContracts(attribute))
+            ? name
+            : string.Empty;
 
     /// <summary>As <see cref="ContractsName"/>, for the definition (<c>Verifiable.Contracts.Result&lt;T, TError&gt;</c>).</summary>
     internal static string ContractsDefinitionName(ISymbol? symbol) =>

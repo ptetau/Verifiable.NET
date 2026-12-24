@@ -4,6 +4,7 @@ using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
+using Verifiable.Shared;
 
 namespace Verifiable.Analyzers.Smt;
 
@@ -379,7 +380,7 @@ internal sealed class StructuralModel
         // keeps the compiler's equality from being modelled.
         if (viaOperator && UserEqualityOperators(named) is { Count: > 0 } operators)
         {
-            runsVerifiedUserCode = operators.All(VerifiableSymbolHelpers.IsTrustedPureMethod);
+            runsVerifiedUserCode = operators.All(m => VerifiableGatekeeperAnalyzer.MayCall(_compilation.Assembly, m, site: null, inSpecification: false));
             return runsVerifiedUserCode
                 ? $"'{named.Name}' declares its own operator ==, which the prover runs only where it is written directly (x == y); compare the fields instead"
                 : $"'{named.Name}' declares its own operator ==, which is not [Verifiable], so its body is not proved; mark the type [Verifiable], or compare the fields instead";
@@ -393,7 +394,7 @@ internal sealed class StructuralModel
 
         if (UserEqualsMethods(named) is { Count: > 0 } userEquals)
         {
-            var verified = userEquals.All(VerifiableSymbolHelpers.IsTrustedPureMethod);
+            var verified = userEquals.All(m => VerifiableGatekeeperAnalyzer.MayCall(_compilation.Assembly, m, site: null, inSpecification: false));
             if (!verified)
             {
                 return $"'{named.Name}' declares its own Equals, which is not [Verifiable], so its body is not proved; mark the type [Verifiable], or compare the fields instead";
@@ -769,7 +770,7 @@ internal sealed class StructuralModel
     /// </summary>
     private static bool IsUnlistedEquatableImplementation(IMethodSymbol impl, INamedTypeSymbol type, List<IMethodSymbol> found)
     {
-        if (!IsUserDeclared(impl) || IsFrameworkType(impl.ContainingType) || IsUserEquals(impl))
+        if (!IsUserDeclared(impl) || DotNetIdentity.Declares(impl.ContainingType) || IsUserEquals(impl))
         {
             return false;
         }
@@ -885,7 +886,7 @@ internal sealed class StructuralModel
         {
             return OperationVerdict.Modelled;
         }
-        if (IsFrameworkType(type))
+        if (DotNetIdentity.Declares(type))
         {
             // Only the constructors VerifiableSymbolHelpers.IsModelledFrameworkConstruction lists.
             foreach (var ctor in type.InstanceConstructors)
@@ -1147,7 +1148,7 @@ internal sealed class StructuralModel
         {
             return false;
         }
-        return IsUserDeclared(op) && !IsFrameworkType(op.ContainingType);
+        return IsUserDeclared(op) && !DotNetIdentity.Declares(op.ContainingType);
     }
 
     /// <summary>
@@ -1170,7 +1171,7 @@ internal sealed class StructuralModel
     /// it is signed with, <see cref="Verifiable.Shared.CheckedCodeRules.IsFrameworkAssembly"/>), never by its namespace,
     /// which anyone may declare a type in (#250). A type of this compilation is never the framework's.
     /// </summary>
-    internal static bool IsFrameworkType(ITypeSymbol type) => Verifiable.Shared.CheckedCodeRules.IsFramework(type);
+    internal static bool IsFrameworkType(ITypeSymbol type) => DotNetIdentity.Declares(type);
 
     internal static ITypeSymbol UnwrapNullable(ITypeSymbol type) =>
         type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } n ? n.TypeArguments[0] : type;
@@ -1188,7 +1189,7 @@ internal sealed class StructuralModel
     /// </summary>
     internal static bool IsUserEquals(IMethodSymbol m) =>
         m is { Name: "Equals", IsStatic: false, Parameters.Length: 1, ContainingType: { } type } && IsUserDeclared(m) &&
-        !IsFrameworkType(type) && !VerifiableSymbolHelpers.IsConstrainedStruct(type) &&
+        !DotNetIdentity.Declares(type) && !VerifiableSymbolHelpers.IsConstrainedStruct(type) &&
         (SymbolEqualityComparer.Default.Equals(UnwrapNullable(m.Parameters[0].Type), type) ||
          m.Parameters[0].Type.SpecialType == SpecialType.System_Object);
 

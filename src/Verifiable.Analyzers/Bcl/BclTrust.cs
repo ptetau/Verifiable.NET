@@ -65,19 +65,14 @@ internal static class BclTrust
     /// it is signed with, <see cref="Verifiable.Shared.CheckedCodeRules.IsFrameworkAssembly"/>). A type in a <c>System</c>
     /// namespace of any other assembly is user code (#250): anyone may declare one.
     /// </summary>
-    internal static bool IsFrameworkType(ITypeSymbol type) => Verifiable.Shared.CheckedCodeRules.IsFramework(type);
+    internal static bool IsFrameworkType(ITypeSymbol type) => Verifiable.Shared.DotNetIdentity.Declares(type);
 
     /// <summary>
     /// Whether <paramref name="member"/> belongs to the framework: declared by an assembly of .NET (see
     /// <see cref="IsFrameworkType"/>). Only such members are decided by the manifest; a member of a type of that name
     /// written in source, or in an assembly that is not .NET's, is user code.
     /// </summary>
-    internal static bool IsFrameworkMember(ISymbol member)
-    {
-        var definition = member is IMethodSymbol { ReducedFrom: { } reduced } ? reduced : member.OriginalDefinition;
-        return definition.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
-               definition.ContainingType is { } type && IsFrameworkType(type);
-    }
+    internal static bool IsFrameworkMember(ISymbol member) => Verifiable.Shared.DotNetIdentity.DeclaresMember(member);
 
     /// <summary>
     /// Whether an entry used as <paramref name="context"/> is allowed: <see cref="BclUse.Code"/> or <see cref="BclUse.Spec"/>
@@ -472,7 +467,7 @@ internal static class BclTrust
 
     // Empty for a type not declared by .NET (#250): a type of another assembly is never taken for one of these.
     private static string FullName(ITypeSymbol type) =>
-        Verifiable.Shared.CheckedCodeRules.IsFramework(type) ? $"{type.ContainingNamespace?.ToDisplayString()}.{type.Name}" : string.Empty;
+        Verifiable.Shared.DotNetIdentity.Declares(type) ? $"{type.ContainingNamespace?.ToDisplayString()}.{type.Name}" : string.Empty;
 
     private static bool IsInvariantCulture(IOperation value) =>
         SkipConversions(value) is IPropertyReferenceOperation { Instance: null } p && BclManifest.KeyOf(p.Property) == InvariantCultureDocId;

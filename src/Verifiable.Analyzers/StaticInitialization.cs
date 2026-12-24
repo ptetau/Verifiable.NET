@@ -103,7 +103,7 @@ internal static class StaticInitialization
             Bcl.BclTrust.IsFrameworkMember(ctor) && !VerifiableGatekeeperAnalyzer.IsNondeterministicType(created) &&
             (VerifiableSymbolHelpers.IsModelledFrameworkConstruction(creation) || IsConstantRegex(creation)),
         IInvocationOperation inv =>
-            !VerifiableSymbolHelpers.IsNondeterministicMember(inv.TargetMethod, out _) && VerifiableGatekeeperAnalyzer.IsTrustedInvocation(inv) &&
+            !VerifiableSymbolHelpers.IsNondeterministicMember(inv.TargetMethod, out _) && VerifiableGatekeeperAnalyzer.MayCall(compilation.Assembly, inv.TargetMethod, inv, inSpecification: false) &&
             (Bcl.BclTrust.IsFrameworkMember(inv.TargetMethod) || HasNothingToCheckAtTheCall(compilation, inv.TargetMethod)),
         _ => false
     };

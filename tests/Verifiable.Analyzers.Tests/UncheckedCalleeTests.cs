@@ -392,6 +392,7 @@ public class UncheckedCalleeTests
     [InlineData("11", false)]
     [InlineData("13", false)]
     [InlineData("15", false)]
+    [InlineData("16", false)]
     [InlineData(null, true)]
     public async Task CrossAssembly_CheckedBuildOfAnotherFormat_IsNotBelieved(string? stated, bool believed)
     {

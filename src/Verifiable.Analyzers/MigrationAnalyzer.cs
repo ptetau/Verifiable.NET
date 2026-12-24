@@ -207,8 +207,7 @@ public sealed class MigrationAnalyzer : DiagnosticAnalyzer
     /// <summary>Stored data, not a computed rule: a record parameter, or an auto-property.</summary>
     private static bool IsData(IPropertySymbol prop)
     {
-        // By name (#250): this only decides what the migration check reports, and trusts nothing.
-        if (prop.GetAttributes().Any(a => a.AttributeClass?.Name == "InvariantAttribute")) return false;
+        if (VerifiableSymbolHelpers.HasAttribute(prop, VerifiableSymbolHelpers.InvariantAttr)) return false;
         var syntax = prop.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax();
         return syntax switch
         {
