@@ -404,7 +404,22 @@ partial class ContractMetadataGenerator
     /// <summary>A member the compiler wrote: every member its body calls is checked or trusted.</summary>
     private static bool SynthesizedCalleesChecked(IMethodSymbol method, CheckContext context) =>
         CheckedCodeRules.TryGetSynthesizedCallees(method, out var callees, out _) &&
-        callees.All(c => IsCheckedOrTrusted(c, context));
+        callees.All(c => IsCheckedOrTrusted(c, context) && !HasPrecondition(c.OriginalDefinition, context));
+
+    /// <summary>A precondition that a member the compiler wrote would call past: nothing checks it there (#330).</summary>
+    private static bool HasPrecondition(IMethodSymbol callee, CheckContext context)
+    {
+        if (!SymbolEqualityComparer.Default.Equals(callee.ContainingAssembly, context.Assembly))
+        {
+            return callee.GetDocumentationCommentId() is { Length: > 0 } id && CheckedCodeRules.RecordedIds(callee.ContainingAssembly, "Requires").Contains(id);
+        }
+
+        return callee.DeclaringSyntaxReferences.Any(r => LeadingContractBlock.GetLeadingSpecCalls(r.GetSyntax(), IsRequiresCall).Count > 0);
+    }
+
+    private static bool IsRequiresCall(InvocationExpressionSyntax call) =>
+        (call.Expression is MemberAccessExpressionSyntax member ? member.Name : call.Expression as SimpleNameSyntax)
+            ?.Identifier.ValueText is "Requires" or "RequiresWhen";
 
     /// <summary>The kinds of member written in source that the analyzer checks.</summary>
     private static readonly ImmutableHashSet<MethodKind> CheckedSourceKinds = ImmutableHashSet.Create(

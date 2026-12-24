@@ -96,12 +96,10 @@ public partial class UserCodeChannelTests
     public async Task AGap_IsStillProved_AndThrows(string program)
     {
         var gap = Gaps[program];
-        var errors = await Errors(Program(gap.Declarations.Replace("{W}", "", StringComparison.Ordinal), gap.Use));
+        var errors = await Errors(Program(gap.Declarations, gap.Use));
         Assert.True(errors.Count == 0, $"No longer proved: change the row of this gap.\n{Show(errors)}");
 
-        var witness = Program(
-            gap.Declarations.Replace("{W}", "System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack(); ", StringComparison.Ordinal),
-            gap.Use);
+        var witness = Program(gap.Declarations, gap.Use);
         var thrown = Assert.ThrowsAny<Exception>(() => Run(witness, a => a.GetType("N.P")!.GetMethod("M")!.Invoke(obj: null, parameters: null)));
         while (thrown is TargetInvocationException { InnerException: { } inner })
         {
@@ -109,6 +107,29 @@ public partial class UserCodeChannelTests
         }
 
         Assert.IsType(gap.Thrown, thrown);
+    }
+
+    /// <summary>#330: what the checks of the compiler-written members and the recursion edge must still accept.</summary>
+    [Theory]
+    [InlineData("public sealed record K(int N); public sealed record O(K V);",
+        "var o = new O(new K(1)); _ = o.GetHashCode(); _ = o.ToString(); _ = o.Equals(o); _ = o == o; _ = o != null; _ = o with { V = new K(2) };")]
+    [InlineData("public sealed record K(int N) { public override int GetHashCode() => N; public bool Equals(K? o) => true; public int W { get { Spec.Requires(N > 0, \"p\"); return 1; } } } public sealed record O(K V);",
+        "_ = new O(new K(0)).GetHashCode(); _ = new O(new K(0)).ToString();")]
+    [InlineData("public record B(int A); public sealed record D(int A, int C) : B(A);", "var d = new D(1, 2); _ = d.GetHashCode(); var (a, c) = d; _ = d is (var e, var f); _ = \"x\" + d;")]
+    [InlineData("public readonly record struct S(int A); public sealed record C { public int V { get => 0; init { _ = new S(value); } } public S P { get; init; } }",
+        "_ = new C { V = 1, P = new S(2) }; _ = new S(1) == new S(1); _ = (new S(1), 2) == (new S(1), 2); _ = new S(1) with { A = 3 };")]
+    public async Task OrdinaryRecordsConstructorsInitializersAndAccessors_AreStillProved(string declarations, string use)
+    {
+        var errors = await Errors(Program(declarations, use));
+        Assert.True(errors.Count == 0, Show(errors));
+    }
+
+    /// <summary>#330: a call that no part of the lowering sends through the funnel is refused, not dropped: a static setter.</summary>
+    [Fact]
+    public async Task ACallThatSkippedTheFunnel_IsRefused()
+    {
+        var errors = await Errors(Program("public static class Q { public static int V { get => 0; set { Spec.Requires(false, \"never\"); } } }", "Q.V = 1;"));
+        Assert.True(errors.Exists(d => string.Equals(d.Id, "VER101", StringComparison.Ordinal) && Names(d, "'Q.set_V'") && Names(d, "did not check that call")), Show(errors));
     }
 
     private static IEnumerable<Row> AllRows => Kinds.Values.Concat(Properties.Values).Concat(Channels.Values);

@@ -80,8 +80,11 @@ internal static class CheckedCodeRules
     /// its type).
     /// 15: #330 (an unproved finalizer of a <c>[Verifiable]</c> class is an error; format 14 and earlier builds recorded
     /// such a class's constructors as checked).
+    /// 17: #330 (a member the compiler wrote that calls a member with a <c>Spec.Requires</c> carries no
+    /// <see cref="CheckedKind"/> entry; format 15 builds recorded it, and no caller checked the precondition). 16 is left
+    /// to another change in flight.
     /// </summary>
-    internal const string CheckedBuildFormat = "15";
+    internal const string CheckedBuildFormat = "17";
 
     /// <summary>
     /// The prefix of the value of the <see cref="CheckedBuildKind"/> entry <c>VerifiedBuildGenerator</c> writes when it

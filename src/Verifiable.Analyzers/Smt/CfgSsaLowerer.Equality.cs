@@ -327,6 +327,18 @@ internal sealed partial class CfgSsaLowerer
 
     private static bool IsUserDeclared(IMethodSymbol method) => StructuralModel.IsUserDeclared(method);
 
+    /// <summary>
+    /// A record's <c>==</c>, <c>Equals</c> or clone that the compiler wrote is not called: the lowering models what it does,
+    /// and refuses the members of the program it would run (a field with its own <c>Equals</c>, a copy constructor).
+    /// </summary>
+    private void EnterModelled(IMethodSymbol? method)
+    {
+        if (method is not null && !IsUserDeclared(method))
+        {
+            EnterUserCode(method, new(Omits.CheckedCode | Omits.CallBlock | Omits.Recursion));
+        }
+    }
+
     private static bool IsFrameworkType(ITypeSymbol type) => StructuralModel.IsFrameworkType(type);
 
     private static ITypeSymbol UnwrapNullable(ITypeSymbol type) => StructuralModel.UnwrapNullable(type);
@@ -629,8 +641,8 @@ internal sealed partial class CfgSsaLowerer
             args.Add(value);
         }
 
-        // Constructor expansion does not enter the funnel (#330): the arguments and Spec.Requires are checked here and at
-        // CheckConstructorCall; no recursion edge. The construction site entered it with Omits.CallBlock.
+        // The construction site entered the funnel, with the recursion edge, and left the call block to here (Spec.Requires)
+        // and to CheckConstructorCall (the arguments).
         var specs = ExtractMethodSpecs(_compilation, ctor, default);
         _errors.AddRange(specs.Errors);
         foreach (var req in specs.Requires)

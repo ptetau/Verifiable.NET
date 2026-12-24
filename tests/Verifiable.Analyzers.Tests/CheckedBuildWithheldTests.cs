@@ -146,9 +146,9 @@ public class CheckedBuildWithheldTests
     [Fact]
     public async Task NewerFormat_SaysSo_AndIsStillRefused()
     {
-        var message = RefusalOf(await Consumer("16"));
+        var message = RefusalOf(await Consumer("18"));
         Assert.Contains("newer Verifiable", message, StringComparison.Ordinal);
-        Assert.Contains("checked-build format 16", message, StringComparison.Ordinal);
+        Assert.Contains("checked-build format 18", message, StringComparison.Ordinal);
     }
 
     /// <summary>A value that is no format number keeps the general wording.</summary>

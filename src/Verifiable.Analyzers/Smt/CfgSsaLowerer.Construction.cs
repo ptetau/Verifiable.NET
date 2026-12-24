@@ -29,6 +29,7 @@ internal sealed partial class CfgSsaLowerer
             throw new ContractLoweringException(copyReason);
         }
 
+        EnterModelled(withOp.CloneMethod);
         var baseVal = LowerExpression(withOp.Operand, gamma, env, emitObligations, inlineDepth);
         CheckReceiverNotNull(baseVal, withOp.Operand, withOp.Syntax, "'with'", gamma, emitObligations);
         if (!_types.TryGetComposite(withOp.Type!, out var comp))
@@ -126,7 +127,9 @@ internal sealed partial class CfgSsaLowerer
 
         // A constructor of another assembly runs its code there (field initializers too): relied on only when that
         // assembly recorded it as checked (#250).
-        EnterUserCode(objCreate.Constructor, new(Omits.CallBlock));
+        // The call block: constructor expansion and CheckConstructorCall check the operands, once they are lowered.
+        var omits = emitObligations ? Omits.CallBlock : Omits.CallBlock | Omits.Recursion;
+        EnterUserCode(objCreate.Constructor, new(omits, Gamma: gamma, Location: objCreate.Syntax.GetLocation()));
 
         if (TryLowerStaticInitializationRegex(objCreate, out var regex))
         {

@@ -477,6 +477,11 @@ internal sealed partial class CfgSsaLowerer
             LowerBasicBlock(block, gamma, env, incoming);
         }
 
+        if (_errors.Count == 0 && cfg.OriginalOperation is { } body)
+        {
+            RefuseCallsThatSkippedTheFunnel(body);
+        }
+
         return new LoweringOutcome(_obligations, _errors);
     }
 
@@ -2854,6 +2859,8 @@ internal sealed partial class CfgSsaLowerer
             {
                 throw new ContractLoweringException($"Unsupported positional pattern '{recPat.Syntax}': it {verdictReason}");
             }
+            // Its body does not run here (the fields are read below); it reads the positional getters, which the funnel asks about.
+            EnterUserCode(deconstruct, new(Omits.CallBlock | Omits.Recursion));
             var record = _types.TryGetComposite(target.Type, out var rc) ? rc! : throw new ContractLoweringException(
                 $"Unsupported positional pattern '{recPat.Syntax}': it {StructuralModel.NotModelledDeconstruct(deconstruct.ContainingType)}");
             for (var i = 0; i < parts.Length; i++)
@@ -3033,7 +3040,7 @@ internal sealed partial class CfgSsaLowerer
             return;
         }
 
-        EnterUserCode(method, new(Omits.CallBlock));
+        EnterUserCode(method, new(Omits.CallBlock | Omits.Recursion));
         throw new ContractLoweringException(
             $"'{ca.Syntax}' converts with a user-defined conversion of '{method.ContainingType.Name}' that is not modelled here. " +
             "Write the conversion and the operator as separate steps.");
@@ -3160,6 +3167,7 @@ internal sealed partial class CfgSsaLowerer
         bool emitObligations,
         int inlineDepth)
     {
+        EnterModelled(bin.OperatorMethod);
         if (!bin.IsLifted && TryFoldIntegralConstant(bin, out var foldedBinary))
             return foldedBinary;
         // s.KeyComparer == EqualityComparer<T>.Default: whether the collection uses the default comparer (#267).
@@ -3209,7 +3217,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         // A getter of another assembly runs its code there: relied on only when that assembly recorded it as checked (#250).
-        EnterUserCode(prop.GetMethod, new(Omits.CallBlock));
+        EnterUserCode(prop.GetMethod, new(Omits.CallBlock | Omits.Recursion));
 
         if (prop.IsIndexer && propRef.Instance is not null && propRef.Arguments.Length == 1 && IsModelledFrameworkIndexer(prop))
         {
@@ -3610,7 +3618,7 @@ internal sealed partial class CfgSsaLowerer
         // A member of a generic type has the type arguments of the receiver's value, not of its static type (#347).
         var prop = member is IPropertySymbol property ? _translator.MemberAsKnownOn(property, receiver.Type) : null;
         // The getter that runs, of another assembly, is relied on only when that assembly recorded it as checked (#250).
-        EnterUserCode(prop?.GetMethod, new(Omits.CallBlock));
+        EnterUserCode(prop?.GetMethod, new(Omits.CallBlock | Omits.Recursion));
         if (prop is not null && inlineDepth < 8 &&
             SmtTypeSystem.TryExtractSingleReturnOperation(_compilation, prop, out _, out var bodyOp))
         {
@@ -3738,7 +3746,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         // The getter that runs, of another assembly, is relied on only when that assembly recorded it as checked (#250).
-        EnterUserCode(indexer.GetMethod, new(Omits.CallBlock));
+        EnterUserCode(indexer.GetMethod, new(Omits.CallBlock | Omits.Recursion));
         if (indexer.GetMethod is not { } getter || !VerifiableSymbolHelpers.IsProved(getter))
         {
             throw new ContractLoweringException($"The indexer of '{receiver.Type.Name}' is not [Verifiable], so what it returns is not known.");
@@ -3776,6 +3784,7 @@ internal sealed partial class CfgSsaLowerer
         {
             throw new ContractLoweringException(copyReason);
         }
+        EnterModelled(inv.TargetMethod);
         var recv = LowerExpression(inv.Instance!, gamma, env, emitObligations, inlineDepth);
         CheckReceiverNotNull(recv, inv.Instance, inv.Syntax, "'with'", gamma, emitObligations);
         if (!_types.TryGetComposite(type, out _))
@@ -3795,7 +3804,7 @@ internal sealed partial class CfgSsaLowerer
     private void RefuseAccessorPrecondition(IMemberReferenceOperation target)
     {
         // A set or init accessor of another assembly runs its code there (#250).
-        if (target.Member is IPropertySymbol { SetMethod: { } anySetter }) EnterUserCode(anySetter, new(Omits.CallBlock));
+        if (target.Member is IPropertySymbol { SetMethod: { } anySetter }) EnterUserCode(anySetter, new(Omits.CallBlock, Location: target.Syntax.GetLocation()));
         if (target.Member is IPropertySymbol { SetMethod: { } setter } prop && AccessorHasSpecRequires(_compilation, setter))
         {
             throw new ContractLoweringException(
@@ -4561,6 +4570,8 @@ internal sealed partial class CfgSsaLowerer
             throw new ContractLoweringException($"Deconstruction '{syntax}' {verdictReason}");
         }
 
+        // Its body does not run here (the fields are read below); it reads the positional getters, which the funnel asks about.
+        EnterUserCode(deconstruct, new(Omits.CallBlock | Omits.Recursion));
         // The compiler's Deconstruct reads `this`: a null record throws NullReferenceException.
         var recordComp = _types.TryGetComposite(rhs.Type, out var rc) ? rc! : throw new ContractLoweringException(
             $"Deconstruction '{syntax}' {StructuralModel.NotModelledDeconstruct(deconstruct.ContainingType)}");
