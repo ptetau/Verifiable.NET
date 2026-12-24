@@ -91,7 +91,7 @@ internal static class CheckedCodeRules
     /// a package version (NuGet ignores it), so it is left out.
     /// </summary>
     internal static readonly string VerifiableVersion =
-        typeof(CheckedCodeRules).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0];
+        typeof(CheckedCodeRules).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>().InformationalVersion.Split('+')[0];
 
     /// <summary>
     /// The value of the positive <see cref="CheckedBuildKind"/> entry, <c>format;version</c>. A caller believes a library's
@@ -189,7 +189,12 @@ internal static class CheckedCodeRules
 
         var theirs = parts.Length == 2 ? parts[1] : null;
         var current = int.Parse(CheckedBuildFormat, CultureInfo.InvariantCulture);
-        var age = theirs is null || format < current ? "an older" : format > current ? "a newer" : "another";
+        var age = theirs is null || format < current ? "an older" : "another";
+        if (format > current)
+        {
+            age = "a newer";
+        }
+
         var fix = format > current ? "update Verifiable here, or rebuild that assembly with this version" : "rebuild it with this version";
         return $"built with {age} Verifiable (Verifiable version {theirs ?? "not recorded"}, checked-build format {parts[0]}; " +
             $"this is version {VerifiableVersion}, which needs {CheckedBuildFormat}), so none of it is believed here: {fix}. ";

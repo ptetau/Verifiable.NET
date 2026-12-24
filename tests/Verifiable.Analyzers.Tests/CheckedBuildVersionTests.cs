@@ -39,7 +39,7 @@ public class CheckedBuildVersionTests
     /// <summary>A library whose record is written here by hand, one <c>CheckedBuild</c> entry for each value.</summary>
     private static Task<ImmutableArray<Diagnostic>> Consumer(params string[] values)
     {
-        var entries = string.Join("\n", values.Select(v => $"[assembly: VerifiableContractMetadata(\"VersionLib\", \"CheckedBuild\", \"{v}\")]"));
+        var entries = string.Join('\n', values.Select(v => $"[assembly: VerifiableContractMetadata(\"VersionLib\", \"CheckedBuild\", \"{v}\")]"));
         var library = AnalyzerTestHarness.CompileLibraryReference($$"""
             using Verifiable.Contracts;
             [assembly: VerifiableContractMetadata("T:F.Api", "Checked", "true")]
@@ -78,7 +78,7 @@ public class CheckedBuildVersionTests
     public async Task SameVersionWrittenByHand_IsBelieved() =>
         Assert.DoesNotContain(await Consumer(Format + ";" + Version), d => string.Equals(d.Id, "VER101", StringComparison.Ordinal));
 
-    private void AssertNamesBoth(string message, string theirs)
+    private static void AssertNamesBoth(string message, string theirs)
     {
         Assert.Contains("Verifiable version " + theirs, message, StringComparison.Ordinal);
         Assert.Contains("this is version " + Version, message, StringComparison.Ordinal);
