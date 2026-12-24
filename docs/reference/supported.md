@@ -50,7 +50,7 @@ The exact list of .NET members is [Framework members](../framework-members.md). 
 | --- | --- | --- |
 | Mutable classes, settable properties, `ref` / `out`, unsafe code | `VER001` | Records and `with`. |
 | `List<T>`, arrays, `Dictionary<K, V>`, `StringBuilder` | `VER002` | Immutable collections. |
-| `default(T)` / `new T()` of a constrained type | `VER003` | `From`, `TryFrom`. |
+| `default(T)` / `new T()` of a constrained type, or of a struct that holds one | `VER008` (and `VER003`) | `From`, `TryFrom`. |
 | Clocks, random numbers, `Guid.NewGuid()`, environment, static mutable state | `VER004` | Pass the value in. |
 | `throw`, `try` / `catch`, `async` / `await`, `lock`, `goto`, local functions | `VER005` | `Result<T, TError>`, static methods, the shell. |
 | Calls to unverified code, delegate types (`Func<>`, `Action<>`), reflection, `dynamic` (calls, and conversions to or from it), P/Invoke | `VER006` | Verify the callee, pass data, or move the call to the shell. |

@@ -104,7 +104,7 @@ A reference left at its default is null. It is not an empty collection or a defa
 - A nullable field (`ImmutableList<int>? Items`) is null and must be checked before it is read.
 - An `ImmutableArray<T>` field is default (`IsDefault`).
 - `new S()` on a struct with no parameterless constructor is all zeros. It runs no code.
-- `default(T)` or `new T()` of a `[TypeAlias<T>]` type skips `IsValid` and is `VER003`.
+- `default(T)` or `new T()` of a `[TypeAlias<T>]` type skips `IsValid` and is `VER008` (and `VER003`). So is every other `default` of one, or of a struct holding one: see [`VER008`](diagnostics.md#ver008).
 
 ## Null and dereferences
 

@@ -106,7 +106,8 @@ public partial class JustificationTests
     {
         var source = InboundBoundaryCrossingTests.Domain + "public readonly record struct Held(Customer Item) { public Held(int n) : this(new Customer(\"c\")) { } } public sealed class H { " + members + " }";
         var diags = await AnalyzerTestHarness.AnalyzeWithOptionsAsync(source, InboundBoundaryCrossingTests.EnforceOpts, new InboundBoundaryAnalyzer());
-        Assert.Equal(reported, diags.Any(d => d.Id is "VER008"));
+        // The domain writes a `default` of an alias in proved code, which is VER008 in every build (#366): not this test's.
+        Assert.Equal(reported, diags.Any(d => d.Id is "VER008" && !d.Properties.ContainsKey("Way")));
     }
 
     [Theory]

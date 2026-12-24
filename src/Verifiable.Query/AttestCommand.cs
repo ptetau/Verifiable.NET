@@ -60,7 +60,29 @@ internal static class AttestCommand
         "VerifiableNonDefaultImmutableArrays",
         "VerifiableRequireOneAnswer",
         "VerifiableMaxSpecClauses",
+        InboundBoundaryProperty,
     ];
+
+    private const string InboundBoundaryProperty = "VerifiableEnforceInboundBoundary";
+
+    /// <summary>
+    /// The project's opt-in to the inbound boundary, for <c>check</c> to report <c>VER008</c> where its build does, or null.
+    /// </summary>
+    internal static IReadOnlyDictionary<string, string>? InboundBoundaryOf(string? project)
+    {
+        if (project is null) return null;
+        var full = Path.GetFullPath(project);
+        if (Directory.Exists(full))
+        {
+            var files = Directory.GetFiles(full, "*.csproj");
+            if (files.Length == 1) full = files[0];
+        }
+
+        var settings = BuildSettings.Read(full, Path.GetFileName(full), Path.GetDirectoryName(full)!, []);
+        return settings.CheckingProperties.TryGetValue(InboundBoundaryProperty, out var value)
+            ? new Dictionary<string, string>(StringComparer.Ordinal) { [InboundBoundaryProperty] = value }
+            : null;
+    }
 
     public static Result Run(string target, string? z3Path, int? rlimit)
     {
