@@ -411,7 +411,7 @@ public class ConstructionRouteTests(ITestOutputHelper output)
 
         var diagnostics = await compilation.WithAnalyzers(
             [new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer(), new EntryGuardAnalyzer(), new InboundBoundaryAnalyzer(), new LinearObligationAnalyzer()],
-            new AnalyzerOptions([], AnalyzerTestHarness.GeneratorOptions(properties))).GetAllDiagnosticsAsync();
+            new AnalyzerOptions([], AnalyzerTestHarness.GeneratorOptions(properties))).GetAllDiagnosticsAsync().ConfigureAwait(false);
         return string.Join(',', diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)
             .Select(d => d.Id).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal));
     }
