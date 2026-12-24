@@ -3033,7 +3033,7 @@ internal sealed partial class CfgSsaLowerer
             return;
         }
 
-        RequireCheckedCode(method);
+        EnterUserCode(method, new(Omits.CallBlock));
         throw new ContractLoweringException(
             $"'{ca.Syntax}' converts with a user-defined conversion of '{method.ContainingType.Name}' that is not modelled here. " +
             "Write the conversion and the operator as separate steps.");
@@ -3209,7 +3209,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         // A getter of another assembly runs its code there: relied on only when that assembly recorded it as checked (#250).
-        RequireCheckedCode(prop.GetMethod);
+        EnterUserCode(prop.GetMethod, new(Omits.CallBlock));
 
         if (prop.IsIndexer && propRef.Instance is not null && propRef.Arguments.Length == 1 && IsModelledFrameworkIndexer(prop))
         {
@@ -3610,7 +3610,7 @@ internal sealed partial class CfgSsaLowerer
         // A member of a generic type has the type arguments of the receiver's value, not of its static type (#347).
         var prop = member is IPropertySymbol property ? _translator.MemberAsKnownOn(property, receiver.Type) : null;
         // The getter that runs, of another assembly, is relied on only when that assembly recorded it as checked (#250).
-        RequireCheckedCode(prop?.GetMethod);
+        EnterUserCode(prop?.GetMethod, new(Omits.CallBlock));
         if (prop is not null && inlineDepth < 8 &&
             SmtTypeSystem.TryExtractSingleReturnOperation(_compilation, prop, out _, out var bodyOp))
         {
@@ -3738,7 +3738,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         // The getter that runs, of another assembly, is relied on only when that assembly recorded it as checked (#250).
-        RequireCheckedCode(indexer.GetMethod);
+        EnterUserCode(indexer.GetMethod, new(Omits.CallBlock));
         if (indexer.GetMethod is not { } getter || !VerifiableSymbolHelpers.IsProved(getter))
         {
             throw new ContractLoweringException($"The indexer of '{receiver.Type.Name}' is not [Verifiable], so what it returns is not known.");
@@ -3795,7 +3795,7 @@ internal sealed partial class CfgSsaLowerer
     private void RefuseAccessorPrecondition(IMemberReferenceOperation target)
     {
         // A set or init accessor of another assembly runs its code there (#250).
-        if (target.Member is IPropertySymbol { SetMethod: { } anySetter }) RequireCheckedCode(anySetter);
+        if (target.Member is IPropertySymbol { SetMethod: { } anySetter }) EnterUserCode(anySetter, new(Omits.CallBlock));
         if (target.Member is IPropertySymbol { SetMethod: { } setter } prop && AccessorHasSpecRequires(_compilation, setter))
         {
             throw new ContractLoweringException(
