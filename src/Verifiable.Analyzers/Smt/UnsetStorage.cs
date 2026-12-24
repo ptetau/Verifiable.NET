@@ -73,10 +73,10 @@ internal static class UnsetStorage
             $"Fix: Declare `{found.Unset}` above the code that can read it, in the same part of the type. In a static constructor, assign it in a statement of its own, not in a branch, before the read."),
         StaticOrder.Kind.HandedOn => (
             $"The initialization of '{type}' hands a '{found.What}' to code that is not followed while '{found.Unset}' is unset, so that code could call back and read it.",
-            $"Fix: Declare this static after `{found.Unset}` (in a static constructor, assign `{found.Unset}` first)."),
+            $"Fix: Declare this static after `{found.Unset}`; in a static constructor, assign `{found.Unset}` first."),
         _ => (
             $"The initialization of '{type}' runs '{found.What}', whose code cannot be followed, while '{found.Unset}' is unset.",
-            $"Fix: Declare this static after `{found.Unset}`, or call a member that nothing can override (of a sealed type, or static)."),
+            $"Fix: Declare this static after `{found.Unset}`, or call a member that nothing can override, such as a static one or one of a sealed type."),
     };
 
     private static void Refuse(Action<Diagnostic> report, Location location, string name, ITypeSymbol type)

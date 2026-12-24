@@ -140,7 +140,7 @@ public partial class JustificationTests
     public async Task OrdinaryStaticInitialization_IsAccepted(string types, string members) =>
         Assert.Empty(await Refusals(Program(Ruled + types + Class(members))));
 
-    private static bool IsOrder(Diagnostic d) => d.GetMessage().Contains("STATIC READ BEFORE IT IS SET", StringComparison.Ordinal);
+    private static bool IsOrder(Diagnostic d) => d.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("STATIC READ BEFORE IT IS SET", StringComparison.Ordinal);
 
     private static async Task AssertRefusedAndThrows(string source, Predicate<Diagnostic>? refusal = null)
     {
