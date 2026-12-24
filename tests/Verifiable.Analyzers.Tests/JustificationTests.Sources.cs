@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Xunit;
 
@@ -34,6 +35,13 @@ public partial class JustificationTests
         { Also = ("VER101", "ArrayElementReference") },
         ["loop-invariant"] = From("public static int Use(int n) { Spec.Requires(n >= 0 && n <= 10, \"small\"); var i = 0; while (i < n) { Spec.LoopInvariant(i >= {P} && i <= n, \"bounds\"); Spec.Decreases(n - i, \"left\"); i++; } return i; }",
             "VER102", "bounds", proof: "0", removed: "1"),
+        // #428: storage nothing sets holds default, which was never checked. Written as `= default`, it is proved like any value.
+        ["static-without-initializer"] = From("static readonly Square S{P}; public static int Use() => S.Size;", "VER101", "left at `default`", " = new Square(1)", ""),
+        ["static-property-without-initializer"] = From("static Square S { get; }{P} public static int Use() => S.Size;", "VER101", "left at `default`", " = new Square(1);", ""),
+        ["static-of-a-tuple-without-initializer"] = From("static readonly (Square, int) S{P}; static int Take((Square, int) v) => v.Item1.Size; public static int Use() => Take(S);",
+            "VER101", "left at `default`", " = (new Square(1), 0)", ""),
+        ["instance-field-not-set-by-the-constructor"] = From("public sealed record H { public readonly Square Item; public H() { {P} } } public static int Use(H h) => h.Item.Size;",
+            "VER101", "left at `default`", "Item = new Square(1);", ""),
     };
 
     private const string Deep =
@@ -48,9 +56,6 @@ public partial class JustificationTests
         // #417: a generic value with a nullable type argument passes the entry check.
         ["417-nullable-type-argument"] = "public sealed record Square(int Size); public sealed record G<T>(T Value); " + Class(
             "public static int Read(G<Square> r) => r.Value.Size; [Unverifiable] public static void Shell() => Read(new G<Square?>(null)!);"),
-        // #428: a static with no initializer is trusted to hold a valid value.
-        ["428-static-without-initializer"] = "public sealed record Square(int Size); " + Class(
-            "static readonly (Square, int) S; static int Take((Square, int) v) => v.Item1.Size; public static int Shell() => Take(S);"),
         // #426 part 2: the Error of a Result is handed on unchecked.
         ["426-result-error"] = "public sealed record Square(int Size); " + Class(
             "public static int Read(Result<int, (Square, int)> r) => r.IsSuccess ? 0 : Take(r.Error); static int Take((Square, int) v) => v.Item1.Size; " +
@@ -65,5 +70,26 @@ public partial class JustificationTests
             "public static int Read(Top t) => t.Shallow.L.S.Size; [Unverifiable] public static void Shell() => Read(default);"));
         var diags = await AnalyzerTestHarness.AnalyzeWithOptionsAsync(source, InboundBoundaryCrossingTests.EnforceOpts, new InboundBoundaryAnalyzer());
         Assert.Contains(diags, d => Is(d, "VER008", "default"));
+    }
+
+    [Theory]
+    [InlineData("static readonly int S; public static int Use() => S;")]
+    [InlineData("static readonly (int, int) S; public static int Use() => S.Item1;")]
+    [InlineData("static readonly Square? S; public static int Use() => S is null ? 0 : S.Size;")]
+    [InlineData("public sealed record H { public required Square Item { get; init; } } public static int Use(H h) => h.Item.Size;")]
+    [InlineData("public sealed record H { public Square Item { get; } public H(int n) { if (n > 0) { Item = new Square(n); } else { Item = new Square(1); } } } public static int Use(H h) => h.Item.Size;")]
+    public async Task StorageThatHoldsACheckedValue_IsProved(string members) => await AssertProved(Program("public sealed record Square(int Size); " + Class(members)));
+
+    /// <summary>Code that is not proved: <c>VER008</c> follows the paths of a constructor, a static one too.</summary>
+    [Theory]
+    [InlineData("static H() { if (int.MaxValue > 0) { S = new(1); } else { S = new(2); } } static readonly Held S;", false)]
+    [InlineData("static H() { try { H.S = new(1); } finally { } } static readonly Held S;", false)]
+    [InlineData("static H() { if (int.MaxValue > 0) { S = new(1); } } static readonly Held S;", true)]
+    [InlineData("readonly Held S; H(int n) { if (n > 0) { return; } S = new(n); }", true)]
+    public async Task UncheckedStorage_IsReportedUnlessEveryPathSetsIt(string members, bool reported)
+    {
+        var source = InboundBoundaryCrossingTests.Domain + "public readonly record struct Held(Customer Item) { public Held(int n) : this(new Customer(\"c\")) { } } public sealed class H { " + members + " }";
+        var diags = await AnalyzerTestHarness.AnalyzeWithOptionsAsync(source, InboundBoundaryCrossingTests.EnforceOpts, new InboundBoundaryAnalyzer());
+        Assert.Equal(reported, diags.Any(d => d.Id is "VER008"));
     }
 }

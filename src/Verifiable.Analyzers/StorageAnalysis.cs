@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -37,9 +38,9 @@ internal static class StorageAnalysis
 
     /// <summary>
     /// Whether <paramref name="symbol"/> is set before anything can read it: it is <see langword="required"/>, has an
-    /// initializer, is a positional record's parameter, or is set by a top-level assignment in every constructor of its type
-    /// that does not call another of them. A struct without constructors of its own is made by <c>new()</c> or <see langword="default"/>,
-    /// which are checked where they are written.
+    /// initializer, is a positional record's parameter, or is assigned on every path of the static constructor (a static one)
+    /// or of every constructor of its type that does not call another of them. A struct without constructors of its own is
+    /// made by <c>new()</c> or <see langword="default"/>, which are checked where they are written.
     /// </summary>
     internal static bool IsAlwaysSet(ISymbol symbol, CancellationToken cancellationToken)
     {
@@ -62,9 +63,14 @@ internal static class StorageAnalysis
             }
         }
 
-        if (symbol.IsStatic || symbol.ContainingType is not { } type)
+        if (symbol.ContainingType is not { } type)
         {
             return false;
+        }
+
+        if (symbol.IsStatic)
+        {
+            return type.StaticConstructors.Any(c => AssignsOnEveryPath(c, symbol, cancellationToken));
         }
 
         var constructors = type.InstanceConstructors.Where(c => !c.IsImplicitlyDeclared).ToList();
@@ -73,31 +79,68 @@ internal static class StorageAnalysis
             return type.IsValueType;
         }
 
-        return constructors.TrueForAll(c => c.DeclaringSyntaxReferences.Any(r =>
-            r.GetSyntax(cancellationToken) is ConstructorDeclarationSyntax declaration &&
-            (declaration.Initializer is { RawKind: (int)Microsoft.CodeAnalysis.CSharp.SyntaxKind.ThisConstructorInitializer } ||
-             SetsAtTopLevel(declaration, symbol.Name))));
+        return constructors.TrueForAll(c => AssignsOnEveryPath(c, symbol, cancellationToken));
     }
 
-    /// <summary>Whether a constructor's body assigns <paramref name="name"/> (or <c>this.name</c>) in a statement of its own, not under a condition.</summary>
-    private static bool SetsAtTopLevel(ConstructorDeclarationSyntax constructor, string name)
+    private static bool AssignsOnEveryPath(IMethodSymbol constructor, ISymbol member, CancellationToken cancellationToken) =>
+        constructor.DeclaringSyntaxReferences.Any(r =>
+            r.GetSyntax(cancellationToken) is ConstructorDeclarationSyntax declaration &&
+            (declaration.Initializer is { RawKind: (int)SyntaxKind.ThisConstructorInitializer } ||
+             (declaration.ExpressionBody is { } arrow && Assigns(arrow.Expression, member)) ||
+             (declaration.Body is { } body && Sets(body, member))));
+
+    /// <summary>Whether every way through <paramref name="statement"/> that does not throw assigns <paramref name="member"/>. A shape not listed does not.</summary>
+    private static bool Sets(StatementSyntax statement, ISymbol member) => statement switch
     {
-        if (constructor.ExpressionBody?.Expression is AssignmentExpressionSyntax arrow)
+        ExpressionStatementSyntax expression => Assigns(expression.Expression, member),
+        BlockSyntax block => SetsInOrder(block.Statements, member),
+        IfStatementSyntax { Else: { } otherwise } branch => Sets(branch.Statement, member) && Sets(otherwise.Statement, member),
+        TryStatementSyntax attempt =>
+            (attempt.Finally is { } last && Sets(last.Block, member)) ||
+            (Sets(attempt.Block, member) && attempt.Catches.All(c => Sets(c.Block, member))),
+        LockStatementSyntax locked => Sets(locked.Statement, member),
+        ThrowStatementSyntax => true,
+        _ => false,
+    };
+
+    private static bool SetsInOrder(SyntaxList<StatementSyntax> statements, ISymbol member)
+    {
+        foreach (var statement in statements)
         {
-            return Assigns(arrow, name);
+            if (Sets(statement, member))
+            {
+                return true;
+            }
+
+            // A way out before the assignment.
+            if (statement.DescendantNodesAndSelf(n => n is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax))
+                .Any(n => n is ReturnStatementSyntax or GotoStatementSyntax))
+            {
+                return false;
+            }
         }
 
-        return constructor.Body?.Statements.OfType<ExpressionStatementSyntax>().Any(s => s.Expression is AssignmentExpressionSyntax assignment && Assigns(assignment, name)) == true;
+        return false;
     }
 
-    private static bool Assigns(AssignmentExpressionSyntax assignment, string name) =>
-        assignment.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SimpleAssignmentExpression) &&
-        assignment.Left switch
-        {
-            IdentifierNameSyntax identifier => identifier.Identifier.ValueText == name,
-            MemberAccessExpressionSyntax { Expression: ThisExpressionSyntax, Name: var member } => member.Identifier.ValueText == name,
-            _ => false,
-        };
+    /// <summary>Whether evaluating <paramref name="expression"/> always assigns <paramref name="member"/>: by <c>=</c> (chained or deconstructing) or as an <see langword="out"/> argument.</summary>
+    private static bool Assigns(ExpressionSyntax expression, ISymbol member) => expression switch
+    {
+        AssignmentExpressionSyntax { RawKind: (int)SyntaxKind.SimpleAssignmentExpression } assignment =>
+            Targets(assignment.Left, member) || Assigns(assignment.Right, member),
+        InvocationExpressionSyntax call => call.ArgumentList.Arguments.Any(a => a.RefKindKeyword.IsKind(SyntaxKind.OutKeyword) && Targets(a.Expression, member)),
+        _ => false,
+    };
+
+    private static bool Targets(ExpressionSyntax target, ISymbol member) => target switch
+    {
+        IdentifierNameSyntax identifier => identifier.Identifier.ValueText == member.Name,
+        MemberAccessExpressionSyntax { Expression: var qualifier, Name: var name } =>
+            name.Identifier.ValueText == member.Name &&
+            (member.IsStatic ? qualifier.ToString().EndsWith(member.ContainingType.Name, StringComparison.Ordinal) : qualifier is ThisExpressionSyntax),
+        TupleExpressionSyntax tuple => tuple.Arguments.Any(a => Targets(a.Expression, member)),
+        _ => false,
+    };
 
     /// <summary>
     /// Whether a struct of <paramref name="type"/> built by its implicit parameterless constructor and <paramref name="initializer"/>
