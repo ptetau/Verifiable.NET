@@ -74,15 +74,15 @@ public partial class JustificationTests
         Assert.Contains(kind, PremiseKindsOf(program));
 
         Assert.True(PremiseLedger.TryGet(kind, out var ledger));
-        Assert.Equal(row.Class, ledger.BackingTest);
-        Assert.Contains(typeof(JustificationTests).Assembly.GetTypes(), t => t.IsPublic && string.Equals(t.Name, row.Class, StringComparison.Ordinal));
+        Assert.Equal(row.Sweep, ledger.BackingTest);
+        Assert.Contains(typeof(JustificationTests).Assembly.GetTypes(), t => t.IsPublic && string.Equals(t.Name, row.Sweep, StringComparison.Ordinal));
 
         var folder = Path.Combine(FindRepoRoot(), "tests", "Verifiable.Analyzers.Tests");
         var sources = row.Files.Split(' ').SelectMany(pattern => Directory.EnumerateFiles(folder, pattern, SearchOption.AllDirectories)).ToList();
         Assert.NotEmpty(sources);
         var covered = sources.Exists(f => File.ReadAllText(f).Contains(row.Token, StringComparison.Ordinal));
         // An uncovered row is pinned: the class that the ledger names does not generate the construct. Cover it, then change the row.
-        Assert.True(covered == !row.Uncovered, $"{row.Class} ({row.Files}) {(covered ? "now has" : "does not have")} '{row.Token}': change the row of {kind}.");
+        Assert.True(covered == !row.Uncovered, $"{row.Sweep} ({row.Files}) {(covered ? "now has" : "does not have")} '{row.Token}': change the row of {kind}.");
     }
 
     [Fact]

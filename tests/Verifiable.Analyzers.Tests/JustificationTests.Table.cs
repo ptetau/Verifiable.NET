@@ -14,7 +14,7 @@ public partial class JustificationTests
     }
 
     /// <summary>A fact no program can remove: a program that makes it, and the sweep class that backs it, with the text that shows it generates the construct.</summary>
-    private sealed record Backing(string Declarations, string Class, string Files, string Token, bool Uncovered);
+    private sealed record Backing(string Declarations, string Sweep, string Files, string Token, bool Uncovered);
 
     /// <summary>How the kinds of one justification are shown, or why no kind has it.</summary>
     private sealed record JustificationRow(RowSort Sort, string? WhyNoKind = null);
