@@ -250,6 +250,8 @@ Unverified code may break the cage entry contract: the facts the prover assumes 
 
 Calls, constructors, `with`, property and indexer access, user operators and conversions, and the calls the compiler inserts are all checked.
 
+**Not checked:** a member that nothing sets in a library's type is not reported, neither at `new H()` of a library's class nor in a consumer's class derived from a library's (open on #364).
+
 **Fix:** route the call through `<Type>Port.<Method>`, or validate with `<Type>Gate.TryMarshal(...)`. A fact about the payload of a `Result` is met by no value unverified code makes: only a `[Verifiable]` caller can pass one. A port or a gate does not carry a `Result` today (the value is lost), so otherwise make the parameter the payload itself. A code fix rewrites direct port calls. See [Boundaries](../guides/inbound-ports.md#enforce-the-boundary-ver008).
 
 ### VER009

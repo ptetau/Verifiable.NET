@@ -83,10 +83,10 @@ public partial class JustificationTests
             "", "?", "VER102", "receiver is null"),
         [PremiseKind.SsaBinding] = new(
             Class("public static int Use() { Spec.Ensures<int>(r => r == 7, \"s\"); var l = ImmutableList<int>.Empty.Add({P}); return l[0]; }"),
-            "7", "8", "VER102", "s"),
+            "7", "8", "VER102", "fails: s;"),
         [PremiseKind.HelperBody] = new(
             Class("static int H(int x) => x > 0 ? {P} : 7; public static int Use(int x) { Spec.Ensures<int>(r => r == 7, \"s\"); return H(x); }"),
-            "7", "8", "VER102", "s"),
+            "7", "8", "VER102", "fails: s;"),
     };
 
     private static Backing Back(string members, string class_, string files, string token, bool uncovered = false) =>
