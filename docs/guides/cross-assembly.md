@@ -4,6 +4,7 @@ A verified library carries its contracts with it. A project that references the 
 
 - [How it works](#how-it-works)
 - [Code the library checked](#code-the-library-checked)
+- [Same Verifiable version](#same-verifiable-version)
 - [What is exported](#what-is-exported)
 - [Contracts that cannot be exported](#contracts-that-cannot-be-exported)
 - [Type rules that cannot be exported](#type-rules-that-cannot-be-exported)
@@ -56,7 +57,7 @@ The `Checked` entries count only in an assembly that also carries a `CheckedBuil
 - the source has a file at a Verifiable generator's output path (`Verifiable.Generators/Verifiable.Generators.<Generator>/...` or `Verifiable.Analyzers/Verifiable.Analyzers.<Generator>/...`), or a `[VerifiableContractMetadata]` attribute. Both were written by hand, since a generator never sees generated files. Both are `VER108`. A stamped file at that path is left out of analysis like generated code, so its members get no `Checked` entry either, and with either the build records nothing as checked. Its withheld entry then says so (`withheld:file-at-generator-path` or `withheld:hand-written-metadata`), and a caller believes none of its entries, `CompilerWritten` included, even if `VER108` is suppressed and the file carries a positive `CheckedBuild` entry of its own.
 - the assembly is named `Verifiable.Contracts`, the name of the contracts library, whose `Spec`, `Result`, `Unit` and attributes the analyzers recognize by that name. This is `VER108` too, and the entry says `withheld:contracts-assembly-name`.
 
-Whenever the build writes a withheld entry, it also reports `VER109`, a warning that names the reason and, where it can, the setting, diagnostic ID or file responsible (`VER107` stays silent for a weakening outside `[Verifiable]` files, so this is the library author's notice). The entry's value is the checked-build format, `14` in this version. A caller believes the entry only when the format is its own, so a library built by a Verifiable with other rules for "checked" (before or after) is refused until it is rebuilt, and its `VER101` says so ("built with an older Verifiable (checked-build format 1, this version needs 12)").
+Whenever the build writes a withheld entry, it also reports `VER109`, a warning that names the reason and, where it can, the setting, diagnostic ID or file responsible (`VER107` stays silent for a weakening outside `[Verifiable]` files, so this is the library author's notice). The entry's value is the checked-build format and the Verifiable version. A caller believes the entry only when both are its own ([Same Verifiable version](#same-verifiable-version)), so a library built by another Verifiable is refused until it is rebuilt, and its `VER101` says so ("built with an older Verifiable (Verifiable version not recorded, checked-build format 14; this is version 0.5.0, which needs format 15)").
 
 In the calling assembly, each use of the library's code needs the entry:
 
@@ -77,6 +78,18 @@ So a caller is refused when the library:
 - is not `[Verifiable]` (its code was never checked);
 - was built without the Verifiable analyzers, with any check weakened or an assumption about callers added, or by another version (rebuild it);
 - has a member that is `[Unverifiable]` (also a hand-written `[CompilerGenerated]` one), a constructor whose initializers or base constructors are not checked, or a record member that calls code that was not checked.
+
+## Same Verifiable version
+
+A project believes a library's record of checked code only when **both were built with exactly the same Verifiable package version**. Otherwise the library counts as not checked: each use of its code is `VER101`, which names both versions and says to rebuild the library.
+
+- The version is the one stamped into the Verifiable analyzers' own assembly (its informational version, pre-release label included). No project setting changes it.
+- A `+commit` suffix is left out. It is build metadata, which NuGet does not count as part of a package version. Two local builds that share a version string are told apart only by the checked-build format number.
+- A library whose record names no version (built before this rule) is refused in the same way.
+
+**The cost:** every Verifiable upgrade, a patch release included, means rebuilding each proved library with the new version. A library you cannot rebuild stays not checked until a build of it with your version exists.
+
+`verifiable-query` follows the same rule: use the tool version that matches the package your libraries were built with.
 
 ## What is exported
 
@@ -259,7 +272,7 @@ A library's contracts are read in the arithmetic mode they were written in. See 
 The format is built so that a version mismatch is never more permissive.
 
 - **An older analyzer reading new metadata.** A precondition marker is an ordinary `Requires` entry whose expression is `false`. An analyzer that does not know the marker cannot prove any call against it (it reports `VER102`). It ignores entries it does not know and keeps its old behaviour.
-- **This analyzer reading an older library.** A library built before #250, or before the reviews of #254 (no `CheckedBuild` entry, or one of another format), has no `Checked` entries this analyzer believes, so no code of it is relied on: its calls, constructions, hand-written getters and static members are refused (`VER101`). Rebuild it with this version. Its contracts and markers are read as before otherwise.
+- **This analyzer reading an older library.** A library built before #250, or before the reviews of #254 (no `CheckedBuild` entry, or one of [another version](#same-verifiable-version) or format), has no `Checked` entries this analyzer believes, so no code of it is relied on: its calls, constructions, hand-written getters and static members are refused (`VER101`). Rebuild it with this version. Its contracts and markers are read as before otherwise.
 - **An older analyzer reading new metadata.** It does not know `Checked` entries and skips them, keeping its old behaviour.
 - **`[UncheckedArithmetic]` code from a library built before the `Arithmetic` property existed.** The entry is ambiguous (that library may have been built with overflow checks on), so it fails closed: its precondition refuses calls with `VER006`, its postcondition is not assumed, and its type rule refuses constructions. Rebuild the library to use it.
 
@@ -272,6 +285,6 @@ You do not need this to use the feature. It helps when reading a library's attri
 - A property marker is a `Body` entry whose expression compiles nowhere, with `NotExported`. An older analyzer does not mistake the property for a stored field because of it.
 - Constructions are `Construct` entries; `Equality`, `Copy` and `Deconstruct` are markers on the type.
 - Code the library checked is a `Checked` entry with the expression `true`, keyed on the member (`M:...`), or on the type (`T:...`) for its static initialization.
-- The build that checked it is a `CheckedBuild` entry keyed on the assembly's name, whose expression is the checked-build format (`15` since #330; a library built with an earlier format is refused until it is rebuilt). It is raised whenever the rules for what a build checks change. A build that is not checked has a `CheckedBuild` entry whose expression is `withheld:<reason>` instead.
+- The build that checked it is a `CheckedBuild` entry keyed on the assembly's name, whose expression is the checked-build format and the Verifiable version, as `15;0.5.0` ([Same Verifiable version](#same-verifiable-version)). The format is raised whenever the rules for what a build checks change. A build that is not checked has a `CheckedBuild` entry whose expression is `withheld:<reason>` instead.
 
 To read a project's contracts as JSON, use [`verifiable-query export`](../reference/cli.md#export).

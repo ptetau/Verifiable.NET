@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Linq;
+using System.Reflection;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -41,9 +43,9 @@ internal static class CheckedCodeRules
     internal const string CheckedBuildKind = "CheckedBuild";
 
     /// <summary>
-    /// The format of what a <see cref="CheckedBuildKind"/> entry promises, written as its value. A caller believes a
-    /// library's <see cref="CheckedKind"/> entries only when the library's format is its own, so a library built by a
-    /// Verifiable whose rules for "checked" differ is not believed. Raise it whenever those rules change. 1: #250. 2: #305 (a weakened diagnostic anywhere in
+    /// The format of what a <see cref="CheckedBuildKind"/> entry promises, the first part of its value
+    /// (<see cref="CheckedBuildStamp"/>). The second guard beside the version, for local builds that share a version string
+    /// and differ in their rules for "checked". Raise it whenever those rules change. 1: #250. 2: #305 (a weakened diagnostic anywhere in
     /// the project withholds the entry, not only in <c>[Verifiable]</c> code; the generator's members carry <see cref="GeneratedKind"/> entries).
     /// 3: #332 (<see cref="CheckedKind"/> is written only for code the build proved: the <c>[MapTo]</c>, <c>[EffectiveFrom]</c>
     /// and <c>[ValueTable]</c> output is proved now, where format 2 recorded an unproved <c>[MapTo]</c> projection as checked;
@@ -84,9 +86,23 @@ internal static class CheckedCodeRules
     internal const string CheckedBuildFormat = "15";
 
     /// <summary>
+    /// The package version of this Verifiable (#394): the informational version of the assembly that holds this code, which
+    /// no project that uses it can set, pre-release label included. A <c>+commit</c> suffix is build metadata, not part of
+    /// a package version (NuGet ignores it), so it is left out.
+    /// </summary>
+    internal static readonly string VerifiableVersion =
+        typeof(CheckedCodeRules).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0];
+
+    /// <summary>
+    /// The value of the positive <see cref="CheckedBuildKind"/> entry, <c>format;version</c>. A caller believes a library's
+    /// <see cref="CheckedKind"/> entries only when the library's value is exactly its own: the same package version (#394).
+    /// </summary>
+    internal static readonly string CheckedBuildStamp = CheckedBuildFormat + ";" + VerifiableVersion;
+
+    /// <summary>
     /// The prefix of the value of the <see cref="CheckedBuildKind"/> entry <c>VerifiedBuildGenerator</c> writes when it
     /// withholds the positive one (<c>withheld:&lt;reason&gt;</c>, #250). An assembly that carries it, or any other
-    /// <see cref="CheckedBuildKind"/> entry that is not exactly its own of this <see cref="CheckedBuildFormat"/>, is not
+    /// <see cref="CheckedBuildKind"/> entry that is not exactly its own with this <see cref="CheckedBuildStamp"/>, is not
     /// a checked build, even beside a positive entry (one written by hand, which a generator's output path does not
     /// make genuine), and nothing it records is believed: no <see cref="CheckedKind"/> and no <see cref="CompilerWrittenKind"/> entry.
     /// </summary>
@@ -112,13 +128,13 @@ internal static class CheckedCodeRules
 
     /// <summary>
     /// Reads one <see cref="CheckedBuildKind"/> entry of <paramref name="assemblyName"/> into <paramref name="positive"/>
-    /// (it is the assembly's own, of this format), <paramref name="distrusted"/> (it is anything else: a withheld entry,
-    /// another format, another assembly's name) and <paramref name="handWritten"/> (it says the build holds metadata
+    /// (it is the assembly's own, with this <see cref="CheckedBuildStamp"/>), <paramref name="distrusted"/> (it is anything else: a withheld entry,
+    /// another version or format, another assembly's name) and <paramref name="handWritten"/> (it says the build holds metadata
     /// written by hand, or is not one of the entries <c>VerifiedBuildGenerator</c> writes).
     /// </summary>
     internal static void ReadCheckedBuildEntry(string? id, string? value, string assemblyName, ref bool positive, ref bool distrusted, ref bool handWritten)
     {
-        if (string.Equals(id, assemblyName, StringComparison.Ordinal) && string.Equals(value, CheckedBuildFormat, StringComparison.Ordinal))
+        if (string.Equals(id, assemblyName, StringComparison.Ordinal) && string.Equals(value, CheckedBuildStamp, StringComparison.Ordinal))
         {
             positive = true;
             return;
@@ -133,11 +149,11 @@ internal static class CheckedCodeRules
     }
 
     /// <summary>
-    /// The checked-build format of <paramref name="assembly"/>'s own <see cref="CheckedBuildKind"/> entry when it is a
-    /// number other than <see cref="CheckedBuildFormat"/> (a library built by another version of Verifiable), else null.
-    /// Used only to word the refusal (#306): such an entry is distrusted all the same (<see cref="ReadCheckedBuildEntry"/>).
+    /// What the refusal says of <paramref name="assembly"/> when its own <see cref="CheckedBuildKind"/> entry is the record
+    /// of another Verifiable (another version or format, or none named: #306, #394), else null. Wording only: such an
+    /// entry is distrusted all the same (<see cref="ReadCheckedBuildEntry"/>).
     /// </summary>
-    internal static string? OtherCheckedBuildFormat(IAssemblySymbol assembly)
+    internal static string? OtherBuildReason(IAssemblySymbol assembly)
     {
         string? other = null;
         foreach (var attribute in assembly.GetAttributes())
@@ -151,18 +167,32 @@ internal static class CheckedCodeRules
             }
 
             // Beside its own positive entry, another one is not an outdated build: it is the other entry that is wrong.
-            if (string.Equals(value, CheckedBuildFormat, StringComparison.Ordinal))
+            if (string.Equals(value, CheckedBuildStamp, StringComparison.Ordinal))
             {
                 return null;
             }
 
-            if (value.Length > 0 && value.All(c => c is >= '0' and <= '9'))
-            {
-                other = value;
-            }
+            other = OtherBuildSentence(value) ?? other;
         }
 
         return other;
+    }
+
+    /// <summary>The sentence for a record <c>format</c> or <c>format;version</c> that is not this build's, else null.</summary>
+    private static string? OtherBuildSentence(string value)
+    {
+        var parts = value.Split(';');
+        if (parts.Length > 2 || !int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var format))
+        {
+            return null;
+        }
+
+        var theirs = parts.Length == 2 ? parts[1] : null;
+        var current = int.Parse(CheckedBuildFormat, CultureInfo.InvariantCulture);
+        var age = theirs is null || format < current ? "an older" : format > current ? "a newer" : "another";
+        var fix = format > current ? "update Verifiable here, or rebuild that assembly with this version" : "rebuild it with this version";
+        return $"built with {age} Verifiable (Verifiable version {theirs ?? "not recorded"}, checked-build format {parts[0]}; " +
+            $"this is version {VerifiableVersion}, which needs {CheckedBuildFormat}), so none of it is believed here: {fix}. ";
     }
 
     /// <summary>
@@ -923,7 +953,7 @@ internal static class CheckedCodeRules
     /// <summary>
     /// The entries of <paramref name="kind"/> that <paramref name="assembly"/> carries, by member ID. Read from its
     /// <c>VerifiableContractMetadata</c> attributes; <see cref="CheckedKind"/> and <see cref="GeneratedKind"/> entries count only when the
-    /// assembly also carries its <see cref="CheckedBuildKind"/> entry, of this build's <see cref="CheckedBuildFormat"/>.
+    /// assembly also carries its <see cref="CheckedBuildKind"/> entry, with this build's <see cref="CheckedBuildStamp"/>.
     /// </summary>
     internal static ImmutableHashSet<string> RecordedIds(IAssemblySymbol assembly, string kind)
     {
