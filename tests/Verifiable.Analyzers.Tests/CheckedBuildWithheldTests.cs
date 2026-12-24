@@ -137,6 +137,7 @@ public class CheckedBuildWithheldTests
     [InlineData("16")]
     [InlineData("18")]
     [InlineData("19")]
+    [InlineData("21")]
     [InlineData("9")] // Numbers, not text: "9" sorts after the two-digit current format.
     public async Task OlderFormat_SaysSo_AndIsStillRefused(string format)
     {
@@ -150,9 +151,9 @@ public class CheckedBuildWithheldTests
     [Fact]
     public async Task NewerFormat_SaysSo_AndIsStillRefused()
     {
-        var message = RefusalOf(await Consumer("21;" + Verifiable.Shared.CheckedCodeRules.VerifiableVersion));
+        var message = RefusalOf(await Consumer("23;" + Verifiable.Shared.CheckedCodeRules.VerifiableVersion));
         Assert.Contains("newer Verifiable", message, StringComparison.Ordinal);
-        Assert.Contains("checked-build format 21", message, StringComparison.Ordinal);
+        Assert.Contains("checked-build format 23", message, StringComparison.Ordinal);
     }
 
     /// <summary>A value that is no format number keeps the general wording.</summary>
