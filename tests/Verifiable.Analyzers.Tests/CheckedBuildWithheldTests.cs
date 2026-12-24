@@ -132,6 +132,7 @@ public class CheckedBuildWithheldTests
     [InlineData("13")]
     [InlineData("11")]
     [InlineData("10")]
+    [InlineData("15")]
     [InlineData("14")]
     [InlineData("9")] // Numbers, not text: "9" sorts after the two-digit current format.
     public async Task OlderFormat_SaysSo_AndIsStillRefused(string format)

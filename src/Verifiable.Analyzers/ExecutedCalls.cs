@@ -209,10 +209,10 @@ internal static class ExecutedCalls
     /// The user-defined conversions that a conversion from <paramref name="from"/> to <paramref name="to"/> runs inside a tuple
     /// (#349): a conversion of a tuple, or of a <c>Nullable</c> of one, converts each element on its own, and C# shows no
     /// operation for an element's conversion, nor for those of a tuple inside it. Each element is converted as C# classifies it,
-    /// so an element with a user-defined conversion runs that operator, or in a <see langword="checked"/> context
-    /// (<paramref name="isChecked"/>) its <see langword="checked"/> form.
+    /// so an element with a user-defined conversion runs that operator, or in a <see langword="checked"/> context its
+    /// <see langword="checked"/> form. <paramref name="isChecked"/> says which; null lists both.
     /// </summary>
-    public static IEnumerable<IMethodSymbol> ElementConversions(Compilation? compilation, ITypeSymbol? from, ITypeSymbol? to, bool isChecked = false)
+    public static IEnumerable<IMethodSymbol> ElementConversions(Compilation? compilation, ITypeSymbol? from, ITypeSymbol? to, bool? isChecked = null)
     {
         if (compilation is null || TupleOf(from) is not { } fromTuple || TupleOf(to) is not { } toTuple || fromTuple.TupleElements.Length != toTuple.TupleElements.Length)
         {
@@ -237,15 +237,23 @@ internal static class ExecutedCalls
 
     /// <summary>
     /// The user-defined conversions <paramref name="conversion"/> from <paramref name="from"/> to <paramref name="to"/> runs: its
-    /// own operator (in a checked context its <see langword="checked"/> form, if it has one), or those of the elements of a tuple.
+    /// own operator, or in a checked context its <see langword="checked"/> form (<paramref name="isChecked"/>; null lists both), or those of the elements of a tuple.
     /// </summary>
-    public static IEnumerable<IMethodSymbol> ConversionMethods(Compilation compilation, Conversion conversion, ITypeSymbol? from, ITypeSymbol? to, bool isChecked)
+    public static IEnumerable<IMethodSymbol> ConversionMethods(Compilation compilation, Conversion conversion, ITypeSymbol? from, ITypeSymbol? to, bool? isChecked)
     {
         if (conversion.IsUserDefined)
         {
             if (conversion.MethodSymbol is { } method)
             {
-                yield return isChecked ? CheckedForm(method) ?? method : method;
+                var checkedForm = CheckedForm(method);
+                if (isChecked != true || checkedForm is null)
+                {
+                    yield return method;
+                }
+                if (isChecked != false && checkedForm is not null)
+                {
+                    yield return checkedForm;
+                }
             }
 
             yield break;
@@ -292,7 +300,7 @@ internal static class ExecutedCalls
             var partSource = i < sources.Count ? sources[i] : null;
             var methods = part.Method is not null || !part.Nested.IsDefaultOrEmpty
                 ? DeconstructionConversions(compilation, part, partTarget, partSource)
-                : part.Conversion is { } conversion ? ConversionMethods(compilation, conversion, partSource, partTarget?.Type, isChecked: false) : []; // implicit: no checked form
+                : part.Conversion is { } conversion ? ConversionMethods(compilation, conversion, partSource, partTarget?.Type, isChecked: null) : []; // implicit: there is no checked form
             foreach (var method in methods)
             {
                 yield return method;
