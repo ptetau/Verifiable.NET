@@ -58,9 +58,9 @@ public partial class JustificationTests
         ["dictionary-value"] = From("public static int Use() => ImmutableDictionary<int, Square>.Empty.Add(1, {P})[1].Size;", reason: "non-null"),
         // A lambda's safety is one quantified goal; a result that may be null also makes the premises contradict (VER105).
         ["linq-result"] = From("public static int Use() => ImmutableList.Create<int>(1).Select(i => (Square){P}).First().Size;", reason: "Quantified lambda") with
-        { Also = ("VER105", "contradict") },
+        { Also = ("VER105", "contradict"), },
         ["lambda-parameter"] = From("public static int Use() => ImmutableList.Create<Square>().Add({P}).Select(s => s.Size).First();", reason: "non-null") with
-        { Also = ("VER102", "Quantified lambda") },
+        { Also = ("VER102", "Quantified lambda"), },
         ["cast"] = From("public static int Use() => ((Square){P}).Size;", reason: "non-null"),
         ["interface-default-member"] = From("public interface I { Square M() => {P}; } public sealed record C : I; public static int Use() => ((I)new C()).M().Size;", reason: "non-null"),
         ["primary-constructor"] = From("public readonly record struct C(Square S) { public int M() => S.Size; } public static int Use() => new C({P}).M();", reason: "non-null"),
