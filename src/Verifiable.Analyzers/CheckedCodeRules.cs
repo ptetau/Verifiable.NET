@@ -78,8 +78,10 @@ internal static class CheckedCodeRules
     /// 14: #409 (a proved member that hands on a value read deep inside another proves every part its reader assumes, to
     /// eight parts below a type parameter of the declared type; format 13 was written by builds that took such a part on
     /// its type).
+    /// 15: #330 (an unproved finalizer of a <c>[Verifiable]</c> class is an error; format 14 and earlier builds recorded
+    /// such a class's constructors as checked).
     /// </summary>
-    internal const string CheckedBuildFormat = "14";
+    internal const string CheckedBuildFormat = "15";
 
     /// <summary>
     /// The prefix of the value of the <see cref="CheckedBuildKind"/> entry <c>VerifiedBuildGenerator</c> writes when it
@@ -954,7 +956,7 @@ internal static class CheckedCodeRules
     }
 
     /// <summary>A <c>VerifiableContractMetadata</c> attribute of the contracts library, with its three arguments.</summary>
-    private static bool IsMetadataEntry(AttributeData attribute) =>
+    internal static bool IsMetadataEntry(AttributeData attribute) =>
         string.Equals(ContractsName(attribute.AttributeClass), "Verifiable.Contracts.VerifiableContractMetadataAttribute", StringComparison.Ordinal) &&
         attribute.ConstructorArguments.Length >= 3;
 

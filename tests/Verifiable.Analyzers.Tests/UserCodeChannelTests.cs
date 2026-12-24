@@ -102,7 +102,7 @@ public partial class UserCodeChannelTests
         var witness = Program(
             gap.Declarations.Replace("{W}", "System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack(); ", StringComparison.Ordinal),
             gap.Use);
-        var thrown = Assert.ThrowsAny<Exception>(() => Run(witness, gap.Witness ?? (a => a.GetType("N.P")!.GetMethod("M")!.Invoke(obj: null, parameters: null))));
+        var thrown = Assert.ThrowsAny<Exception>(() => Run(witness, a => a.GetType("N.P")!.GetMethod("M")!.Invoke(obj: null, parameters: null)));
         while (thrown is TargetInvocationException { InnerException: { } inner })
         {
             thrown = inner;

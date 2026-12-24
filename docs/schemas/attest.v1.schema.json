@@ -129,6 +129,7 @@
           "buildProperties",
           "verifiedMethods",
           "pureAxioms",
+          "trustedModuleInitializers",
           "unverifiable",
           "clauses",
           "lock"
@@ -204,6 +205,30 @@
           "pureAxioms": {
             "type": "array",
             "description": "Every [PureAxiom]: trusted, not proved.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "symbol",
+                "file",
+                "line"
+              ],
+              "properties": {
+                "symbol": {
+                  "type": "string"
+                },
+                "file": {
+                  "type": "string"
+                },
+                "line": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "trustedModuleInitializers": {
+            "type": "array",
+            "description": "Every [assembly: TrustedModuleInitializer] mark: a module initializer trusted by hand. symbol is the method the mark names.",
             "items": {
               "type": "object",
               "additionalProperties": false,

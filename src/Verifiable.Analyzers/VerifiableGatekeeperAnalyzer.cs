@@ -25,7 +25,8 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
             VerifiableDescriptors.UncheckedInitialization,
             VerifiableDescriptors.NondeterminismOrAmbientAuthority,
             VerifiableDescriptors.DisallowedControlFlow,
-            VerifiableDescriptors.UnverifiedCallOrDynamic
+            VerifiableDescriptors.UnverifiedCallOrDynamic,
+            VerifiableDescriptors.UncheckedRuntimeCall
         ];
 
     /// <inheritdoc />
@@ -42,6 +43,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
         context.RegisterSymbolAction(AnalyzeMethod, SymbolKind.Method);
         context.RegisterSymbolAction(AnalyzeEvent, SymbolKind.Event);
         context.RegisterOperationBlockAction(AnalyzeOperationBlock);
+        context.RegisterCompilationAction(RuntimeCalledCode.Report);
     }
 
     private static void AnalyzeNamedType(SymbolAnalysisContext context)
