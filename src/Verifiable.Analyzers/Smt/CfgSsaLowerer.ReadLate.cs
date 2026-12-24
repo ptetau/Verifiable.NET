@@ -104,7 +104,7 @@ internal sealed partial class CfgSsaLowerer
 
     /// <summary>
     /// Whether the code being lowered may assign the readonly fields of <paramref name="type"/>: a constructor or an
-    /// <c>init</c> accessor of it.
+    /// init-only accessor of it.
     /// </summary>
     private bool Builds(ITypeSymbol type) =>
         (_method.MethodKind is MethodKind.Constructor or MethodKind.StaticConstructor || _method.IsInitOnly) &&
