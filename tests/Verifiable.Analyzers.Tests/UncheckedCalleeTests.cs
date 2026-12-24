@@ -395,7 +395,10 @@ public class UncheckedCalleeTests
     public async Task CrossAssembly_CheckedBuildOfAnotherFormat_IsNotBelieved(string? stated, bool believed)
     {
         // Null is this build's own value, which no attribute argument can name: it holds the version (#394).
-        var format = stated ?? Verifiable.Shared.CheckedCodeRules.CheckedBuildStamp;
+        // A number is another format of this build's version, so that the format alone tells it apart.
+        var format = stated is null
+            ? Verifiable.Shared.CheckedCodeRules.CheckedBuildStamp
+            : int.TryParse(stated, NumberStyles.None, CultureInfo.InvariantCulture, out _) ? stated + ";" + Verifiable.Shared.CheckedCodeRules.VerifiableVersion : stated;
         var library = AnalyzerTestHarness.CompileLibraryReference($$"""
             using Verifiable.Contracts;
             [assembly: VerifiableContractMetadata("T:F.Api", "Checked", "true")]
@@ -412,7 +415,7 @@ public class UncheckedCalleeTests
             }
             """, library);
         // "true" records nothing; a number is another format, which the message says (#306).
-        var refusal = int.TryParse(format, NumberStyles.None, CultureInfo.InvariantCulture, out _) ? "format " + format : "does not record it as checked";
+        var refusal = int.TryParse(stated, NumberStyles.None, CultureInfo.InvariantCulture, out _) ? "format " + stated : "does not record it as checked";
         Assert.Equal(believed, !diags.Any(d => string.Equals(d.Id, "VER101", StringComparison.Ordinal) && d.GetMessage(CultureInfo.InvariantCulture).Contains(refusal, StringComparison.Ordinal)));
         Assert.Equal(believed ? 2 : 0, RecordedChecked(library).Count);
     }
@@ -501,13 +504,13 @@ public class UncheckedCalleeTests
     /// <summary>
     /// A positive <c>CheckedBuild</c> entry is believed only alone (#250): beside a withheld one, which
     /// <c>VerifiedBuildGenerator</c> writes when a build is not checked, or beside one of another assembly's name, it is
-    /// not. The <c>CompilerWritten</c> entries go with it only when the withheld reason says the build holds metadata
+    /// not. The <c>CompilerWritten</c> entries go with it (#394), whatever the reason, so no row keeps them, not even one whose build holds metadata
     /// written by hand (or is not one the generator writes). The entries are written by hand, with no generator.
     /// </summary>
     [Theory]
     [InlineData(null, true, true)]
-    [InlineData("withheld:analyzers-skipped", false, true)]
-    [InlineData("withheld:proofs-weakened", false, true)]
+    [InlineData("withheld:analyzers-skipped", false, false)]
+    [InlineData("withheld:proofs-weakened", false, false)]
     [InlineData("withheld:file-at-generator-path", false, false)]
     [InlineData("withheld:hand-written-metadata", false, false)]
     [InlineData("withheld", false, false)]
@@ -516,7 +519,9 @@ public class UncheckedCalleeTests
     [InlineData("14", false, false)]
     public async Task CrossAssembly_PositiveCheckedBuildBesideAnother_IsNotBelieved(string? other, bool believed, bool compilerWrittenBelieved)
     {
-        var otherEntry = other is null ? "" : $"[assembly: VerifiableContractMetadata(\"FormatLib\", \"CheckedBuild\", \"{other}\")]";
+        // A number is another format of this build's version, so that the format alone tells it apart.
+        var value = int.TryParse(other, NumberStyles.None, CultureInfo.InvariantCulture, out _) ? other + ";" + Verifiable.Shared.CheckedCodeRules.VerifiableVersion : other;
+        var otherEntry = other is null ? "" : $"[assembly: VerifiableContractMetadata(\"FormatLib\", \"CheckedBuild\", \"{value}\")]";
         var library = AnalyzerTestHarness.CompileLibraryReference($$$"""
             using Verifiable.Contracts;
             [assembly: VerifiableContractMetadata("T:F.Api", "Checked", "true")]

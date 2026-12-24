@@ -114,20 +114,7 @@ internal static class RuntimeCalledCode
     /// <c>VerifiedBuildGenerator</c> writes it without seeing what other generators add; only here, where the whole
     /// compilation is seen, can an initializer of theirs be refused.
     /// </summary>
-    private static bool RecordedAsChecked(IAssemblySymbol assembly)
-    {
-        bool positive = false, distrusted = false, handWritten = false;
-        foreach (var arguments in assembly.GetAttributes()
-                     .Where(CheckedCodeRules.IsMetadataEntry)
-                     .Select(a => a.ConstructorArguments)
-                     .Where(a => a[1].Value is CheckedCodeRules.CheckedBuildKind))
-        {
-            CheckedCodeRules.ReadCheckedBuildEntry(arguments[0].Value as string, arguments[2].Value as string, assembly.Name,
-                ref positive, ref distrusted, ref handWritten);
-        }
-
-        return positive && !distrusted;
-    }
+    private static bool RecordedAsChecked(IAssemblySymbol assembly) => CheckedCodeRules.IsRecordBelieved(assembly);
 
     /// <summary>The first finalizer an object of <paramref name="type"/> runs (its own, or a base type's) that is not checked.</summary>
     private static IMethodSymbol? UncheckedFinalizer(Compilation compilation, INamedTypeSymbol type)

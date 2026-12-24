@@ -56,6 +56,8 @@ public class CrossAssemblyAmbiguousIdTests
         Entry("P:Dup.Api.P", "Body", "1");
         Entry("T:Dup.Box", "IsValid", "true");
         Entry("M:Dup.Api.G(System.Int32)", "Requires", "x > 0");
+        // The record a checked build of this version writes: without it none of the entries is read (#394).
+        Entry(AssemblyName, "CheckedBuild", Verifiable.Shared.CheckedCodeRules.CheckedBuildStamp);
 
         using var stream = new MemoryStream();
         ab.Save(stream);

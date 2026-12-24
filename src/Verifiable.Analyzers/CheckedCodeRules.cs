@@ -111,9 +111,7 @@ internal static class CheckedCodeRules
     /// <summary>
     /// The withheld reasons that say the source holds metadata written by hand: a file at a Verifiable generator's
     /// output path, or a <c>[VerifiableContractMetadata]</c> in source. <c>VerifiedBuildGenerator</c> looks for these
-    /// first, so a build with either says so whatever else it lacks; then no entry of it is believed, not even a
-    /// <see cref="CompilerWrittenKind"/> one, which another withheld build (one that skipped the analyzers, say) keeps,
-    /// since the generators write those from the source's shape alone.
+    /// first, so a build with either says so whatever else it lacks.
     /// </summary>
     internal const string WithheldForFileAtGeneratorPath = "file-at-generator-path";
 
@@ -126,32 +124,43 @@ internal static class CheckedCodeRules
     /// </summary>
     internal const string WithheldForContractsAssemblyName = "contracts-assembly-name";
 
-    /// <summary>
-    /// Reads one <see cref="CheckedBuildKind"/> entry of <paramref name="assemblyName"/> into <paramref name="positive"/>
-    /// (it is the assembly's own, with this <see cref="CheckedBuildStamp"/>), <paramref name="distrusted"/> (it is anything else: a withheld entry,
-    /// another version or format, another assembly's name) and <paramref name="handWritten"/> (it says the build holds metadata
-    /// written by hand, or is not one of the entries <c>VerifiedBuildGenerator</c> writes).
-    /// </summary>
-    internal static void ReadCheckedBuildEntry(string? id, string? value, string assemblyName, ref bool positive, ref bool distrusted, ref bool handWritten)
-    {
-        if (string.Equals(id, assemblyName, StringComparison.Ordinal) && string.Equals(value, CheckedBuildStamp, StringComparison.Ordinal))
-        {
-            positive = true;
-            return;
-        }
+    // The one place another assembly's metadata entries are read (#394, MetadataGateTests): every reader goes through
+    // BelievedEntries, or, to refuse what it may not use, UnbelievedIds.
 
-        distrusted = true;
-        if (!string.Equals(id, assemblyName, StringComparison.Ordinal) || value is null || !value.StartsWith(WithheldPrefix, StringComparison.Ordinal) ||
-            value.Substring(WithheldPrefix.Length) is WithheldForFileAtGeneratorPath or WithheldForHandWrittenMetadata or WithheldForContractsAssemblyName)
-        {
-            handWritten = true;
-        }
+    private static IEnumerable<AttributeData> Entries(IAssemblySymbol assembly) => assembly.GetAttributes().Where(IsMetadataEntry);
+
+    private static bool IsCheckedBuildEntry(AttributeData attribute) => attribute.ConstructorArguments[1].Value is CheckedBuildKind;
+
+    /// <summary>
+    /// Whether the record of <paramref name="assembly"/> is believed: it has a <see cref="CheckedBuildKind"/> entry, and
+    /// every one it has is its own, with this build's <see cref="CheckedBuildStamp"/>. A withheld one (#250), another
+    /// version or format, or another assembly's name beside it makes the whole record unbelieved.
+    /// </summary>
+    internal static bool IsRecordBelieved(IAssemblySymbol assembly)
+    {
+        var builds = Entries(assembly).Where(IsCheckedBuildEntry).ToList();
+        return builds.Count > 0 && builds.TrueForAll(a =>
+            string.Equals(a.ConstructorArguments[0].Value as string, assembly.Name, StringComparison.Ordinal) &&
+            string.Equals(a.ConstructorArguments[2].Value as string, CheckedBuildStamp, StringComparison.Ordinal));
     }
+
+    /// <summary>The metadata entries of <paramref name="assembly"/> that may be used: none unless its record is believed (#394).</summary>
+    internal static IEnumerable<AttributeData> BelievedEntries(IAssemblySymbol assembly) =>
+        IsRecordBelieved(assembly) ? Entries(assembly).Where(a => !IsCheckedBuildEntry(a)) : [];
+
+    /// <summary>
+    /// The member IDs that the entries of an unbelieved record name, so that a use which would read one is refused with
+    /// the reason; none when the record is believed. Nothing else of those entries is read.
+    /// </summary>
+    internal static IEnumerable<string> UnbelievedIds(IAssemblySymbol assembly) =>
+        IsRecordBelieved(assembly)
+            ? []
+            : Entries(assembly).Where(a => !IsCheckedBuildEntry(a)).Select(a => a.ConstructorArguments[0].Value).OfType<string>();
 
     /// <summary>
     /// What the refusal says of <paramref name="assembly"/> when its own <see cref="CheckedBuildKind"/> entry is the record
     /// of another Verifiable (another version or format, or none named: #306, #394), else null. Wording only: such an
-    /// entry is distrusted all the same (<see cref="ReadCheckedBuildEntry"/>).
+    /// entry is distrusted all the same (<see cref="IsRecordBelieved"/>).
     /// </summary>
     internal static string? OtherBuildReason(IAssemblySymbol assembly)
     {
@@ -956,42 +965,25 @@ internal static class CheckedCodeRules
         GeneratedByAssembly.GetValue(assembly, static a => RecordedIds(a, GeneratedKind)).Contains(id);
 
     /// <summary>
-    /// The entries of <paramref name="kind"/> that <paramref name="assembly"/> carries, by member ID. Read from its
-    /// <c>VerifiableContractMetadata</c> attributes; <see cref="CheckedKind"/> and <see cref="GeneratedKind"/> entries count only when the
-    /// assembly also carries its <see cref="CheckedBuildKind"/> entry, with this build's <see cref="CheckedBuildStamp"/>.
+    /// The entries of <paramref name="kind"/> that <paramref name="assembly"/> carries, by member ID: none unless its
+    /// record is believed (<see cref="BelievedEntries"/>).
     /// </summary>
     internal static ImmutableHashSet<string> RecordedIds(IAssemblySymbol assembly, string kind)
     {
         var ids = ImmutableHashSet.CreateBuilder<string>(StringComparer.Ordinal);
-        var checkedBuild = false;
-        var distrusted = false;
-        var handWritten = false;
-        foreach (var attribute in assembly.GetAttributes())
+        foreach (var attribute in BelievedEntries(assembly))
         {
-            if (!IsMetadataEntry(attribute))
-            {
-                continue;
-            }
-
-            var arguments = attribute.ConstructorArguments;
-            if (arguments[1].Value is CheckedBuildKind)
-            {
-                ReadCheckedBuildEntry(arguments[0].Value as string, arguments[2].Value as string, assembly.Name, ref checkedBuild, ref distrusted, ref handWritten);
-            }
-            else if (IsTrueEntryOfKind(arguments, kind, out var id))
+            if (IsTrueEntryOfKind(attribute.ConstructorArguments, kind, out var id))
             {
                 ids.Add(id);
             }
         }
 
-        // Checked entries need a checked build and no withheld entry beside it; a build that says it holds metadata
-        // written by hand (a file posing as a generator's, #250) records nothing believable at all.
-        var believable = kind is not (CheckedKind or GeneratedKind) || checkedBuild && !distrusted;
-        return !handWritten && believable ? ids.ToImmutable() : ImmutableHashSet<string>.Empty;
+        return ids.ToImmutable();
     }
 
     /// <summary>A <c>VerifiableContractMetadata</c> attribute of the contracts library, with its three arguments.</summary>
-    internal static bool IsMetadataEntry(AttributeData attribute) =>
+    private static bool IsMetadataEntry(AttributeData attribute) =>
         string.Equals(ContractsName(attribute.AttributeClass), "Verifiable.Contracts.VerifiableContractMetadataAttribute", StringComparison.Ordinal) &&
         attribute.ConstructorArguments.Length >= 3;
 

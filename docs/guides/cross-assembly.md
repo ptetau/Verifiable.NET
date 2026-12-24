@@ -89,7 +89,12 @@ A project believes a library's record of checked code only when **both were buil
 
 **The cost:** every Verifiable upgrade, a patch release included, means rebuilding each proved library with the new version. A library you cannot rebuild stays not checked until a build of it with your version exists.
 
-`verifiable-query` follows the same rule: use the tool version that matches the package your libraries were built with.
+Nothing else of such a library is used either: its `Checked`, `Generated` and `CompilerWritten` entries, its exported preconditions, postconditions, bodies and invariants, and its type markers are all read only from a believed record.
+
+Two cases follow from the rule:
+
+- `verifiable-query` of another version than the project's package refuses what the build accepts. Use the tool version that matches the package.
+- The analyzers and the generators must come from the same package version. With mixed versions, the record one writes is not the one the other believes.
 
 ## What is exported
 
@@ -272,7 +277,7 @@ A library's contracts are read in the arithmetic mode they were written in. See 
 The format is built so that a version mismatch is never more permissive.
 
 - **An older analyzer reading new metadata.** A precondition marker is an ordinary `Requires` entry whose expression is `false`. An analyzer that does not know the marker cannot prove any call against it (it reports `VER102`). It ignores entries it does not know and keeps its old behaviour.
-- **This analyzer reading an older library.** A library built before #250, or before the reviews of #254 (no `CheckedBuild` entry, or one of [another version](#same-verifiable-version) or format), has no `Checked` entries this analyzer believes, so no code of it is relied on: its calls, constructions, hand-written getters and static members are refused (`VER101`). Rebuild it with this version. Its contracts and markers are read as before otherwise.
+- **This analyzer reading an older library.** A library built before #250, or before the reviews of #254 (no `CheckedBuild` entry, or one of [another version](#same-verifiable-version) or format), has no `Checked` entries this analyzer believes, so no code of it is relied on: its calls, constructions, hand-written getters and static members are refused (`VER101`). Rebuild it with this version. Its contracts and markers are not used either.
 - **An older analyzer reading new metadata.** It does not know `Checked` entries and skips them, keeping its old behaviour.
 - **`[UncheckedArithmetic]` code from a library built before the `Arithmetic` property existed.** The entry is ambiguous (that library may have been built with overflow checks on), so it fails closed: its precondition refuses calls with `VER006`, its postcondition is not assumed, and its type rule refuses constructions. Rebuild the library to use it.
 

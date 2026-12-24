@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -19,6 +20,7 @@ public class MemberKindCrossAssemblyTests
     {
         Method,
         PropertyAccessor,
+        PropertySetter,
         Indexer,
         EventAccessor,
         Operator,
@@ -38,8 +40,9 @@ public class MemberKindCrossAssemblyTests
     /// </summary>
     private sealed class Row
     {
-        public Row(string library, string use, string Local = "proved", (string Source, string Binary)? Referenced = null)
+        public Row(string library, string use, string Local = "proved", (string Source, string Binary)? Referenced = null, string build = "proved")
         {
+            Build = build;
             Library = library;
             Use = use;
             this.Local = Local;
@@ -49,6 +52,9 @@ public class MemberKindCrossAssemblyTests
         public string Library { get; }
 
         public string Use { get; }
+
+        /// <summary>The verdict on the library alone: anything but "proved" means no such member can be referenced.</summary>
+        public string Build { get; }
 
         public string Local { get; }
 
@@ -63,26 +69,35 @@ public class MemberKindCrossAssemblyTests
         // Gap: a getter's contract is not used from another assembly (a needless refusal).
         [MemberKind.PropertyAccessor] = new($$"""[Verifiable] public static class Lib { public static int Value { get {{Seven}} } }""", "Lib.Value",
             Referenced: ("VER102", "VER102")),
+        [MemberKind.PropertySetter] = new("""[Verifiable] public sealed record Lib { public int Value { get; init; } }""", "new Lib { Value = 7 }.Value"),
         // Gap: nor an indexer's.
-        [MemberKind.Indexer] = new($$"""[Verifiable] public sealed class Lib { public int this[int i] { get {{Seven}} } }""", "new Lib()[0]",
+        [MemberKind.Indexer] = new($$"""[Verifiable] public sealed record Lib { public int this[int i] { get {{Seven}} } }""", "new Lib()[0]",
             Referenced: ("VER102", "VER102")),
-        [MemberKind.EventAccessor] = new("""[Verifiable] public static class Lib { public static event System.Action Changed { add { } remove { } } public static int Get() { Spec.Ensures<int>(r => r == 7, "seven"); Changed += static () => { }; return 7; } }""", "Lib.Get()",
-            // Gap, the other way: the library's own code that subscribes is refused in one assembly, not across a reference.
-            Local: "VER101", Referenced: ("proved", "proved")),
-        [MemberKind.Operator] = new($$"""[Verifiable] public sealed class Lib { public static int operator +(Lib a, Lib b) {{Seven}} }""", "new Lib() + new Lib()"),
-        [MemberKind.Conversion] = new($$"""[Verifiable] public sealed class Lib { public static explicit operator int(Lib a) {{Seven}} }""", "(int)new Lib()"),
-        [MemberKind.Constructor] = new("""[Verifiable] public sealed class Lib { public Lib(int value) { Spec.Requires(value > 0, "positive"); Value = value; } public int Value { get; } }""", "new Lib(7).Value"),
-        [MemberKind.Finalizer] = new($$"""[Verifiable] public sealed class Lib { ~Lib() { } public int Get() {{Seven}} }""", "new Lib().Get()"),
+        // A [Verifiable] type cannot declare an event with written accessors, so no library that builds has one.
+        [MemberKind.EventAccessor] = new($$"""[Verifiable] public static class Lib { public static event System.Action Changed { add { } remove { } } public static int Get() {{Seven}} }""", "Lib.Get()",
+            build: "VER006"),
+        [MemberKind.Operator] = new($$"""[Verifiable] public sealed record Lib { public static int operator +(Lib a, Lib b) {{Seven}} }""", "new Lib() + new Lib()"),
+        [MemberKind.Conversion] = new($$"""[Verifiable] public sealed record Lib { public static explicit operator int(Lib a) {{Seven}} }""", "(int)new Lib()"),
+        [MemberKind.Constructor] = new("""[Verifiable] public sealed record Lib { public Lib(int value) { Spec.Requires(value > 0, "positive"); Value = value; } public int Value { get; } }""", "new Lib(7).Value"),
+        [MemberKind.Finalizer] = new($$"""[Verifiable] public sealed record Lib { ~Lib() { } public int Get() {{Seven}} }""", "new Lib().Get()"),
         [MemberKind.ExtensionMethod] = new($$"""[Verifiable] public static class Lib { public static int Get(this int x) {{Seven}} }""", "1.Get()"),
         // #421, open: no extension block member's contract is used from another assembly.
         [MemberKind.ExtensionBlockMember] = new($$"""[Verifiable] public static class Lib { extension(int x) { public int Get() {{Seven}} } }""", "1.Get()",
             Referenced: ("VER102", "VER101")),
-        [MemberKind.ExplicitInterfaceImplementation] = new($$"""public interface IGet { int Get(); } [Verifiable] public sealed class Lib : IGet { int IGet.Get() {{Seven}} }""", "((IGet)new Lib()).Get()",
-            // Gap: the implementation's contract is not used from another assembly.
-            Referenced: ("VER102", "VER102")),
+        // A call through the interface is refused everywhere (VER006): its member is chosen at run time.
+        [MemberKind.ExplicitInterfaceImplementation] = new($$"""public interface IGet { int Get(); } [Verifiable] public sealed record Lib : IGet { int IGet.Get() {{Seven}} }""", "((IGet)new Lib()).Get()",
+            Local: "VER006", Referenced: ("VER006+VER102", "VER006+VER102")),
         [MemberKind.PartialMethod] = new($$"""[Verifiable] public static partial class Lib { public static partial int Get(); public static partial int Get() {{Seven}} }""", "Lib.Get()"),
         [MemberKind.StaticInitializer] = new($$"""[Verifiable] public static class Lib { private static readonly int Start = 7; public static int Get() {{Seven}} }""", "Lib.Get()"),
     };
+
+    /// <summary>Every analyzer of the package, as a project runs them.</summary>
+    private static DiagnosticAnalyzer[] AllAnalyzers() =>
+    [
+        .. typeof(VerifiableGatekeeperAnalyzer).Assembly.GetTypes()
+            .Where(t => !t.IsAbstract && t.IsDefined(typeof(DiagnosticAnalyzerAttribute), inherit: false))
+            .Select(t => (DiagnosticAnalyzer)Activator.CreateInstance(t)!),
+    ];
 
     public static TheoryData<MemberKind> Kinds() => [.. Enum.GetValues<MemberKind>()];
 
@@ -119,14 +134,22 @@ public class MemberKindCrossAssemblyTests
     {
         var row = Rows[kind];
         var library = $"using Verifiable.Contracts;\nnamespace L\n{{\n{row.Library}\n}}\n";
-        static string Caller(string use, int claim) =>
-            $"[Verifiable] public static class App {{ public static int G() {{ Spec.Ensures<int>(r => r == {claim}, \"claim\"); return {use}; }} }}";
+        static string Caller(Row row, int claim) =>
+            $"[Verifiable] public static class App {{ public static int G() {{ Spec.Ensures<int>(r => r == {claim}, \"claim\"); return {row.Use}; }} }}";
+        // A row about a library that does not build would say nothing.
+        var build = await Verdict(library, []);
+        Assert.Equal(row.Build, build);
+        if (row.Build != "proved")
+        {
+            return;
+        }
+
         var actual = new List<string>();
         foreach (var claim in new[] { 7, 8 })
         {
-            var local = await Verdict("using Verifiable.Contracts;\nusing L;\n" + library.Replace("using Verifiable.Contracts;\n", "", StringComparison.Ordinal) + Caller(row.Use, claim), []);
-            var source = await Verdict("using Verifiable.Contracts;\nusing L;\n" + Caller(row.Use, claim), [AnalyzerTestHarness.CompileLibrarySourceReference(library, "KindLib")]);
-            var binary = await Verdict("using Verifiable.Contracts;\nusing L;\n" + Caller(row.Use, claim), [AnalyzerTestHarness.CompileLibraryReference(library, "KindLib")]);
+            var local = await Verdict("using Verifiable.Contracts;\nusing L;\n" + library.Replace("using Verifiable.Contracts;\n", "", StringComparison.Ordinal) + Caller(row, claim), []);
+            var source = await Verdict("using Verifiable.Contracts;\nusing L;\n" + Caller(row, claim), [AnalyzerTestHarness.CompileLibrarySourceReference(library, "KindLib")]);
+            var binary = await Verdict("using Verifiable.Contracts;\nusing L;\n" + Caller(row, claim), [AnalyzerTestHarness.CompileLibraryReference(library, "KindLib")]);
             actual.Add($"claim {claim}: one assembly {local}, source {source}, binary {binary}");
         }
 
@@ -142,8 +165,8 @@ public class MemberKindCrossAssemblyTests
     private static async Task<string> Verdict(string program, IEnumerable<MetadataReference> references)
     {
         var diags = await AnalyzerTestHarness.AnalyzeWithReferencesAsync(
-            program, references, buildProperties: null, extraGenerators: null, new Verifiable.Analyzers.Smt.VerifiableSmtAnalyzer());
-        var errors = diags.Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.Id).Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToList();
+            program, references, buildProperties: null, extraGenerators: null, AllAnalyzers()).ConfigureAwait(false);
+        var errors = diags.Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.Id).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
         return errors.Count == 0 ? "proved" : string.Join('+', errors);
     }
 }

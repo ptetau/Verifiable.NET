@@ -314,6 +314,10 @@ internal sealed partial class CfgSsaLowerer
         !CheckedCodeRules.IsFramework(type) && !CheckedCodeRules.IsContractsAssembly(compilation, type.OriginalDefinition.ContainingAssembly) &&
         type.TypeKind is not (TypeKind.Enum or TypeKind.Delegate);
 
+    /// <summary>Why the contract of <paramref name="member"/>, of an assembly whose record is not believed, is not used (#394).</summary>
+    internal static string UnbelievedContractReason(ISymbol member) =>
+        $"The contract of '{member.ToDisplayString()}' {UncheckedTail(member.ContainingAssembly)}";
+
     private static string UncheckedTail(IAssemblySymbol assembly) =>
         (CheckedCodeRules.OtherBuildReason(assembly) is { } built
             ? $"is code of the assembly '{assembly.Name}', which was {built}"

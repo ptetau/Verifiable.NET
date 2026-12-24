@@ -253,10 +253,11 @@ public class CrossAssemblyUnexportedContractTests
     {
         // Metadata written by hand, as an older generator could have: the expression names a private member, so it
         // cannot be read in the calling compilation. It used to be dropped silently.
-        const string library = """
+        var library = $$$"""
             using Verifiable.Contracts;
 
             [assembly: VerifiableContractMetadata("M:Old.Api.F(System.Int32)", "Requires", "global::Old.Api.Hidden(x)", "x is checked.")]
+            [assembly: VerifiableContractMetadata("Lib", "CheckedBuild", "{{{Verifiable.Shared.CheckedCodeRules.CheckedBuildStamp}}}")]
 
             namespace Old;
 
@@ -281,10 +282,11 @@ public class CrossAssemblyUnexportedContractTests
     {
         // No stub can be written for an expression that is not C#, so nothing is parsed or bound; the precondition
         // still fails closed rather than being dropped.
-        const string library = """
+        var library = $$$"""
             using Verifiable.Contracts;
 
             [assembly: VerifiableContractMetadata("M:Old.Api.F(System.Int32)", "Requires", "x >", "x is checked.")]
+            [assembly: VerifiableContractMetadata("Lib", "CheckedBuild", "{{{Verifiable.Shared.CheckedCodeRules.CheckedBuildStamp}}}")]
 
             namespace Old;
 
