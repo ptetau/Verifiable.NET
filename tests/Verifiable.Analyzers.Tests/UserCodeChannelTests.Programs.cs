@@ -9,6 +9,8 @@ public partial class UserCodeChannelTests
 
     private const string RecordRequires = "The compiler-written member does not check this Requires: see the gap rows.";
 
+    private const string RuntimeRequires = "No call is written where the runtime runs it, so no Requires has a place to be checked.";
+
     /// <summary>
     /// One way C# runs user code. <c>Declarations</c> declare the callee: <c>{M}</c> stands before a member and <c>{T}</c>
     /// before a type that may be left unchecked, and <c>{B}</c> starts the callee's body. <c>Use</c> is the body of
@@ -20,6 +22,10 @@ public partial class UserCodeChannelTests
 
     private static readonly Dictionary<string, Sample> Samples = new(System.StringComparer.Ordinal)
     {
+        ["module-initializer"] = new("internal static class Boot { [System.Runtime.CompilerServices.ModuleInitializer] [Unverifiable] internal static void Init() => throw new System.InvalidOperationException(); }", "", Id: "VER006", Reason: "N.Boot.Init"),
+        ["module-initializer-checked"] = new("internal static class Boot { {M}[System.Runtime.CompilerServices.ModuleInitializer] internal static void Init() { {B} } }", "", Callee: "N.Boot.Init", NoRequires: RuntimeRequires),
+        ["finalizer"] = new("public sealed record C { [Unverifiable] ~C() => throw new System.InvalidOperationException(); }", "_ = new C();", Id: "VER006", Reason: "N.C.~C"),
+        ["finalizer-checked"] = new("public sealed record C { {M}~C() { {B} } }", "_ = new C();", Callee: "N.C.~C", NoRequires: RuntimeRequires),
         ["decrement-operator"] = new("public readonly struct S { {M}public static S operator --(S a) { {B}return a; } }", "var a = default(S); a--;", Callee: "S.op_Decrement"),
         ["with-init"] = new("public sealed record C { public int V { get => 0; {M}init { {B} } } }", "_ = new C() with { V = 1 };", Callee: "C.V.init", NoRequires: InitRequires),
         ["using-declaration"] = new("public sealed record C : System.IDisposable { {M}public void Dispose() { {B} } }", "using var c = new C();", Callee: "C.Dispose()"),

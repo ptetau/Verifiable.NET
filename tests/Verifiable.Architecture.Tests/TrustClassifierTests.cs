@@ -139,7 +139,6 @@ public sealed class TrustClassifierTests
         ("Verifiable.Analyzers/VerifiableSymbolHelpers.cs", "IsTrustedPureMethod", 4),
         ("Verifiable.Analyzers/VerifiableSymbolHelpers.cs", "IsUnmodelledFrameworkMember", 1),
         ("Verifiable.Analyzers/VerifiableSymbolHelpers.cs", "IsUnprovedTemplateMember", 2),
-        ("Verifiable.Analyzers/VerifiedBuildGenerator.cs", "IsProved", 1),
         ("Verifiable.Generators/ContractMetadataGenerator.Checked.cs", "IsCheckedByThisBuild", 4),
         ("Verifiable.Generators/ContractMetadataGenerator.Checked.cs", "IsCheckedOrTrusted", 4),
         ("Verifiable.Generators/ContractMetadataGenerator.Checked.cs", "IsCheckedSourceMember", 2),
