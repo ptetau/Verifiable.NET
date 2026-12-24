@@ -25,8 +25,8 @@ namespace Verifiable.Analyzers;
 /// or <c>.globalconfig</c> severity (also a category or bulk one), a <c>#pragma warning disable</c> or a
 /// <c>[SuppressMessage]</c>: the same audit <c>VER107</c> runs (<see cref="ProofSuppressionAuditor.WeakensAnyCheck"/>), so
 /// switching <c>VER107</c> off does not hide it;</item>
-/// <item>a module initializer that is not <c>[Verifiable]</c>: it runs before any code of the assembly that another
-/// assembly calls;</item>
+/// <item>a module initializer that is neither <c>[Verifiable]</c> nor trusted by hand
+/// (<see cref="RuntimeCalledCode.IsAccepted"/>): it runs before any code of the assembly that another assembly calls;</item>
 /// <item>any of <see cref="RequiredProperties"/> not visible to the compiler (taken out of <c>CompilerVisibleProperty</c>);</item>
 /// <item>an option that adds an assumption about callers (<c>VerifiableClosedEnums</c>,
 /// <c>VerifiableNonDefaultImmutableArrays</c>, or <c>verifiable.non_default_immutable_arrays</c> for any file);</item>
@@ -133,7 +133,7 @@ public sealed class VerifiedBuildGenerator : IIncrementalGenerator
             "analyzers-skipped" => ("the Verifiable analyzers did not run (RunAnalyzers or RunAnalyzersDuringBuild is false, or _SkipAnalyzers is true)", RemoveFix),
             "proofs-weakened" => ("VerifiableAllowWeakenedProofs, VerifiableAllowMissingZ3 or VerifiableScope is set", RemoveFix),
             "caller-assumptions" => ("VerifiableClosedEnums, VerifiableNonDefaultImmutableArrays or verifiable.non_default_immutable_arrays adds an assumption about callers", RemoveFix),
-            "module-initializer" => ("a [ModuleInitializer] method is not [Verifiable], and it runs before any code that other assemblies call", "Mark it [Verifiable]."),
+            "module-initializer" => ("a [ModuleInitializer] method is neither [Verifiable] nor trusted by hand, and it runs before any code that other assemblies call", "Mark it [Verifiable] (or [PureAxiom] to trust it by hand)."),
             CheckedCodeRules.WithheldForFileAtGeneratorPath => (
                 "a file in the source is at the output path of a Verifiable generator (VER108)", "Move or rename the file."),
             CheckedCodeRules.WithheldForHandWrittenMetadata => (
@@ -228,39 +228,12 @@ public sealed class VerifiedBuildGenerator : IIncrementalGenerator
             return "caller-assumptions";
         }
 
-        if (HasUncheckedModuleInitializer(compilation.Assembly.GlobalNamespace))
+        if (RuntimeCalledCode.ModuleInitializers(compilation).Any(m => !RuntimeCalledCode.IsAccepted(compilation, m)))
         {
             return "module-initializer";
         }
 
         return ProofSuppressionAuditor.WeakensAnyCheck(compilation, options, ct) ? "diagnostics-weakened" : null;
-    }
-
-    private static bool HasUncheckedModuleInitializer(INamespaceOrTypeSymbol container)
-    {
-        foreach (var member in container.GetMembers())
-        {
-            switch (member)
-            {
-                case INamespaceOrTypeSymbol nested when nested is INamespaceSymbol || nested.Locations.Any(l => l.IsInSource):
-                    if (HasUncheckedModuleInitializer(nested))
-                    {
-                        return true;
-                    }
-
-                    break;
-                // By name, as the compiler recognizes this attribute (#250): it gives a type of this name the same meaning wherever it is declared.
-                case IMethodSymbol method when method.GetAttributes().Any(a => string.Equals(a.AttributeClass?.ToDisplayString(), "System.Runtime.CompilerServices.ModuleInitializerAttribute", StringComparison.Ordinal)):
-                    if (!VerifiableSymbolHelpers.IsProved(method))
-                    {
-                        return true;
-                    }
-
-                    break;
-            }
-        }
-
-        return false;
     }
 
     private static string? Value(AnalyzerConfigOptions options, string property) =>

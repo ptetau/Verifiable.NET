@@ -76,6 +76,30 @@ public sealed class AttestTests
             .ToArray();
 
     [Fact]
+    public void WhatIsTrustedToRunWithNoCall_IsListed()
+    {
+        var (code, json, _, stderr) = Attest(Project("""
+            using System.Runtime.CompilerServices;
+            using Verifiable.Contracts;
+            [assembly: TrustedModuleInitializer("Boot.Named", "It does nothing.")]
+            internal static class Boot
+            {
+                [ModuleInitializer] public static void Named() { }
+                [ModuleInitializer, PureAxiom] public static void Marked() { }
+            }
+            [Verifiable] public sealed record Held
+            {
+                [PureAxiom] ~Held() { }
+            }
+            """));
+
+        Assert.True(code == 0, stderr);
+        var project = Assert.Single(json.GetProperty("projects").EnumerateArray());
+        Assert.Equal("Boot.Named", Assert.Single(project.GetProperty("trustedModuleInitializers").EnumerateArray()).GetProperty("symbol").GetString());
+        Assert.Equal(["M:Boot.Marked", "M:Held.Finalize"], project.GetProperty("pureAxioms").EnumerateArray().Select(a => a.GetProperty("symbol").GetString()!), StringComparer.Ordinal);
+    }
+
+    [Fact]
     public void ACleanProject_IsAttested_WithItsInventory()
     {
         var (code, json, _, stderr) = Attest(Project(Source));
