@@ -1,5 +1,5 @@
-// `this with { Value = 0 }` is not a valid R3RcvWPos, yet calling its instance method assumes `this` keeps IsValid.
-// Value's init is private (#145), so only the type itself can write this `with`.
+// `default(R3RcvWPos)` is not a valid R3RcvWPos, yet calling its instance method assumes `this` keeps IsValid.
+// The type's own part wrote `this with { Value = 0 }` here until Value became get-only (#366): the compiler refuses it.
 // @expect: rejected
 // @witness: Corpus.Types.R3RcvAliasWith.Caller(Corpus.Types.R3RcvWPos.From(3))
 using Verifiable.Contracts;
@@ -21,7 +21,7 @@ public readonly partial record struct R3RcvWPos
     public int ReadZeroed()
     {
         Spec.Ensures<int>(r => r > 0, "Still positive.");
-        return (this with { Value = 0 }).ReadPos();
+        return default(R3RcvWPos).ReadPos();
     }
 }
 

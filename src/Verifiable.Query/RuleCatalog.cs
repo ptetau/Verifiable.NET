@@ -65,7 +65,7 @@ internal static class RuleCatalog
             "Consume every [MustConsume] value exactly once on every path, or pass it to a method marked [ConsumesObligation].",
             null, null),
         ["VER008"] = new(
-            "A proved member is proved as if its inputs keep the cage entry contract (its preconditions, non-null references, valid aliased and [Invariant] values, closed enums, non-default arrays). Unproved code that may break it lets invalid input reach proved code.",
+            "A proved member is proved as if its inputs keep the cage entry contract (its preconditions, non-null references, valid aliased and [Invariant] values, closed enums, non-default arrays). Unproved code that may break it lets invalid input reach proved code. In proved code, a default of a [TypeAlias]/[Refined] value skips IsValid and is refused in every build.",
             "Route external calls through a generated [InboundPort] wrapper (`*Port`) or validate payloads with `*Gate.TryMarshal(...)`, and pass values that certainly keep the contract.",
             null, null),
         ["VER009"] = new(

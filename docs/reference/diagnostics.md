@@ -88,7 +88,7 @@ This is the output of `verifiable-query check`. The parts are always the same:
 | [`VER005`](#ver005) | error | `DISALLOWED CONTROL FLOW` | `throw`, `try`, `async`, unannotated loop, local function. |
 | [`VER006`](#ver006) | error | `UNVERIFIED CALL` | A call the prover cannot see into. |
 | [`VER007`](#ver007) | error | `UNCONSUMED OBLIGATION` and others | A `[MustConsume]` token dropped or used twice. |
-| [`VER008`](#ver008) | error (opt-in) | `UNCHECKED BOUNDARY CALL` | The shell bypassed a port or gate. |
+| [`VER008`](#ver008) | error (mostly opt-in) | `UNCHECKED BOUNDARY CALL` | The shell bypassed a port or gate, or verified code made a `default` alias value. |
 | [`VER009`](#ver009) | error | The facts a proof assumes where a member starts are not checked at run time | With `VerifiableRuntimeBoundaryChecks`, a proved member does not start with its generated entry guard, the guard cannot reach every part, or code runs before it; in any build, a guard call or file is not the generated one, a guard is called anywhere but first, or a file defines or undefines `VERIFIABLE_RUNTIME_CHECKS`. |
 | [`VER101`](#ver101) | error | `UNSUPPORTED CONTRACT`, `METHOD NOT CHECKED`, `OVERRIDE OF A CONTRACTED METHOD` | Code or a contract the prover cannot model. |
 | [`VER102`](#ver102) | error | `PROOF FAILED` | Z3 found a counterexample. |
@@ -238,9 +238,21 @@ This rule works in any code, with or without `[Verifiable]`.
 
 ### VER008
 
-**`UNCHECKED BOUNDARY CALL`. Error. Opt-in with `<VerifiableEnforceInboundBoundary>true</VerifiableEnforceInboundBoundary>`.**
+**`UNCHECKED BOUNDARY CALL`. Error.**
 
-Unverified code may break the cage entry contract: the facts the prover assumes when a proved member starts. Any caller that is not proved counts, including Candidate, `[PureAxiom]` and `[Ghost]` code. It is reported when such code:
+**In verified code, in every build.** A `default` of a `[TypeAlias<T>]` / `[Refined<T>]` struct, or of a struct or tuple that holds one, is refused, also where `IsValid` admits the default value:
+
+- `default`, `default(T)`, an optional parameter's default (at the declaration and where the argument is omitted), `this = default`;
+- `new T()` with the compiler's constructor, with a part left unset;
+- a field or auto-property that nothing is sure to set;
+- the result of a library's `...OrDefault` member called with no fallback;
+- a generic member of your project, given such a type, whose body makes a `default` or `new T()` of that type parameter, and a generic type whose constructors leave a member of it unset.
+
+Not seen: the body of a generic member in a library. An `out` value of a failed `TryFrom` or `TryGetValue` is not refused here; the prover assumes nothing about it (`VER102` where it is relied on).
+
+**Fix:** make the value with `From`, `TryFrom` or the constructor, or pass a fallback.
+
+**In code that is not verified: opt-in with `<VerifiableEnforceInboundBoundary>true</VerifiableEnforceInboundBoundary>`.** Unverified code may break the cage entry contract: the facts the prover assumes when a proved member starts. Any caller that is not proved counts, including Candidate, `[PureAxiom]` and `[Ghost]` code. It is reported when such code:
 
 - calls an `[InboundPort]` method, or any member guarded by `Spec.Requires` (generated `ReadUnchecked` too), directly;
 - passes a proved member a value that may be `null`, an undeclared value of a closed enum, or a `default` `ImmutableArray`, itself or in a part up to eight down (the deepest the proof assumes anything of), the `Value` of a `Result` included;

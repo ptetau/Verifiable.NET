@@ -89,8 +89,11 @@ internal static class CheckedCodeRules
     /// accepted a module initializer or a finalizer, or left a member unset, on the word of a look-alike). 17 was not used.
     /// 19: #330 (a member the compiler wrote that calls a member with a <c>Spec.Requires</c> carries no
     /// <see cref="CheckedKind"/> entry; format 18 and earlier builds recorded it, and no caller checked the precondition).
+    /// 20: #366 (every <see langword="default"/> of an alias struct in checked code is <c>VER008</c>; format 19 and earlier
+    /// builds recorded code that made one in a holding struct, a member left unset, a generic member or an
+    /// <c>...OrDefault</c> result as checked).
     /// </summary>
-    internal const string CheckedBuildFormat = "19";
+    internal const string CheckedBuildFormat = "20";
 
     /// <summary>
     /// The package version of this Verifiable (#394): the informational version of the assembly that holds this code, which

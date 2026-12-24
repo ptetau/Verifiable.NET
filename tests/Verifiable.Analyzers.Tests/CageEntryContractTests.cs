@@ -267,8 +267,12 @@ public class CageEntryContractTests
         var refuted = diags.Where(d => d.Id == "VER102").ToList();
         Assert.True(refuted.Count > 0 && refuted.TrueForAll(d => LineOfDiagnostic(d) == LineOf("proved-bad")), $"{fact}:{Environment.NewLine}{Show()}");
 
+        // A proved caller's `default` of an alias is VER008 in every build (#366); the TypeRule row writes one.
+        var written = diags.Where(d => d.Id == "VER008" && d.Properties.ContainsKey("Way")).ToList();
+        Assert.True((written.Count > 0) == (fact == nameof(CageEntryFact.TypeRule)) && written.TrueForAll(d => LineOfDiagnostic(d) == LineOf("proved-bad")), $"{fact}:{Environment.NewLine}{Show()}");
+
         // VER008 enforces it for the caller that is not proved, and only there.
-        var ver008 = diags.Where(d => d.Id == "VER008").ToList();
+        var ver008 = diags.Where(d => d.Id == "VER008" && !d.Properties.ContainsKey("Way")).ToList();
         Assert.True(ver008.Count > 0 && ver008.TrueForAll(d => LineOfDiagnostic(d) == LineOf("shell-bad")), $"{fact}:{Environment.NewLine}{Show()}");
         Assert.True(ver008.Exists(d => d.GetMessage(CultureInfo.InvariantCulture).Contains(expected, StringComparison.Ordinal)), $"{fact}:{Environment.NewLine}{Show()}");
     }
