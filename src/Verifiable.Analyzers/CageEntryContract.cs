@@ -281,16 +281,12 @@ internal static class CageEntryContract
     internal static bool IsNonDefaultable(ITypeSymbol type, CageEntrySettings settings) =>
         IsNonDefaultableCore(type, settings, [with(SymbolEqualityComparer.IncludeNullability)], 0);
 
-    // visited: how deep each type was followed from. A type met again nearer the top is followed again, since the depth
-    // cap cut its parts short the first time (#364).
     private static bool IsNonDefaultableCore(ITypeSymbol type, CageEntrySettings settings, Dictionary<ITypeSymbol, int> visited, int depth)
     {
-        if (!type.IsValueType || type is ITypeParameterSymbol || depth > MaxDepth || (visited.TryGetValue(type, out var at) && at <= depth))
+        if (!IsFollowed(type, visited, depth))
         {
             return false;
         }
-
-        visited[type] = depth;
 
         if (type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
         {
@@ -323,6 +319,27 @@ internal static class CageEntryContract
         }
 
         return InstanceFields(type).Any(field => IsUnsafeDefaultField(field, settings, visited, depth));
+    }
+
+    /// <summary>
+    /// Whether the parts of <paramref name="type"/>, met <paramref name="depth"/> parts down, are to be followed: a struct
+    /// within the depth cap, not yet followed from as near the top. A type met again nearer the top is followed again, since
+    /// the depth cap cut its parts short the first time (#364).
+    /// </summary>
+    private static bool IsFollowed(ITypeSymbol type, Dictionary<ITypeSymbol, int> visited, int depth)
+    {
+        if (!type.IsValueType || type is ITypeParameterSymbol || depth > MaxDepth)
+        {
+            return false;
+        }
+
+        if (visited.TryGetValue(type, out var at) && at <= depth)
+        {
+            return false;
+        }
+
+        visited[type] = depth;
+        return true;
     }
 
     /// <summary>Whether the <see langword="default"/> value of <paramref name="field"/> may break a fact: see <see cref="IsNonDefaultable"/>.</summary>

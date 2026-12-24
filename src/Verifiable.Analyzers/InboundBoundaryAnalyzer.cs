@@ -142,6 +142,7 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
                 case IObjectCreationOperation creation when creation.Type is INamedTypeSymbol createdType:
                     AnalyzeInvariantMutation(ctx, createdType, creation.Syntax.GetLocation());
                     AnalyzeImplicitStructConstruction(ctx, creation);
+                    AnalyzeUnsetMembers(ctx, creation);
                     AnalyzeConstructedTypeArguments(ctx, createdType, creation.Syntax.GetLocation());
                     break;
 
@@ -172,7 +173,7 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
             AnalyzeConstructedTypeArguments(ctx, method, reference.Syntax.GetLocation());
             foreach (var target in Targets(method, exactly: !reference.IsVirtual || !CfgSsaLowerer.IsOverridable(method)))
             {
-                if (DelegateReason(target, method) is { } why)
+                if ((DelegateReason(target, method) ?? (CageEntryContract.ProofReliesOnEntry(target) ? DelegateParts(method, reference) : null)) is { } why)
                 {
                     Report(ctx, reference.Syntax.GetLocation(), "VER008_Delegate", target, why);
                     return;
@@ -305,7 +306,7 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
                     return;
                 }
 
-                if (CageEntryContract.ProofReliesOnEntry(target) && UncertainFacts(target, method, arguments) is { Count: > 0 } facts)
+                if (CageEntryContract.ProofReliesOnEntry(target) && UncertainFacts(target, method, arguments, InstanceOf(site)) is { Count: > 0 } facts)
                 {
                     Report(ctx, site.Syntax.GetLocation(), "VER008_EntryFacts", target, JoinFacts(facts));
                     return;
@@ -339,7 +340,7 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
         /// parameter; a missing one is not known) and its receiver may break. <paramref name="called"/> is the member as
         /// the call sees it, whose parameter types carry the call's type arguments.
         /// </summary>
-        private List<EntryFact> UncertainFacts(IMethodSymbol target, IMethodSymbol called, ImmutableArray<IOperation?> arguments)
+        private List<EntryFact> UncertainFacts(IMethodSymbol target, IMethodSymbol called, ImmutableArray<IOperation?> arguments, IOperation? instance = null)
         {
             var settings = SettingsOf(target);
             var facts = new List<EntryFact>();
@@ -349,15 +350,53 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
                 var argument = i < arguments.Length ? arguments[i] : null;
                 facts.AddRange(CageEntryContract.ParameterFacts(parameters[i], settings)
                     .Where(fact => argument is null || !CertainValues.Meets(fact, argument)));
+                if (argument is not null && parameters[i].RefKind != RefKind.Out && NullableParts.Widening(argument, parameters[i].Type) is { } passed)
+                {
+                    facts.Add(NullablePartFact(parameters[i].Name, passed, parameters[i].Type));
+                }
             }
 
             if (!target.IsStatic && target.MethodKind != MethodKind.Constructor && target.ContainingType is { } receiverType)
             {
                 facts.AddRange(CageEntryContract.ReceiverFacts(receiverType, settings));
+                if (instance?.Type is { } seenAs && NullableParts.Widening(instance, seenAs) is { } passed)
+                {
+                    facts.Add(NullablePartFact("this", passed, seenAs));
+                }
             }
 
             return facts;
         }
+
+        private static EntryFact NullablePartFact(string name, ITypeSymbol passed, ITypeSymbol expected) => new(
+            CageEntryFact.NonNull,
+            $"the parts of `{name}` are not null where `{Shown(expected)}` says so, and `{Shown(passed)}` is passed",
+            AboutAPart: true);
+
+        private static string Shown(ITypeSymbol type) => type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
+
+        /// <summary>The fact a delegate of the type it is made as would break: its caller passes what that type takes (#417).</summary>
+        private static string? DelegateParts(IMethodSymbol method, IOperation reference)
+        {
+            if (reference.Parent is not IDelegateCreationOperation { Type: INamedTypeSymbol { DelegateInvokeMethod: { } invoke } } ||
+                invoke.Parameters.Length != method.Parameters.Length)
+            {
+                return null;
+            }
+
+            var broken = invoke.Parameters.Zip(method.Parameters, (from, to) => (From: from.Type, To: to))
+                .Where(p => NullableParts.PartsAllowMore(p.From, p.To.Type, 0))
+                .Select(p => NullablePartFact(p.To.Name, p.From, p.To.Type).Statement)
+                .FirstOrDefault();
+            return broken is null ? null : "assumes on entry that " + broken;
+        }
+
+        private static IOperation? InstanceOf(IOperation site) => site switch
+        {
+            IInvocationOperation invocation => invocation.Instance,
+            IPropertyReferenceOperation property => property.Instance,
+            _ => null,
+        };
 
         /// <summary>The values passed for each parameter of the member a call runs, where they are known.</summary>
         private static ImmutableArray<IOperation?> ArgumentsOf(ExecutedCall call) => call.Kind switch
@@ -477,6 +516,22 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
                     : StorageAnalysis.LeavesUnsafeDefault(type, creation.Initializer, settings))
             {
                 ctx.ReportDiagnostic(DefaultDiagnostic(ctx.Compilation, creation.Syntax.GetLocation(), type, "a value with `new()` and no constructor (its parts start as `default`)"));
+            }
+        }
+
+        /// <summary>A class whose values are taken as made by checked code, made with the compiler's constructor and a member left unset.</summary>
+        private void AnalyzeUnsetMembers(OperationAnalysisContext ctx, IObjectCreationOperation creation)
+        {
+            if (creation.Type is not { IsReferenceType: true } type || creation.Constructor is not { IsImplicitlyDeclared: true, Parameters.Length: 0 } ||
+                !CageEntryContract.IsMadeByCheckedCode(type))
+            {
+                return;
+            }
+
+            var set = StorageAnalysis.Assigned(creation.Initializer);
+            if (StorageAnalysis.LeftUnset(type, set, SettingsOf(creation.Syntax.SyntaxTree), ctx.CancellationToken) is { } unset)
+            {
+                ctx.ReportDiagnostic(DefaultDiagnostic(ctx.Compilation, creation.Syntax.GetLocation(), type, $"a value with `new()` that leaves `{unset.Name}` unset (it starts as `default`)"));
             }
         }
 

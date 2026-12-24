@@ -28,6 +28,53 @@ internal static class StorageAnalysis
         property.ContainingType?.GetMembers().OfType<IFieldSymbol>().Any(f => SymbolEqualityComparer.Default.Equals(f.AssociatedSymbol, property)) == true;
 
     /// <summary>
+    /// Whether the <see langword="default"/> of <paramref name="symbol"/>, which stores a <paramref name="type"/>, may break
+    /// a fact code assumes of what it reads there.
+    /// </summary>
+    internal static bool DefaultMayBreakAFact(ISymbol symbol, ITypeSymbol type, CageEntrySettings settings)
+    {
+        var declared = symbol switch
+        {
+            IFieldSymbol field => field.OriginalDefinition.Type,
+            IPropertySymbol property => property.OriginalDefinition.Type,
+            _ => type,
+        };
+        return CageEntryContract.IsNonNull(type, declared) ||
+               VerifiableSymbolHelpers.IsNonDefaultMember(symbol, symbol.ContainingType, settings.NonDefaultArrays) ||
+               CageEntryContract.IsNonDefaultable(type, settings);
+    }
+
+    /// <summary>
+    /// A member of the class <paramref name="type"/>, or of a base, that <c>new()</c> with <paramref name="set"/> assigned
+    /// leaves at a default that may break a fact, or null. For a constructor the compiler wrote, which sets nothing.
+    /// </summary>
+    internal static ISymbol? LeftUnset(ITypeSymbol type, ICollection<string> set, CageEntrySettings settings, CancellationToken cancellationToken)
+    {
+        for (var current = type; current is not null; current = current.BaseType)
+        {
+            var unset = current.GetMembers().Where(m => IsOwnMember(m) && !set.Contains(m.Name))
+                .FirstOrDefault(m => IsUnsafeUnset(m, settings, cancellationToken));
+            if (unset is not null)
+            {
+                return unset;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsOwnMember(ISymbol member) => !member.IsStatic && !member.IsImplicitlyDeclared;
+
+    private static bool IsUnsafeUnset(ISymbol member, CageEntrySettings settings, CancellationToken cancellationToken) =>
+        StoredType(member) is { } stored && DefaultMayBreakAFact(member, stored, settings) && !IsAlwaysSet(member, cancellationToken);
+
+    /// <summary>The names of the members an object initializer assigns.</summary>
+    internal static HashSet<string> Assigned(IObjectOrCollectionInitializerOperation? initializer) => new(
+        (initializer?.Initializers.OfType<ISimpleAssignmentOperation>() ?? [])
+        .Select(a => a.Target).OfType<IMemberReferenceOperation>().Select(m => m.Member.Name),
+        StringComparer.Ordinal);
+
+    /// <summary>
     /// Whether <paramref name="method"/> is the getter of an auto-property, which only reads its backing field: the property
     /// stores a field and the getter has no body of its own (not a <c>get =&gt; field ...</c> one).
     /// </summary>
@@ -44,23 +91,9 @@ internal static class StorageAnalysis
     /// </summary>
     internal static bool IsAlwaysSet(ISymbol symbol, CancellationToken cancellationToken)
     {
-        if (symbol is IFieldSymbol { IsRequired: true } or IPropertySymbol { IsRequired: true })
+        if (IsRequiredOrInitialized(symbol, cancellationToken))
         {
             return true;
-        }
-
-        foreach (var reference in symbol.DeclaringSyntaxReferences)
-        {
-            if (reference.GetSyntax(cancellationToken) switch
-            {
-                VariableDeclaratorSyntax declarator => declarator.Initializer is not null,
-                PropertyDeclarationSyntax property => property.Initializer is not null,
-                ParameterSyntax => true,
-                _ => false,
-            })
-            {
-                return true;
-            }
         }
 
         if (symbol.ContainingType is not { } type)
@@ -82,12 +115,37 @@ internal static class StorageAnalysis
         return constructors.TrueForAll(c => AssignsOnEveryPath(c, symbol, cancellationToken));
     }
 
+    private static bool IsRequiredOrInitialized(ISymbol symbol, CancellationToken cancellationToken) =>
+        symbol is IFieldSymbol { IsRequired: true } or IPropertySymbol { IsRequired: true } ||
+        symbol.DeclaringSyntaxReferences.Any(r => HasInitializer(r.GetSyntax(cancellationToken)));
+
+    private static bool HasInitializer(SyntaxNode declaration) => declaration switch
+    {
+        VariableDeclaratorSyntax declarator => declarator.Initializer is not null,
+        PropertyDeclarationSyntax property => property.Initializer is not null,
+        ParameterSyntax => true,
+        _ => false,
+    };
+
     private static bool AssignsOnEveryPath(IMethodSymbol constructor, ISymbol member, CancellationToken cancellationToken) =>
-        constructor.DeclaringSyntaxReferences.Any(r =>
-            r.GetSyntax(cancellationToken) is ConstructorDeclarationSyntax declaration &&
-            (declaration.Initializer is { RawKind: (int)SyntaxKind.ThisConstructorInitializer } ||
-             (declaration.ExpressionBody is { } arrow && Assigns(arrow.Expression, member)) ||
-             (declaration.Body is { } body && Sets(body, member))));
+        constructor.DeclaringSyntaxReferences.Any(r => AssignsOnEveryPath(r.GetSyntax(cancellationToken), member));
+
+    private static bool AssignsOnEveryPath(SyntaxNode declaration, ISymbol member)
+    {
+        if (declaration is not ConstructorDeclarationSyntax constructor)
+        {
+            return false;
+        }
+
+        if (constructor.Initializer is { RawKind: (int)SyntaxKind.ThisConstructorInitializer })
+        {
+            return true;
+        }
+
+        return constructor.ExpressionBody is { } arrow
+            ? Assigns(arrow.Expression, member)
+            : constructor.Body is { } body && Sets(body, member);
+    }
 
     /// <summary>Whether every way through <paramref name="statement"/> that does not throw assigns <paramref name="member"/>. A shape not listed does not.</summary>
     private static bool Sets(StatementSyntax statement, ISymbol member) => statement switch
@@ -149,14 +207,7 @@ internal static class StorageAnalysis
     /// </summary>
     internal static bool LeavesUnsafeDefault(ITypeSymbol type, IObjectOrCollectionInitializerOperation initializer, CageEntrySettings settings)
     {
-        var set = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var assignment in initializer.Initializers.OfType<ISimpleAssignmentOperation>())
-        {
-            if (assignment.Target is IMemberReferenceOperation { Member: var member })
-            {
-                set.Add(member.Name);
-            }
-        }
+        var set = Assigned(initializer);
 
         foreach (var field in type.GetMembers().OfType<IFieldSymbol>().Where(f => !f.IsStatic && !f.IsConst))
         {

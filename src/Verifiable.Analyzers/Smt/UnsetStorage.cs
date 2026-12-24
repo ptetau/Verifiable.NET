@@ -1,6 +1,8 @@
 using System.Linq;
+using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Verifiable.Shared;
 
 namespace Verifiable.Analyzers;
 
@@ -14,12 +16,7 @@ internal static class UnsetStorage
     internal static void Report(SymbolAnalysisContext ctx, CageEntrySettings settings)
     {
         var symbol = ctx.Symbol;
-        if (symbol.IsImplicitlyDeclared || !VerifiableSymbolHelpers.IsProved(symbol) || VerifiableSymbolHelpers.IsExemptGeneratedCode(symbol.ContainingType) ||
-            StorageAnalysis.StoredType(symbol) is not { } type ||
-            (symbol is IPropertySymbol { GetMethod: { } getter } && !StorageAnalysis.IsAutoGetter(getter)) ||
-            !DefaultMayBreakAFact(symbol, type, settings) ||
-            StorageAnalysis.IsAlwaysSet(symbol, ctx.CancellationToken) ||
-            symbol.Locations.FirstOrDefault(l => l.IsInSource) is not { } location)
+        if (Unchecked(symbol, ctx, settings) is not { } type || symbol.Locations.FirstOrDefault(l => l.IsInSource) is not { } location)
         {
             return;
         }
@@ -35,16 +32,49 @@ internal static class UnsetStorage
         ctx.ReportDiagnostic(Diagnostic.Create(VerifiableDescriptors.InvalidContractExpression, location, elm));
     }
 
-    private static bool DefaultMayBreakAFact(ISymbol symbol, ITypeSymbol type, CageEntrySettings settings)
+    /// <summary>The type of a member of proved code that is left at a default nothing checked, or null.</summary>
+    private static ITypeSymbol? Unchecked(ISymbol symbol, SymbolAnalysisContext ctx, CageEntrySettings settings)
     {
-        var declared = symbol switch
+        if (StorageAnalysis.StoredType(symbol) is not { } type || !IsOfProvedCode(symbol, ctx.Compilation))
         {
-            IFieldSymbol field => field.OriginalDefinition.Type,
-            IPropertySymbol property => property.OriginalDefinition.Type,
-            _ => type,
-        };
-        return CageEntryContract.IsNonNull(type, declared) ||
-               VerifiableSymbolHelpers.IsNonDefaultMember(symbol, symbol.ContainingType, settings.NonDefaultArrays) ||
-               CageEntryContract.IsNonDefaultable(type, settings);
+            return null;
+        }
+
+        return StorageAnalysis.DefaultMayBreakAFact(symbol, type, settings) && IsNeverSet(symbol, ctx.CancellationToken) ? type : null;
     }
+
+    private static bool IsOfProvedCode(ISymbol symbol, Compilation compilation)
+    {
+        if (symbol.IsImplicitlyDeclared || VerifiableSymbolHelpers.IsExemptGeneratedCode(symbol.ContainingType) ||
+            VerifiableSymbolHelpers.HasAttribute(symbol, VerifiableSymbolHelpers.UnverifiableAttr) ||
+            VerifiableSymbolHelpers.IsCandidate(symbol))
+        {
+            return false;
+        }
+
+        return VerifiableSymbolHelpers.HasAttribute(symbol, VerifiableSymbolHelpers.VerifiableAttr) ||
+               TrustContext.ForBuild(compilation.Assembly, isRecorded: static (_, _) => false).Classify(symbol.ContainingType) == TrustClass.ProvedHere;
+    }
+
+    /// <summary>
+    /// Whether nothing is certain to set the member. An object initializer may set a member that has a setter, so for a type
+    /// whose only constructor is the compiler's, such a member is left to where the value is made.
+    /// </summary>
+    private static bool IsNeverSet(ISymbol symbol, CancellationToken cancellationToken)
+    {
+        if (symbol is IPropertySymbol { GetMethod: { } getter } && !StorageAnalysis.IsAutoGetter(getter))
+        {
+            return false;
+        }
+
+        return !(IsSettableOutside(symbol) && symbol.ContainingType.InstanceConstructors.All(c => c.IsImplicitlyDeclared)) &&
+               !StorageAnalysis.IsAlwaysSet(symbol, cancellationToken);
+    }
+
+    private static bool IsSettableOutside(ISymbol symbol) => !symbol.IsStatic && symbol switch
+    {
+        IFieldSymbol field => !field.IsReadOnly,
+        IPropertySymbol property => property.SetMethod is not null,
+        _ => false,
+    };
 }

@@ -2,10 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Globalization;
-using System.IO;
 using System.Linq;
-using System.Reflection;
-using System.Runtime.Loader;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -13,7 +10,6 @@ using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 using Verifiable.Analyzers.Smt;
-using Verifiable.Contracts;
 using Xunit;
 
 namespace Verifiable.Analyzers.Tests;
@@ -62,6 +58,11 @@ public partial class JustificationTests
         await AssertProved(control);
         Assert.Contains(kind, PremiseKindsOf(control));
         await AssertRefused(row);
+        if (kind is nameof(PremiseKind.CalleeEnsures) or nameof(PremiseKind.NonNullCtor))
+        {
+            // The callee that is not proved, or the value it makes, gives no fact.
+            Assert.DoesNotContain(kind, PremiseKindsOf(Program(row.Declarations.Replace("{P}", row.Removed, StringComparison.Ordinal))));
+        }
     }
 
     [Theory]
@@ -97,8 +98,6 @@ public partial class JustificationTests
 
     public static TheoryData<string> Sources => [.. ValueSources.Keys.Order(StringComparer.Ordinal)];
 
-    public static TheoryData<string> GapNames => [.. Gaps.Keys.Order(StringComparer.Ordinal)];
-
     [Theory]
     [MemberData(nameof(Sources))]
     public async Task AValueFromEachSource_IsRefusedWithoutItsProof(string source)
@@ -132,26 +131,6 @@ public partial class JustificationTests
         var refused = await Errors(Caller, AnalyzerTestHarness.CompileLibraryReference(Library, "Lib", AnalyzerTestHarness.CheckedBuild, generators: null,
             o => o.WithSpecificDiagnosticOptions(new Dictionary<string, ReportDiagnostic>(StringComparer.Ordinal) { ["VER102"] = ReportDiagnostic.Suppress })));
         Assert.True(refused.Count > 0 && refused.TrueForAll(d => Is(d, "VER101", "does not record it as checked")), Show(refused));
-    }
-
-    /// <summary>Pins each open false proof of #364: fixing one turns its program red, and its row must then change.</summary>
-    [Theory]
-    [MemberData(nameof(GapNames))]
-    public async Task AGap_IsStillProved_AndThrows(string name)
-    {
-        var source = Program(Gaps[name]);
-        await AssertProved(source);
-
-        var library = AnalyzerTestHarness.LibraryCompilation(source, "Witness364", buildProperties: null, generators: [], extraReferences: null);
-        using var pe = new MemoryStream();
-        var emitted = library.Emit(pe);
-        Assert.True(emitted.Success, string.Join('\n', emitted.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)));
-        pe.Position = 0;
-        var context = new AssemblyLoadContext("justification-" + name, isCollectible: true);
-        context.Resolving += (_, n) => string.Equals(n.Name, typeof(Spec).Assembly.GetName().Name, StringComparison.Ordinal) ? typeof(Spec).Assembly : null;
-        var shell = context.LoadFromStream(pe).GetType("N.P", throwOnError: true)!.GetMethod("Shell")!;
-        var thrown = Assert.Throws<TargetInvocationException>(() => shell.Invoke(obj: null, parameters: null));
-        Assert.IsType<NullReferenceException>(thrown.InnerException);
     }
 
     private static string Program(string declarations) => $$"""

@@ -152,6 +152,10 @@ internal sealed partial class CfgSsaLowerer
         if (head.StartsWith("seq_count_", StringComparison.Ordinal)) return 0;
         if (_types.AccessorOwner(head) is { } owner)
         {
+            // Nothing checks the Error of a Result that comes in (the entry check asks nothing of it), so what is read
+            // out of one is past every check (#426).
+            if (IsResultType(owner) && head.EndsWith("_Error", StringComparison.Ordinal)) return CageEntryContract.MaxDepth + 1;
+
             // Every construction of a type only checked code makes proves its parts, so they count from zero again.
             return CountsFromZero(owner) ? 0 : operands + 1;
         }
