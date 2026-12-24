@@ -24,51 +24,6 @@ namespace Verifiable.Analyzers.Smt;
 internal sealed partial class CfgSsaLowerer
 {
     /// <summary>
-    /// Refuses (<see cref="ContractLoweringException"/>, so <c>VER101</c> at the caller) a use of <paramref name="member"/>
-    /// when its code, or the static initialization of its type, was not checked (<see cref="UncheckedCodeReason(Compilation, IMethodSymbol)"/>).
-    /// </summary>
-    private void RequireCheckedCode(IMethodSymbol? member)
-    {
-        if (member is null)
-        {
-            return;
-        }
-
-        if (UncheckedCodeReason(_compilation, member) is { } reason)
-        {
-            // Checking the member would not help a call that is refused for its dispatch, so that is the reason to give.
-            RefuseStaticDispatch(member);
-            throw new ContractLoweringException(reason);
-        }
-
-        if (RunsStaticInitializationFirst(member))
-        {
-            RequireCheckedStaticInitialization(member.ContainingType);
-        }
-
-        RefuseStaticDispatch(member);
-    }
-
-    /// <summary>
-    /// Refuses a static virtual or static abstract interface member (#411). C# calls one only through a type parameter, so
-    /// the member that runs is the type argument's, which nothing here checked: the rule of an instance call on a value of
-    /// a type parameter (<see cref="ResolveVirtualCallTarget"/>), whatever the interface member is marked with.
-    /// </summary>
-    private static void RefuseStaticDispatch(IMethodSymbol member)
-    {
-        if (!member.IsStatic || !(member.IsVirtual || member.IsAbstract))
-        {
-            return;
-        }
-
-        var kind = member.IsAbstract ? "abstract" : "virtual";
-        var name = member.AssociatedSymbol?.Name ?? member.Name;
-        throw new ContractLoweringException(
-            $"Call to the static {kind} member '{member.ContainingType.Name}.{name}' through a type parameter cannot be verified: " +
-            "any type may supply its own version, which may throw or give another value. Pass the value in, or call the member on a named checked type.");
-    }
-
-    /// <summary>
     /// Whether a call of <paramref name="member"/> can run the static initialization of the type that declares it first: a
     /// static member or a constructor does, and so does an instance member an interface implements (#410), since the object
     /// it is called on never ran the interface's. An instance member of a class or struct does not (the value was built, or

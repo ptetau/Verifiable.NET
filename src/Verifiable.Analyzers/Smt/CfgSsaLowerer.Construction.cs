@@ -126,7 +126,7 @@ internal sealed partial class CfgSsaLowerer
 
         // A constructor of another assembly runs its code there (field initializers too): relied on only when that
         // assembly recorded it as checked (#250).
-        RequireCheckedCode(objCreate.Constructor);
+        EnterUserCode(objCreate.Constructor, new(Omits.CallBlock));
 
         if (TryLowerStaticInitializationRegex(objCreate, out var regex))
         {
