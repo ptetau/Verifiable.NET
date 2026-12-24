@@ -39,7 +39,7 @@ internal sealed partial class CfgSsaLowerer
     /// <summary>The user code that entered the funnel.</summary>
     private readonly HashSet<IMethodSymbol> _entered = new([], SymbolEqualityComparer.Default);
 
-    /// <summary>Where user code runs. A site that omits <see cref="Omits.CallBlock"/> gives no operands.</summary>
+    /// <summary>Where user code runs. A site that omits <see cref="Omits.CallBlock"/> gives only the operands its recursion measure reads.</summary>
     private readonly record struct UserCodeSite(Omits Omits, SmtTypedTerm? Receiver = null, IReadOnlyList<SmtTypedTerm>? Args = null,
         string Gamma = "true", Location? Location = null);
 
@@ -62,7 +62,7 @@ internal sealed partial class CfgSsaLowerer
         if (!site.Omits.HasFlag(Omits.CallBlock)) return EnterCall(target!, site, runs);
         if (target is not null && !site.Omits.HasFlag(Omits.Recursion))
         {
-            CheckRecursiveCall(target, receiver: null, System.Array.Empty<SmtTypedTerm>(), site.Gamma, site.Location!);
+            CheckRecursiveCall(target, receiver: null, site.Args ?? System.Array.Empty<SmtTypedTerm>(), site.Gamma, site.Location!);
         }
 
         return null;

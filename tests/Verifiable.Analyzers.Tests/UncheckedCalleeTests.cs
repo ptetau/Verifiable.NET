@@ -16,7 +16,7 @@ namespace Verifiable.Analyzers.Tests;
 /// Every "Wrong" program here throws or returns what its contract denies at run time (the witnesses are in
 /// <c>Soundness/Corpus/calls/unchecked-*.cs</c> and in the issue).
 /// </summary>
-public class UncheckedCalleeTests
+public partial class UncheckedCalleeTests
 {
     private const string Library = """
         using Verifiable.Contracts;
@@ -770,6 +770,69 @@ public class UncheckedCalleeTests
             """, library);
         AssertNotProved(diags, "App.Zero");
         Assert.DoesNotContain(diags, d => d.Severity == DiagnosticSeverity.Error && d.GetMessage(CultureInfo.InvariantCulture).Contains("App.Next", StringComparison.Ordinal));
+    }
+
+    private const string PartialPreconditionLibrary = """
+        using Verifiable.Contracts;
+        namespace L;
+        [Verifiable] public sealed partial record K(int N) { public override partial int GetHashCode(); }
+        public partial record K { public override partial int GetHashCode() { Spec.Requires(N > 0, "positive"); return 100 / N; } }
+        [Verifiable] public sealed record O(K V);
+        [Verifiable] public sealed partial record R { public partial int X { get; } }
+        public sealed partial record R { public partial int X { get { Spec.Requires(false, "never"); return 1; } } }
+        """;
+
+    /// <summary>#330: a precondition on the implementing part of a partial member counts against a member the compiler wrote.</summary>
+    [Fact]
+    public void ACompilerWrittenMember_ThatCallsAPartialMemberWithAPrecondition_IsNotRecorded()
+    {
+        var recorded = RecordedChecked(LibraryReference("generator", PartialPreconditionLibrary));
+        Assert.DoesNotContain("M:L.O.GetHashCode", recorded);
+        Assert.DoesNotContain("M:L.R.ToString", recorded);
+        Assert.Contains("M:L.O.#ctor(L.K)", recorded);
+    }
+
+    [Theory]
+    [InlineData("new O(new K(0)).GetHashCode();")]
+    [InlineData("new R().ToString();")]
+    public async Task ACallOfSuchAMember_IsNotProved(string use)
+    {
+        var diags = await Analyze($$"""
+            using Verifiable.Contracts;
+            using L;
+            [Verifiable] public static class App { public static int M() { _ = {{use}} return 7; } }
+            """, LibraryReference("generator", PartialPreconditionLibrary));
+        AssertNotProved(diags, "App.M");
+    }
+
+    [Theory]
+    [InlineData("new O(new K(0)).GetHashCode();")]
+    [InlineData("new R().ToString();")]
+    public async Task ACallOfSuchAMemberInTheSameBuild_IsNotProved(string use)
+    {
+        var diags = await Analyze(PartialPreconditionLibrary.Replace("namespace L;", "namespace L;\n[Verifiable] public static class App { public static int M() { _ = " + use + " return 7; } }", StringComparison.Ordinal));
+        Assert.Contains(diags, d => d.Severity == DiagnosticSeverity.Error && d.GetMessage(CultureInfo.InvariantCulture).Contains("which the compiler wrote", StringComparison.Ordinal));
+    }
+
+    /// <summary>#330: a property pattern's read of a stored member enters the funnel, as a plain read does.</summary>
+    [Theory]
+    [InlineData("_ = k is { N: 0 };")]
+    [InlineData("_ = k.N;")]
+    public async Task APropertyRead_OfAnUncheckedLibrary_IsRefused(string read)
+    {
+        var diags = await Analyze(
+            "using Verifiable.Contracts; [Verifiable] public static class App { public static int M(L.K k) { " + read + " return 7; } }",
+            LibraryReference("metadata", "using Verifiable.Contracts; namespace L; [Verifiable] public sealed record K(int N);", "no-analyzers"));
+        Assert.Contains(diags, d => d.GetMessage(CultureInfo.InvariantCulture).Contains("'K.N.get' is code of the assembly", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task APropertyPattern_ReadsAStoredMemberOfACheckedLibrary()
+    {
+        var diags = await Analyze(
+            "using Verifiable.Contracts; [Verifiable] public static class App { public static int M(L.K k) { _ = k is { N: 0 }; return 7; } }",
+            LibraryReference("metadata", "using Verifiable.Contracts; namespace L; [Verifiable] public sealed record K(int N);"));
+        Assert.False(HasError(diags), Show(diags));
     }
 
     /// <summary>The library's own build, with its generators as a checked build runs them, analyzed by <see cref="ContractMetadataAuthorAnalyzer"/>.</summary>

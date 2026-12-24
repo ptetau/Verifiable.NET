@@ -2072,7 +2072,7 @@ internal sealed partial class CfgSsaLowerer
 
             case ISimpleAssignmentOperation sa:
                 var saRhs = LowerExpression(sa.Value, gamma, env, emitObligations, inlineDepth);
-                AssignTarget(sa.Target, saRhs, env);
+                AssignTarget(sa.Target, saRhs, env, gamma: gamma);
                 return saRhs;
 
             case IDeconstructionAssignmentOperation da:
@@ -3021,7 +3021,7 @@ internal sealed partial class CfgSsaLowerer
         var combined = TryLowerOperatorOverload(ca.OperatorMethod, new[] { curTarget, rhsVal }, ca, gamma, emitObligations, inlineDepth)
             ?? LowerBuiltInCompound(ca, curTarget, rhsVal, gamma, emitObligations);
         var combinedSsa = BindSsaValue("assign", combined);
-        AssignTarget(ca.Target, combinedSsa, env);
+        AssignTarget(ca.Target, combinedSsa, env, gamma: gamma);
         return combinedSsa;
     }
 
@@ -3103,7 +3103,7 @@ internal sealed partial class CfgSsaLowerer
                 : LowerBuiltInIncrement(inc, prev, gamma, emitObligations);
         }
         var nextSsa = BindSsaValue("inc", next);
-        AssignTarget(inc.Target, nextSsa, env);
+        AssignTarget(inc.Target, nextSsa, env, gamma: gamma);
         return inc.IsPostfix ? prev : nextSsa;
     }
 
@@ -3803,10 +3803,15 @@ internal sealed partial class CfgSsaLowerer
     /// not checked at the assignment (#104 found this while making accessor preconditions fail closed across assemblies),
     /// so such an assignment is refused rather than proved without it.
     /// </summary>
-    private void RefuseAccessorPrecondition(IMemberReferenceOperation target)
+    private void RefuseAccessorPrecondition(IMemberReferenceOperation target, SmtTypedTerm value, string gamma)
     {
         // A set or init accessor of another assembly runs its code there (#250).
-        if (target.Member is IPropertySymbol { SetMethod: { } anySetter }) EnterUserCode(anySetter, new(Omits.CallBlock, Location: target.Syntax.GetLocation()));
+        if (target.Member is IPropertySymbol { SetMethod: { } anySetter })
+        {
+            // The assigned value is what the accessor's Spec.Decreases reads (an indexer's arguments are not passed: it is not stored here).
+            EnterUserCode(anySetter, new(Omits.CallBlock, Args: anySetter.Parameters.Length == 1 ? [value] : [], Gamma: gamma, Location: target.Syntax.GetLocation()));
+        }
+
         if (target.Member is IPropertySymbol { SetMethod: { } setter } prop && AccessorHasSpecRequires(_compilation, setter))
         {
             throw new ContractLoweringException(
@@ -4377,7 +4382,7 @@ internal sealed partial class CfgSsaLowerer
         return fresh;
     }
 
-    private void AssignTarget(IOperation target, SmtTypedTerm value, BlockEnv env, bool updateCaptureAlias = true)
+    private void AssignTarget(IOperation target, SmtTypedTerm value, BlockEnv env, bool updateCaptureAlias = true, string gamma = "true")
     {
         switch (target)
         {
@@ -4388,7 +4393,7 @@ internal sealed partial class CfgSsaLowerer
             case IMemberReferenceOperation { Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } thisMember
                 when BuildsThis:
             {
-                RefuseAccessorPrecondition(thisMember);
+                RefuseAccessorPrecondition(thisMember, value, gamma);
                 var self = env.ThisOverride ?? _entryThis;
                 // The slot of the member the compiler bound, never one named like it (#249): for a virtual property, the
                 // slot of the setter that runs, which for `base.X = v` is the base type's, not the override's (#251 review).
@@ -4426,7 +4431,7 @@ internal sealed partial class CfgSsaLowerer
                 }
                 break;
             case IMemberReferenceOperation mr when mr.Instance is not null:
-                RefuseAccessorPrecondition(mr);
+                RefuseAccessorPrecondition(mr, value, gamma);
                 var recv = GetReceiverTerm(mr.Instance, env);
                 if (recv is not null && _types.TryGetComposite(recv.Type, out var comp) && comp!.Fields.Count > 0)
                 {
@@ -4456,7 +4461,7 @@ internal sealed partial class CfgSsaLowerer
                     }
                     var updated = BindSsaValue("upd_" + SmtTypeSystem.SymbolPart(mr.Member.Name),
                         new SmtTypedTerm($"({comp.ConstructorName} {string.Join(" ", fieldTerms)})", recv.Type));
-                    AssignTarget(mr.Instance, updated, env, updateCaptureAlias: false);
+                    AssignTarget(mr.Instance, updated, env, updateCaptureAlias: false, gamma);
                 }
                 break;
         }
@@ -4602,7 +4607,7 @@ internal sealed partial class CfgSsaLowerer
             parts[i] = ConvertPart(parts[i], partType, partConversion, new ElementConversionSite(syntax, IsChecked: false), gamma, emitObligations, inlineDepth);
         }
         CheckDeconstructedStore(elemTarget, parts[i], (valueOp as ITupleOperation)?.Elements.ElementAtOrDefault(i), gamma, emitObligations);
-        AssignTarget(elemTarget, parts[i], env);
+        AssignTarget(elemTarget, parts[i], env, gamma: gamma);
     }
 
     /// <summary>
@@ -4733,26 +4738,8 @@ internal sealed partial class CfgSsaLowerer
         AddObligation(kind, description, location, gamma, goalTerm, reason);
     }
 
-    internal static bool IsConversionChecked(IConversionOperation conv, Compilation compilation)
-    {
-        if (conv.IsChecked) return true;
-        for (var node = conv.Syntax; node is not null; node = node.Parent)
-        {
-            if (node is CheckedExpressionSyntax ce)
-            {
-                return ce.IsKind(SyntaxKind.CheckedExpression);
-            }
-            if (node is CheckedStatementSyntax cs)
-            {
-                return cs.IsKind(SyntaxKind.CheckedStatement);
-            }
-            if (node is AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax or BaseMethodDeclarationSyntax)
-            {
-                break;
-            }
-        }
-        return compilation.Options.CheckOverflow;
-    }
+    internal static bool IsConversionChecked(IConversionOperation conv, Compilation compilation) =>
+        conv.IsChecked || ExecutedCalls.IsCheckedContext(conv.Syntax, compilation);
 
     private bool TryLowerIntegralOrEnumConversion(
         SmtTypedTerm inner,

@@ -414,7 +414,9 @@ partial class ContractMetadataGenerator
             return callee.GetDocumentationCommentId() is { Length: > 0 } id && CheckedCodeRules.RecordedIds(callee.ContainingAssembly, "Requires").Contains(id);
         }
 
-        return callee.DeclaringSyntaxReferences.Any(r => LeadingContractBlock.GetLeadingSpecCalls(r.GetSyntax(), IsRequiresCall).Count > 0);
+        // A partial member's contract is written in its implementing part, which the callee listed here is not.
+        var parts = callee.DeclaringSyntaxReferences.AddRange(callee.PartialImplementationPart?.DeclaringSyntaxReferences ?? ImmutableArray<SyntaxReference>.Empty);
+        return parts.Any(r => LeadingContractBlock.GetLeadingSpecCalls(r.GetSyntax(), IsRequiresCall).Count > 0);
     }
 
     private static bool IsRequiresCall(InvocationExpressionSyntax call) =>

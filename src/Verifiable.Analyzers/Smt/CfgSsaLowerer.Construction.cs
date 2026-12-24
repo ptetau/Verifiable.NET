@@ -82,7 +82,8 @@ internal sealed partial class CfgSsaLowerer
     {
         if (init is ISimpleAssignmentOperation sa && sa.Target is IMemberReferenceOperation mr)
         {
-            RefuseAccessorPrecondition(mr);
+            var val = LowerExpression(sa.Value, gamma, env, emitObligations, inlineDepth);
+            RefuseAccessorPrecondition(mr, val, gamma);
             // Keyed by slot below: a member that is not a stored field, or whose accessor is hand-written, would
             // have its write dropped or taken for a plain store (#131), as object initializers already refuse. The
             // slot is the bound member's, never one found by its name (#249).
@@ -93,7 +94,6 @@ internal sealed partial class CfgSsaLowerer
             ThrowIfHandWrittenAccessor(mr.Member, comp, withOp.Type!);
             var slot = InitializerProjection.AssignedSlot(comp, withOp.Type!, mr.Member, out _) ??
                 throw new ContractLoweringException($"'with' assigning '{withOp.Type!.Name}.{mr.Member.Name}' is not modelled.");
-            var val = LowerExpression(sa.Value, gamma, env, emitObligations, inlineDepth);
             return (slot.AccessorName, _translator.ConvertTo(val, mr.Member is IPropertySymbol p ? p.Type : ((IFieldSymbol)mr.Member).Type));
         }
 
@@ -289,8 +289,8 @@ internal sealed partial class CfgSsaLowerer
             {
                 if (init is ISimpleAssignmentOperation sa && sa.Target is IMemberReferenceOperation mr)
                 {
-                    RefuseAccessorPrecondition(mr);
                     var v = LowerExpression(sa.Value, gamma, env, emitObligations, inlineDepth);
+                    RefuseAccessorPrecondition(mr, v, gamma);
                     // The slot of the member the compiler bound (IsSupportedProjection checked that it is a plain store).
                     var slot = InitializerProjection.AssignedSlot(comp, targetType, mr.Member, out _) ??
                         throw new ContractLoweringException(StructuralModel.NotStoredFieldAssignmentReason(mr.Member, comp, targetType) ??
