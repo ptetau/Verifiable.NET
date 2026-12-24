@@ -96,7 +96,7 @@ public sealed class AttestTests
         Assert.True(code == 0, stderr);
         var project = Assert.Single(json.GetProperty("projects").EnumerateArray());
         Assert.Equal("Boot.Named", Assert.Single(project.GetProperty("trustedModuleInitializers").EnumerateArray()).GetProperty("symbol").GetString());
-        Assert.Equal(["M:Boot.Marked", "M:Held.Finalize"], project.GetProperty("pureAxioms").EnumerateArray().Select(a => a.GetProperty("symbol").GetString()!));
+        Assert.Equal(["M:Boot.Marked", "M:Held.Finalize"], project.GetProperty("pureAxioms").EnumerateArray().Select(a => a.GetProperty("symbol").GetString()!), StringComparer.Ordinal);
     }
 
     [Fact]

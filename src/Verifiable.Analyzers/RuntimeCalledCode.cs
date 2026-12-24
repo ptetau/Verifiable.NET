@@ -158,7 +158,7 @@ internal static class RuntimeCalledCode
     private static void Report(CompilationAnalysisContext context, string fixKind, Location? location, string subject, string detail)
     {
         var line = location?.GetLineSpan();
-        var where = line is { } span ? $" (at {System.IO.Path.GetFileName(span.Path)}:{span.StartLinePosition.Line + 1})" : string.Empty;
+        var where = line is { } span ? $" (at {System.IO.Path.GetFileName(span.Path)}:{(span.StartLinePosition.Line + 1).ToString(System.Globalization.CultureInfo.InvariantCulture)})" : string.Empty;
         context.ReportDiagnostic(VerifiableDescriptors.CreateScoped(
             VerifiableDescriptors.UncheckedRuntimeCall,
             Location.None,
