@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Globalization;
 using System.IO;
@@ -85,5 +86,53 @@ public class CheckedBuildGateTests
         var message = refusal.GetMessage(CultureInfo.InvariantCulture);
         Assert.Contains("Verifiable version not recorded", message, StringComparison.Ordinal);
         Assert.Contains("this is version " + Verifiable.Shared.CheckedCodeRules.VerifiableVersion, message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A library with a precondition and a postcondition, and with the given record of its build, if any.</summary>
+    private static MetadataReference Obliged(string? stamp, string requires = "\"x > 0\", \"p\"") =>
+        AnalyzerTestHarness.CompileLibraryReference($$"""
+            using Verifiable.Contracts;
+            [assembly: VerifiableContractMetadata("M:L.Lib.Need(System.Int32)", "Requires", {{requires}})]
+            [assembly: VerifiableContractMetadata("M:L.Lib.Need(System.Int32)", "Ensures", "__verifiable_result > 0", "q")]
+            [assembly: VerifiableContractMetadata("M:L.Lib.Need(System.Int32)", "Checked", "true")]
+            {{(stamp is null ? "" : $"[assembly: VerifiableContractMetadata(\"ObligedLib\", \"CheckedBuild\", \"{stamp}\")]")}}
+            namespace L;
+            public static class Lib { public static int Need(int x) => x; }
+            """, "ObligedLib", buildProperties: null, generators: []);
+
+    /// <summary>No record, a withheld one, and another version's.</summary>
+    public static TheoryData<string?> UnbelievedStamps() => [null, "withheld:hand-written-metadata", "15;0.0.1"];
+
+    private static Task<ImmutableArray<Diagnostic>> Unproved(string? stamp, string member, string requires = "\"x > 0\", \"p\"") =>
+        AnalyzerTestHarness.AnalyzeWithReferencesAsync(
+            $"using System;\nusing L;\npublic static class App {{ {member} }}", [Obliged(stamp, requires)],
+            new Dictionary<string, string>(StringComparer.Ordinal) { ["build_property.VerifiableEnforceInboundBoundary"] = "true" },
+            extraGenerators: null, new InboundBoundaryAnalyzer());
+
+    /// <summary>An unbelieved record still obliges: a precondition it names is reported where unproved code passes by it.</summary>
+    [Theory]
+    [MemberData(nameof(UnbelievedStamps))]
+    public async Task UnbelievedPrecondition_IsReportedAtACallAndAMethodGroup(string? stamp)
+    {
+        Assert.Contains(await Unproved(stamp, "public static int G() => Lib.Need(-1);"), d => string.Equals(d.Id, "VER008", StringComparison.Ordinal));
+        Assert.Contains(await Unproved(stamp, "public static Func<int, int> F() => Lib.Need;"), d => string.Equals(d.Id, "VER008", StringComparison.Ordinal));
+    }
+
+    /// <summary>So does one the library could not export.</summary>
+    [Fact]
+    public async Task UnbelievedUnexportedPrecondition_IsReported() =>
+        Assert.Contains(
+            await Unproved(stamp: null, "public static int G() => Lib.Need(-1);", "\"false\", \"p\", NotExported = \"private\""),
+            d => string.Equals(d.Id, "VER008", StringComparison.Ordinal));
+
+    /// <summary>A proved caller is refused, and proves nothing from the record.</summary>
+    [Theory]
+    [MemberData(nameof(UnbelievedStamps))]
+    public async Task UnbelievedContract_RefusesAProvedCaller(string? stamp)
+    {
+        var diags = await AnalyzerTestHarness.AnalyzeWithReferencesAsync(
+            "using Verifiable.Contracts;\nusing L;\n[Verifiable] public static class App { public static int G() { Spec.Ensures<int>(r => r > 0, \"c\"); return Lib.Need(1); } }",
+            [Obliged(stamp)], buildProperties: null, extraGenerators: null, new Verifiable.Analyzers.Smt.VerifiableSmtAnalyzer());
+        Assert.Contains(diags, d => string.Equals(d.Id, "VER101", StringComparison.Ordinal));
     }
 }

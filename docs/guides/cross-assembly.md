@@ -89,7 +89,7 @@ A project believes a library's record of checked code only when **both were buil
 
 **The cost:** every Verifiable upgrade, a patch release included, means rebuilding each proved library with the new version. A library you cannot rebuild stays not checked until a build of it with your version exists.
 
-Nothing else of such a library is used either: its `Checked`, `Generated` and `CompilerWritten` entries, its exported preconditions, postconditions, bodies and invariants, and its type markers are all read only from a believed record.
+Nothing of such a library is used to prove anything: its `Checked`, `Generated` and `CompilerWritten` entries, its exported preconditions, postconditions, bodies and invariants, and its type markers are all used only from a believed record. Its entries may still make a build refuse or report: a member it states a precondition for, or says it could not export, keeps that obligation, so unproved code that calls it or makes a delegate of it is still `VER008`.
 
 Two cases follow from the rule:
 

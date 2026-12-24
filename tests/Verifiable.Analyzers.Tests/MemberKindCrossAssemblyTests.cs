@@ -139,7 +139,7 @@ public class MemberKindCrossAssemblyTests
         // A row about a library that does not build would say nothing.
         var build = await Verdict(library, []);
         Assert.Equal(row.Build, build);
-        if (row.Build != "proved")
+        if (!string.Equals(row.Build, "proved", StringComparison.Ordinal))
         {
             return;
         }

@@ -125,7 +125,7 @@ internal static class CheckedCodeRules
     internal const string WithheldForContractsAssemblyName = "contracts-assembly-name";
 
     // The one place another assembly's metadata entries are read (#394, MetadataGateTests): every reader goes through
-    // BelievedEntries, or, to refuse what it may not use, UnbelievedIds.
+    // BelievedEntries, or, to refuse and report only, UnbelievedObligations.
 
     private static IEnumerable<AttributeData> Entries(IAssemblySymbol assembly) => assembly.GetAttributes().Where(IsMetadataEntry);
 
@@ -149,13 +149,27 @@ internal static class CheckedCodeRules
         IsRecordBelieved(assembly) ? Entries(assembly).Where(a => !IsCheckedBuildEntry(a)) : [];
 
     /// <summary>
-    /// The member IDs that the entries of an unbelieved record name, so that a use which would read one is refused with
-    /// the reason; none when the record is believed. Nothing else of those entries is read.
+    /// What the entries of an unbelieved record may still do: make this build refuse or report, never prove (none when
+    /// the record is believed). Of each entry: the member ID it names, so that a use which would read its contract is
+    /// refused; its kind, so that a precondition it states is still one (<c>VER008</c>); and why the library could not
+    /// export it, if it says so. No expression is read, so nothing here can be assumed.
     /// </summary>
-    internal static IEnumerable<string> UnbelievedIds(IAssemblySymbol assembly) =>
-        IsRecordBelieved(assembly)
-            ? []
-            : Entries(assembly).Where(a => !IsCheckedBuildEntry(a)).Select(a => a.ConstructorArguments[0].Value).OfType<string>();
+    internal static IEnumerable<(string Id, string? Kind, string? NotExported)> UnbelievedObligations(IAssemblySymbol assembly)
+    {
+        if (IsRecordBelieved(assembly))
+        {
+            yield break;
+        }
+
+        foreach (var attribute in Entries(assembly).Where(a => !IsCheckedBuildEntry(a)))
+        {
+            if (attribute.ConstructorArguments[0].Value is string id)
+            {
+                var notExported = attribute.NamedArguments.FirstOrDefault(a => string.Equals(a.Key, "NotExported", StringComparison.Ordinal)).Value.Value as string;
+                yield return (id, attribute.ConstructorArguments[1].Value as string, notExported);
+            }
+        }
+    }
 
     /// <summary>
     /// What the refusal says of <paramref name="assembly"/> when its own <see cref="CheckedBuildKind"/> entry is the record

@@ -396,9 +396,9 @@ public class UncheckedCalleeTests
     {
         // Null is this build's own value, which no attribute argument can name: it holds the version (#394).
         // A number is another format of this build's version, so that the format alone tells it apart.
-        var format = stated is null
-            ? Verifiable.Shared.CheckedCodeRules.CheckedBuildStamp
-            : int.TryParse(stated, NumberStyles.None, CultureInfo.InvariantCulture, out _) ? stated + ";" + Verifiable.Shared.CheckedCodeRules.VerifiableVersion : stated;
+        var isNumber = int.TryParse(stated, NumberStyles.None, CultureInfo.InvariantCulture, out _);
+        var written = isNumber ? stated + ";" + Verifiable.Shared.CheckedCodeRules.VerifiableVersion : stated;
+        var format = written ?? Verifiable.Shared.CheckedCodeRules.CheckedBuildStamp;
         var library = AnalyzerTestHarness.CompileLibraryReference($$"""
             using Verifiable.Contracts;
             [assembly: VerifiableContractMetadata("T:F.Api", "Checked", "true")]

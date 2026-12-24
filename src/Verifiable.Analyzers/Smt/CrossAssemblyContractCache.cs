@@ -36,6 +36,9 @@ internal sealed class CrossAssemblyContractCache
         public List<StubEntry> Requires { get; } = new();
         public List<StubEntry> Ensures { get; } = new();
 
+        /// <summary>An unbelieved record states a precondition of this member (#394): an obligation, with nothing to prove it by.</summary>
+        public bool UnbelievedRequires { get; set; }
+
         /// <summary>Why a precondition of this member cannot be used here; any entry makes calls fail closed (#101).</summary>
         public List<string> NotExported { get; } = new();
 
@@ -125,18 +128,11 @@ internal sealed class CrossAssemblyContractCache
             return false;
         }
 
-        foreach (var attr in Verifiable.Shared.CheckedCodeRules.BelievedEntries(prop.ContainingAssembly))
-        {
-            if (attr.ConstructorArguments[0].Value is string id &&
-                attr.ConstructorArguments[1].Value is string kind &&
-                kind == "Body" &&
-                id == memberId)
-            {
-                return true;
-            }
-        }
-
-        return false;
+        return Verifiable.Shared.CheckedCodeRules.BelievedEntries(prop.ContainingAssembly).Any(attr =>
+            attr.ConstructorArguments[0].Value is string id &&
+            attr.ConstructorArguments[1].Value is string kind &&
+            string.Equals(kind, "Body", StringComparison.Ordinal) &&
+            string.Equals(id, memberId, StringComparison.Ordinal));
     }
 
     public static bool HasExportedBody(Compilation compilation, ISymbol member)
@@ -161,7 +157,7 @@ internal sealed class CrossAssemblyContractCache
 
         var asmContracts = ForCompilation(compilation).GetOrBuild(method.ContainingAssembly);
         return asmContracts.Members.TryGetValue(Key(method), out var mc) &&
-            (mc.Requires.Count > 0 || mc.NotExported.Count > 0);
+            (mc.UnbelievedRequires || mc.Requires.Count > 0 || mc.NotExported.Count > 0);
     }
 
     /// <summary>
@@ -506,22 +502,64 @@ internal sealed class CrossAssemblyContractCache
         }
     }
 
+    /// <summary>
+    /// The contracts of an unbelieved record (#394): what refuses or reports only. A use of a contract it names is refused,
+    /// and its preconditions and what it says it could not export still count; no expression, body or mark is kept.
+    /// </summary>
     private static AssemblyContracts UnbelievedContracts(IAssemblySymbol assembly)
     {
-        var ids = Verifiable.Shared.CheckedCodeRules.UnbelievedIds(assembly).ToList();
-        if (ids.Count == 0)
+        var entries = Verifiable.Shared.CheckedCodeRules.UnbelievedObligations(assembly).ToList();
+        if (entries.Count == 0)
         {
             return AssemblyContracts.Empty;
         }
 
         var index = DeclarationIdIndex(assembly);
         var contracts = new AssemblyContracts(
-            new Dictionary<ISymbol, MemberContracts>(SymbolEqualityComparer.Default),
-            new HashSet<ISymbol>(SymbolEqualityComparer.Default),
-            new HashSet<ISymbol>(SymbolEqualityComparer.Default),
+            [with(SymbolEqualityComparer.Default)],
+            [with(SymbolEqualityComparer.Default)],
+            [with(SymbolEqualityComparer.Default)],
             new HashSet<ISymbol>([], SymbolEqualityComparer.Default));
-        contracts.Unbelieved.UnionWith(ids.SelectMany(id => index.TryGetValue(id, out var found) ? found : []).Select(Key));
+        foreach (var (id, kind, notExported) in entries)
+        {
+            foreach (var symbol in index.TryGetValue(id, out var found) ? found : [])
+            {
+                contracts.Unbelieved.Add(Key(symbol));
+                AddObligation(contracts.Members, Key(symbol), kind, notExported);
+            }
+        }
+
         return contracts;
+    }
+
+    private static void AddObligation(Dictionary<ISymbol, MemberContracts> members, ISymbol symbol, string? kind, string? notExported)
+    {
+        var requires = string.Equals(kind, "Requires", StringComparison.Ordinal);
+        if (!requires && notExported is null)
+        {
+            return;
+        }
+
+        if (!members.TryGetValue(symbol, out var mc))
+        {
+            members[symbol] = mc = new MemberContracts();
+        }
+
+        mc.UnbelievedRequires |= requires;
+
+        if (notExported is null)
+        {
+            return;
+        }
+
+        var reasons = kind switch
+        {
+            "Requires" => mc.NotExported,
+            "Body" => mc.ValueNotExported,
+            "IsValid" or "Invariant" when symbol is INamedTypeSymbol => mc.RulesNotExported,
+            _ => null,
+        };
+        reasons?.Add(notExported);
     }
 
     /// <summary>

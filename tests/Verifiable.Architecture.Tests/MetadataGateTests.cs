@@ -32,10 +32,16 @@ public class MetadataGateTests
 
         var src = Path.Combine(root.FullName, "src");
         var naming = Directory.EnumerateFiles(src, "*.cs", SearchOption.AllDirectories)
-            .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
-            .Where(f => !f.Contains("Verifiable.Contracts", StringComparison.Ordinal))
-            .Where(f => File.ReadAllText(f).Contains("\"Verifiable.Contracts.VerifiableContractMetadataAttribute\"", StringComparison.Ordinal))
+            .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal) &&
+                !f.Contains("Verifiable.Contracts", StringComparison.Ordinal) &&
+                NamesTheAttribute(File.ReadAllText(f)))
             .Select(f => Path.GetRelativePath(src, f).Replace('\\', '/'));
-        Assert.All(naming, f => Assert.Contains(f, MayName));
+        Assert.All(naming, f => Assert.Contains(f, MayName, StringComparer.Ordinal));
     }
+
+    /// <summary>By its name, or by the writers' constant for anything but asking whether the contracts library is referenced.</summary>
+    private static bool NamesTheAttribute(string text) =>
+        text.Contains("\"Verifiable.Contracts.VerifiableContractMetadataAttribute\"", StringComparison.Ordinal) ||
+        text.Replace("GetTypeByMetadataName(TypeRefHelper.ContractMetadataAttributeMetadataName)", "", StringComparison.Ordinal)
+            .Contains("TypeRefHelper.ContractMetadataAttributeMetadataName", StringComparison.Ordinal);
 }
