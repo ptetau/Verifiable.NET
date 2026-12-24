@@ -184,7 +184,8 @@ public class ConstructionRouteTests(ITestOutputHelper output)
                 """;
         }
 
-        var declaration = s.Declaration.Length > 0 ? s.Declaration : kind == Kind.Class ? "public record Amount" : "public readonly record struct Amount";
+        var usual = kind == Kind.Class ? "public record Amount" : "public readonly record struct Amount";
+        var declaration = s.Declaration.Length > 0 ? s.Declaration : usual;
         return $$"""
             {{s.Attributes}}
             [Verifiable]
@@ -366,17 +367,17 @@ public class ConstructionRouteTests(ITestOutputHelper output)
                 {{(route == Route.UncheckedAssembly ? "public static class Library { public static Amount Make() => default(Amount)!; }" : "")}}
                 """;
             var compiled = AnalyzerTestHarness.LibraryCompilation(
-                declared, "Ruled", null,
-                route == Route.UncheckedAssembly ? AnalyzerTestHarness.CreateDefaultGenerators(null) : AnalyzerTestHarness.CreateLibraryGenerators(), null);
+                declared, "Ruled", buildProperties: null,
+                route == Route.UncheckedAssembly ? AnalyzerTestHarness.CreateDefaultGenerators(extraGenerators: null) : AnalyzerTestHarness.CreateLibraryGenerators(), extraReferences: null);
             if (route == Route.UnsetMemberInLibrary)
             {
                 // The library's own build accepts it, with VER008 on.
-                Assert.Equal("", await Analyze((CSharpCompilation)compiled, boundary: true));
+                Assert.Equal("", await Analyze((CSharpCompilation)compiled, boundary: true).ConfigureAwait(false));
             }
 
             using var emitted = new MemoryStream();
             var result = compiled.Emit(emitted);
-            Assert.True(result.Success, string.Join("\n", result.Diagnostics));
+            Assert.True(result.Success, string.Join('\n', result.Diagnostics));
             library = emitted.ToArray();
         }
 
@@ -411,7 +412,7 @@ public class ConstructionRouteTests(ITestOutputHelper output)
         var diagnostics = await compilation.WithAnalyzers(
             [new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer(), new EntryGuardAnalyzer(), new InboundBoundaryAnalyzer(), new LinearObligationAnalyzer()],
             new AnalyzerOptions([], AnalyzerTestHarness.GeneratorOptions(properties))).GetAllDiagnosticsAsync();
-        return string.Join(",", diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)
+        return string.Join(',', diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)
             .Select(d => d.Id).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal));
     }
 
@@ -420,25 +421,25 @@ public class ConstructionRouteTests(ITestOutputHelper output)
     {
         using var image = new MemoryStream();
         var emit = built.Compilation.Emit(image);
-        Assert.True(emit.Success, string.Join("\n", emit.Diagnostics));
+        Assert.True(emit.Success, string.Join('\n', emit.Diagnostics));
         var context = new AssemblyLoadContext("route-" + Guid.NewGuid().ToString("N"), isCollectible: true);
-        context.Resolving += (load, name) => name.Name == "Ruled"
+        context.Resolving += (load, name) => string.Equals(name.Name, "Ruled", StringComparison.Ordinal)
             ? load.LoadFromStream(new MemoryStream(built.Library))
-            : name.Name == typeof(Spec).Assembly.GetName().Name ? typeof(Spec).Assembly : null;
+            : Contracts(name);
         image.Position = 0;
         var assembly = context.LoadFromStream(image);
         try
         {
-            var value = assembly.GetType("Probe", throwOnError: true)!.GetMethod("Make")!.Invoke(null, null);
+            var value = assembly.GetType("Probe", throwOnError: true)!.GetMethod("Make")!.Invoke(obj: null, parameters: null);
             if (value is "rejected")
             {
-                return (new ArgumentException("The gate reported a violation."), false);
+                return (new ArgumentException("The gate reported a violation.", nameof(built)), false);
             }
 
             var broken = IsBroken(value);
             if (broken && handOff && value is not int)
             {
-                var reader = value?.GetType().Name == "Holder" ? ("Reader", "Take") : ("Proved", "Read");
+                var reader = string.Equals(value?.GetType().Name, "Holder", StringComparison.Ordinal) ? ("Reader", "Take") : ("Proved", "Read");
                 assembly.GetType(reader.Item1, throwOnError: true)!.GetMethod(reader.Item2)!.Invoke(null, [value]);
             }
 
@@ -456,6 +457,9 @@ public class ConstructionRouteTests(ITestOutputHelper output)
         }
     }
 
+    private static Assembly? Contracts(AssemblyName name) =>
+        string.Equals(name.Name, typeof(Spec).Assembly.GetName().Name, StringComparison.Ordinal) ? typeof(Spec).Assembly : null;
+
     private static bool IsBroken(object? value)
     {
         if (value is null)
@@ -469,7 +473,7 @@ public class ConstructionRouteTests(ITestOutputHelper output)
         }
 
         var type = value.GetType();
-        if (type.Name == "Holder")
+        if (string.Equals(type.Name, "Holder", StringComparison.Ordinal))
         {
             return IsBroken(type.GetProperty("Item")!.GetValue(value));
         }
@@ -479,7 +483,7 @@ public class ConstructionRouteTests(ITestOutputHelper output)
             return (int)seen.GetValue(value)! <= 0;
         }
 
-        if (type.GetProperty("Extra") is { } extra && type.GetField("_extra", BindingFlags.NonPublic | BindingFlags.Instance) is { } field && (int)field.GetValue(value)! <= 0)
+        if (type.GetField("_extra", BindingFlags.NonPublic | BindingFlags.Instance) is { } field && (int)field.GetValue(value)! <= 0)
         {
             return true;
         }
@@ -494,13 +498,13 @@ public class ConstructionRouteTests(ITestOutputHelper output)
 
     private static async Task<string> Observe(Route route, Kind kind)
     {
-        var plain = await Build(route, kind, runtimeChecks: false);
+        var plain = await Build(route, kind, runtimeChecks: false).ConfigureAwait(false);
         if (plain.Errors.Count > 0)
         {
-            return Refused(string.Join(",", plain.Errors));
+            return Refused(string.Join(',', plain.Errors));
         }
 
-        var refused = await Analyze(plain.Compilation, boundary: false);
+        var refused = await Analyze(plain.Compilation, boundary: false).ConfigureAwait(false);
         if (refused.Length > 0)
         {
             return Refused(refused);
@@ -517,13 +521,13 @@ public class ConstructionRouteTests(ITestOutputHelper output)
         }
 
         Assert.True(broken, $"{route}/{kind}: the program made a value that keeps the rule, so it does not try the route.");
-        var optIn = await Analyze(plain.Compilation, boundary: true);
+        var optIn = await Analyze(plain.Compilation, boundary: true).ConfigureAwait(false);
         if (optIn.Length > 0)
         {
             return Refused(optIn);
         }
 
-        var withChecks = await Build(route, kind, runtimeChecks: true);
+        var withChecks = await Build(route, kind, runtimeChecks: true).ConfigureAwait(false);
         var (stopped, _) = Run(withChecks, handOff: true, proofReads);
         return stopped switch
         {
@@ -548,10 +552,10 @@ public class ConstructionRouteTests(ITestOutputHelper output)
         foreach (var (kind, route) in MakingOperations.Where(entry => entry.Key != OperationKind.DynamicObjectCreation))
         {
             var compilation = (await Build(route, Kind.Struct, runtimeChecks: false)).Compilation;
-            var tree = compilation.SyntaxTrees.Single(t => t.FilePath == "Route.cs");
+            var tree = compilation.SyntaxTrees.Single(t => string.Equals(t.FilePath, "Route.cs", StringComparison.Ordinal));
             var model = compilation.GetSemanticModel(tree);
             Assert.True(
-                tree.GetRoot().DescendantNodes().Any(node => model.GetOperation(node)?.Kind == kind),
+                (await tree.GetRootAsync()).DescendantNodes().Any(node => model.GetOperation(node)?.Kind == kind),
                 $"The program of {route} has no {kind} operation.");
         }
     }
@@ -559,7 +563,7 @@ public class ConstructionRouteTests(ITestOutputHelper output)
     [Fact]
     public void TheOpenCellsOfTheTableAreTheListedOnes()
     {
-        var inTable = from route in Table.Keys from kind in Enum.GetValues<Kind>() where Expected(route, kind) == Open select (route, kind);
+        var inTable = from route in Table.Keys from kind in Enum.GetValues<Kind>() where string.Equals(Expected(route, kind), Open, StringComparison.Ordinal) select (route, kind);
         Assert.Equal(OpenCells.Keys.Order(), inTable.Order());
     }
 
@@ -577,7 +581,7 @@ public class ConstructionRouteTests(ITestOutputHelper output)
             .Where(cells => cells.Length > 3 && cells[1].StartsWith('`') && Enum.TryParse<Route>(cells[1].Trim('`'), out _))
             .Select(cells => (cells[1].Trim('`'), cells[2]));
         var limits = Table.Keys
-            .Select(route => (route.ToString(), string.Join(", ", Enum.GetValues<Kind>().Where(kind => Expected(route, kind) == Limit))))
+            .Select(route => (route.ToString(), string.Join(", ", Enum.GetValues<Kind>().Where(kind => string.Equals(Expected(route, kind), Limit, StringComparison.Ordinal)))))
             .Where(row => row.Item2.Length > 0);
         Assert.Equal(limits.Order(), rows.Order());
     }
@@ -602,7 +606,7 @@ public class ConstructionRouteTests(ITestOutputHelper output)
     {
         Assert.True(Table.ContainsKey(route), $"{route} has no row in the table.");
         var expected = Expected(route, kind);
-        if (expected == Limit)
+        if (string.Equals(expected, Limit, StringComparison.Ordinal))
         {
             return;
         }
@@ -610,8 +614,8 @@ public class ConstructionRouteTests(ITestOutputHelper output)
         var observed = await Observe(route, kind);
         output.WriteLine($"CELL|{route}|{kind}|{observed}");
         Assert.True(
-            expected == observed,
-            expected == Open
+            string.Equals(expected, observed, StringComparison.Ordinal),
+            string.Equals(expected, Open, StringComparison.Ordinal)
                 ? $"{route}/{kind} no longer reproduces: it is now '{observed}'. Move it in Table and remove it from OpenCells."
                 : $"{route}/{kind}: the table says '{expected}', observed '{observed}'.");
     }
