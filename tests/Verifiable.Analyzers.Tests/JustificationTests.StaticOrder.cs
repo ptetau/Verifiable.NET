@@ -10,7 +10,10 @@ using Xunit;
 
 namespace Verifiable.Analyzers.Tests;
 
-/// <summary>#366: a static read before it is set is never believed to hold a valid value.</summary>
+/// <summary>
+/// #366: a static read before it is set is never believed to hold a valid value. Rows marked "also refused without this
+/// rule" were refused before it, by another rule; they hold this rule's own message.
+/// </summary>
 public partial class JustificationTests
 {
     private const string Ruled = "public sealed record Square(int Size); ";
@@ -25,6 +28,7 @@ public partial class JustificationTests
     [InlineData("static readonly Square A = Get(); static readonly Square B = new(1); static Square Get() => B; " + Shell + "A.Size;")]
     [InlineData("static readonly Square A = Got; static readonly Square B = new(1); static Square Got => B; " + Shell + "A.Size;")]
     [InlineData("static readonly Square A = new Square(B.Size); static readonly Square B = new(1); " + Shell + "A.Size;")]
+    // Also refused without this rule (a delegate).
     [InlineData("static readonly Square A = ((Func<Square>)(() => B))(); static readonly Square B = new(1); " + Shell + "A.Size;")]
     [InlineData("static readonly Square A = Nested.C; static readonly Square B = new(1); static class Nested { public static readonly Square C = B; } " + Shell + "A.Size;")]
     public async Task AStaticReadBeforeItIsSet_IsRefused_AndItsProgramThrows(string members) =>
@@ -54,6 +58,7 @@ public partial class JustificationTests
     /// <summary>Running any member of a type, written or not, can run its static constructor, which reads back.</summary>
     [Theory]
     [InlineData("public readonly struct T { public static readonly Square Seen = P.B; static T() { } public Square Get() => Seen; } ", "default(T).Get();")]
+    // The next one, and the base constructor, are also refused without this rule.
     [InlineData("public readonly struct T { public static readonly Square Seen = P.B; static T() { } public override string ToString() => Seen.Size.ToString(); } ", "{ _ = \"\" + default(T); return T.Seen; }")]
     [InlineData("public readonly record struct T { public static readonly Square Seen = P.B; static T() { } public Square Get() => Seen; } ", "default(T).Get();")]
     [InlineData("public class Base { public readonly Square S; protected Base(int x = 0) { S = P.B; } } public sealed class D : Base { } ", "new D().S;")]
@@ -62,7 +67,7 @@ public partial class JustificationTests
 
     private const string Reads = "public override int GetHashCode() => P.B.Size; public override string ToString() => P.B.Size.ToString(); public bool Equals(K other) => P.B.Size > 0; } ";
 
-    /// <summary>What a compiler-written member of a record calls, two records deep, direct or called back by a library.</summary>
+    /// <summary>What a compiler-written member of a record calls, two records deep, direct or called back by a library. Also refused without this rule.</summary>
     [Theory]
     [InlineData("class", "new H(new J(new K())).ToString()!.Length")]
     [InlineData("class", "new H(new J(new K())).GetHashCode()")]
@@ -82,7 +87,7 @@ public partial class JustificationTests
         await AssertRefusedAndThrows(Program(Ruled + types + Class("static readonly int A = " + value + "; public static readonly Square B = new(1); " + Shell + "A;")));
     }
 
-    /// <summary>A struct with no member of its own is compared by reflection over its fields, which is not followed.</summary>
+    /// <summary>A struct with no member of its own is compared by reflection over its fields, which is not followed. Also refused without this rule.</summary>
     [Theory]
     [InlineData("new H(new W(new K())).GetHashCode()")]
     [InlineData("ImmutableHashSet.Create(new H(new W(new K()))).Count")]
@@ -97,6 +102,7 @@ public partial class JustificationTests
             Class("public static Square Make() => new(1); static int Use() => Q.A.Size; " + Shell + "Use();")),
             d => Is(d, "VER006", "Reading `Q.A` first runs"));
 
+    /// <summary>Also refused without this rule.</summary>
     [Fact]
     public async Task ADeconstructThatReadsBack_IsRefused_AndItsProgramThrows() =>
         await AssertRefusedAndThrows(Program(Ruled + "public sealed record H(int N, int M) { public int N => P.B.Size; } " +
