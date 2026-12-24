@@ -55,7 +55,7 @@ public sealed partial class UserCodeFunnelTests
     /// <summary>A number cast to <c>Omits</c> would leave a part out with no name for this table to see.</summary>
     [Fact]
     public void No_part_is_omitted_by_number() =>
-        Assert.DoesNotContain(Sources(), s => Regex.IsMatch(s.Code, @"\(\s*Omits\s*\)", RegexOptions.ExplicitCapture, TimeSpan.FromSeconds(1)));
+        Assert.DoesNotContain(Sources(), s => OmitsCast.IsMatch(s.Code));
 
     [Fact]
     public void Call_checks_outside_the_funnel_are_the_listed_ones()
@@ -92,6 +92,9 @@ public sealed partial class UserCodeFunnelTests
         Directory.EnumerateFiles(Path.Combine(CodeScanner.SourceRoot(), "Verifiable.Analyzers"), "*.cs", SearchOption.AllDirectories)
             .Select(path => (File: Path.GetFileName(path), Code: CodeScanner.CodeOnly(File.ReadAllText(path))))
             .Where(s => LowererPart.IsMatch(s.Code));
+
+    [GeneratedRegex(@"\(\s*Omits\s*\)", RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex OmitsCast { get; }
 
     [GeneratedRegex(@"\bpartial\s+class\s+CfgSsaLowerer\b", RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex LowererPart { get; }

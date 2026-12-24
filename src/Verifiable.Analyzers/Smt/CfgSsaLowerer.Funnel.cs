@@ -37,7 +37,7 @@ internal sealed partial class CfgSsaLowerer
     }
 
     /// <summary>The user code that entered the funnel.</summary>
-    private readonly HashSet<IMethodSymbol> _entered = new(SymbolEqualityComparer.Default);
+    private readonly HashSet<IMethodSymbol> _entered = new([], SymbolEqualityComparer.Default);
 
     /// <summary>Where user code runs. A site that omits <see cref="Omits.CallBlock"/> gives no operands.</summary>
     private readonly record struct UserCodeSite(Omits Omits, SmtTypedTerm? Receiver = null, IReadOnlyList<SmtTypedTerm>? Args = null,
@@ -62,7 +62,7 @@ internal sealed partial class CfgSsaLowerer
         if (!site.Omits.HasFlag(Omits.CallBlock)) return EnterCall(target!, site, runs);
         if (target is not null && !site.Omits.HasFlag(Omits.Recursion))
         {
-            CheckRecursiveCall(target, null, System.Array.Empty<SmtTypedTerm>(), site.Gamma, site.Location!);
+            CheckRecursiveCall(target, receiver: null, System.Array.Empty<SmtTypedTerm>(), site.Gamma, site.Location!);
         }
 
         return null;
@@ -140,7 +140,7 @@ internal sealed partial class CfgSsaLowerer
         method.ContainingType is { } type && !CheckedCodeRules.IsTrivialCompilerWritten(method) &&
         !NeedsNoCheck(_compilation, method.OriginalDefinition, type) &&
         // The .NET regex generator writes it, and the prover models the pattern instead of calling it.
-        !VerifiableSymbolHelpers.TryGetGeneratedRegexAttribute((ISymbol?)method.AssociatedSymbol ?? method, out _, out _);
+        !VerifiableSymbolHelpers.TryGetGeneratedRegexAttribute(method.AssociatedSymbol ?? method, out _, out _);
 
     /// <summary>Whether <paramref name="listed"/>, or an override or implementation of it, entered the funnel.</summary>
     private bool HasEntered(IMethodSymbol listed)
