@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Xunit;
 using Counts = System.Collections.Generic.Dictionary<(string File, string Predicate), int>;
 
@@ -41,6 +42,7 @@ public sealed class TrustClassifierTests
         "Verifiable.Analyzers/TrustClass.cs",
         "Verifiable.Analyzers/TrustClassifier.cs",
         "Verifiable.Analyzers/TrustContext.cs",
+        "Verifiable.Analyzers/DotNetIdentity.cs",
     ];
 
     /// <summary>
@@ -53,15 +55,17 @@ public sealed class TrustClassifierTests
     /// </summary>
     private static readonly (string File, string Predicate, int Count)[] Remaining =
     [
-        ("Verifiable.Analyzers/Bcl/BclManifest.cs", "IsFramework", 2),
         ("Verifiable.Analyzers/Bcl/BclTrust.cs", "BclTrust.IsListed", 1),
         ("Verifiable.Analyzers/Bcl/BclTrust.cs", "BclTrust.IsTrusted", 1),
-        ("Verifiable.Analyzers/Bcl/BclTrust.cs", "IsFramework", 2),
         ("Verifiable.Analyzers/Bcl/BclTrust.cs", "IsFrameworkMember", 1),
-        ("Verifiable.Analyzers/Bcl/BclTrust.cs", "IsFrameworkType", 2),
+        ("Verifiable.Analyzers/Bcl/BclTrust.cs", "IsFrameworkType", 1),
         ("Verifiable.Analyzers/CageEntryContract.cs", "IsFrameworkType", 3),
         ("Verifiable.Analyzers/CageEntryContract.cs", "IsGeneratedConstrainedMember", 1),
         ("Verifiable.Analyzers/CageEntryContract.cs", "IsProved", 3),
+        ("Verifiable.Analyzers/CallTrustContext.cs", "BclTrust.IsTrusted", 1),
+        ("Verifiable.Analyzers/CallTrustContext.cs", "IsFrameworkMember", 1),
+        ("Verifiable.Analyzers/CallTrustContext.cs", "IsGeneratedConstrainedMember", 1),
+        ("Verifiable.Analyzers/CallTrustContext.cs", "IsUnprovedTemplateMember", 1),
         ("Verifiable.Analyzers/CertainValues.cs", "IsFrameworkMember", 2),
         ("Verifiable.Analyzers/CertainValues.cs", "IsGeneratedConstrainedMember", 1),
         ("Verifiable.Analyzers/CheckedCodeRules.cs", "IsFramework", 4),
@@ -103,33 +107,22 @@ public sealed class TrustClassifierTests
         ("Verifiable.Analyzers/Smt/CfgSsaLowerer.cs", "IsFrameworkType", 1),
         ("Verifiable.Analyzers/Smt/CfgSsaLowerer.cs", "IsProved", 3),
         ("Verifiable.Analyzers/Smt/CfgSsaLowerer.cs", "IsTrustedPropertyGetter", 1),
-        ("Verifiable.Analyzers/Smt/InvariantViewCheck.cs", "IsFrameworkType", 1),
-        ("Verifiable.Analyzers/Smt/InvariantViewCheck.cs", "IsProved", 1),
-        ("Verifiable.Analyzers/Smt/OneAnswerCheck.cs", "IsProved", 1),
-        ("Verifiable.Analyzers/Smt/SmtFloat.cs", "IsFramework", 1),
-        ("Verifiable.Analyzers/Smt/StructuralModel.cs", "IsFramework", 1),
-        ("Verifiable.Analyzers/Smt/StructuralModel.cs", "IsFrameworkType", 9),
+        ("Verifiable.Analyzers/Smt/StructuralModel.cs", "IsFrameworkType", 5),
         ("Verifiable.Analyzers/Smt/StructuralModel.cs", "IsGeneratedConstrainedMember", 2),
-        ("Verifiable.Analyzers/Smt/StructuralModel.cs", "IsTrustedPureMethod", 2),
-        ("Verifiable.Analyzers/Smt/TypeRuleChecks.cs", "IsProved", 2),
-        ("Verifiable.Analyzers/Smt/VerifiableNullabilitySuppressor.cs", "IsProved", 1),
-        ("Verifiable.Analyzers/Smt/VerifiableSmtAnalyzer.MethodProver.cs", "IsProved", 2),
+        ("Verifiable.Analyzers/Smt/VerifiableSmtAnalyzer.MethodProver.cs", "IsProved", 1),
         ("Verifiable.Analyzers/SpecQualityAnalyzer.cs", "IsProved", 1),
         ("Verifiable.Analyzers/StaticInitialization.cs", "BclTrust.IsListed", 1),
         ("Verifiable.Analyzers/StaticInitialization.cs", "IsFrameworkMember", 5),
-        ("Verifiable.Analyzers/StaticInitialization.cs", "IsTrustedInvocation", 1),
         ("Verifiable.Analyzers/StaticInitialization.cs", "IsTrustedPropertyGetter", 1),
         ("Verifiable.Analyzers/StringIntrinsics.cs", "BclTrust.IsListed", 1),
         ("Verifiable.Analyzers/StringIntrinsics.cs", "BclTrust.IsTrusted", 1),
         ("Verifiable.Analyzers/StringIntrinsics.cs", "IsFrameworkMember", 2),
         ("Verifiable.Analyzers/StringIntrinsics.cs", "IsTrustedStringMethod", 1),
         ("Verifiable.Analyzers/VerifiableGatekeeperAnalyzer.cs", "BclTrust.IsTrusted", 1),
-        ("Verifiable.Analyzers/VerifiableGatekeeperAnalyzer.cs", "IsFrameworkMember", 3),
+        ("Verifiable.Analyzers/VerifiableGatekeeperAnalyzer.cs", "IsFrameworkMember", 2),
         ("Verifiable.Analyzers/VerifiableGatekeeperAnalyzer.cs", "IsFrameworkType", 1),
         ("Verifiable.Analyzers/VerifiableGatekeeperAnalyzer.cs", "IsReliedOnHiddenCall", 2),
-        ("Verifiable.Analyzers/VerifiableGatekeeperAnalyzer.cs", "IsTrustedInvocation", 2),
         ("Verifiable.Analyzers/VerifiableGatekeeperAnalyzer.cs", "IsTrustedPropertyGetter", 1),
-        ("Verifiable.Analyzers/VerifiableGatekeeperAnalyzer.cs", "IsTrustedPureMethod", 5),
         ("Verifiable.Analyzers/VerifiableSymbolHelpers.cs", "BclTrust.IsTrusted", 1),
         ("Verifiable.Analyzers/VerifiableSymbolHelpers.cs", "IsFrameworkMember", 2),
         ("Verifiable.Analyzers/VerifiableSymbolHelpers.cs", "IsFrameworkType", 4),
@@ -155,6 +148,38 @@ public sealed class TrustClassifierTests
         ("Verifiable.Query/ContextPack.cs", "IsProved", 1),
         ("Verifiable.Query/QueryEngine.cs", "IsProved", 1),
     ];
+
+    /// <summary>
+    /// Every caller of <c>DotNetIdentity</c> ("is this .NET's own?"), with the number of calls and why each only chooses a
+    /// model. A caller that uses the answer to decide what is relied on does not belong here: it keeps its old predicate in
+    /// <see cref="Remaining"/> until it asks the classifier.
+    /// </summary>
+    private static readonly (string File, int Count, string Reason)[] IdentityCallers =
+    [
+        ("Verifiable.Analyzers/Bcl/BclManifest.cs", 2, "the manifest is keyed for .NET's members only; the manifest then decides"),
+        ("Verifiable.Analyzers/Bcl/BclTrust.cs", 3, "the name the manifest is looked up by, and the two forwarders that callers still in Remaining use"),
+        ("Verifiable.Analyzers/Smt/InvariantViewCheck.cs", 1, "walks a .NET type's type arguments, not its fields, when looking for a view to warn about"),
+        ("Verifiable.Analyzers/Smt/SmtFloat.cs", 1, "System.Half is that type only when .NET declares it"),
+        ("Verifiable.Analyzers/Smt/StructuralModel.cs", 5, "whether the user wrote an Equals or operator; the stricter constructor list for a .NET type; a forwarder for callers in Remaining"),
+        ("Verifiable.Analyzers/VerifiableGatekeeperAnalyzer.cs", 1, "a .NET field goes to the manifest; other fields are judged elsewhere"),
+    ];
+
+    [Fact]
+    public void DotNetIdentity_is_asked_only_by_the_listed_callers()
+    {
+        var root = CodeScanner.SourceRoot();
+        var actual = Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories)
+            .Select(path => (Path: path, File: Path.GetRelativePath(root, path).Replace('\\', '/')))
+            .Where(f => IsCounted(f.File))
+            .Select(f => (f.File, Count: Regex.Count(CodeScanner.CodeOnly(File.ReadAllText(f.Path)), @"\bDotNetIdentity\b")))
+            .Where(f => f.Count > 0)
+            .OrderBy(f => f.File, StringComparer.Ordinal);
+        Assert.Equal(IdentityCallers.Select(c => (c.File, c.Count)), actual);
+    }
+
+    private static bool IsCounted(string file) =>
+        !("/" + file).Contains("/obj/", StringComparison.Ordinal) && !("/" + file).Contains("/bin/", StringComparison.Ordinal) &&
+        !ClassifierFiles.Contains(file, StringComparer.Ordinal);
 
     [Fact]
     public void The_old_trust_predicates_occur_only_in_the_classifier_or_in_the_remaining_table()

@@ -6,6 +6,7 @@ using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Verifiable.Core;
+using Verifiable.Shared;
 
 namespace Verifiable.Analyzers.Smt;
 
@@ -113,7 +114,7 @@ internal sealed class TypeRuleChecks
             // Only a [Verifiable] field type counts, as in CoversMethod: a report at any other type is in a file the
             // suppression audit (VER107) does not watch, so it could be switched off unseen (#146).
             if (FieldTypes(type).Any(f => f is INamedTypeSymbol nf && !SymbolEqualityComparer.Default.Equals(nf, type) &&
-                                          VerifiableSymbolHelpers.IsProved(nf) &&
+                                          IsVerifiableType(nf) &&
                                           Outcome(nf, ctx.CancellationToken) is { CacheMiss: false, Status: SmtStatus.Unsat }))
             {
                 return;
@@ -144,6 +145,19 @@ internal sealed class TypeRuleChecks
         }
     }
 
+    /// <summary>
+    /// Whether <paramref name="type"/> is <c>[Verifiable]</c>, of any assembly: no record is read, so another assembly's is
+    /// <see cref="TrustClass.Unrecorded"/>. It decides where a contradiction is reported, not what is relied on.
+    /// </summary>
+    private bool IsVerifiableType(INamedTypeSymbol type) =>
+        TrustContext.ForBuild(_compilation.Assembly, isRecorded: static (_, _) => false).Classify(type) switch
+        {
+            TrustClass.ProvedHere or TrustClass.Unrecorded => true,
+            TrustClass.CompilerWritten or TrustClass.ProvedElsewhere or TrustClass.Axiom or TrustClass.ModelledFramework => false,
+            TrustClass.UnlistedDotNet or TrustClass.NoBody or TrustClass.Unproved => false,
+            var other => throw new InvalidOperationException($"Unhandled {nameof(TrustClass)} '{other}'."),
+        };
+
     private bool Covers(ITypeSymbol type, int depth, HashSet<ITypeSymbol> visited, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -154,7 +168,7 @@ internal sealed class TypeRuleChecks
         }
 
         if (depth > MaxFieldDepth || type is not INamedTypeSymbol named || !visited.Add(named)) return false;
-        if (VerifiableSymbolHelpers.IsProved(named) &&
+        if (IsVerifiableType(named) &&
             Outcome(named, cancellationToken) is { CacheMiss: false, Status: SmtStatus.Unsat })
         {
             return true;

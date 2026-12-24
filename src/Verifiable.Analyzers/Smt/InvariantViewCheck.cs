@@ -9,6 +9,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
+using Verifiable.Shared;
 
 namespace Verifiable.Analyzers.Smt;
 
@@ -32,10 +33,20 @@ internal static class InvariantViewCheck
     private static readonly ImmutableHashSet<string> ViewNames = ImmutableHashSet.Create(
         StringComparer.Ordinal, "System.ReadOnlyMemory<T>", "System.Memory<T>", "System.ReadOnlySpan<T>", "System.Span<T>", "System.ArraySegment<T>");
 
+    /// <summary>Whether this build checks <paramref name="symbol"/>, declared in its own source: it asks no other assembly's record.</summary>
+    internal static bool ProvedByThisBuild(ISymbol symbol, IAssemblySymbol assembly) =>
+        TrustContext.ForBuild(assembly, isRecorded: static (_, _) => false).Classify(symbol) switch
+        {
+            TrustClass.ProvedHere or TrustClass.NoBody => true,
+            TrustClass.CompilerWritten or TrustClass.ProvedElsewhere or TrustClass.Axiom or TrustClass.ModelledFramework => false,
+            TrustClass.UnlistedDotNet or TrustClass.Unrecorded or TrustClass.Unproved => false,
+            var other => throw new InvalidOperationException($"Unhandled {nameof(TrustClass)} '{other}'."),
+        };
+
     /// <summary>Reports each <c>[Invariant]</c> member <paramref name="ctx"/>'s type declares that reads the items of a view of memory.</summary>
     public static void Report(SymbolAnalysisContext ctx)
     {
-        if (ctx.Symbol is not INamedTypeSymbol type || !VerifiableSymbolHelpers.IsProved(type))
+        if (ctx.Symbol is not INamedTypeSymbol type || !ProvedByThisBuild(type, ctx.Compilation.Assembly))
         {
             return;
         }
@@ -261,7 +272,7 @@ internal static class InvariantViewCheck
             }
 
             // A framework type's own storage (an ImmutableArray's array) is its business: only what it is given counts.
-            if (Bcl.BclTrust.IsFrameworkType(cur))
+            if (DotNetIdentity.Declares(cur))
             {
                 return false;
             }
