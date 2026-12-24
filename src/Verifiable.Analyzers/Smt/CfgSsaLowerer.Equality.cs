@@ -629,6 +629,8 @@ internal sealed partial class CfgSsaLowerer
             args.Add(value);
         }
 
+        // Constructor expansion does not enter the funnel (#330): the arguments and Spec.Requires are checked here and at
+        // CheckConstructorCall; no recursion edge. The construction site entered it with Omits.CallBlock.
         var specs = ExtractMethodSpecs(_compilation, ctor, default);
         _errors.AddRange(specs.Errors);
         foreach (var req in specs.Requires)
