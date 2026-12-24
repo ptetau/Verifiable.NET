@@ -183,7 +183,7 @@ internal static class ExecutedCalls
 
     private static bool IsChecked(IOperation op) => CompilationOf(op) is { } compilation && IsCheckedContext(op.Syntax, compilation);
 
-    /// <summary>Whether code at <paramref name="syntax"/> is in a checked context: the nearest <c>checked</c> or <c>unchecked</c> around it, else the build's option.</summary>
+    /// <summary>Whether code at <paramref name="syntax"/> is in a checked context: the nearest <see langword="checked"/> or <see langword="unchecked"/> around it, else the build's option.</summary>
     public static bool IsCheckedContext(SyntaxNode syntax, Compilation compilation)
     {
         for (var node = syntax; node is not null; node = node.Parent)
@@ -210,7 +210,7 @@ internal static class ExecutedCalls
     /// (#349): a conversion of a tuple, or of a <c>Nullable</c> of one, converts each element on its own, and C# shows no
     /// operation for an element's conversion, nor for those of a tuple inside it. Each element is converted as C# classifies it,
     /// so an element with a user-defined conversion runs that operator, or in a <see langword="checked"/> context its
-    /// <see langword="checked"/> form. <paramref name="isChecked"/> says which; null lists both.
+    /// <see langword="checked"/> form. <paramref name="isChecked"/> says which; <see langword="null"/> lists both.
     /// </summary>
     public static IEnumerable<IMethodSymbol> ElementConversions(Compilation? compilation, ITypeSymbol? from, ITypeSymbol? to, bool? isChecked = null)
     {
@@ -237,7 +237,7 @@ internal static class ExecutedCalls
 
     /// <summary>
     /// The user-defined conversions <paramref name="conversion"/> from <paramref name="from"/> to <paramref name="to"/> runs: its
-    /// own operator, or in a checked context its <see langword="checked"/> form (<paramref name="isChecked"/>; null lists both), or those of the elements of a tuple.
+    /// own operator, or in a checked context its <see langword="checked"/> form (<paramref name="isChecked"/>; <see langword="null"/> lists both), or those of the elements of a tuple.
     /// </summary>
     public static IEnumerable<IMethodSymbol> ConversionMethods(Compilation compilation, Conversion conversion, ITypeSymbol? from, ITypeSymbol? to, bool? isChecked)
     {

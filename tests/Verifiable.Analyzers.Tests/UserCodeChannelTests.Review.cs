@@ -7,6 +7,8 @@ namespace Verifiable.Analyzers.Tests;
 /// <summary>#330, review of #437: code that never runs, the operator that does, and the recursion edges.</summary>
 public partial class UserCodeChannelTests
 {
+    private static string Digits(int number) => number.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
     private const string Money = "public sealed record Money(int Cents) { public int Dollars => Cents / 100; public Money Self => this; ";
 
     /// <summary>An operand the program never evaluates runs nothing: nameof; sizeof and default, which can name no member.</summary>
@@ -41,7 +43,7 @@ public partial class UserCodeChannelTests
     [InlineData("var p = (1, 2); var u = checked(unchecked(((W, int))p)); var r = u.Item1.V;", 1)]
     public async Task AnElementConversion_RunsTheOperatorOfItsContext(string body, int ran)
     {
-        var source = Program(Both + "public static class Q { public static int F() { Spec.Ensures<int>(r => r == " + ran + ", \"ran\"); " + body + " return r; } }", "_ = Q.F();");
+        var source = Program(Both + "public static class Q { public static int F() { Spec.Ensures<int>(r => r == " + Digits(ran) + ", \"ran\"); " + body + " return r; } }", "_ = Q.F();");
         var errors = await Errors(source);
         Assert.True(errors.Count == 0, Show(errors));
         object? result = null;
@@ -55,8 +57,8 @@ public partial class UserCodeChannelTests
     public async Task AForeachItemConversion_RunsTheOperatorOfItsContext(string loop, int ran)
     {
         var close = loop.Contains('{', System.StringComparison.Ordinal) ? "}" : "";
-        var body = "var r = 0; " + loop + " (W w in System.Collections.Immutable.ImmutableArray.Create(5)) { Spec.LoopInvariant(r == 0 || r == " + ran + ", \"ran\"); r = w.V; } " + close;
-        var errors = await Errors(Program(Both + "public static class Q { public static int F() { Spec.Ensures<int>(r => r == 0 || r == " + ran + ", \"ran\"); " + body + " return r; } }", "_ = Q.F();"));
+        var body = "var r = 0; " + loop + " (W w in System.Collections.Immutable.ImmutableArray.Create(5)) { Spec.LoopInvariant(r == 0 || r == " + Digits(ran) + ", \"ran\"); r = w.V; } " + close;
+        var errors = await Errors(Program(Both + "public static class Q { public static int F() { Spec.Ensures<int>(r => r == 0 || r == " + Digits(ran) + ", \"ran\"); " + body + " return r; } }", "_ = Q.F();"));
         Assert.True(errors.Count == 0, Show(errors));
     }
 

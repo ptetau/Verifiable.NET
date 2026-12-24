@@ -16,7 +16,7 @@ namespace Verifiable.Analyzers.Tests;
 /// Every "Wrong" program here throws or returns what its contract denies at run time (the witnesses are in
 /// <c>Soundness/Corpus/calls/unchecked-*.cs</c> and in the issue).
 /// </summary>
-public partial class UncheckedCalleeTests
+public class UncheckedCalleeTests
 {
     private const string Library = """
         using Verifiable.Contracts;
