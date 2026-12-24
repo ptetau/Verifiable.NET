@@ -62,7 +62,7 @@ public class CheckedBuildGateTests
         var box = assembly.GetType("L.Box")!;
         var lib = assembly.GetType("L.Lib")!;
         Assert.Equal(0, box.GetField("V")!.GetValue(Activator.CreateInstance(box)));
-        Assert.Equal(false, lib.GetMethod("Pos")!.Invoke(null, [1]));
+        Assert.False(Assert.IsType<bool>(lib.GetMethod("Pos")!.Invoke(null, [1])));
         Assert.Equal(-1, lib.GetMethod("Get")!.Invoke(null, []));
     }
 
