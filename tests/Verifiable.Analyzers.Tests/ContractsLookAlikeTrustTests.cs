@@ -81,7 +81,15 @@ public class ContractsLookAlikeTrustTests
     [Theory]
     [InlineData("VerifiableCandidate")]
     [InlineData("Effects")]
+    [InlineData("Unverifiable")]
     public async Task LookAlikeScopeAttribute_DoesNotHideAnUnsetStatic(string attribute) =>
         await AssertError("#nullable enable\nusing Verifiable.Contracts;\n[assembly: Verifiable]\n" + Fake(attribute) +
             "public record Sq(int Size); [" + attribute + "] public static class Holder { static Sq Name { get; } public static int Use() => Name.Size; }", "VER101", "Name");
+
+    [Fact]
+    public async Task LookAlikeUnverifiable_DoesNotHideAFinalizer() =>
+        await AssertError(Usings + Fake("Unverifiable") + """
+            public record B { ~B() => throw new InvalidOperationException(); }
+            [Verifiable, Verifiable.Contracts.Unverifiable] public sealed record C : B;
+            """ + Proved, "VER006", "B.~B");
 }
