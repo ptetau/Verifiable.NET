@@ -65,6 +65,8 @@ internal static class StaticOrder
         private readonly HashSet<ISymbol> _initialized = [with(SymbolEqualityComparer.Default)];
         private readonly HashSet<INamedTypeSymbol> _types = [with(SymbolEqualityComparer.Default)];
         private bool _calledBack;
+        private readonly HashSet<IMethodSymbol> _written = [with(SymbolEqualityComparer.Default)];
+        private IMethodSymbol? _unlisted;
         private ImmutableHashSet<ISymbol> _pending = ImmutableHashSet<ISymbol>.Empty;
 
         internal void Forget()
@@ -73,6 +75,8 @@ internal static class StaticOrder
             _initialized.Clear();
             _types.Clear();
             _calledBack = false;
+            _written.Clear();
+            _unlisted = null;
         }
 
         /// <summary>The statements of the static constructor run in order: each assignment of a static sets it for the rest.</summary>
@@ -134,11 +138,7 @@ internal static class StaticOrder
             }
 
             _pending = pending;
-            // A delegate that is only stored runs nothing here, and proved code cannot keep one to run later (VER006).
-            if (!IsStoredDelegate(code))
-            {
-                _queue.Enqueue(code);
-            }
+            _queue.Enqueue(code);
 
             while (_queue.Count > 0)
             {
@@ -148,36 +148,21 @@ internal static class StaticOrder
                     continue;
                 }
 
-                foreach (var op in operation.DescendantsAndSelf().Where(o => !IsInNameOf(o)))
+                foreach (var op in operation.DescendantsAndSelf().Where(o => !ExecutedCalls.IsNamedOnly(o)))
                 {
                     if (Visit(op) is { } found)
                     {
                         return found;
                     }
+
+                    if (_unlisted is { } member)
+                    {
+                        return new Found($"{member.ContainingType.Name}.{member.Name}", op, Unfollowed: true);
+                    }
                 }
             }
 
             return null;
-        }
-
-        private bool IsStoredDelegate(SyntaxNode code) =>
-            code is EqualsValueClauseSyntax &&
-            compilation.GetSemanticModel(code.SyntaxTree).GetOperation(code, cancellationToken) is ISymbolInitializerOperation
-            {
-                Value: IDelegateCreationOperation { Target: IAnonymousFunctionOperation or IMethodReferenceOperation { Instance: null } },
-            };
-
-        private static bool IsInNameOf(IOperation op)
-        {
-            for (var current = op.Parent; current is not null; current = current.Parent)
-            {
-                if (current is INameOfOperation)
-                {
-                    return true;
-                }
-            }
-
-            return false;
         }
 
         /// <summary>
@@ -229,16 +214,10 @@ internal static class StaticOrder
                 return new Found($"{member.ContainingType.Name}.{member.Name}", reference, Unfollowed: false);
             }
 
-            // Not calls of the shared list: a method a delegate is made of may run, and an event assignment runs an accessor.
-            switch (reference)
+            // Not a call of the shared list: a method a delegate is made of may run.
+            if (reference is IMethodReferenceOperation { Method: var method })
             {
-                case IMethodReferenceOperation { Method: var method }:
-                    Queue(method);
-                    break;
-                case IEventReferenceOperation { Event: var changed }:
-                    Queue(changed.AddMethod);
-                    Queue(changed.RemoveMethod);
-                    break;
+                Queue(method);
             }
 
             return null;
@@ -255,7 +234,7 @@ internal static class StaticOrder
                 return new Found(call.Shown, call.Site, Unfollowed: true);
             }
 
-            Start(call.Kind, method);
+            Start(method);
             foreach (var argument in method.TypeArguments.Concat(method.ContainingType.TypeArguments))
             {
                 Note(argument);
@@ -284,8 +263,8 @@ internal static class StaticOrder
             return !call.KnownExactly && CanBeReplaced(method) && !IsExactly(receiver?.Type);
         }
 
-        /// <summary>What a call runs besides its body: the type's initialization, and for a construction or a clone, the rest of it.</summary>
-        private void Start(ExecutedCallKind kind, IMethodSymbol method)
+        /// <summary>What a call runs besides its body: the type's initialization, and for a construction, the rest of it.</summary>
+        private void Start(IMethodSymbol method)
         {
             Initialize(method.ContainingType);
             if (method.MethodKind == MethodKind.Constructor)
@@ -293,25 +272,16 @@ internal static class StaticOrder
                 Construct(method.ContainingType.OriginalDefinition);
             }
 
-            if (kind == ExecutedCallKind.Clone)
-            {
-                foreach (var copy in method.ContainingType.InstanceConstructors.Where(StorageAnalysis.IsCopyConstructor))
-                {
-                    Queue(copy);
-                }
-            }
         }
 
         private static bool CanBeReplaced(IMethodSymbol method) =>
-            !method.DeclaringSyntaxReferences.IsDefaultOrEmpty && (method.IsAbstract || method.IsVirtual || method.IsOverride);
+            !method.ContainingType.DeclaringSyntaxReferences.IsDefaultOrEmpty && (method.IsAbstract || method.IsVirtual || method.IsOverride);
 
         private static bool IsExactly(ITypeSymbol? receiver) =>
             receiver is { IsSealed: true } or { IsValueType: true, TypeKind: not TypeKind.TypeParameter };
 
-        private static bool IsFollowed(IMethodSymbol method) =>
-            !method.DeclaringSyntaxReferences.IsDefaultOrEmpty ||
-            !method.ContainingType.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
-            (method.MethodKind == MethodKind.Constructor || method.AssociatedSymbol is IPropertySymbol { DeclaringSyntaxReferences.IsDefaultOrEmpty: false });
+        /// <summary>A member of a type of this compilation, written or compiler-written, is followed (<see cref="Queue"/>).</summary>
+        private static bool IsFollowed(IMethodSymbol method) => !method.ContainingType.DeclaringSyntaxReferences.IsDefaultOrEmpty;
 
         /// <summary>
         /// Code that is not followed (a library's, or a record's own) may call back what it is handed. From the first value
@@ -385,11 +355,6 @@ internal static class StaticOrder
         /// <summary>A type of this compilation that the walk sees, alone or as a part of another type.</summary>
         private void Note(ITypeSymbol? type)
         {
-            if (type is IArrayTypeSymbol array)
-            {
-                Note(array.ElementType);
-            }
-
             if (type is not INamedTypeSymbol named)
             {
                 return;
@@ -467,13 +432,54 @@ internal static class StaticOrder
             }
         }
 
+        /// <summary>Runs <paramref name="method"/>: its code, or for one the compiler wrote, what that code calls.</summary>
         private void Queue(IMethodSymbol? method)
         {
             var definition = method?.ReducedFrom ?? method?.OriginalDefinition;
             definition = definition?.PartialImplementationPart ?? definition;
+            if (definition is not null && IsCompilerWritten(definition))
+            {
+                QueueCallees(definition);
+                return;
+            }
+
             foreach (var reference in definition?.DeclaringSyntaxReferences ?? [])
             {
                 Enqueue(reference.GetSyntax(cancellationToken));
+            }
+        }
+
+        private static bool IsCompilerWritten(IMethodSymbol method) =>
+            method.IsImplicitlyDeclared && IsFollowed(method) &&
+            method.MethodKind is not (MethodKind.StaticConstructor or MethodKind.PropertyGet or MethodKind.PropertySet);
+
+        /// <summary>The callees of a member the compiler wrote (#250); one whose callees cannot be named cannot be followed.</summary>
+        private void QueueCallees(IMethodSymbol method)
+        {
+            if (!_written.Add(method))
+            {
+                return;
+            }
+
+            if (!Verifiable.Shared.CheckedCodeRules.TryGetSynthesizedCallees(method, out var callees, out _))
+            {
+                _unlisted = method;
+                return;
+            }
+
+            foreach (var callee in callees.Select(c => c.OriginalDefinition))
+            {
+                if (IsFollowed(callee))
+                {
+                    Initialize(callee.ContainingType);
+                    Queue(callee);
+                }
+                else if (!IsInert(callee.ContainingType))
+                {
+                    // A library's member, on a value that may carry code of this compilation.
+                    Note(callee.ContainingType);
+                    CallBack();
+                }
             }
         }
 

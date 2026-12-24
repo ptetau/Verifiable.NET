@@ -66,6 +66,33 @@ public partial class JustificationTests
     public async Task AnInitializationThatRunsAnotherTypeThatReadsBack_IsRefused_AndItsProgramThrows(string types, string body) =>
         await AssertRefusedAndThrows(Program(Ruled + types + Class(Later + (body.StartsWith('{') ? body : "=> " + body))));
 
+    private const string Reads = "public override int GetHashCode() => P.B.Size; public override string ToString() => P.B.Size.ToString(); public bool Equals(K other) => P.B.Size > 0; } ";
+
+    /// <summary>What a compiler-written member of a record calls, two records deep, direct or called back by a library.</summary>
+    [Theory]
+    [InlineData("class", "new H(new J(new K())).ToString()!.Length")]
+    [InlineData("class", "new H(new J(new K())).GetHashCode()")]
+    [InlineData("class", "new H(new J(new K())).Equals(new H(new J(new K()))) ? 1 : 0")]
+    [InlineData("class", "new H(new J(new K())) == new H(new J(new K())) ? 1 : 0")]
+    [InlineData("class", "ImmutableHashSet.Create(new H(new J(new K()))).Count")]
+    [InlineData("struct", "new H(new J(new K())).ToString()!.Length")]
+    [InlineData("struct", "new H(new J(new K())).GetHashCode()")]
+    [InlineData("struct", "new H(new J(new K())).Equals(new H(new J(new K()))) ? 1 : 0")]
+    [InlineData("struct", "new H(new J(new K())) == new H(new J(new K())) ? 1 : 0")]
+    [InlineData("struct", "ImmutableHashSet.Create(new H(new J(new K()))).Count")]
+    public async Task ACompilerWrittenMemberThatReadsBack_IsRefused_AndItsProgramThrows(string record, string value)
+    {
+        var sealing = record == "class" ? "sealed " : "readonly ";
+        var types = "public readonly struct K : IEquatable<K> { " + Reads +
+            $"public {sealing}record {record} J(K Key); public {sealing}record {record} H(J Inner); ";
+        await AssertRefusedAndThrows(Program(Ruled + types + Class("static readonly int A = " + value + "; public static readonly Square B = new(1); " + Shell + "A;")));
+    }
+
+    [Fact]
+    public async Task ADeconstructThatReadsBack_IsRefused_AndItsProgramThrows() =>
+        await AssertRefusedAndThrows(Program(Ruled + "public sealed record H(int N) { public int N => P.B.Size; } " +
+            Class("static readonly int A = F(); public static readonly Square B = new(1); static int F() { var (n) = new H(1); return n; } " + Shell + "A;")));
+
     /// <summary>A library that is handed a value may call its members back, and a value whose type hides it cannot be judged.</summary>
     [Theory]
     [InlineData("public sealed class K : System.Collections.Generic.IComparer<int> { public int Compare(int x, int y) => P.B.Size; } ",
