@@ -117,6 +117,8 @@ A module initializer runs before any other code of its assembly, and a finalizer
 - a module initializer that is not proved;
 - a finalizer that is not proved, its own or inherited, on a `[Verifiable]` class.
 
+A library with no `[Verifiable]` code gets the module initializer error too when its build is recorded as checked and a source generator added the initializer: other assemblies would believe the record.
+
 The fix is to make the method `[Verifiable]`. `[PureAxiom]` trusts one you have checked by hand. `[Unverifiable]` is not enough: it only says that nothing checked it. The finalizer of any other type is [outside what a proof claims](../trusted-core.md).
 
 A source generator or a package can add a module initializer to your project that you cannot edit. Trust it by name, as `Namespace.Type.Method`, and say why. A name that matches no module initializer is an error, so the mark cannot outlive what it trusts. A test package that registers your tests at startup:

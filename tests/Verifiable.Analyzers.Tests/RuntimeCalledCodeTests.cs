@@ -161,6 +161,48 @@ public class RuntimeCalledCodeTests
         Assert.Contains(errors, d => string.Equals(d.Id, "VER101", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task GeneratedInitializer_ThatTheCheckedBuildRecordCannotSee_IsRefused()
+    {
+        // VerifiedBuildGenerator sees no other generator's output, so it records this library as checked.
+        var library = LibraryWithGenerator("public sealed record Box { public int A { get; init; } }", "static class Boot { [System.Runtime.CompilerServices.ModuleInitializer] internal static void Go() => throw new System.InvalidOperationException(); }");
+        const string app = "[Verifiable] public static class App { public static int Zero() { Spec.Ensures<int>(r => r == 0, \"s\"); var b = new Box(); _ = b.A; return 0; } }";
+
+        // The witness: the app's proved method cannot use the library's plain record.
+        var assembly = Emit(library);
+        var thrown = Assert.ThrowsAny<Exception>(() => Activator.CreateInstance(assembly.GetType("Box")!));
+        Assert.IsType<InvalidOperationException>(thrown.GetBaseException());
+        Assert.Empty(Errors(await Analyze(Usings + app, library.ToMetadataReference())));
+
+        await AssertStillReported(library, "VER006", "Boot.Go");
+    }
+
+    [Theory]
+    [InlineData("", "static class Extra { }")]
+    [InlineData("static class Init { [System.Runtime.CompilerServices.ModuleInitializer, Verifiable.Contracts.PureAxiom] internal static void Go() { } }", "static class Extra { }")]
+    [InlineData("", "static class Boot { [System.Runtime.CompilerServices.ModuleInitializer, Verifiable.Contracts.PureAxiom] internal static void Go() { } }")]
+    [InlineData("static class Init { [System.Runtime.CompilerServices.ModuleInitializer] internal static void Go() { } }", "static class Extra { }")]
+    public async Task PlainLibrary_WithAnAcceptedInitializer_OrOneTheRecordSees_IsNotReported(string written, string generated)
+    {
+        var library = LibraryWithGenerator("public sealed record Box(int A);\n" + written, generated);
+
+        var diagnostics = await library.WithAnalyzers(ImmutableArray.Create<DiagnosticAnalyzer>(new VerifiableGatekeeperAnalyzer()))
+            .GetAllDiagnosticsAsync();
+
+        Assert.Empty(Errors(diagnostics));
+    }
+
+    private static Compilation LibraryWithGenerator(string written, string generated) =>
+        AnalyzerTestHarness.LibraryCompilation(Usings + written, "Lib", buildProperties: null,
+            generators: [.. AnalyzerTestHarness.CreateLibraryGenerators(), new AddsSource(generated).AsSourceGenerator()], extraReferences: null);
+
+    /// <summary>Another package's source generator.</summary>
+    private sealed class AddsSource(string source) : IIncrementalGenerator
+    {
+        public void Initialize(IncrementalGeneratorInitializationContext context) =>
+            context.RegisterSourceOutput(context.CompilationProvider, (output, _) => output.AddSource("Boot.g.cs", source));
+    }
+
     private static Compilation WithGenerated(string generated, bool severity, string written = "")
     {
         var tree = CSharpSyntaxTree.ParseText(generated, new CSharpParseOptions(LanguageVersion.Preview), path: "Init.g.cs");

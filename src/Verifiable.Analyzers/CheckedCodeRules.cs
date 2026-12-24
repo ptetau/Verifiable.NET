@@ -956,7 +956,7 @@ internal static class CheckedCodeRules
     }
 
     /// <summary>A <c>VerifiableContractMetadata</c> attribute of the contracts library, with its three arguments.</summary>
-    private static bool IsMetadataEntry(AttributeData attribute) =>
+    internal static bool IsMetadataEntry(AttributeData attribute) =>
         string.Equals(ContractsName(attribute.AttributeClass), "Verifiable.Contracts.VerifiableContractMetadataAttribute", StringComparison.Ordinal) &&
         attribute.ConstructorArguments.Length >= 3;
 

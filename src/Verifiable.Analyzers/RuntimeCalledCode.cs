@@ -10,8 +10,8 @@ using Verifiable.Shared;
 namespace Verifiable.Analyzers;
 
 /// <summary>
-/// Code the runtime runs with no call in the source (#330): module initializers, and the finalizers of
-/// <c>[Verifiable]</c> types. No call site can check it, so it is checked where it is declared.
+/// Code the runtime runs with no call in the source (#330): module initializers (in a project with <c>[Verifiable]</c>
+/// code, or one recorded as a checked build), and the finalizers of <c>[Verifiable]</c> types. No call site can check it, so it is checked where it is declared.
 /// </summary>
 internal static class RuntimeCalledCode
 {
@@ -85,7 +85,8 @@ internal static class RuntimeCalledCode
         var types = SourceTypes(compilation.Assembly.GlobalNamespace).ToList();
         var trust = Context(compilation);
         bool Proved(ISymbol symbol) => trust.Classify(symbol) == TrustClass.ProvedHere;
-        if (!types.Exists(t => Proved(t) || t.GetMembers().OfType<IMethodSymbol>().Any(m => !CheckedCodeRules.IsTrivialCompilerWritten(m) && Proved(m))))
+        if (!types.Exists(t => Proved(t) || t.GetMembers().OfType<IMethodSymbol>().Any(m => !CheckedCodeRules.IsTrivialCompilerWritten(m) && Proved(m))) &&
+            !RecordedAsChecked(compilation.Assembly))
         {
             return;
         }
@@ -106,6 +107,26 @@ internal static class RuntimeCalledCode
                     $"it is a finalizer that is not proved, and it runs for every '{type.Name}' when the object is collected.");
             }
         }
+    }
+
+    /// <summary>
+    /// Whether this build carries the positive <c>CheckedBuild</c> entry, which other assemblies believe.
+    /// <c>VerifiedBuildGenerator</c> writes it without seeing what other generators add; only here, where the whole
+    /// compilation is seen, can an initializer of theirs be refused.
+    /// </summary>
+    private static bool RecordedAsChecked(IAssemblySymbol assembly)
+    {
+        bool positive = false, distrusted = false, handWritten = false;
+        foreach (var arguments in assembly.GetAttributes()
+                     .Where(CheckedCodeRules.IsMetadataEntry)
+                     .Select(a => a.ConstructorArguments)
+                     .Where(a => a[1].Value is CheckedCodeRules.CheckedBuildKind))
+        {
+            CheckedCodeRules.ReadCheckedBuildEntry(arguments[0].Value as string, arguments[2].Value as string, assembly.Name,
+                ref positive, ref distrusted, ref handWritten);
+        }
+
+        return positive && !distrusted;
     }
 
     /// <summary>The first finalizer an object of <paramref name="type"/> runs (its own, or a base type's) that is not checked.</summary>
