@@ -67,7 +67,7 @@ public sealed class SmtTextTests
         ("Verifiable.Analyzers/Smt/CfgSsaLowerer.Collections.cs", Interpolated, 3),
         ("Verifiable.Analyzers/Smt/CfgSsaLowerer.Comparers.cs", Interpolated, 20),
         ("Verifiable.Analyzers/Smt/CfgSsaLowerer.ConditionalEffects.cs", Interpolated, 3),
-        ("Verifiable.Analyzers/Smt/CfgSsaLowerer.Construction.cs", Interpolated, 7),
+        ("Verifiable.Analyzers/Smt/CfgSsaLowerer.Construction.cs", Interpolated, 5),
         ("Verifiable.Analyzers/Smt/CfgSsaLowerer.Division.cs", Interpolated, 21),
         ("Verifiable.Analyzers/Smt/CfgSsaLowerer.Equality.cs", Interpolated, 25),
         ("Verifiable.Analyzers/Smt/CfgSsaLowerer.ExtensionalEquality.cs", Interpolated, 17),

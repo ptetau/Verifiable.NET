@@ -101,8 +101,10 @@ internal static class CheckedCodeRules
     /// and earlier builds recorded code that did so through a throwing one as checked). 24 was not used.
     /// 26: #366 (each constructor records the members it may leave unset, and a creation of a library's type with no such
     /// record is refused; format 25 and earlier builds recorded none).
+    /// 27: #364 (a write of a <c>[NonDefault]</c> member by <c>with</c> or a later assignment, and a value with such a member
+    /// handed to proved code, is checked; format 26 and earlier builds recorded code that handed one on with a default array).
     /// </summary>
-    internal const string CheckedBuildFormat = "26";
+    internal const string CheckedBuildFormat = "27";
 
     /// <summary>
     /// The package version of this Verifiable (#394): the informational version of the assembly that holds this code, which
