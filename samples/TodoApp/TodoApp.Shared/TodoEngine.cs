@@ -29,12 +29,12 @@ public static class TodoEngine
 
         var item = new TodoItem(board.NextId, title, TodoStatus.Active, now, now);
         var nextId = TodoId.From(board.NextId + 1);
-        var nextBoard = board with
-        {
-            NextId = nextId,
-            Items = board.Items.Add(board.NextId, item),
-            ActiveCount = NonNegativeInt.From(board.ActiveCount + 1)
-        };
+        var nextBoard = new TodoBoard(
+            nextId,
+            board.Items.Add(board.NextId, item),
+            NonNegativeInt.From(board.ActiveCount + 1),
+            board.CompletedCount,
+            board.DeletedCount);
         return new TodoTransition(nextBoard, true, null, item.Id);
     }
 
@@ -73,12 +73,12 @@ public static class TodoEngine
         }
 
         var updated = item with { Status = TodoStatus.Completed, UpdatedAt = now };
-        var nextBoard = board with
-        {
-            Items = board.Items.SetItem(id, updated),
-            ActiveCount = NonNegativeInt.From(board.ActiveCount - 1),
-            CompletedCount = NonNegativeInt.From(board.CompletedCount + 1)
-        };
+        var nextBoard = new TodoBoard(
+            board.NextId,
+            board.Items.SetItem(id, updated),
+            NonNegativeInt.From(board.ActiveCount - 1),
+            NonNegativeInt.From(board.CompletedCount + 1),
+            board.DeletedCount);
         return new TodoTransition(nextBoard, true, null, id);
     }
 
@@ -111,12 +111,12 @@ public static class TodoEngine
                 return new TodoTransition(board, false, "Board active count is inconsistent.", id);
             }
 
-            var nextActiveBoard = board with
-            {
-                Items = board.Items.SetItem(id, updated),
-                ActiveCount = NonNegativeInt.From(board.ActiveCount - 1),
-                DeletedCount = NonNegativeInt.From(board.DeletedCount + 1)
-            };
+            var nextActiveBoard = new TodoBoard(
+                board.NextId,
+                board.Items.SetItem(id, updated),
+                NonNegativeInt.From(board.ActiveCount - 1),
+                board.CompletedCount,
+                NonNegativeInt.From(board.DeletedCount + 1));
             return new TodoTransition(nextActiveBoard, true, null, id);
         }
 
@@ -125,12 +125,12 @@ public static class TodoEngine
             return new TodoTransition(board, false, "Board completed count is inconsistent.", id);
         }
 
-        var nextCompletedBoard = board with
-        {
-            Items = board.Items.SetItem(id, updated),
-            CompletedCount = NonNegativeInt.From(board.CompletedCount - 1),
-            DeletedCount = NonNegativeInt.From(board.DeletedCount + 1)
-        };
+        var nextCompletedBoard = new TodoBoard(
+            board.NextId,
+            board.Items.SetItem(id, updated),
+            board.ActiveCount,
+            NonNegativeInt.From(board.CompletedCount - 1),
+            NonNegativeInt.From(board.DeletedCount + 1));
         return new TodoTransition(nextCompletedBoard, true, null, id);
     }
 
@@ -171,7 +171,12 @@ public static class TodoEngine
         }
 
         var updated = item with { Title = newTitle, UpdatedAt = now };
-        var nextBoard = board with { Items = board.Items.SetItem(id, updated) };
+        var nextBoard = new TodoBoard(
+            board.NextId,
+            board.Items.SetItem(id, updated),
+            board.ActiveCount,
+            board.CompletedCount,
+            board.DeletedCount);
         return new TodoTransition(nextBoard, true, null, id);
     }
 
@@ -210,12 +215,12 @@ public static class TodoEngine
         }
 
         var updated = item with { Status = TodoStatus.Active, UpdatedAt = now };
-        var nextBoard = board with
-        {
-            Items = board.Items.SetItem(id, updated),
-            ActiveCount = NonNegativeInt.From(board.ActiveCount + 1),
-            CompletedCount = NonNegativeInt.From(board.CompletedCount - 1)
-        };
+        var nextBoard = new TodoBoard(
+            board.NextId,
+            board.Items.SetItem(id, updated),
+            NonNegativeInt.From(board.ActiveCount + 1),
+            NonNegativeInt.From(board.CompletedCount - 1),
+            board.DeletedCount);
         return new TodoTransition(nextBoard, true, null, id);
     }
 

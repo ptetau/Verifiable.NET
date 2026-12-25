@@ -268,7 +268,11 @@ internal sealed partial class RuledFormRewrite
         var name = "JsonConstructor";
         if (found.Length == 0 && record.SyntaxTree.GetRoot(_cancel) is CompilationUnitSyntax { Usings.Count: > 0 } unit)
         {
-            Edit(record.SyntaxTree, new TextSpan(unit.Usings.Last().FullSpan.End, 0), $"using {JsonNamespace};{line}");
+            // In order: System namespaces first, then by name, and before static usings and aliases.
+            var next = unit.Usings.FirstOrDefault(u => u.GlobalKeyword.IsKind(SyntaxKind.None) &&
+                (!u.StaticKeyword.IsKind(SyntaxKind.None) || u.Alias is not null || u.Name!.ToString() is var other &&
+                    (!other.StartsWith("System", StringComparison.Ordinal) || string.CompareOrdinal(other, JsonNamespace) > 0)));
+            Edit(record.SyntaxTree, new TextSpan(next?.SpanStart ?? unit.Usings.Last().FullSpan.End, 0), $"using {JsonNamespace};{line}");
         }
         else if (found.Length != 1 || !string.Equals(found[0].ContainingNamespace.ToDisplayString(), JsonNamespace, StringComparison.Ordinal))
         {

@@ -22,6 +22,38 @@ public readonly record struct MappedOrderSummary
     public string? Notes { get; init; }
 }
 
+[MapTo(typeof(StoredStruct))]
+[MapTo(typeof(StoredClass))]
+public sealed record StoredDto(int Low, int High);
+
+public readonly record struct StoredStruct
+{
+    public StoredStruct(int low, int high)
+    {
+        Low = low;
+        High = high;
+    }
+
+    public int Low { get; }
+    public int High { get; }
+}
+
+public sealed class StoredClass
+{
+    public StoredClass()
+    {
+    }
+
+    public StoredClass(int Low, int High)
+    {
+        this.Low = Low;
+        this.High = High;
+    }
+
+    public int Low { get; }
+    public int High { get; }
+}
+
 public class MappedOrderResponse
 {
     public int Id { get; set; }
@@ -67,6 +99,15 @@ public class MapToTests
         Assert.Equal(42, response.Id);
         Assert.Equal(19.95m, response.Total);
         Assert.Equal("Express", response.Notes);
+    }
+
+    [Fact]
+    public void MapTo_BuildsThroughAnExplicitConstructorThatStoresItsParameters()
+    {
+        var dto = new StoredDto(3, 4);
+
+        Assert.Equal(new StoredStruct(3, 4), dto.ToStoredStruct());
+        Assert.Equal((3, 4), (dto.ToStoredClass().Low, dto.ToStoredClass().High));
     }
 
     [Property]

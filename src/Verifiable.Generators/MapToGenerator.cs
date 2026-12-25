@@ -488,9 +488,11 @@ public sealed class MapToGenerator : IIncrementalGenerator
         var hasParameterlessCtor = accessibleCtors.Any(c => c.Parameters.Length == 0);
         var positionalCtor = SelectBestPositionalConstructor(targetType, accessibleCtors, sourceMembers);
 
-        // Prefer positional constructor for positional records or whenever no parameterless constructor exists.
+        // Prefer positional constructor for positional records, for a constructor that stores its parameters (#366), or
+        // whenever no parameterless constructor exists.
         var usePositional = positionalCtor is not null &&
-            (!hasParameterlessCtor || IsRecordPositionalConstructor(targetType, positionalCtor));
+            (!hasParameterlessCtor || IsRecordPositionalConstructor(targetType, positionalCtor) ||
+             StoresEveryMappedPart(targetType, positionalCtor, sourceMembers));
 
         var ctorArgs = new List<string>();
         var coveredNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -1116,6 +1118,74 @@ public sealed class MapToGenerator : IIncrementalGenerator
         return ctor.Parameters.All(p =>
             targetType.GetMembers(p.Name).OfType<IPropertySymbol>().Any(prop =>
                 !prop.IsStatic && SymbolEqualityComparer.Default.Equals(prop.Type, p.Type)));
+    }
+
+    /// <summary>
+    /// Whether <paramref name="ctor"/>, written in this compilation, stores each parameter as it is in the get-or-set auto
+    /// property of its name, and every parameter has a source member. Its body may hold only such assignments and the
+    /// construction check (#366): anything else could change what is stored.
+    /// </summary>
+    private static bool StoresEveryMappedPart(INamedTypeSymbol targetType, IMethodSymbol ctor, Dictionary<string, SourceMember> sourceMembers)
+    {
+        if (ctor.DeclaringSyntaxReferences.Length != 1 ||
+            ctor.DeclaringSyntaxReferences[0].GetSyntax() is not ConstructorDeclarationSyntax { Body: { } body } ||
+            StoredParts(body, ctor) is not { } stored)
+        {
+            return false;
+        }
+
+        return ctor.Parameters.All(p =>
+            p.RefKind == RefKind.None &&
+            (sourceMembers.ContainsKey(p.Name) || sourceMembers.Keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase))) &&
+            PropertyFor(targetType, p) is { } property &&
+            stored.TryGetValue(property.Name, out var value) && string.Equals(value, p.Name, StringComparison.Ordinal));
+    }
+
+    /// <summary>What each member is last assigned in <paramref name="body"/>, or null when the body does more than that.</summary>
+    private static Dictionary<string, string>? StoredParts(BlockSyntax body, IMethodSymbol ctor)
+    {
+        var stored = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var statement in body.Statements)
+        {
+            var expression = (statement as ExpressionStatementSyntax)?.Expression;
+            if (expression is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Built" } })
+            {
+                continue;
+            }
+
+            if (expression is not AssignmentExpressionSyntax { RawKind: (int)SyntaxKind.SimpleAssignmentExpression, Right: IdentifierNameSyntax value } assignment ||
+                AssignedMember(assignment.Left, ctor) is not { } member)
+            {
+                return null;
+            }
+
+            stored[member] = value.Identifier.ValueText;
+        }
+
+        return stored;
+    }
+
+    /// <summary>The member <c>this.X</c> or <c>X</c> names; a bare name of a parameter is the parameter, not a member.</summary>
+    private static string? AssignedMember(ExpressionSyntax left, IMethodSymbol ctor) => left switch
+    {
+        MemberAccessExpressionSyntax { Expression: ThisExpressionSyntax } access => access.Name.Identifier.ValueText,
+        IdentifierNameSyntax name when ctor.Parameters.All(p => p.Name != name.Identifier.ValueText) => name.Identifier.ValueText,
+        _ => null,
+    };
+
+    /// <summary>The auto property of the parameter's name and type: the exact name first, then the first letter in the other case.</summary>
+    private static IPropertySymbol? PropertyFor(INamedTypeSymbol type, IParameterSymbol parameter)
+    {
+        var first = parameter.Name[0];
+        var other = (char.IsUpper(first) ? char.ToLowerInvariant(first) : char.ToUpperInvariant(first)) + parameter.Name.Substring(1);
+        var property = type.GetMembers(parameter.Name).Concat(type.GetMembers(other)).OfType<IPropertySymbol>().FirstOrDefault();
+        return property is { IsStatic: false, IsVirtual: false, IsOverride: false } &&
+            SymbolEqualityComparer.Default.Equals(property.Type, parameter.Type) &&
+            property.DeclaringSyntaxReferences.Length == 1 &&
+            property.DeclaringSyntaxReferences[0].GetSyntax() is PropertyDeclarationSyntax { AccessorList: { } accessors } &&
+            accessors.Accessors.All(a => a.Body is null && a.ExpressionBody is null)
+                ? property
+                : null;
     }
 
     private static bool IsCopyConstructor(INamedTypeSymbol type, IMethodSymbol ctor) =>
