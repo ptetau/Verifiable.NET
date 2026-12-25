@@ -13,28 +13,39 @@ namespace Verifiable.CodeFixes;
 /// <summary>Where the rewritten program could differ from the one there was, though each edit looks right.</summary>
 internal sealed partial class RuledFormRewrite
 {
-    /// <summary>Options and serializers for which a get-only struct or a get-only property is not what it was.</summary>
-    private static readonly string[] StructOptions =
-        ["IgnoreReadOnlyProperties", "RespectRequiredConstructorParameters", "PreferredObjectCreationHandling", "JsonObjectCreationHandling", "XmlSerializer", "JsonConvert"];
+    /// <summary>
+    /// JSON options, and the serializers that set members or read properties: under them a get-only struct or a get-only
+    /// property is not what it was.
+    /// </summary>
+    private static readonly string[] ClassOptions =
+    [
+        "IgnoreReadOnlyProperties", "XmlSerializer", "XmlSerializerFactory", "JsonConvert", "Newtonsoft",
+        "DataContract", "DataContractAttribute", "DataContractSerializer", "DataContractSerializerSettings",
+        "DataContractJsonSerializer", "DataContractJsonSerializerSettings", "NetDataContractSerializer",
+    ];
 
-    private static readonly string[] ClassOptions = ["IgnoreReadOnlyProperties"];
+    private static readonly string[] StructOptions =
+        [.. ClassOptions, "RespectRequiredConstructorParameters", "PreferredObjectCreationHandling", "JsonObjectCreationHandling"];
 
     /// <summary>The project and those that reference it.</summary>
     private IEnumerable<ProjectId> Affected() =>
         _project.Solution.GetProjectDependencyGraph().GetProjectsThatTransitivelyDependOnThisProject(_project.Id).Append(_project.Id);
 
-    /// <summary>Whether every project that compiled still does: no error that was not there.</summary>
+    /// <summary>
+    /// Whether the projects compile as before: no error and no warning that was not there, since a build may treat
+    /// warnings as errors.
+    /// </summary>
     private async Task<bool> CompilesAsBeforeAsync(Solution changed)
     {
         foreach (var id in Affected())
         {
-            var before = await ErrorsAsync(_project.Solution.GetProject(id)!).ConfigureAwait(false);
-            var after = await ErrorsAsync(changed.GetProject(id)!).ConfigureAwait(false);
+            var before = await ReportedAsync(_project.Solution.GetProject(id)!).ConfigureAwait(false);
+            var after = await ReportedAsync(changed.GetProject(id)!).ConfigureAwait(false);
 
-            // Each error there was accounts for one like it now.
-            foreach (var error in before)
+            // Each one there was accounts for one like it now.
+            foreach (var report in before)
             {
-                after.Remove(error);
+                after.Remove(report);
             }
 
             if (after.Count > 0)
@@ -46,11 +57,11 @@ internal sealed partial class RuledFormRewrite
         return true;
     }
 
-    private async Task<List<string>> ErrorsAsync(Project project)
+    private async Task<List<string>> ReportedAsync(Project project)
     {
         var compilation = await project.GetCompilationAsync(_cancel).ConfigureAwait(false);
         return compilation is null ? [] : compilation.GetDiagnostics(_cancel)
-            .Where(d => d.Severity == DiagnosticSeverity.Error && !IsTheCheckNotYetGenerated(d))
+            .Where(d => d.Severity >= DiagnosticSeverity.Warning && !IsTheCheckNotYetGenerated(d))
             .Select(d => d.Id + "|" + d.Location.SourceTree?.FilePath + "|" + d.GetMessage(System.Globalization.CultureInfo.InvariantCulture))
             .ToList();
     }
@@ -83,7 +94,7 @@ internal sealed partial class RuledFormRewrite
     private Regex Unseen()
     {
         var names = new[] { "with", "Deconstruct", _type.Name }.Concat(_parts.Select(p => p.Symbol.Name));
-        return new Regex(@"\b(?:" + string.Join("|", names.Select(Regex.Escape)) + @")\b|\bvar\s*\(", RegexOptions.CultureInvariant, Patience);
+        return new Regex(@"\b(?:" + string.Join("|", names.Select(Regex.Escape)) + @")\b|\bvar\s*\(|\)\s*=(?![=>])|\)\s+in\b", RegexOptions.CultureInvariant, Patience);
     }
 
     private static bool HasUnseenUse(SyntaxNode root, Regex unseen) =>
@@ -138,7 +149,9 @@ internal sealed partial class RuledFormRewrite
             bool b => !b,
             char c => c == '\0',
             string => false,
-            IConvertible number => number.ToDouble(System.Globalization.CultureInfo.InvariantCulture) == 0d,
+            // 0.00m and -0d equal zero, and are written otherwise.
+            decimal number => decimal.GetBits(number).All(part => part == 0),
+            IConvertible number => BitConverter.DoubleToInt64Bits(number.ToDouble(System.Globalization.CultureInfo.InvariantCulture)) == 0,
             _ => false,
         };
     }

@@ -42,6 +42,16 @@ public class RuledFormRefusalTests
     [InlineData(Sealed, "o.Add(JsonSerializer.Serialize(new A(1, 2), new JsonSerializerOptions { IgnoreReadOnlyProperties = true }));")]
     [InlineData(Plain, "o.Add(JsonSerializer.Deserialize<A>(\"{}\", new JsonSerializerOptions { RespectRequiredConstructorParameters = false }));")]
     [InlineData(Plain, "var w = new System.IO.StringWriter(); new System.Xml.Serialization.XmlSerializer(typeof(A)).Serialize(w, new A(1, 2)); o.Add(w);")]
+    [InlineData("[Verifiable] public readonly record struct A(int Low, decimal High = 0.00m) { [Invariant(\"Low.\")] public bool Ok() => Low >= 0; }", "o.Add(JsonSerializer.Deserialize<A>(\"{}\"));")]
+    [InlineData(Plain, "var w = new System.IO.MemoryStream(); new System.Runtime.Serialization.DataContractSerializer(typeof(A)).WriteObject(w, new A(1, 2)); o.Add(System.Text.Encoding.UTF8.GetString(w.ToArray()));")]
+    [InlineData(Plain, "var w = new System.IO.MemoryStream(); new System.Runtime.Serialization.Json.DataContractJsonSerializer(typeof(A)).WriteObject(w, new A(1, 2)); o.Add(System.Text.Encoding.UTF8.GetString(w.ToArray()));")]
+    [InlineData("[System.Runtime.Serialization.DataContract] " + Sealed, "o.Add(new A(1, 2));")]
+    [InlineData(Sealed, "o.Add(typeof(System.Xml.Serialization.XmlSerializer).Name); o.Add(new A(1, 2));")]
+    [InlineData(Sealed + " namespace Newtonsoft.Json { public sealed class JsonSerializer { } }", "o.Add(new Newtonsoft.Json.JsonSerializer().GetType().Name); o.Add(new A(1, 2));")]
+    // A warning that was not there breaks a build that treats warnings as errors.
+    [InlineData("[Verifiable] public readonly record struct A(string Name, int Low) { [Invariant(\"Low.\")] public bool Ok() => Low >= 0; }", "var a = new A(\"n\", 1); o.Add(a.Name is null ? a with { Low = 3 } : a);")]
+    [InlineData(Plain, "var a = new A(1, 2);\n#if NEVER\n(int x, int y) = a;\n#endif\no.Add(a);")]
+    [InlineData(Plain, "var a = new A(1, 2);\n#if NEVER\nforeach ((int x, int y) in new[] { a }) { }\n#endif\no.Add(a);")]
     // D. A parameter name that code reads.
     [InlineData("[Verifiable] public readonly record struct A(int Value, [Of(nameof(Value))] string? Text = null) { [Invariant(\"Low.\")] public bool Ok() => Value >= 0; } public sealed class OfAttribute(string name) : Attribute { public string Name => name; }", "o.Add(new A(1).Value);")]
     // E. The receiver can change while a value is computed.

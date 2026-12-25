@@ -510,9 +510,10 @@ public static partial class Program
     private static int RunFix(CliContext ctx, QueryOptions o, WorkspaceLoadResult load)
     {
         IReadOnlyList<string>? fixScope = string.IsNullOrWhiteSpace(o.Target) ? null : SplitSymbols(o.Target!);
+        var ofProject = !string.IsNullOrWhiteSpace(o.Project);
         var fixes = o.ApplyFixes
-            ? FixCommand.Apply(load.Compilation!, o.RuleFilter, fixScope)
-            : FixCommand.Propose(load.Compilation!, o.RuleFilter, fixScope);
+            ? FixCommand.Apply(load.Compilation!, o.RuleFilter, fixScope, ofProject)
+            : FixCommand.Propose(load.Compilation!, o.RuleFilter, fixScope, ofProject);
         ctx.Stdout.WriteLine(o.IsJson
             ? FixCommand.ToJson(fixes, o.ApplyFixes, indented: true, o.Limit, o.Offset)
             : $"{(o.ApplyFixes ? "Applied" : "Found")} {fixes.Count} {(fixes.Count == 1 ? "fix" : "fixes")}." +

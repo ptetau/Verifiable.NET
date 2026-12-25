@@ -222,6 +222,28 @@ public sealed class ExplainAndFixTests
     }
 
     [Fact]
+    public void Fix_OfAProject_SaysThatOtherProjectsWereNotRead_ForAnInternalType()
+    {
+        // The project file, or one it imports, can let another assembly see internal types.
+        var file = Temp("Account.cs", """
+            using Verifiable.Contracts;
+
+            [Verifiable]
+            internal readonly record struct Account(int Id)
+            {
+                [Invariant("Some.")] public bool Ok() => Id >= 0;
+            }
+            """);
+        var project = Path.Combine(Path.GetDirectoryName(file)!, "Lib.csproj");
+        File.WriteAllText(project, "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup><InternalsVisibleTo Include=\"App\" /></ItemGroup></Project>");
+        var (code, root) = Json("fix", "--project", project, "--rule", "VER010");
+
+        Assert.Equal(0, code);
+        var fix = Assert.Single(root.GetProperty("fixes").EnumerateArray());
+        Assert.Contains("Other projects were not read", fix.GetProperty("note").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Fix_ReturnsTheCodeFixAsAnExactTextEdit()
     {
         var file = Temp("Orders.cs", """

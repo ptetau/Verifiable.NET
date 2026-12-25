@@ -128,7 +128,7 @@ internal static class FixCommand
     /// What a fix that changes a type's shape could not check: only this project was loaded, so a project that uses a
     /// type it can see was neither rewritten nor compiled.
     /// </summary>
-    private static string? Unread(Compilation compilation, Diagnostic diagnostic)
+    private static string? Unread(Compilation compilation, Diagnostic diagnostic, bool ofProject)
     {
         if (!string.Equals(diagnostic.Id, "VER010", StringComparison.Ordinal) || diagnostic.Location.SourceTree is not { } tree)
         {
@@ -136,7 +136,7 @@ internal static class FixCommand
         }
 
         if (tree.GetRoot().FindNode(diagnostic.Location.SourceSpan).FirstAncestorOrSelf<TypeDeclarationSyntax>() is not { } declaration ||
-            compilation.GetSemanticModel(tree).GetDeclaredSymbol(declaration) is not { } type || !IsSeenOutside(type))
+            compilation.GetSemanticModel(tree).GetDeclaredSymbol(declaration) is not { } type || !IsSeenOutside(type, ofProject))
         {
             return null;
         }
@@ -144,8 +144,14 @@ internal static class FixCommand
         return $"Other projects were not read: `{type.Name}` is visible outside this project, so uses of it there (`with`, named arguments, deconstruction, JSON options) may need changes.";
     }
 
-    private static bool IsSeenOutside(INamedTypeSymbol type)
+    private static bool IsSeenOutside(INamedTypeSymbol type, bool ofProject)
     {
+        // A project's build may let others see its internal types (the `InternalsVisibleTo` item), which is not read here.
+        if (ofProject && type.DeclaredAccessibility != Accessibility.Private)
+        {
+            return true;
+        }
+
         if (type.ContainingAssembly.GetAttributes().Any(a => string.Equals(a.AttributeClass?.Name, "InternalsVisibleToAttribute", StringComparison.Ordinal)))
         {
             return true;
@@ -163,7 +169,7 @@ internal static class FixCommand
     }
 
     /// <summary>The fix offered for each diagnostic in the current text.</summary>
-    public static List<FixInfo> Propose(CSharpCompilation compilation, string? rule, IReadOnlyList<string>? scope)
+    public static List<FixInfo> Propose(CSharpCompilation compilation, string? rule, IReadOnlyList<string>? scope, bool ofProject)
     {
         var (workspace, project, _) = Build(compilation);
         using (workspace)
@@ -176,7 +182,7 @@ internal static class FixCommand
                 if (fix is null) continue;
                 var span = d.Location.GetLineSpan();
                 fixes.Add(new FixInfo(d.Id, DiagnosticFacts.EnclosingSymbol(comp, d.Location), AgentOutput.NormalizePath(span.Path),
-                    span.StartLinePosition.Line + 1, fix.Value.Title, fix.Value.Provider, Edits(project.Solution, fix.Value.Changed), Unread(comp, d)));
+                    span.StartLinePosition.Line + 1, fix.Value.Title, fix.Value.Provider, Edits(project.Solution, fix.Value.Changed), Unread(comp, d, ofProject)));
             }
             return fixes;
         }
@@ -186,7 +192,7 @@ internal static class FixCommand
     /// Applies fixes one at a time — re-diagnosing after each, since one fix moves the text another
     /// points at — and writes the changed files. Returns what was applied.
     /// </summary>
-    public static List<FixInfo> Apply(CSharpCompilation compilation, string? rule, IReadOnlyList<string>? scope, int maxFixes = 100)
+    public static List<FixInfo> Apply(CSharpCompilation compilation, string? rule, IReadOnlyList<string>? scope, bool ofProject, int maxFixes = 100)
     {
         var (workspace, project, _) = Build(compilation);
         using (workspace)
@@ -204,7 +210,7 @@ internal static class FixCommand
                 var fix = FirstFix(project, next.d)!.Value;
                 var span = next.d.Location.GetLineSpan();
                 applied.Add(new FixInfo(next.d.Id, DiagnosticFacts.EnclosingSymbol(comp, next.d.Location), AgentOutput.NormalizePath(span.Path),
-                    span.StartLinePosition.Line + 1, fix.Title, fix.Provider, Edits(project.Solution, fix.Changed), Unread(comp, next.d)));
+                    span.StartLinePosition.Line + 1, fix.Title, fix.Provider, Edits(project.Solution, fix.Changed), Unread(comp, next.d, ofProject)));
                 var newProject = fix.Changed.GetProject(project.Id)!;
                 if (newProject.Solution.GetChanges(project.Solution).GetProjectChanges().All(c => !c.GetChangedDocuments().Any()))
                 {
