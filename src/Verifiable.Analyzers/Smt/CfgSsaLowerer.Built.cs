@@ -73,7 +73,7 @@ internal sealed partial class CfgSsaLowerer
             // A member's own fact, an initialized array, is asked in the one place every write asks it (#364).
             if (part.InitializedArray)
             {
-                AskMemberFacts(type, slot, value.Term, new DeconstructionSite(syntax, gamma, emitObligations: true, inlineDepth: 0));
+                AskMemberFacts(type, slot, value.Term, new DeconstructionSite(syntax, gamma, EmitObligations: true, InlineDepth: 0));
             }
 
             var present = gamma;
