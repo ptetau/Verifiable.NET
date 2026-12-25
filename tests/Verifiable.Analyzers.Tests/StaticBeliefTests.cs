@@ -242,7 +242,7 @@ public class StaticBeliefTests
     [
         ("Member", "", "return {USE};"),
         ("Method", "", "return L.Read(S.Z);"),
-        ("Operator", "public readonly record struct Op(int N) { public static int operator +(Op a, {P}{T} w) => a.N + {BODY}; }\n", "return new Op(0) + S.Z;"),
+        ("Operator", "public readonly record struct Op(int N) { public static int operator +(Op a, {P}{T} w) => a.N + ({BODY}); }\n", "return new Op(0) + S.Z;"),
         ("Switch", "", "return S.Z switch { var x => L.Read(x) };"),
         ("In", "public static class I { public static int Read({P}in {T} w) => {BODY}; }\n", "return I.Read(in S.Z);"),
         ("Copy", "", "var copy = S.Z; return L.Read(copy);"),
