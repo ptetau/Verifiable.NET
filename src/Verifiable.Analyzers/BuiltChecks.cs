@@ -73,6 +73,6 @@ internal static class BuiltChecks
             InitializedArray: VerifiableSymbolHelpers.IsImmutableArrayType(type) &&
                 (nonDefaultMember || own.Contains(CageEntryFact.NonDefaultArray)),
             Rules: SmtTypeSystem.TryGetIsValidMethod(type, out _) || SmtTypeSystem.GetInvariantMembers(type).Count > 0);
-        return check.NotNull || check.DeclaredEnum || check.InitializedArray || check.Rules ? check : null;
+        return check is { NotNull: false, DeclaredEnum: false, InitializedArray: false, Rules: false } ? null : check;
     }
 }

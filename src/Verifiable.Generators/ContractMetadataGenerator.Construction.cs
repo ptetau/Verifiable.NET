@@ -63,9 +63,19 @@ partial class ContractMetadataGenerator
             if (run != ConstructionCheckRun.None && ctor.GetDocumentationCommentId() is { Length: > 0 } id)
             {
                 var chained = run == ConstructionCheckRun.Chained ? "its constructor chains into one that ends with the check" : null;
-                yield return new ExportedEntry(id, ConstructionChecks.Kind, MarkerExpression, null, 0, CheckedTree, chained, ConstructionChecks.Names(type));
+                yield return new ExportedEntry(id, ConstructionChecks.Kind, MarkerExpression, Description: null, 0, CheckedTree, chained, ConstructionChecks.Names(type));
             }
         }
+    }
+
+    /// <summary>
+    /// What this build says of <paramref name="type"/>'s code: the members it checked, and, but in another generator's file,
+    /// the construction checks its constructors run.
+    /// </summary>
+    private static ImmutableArray<ExportedEntry> BuildRecordEntries(Compilation compilation, INamedTypeSymbol type, bool allowInternal, SyntaxTree? checkedOnlyIn)
+    {
+        var entries = CheckedEntries(type, allowInternal, checkedOnlyIn);
+        return checkedOnlyIn is null ? entries.AddRange(ConstructionCheckEntries(compilation, type, allowInternal)) : entries;
     }
 
     private static ImmutableArray<ExportedEntry> ExtractConstructionEntries(

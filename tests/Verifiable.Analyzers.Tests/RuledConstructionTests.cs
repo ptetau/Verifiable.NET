@@ -520,10 +520,10 @@ public class RuledConstructionTests
     {
         var (_, compiled) = await Check(Sold, assembly: "Lib");
         var entry = compiled.SyntaxTrees.Single(t => t.FilePath.EndsWith("VerifiableCheckedBuild.g.cs", StringComparison.Ordinal));
-        compiled = how == "unchecked"
+        compiled = string.Equals(how, "unchecked", StringComparison.Ordinal)
             ? compiled.RemoveSyntaxTrees(entry)
             : compiled.ReplaceSyntaxTree(entry, CSharpSyntaxTree.ParseText(
-                entry.GetText().ToString().Replace("\"" + CheckedCodeRules.CheckedBuildFormat + ";", "\"28;", StringComparison.Ordinal),
+                (await entry.GetTextAsync()).ToString().Replace("\"" + CheckedCodeRules.CheckedBuildFormat + ";", "\"28;", StringComparison.Ordinal),
                 (CSharpParseOptions)entry.Options, entry.FilePath));
 
         Assert.Contains("VER", await Consume(Bytes(compiled), MakesOne), StringComparison.Ordinal);
@@ -536,7 +536,7 @@ public class RuledConstructionTests
     [InlineData("dropped")]
     public async Task AForgedEntry_FailsTheLibrarysBuild(string how)
     {
-        if (how == "claimed")
+        if (string.Equals(how, "claimed", StringComparison.Ordinal))
         {
             var claimed = await Errors("[assembly: Verifiable.Contracts.VerifiableContractMetadata(\"M:Account.#ctor(System.Int32)\", \"Builds\", \"true\")]\n" + Sold);
             Assert.Contains("VER108", claimed, StringComparison.Ordinal);
@@ -545,11 +545,11 @@ public class RuledConstructionTests
 
         var (_, compiled) = await Check(Sold, assembly: "Lib");
         var metadata = compiled.SyntaxTrees.Single(t => t.FilePath.EndsWith("Verifiable.ContractMetadata.g.cs", StringComparison.Ordinal));
-        var kept = metadata.GetText().ToString().Split('\n').Where(line => !line.Contains("\"Builds\"", StringComparison.Ordinal)).Skip(1);
+        var kept = (await metadata.GetTextAsync()).ToString().Split('\n').Where(line => !line.Contains("\"Builds\"", StringComparison.Ordinal)).Skip(1);
         var forged = compiled.ReplaceSyntaxTree(metadata, CSharpSyntaxTree.ParseText(
             GeneratorOutputMarker.Stamp(string.Join('\n', kept)), (CSharpParseOptions)metadata.Options, metadata.FilePath));
         var diagnostics = await forged.WithAnalyzers([new ContractMetadataAuthorAnalyzer()]).GetAnalyzerDiagnosticsAsync();
-        Assert.Contains(diagnostics, d => d.Id == "VER108");
+        Assert.Contains(diagnostics, d => string.Equals(d.Id, "VER108", StringComparison.Ordinal));
     }
 
     [Theory]

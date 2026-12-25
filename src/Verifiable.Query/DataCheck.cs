@@ -255,7 +255,7 @@ internal static class DataCheck
 
     private static IEnumerable<MemberInfo> InvariantMembers(Type type) =>
         type.GetMembers(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
-            .Where(m => m.GetCustomAttributesData().Any(a => a.AttributeType.Name == "InvariantAttribute"));
+            .Where(m => m.GetCustomAttributesData().Any(a => string.Equals(a.AttributeType.Name, "InvariantAttribute", StringComparison.Ordinal)));
 
     /// <summary>
     /// What a constructor threw: a type's construction check (#366) names the rule or part it refused, which is reported as

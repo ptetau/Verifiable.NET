@@ -28,9 +28,7 @@ internal static class ConstructionChecks
         constructor = constructor.OriginalDefinition;
         if (IsForeign(compilation, constructor))
         {
-            return Recorded(constructor) is not { } entry ? ConstructionCheckRun.None
-                : entry.NamedArguments.Any(a => string.Equals(a.Key, "NotExported", StringComparison.Ordinal)) ? ConstructionCheckRun.Chained
-                : ConstructionCheckRun.Own;
+            return RunOfRecorded(constructor);
         }
 
         if (RunsACheckFirst(compilation, constructor, 0, cancellationToken))
@@ -39,6 +37,17 @@ internal static class ConstructionChecks
         }
 
         return EndsWithCheck(constructor) ? ConstructionCheckRun.Own : ConstructionCheckRun.None;
+    }
+
+    private static ConstructionCheckRun RunOfRecorded(IMethodSymbol constructor)
+    {
+        if (Recorded(constructor) is not { } entry)
+        {
+            return ConstructionCheckRun.None;
+        }
+
+        var chained = entry.NamedArguments.Any(a => string.Equals(a.Key, "NotExported", StringComparison.Ordinal));
+        return chained ? ConstructionCheckRun.Chained : ConstructionCheckRun.Own;
     }
 
     /// <summary>The entry another assembly's build recorded of <paramref name="constructor"/>, or null.</summary>
