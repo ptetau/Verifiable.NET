@@ -62,7 +62,7 @@ internal static class ExecutedCalls
         _ => [],
     };
 
-    private static bool IsNamedOnly(IOperation op)
+    internal static bool IsNamedOnly(IOperation op)
     {
         for (var parent = op.Parent; parent is not null; parent = parent.Parent)
         {
