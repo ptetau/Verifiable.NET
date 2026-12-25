@@ -59,10 +59,10 @@ public sealed class VerifiedBuildGenerator : IIncrementalGenerator
             // A generator sees only the source, never a generator's output: a file at the path a Verifiable generator's
             // output has was written by hand to pass as one, with a stamp copied from a real one (#250). The analyzers
             // see generated files too, so only a generator can tell it apart; it is an error wherever it is.
-            foreach (var tree in compilation.SyntaxTrees.Where(t => CheckedCodeRules.LooksLikeVerifiableGeneratorFile(t.FilePath)))
+            foreach (var tree in compilation.SyntaxTrees.Where(t => CheckedCodeRules.LooksLikeVerifiableGeneratorFile(t.FilePath) || CheckedCodeRules.IsRegexGeneratorPath(t.FilePath)))
             {
                 spc.ReportDiagnostic(Diagnostic.Create(
-                    VerifiableDescriptors.FileAtGeneratorOutputPath,
+                    CheckedCodeRules.IsRegexGeneratorPath(tree.FilePath) ? VerifiableDescriptors.FileAtRegexGeneratorPath : VerifiableDescriptors.FileAtGeneratorOutputPath,
                     Location.Create(tree, new Microsoft.CodeAnalysis.Text.TextSpan(0, 0)),
                     tree.FilePath));
             }

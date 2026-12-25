@@ -47,19 +47,16 @@ public partial class UserCodeChannelTests
         var wrong = rows.Where(r => r.Handling switch
         {
             Handling.NoUserCode => string.IsNullOrWhiteSpace(r.Reason),
-            Handling.Gap => r.Issue == 0 || !Gaps.ContainsKey(r.ProgramName!),
             Handling.Funnelled => !Samples.TryGetValue(r.ProgramName!, out var s) || s.Callee is null || !s.Declarations.Contains("{B}", StringComparison.Ordinal),
             _ => !Samples.TryGetValue(r.ProgramName!, out var s) || s.Id is null || s.Reason is null,
         }).ToList();
         Assert.Empty(wrong);
-        AssertSame(Samples.Keys.Concat(Gaps.Keys), rows.Where(r => r.ProgramName is not null).Select(r => r.ProgramName!).Distinct(StringComparer.Ordinal));
+        AssertSame(Samples.Keys, rows.Where(r => r.ProgramName is not null).Select(r => r.ProgramName!).Distinct(StringComparer.Ordinal));
     }
 
     public static TheoryData<string> FunnelledPrograms => ProgramsOf(Handling.Funnelled);
 
     public static TheoryData<string> RefusedPrograms => ProgramsOf(Handling.Refused);
-
-    public static TheoryData<string> GapPrograms => ProgramsOf(Handling.Gap);
 
     [Theory]
     [MemberData(nameof(FunnelledPrograms))]
@@ -88,25 +85,6 @@ public partial class UserCodeChannelTests
         var errors = await Errors(Source(sample, mark: "", body: ""));
         Assert.True(errors.Exists(d => string.Equals(d.Id, sample.Id, StringComparison.Ordinal) && Names(d, sample.Reason!)), $"Not refused by {sample.Id} '{sample.Reason}':\n{Show(errors)}");
         Assert.True(errors.TrueForAll(d => Refusals.Contains(d.Id)), Show(errors));
-    }
-
-    /// <summary>Pins each open false proof: fixing one turns its program red, and its row must then change.</summary>
-    [Theory]
-    [MemberData(nameof(GapPrograms))]
-    public async Task AGap_IsStillProved_AndThrows(string program)
-    {
-        var gap = Gaps[program];
-        var errors = await Errors(Program(gap.Declarations, gap.Use));
-        Assert.True(errors.Count == 0, $"No longer proved: change the row of this gap.\n{Show(errors)}");
-
-        var witness = Program(gap.Declarations, gap.Use);
-        var thrown = Assert.ThrowsAny<Exception>(() => Run(witness, a => a.GetType("N.P")!.GetMethod("M")!.Invoke(obj: null, parameters: null)));
-        while (thrown is TargetInvocationException { InnerException: { } inner })
-        {
-            thrown = inner;
-        }
-
-        Assert.IsType(gap.Thrown, thrown);
     }
 
     /// <summary>#330: what the checks of the compiler-written members and the recursion edge must still accept.</summary>

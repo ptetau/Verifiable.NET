@@ -8,6 +8,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Verifiable.Core;
+using Verifiable.Shared;
 
 namespace Verifiable.Analyzers;
 
@@ -178,7 +179,9 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
     /// </summary>
     private static void ReportSuppression(CompilationAnalysisContext context, ImmutableHashSet<SyntaxTree> crossingTrees)
     {
-        if (context.Compilation.GetTypeByMetadataName("Verifiable.Contracts.VerifiableContractMetadataAttribute") is null)
+        // By the reference, not by looking a type up: a second declaration of the type makes a lookup answer null (#330).
+        if (!context.Compilation.SourceModule.ReferencedAssemblySymbols.Any(CheckedCodeRules.IsContractsAssembly) &&
+            !CheckedCodeRules.IsContractsAssembly(context.Compilation.Assembly))
         {
             return;
         }
