@@ -123,7 +123,6 @@ internal static class ContextPacks
                 case IArrayTypeSymbol arr: AddType(arr.ElementType, depth); return;
                 case INamedTypeSymbol named:
                     foreach (var arg in named.TypeArguments) AddType(arg, depth);
-                    AddType(named.ContainingType, depth);
                     var def = named.OriginalDefinition;
                     if (!IsSource(def)) return;
                     if (!depthOf.TryGetValue(def, out var existing) || existing > depth) depthOf[def] = depth;

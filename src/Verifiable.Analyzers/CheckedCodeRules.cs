@@ -97,8 +97,10 @@ internal static class CheckedCodeRules
     /// member left unset or an <c>...OrDefault</c> result, or wrote <c>Value</c>, as checked).
     /// 23: #366 (a static that its type's own initialization can read before it is set is an error; format 22 and earlier
     /// builds recorded code that read such a static as checked).
+    /// 25: #364 (a .NET struct nested in a generic compares its containing type's values with their <c>Equals</c>; format 23
+    /// and earlier builds recorded code that did so through a throwing one as checked). 24 is #444's.
     /// </summary>
-    internal const string CheckedBuildFormat = "23";
+    internal const string CheckedBuildFormat = "25";
 
     /// <summary>
     /// The package version of this Verifiable (#394): the informational version of the assembly that holds this code, which

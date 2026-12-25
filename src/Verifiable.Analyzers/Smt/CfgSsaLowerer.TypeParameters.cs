@@ -217,7 +217,7 @@ internal sealed partial class CfgSsaLowerer
         {
             { TypeKind: TypeKind.Delegate } => true,
             IArrayTypeSymbol array => MentionsDelegate(array.ElementType, depth + 1),
-            INamedTypeSymbol named => AllTypeArguments(named).Any(argument => MentionsDelegate(argument, depth + 1)),
+            INamedTypeSymbol named => named.TypeArguments.Any(argument => MentionsDelegate(argument, depth + 1)),
             _ => false,
         };
     }
@@ -257,11 +257,11 @@ internal sealed partial class CfgSsaLowerer
         {
             ThrowIfForged(member, declaredArray.ElementType, usedArray.ElementType, depth + 1);
         }
-        else if (declared is INamedTypeSymbol declaredNamed && used is INamedTypeSymbol usedNamed && AllTypeArguments(declaredNamed).Length == AllTypeArguments(usedNamed).Length)
+        else if (declared is INamedTypeSymbol declaredNamed && used is INamedTypeSymbol usedNamed && declaredNamed.TypeArguments.Length == usedNamed.TypeArguments.Length)
         {
-            foreach (var (from, to) in AllTypeArguments(declaredNamed).Zip(AllTypeArguments(usedNamed), (from, to) => (from, to)))
+            for (var i = 0; i < declaredNamed.TypeArguments.Length; i++)
             {
-                ThrowIfForged(member, from, to, depth + 1);
+                ThrowIfForged(member, declaredNamed.TypeArguments[i], usedNamed.TypeArguments[i], depth + 1);
             }
         }
     }

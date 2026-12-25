@@ -152,7 +152,17 @@ internal static class CertainValues
     private static bool IsFrameworkField(IFieldSymbol field) => Bcl.BclTrust.IsFrameworkMember(field);
 
     private static bool ArgumentsHold(ImmutableArray<IArgumentOperation> arguments, int depth) =>
-        arguments.All(a => a.Parameter is { } parameter && PartsHold(a.Value, parameter.Type, depth + 1));
+        arguments.All(a => a.Parameter is { } parameter && ArgumentHolds(a, parameter, depth + 1));
+
+    /// <summary>A value of a type parameter is taken as not null like an element of a tuple (#364).</summary>
+    private static bool ArgumentHolds(IArgumentOperation argument, IParameterSymbol parameter, int depth)
+    {
+        var taken = argument.SemanticModel is { } model ? NullableParts.Taken(parameter, model.Compilation) : parameter.Type;
+        var declared = parameter.OriginalDefinition.Type;
+        return declared is ITypeParameterSymbol
+            ? ElementHolds(argument.Value, taken, depth)
+            : PartsHold(argument.Value, taken, depth);
+    }
 
     private static bool Holds(CageEntryFact fact, bool aboutAPart, IOperation value, int depth)
     {

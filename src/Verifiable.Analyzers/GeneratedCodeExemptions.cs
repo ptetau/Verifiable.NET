@@ -334,8 +334,7 @@ internal static class GeneratedCodeExemptions
     private static bool IsFrameworkThroughout(ITypeSymbol type) => type switch
     {
         IArrayTypeSymbol array => IsFrameworkThroughout(array.ElementType),
-        INamedTypeSymbol named => CheckedCodeRules.IsFramework(named) && named.TypeArguments.All(IsFrameworkThroughout) &&
-                                  (named.ContainingType is not { } outer || IsFrameworkThroughout(outer)),
+        INamedTypeSymbol named => CheckedCodeRules.IsFramework(named) && named.TypeArguments.All(IsFrameworkThroughout),
         _ => false,
     };
 

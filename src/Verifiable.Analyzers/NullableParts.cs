@@ -28,9 +28,31 @@ internal static class NullableParts
         return depth < MaxDepth && parts.Any(p => CageEntryContract.IsNonNull(p, p) || Claims(p, depth + 1));
     }
 
-    /// <summary>The type arguments of the types <paramref name="type"/> is nested in (#364).</summary>
-    private static IEnumerable<ITypeSymbol> AroundArguments(INamedTypeSymbol type) =>
-        type.ContainingType is { } outer ? CfgSsaLowerer.AllTypeArguments(outer) : Enumerable.Empty<ITypeSymbol>();
+    /// <summary>The type arguments of the types <paramref name="type"/> is nested in that a value of it may hold (#364).</summary>
+    private static IEnumerable<ITypeSymbol> AroundArguments(INamedTypeSymbol type)
+    {
+        for (var outer = type.ContainingType; outer is not null; outer = outer.ContainingType)
+        {
+            for (var i = 0; i < outer.TypeArguments.Length; i++)
+            {
+                if (Holds(type, outer.OriginalDefinition.TypeParameters[i]))
+                {
+                    yield return outer.TypeArguments[i];
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// The type <paramref name="parameter"/> is taken as, whatever a call fills its type parameters with (#364).
+    /// </summary>
+    internal static ITypeSymbol Taken(IParameterSymbol parameter, Compilation compilation)
+    {
+        var declared = parameter.OriginalDefinition.Type;
+        return declared.NullableAnnotation != NullableAnnotation.None && SmtTypeSystem.MentionsTypeParameter(declared)
+            ? Stated(parameter.Type, compilation)
+            : parameter.Type;
+    }
 
     /// <summary>
     /// <paramref name="seen"/>, a type a call fills into a signature written with nullable annotations on, with each
@@ -43,7 +65,8 @@ internal static class NullableParts
         {
             _ when depth >= MaxDepth => seen,
             IArrayTypeSymbol array => compilation.CreateArrayTypeSymbol(Part(array.ElementType), array.Rank, Part(array.ElementType).NullableAnnotation),
-            INamedTypeSymbol { IsTupleType: true } tuple =>
+            // A tuple of one element (`ValueTuple<T>`) cannot be made as a tuple: it is a generic type like any other.
+            INamedTypeSymbol { IsTupleType: true, TupleElements.Length: > 1 } tuple =>
                 compilation.CreateTupleTypeSymbol([.. tuple.TupleElements.Select(e => Part(e.Type))],
                     elementNullableAnnotations: [.. tuple.TupleElements.Select(e => Part(e.Type).NullableAnnotation)]),
             INamedTypeSymbol { TypeArguments.Length: > 0 } named => named.ConstructedFrom.Construct(
@@ -72,7 +95,26 @@ internal static class NullableParts
             return true;
         }
 
-        var parameter = definition.TypeParameters[index];
+        return Holds(definition, definition.TypeParameters[index]);
+    }
+
+    /// <summary>
+    /// Whether a value of <paramref name="type"/> may hold one of <paramref name="parameter"/>, its own or a containing
+    /// type's: an enum holds none, and of a type that is not sealed or not declared in source it is not known.
+    /// </summary>
+    private static bool Holds(INamedTypeSymbol type, ITypeParameterSymbol parameter)
+    {
+        var definition = type.OriginalDefinition;
+        if (definition.TypeKind == TypeKind.Enum)
+        {
+            return false;
+        }
+
+        if (!definition.IsValueType && !(definition.TypeKind == TypeKind.Class && definition.IsSealed))
+        {
+            return true;
+        }
+
         for (var t = definition; t is not (null or { SpecialType: SpecialType.System_Object or SpecialType.System_ValueType }); t = t.BaseType)
         {
             if (t.DeclaringSyntaxReferences.IsEmpty || t.GetMembers().Any(m => StorageType(m) is { } stored && CfgSsaLowerer.Mentions(stored, parameter)))

@@ -371,30 +371,29 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
         /// <summary>The facts assumed of <paramref name="parameter"/> that <paramref name="argument"/> (null: not known) may break.</summary>
         private void AddParameterFacts(List<EntryFact> facts, IParameterSymbol parameter, IOperation? argument, CageEntrySettings settings)
         {
-            facts.AddRange(CageEntryContract.ParameterFacts(parameter, settings)
-                .Where(fact => argument is null || !CertainValues.Meets(fact, argument)));
-            var taken = Taken(parameter);
-            if (Unknown(parameter, taken, argument))
+            try
             {
-                facts.Add(new EntryFact(CageEntryFact.NonNull, $"`{parameter.Name}` is not null{NullableHint}", AboutAPart: false));
-            }
+                facts.AddRange(CageEntryContract.ParameterFacts(parameter, settings)
+                    .Where(fact => argument is null || !CertainValues.Meets(fact, argument)));
+                var taken = NullableParts.Taken(parameter, compilation);
+                if (Unknown(parameter, taken, argument))
+                {
+                    facts.Add(new EntryFact(CageEntryFact.NonNull, $"`{parameter.Name}` is not null{NullableHint}", AboutAPart: false));
+                }
 
-            if (argument is not null && parameter.RefKind != RefKind.Out && !CertainValues.PartsCertain(argument, taken))
+                if (argument is not null && parameter.RefKind != RefKind.Out && !CertainValues.PartsCertain(argument, taken))
+                {
+                    facts.Add(PartFact(parameter.Name, taken));
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                facts.Add(PartFact(parameter.Name, taken));
+                // A bug here must not turn into an analyzer crash (AD0001, a warning) with nothing said of the call: it is refused.
+                facts.Add(new EntryFact(CageEntryFact.NonNull, $"`{parameter.Name}` can be checked (internal error {ex.GetType().Name}; please report it)", AboutAPart: false));
             }
         }
 
         private const string NullableHint = " (C# may not know: where nullable is off or after `!`, enable it or check the value with `??`)";
-
-        /// <summary>The type the member takes <paramref name="parameter"/> as, whatever the call fills its type parameters with (#364).</summary>
-        private ITypeSymbol Taken(IParameterSymbol parameter)
-        {
-            var declared = parameter.OriginalDefinition.Type;
-            return declared.NullableAnnotation != NullableAnnotation.None && SmtTypeSystem.MentionsTypeParameter(declared)
-                ? NullableParts.Stated(parameter.Type, compilation)
-                : parameter.Type;
-        }
 
         /// <summary>Whether a value C# knows nothing about goes where the member takes a type parameter's value as not null.</summary>
         private static bool Unknown(IParameterSymbol parameter, ITypeSymbol taken, IOperation? argument)
