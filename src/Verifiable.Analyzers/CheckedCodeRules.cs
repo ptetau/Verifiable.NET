@@ -105,8 +105,10 @@ internal static class CheckedCodeRules
     /// handed to proved code, is checked; format 26 and earlier builds recorded code that handed one on with a default array).
     /// 28: #366 (a constructor that ends with a construction check is not recorded as checked; format 26 and earlier builds
     /// recorded it, so a caller was proved to create a value it throws on).
+    /// 29: #364 (what a static is set to is checked where it is set; format 28 and earlier builds recorded a library whose
+    /// static held a value nothing had checked).
     /// </summary>
-    internal const string CheckedBuildFormat = "28";
+    internal const string CheckedBuildFormat = "29";
 
     /// <summary>
     /// The package version of this Verifiable (#394): the informational version of the assembly that holds this code, which
