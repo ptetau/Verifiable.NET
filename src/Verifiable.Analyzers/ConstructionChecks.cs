@@ -105,8 +105,8 @@ internal static class ConstructionChecks
     }
 
     /// <summary>
-    /// Whether <c>BuiltChecks</c> may read something of a part of this type: every type but <c>string</c> and a
-    /// .NET value type of its own (<c>int</c>, <c>DateTime</c>). <c>Nullable&lt;T&gt;</c> may hold an enum or a type with a rule.
+    /// Whether <c>BuiltChecks</c> may read something of a part of this type: every type but <see langword="string"/> and a
+    /// .NET value type of its own (<see langword="int"/>, <c>DateTime</c>). <c>Nullable&lt;T&gt;</c> may hold an enum or a type with a rule.
     /// </summary>
     private static bool MayHaveAFact(ITypeSymbol type) =>
         type.SpecialType != SpecialType.System_String &&

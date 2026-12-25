@@ -479,6 +479,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
         }
 
         var sourceMembers = CollectReadableSourceMembers(sourceType, compilation.Assembly);
+        var sides = new Sides(compilation, sourceType, sourceMembers, targetType);
         var targetWritableMembers = CollectWritableTargetMembers(targetType, compilation.Assembly);
 
         var accessibleCtors = targetType.InstanceConstructors
@@ -502,7 +503,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
             touched.Add(positionalCtor!);
             foreach (var p in positionalCtor!.Parameters)
             {
-                if (!TryMatchSourceMember(compilation, sourceType, sourceMembers, p.Name, p.Type, targetType, out var matched, out errorReason, out fixHint))
+                if (!TryMatchSourceMember(sides, p.Name, p.Type, out var matched, out errorReason, out fixHint))
                 {
                     return false;
                 }
@@ -528,7 +529,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
 
             foreach (var p in candidate.Parameters)
             {
-                if (!TryMatchSourceMember(compilation, sourceType, sourceMembers, p.Name, p.Type, targetType, out _, out errorReason, out fixHint))
+                if (!TryMatchSourceMember(sides, p.Name, p.Type, out _, out errorReason, out fixHint))
                 {
                     return false;
                 }
@@ -551,7 +552,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
                 continue;
             }
 
-            if (!TryMatchSourceMember(compilation, sourceType, sourceMembers, tm.Name, tm.Type, targetType, out var matched, out errorReason, out fixHint))
+            if (!TryMatchSourceMember(sides, tm.Name, tm.Type, out var matched, out errorReason, out fixHint))
             {
                 return false;
             }
@@ -593,17 +594,19 @@ public sealed class MapToGenerator : IIncrementalGenerator
         return true;
     }
 
+    /// <summary>The two types of one projection, and the members it may read.</summary>
+    private sealed record Sides(
+        Compilation Compilation, INamedTypeSymbol Source, Dictionary<string, SourceMember> Members, INamedTypeSymbol Target);
+
     private static bool TryMatchSourceMember(
-        Compilation compilation,
-        INamedTypeSymbol sourceType,
-        Dictionary<string, SourceMember> sourceMembers,
+        Sides sides,
         string targetMemberName,
         ITypeSymbol targetMemberType,
-        INamedTypeSymbol targetType,
         out SourceMember? matched,
         out string? errorReason,
         out string? fixHint)
     {
+        var (compilation, sourceType, sourceMembers, targetType) = sides;
         matched = null;
         errorReason = null;
         fixHint = null;
@@ -1135,11 +1138,15 @@ public sealed class MapToGenerator : IIncrementalGenerator
         }
 
         return ctor.Parameters.All(p =>
-            p.RefKind == RefKind.None &&
-            (sourceMembers.ContainsKey(p.Name) || sourceMembers.Keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase))) &&
-            PropertyFor(targetType, p) is { } property &&
-            stored.TryGetValue(property.Name, out var value) && string.Equals(value, p.Name, StringComparison.Ordinal));
+            p.RefKind == RefKind.None && HasSourceMember(sourceMembers, p.Name) && IsStoredInItsProperty(targetType, p, stored));
     }
+
+    private static bool HasSourceMember(Dictionary<string, SourceMember> sourceMembers, string name) =>
+        sourceMembers.ContainsKey(name) || sourceMembers.Keys.Any(k => string.Equals(k, name, StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsStoredInItsProperty(INamedTypeSymbol type, IParameterSymbol parameter, Dictionary<string, string> stored) =>
+        PropertyFor(type, parameter) is { } property &&
+        stored.TryGetValue(property.Name, out var value) && string.Equals(value, parameter.Name, StringComparison.Ordinal);
 
     /// <summary>What each member is last assigned in <paramref name="body"/>, or null when the body does more than that.</summary>
     private static Dictionary<string, string>? StoredParts(BlockSyntax body, IMethodSymbol ctor)
@@ -1180,13 +1187,15 @@ public sealed class MapToGenerator : IIncrementalGenerator
         var other = (char.IsUpper(first) ? char.ToLowerInvariant(first) : char.ToUpperInvariant(first)) + parameter.Name.Substring(1);
         var property = type.GetMembers(parameter.Name).Concat(type.GetMembers(other)).OfType<IPropertySymbol>().FirstOrDefault();
         return property is { IsStatic: false, IsVirtual: false, IsOverride: false } &&
-            SymbolEqualityComparer.Default.Equals(property.Type, parameter.Type) &&
-            property.DeclaringSyntaxReferences.Length == 1 &&
-            property.DeclaringSyntaxReferences[0].GetSyntax() is PropertyDeclarationSyntax { AccessorList: { } accessors } &&
-            accessors.Accessors.All(a => a.Body is null && a.ExpressionBody is null)
+            SymbolEqualityComparer.Default.Equals(property.Type, parameter.Type) && IsAutoProperty(property)
                 ? property
                 : null;
     }
+
+    private static bool IsAutoProperty(IPropertySymbol property) =>
+        property.DeclaringSyntaxReferences.Length == 1 &&
+        property.DeclaringSyntaxReferences[0].GetSyntax() is PropertyDeclarationSyntax { AccessorList: { } accessors } &&
+        accessors.Accessors.All(a => a.Body is null && a.ExpressionBody is null);
 
     private static bool IsCopyConstructor(INamedTypeSymbol type, IMethodSymbol ctor) =>
         ctor.Parameters.Length == 1 && SymbolEqualityComparer.Default.Equals(ctor.Parameters[0].Type, type);

@@ -31,7 +31,7 @@ public class MapToExplicitConstructorTests
 
     private static string Show(ImmutableArray<Diagnostic> diags) =>
         string.Join('\n', diags.Where(d => d.Severity == DiagnosticSeverity.Error || d.Id is "AD0001")
-            .Select(d => string.Create(CultureInfo.InvariantCulture, $"{d.Id} {d.GetMessage(CultureInfo.InvariantCulture)}")));
+            .Select(d => d.Id + " " + d.GetMessage(CultureInfo.InvariantCulture)));
 
     private static string Target(string kind, string extra, string parameters, string body) =>
         $"[Verifiable] public {kind} Target {{ {extra} public Target({parameters}) {{ {body} }} public int Low {{ get; }} public int High {{ get; }} }}";

@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using GalaxyCheck;
 using GalaxyCheck.Gens;
 using Verifiable.Contracts;
@@ -26,6 +27,7 @@ public readonly record struct MappedOrderSummary
 [MapTo(typeof(StoredClass))]
 public sealed record StoredDto(int Low, int High);
 
+[StructLayout(LayoutKind.Auto)]
 public readonly record struct StoredStruct
 {
     public StoredStruct(int low, int high)

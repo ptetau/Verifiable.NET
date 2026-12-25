@@ -671,7 +671,7 @@ public static class LedgerEngine
                 orig.EntryCreditTotal,
                 orig.Memo,
                 orig.PostedAt,
-                true,
+                isReversed: true,
                 orig.ReversesEntryId))
             .Add(reversalEntry);
 
